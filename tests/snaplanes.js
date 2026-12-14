@@ -68,6 +68,35 @@ same('a backup runs: none of his is deletable, the menu says why; hers still is'
   [false, ['why.engine_running'], true]);
 state({});
 
+// a partner's copy, its pair still there (task partner-snaps): the agent's word `del` decides — one at a time with «Delete…»
+// (its note and tick are the dialog's), the last one of its dataset stays, an older agent's state (no word) keeps hands off
+const copy = (src, extra) => ({ id: 'zfs:tank/UnraidSecretaryOffice-partners/a1b2c3d4/share-docs@uso-backup-20261210-0300', fs: 'zfs', pool: 'tank',
+  ds: 'tank/UnraidSecretaryOffice-partners/a1b2c3d4/share-docs', name: 'uso-backup-20261210-0300', holds: [], clones: [], mounts: [],
+  partner: { id: 'a1b2c3d4', name: 'vault', gone: false }, src: { lane: 'partner', by: 'partner', ...src }, ...extra });
+const menuOf = (x) => S.rowMenu(x).map((i) => i.text).filter(Boolean);
+same('a partner\'s copy, an older agent: hands off as before — not deletable, the menu only says whose it is',
+  [S.deletable(copy({})), S.bulkable(copy({})), menuOf(copy({}))], [false, false, ['partner.hands_off']]);
+same('a partner\'s copy that goes: «Delete…» one at a time, never several at once, never renamed or held',
+  [S.deletable(copy({ del: 'ok' })), S.bulkable(copy({ del: 'ok' })), menuOf(copy({ del: 'ok' }))], [true, false, ['partner.hands_off', 'delete…']]);
+same('a partner\'s copy, the newest of its dataset: goes too', S.deletable(copy({ del: 'ok', newest: true })), true);
+same('a partner\'s copy, the last one of its dataset: stays, the menu says why',
+  [S.deletable(copy({ del: 'last', newest: true })), menuOf(copy({ del: 'last', newest: true }))], [false, ['partner.hands_off', 'why.partner_last {"name":"vault"}']]);
+same('a partner\'s copy somebody mounted or holds: stays, the menu says why',
+  [S.deletable(copy({ del: 'ok' }, { mounts: [{ kind: 'fixed', path: '/mnt/x' }] })), menuOf(copy({ del: 'ok' }, { mounts: [{ kind: 'fixed', path: '/mnt/x' }] })),
+   S.deletable(copy({ del: 'ok' }, { holds: ['keep'] })), menuOf(copy({ del: 'ok' }, { holds: ['keep'] }))],
+  [false, ['partner.hands_off', 'why.partner_mounted'], false, ['partner.hands_off', 'why.held']]);
+same('a partner\'s copy in its panel: whose it is, «Delete» when it goes — never hold, rename or files',
+  [S.panelOf(copy({ del: 'ok' })).acts, S.panelOf(copy({ del: 'ok' })).why, S.panelOf(copy({ del: 'last' })).acts, S.panelOf(copy({ del: 'last' })).why],
+  [['delete'], ['partner.hands_off'], [], ['partner.hands_off', 'why.partner_last {"name":"vault"}']]);
+same('a leftover of an ended pair: one at a time as before, no word needed',
+  [S.deletable(copy({}, { partner: { id: 'a1b2c3d4', name: null, gone: true } })), S.bulkable(copy({}, { partner: { id: 'a1b2c3d4', name: null, gone: true } }))], [true, false]);
+// the one of Mr. Backupsy's a partner's next transfer builds on: marked in its panel, never several at once, «Delete…» stays (the dialog says what follows)
+same('the shared one: marked in the panel, deletable one at a time, never several at once',
+  [S.panelOf(his({ shared: ['vault', 'attic'] })).why.includes('panel.shared {"names":"vault, attic"}'), S.deletable(his({ shared: ['vault'] })), S.bulkable(his({ shared: ['vault'] })),
+   S.panelOf(his({})).why.some((w) => String(w).startsWith('panel.shared'))],
+  [true, true, false, false]);
+same('the shared one that is also his newest: stays like every newest', S.deletable(his({ shared: ['vault'], newest: true })), false);
+
 // how much deleting frees: said only when known — no answer, no number, or nothing of it estimated: no line at all
 same('size known: a number for at least one of them', [S.sizeKnown({ bytes: 0 }, 1), S.sizeKnown({ bytes: 5000, unknown: 1 }, 3), S.sizeKnown({ bytes: 1, asleep: 1, failed: 1 }, 3)], [true, true, true]);
 same('size not known: no answer, no number, none of them estimated (all btrfs, all asleep, all failed)',

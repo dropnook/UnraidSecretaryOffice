@@ -15,6 +15,7 @@ const FS_ORDER = { zfs: 0, btrfs: 1, vm: 2 };
 let state = null;                  // last scan from the agent
 let snaps = [];
 let index = new Map();
+let firstOfDs = new Set();        // ids: the oldest snapshot of each ZFS dataset (setState())
 let selection = new Set();
 let fresh = new Set();             // highlighted for a moment
 let grouping = Office.store('snapshot.grouping') || 'dataset';
@@ -30,7 +31,7 @@ const BULK_LOOK_MS = 2000;         // … its status asked this often while it i
 let bulkTimer = null;
 const NOTE_MAX = 200;              // characters of a note: the agent's SNAPSHOT_NOTE_LEN
 let opened = new Set();            // rows unfolded: snapshot ids
-let marked = new Map();            // a group's strip: its key → the snapshot whose mark was clicked
+let marked = new Map();            // a group's strip, a lane of the time axis: its key → the snapshot whose mark was clicked
 let focusWas = null;               // where the keyboard was in her list when an action began
 let comeBack = null;               // a panel to open again: she is shown next after a way to the Team Lead (remember())
 let drafts = new Map();            // notes typed and not saved yet: snapshot id → text (a redraw keeps them)
@@ -67,6 +68,15 @@ function setState(s) {
   const was = index;
   snaps = s ? [...(s.zfs?.snapshots || []), ...(s.btrfs?.snapshots || []), ...(s.vm?.snapshots || [])] : [];
   index = new Map(snaps.map((x) => [x.id, x]));
+  // the oldest snapshot of each dataset, among ALL of them (whoever made them, whatever the list shows now): ZFS's
+  // `written` of one with none before it is everything in it — not «new back then»
+  const oldest = new Map();
+  for (const x of (s && s.zfs?.snapshots) || []) {
+    if (typeof x.ds !== 'string') continue;
+    const o = oldest.get(x.ds);
+    if (!o || (x.t || 0) < (o.t || 0)) oldest.set(x.ds, x);
+  }
+  firstOfDs = new Set([...oldest.values()].map((x) => x.id));
   for (const id of [...selection]) {
     const x = index.get(id);
     if (!x || !bulkable(x) || isOther(x, was.get(id) || x)) selection.delete(id);
@@ -84,6 +94,9 @@ function setState(s) {
   reopen();
   bulkWatch();                       // a deletion of several at work: its line follows it
 }
+
+/** New in a snapshot since the one before it in its dataset (ZFS's `written`) — null: not known, or there is none before it */
+function newThen(s) { return typeof s.written === 'number' && !firstOfDs.has(s.id) ? s.written : null; }
 
 function filterPools() {
   const r = new Set();
@@ -174,8 +187,12 @@ function partnerLabel(p) {
   const name = p.name || p.id || '?';
   return p.gone ? T('partner.left', { name }) : T('partner.copy', { name });
 }
-/** A partner's copy she keeps her hands off: its pair is still there (the door's retention keeps them) */
+/** A partner's copy, its pair still there: never renamed, held or a target of hers; deleted only one at a time, after its note and tick */
 function partnerLocked(x) { return !!(x && x.partner && !x.partner.gone); }
+/** Does it go (the agent's word `del`): 'ok' one at a time, 'last' the last one of its dataset stays, '' an older agent says nothing — hands off as before */
+function partnerDel(s) { return partnerLocked(s) && s.src && typeof s.src.del === 'string' ? s.src.del : ''; }
+/** The partners whose next transfer builds on it — one of Mr. Backupsy's the agent marked (`shared`) */
+function sharedFor(s) { return !s.partner && s.src && Array.isArray(s.src.shared) ? s.src.shared.filter((n) => typeof n === 'string') : []; }
 
 /**
  * Made by the backup engine: exactly <prefix>YYYYMMDD-HHMM for one of its prefixes (uso-backup-, and the older
@@ -210,8 +227,8 @@ function engineStays(s) { return laneOf(s) === 'backup' && (backupRunning() || !
 
 /** One at a time, with its dialog */
 function deletable(s) {
-  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s) && !partnerLocked(s)
-    && !engineStays(s);
+  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s)
+    && (!partnerLocked(s) || (partnerDel(s) === 'ok' && !fixedMounts(s).length)) && !engineStays(s);
 }
 /** Several at once (the tick boxes): only her own — Mr. Backupsy's and other tools' go one at a time (the agent refuses the rest: bulk_not_mine) */
 function bulkable(s) { return deletable(s) && mine(s); }
@@ -219,7 +236,12 @@ function bulkable(s) { return deletable(s) && mine(s); }
 function whyNot(s) {
   if (s.docker) return T('why.docker');
   if (s.fs === 'vm') return vmWhy(s);
-  if (partnerLocked(s)) return T('why.partner', { name: s.partner.name || s.partner.id || '' });
+  if (partnerLocked(s)) {
+    const name = s.partner.name || s.partner.id || '';
+    if (partnerDel(s) === 'last') return T('why.partner_last', { name });
+    if (partnerDel(s) !== 'ok') return T('why.partner', { name });
+    if (fixedMounts(s).length) return T('why.partner_mounted');
+  }
   if (usedByBackup(s)) return T('why.backup');
   if (laneOf(s) === 'backup' && backupRunning()) return T('why.engine_running');
   if (engineStays(s)) return T('why.engine_newest');
@@ -318,6 +340,9 @@ Office.desk({
     if (sub === 'datasets') view.bar.set({ pick: '' });
     pickPending();                    // her state known already (an earlier visit): at once
     comeBack = remembered();
+    axis.back = 0;
+    axis.many = axis.from = null;
+    window.addEventListener('resize', axisFit);
     render();
     reopen();
     bulkWatch();                      // a job at work when she was last seen: followed from here
@@ -326,6 +351,7 @@ Office.desk({
 
   unmount() {
     view = null;
+    window.removeEventListener('resize', axisFit);
     clearTimeout(bulkTimer);
     bulkTimer = null;
     Office.selbar(null);
@@ -359,7 +385,7 @@ Office.desk({
 
 // ------------------------------------------------------------------ building
 function build(root) {
-  const v = {};
+  const v = { root };
   const scanBtn = el('button', 'btn plain');
   scanBtn.type = 'button';
   scanBtn.append(el('span', 'spin'), T('scan'));
@@ -415,7 +441,7 @@ function build(root) {
   list.id = 'sp-list';
   v.seg = el('div', 'seg');
   v.seg.setAttribute('role', 'group');
-  for (const g of ['dataset', 'run', 'time']) {
+  for (const g of ['dataset', 'run', 'time', 'axis']) {
     const b = el('button', '', T('group.' + g));
     b.type = 'button';
     b.title = T('group.' + g + '_title');
@@ -428,9 +454,10 @@ function build(root) {
   v.allBox = el('input');
   v.allBox.type = 'checkbox';
   v.allLabel = el('span', '', Office.t('common.all'));
+  v.all = all;
   all.append(v.allBox, v.allLabel);
   v.allBox.onchange = () => {
-    const vis = filtered().filter(bulkable);
+    const vis = onPage(filtered()).filter(bulkable);
     const every = vis.length > 0 && vis.every((s) => selection.has(s.id));
     vis.forEach((s) => (every ? selection.delete(s.id) : selection.add(s.id)));
     renderList();
@@ -1230,8 +1257,12 @@ function matching() {
 /** A snapshot's words for the filter: dataset@name, its source, «mounted», a VM snapshot's description, its note */
 const snapHay = (s) => [`${s.ds}@${s.name}`, source(s).label, fixedMounts(s).length ? T('mounted') : '', s.description || '', s.note || ''];
 function filtered() { return matching().filter((s) => !hiddenBySwitch(s)); }
+/** Of these, what the page shows — selecting means deleting, so only that can be selected: on the time axis what stands in the time drawn, in a list every row */
+const onPage = (list) => (grouping === 'axis' && axis.span ? axisCells(list, axis.span).flatMap(([, at]) => at) : list);
 
 // ------------------------------------------------------------------ groups
+/** A group is a dataset or disk: in the list by dataset, and as a lane of the time axis */
+function byDataset() { return grouping === 'dataset' || grouping === 'axis'; }
 function makeGroups(list) {
   const map = new Map();
   const add = (key, info, s) => {
@@ -1240,7 +1271,7 @@ function makeGroups(list) {
   };
   for (const s of list) {
     if (s.docker) { add('docker', { title: T('docker_layers'), kind: 'docker' }, s); continue; }
-    if (grouping === 'dataset') add('vol|' + s.vol, { title: s.ds, kind: s.fs, vol: s.vol }, s);
+    if (byDataset()) add('vol|' + s.vol, { title: s.ds, kind: s.fs, vol: s.vol }, s);
     else if (grouping === 'run') { const r = runOf(s); add('run|' + r.key, { title: r.title, kind: 'run' }, s); }
     else add('day|' + fmt.dayKey(s.t), { title: s.t ? fmt.dayTitle(fmt.dayKey(s.t)) : T('time_unknown'), kind: 'day' }, s);
   }
@@ -1252,7 +1283,7 @@ function makeGroups(list) {
   }
   groups.sort((a, b) => {
     if (a.kind === 'docker' || b.kind === 'docker') return a.kind === 'docker' ? 1 : -1;
-    if (grouping === 'dataset') return (FS_ORDER[a.kind] - FS_ORDER[b.kind]) || a.title.localeCompare(b.title, Office.lang);
+    if (byDataset()) return (FS_ORDER[a.kind] - FS_ORDER[b.kind]) || a.title.localeCompare(b.title, Office.lang);
     return newest(b) - newest(a);
   });
   return groups;
@@ -1280,8 +1311,8 @@ function focusBack(at) {
   const now = globalThis.document?.activeElement;
   if (!at || (now && now !== document.body)) return;
   const there = [...view.list.querySelectorAll('[data-act]')].filter((x) => x.closest('[data-id]').dataset.id === at.id && !x.disabled && !x.hidden);
-  for (const act of [at.act, { hold: 'release', release: 'hold' }[at.act], 'open', 'close', 'head']) {
-    const n = there.find((x) => x.dataset.act === act);
+  for (const act of [at.act, { hold: 'release', release: 'hold', older: 'newer', newer: 'older' }[at.act], 'open', 'close', 'head']) {
+    const n = there.find((x) => x.dataset.act === act) || (act === at.act && act.startsWith('mark:') ? there.filter((x) => x.dataset.act.startsWith('mark:')).pop() : null);
     if (!n) continue;
     n.focus({ preventScroll: true });
     if (act === 'text') n.setSelectionRange(at.from, at.to);
@@ -1291,9 +1322,13 @@ function focusBack(at) {
 function drawList() {
   const list = view.list;
   const empty = view.empty;
+  axis.width = view.root?.clientWidth || 0;        // measured before the list is empty: measured after, the page would jump up
   list.innerHTML = '';
   groupRefs = [];
+  axis.lanes = [];
   renderBulk();
+  const sub = view.listHead?.querySelector?.('.section-sub');
+  if (sub) sub.textContent = grouping === 'axis' ? T('axis.sub') + (axisNarrow() ? '' : ' · ' + T('axis.sub_shift')) : T('snapshots_sub');
   view.seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.g === grouping)));
 
   if (!state) {
@@ -1314,8 +1349,9 @@ function drawList() {
     return;
   }
   const shown = filtered();
-  // selecting means deleting: what the filter hides is not selected (only the rows drawn can be)
-  const ids = new Set(shown.map((s) => s.id));
+  // selecting means deleting: what the filter hides is not selected (only what is drawn can be, onPage())
+  axis.span = grouping === 'axis' ? axisSpan() : null;
+  const ids = new Set(onPage(shown).map((s) => s.id));
   for (const id of [...selection]) if (!ids.has(id)) selection.delete(id);
   barDone(shown.length);
   if (!shown.length) {
@@ -1333,7 +1369,8 @@ function drawList() {
     return;
   }
   empty.hidden = true;
-  for (const g of makeGroups(shown)) list.appendChild(buildGroup(g));
+  if (grouping === 'axis') list.appendChild(axisBox(makeGroups(shown), axis.span));
+  else for (const g of makeGroups(shown)) list.appendChild(buildGroup(g));
   selectionChanged();
   foldButton();
 }
@@ -1345,6 +1382,7 @@ function barDone(n) {
 function foldButton() {
   const groups = [...view.list.querySelectorAll('.group')];
   const open = groups.some((g) => !g.classList.contains('closed'));
+  view.foldBtn.hidden = grouping === 'axis';            // its lanes don't fold
   view.foldBtn.disabled = groups.length === 0;
   view.foldBtn.textContent = open || !groups.length ? T('fold_all') : T('unfold_all');
   view.foldBtn.dataset.fold = open ? '1' : '';
@@ -1522,6 +1560,324 @@ function timeline(items, pick) {
   return { svg, mark: (id) => marks.forEach((m) => m.c.classList.toggle('on', m.s.id === id)) };
 }
 
+// ------------------------------------------------------------------ the list on a time axis
+/*
+ * The fourth grouping (round 6 of her page's concept): a lane per dataset or disk, its snapshots as marks, the newest on
+ * the right. A cell of a lane (a quarter of a day, a day, a week …: as fine as its width allows) with one snapshot shows
+ * it as a dot, with more their number. A dot opens the snapshot's panel under its lane, a number the closest step that
+ * takes it apart, else their rows. All of it from her state: opening it, a step or an arrow asks nothing.
+ * On a phone the lanes are 14 days wide and there are no steps.
+ */
+const AXIS = {                     // days shown · the cells' sizes to choose from (days) · a line and a date every … days
+  week: { days: 7, cells: [0.25, 0.5, 1], line: 1 },
+  month: { days: 30, cells: [1, 2, 5], line: 7 },
+  year: { days: 364, cells: [7, 14, 28], line: 28 },
+  phone: { days: 14, cells: [1], line: 7 },
+};
+const AXIS_CELL = 16;              // px a cell has at least
+const AXIS_SIDES = 316;            // px beside the marks: the lane's name and what is new in it
+const AXIS_SMALL = 10 * 1048576;   // new in a snapshot (`written`): less is a small dot …
+const AXIS_BIG = 1073741824;       // … from here on a big one
+/** zoom: the step (kept) · back: so many days before today the axis ends · many: {key, ids} a number's rows, open ·
+    from: {key, lo, hi} the mark clicked last, where Shift+click counts from · span: the time drawn, axisSpan() then · drawn: what axisFit() compares · lanes: {key, paint(): its marks' state, draw(): what is open under it} */
+const axis = { zoom: AXIS[Office.store('snapshot.zoom')] && Office.store('snapshot.zoom') !== 'phone' ? Office.store('snapshot.zoom') : 'month', back: 0, many: null, from: null, width: 0, span: null, drawn: '', lanes: [] };
+
+const axisWidth = () => axis.width || 1000;
+const axisNarrow = () => axisWidth() < 560;
+/** A moment as a day's number, the rest its time of day — by the calendar, so that a clock change bends nothing */
+function dayPos(t) {
+  const d = new Date(t * 1000);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5 + (d.getHours() * 60 + d.getMinutes()) / 1440;
+}
+const dayIso = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+
+/** What the axis shows at a step: days from … to (not itself), the cells' size, narrow: a phone's */
+function axisSpan(zoom = axis.zoom, back = axis.back) {
+  const narrow = axisNarrow();
+  const step = narrow ? AXIS.phone : AXIS[zoom];
+  const width = narrow ? axisWidth() - 30 : axisWidth() - AXIS_SIDES;
+  const to = Math.floor(dayPos(Date.now() / 1000)) + 1 - back;
+  return { narrow, days: step.days, line: step.line, from: to - step.days, to,
+    cell: step.cells.find((c) => width * c / step.days >= AXIS_CELL) || step.cells[step.cells.length - 1], width };
+}
+/** A lane's snapshots by cell, the oldest cell first: [[cell, [snapshot …, newest first]] …]; one dated ahead of the clock stands at the end */
+function axisCells(items, a) {
+  const cells = new Map();
+  for (const s of items) {
+    if (!s.t) continue;
+    const at = axis.back ? dayPos(s.t) : Math.min(dayPos(s.t), a.to - 0.001);
+    if (at < a.from || at >= a.to) continue;
+    const i = Math.floor((at - a.from) / a.cell);
+    if (cells.has(i)) cells.get(i).push(s); else cells.set(i, [s]);
+  }
+  return [...cells].sort((x, y) => x[0] - y[0]);
+}
+
+/** Another step, or another time: around `day` (a number's click, a lane's newest); a wider step stays as new as it can with what was in view */
+function axisMove(zoom, day) {
+  const was = axisSpan();
+  const today = was.to + axis.back;
+  axis.zoom = zoom;
+  Office.store('snapshot.zoom', zoom);
+  const days = axisSpan().days;
+  const to = day !== undefined ? Math.ceil(day + days / 2) : days > was.days ? was.from + days : was.to;
+  axisTurn(today - to);
+}
+/** … ending `back` days before today: what was open by its place there is closed, and Shift+click counts anew — never from a mark out of sight */
+function axisTurn(back) {
+  axis.back = Math.max(0, back);
+  axis.many = axis.from = null;
+  Office.keepInPlace(view.seg, renderList);
+}
+/** The window's width changed: drawn anew only when the cells do */
+function axisFit() {
+  if (!view || grouping !== 'axis' || !axis.drawn) return;
+  axis.width = view.root.clientWidth;
+  const a = axisSpan();
+  if (axis.drawn !== `${a.narrow} ${a.cell}`) renderList();
+}
+
+/** The closest step that takes these apart — null: none does */
+function axisCloser(list) {
+  if (axisNarrow()) return null;
+  const at = list.map((s) => dayPos(s.t));
+  const mid = (Math.min(...at) + Math.max(...at)) / 2;
+  const steps = Object.keys(AXIS).slice(0, 3).reverse();          // year, month, week
+  for (const zoom of steps.slice(steps.indexOf(axis.zoom) + 1)) {
+    const today = axisSpan(zoom, 0).to;
+    const back = Math.max(0, today - Math.ceil(mid + AXIS[zoom].days / 2));
+    if (axisCells(list, axisSpan(zoom, back)).length > 1) return { zoom, day: mid };
+  }
+  return null;
+}
+
+/** Shift+click on a mark: hers from the mark clicked last in this lane up to here are selected — only what may go several at once; all of them already: no longer */
+function axisPick(g, list) {
+  const own = { key: g.key, lo: list[list.length - 1].t, hi: list[0].t };
+  const there = onPage(g.items);
+  const from = axis.from && axis.from.key === g.key && there.some((s) => s.t >= axis.from.lo && s.t <= axis.from.hi) ? axis.from : own;      // never from a mark out of sight
+  const lo = Math.min(own.lo, from.lo), hi = Math.max(own.hi, from.hi);
+  const may = there.filter((s) => s.t >= lo && s.t <= hi && bulkable(s));
+  axis.from = from;
+  if (!may.length) { Office.toast(whyNot(list[0]) || T('axis.single')); return; }
+  const every = may.every((s) => selection.has(s.id));
+  may.forEach((s) => (every ? selection.delete(s.id) : selection.add(s.id)));
+  if (axis.many?.key === g.key) axis.lanes.find((l) => l.key === g.key)?.draw();      // the rows open under a number: their ticks too
+  selectionChanged();
+}
+
+/** One mark: a dot — hers filled, someone else's a ring, held a lock, in three sizes by what was new in it — or a number */
+function axisMark([i, list], a) {
+  const s = list[0];
+  const b = el('button', 'sp-mark');
+  b.type = 'button';
+  b.tabIndex = -1;
+  b.dataset.act = 'mark:' + s.id;
+  b.style.left = `${i * a.cell / a.days * 100}%`;
+  b.style.width = `${a.cell / a.days * 100}%`;
+  if (list.length > 1) {
+    b.append(el('span', 'sp-n' + (list.some(mine) ? '' : ' sp-dot-other'), list.length > 999 ? '999+' : String(list.length)));
+    b.title = `${T('count', { n: list.length })}\n${fmt.date(list[list.length - 1].t)} – ${fmt.date(s.t)}`;
+  } else {
+    const held = (s.holds || []).length > 0;
+    const wrote = newThen(s);       // the oldest of its dataset: the ordinary mark, no «new back then»
+    const size = wrote === null ? '' : wrote < AXIS_SMALL ? ' sp-dot-small' : wrote >= AXIS_BIG ? ' sp-dot-big' : '';
+    b.append(el('span', held ? 'sp-lock' : 'sp-dot' + (mine(s) ? '' : ' sp-dot-other') + size, held ? '🔒' : ''));
+    b.title = [fmt.date(s.t, true), [source(s).label, held ? T('held') : '', wrote !== null ? T('panel.written', { size: fmt.size(wrote) }) : ''].filter(Boolean).join(' · '), s.note ? `«${s.note}»` : ''].filter(Boolean).join('\n');
+  }
+  b.setAttribute('aria-label', b.title.replace(/\n/g, ' · '));
+  return b;
+}
+
+/** A lane: its name (to the list by dataset, there), its marks, what is new in it since its newest snapshot — and under it what is open */
+function axisLane(g, a) {
+  const vol = (state.zfs?.volumes || []).find((x) => x.id === g.vol);
+  const pool = g.kind === 'zfs' ? poolOf(g.items[0].pool) : null;
+  const disk = g.kind === 'btrfs' ? (state.btrfs?.devices || []).find((x) => 'btrfs:' + x.mount === g.vol) : null;
+  const asleep = !!(pool?.asleep || disk?.asleep);
+  const box = el('div', 'sp-lane' + (asleep ? ' sp-lane-asleep' : ''));
+  box.dataset.id = g.key;
+  const name = el('button', 'sp-lane-name');
+  name.type = 'button';
+  const cut = g.kind === 'zfs' ? g.title.lastIndexOf('/') : -1;          // too long: its last part stays readable
+  const words = el('span', 'sp-lane-words');
+  if (cut > 0) words.append(el('span', '', g.title.slice(0, cut)));
+  words.append(el('span', '', g.title.slice(Math.max(0, cut))));
+  name.appendChild(words);
+  name.dataset.act = 'head';
+  name.title = `${g.title}\n${T('axis.to_list')}`;
+  name.onclick = () => {
+    grouping = 'dataset';
+    Office.store('snapshot.grouping', grouping);
+    setFolded(g, false);
+    renderList();
+    const head = [...view.list.querySelectorAll('.group')].find((n) => n.dataset.id === g.key)?.querySelector('.group-head');
+    if (!head) return;
+    head.scrollIntoView({ block: 'center' });          /* reveal */ // the lane's dataset in the list
+    head.focus({ preventScroll: true });
+  };
+  const looked = pool ? pool.looked : disk?.scanned;
+  if (asleep) name.appendChild(el('small', '', '💤 ' + (looked ? T('as_of', { when: fmt.relative(looked) }) : T('asleep'))));
+  const track = el('div', 'sp-track');
+  track.setAttribute('role', 'group');
+  track.setAttribute('aria-label', g.title);
+  const cells = axisCells(g.items, a);
+  const marks = cells.map((c) => ({ list: c[1], b: axisMark(c, a) }));
+  marks.forEach((m) => track.appendChild(m.b));
+  const before = cells.length ? null : g.items.find((s) => s.t && dayPos(s.t) < a.from);
+  if (before) {                        // its newest is older than what is shown: said, and the way there
+    const b = el('button', 'sp-before', '‹ ' + fmt.relative(before.t));
+    b.type = 'button';
+    b.dataset.act = 'before';
+    b.title = fmt.date(before.t, true);
+    b.onclick = () => axisMove(axis.zoom, dayPos(before.t));
+    track.appendChild(b);
+  } else if (!g.items.some((s) => s.t)) track.appendChild(el('span', 'sp-before', T('time_unknown')));
+  const fresh = el('span', 'sp-lane-new', typeof vol?.written === 'number' ? T('axis.new', { size: fmt.size(vol.written) }) : '');
+  if (typeof vol?.written === 'number') {
+    fresh.title = T('axis.new_title', { size: fmt.size(vol.written) });
+    fresh.setAttribute('role', 'note');
+    fresh.setAttribute('aria-label', fresh.title);
+  }
+  const slot = el('div', 'sp-slot');
+  box.append(name, track, fresh, slot);
+
+  const focusMark = (m) => { marks.forEach((x) => { x.b.tabIndex = x === m ? 0 : -1; }); };
+  if (marks.length) focusMark(marks[marks.length - 1]);
+  const open = () => marks.find((m) => (axis.many?.key === g.key ? m.list.some((s) => axis.many.ids.includes(s.id)) : m.list.some((s) => s.id === marked.get(g.key))));
+  const paint = () => {
+    const on = slot.hidden ? null : open();
+    marks.forEach((m) => {
+      m.b.classList.toggle('sp-mark-on', m === on);
+      m.b.setAttribute('aria-expanded', String(m === on));
+      m.b.classList.toggle('sp-mark-picked', selection.size > 0 && m.list.some((s) => selection.has(s.id)));
+    });
+  };
+  const close = (e) => {
+    const m = open();
+    if (axis.many?.key === g.key) axis.many = null; else marked.delete(g.key);
+    Office.keepInPlace(track, draw);
+    if (!e.detail) (m ? m.b : name).focus({ preventScroll: true });
+  };
+  const draw = () => {
+    const rows = axis.many?.key === g.key ? g.items.filter((s) => axis.many.ids.includes(s.id) && marks.some((m) => m.list.includes(s))) : [];
+    const s = rows.length || !open() ? null : g.items.find((x) => x.id === marked.get(g.key));      // out of sight with its mark
+    if (rows.length) {
+      const head = el('div', 'sp-panel-head');
+      const x = el('button', 'more', '✕');
+      x.type = 'button';
+      x.dataset.act = 'close';
+      x.setAttribute('aria-label', Office.t('common.close'));
+      x.onclick = close;
+      head.append(el('span', 'mono', `${g.title} · ${T('count', { n: rows.length })}`), x);
+      slot.replaceChildren(head, ...rows.map((r) => buildRow(r)));
+    } else slot.replaceChildren(...(s ? [panelBox(s, close)] : []));
+    slot.hidden = !rows.length && !s;
+    slot.classList.toggle('sp-slot-rows', rows.length > 0);
+    paint();
+  };
+  track.onclick = (e) => {
+    const m = marks.find((x) => x.b === e.target.closest?.('.sp-mark'));
+    if (!m) return;
+    focusMark(m);
+    if (e.shiftKey) { axisPick(g, m.list); return; }
+    axis.from = { key: g.key, lo: m.list[m.list.length - 1].t, hi: m.list[0].t };
+    const was = m === open() && !slot.hidden;
+    const s = m.list[0];
+    if (m.list.length > 1) {
+      const closer = was ? null : axisCloser(m.list);
+      if (closer) { axisMove(closer.zoom, closer.day); return; }
+    }
+    const other = axis.many && axis.many.key !== g.key ? axis.lanes.find((l) => l.key === axis.many.key) : null;      // one number open on the page
+    axis.many = null;
+    marked.delete(g.key);
+    if (!was && m.list.length > 1) axis.many = { key: g.key, ids: m.list.map((x) => x.id) };
+    else if (!was) { opened.delete(s.id); marked.set(g.key, s.id); }
+    Office.keepInPlace(track, () => { draw(); if (other) other.draw(); });
+  };
+  track.addEventListener('focusin', (e) => { const m = marks.find((x) => x.b === e.target); if (m) focusMark(m); });
+  track.onkeydown = (e) => {
+    const at = marks.findIndex((m) => m.b === e.target);
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: marks.length - 1 }[e.key];
+    if (at < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const m = marks[to];
+    if (m) m.b.focus();
+  };
+  axis.lanes.push({ key: g.key, paint, draw });
+  draw();
+  return { box, cells };
+}
+
+/** The time axis: the steps and the arrows, the dates, a lane per group, what the marks mean */
+function axisBox(groups, a = axisSpan()) {
+  axis.span = a;
+  const box = el('div', 'sp-axis' + (a.narrow ? ' sp-axis-narrow' : ''));
+  axis.drawn = `${a.narrow} ${a.cell}`;
+  const tools = el('div', 'sp-axis-tools');
+  tools.dataset.id = 'axis';
+  const button = (cls, text, act, go) => {
+    const b = el('button', cls, text);
+    b.type = 'button';
+    b.dataset.act = act;
+    b.onclick = go;
+    return b;
+  };
+  if (!a.narrow) {
+    const seg = el('div', 'seg');
+    seg.setAttribute('role', 'group');
+    for (const z of ['week', 'month', 'year']) {
+      const b = button('', T('axis.' + z), 'step:' + z, () => axisMove(z));
+      b.setAttribute('aria-pressed', String(z === axis.zoom));
+      seg.appendChild(b);
+    }
+    tools.appendChild(seg);
+  }
+  const step = (n) => () => axisTurn(axis.back + n);
+  const older = button('btn plain small', '‹', 'older', step(a.days));
+  older.title = T('axis.older');
+  older.setAttribute('aria-label', T('axis.older'));
+  older.disabled = !groups.some((g) => g.items.some((s) => s.t && dayPos(s.t) < a.from));
+  const newer = button('btn plain small', '›', 'newer', step(-a.days));
+  newer.title = T('axis.newer');
+  newer.setAttribute('aria-label', T('axis.newer'));
+  newer.disabled = axis.back === 0;
+  const nav = el('span', 'sp-axis-nav');
+  nav.append(older, el('span', 'sp-axis-days', `${fmt.day(dayIso(a.from))} – ${fmt.day(dayIso(a.to - 1))}`), newer);
+  tools.appendChild(nav);
+  box.appendChild(tools);
+
+  box.style.setProperty('--sp-line', `${a.line / a.days * 100}%`);
+  const dates = el('div', 'sp-track sp-dates');
+  dates.setAttribute('aria-hidden', 'true');
+  const day = (opts) => { try { return new Intl.DateTimeFormat(Office.locale || Office.lang, { ...opts, timeZone: 'UTC' }); } catch (e) { return new Intl.DateTimeFormat('en', { ...opts, timeZone: 'UTC' }); } };
+  const [word, date] = [day({ weekday: 'short' }), day({ day: 'numeric', month: 'short' })];
+  const each = a.line * Math.ceil(58 / (a.width * a.line / a.days));          // room for a date: every line, or every other …
+  for (let n = a.to - each; n >= a.from; n -= each) {
+    const at = new Date(n * 864e5);
+    const l = el('span', '', a.line === 1 ? `${word.format(at)} ${at.getUTCDate()}` : date.format(at));
+    l.style.left = `${(n - a.from) / a.days * 100}%`;
+    dates.appendChild(l);
+  }
+  const top = el('div', 'sp-lane sp-lane-dates');
+  top.append(el('span'), dates, el('span'));
+  box.appendChild(top);
+
+  const there = new Set();
+  for (const g of groups) {
+    const lane = axisLane(g, a);
+    box.appendChild(lane.box);
+    for (const [, list] of lane.cells) for (const s of list) there.add((s.holds || []).length ? 'held' : mine(s) ? 'mine' : 'other');
+  }
+  const legend = el('p', 'sp-axis-legend');
+  const say = (icon, text) => { const x = el('span'); x.append(icon, ' ' + text); legend.appendChild(x); };
+  if (there.has('mine')) say(el('span', 'sp-dot'), T('axis.mine'));
+  if (there.has('other')) say(el('span', 'sp-dot sp-dot-other'), T('axis.other'));
+  if (there.has('held')) say(el('span', 'sp-lock', '🔒'), T('held'));
+  if (there.size) { legend.appendChild(el('span', '', T('axis.size'))); box.appendChild(legend); }
+  return box;
+}
+
 // ------------------------------------------------------------------ the panel of one snapshot
 /*
  * Round 3 of her page's concept: a click on a row, or on a mark of the strip, unfolds it. Everything in it is in her
@@ -1584,14 +1940,19 @@ function panelOf(s) {
   const fixed = fixedMounts(s);
   const parts = [[ofText(s), '']];
   if (has(s.refer)) parts.push([fmt.size(s.refer), T('panel.data_hint')]);
-  if (has(s.written)) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
+  if (newThen(s) !== null) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
   if (has(s.used)) parts.push([T('panel.used', { size: fmt.size(s.used) }), T('panel.used_hint') + (s.written > s.used ? '\n' + T('panel.used_less') : '')]);
   if (has(s.overlay)) parts.push([T('overlay') + ' ' + fmt.size(s.overlay), T('overlay_title')]);
 
   const why = [];
-  if (s.docker || s.fs === 'vm' || partnerLocked(s)) { if (!s.unlistable) why.push(whyNot(s)); }      // a gone VM's entry: its chips and the button say it
-  else {
+  if (s.docker || s.fs === 'vm') { if (!s.unlistable) why.push(whyNot(s)); }      // a gone VM's entry: its chips and the button say it
+  else if (partnerLocked(s)) {
+    // a partner's copy: whose it is, then why it stays (the last one, held, mounted) — one that goes says nothing more
+    if (partnerDel(s)) why.push(T('partner.hands_off'));
+    if (whyNot(s)) why.push(whyNot(s));
+  } else {
     if (lane === 'backup') why.push('backup');
+    if (sharedFor(s).length) why.push(T('panel.shared', { names: sharedFor(s).join(', ') }));
     if (usedByBackup(s)) why.push(T('panel.reading'));
     else if (engineStays(s)) why.push(backupRunning() ? T('why.engine_running') : T('panel.newest'));
     if ((s.holds || []).length && !ourHold(s)) why.push(T('held_by', { holds: s.holds.join(', ') }));
@@ -1669,8 +2030,12 @@ function reopen() {
   comeBack = null;
   const s = index.get(was.id);
   if (!s || (was.who && who(s) && who(s) !== was.who)) return;
-  const strip = grouping === 'dataset' && !!was.strip;
-  if (strip) marked.set(was.strip, s.id);
+  const strip = byDataset() && (was.strip || (grouping === 'axis' ? 'vol|' + s.vol : ''));      // the axis has no row to open it in
+  if (strip) {
+    marked.set(strip, s.id);
+    const days = axisSpan();             // on the axis a panel stands with its mark: there
+    if (grouping === 'axis' && s.t && dayPos(s.t) < days.from) axis.back = Math.max(0, days.to + axis.back - Math.ceil(dayPos(s.t) + days.days / 2));
+  }
   else {
     opened.add(s.id);
     makeGroups(filtered()).filter((g) => isFolded(g) && g.items.includes(s)).forEach((g) => setFolded(g, false));
@@ -1797,6 +2162,7 @@ async function saveNote(s, text) {
 function panelMoves(from, to) {
   if (opened.delete(from)) opened.add(to);
   for (const [key, id] of marked) if (id === from) marked.set(key, to);
+  if (axis.many) axis.many.ids = axis.many.ids.map((id) => (id === from ? to : id));
   if (drafts.has(from)) { drafts.set(to, drafts.get(from)); drafts.delete(from); }
 }
 
@@ -1836,6 +2202,11 @@ function buildRow(s) {
   const srcChip = el('span', sourceChip(src), src.label);
   if (src.partner) srcChip.title = T(s.partner.gone ? 'partner.left_title' : 'partner.copy_title', { name: s.partner.name || s.partner.id || '' });
   meta.appendChild(srcChip);
+  if (sharedFor(s).length) {
+    const c = el('span', 'chip outline', T('shared.chip'));       // a partner's next transfer builds on it
+    c.title = T('shared.title', { names: sharedFor(s).join(', ') });
+    meta.appendChild(c);
+  }
   if (s.holds && s.holds.length) {
     const c = el('span', 'chip solid', '🔒 ' + T('held'));
     c.title = 'Hold: ' + s.holds.join(', ');
@@ -1943,7 +2314,14 @@ function rowMenu(s) {
   // look into it mounts the snapshot (and that mount is what a later rename trips over); files come back with Mr. Restori
   if (s.fs === 'btrfs' && s.path) items.push({ text: Office.t('common.copy_path'), act: () => Office.copy(s.path) });
   if (partnerLocked(s)) {
-    items.push({ text: T('partner.hands_off'), disabled: true });       // the door's retention keeps these
+    items.push({ text: T('partner.hands_off'), disabled: true });       // never renamed, held or unmounted by her
+    if (deletable(s)) {
+      items.push({ separator: true });
+      items.push({ text: T('delete') + '…', kind: 'danger', act: () => askDelete([s]), disabled: !on });      // one at a time, its note and tick in the dialog
+    } else if (partnerDel(s) && whyNot(s)) {
+      items.push({ separator: true });
+      items.push({ text: whyNot(s), disabled: true });
+    }
     return items;
   }
   if (filesOf(s)) items.push({ text: T('files_back') + '…', act: () => filesBack(s) });
@@ -1980,8 +2358,9 @@ function rowMenu(s) {
 // ------------------------------------------------------------------ selection
 function selectionChanged() {
   if (!view) return;
-  const vis = filtered().filter(bulkable);
+  const vis = onPage(filtered()).filter(bulkable);
   const n = selection.size;
+  view.all.title = grouping === 'axis' ? T('axis.all_title') : '';
   view.allLabel.textContent = n === 0 ? Office.t('common.all') : T('selected', { n });
   view.allBox.disabled = !vis.length;
   view.allBox.checked = vis.length > 0 && vis.every((s) => selection.has(s.id));
@@ -1991,6 +2370,7 @@ function selectionChanged() {
     r.cb.checked = inside > 0 && inside === r.removable.length;
     r.cb.indeterminate = inside > 0 && inside < r.removable.length;
   }
+  axis.lanes.forEach((l) => l.paint());
   clearTimeout(estimateTimer);
   if (!n) { Office.selbar(null); return; }
   const bar = Office.selbar({
@@ -2184,9 +2564,38 @@ async function askDelete(picked) {
   reclaim.append(el('span', '', T('delete.estimating')));
   box.appendChild(reclaim);
 
-  if (!bulk) {
+  // a partner's copy: its note and a tick; the one a partner's next transfer builds on: what follows — both say so to the agent (partner_ok)
+  let partnerBox = null;
+  let partnerOk = false;
+  if (!bulk && partnerLocked(list[0])) {
+    const name = list[0].partner.name || list[0].partner.id || '';
+    const c = el('div', 'callout warn');
+    c.appendChild(el('p', '', T('delete.partner_line', { name }) + (list[0].src && list[0].src.newest ? ' ' + T('delete.partner_newest', { name }) : '')));
+    partnerBox = check(T('delete.partner_tick'));
+    c.appendChild(partnerBox.label);
+    box.appendChild(c);
+    partnerOk = true;
+  } else if (!bulk) {
     // whose it is, said once and plainly — her own need no line
     const lane = laneOf(list[0]);
+    const shared = sharedFor(list[0]);
+    if (shared.length) {
+      // asked of this server alone (the engine's bookmark of it): never of the partner, never of a sleeping pool
+      const j = await Office.api.post(`${ID}.base`, { id: list[0].id, seen: seen(list) });
+      const said = new Map(((j.ok && j.partners) || []).map((x) => [x.name, x.bookmark]));
+      // with the bookmark nothing follows for that partner: a plain line. Red only for «everything anew» and «not checked»
+      const calm = [];
+      const warn = el('div', 'callout warn');
+      shared.forEach((name) => {
+        const mark = said.has(name) ? said.get(name) : null;
+        const text = T('delete.shared_line', { name }) + ' ' + T(mark === true ? 'delete.shared_mark' : mark === false ? 'delete.shared_anew' : 'delete.shared_unknown');
+        if (mark === true) calm.push(el('p', 'callout', text));
+        else warn.appendChild(el('p', '', text));
+      });
+      if (warn.firstChild) box.appendChild(warn);
+      calm.forEach((c) => box.appendChild(c));
+      partnerOk = true;
+    }
     if (lane === 'backup') box.appendChild(el('p', 'callout warn', T('delete.backup_line')));
     else if (lane === 'tool') box.appendChild(el('p', 'callout warn', T('delete.tool_line', { tool: source(list[0]).label })));
     else if (lane !== 'hers') box.appendChild(el('p', 'callout warn', T('delete.unknown_line')));
@@ -2219,7 +2628,7 @@ async function askDelete(picked) {
     box.appendChild(c);
   }
   const chosen = () => (wakeBox && wakeBox.input.checked ? list : list.filter((s) => !s.asleep));
-  box.appendChild(el('p', 'callout', T('delete.note')));
+  if (!partnerBox) box.appendChild(el('p', 'callout', T('delete.note')));      // a partner's copy: its own line says what goes, for good
 
   const label = () => { const k = chosen().length; return mounted.length ? T('delete.unmount_and_delete', { n: k }) : T('delete.confirm', { n: k }); };
   const d = Office.dialog({
@@ -2234,17 +2643,18 @@ async function askDelete(picked) {
           const wake = !!(wakeBox && wakeBox.input.checked);
           // several: the job — an agent that doesn't know it yet (its state carries no `bulk`) deletes them as before
           if (bulk && state && state.bulk !== undefined) bulkStart(l, wake);
-          else remove(l.map((s) => s.id), mounted.length > 0, wake, false, seen(l));
+          else remove(l.map((s) => s.id), mounted.length > 0, wake, false, seen(l), partnerOk);
           return true;
         } },
     ],
   });
   d.buttons[0].focus();   // safe default: Enter cancels
-  const usable = () => chosen().length > 0 && !(bulk && chosen().length > BULK_MAX);
+  const usable = () => chosen().length > 0 && !(bulk && chosen().length > BULK_MAX) && (!partnerBox || partnerBox.input.checked);
   d.buttons[1].disabled = !usable();
   if (wakeBox) {
     wakeBox.input.onchange = () => { d.buttons[1].textContent = label(); d.buttons[1].disabled = !usable(); };
   }
+  if (partnerBox) partnerBox.input.onchange = () => { d.buttons[1].disabled = !usable(); };
 
   estimate(list.map((s) => s.id)).then((j) => {
     reclaim.innerHTML = '';
@@ -2333,11 +2743,13 @@ function renderBulk() {
   view.bulk.appendChild(c);
 }
 
-async function remove(ids, unmount, wake, free, shown) {
+async function remove(ids, unmount, wake, free, shown, partnerOk) {
   setBusy(true);
   Office.toast(T('deleting', { n: ids.length }));
   // free: the automounts ZFS can't drop itself (inside a container or process, or one it called busy) are unmounted first
-  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`, { ids, wake: !!wake, seen: shown, ...(free ? {} : { unmount: !!unmount }) });
+  // partner_ok: the dialog showed a partner's copy with its tick, or what follows for a partner's next transfer
+  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`,
+    { ids, wake: !!wake, seen: shown, ...(free ? {} : { unmount: !!unmount }), ...(partnerOk && !free ? { partner_ok: true } : {}) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   (j.deleted || []).forEach((id) => selection.delete(id));
@@ -3046,7 +3458,8 @@ Office.placesFrom(ID, (s) => {
 });
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, panelOf, panelBox, filesOf, filesBack, remembered, buildRow, timeline, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
+  globalThis.OFFICE_DESK_TESTS.snapshot = { setState, poolSplit, splitLines, source, sourceByName, laneOf, deletable, bulkable, rowMenu, panelOf, panelBox, filesOf, filesBack, remembered, buildRow, timeline, axis, axisSpan, axisCells, axisBox, axisPick, makeGroups,
+    selected: () => [...selection], setGrouping: (g) => { grouping = g; }, sizeKnown, sw, build, render, hiddenCounts, filtered, listed, snapsCard, plansSchedule, bubbleText, planRow,
     setView: (v) => { view = v; }, view: () => view, pickPending, poolFilter, diskCards,
     coverText, coverOn, coverSection, coverMark, coverTitle, coverCard, coverHowParts, coverHolders, coverGaps, coverView, presetName };
 }

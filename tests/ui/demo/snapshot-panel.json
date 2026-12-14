@@ -704,7 +704,10 @@
     "mounts": [],
     "src": {
      "lane": "backup",
-     "by": "backup"
+     "by": "backup",
+     "shared": [
+      "Grosseltern"
+     ]
     }
    },
    {
@@ -861,7 +864,8 @@
     "mounts": [],
     "src": {
      "lane": "partner",
-     "by": "partner"
+     "by": "partner",
+     "del": "ok"
     }
    },
    {
@@ -889,7 +893,39 @@
     "mounts": [],
     "src": {
      "lane": "partner",
-     "by": "partner"
+     "by": "partner",
+     "del": "ok",
+     "newest": true
+    }
+   },
+   {
+    "id": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern@uso-backup-20261008-1544",
+    "fs": "zfs",
+    "pool": "daten",
+    "vol": "zfs:daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern",
+    "ds": "daten/UnraidSecretaryOffice-partners/2ec7accd/share-Fotos-Grosseltern",
+    "name": "uso-backup-20261008-1544",
+    "t": 1797082828,
+    "used": 0,
+    "refer": 48318382080,
+    "written": 48318382080,
+    "holds": [],
+    "clones": [],
+    "guid": "9000000000000000777",
+    "path": null,
+    "docker": false,
+    "partner": {
+     "id": "2ec7accd",
+     "name": "Grosseltern",
+     "gone": false,
+     "place": false
+    },
+    "mounts": [],
+    "src": {
+     "lane": "partner",
+     "by": "partner",
+     "del": "last",
+     "newest": true
     }
    },
    {

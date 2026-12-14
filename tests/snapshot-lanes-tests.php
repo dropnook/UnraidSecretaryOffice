@@ -41,18 +41,31 @@ function snapLanesFixture(string $tag): array
         chmod("$tmp/$name", 0755);
         return "$tmp/$name";
     };
-    $keys = ['snapshotHost', 'disksIni', 'snapshotPartnerPairs', 'snapshotRecordFile', 'snapPlanFile', 'snapshotEngine', 'snapshotBulkLaunch', 'snapshot'];
+    $keys = ['snapshotHost', 'disksIni', 'snapshotPartnerPairs', 'snapshotPartnerTickets', 'snapshotRecordFile', 'snapPlanFile', 'snapshotEngine', 'snapshotBulkLaunch', 'snapshot'];
     $before = [];
     foreach ($keys as $k) {
         $before[$k] = array_key_exists($k, $GLOBALS) ? [$GLOBALS[$k]] : null;
     }
     $GLOBALS['snapshotHost'] = [
         'zfs' => $stand('zfs', '$rows = array_values(array_filter(file("$d/snaps.txt", FILE_IGNORE_NEW_LINES)));
-if ($a[0] === "list") {
+if ($a[0] === "list" && !in_array("bookmark", $a, true)) {
     if (in_array("filesystem,volume", $a, true)) { echo file_get_contents("$d/zfs-ds.txt"); exit(0); }
     foreach ($rows as $r) { [$n, $g, $c] = explode("\t", $r); echo "$n\t$g\t$c\t10\t400\t5\t0\t-\n"; }
     exit(0);
 }
+// props.json {"<dataset>": {"<property>": "<value>"}}: asked with -o property,value,source (a partner copy before its newest goes)
+if ($a[0] === "get" && in_array("property,value,source", $a, true)) {
+    $p = json_decode((string) @file_get_contents("$d/props.json"), true) ?: [];
+    foreach (explode(",", $a[count($a) - 2]) as $k) { echo "$k\t" . ($p[end($a)][$k] ?? "-") . "\t-\n"; }
+    exit(0);
+}
+if ($a[0] === "get" && is_file("$d/props.json") && str_starts_with($a[count($a) - 2], "written@")) {
+    echo ((json_decode((string) file_get_contents("$d/props.json"), true) ?: [])[end($a)][$a[count($a) - 2]] ?? "-") . "\n";
+    exit(0);
+}
+if ($a[0] === "list" && in_array("bookmark", $a, true)) { echo (string) @file_get_contents("$d/bookmarks.txt"); exit(0); }
+if ($a[0] === "rollback" && is_file("$d/rollback.fail")) { fwrite(STDERR, "cannot rollback: dataset is busy\n"); exit(1); }
+if ($a[0] === "get") { echo is_file("$d/get.txt") ? file_get_contents("$d/get.txt") : "-\n"; exit(0); }      // one value, as the test says (a token, a guid)
 if ($a[0] === "destroy") {
     [$ds, $list] = explode("@", $a[1], 2);
     $names = explode(",", $list);
@@ -69,6 +82,7 @@ if ($a[0] === "destroy") {
     if ($bad) { exit(1); }
     $keep = array_filter($rows, fn ($r) => !in_array(explode("\t", $r)[0], array_map(fn ($n) => "$ds@$n", $names), true));
     file_put_contents("$d/snaps.txt", $keep ? implode("\n", $keep) . "\n" : "");
+    if (is_file("$d/made.txt")) { file_put_contents("$d/snaps.txt", file_get_contents("$d/made.txt"), FILE_APPEND); unlink("$d/made.txt"); }      // another tool\'s snapshot, made right then
 }
 exit(0);'),
         'zpool' => $stand('zpool', 'echo file_get_contents("$d/zpool.txt");'),
@@ -630,6 +644,14 @@ function testSnapshotBulkJob(): void
         $b = snapshotBulkPublic();
         same('bulk: killed halfway — «interrupted» with how far it had got, no longer at work; a new job may start, the result may be put away',
             ['interrupted', false, 1, count($rest)], [$b['state'], $b['running'], $b['done'], $b['total']]);
+        // … and atd starts it anew (the server is up again): the page has said «what it didn't reach stays» — nothing goes any more
+        $fx['calls']();
+        $left = count($fx['names']());
+        $was = (string) file_get_contents(snapshotBulkFile());
+        $GLOBALS['snapshot'] = null;
+        snapshotBulkJob(['hired' => fn (): bool => true, 'array' => fn (): bool => true]);
+        same('bulk: a job killed while running and started anew ends there — nothing more deleted, its file as it was, still «interrupted»',
+            [[], $left, true, 'interrupted'], [$fx['calls'](), count($fx['names']()), (string) file_get_contents(snapshotBulkFile()) === $was, snapshotBulkPublic()['state'] ?? null]);
         same('bulk: … put away', null, snapshotBulkClear()['state']['bulk']);
 
         // review round 2, finding 8: started too late — her page has said «interrupted, what it didn't reach stays» since:
@@ -674,7 +696,9 @@ function testSnapshotBulkJob(): void
         $after = (array) json_decode((string) file_get_contents(snapshotBulkFile()), true);
         same('bulk: she is let go — the job ends at once: nothing destroyed, nothing more than «running» written', [[], 'running', 0],
             [$fx['calls'](), $after['state'] ?? null, $after['done'] ?? null]);
-        // … let go during a piece: that piece is done, nothing written after it
+        // … let go during a piece (a job of its own: the one above is never taken up again): that piece is done, nothing written after it
+        $try($rest);
+        $fx['calls']();
         $asked = 0;
         $GLOBALS['snapshot'] = null;
         snapshotBulkJob(['hired' => function () use (&$asked): bool {

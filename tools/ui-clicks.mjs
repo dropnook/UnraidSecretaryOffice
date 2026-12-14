@@ -2438,6 +2438,343 @@ async function snapPanel(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// ------------------------------------------------------------------ her list on a time axis (round 6 of her page, 2026-12-13)
+// The fourth grouping: opening it, its steps, its arrows and a mark ask the server nothing; a dot's panel stands under its
+// lane and goes out of sight with it; the keyboard (arrows, Enter, Shift+Enter) and what Shift+click selects - hers alone;
+// a pool's tile filters it; no sideways scroll. And 2,000 snapshots on a phone four times slower than this Mac: < 200 ms.
+async function snapAxis(browser) {
+  const res = { route: 'snap axis', theme: 'both', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const state = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-axis.json'), 'utf8'));
+  // always at ten in the evening: the axis counts in days, the demo's times move with the clock (a run over midnight was red)
+  const ahead = new Date().setHours(22, 0, 0, 0) - Date.now();
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-axis' }, ahead });
+  const evening = (ms) => { const D = Date; globalThis.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + ms); } static now() { return D.now() + ms; } }; };
+  const lane = (ds) => `.sp-lane[data-id="vol|zfs:${ds}"]`;
+  try {
+    for (const theme of ['dark', 'light']) {
+      for (const width of [1440, 375]) {
+        const at = `${theme} ${width}`;
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+        await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); localStorage.setItem('office.snapshot.backup', '1'); } catch (e) { /* none */ } }, theme);
+        await ctx.addInitScript(evening, ahead);
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+        page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+        const asked = [];
+        page.on('request', (r) => { if (r.url().includes('api.php')) asked.push(r.method() === 'POST' ? `POST ${(r.postData() || '').slice(0, 80)}` : r.url().split('?')[1]); });
+        await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+        await page.waitForSelector('.group', { timeout: 15000 });
+        await page.waitForTimeout(800);
+        const look = (ds) => page.evaluate((q) => {
+          const l = document.querySelector(q);
+          return { lanes: document.querySelectorAll('.sp-lane[data-id]').length, marks: l ? l.querySelectorAll('.sp-mark').length : -1, on: l ? l.querySelectorAll('.sp-mark-on').length : -1, panel: !!(l && l.querySelector('.sp-slot:not([hidden]) .sp-panel')),
+            chips: [...document.querySelectorAll('#sso .section-all')].filter((x) => x.offsetWidth).length, fresh: l?.querySelector('.sp-lane-new')?.title || '',
+            steps: document.querySelectorAll('[data-act^="step:"]').length, wide: document.documentElement.scrollWidth > window.innerWidth + 1, picked: document.querySelector('.check-all span').textContent,
+            all: [...document.querySelectorAll('.sp-lane[data-id]')].map((x) => x.dataset.id) };
+        }, lane(ds));
+        const want = (ok, what, v) => { res.tested++; if (!ok) fail(`${at}: ${what} (${JSON.stringify({ ...v, all: undefined })})`); };
+        asked.length = 0;
+        await page.click('.seg button[data-g="axis"]');
+        const app = 'cache/appdata';
+        let v = await look(app);
+        want(v.lanes > 8 && v.marks === 14 && !v.wide && v.steps === (width > 820 ? 3 : 0), 'the time axis: a lane per dataset, a mark per day, no sideways scroll', v);
+        want(v.chips === (width > 820 ? 0 : 1), 'the section\'s head: «All» not once on a phone, or there on a desktop', v);
+        want(v.fresh.endsWith('new since the last snapshot'), 'what is new in a lane doesn\'t say since when', v);
+        await page.locator(`${lane('cache/domains')} .sp-mark`).last().click();
+        v = await look('cache/domains');
+        want(v.panel && v.on === 1 && !v.wide, 'a click on a dot doesn\'t open its panel under the lane', v);
+        await page.click('[data-act="older"]');
+        const gone = await look('cache/domains');
+        want(!gone.panel && !gone.wide, 'an arrow: the panel stays though its mark is out of sight', gone);
+        await page.click('[data-act="newer"]');
+        v = await look('cache/domains');
+        want(v.panel && v.on === 1, '… and isn\'t there again once its mark is', v);
+        if (width > 820) for (const z of ['year', 'week', 'month']) {
+          await page.click(`[data-act="step:${z}"]`);
+          v = await look(app);
+          want(v.marks > 0 && !v.wide, `${z}: no marks, or the page scrolls sideways`, v);
+        }
+        // the keyboard: one stop per lane, the arrows inside it, Enter opens, the desk drawn anew keeps it there
+        await page.evaluate((q) => document.querySelector(`${q} .sp-mark[tabindex="0"]`).focus(), lane('cache/appdata/nextcloud'));
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('Enter');
+        const stand = () => page.evaluate((q) => { const m = [...document.querySelectorAll(`${q} .sp-mark`)]; return { n: m.length, at: m.indexOf(document.activeElement), stops: m.filter((x) => x.tabIndex === 0).length, open: m.findIndex((x) => x.classList.contains('sp-mark-on')) }; }, lane('cache/appdata/nextcloud'));
+        let k = await stand();
+        want(k.at === k.n - 3 && k.open === k.at && k.stops === 1, 'the arrows and Enter: not on the third newest, or it isn\'t open', k);
+        await page.waitForTimeout(400);
+        res.tested++;
+        if (asked.length) fail(`${at}: the time axis asked the server: ${asked.join(' · ')}`);
+        await page.evaluate(() => Office.desks.get('snapshot').poll());
+        await page.waitForTimeout(250);
+        k = await stand();
+        want(k.at === k.n - 3 && k.open === k.at, 'the desk drew itself anew: the keyboard or the open mark is lost', k);
+        // Shift+Enter from that mark to the newest: three of hers
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Shift+Enter');
+        v = await look(app);
+        want(v.picked.startsWith('3 '), 'Shift+Enter from the open mark to the newest doesn\'t select three', v);
+        await page.keyboard.press('Shift+Enter');
+        // Shift+click over a lane with Mr. Backupsy's in it: hers alone
+        const fotos = page.locator(`${lane('daten/Familienfotos')} .sp-mark`);
+        await fotos.last().click({ modifiers: ['Shift'] });
+        await fotos.nth(-5).click({ modifiers: ['Shift'] });
+        v = await look(app);
+        const hers = await page.evaluate(() => document.querySelectorAll('.sp-mark-picked').length);
+        want(v.picked.startsWith('5 ') && hers === 5, `Shift+click over five days with Mr. Backupsy's in them: not just her five (${hers} marks)`, v);
+        await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Clear')?.click());
+        // only what is drawn is ever selected: «All», then another step, an arrow, a narrower window (review of round 6, F2)
+        const sel = () => page.evaluate(() => {
+          const n = (s) => Number(/^\d+/.exec(s || '')?.[0] || 0);
+          const bar = document.querySelector('.selbar, #sso-selbar');
+          return { picked: n(document.querySelector('.check-all span').textContent), bar: bar && bar.offsetHeight ? n(bar.textContent.trim()) : 0, title: document.querySelector('.check-all').title,
+            marks: [...document.querySelectorAll('.sp-mark-picked')].reduce((sum, m) => sum + (Number(m.querySelector('.sp-n')?.textContent) || 1), 0) };
+        });
+        const seen = (s) => s.picked === s.bar && s.picked <= s.marks;
+        await page.click('.check-all input');
+        let s = await sel();
+        want(s.picked > 5 && seen(s) && s.title === 'All in the time shown', '«All» on the time axis selects more than it shows, or doesn\'t say so', s);
+        const full = s.picked;
+        if (width > 820) {
+          await page.click('[data-act="step:week"]');
+          s = await sel();
+          want(s.picked > 0 && s.picked < full && seen(s), 'a closer step leaves selected what isn\'t drawn any more', s);
+          await page.click('[data-act="step:month"]');
+          await page.click('.check-all input');
+          await page.setViewportSize({ width: 375, height: 900 });
+          await page.waitForTimeout(400);
+          s = await sel();
+          want(s.picked > 0 && s.picked < full && seen(s), 'a narrower window leaves selected what isn\'t drawn any more', s);
+          await page.setViewportSize({ width, height: 900 });
+          await page.waitForTimeout(400);
+        }
+        await page.click('[data-act="older"]');
+        s = await sel();
+        want(s.picked === 0 && s.bar === 0, 'an arrow leaves selected what isn\'t drawn any more', s);
+        await page.click('[data-act="newer"]');
+        // in a list it stays as it was: all of it, and the axis then drops what it doesn't show
+        await page.click('.seg button[data-g="time"]');
+        await page.click('.check-all input');
+        s = await sel();
+        want(s.picked > full && s.bar === s.picked && s.title === '', '«All» in a list isn\'t the whole list any more', s);
+        await page.click('.seg button[data-g="axis"]');
+        s = await sel();
+        want(s.picked === full && seen(s), 'from a list to the axis: selected isn\'t just what it shows', s);
+        await page.click('.check-all input');
+        s = await sel();
+        want(s.picked === 0, '«All» once more doesn\'t clear it', s);
+        // a pool's tile
+        await page.evaluate(() => [...document.querySelectorAll('.sp-tiles .card')].find((c) => c.querySelector('.card-name')?.textContent.startsWith('cache')).click());
+        await page.waitForTimeout(300);
+        v = await look(app);
+        want(v.all.length > 2 && v.all.every((x) => x.startsWith('vol|zfs:cache')), `the pool's tile doesn't filter the lanes (${v.all.join(', ')})`, v);
+        // the lane's name: the list by dataset, there
+        await page.click(`${lane(app)} .sp-lane-name`);
+        await page.waitForTimeout(200);
+        const list = await page.evaluate(() => ({ pressed: document.querySelector('.seg button[data-g="dataset"]').getAttribute('aria-pressed'), at: document.activeElement?.closest('.group')?.dataset.id }));
+        want(list.pressed === 'true' && list.at === `vol|zfs:${app}`, 'the lane\'s name doesn\'t lead to its dataset in the list', list);
+        for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+        await ctx.close();
+      }
+    }
+    // 2,000 of them in 60 datasets, on a slow phone
+    const many = JSON.parse(JSON.stringify(state));
+    const one = many.zfs.snapshots.find((s) => s.ds === 'cache/appdata' && s.src.lane === 'hers');
+    const vol = many.zfs.volumes.find((x) => x.name === 'cache/appdata');
+    many.zfs.volumes = Array.from({ length: 60 }, (_, i) => ({ ...vol, id: `zfs:cache/d${i}`, name: `cache/d${i}` }));
+    many.zfs.snapshots = Array.from({ length: 2000 }, (_, i) => ({ ...one, id: `zfs:cache/d${i % 60}@s${i}`, vol: `zfs:cache/d${i % 60}`, ds: `cache/d${i % 60}`, name: `s${i}`, guid: String(i + 1), t: many.time - Math.floor(i / 60) * 43200 - i }));
+    h.setState('snapshot', many);
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: 'en-US' });
+    await ctx.addInitScript(evening, ahead);
+    const page = await ctx.newPage();
+    await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+    await page.waitForSelector('.group', { timeout: 15000 });
+    await page.waitForTimeout(800);
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    const took = [];
+    let lanes = 0;
+    for (let i = 0; i < 4; i++) {
+      const r = await page.evaluate(() => {
+        const b = document.querySelector('.seg button[data-g="axis"]');
+        const from = performance.now();
+        b.click();
+        const height = document.body.offsetHeight;          // laid out, too
+        return { ms: Math.round(performance.now() - from), lanes: document.querySelectorAll('.sp-lane[data-id]').length, height };
+      });
+      took.push(r.ms);
+      lanes = r.lanes;
+      await page.waitForTimeout(100);
+    }
+    res.tested++;
+    if (opt.verbose) console.log(`snap axis: 2,000 snapshots in ${took.join(', ')} ms`);
+    if (lanes < 60 || Math.min(...took) >= 200) fail(`2,000 snapshots on a slow phone: ${lanes} lanes in ${took.join(', ')} ms`);
+    await ctx.close();
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
+// ------------------------------------------------------------------ a partner's copies and a partner's base (2026-12-14)
+// Ms. Snapshotini's page: a partner's copy goes one at a time — never a tick box, «Delete…» with its note and a tick that
+// arms the button, the request says partner_ok; the last one of a dataset offers no «Delete». The one of Mr. Backupsy's
+// a partner's next transfer builds on: its chip and its line, the dialog asks the agent what follows and says it.
+async function snapPartner(browser) {
+  const res = { route: 'snap partner', theme: 'both', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const state = () => JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'snapshot-panel.json'), 'utf8'));
+  const list = state().zfs.snapshots;
+  const copy = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'ok' && !s.src.newest);
+  const newest = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'ok' && s.src.newest);
+  const last = list.find((s) => s.src && s.src.lane === 'partner' && s.src.del === 'last');
+  const base = list.find((s) => s.src && s.src.lane === 'backup' && (s.src.shared || []).length);
+  const h = await startHarness({ demo: true, alias: { snapshot: 'snapshot-panel' } });
+  let mark = true;
+  h.setPost('snapshot.base', () => ({ partners: [{ name: base.src.shared[0], bookmark: mark }] }));
+  h.setPost('snapshot.estimate', () => ({ bytes: 3000000, unknown: 0, failed: 0, asleep: 0 }));
+  h.setPost('snapshot.delete', (j) => {
+    const st = state();
+    st.zfs.snapshots = st.zfs.snapshots.filter((s) => !j.ids.includes(s.id));
+    return { deleted: j.ids, failures: [], state: st };
+  });
+  const said = (a) => h.posts.filter((x) => x.action === a).map((x) => x.data);
+  try {
+    if (!copy || !newest || !last || !base) throw new Error('the demo state has no partner copy that goes, no newest, no last one or no base');
+    for (const [theme, width] of [['dark', 1440], ['light', 375]]) {
+      const at = `${theme} ${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 160)); });
+      const open = async (s) => {
+        await page.goto('about:blank');             // a dialog left open goes with it
+        await page.goto(`${h.url}#/snapshot/snapshots`, { waitUntil: 'load' });
+        await page.waitForSelector('.row[data-id]', { timeout: 15000 });
+        await page.waitForTimeout(500);
+        const sel = `.row[data-id="${s.id}"]`;
+        // a partner's copies and Mr. Backupsy's are hidden until their switch is on
+        for (const text of ['Partner copies', "Mr. Backupsy's snapshots"]) {
+          if (await page.$(sel)) break;
+          await page.click(`label:has-text("${text}") input`, { timeout: 5000 });
+          await page.waitForTimeout(300);
+        }
+        await page.waitForSelector(sel, { timeout: 5000 });
+        if (!(await page.$(`${sel} .sp-panel`))) await page.click(`${sel} .row-name`);
+        await page.waitForSelector(`${sel} .sp-panel`, { timeout: 5000 });
+        return sel;
+      };
+      const panel = (sel) => page.evaluate((q) => {
+        const r = document.querySelector(q);
+        return { acts: [...r.querySelectorAll('.sp-panel-acts button')].map((b) => b.dataset.act).join(), text: r.querySelector('.sp-panel').textContent,
+          tick: r.querySelector('input[data-act="pick"]').disabled, chips: [...r.querySelectorAll('.row-meta .chip')].map((c) => c.textContent).join('|') };
+      }, sel);
+      const dialog = () => page.evaluate(() => ({ text: document.querySelector('#sso-dialog-body').textContent,
+        red: [...document.querySelectorAll('#sso-dialog-body .callout.warn')].map((c) => c.textContent).join(' | '),
+        armed: !document.querySelector('#sso-dialog-foot button.danger').disabled, tick: !!document.querySelector('#sso-dialog-body .callout.warn input[type=checkbox]'),
+        wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
+
+      // ---- a partner's copy that goes: no tick box, «Delete» in its panel, the note, the tick arms the button
+      for (const s of [copy, newest]) {
+        h.posts.length = 0;
+        const sel = await open(s);
+        const p = await panel(sel);
+        res.tested++;
+        if (p.acts !== 'delete' || !p.tick) fail(`${at}: a partner's copy that goes doesn't offer exactly «Delete», or it can be ticked (${JSON.stringify(p)})`);
+        if (!p.text.includes("A partner's copy — not renamed or held here")) fail(`${at}: its panel doesn't say whose it is (${p.text.slice(0, 200)})`);
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-body .callout.warn input[type=checkbox]', { timeout: 5000 });
+        let d = await dialog();
+        res.tested++;
+        if (d.armed) fail(`${at}: «Delete» is armed before the tick`);
+        if (!d.text.includes(`A copy of partner ${s.partner.name}. This state is then gone from its copy here, for good.`)) fail(`${at}: the dialog doesn't say what goes (${d.text.slice(0, 300)})`);
+        if (d.text.includes('It is the newest') !== (s === newest)) fail(`${at}: «it is the newest» said for the wrong one (${s.name})`);
+        // both things that can follow, as they are: larger — or whole anew with this copy put aside (which of them depends on what the sender still has)
+        if (s === newest && !d.text.includes(`${s.partner.name}'s next transfer will be larger — or comes whole anew if the snapshot before it is gone there; this copy is then put aside and takes space as well.`)) {
+          fail(`${at}: the newest one's dialog doesn't say both things that can follow (${d.text.slice(0, 400)})`);
+        }
+        if (d.text.includes('The files in the running system')) fail(`${at}: the dialog speaks of a running system's files for a partner's copy`);
+        if (d.wide) fail(`${at}: the page scrolls sideways under the dialog`);
+        await page.click('#sso-dialog-body .callout.warn input[type=checkbox]');
+        d = await dialog();
+        if (!d.armed) fail(`${at}: the tick doesn't arm «Delete»`);
+        await page.click('#sso-dialog-foot button.danger');
+        await page.waitForTimeout(500);
+        const sent = said('snapshot.delete');
+        res.tested++;
+        if (sent.length !== 1 || JSON.stringify(sent[0].ids) !== JSON.stringify([s.id]) || sent[0].partner_ok !== true || sent[0].seen[s.id] !== s.guid || sent[0].unmount !== false) {
+          fail(`${at}: not exactly this one with partner_ok and its guid was asked to go (${JSON.stringify(sent)})`);
+        }
+        if (await page.$(sel)) fail(`${at}: the deleted copy is still listed`);
+      }
+      // ---- the last one of its dataset: no «Delete», the panel says why, no tick box
+      {
+        const sel = await open(last);
+        const p = await panel(sel);
+        res.tested++;
+        if (p.acts !== '' || !p.tick || !p.text.includes(`The last snapshot of this copy of partner ${last.partner.name} — it stays`)) fail(`${at}: the last one of a partner's copy is offered or not explained (${JSON.stringify(p)})`);
+      }
+      // ---- the one a partner builds on: chip, line, the dialog asks and says what follows — with and without the bookmark
+      for (const m of [true, false, null]) {
+        mark = m;
+        h.posts.length = 0;
+        const sel = await open(base);
+        const p = await panel(sel);
+        res.tested++;
+        if (!p.chips.includes("partner's base") || !p.text.includes(`The next transfer to ${base.src.shared[0]} builds on this one`) || !p.tick || !p.acts.split(',').includes('delete')) {
+          fail(`${at}: the one a partner builds on isn't marked, can be ticked or has no «Delete» (${JSON.stringify(p)})`);
+        }
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-foot button.danger', { timeout: 5000 });
+        await page.waitForTimeout(300);
+        const d = await dialog();
+        const want = m === true ? 'A ZFS bookmark of it stays: the transfer goes on without it.' : m === false ? 'Without it the next transfer sends everything anew.' : "Whether it goes on without it wasn't checked right now.";
+        res.tested++;
+        if (!d.text.includes(`The next transfer to ${base.src.shared[0]} builds on this snapshot. ${want}`)) fail(`${at}: bookmark ${m}: the dialog doesn't say what follows (${d.text.slice(0, 400)})`);
+        if (d.tick || !d.armed) fail(`${at}: the one a partner builds on needs no tick — the note and «Delete» (${JSON.stringify(d)})`);
+        // with the bookmark nothing follows: a plain line. Red only for «everything anew» and «not checked»
+        if (d.red.includes('The next transfer to') !== (m !== true)) fail(`${at}: bookmark ${m}: the line about the partner's transfer is ${m === true ? 'red although nothing follows' : 'not red'} (${d.red.slice(0, 300)})`);
+        if (JSON.stringify(said('snapshot.base').map((x) => [x.id, x.seen])) !== JSON.stringify([[base.id, { [base.id]: base.guid }]])) fail(`${at}: what follows wasn't asked of exactly this snapshot (${JSON.stringify(said('snapshot.base'))})`);
+        if (m === true) {
+          await page.click('#sso-dialog-foot button.danger');
+          await page.waitForTimeout(500);
+          const sent = said('snapshot.delete');
+          if (sent.length !== 1 || JSON.stringify(sent[0].ids) !== JSON.stringify([base.id]) || sent[0].partner_ok !== true) fail(`${at}: the base wasn't asked to go alone with partner_ok (${JSON.stringify(sent)})`);
+        }
+      }
+      // ---- one of her own says nothing of partners
+      {
+        h.posts.length = 0;
+        const own = list.find((s) => s.src && s.src.by === 'made' && !s.mounts.length && s.ds.includes('/'));
+        const sel = await open(own);
+        await page.click(`${sel} .sp-panel [data-act="delete"]`);
+        await page.waitForSelector('#sso-dialog-foot button.danger', { timeout: 5000 });
+        await page.click('#sso-dialog-foot button.danger');
+        await page.waitForTimeout(400);
+        const sent = said('snapshot.delete');
+        res.tested++;
+        if (sent.length !== 1 || 'partner_ok' in sent[0] || said('snapshot.base').length) fail(`${at}: one of her own is sent with partner_ok or asks for a base (${JSON.stringify(sent)})`);
+      }
+      if (errors.length) fail(`${at}: ${errors.join(' · ')}`);
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ single files out of a ZFS snapshot (2026-12-13)
 // Ms. Snapshotini's panel → Mr. Restori's browser on exactly that snapshot: he asks before he looks; every folder and the
 // pick carry the snapshot's name and guid (and a root dataset's plain folder, asked for first). He isn't hired: to the Team
@@ -3254,7 +3591,9 @@ if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await 
 if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbWizard(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await busyMark(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPanel(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapAxis(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapFiles(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPartner(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
@@ -3269,7 +3608,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap files': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 

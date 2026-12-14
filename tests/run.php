@@ -11278,7 +11278,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.95'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.96'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12357,7 +12357,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.95'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.96'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12467,7 +12467,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.95', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.96', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -14624,9 +14624,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.95 everywhere it is named', ['2.95', '2.95', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.95"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.95** –')]);
+    same('data trust: the engine\'s version 2.96 everywhere it is named', ['2.96', '2.96', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.96"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.96** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16016,14 +16016,19 @@ case "$1" in
     if [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"
     elif [[ "$*" == *'-t bookmark'* ]]; then grep -qxF -- "${@: -1}" "$FAKE/bookmarks.txt" 2>/dev/null && echo "${@: -1}" || exit 1
     elif [[ "$*" == *'-t snapshot'* ]]; then
-      if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"; else cat "$FAKE/snaps.txt"; fi
+      if [[ "$*" == *'-o name,guid -t snapshot -d 1'* && -e "$FAKE/token.nolist" ]]; then exit 1         # 2.87.5: zfs gives no answer when asked for an interrupted transfer's snapshot
+      elif [[ "$*" == *'-o name,guid'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt" | sed "s/\$/\t$(cat "$FAKE/guid.here" 2>/dev/null || echo 1)/"     # 2.87.5: each with its guid
+      elif [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"; else cat "$FAKE/snaps.txt"; fi
     fi ;;
   snapshot) shift; printf '%s\n' "$@" >>"$FAKE/snaps.txt"; ev "zfs snapshot" ;;
   bookmark) echo "$3" >>"$FAKE/bookmarks.txt"; ev "zfs bookmark $2 $3" ;;
+  get) [[ "$*" == *" guid "* && -s "$FAKE/guid.here" ]] && cat "$FAKE/guid.here"         # 2.87.5: a snapshot's or bookmark's guid, when the test says one
+       [[ "$*" == *" referenced "* && -s "$FAKE/door.here" ]] && cat "$FAKE/door.here" ;;   # … and what this run's snapshot takes here
   destroy) if [[ "$2" == *#* ]]; then f=bookmarks; else f=snaps; fi
            grep -vxF -- "$2" "$FAKE/$f.txt" >"$FAKE/$f.new" 2>/dev/null; mv "$FAKE/$f.new" "$FAKE/$f.txt"; ev "zfs destroy $2" ;;
   send)
-    if [[ "$2" == -nv ]]; then printf 'resume token contents:\nnvlist version: 0\n\ttoname = %s\n' "$(cat "$FAKE/token.toname" 2>/dev/null)" >&2; exit 0; fi
+    if [[ "$2" == -nv ]]; then { printf 'resume token contents:\nnvlist version: 0\n'; [[ -s "$FAKE/token.toguid" ]] && printf '\ttoguid = %s\n' "$(cat "$FAKE/token.toguid")"
+      printf '\ttoname = %s\n' "$(cat "$FAKE/token.toname" 2>/dev/null)"; } >&2; exit 0; fi
     if [[ "$2" == -nP ]]; then ev "zfs $*"; printf 'incremental\tfoo\tbar\t4300000\nsize\t4300000\n'; exit 0; fi
     ev "zfs $*"
     if [[ -e "$FAKE/send.slow" ]]; then
@@ -16081,8 +16086,11 @@ case "$verb" in
   ping) echo "{\"ok\":true,\"v\":\"1.35.0\",\"pair\":\"a1b2c3d4\",\"array\":\"$(cat "$FAKE/door.array" 2>/dev/null || echo started)\",\"night\":true,\"time\":$(date +%s)$(
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
+  quota) if [[ -s "$FAKE/door.quota" ]]; then cat "$FAKE/door.quota"; else echo '{"ok":false,"why":"unknown_verb"}'; exit 1; fi ;;      # 2.87.5: asked before a whole send onto a copy
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
-        elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3}]}' <"$FAKE/recv/$u"
+        elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
+        elif [[ -s "$FAKE/recv/$u" && -s "$FAKE/guid.door" ]]; then jq -c -Rn --arg g "$(cat "$FAKE/guid.door")" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3, guid: $g}]}' <"$FAKE/recv/$u"
+        elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn --argjson r "$(cat "$FAKE/door.referenced" 2>/dev/null || echo 2)" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: $r, creation: 3}]}' <"$FAKE/recv/$u"
         else echo '{"ok":true,"snaps":[]}'; fi ;;
   recv)
     if [[ -s "$FAKE/refuse" ]]; then echo "{\"ok\":false,\"why\":\"$(cat "$FAKE/refuse")\"$(cat "$FAKE/refuse.extra" 2>/dev/null)}" >&2; exit 1; fi
@@ -16090,6 +16098,15 @@ case "$verb" in
     if [[ -s "$FAKE/badunit" ]] && grep -qxF -- "$unit" "$FAKE/badunit"; then echo '{"ok":false,"why":"bad_unit"}' >&2; exit 1; fi
     if [[ -n "$from" && "$from" != -t ]] && { [[ -e "$FAKE/needfull" ]] || ! grep -qxF -- "$from" "$FAKE/recv/$u" 2>/dev/null; }; then
       echo '{"ok":false,"why":"need_full"}' >&2; exit 1
+    fi
+    # 2.87.5: the copy was changed since <from> - a door that looks before it reads (door.notnewest), an older one
+    # that lets zfs say it at the stream's first block (door.modified; door.otherfail: another failure of zfs)
+    if [[ -n "$from" && "$from" != -t && -e "$FAKE/door.notnewest" ]]; then echo '{"ok":false,"why":"base_not_newest"}' >&2; exit 1; fi
+    if [[ -n "$from" && "$from" != -t ]] && [[ -e "$FAKE/door.modified" || -e "$FAKE/door.otherfail" ]]; then
+      echo '{"ok":true}' >&2; cat >/dev/null
+      if [[ -e "$FAKE/door.modified" ]]; then printf '%s\n' '{"ok":false,"why":"recv_failed","detail":"cannot receive incremental stream: destination tank/x has been modified\nsince most recent snapshot","resumable":false}' >&2
+      else echo '{"ok":false,"why":"recv_failed","detail":"cannot receive incremental stream: checksum mismatch","resumable":false}' >&2; fi
+      exit 1
     fi
     # 2.73: a door that takes one at a time although it said more ($FAKE/door.one): busy while another goes
     mkdir -p "$FAKE/recvact"
@@ -16232,6 +16249,172 @@ SH);
     $d = $byUnit($status()['partner']['done'] ?? []);
     same('partner phase: done - from the snapshot both had, from the bookmark\'s snapshot, whole', [$old1, $old2, null], [$d['share:appdata']['from'] ?? null, $d['share:docs']['from'] ?? null, $v($d['place'] ?? null, 'from')]);
 
+    // --- 2.87.5: the base. The newest of ours the partner has too, as before - but when the partner has one after it
+    // that is not here (up to 2.87.4 such a run sent from the older one and failed, recv_failed, every time): the
+    // bookmark when it is that very one, else the common one offered all the same and whole when the copy can't take it
+    $settings();
+    file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old2, 'dataset' => 'maple/docs', 'time' => 1],
+        'vm:vm1' => ['snap' => $old1, 'dataset' => 'maple/domains/vm1', 'time' => 1]]]));
+    $night(['share:appdata' => [$old1, $old2], 'share:docs' => [$old1, $old2], 'vm:vm1' => [$old1, $old2]], ["maple/appdata@$old1", "maple/docs@$old1", "maple/domains/vm1@$old1"],
+        ["maple/docs#uso-partner-$id", "maple/domains/vm1#uso-partner-$id"]);
+    [$rc, $out] = $run();
+    $n = $names();
+    $recv = fn (string $u) => array_values(preg_grep('/^ssh recv ' . preg_quote($u, '/') . ' /', $names()));
+    same('partner phase 2.87.5: the partner has a newer one that isn\'t here, no bookmark - the newest both have is offered (its copy takes it when nothing changed since)',
+        ["ssh recv share:appdata $snap $old1"], $recv('share:appdata'), json_encode($n) . $out);
+    same('partner phase 2.87.5: … the bookmark is that newer one (the name recorded): from the bookmark',
+        [["ssh recv share:docs $snap $old2"], true], [$recv('share:docs'), in_array("zfs send -L -c -i maple/docs#uso-partner-$id maple/docs@$snap", $n, true)], json_encode($n));
+    same('partner phase 2.87.5: … a bookmark of an older one sent (the record names another): never used for the newer one - the newest both have',
+        [["ssh recv vm:vm1 $snap $old1"], true], [$recv('vm:vm1'), in_array("zfs send -L -c -i maple/domains/vm1@$old1 maple/domains/vm1@$snap", $n, true)], json_encode($n));
+    check('partner phase 2.87.5: … the log says what was tried and why', str_contains($log(), "vault has $old2 of share:appdata, which is not here, and the bookmark isn't that one - trying from $old1"), $log());
+    same('partner phase 2.87.5: … nothing failed', 0, $status()['partner_failed'] ?? null);
+
+    // an older door (no guids) whose copy can't take that: zfs there says so at the stream's first block - whole in the same run
+    $settings();
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    touch("$fake/door.modified");
+    $run();
+    same('partner phase 2.87.5: an older door, the copy changed since the common one («modified since most recent snapshot») - the same snapshot whole right after',
+        [["ssh recv share:appdata $snap $old1", "ssh recv share:appdata $snap"], null, 0],
+        [$recv('share:appdata'), $v($byUnit($status()['partner']['done'] ?? [])['share:appdata'] ?? null, 'from'), $status()['partner_failed'] ?? null], $log());
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    touch("$fake/door.otherfail");
+    $run();
+    same('partner phase 2.87.5: … any other failure of the receive stays a failure - never whole for it',
+        [["ssh recv share:appdata $snap $old1"], ['share:appdata' => 'recv_failed']],
+        [$recv('share:appdata'), array_column($status()['partner']['failed'] ?? [], 'why', 'unit')], $log());
+    // the ordinary case - nothing of theirs after the common one - with the same words from zfs: as up to 2.87.4, failed (never whole on its own)
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/door.modified");
+    $run();
+    same('partner phase 2.87.5: the partner\'s newest is here and its copy can\'t take it (an older door) - failed as before, nothing sent whole',
+        [["ssh recv share:appdata $snap $old1"], ['share:appdata' => 'recv_failed']], [$recv('share:appdata'), array_column($status()['partner']['failed'] ?? [], 'why', 'unit')], $log());
+
+    // a door that says each snapshot's guid: the same name with another guid is not the same snapshot - the bookmark by its guid
+    $settings();
+    file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old1, 'dataset' => 'maple/docs', 'time' => 1]]]));
+    $night(['share:appdata' => [$old1], 'share:docs' => [$old2]], ["maple/appdata@$old1"], ["maple/docs#uso-partner-$id"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "4711\n");
+    $run();
+    $n = $names();
+    same('partner phase 2.87.5: the door says guids - the same one here: from it; the bookmark by its guid, whatever name the record has',
+        [["ssh recv share:appdata $snap $old1"], ["ssh recv share:docs $snap $old2"]], [$recv('share:appdata'), $recv('share:docs')], json_encode($n));
+    $night(['share:appdata' => [$old1], 'share:docs' => [$old2]], ["maple/appdata@$old1"], ["maple/docs#uso-partner-$id"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "815\n");
+    $run();
+    $n = $names();
+    same('partner phase 2.87.5: … another guid under the same name, a bookmark of another snapshot: both whole',
+        [["ssh recv share:appdata $snap"], ["ssh recv share:docs $snap"]], [$recv('share:appdata'), $recv('share:docs')], json_encode($n));
+    // such a door looks at the base before it reads a byte: base_not_newest is «no base» - whole in the same run
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "4711\n");
+    touch("$fake/door.notnewest");
+    $run();
+    same('partner phase 2.87.5: base_not_newest from the door - the same snapshot whole right after, nothing failed',
+        [["ssh recv share:appdata $snap $old1", "ssh recv share:appdata $snap"], null, 0],
+        [$recv('share:appdata'), $v($byUnit($status()['partner']['done'] ?? [])['share:appdata'] ?? null, 'from'), $status()['partner_failed'] ?? null], $log());
+    @unlink("$fake/guid.door");
+    @unlink("$fake/guid.here");
+
+    // --- 2.87.5 (the second reader's S2): whole onto a copy the partner holds only when both fit under its quota. Before,
+    // the door put the good copy aside and the stream broke off at the quota - nothing usable left under the unit's name
+    $settings();
+    $whole = fn () => array_values(preg_grep('/^ssh recv share:appdata \\S+$/', $names()));
+    $kept = fn () => array_values(array_filter(explode("\n", (string) @file_get_contents("$fake/recv/share-appdata"))));
+    foreach ([1, 2, 3] as $nightNo) {
+        // need_full each night (its copy can't be built on), the estimate 4300000 bytes, 3000000 of 5000000 used there
+        if ($nightNo === 1) {
+            $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+        } else {
+            foreach (['events', 'ssh.args'] as $f) {
+                @unlink("$fake/$f");
+            }
+        }
+        touch("$fake/needfull");
+        file_put_contents("$fake/door.referenced", '6000000');
+        file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+        $run();
+        same("partner phase 2.87.5: need_full, no room for the whole stream beside the copy there - night $nightNo: asked, nothing sent whole, the copy the partner has still there",
+            [[], [$old1], true, 'no_room', 0],
+            [$whole(), $kept(), in_array('ssh quota', $names(), true), array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null, $status()['partner_failed'] ?? null], $log());
+    }
+    $item = array_values(array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_whole_room' && ($w['params']['unit'] ?? '') === 'share:appdata'));
+    same('partner phase 2.87.5: … one warning for it with a code of its own: the partner, the unit, what it needs, what is free there',
+        [1, ['partner' => 'vault', 'unit' => 'share:appdata', 'need' => '4.2MB', 'free' => '2.0MB']], [count($item), $item[0]['params'] ?? null], json_encode($status()['warning_items'] ?? null));
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/needfull");
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":50000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: … with room for both: whole right after, as before', ["ssh recv share:appdata $snap"], $whole());
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/needfull");
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":null,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: … no quota there (or a door that gives no number): whole as up to 2.87.4', ["ssh recv share:appdata $snap"], $whole());
+    // nothing in common from the start (the partner holds only snapshots gone here, no bookmark): the same question first
+    $night(['share:appdata' => [$old2]], []);
+    file_put_contents("$fake/door.referenced", '6000000');
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: nothing in common with the copy there, no room beside it - not sent, the copy stays', [[], [$old2], 'no_room'],
+        [$whole(), $kept(), array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null], $log());
+    // (the third reader's T1) the stream's size is not what the quota counts: blocks on the partner's pool. What is free
+    // there is 2000000 each time, the estimate 4300000
+    $size = function (string $there, string $here = '', string $quota = '{"ok":true,"bytes":5000000,"used_bytes":3000000}') use ($night, $fake, $old2): void {
+        $night(['share:appdata' => [$old2]], []);
+        file_put_contents("$fake/door.list.share-appdata", '{"ok":true,"unit":"share:appdata","snaps":[{"name":"uso-backup-20251231-0100","used":1,"referenced":9000000,"creation":1},'
+            . '{"name":"' . $old2 . '","used":1,' . ($there !== '' ? "\"referenced\":$there," : '') . '"creation":3}]}' . "\n");
+        if ($here !== '') {
+            file_put_contents("$fake/door.here", "$here\n");
+        }
+        file_put_contents("$fake/door.quota", "$quota\n");
+    };
+    $why = fn () => array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null;
+    $size('1900000', '4300000');
+    $run();
+    same('partner phase 2.87.5: uncompressed here, compressed at the partner - its newest snapshot takes less there than is free: whole, whatever the estimate says',
+        [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
+    $size('2100000', '4300000');
+    $run();
+    same('partner phase 2.87.5: … that one takes more there than is free: not sent, the warning names what it takes there', [[], 'no_room', '2.1MB'],
+        [$whole(), $why(), array_column(array_column(array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_whole_room'), 'params'), 'need', 'unit')['share:appdata'] ?? null], $log());
+    $size('9000000', '9000000', '{"ok":true,"bytes":10000000,"used_bytes":3000000}');
+    $run();
+    same('partner phase 2.87.5: many small files - the estimate fits (4300000 of 7000000), what they take here and there (9000000) does not: not sent',
+        [[], 'no_room'], [$whole(), $why()], $log());
+    $size('');
+    $run();
+    same('partner phase 2.87.5: a door that does not say what its newest snapshot takes there - no number to go by: whole as up to 2.87.4', [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
+    // an interrupted transfer's rest is in what is used there, and the door lets it go first: only the copy itself counts (the
+    // token names another dataset - the share moved to another pool since)
+    foreach ([['2400000', [["ssh recv share:appdata \$snap"], null], 'its rest may be what fills the quota: whole as up to 2.87.4'],
+              ['2600000', [[], 'no_room'], 'a second copy beside this one does not fit even with that rest gone (2600000 twice in 5000000): not sent, the copy stays']] as [$there, $want, $say]) {
+        $size($there, '4300000');
+        file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
+        file_put_contents("$fake/token.toname", "oak/appdata@$old2");
+        $run();
+        same("partner phase 2.87.5: an interrupted transfer of it waits there - $say", [str_replace('$snap', $snap, $want[0]), $want[1]], [$whole(), $why()], $log());
+    }
+    // a unit the partner holds nothing of: nothing is put aside - never asked, sent whole
+    $night([], []);
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: a first transfer (no copy there) - never asked, sent whole', [["ssh recv share:appdata $snap"], false], [$whole(), in_array('ssh quota', $names(), true)]);
+
+    // the door's list is never sorted here (the second reader's F2): a snapshot made while this server's clock was ahead
+    // keeps that creation time at the partner - sorted by it, the «last» was one both have while the partner's newest
+    // was another: recv_failed (an older door), base_not_newest (a new one), run after run. Our own order decides
+    $settings();
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1", "maple/appdata@$old2"]);
+    file_put_contents("$fake/door.list.share-appdata", json_encode(['ok' => true, 'unit' => 'share:appdata', 'snaps' => [
+        ['name' => $old1, 'used' => 1, 'referenced' => 2, 'creation' => 1900000000], ['name' => $old2, 'used' => 1, 'referenced' => 2, 'creation' => 1700000000]]]) . "\n");
+    $run();
+    same('partner phase 2.87.5: a creation time out of order in the door\'s list - from the newest of ours the partner has, by our own order',
+        ["ssh recv share:appdata $snap $old2"], $recv('share:appdata'), json_encode($names()));
+
     // --- need_full: the partner has no base for it - sent whole right after
     $settings();
     $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
@@ -16259,6 +16442,32 @@ SH);
     check('partner phase: the resumed stream is zfs send -t <token>', in_array('zfs send -t 1-0123abcd-token', $n, true), json_encode($n));
     $done = array_values(array_filter($status()['partner']['done'] ?? [], fn ($x) => $x['unit'] === 'share:appdata'));
     same('partner phase: done twice - the resumed one marked', [[$old1, true], [$snap, false]], array_map(fn ($x) => [$x['snap'], $x['resumed']], $done));
+
+    // --- (the third reader's T2) an interrupted transfer whose snapshot is gone here can never be continued: up to 2.87.4 each
+    // run tried it and ended there (recv_failed), and the unit got nothing any more. Now the unit starts anew at once (the
+    // door lets the unfinished part go) - only when zfs listed this server's snapshots and it is not among them
+    $cut = function (?string $guid) use ($night, $fake, $old1, $old2): void {
+        $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+        file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
+        file_put_contents("$fake/token.toname", "maple/appdata@$old2");
+        if ($guid !== null) {
+            file_put_contents("$fake/token.toguid", $guid);
+        }
+    };
+    foreach (['by its name (a zfs that prints no guid)' => null, 'by its guid' => '0xf2777eb68a12a490'] as $how => $guid) {
+        $cut($guid);
+        $run();
+        same("partner phase 2.87.5: an interrupted transfer whose snapshot is gone here, $how - not tried again, this run's from the one both have",
+            [["ssh recv share:appdata $snap $old1"], false, 0], [$recv('share:appdata'), in_array('zfs send -t 1-0123abcd-token', $names(), true), $status()['partner_failed'] ?? null], $log());
+    }
+    check('partner phase 2.87.5: … the log says so', str_contains($log(), "vault holds an interrupted transfer of maple/appdata@$old2, which is gone here - it can't be continued; sending anew"), $log());
+    $cut('0x1');
+    $run();
+    same('partner phase 2.87.5: … the snapshot is still here under another name (the same guid, zfs goes on with it): continued, nothing let go', "ssh recv share:appdata $old2 -t", $recv('share:appdata')[0] ?? null, $log());
+    $cut('0xf2777eb68a12a490');
+    touch("$fake/token.nolist");
+    $run();
+    same('partner phase 2.87.5: … zfs does not say what is here: continued as before, nothing let go', "ssh recv share:appdata $old2 -t", $recv('share:appdata')[0] ?? null, $log());
 
     // --- 2.42: a --no-kopia run says so in status.json (the office titles its card «Backup without the offsite upload»)
     $night();
@@ -16691,7 +16900,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.95', [1, '2.95'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.96', [1, '2.96'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17325,7 +17534,7 @@ function testBackupPartnerOffice(): void
     // every text the desk names for a partner's reason exists in English (the engine's codes)
     $en = json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/backup/lang/en.json'), true);
     $codes = ['unreachable', 'refused_quota', 'refused_window', 'refused_asleep', 'array_stopped', 'ended', 'no_key', 'no_ssh', 'snap_prefix', 'not_dataset', 'split', 'no_dataset',
-              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused'];
+              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed', 'no_room'];
     same('partner office: a short text for every reason the engine gives', [], array_values(array_filter($codes, fn ($c) => !isset($en["partner.why_short.$c"]))));
     same('partner office: a long text for every reason a unit can\'t travel', [], array_values(array_filter(['not_dataset', 'split', 'no_dataset', 'children', 'name'], fn ($c) => !isset($en["partner.why.$c"]))));
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
@@ -17631,7 +17840,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.95', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.96', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -17708,7 +17917,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.95', [1, '2.95'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.96', [1, '2.96'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -48077,10 +48286,15 @@ switch ($cmd) {
             if (!isset($st['ds'][$ds])) { $no($ds); }
             $rows = [];
             foreach ($st['snaps'] as $n => $s) {
-                if (str_starts_with($n, "$ds@")) { $rows[] = [$s['creation'], "$n\t{$s['userrefs']}\t{$s['used']}\t{$s['used']}\t{$s['creation']}"]; }
+                // -s createtxg: the order they came into being here (`txg`, where a test says one: a receive keeps the sender's creation time)
+                if (str_starts_with($n, "$ds@")) { $rows[] = [($f['-s'] ?? '') === 'createtxg' ? ($s['txg'] ?? $s['creation']) : $s['creation'], "$n\t{$s['userrefs']}\t{$s['used']}\t{$s['used']}\t{$s['creation']}\t" . ($s['guid'] ?? abs(crc32($n)))]; }
             }
             sort($rows);
             foreach ($rows as $r) { echo $r[1] . "\n"; }
+            exit(0);
+        }
+        if (($f['-t'] ?? '') === 'bookmark') {
+            foreach (($st['bookmarks'] ?? []) as $n => $b) { if (str_starts_with($n, "{$rest[0]}#")) { echo "$n\t{$b['txg']}\n"; } }
             exit(0);
         }
         if (($f['-o'] ?? '') === 'name,avail') {
@@ -48112,14 +48326,31 @@ switch ($cmd) {
                 'quota' => $st['ds'][$target]['quota'] ?? 0,
                 'receive_resume_token' => $st['ds'][$target]['token'] ?? '-',
                 'available' => $st['avail'][$target] ?? 1000000000000,
-                'written' => $snap ? $st['snaps'][$target]['written'] : 0,
+                'written' => $snap ? $st['snaps'][$target]['written'] : (int) ($st['ds'][$target]['written'] ?? 0),
+                // as the last `-o readonly=…` of its first receive or `zfs set` left it
+                'readonly' => $snap ? '-' : (($ro = array_values(preg_grep('/^readonly=/', (array) ($st['ds'][$target]['props'] ?? []))))
+                    ? substr((string) end($ro), 9) : 'off'),
                 'referenced' => $snap ? $st['snaps'][$target]['used'] : $used($target),
                 'mountpoint' => $st['ds'][$target]['mountpoint'] ?? '-',
                 'guid' => $st['ds'][$target]['guid'] ?? (string) abs(crc32($target)),
                 'origin' => $st['ds'][$target]['origin'] ?? '-',
+                'createtxg' => $snap ? ($st['snaps'][$target]['txg'] ?? $st['snaps'][$target]['creation']) : '-',
                 default => '-',
             };
-            echo ($f['-o'] ?? '') === 'value' ? "$v\n" : "$p\t$v\n";
+            $src = '-';
+            if (!$snap && str_starts_with($p, 'written@')) {
+                // what the dataset holds beyond that snapshot: every later snapshot's own `written` and the head's
+                $base = $st['snaps']["$target@" . substr($p, 8)] ?? null;
+                if ($base !== null) {
+                    $v = (int) ($st['ds'][$target]['written'] ?? 0);
+                    foreach ($st['snaps'] as $n => $x) {
+                        if (str_starts_with($n, "$target@") && ($x['txg'] ?? $x['creation']) > ($base['txg'] ?? $base['creation'])) { $v += (int) $x['written']; }
+                    }
+                }
+            } elseif (!$snap && str_contains($p, ':')) {
+                [$v, $src] = $st['ds'][$target]['user'][$p] ?? ['-', '-'];       // a user property: its value and where it comes from (local, received)
+            }
+            echo match ($f['-o'] ?? '') { 'value' => "$v\n", 'value,source' => "$v\t$src\n", default => "$p\t$v\n" };
         }
         exit(0);
     case 'create':
@@ -48137,6 +48368,8 @@ switch ($cmd) {
             // ZFS takes no quota below what the dataset uses
             if (substr($kv, 6) !== 'none' && $bytes(substr($kv, 6)) < $used($ds)) { fwrite(STDERR, "cannot set property for '$ds': size is less than current used or reserved space\n"); exit(1); }
             $st['ds'][$ds]['quota'] = substr($kv, 6) === 'none' ? 0 : $bytes(substr($kv, 6));
+        } elseif (str_contains(explode('=', $kv, 2)[0], ':')) {
+            $st['ds'][$ds]['user'][explode('=', $kv, 2)[0]] = [explode('=', $kv, 2)[1], 'local'];
         } else {
             $st['ds'][$ds]['props'][] = $kv;
         }
@@ -48155,7 +48388,36 @@ switch ($cmd) {
         }
         if (!isset($st['snaps'][$t])) { $no($t); }
         if ($st['snaps'][$t]['userrefs'] > 0) { fwrite(STDERR, "cannot destroy snapshot $t: dataset is busy\n"); exit(1); }
+        // the newest one destroyed: what it brought stays the dataset's own state (zfs: «written» since the one before)
+        $of = explode('@', $t)[0];
+        $later = array_filter($st['snaps'], fn ($x, $n) => str_starts_with($n, "$of@") && $x['creation'] > $st['snaps'][$t]['creation'], ARRAY_FILTER_USE_BOTH);
+        if (!$later && isset($st['ds'][$of])) { $st['ds'][$of]['written'] = (int) ($st['ds'][$of]['written'] ?? 0) + (int) $st['snaps'][$t]['written']; }
         unset($st['snaps'][$t]);
+        $save();
+        exit(0);
+    case 'inherit':
+        [$k, $ds] = $rest;
+        if (!isset($st['ds'][$ds])) { $no($ds); }
+        unset($st['ds'][$ds]['user'][$k]);
+        $save();
+        exit(0);
+    case 'rollback':
+        // without -r: only to the most recent snapshot of its dataset, and no bookmark made after it
+        $t = $rest[0];
+        if (!isset($st['snaps'][$t])) { $no($t); }
+        $of = explode('@', $t)[0];
+        $at = $st['snaps'][$t]['txg'] ?? $st['snaps'][$t]['creation'];
+        foreach ($st['snaps'] as $n => $x) {
+            if (str_starts_with($n, "$of@") && ($x['txg'] ?? $x['creation']) > $at) { fwrite(STDERR, "cannot rollback to '$t': more recent snapshots or bookmarks exist\n"); exit(1); }
+        }
+        foreach (($st['bookmarks'] ?? []) as $n => $b) {
+            if (str_starts_with($n, "$of#") && $b['txg'] > $at) { fwrite(STDERR, "cannot rollback to '$t': more recent snapshots or bookmarks exist\n"); exit(1); }
+        }
+        if (!empty($st['rollback_fail'])) { fwrite(STDERR, "cannot rollback '$of': dataset is busy\n"); exit(1); }
+        // what the head held beyond the snapshot is gone, and free (`head_used`, where a test says how much that was)
+        $st['ds'][$of]['used'] = max(0, (int) ($st['ds'][$of]['used'] ?? 0) - (int) ($st['ds'][$of]['head_used'] ?? 0));
+        unset($st['ds'][$of]['head_used'], $st['ds'][$of]['files']);
+        $st['ds'][$of]['written'] = 0;
         $save();
         exit(0);
     case 'rename':
@@ -48187,6 +48449,17 @@ switch ($cmd) {
         $parent = substr($ds, 0, (int) strrpos($ds, '/'));
         if (!isset($st['ds'][$parent])) { fwrite(STDERR, "cannot receive: parent does not exist\n"); exit(1); }
         if (str_starts_with($data, 'FAIL')) { fwrite(STDERR, "cannot receive incremental stream: invalid backup stream\n"); exit(1); }
+        // «FROM:<snapshot> …»: an incremental stream, taken as zfs takes one (without -F): its base is there and the
+        // dataset holds nothing beyond it — the head's own bytes, a later snapshot's
+        if (preg_match('/^FROM:(\S+) /', $data, $m)) {
+            $base = $st['snaps']["$ds@{$m[1]}"] ?? null;
+            if ($base === null) { fwrite(STDERR, "cannot receive incremental stream: most recent snapshot of $ds does not\nmatch incremental source\n"); exit(1); }
+            $beyond = (int) ($st['ds'][$ds]['written'] ?? 0);
+            foreach ($st['snaps'] as $n => $x) {
+                if (str_starts_with($n, "$ds@") && ($x['txg'] ?? $x['creation']) > ($base['txg'] ?? $base['creation'])) { $beyond += (int) $x['written']; }
+            }
+            if ($beyond !== 0) { fwrite(STDERR, "cannot receive incremental stream: destination $ds has been modified\nsince most recent snapshot\n"); exit(1); }
+        }
         if ($data === '') { fwrite(STDERR, "cannot receive: failed to read from stream\n"); exit(1); }
         if (str_starts_with($data, 'INTERRUPT')) {
             $st['ds'][$ds] = ($st['ds'][$ds] ?? ['used' => 0, 'props' => $o]) + [];
@@ -48777,7 +49050,7 @@ function testPartnerDoor(): void
     $r = partnerTestDoor($B, 'list share:appdata');
     same('door: list — the engine\'s snapshots kept of that unit', ['uso-backup-20260901-0200', 'uso-backup-20261002-0200', 'uso-backup-20261003-0200'],
         array_column($r['out'][0]['snaps'] ?? [], 'name'));
-    same('door: list — the shape the engine reads (snaps[].name …)', [['ok', 'unit', 'snaps'], 'share:appdata', ['name', 'used', 'referenced', 'creation']],
+    same('door: list — the shape the engine reads (snaps[].name …)', [['ok', 'unit', 'snaps'], 'share:appdata', ['name', 'used', 'referenced', 'creation', 'guid']],
         [array_keys($r['out'][0] ?? []), $r['out'][0]['unit'] ?? null, array_keys($r['out'][0]['snaps'][0] ?? [])]);
     same('door: list of a unit not received yet', [0, []], [partnerTestDoor($B, 'list vm:Debian_VM')['exit'], partnerTestDoor($B, 'list vm:Debian_VM')['out'][0]['snaps'] ?? null]);
     same('door: resume — no token', ['ok' => true, 'token' => null], partnerTestDoor($B, 'resume share:appdata')['out'][0] ?? null);
@@ -49068,6 +49341,122 @@ function testPartnerDoor(): void
     } catch (Problem $e) {
         same('authorized_keys: a linked folder refused', 'partner_authkeys_link', $e->key);
     }
+    hardeningRm($tmp);
+}
+
+/**
+ * The door and a copy's head (task partner-snaps, 2026-12-14; the second reader's F1-F3 and S1): `list` says each
+ * snapshot's guid, in the order they came into being here; an incremental stream builds on any snapshot the copy has
+ * not changed since (another tool's snapshot of the unchanged copy, a transfer that brought nothing — else
+ * base_not_newest, before a byte is read); a copy that holds ANYTHING beyond its most recent snapshot is refused
+ * copy_changed and left as it is — the door never rolls back, whatever lies on the dataset (a property that looks
+ * like a note of the office's too), so nothing a person wrote can go: not a new file, not a file overwritten in
+ * place with the same number of bytes. Its log names the copy, the bytes, the snapshot and the one command that
+ * discards them. The stand-in takes an incremental stream («FROM:<snapshot> …») as zfs does.
+ */
+function testPartnerDoorHead(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('partner door head: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-door-head');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    $B = partnerTestOffice("$tmp/B");
+    $id = 'a1b2c3d4';
+    partnerTestBin($B['bin'], ['pools' => ['tank'], 'ds' => ['tank' => ['used' => 0]]]);
+    partnerPairsWrite([partnerTestPair($id, ['receive' => ['pool' => 'tank', 'quota_gb' => 10, 'retention' => '30 4 6', 'wake' => false]])], "$B[data]/partner/pairs.json");
+    $zfs = fn () => json_decode((string) file_get_contents("$B[bin]/zfs.json"), true);
+    $put = function (callable $change) use ($B, $zfs): void {
+        $st = $zfs();
+        $change($st);
+        file_put_contents("$B[bin]/zfs.json", json_encode($st));
+    };
+    $ds = 'tank/' . PARTNER_PARENT . "/$id/share-docs";
+    $log = fn () => (string) @file_get_contents("$B[data]/partner/door.log");
+    $did = fn () => array_values(array_map(fn ($c) => implode(' ', array_slice($c, 1)), array_filter(partnerTestCalls($B['bin']), fn ($c) => $c[0] === 'zfs' && in_array($c[1] ?? '', ['recv', 'rollback', 'destroy'], true))));
+    $s = fn (int $day) => sprintf('uso-backup-202610%02d-0200', $day);
+    $recvd = fn (int $day) => "recv -s -u -x mountpoint -x canmount -x sharesmb -x sharenfs $ds@{$s($day)}";
+    $names = fn () => array_column(partnerTestDoor($B, 'list share:docs')['out'][0]['snaps'] ?? [], 'name');
+    $guid = fn (string $snap) => (string) ($zfs()['snaps']["$ds@$snap"]['guid'] ?? abs(crc32("$ds@$snap")));
+    same('door head: three receives', [0, 0, 0], [partnerTestDoor($B, "recv share:docs {$s(1)}", 'one')['exit'], partnerTestDoor($B, "recv share:docs {$s(2)} {$s(1)}", "FROM:{$s(1)} two")['exit'],
+        partnerTestDoor($B, "recv share:docs {$s(3)} {$s(2)}", "FROM:{$s(2)} three")['exit']]);
+    partnerTestCalls($B['bin']);
+
+    // ---- list: the guid of each, in the order they came into being here — whatever their creation times say (F2)
+    $put(function (array &$st) use ($ds, $s): void {
+        foreach ([1, 2, 3] as $i) {
+            $st['snaps']["$ds@{$s($i)}"]['txg'] = $st['snaps']["$ds@{$s($i)}"]['creation'];
+        }
+        $st['snaps']["$ds@{$s(2)}"]['creation'] += 30000000;        // made while the sender's clock was ahead: a receive keeps that time
+    });
+    $l = partnerTestDoor($B, 'list share:docs')['out'][0] ?? [];
+    same('door head: list — each snapshot with its guid (a string of digits), in the order they came into being here although the second one\'s creation time is the latest', [[$s(1), $s(2), $s(3)], true],
+        [array_column($l['snaps'] ?? [], 'name'), !array_filter($l['snaps'] ?? [], fn ($x) => !is_string($x['guid'] ?? null) || !preg_match('/^\d{1,20}$/D', $x['guid']))], json_encode($l));
+    same('door head: list — asked in that order (createtxg)', true,
+        (bool) array_filter(partnerTestCalls($B['bin']), fn ($c) => ($c[1] ?? '') === 'list' && in_array('createtxg', $c, true) && in_array('name,userrefs,used,referenced,creation,guid', $c, true)));
+
+    // ---- F1: another tool's snapshot on the unchanged copy — the base is no longer the most recent one, and ZFS takes the stream
+    $put(function (array &$st) use ($ds): void {
+        $st['seq'] = ($st['seq'] ?? 1000) + 1;
+        $st['snaps']["$ds@autosnap_2026-10-03_daily"] = ['userrefs' => 0, 'used' => 0, 'written' => 0, 'creation' => $st['seq'], 'txg' => $st['seq']];
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(4)} {$s(3)}", "FROM:{$s(3)} four");
+    same('door head: another tool\'s snapshot of the unchanged copy lies after the base (written@<base> 0) — received, no rollback',
+        [0, [$recvd(4)]], [$r['exit'], $did()], $r['raw']);
+    // a transfer that brought nothing, and the sender lost that snapshot: it comes from the one before — taken too
+    $put(function (array &$st) use ($ds, $s): void {
+        $st['snaps']["$ds@{$s(4)}"]['written'] = 0;
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(5)} {$s(3)}", "FROM:{$s(3)} five");
+    same('door head: from the one before the newest, which brought no change (an engine up to 2.87.4 that lost its own copy of it) — received', [0, [$recvd(5)]], [$r['exit'], $did()], $r['raw']);
+
+    // ---- a base the copy HAS changed since: said before a byte is read
+    $r = partnerTestDoor($B, "recv share:docs {$s(6)} {$s(3)}", "FROM:{$s(3)} x");
+    same('door head: from an older one the copy has changed since — base_not_newest with the newest, exit 1, zfs never asked to receive',
+        [1, ['ok' => false, 'why' => 'base_not_newest', 'newest' => $s(5)], []], [$r['exit'], $r['err'][0] ?? null, $did()]);
+    check('door head: … logged as a refusal', str_contains($log(), 'refused base_not_newest'));
+
+    // ---- the head as the last receive left it: nothing put back
+    same('door head: an untouched copy — received, no rollback', [0, [$recvd(6)]], [partnerTestDoor($B, "recv share:docs {$s(6)} {$s(5)}", "FROM:{$s(5)} six")['exit'], $did()]);
+
+    // ---- S1: the copy holds something beyond its most recent snapshot — whatever it is, the door leaves it and says so
+    // a person's edit in place: the newest snapshot was deleted here (the office put the head back at once), then a
+    // file of the copy was overwritten with the same number of bytes — `written` is exactly what the deleted snapshot
+    // had brought. With a property on the dataset that an earlier build read as «the office deleted it: roll back»
+    $put(function (array &$st) use ($ds, $s): void {
+        $w = (int) $st['snaps']["$ds@{$s(6)}"]['written'];
+        $note = json_encode(['v' => 1, 'gone' => $s(6), 'gone_guid' => (string) ($st['snaps']["$ds@{$s(6)}"]['guid'] ?? abs(crc32("$ds@{$s(6)}"))), 'onto' => $s(5),
+            'onto_guid' => (string) ($st['snaps']["$ds@{$s(5)}"]['guid'] ?? abs(crc32("$ds@{$s(5)}"))), 'written' => $w, 'time' => 1797200000]);
+        unset($st['snaps']["$ds@{$s(6)}"]);
+        $st['ds'][$ds]['user']['uso:newest-deleted'] = [$note, 'local'];
+        $st['ds'][$ds]['written'] = $w;
+        $st['ds'][$ds]['files'] = ['EDITED-IN-PLACE.bin'];
+    });
+    $r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven");
+    same('door head: a file of the copy overwritten in place, as many bytes as the deleted snapshot had brought — copy_changed, NO rollback, nothing received, the edit still there',
+        [1, 'copy_changed', 'the copy was changed here after its most recent snapshot', [], ['EDITED-IN-PLACE.bin']],
+        [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did(), $zfs()['ds'][$ds]['files'] ?? null], $r['raw']);
+    $bytes = (int) $zfs()['ds'][$ds]['written'];
+    check('door head: … its log names the copy, how much lies beyond which snapshot and the one command that discards it — and claims no deletion',
+        str_contains($log(), "$ds holds $bytes bytes beyond its most recent snapshot {$s(5)}") && str_contains($log(), "zfs rollback $ds@{$s(5)}") && !str_contains($log(), 'put back'), implode(' | ', preg_grep('/beyond|deleted|put back/', explode("\n", $log()))));
+    same('door head: … the same every time it knocks (never whole on its own, never put right)', [1, 'copy_changed', []],
+        [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
+    // not read-only, a new file, a snapshot destroyed by hand: all the same to the door
+    $put(function (array &$st) use ($ds): void {
+        $st['ds'][$ds]['props'][] = 'readonly=off';
+        $st['ds'][$ds]['written'] += 4096;
+    });
+    same('door head: changed and not read-only — copy_changed, nothing received', [1, 'copy_changed', []],
+        [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
+    // from an older base as well: the head is looked at first
+    same('door head: … from an older base too', [1, 'copy_changed'], [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(3)}", "FROM:{$s(3)} seven"))['exit'], $r['err'][0]['why'] ?? null]);
+    // a whole stream never rolls back either: the changed copy is put aside as it is (the file with it)
+    $r = partnerTestDoor($B, "recv share:docs {$s(8)}", 'whole');
+    same('door head: a whole stream onto a changed copy — aside as before, no rollback', [0, []], [$r['exit'], array_values(preg_grep('/^rollback/', $did()))]);
+    $aside = array_values(preg_grep('/^' . preg_quote("$ds.old-", '/') . '/', array_keys($zfs()['ds'])));
+    same('door head: … the changed copy is the one aside, with what was written into it', [1, ['EDITED-IN-PLACE.bin']], [count($aside), $zfs()['ds'][$aside[0] ?? '']['files'] ?? null]);
+    same('door head: the door\'s code has no rollback at all', 0, preg_match('/[\'"]rollback[\'"]/', (string) file_get_contents(OFFICE_DIR . '/agent/partner-door.php')));
     hardeningRm($tmp);
 }
 
@@ -49651,13 +50040,14 @@ function testPartnerEnded(): void
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $bk = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true) ?: [];
         same("partner ended: $l — the run's coded warnings in words, with their parameters", [], array_values(array_filter(['partner_ended' => ['partner'], 'partner_no_key' => ['partner'], 'partner_quota' => ['partner'],
-            'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
+            'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb'],
+            'partner_whole_room' => ['partner', 'unit', 'need', 'free']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
             || array_filter($ps, fn ($x) => !str_contains($bk["warn_code.$c"], '{' . $x . '}')), ARRAY_FILTER_USE_BOTH)));
     }
     preg_match_all('/warn_code (partner_[a-z_]+) /', $engine, $wm);
     $codes = array_values(array_unique($wm[1]));
     sort($codes);
-    same('partner ended: the engine\'s partner warnings are the eight the office words (2.46: partner_missed, 2.78: partner_quota_aside)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix'], $codes);
+    same('partner ended: the engine\'s partner warnings are the nine the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
     check('partner ended: the card says «ended», not «key missing»', $en['partner.why_short.ended'] === 'partnership ended');
     $ct = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/caretaker/lang/en.json'), true);
@@ -75457,14 +75847,14 @@ function testTilesMediaPages(): void
     same('jack page: kept per browser only the choices — the pool\'s library (its old key taken over); the tile is the switcher\'s (jack.tile), the runs\' bar has no select',
         ['jack.pool.pick', 'jack.pool_lib', 'jack.runs.pick'], $keys($jackSrc));
     check('jack page: the runs\' bar has no select (its <key>.pick never written)', !preg_match("/key:\\s*'jack\\.runs',[^}]*select:/", $jackSrc));
-    same('snapshot page: kept per browser only the choices — grouping, folds, the three switches, the pool, the source (the tile is the switcher\'s: snapshot.tile)',
-        ['snapshot.', 'snapshot.docker', 'snapshot.folded', 'snapshot.grouping', 'snapshot.list.pick', 'snapshot.pool'], $keys($snap));
+    same('snapshot page: kept per browser only the choices — grouping, the time axis\'s step, folds, the three switches, the pool, the source (the tile is the switcher\'s: snapshot.tile)',
+        ['snapshot.', 'snapshot.docker', 'snapshot.folded', 'snapshot.grouping', 'snapshot.list.pick', 'snapshot.pool', 'snapshot.zoom'], $keys($snap));
     check('pages: the old open/closed keys are gone (jack.plans_open, jack.pool_open, snapshot.plans_open)', !preg_match('/plans_open|pool_open/', $jackSrc . $snap));
     check('pages: no role="button" on a tile (her group heads fold, a snapshot\'s row unfolds by its name — the only two)', !str_contains($jackSrc, "'role', 'button'") && substr_count($snap, "'role', 'button'") === 2
         && str_contains($snap, "const name = el('div', 'row-name link', label);\n  name.tabIndex = 0;\n  name.setAttribute('role', 'button');")
         && str_contains($snap, "const head = el('div', 'group-head');\n  head.tabIndex = 0;\n  head.setAttribute('role', 'button');"));
-    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row; hers: the panel left open for the way to the Team Lead — marked /* reveal */)',
-        substr_count($snap, 'scrollIntoView') === 1 && str_contains($snap, "if (at) at.scrollIntoView({ block: 'center' });     /* reveal */") && substr_count($jackSrc, 'scrollIntoView') === 3
+    check('pages: no scrollIntoView for a tile (Jack\'s: a dialog\'s error line; and the media card\'s jump to its server row; hers: the panel left open for the way to the Team Lead, a lane\'s name on the time axis to its dataset in the list — marked /* reveal */)',
+        substr_count($snap, 'scrollIntoView') === 2 && str_contains($snap, "    head.scrollIntoView({ block: 'center' });          /* reveal */") && str_contains($snap, "if (at) at.scrollIntoView({ block: 'center' });     /* reveal */") && substr_count($jackSrc, 'scrollIntoView') === 3
         && str_contains($jackSrc, "if (box.scrollIntoView) box.scrollIntoView({ block: 'center', behavior: 'smooth' });   /* reveal */")
         && str_contains($jackSrc, "box.style.display = '';\n  box.scrollIntoView({ block: 'nearest' });"));
     check('pages: nothing hidden — no section, list or tile switched off with hidden', !preg_match('/\b(s|section|plans|pool|dom\.\w+)\.hidden\s*=/', $jackSrc . $snap));
@@ -78035,7 +78425,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.95', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.96', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -80957,6 +81347,7 @@ require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): i
 require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
 require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
 require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
+require __DIR__ . '/snapshot-partner-tests.php';   // Ms. Snapshotini and the partners: their copies here, the one their next transfer builds on (2026-12-14)
 require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to its files: the snapshot a link names, the mark it is offered by (2026-12-13)
 
 /**
@@ -87141,11 +87532,11 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
-          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
+          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',

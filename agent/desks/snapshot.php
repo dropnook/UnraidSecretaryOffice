@@ -19,8 +19,9 @@ declare(strict_types=1);
  *
  * A partner office's copies (<pool>/UnraidSecretaryOffice-partners/<pair>/<unit>, received by the partner door —
  * agent/lib/partnerlook.php) carry `partner` {id, name, gone}: shown as «partner's copy», never a target of hers
- * (create, schedules: partner_dataset), never deleted, renamed, held or released (partner_copy) — the door's own
- * retention keeps them — unless the pair is gone from the pairs (then they are leftovers, Ms. Dustdevil's room).
+ * (create, schedules: partner_dataset), never renamed, held or released (partner_copy); deleted only one at a time with
+ * the page's tick, never the last one of a dataset, never during a transfer (snapshot-lanes.php) — unless the pair is
+ * gone from the pairs (then they are leftovers, Ms. Dustdevil's room).
  *
  * Whose a snapshot is and what she does to it — hers, Mr. Backupsy's, another tool's, unknown — is ONE table:
  * snapshot-lanes.php (with her record of what she made and the job that deletes several of hers at once).
@@ -68,7 +69,11 @@ desk('snapshot', [
         'estimate' => fn (array $r) => ['ok' => true] + snapshotEstimate(snapshotIdList($r, 'ids')),
         'create'   => fn (array $r) => snapshotCreate($r, true),      // made on her page: noted as hers (snapshotMadeNote())
         // on a sleeping pool only with `wake` (the page asks for it explicitly) — never woken on her own
-        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake'), seen: snapshotSeen($r)),
+        // `partner_ok`: the page's confirmation for a partner's copy (its tick) or for the one a partner builds on (its note)
+        'delete'   => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), boolField($r, 'unmount'), boolField($r, 'wake'), seen: snapshotSeen($r),
+            partnerOk: optBool($r, 'partner_ok')),
+        // what follows for a partner's next transfer when this one goes (snapshot-lanes.php): asked by the dialog, nothing changed
+        'base'     => fn (array $r) => snapshotBaseLook(snapshotIdField($r, 'id'), snapshotSeen($r)),
         // the same, the automounts of those snapshots ZFS can't drop unmounted first (in a container or process: through its namespace)
         'free_mounts' => fn (array $r) => snapshotDelete(snapshotIdList($r, 'ids'), false, boolField($r, 'wake'), true, seen: snapshotSeen($r)),
         // several of her own at once: a job through atd, its status in her state (snapshot-lanes.php)
@@ -243,7 +248,7 @@ function snapshotScan(bool $readBtrfs, bool $wake = false, array $btrfsOnly = []
 
     // what is mounted where (cheap: /proc only)
     $backup = backupScriptState();
-    $table = mountTable();
+    $table = $GLOBALS['snapshotHost']['table'] ?? mountTable();       // tests: the mounts as the test says them
     $roots = backupScriptRoots($backup);
     $btrfs['snapshots'] = array_merge($btrfs['snapshots'], snapshotBtrfsFromMounts($btrfs['snapshots'], $table));
     $zfs['snapshots'] = snapshotAttachMounts($zfs['snapshots'], $table, $roots);
@@ -460,7 +465,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
     $r = ['ds' => [0, '', ''], 'snaps' => [0, '', '']];
     if ($look) {
         $r = runAll([
-            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint,creation', '-r', ...$look],
+            'ds'    => [$zfs, 'list', '-Hp', '-t', 'filesystem,volume', '-o', 'name,type,used,avail,refer,usedbysnapshots,mountpoint,creation,written', '-r', ...$look],
             'snaps' => [$zfs, 'list', '-Hp', '-t', 'snapshot', '-o', 'name,guid,creation,used,refer,written,userrefs,clones', '-r', ...$look],
         ], 90);
         foreach ($r as $part => [$exit, , $err]) {
@@ -499,6 +504,7 @@ function snapshotReadZfs(?array $old = null, bool $wake = false, ?array $host = 
             'mount'    => str_starts_with($mountpoint, '/') ? $mountpoint : null,
             'children' => 0,
             'born'     => isset($f[7]) && ctype_digit($f[7]) ? (int) $f[7] : null,      // what a snapshot above it can leave out (snapshot-panel.php)
+            'written'  => isset($f[8]) && ctype_digit($f[8]) ? (int) $f[8] : null,   // new in it since its newest snapshot, whoever made that one
         ];
     }
     foreach ($volumes as $name => $_) {
@@ -1735,8 +1741,8 @@ function snapshotEstimate(array $ids): array
     $asleep = 0;
     foreach ($ids as $id) {
         $s = $index[$id] ?? null;
-        if (!$s || $s['docker'] || $s['holds'] || snapshotPartnerLocked($s)) {
-            continue;                               // a partner's copy isn't hers to delete
+        if (!$s || $s['docker'] || $s['holds']) {
+            continue;
         }
         if (!empty($s['asleep'])) {
             $asleep++;                              // its pool sleeps: not even a dry run touches it
@@ -1747,11 +1753,24 @@ function snapshotEstimate(array $ids): array
         }
     }
     $commands = [];
-    foreach ($perDataset as $ds => $names) {
-        $commands[$ds] = [$zfs, 'destroy', '-nvp', "$ds@" . implode(',', $names)];
-    }
     $bytes = 0;
     $failed = 0;
+    foreach ($perDataset as $ds => $names) {
+        // the most recent snapshot of a partner's copy: its head goes back with it (snapshotPartnerHeadBack()), so what
+        // is free at once is what the dataset holds beyond the one before — a dry run of the destroy alone says 0
+        $one = count($ids) === 1 ? ($index[$ids[0]] ?? null) : null;
+        $of = $one !== null && snapshotPartnerLocked($one) ? array_values(array_filter(snapshotAll($GLOBALS['snapshot'] ?? []), fn ($x) => is_array($x) && ($x['fs'] ?? '') === 'zfs' && ($x['ds'] ?? null) === $ds)) : [];
+        if (count($of) > 1 && ($of[count($of) - 1]['id'] ?? null) === $ids[0]) {
+            [$exit, $out] = run([$zfs, 'get', '-H', '-p', '-o', 'value', 'written@' . $of[count($of) - 2]['name'], (string) $ds], 60);
+            if ($exit === 0 && ctype_digit(trim((string) $out))) {
+                $bytes += (int) trim((string) $out);
+            } else {
+                $failed++;
+            }
+            continue;
+        }
+        $commands[$ds] = [$zfs, 'destroy', '-nvp', "$ds@" . implode(',', $names)];
+    }
     foreach ($commands ? runAll($commands, 60) : [] as [$exit, $out]) {
         if ($exit === 0 && preg_match('/^reclaim\t(\d+)/m', $out, $m)) {
             $bytes += (int) $m[1];
@@ -1788,7 +1807,8 @@ function snapshotCreate(array $r, bool $made = false): array
         if (isset($volumes[$id])) {
             $v = $volumes[$id];
             if (snapshotPartnerLocked($v)) {
-                // a snapshot of her own on a partner's copy would stop the next receive (zfs recv refuses a target changed since)
+                // a partner's copy is the door's: no snapshot of hers there (it would stop no receive — zfs takes a stream onto a copy
+                // unchanged since its base — but once the engine's newest there is deleted, hers after it leaves no way but a whole send)
                 throw new Problem('partner_dataset', ['target' => $v['name'], 'partner' => (string) ($v['partner']['name'] ?? $v['partner']['id'] ?? PARTNER_PARENT)]);
             }
             $zfsPerPool[$v['pool']][$v['name']] = true;
@@ -1872,7 +1892,7 @@ function snapshotCreate(array $r, bool $made = false): array
  * record says what is about to go («deleting»), and «kept» what then stayed: whoever is killed in between leaves no
  * snapshot the Night Watchman would call gone. $seen: snapshotSeen() — another one under the same name stays.
  */
-function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null, array $seen = []): array
+function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, bool $free = false, ?bool $bulk = null, array $seen = [], bool $partnerOk = false): array
 {
     // read btrfs targets fresh, so only what really exists gets deleted
     $mounts = snapshotBtrfsMountsOf($ids);
@@ -1880,6 +1900,8 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
     $index = snapshotIndex($scan);
     $lanes = snapshotLaneCtx(snapshotAll($scan));
     $what = ($bulk ?? count($ids) > 1) ? 'bulk' : 'delete';
+    $lanes['partner_ok'] = $partnerOk && $what === 'delete';       // one at a time, confirmed on the page
+    $gated = [];                                                    // a partner's copies: destroyed behind the door's gate
 
     $failures = [];
     $perDataset = [];
@@ -1898,8 +1920,8 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
             $failures[] = ['key' => 'docker_layer', 'params' => ['name' => $short]];
         } elseif ($s['fs'] === 'vm') {
             $failures[] = ['key' => 'vm_managed_by_unraid', 'params' => ['name' => $short]];
-        } elseif (snapshotPartnerLocked($s)) {
-            $failures[] = ['key' => 'partner_copy', 'params' => ['name' => $short, 'partner' => (string) ($s['partner']['name'] ?? $s['partner']['id'] ?? PARTNER_PARENT)]];
+        } elseif (snapshotPartnerLocked($s) && ($refused = snapshotPartnerRefusal($s, $what, $lanes)) !== null) {
+            $failures[] = $refused + ['id' => $id];
         } elseif (($refused = snapshotLaneRefusal($s, $what, $lanes)) !== null) {
             $failures[] = $refused + ['id' => $id];
         } elseif ($s['holds']) {
@@ -1909,9 +1931,13 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
         } else {
             // zfs destroy handles .zfs/snapshot automounts itself (mostly — see above), fixed mounts it doesn't
             $fixed = snapshotFixedMounts($s);
-            if ($fixed && !$unmount) {
+            // a partner's copy somebody mounted (Mr. Restori's look into it): never unmounted by her, whatever the request says
+            if ($fixed && (!$unmount || snapshotPartnerLocked($s))) {
                 $failures[] = ['key' => 'mounted', 'params' => ['name' => $short, 'paths' => implode(', ', $fixed)]];
                 continue;
+            }
+            if (snapshotPartnerLocked($s)) {
+                $gated[(string) $s['ds']] = (string) ($s['partner']['name'] ?? $s['partner']['id'] ?? PARTNER_PARENT);
             }
             if ($fixed) {
                 try {
@@ -1956,6 +1982,32 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
 
     $zfs = $GLOBALS['snapshotHost']['zfs'] ?? bin('zfs');
     foreach ($perDataset as $ds => $names) {
+        // a partner's copy: only behind the door's gate — no receive, no send-back, no interrupted transfer of that unit
+        $gate = null;
+        if (isset($gated[$ds]) && ($ticket = snapshotPartnerTicket((string) $ds)) !== null) {
+            foreach ($names as $name) {
+                $failures[] = ['key' => 'partner_ticket', 'id' => "zfs:$ds@$name", 'params' => ['name' => "$ds@$name", 'partner' => $gated[$ds], 'server' => $ticket['name'], 'until' => $ticket['until'],
+                    'detail' => "$ds@$name — a restore ticket hands the copies of partner {$gated[$ds]} to the new server {$ticket['name']} until {$ticket['until']}: nothing of them is deleted meanwhile"]];
+            }
+            continue;
+        }
+        if (isset($gated[$ds]) && ($gate = snapshotPartnerGate((string) $ds, (string) $zfs)) === null) {
+            foreach ($names as $name) {
+                $failures[] = ['key' => 'partner_transfer', 'id' => "zfs:$ds@$name", 'params' => ['name' => "$ds@$name", 'partner' => $gated[$ds],
+                    'detail' => "$ds@$name — a transfer of partner {$gated[$ds]} for this copy runs or waits to go on: nothing of it is deleted meanwhile"]];
+            }
+            continue;
+        }
+        // a copy's most recent snapshot: only from a copy nobody wrote into — its head goes back right after (below)
+        $head = [];
+        if ($gate !== null && count($names) === 1) {
+            $head = snapshotPartnerHead((string) $ds, (string) $names[0], $gated[$ds], (string) $zfs);
+            if (isset($head['refuse'])) {
+                $failures[] = $head['refuse'] + ['id' => "zfs:$ds@{$names[0]}"];
+                snapshotPartnerGateFree($gate);
+                continue;
+            }
+        }
         foreach (array_chunk($names, 100) as $batch) {
             // one `zfs destroy ds@a,b,c` is all or nothing: the busy ones are named and taken out, the rest asked again —
             // up to SNAPSHOT_DESTROY_TRIES times; what is still left then is said, never silently kept
@@ -1994,6 +2046,12 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
                 $failures[] = ['key' => 'command_failed', 'params' => ['detail' => "$left: not deleted — zfs destroy kept answering «dataset is busy» for others"]];
                 logLine("Ms. Snapshotini: not deleted after " . SNAPSHOT_DESTROY_TRIES . " tries: $left");
             }
+        }
+        if ($gate !== null) {
+            if (isset($head['onto']) && ($left = snapshotPartnerHeadBack((string) $ds, (string) $names[0], $head['onto'], $gated[$ds], (string) $zfs)) !== null) {
+                $failures[] = $left + ['id' => "zfs:$ds@{$names[0]}"];
+            }
+            snapshotPartnerGateFree($gate);
         }
     }
     foreach ($btrfsPaths as $path) {
