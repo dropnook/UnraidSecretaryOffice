@@ -182,6 +182,7 @@ desk('restore', [
         // and such a disk of another server connected for restore - read-only, no password, his own note
         'target_states'     => fn (array $r) => rsfStates($r),
         'files_connect'     => fn (array $r) => rsfConnect($r) + ['state' => rsScan()],
+        'files_adopt'       => fn (array $r) => rsfAdopt($r) + ['state' => rsScan()],
         'target_adopt'      => fn (array $r) => rstAdopt($r) + ['state' => rsScan()],
         'kopia_ls'   => fn (array $r) => rsKopiaLs($r),
         'browse'     => fn (array $r) => rsBrowse($r),
@@ -3042,6 +3043,7 @@ function rsPlanKind(string $kind, array $r, string $stamp): array
         'pick'    => rsPlanPick($r, $stamp),
         'putback' => rsPlanPutback($r, $stamp),
         'continue' => rsPlanContinue($r, $stamp),
+        'usb_place' => rsfPlanPlace($r, $stamp),
         'partner' => rsPlanPartner($r, $stamp),
         'partner_start' => rsPlanPartnerStart($r, $stamp),
         'partner_swap' => rsPlanPartnerSwap($r, $stamp),
@@ -5095,6 +5097,7 @@ function rsStepDo(array &$j, int $i): array
         'peek_umount' => rsDoPeekUmount($j, $s),
         'files_open'  => rsfDoOpen($j, $s),
         'files_close' => rsfDoClose($j, $s),
+        'files_place' => rsfDoPlace($j, $s),
         'pull_local' => rsDoPullLocal($j, $i),
         'start_from' => rsDoStartFrom($j, $i),
         'pull_umount' => rsDoPullUmount($j, $s),
@@ -6183,7 +6186,8 @@ function rsDoCopy(array &$j, int $i): array
     $foreign = !empty($s['foreign']) || array_filter($sources, fn ($x) => rsForeignPath((string) $x));
     $acl = rsAclArgs($file ? dirname($rsTo) : $rsTo);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;
-    $opts = array_merge($foreign ? ['--no-D', '--chmod=ug-s'] : [], $skip);
+    $opts = array_merge($foreign ? rsfForeignOpts($sources) : [], $skip);          // from a USB disk of plain files: a folder's set-gid bit stays
+    $foreign && rsfForeignSay($j, $sources);
     [$exit, $said, $acl] = rsRsync($j, $i, $acl, $opts, $args, $total);
     $undo = rsWithinUndo(!empty($s['replaces']) && !rsAsideOf($j, $to)
         ? [['do' => 'aside', 'path' => $to, 'to' => ($s['putback_to'] ?? '') !== '' ? $s['putback_to'] : rsBeside($to, 'putback-{T}'), 'optional' => true]] : [], $s);

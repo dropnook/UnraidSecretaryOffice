@@ -2689,7 +2689,7 @@ async function usbFiles(browser) {
         await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row')].some((x) => /USO-77aa/.test(x.innerText) && x.querySelector('button')), null, { timeout: 15000 }).catch(() => {});
         r = await rowOf('USO-77aa');
         res.tested++;
-        if (!r || r.buttons.join() !== 'Connect for restore…') fail(`${at}: the found disk of plain files with the switch (${JSON.stringify(r)})`);
+        if (!r || r.buttons.join() !== 'Connect for restore…,Take this disk over…') fail(`${at}: the found disk of plain files with the switch (${JSON.stringify(r)})`);
         else {
           await page.evaluate(() => [...document.querySelectorAll('#sso-desk .row')].find((x) => /USO-77aa/.test(x.innerText)).querySelector('button').click());
           const dlg = await waitDlg(/plain files, no password/);
@@ -2723,7 +2723,7 @@ async function usbFiles(browser) {
           await page.evaluate(() => document.querySelector('#sso-dialog details.rs-uf-unit summary').click());
           const open = await page.evaluate(() => { const u = document.querySelector('#sso-dialog details.rs-uf-unit'); return { open: u.open, rows: [...u.querySelectorAll('.rs-uf-state')].map((x) => ({ text: x.innerText, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) })) }; });
           res.tested++;
-          if (!open.open || open.rows.length !== 2 || !/2 files not read/.test(open.rows[0].text) || !/copied while running/.test(open.rows[0].text) || !/in doubt/.test(open.rows[0].text) || open.rows[0].buttons.join() !== 'Restore…') fail(`${at}: a unit's states (${JSON.stringify(open).slice(0, 400)})`);
+          if (!open.open || open.rows.length !== 2 || !/2 files not read/.test(open.rows[0].text) || !/copied while running/.test(open.rows[0].text) || !/in doubt/.test(open.rows[0].text) || open.rows[0].buttons.join() !== 'Browse…,Restore…') fail(`${at}: a unit's states (${JSON.stringify(open).slice(0, 400)})`);
           const sideways = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return b.scrollWidth > b.clientWidth + 1; });
           res.tested++;
           if (sideways) fail(`${at}: the states dialog scrolls sideways`);

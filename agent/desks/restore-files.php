@@ -228,6 +228,7 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
         logLine("Mr. Restori: target $id - the marker on its disk is not the recorded one (id, mode, folder or server) - not read");
         throw new Problem('restore_files_marker', $name);
     }
+    $GLOBALS['rs']['files_heirs'][$id] = $marker['heir_of'];          // the servers its server replaced: their states are its own (rsfServers())
     $ok = targetApart($mount, function () use ($mount, $k): bool {
         $root = "$mount/{$k['folder']}";
         clearstatcache();
@@ -240,6 +241,17 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
         logLine("Mr. Restori: target $id - the server's folder on its disk is no folder of that disk (a link, a mount, or no answer) - not read");
         throw new Problem('restore_files_marker', $name);
     }
+}
+
+/**
+ * The servers whose records count on an open disk: the recorded one, and those it replaced by the marker's word (`heir_of`,
+ * written by a take-over as «replacement» - the engine's FL_IDS). All of them within the one folder the marker names.
+ *
+ * @return list<string>
+ */
+function rsfServers(array $k): array
+{
+    return array_values(array_unique(array_merge([(string) $k['server_id']], (array) ($GLOBALS['rs']['files_heirs'][(string) $k['tid']] ?? []))));
 }
 
 /**
@@ -398,7 +410,7 @@ function rsfStateOpen(string $key, string $dir, string $state, bool $wake = fals
             }
         }
         $text = rsfPlainText("$root/$dir/.uso/$state.json", $dev);
-        return $text === null ? null : rsfRecord($text, $dir, $state, [(string) $k['server_id']]);
+        return $text === null ? null : rsfRecord($text, $dir, $state, rsfServers($k));
     }, null);
     if ($rec === null) {
         throw new Problem('restore_files_state', $say);
@@ -577,7 +589,7 @@ function rsfLook(string $key, bool $wake = false): array
 {
     [$mount] = rsfHold($key, $wake);
     $k = $GLOBALS['rs']['files_held'][$key];
-    $scan = targetApart($mount, fn () => rsfScan($mount, (string) $k['folder'], [(string) $k['server_id']]), null);
+    $scan = targetApart($mount, fn () => rsfScan($mount, (string) $k['folder'], rsfServers($k)), null);
     if ($scan === null) {
         throw new Problem('restore_files_silent', ['name' => (string) $k['name']]);
     }
@@ -810,9 +822,21 @@ function rsfMomentOpen(array $moment, bool $wake, ?array &$notes = null): ?array
     if ($rec['seq'] !== (int) $u['seq']) {
         return ['key' => 'restore_files_state', 'params' => ['unit' => (string) $u['unit'], 'state' => (string) $u['state']]];
     }
-    $notes[] = ['key' => 'note.usb_from', 'params' => ['name' => (string) $u['name'], 'when' => $rec['source_time'] ?: $rec['finished']]];
     $sub = (string) $u['sub'];
-    $below = fn (string $p): bool => $sub === '' || under($p, $sub) || under($sub, $p);
+    $notes = rsfRecordNotes($rec, (string) $u['name'], fn (string $p): bool => $sub === '' || under($p, $sub) || under($sub, $p), !empty($u['suspect']), !empty($u['doubt']));
+    return null;
+}
+
+/**
+ * What a state's record says to whoever brings something back from it, as notes for the plan: where it comes from, the files
+ * the backup could not read that night (those $below: in or above what comes back; all of them here from an earlier state:
+ * said so), parts copied while they ran, a loss nobody confirmed, a run that did not end cleanly.
+ *
+ * @return list<array{key: string, params: array, warn?: bool}>
+ */
+function rsfRecordNotes(array $rec, string $name, callable $below, bool $suspect, bool $doubt): array
+{
+    $notes = [['key' => 'note.usb_from', 'params' => ['name' => $name, 'when' => $rec['source_time'] ?: $rec['finished']]]];
     $missed = array_values(array_filter($rec['missed'], fn ($m) => $below($m['path'])));
     if ($missed) {
         $old = array_values(array_filter($missed, fn ($m) => $m['from'] !== null));
@@ -824,13 +848,43 @@ function rsfMomentOpen(array $moment, bool $wake, ?array &$notes = null): ?array
     if ($live) {
         $notes[] = ['key' => 'note.usb_live', 'warn' => true, 'params' => ['names' => rsNamesSome(array_map('rsNameShown', $live))]];
     }
-    if (!empty($u['suspect'])) {
+    if ($suspect) {
         $notes[] = ['key' => 'note.usb_suspect', 'warn' => true, 'params' => []];
     }
-    if (!empty($u['doubt'])) {
+    if ($doubt) {
         $notes[] = ['key' => 'note.usb_doubt', 'warn' => true, 'params' => []];
     }
-    return null;
+    // not silently less than a local restore: said in every plan from such a disk (rsfForeignOpts())
+    $notes[] = ['key' => 'note.usb_plain', 'params' => []];
+    return $notes;
+}
+
+/**
+ * How rsync copies from a path that is another server's word: from a target's disk of plain files (every one of them, this
+ * server's own too - it may have been lent or edited since, and its marker and records prove nothing about who wrote a
+ * file) no device nodes, FIFOs or sockets, no set-uid bit and no set-gid bit of a FILE; the set-gid bit of FOLDERS stays
+ * (a share's folders carry it on purpose, and on a folder it gives nobody anything). From a partner's copy as before.
+ * What is left out is said: in the plan (`note.usb_plain`) and in the restore's log.
+ *
+ * @param list<string> $sources
+ * @return list<string>
+ */
+function rsfForeignOpts(array $sources): array
+{
+    foreach ($sources as $x) {
+        if (rsfUnder((string) $x) === null) {
+            return ['--no-D', '--chmod=ug-s'];
+        }
+    }
+    return $sources ? ['--no-D', '--chmod=u-s,Fg-s'] : ['--no-D', '--chmod=ug-s'];
+}
+
+/** … and its line in the restore's log, once per copy from such a disk */
+function rsfForeignSay(array $j, array $sources): void
+{
+    if ($sources && !array_filter($sources, fn ($x) => rsfUnder((string) $x) === null)) {
+        rsLog((string) $j['id'], '  from a USB disk of plain files: device files, FIFOs and sockets are not copied; set-uid and set-gid bits of files are dropped (a folder keeps its set-gid bit)');
+    }
 }
 
 // ===================================================================== sizes: never a du on the disk
@@ -1014,4 +1068,327 @@ function rsfDoClose(array &$j, array $s): array
         rstClose($k);
     }
     return ['state' => 'ok'];
+}
+
+// ===================================================================== from «States…»: any unit browsed, the backup place fetched, the disk taken over
+
+/** What his list says of one state (suspicious, in doubt) - shown only; [suspect, doubt] */
+function rsfListFlags(array $k, string $dir, string $state): array
+{
+    foreach (rsfList($k)['units'] ?? [] as $u) {
+        foreach ($u['dir'] === $dir ? $u['states'] : [] as $s) {
+            if ($s['state'] === $state) {
+                return [$s['suspect'], $s['doubt']];
+            }
+        }
+    }
+    return [false, false];
+}
+
+/**
+ * «Browse…» in one state of any unit on the disk (`usb` its key, `unit` its folder there, `ksnap` the state): a share this
+ * server doesn't have, an app's or a VM's unit, the flash. One folder per request, in the shape of a kept moment's browse
+ * (rsBrowseKept()); a link is shown, never followed. Not plugged in, asleep, not as listed: said in the list's place.
+ */
+function rsfBrowse(array $r, string $rel, string $q, int $offset, bool $wake): array
+{
+    $key = textField($r, 'usb');
+    $dir = textField($r, 'unit');
+    $state = textField($r, 'ksnap');
+    $k = rsfCtx($key);
+    $out = ['ok' => true, 'from' => 'kept', 'usb' => $key, 'partner' => $k['name'], 'unit' => $dir, 'ksnap' => $state, 'rel' => $rel, 'q' => $q, 'time' => null,
+            'asleep' => [], 'woken' => [], 'here' => false, 'link' => false, 'usb_no' => null, 'usb_notes' => [],
+            'entries' => [], 'total' => 0, 'offset' => 0, 'more' => 0, 'cut' => false, 'left' => []];
+    try {
+        try {
+            $st = rsfStateOpen($key, $dir, $state, $wake);
+        } catch (Problem $p) {
+            $out['usb_no'] = ['key' => $p->key, 'params' => $p->params + ['name' => (string) $k['name']]];
+            return $out;
+        }
+        $out['time'] = $st['record']['source_time'] ?: $st['record']['finished'];
+        $path = $rel === '' ? $st['path'] : "{$st['path']}/$rel";
+        $out['link'] = rsLinkBelow($st['path'], $path);
+        clearstatcache(true, $path);
+        $out['here'] = !$out['link'] && is_dir($path);
+        return $out['here'] ? array_merge($out, rsBrowseList([['base' => 'usb', 'path' => $path]], $q, $offset)) : $out;
+    } finally {
+        rsfReleaseAll();
+    }
+}
+
+/**
+ * A pick out of a state browsed from «States…»: only into the restore folder of the office's share (like a pick out of a
+ * partner's kept copy) - where it belongs on this server nobody here knows. The disk's own steps come with rsfPlanWrap().
+ */
+function rsfPlanPick(array $r, array $items, bool $wake, string $stamp, array &$ctx): array
+{
+    $key = textField($r, 'usb');
+    $dir = textField($r, 'unit');
+    $state = textField($r, 'ksnap');
+    $k = rsfCtx($key);
+    $label = basename($dir) . '-' . $state;
+    $plan = rsPlanBase('files', rsPickWhat($k['name'] . ' ' . $dir, $items),
+        ['usb' => $key, 'unit' => $dir, 'ksnap' => $state, 'mode' => 'folder', 'wake' => $wake, 'owner' => 'usb', 'id' => $key, 'items' => $items, 'pick' => true]);
+    $plan['pick'] = true;
+    $plan['method'] = 'folder';
+    $plan['options'] = ['way' => ['folder'], 'asleep' => [], 'woken' => [], 'nothing_live' => false, 'items' => [], 'folder' => null, 'partner' => $k['name']];
+    try {
+        $st = rsfStateOpen($key, $dir, $state, $wake);
+    } catch (Problem $p) {
+        $plan['blockers'][] = ['key' => $p->key, 'params' => $p->params + ['name' => (string) $k['name']]];
+        $plan['options']['asleep'] = $p->key === 'restore_files_asleep' ? [(string) $k['name']] : [];
+        return $plan;
+    }
+    $rec = $st['record'];
+    $top = $st['path'];
+    [$suspect, $doubt] = rsfListFlags($k, $dir, $state);
+    $plan['moment'] = ['id' => "usb:$key:$dir:$state", 'name' => $state, 'time' => $rec['source_time'] ?: $rec['finished'], 'ours' => false, 'kopia' => true, 'aside' => null, 'partner' => null,
+                       'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $dir, 'state' => $state, 'seq' => $rec['seq']], 'parts' => []];
+    array_push($plan['notes'], ...rsfRecordNotes($rec, (string) $k['name'], fn (string $p): bool => (bool) array_filter($items, fn ($i) => under($p, $i) || under($i, $p)), $suspect, $doubt));
+    $folder = rsPickFolder($label, $stamp, $ctx);
+    $plan['options']['folder'] = $folder;
+    $free = rsPickFolderCheck($plan, $ctx, $wake, $folder);
+    $within = rtrim((string) ($ctx['user'] ?? '/mnt/user'), '/') . '/' . BACKUP_OFFICE_SHARE;
+    $steps = [];
+    $need = 0;
+    foreach ($items as $rel) {
+        $p = "$top/$rel";
+        if (rsLinkBelow($top, dirname($p))) {
+            $plan['blockers'][] = ['key' => 'restore_browse_link', 'params' => ['path' => $rel]];
+            continue;
+        }
+        clearstatcache(true, $p);
+        if (!file_exists($p) && !is_link($p)) {
+            $plan['blockers'][] = ['key' => 'restore_not_in_snapshot', 'params' => ['path' => $rel]];
+            continue;
+        }
+        $file = is_link($p) || !is_dir($p);
+        $plan['options']['items'][] = ['rel' => $rel, 'kind' => $file ? 'file' : 'dir', 'there' => false, 'found' => true];
+        $to = "$folder/$rel";
+        if (!rsCleanPath($to)) {
+            throw new Problem('unknown_target', ['target' => $to]);
+        }
+        clearstatcache(true, $to);
+        if (file_exists($to) || is_link($to)) {
+            $plan['blockers'][] = ['key' => 'restore_exists', 'params' => ['path' => $to]];
+        }
+        $steps[] = ['do' => 'copy', 'from' => $p, 'sources' => [$p], 'to' => $to, 'dataset' => null, 'tops' => [$top], 'like' => dirname($p), 'like_depth' => count(explode('/', $rel)) - 1,
+                    'within' => $within, 'foreign' => true] + ($file ? ['file' => true] : []);
+        $need += (int) (rsfSizeOf($p)['bytes'] ?? 0);
+    }
+    $plan['sizes'] = ['need' => $need, 'free' => $free, 'measuring' => false, 'what' => 'files'];
+    if ($free !== null && $need > $free * 0.95) {
+        $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $need, 'free' => $free]];
+    }
+    $plan['notes'][] = ['key' => 'note.pick_folder', 'params' => ['path' => $folder]];
+    $plan['after'][] = ['key' => 'after.pick_folder', 'params' => ['path' => $folder]];
+    $plan['steps'] = $steps;
+    return $plan;
+}
+
+/**
+ * «Fetch the backup place…» from a disk of plain files (kind `usb_place`; `usb` its key, `state` one of the place's - none:
+ * the newest): the place's share as it lay in that state copied by one ordinary copy step into
+ * <office's share>/restore/<id>-place-<time>, and noted like a place fetched from a Kopia target (rstPlaceNote(): `from` =
+ * files@<the server's id>). From then on it is his backup place where this server has none (rsTargetPlaces()): the
+ * packages of all apps and VMs, the old settings, «Onto a new server» - read as another server's word. Nothing is
+ * written to the disk, nothing in targets.ini.
+ */
+function rsfPlanPlace(array $r, string $stamp): array
+{
+    $key = textField($r, 'usb');
+    $wake = optBool($r, 'wake');
+    $k = rsfCtx($key);
+    $settings = $GLOBALS['rs']['settings'] ?? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
+    $ctx = $GLOBALS['rs']['ctx'] ?? rsContext($settings);
+    $want = optText($r, 'state');
+    $unit = null;
+    foreach (rsfList($k)['units'] ?? [] as $u) {
+        if ($u['place'] && $u['kind'] === 'share' && $u['states'] && ($want === '' || in_array($want, array_column($u['states'], 'state'), true))) {
+            $unit ??= $u;
+        }
+    }
+    $plan = rsPlanBase('usb_place', $k['name'], ['usb' => $key, 'state' => $want, 'wake' => $wake, 'place' => true, 'target' => $key, 'target_name' => (string) $k['name']]);
+    $plan['method'] = 'folder';
+    $plan['options'] = ['asleep' => [], 'woken' => []];
+    if ($unit === null) {
+        $plan['blockers'][] = ['key' => 'restore_files_no_place', 'params' => ['name' => (string) $k['name']]];
+        return $plan;
+    }
+    $state = $want !== '' ? $want : (string) $unit['states'][0]['state'];
+    try {
+        $st = rsfStateOpen($key, (string) $unit['dir'], $state, $wake);
+    } catch (Problem $p) {
+        $plan['blockers'][] = ['key' => $p->key, 'params' => $p->params + ['name' => (string) $k['name']]];
+        $plan['options']['asleep'] = $p->key === 'restore_files_asleep' ? [(string) $k['name']] : [];
+        return $plan;
+    }
+    $rec = $st['record'];
+    // what makes it a backup place: said by its record, and its packages' folder is there (never a link)
+    $shape = array_filter([BACKUP_DESK_DIR, 'unraid-backup'], fn ($sub) => !rsLinkBelow($st['path'], "{$st['path']}/$sub") && is_dir("{$st['path']}/$sub"));
+    if (!$rec['place'] || !$shape) {
+        $plan['blockers'][] = ['key' => 'restore_files_no_place', 'params' => ['name' => (string) $k['name']]];
+        return $plan;
+    }
+    [$suspect, $doubt] = rsfListFlags($k, (string) $unit['dir'], $state);
+    $time = $rec['source_time'] ?: $rec['finished'];
+    $plan['target'] += ['from' => 'files@' . $k['server_id'], 'time' => $time];
+    $plan['moment'] = ['id' => "usb:$key:s:$state", 'name' => $state, 'time' => $time, 'ours' => false, 'kopia' => true, 'aside' => null, 'partner' => null,
+                       'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $unit['dir'], 'state' => $state, 'seq' => $rec['seq']], 'parts' => []];
+    array_push($plan['notes'], ...rsfRecordNotes($rec, (string) $k['name'], fn (string $p): bool => true, $suspect, $doubt));
+    $user = rtrim((string) ($ctx['user'] ?? '/mnt/user'), '/');
+    $host = "$user/" . BACKUP_OFFICE_SHARE . "/restore/{$k['tid']}-place-$stamp";
+    if (!rsCleanPath($host)) {
+        throw new Problem('unknown_target', ['target' => $host]);
+    }
+    $plan['target']['host'] = $host;
+    $free = rsPickFolderCheck($plan, $ctx, $wake, $host);
+    clearstatcache(true, $host);
+    if (file_exists($host) || is_link($host)) {
+        $plan['blockers'][] = ['key' => 'restore_exists', 'params' => ['path' => $host]];
+    }
+    $need = (int) $rec['bytes'];
+    $plan['sizes'] = ['need' => $need, 'free' => $free, 'measuring' => false, 'what' => 'files'];
+    if ($free !== null && $need > $free * 0.95) {
+        $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $need, 'free' => $free]];
+    }
+    $plan['steps'] = [
+        ['do' => 'copy', 'from' => $st['path'], 'sources' => [$st['path']], 'to' => $host, 'dataset' => null, 'tops' => [$st['path']], 'within' => "$user/" . BACKUP_OFFICE_SHARE, 'foreign' => true],
+        ['do' => 'files_place', 'host' => $host],
+    ];
+    $plan['after'][] = ['key' => 'after.usb_place', 'params' => ['path' => $host]];
+    return $plan;
+}
+
+/** The place's copy ended (ok, or with files it names): noted as his backup place from this target - a copy that failed notes nothing */
+function rsfDoPlace(array &$j, array $s): array
+{
+    $host = (string) ($s['host'] ?? '');
+    $copied = array_filter((array) $j['steps'], fn ($x) => ($x['do'] ?? '') === 'copy' && ($x['to'] ?? null) === $host && in_array($x['state'] ?? '', ['ok', 'warning'], true));
+    if (!$copied || ($j['target']['place'] ?? null) !== true || !is_dir($host) || is_link($host)) {
+        return rsFail('gone', ['path' => $host]);
+    }
+    rstPlaceNote($j, ['host' => $host]);
+    return ['state' => 'ok'];
+}
+
+/**
+ * «Take this disk over…» for a disk of plain files, with its question answered (`how`; without an answer nothing is
+ * written): `replace` - this server replaces the one that wrote it: its folder goes on, and the old server's id goes into
+ * the marker as `heir_of` (only that makes its states this server's: counted, thinned out by the retention) -, or `beside` -
+ * another server: a folder of its own beside the old one, whose states are never this server's and never deleted by its
+ * runs. Then targets.ini (its bytes kept for the way back), then the marker rewritten with this server's id: the old
+ * server's runs refuse the disk from then on. His read-only connection of it goes. Nothing is copied, nothing deleted.
+ */
+function rsfAdopt(array $r): array
+{
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    $file = $GLOBALS['rs']['targets_file'] ?? null;
+    if (!boolField($r, 'confirm')) {
+        throw new Problem('restore_target_adopt_confirm');
+    }
+    $how = textField($r, 'how');
+    if (!in_array($how, ['replace', 'beside'], true)) {
+        throw new Problem('restore_files_adopt_how');
+    }
+    if (!rsfSwitch() || !backupFilesWriter()) {
+        throw new Problem('restore_target_mode');
+    }
+    $uuid = textField($r, 'disk');
+    $disk = array_values(array_filter(targetLookDisks($ctx), fn ($d) => $d['fs_uuid'] === $uuid))[0] ?? throw new Problem('target_absent');
+    $marker = $disk['marker'] ?? throw new Problem('target_adopt_no_marker');
+    if ($marker['mode'] !== 'files' || $marker['folder'] === null) {
+        throw new Problem('restore_target_mode');
+    }
+    $id = (string) $marker['id'];
+    $me = targetServerId($ctx) ?? throw new Problem('target_no_server_id');
+    $targets = backupReadTargets($file);
+    $have = $targets[$id] ?? null;
+    if ($have !== null) {
+        throw new Problem($have['ok'] && strcasecmp((string) ($have['fs_uuid'] ?? ''), $uuid) === 0 && $disk['whose'] === 'mine' ? 'restore_target_own' : 'target_adopt_id_taken');
+    }
+    if (count($targets) >= BACKUP_TARGETS_MAX) {
+        throw new Problem('target_adopt_too_many', ['n' => BACKUP_TARGETS_MAX]);
+    }
+    foreach ($targets as $t) {
+        if (strcasecmp((string) ($t['fs_uuid'] ?? ''), $uuid) === 0) {
+            throw new Problem('target_adopt_id_taken');            // the disk is another target's here already
+        }
+    }
+    $name = trim(optText($r, 'name')) ?: 'USB ' . $disk['label'];
+    if (!preg_match('/^[^\x00-\x1f\x7f]{1,60}$/uD', $name) || preg_match('/\s[;#]|^\s|\s$|"/', $name)) {
+        throw new Problem('target_adopt_name');
+    }
+    if (backupLockHolder() !== null) {
+        throw new Problem('restore_target_backup_busy');
+    }
+    rstDrop($id);
+    if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && (rstJobUses("ro-$id") || rstJobUses($id)))) {
+        throw new Problem('restore_target_busy', ['name' => $disk['label']]);
+    }
+    $old = (string) $marker['folder'];
+    $folder = $old;
+    if ($how === 'beside') {
+        $folder = targetFolderName(hostname());
+        if ($folder === $old) {
+            $folder = substr($folder, 0, 58) . '-' . substr($me, 0, 4);          // the same name proves nothing (Unraid's default is Tower): beside, never into it
+        }
+    }
+    $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
+    $mounted = false;
+    try {
+        $mp = targetMountPoint($id, $ctx);
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
+            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        }
+        $was = targetMountSource($mp, $ctx) !== null;
+        $mount = targetMount($id, $uuid, false, $ctx);
+        $mounted = !$was;
+        $now = targetMarkerRead($mount);
+        if (!targetMountSafe($mount, false, $ctx) || $now === null || $now['id'] !== $id || $now['mode'] !== 'files' || $now['folder'] !== $old || $now['server_id'] !== $marker['server_id']) {
+            throw new Problem('target_adopt_no_marker');        // not the disk that was looked at, or not mounted as the office mounts one
+        }
+        $there = targetApart($mount, function () use ($mount, $folder): bool {
+            clearstatcache();
+            $top = @lstat($mount);
+            $st = @lstat("$mount/$folder");
+            return $st === false ? !file_exists("$mount/$folder") : $top !== false && ($st['mode'] & 0170000) === 0040000 && $st['dev'] === $top['dev'];
+        }, false);
+        if (!preg_match(TARGET_FOLDER_RE, $folder) || !$there) {
+            throw new Problem('restore_files_marker', ['name' => $disk['label']]);
+        }
+        $heirs = $how === 'replace' ? array_values(array_unique(array_merge($now['heir_of'], [$now['server_id']]))) : [];
+        $ini = $file ?? backupTargetsFile();
+        clearstatcache(true, $ini);
+        $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
+        if (!backupTargetSet($id, ['kind' => 'usb', 'mode' => 'files', 'name' => $name, 'fs_uuid' => $uuid, 'folder' => $folder, 'created' => date('Y-m-d\TH:i')], $file)) {
+            throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
+        }
+        try {
+            targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs);
+        } catch (Throwable $e) {
+            is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
+            logLine("Target $id: the marker could not be rewritten (" . ($e instanceof Problem ? $e->key : $e->getMessage()) . ') - targets.ini put back, nothing taken over');
+            throw $e instanceof Problem ? $e : new Problem('target_adopt_marker');
+        }
+        logLine("Target $id (plain files): taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' as "
+            . ($how === 'replace' ? "its replacement - the folder $folder goes on, its states are this server's" : "another server - a folder of its own, $folder, beside $old (never touched)"));
+    } finally {
+        if ($mounted) {
+            targetUnmount($id, $ctx);
+        }
+        targetBusyFree($lock);
+    }
+    if (isset(rsfConnections()[$id])) {
+        rsfChange(function (array &$c) use ($id): void {
+            unset($c[$id]);
+        });
+        $list = rsfListFile("ro-$id");
+        is_file($list) && !is_link($list) && @unlink($list);
+    }
+    rstChange(function (array &$s) use ($uuid): void {
+        $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
+    });
+    return ['ok' => true, 'target' => $id, 'name' => $name, 'from' => (string) $marker['server_name'], 'how' => $how, 'folder' => $folder];
 }

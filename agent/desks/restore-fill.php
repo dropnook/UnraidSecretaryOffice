@@ -695,7 +695,8 @@ function rsDoFill(array &$j, int $i): array
     run(['sync', rsDir($j['id']) . '/journal.json', rsDir($j['id'])], 120);
 
     $foreign = !empty($s['foreign']) || array_filter($from, fn ($x) => rsForeignPath($x));
-    $opts = array_merge($foreign ? ['--no-D', '--chmod=ug-s'] : [], array_map(fn ($n) => '--exclude=' . rsPattern((string) $n), (array) ($s['exclude'] ?? [])));
+    $opts = array_merge($foreign ? rsfForeignOpts($from) : [], array_map(fn ($n) => '--exclude=' . rsPattern((string) $n), (array) ($s['exclude'] ?? [])));
+    $foreign && rsfForeignSay($j, $from);
     $args = array_merge(array_map(fn ($x) => "$x/", $from), ["$dest/"]);
     $acl = rsAclArgs($dest);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;

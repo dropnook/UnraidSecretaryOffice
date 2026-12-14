@@ -2157,6 +2157,7 @@ function targetsBlock(s) {
     ], [
       // a disk of plain files: read without Kopia and without a password (only where the unencrypted disk is switched on)
       f.id && f.mode === 'files' && tg.files && f.whose !== 'none' ? act(T('tg.connect'), 'small', () => filesConnectDialog(f)) : null,
+      f.id && f.mode === 'files' && tg.files && f.whose !== 'none' ? act(T('uf.adopt'), 'small plain', () => filesAdoptDialog(f)) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.connect'), 'small', () => connectDialog(f), ready) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
     ], f.fs_uuid ? 'tg:found:' + f.fs_uuid : null);
@@ -2192,6 +2193,7 @@ function filesTargetLine(x, line, act) {
     x.reading ? chip(T('tg.reading'), 'warn', T('tg.reading_hint')) : null,
   ], [
     act(T('uf.states'), 'small', () => filesStatesDialog(x.key)),
+    x.own ? null : act(T('uf.adopt'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server }), x.present !== false),
     x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x, 'uf.disconnect_text')),
   ], 'tg:' + x.key);
 }
@@ -2269,6 +2271,15 @@ async function filesStatesDialog(key, how = {}) {
         m.appendChild(mm);
         r.appendChild(m);
         const right = el('div', 'rs-right');
+        if (u.place) {
+          const b = button(T('tg.fetch_place'), 'small', () => { d.close(); restoreDialog({ kind: 'usb_place', usb: key, state: x.state }, T('uf.title_place', { name: j.name || key })); });
+          b.disabled = !canRestore();
+          right.appendChild(b);
+        }
+        // any unit, also a share this server doesn't have and the flash: its files and folders, into the restore folder
+        const br = button(T('uf.browse'), 'small plain', () => { d.close(); browseDialog({ usb: key, unit: u.dir, ksnap: x.state }, T('uf.title_browse', { unit: usbUnitLabel(u.dir), when: date(x.time) })); });
+        br.disabled = !Office.agent.running;
+        right.appendChild(br);
         if (share) {
           const snap = `usb:${key}:s:${x.state}`;
           const b = button(T('uf.restore'), 'small plain', () => { d.close(); restoreDialog({ kind: 'files', path: share.path, snap }, T('uf.title_share', { share: share.name })); });
@@ -2311,6 +2322,52 @@ function filesConnectDialog(f) {
         Office.toast(T('tg.connected', { label: f.label }));
         await load(true);
         setTimeout(() => filesStatesDialog(j.target), 0);
+        return true;
+      } },
+    ],
+  });
+}
+
+/**
+ * «Take this disk over…» for a disk of plain files: the question first - this server replaces the old one (its folder goes
+ * on, its states become this server's) or is another server (a folder of its own beside) -, none chosen; then the tick.
+ * Without an answer nothing is sent. No password.
+ */
+function filesAdoptDialog(f) {
+  const body = el('div');
+  body.appendChild(el('p', '', T('uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+  let how = '';
+  const ways = el('div', 'field rs-way');
+  ['replace', 'beside'].forEach((m) => {
+    const l = el('label', 'check');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = 'rs-uf-how';
+    r.onchange = () => { how = m; };
+    const text = el('span', '', T('uf.adopt_' + m, { name: f.server_name || '?' }));
+    text.appendChild(el('small', '', T(`uf.adopt_${m}_hint`, { name: f.server_name || '?' })));
+    l.append(r, text);
+    ways.appendChild(l);
+  });
+  body.appendChild(ways);
+  const lab = el('label', 'rs-ok');
+  const ok = el('input');
+  ok.type = 'checkbox';
+  lab.append(ok, ' ', T('tg.adopt_confirm'));
+  body.appendChild(lab);
+  Office.dialog({
+    title: T('tg.adopt_title', { label: f.label }),
+    body,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.adopt_go'), kind: 'danger', act: async () => {
+        if (!how) { ways.querySelector('input').focus(); return false; }
+        if (!ok.checked) { ok.focus(); return false; }
+        const j = await Office.api.post(`${ID}.files_adopt`, { disk: f.fs_uuid, confirm: true, how });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+        Office.toast(T('tg.adopted', { name: j.name }));
+        await load(true);
         return true;
       } },
     ],
@@ -3058,6 +3115,8 @@ function moveSection() {
     // a backup disk (USB, Kopia mode): he reads it himself, so the office comes first - like the partner's way
     state.place.target ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) })
       : disks.length ? role('move.s3_target', { names: andList(disks) }) : !f.known ? role('move.s3_target_ask') : null,
+    // a USB disk of plain files this server reads for restore, or found plugged in: connect, fetch the backup place - no password
+    filesMoveLines('s3'),
     how === 'local' && !isBack ? (disks.length ? role('move.s3_local_usb') : placeAt.length || placeMaybe.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_only_here'))) : null,
     how === 'never' ? (disks.length ? role('move.s3_never_usb') : el('p', 'callout warn', T('move.s3_never'))) : null,
     off, guide ? parts() : how === 'off' ? folded('s3_earlier', ...parts()) : null,
@@ -3081,9 +3140,36 @@ function moveSection() {
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
     guide || others.length || disks.length ? role('move.s7_acl') : null,
-    f.asSet ? role('move.s7_as_set', { name: old, when: date(f.asSet.when) }) : null].flat());
+    f.asSet ? role('move.s7_as_set', { name: old, when: date(f.asSet.when) }) : null].flat(),
+    // … and only at the end, on the user's word: the disk of plain files becomes this server's (nothing was written to it before)
+    filesMoveLines('s7'));
   s.appendChild(box);
   return s;
+}
+
+/**
+ * The move page's lines for a USB disk of plain files: in step 3 a disk found plugged in («Connect for restore…») and one
+ * connected («Fetch the backup place…», «States…»); in step 7 «Take this disk over…» for a connected one. None here: nothing.
+ */
+function filesMoveLines(where) {
+  const tg = targets();
+  const out = [];
+  const line = (text, ...buttons) => { const d = el('div', 'role rs-uf-move', text + ' '); buttons.filter(Boolean).forEach((b) => { b.disabled = b.disabled || !Office.agent.running; d.append(b, ' '); }); out.push(d); };
+  const conn = (tg.rows || []).filter((x) => x.mode === 'files' && !x.own);
+  if (where === 's3') {
+    (tg.files ? tg.found || [] : []).filter((x) => x.mode === 'files' && x.id && x.whose !== 'none').forEach((x) => line(T('move.s3_files_found', { label: x.label, name: x.server_name || '?' }),
+      button(T('tg.connect'), 'small', () => filesConnectDialog(x))));
+    conn.forEach((x) => {
+      const got = state.place.target && state.place.target.id === x.key;
+      const fetch = button(T('tg.fetch_place'), 'small', () => restoreDialog({ kind: 'usb_place', usb: x.key }, T('uf.title_place', { name: x.name || x.label })));
+      fetch.disabled = !canRestore();
+      line(T(got ? 'move.s3_files_got' : 'move.s3_files', { name: x.name || x.label, server: x.server || '?' }), got ? null : fetch, button(T('uf.states'), 'small plain', () => filesStatesDialog(x.key)));
+    });
+  } else {
+    conn.forEach((x) => line(T('move.s7_files_adopt', { name: x.name || x.label, server: x.server || '?' }),
+      button(T('uf.adopt'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server }))));
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ restoring: preview and start
@@ -3263,7 +3349,7 @@ async function restoreDialog(req, title, how = {}) {
     sizes = plan.sizes;
     if (plan.options) sleepers = [...new Set([...sleepers, ...(plan.options.asleep || []), ...(plan.options.woken || [])])];
     if (plan.options && req.kind === 'files') options();
-    if (plan.options && req.kind === 'continue') { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
+    if (plan.options && (req.kind === 'continue' || req.kind === 'usb_place')) { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
     if (plan.options && req.kind === 'kopia') kopiaOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'pick') pickOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'partner') partnerOptions(opts, plan, ask, onChange);
@@ -3806,7 +3892,8 @@ async function browseDialog(from, title) {
   const go = { text: T('fb.go'), kind: '', act: () => pick() };
   const d = Office.dialog({ title, body, wide: true, buttons: [{ text: Office.t('common.cancel') }, go] });
   const goBtn = d.buttons[1];
-  const kept = !!from.kept;
+  const usb = !!from.usb;                   // a state on a USB disk of plain files («States…»): like a kept copy, only into the restore folder
+  const kept = !!from.kept || usb;
   const named = from.zsnap || '';
   let at = { ...from };          // what is asked: the start and its moment
   let rel = '';
@@ -3845,7 +3932,7 @@ async function browseDialog(from, title) {
     const typing = !!was && document.activeElement === was;
     if (typing) q = was.value;
     body.innerHTML = '';
-    if (kept) body.appendChild(el('p', 'callout', T('fb.kept_note', { name: j.partner || '' })));
+    if (kept) body.appendChild(el('p', 'callout', T(usb ? 'uf.browse_note' : 'fb.kept_note', { name: j.partner || '' })));
     // which moment (local): the one named in the link, else newest first, the one shown chosen
     if (named) body.appendChild(el('p', 'role rs-fb-named', T('fb.named', { name: named }) + (j.moment ? ' · ' + date(j.moment.time) : '')));
     else if (!kept && (j.moments || []).length) {
@@ -3863,7 +3950,7 @@ async function browseDialog(from, title) {
       sel.onchange = () => { at = { ...at, snap: sel.value }; picked.clear(); offset = 0; update(); look(); };
       f.append(label, sel);
       body.appendChild(f);
-    } else if (kept && j.time) body.appendChild(el('p', 'role', T('fb.kept_from', { name: j.partner || '', unit: unitLabel(j.unit), when: date(j.time) })));
+    } else if (kept && j.time) body.appendChild(el('p', 'role', T(usb ? 'uf.browse_from' : 'fb.kept_from', { name: j.partner || '', unit: usb ? usbUnitLabel(j.unit) : unitLabel(j.unit), when: date(j.time) })));
     if ((j.asleep || []).length) {
       const p = el('p', 'callout warn', T('fb.asleep', { base: j.asleep.join(', ') }) + ' ');
       p.appendChild(button(T('fb.wake'), 'small', () => { wake = true; look(); }));
@@ -3889,7 +3976,7 @@ async function browseDialog(from, title) {
     // where: the start and each folder a way back up
     const crumbs = el('div', 'rs-kb-crumbs rs-fb-crumbs');
     const crumb = (text, act) => { const a = el('a', '', text); a.href = '#'; a.onclick = (e) => { e.preventDefault(); act(); }; return a; };
-    const top = kept ? unitLabel(j.unit) : (j.root || '').replace(/^\/mnt\/user\//, '');
+    const top = usb ? usbUnitLabel(j.unit) : kept ? unitLabel(j.unit) : (j.root || '').replace(/^\/mnt\/user\//, '');
     const parts = rel ? rel.split('/') : [];
     crumbs.appendChild(parts.length ? crumb(top, () => open('')) : el('strong', '', top));
     parts.forEach((p, i) => crumbs.append(' / ', i === parts.length - 1 ? el('strong', '', p) : crumb(p, () => open(parts.slice(0, i + 1).join('/')))));
@@ -3979,7 +4066,8 @@ async function browseDialog(from, title) {
     const items = [...picked.keys()];
     const when = date(kept ? last.time : (last.moment || {}).time);
     const what = items.length === 1 ? items[0].split('/').pop() : T('fb.n_items', { n: items.length });
-    const req = kept ? { kind: 'pick', kept: at.kept, unit: at.unit, ksnap: at.ksnap, items, mode: 'folder' }
+    const req = usb ? { kind: 'pick', usb: at.usb, unit: at.unit, ksnap: at.ksnap, items, mode: 'folder' }
+      : kept ? { kind: 'pick', kept: at.kept, unit: at.unit, ksnap: at.ksnap, items, mode: 'folder' }
       : named ? { kind: 'pick', ...at, items } : { kind: 'pick', path: at.path, snap: last.snap, items };
     restoreDialog(req, T('rd.title.pick', { what, when }));
     return true;

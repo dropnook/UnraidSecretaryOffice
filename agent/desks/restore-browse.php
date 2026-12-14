@@ -579,6 +579,9 @@ function rsBrowse(array $r): array
     $settings = $GLOBALS['rs']['settings'] ?? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
     // one named snapshot: no list of the pools' datasets and snapshots — what is mounted says the mount table
     $ctx = $GLOBALS['rs']['ctx'] ?? rsContext($settings, optText($r, 'zsnap') === '');
+    if (optText($r, 'usb') !== '') {
+        return rsfBrowse($r, $rel, $q, $offset, $wake);          // a state of any unit on a USB disk of plain files (restore-files.php)
+    }
     if (optText($r, 'kept') !== '') {
         return rsBrowseKept($r, $rel, $q, $offset, $wake, $ctx);
     }
@@ -759,6 +762,9 @@ function rsPlanPick(array $r, string $stamp): array
     $wake = ($r['wake'] ?? false) === true;
     $settings = $GLOBALS['rs']['settings'] ?? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
     $ctx = $GLOBALS['rs']['ctx'] ?? rsContext($settings);
+    if (optText($r, 'usb') !== '') {
+        return rsfPlanPick($r, $items, $wake, $stamp, $ctx);
+    }
     if (optText($r, 'kept') !== '') {
         return rsPlanPickKept($r, $items, $wake, $stamp, $ctx);
     }

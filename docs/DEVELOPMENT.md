@@ -1962,6 +1962,22 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsfConnect()`): no password; noted in `data/restore/files-targets.json` (his alone, root only — never targets.ini, never
   targets.json, whose older readers would drop it); refused for this server's own target, a connected one, and a disk
   carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock).
+  **What comes from such a disk** (`rsfForeignOpts()`, every disk of plain files, this server's own too — its marker and
+  records prove nothing about who wrote a file): no device nodes, FIFOs or sockets, no set-uid bit, no set-gid bit of a
+  file; a FOLDER keeps its set-gid bit (`--chmod=u-s,Fg-s`: a share's folders carry it on purpose, and it gives nobody
+  anything) — said in every plan (`note.usb_plain`) and in the restore's log, never silently less than a local restore.
+  **From «States…»** any unit's state is browsed (`rsfBrowse()`: a share this server doesn't have, an app's or VM's
+  unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
+  (`rsfPlanPick()`). **The backup place** (kind `usb_place`, `rsfPlanPlace()`): the place's share as it lay in a state,
+  one ordinary copy into `<office's share>/restore/<id>-place-<time>`, then `files_place` notes it like a place fetched
+  from a Kopia target (`rstPlaceNote()`, `from` = `files@<server id>`) — `rsTargetPlaces()` makes it his backup place
+  where this server has none; the flash's archive lies in it as a file (the «Download…» stays the local place's).
+  **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
+  the folder goes on and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
+  that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`), `beside`: a folder of its own (the same
+  name as the old one: `<name>-<4 hex>`), the old one never this server's. targets.ini first (its bytes kept for the way
+  back), then the marker; nothing copied, nothing deleted; his read-only connection goes. The move page names a found
+  and a connected disk in step 3 (connect, fetch the place) and the take-over in step 7 (`filesMoveLines()`).
   **Mr. Backupsy's page** shows of such a target what the engine notes (`backupTargetFiles()`): the unit whose newest state
   lies furthest back (`oldest_copy`, `oldest_unit`), and per unit the last run held for the user's word its «That's
   intended…» with the engine's key (`empty:<folder>` for `empty`/`gone`, `base:<disk>` for `disk_missing`;
