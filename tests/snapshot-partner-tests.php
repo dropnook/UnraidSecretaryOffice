@@ -131,35 +131,65 @@ function testSnapshotPartnerCopies(): void
     same('partner copies: … the door\'s locks are free again afterwards', true, flock($free, LOCK_EX | LOCK_NB));
     flock($free, LOCK_UN);
     fclose($free);
-    // ---- the most recent one: her note for the partners' door first (a ZFS user property of the copy), only for a copy nobody wrote into
-    $props = fn (): array => json_decode((string) @file_get_contents("$tmp/props.json"), true) ?: [];
-    $note = fn (string $ds): ?array => isset($props()[$ds][PARTNER_HEAD_NOTE]) ? partnerHeadNote(...$props()[$ds][PARTNER_HEAD_NOTE]) : null;
-    same('partner copies: an older one went — no note (the copy\'s head is as it was)', null, $note($docs));
-    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['4096', '-'], "written@{$s(2)}" => ['8192', '-']]]));
-    $fx['set'](["$docs@autosnap_9" => '109'] + $all);
-    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
-    same('partner copies: the newest goes, but the copy holds bytes beyond it no deletion of hers left (written into by somebody) — deleted, and NO note: the door will leave that copy as it is',
-        [["zfs:$docs@{$s(3)}"], null], [$r['deleted'] ?? null, $note($docs)]);
+    // ---- the most recent one of a copy: what it brought stays in the dataset's head, and such a copy takes no transfer —
+    // she puts the head back herself, at once, behind the same gate (the second reader's S1: no window in which a
+    // person's edit could be taken along). Looked at right before the destroy: the head IS that snapshot, read-only,
+    // no bookmark in the way — else the snapshot stays, with a sentence of its own
+    $backs = fn () => array_values(preg_grep('/^zfs (destroy|rollback) /', $fx['calls']()));
+    $prop = fn (array $p) => file_put_contents("$tmp/props.json", json_encode([$docs => $p]));
     $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
-    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['0', '-'], "written@{$s(2)}" => ['8192', '-']]]));
+    $prop(['written' => '200000', 'readonly' => 'on']);
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: the newest of a copy somebody wrote into (it holds bytes beyond that snapshot) — partner_changed, nothing destroyed, nothing rolled back',
+        [['partner_changed'], 'vault', [], []], [$keys($r), $r['failures'][0]['params']['partner'] ?? null, $r['deleted'] ?? null, $backs()]);
+    $prop(['written' => '0', 'readonly' => 'off']);
+    same('partner copies: … of a copy that is not read-only — partner_writable, nothing destroyed', [['partner_writable'], []], [$keys($one("$docs@{$s(3)}", ['partner_ok' => true])), $backs()]);
+    @unlink("$tmp/props.json");
+    same('partner copies: … of a copy that can\'t be read — partner_writable, nothing destroyed', [['partner_writable'], []], [$keys($one("$docs@{$s(3)}", ['partner_ok' => true])), $backs()]);
+    $prop(['written' => '0', 'readonly' => 'on']);
+    file_put_contents("$tmp/bookmarks.txt", "$docs#old\t1\n$docs#syncoid_x\t1800000000\n");
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: … a ZFS bookmark made after the one before it is in the rollback\'s way — partner_bookmark with its name (an older bookmark is none), nothing destroyed',
+        [['partner_bookmark'], "$docs#syncoid_x", []], [$keys($r), $r['failures'][0]['params']['bookmark'] ?? null, $backs()]);
+    file_put_contents("$tmp/bookmarks.txt", "$docs#old\t1\n");
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: the newest of a clean, read-only copy — destroyed, then at once the head back to the one that is the most recent now (zfs rollback, no -r, no -R)',
+        [["zfs:$docs@{$s(3)}"], [], ["zfs destroy $docs@{$s(3)}", "zfs rollback $docs@{$s(2)}"]], [$r['deleted'] ?? null, $keys($r), $backs()]);
+    $free = fopen("$run/$id.unit-share-docs.lock", 'c');
+    same('partner copies: … the door\'s locks are free again after it', true, flock($free, LOCK_EX | LOCK_NB));
+    flock($free, LOCK_UN);
+    fclose($free);
+    // zfs won't roll back: the action says so — deleted, and what helps
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
+    touch("$tmp/rollback.fail");
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: the rollback fails after the destroy — the action says it: deleted, partner_head with the one command that helps',
+        [["zfs:$docs@{$s(3)}"], ['partner_head'], "$docs@{$s(2)}"], [$r['deleted'] ?? null, $keys($r), $r['failures'][0]['params']['target'] ?? null]);
+    @unlink("$tmp/rollback.fail");
+    // the destroy itself fails: nothing is rolled back
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
+    file_put_contents("$tmp/fail.txt", $s(3) . "\n");
     $fx['calls']();
     $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
-    $n = $note($docs);
-    same('partner copies: the newest of a clean copy goes too — the note first: which one goes, which is the most recent then (both with their guid), what the dataset holds beyond that one',
-        [["zfs:$docs@{$s(3)}"], [], [$s(3), '103', $s(2), '102', 8192]],
-        [$r['deleted'] ?? null, $keys($r), $n === null ? null : [$n['gone'], $n['gone_guid'], $n['onto'], $n['onto_guid'], $n['written']]]);
-    $c = $fx['calls']();
-    same('partner copies: … the note is set before the destroy', true,
-        ($i = array_key_first(preg_grep('/^zfs set ' . preg_quote(PARTNER_HEAD_NOTE, '/') . '=/', $c))) !== null && $i < array_key_first(preg_grep('/^zfs destroy /', $c)), json_encode($c));
-    // the one before it deleted the same way: the head holds exactly what her note says — a note again
-    $fx['set'](["$docs@{$s(1)}" => '101', "$docs@{$s(2)}" => '102'] + array_diff_key($all, ["$docs@{$s(3)}" => 1]));
-    file_put_contents("$tmp/props.json", json_encode([$docs => ['written' => ['8192', '-'], "written@{$s(1)}" => ['12288', '-']] + $props()[$docs]]));
+    same('partner copies: the destroy fails — the snapshot is still there, nothing rolled back', [[], []], [$r['deleted'] ?? null, array_values(preg_grep('/^zfs rollback /', $fx['calls']()))]);
+    file_put_contents("$tmp/fail.txt", '');
+    // an older one: the head is not touched
+    $fx['set']($all);
+    $fx['calls']();
     $r = $one("$docs@{$s(2)}", ['partner_ok' => true]);
-    $n = $note($docs);
-    same('partner copies: … and the one before it after that (the head holds exactly what her note says): a note again', [["zfs:$docs@{$s(2)}"], [$s(2), $s(1), 12288]],
-        [$r['deleted'] ?? null, $n === null ? null : [$n['gone'], $n['onto'], $n['written']]]);
+    same('partner copies: one that is not the most recent — destroyed, no rollback', [["zfs:$docs@{$s(2)}"], ["zfs destroy $docs@{$s(2)}"]], [$r['deleted'] ?? null, $backs()]);
+    // what the dialog says it frees: with the head going back, what the dataset holds beyond the one before — not the dry run's 0
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
+    snapshotScan(false);
+    $prop(['written' => '0', 'readonly' => 'on', "written@{$s(2)}" => '335872']);
+    $fx['calls']();
+    $e = $act('estimate', ['ids' => ["zfs:$docs@{$s(3)}"]]);
+    same('partner copies: the estimate for the newest of a copy — what lies beyond the one before it (free at once, the head goes back with it); no dry run of the destroy',
+        [335872, 0, ["zfs get -H -p -o value written@{$s(2)} $docs"]], [$e['bytes'] ?? null, $e['failed'] ?? null, $fx['calls']()]);
     @unlink("$tmp/props.json");
+    @unlink("$tmp/bookmarks.txt");
     $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1, "$docs@{$s(3)}" => 1]));
+    snapshotScan(false);
     same('partner copies: … and now the one left is the last: partner_last', ['partner_last'], $keys($one("$docs@{$s(2)}", ['partner_ok' => true])));
     $fx['calls']();
 
@@ -232,7 +262,7 @@ function testSnapshotPartnerCopies(): void
 
     // ---- every new refusal has its words in all five languages, with the placeholders of the English one
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/snapshot/lang/en.json'), true);
-    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base', 'partner_ticket'] as $k) {
+    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base', 'partner_ticket', 'partner_changed', 'partner_writable', 'partner_bookmark', 'partner_head'] as $k) {
         check("partner copies: errors.$k has its text", is_string($en["errors.$k"] ?? null) && str_contains($en["errors.$k"], '{name}') && str_contains($en["errors.$k"], '{partner}'));
     }
     $fx['done']();

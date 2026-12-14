@@ -533,11 +533,11 @@ incremental stream is a snapshot the copy has not changed since (ZFS takes it on
 with nothing written after it): the engine asks `list` (as the door lists it, each with its `guid`; never sorted
 there) and builds on the newest of its own the partner has too — or, when the partner has a newer one that is gone
 here, on the bookmark of the last one sent when it is that one; else it offers the common one all the same and sends
-whole in the same run when the copy can't take it (`base_not_newest`; the door then puts its copy aside). The door
-looks before a byte is read (`written@<from>` 0, else `base_not_newest`), and a copy whose most recent snapshot Ms.
-Snapshotini deleted it puts back first (`doorHeadBack()`: `zfs rollback` without `-r`/`-R`, only by her note on the
-dataset, `PARTNER_HEAD_NOTE`, and only while the copy is exactly what the note says; else `copy_changed`, a ZFS
-bookmark in the way `copy_bookmark`) — HARDENING.md. **Bringing it back:** Mr.
+whole in the same run when the copy can't take it (`base_not_newest`; the door then puts its copy aside) — but only
+when the partner's quota has room for the whole stream beside that copy (`pu_whole_room`: asked with `quota`; else
+`no_room`, nothing sent, the copy stays). The door looks before a byte is read (`written@<from>` 0, else
+`base_not_newest`) and never rolls back: a copy that holds anything beyond its most recent snapshot is `copy_changed`,
+its log names the one command that discards it — HARDENING.md. **Bringing it back:** Mr.
 Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
 new dataset beside the original, mounted read-only for his restores; an interrupted pull continues; *Remove what was
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from
@@ -768,9 +768,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   waiting — the unit's alone, the pair's shared —, looks for a living door process on the dataset (a ticket's send-back
   holds another lock) and asks for a resume token, right before the destroy; the locks are held through it), never while
   a restore ticket for the pair is open (`partner_ticket`: tickets.json, up to 7 days or until it is taken back), never
-  held, cloned or mounted (a mount is never taken off by her); the newest goes too — she leaves the door a note on the
-  dataset first (`snapshotPartnerHeadNote()`, only for a copy nobody wrote into), and by it the door puts the copy back
-  to the one before at the next receive (`doorHeadBack()`). Her state says `src.del` (ok | last) and `newest` (of the
+  held, cloned or mounted (a mount is never taken off by her); the newest goes too, but only from a clean
+  read-only copy (`snapshotPartnerHead()`: `written` 0, `readonly=on`, no ZFS bookmark in the way — else
+  `partner_changed`, `partner_writable`, `partner_bookmark`), and she puts the copy's head back to the one before at
+  once, behind the same gate (`snapshotPartnerHeadBack()`: the office's one rollback on a partner's copy; refused by
+  zfs: `partner_head`). The estimate for it is what the dataset holds beyond the one before (`written@<it>`): free at once. Her state says `src.del` (ok | last) and `newest` (of the
   engine's). The dialog for the newest says both things that can follow (larger; or whole anew with the old copy put
   aside when the sender no longer has the one before) — which of the two depends on what the sender still holds, and
   the partner is never asked. **The one a partner's next transfer builds on**

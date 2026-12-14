@@ -48,24 +48,23 @@ function snapLanesFixture(string $tag): array
     }
     $GLOBALS['snapshotHost'] = [
         'zfs' => $stand('zfs', '$rows = array_values(array_filter(file("$d/snaps.txt", FILE_IGNORE_NEW_LINES)));
-if ($a[0] === "list") {
+if ($a[0] === "list" && !in_array("bookmark", $a, true)) {
     if (in_array("filesystem,volume", $a, true)) { echo file_get_contents("$d/zfs-ds.txt"); exit(0); }
     foreach ($rows as $r) { [$n, $g, $c] = explode("\t", $r); echo "$n\t$g\t$c\t10\t400\t5\t0\t-\n"; }
     exit(0);
 }
-// props.json {"<dataset>": {"<property>": ["<value>", "<source>"]}}: asked with -o property,value,source (her note for the partners\' door)
+// props.json {"<dataset>": {"<property>": "<value>"}}: asked with -o property,value,source (a partner copy before its newest goes)
 if ($a[0] === "get" && in_array("property,value,source", $a, true)) {
     $p = json_decode((string) @file_get_contents("$d/props.json"), true) ?: [];
-    foreach (explode(",", $a[count($a) - 2]) as $k) { $v = $p[end($a)][$k] ?? ["-", "-"]; echo "$k\t$v[0]\t$v[1]\n"; }
+    foreach (explode(",", $a[count($a) - 2]) as $k) { echo "$k\t" . ($p[end($a)][$k] ?? "-") . "\t-\n"; }
     exit(0);
 }
-if ($a[0] === "set") {
-    $p = json_decode((string) @file_get_contents("$d/props.json"), true) ?: [];
-    [$k, $v] = explode("=", $a[1], 2);
-    $p[$a[2]][$k] = [$v, "local"];
-    file_put_contents("$d/props.json", json_encode($p));
+if ($a[0] === "get" && is_file("$d/props.json") && str_starts_with($a[count($a) - 2], "written@")) {
+    echo ((json_decode((string) file_get_contents("$d/props.json"), true) ?: [])[end($a)][$a[count($a) - 2]] ?? "-") . "\n";
     exit(0);
 }
+if ($a[0] === "list" && in_array("bookmark", $a, true)) { echo (string) @file_get_contents("$d/bookmarks.txt"); exit(0); }
+if ($a[0] === "rollback" && is_file("$d/rollback.fail")) { fwrite(STDERR, "cannot rollback: dataset is busy\n"); exit(1); }
 if ($a[0] === "get") { echo is_file("$d/get.txt") ? file_get_contents("$d/get.txt") : "-\n"; exit(0); }      // one value, as the test says (a token, a guid)
 if ($a[0] === "destroy") {
     [$ds, $list] = explode("@", $a[1], 2);

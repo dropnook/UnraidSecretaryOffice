@@ -1753,11 +1753,24 @@ function snapshotEstimate(array $ids): array
         }
     }
     $commands = [];
-    foreach ($perDataset as $ds => $names) {
-        $commands[$ds] = [$zfs, 'destroy', '-nvp', "$ds@" . implode(',', $names)];
-    }
     $bytes = 0;
     $failed = 0;
+    foreach ($perDataset as $ds => $names) {
+        // the most recent snapshot of a partner's copy: its head goes back with it (snapshotPartnerHeadBack()), so what
+        // is free at once is what the dataset holds beyond the one before — a dry run of the destroy alone says 0
+        $one = count($ids) === 1 ? ($index[$ids[0]] ?? null) : null;
+        $of = $one !== null && snapshotPartnerLocked($one) ? array_values(array_filter(snapshotAll($GLOBALS['snapshot'] ?? []), fn ($x) => is_array($x) && ($x['fs'] ?? '') === 'zfs' && ($x['ds'] ?? null) === $ds)) : [];
+        if (count($of) > 1 && ($of[count($of) - 1]['id'] ?? null) === $ids[0]) {
+            [$exit, $out] = run([$zfs, 'get', '-H', '-p', '-o', 'value', 'written@' . $of[count($of) - 2]['name'], (string) $ds], 60);
+            if ($exit === 0 && ctype_digit(trim((string) $out))) {
+                $bytes += (int) trim((string) $out);
+            } else {
+                $failed++;
+            }
+            continue;
+        }
+        $commands[$ds] = [$zfs, 'destroy', '-nvp', "$ds@" . implode(',', $names)];
+    }
     foreach ($commands ? runAll($commands, 60) : [] as [$exit, $out]) {
         if ($exit === 0 && preg_match('/^reclaim\t(\d+)/m', $out, $m)) {
             $bytes += (int) $m[1];
@@ -1985,8 +1998,15 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
             }
             continue;
         }
+        // a copy's most recent snapshot: only from a copy nobody wrote into — its head goes back right after (below)
+        $head = [];
         if ($gate !== null && count($names) === 1) {
-            snapshotPartnerHeadNote((string) $ds, (string) $names[0], (string) $zfs);      // its most recent one: the door's note first
+            $head = snapshotPartnerHead((string) $ds, (string) $names[0], $gated[$ds], (string) $zfs);
+            if (isset($head['refuse'])) {
+                $failures[] = $head['refuse'] + ['id' => "zfs:$ds@{$names[0]}"];
+                snapshotPartnerGateFree($gate);
+                continue;
+            }
         }
         foreach (array_chunk($names, 100) as $batch) {
             // one `zfs destroy ds@a,b,c` is all or nothing: the busy ones are named and taken out, the rest asked again —
@@ -2028,6 +2048,9 @@ function snapshotDelete(array $ids, bool $unmount = false, bool $wake = false, b
             }
         }
         if ($gate !== null) {
+            if (isset($head['onto']) && ($left = snapshotPartnerHeadBack((string) $ds, (string) $names[0], $head['onto'], $gated[$ds], (string) $zfs)) !== null) {
+                $failures[] = $left + ['id' => "zfs:$ds@{$names[0]}"];
+            }
             snapshotPartnerGateFree($gate);
         }
     }

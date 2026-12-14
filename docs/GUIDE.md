@@ -355,7 +355,8 @@ Every ZFS, btrfs and VM snapshot on the server, in one place.
   runs; she doesn't rename or hold them. Other tools' (Sanoid, Syncoid …) and unknown ones go one at a time and keep
   their names.
 - A partner office's copies she doesn't rename or hold. She deletes one at a time after you tick it, never the last
-  one of a copy, never while a transfer for it runs and never while a restore ticket for that partner is open. After
+  one of a copy, never while a transfer for it runs and never while a restore ticket for that partner is open. The
+  newest one goes only from a copy nobody wrote into; the space it held is free at once. After
   the newest one is gone the partner's next transfer is larger — or comes whole anew when the partner no longer has
   the snapshot before it; the old copy is then put aside and takes space as well (an office there older than this
   version can't do that step: its transfers of this copy fail until it is updated). The snapshot a partner's next

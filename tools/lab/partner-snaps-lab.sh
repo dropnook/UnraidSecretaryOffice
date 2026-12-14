@@ -8,6 +8,7 @@
 #   bash partner-snaps-lab.sh hers                                         the same through Ms. Snapshotini's own actions
 #   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh more                      the second reader's cases (another tool's snapshot on the
 #                                                                          copy, a quiet run, a clock once wrong, written by hand ...)
+#   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh room                      whole without room under the partner's quota: three runs
 #   bash partner-snaps-lab.sh gate | quota | vol | two                     her gate (a door at work, a restore ticket), a full quota,
 #                                                                          a VM's volume as the copy, two partners on one dataset
 #   bash partner-snaps-lab.sh setup | run [label] | show | door <words> | as_office '<php>' | settings "<d w m>" | clock <when> | day | teardown
@@ -255,7 +256,7 @@ matrix() {
     doorlog
     say "unsupported date calls: $(cat $L/clock.unsupported 2>/dev/null | wc -l)"
 }
-doorlog() { grep -E 'put back|aside|base_not_newest|copy_changed|copy_bookmark|left as it is|in the way|aborted' $L/office/data/partner/door.log | cut -c1-330 | sed 's/^/   /'; }
+doorlog() { grep -E 'put back|aside|base_not_newest|copy_changed|left as it is|to discard|aborted' $L/office/data/partner/door.log | cut -c1-330 | sed 's/^/   /'; }
 # her «Delete…» of a partner's copy, with the tick (the current branch's agent, whatever door receives)
 hdel() { local u=$1 n; shift; for n in "$@"; do her delete "$RP/$ID/share-$u@uso-backup-$n" true; done; }
 fresh() {
@@ -268,7 +269,7 @@ fresh() {
 dg() { grep -E "docs: |warn:"; }
 # the second reader's cases (review-partner.md F1-F3, F6, F7, F9), each on a fresh pair; ENG and DOOR as given
 more() {
-    local n ds=$RP/$ID/share-docs
+    local n b f ds=$RP/$ID/share-docs
     say "F1 another tool's snapshot on the unchanged copy, two runs"
     fresh; zfs snapshot "$ds@autosnap_x"; run a | dg; day; run b | dg; day
     say "F1 [.. autosnap S], her «Delete» of S (the engine's newest; the most recent of the dataset), then a run"
@@ -292,20 +293,24 @@ more() {
     fresh; mkdir -p $L/m; /bin/mount -t zfs -o rw "$ds" $L/m; echo x > $L/m/BY-HAND.txt; /bin/umount $L/m
     echo "   readonly=$(zfs get -H -o value,source readonly "$ds" | tr '\t' ' ') written=$(zfs get -Hp -o value written "$ds")"
     run hand | dg; /bin/mount -t zfs -o ro "$ds" $L/m; ls $L/m/BY-HAND.txt 2>&1 | sed 's/^/   still there: /'; /bin/umount $L/m
-    say "F3 written by hand AND then her «Delete» of the newest: no note, the file must stay"
-    hdel docs "$(last "$(rsn docs)")"; echo "   note: $(zfs get -H -o value,source uso:newest-deleted "$ds" | tr '\t' ' ')"
+    say "F3 written by hand AND then her «Delete» of the newest: refused, the file must stay"
+    hdel docs "$(last "$(rsn docs)")"; echo "   receiver docs [$(rsn docs)]"
     day; run hand2 | dg; /bin/mount -t zfs -o ro "$ds" $L/m; ls $L/m/BY-HAND.txt 2>&1 | sed 's/^/   still there: /'; /bin/umount $L/m
-    say "F3 the newest destroyed by hand (zfs destroy, no note)"
+    say "F3 the newest destroyed by hand (zfs destroy): the door leaves the copy as it is"
     fresh; rdel docs "$(last "$(rsn docs)")"; run byhand | dg
-    say "F3 her «Delete» of the newest, then of the one before it (two notes), then a run"
-    fresh; hdel docs "$(last "$(rsn docs)")"; echo "   note: $(zfs get -H -o value uso:newest-deleted "$ds")"; hdel docs "$(last "$(rsn docs)")"; echo "   note: $(zfs get -H -o value uso:newest-deleted "$ds")"
-    run two | dg; echo "   receiver docs [$(rsn docs)] note: $(zfs get -H -o value uso:newest-deleted "$ds")"
-    say "F3 her «Delete» of the newest, then somebody writes into the copy: the note no longer fits"
-    fresh; mkdir -p $L/m; hdel docs "$(last "$(rsn docs)")"; /bin/mount -t zfs -o rw "$ds" $L/m; echo x > $L/m/AFTER.txt; /bin/umount $L/m; run after | dg
-    /bin/mount -t zfs -o ro "$ds" $L/m; ls $L/m/AFTER.txt 2>&1 | sed 's/^/   still there: /'; /bin/umount $L/m
-    say "F9 a ZFS bookmark of the newest on the copy, her «Delete» of that newest, a run; the bookmark destroyed, a run"
+    say "S1 her «Delete» of the newest, then of the one before it: the head back at once each time, then a run"
+    fresh; b=$(zfs get -Hp -o value used "$RP/$ID"); hdel docs "$(last "$(rsn docs)")"; echo "   used $b -> $(zfs get -Hp -o value used "$RP/$ID"), beyond its most recent snapshot: $(zfs get -Hp -o value written "$ds")"
+    hdel docs "$(last "$(rsn docs)")"; echo "   beyond its most recent snapshot: $(zfs get -Hp -o value written "$ds") [$(rsn docs)]"
+    run two | dg; echo "   receiver docs [$(rsn docs)]"
+    say "S1 her «Delete» of the newest, then a person overwrites a file of the copy in place (200,000 bytes, the same size): the edit must stay"
+    fresh; mkdir -p $L/m; hdel docs "$(last "$(rsn docs)")"; /bin/mount -t zfs -o rw "$ds" $L/m; f=$(ls $L/m/f-*.bin | tail -1)
+    head -c 200000 /dev/urandom > $L/mine; dd if=$L/mine of="$f" bs=200000 count=1 conv=notrunc 2>/dev/null; /bin/umount $L/m
+    echo "   readonly=$(zfs get -H -o value readonly "$ds") beyond its most recent snapshot: $(zfs get -Hp -o value written "$ds")"
+    run inplace | dg; day; run inplace2 | dg
+    /bin/mount -t zfs -o ro "$ds" $L/m; cmp -s "$L/m/$(basename "$f")" $L/mine && echo "   THE PERSON'S EDIT IS THERE" || echo "   THE PERSON'S EDIT IS GONE"; /bin/umount $L/m
+    say "F9 a ZFS bookmark of the newest on the copy: her «Delete» of that newest refused; the bookmark destroyed: it goes, a run"
     fresh; n=$(last "$(rsn docs)"); zfs bookmark "$ds@uso-backup-$n" "$ds#othertool"; hdel docs "$n"; run mark | dg; day
-    zfs destroy "$ds#othertool"; run nomark | dg
+    zfs destroy "$ds#othertool"; hdel docs "$n"; run nomark | dg
     say "F5 the sender keeps two; her «Delete» of the copy's two newest, one after the other"
     fresh; settings "2 0 0"; for n in 1 2 3; do run r$n >/dev/null; day; done; echo "   sender [$(ssn docs)] receiver [$(rsn docs)]"
     hdel docs "$(last "$(rsn docs)")"; hdel docs "$(last "$(rsn docs)")"; run after | dg; asides
@@ -334,15 +339,32 @@ gate() {
     /bin/umount $L/m; echo "   receiver docs [$(rsn docs)]"
     teardown
 }
-# F8: a pair at its quota because of one big snapshot; her «Delete» of it frees nothing until the head is put back
+# F8: a pair at its quota because of one big snapshot; her «Delete» of it frees the space at once (the head goes back with
+# it) - the next run sends every unit, also the one whose turn comes before that copy's
 quota() {
     local ds=$RP/$ID/share-docs
     ENG=new DOOR=new; fresh
-    head -c 1200000000 /dev/urandom > $L/mnt/maple/docs/huge.bin; run huge | dg; day; rm -f $L/mnt/maple/docs/huge.bin
+    head -c 1200000000 /dev/urandom > $L/mnt/maple/docs/huge.bin; run huge | grep share:; day; rm -f $L/mnt/maple/docs/huge.bin
     pairs 1 >/dev/null; echo "   the rule lowered to 1 GB; used $(zfs get -Hp -o value used "$RP/$ID")"
-    run full | dg; day
-    hdel docs "$(last "$(rsn docs)")"; echo "   after her «Delete» of the big one: used $(zfs get -Hp -o value used "$RP/$ID")"
-    run after | dg; echo "   used $(zfs get -Hp -o value used "$RP/$ID") receiver docs [$(rsn docs)]"
+    run full | grep -E "share:|warn:"; day
+    hdel docs "$(last "$(rsn docs)")"; sync; sleep 6; echo "   after her «Delete» of the big one: used $(zfs get -Hp -o value used "$RP/$ID")"
+    run after | grep -E "share:|warn:"; echo "   used $(zfs get -Hp -o value used "$RP/$ID") receiver docs [$(rsn docs)]"
+    doorlog; teardown
+}
+# S2: whole without room - 600 MB kept, the rule 1 GB, the sender loses the last one sent and its bookmark; three runs,
+# then what a restore from this partner would find
+room() {
+    local a ds=$RP/$ID/share-docs e=$ENG d=$DOOR
+    teardown >/dev/null 2>&1; setup >/dev/null || exit 1; pairs 1 >/dev/null; clock "2027-01-01 03:00"
+    head -c 600000000 /dev/urandom > $L/mnt/maple/docs/big.bin
+    ENG=old DOOR=old; for a in 1 2 3; do run b$a >/dev/null; day; done; ENG=$e DOOR=$d
+    echo "   before: receiver docs [$(rsn docs)] used $(zfs get -Hp -o value used "$RP/$ID")"
+    zfs destroy "$SP/maple/docs#uso-partner-$ID"; sdel docs "$(last "$(ssn docs)")"
+    for a in 1 2 3; do run n$a | grep -E "docs: |warn:"; day; done
+    echo "   used $(zfs get -Hp -o value used "$RP/$ID")"; asides
+    echo "   what a restore from this partner finds: $(door list share:docs | jq -c '[.snaps[].name | sub("uso-backup-"; "")]')"
+    say "the quota raised to 2 GB: a run"
+    pairs 2 >/dev/null; run raised | grep -E "docs: |warn:"; asides
     doorlog; teardown
 }
 # a VM's dataset as the copy (unit vm:labvm: a vdisk file in a dataset of its own, changed in place), sent by hand
@@ -433,4 +455,4 @@ hers() {
     say "the door's log"
     grep -E 'put back|aside|base_not|copy_changed|aborted|refused' $L/office/data/partner/door.log | cut -c1-230 | sed 's/^/   /'
 }
-case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|hdel|asides|her|hers|more|gate|quota|vol|two|doorlog|pairs) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | hers | more | gate | quota | vol | two | teardown   (ENG=old|new DOOR=old|new)"; exit 2 ;; esac
+case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|hdel|asides|her|hers|more|gate|quota|room|vol|two|doorlog|pairs) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | hers | more | gate | quota | vol | two | teardown   (ENG=old|new DOOR=old|new)"; exit 2 ;; esac
