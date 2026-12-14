@@ -15873,6 +15873,7 @@ case "$verb" in
   ping) echo "{\"ok\":true,\"v\":\"1.35.0\",\"pair\":\"a1b2c3d4\",\"array\":\"$(cat "$FAKE/door.array" 2>/dev/null || echo started)\",\"night\":true,\"time\":$(date +%s)$(
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
+  quota) if [[ -s "$FAKE/door.quota" ]]; then cat "$FAKE/door.quota"; else echo '{"ok":false,"why":"unknown_verb"}'; exit 1; fi ;;      # 2.87.5: asked before a whole send onto a copy
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
         elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
         elif [[ -s "$FAKE/recv/$u" && -s "$FAKE/guid.door" ]]; then jq -c -Rn --arg g "$(cat "$FAKE/guid.door")" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3, guid: $g}]}' <"$FAKE/recv/$u"
@@ -16104,6 +16105,52 @@ SH);
         [$recv('share:appdata'), $v($byUnit($status()['partner']['done'] ?? [])['share:appdata'] ?? null, 'from'), $status()['partner_failed'] ?? null], $log());
     @unlink("$fake/guid.door");
     @unlink("$fake/guid.here");
+
+    // --- 2.87.5 (the second reader's S2): whole onto a copy the partner holds only when both fit under its quota. Before,
+    // the door put the good copy aside and the stream broke off at the quota - nothing usable left under the unit's name
+    $settings();
+    $whole = fn () => array_values(preg_grep('/^ssh recv share:appdata \\S+$/', $names()));
+    $kept = fn () => array_values(array_filter(explode("\n", (string) @file_get_contents("$fake/recv/share-appdata"))));
+    foreach ([1, 2, 3] as $nightNo) {
+        // need_full each night (its copy can't be built on), the estimate 4300000 bytes, 3000000 of 5000000 used there
+        if ($nightNo === 1) {
+            $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+        } else {
+            foreach (['events', 'ssh.args'] as $f) {
+                @unlink("$fake/$f");
+            }
+        }
+        touch("$fake/needfull");
+        file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+        $run();
+        same("partner phase 2.87.5: need_full, no room for the whole stream beside the copy there - night $nightNo: asked, nothing sent whole, the copy the partner has still there",
+            [[], [$old1], true, 'no_room', 0],
+            [$whole(), $kept(), in_array('ssh quota', $names(), true), array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null, $status()['partner_failed'] ?? null], $log());
+    }
+    $item = array_values(array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_whole_room' && ($w['params']['unit'] ?? '') === 'share:appdata'));
+    same('partner phase 2.87.5: … one warning for it with a code of its own: the partner, the unit, what it needs, what is free there',
+        [1, ['partner' => 'vault', 'unit' => 'share:appdata', 'need' => '4.2MB', 'free' => '2.0MB']], [count($item), $item[0]['params'] ?? null], json_encode($status()['warning_items'] ?? null));
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/needfull");
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":50000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: … with room for both: whole right after, as before', ["ssh recv share:appdata $snap"], $whole());
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/needfull");
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":null,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: … no quota there (or a door that gives no number): whole as up to 2.87.4', ["ssh recv share:appdata $snap"], $whole());
+    // nothing in common from the start (the partner holds only snapshots gone here, no bookmark): the same question first
+    $night(['share:appdata' => [$old2]], []);
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: nothing in common with the copy there, no room beside it - not sent, the copy stays', [[], [$old2], 'no_room'],
+        [$whole(), $kept(), array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null], $log());
+    // a unit the partner holds nothing of: nothing is put aside - never asked, sent whole
+    $night([], []);
+    file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
+    $run();
+    same('partner phase 2.87.5: a first transfer (no copy there) - never asked, sent whole', [["ssh recv share:appdata $snap"], false], [$whole(), in_array('ssh quota', $names(), true)]);
 
     // the door's list is never sorted here (the second reader's F2): a snapshot made while this server's clock was ahead
     // keeps that creation time at the partner - sorted by it, the «last» was one both have while the partner's newest
@@ -17209,7 +17256,7 @@ function testBackupPartnerOffice(): void
     // every text the desk names for a partner's reason exists in English (the engine's codes)
     $en = json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/backup/lang/en.json'), true);
     $codes = ['unreachable', 'refused_quota', 'refused_window', 'refused_asleep', 'array_stopped', 'ended', 'no_key', 'no_ssh', 'snap_prefix', 'not_dataset', 'split', 'no_dataset',
-              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed', 'copy_bookmark'];
+              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed', 'no_room'];
     same('partner office: a short text for every reason the engine gives', [], array_values(array_filter($codes, fn ($c) => !isset($en["partner.why_short.$c"]))));
     same('partner office: a long text for every reason a unit can\'t travel', [], array_values(array_filter(['not_dataset', 'split', 'no_dataset', 'children', 'name'], fn ($c) => !isset($en["partner.why.$c"]))));
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');

@@ -7,7 +7,10 @@
 #        bookmark of the last one sent is the base when it is that very one; up to 2.87.4 every such run sent from the
 #        older one and the partner could not receive it (recv_failed). Without such a bookmark the common one is offered
 #        all the same, and when the partner's copy can't take it (base_not_newest from a door that looks first; from an
-#        older one zfs's «modified since most recent snapshot») the same snapshot goes whole in that run
+#        older one zfs's «modified since most recent snapshot») the same snapshot goes whole in that run. Before any
+#        whole send onto a copy the partner holds, its quota is asked (pu_whole_room): without room for both nothing is
+#        sent and the copy there stays (no_room, the warning partner_whole_room) - before, the good copy was put aside
+#        and the stream broke off at the quota
 #   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
 #        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
 #        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
@@ -4204,9 +4207,37 @@ pu_send() {
             fi
         fi
     fi
+    # nothing to build on, and the partner holds a copy of it: whole only when that fits beside it
+    if [[ -z "$base" ]] && (( ${#ln[@]} )) && ! pu_whole_room "$id" "$u" "$ds"; then return 0; fi
     SL_STAGE[$k]="send"
     ps_start "$k" "$id" "$u" "$ds" "$SNAP_NAME" "$from" "$base"
     SL_TRY[$k]="$try"
+}
+
+# pu_whole_room <id> <unit> <dataset>: 2.87.5 - before this run's snapshot goes WHOLE onto a unit the partner already holds
+# a copy of (need_full, base_not_newest, zfs's «modified» at an older door, nothing in common): its door puts that copy
+# aside and receives beside it - both must fit under its quota for this server. Asked with «quota» (every door answers
+# it) and zfs's own estimate of the whole stream. Not enough room: nothing is sent, the copy there stays where it is -
+# the unit skipped (no_room) and a warning with what it needs, what is free there and whose quota it is. Before, the
+# transfer began, the door put the good copy aside (where neither its list nor a restore ticket sees it) and the
+# stream broke off at the quota: nothing usable under the unit's name, run after run. A door or an estimate that gives
+# no number: sent as up to 2.87.4. Returns 0 go, 1 not sent (said)
+pu_whole_room() {
+    local id="$1" u="$2" ds="$3" name need q used free
+    name="$(partner_name "$id")"
+    need="$(zfs send -nP -L -c "$ds@$SNAP_NAME" 2>/dev/null | awk '$1 == "size" { print $2; exit }')"
+    is_uint "$need" || return 0
+    partner_ask "$id" quota || return 0
+    q="$(jq -r '.bytes // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.used_bytes // empty' <<<"$PA_JSON" 2>/dev/null)"
+    is_uint "$q" && is_uint "$used" && (( q > 0 )) || return 0
+    (( used + need > q )) || return 0
+    free=0; (( q > used )) && free=$(( q - used ))
+    log "    $name: $u would have to go whole (about $(human "$need")) beside the copy it has - its quota for this server leaves $(human "$free"): nothing sent, its copy stays as it is"
+    PS_UNIT="$u"; partner_skip "$id" "$u" no_room
+    PARTNER_WARNED[$id]=1
+    warn_code partner_whole_room "Partner $name: $u can only be sent whole now (about $(human "$need")), and the copy it has would be put aside there beside it - its quota for this server leaves $(human "$free"). Nothing was sent, its copy stays as it is; raise the quota at the partner, or let earlier copies kept aside go there" \
+        partner="$name" unit="$u" need="$(human "$need")" free="$(human "$free")"
+    return 1
 }
 
 # pu_after <slot> <rc>: a transfer in the slot ended with <rc> (ps_end) - the unit's next step: the resumed one done, now
@@ -4231,6 +4262,7 @@ pu_after() {
         return 0
     fi
     if (( r == 2 )) && [[ "$stage" == "send" && -n "$from" ]]; then
+        if ! pu_whole_room "$id" "$u" "$ds"; then slot_clear "$k"; return 0; fi
         SL_STAGE[$k]="whole"
         ps_start "$k" "$id" "$u" "$ds" "$SNAP_NAME" "" ""
         return 0
@@ -4387,7 +4419,7 @@ partner_why_text() {
         recv_failed) echo "receive failed" ;; send_failed) echo "send failed" ;; link_lost) echo "link lost" ;;
         no_answer) echo "no answer" ;; need_full) echo "no common snapshot" ;; refused) echo "refused" ;;
         base_not_newest) echo "its copy there changed since the snapshot sent from" ;; copy_changed) echo "its copy was changed there" ;;
-        copy_bookmark) echo "a ZFS bookmark on its copy there is in the way" ;;
+        no_room) echo "no room there for a whole transfer beside the copy it has" ;;
         *) echo "$1" ;;
     esac
 }
@@ -4427,8 +4459,7 @@ partner_missed_hint() {
         refused_window) echo " - outside its receiving window (an older office there; update it)" ;;
         not_agreed)     echo " - an older office there keeps only what its Team Lead agreed to; update it there" ;;
         link_lost)      echo " - the next run continues it" ;;
-        copy_changed)   echo " - its door's log says what; there the copy can be let go and sent anew" ;;
-        copy_bookmark)  echo " - its door's log names it; once it is destroyed there, the next run goes on" ;;
+        copy_changed)   echo " - somebody wrote into the copy there, or destroyed its newest snapshot by hand; the partner's door log (partner/door.log in its data folder) names the copy, how much lies beyond which snapshot and the one command that discards it" ;;
         *)              echo "" ;;
     esac
 }
