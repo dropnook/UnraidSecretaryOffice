@@ -10,7 +10,8 @@
 #        older one zfs's «modified since most recent snapshot») the same snapshot goes whole in that run. Before any
 #        whole send onto a copy the partner holds, its quota is asked (pu_whole_room): without room for both nothing is
 #        sent and the copy there stays (no_room, the warning partner_whole_room) - before, the good copy was put aside
-#        and the stream broke off at the quota
+#        and the stream broke off at the quota. An interrupted transfer whose snapshot is gone here is let go and the unit
+#        sent anew (pu_snap_gone) - before, every run tried to go on with it and failed
 #   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
 #        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
 #        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
@@ -4101,10 +4102,26 @@ slot_clear() {
     partner_cur_set
 }
 
+# pu_snap_gone <dataset> <snapshot> <guid as zfs prints it in a token, or "">: 2.87.5 - is the snapshot of an interrupted
+# transfer gone here? Then it can never be continued (up to 2.87.4: tried and failed run after run); this run's stream
+# goes anew, and the partner's door lets the unfinished part go. Only yes when zfs listed the dataset's snapshots and it
+# is not among them - looked for by guid, as zfs itself does (a renamed one goes on). No answer, no list: not gone
+pu_snap_gone() {
+    local ds="$1" snap="$2" guid="" out s g
+    if [[ "$3" =~ ^0x[0-9a-fA-F]{1,16}$ ]]; then guid="$(printf '%u' "$3")"; fi
+    out="$(zfs list -H -p -o name,guid -t snapshot -d 1 "$ds" 2>/dev/null)" || return 1
+    [[ -n "$out" ]] || return 1         # this run's own one at least is there
+    while IFS=$'\t' read -r s g; do
+        if [[ -n "$guid" ]]; then [[ "$g" == "$guid" ]] && return 1
+        elif [[ "$s" == "$ds@$snap" ]]; then return 1; fi
+    done <<<"$out"
+    return 0
+}
+
 # pu_begin <slot> <id> <unit> <dataset>: resume what was interrupted, else find the base and send this run's snapshot -
 # started in the slot (SL_PID set), or settled at once (done, skipped, the partner unreachable: the slot stays free)
 pu_begin() {
-    local k="$1" id="$2" u="$3" ds="$4" name token toname snap r
+    local k="$1" id="$2" u="$3" ds="$4" name token told toname toguid snap r gone=""
     name="$(partner_name "$id")"
     PS_UNIT="$u"
     # 1. an interrupted transfer first: its receiver kept a token (zfs recv -s)
@@ -4114,14 +4131,19 @@ pu_begin() {
     if [[ -n "$token" ]]; then
         if [[ ! "$token" =~ ^[0-9a-zA-Z-]{1,8192}$ ]]; then log "    $name: a resume token not in the shape of one - not used"
         else
-            toname="$(zfs send -nv -t "$token" 2>&1 | sed -n 's/^[[:space:]]*toname = //p' | head -n 1)"
+            # zfs names the snapshot from the token alone, whether it is still here or not
+            told="$(zfs send -nv -t "$token" 2>&1)"
+            toname="$(sed -n 's/^[[:space:]]*toname = //p' <<<"$told" | head -n 1)"
+            toguid="$(sed -n 's/^[[:space:]]*toguid = //p' <<<"$told" | head -n 1)"
             snap="${toname#*@}"
-            if [[ "${toname%%@*}" == "$ds" && "$snap" =~ $UB_PARTNER_SNAP_RE ]]; then
+            if [[ "${toname%%@*}" == "$ds" && "$snap" =~ $UB_PARTNER_SNAP_RE ]] && pu_snap_gone "$ds" "$snap" "$toguid"; then
+                gone=1
+            elif [[ "${toname%%@*}" == "$ds" && "$snap" =~ $UB_PARTNER_SNAP_RE ]]; then
                 SL_STAGE[$k]="resume"
                 ps_start "$k" "$id" "$u" "$ds" "$snap" "" "" "$token"
                 return 0
             fi
-            log "    $name holds an interrupted transfer of ${toname:-a snapshot gone here} - it can't be continued; sending anew"
+            log "    $name holds an interrupted transfer of ${toname:-a snapshot gone here}${gone:+, which is gone here} - it can't be continued; sending anew"
         fi
     fi
     pu_send "$k" "$id" "$u" "$ds"
@@ -4216,17 +4238,27 @@ pu_send() {
 
 # pu_whole_room <id> <unit> <dataset>: 2.87.5 - before this run's snapshot goes WHOLE onto a unit the partner already holds
 # a copy of (need_full, base_not_newest, zfs's «modified» at an older door, nothing in common): its door puts that copy
-# aside and receives beside it - both must fit under its quota for this server. Asked with «quota» (every door answers
-# it) and zfs's own estimate of the whole stream. Not enough room: nothing is sent, the copy there stays where it is -
-# the unit skipped (no_room) and a warning with what it needs, what is free there and whose quota it is. Before, the
-# transfer began, the door put the good copy aside (where neither its list nor a restore ticket sees it) and the
-# stream broke off at the quota: nothing usable under the unit's name, run after run. A door or an estimate that gives
-# no number: sent as up to 2.87.4. Returns 0 go, 1 not sent (said)
+# aside and receives beside it - both must fit under its quota for this server. Not enough room: nothing is sent, the
+# copy there stays where it is - the unit skipped (no_room) and a warning with what it needs, what is free there and
+# whose quota it is. Before, the transfer began, the door put the good copy aside (where neither its list nor a restore
+# ticket sees it) and the stream broke off at the quota: nothing usable under the unit's name, run after run.
+# In doubt it is sent, as up to 2.87.4: a door or zfs that gives no number, an interrupted transfer waiting there.
+# Returns 0 go, 1 not sent (said)
 pu_whole_room() {
-    local id="$1" u="$2" ds="$3" name need q used free
+    local id="$1" u="$2" ds="$3" name need here there q used free
     name="$(partner_name "$id")"
     need="$(zfs send -nP -L -c "$ds@$SNAP_NAME" 2>/dev/null | awk '$1 == "size" { print $2; exit }')"
     is_uint "$need" || return 0
+    # the quota counts blocks on the partner's pool, not the stream: small files take more there than the estimate (what
+    # it takes here says so), uncompressed data less (what its newest snapshot takes there does) - the larger, capped
+    here="$(zfs get -H -p -o value referenced "$ds@$SNAP_NAME" 2>/dev/null)"
+    if is_uint "$here" && (( here > need )); then need="$here"; fi
+    # an interrupted transfer's rest counts as used there, and its door lets it go before it receives anew
+    partner_ask "$id" resume "$u" && jq -e '.ok == true and .token == null' <<<"$PA_JSON" >/dev/null 2>&1 || return 0
+    partner_ask "$id" list "$u" || return 0
+    there="$(jq -r '(.snaps // .snapshots // []) | last | .referenced? // empty' <<<"$PA_JSON" 2>/dev/null)"
+    is_uint "$there" && (( there > 0 )) || return 0
+    if (( there < need )); then need="$there"; fi
     partner_ask "$id" quota || return 0
     q="$(jq -r '.bytes // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.used_bytes // empty' <<<"$PA_JSON" 2>/dev/null)"
     is_uint "$q" && is_uint "$used" && (( q > 0 )) || return 0

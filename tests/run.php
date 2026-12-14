@@ -15806,16 +15806,19 @@ case "$1" in
     if [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"
     elif [[ "$*" == *'-t bookmark'* ]]; then grep -qxF -- "${@: -1}" "$FAKE/bookmarks.txt" 2>/dev/null && echo "${@: -1}" || exit 1
     elif [[ "$*" == *'-t snapshot'* ]]; then
-      if [[ "$*" == *'-o name,guid'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt" | sed "s/\$/\t$(cat "$FAKE/guid.here" 2>/dev/null || echo 1)/"     # 2.87.5: each with its guid
+      if [[ "$*" == *'-o name,guid -t snapshot -d 1'* && -e "$FAKE/token.nolist" ]]; then exit 1         # 2.87.5: zfs gives no answer when asked for an interrupted transfer's snapshot
+      elif [[ "$*" == *'-o name,guid'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt" | sed "s/\$/\t$(cat "$FAKE/guid.here" 2>/dev/null || echo 1)/"     # 2.87.5: each with its guid
       elif [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"; else cat "$FAKE/snaps.txt"; fi
     fi ;;
   snapshot) shift; printf '%s\n' "$@" >>"$FAKE/snaps.txt"; ev "zfs snapshot" ;;
   bookmark) echo "$3" >>"$FAKE/bookmarks.txt"; ev "zfs bookmark $2 $3" ;;
-  get) [[ "$*" == *" guid "* && -s "$FAKE/guid.here" ]] && cat "$FAKE/guid.here" ;;      # 2.87.5: a snapshot's or bookmark's guid, when the test says one
+  get) [[ "$*" == *" guid "* && -s "$FAKE/guid.here" ]] && cat "$FAKE/guid.here"         # 2.87.5: a snapshot's or bookmark's guid, when the test says one
+       [[ "$*" == *" referenced "* && -s "$FAKE/door.here" ]] && cat "$FAKE/door.here" ;;   # … and what this run's snapshot takes here
   destroy) if [[ "$2" == *#* ]]; then f=bookmarks; else f=snaps; fi
            grep -vxF -- "$2" "$FAKE/$f.txt" >"$FAKE/$f.new" 2>/dev/null; mv "$FAKE/$f.new" "$FAKE/$f.txt"; ev "zfs destroy $2" ;;
   send)
-    if [[ "$2" == -nv ]]; then printf 'resume token contents:\nnvlist version: 0\n\ttoname = %s\n' "$(cat "$FAKE/token.toname" 2>/dev/null)" >&2; exit 0; fi
+    if [[ "$2" == -nv ]]; then { printf 'resume token contents:\nnvlist version: 0\n'; [[ -s "$FAKE/token.toguid" ]] && printf '\ttoguid = %s\n' "$(cat "$FAKE/token.toguid")"
+      printf '\ttoname = %s\n' "$(cat "$FAKE/token.toname" 2>/dev/null)"; } >&2; exit 0; fi
     if [[ "$2" == -nP ]]; then ev "zfs $*"; printf 'incremental\tfoo\tbar\t4300000\nsize\t4300000\n'; exit 0; fi
     ev "zfs $*"
     if [[ -e "$FAKE/send.slow" ]]; then
@@ -15877,7 +15880,7 @@ case "$verb" in
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
         elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
         elif [[ -s "$FAKE/recv/$u" && -s "$FAKE/guid.door" ]]; then jq -c -Rn --arg g "$(cat "$FAKE/guid.door")" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3, guid: $g}]}' <"$FAKE/recv/$u"
-        elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3}]}' <"$FAKE/recv/$u"
+        elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn --argjson r "$(cat "$FAKE/door.referenced" 2>/dev/null || echo 2)" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: $r, creation: 3}]}' <"$FAKE/recv/$u"
         else echo '{"ok":true,"snaps":[]}'; fi ;;
   recv)
     if [[ -s "$FAKE/refuse" ]]; then echo "{\"ok\":false,\"why\":\"$(cat "$FAKE/refuse")\"$(cat "$FAKE/refuse.extra" 2>/dev/null)}" >&2; exit 1; fi
@@ -16121,6 +16124,7 @@ SH);
             }
         }
         touch("$fake/needfull");
+        file_put_contents("$fake/door.referenced", '6000000');
         file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
         $run();
         same("partner phase 2.87.5: need_full, no room for the whole stream beside the copy there - night $nightNo: asked, nothing sent whole, the copy the partner has still there",
@@ -16142,10 +16146,45 @@ SH);
     same('partner phase 2.87.5: … no quota there (or a door that gives no number): whole as up to 2.87.4', ["ssh recv share:appdata $snap"], $whole());
     // nothing in common from the start (the partner holds only snapshots gone here, no bookmark): the same question first
     $night(['share:appdata' => [$old2]], []);
+    file_put_contents("$fake/door.referenced", '6000000');
     file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
     $run();
     same('partner phase 2.87.5: nothing in common with the copy there, no room beside it - not sent, the copy stays', [[], [$old2], 'no_room'],
         [$whole(), $kept(), array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null], $log());
+    // (the third reader's T1) the stream's size is not what the quota counts: blocks on the partner's pool. What is free
+    // there is 2000000 each time, the estimate 4300000
+    $size = function (string $there, string $here = '', string $quota = '{"ok":true,"bytes":5000000,"used_bytes":3000000}') use ($night, $fake, $old2): void {
+        $night(['share:appdata' => [$old2]], []);
+        file_put_contents("$fake/door.list.share-appdata", '{"ok":true,"unit":"share:appdata","snaps":[{"name":"uso-backup-20251231-0100","used":1,"referenced":9000000,"creation":1},'
+            . '{"name":"' . $old2 . '","used":1,' . ($there !== '' ? "\"referenced\":$there," : '') . '"creation":3}]}' . "\n");
+        if ($here !== '') {
+            file_put_contents("$fake/door.here", "$here\n");
+        }
+        file_put_contents("$fake/door.quota", "$quota\n");
+    };
+    $why = fn () => array_column($status()['partner']['skipped'] ?? [], 'why', 'unit')['share:appdata'] ?? null;
+    $size('1900000', '4300000');
+    $run();
+    same('partner phase 2.87.5: uncompressed here, compressed at the partner - its newest snapshot takes less there than is free: whole, whatever the estimate says',
+        [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
+    $size('2100000', '4300000');
+    $run();
+    same('partner phase 2.87.5: … that one takes more there than is free: not sent, the warning names what it takes there', [[], 'no_room', '2.1MB'],
+        [$whole(), $why(), array_column(array_column(array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_whole_room'), 'params'), 'need', 'unit')['share:appdata'] ?? null], $log());
+    $size('9000000', '9000000', '{"ok":true,"bytes":10000000,"used_bytes":3000000}');
+    $run();
+    same('partner phase 2.87.5: many small files - the estimate fits (4300000 of 7000000), what they take here and there (9000000) does not: not sent',
+        [[], 'no_room'], [$whole(), $why()], $log());
+    $size('');
+    $run();
+    same('partner phase 2.87.5: a door that does not say what its newest snapshot takes there - no number to go by: whole as up to 2.87.4', [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
+    // an interrupted transfer's rest is in what is used there, and the door lets it go first: no number to go by (the
+    // token names another dataset - the share moved to another pool since)
+    $size('6000000', '4300000');
+    file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
+    file_put_contents("$fake/token.toname", "oak/appdata@$old2");
+    $run();
+    same('partner phase 2.87.5: an interrupted transfer of it waits there - never refused for room: whole as up to 2.87.4', [["ssh recv share:appdata $snap"], null], [$whole(), $why()], $log());
     // a unit the partner holds nothing of: nothing is put aside - never asked, sent whole
     $night([], []);
     file_put_contents("$fake/door.quota", '{"ok":true,"bytes":5000000,"used_bytes":3000000}' . "\n");
@@ -16190,6 +16229,32 @@ SH);
     check('partner phase: the resumed stream is zfs send -t <token>', in_array('zfs send -t 1-0123abcd-token', $n, true), json_encode($n));
     $done = array_values(array_filter($status()['partner']['done'] ?? [], fn ($x) => $x['unit'] === 'share:appdata'));
     same('partner phase: done twice - the resumed one marked', [[$old1, true], [$snap, false]], array_map(fn ($x) => [$x['snap'], $x['resumed']], $done));
+
+    // --- (the third reader's T2) an interrupted transfer whose snapshot is gone here can never be continued: up to 2.87.4 each
+    // run tried it and ended there (recv_failed), and the unit got nothing any more. Now the unit starts anew at once (the
+    // door lets the unfinished part go) - only when zfs listed this server's snapshots and it is not among them
+    $cut = function (?string $guid) use ($night, $fake, $old1, $old2): void {
+        $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+        file_put_contents("$fake/token.share-appdata", '1-0123abcd-token');
+        file_put_contents("$fake/token.toname", "maple/appdata@$old2");
+        if ($guid !== null) {
+            file_put_contents("$fake/token.toguid", $guid);
+        }
+    };
+    foreach (['by its name (a zfs that prints no guid)' => null, 'by its guid' => '0xf2777eb68a12a490'] as $how => $guid) {
+        $cut($guid);
+        $run();
+        same("partner phase 2.87.5: an interrupted transfer whose snapshot is gone here, $how - not tried again, this run's from the one both have",
+            [["ssh recv share:appdata $snap $old1"], false, 0], [$recv('share:appdata'), in_array('zfs send -t 1-0123abcd-token', $names(), true), $status()['partner_failed'] ?? null], $log());
+    }
+    check('partner phase 2.87.5: … the log says so', str_contains($log(), "vault holds an interrupted transfer of maple/appdata@$old2, which is gone here - it can't be continued; sending anew"), $log());
+    $cut('0x1');
+    $run();
+    same('partner phase 2.87.5: … the snapshot is still here under another name (the same guid, zfs goes on with it): continued, nothing let go', "ssh recv share:appdata $old2 -t", $recv('share:appdata')[0] ?? null, $log());
+    $cut('0xf2777eb68a12a490');
+    touch("$fake/token.nolist");
+    $run();
+    same('partner phase 2.87.5: … zfs does not say what is here: continued as before, nothing let go', "ssh recv share:appdata $old2 -t", $recv('share:appdata')[0] ?? null, $log());
 
     // --- 2.42: a --no-kopia run says so in status.json (the office titles its card «Backup without the offsite upload»)
     $night();
