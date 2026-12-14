@@ -528,13 +528,24 @@ run may send several datasets of one partner side by side, but only while that c
 while the total rate rises by more than 15 %, up to 4 and what the partner's door says it takes (`ping` → `streams`; an
 older door says nothing: one). The door receives up to `DOOR_RECV_STREAMS` units of a pair at once — the pair's lock
 shared (a send-back takes it alone), each unit's lock alone (never one unit twice), a slot each; the parents, the count
-of units (the ones on their way included) and `received/<id>.json` under the pair's write lock. **Bringing it back:** Mr.
+of units (the ones on their way included) and `received/<id>.json` under the pair's write lock. **The base** of an
+incremental stream is a snapshot the copy has not changed since (ZFS takes it onto the most recent one, or an older one
+with nothing written after it): the engine asks `list` (as the door lists it, each with its `guid`; never sorted
+there) and builds on the newest of its own the partner has too — or, when the partner has a newer one that is gone
+here, on the bookmark of the last one sent when it is that one; else it offers the common one all the same and sends
+whole in the same run when the copy can't take it (`base_not_newest`; the door then puts its copy aside) — but only
+when the partner's quota has room for a new copy beside that one (`pu_whole_room`: asked with `quota`; what it takes is
+the larger of zfs's estimate and the snapshot's own `referenced`, capped by the `referenced` of the partner's newest;
+else `no_room`, nothing sent, the copy stays; in doubt it is sent). An interrupted transfer whose snapshot is gone here
+(`pu_snap_gone`) is let go and the unit sent anew. The door looks before a byte is read (`written@<from>` 0, else
+`base_not_newest`) and never rolls back: a copy that holds anything beyond its most recent snapshot is `copy_changed`,
+its log names the one command that discards it — HARDENING.md. **Bringing it back:** Mr.
 Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
 new dataset beside the original, mounted read-only for his restores; an interrupted pull continues; *Remove what was
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the
 gone server's copies — and Mr. Restori's *Onto a new server* pulls the backup place first, then the shares and VMs.
-The Night Watchman knows the door's line and its refusals, Ms. Snapshotini keeps her hands off a partner's copies, Ms.
+The Night Watchman knows the door's line and its refusals, Ms. Snapshotini deletes single snapshots of a partner's copies only on the user's tick and never renames or holds them, Ms.
 Dustdevil puts away what an ended partnership left, Ms. Protocolli reads the door's log. The security of the door:
 [HARDENING.md](../HARDENING.md).
 
@@ -656,7 +667,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   only; **an action on a sleeping pool refuses unless the request carries `wake`** (the page asks). The tour's «wake» switch
   *reads* the sleeping ones too («can wake them» — ZFS often answers from memory, a btrfs read spins the disk up); the answer's
   `slept` says per pool/disk whether it still sleeps (disks.ini after the read), one still asleep stays marked so. A partner's
-  copies are never a target, never deleted/renamed/held while the pair exists. Ids only in her scans' shape. **«dataset is
+  copies are never a target, never renamed or held while the pair exists; deleted only one at a time (below, «Partners»). Ids only in her scans' shape. **«dataset is
   busy»:** where a ZFS snapshot is mounted comes from `snapshotMountsEverywhere()` (lib/mounts.php: /proc/1, each running
   container's main process, then every other mount namespace in /proc — `SNAPSHOT_WALK_PIDS` pids at most, /proc only); one
   inside a container or another process's namespace is named before `zfs destroy` (`busy_in_container`, `busy_in_process` with
@@ -751,6 +762,28 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`watchmanSnapRecord()`), so a job killed halfway never makes him report `snap_gone`. A ZFS snapshot's path under `.zfs`
   is offered nowhere on her page (a look into it mounts it). `testSnapshotLanes`, `testSnapshotBulkJob`,
   `testWatchmanSnapIntent`, tests/snaplanes.js.
+  **Partners** (snapshot-lanes.php): a partner's copy here (its pair still there) goes one at a time and only with the
+  request's `partner_ok` (the dialog's tick «Delete it anyway»; without it `partner_copy`) — never the last of the engine's
+  snapshots in its dataset (`partner_last`: a copy without one takes no transfer, the next comes whole and the emptied
+  dataset is put aside, which the Team Lead's «Let go…» doesn't take; another tool's snapshot there never counts), never
+  while a transfer of that unit runs or waits to go on (`partner_transfer`: she takes the door's own locks without
+  waiting — the unit's alone, the pair's shared —, looks for a living door process on the dataset (a ticket's send-back
+  holds another lock) and asks for a resume token, right before the destroy; the locks are held through it), never while
+  a restore ticket for the pair is open (`partner_ticket`: tickets.json, up to 7 days or until it is taken back), never
+  held, cloned or mounted (a mount is never taken off by her); the newest goes too, but only from a clean
+  read-only copy (`snapshotPartnerHead()`: `written` 0, `readonly=on`, no ZFS bookmark in the way — else
+  `partner_changed`, `partner_writable`, `partner_bookmark`, `partner_unread`), and she puts the copy's head back to the one before at
+  once, behind the same gate (`snapshotPartnerHeadBack()`: the office's one rollback on a partner's copy; refused by
+  zfs: `partner_head`; another snapshot made in between: `partner_head_newer`). The estimate for it is what the dataset holds beyond the one before (`written@<it>`): free at once. Her state says `src.del` (ok | last) and `newest` (of the
+  engine's). The dialog for the newest says both things that can follow (larger; or whole anew with the old copy put
+  aside when the sender no longer has the one before) — which of the two depends on what the sender still holds, and
+  the partner is never asked. **The one a partner's next transfer builds on**
+  among Mr. Backupsy's is read from the engine's `state/partner-sent.json` for the partners and units settings.ini still
+  sends (`snapshotSharedRead()` — the partner is never asked, no pool touched): `src.shared` (the partners' names), a chip
+  and a line in its panel, never in bulk (it is his), deleted only with `partner_ok` (else `partner_base`); the dialog asks
+  `snapshot.base` first — one `zfs get guid <ds>#uso-partner-<id>` per partner on an awake pool — and says what follows:
+  the bookmark is that snapshot (the transfer goes on), it isn't (everything anew), or not checked (the pool sleeps).
+  `testSnapshotPartnerCopies`, tests/snaplanes.js, the click test's «snap partner».
 * **`backup` — Mr. Backupsy.** The engine through its interface only. A real backup asked within the minute of the last is
   queued for the next; a tour, dry run or setup never waits. **Setup:** a level per share/VM/app (off · local · local + partner
   · local + offsite · local + partner + offsite; partner levels only with a pair and a dataset of its own); an app's further

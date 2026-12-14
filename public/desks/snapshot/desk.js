@@ -15,6 +15,7 @@ const FS_ORDER = { zfs: 0, btrfs: 1, vm: 2 };
 let state = null;                  // last scan from the agent
 let snaps = [];
 let index = new Map();
+let firstOfDs = new Set();        // ids: the oldest snapshot of each ZFS dataset (setState())
 let selection = new Set();
 let fresh = new Set();             // highlighted for a moment
 let grouping = Office.store('snapshot.grouping') || 'dataset';
@@ -67,6 +68,15 @@ function setState(s) {
   const was = index;
   snaps = s ? [...(s.zfs?.snapshots || []), ...(s.btrfs?.snapshots || []), ...(s.vm?.snapshots || [])] : [];
   index = new Map(snaps.map((x) => [x.id, x]));
+  // the oldest snapshot of each dataset, among ALL of them (whoever made them, whatever the list shows now): ZFS's
+  // `written` of one with none before it is everything in it — not «new back then»
+  const oldest = new Map();
+  for (const x of (s && s.zfs?.snapshots) || []) {
+    if (typeof x.ds !== 'string') continue;
+    const o = oldest.get(x.ds);
+    if (!o || (x.t || 0) < (o.t || 0)) oldest.set(x.ds, x);
+  }
+  firstOfDs = new Set([...oldest.values()].map((x) => x.id));
   for (const id of [...selection]) {
     const x = index.get(id);
     if (!x || !bulkable(x) || isOther(x, was.get(id) || x)) selection.delete(id);
@@ -84,6 +94,9 @@ function setState(s) {
   reopen();
   bulkWatch();                       // a deletion of several at work: its line follows it
 }
+
+/** New in a snapshot since the one before it in its dataset (ZFS's `written`) — null: not known, or there is none before it */
+function newThen(s) { return typeof s.written === 'number' && !firstOfDs.has(s.id) ? s.written : null; }
 
 function filterPools() {
   const r = new Set();
@@ -174,8 +187,12 @@ function partnerLabel(p) {
   const name = p.name || p.id || '?';
   return p.gone ? T('partner.left', { name }) : T('partner.copy', { name });
 }
-/** A partner's copy she keeps her hands off: its pair is still there (the door's retention keeps them) */
+/** A partner's copy, its pair still there: never renamed, held or a target of hers; deleted only one at a time, after its note and tick */
 function partnerLocked(x) { return !!(x && x.partner && !x.partner.gone); }
+/** Does it go (the agent's word `del`): 'ok' one at a time, 'last' the last one of its dataset stays, '' an older agent says nothing — hands off as before */
+function partnerDel(s) { return partnerLocked(s) && s.src && typeof s.src.del === 'string' ? s.src.del : ''; }
+/** The partners whose next transfer builds on it — one of Mr. Backupsy's the agent marked (`shared`) */
+function sharedFor(s) { return !s.partner && s.src && Array.isArray(s.src.shared) ? s.src.shared.filter((n) => typeof n === 'string') : []; }
 
 /**
  * Made by the backup engine: exactly <prefix>YYYYMMDD-HHMM for one of its prefixes (uso-backup-, and the older
@@ -209,8 +226,8 @@ function engineStays(s) { return laneOf(s) === 'backup' && (backupRunning() || !
 
 /** One at a time, with its dialog */
 function deletable(s) {
-  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s) && !partnerLocked(s)
-    && !engineStays(s);
+  return s.fs !== 'vm' && !s.docker && !(s.holds && s.holds.length) && !(s.clones && s.clones.length) && !usedByBackup(s)
+    && (!partnerLocked(s) || (partnerDel(s) === 'ok' && !fixedMounts(s).length)) && !engineStays(s);
 }
 /** Several at once (the tick boxes): only her own — Mr. Backupsy's and other tools' go one at a time (the agent refuses the rest: bulk_not_mine) */
 function bulkable(s) { return deletable(s) && mine(s); }
@@ -218,7 +235,12 @@ function bulkable(s) { return deletable(s) && mine(s); }
 function whyNot(s) {
   if (s.docker) return T('why.docker');
   if (s.fs === 'vm') return vmWhy(s);
-  if (partnerLocked(s)) return T('why.partner', { name: s.partner.name || s.partner.id || '' });
+  if (partnerLocked(s)) {
+    const name = s.partner.name || s.partner.id || '';
+    if (partnerDel(s) === 'last') return T('why.partner_last', { name });
+    if (partnerDel(s) !== 'ok') return T('why.partner', { name });
+    if (fixedMounts(s).length) return T('why.partner_mounted');
+  }
   if (usedByBackup(s)) return T('why.backup');
   if (laneOf(s) === 'backup' && backupRunning()) return T('why.engine_running');
   if (engineStays(s)) return T('why.engine_newest');
@@ -1657,9 +1679,10 @@ function axisMark([i, list], a) {
     b.title = `${T('count', { n: list.length })}\n${fmt.date(list[list.length - 1].t)} – ${fmt.date(s.t)}`;
   } else {
     const held = (s.holds || []).length > 0;
-    const size = typeof s.written !== 'number' ? '' : s.written < AXIS_SMALL ? ' sp-dot-small' : s.written >= AXIS_BIG ? ' sp-dot-big' : '';
+    const wrote = newThen(s);       // the oldest of its dataset: the ordinary mark, no «new back then»
+    const size = wrote === null ? '' : wrote < AXIS_SMALL ? ' sp-dot-small' : wrote >= AXIS_BIG ? ' sp-dot-big' : '';
     b.append(el('span', held ? 'sp-lock' : 'sp-dot' + (mine(s) ? '' : ' sp-dot-other') + size, held ? '🔒' : ''));
-    b.title = [fmt.date(s.t, true), [source(s).label, held ? T('held') : '', typeof s.written === 'number' ? T('panel.written', { size: fmt.size(s.written) }) : ''].filter(Boolean).join(' · '), s.note ? `«${s.note}»` : ''].filter(Boolean).join('\n');
+    b.title = [fmt.date(s.t, true), [source(s).label, held ? T('held') : '', wrote !== null ? T('panel.written', { size: fmt.size(wrote) }) : ''].filter(Boolean).join(' · '), s.note ? `«${s.note}»` : ''].filter(Boolean).join('\n');
   }
   b.setAttribute('aria-label', b.title.replace(/\n/g, ' · '));
   return b;
@@ -1916,14 +1939,19 @@ function panelOf(s) {
   const fixed = fixedMounts(s);
   const parts = [[ofText(s), '']];
   if (has(s.refer)) parts.push([fmt.size(s.refer), T('panel.data_hint')]);
-  if (has(s.written)) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
+  if (newThen(s) !== null) parts.push([T('panel.written', { size: fmt.size(s.written) }), T('panel.written_hint')]);
   if (has(s.used)) parts.push([T('panel.used', { size: fmt.size(s.used) }), T('panel.used_hint') + (s.written > s.used ? '\n' + T('panel.used_less') : '')]);
   if (has(s.overlay)) parts.push([T('overlay') + ' ' + fmt.size(s.overlay), T('overlay_title')]);
 
   const why = [];
-  if (s.docker || s.fs === 'vm' || partnerLocked(s)) { if (!s.unlistable) why.push(whyNot(s)); }      // a gone VM's entry: its chips and the button say it
-  else {
+  if (s.docker || s.fs === 'vm') { if (!s.unlistable) why.push(whyNot(s)); }      // a gone VM's entry: its chips and the button say it
+  else if (partnerLocked(s)) {
+    // a partner's copy: whose it is, then why it stays (the last one, held, mounted) — one that goes says nothing more
+    if (partnerDel(s)) why.push(T('partner.hands_off'));
+    if (whyNot(s)) why.push(whyNot(s));
+  } else {
     if (lane === 'backup') why.push('backup');
+    if (sharedFor(s).length) why.push(T('panel.shared', { names: sharedFor(s).join(', ') }));
     if (usedByBackup(s)) why.push(T('panel.reading'));
     else if (engineStays(s)) why.push(backupRunning() ? T('why.engine_running') : T('panel.newest'));
     if ((s.holds || []).length && !ourHold(s)) why.push(T('held_by', { holds: s.holds.join(', ') }));
@@ -2173,6 +2201,11 @@ function buildRow(s) {
   const srcChip = el('span', sourceChip(src), src.label);
   if (src.partner) srcChip.title = T(s.partner.gone ? 'partner.left_title' : 'partner.copy_title', { name: s.partner.name || s.partner.id || '' });
   meta.appendChild(srcChip);
+  if (sharedFor(s).length) {
+    const c = el('span', 'chip outline', T('shared.chip'));       // a partner's next transfer builds on it
+    c.title = T('shared.title', { names: sharedFor(s).join(', ') });
+    meta.appendChild(c);
+  }
   if (s.holds && s.holds.length) {
     const c = el('span', 'chip solid', '🔒 ' + T('held'));
     c.title = 'Hold: ' + s.holds.join(', ');
@@ -2280,7 +2313,14 @@ function rowMenu(s) {
   // look into it mounts the snapshot (and that mount is what a later rename trips over); files come back with Mr. Restori
   if (s.fs === 'btrfs' && s.path) items.push({ text: Office.t('common.copy_path'), act: () => Office.copy(s.path) });
   if (partnerLocked(s)) {
-    items.push({ text: T('partner.hands_off'), disabled: true });       // the door's retention keeps these
+    items.push({ text: T('partner.hands_off'), disabled: true });       // never renamed, held or unmounted by her
+    if (deletable(s)) {
+      items.push({ separator: true });
+      items.push({ text: T('delete') + '…', kind: 'danger', act: () => askDelete([s]), disabled: !on });      // one at a time, its note and tick in the dialog
+    } else if (partnerDel(s) && whyNot(s)) {
+      items.push({ separator: true });
+      items.push({ text: whyNot(s), disabled: true });
+    }
     return items;
   }
   if (filesOf(s)) items.push({ text: T('files_back') + '…', act: () => filesBack(s) });
@@ -2523,9 +2563,38 @@ async function askDelete(picked) {
   reclaim.append(el('span', '', T('delete.estimating')));
   box.appendChild(reclaim);
 
-  if (!bulk) {
+  // a partner's copy: its note and a tick; the one a partner's next transfer builds on: what follows — both say so to the agent (partner_ok)
+  let partnerBox = null;
+  let partnerOk = false;
+  if (!bulk && partnerLocked(list[0])) {
+    const name = list[0].partner.name || list[0].partner.id || '';
+    const c = el('div', 'callout warn');
+    c.appendChild(el('p', '', T('delete.partner_line', { name }) + (list[0].src && list[0].src.newest ? ' ' + T('delete.partner_newest', { name }) : '')));
+    partnerBox = check(T('delete.partner_tick'));
+    c.appendChild(partnerBox.label);
+    box.appendChild(c);
+    partnerOk = true;
+  } else if (!bulk) {
     // whose it is, said once and plainly — her own need no line
     const lane = laneOf(list[0]);
+    const shared = sharedFor(list[0]);
+    if (shared.length) {
+      // asked of this server alone (the engine's bookmark of it): never of the partner, never of a sleeping pool
+      const j = await Office.api.post(`${ID}.base`, { id: list[0].id, seen: seen(list) });
+      const said = new Map(((j.ok && j.partners) || []).map((x) => [x.name, x.bookmark]));
+      // with the bookmark nothing follows for that partner: a plain line. Red only for «everything anew» and «not checked»
+      const calm = [];
+      const warn = el('div', 'callout warn');
+      shared.forEach((name) => {
+        const mark = said.has(name) ? said.get(name) : null;
+        const text = T('delete.shared_line', { name }) + ' ' + T(mark === true ? 'delete.shared_mark' : mark === false ? 'delete.shared_anew' : 'delete.shared_unknown');
+        if (mark === true) calm.push(el('p', 'callout', text));
+        else warn.appendChild(el('p', '', text));
+      });
+      if (warn.firstChild) box.appendChild(warn);
+      calm.forEach((c) => box.appendChild(c));
+      partnerOk = true;
+    }
     if (lane === 'backup') box.appendChild(el('p', 'callout warn', T('delete.backup_line')));
     else if (lane === 'tool') box.appendChild(el('p', 'callout warn', T('delete.tool_line', { tool: source(list[0]).label })));
     else if (lane !== 'hers') box.appendChild(el('p', 'callout warn', T('delete.unknown_line')));
@@ -2558,7 +2627,7 @@ async function askDelete(picked) {
     box.appendChild(c);
   }
   const chosen = () => (wakeBox && wakeBox.input.checked ? list : list.filter((s) => !s.asleep));
-  box.appendChild(el('p', 'callout', T('delete.note')));
+  if (!partnerBox) box.appendChild(el('p', 'callout', T('delete.note')));      // a partner's copy: its own line says what goes, for good
 
   const label = () => { const k = chosen().length; return mounted.length ? T('delete.unmount_and_delete', { n: k }) : T('delete.confirm', { n: k }); };
   const d = Office.dialog({
@@ -2573,17 +2642,18 @@ async function askDelete(picked) {
           const wake = !!(wakeBox && wakeBox.input.checked);
           // several: the job — an agent that doesn't know it yet (its state carries no `bulk`) deletes them as before
           if (bulk && state && state.bulk !== undefined) bulkStart(l, wake);
-          else remove(l.map((s) => s.id), mounted.length > 0, wake, false, seen(l));
+          else remove(l.map((s) => s.id), mounted.length > 0, wake, false, seen(l), partnerOk);
           return true;
         } },
     ],
   });
   d.buttons[0].focus();   // safe default: Enter cancels
-  const usable = () => chosen().length > 0 && !(bulk && chosen().length > BULK_MAX);
+  const usable = () => chosen().length > 0 && !(bulk && chosen().length > BULK_MAX) && (!partnerBox || partnerBox.input.checked);
   d.buttons[1].disabled = !usable();
   if (wakeBox) {
     wakeBox.input.onchange = () => { d.buttons[1].textContent = label(); d.buttons[1].disabled = !usable(); };
   }
+  if (partnerBox) partnerBox.input.onchange = () => { d.buttons[1].disabled = !usable(); };
 
   estimate(list.map((s) => s.id)).then((j) => {
     reclaim.innerHTML = '';
@@ -2672,11 +2742,13 @@ function renderBulk() {
   view.bulk.appendChild(c);
 }
 
-async function remove(ids, unmount, wake, free, shown) {
+async function remove(ids, unmount, wake, free, shown, partnerOk) {
   setBusy(true);
   Office.toast(T('deleting', { n: ids.length }));
   // free: the automounts ZFS can't drop itself (inside a container or process, or one it called busy) are unmounted first
-  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`, { ids, wake: !!wake, seen: shown, ...(free ? {} : { unmount: !!unmount }) });
+  // partner_ok: the dialog showed a partner's copy with its tick, or what follows for a partner's next transfer
+  const j = await Office.api.post(free ? `${ID}.free_mounts` : `${ID}.delete`,
+    { ids, wake: !!wake, seen: shown, ...(free ? {} : { unmount: !!unmount }), ...(partnerOk && !free ? { partner_ok: true } : {}) });
   setBusy(false);
   if (!j.ok) { failed(j); return; }
   (j.deleted || []).forEach((id) => selection.delete(id));

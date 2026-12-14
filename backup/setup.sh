@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.4 - 2026-12-12
+# unraid-backup - setup.sh                      Version 2.87.5 - 2026-12-14
+#   2.87.5 No change here (backup.sh: the base of a partner's incremental send).
 #   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
 #        Container Path the repository's sources of this identity were made under (kopia.old_root, only by sources provably
 #        the office's) - also without a mapping, whose help in the terminal proposes it; a source that
