@@ -19,8 +19,9 @@ declare(strict_types=1);
  *                                     every unit the partner named with `offer` (for a sender up to 1.59), `wish` = []
  *   quota                             {"ok":true,"bytes","used_bytes"} of the pair's dataset here (bytes: the rule in pairs.json, doorQuotaBytes())
  *   list <unit>                       the snapshots kept here of that unit, oldest first (the order they came into being
- *                                     here), each with its `guid` (2026-12-14) — the last one is the only base an
- *                                     incremental stream can build on
+ *                                     here), each with its `guid` (2026-12-14: a sender since engine 2.87.5 reads from
+ *                                     it which of them is the same one it has, and that this door looks at the base
+ *                                     before it reads a byte)
  *   list                              (2026-10-28) {"ok":true,"units":[…]} — the units this door lists for the caller now:
  *                                     a pair's, every unit received of it (received/<id>.json); a ticket's, those AND the
  *                                     ones it was given for (doorTicketUnits()). An older door refuses it (malformed):
@@ -29,10 +30,13 @@ declare(strict_types=1);
  *   recv <unit> <snap> [<from>|-t]    stdin → mbuffer → zfs recv -s -u into <pool>/UnraidSecretaryOffice-partners/<id>/<unit>;
  *                                     a full stream onto an existing unit puts the old dataset aside (<ds>.old-<time>),
  *                                     a stale partial receive is aborted (zfs recv -A) unless the call is a -t resume;
- *                                     an incremental stream must build on the newest snapshot here (else
- *                                     base_not_newest); a copy whose newest snapshot was deleted here — its head still
- *                                     holds what that one brought — is put back to the newest it has now (zfs rollback,
- *                                     never -r/-R; only while it is read-only, doorHeadBack()), else copy_changed;
+ *                                     an incremental stream builds on a snapshot the copy has not changed since —
+ *                                     the most recent one or an older one with nothing written after it (ZFS's
+ *                                     `written@<from>` 0; else base_not_newest, before a byte is read). A copy whose
+ *                                     most recent snapshot Ms. Snapshotini deleted here — its head still holds what
+ *                                     that one brought — is put back first to the most recent it has now (zfs
+ *                                     rollback, never -r/-R; only by her note on the dataset, doorHeadBack()), else
+ *                                     copy_changed (copy_bookmark: a ZFS bookmark is in the rollback's way);
  *                                     JSON on stderr before reading and after; the receiver's retention afterwards;
  *                                     since 1.72 up to DOOR_RECV_STREAMS units of a pair at once (ping says `streams`;
  *                                     a sender that doesn't see it sends one after another), never one unit twice
@@ -57,7 +61,8 @@ declare(strict_types=1);
  * place sent later); the ticket's own `units` stay as written (older offices read them).
  *
  * Never a path from the client, never -F, never a destroy but this office's own retention on the pair's datasets,
- * never a rollback but doorHeadBack()'s (to the copy's most recent snapshot, after its newest was deleted HERE),
+ * never a rollback but doorHeadBack()'s (to the copy's most recent snapshot, after the office itself deleted the one
+ * after it here and left its note — nothing a person wrote into a copy is ever rolled back),
  * never a shell. Every unit name is checked against exactly its shape (a ticket's against doorTicketUnits()),
  * every snapshot name against exactly uso-backup-YYYYMMDD-HHMM; a pair gets at most PARTNER_UNITS_MAX unit datasets
  * here (refused_units) and what its quota allows (refused_quota) — since 1.60 any unit of a paired partner is taken, at
@@ -626,6 +631,16 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
     if (!doorParents($r['pool'], $id, $r['quota_gb'])) {
         return doorRefuse($id, 'recv_failed', true, ['detail' => 'parents']);
     }
+    $zfs = partnerBin('zfs') ?? 'zfs';
+    $info = doorZfsGet($ds, 'type,receive_resume_token');
+    $resume = $from === '-t';
+    // an incremental stream onto a copy whose most recent snapshot was deleted here: the head goes back first — before
+    // the quota is looked at (what the deleted snapshot held is only free after that). With an interrupted transfer
+    // waiting on it: looked at below, once that one is aborted
+    $head = false;
+    if (!$resume && $from !== null && $info !== null && in_array($info['receive_resume_token'] ?? '-', ['-', ''], true)) {
+        $head = doorHeadBack($id, $unit, $ds);
+    }
     if ($r['quota_gb'] > 0) {
         $used = num(doorZfsGet($pairDs, 'used')['used'] ?? '');
         if ($used >= $r['quota_gb'] * 1024 ** 3) {
@@ -634,8 +649,6 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
             return doorRefuse($id, 'refused_quota', true, ['used_bytes' => $used, 'bytes' => $r['quota_gb'] * 1024 ** 3, 'aside_bytes' => $aside['bytes'] ?? 0]);
         }
     }
-    $zfs = partnerBin('zfs') ?? 'zfs';
-    $info = doorZfsGet($ds, 'type,receive_resume_token');
     if ($info === null && doorUnitCount($pairDs, $id) >= PARTNER_UNITS_MAX) {
         return doorRefuse($id, 'refused_units', true, ['max' => PARTNER_UNITS_MAX]);        // a new unit beyond what a pair may keep here
     }
@@ -647,7 +660,6 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
     if ($w) {
         flock($w, LOCK_UN);
     }
-    $resume = $from === '-t';
     $token = $info !== null ? ($info['receive_resume_token'] ?? '-') : '-';
     $hasToken = $token !== '-' && $token !== '';
     if ($resume && !$hasToken) {
@@ -662,6 +674,7 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
         }
         doorLog($id, "recv $unit $snap: a stale partial receive on $ds aborted (zfs recv -A) - the sender starts anew");
         $info = doorZfsGet($ds, 'type,receive_resume_token');
+        $head = false;
     }
     $snaps = $info !== null ? array_column(doorSnaps($ds), 'name') : [];
     if (in_array($snap, $snaps, true)) {
@@ -671,15 +684,22 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
         return doorRefuse($id, 'need_full', true);
     }
     if (!$resume && $from !== null) {
-        // ZFS takes an incremental stream only onto the most recent snapshot. A sender that builds on an older one (an
-        // engine up to 2.87.4 whose own copy of the newest is gone) is told so before a byte is read — until now zfs said
-        // it after the stream had started: a bare recv_failed
+        if ($head === false) {
+            $head = doorHeadBack($id, $unit, $ds);
+        }
+        if ($head !== null) {
+            return doorRefuse($id, $head[0], true, ['detail' => $head[1]]);
+        }
+        // ZFS takes an incremental stream onto any snapshot the copy has not changed since: the most recent one, or an
+        // older one when nothing was written after it (a snapshot another tool took of the unchanged copy, a transfer
+        // that brought no change). Anything else is said before a byte is read — zfs would say it after the stream had
+        // started: a bare recv_failed. What can't be read counts as changed
         $newest = (string) end($snaps);
         if ($from !== $newest) {
-            return doorRefuse($id, 'base_not_newest', true, preg_match(PARTNER_SNAP_RE, $newest) ? ['newest' => $newest] : []);
-        }
-        if (($why = doorHeadBack($id, $unit, $ds, $newest)) !== null) {
-            return doorRefuse($id, 'copy_changed', true, ['detail' => $why]);
+            $since = doorZfsGet($ds, "written@$from")["written@$from"] ?? '';
+            if (!ctype_digit($since) || (int) $since !== 0) {
+                return doorRefuse($id, 'base_not_newest', true, preg_match(PARTNER_SNAP_RE, $newest) ? ['newest' => $newest] : []);
+            }
         }
     }
     $aside = null;
@@ -807,44 +827,77 @@ function doorRecv(array $pair, string $unit, string $snap, ?string $from): int
 }
 
 /**
- * The copy's head is no longer its newest snapshot — the newest one was deleted here (Ms. Snapshotini's «Delete…» of a
- * partner's copy), and what it held is still the dataset's own state: ZFS then refuses every incremental stream
- * («destination has been modified since most recent snapshot»). The door puts the head back to the snapshot that is
- * the newest now: `zfs rollback <ds>@<newest>` — without -r or -R it goes to the most recent snapshot only and destroys
- * no snapshot, no clone. Only here: the unit's dataset of this pair below the partners' parent (the caller made the name,
- * never the client), under the unit's lock (no other receive), no resume token on it (the caller aborted a stale one,
- * a resumed receive never comes here), and only while it is `readonly=on` as every receive leaves it — then nothing
- * but a receive wrote there, and what goes is exactly what the deleted snapshot brought. Anything else: left as it is
- * and said (the caller refuses `copy_changed` before a byte is read).
+ * The copy's head is no longer its most recent snapshot: the dataset holds something beyond it, and ZFS then refuses
+ * every incremental stream («destination has been modified since most recent snapshot»). ONE cause is put right here:
+ * Ms. Snapshotini's «Delete…» of the copy's most recent snapshot — what that one brought is still the dataset's own
+ * state. She leaves a note on the dataset before she deletes (PARTNER_HEAD_NOTE, partner.php: which snapshot goes,
+ * which is the most recent then, how many bytes lie beyond that one), and only while the copy is exactly what the note
+ * says does the door put the head back: `zfs rollback <ds>@<most recent>` — without -r or -R it goes to the most
+ * recent snapshot only and destroys no snapshot, no clone, no bookmark. Only here: the unit's dataset of this pair
+ * below the partners' parent (the caller made the name, never the client), under the unit's lock (no other receive),
+ * `readonly=on`, no resume token on it (the caller aborted a stale one, a resumed receive never comes here).
+ * Everything else — somebody wrote into the copy (readonly off and on again, a mount -o rw), a snapshot destroyed by
+ * hand, no note, a note that no longer fits — is left as it is and said: the door can't know what those bytes are,
+ * and nothing a person wrote is ever rolled back. The log says only what the note says.
  *
- * @return string|null  null: the head is its newest snapshot (now); else why it isn't and stays so
+ * @return array{0: string, 1: string}|null  null: the head is its most recent snapshot (now); else the refusal (why, detail)
  */
-function doorHeadBack(string $id, string $unit, string $ds, string $newest): ?string
+function doorHeadBack(string $id, string $unit, string $ds): ?array
 {
+    $zfs = partnerBin('zfs') ?? 'zfs';
     $now = doorZfsGet($ds, 'written,readonly,receive_resume_token');
-    if ($now === null) {
-        return 'the copy could not be read';
+    if ($now === null || !ctype_digit($now['written'] ?? '')) {
+        return ['copy_changed', 'the copy could not be read'];
     }
-    if (num($now['written'] ?? '') === 0) {
+    $bytes = (int) $now['written'];
+    if ($bytes === 0) {
         return null;
     }
-    $bytes = num($now['written'] ?? '');
     if (!preg_match('#^[^/]+/' . preg_quote(PARTNER_PARENT, '#') . '/' . preg_quote($id, '#') . '/[^/@]+$#D', $ds)) {
-        return 'not a copy of this partner';
+        return ['copy_changed', 'not a copy of this partner'];
     }
+    $snaps = doorSnaps($ds);
+    if (!$snaps) {
+        return ['copy_changed', 'the copy holds data and no snapshot'];
+    }
+    $newest = $snaps[count($snaps) - 1]['name'];
     if (($now['readonly'] ?? '') !== 'on') {
-        doorLog($id, "recv $unit: $ds holds $bytes bytes beyond its newest snapshot $newest and is not read-only - left as it is");
-        return 'the copy was changed after its newest snapshot and is not read-only';
+        doorLog($id, "recv $unit: $ds holds $bytes bytes beyond its most recent snapshot $newest and is not read-only - left as it is");
+        return ['copy_changed', 'the copy was changed after its most recent snapshot and is not read-only'];
     }
     if (!in_array($now['receive_resume_token'] ?? '-', ['-', ''], true)) {
-        return 'an interrupted transfer waits on the copy';
+        return ['copy_changed', 'an interrupted transfer waits on the copy'];
     }
-    [$exit, , $err] = run([partnerBin('zfs') ?? 'zfs', 'rollback', "$ds@$newest"], 300);
+    [$exit, $out] = run([$zfs, 'get', '-H', '-p', '-o', 'value,source', PARTNER_HEAD_NOTE, $ds], 60);
+    $row = $exit === 0 ? (rows($out)[0] ?? []) : [];
+    $note = count($row) === 2 ? partnerHeadNote($row[0], $row[1]) : null;
+    if ($note === null || !partnerHeadNoteFits($note, $snaps, $bytes)) {
+        doorLog($id, "recv $unit: $ds holds $bytes bytes beyond its most recent snapshot $newest, and "
+            . ($note === null ? 'the office left no note of a snapshot it deleted here' : "the office's note of a deleted snapshot ({$note['gone']}, onto {$note['onto']}, {$note['written']} bytes) no longer fits")
+            . ' - written or destroyed there by somebody: left as it is');
+        return ['copy_changed', 'the copy was changed here after its most recent snapshot'];
+    }
+    // a ZFS bookmark made after that snapshot (another tool's, of the deleted one): zfs rollback would only go with -r, which destroys it
+    $txg = doorZfsGet("$ds@$newest", 'createtxg')['createtxg'] ?? '';
+    [$exit, $out] = run([$zfs, 'list', '-H', '-p', '-t', 'bookmark', '-o', 'name,createtxg', '-d', '1', $ds], 60);
+    $marks = [];
+    foreach ($exit === 0 && ctype_digit($txg) ? rows($out) : [] as $b) {
+        if (ctype_digit($b[1] ?? '') && (int) $b[1] > (int) $txg && preg_match('/^[\x21-\x7e]{1,300}$/D', $b[0])) {
+            $marks[] = $b[0];
+        }
+    }
+    if ($marks) {
+        $names = implode(', ', array_slice($marks, 0, 3)) . (count($marks) > 3 ? ' …' : '');
+        doorLog($id, "recv $unit: $ds can't be put back to its most recent snapshot $newest - a ZFS bookmark made after it is in the way and stays: $names");
+        return ['copy_bookmark', substr("a ZFS bookmark on the copy is in the way: $names", 0, 300)];
+    }
+    [$exit, , $err] = run([$zfs, 'rollback', "$ds@$newest"], 300);
     if ($exit !== 0) {
-        doorLog($id, "recv $unit: $ds could not be put back to its newest snapshot $newest: " . substr(trim((string) preg_replace('/[^\x20-\x7e]/', '?', (string) $err)), 0, 200));
-        return 'the copy could not be put back to its newest snapshot';
+        doorLog($id, "recv $unit: $ds could not be put back to its most recent snapshot $newest: " . substr(trim((string) preg_replace('/[^\x20-\x7e]/', '?', (string) $err)), 0, 200));
+        return ['copy_changed', 'the copy could not be put back to its most recent snapshot'];
     }
-    doorLog($id, "recv $unit: the newest snapshot of $ds was deleted here - the copy put back to $newest, now its newest ($bytes bytes of the deleted one let go)");
+    doorLog($id, "recv $unit: the office deleted {$note['gone']} of $ds here (" . gmdate('Y-m-d H:i', $note['time']) . " UTC, its note) - the copy put back to $newest, its most recent snapshot now ($bytes bytes beyond it, as noted)");
+    run([$zfs, 'inherit', PARTNER_HEAD_NOTE, $ds], 60);
     return null;
 }
 

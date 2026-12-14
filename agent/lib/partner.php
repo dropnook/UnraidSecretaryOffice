@@ -1653,6 +1653,54 @@ function partnerReceived(string $id): ?array
     return is_array($j['units'] ?? null) ? $j : null;
 }
 
+// ===================================================================== a copy whose newest snapshot the office deleted
+
+/**
+ * The note Ms. Snapshotini leaves on a partner's copy BEFORE she deletes its most recent snapshot (her «Delete…», one at
+ * a time): a ZFS user property of the copy's dataset — it goes wherever the dataset goes (put aside, let go), and only
+ * root on this server sets it as a local value (one a stream brought along is `received` and never read). It says which
+ * snapshot goes (`gone`), which one is the most recent then (`onto`), both with their guid, and how much the dataset
+ * holds beyond `onto` at that moment (`written` — ZFS's `written@<onto>`): what the deleted snapshot brought, nothing
+ * else. The door's one rollback (doorHeadBack()) happens only while all of it still fits — a copy somebody wrote into,
+ * before or after, never fits.
+ */
+const PARTNER_HEAD_NOTE = 'uso:newest-deleted';
+
+/** @return array{gone: string, gone_guid: string, onto: string, onto_guid: string, written: int, time: int}|null  the note in exactly its shape */
+function partnerHeadNote(string $value, string $source): ?array
+{
+    $j = $source === 'local' && strlen($value) <= 1024 ? json_decode($value, true) : null;
+    if (!is_array($j) || !partnerExact($j, ['v', 'gone', 'gone_guid', 'onto', 'onto_guid', 'written', 'time']) || $j['v'] !== 1
+        || !is_int($j['written']) || $j['written'] < 0 || !is_int($j['time'])) {
+        return null;
+    }
+    foreach (['gone', 'onto'] as $k) {
+        if (!is_string($j[$k]) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,200}$/D', $j[$k]) || !is_string($j["{$k}_guid"]) || !preg_match('/^\d{1,20}$/D', $j["{$k}_guid"])) {
+            return null;
+        }
+    }
+    unset($j['v']);
+    return $j;
+}
+
+function partnerHeadNoteText(string $gone, string $goneGuid, string $onto, string $ontoGuid, int $written, int $time): string
+{
+    return jsonEncode(['v' => 1, 'gone' => $gone, 'gone_guid' => $goneGuid, 'onto' => $onto, 'onto_guid' => $ontoGuid, 'written' => $written, 'time' => $time]);
+}
+
+/**
+ * Does the note still say what the copy is: the snapshot it names as gone is gone (no snapshot of that guid), the most
+ * recent one is the one it names (name and guid), and the dataset holds beyond it exactly what the note measured.
+ *
+ * @param list<array{name: string, guid: string}> $snaps  the dataset's snapshots, the most recent last (createtxg)
+ */
+function partnerHeadNoteFits(array $note, array $snaps, int $written): bool
+{
+    $last = $snaps ? $snaps[count($snaps) - 1] : null;
+    return $last !== null && $last['name'] === $note['onto'] && $last['guid'] === $note['onto_guid'] && $written === $note['written']
+        && !in_array($note['gone_guid'], array_column($snaps, 'guid'), true);
+}
+
 /**
  * The units received of a pair for its card: each with when it last came, how many snapshots are kept, `new` (first
  * received within PARTNER_NEW_DAYS — the receiver's consent is the pairing, so a unit it never saw before is said) and
