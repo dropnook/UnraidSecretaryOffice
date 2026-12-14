@@ -1858,7 +1858,7 @@
   "errors.restore_files_marker": "El disco USB {name} no lleva la marca que conozco. No lo leo.",
   "errors.restore_files_state": "El estado {state} de {unit} no está (ya) en el disco USB como aparece. Vuelve a leer sus estados.",
   "errors.restore_files_silent": "El disco USB {name} no responde.",
-  "errors.restore_files_twin": "Otro disco con el mismo identificador ya es un destino de copias aquí. Nunca leo dos a la vez.",
+  "errors.restore_files_twin": "Otro disco con el mismo identificador ya es un destino de las copias aquí. Nunca leo dos a la vez.",
   "step.files_open": "Abrir el disco USB {target_name} en solo lectura y comprobar de nuevo sus estados",
   "step.files_close": "Soltar el disco USB {target_name}",
   "sn.files_state_changed": "El estado {state} en {name} ya no es el de la vista previa. No se restauró nada.",
@@ -1881,7 +1881,7 @@
   "errors.restore_files_no_place": "No conozco ningún estado del lugar de las copias en {name}. Vuelve a leer sus estados.",
   "errors.restore_files_adopt_how": "Di primero si este servidor sustituye al antiguo o es otro servidor.",
   "uf.adopt": "Hacerse cargo de este disco…",
-  "uf.adopt_text": "Al hacerse cargo, el disco {label} pasa a ser un destino de copias de ESTE servidor: desde la próxima copia este servidor escribe en él. Sin contraseña. Los estados del servidor {name} permanecen.",
+  "uf.adopt_text": "Al hacerse cargo, el disco {label} pasa a ser un destino de las copias de ESTE servidor: desde la próxima copia este servidor escribe en él. Sin contraseña. Los estados del servidor {name} permanecen.",
   "uf.adopt_replace": "Este servidor sustituye a {name}",
   "uf.adopt_replace_hint": "Las copias siguen en su carpeta. Sus estados cuentan desde ahora como los de este servidor, y con el tiempo los más antiguos se van según la conservación de este servidor.",
   "uf.adopt_beside": "Este es otro servidor",
@@ -1889,5 +1889,6 @@
   "move.s3_files_found": "Hay conectado un disco USB con archivos simples: {label}, escrito por el servidor {name}. Lo leo sin contraseña.",
   "move.s3_files": "El disco USB {name} (servidor {server}) está conectado para restaurar. Trae primero el lugar de las copias.",
   "move.s3_files_got": "El lugar de las copias se trajo del disco USB {name} (servidor {server}). Recursos compartidos, apps y VM vuelven desde sus estados.",
-  "move.s7_files_adopt": "Solo cuando todo haya vuelto: convierte el disco USB {name} en destino de copias de este servidor. Hasta entonces no se escribe nada en él."
+  "move.s7_files_adopt": "Solo cuando todo haya vuelto: convierte el disco USB {name} en destino de las copias de este servidor. Hasta entonces no se escribe nada en él.",
+  "move.s3_files_own": "Desde un disco USB con archivos simples ({names}): instala la secretaría en el servidor nuevo y conecta el disco. En mi página: «Fuera de casa (Kopia)» → «Destinos de las copias» → «Buscar discos de copias» → «Conectar para restaurar…». No hacen falta Kopia ni contraseña. Trae primero el lugar de las copias."
 }

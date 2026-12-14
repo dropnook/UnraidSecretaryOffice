@@ -2257,7 +2257,7 @@ async function filesStatesDialog(key, how = {}) {
       main.appendChild(meta);
       sum.appendChild(main);
       det.appendChild(sum);
-      const share = u.kind === 'share' ? (state.shares || []).find((x) => x.name === u.name && x.exists) : null;
+      const share = u.kind === 'share' ? (state.shares_back || []).find((x) => x.name === u.name && x.exists) : null;
       u.states.forEach((x) => {
         const r = el('div', 'row nocheck rs-uf-state');
         const m = el('div', 'row-main');
@@ -3083,6 +3083,9 @@ function moveSection() {
   const how = isBack ? (o.enabled ? 'ok' : 'none') : o.from ? (o.place || {}).how : here && !engine().kopia ? 'off' : null;
   // this server's USB disks in Kopia mode that got a copy (his own rows, rstLastCopy()): every run sends the backup place to each
   const disks = here ? targets().rows.filter((x) => x.own && x.kind === 'usb' && x.last && x.last.time).map((x) => x.name || x.id) : [];
+  // … of them the unencrypted ones (plain files): read without Kopia and without a password - their own sentence
+  const fdisks = here ? targets().rows.filter((x) => x.own && x.kind === 'usb' && x.mode === 'files' && x.last && x.last.time).map((x) => x.name || x.id) : [];
+  const kdisks = disks.filter((n) => !fdisks.includes(n));
   // … and whether a disk is a way on this page at all: one of those, one connected here for restore, or the place fetched from one
   const diskWay = disks.length > 0 || !!state.place.target || targets().rows.some((x) => !x.own);
   const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length && !disks.length;       // no copy of the backup place outside
@@ -3114,7 +3117,8 @@ function moveSection() {
     here && placeMaybe.length && !placeAt.length ? role('move.s3_partner_unsure', { names: andList(placeMaybe) }) : null,
     // a backup disk (USB, Kopia mode): he reads it himself, so the office comes first - like the partner's way
     state.place.target ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) })
-      : disks.length ? role('move.s3_target', { names: andList(disks) }) : !f.known ? role('move.s3_target_ask') : null,
+      : kdisks.length ? role('move.s3_target', { names: andList(kdisks) }) : !f.known && !fdisks.length ? role('move.s3_target_ask') : null,
+    !state.place.target && fdisks.length ? role('move.s3_files_own', { names: andList(fdisks) }) : null,
     // a USB disk of plain files this server reads for restore, or found plugged in: connect, fetch the backup place - no password
     filesMoveLines('s3'),
     how === 'local' && !isBack ? (disks.length ? role('move.s3_local_usb') : placeAt.length || placeMaybe.length ? role('move.s3_local_partner') : el('p', 'callout warn', T('move.s3_only_here'))) : null,

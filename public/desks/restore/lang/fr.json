@@ -1858,7 +1858,7 @@
   "errors.restore_files_marker": "Le disque USB {name} ne porte pas la marque que je lui connais. Je ne le lis pas.",
   "errors.restore_files_state": "L'état {state} de {unit} n'est pas (ou plus) sur le disque USB tel que listé. Relis ses états.",
   "errors.restore_files_silent": "Le disque USB {name} ne répond pas.",
-  "errors.restore_files_twin": "Un autre disque avec le même identifiant est déjà une cible de sauvegarde ici. Je n'en lis jamais deux à la fois.",
+  "errors.restore_files_twin": "Un autre disque avec le même identifiant est déjà une destination de sauvegarde ici. Je n'en lis jamais deux à la fois.",
   "step.files_open": "Ouvrir le disque USB {target_name} en lecture seule et revérifier ses états",
   "step.files_close": "Relâcher le disque USB {target_name}",
   "sn.files_state_changed": "L'état {state} sur {name} n'est plus celui de l'aperçu. Rien n'a été restauré.",
@@ -1881,7 +1881,7 @@
   "errors.restore_files_no_place": "Je ne connais aucun état de l'emplacement des sauvegardes sur {name}. Relis ses états.",
   "errors.restore_files_adopt_how": "Dis d'abord si ce serveur remplace l'ancien ou est un autre serveur.",
   "uf.adopt": "Reprendre ce disque…",
-  "uf.adopt_text": "En le reprenant, le disque {label} devient une cible de sauvegarde de CE serveur : dès la prochaine sauvegarde ce serveur y écrit. Pas de mot de passe. Les états du serveur {name} y restent.",
+  "uf.adopt_text": "En le reprenant, le disque {label} devient une destination de sauvegarde de CE serveur : dès la prochaine sauvegarde ce serveur y écrit. Pas de mot de passe. Les états du serveur {name} y restent.",
   "uf.adopt_replace": "Ce serveur remplace {name}",
   "uf.adopt_replace_hint": "Les sauvegardes continuent dans son dossier. Ses états comptent désormais comme ceux de ce serveur, et avec le temps les plus anciens partent selon la conservation de ce serveur.",
   "uf.adopt_beside": "C'est un autre serveur",
@@ -1889,5 +1889,6 @@
   "move.s3_files_found": "Un disque USB de fichiers simples est branché : {label}, écrit par le serveur {name}. Je le lis sans mot de passe.",
   "move.s3_files": "Le disque USB {name} (serveur {server}) est connecté pour restaurer. Récupère d'abord l'emplacement des sauvegardes.",
   "move.s3_files_got": "L'emplacement des sauvegardes est récupéré du disque USB {name} (serveur {server}). Partages, apps et VM reviennent de ses états.",
-  "move.s7_files_adopt": "Seulement quand tout est revenu : fais du disque USB {name} une cible de sauvegarde de ce serveur. D'ici là rien n'y est écrit."
+  "move.s7_files_adopt": "Seulement quand tout est revenu : fais du disque USB {name} une destination de sauvegarde de ce serveur. D'ici là rien n'y est écrit.",
+  "move.s3_files_own": "Depuis un disque USB de fichiers simples ({names}) : installe le secrétariat sur le nouveau serveur et branche le disque. Sur ma page : « Hors site (Kopia) » → « Destinations de sauvegarde » → « Chercher des disques de sauvegarde » → « Connecter pour restaurer… ». Ni Kopia ni mot de passe ne sont nécessaires. Récupère d'abord l'emplacement des sauvegardes."
 }

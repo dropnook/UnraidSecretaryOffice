@@ -1858,7 +1858,7 @@
   "errors.restore_files_marker": "Il disco USB {name} non porta il segno che conosco. Non lo leggo.",
   "errors.restore_files_state": "Lo stato {state} di {unit} non è (più) sul disco USB come elencato. Rileggi i suoi stati.",
   "errors.restore_files_silent": "Il disco USB {name} non risponde.",
-  "errors.restore_files_twin": "Un altro disco con lo stesso identificativo è già una destinazione di backup qui. Non ne leggo mai due insieme.",
+  "errors.restore_files_twin": "Un altro disco con lo stesso identificativo è già una destinazione dei backup qui. Non ne leggo mai due insieme.",
   "step.files_open": "Apri il disco USB {target_name} in sola lettura e ricontrolla i suoi stati",
   "step.files_close": "Rilascia il disco USB {target_name}",
   "sn.files_state_changed": "Lo stato {state} su {name} non è più quello dell'anteprima. Nulla è stato ripristinato.",
@@ -1881,7 +1881,7 @@
   "errors.restore_files_no_place": "Non conosco nessuno stato del deposito dei backup su {name}. Rileggi i suoi stati.",
   "errors.restore_files_adopt_how": "Di' prima se questo server sostituisce il vecchio o è un altro server.",
   "uf.adopt": "Prendi in carico questo disco…",
-  "uf.adopt_text": "Prendendolo in carico, il disco {label} diventa una destinazione di backup di QUESTO server: dal prossimo backup questo server vi scrive. Nessuna password. Gli stati del server {name} restano.",
+  "uf.adopt_text": "Prendendolo in carico, il disco {label} diventa una destinazione dei backup di QUESTO server: dal prossimo backup questo server vi scrive. Nessuna password. Gli stati del server {name} restano.",
   "uf.adopt_replace": "Questo server sostituisce {name}",
   "uf.adopt_replace_hint": "I backup continuano nella sua cartella. I suoi stati valgono d'ora in poi come quelli di questo server, e col tempo i più vecchi vanno via secondo la conservazione di questo server.",
   "uf.adopt_beside": "Questo è un altro server",
@@ -1889,5 +1889,6 @@
   "move.s3_files_found": "È collegato un disco USB con file semplici: {label}, scritto dal server {name}. Lo leggo senza password.",
   "move.s3_files": "Il disco USB {name} (server {server}) è collegato per il ripristino. Recupera prima il deposito dei backup.",
   "move.s3_files_got": "Il deposito dei backup è stato recuperato dal disco USB {name} (server {server}). Condivisioni, app e VM tornano dai suoi stati.",
-  "move.s7_files_adopt": "Solo quando tutto è tornato: rendi il disco USB {name} una destinazione di backup di questo server. Fino ad allora non vi si scrive nulla."
+  "move.s7_files_adopt": "Solo quando tutto è tornato: rendi il disco USB {name} una destinazione dei backup di questo server. Fino ad allora non vi si scrive nulla.",
+  "move.s3_files_own": "Da un disco USB con file semplici ({names}): installa la segreteria sul nuovo server e collega il disco. Nella mia pagina: «Fuori sede (Kopia)» → «Destinazioni dei backup» → «Cerca dischi di backup» → «Collega per il ripristino…». Non servono Kopia né una password. Recupera prima il deposito dei backup."
 }

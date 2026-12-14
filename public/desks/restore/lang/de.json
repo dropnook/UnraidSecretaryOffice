@@ -1889,5 +1889,6 @@
   "move.s3_files_found": "Eine USB-Disk mit einfachen Dateien ist angesteckt: {label}, beschrieben vom Server {name}. Ich lese sie ohne Passwort.",
   "move.s3_files": "Die USB-Disk {name} (Server {server}) ist zum Zurückholen verbunden. Hol zuerst die Backup-Ablage davon.",
   "move.s3_files_got": "Die Backup-Ablage ist von der USB-Disk {name} (Server {server}) geholt. Shares, Apps und VMs holst du aus ihren Ständen zurück.",
-  "move.s7_files_adopt": "Erst wenn alles zurück ist: die USB-Disk {name} zum Backup-Ziel dieses Servers machen. Bis dahin wird nichts darauf geschrieben."
+  "move.s7_files_adopt": "Erst wenn alles zurück ist: die USB-Disk {name} zum Backup-Ziel dieses Servers machen. Bis dahin wird nichts darauf geschrieben.",
+  "move.s3_files_own": "Von einer USB-Disk mit einfachen Dateien ({names}): Installier auf dem neuen Server das Sekretariat und steck die Disk an. Auf meiner Seite: «Ausser Haus (Kopia)» → «Backup-Ziele» → «Nach Backup-Disks suchen» → «Zum Zurückholen verbinden…». Kopia und ein Passwort braucht es nicht. Hol zuerst die Backup-Ablage."
 }

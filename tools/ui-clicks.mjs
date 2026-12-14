@@ -2985,7 +2985,7 @@ async function usbFiles(browser) {
   const h = await startHarness({});
   const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
   const now = Math.floor(Date.now() / 1000);
-  const share = (base.shares || []).find((x) => x.exists !== false) || { name: 'photos' };
+  const share = (base.shares_back || []).find((x) => x.exists) || { name: 'photos' };
   const found = { fs_uuid: '7a1b2c3d-0000-4000-8000-00000000f11e', label: 'USO-77aa', model: 'Portable HDD', size: 2000398934016, id: '77aa07c2', mode: 'files', server_name: 'Keller', created: '2026-11-02', whose: 'other_server' };
   const row = (present) => ({ key: '5e1f00d5', id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', own: true, ok: true, present, asleep: false, server: null, connected: null,
     last: { time: now - 86400, result: 'ok', finished: now - 86400, first_done: true }, newest: null, label: 'USO-5e1f', fs_uuid: '5e1f00d5-0000-4000-8000-000000000001', reading: false,
@@ -2997,6 +2997,58 @@ async function usbFiles(browser) {
     { dir: 'Shares/Altes', kind: 'share', name: 'Altes', place: false, current: false, unfinished: false, unclear: [], parts: [], states: [st('2026-12-01_0300', now - 13 * 86400)] },
     { dir: 'Apps/notes', kind: 'app', name: 'Notes', place: false, current: true, unfinished: false, unclear: [], parts: ['appdata/notes'], states: [st('2026-12-05_0300', now - 9 * 86400)] }] };
   const withTargets = (rows, more = {}) => ({ ...base, targets: { ...base.targets, rows: [...base.targets.rows, ...rows], ...more } });
+  // USO_USB_SHOTS=<folder>: pictures in German, 1280 and 375 (the row, the states, connect, take over, the move page, Mr. Backupsy's row) - no checks
+  if (process.env.USO_USB_SHOTS) {
+    const out = process.env.USO_USB_SHOTS;
+    const ro = { ...row(true), key: 'ro-77aa07c2', id: '77aa07c2', name: 'USO-77aa', own: false, server: 'Keller', connected: now - 600, last: null, label: 'USO-77aa', fs_uuid: found.fs_uuid };
+    const backup = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'backup.json'), 'utf8'));
+    const bt = { id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', ok: true, problem: null, created: '2026-12-01', label: 'USO-5e1f', disk_hint: 'usb-5e1f00d5aaaa', level: 'usb', reading: false, present: true,
+      disk: null, last: { result: 'warnings', why: null, finished: now - 86400, first_done: true },
+      files: { oldest_copy: now - 9 * 86400, oldest_unit: 'Apps/notes', whole: false, held: [{ unit: `Shares/${share.name}`, code: 'empty', value: share.name, keys: [`empty:${share.name}`] },
+        { unit: 'Shares/media', code: 'disk_missing', value: 'disk3', keys: ['base:disk3'] }] } };
+    for (const width of [1280, 375]) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'light'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      const shot = (name) => page.screenshot({ path: path.join(out, `de-${name}-${width}.png`) });
+      const dlg = (re) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: 8000 }).catch(() => {});
+      const click = (name, text) => page.evaluate(([n, t]) => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => new RegExp(n).test(x.innerText)); const b = r && [...r.querySelectorAll('button')].find((x) => x.textContent.includes(t)); if (b) { b.scrollIntoView({ block: 'center' }); b.click(); } }, [name, text]);
+      h.setState('restore', withTargets([row(false), ro], { found: [...base.targets.found, { ...found, fs_uuid: '7a1b2c3d-0000-4000-8000-00000000f22e', label: 'USO-99bb', id: '99bb07c2' }], files: true }));
+      h.setPost('restore.target_states', () => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: false, asleep: false, list }));
+      await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+      await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => /USB Wohnzimmer/.test(x.innerText)); if (r) r.scrollIntoView({ block: 'center' }); });
+      await shot('row');
+      await click('USB Wohnzimmer', 'Stände');
+      await dlg(/angesteckt/);
+      await page.evaluate(() => { const u = document.querySelector('#sso-dialog details.rs-uf-unit summary'); if (u) u.click(); });
+      await shot('states');
+      await page.keyboard.press('Escape');
+      await click('USO-99bb', 'verbinden');
+      await dlg(/Passwort/);
+      await shot('connect');
+      await page.keyboard.press('Escape');
+      await click('USO-99bb', 'übernehmen');
+      await dlg(/ersetzt/);
+      await shot('adopt');
+      await page.keyboard.press('Escape');
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.waitForSelector('.rs-uf-move', { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const r = document.querySelector('.rs-uf-move'); if (r) r.scrollIntoView({ block: 'center' }); });
+      await shot('move');
+      h.setState('backup', { ...backup, targets: [...backup.targets, bt] });
+      await page.goto(`${h.url}#/backup/kopia`, { waitUntil: 'load' });
+      await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .bk-target')].find((x) => /USB Wohnzimmer/.test(x.innerText)); if (r) r.scrollIntoView({ block: 'center' }); });
+      await shot('backup-row');
+      await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .bk-target')].find((x) => /USB Wohnzimmer/.test(x.innerText)); const b = r && r.querySelector('.bk-target-held button'); if (b) b.click(); });
+      await dlg(/gewollt/);
+      await shot('backup-meant');
+      await ctx.close();
+    }
+    h.setState('backup', backup);
+    h.setPost('restore.target_states', null);
+  }
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1440, 375]) {
@@ -3064,7 +3116,6 @@ async function usbFiles(browser) {
           const sideways = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return b.scrollWidth > b.clientWidth + 1; });
           res.tested++;
           if (sideways) fail(`${at}: the states dialog scrolls sideways`);
-          if (process.env.USO_USB_SHOTS && theme === 'light') await page.screenshot({ path: path.join(process.env.USO_USB_SHOTS, `states-${width}.png`) });
           await page.keyboard.press('Escape');
         }
         // plugged in: «Read anew» looks at the disk itself
@@ -3087,7 +3138,6 @@ async function usbFiles(browser) {
         const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
         res.tested++;
         if (wide) fail(`${at}: the page scrolls sideways`);
-        if (process.env.USO_USB_SHOTS && theme === 'light') await page.screenshot({ path: path.join(process.env.USO_USB_SHOTS, `row-${width}.png`), fullPage: true });
         for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
         h.setPost('restore.target_states', null);
         h.setPost('restore.files_connect', null);

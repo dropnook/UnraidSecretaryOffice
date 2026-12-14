@@ -798,3 +798,92 @@ function testUsbFilesRestoreAdopt(): void
         }
     }
 }
+
+/**
+ * A real bad sector under a file of a state, through the whole new path (F4 point 3: «here exit 23 becomes real»): a real
+ * XFS (a loop device on a device-mapper table with an error target), mounted by the office itself - read-only, nosymfollow -,
+ * the whole share planned from its state and copied by the job. The copy ends with the file it could not read named, the
+ * rest is there, nothing is left open, and the disk is let go.
+ */
+function testUsbFilesRestoreBadSector(): void
+{
+    if (($no = usbWriteNeeds('dmsetup', 'xfs_bmap', 'blkid')) !== '') {
+        check("usb files bad sector: not run here ($no)", true);
+        return;
+    }
+    $tmp = sys_get_temp_dir() . '/office-tests-ufbad-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+    });
+    $tmp = (string) realpath($tmp);
+    $dm = 'usouf' . getmypid();
+    $sh = fn (string $c): string => (string) shell_exec("cd $tmp && { $c\n} 2>&1");
+    $saved = $GLOBALS['rs'];
+    $state = '2026-12-10_0300';
+    try {
+        $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+        foreach (['usb/root', 'usb/uuid', 'usb/state', 'usb/data/restore', 'usb/mp'] as $d) {
+            mkdir("$tmp/$d", 0700, true);
+        }
+        file_put_contents("$tmp/usb/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
+        file_put_contents("$tmp/usb/disks.ini", '');
+        file_put_contents("$tmp/usb/devs.ini", '');
+        $me = (string) targetServerId(['var_ini' => "$tmp/usb/var.ini"]);
+        // the disk: an image, a loop device, a device-mapper table over it (to put the bad sector in), a loop device on top to mount
+        $sh("truncate -s 400M disk.img; L=\$(losetup -f --show disk.img); echo \$L >l1; echo \"0 \$(blockdev --getsz \$L) linear \$L 0\" | dmsetup create $dm; "
+            . "M=\$(losetup -f --show /dev/mapper/$dm); echo \$M >l2; mkfs.xfs -q -f \$M; mount -o noatime \$M usb/mp");
+        $top = "$tmp/usb/mp/Tower/Shares/zzfill/$state";
+        $files = ['a/good' => random_bytes(90000), 'a/bad' => random_bytes(400000)];
+        for ($i = 1; $i <= 100; $i++) {
+            $files["f$i"] = "$i\n";
+        }
+        ufState("$tmp/usb/mp/Tower", 'Shares/zzfill', $state, 5, $me, $files, ['files' => 102, 'bytes' => 490300]);
+        file_put_contents("$tmp/usb/mp/" . TARGET_MARKER, (string) json_encode(['v' => 1, 'id' => UF_ID, 'mode' => 'files', 'server_id' => $me, 'server_name' => 'Tower', 'created' => '2026-11-30T10:00',
+            'folder' => 'Tower', 'disk_id' => str_repeat('a1', 8)]));
+        $sh('sync -f usb/mp');
+        $l1 = trim((string) file_get_contents("$tmp/l1"));
+        $end = (int) trim($sh("blockdev --getsz $l1"));
+        $cut = preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $sh('xfs_bmap ' . escapeshellarg("$top/a/bad")), $m) ? intdiv((int) $m[1] + intdiv((int) $m[2] - (int) $m[1], 2), 8) * 8 : 0;
+        file_put_contents("$tmp/table", "0 $cut linear $l1 0\n$cut 8 error\n" . ($cut + 8) . ' ' . ($end - $cut - 8) . " linear $l1 " . ($cut + 8) . "\n");
+        // the table with the bad sector, and a fresh loop device on top: nothing of the file in any cache
+        $o = $sh("umount usb/mp; losetup -d \$(cat l2); dmsetup suspend $dm; dmsetup load $dm table; dmsetup resume $dm; M=\$(losetup -f --show /dev/mapper/$dm); echo \$M >l2; blkid -s UUID -o value \$M >uuid");
+        $l2 = trim((string) file_get_contents("$tmp/l2"));
+        $uuid = trim((string) file_get_contents("$tmp/uuid"));
+        check('usb files bad sector: the test\'s own disk with its bad sector is there', $cut > 0 && preg_match('/^[0-9a-f-]{36}$/', $uuid) === 1, $o . " cut=$cut uuid=$uuid");
+        symlink($l2, "$tmp/usb/uuid/$uuid");
+        file_put_contents("$tmp/usb/targets.ini", "[target \"" . UF_ID . "\"]\nkind = usb\nmode = files\nname = USB Wohnzimmer\nfs_uuid = $uuid\nfolder = Tower\n");
+        $lsblk = (string) json_encode(['blockdevices' => [['name' => basename($l2), 'path' => $l2, 'type' => 'loop', 'size' => 400 << 20, 'fstype' => 'xfs', 'uuid' => $uuid, 'mountpoint' => null]]]);
+        // no stand-in for mount, umount or the mounts file: the office's own mount of a real XFS
+        $ctx = ['root' => "$tmp/usb/root", 'uuid_dir' => "$tmp/usb/uuid", 'var_ini' => "$tmp/usb/var.ini", 'state' => "$tmp/usb/state", 'lsblk' => $lsblk,
+                'disks_ini' => "$tmp/usb/disks.ini", 'devs_ini' => "$tmp/usb/devs.ini"];
+        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/usb/data/restore", 'job_file' => "$tmp/usb/data/restore-job.json", 'targets_file' => "$tmp/usb/targets.ini", 'target_ctx' => $ctx, 'files_switch' => true]);
+        unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
+        $mp = "$tmp/usb/root/" . UF_ID;
+        $opts = fn (): ?string => preg_match('#^\S+ ' . preg_quote($mp, '#') . ' xfs (\S+) #m', (string) file_get_contents('/proc/mounts'), $m) ? $m[1] : null;
+        [$mount] = rsfHold(UF_ID);
+        $o = (string) $opts();
+        same('usb files bad sector: the office\'s own mount of the real disk - read-only, no device files, no set-uid, no programs, no link followed',
+            [$mp, [], true], [$mount, array_values(array_diff(['ro', 'noatime', 'nodev', 'nosuid', 'noexec', 'nosymfollow'], explode(',', $o))), targetMountSafe($mp, true, $ctx)], $o);
+        rsfReleaseAll();
+        same('usb files bad sector: let go - unmounted for real', null, $opts());
+        rsfLook(UF_ID);
+        rsfReleaseAll();
+        $c = $w['ctx'];
+        $plan = rsPlanSeal(rsfPlanWrap(rsPlanFilesFor('/mnt/user/zzfill', 'usb:' . UF_ID . ":s:$state", 'swap', false, $w['owner'], '20261214-190000', $c)), '20261214-190000');
+        rsfReleaseAll();
+        same('usb files bad sector: the plan of the whole share from the state', [[], ['files_open', 'copy', 'files_close']], [$plan['blockers'], array_column($plan['steps'], 'do')], json_encode($plan));
+        $j = ufRun($plan, '20261214-190000-f431');
+        $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+        $s = $j['steps'][1];
+        $live = $w['live'];
+        same('usb files bad sector: rsync\'s exit 23 from the disk - the copy ended, the file it could not read is named', ['ok', 'warning', 'copy_missed', ['a/bad'], 'ok'],
+            [$j['steps'][0]['state'], $s['state'], $s['note'] ?? null, $s['missed'] ?? null, $j['steps'][2]['state']], $log . json_encode($s));
+        same('usb files bad sector: the rest is there, no half file of the bad one, nothing left «not complete»', [true, "100\n", false, [], null],
+            [md5((string) @file_get_contents("$live/a/good")) === md5($files['a/good']), @file_get_contents("$live/f100"), file_exists("$live/a/bad"), glob("$live/a/.bad*") ?: [], rsJournalRow($j)['fill']], $log);
+        same('usb files bad sector: the disk is let go after the job - unmounted, its lock free', [null, true], [$opts(), is_resource($h = targetBusyTake(UF_ID, $ctx)) && (targetBusyFree($h) ?? true)]);
+    } finally {
+        rsfReleaseAll();
+        $GLOBALS['rs'] = $saved;
+        $sh("umount usb/root/" . UF_ID . " 2>/dev/null; umount usb/mp 2>/dev/null; losetup -d \$(cat l2) 2>/dev/null; dmsetup remove $dm; losetup -d \$(cat l1)");
+        $w['stop']();
+    }
+}
