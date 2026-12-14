@@ -608,6 +608,7 @@
   "j.remove_unfinished": "Quitar la copia inacabada…",
   "j.remove_unfinished_hint": "Al trastero de la señora Plumero — nunca borrada; ella puede devolverla a su sitio.",
   "j.fill_open": "No está completo: {path} contiene solo una parte de lo que debía volver — la copia se interrumpió.",
+  "j.fill_saved": {"one": "Un archivo guardado allí entretanto está en {names}. «Seguir copiando…» lo devuelve a su sitio.", "other": "{n} archivos guardados allí entretanto están en una carpeta oculta: {names}. «Seguir copiando…» los devuelve a su sitio."},
   "j.fill_continue": "Seguir copiando…",
   "j.fill_continue_hint": "Desde la misma fuente: lo que hay se queda, solo se copia el resto.",
   "j.start_left": "Iniciar lo que detuve…",

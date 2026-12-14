@@ -1283,11 +1283,14 @@ function houseSnapshotFilesystems(): array
 
 /**
  * A whole share copied into the empty share (Mr. Restori's fill) that isn't complete: what its journal says of it —
- * {id, share, path, created}, or null. It broke off (failed, or the server went down under it) and no other restore went
+ * {id, share, path, created, saved}, or null. It broke off (failed, or the server went down under it) and no other restore went
  * on with it or put it back; with $running also one still at work. Read by Mr. Restori and by Mr. Backupsy's setup, where
- * half a share must never count as «back».
+ * half a share must never count as «back». Emptied by hand since (officeFillLook()): the share is as it was, nothing open.
+ * `saved`: what the copy moved aside when someone saved a file under it and could not put back before it ended (the server
+ * went down): «.uso-saved-<id>/<path>» in the share, the first 20 — «Continue copying…» brings them back; `saved_n`: how many.
+ * $asleep: sleepingDisks()' answer (the tests'; null: asked when needed).
  */
-function officeFillOpen(array $j, bool $running = false): ?array
+function officeFillOpen(array $j, bool $running = false, ?array $asleep = null): ?array
 {
     $went = fn (string $k): bool => is_array($j[$k] ?? null) && ($j[$k]['result'] ?? '') !== 'refused';
     $result = $j['result'] ?? '';
@@ -1303,11 +1306,71 @@ function officeFillOpen(array $j, bool $running = false): ?array
         if (!empty($s['names']) && $went('putback') && !in_array($j['putback']['result'] ?? '', ['failed', 'interrupted'], true)) {
             return null;
         }
+        $live = in_array($result, ['running', 'queued'], true);
         // nothing of it was copied yet (stopped before, or the share wasn't empty any more): the share is as it was
-        return is_array($s['begun'] ?? $s['continue'] ?? null) || ($running && in_array($result, ['running', 'queued'], true))
-            ? ['id' => (string) ($j['id'] ?? ''), 'share' => $s['share'], 'path' => (string) ($s['to'] ?? ''), 'created' => (int) ($j['created'] ?? 0)] : null;
+        if (!is_array($s['begun'] ?? $s['continue'] ?? null) && !($running && $live)) {
+            return null;
+        }
+        $look = $live ? ['emptied' => false, 'saved' => [], 'saved_n' => 0] : officeFillLook($s, $asleep);
+        return $look['emptied'] ? null
+            : ['id' => (string) ($j['id'] ?? ''), 'share' => $s['share'], 'path' => (string) ($s['to'] ?? ''), 'created' => (int) ($j['created'] ?? 0),
+               'saved' => $look['saved'], 'saved_n' => $look['saved_n']];
     }
     return null;
+}
+
+/**
+ * A look at the share of a fill that broke off ($s: its copy step), without waking anything: `emptied` — every place of
+ * the share the plan knew is awake, can be listed and holds no entry (the person deleted what was in it, as the plan told
+ * them to: there is nothing left to continue; a part asleep or not to be read: not known, so still open) —, and `saved`:
+ * the files in the copy's side folder there (rsFillBack(): someone's, moved aside by the copy), at most 20, `saved_n` of them.
+ *
+ * @return array{emptied: bool, saved: list<string>, saved_n: int}
+ */
+function officeFillLook(array $s, ?array $asleep = null): array
+{
+    $side = (string) (($s['begun'] ?? $s['continue'] ?? [])['side'] ?? '');
+    $side = preg_match('/^\.uso-saved-[0-9a-f-]{1,40}$/D', $side) ? $side : '';
+    $places = array_values(array_filter((array) ($s['places'] ?? []), fn ($p) => is_string($p) && preg_match('#/mnt/([^/]+)/[^/]+$#D', $p)));
+    $emptied = $places !== [];
+    $saved = [];
+    $n = 0;
+    foreach ($places as $p) {
+        preg_match('#/mnt/([^/]+)/[^/]+$#D', $p, $m);
+        $asleep ??= sleepingDisks();
+        clearstatcache(true, $p);
+        if (baseAsleep($m[1], $asleep) || is_link($p)) {
+            $emptied = false;
+            continue;
+        }
+        if (!file_exists($p)) {
+            continue;                                   // no folder of the share there: nothing in it
+        }
+        $list = is_dir($p) ? @scandir($p) : false;
+        $emptied = $emptied && $list !== false && count($list) === 2;
+        $stack = $side !== '' && is_dir("$p/$side") && !is_link("$p/$side") ? ["$p/$side"] : [];
+        for ($seen = 0; $stack && $seen < 2000;) {
+            $d = array_pop($stack);
+            foreach (@scandir($d) ?: [] as $e) {
+                if ($e === '.' || $e === '..' || ++$seen > 2000) {
+                    continue;
+                }
+                if (is_dir("$d/$e") && !is_link("$d/$e")) {
+                    $stack[] = "$d/$e";
+                } elseif (++$n <= 20 && !preg_match('/[\x00-\x1f\x7f]/', $e)) {
+                    $saved[] = $side . substr("$d/$e", strlen("$p/$side"));
+                }
+            }
+        }
+    }
+    // ... and with every disk awake the share as a whole (a disk given to it since the plan): nothing in it either
+    $to = (string) ($s['to'] ?? '');
+    if ($emptied && $to !== '' && !array_filter($asleep ?? [])) {
+        $list = is_dir($to) ? @scandir($to) : false;
+        $emptied = $list !== false && count($list) === 2;
+    }
+    sort($saved, SORT_STRING);
+    return ['emptied' => $emptied, 'saved' => $saved, 'saved_n' => $n];
 }
 
 /** The share a restore filled whole: what broke off in it before is over (a fill only goes into an empty share) */
@@ -1323,13 +1386,13 @@ function officeFilled(array $j): array
 }
 
 /** The shares such a copy left incomplete (officeFillOpen()), by his newest journals: share => what broke off last */
-function officeOpenFills(string $dir, bool $running = false): array
+function officeOpenFills(string $dir, bool $running = false, ?array $asleep = null): array
 {
     $out = $filled = [];
     $ids = array_values(array_filter(@scandir($dir, SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => preg_match('/^\d{8}-\d{6}-[0-9a-f]{4}$/D', $n) === 1));
     foreach (array_slice($ids, 0, 60) as $id) {
         $j = (array) readJson("$dir/$id/journal.json");
-        $f = officeFillOpen($j, $running);
+        $f = officeFillOpen($j, $running, $asleep);
         if ($f && !isset($filled[$f['share']])) {
             $out[$f['share']] ??= $f;
         }

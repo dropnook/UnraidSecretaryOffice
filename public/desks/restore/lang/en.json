@@ -608,6 +608,7 @@
   "j.remove_unfinished": "Remove the unfinished copy…",
   "j.remove_unfinished_hint": "Into Ms. Dustdevil's storeroom — never deleted; she can put it back.",
   "j.fill_open": "Not complete: {path} holds only part of what was to come back — the copy broke off.",
+  "j.fill_saved": {"one": "A file saved there meanwhile lies in {names}. «Continue copying…» puts it back.", "other": "{n} files saved there meanwhile lie in a hidden folder: {names}. «Continue copying…» puts them back."},
   "j.fill_continue": "Continue copying…",
   "j.fill_continue_hint": "From the same source: what is there stays, only the rest is copied.",
   "j.start_left": "Start what I stopped…",

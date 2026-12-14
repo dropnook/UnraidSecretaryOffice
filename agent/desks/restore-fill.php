@@ -461,13 +461,18 @@ function rsBootId(): string
     return trim((string) @file_get_contents($GLOBALS['rs']['boot_id'] ?? '/proc/sys/kernel/random/boot_id'));
 }
 
-/** Is an rsync still writing into this folder (its job was killed, it wasn't)? */
-function rsFillWriter(string $to): bool
+/**
+ * Is this copy's own rsync still writing into this folder (its job was killed, it wasn't)? Its own: the one that moves what it
+ * finds in its way into $side (`--backup-dir=<side>`; none given: any fill's). Never anybody else's rsync into the share — a
+ * user script that pushes files there by rsync is no reason to wait, and none to leave what the copy moved aside unsaid.
+ */
+function rsFillWriter(string $to, ?string $side = null): bool
 {
     $args = ["$to/", officeUnraidPath($to) . '/'];
-    foreach (glob('/proc/[0-9]*/cmdline') ?: [] as $f) {
+    foreach (glob(($GLOBALS['rs']['proc'] ?? '/proc') . '/[0-9]*/cmdline') ?: [] as $f) {
         $a = explode("\0", rtrim((string) @file_get_contents($f), "\0"));
-        if (basename($a[0]) === 'rsync' && array_intersect($args, $a)) {
+        $own = array_filter($a, fn ($x) => $side !== null ? $x === "--backup-dir=$side" : str_starts_with($x, '--backup-dir=.uso-saved-'));
+        if (basename($a[0]) === 'rsync' && $own && array_intersect($args, $a)) {
             return true;
         }
     }
@@ -478,15 +483,47 @@ function rsFillWriter(string $to): bool
  * Ended really? An rsync that was told to end is gone before its receiver is: it still finishes its file. Waited for, half a
  * minute at the most — nothing is tidied up, and nobody told that the copy ended, under a file being written.
  */
-function rsFillQuiet(string $to): bool
+function rsFillQuiet(string $to, ?string $side = null): bool
 {
-    for ($n = 0; $n < 300; $n++) {
-        if (!rsFillWriter($to)) {
+    for ($n = 0; $n < (int) ($GLOBALS['rs']['fill_quiet'] ?? 300); $n++) {
+        if (!rsFillWriter($to, $side)) {
             return true;
         }
         usleep(100000);
     }
     return false;
+}
+
+/**
+ * What lies in the copy's side folder (rsFillBack()) right now, as names in the share: «<side>/<rel>» — files and links, at
+ * most $max; never through a link, never a folder of another name.
+ *
+ * @return list<string>
+ */
+function rsFillSide(string $dest, string $side, int $max = RS_MISSED_MAX): array
+{
+    $root = "$dest/$side";
+    clearstatcache(true, $root);
+    if (!str_starts_with($side, '.uso-saved-') || !rsCleanPath("/$side") || is_link($root) || !is_dir($root)) {
+        return [];
+    }
+    $out = [];
+    $stack = [$root];
+    while ($stack && count($out) < $max) {
+        $d = array_pop($stack);
+        foreach (@scandir($d) ?: [] as $n) {
+            if ($n === '.' || $n === '..') {
+                continue;
+            }
+            if (is_dir("$d/$n") && !is_link("$d/$n")) {
+                $stack[] = "$d/$n";
+            } elseif (count($out) < $max) {
+                $out[] = $side . substr("$d/$n", strlen($root));
+            }
+        }
+    }
+    sort($out, SORT_STRING);
+    return $out;
 }
 
 /**
@@ -549,7 +586,7 @@ function rsPlanContinue(array $r, string $stamp): array
             return $plan;
         }
     }
-    if (rsFillWriter((string) $step['to'])) {
+    if (rsFillWriter((string) $step['to'], is_string($begun['side'] ?? null) ? $begun['side'] : null)) {
         $plan['blockers'][] = ['key' => 'restore_continue_writer', 'params' => ['path' => (string) $step['to']]];
     }
     $plan['moment'] = $orig['moment'] ?? null;
@@ -629,7 +666,7 @@ function rsDoFill(array &$j, int $i): array
             return rsFail('exists', ['path' => $to]);        // not empty any more since the preview
         }
     }
-    if ($was !== null && rsFillWriter($to)) {
+    if ($was !== null && rsFillWriter($to, is_string($was['side'] ?? null) ? $was['side'] : null)) {
         return rsFail('copy_failed', ['path' => $to], 'an rsync still writes there');
     }
 
@@ -656,11 +693,11 @@ function rsDoFill(array &$j, int $i): array
     $back = $unsure = [];
     try {
         if ($was !== null) {
-            $back = rsFillBack($j, $from, $dest, $b['side']);
+            $back = rsFillBack($j, $from, $dest, $b['side'], $b['root']);
             rsFillTemps($j, $from, $dest, $b['since'], $b['doubt']);
             if ($b['doubt']) {
                 $unsure = rsFillAgain($j, $i, $from, $dest, $b['check'], $acl, array_merge($opts, array_slice($never, 1)), $target, $tick);
-                $ours = rsFillBack($j, $from, $dest, $b['side']);
+                $ours = rsFillBack($j, $from, $dest, $b['side'], $b['root']);
                 $back = array_merge($back, $ours);
                 if ($unsure === null) {
                     return $fail('what was written last could not be compared');
@@ -680,7 +717,7 @@ function rsDoFill(array &$j, int $i): array
             }
         }
         [$exit, $said, $acl] = rsRsync($j, $i, $acl, array_merge($opts, $never), $args, $total, $tick);
-        $back = array_merge($back, rsFillBack($j, $from, $dest, $b['side']));
+        $back = array_merge($back, rsFillBack($j, $from, $dest, $b['side'], $b['root']));
         $missed = $exit === 23 && $target ? rsMissed($j, $i, array_merge($acl, $opts, $never), $from, $dest, $said) : null;
         if ($exit !== 0 && $exit !== 24 && $missed === null) {
             return rsFail('copy_failed', ['path' => $to, 'exit' => $exit], 'rsync exit ' . $exit) + ['undo' => $undo];
@@ -698,8 +735,14 @@ function rsDoFill(array &$j, int $i): array
     } finally {
         rsFillRoot($dest, $b['root']);
     }
+    // whatever still lies in the side now is someone's, whoever left it there (a copy before this one, an rsync that would not
+    // end): named with the rest - the step is never «ok» with it
+    $side = rsFillSide($dest, $b['side']);
+    foreach (array_diff($side, $back) as $n) {
+        rsLog($j['id'], '  saved in the share while the copy got there - still in ' . rsNameShown((string) $n));
+    }
     return rsFillResult($j, $i, $from, $exit, ['missed' => $missed ?? [], 'unsure' => array_values(array_diff($unsure, $missed ?? [])),
-        'kept' => rsNamesSorted(array_merge($end['kept'], $end['gone'], $back)), 'kept_dirs' => array_map(fn ($d) => "$d/", $end['dirs'])]) + ['undo' => $undo];
+        'kept' => rsNamesSorted(array_merge($end['kept'], $end['gone'], $back, $side)), 'kept_dirs' => array_map(fn ($d) => "$d/", $end['dirs'])]) + ['undo' => $undo];
 }
 
 /** @return list<string> */
@@ -882,12 +925,17 @@ function rsFillTemps(array &$j, array $from, string $dest, int $since, bool $dou
  *
  * @return list<string>  what is someone's, where it lies now
  */
-function rsFillBack(array &$j, array $from, string $dest, string $side): array
+function rsFillBack(array &$j, array $from, string $dest, string $side, ?array $like = null): array
 {
     $root = "$dest/$side";
-    if (!rsFillQuiet($dest)) {
-        rsLog($j['id'], "  rsync still writes - what it moved to $side comes back with «Continue copying…»");
-        return [];
+    if (!rsFillQuiet($dest, $side)) {
+        // the copy's own rsync won't end: nothing is moved under it - but what it moved aside is someone's, and is named
+        $left = rsFillSide($dest, $side);
+        rsLog($j['id'], "  the copy's rsync still writes - what it moved to $side comes back with «Continue copying…»");
+        foreach ($left as $n) {
+            rsLog($j['id'], '  saved in the share while the copy got there - still in ' . rsNameShown($n));
+        }
+        return $left;
     }
     if (!str_starts_with($side, '.uso-saved-') || !rsCleanPath("/$side") || is_link($root) || !is_dir($root)) {
         return [];
@@ -899,7 +947,12 @@ function rsFillBack(array &$j, array $from, string $dest, string $side): array
         $rel = substr($path, strlen($root) + 1);
         clearstatcache();
         if (is_dir($path) && !is_link($path)) {
-            @rmdir($path);
+            // what stays is the person's to take away, over SMB too: rsync made the folder root's alone to change
+            if (!@rmdir($path) && $like !== null && count($like) === 3) {
+                @chown($path, (int) $like[1]);
+                @chgrp($path, (int) $like[2]);
+                @chmod($path, (int) $like[0]);
+            }
             continue;
         }
         $src = rsFromWhich($from, $rel);
@@ -907,13 +960,26 @@ function rsFillBack(array &$j, array $from, string $dest, string $side): array
             @unlink($path);
             continue;
         }
-        $free = @lstat("$dest/$rel") === false || ($src !== null && !is_dir("$dest/$rel") && rsFillSame($src, "$dest/$rel"));
+        $at = @lstat("$dest/$rel");
+        $free = $at === false || ($src !== null && !is_dir("$dest/$rel") && rsFillSame($src, "$dest/$rel"));
         $back = $free && @rename($path, "$dest/$rel");
         $out[] = $back ? $rel : "$side/$rel";
+        // why it stays: the real reason (a folder at its name now, its folder gone, saved once more)
+        $why = match (true) {
+            $back => '',
+            $at !== false && ($at['mode'] & 0170000) === 0040000 => 'a folder lies at its name now',
+            $at === false && !is_dir(dirname("$dest/$rel")) => 'its folder is gone',
+            $at === false => 'it could not be put back',
+            default => 'saved again since',
+        };
         rsLog($j['id'], $back ? '  saved in the share while the copy got there - the saved one is back: ' . rsNameShown($rel)
-            : '  saved in the share while the copy got there, and again since - the earlier one stays in ' . rsNameShown("$side/$rel"));
+            : "  saved in the share while the copy got there, $why - the earlier one stays in " . rsNameShown("$side/$rel"));
     }
-    @rmdir($root);
+    if (!@rmdir($root) && $like !== null && count($like) === 3) {
+        @chown($root, (int) $like[1]);
+        @chgrp($root, (int) $like[2]);
+        @chmod($root, (int) $like[0]);
+    }
     return $out;
 }
 

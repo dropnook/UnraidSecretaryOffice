@@ -608,6 +608,7 @@
   "j.remove_unfinished": "Retirer la copie inachevée…",
   "j.remove_unfinished_hint": "Dans le débarras de Madame Plumeau — jamais supprimée ; elle peut la remettre en place.",
   "j.fill_open": "Pas complet : {path} ne contient qu'une partie de ce qui devait revenir — la copie s'est interrompue.",
+  "j.fill_saved": {"one": "{n} fichier enregistré là entre-temps se trouve dans {names}. « Continuer la copie… » le remet en place.", "other": "{n} fichiers enregistrés là entre-temps se trouvent dans un dossier caché : {names}. « Continuer la copie… » les remet en place."},
   "j.fill_continue": "Continuer la copie…",
   "j.fill_continue_hint": "Depuis la même source : ce qui est là reste, seul le reste est copié.",
   "j.start_left": "Démarrer ce que j'ai arrêté…",

@@ -608,6 +608,7 @@
   "j.remove_unfinished": "Togli la copia incompleta…",
   "j.remove_unfinished_hint": "Nel ripostiglio della signora Spolverina — mai cancellata; lei può rimetterla a posto.",
   "j.fill_open": "Non completo: {path} contiene solo una parte di ciò che doveva tornare — la copia si è interrotta.",
+  "j.fill_saved": {"one": "Un file salvato lì nel frattempo si trova in {names}. «Continuare la copia…» lo rimette al suo posto.", "other": "{n} file salvati lì nel frattempo si trovano in una cartella nascosta: {names}. «Continuare la copia…» li rimette al loro posto."},
   "j.fill_continue": "Continuare la copia…",
   "j.fill_continue_hint": "Dalla stessa fonte: ciò che c'è resta, si copia solo il resto.",
   "j.start_left": "Avvia ciò che ho fermato…",

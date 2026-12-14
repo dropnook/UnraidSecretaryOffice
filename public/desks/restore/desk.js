@@ -3181,7 +3181,17 @@ function fillOpenNote(f, close = null) {
   go.dataset.own = '1';
   go.disabled = !canRestore();
   p.append(T('rd.fill_open', { share: f.share, when: date(f.created) }), ' ', go);
+  const saved = fillSavedNote(f);
+  if (saved) p.append(' ', saved);
   return p;
+}
+
+/** … and what the copy had moved aside when it broke off (someone saved it meanwhile): where it lies, never unsaid */
+function fillSavedNote(f) {
+  const names = (f && f.saved) || [];
+  const n = (f && f.saved_n) || names.length;
+  if (!n) return null;
+  return T('j.fill_saved', { n, names: names.slice(0, 5).join(', ') + (n > 5 ? ` + ${n - 5}` : '') });
 }
 
 /**
@@ -4128,6 +4138,7 @@ function journalDetail(r) {
     // a whole share's copy that broke off: not complete, and the way on; continued: which entry went on with it
     if (r.fill && !live) {
       box.appendChild(el('p', 'callout warn', T('j.fill_open', { path: r.fill.path })));
+      if (fillSavedNote(r.fill)) box.appendChild(el('p', 'callout warn', fillSavedNote(r.fill)));
       if (r.putback && r.putback.finished && ['ok', 'warnings'].includes(r.putback.result)) box.appendChild(el('p', 'role', T('j.started_left', { when: date(r.putback.finished) })));
       const p = el('div', 'rs-act');
       p.append(restoreButton(T('j.fill_continue'), { kind: 'continue', id: r.id }, T('rd.title.continue', { share: r.fill.share })), ' ', el('span', 'role', T('j.fill_continue_hint')));

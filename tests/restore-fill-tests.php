@@ -340,6 +340,7 @@ function testRestoreFillContinue(): void
         $GLOBALS['rsStop'] = true;
         $j = fillCopy($first, '20261213-183000-cc08');
         $GLOBALS['rsStop'] = false;
+        file_exists("$live/f1") || copy("$snap/f1", "$live/f1");           // ended before its first file: something of it is there all the same
         $open = rsJournalRow($j)['fill']['share'] ?? null;
         $j = fillCopy(rsPlanContinue(['id' => '20261213-183000-cc08'], '20261213-184000'), '20261213-184000-cc09');
         same('fill continue: ended by the array stop - not complete; gone on with: all there', ['zzfill', 'ok', $before], [$open, fillStep($j)['state'], array_diff_key(fillTree($live), ['' => 1])], json_encode(fillStep($j)));
@@ -653,9 +654,9 @@ function testRestoreFillSaved(): void
             $first = fillPlan($w, '20261214-100000', 'swap');
             if ($mode === 'continued') {
                 fillBroken($first, '20261214-100000-bb01', []);
-                $first = rsPlanContinue(['id' => '20261214-100000-bb01'], '20261214-101000');
-                mkdir("{$w['live']}/z");
+                mkdir("{$w['live']}/z");                      // what the copy before left: an emptied share has nothing to go on with
                 file_put_contents("{$w['live']}/z/gone.txt", 'changed before, removed while the copy runs');
+                $first = rsPlanContinue(['id' => '20261214-100000-bb01'], '20261214-101000');
             }
             // the «person»: run by the first checkpoint, as soon as rsync runs; saves doc.txt once rsync has made the folder z
             $z = escapeshellarg("{$w['live']}/z");
@@ -726,6 +727,147 @@ function testRestoreFillBack(): void
             [$part('', false), $part(substr($text, 0, 2000000), false), $part($hole, false), $part($hole, true), $part($own, false), $part($own, true), $part($text . 'x', true)]);
         same('fill part: a source that can\'t be read proves nothing', false, rsFillPart($j, $f, "$tmp/none", true));
     } finally {
+        $w['stop']();
+    }
+}
+
+/**
+ * The review's second look, N1: somebody's own rsync into the share (a user script) while the copy ends. What the copy moved
+ * aside comes back all the same and at once - only the copy's own rsync is waited for; and while that one won't end, what lies
+ * in the side is named, never left unsaid. N3: why something stays in the side is the real reason.
+ */
+function testRestoreFillForeignRsync(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsforeign-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+        mkdir("$s/d");
+        foreach (['mine', 'k', 'twice'] as $n) {
+            file_put_contents("$s/d/$n", str_repeat("$n of the source ", 1000));
+            touch("$s/d/$n", 1700000000);
+        }
+        mkdir("$s/sub");
+        file_put_contents("$s/sub/new.txt", 'the source\'s');
+    });
+    $rsync = null;
+    try {
+        [$snap, $live] = [$w['snap'], $w['live']];
+        $j = fillJournal(fillPlan($w, '20261214-150000', 'swap'), '20261214-150000-ab11');
+        $side = '.uso-saved-20261214-150000-ab11';
+        $lay = function () use ($snap, $live, $side): void {
+            exec('rm -rf ' . escapeshellarg($live) . '/* ' . escapeshellarg("$live/$side") . '; cp -a ' . escapeshellarg("$snap/d") . ' ' . escapeshellarg("$live/")
+                . '; mkdir -p ' . escapeshellarg("$live/$side/d") . ' ' . escapeshellarg("$live/$side/sub"));
+            file_put_contents("$live/$side/d/mine", 'saved by the person');
+        };
+        // somebody's own rsync into the share, slow enough to be there for the whole test (a user script that pushes files in)
+        mkdir("$tmp/push");
+        file_put_contents("$tmp/push/big", random_bytes(4 << 20));
+        $null = ['file', '/dev/null', 'r+'];
+        $rsync = proc_open(['rsync', '-a', '--bwlimit=20', "$tmp/push/", "$live/"], [$null, $null, $null], $pipes);
+        for ($i = 0; $i < 50 && !glob("$live/.big.*"); $i++) {
+            usleep(100000);
+        }
+        same('fill, a foreign rsync: it runs into the share, and is nobody the copy waits for', [true, false, false],
+            [proc_get_status($rsync)['running'], rsFillWriter($live, $side), rsFillWriter($live, null)]);
+        $lay();
+        $t0 = hrtime(true);
+        $out = rsFillBack($j, [$snap], $live, $side);
+        same('fill, a foreign rsync: what the copy moved aside is back at once and named', [['d/mine'], 'saved by the person', true, false],
+            [$out, @file_get_contents("$live/d/mine"), (hrtime(true) - $t0) / 1e9 < 10, file_exists("$live/$side")], (string) @file_get_contents(rsDir($j['id']) . '/log.txt'));
+        proc_terminate($rsync, 9);
+        proc_close($rsync);
+        $rsync = null;
+
+        // the copy's own rsync (its --backup-dir) that will not end: nothing moved under it, everything in the side named
+        @mkdir("$tmp/proc/4242", 0755, true);
+        file_put_contents("$tmp/proc/4242/cmdline", implode("\0", ['rsync', '-aHX', '--ignore-existing', '--backup', "--backup-dir=$side", "$snap/", "$live/"]) . "\0");
+        @mkdir("$tmp/proc/4243", 0755, true);
+        file_put_contents("$tmp/proc/4243/cmdline", implode("\0", ['rsync', '-a', '--backup', '--backup-dir=.uso-saved-20260101-000000-ffff', "$snap/", "$live/"]) . "\0");
+        $GLOBALS['rs']['proc'] = "$tmp/proc";
+        $GLOBALS['rs']['fill_quiet'] = 3;
+        same('fill, its own rsync: known by its side folder - another copy\'s is not this one\'s', [true, true, false],
+            [rsFillWriter($live, $side), rsFillWriter($live, null), rsFillWriter($live, '.uso-saved-20261214-150000-0000')]);
+        $lay();
+        $out = rsFillBack($j, [$snap], $live, $side);
+        $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+        same('fill, its own rsync still writing: nothing moved under it, what lies in the side named in the answer and the log',
+            [["$side/d/mine"], 'saved by the person', true], [$out, @file_get_contents("$live/$side/d/mine"), str_contains($log, "still in $side/d/mine")], $log);
+        same('fill: what lies in the side, by name', ["$side/d/mine"], rsFillSide($live, $side));
+        symlink('/etc', "$live/.uso-saved-link");
+        same('fill: the side never through a link, never a folder of another name', [[], []], [rsFillSide($live, '.uso-saved-link'), rsFillSide($live, 'd')]);
+        unlink("$live/.uso-saved-link");
+        unset($GLOBALS['rs']['proc'], $GLOBALS['rs']['fill_quiet']);
+
+        // N3: the reason in the log is the real one
+        $lay();
+        unlink("$live/$side/d/mine");
+        file_put_contents("$live/$side/d/k", 'saved, and a folder is there now');
+        unlink("$live/d/k");
+        mkdir("$live/d/k");
+        file_put_contents("$live/$side/sub/new.txt", 'saved, and its folder was removed');
+        file_put_contents("$live/$side/d/twice", 'saved first');
+        file_put_contents("$live/d/twice", 'saved again');
+        $out = rsFillBack($j, [$snap], $live, $side, [0777, 99, 100]);
+        sort($out);
+        $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+        $why = fn (string $n): string => preg_match('~got there, ([a-z \']+) - the earlier one stays in ' . preg_quote("$side/$n", '~') . '$~m', $log, $m) ? $m[1] : '';
+        same('fill back: each stays in the side and is named', ["$side/d/k", "$side/d/twice", "$side/sub/new.txt"], $out, $log);
+        same('fill back: … with its own reason', ['a folder lies at its name now', 'its folder is gone', 'saved again since'], [$why('d/k'), $why('sub/new.txt'), $why('d/twice')], $log);
+        clearstatcache();
+        same('fill back: the side that stays is the share\'s people\'s to take away', [0777, 99], [fileperms("$live/$side") & 07777, fileowner("$live/$side")]);
+    } finally {
+        if (is_resource($rsync)) {
+            proc_terminate($rsync, 9);
+            proc_close($rsync);
+        }
+        unset($GLOBALS['rs']['proc'], $GLOBALS['rs']['fill_quiet']);
+        $w['stop']();
+    }
+}
+
+/**
+ * The review's second look, N2: a fill that broke off is open only while something of it is in the share. Emptied by hand
+ * (the plan told the person to): nothing open - no chip, not «filling» for the setup, nothing to continue. A part asleep is
+ * never woken to find out: still open. And what the copy had moved aside when the server went down is named there.
+ */
+function testRestoreFillEmptied(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsemptied-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+        for ($i = 1; $i <= 70; $i++) {
+            file_put_contents("$s/f$i", "f$i");
+        }
+    });
+    try {
+        $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+        $live = $w['live'];
+        $id = '20261214-160000-ac01';
+        $side = ".uso-saved-$id";
+        fillBroken(fillPlan($w, '20261214-160000', 'swap'), $id, ['side' => $side]);
+        $j = (array) rsJournal($id);
+        $state = fn (?array $asleep = null): array => [officeFillOpen((array) rsJournal($id), false, $asleep)['share'] ?? null, array_keys(officeOpenFills(rsData(), true, $asleep)),
+            array_column(rsPlanContinue(['id' => $id], '20261214-161000')['blockers'], 'key')];
+        file_put_contents("$live/f1", 'f1');
+        same('fill emptied: half a share - not complete, known to the setup, it can go on', ['zzfill', ['zzfill'], []], $state([]));
+        // the server went down with a file of the person's in the copy's side folder: named where «not complete» is said
+        mkdir("$live/$side/z", 0755, true);
+        file_put_contents("$live/$side/z/doc.txt", 'what the person saved');
+        $open = officeFillOpen($j, false, []);
+        same('fill emptied: a saved file in the side when the server went down is named', [["$side/z/doc.txt"], 1], [$open['saved'] ?? null, $open['saved_n'] ?? null]);
+        same('fill emptied: … on his journal row too', ["$side/z/doc.txt"], rsJournalRow($j)['fill']['saved'] ?? null);
+        unlink("$live/f1");
+        same('fill emptied: only the side left - still someone\'s file in it, still open', 'zzfill', $state([])[0]);
+        exec('rm -rf ' . escapeshellarg("$live/$side"));
+        same('fill emptied: asleep - never woken to find out, still open', 'zzfill', officeFillOpen($j, false, ['hazel' => true])['share'] ?? null);
+        chmod($live, 0000);
+        $unread = posix_geteuid() === 0 ? 'zzfill' : officeFillOpen($j, false, [])['share'] ?? null;       // root reads it all the same
+        chmod($live, 0777);
+        same('fill emptied: not to be read - still open', 'zzfill', $unread);
+        same('fill emptied: nothing in the share any more - nothing open, nothing to continue', [null, [], ['restore_continue_not']], $state([]));
+        same('fill emptied: … and no chip on his row', null, rsJournalRow($j)['fill']);
+        file_put_contents("$live/f2", 'f2');
+        same('fill emptied: something in it again - open as before', 'zzfill', $state([])[0]);
+    } finally {
+        @chmod($w['live'], 0777);
         $w['stop']();
     }
 }

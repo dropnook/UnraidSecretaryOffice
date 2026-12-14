@@ -608,6 +608,7 @@
   "j.remove_unfinished": "Unfertige Kopie wegräumen…",
   "j.remove_unfinished_hint": "In die Abstellkammer von Frau Putzteufel — nie gelöscht; sie kann sie zurücklegen.",
   "j.fill_open": "Nicht vollständig: {path} enthält nur einen Teil dessen, was zurückkommen sollte — die Kopie brach ab.",
+  "j.fill_saved": {"one": "Eine inzwischen dort gespeicherte Datei liegt in {names}. «Weiter kopieren…» legt sie zurück.", "other": "{n} inzwischen dort gespeicherte Dateien liegen in einem versteckten Ordner: {names}. «Weiter kopieren…» legt sie zurück."},
   "j.fill_continue": "Weiter kopieren…",
   "j.fill_continue_hint": "Aus derselben Quelle: Was da ist, bleibt, nur der Rest wird kopiert.",
   "j.start_left": "Gestopptes starten…",
