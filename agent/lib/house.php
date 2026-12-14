@@ -1410,7 +1410,7 @@ function officeOpenFills(string $dir, bool $running = false, ?array $asleep = nu
             try {
                 writeAtomic("$dir/$id/journal.json", jsonEncode(['fill_emptied' => time()] + $j), 0600, 0, 0);
             } catch (Throwable $e) {
-                logLine("Mr. Restori: $id - its share was emptied by hand, its journal could not be written: " . $e->getMessage());
+                logLine("Office: restore $id - its share was emptied by hand, its journal could not be written: " . $e->getMessage());
             }
         }
         if ($f && !isset($filled[$f['share']])) {
