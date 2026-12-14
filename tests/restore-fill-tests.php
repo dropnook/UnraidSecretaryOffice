@@ -864,10 +864,20 @@ function testRestoreFillEmptied(): void
         $unread = posix_geteuid() === 0 ? 'zzfill' : officeFillOpen($j, false, [])['share'] ?? null;       // root reads it all the same
         chmod($live, 0777);
         same('fill emptied: not to be read - still open', 'zzfill', $unread);
+        // not looked at (asleep), its pool not mounted just now: nobody saw it empty - nothing noted (review F4, point 9)
+        officeOpenFills(rsData(), false, ['hazel' => true]);
+        $one = isset(rsJournal($id)['fill_emptied']);
+        rename(dirname($live), dirname($live) . '.away');
+        officeOpenFills(rsData(), false, ['birch' => true]);          // (another disk asleep: the share as a whole isn't looked at)
+        $two = isset(rsJournal($id)['fill_emptied']);
+        rename(dirname($live) . '.away', dirname($live));
+        same('fill emptied: asleep, its pool not there - nothing noted', [false, false], [$one, $two]);
         same('fill emptied: nothing in the share any more - nothing open, nothing to continue', [null, [], ['restore_continue_not']], $state([]));
         same('fill emptied: … and no chip on his row', null, rsJournalRow($j)['fill']);
-        file_put_contents("$live/f2", 'f2');
-        same('fill emptied: something in it again - open as before', 'zzfill', $state([])[0]);
+        // seen empty by the office's lists: noted, over for good - used again, the share is just in use
+        file_put_contents("$live/f2", 'mine, used again');
+        same('fill emptied: in use again - not «not complete» once more, nothing to continue', [true, [null, [], ['restore_continue_not']], null],
+            [is_int(rsJournal($id)['fill_emptied'] ?? null), $state([]), rsJournalRow((array) rsJournal($id))['fill']]);
     } finally {
         @chmod($w['live'], 0777);
         $w['stop']();

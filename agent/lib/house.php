@@ -1285,13 +1285,20 @@ function houseSnapshotFilesystems(): array
  * A whole share copied into the empty share (Mr. Restori's fill) that isn't complete: what its journal says of it —
  * {id, share, path, created, saved}, or null. It broke off (failed, or the server went down under it) and no other restore went
  * on with it or put it back; with $running also one still at work. Read by Mr. Restori and by Mr. Backupsy's setup, where
- * half a share must never count as «back». Emptied by hand since (officeFillLook()): the share is as it was, nothing open.
+ * half a share must never count as «back». Emptied by hand since (officeFillLook()): the share is as it was, nothing open -
+ * for good once it was seen so (`fill_emptied` in its journal, officeOpenFills(); $emptied: seen so right now).
  * `saved`: what the copy moved aside when someone saved a file under it and could not put back before it ended (the server
  * went down): «.uso-saved-<id>/<path>» in the share, the first 20 — «Continue copying…» brings them back; `saved_n`: how many.
  * $asleep: sleepingDisks()' answer (the tests'; null: asked when needed).
+ *
+ * @param-out bool $emptied
  */
-function officeFillOpen(array $j, bool $running = false, ?array $asleep = null): ?array
+function officeFillOpen(array $j, bool $running = false, ?array $asleep = null, ?bool &$emptied = null): ?array
 {
+    $emptied = false;
+    if (!empty($j['fill_emptied'])) {
+        return null;                    // what lies in the share now was put there since
+    }
     $went = fn (string $k): bool => is_array($j[$k] ?? null) && ($j[$k]['result'] ?? '') !== 'refused';
     $result = $j['result'] ?? '';
     if ($went('continued') || !in_array($result, $running ? ['failed', 'interrupted', 'running', 'queued'] : ['failed', 'interrupted'], true)) {
@@ -1311,7 +1318,8 @@ function officeFillOpen(array $j, bool $running = false, ?array $asleep = null):
         if (!is_array($s['begun'] ?? $s['continue'] ?? null) && !($running && $live)) {
             return null;
         }
-        $look = $live ? ['emptied' => false, 'saved' => [], 'saved_n' => 0] : officeFillLook($s, $asleep);
+        $look = $live ? ['emptied' => false, 'sure' => false, 'saved' => [], 'saved_n' => 0] : officeFillLook($s, $asleep);
+        $emptied = $look['emptied'] && $look['sure'];
         return $look['emptied'] ? null
             : ['id' => (string) ($j['id'] ?? ''), 'share' => $s['share'], 'path' => (string) ($s['to'] ?? ''), 'created' => (int) ($j['created'] ?? 0),
                'saved' => $look['saved'], 'saved_n' => $look['saved_n']];
@@ -1324,15 +1332,16 @@ function officeFillOpen(array $j, bool $running = false, ?array $asleep = null):
  * the share the plan knew is awake, can be listed and holds no entry (the person deleted what was in it, as the plan told
  * them to: there is nothing left to continue; a part asleep or not to be read: not known, so still open) —, and `saved`:
  * the files in the copy's side folder there (rsFillBack(): someone's, moved aside by the copy), at most 20, `saved_n` of them.
+ * `sure`: every pool and disk of those places is there (one that isn't mounted just now holds nothing for this look alone).
  *
- * @return array{emptied: bool, saved: list<string>, saved_n: int}
+ * @return array{emptied: bool, sure: bool, saved: list<string>, saved_n: int}
  */
 function officeFillLook(array $s, ?array $asleep = null): array
 {
     $side = (string) (($s['begun'] ?? $s['continue'] ?? [])['side'] ?? '');
     $side = preg_match('/^\.uso-saved-[0-9a-f-]{1,40}$/D', $side) ? $side : '';
     $places = array_values(array_filter((array) ($s['places'] ?? []), fn ($p) => is_string($p) && preg_match('#/mnt/([^/]+)/[^/]+$#D', $p)));
-    $emptied = $places !== [];
+    $emptied = $sure = $places !== [];
     $saved = [];
     $n = 0;
     foreach ($places as $p) {
@@ -1344,6 +1353,7 @@ function officeFillLook(array $s, ?array $asleep = null): array
             continue;
         }
         if (!file_exists($p)) {
+            $sure = $sure && is_dir(dirname($p));
             continue;                                   // no folder of the share there: nothing in it
         }
         $list = is_dir($p) ? @scandir($p) : false;
@@ -1370,7 +1380,7 @@ function officeFillLook(array $s, ?array $asleep = null): array
         $emptied = $list !== false && array_diff($list, ['.', '..', '.zfs']) === [];
     }
     sort($saved, SORT_STRING);
-    return ['emptied' => $emptied, 'saved' => $saved, 'saved_n' => $n];
+    return ['emptied' => $emptied, 'sure' => $sure, 'saved' => $saved, 'saved_n' => $n];
 }
 
 /** The share a restore filled whole: what broke off in it before is over (a fill only goes into an empty share) */
@@ -1385,14 +1395,24 @@ function officeFilled(array $j): array
     return $out;
 }
 
-/** The shares such a copy left incomplete (officeFillOpen()), by his newest journals: share => what broke off last */
+/**
+ * The shares such a copy left incomplete (officeFillOpen()), by his newest journals: share => what broke off last. One whose
+ * share is seen emptied is noted as over in its journal: used again later, the share is not «not complete» once more.
+ */
 function officeOpenFills(string $dir, bool $running = false, ?array $asleep = null): array
 {
     $out = $filled = [];
     $ids = array_values(array_filter(@scandir($dir, SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => preg_match('/^\d{8}-\d{6}-[0-9a-f]{4}$/D', $n) === 1));
     foreach (array_slice($ids, 0, 60) as $id) {
         $j = (array) readJson("$dir/$id/journal.json");
-        $f = officeFillOpen($j, $running, $asleep);
+        $f = officeFillOpen($j, $running, $asleep, $emptied);
+        if ($emptied && ($j['putback']['result'] ?? '') !== 'running') {           // a journal nobody is writing just now
+            try {
+                writeAtomic("$dir/$id/journal.json", jsonEncode(['fill_emptied' => time()] + $j), 0600, 0, 0);
+            } catch (Throwable $e) {
+                logLine("Mr. Restori: $id - its share was emptied by hand, its journal could not be written: " . $e->getMessage());
+            }
+        }
         if ($f && !isset($filled[$f['share']])) {
             $out[$f['share']] ??= $f;
         }
