@@ -24323,18 +24323,25 @@ function testRestoreBrowse(): void
     // review 1.81.0 N1: the partner's content is foreign — copied without the s bits and without specials or device nodes
     // (its mount is nosuid,nodev; rsync as root would make them again in the share)
     $put("$K/Bin/tool", 'tool');
-    chmod("$K/Bin/tool", 04755);
+    chmod("$K/Bin/tool", 06755);
+    chmod("$K/Bin", 02755);
     posix_mkfifo("$K/Bin/pipe", 0600);
     $stamp2 = '20261025-120100';
     $p2 = rsPlanPick(['kind' => 'pick', 'kept' => 'p1', 'unit' => 'share:theirs', 'ksnap' => 'uso-backup-20261019-0100', 'items' => ['Bin'], 'mode' => 'folder', 'stamp' => $stamp2], $stamp2);
     $F2 = "$mnt/user/UnraidSecretaryOffice/restore/files/Helmi-theirs-$stamp2";
     [$states2] = $run($p2, "$stamp2-aa06");
     clearstatcache();
-    same('review N1: a kept moment\'s pick is foreign: the file there, its set-uid bit gone, the FIFO left out, nothing left mounted',
-        [true, ['ok', 'ok', 'ok'], 'tool', 0, false, []],
-        [$p2['steps'][1]['foreign'] ?? null, $states2, @file_get_contents("$F2/Bin/tool"), (@fileperms("$F2/Bin/tool") ?: 0) & 06000, file_exists("$F2/Bin/pipe"), $mounts]);
-    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
-    check('review N1: rsDoCopy() treats a pull\'s mount as foreign too (--no-D --chmod=ug-s)', str_contains($src, 'rsForeignPath((string) $x)') && str_contains($src, "['--no-D', '--chmod=ug-s']"));
+    same('review N1: a kept moment\'s pick is foreign: the file there, its set-uid and set-gid bits gone (the folder\'s set-gid too: only a target\'s disk keeps it), the FIFO left out, nothing left mounted',
+        [true, ['ok', 'ok', 'ok'], 'tool', 0, 0755, false, []],
+        [$p2['steps'][1]['foreign'] ?? null, $states2, @file_get_contents("$F2/Bin/tool"), (@fileperms("$F2/Bin/tool") ?: 0) & 06000, (@fileperms("$F2/Bin") ?: 0) & 07777, file_exists("$F2/Bin/pipe"), $mounts]);
+    $pull = rspMountRoot() . '/p1/share-theirs';
+    same('review N1: a pull\'s mount is foreign, its copy\'s options drop every s bit and every special (a file\'s, a folder\'s; whatever else is copied with it)',
+        [true, ['--no-D', '--chmod=ug-s'], ['--no-D', '--chmod=ug-s']], [rsForeignPath($pull), rsfForeignOpts([$pull]), rsfForeignOpts(["$mnt/user/x", $pull])]);
+    // both copies ask it: the step of a pick, an app, a share (rsDoCopy()) and the whole share's into an empty one (rsDoFill())
+    foreach (['restore.php' => ['rsForeignPath((string) $x)', 'rsfForeignOpts($sources)'], 'restore-fill.php' => ['rsForeignPath($x)', 'rsfForeignOpts($from)']] as $f => [$ask, $take]) {
+        $src = (string) file_get_contents(OFFICE_DIR . "/agent/desks/$f");
+        check("review N1: $f treats a pull's mount as foreign too", str_contains($src, "= !empty(\$s['foreign']) || array_filter(") && str_contains($src, $ask) && str_contains($src, "array_merge(\$foreign ? $take : []"));
+    }
     // review 1.81.0 N2: his unmount of a peek falls back to a lazy one when the mount is busy (as rspPeek() does)
     $saveUm = $GLOBALS['rs']['peek_umount'];
     unset($GLOBALS['rs']['peek_umount']);
@@ -59470,7 +59477,7 @@ function testAsidesLetGo(): void
     // who starts it: his clearing, while his journals are there; his data left to the job; the job is his; the remove ends it
     $rs = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
     check('asides letgo: his clearing starts it while his journals are there, his data left to it; the job is his',
-        str_contains($rs, "'clear' => fn (): array => letGoDataPaths('restore') && !officeAsidesEnded(RS_DATA) ? officeAsidesLetGo() : [],") && str_contains($rs, "'data'  => false,")
+        preg_match("/'clear' => function \\(\\): array \\{\\s+rstDropIdle\\(\\);[^\\n]*\\n\\s+return letGoDataPaths\\('restore'\\) && !officeAsidesEnded\\(RS_DATA\\) \\? officeAsidesLetGo\\(\\) : \\[\\];\\s+\\},/", $rs) === 1 && str_contains($rs, "'data'  => false,")
         && str_contains($rs, "'letgo-asides' => fn (array \$args) => officeLetGoAsidesJob(["));
     check('asides letgo: the remove ends a job still going', str_contains((string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'),
         'job letgo-(leftovers|storerooms|asides)( |\\$)'));

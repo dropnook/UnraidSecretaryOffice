@@ -144,6 +144,15 @@ function testUsbFilesRestoreOpen(): void
         rstIdleTick(hrtime(true) / 1e9 + RST_KEEP + 1);
         same('usb files open: in the agent kept open for the next click (no second mount), let go by the tick', [TARGET_MOUNT_OPTS . ',ro', ['mount ' . TARGET_MOUNT_OPTS . ',ro'], null],
             [$kept, $again, $w['mounted']()]);
+        // ... and at once when he is let go (nothing of his in the tests' data folder: nothing else starts)
+        rsfHold(UF_ID);
+        rsfReleaseAll();
+        $kept = $w['mounted']();
+        $w['log']();
+        $own = letGoDataPaths('restore');
+        $said = $own === [] ? (desks()['restore']['letgo']['clear'])() : [];
+        same('usb files open: his let-go lets a disk kept for the next click go at once - unmounted, its lock free', [[], TARGET_MOUNT_OPTS . ',ro', [], null, ['umount'], true],
+            [$own, $kept, $said, $w['mounted'](), $w['log'](), is_resource($h = targetBusyTake(UF_ID, $ctx)) && (targetBusyFree($h) ?? true)]);
         unset($GLOBALS['rs']['target_keep'], $GLOBALS['rs']['target_backup_runs']);
         $w['log']();
 
@@ -577,11 +586,11 @@ function testUsbFilesPageItems(): void
         $write([$unit('Shares/Fotos', $last('empty', 'Fotos')), $unit('Apps/notes', $last('gone', 'appdata/notes')), $unit('Shares/Media', $last('disk_missing', 'disk3,cache2')),
                 $unit('Shares/Ok', $last('', '', 'ok')), $unit('Shares/Old', $last('empty', 'Old'), false), $unit('Shares/Odd', $last('odd', 'Shares/Odd')),
                 $unit('Shares/Up', $last('empty', '../etc')), $unit('Shares/Abs', $last('gone', '/etc')), $unit('Shares/Nl', $last('empty', "a\nb")), $unit('../x', $last('empty', 'x')),
-                $unit('Shares/Disk', $last('disk_missing', 'disk1; rm -rf /,cache'))]);
+                $unit('Shares/Disk', $last('disk_missing', 'disk1; touch hit,cache'))]);
         same('usb files items: held for a word of the user\'s - an empty or a gone folder by `empty:`, a disk or pool by `base:`; nothing for a unit nobody backs up, a reason no word answers, a path that leads out, a name that is none',
             [['unit' => 'Shares/Fotos', 'code' => 'empty', 'value' => 'Fotos', 'keys' => ['empty:Fotos']], ['unit' => 'Apps/notes', 'code' => 'gone', 'value' => 'appdata/notes', 'keys' => ['empty:appdata/notes']],
              ['unit' => 'Shares/Media', 'code' => 'disk_missing', 'value' => 'disk3,cache2', 'keys' => ['base:disk3', 'base:cache2']],
-             ['unit' => 'Shares/Disk', 'code' => 'disk_missing', 'value' => 'disk1; rm -rf /,cache', 'keys' => ['base:cache']]], $ask()['held']);
+             ['unit' => 'Shares/Disk', 'code' => 'disk_missing', 'value' => 'disk1; touch hit,cache', 'keys' => ['base:cache']]], $ask()['held']);
         $write([$unit('Shares/Fotos', $last('empty', 'Fotos'))], ['fs_uuid' => 'aaaa-bbbb']);
         same('usb files items: the list of another disk under this id says nothing', [], $ask()['held']);
         $res = ['oldest_copy' => -5, 'oldest_unit' => "Shares/a\nb", 'whole' => 'yes'];
@@ -816,6 +825,7 @@ function testUsbFilesRestoreBadSector(): void
     });
     $tmp = (string) realpath($tmp);
     $dm = 'usouf' . getmypid();
+    $down = testsDmGuard($tmp, $dm);
     $sh = fn (string $c): string => (string) shell_exec("cd $tmp && { $c\n} 2>&1");
     $saved = $GLOBALS['rs'];
     $state = '2026-12-10_0300';
@@ -883,7 +893,8 @@ function testUsbFilesRestoreBadSector(): void
     } finally {
         rsfReleaseAll();
         $GLOBALS['rs'] = $saved;
-        $sh("umount usb/root/" . UF_ID . " 2>/dev/null; umount usb/mp 2>/dev/null; losetup -d \$(cat l2) 2>/dev/null; dmsetup remove $dm; losetup -d \$(cat l1)");
+        $left = $down();
+        check('usb files bad sector: the test\'s own disk is let go - no mount, no loop device, no device-mapper table', $left === '', $left);
         $w['stop']();
     }
 }
