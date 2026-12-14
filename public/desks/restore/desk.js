@@ -2242,7 +2242,7 @@ async function filesStatesDialog(key, how = {}) {
         box = el('div', 'box');
         body.appendChild(box);
       }
-      const det = el('details', 'rs-uf-unit');
+      const det = keepFold(el('details', 'rs-uf-unit'), `uf:${key}:${u.dir}`);
       const sum = el('summary', 'row nocheck');
       const main = el('div', 'row-main');
       main.appendChild(el('div', 'row-name text', u.kind === 'flash' ? T('tg.kind.flash') : u.name + (u.name !== u.dir.split('/').slice(1).join('/') ? ` (${u.dir.split('/').slice(1).join('/')})` : '')));
@@ -2289,7 +2289,6 @@ async function filesStatesDialog(key, how = {}) {
         r.appendChild(right);
         det.appendChild(r);
       });
-      keepFold(det, `uf:${key}:${u.dir}`);
       box.appendChild(det);
     });
     if (l.more) body.appendChild(el('p', 'role', T('kb.more', { n: l.more })));

@@ -1369,10 +1369,10 @@ function rsfAdopt(array $r): array
             targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs);
         } catch (Throwable $e) {
             is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
-            logLine("Target $id: the marker could not be rewritten (" . ($e instanceof Problem ? $e->key : $e->getMessage()) . ') - targets.ini put back, nothing taken over');
+            logLine("Mr. Restori: target $id - the marker could not be rewritten (" . ($e instanceof Problem ? $e->key : $e->getMessage()) . ') - targets.ini put back, nothing taken over');
             throw $e instanceof Problem ? $e : new Problem('target_adopt_marker');
         }
-        logLine("Target $id (plain files): taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' as "
+        logLine("Mr. Restori: target $id (plain files) - taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' as "
             . ($how === 'replace' ? "its replacement - the folder $folder goes on, its states are this server's" : "another server - a folder of its own, $folder, beside $old (never touched)"));
     } finally {
         if ($mounted) {
