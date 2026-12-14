@@ -340,7 +340,7 @@ function testRestoreFillContinue(): void
         $GLOBALS['rsStop'] = true;
         $j = fillCopy($first, '20261213-183000-cc08');
         $GLOBALS['rsStop'] = false;
-        file_exists("$live/f1") || copy("$snap/f1", "$live/f1");           // ended before its first file: something of it is there all the same
+        file_exists("$live/f1") || $sh('cp -a ' . $q("$snap/f1") . ' ' . $q("$live/"));           // ended before its first file: something of it is there all the same
         $open = rsJournalRow($j)['fill']['share'] ?? null;
         $j = fillCopy(rsPlanContinue(['id' => '20261213-183000-cc08'], '20261213-184000'), '20261213-184000-cc09');
         same('fill continue: ended by the array stop - not complete; gone on with: all there', ['zzfill', 'ok', $before], [$open, fillStep($j)['state'], array_diff_key(fillTree($live), ['' => 1])], json_encode(fillStep($j)));

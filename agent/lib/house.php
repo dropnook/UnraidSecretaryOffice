@@ -1347,7 +1347,7 @@ function officeFillLook(array $s, ?array $asleep = null): array
             continue;                                   // no folder of the share there: nothing in it
         }
         $list = is_dir($p) ? @scandir($p) : false;
-        $emptied = $emptied && $list !== false && count($list) === 2;
+        $emptied = $emptied && $list !== false && array_diff($list, ['.', '..', '.zfs']) === [];        // .zfs: a dataset's snapshot folder made visible
         $stack = $side !== '' && is_dir("$p/$side") && !is_link("$p/$side") ? ["$p/$side"] : [];
         for ($seen = 0; $stack && $seen < 2000;) {
             $d = array_pop($stack);
@@ -1367,7 +1367,7 @@ function officeFillLook(array $s, ?array $asleep = null): array
     $to = (string) ($s['to'] ?? '');
     if ($emptied && $to !== '' && !array_filter($asleep ?? [])) {
         $list = is_dir($to) ? @scandir($to) : false;
-        $emptied = $list !== false && count($list) === 2;
+        $emptied = $list !== false && array_diff($list, ['.', '..', '.zfs']) === [];
     }
     sort($saved, SORT_STRING);
     return ['emptied' => $emptied, 'saved' => $saved, 'saved_n' => $n];
