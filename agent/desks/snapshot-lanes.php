@@ -410,7 +410,8 @@ function snapshotPartnerSnaps(string $ds, string $zfs): ?array
  * snapshot, clone or bookmark). Only when the deleted one is really gone and the most recent one is exactly the one
  * looked at before (name and guid). What goes is what the deleted snapshot brought: the head was that snapshot a few zfs
  * calls ago, the copy read-only, the door locked out — only root writing there by hand in that very moment would lose
- * it. A snapshot somebody else made in that moment is never destroyed for it: partner_head_newer. The ONE rollback the office ever does on a partner's copy.
+ * it. A snapshot somebody else made in that moment is never destroyed for it (partner_head_newer). The ONE rollback the
+ * office ever does on a partner's copy.
  *
  * @param array{name: string, guid: string} $onto
  * @return array{key: string, params: array<string, string>}|null  null: done (or nothing deleted); else what the action says
