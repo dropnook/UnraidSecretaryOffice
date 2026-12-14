@@ -207,10 +207,10 @@ function testUsbFilesRestoreOpen(): void
 
         // rstState: the row, from state files and links alone
         $w['log']();
-        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
+        $row = array_values(array_filter(rstState(['enabled' => false], rsEngine([]), [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
         same('usb files open: his page\'s row - plain files, plugged in, not asleep, nothing mounted for it, no Kopia asked', ['files', true, true, false, false, []],
             [$row['mode'] ?? null, $row['own'] ?? null, $row['present'] ?? null, $row['asleep'] ?? null, $row['reading'] ?? null, $w['log']()]);
-        same('usb files open: … and with only such disks here nothing is said about a Kopia container', null, rstState(['enabled' => false], [], [])['kopia']);
+        same('usb files open: … and with only such disks here nothing is said about a Kopia container', null, rstState(['enabled' => false], rsEngine([]), [])['kopia']);
         same('usb files open: a path on a target\'s disk is another server\'s word (no devices, no set-uid bits, XML and compose files checked)', [true, false, [UF_ID, 'Tower/Shares/Fotos']],
             [rsForeignPath("$tmp/root/" . UF_ID . '/Tower/Shares/Fotos/2026-12-01_0300/a.jpg'), rsForeignPath("$tmp/server/secret.txt"), rsfUnder("$tmp/root/" . UF_ID . '/Tower/Shares/Fotos')]);
     } finally {
@@ -314,7 +314,7 @@ function testUsbFilesRestoreStates(): void
             ['run', ['Shares/Fotos'], ['2026-12-09_0300', '2026-12-01_0300'], [true, false], [true, false], ['2026-12-03_0300'], true],
             [$l['source'] ?? null, array_column($l['units'] ?? [], 'dir'), array_column($l['units'][0]['states'] ?? [], 'state'), array_column($l['units'][0]['states'] ?? [], 'suspect'),
              array_column($l['units'][0]['states'] ?? [], 'doubt'), $l['units'][0]['unclear'] ?? null, $l['units'][0]['unfinished'] ?? null]);
-        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
+        $row = array_values(array_filter(rstState(['enabled' => false], rsEngine([]), [])['rows'], fn ($r) => $r['key'] === UF_ID))[0] ?? [];
         same('usb files states: the row of a disk that is not plugged in - its states all the same, the newest, the suspicious and the unfinished ones counted; nothing mounted',
             [false, 1, 2, 1765245600, 1, 1, []], [$row['present'] ?? null, $row['list']['units'] ?? null, $row['list']['states'] ?? null, $row['list']['newest'] ?? null, $row['list']['suspect'] ?? null,
              $row['list']['unfinished'] ?? null, $w['log']()]);
@@ -509,7 +509,7 @@ function testUsbFilesRestoreConnect(): void
         $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server"), (string) file_get_contents("$tmp/targets.ini")];
         $GLOBALS['rs']['files_switch'] = false;
         same('usb files connect: without the tester\'s switch nothing of it is offered or done', [false, false, 'restore_target_mode', []],
-            [rsfOn(), rstState(['enabled' => false], [], [])['files'], $w['try'](fn () => rsfConnect(['disk' => UF_UUID])), rsfConnections()]);
+            [rsfOn(), rstState(['enabled' => false], rsEngine([]), [])['files'], $w['try'](fn () => rsfConnect(['disk' => UF_UUID])), rsfConnections()]);
         $GLOBALS['rs']['files_switch'] = true;
         $w['log']();
         $r = rsfConnect(['disk' => UF_UUID]);
@@ -518,7 +518,7 @@ function testUsbFilesRestoreConnect(): void
             ['ro-' . UF_ID, UF_UUID, 'Tower', $old, 'OldBox', 0600], [$r['target'] ?? null, $c['fs_uuid'] ?? null, $c['folder'] ?? null, $c['server_id'] ?? null, $c['server_name'] ?? null, fileperms(rsfFile()) & 0777]);
         same('usb files connect: the disk was mounted read-only for it and let go; nothing on it, in targets.ini or on the server changed',
             [['mount ' . TARGET_MOUNT_OPTS . ',ro', 'umount'], null, $before], [$w['log'](), $w['mounted'](), [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server"), (string) file_get_contents("$tmp/targets.ini")]]);
-        $row = array_values(array_filter(rstState(['enabled' => false], [], [])['rows'], fn ($x) => $x['key'] === 'ro-' . UF_ID))[0] ?? [];
+        $row = array_values(array_filter(rstState(['enabled' => false], rsEngine([]), [])['rows'], fn ($x) => $x['key'] === 'ro-' . UF_ID))[0] ?? [];
         $l = rsfList(rsfCtx('ro-' . UF_ID));
         same('usb files connect: on his page - read-only, of the old server, its states listed (only records of the server the marker names), the backup place among them',
             ['files', false, 'OldBox', 2, 2, ['Shares/Fotos', 'Shares/Mine', 'Shares/UnraidSecretaryOffice'], [1, 0, 1], true],
@@ -570,7 +570,9 @@ function testUsbFilesPageItems(): void
         $unit = fn (string $dir, array $last, bool $current = true): array => ['dir' => $dir, 'kind' => 'share', 'name' => 'x', 'current' => $current, 'last' => $last, 'states' => []];
         $write = fn (array $units, array $more = []) => file_put_contents("$tmp/state/target-" . UF_ID . '/states.json',
             json_encode($more + ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'units' => $units]));
-        $ask = fn (): array => backupTargetFiles(UF_ID, $t, $res, ['state' => "$tmp/state"]);
+        $ask = function () use ($t, &$res, $tmp): array {
+            return backupTargetFiles(UF_ID, $t, $res, ['state' => "$tmp/state"]);
+        };
         same('usb files items: no list of the disk yet - the last step\'s word alone', ['oldest_copy' => 1764554400, 'oldest_unit' => 'Apps/notes', 'whole' => false, 'held' => []], $ask());
         $write([$unit('Shares/Fotos', $last('empty', 'Fotos')), $unit('Apps/notes', $last('gone', 'appdata/notes')), $unit('Shares/Media', $last('disk_missing', 'disk3,cache2')),
                 $unit('Shares/Ok', $last('', '', 'ok')), $unit('Shares/Old', $last('empty', 'Old'), false), $unit('Shares/Odd', $last('odd', 'Shares/Odd')),
@@ -625,7 +627,7 @@ function testUsbFilesRestoreOff(): void
         file_put_contents("$tmp/state/target-" . UF_ID . '/states.json', json_encode(['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'units' => []]));
         $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")];
         rstLook();
-        $st = rstState(['enabled' => false], [], []);
+        $st = rstState(['enabled' => false], rsEngine([]), []);
         same('usb files off: his look names the plugged disk of plain files as before (found, mode files) - and that is all: no row, the page told «off»',
             [false, false, [], ['files'], false], [rsfSwitch(), rsfOn(), $st['rows'], array_column($st['found'], 'mode'), $st['files']]);
         $w['log']();
