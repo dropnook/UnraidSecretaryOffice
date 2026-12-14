@@ -3004,6 +3004,7 @@ async function usbFiles(browser) {
   const moment = { id: 'usb:5e1f00d5:s:2026-12-13_0300', name: 'USB Wohnzimmer', time: when, ours: false, kopia: true, aside: null, partner: null, usb };
   const notes = [{ key: 'note.usb_from', params: { name: 'USB Wohnzimmer', when } }, { key: 'note.usb_missed', warn: true, params: { n: 2, names: 'Ferien/2024/IMG_0412.jpg, Ferien/2024/IMG_0413.jpg' } },
     { key: 'note.usb_live', warn: true, params: { names: 'Katalog' } }, { key: 'note.usb_suspect', warn: true, params: {} }, { key: 'note.usb_doubt', warn: true, params: {} }, { key: 'note.usb_plain', params: {} }];
+  const units = { n: 1, names: `${share.name}/immich (immich)` };
   const entry = (name, type, bytes, link = null) => ({ name, type, bytes, time: when - 40 * 86400, link, bases: ['usb'] });
   const browse = (j) => ({ ok: true, from: 'kept', usb: '5e1f00d5', partner: 'USB Wohnzimmer', unit: usb.unit, ksnap: usb.state, rel: j.rel || '', q: j.q || '', time: when, asleep: [], woken: [], here: true, link: false, usb_no: null,
     usb_notes: notes.filter((n) => n.warn), entries: [entry('Ferien', 'd', null), entry('Katalog', 'd', null), entry('Übersicht aller Familienalben seit 1998, nach Jahren sortiert.pdf', 'f', 2481234), entry('neuste', 'l', null, 'Ferien/2026')], total: 4, offset: 0, more: 0, cut: false, left: [] });
@@ -3011,8 +3012,8 @@ async function usbFiles(browser) {
     blockers: [], aside: [], stops: [], downtime: null, fill: true, fill_open: null, continue_of: null, putback_of: null, woke: null, sizes: { need: 412e9, logical: 412e9, apparent: 412e9, measuring: false, free: 2.4e12, what: 'files' },
     steps: [{ do: 'files_open', target: usb.target, target_name: usb.name, states: [{ unit: usb.unit, state: usb.state, seq: 3 }] },
       { do: 'copy', fill: true, share: share.name, from: top, sources: [top], to: `/mnt/user/${share.name}`, target: usb.target, foreign: true }, { do: 'files_close', target: usb.target, target_name: usb.name }],
-    notes: [...notes, { key: 'note.files_share_empty', params: { share: share.name } }, { key: 'note.fill', params: { n: 1200 } }, { key: 'note.fill_no_putback', params: {} }, { key: 'note.files_place', params: { path: `/mnt/user/${share.name}`, primary: 'cache', secondary: 'array' } }],
-    after: [{ key: 'after.files_place', params: { path: `/mnt/user/${share.name}` } }], share_now: { share: share.name, state: 'empty', exclusive: false, asleep: [], old: null, old_known: false },
+    notes: [...notes, { key: 'note.usb_units', warn: true, params: units }, { key: 'note.files_share_empty', params: { share: share.name } }, { key: 'note.fill', params: { n: 1200 } }, { key: 'note.fill_no_putback', params: {} }, { key: 'note.files_place', params: { path: `/mnt/user/${share.name}`, primary: 'cache', secondary: 'array' } }],
+    after: [{ key: 'after.files_place', params: { path: `/mnt/user/${share.name}` } }, { key: 'after.usb_units', params: units }], share_now: { share: share.name, state: 'empty', exclusive: false, asleep: [], old: null, old_known: false },
     moment: { ...moment, parts: [{ base: 'kopia', asleep: false, covered: true, holds: true, path: top, content: false }] },
     options: { whole: true, fill: true, nothing_live: true, entries: null, asleep: [], woken: [], parts: ['cache'], share: share.name, moments: [{ ...moment, bases: ['kopia'], holds: ['kopia'] }] } } });
   // USO_USB_SHOTS=<folder>: pictures in German, 1280 and 375 (the row, the states, a state browsed, a share's plan from it, connect, take over, the move page, Mr. Backupsy's row) - no checks
@@ -3200,6 +3201,8 @@ async function usbFiles(browser) {
           const said = await page.evaluate(() => document.querySelector('#sso-dialog').innerText);
           res.tested++;
           if (!shown || /Kopia/.test(said) || !/USB Wohnzimmer: \/mnt\/addons/.test(said.replace(/\s+/g, ' ')) || !(await fits())) fail(`${at}: a share's plan from a state names the disk, never Kopia (${JSON.stringify(said).slice(0, 500)})`);
+          res.tested++;
+          if (!/Which state/i.test(said) || /Which snapshot/i.test(said) || (said.match(/\/immich \(immich\)/g) || []).length !== 2) fail(`${at}: … asks «Which state», and names the app's folder that is not in it, in the notes and for afterwards (${JSON.stringify(said).slice(0, 1500)})`);
           h.setPost('restore.browse', null);
           h.setPost('restore.preview', null);
           await page.keyboard.press('Escape');

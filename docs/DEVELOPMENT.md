@@ -1285,7 +1285,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   waited for before that (`rsFillWriter()`: the one with this `--backup-dir`, never somebody's own rsync into the share); whatever still lies in
   that folder when the step ends is named (`rsFillSide()`) and the step is never `ok` with it; after a server that went down the open fill names
   it (`officeFillOpen()` `saved`) and «Continue copying…» brings it back. **Emptied by hand, a broken-off fill is over** (`officeFillLook()`: every
-  place of the share awake, listed and without an entry; asleep or unreadable = still open, never woken to find out). rsync names a file only
+  place of the share awake, listed and without an entry; asleep or unreadable = still open, never woken to find out) — for good:
+  seen so by `officeOpenFills()`, the journal notes it (`fill_emptied`), so a share used again isn't «not complete» once more. rsync names a file only
   once it is whole, so what is there counts; its half files (`.<name>.XXXXXX`) go first, but only when they hold nothing but the
   beginning of `<name>` (`rsFillPart()`: the name alone proves nothing). After **another boot** (`begun.doubt`) everything since
   the last checkpoint (`begun.check`, every 2 min a `sync -f` in the background, none while in doubt) is compared by content
@@ -2000,14 +2001,28 @@ The same thing has the same word on every desk and text; grammar follows the wor
   **Never a du on the disk**: `rsSizeOf()` asks `rsfSizeOf()` — the record's count for a whole state, a bounded walk inside
   (lstat only), else the whole state's size once as an upper bound (`note.usb_size_upper`, never an entry's own size);
   `rsDuQueue()` skips such paths. **Another server's word**: `rsForeignPath()` is true for every path on a target's mount
-  (no device nodes, no set-uid bits, VM XML and compose files as from a partner). **Connect for restore** (`files_connect`,
+  (no device nodes, no set-uid bits, no file capabilities, VM XML and compose files as from a partner). **Connect for restore** (`files_connect`,
   `rsfConnect()`): no password; noted in `data/restore/files-targets.json` (his alone, root only — never targets.ini, never
   targets.json, whose older readers would drop it); refused for this server's own target, a connected one, and a disk
-  carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock).
+  carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock; this server's
+  very disk whose marker names another server by now: `restore_files_taken`).
   **What comes from such a disk** (`rsfForeignOpts()`, every disk of plain files, this server's own too — its marker and
   records prove nothing about who wrote a file): no device nodes, FIFOs or sockets, no set-uid bit, no set-gid bit of a
   file; a FOLDER keeps its set-gid bit (`--chmod=u-s,Fg-s`: a share's folders carry it on purpose, and it gives nobody
-  anything) — said in every plan (`note.usb_plain`) and in the restore's log, never silently less than a local restore.
+  anything); never `security.capability` (from a partner's copy neither) — said in every plan (`note.usb_plain`) and in the
+  restore's log, never silently less than a local restore.
+  **A disk that goes away without being pulled out** (review F4): rsync then ends with 23, and listings, `is_dir()` and the
+  marker still come from the cache. So before a copy that could not read everything counts, `rsfAnswers()` reads the marker
+  past the cache (`dd iflag=direct`, through `targetApart()`): no answer = `copy_failed` — nothing is swapped in, the share
+  stays «not complete» and can be continued, a place is not noted. One bad sector on a disk that answers stays a warning with
+  the file's name. **Reads for a page** (browser, plans, sizes) go through `rsfRead()`: apart, all of a request's entries in
+  one go, given up after `TARGET_MOUNT_WAIT` (`restore_files_silent`). The look at a whole disk (`rsfScan()`) says with every
+  unit that it goes on (`runApartBeat()`): the limit is for silence, not for a slow disk with many states.
+  **Folders of apps and VMs with their own unit** are not in their share's state (the engine). `rsfUnitsNote()` names those
+  below what comes back and not in the picked state (`note.usb_units`, `after.usb_units`: the plan and the result), and when a
+  folder around one is swapped in, where today's lies afterwards (`…_aside`). Nothing is fetched or moved back by itself.
+  **In doubt**: the disk can't say it. `rsfDoubt()` keeps the engine's word for the same state and number when his own newer
+  look is shown, and adds the runs its `session.json` holds as unclean or never closed (while no backup runs).
   **From «States…»** any unit's state is browsed (`rsfBrowse()`: a share this server doesn't have, an app's or VM's
   unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
   (`rsfPlanPick()`). **The backup place** (kind `usb_place`, `rsfPlanPlace()`): the place's share as it lay in a state,
@@ -2016,8 +2031,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   where this server has none; the flash's archive lies in it as a file (the «Download…» stays the local place's).
   **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
   the folder goes on and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
-  that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`), `beside`: a folder of its own (the same
-  name as the old one: `<name>-<4 hex>`), the old one never this server's. targets.ini first (its bytes kept for the way
+  that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`; the last 16), `beside`: a folder of its own (a
+  folder of that name that holds something is somebody's: `<name>-<4 hex>`; that one too: `restore_files_beside_taken`), the
+  old one never this server's and from then on reached by hand only. targets.ini first (its bytes kept for the way
   back), then the marker; nothing copied, nothing deleted; his read-only connection goes. The move page names a found
   and a connected disk in step 3 (connect, fetch the place) and the take-over in step 7 (`filesMoveLines()`).
   **Mr. Backupsy's page** shows of such a target what the engine notes (`backupTargetFiles()`): the unit whose newest state
