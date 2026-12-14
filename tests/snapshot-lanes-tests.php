@@ -82,6 +82,7 @@ if ($a[0] === "destroy") {
     if ($bad) { exit(1); }
     $keep = array_filter($rows, fn ($r) => !in_array(explode("\t", $r)[0], array_map(fn ($n) => "$ds@$n", $names), true));
     file_put_contents("$d/snaps.txt", $keep ? implode("\n", $keep) . "\n" : "");
+    if (is_file("$d/made.txt")) { file_put_contents("$d/snaps.txt", file_get_contents("$d/made.txt"), FILE_APPEND); unlink("$d/made.txt"); }      // another tool\'s snapshot, made right then
 }
 exit(0);'),
         'zpool' => $stand('zpool', 'echo file_get_contents("$d/zpool.txt");'),

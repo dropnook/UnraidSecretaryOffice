@@ -338,7 +338,7 @@ function snapshotPartnerTicket(string $ds, ?int $now = null): ?array
  * The most recent snapshot of a partner's copy is about to go (behind the gate, looked at right before the destroy).
  * What it brought stays the dataset's own state afterwards, and a copy that holds anything beyond its most recent
  * snapshot takes no incremental stream — so she puts the head back herself, at once (snapshotPartnerHeadBack()), and
- * only when nothing a person did can be in it: the head IS that snapshot now (`written` 0), the copy is `readonly=on`,
+ * only when the head IS that snapshot now (`written` 0: nothing a person did is in it), the copy is `readonly=on`,
  * and no ZFS bookmark made after the snapshot before it is in the rollback's way (that would need -r, which destroys
  * it). Anything else: the snapshot stays, with a sentence that is true — deleting it would only make a copy that
  * already takes no transfer worse, or leave one that can't be put back. (No interrupted transfer waits: the gate.)
@@ -352,7 +352,7 @@ function snapshotPartnerHead(string $ds, string $name, string $partner, string $
     $no = fn (string $key, string $detail, array $more = []): array => ['refuse' => ['key' => $key, 'params' => ['name' => $full, 'partner' => $partner, 'detail' => "$full — $detail"] + $more]];
     $snaps = snapshotPartnerSnaps($ds, $zfs);
     if ($snaps === null) {
-        return $no('partner_writable', 'the copy could not be read: its newest snapshot stays');
+        return $no('partner_unread', 'the copy could not be read: its newest snapshot stays');
     }
     $n = count($snaps);
     if ($n < 2 || $snaps[$n - 1]['name'] !== $name) {
@@ -364,15 +364,18 @@ function snapshotPartnerHead(string $ds, string $name, string $partner, string $
     foreach ($exit === 0 ? rows($out) : [] as $r) {
         $got[$r[0]] = (string) ($r[1] ?? '');
     }
-    if (!ctype_digit($got['written'] ?? '') || ($got['readonly'] ?? '') !== 'on') {
-        return $no('partner_writable', 'the copy is not read-only (or could not be read): its newest snapshot stays');
+    if (!ctype_digit($got['written'] ?? '') || !in_array($got['readonly'] ?? '', ['on', 'off'], true)) {
+        return $no('partner_unread', 'the copy could not be read: its newest snapshot stays');
+    }
+    if ($got['readonly'] !== 'on') {
+        return $no('partner_writable', "the copy is not read-only: its newest snapshot stays (zfs set readonly=on $ds)", ['copy' => $ds]);
     }
     if ((int) $got['written'] !== 0) {
-        return $no('partner_changed', "the copy holds {$got['written']} bytes beyond it, written there by somebody: its newest snapshot stays");
+        return $no('partner_changed', "the copy holds {$got['written']} bytes beyond it, written there or left by a deleted snapshot: its newest snapshot stays (to discard them: zfs rollback $full)");
     }
     [$exit, $out] = run([$zfs, 'list', '-H', '-p', '-t', 'bookmark', '-o', 'name,createtxg', '-d', '1', $ds], 60);
     if ($exit !== 0) {
-        return $no('partner_writable', 'the copy could not be read: its newest snapshot stays');
+        return $no('partner_unread', 'the copy could not be read: its newest snapshot stays');
     }
     foreach (rows($out) as $r) {
         if (str_starts_with($r[0], "$ds#") && (!ctype_digit($r[1] ?? '') || (int) $r[1] > $onto['txg'])) {
@@ -405,8 +408,9 @@ function snapshotPartnerSnaps(string $ds, string $zfs): ?array
  * Right after the destroy, still behind the gate: the copy's head back to the snapshot that is the most recent now —
  * `zfs rollback <ds>@<it>`, never -r or -R (without them ZFS goes to the most recent snapshot only and destroys no
  * snapshot, clone or bookmark). Only when the deleted one is really gone and the most recent one is exactly the one
- * looked at before (name and guid). What goes is what the deleted snapshot brought and nothing else: the head was that
- * snapshot, the copy read-only, the door locked out. The ONE rollback the office ever does on a partner's copy.
+ * looked at before (name and guid). What goes is what the deleted snapshot brought: the head was that snapshot a few zfs
+ * calls ago, the copy read-only, the door locked out — only root writing there by hand in that very moment would lose
+ * it. A snapshot somebody else made in that moment is never destroyed for it: partner_head_newer. The ONE rollback the office ever does on a partner's copy.
  *
  * @param array{name: string, guid: string} $onto
  * @return array{key: string, params: array<string, string>}|null  null: done (or nothing deleted); else what the action says
@@ -425,6 +429,11 @@ function snapshotPartnerHeadBack(string $ds, string $name, array $onto, string $
             logLine("Ms. Snapshotini: $ds@$name (a copy of partner $partner) deleted - the copy put back to {$onto['name']}, its most recent snapshot now");
             return null;
         }
+    }
+    if ($last !== null && $last['name'] !== $onto['name'] && in_array($onto['guid'], array_column($snaps, 'guid'), true)) {
+        logLine("Ms. Snapshotini: $ds@$name deleted, but $ds@{$last['name']} was made meanwhile: the copy not put back to {$onto['name']}");
+        return ['key' => 'partner_head_newer', 'params' => ['name' => "$ds@$name", 'partner' => $partner, 'newer' => "$ds@{$last['name']}", 'target' => "$ds@{$onto['name']}",
+            'detail' => "$ds@$name is deleted, but $ds@{$last['name']} was made meanwhile and the copy was not put back: zfs destroy $ds@{$last['name']}, then zfs rollback $ds@{$onto['name']}"]];
     }
     $why = substr(trim((string) preg_replace('/[^\x20-\x7e]/', '?', (string) $err)), 0, 200);
     logLine("Ms. Snapshotini: $ds@$name deleted, but the copy could not be put back to {$onto['name']}: $why");

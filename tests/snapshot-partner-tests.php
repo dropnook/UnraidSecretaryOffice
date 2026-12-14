@@ -132,8 +132,8 @@ function testSnapshotPartnerCopies(): void
     flock($free, LOCK_UN);
     fclose($free);
     // ---- the most recent one of a copy: what it brought stays in the dataset's head, and such a copy takes no transfer —
-    // she puts the head back herself, at once, behind the same gate (the second reader's S1: no window in which a
-    // person's edit could be taken along). Looked at right before the destroy: the head IS that snapshot, read-only,
+    // she puts the head back herself, at once, behind the same gate (the second reader's S1: a person's edit
+    // made later is never taken along). Looked at right before the destroy: the head IS that snapshot, read-only,
     // no bookmark in the way — else the snapshot stays, with a sentence of its own
     $backs = fn () => array_values(preg_grep('/^zfs (destroy|rollback) /', $fx['calls']()));
     $prop = fn (array $p) => file_put_contents("$tmp/props.json", json_encode([$docs => $p]));
@@ -142,10 +142,13 @@ function testSnapshotPartnerCopies(): void
     $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
     same('partner copies: the newest of a copy somebody wrote into (it holds bytes beyond that snapshot) — partner_changed, nothing destroyed, nothing rolled back',
         [['partner_changed'], 'vault', [], []], [$keys($r), $r['failures'][0]['params']['partner'] ?? null, $r['deleted'] ?? null, $backs()]);
+    check('partner copies: … its sentence in the log names no culprit and the command that discards them', str_contains($r['failures'][0]['params']['detail'] ?? '', 'written there or left by a deleted snapshot')
+        && str_contains($r['failures'][0]['params']['detail'] ?? '', "zfs rollback $docs@{$s(3)}"));
     $prop(['written' => '0', 'readonly' => 'off']);
-    same('partner copies: … of a copy that is not read-only — partner_writable, nothing destroyed', [['partner_writable'], []], [$keys($one("$docs@{$s(3)}", ['partner_ok' => true])), $backs()]);
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: … of a copy that is not read-only — partner_writable with the copy to set it on, nothing destroyed', [['partner_writable'], $docs, []], [$keys($r), $r['failures'][0]['params']['copy'] ?? null, $backs()]);
     @unlink("$tmp/props.json");
-    same('partner copies: … of a copy that can\'t be read — partner_writable, nothing destroyed', [['partner_writable'], []], [$keys($one("$docs@{$s(3)}", ['partner_ok' => true])), $backs()]);
+    same('partner copies: … of a copy that can\'t be read — partner_unread (not «not read-only»), nothing destroyed', [['partner_unread'], []], [$keys($one("$docs@{$s(3)}", ['partner_ok' => true])), $backs()]);
     $prop(['written' => '0', 'readonly' => 'on']);
     file_put_contents("$tmp/bookmarks.txt", "$docs#old\t1\n$docs#syncoid_x\t1800000000\n");
     $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
@@ -166,6 +169,14 @@ function testSnapshotPartnerCopies(): void
     same('partner copies: the rollback fails after the destroy — the action says it: deleted, partner_head with the one command that helps',
         [["zfs:$docs@{$s(3)}"], ['partner_head'], "$docs@{$s(2)}"], [$r['deleted'] ?? null, $keys($r), $r['failures'][0]['params']['target'] ?? null]);
     @unlink("$tmp/rollback.fail");
+    // another tool's snapshot made in between: zfs would refuse the rollback, and that snapshot is never destroyed for it
+    $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
+    file_put_contents("$tmp/made.txt", "$docs@autosnap_x\t999\t1700009999\n");
+    $backs();
+    $r = $one("$docs@{$s(3)}", ['partner_ok' => true]);
+    same('partner copies: another tool\'s snapshot made right after the destroy — no rollback, partner_head_newer names it and the one to go back to',
+        [["zfs:$docs@{$s(3)}"], ['partner_head_newer'], "$docs@autosnap_x", "$docs@{$s(2)}", ["zfs destroy $docs@{$s(3)}"]],
+        [$r['deleted'] ?? null, $keys($r), $r['failures'][0]['params']['newer'] ?? null, $r['failures'][0]['params']['target'] ?? null, $backs()]);
     // the destroy itself fails: nothing is rolled back
     $fx['set'](array_diff_key($all, ["$docs@{$s(1)}" => 1]));
     file_put_contents("$tmp/fail.txt", $s(3) . "\n");
@@ -262,8 +273,14 @@ function testSnapshotPartnerCopies(): void
 
     // ---- every new refusal has its words in all five languages, with the placeholders of the English one
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/snapshot/lang/en.json'), true);
-    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base', 'partner_ticket', 'partner_changed', 'partner_writable', 'partner_bookmark', 'partner_head'] as $k) {
+    foreach (['partner_copy', 'partner_last', 'partner_transfer', 'partner_base', 'partner_ticket', 'partner_changed', 'partner_writable', 'partner_unread', 'partner_bookmark', 'partner_head', 'partner_head_newer'] as $k) {
         check("partner copies: errors.$k has its text", is_string($en["errors.$k"] ?? null) && str_contains($en["errors.$k"], '{name}') && str_contains($en["errors.$k"], '{partner}'));
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $t = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/snapshot/lang/$l.json"), true);
+        same("partner copies: $l — the four that leave a copy as it is each say the command that helps", [true, true, true, true],
+            [str_contains($t['errors.partner_changed'] ?? '', 'zfs rollback {name}'), str_contains($t['errors.partner_writable'] ?? '', 'zfs set readonly=on {copy}'),
+             str_contains($t['errors.partner_head'] ?? '', 'zfs rollback {target}'), (bool) preg_match('/zfs destroy \{newer\}.*zfs rollback \{target\}/', $t['errors.partner_head_newer'] ?? '')]);
     }
     $fx['done']();
 }
