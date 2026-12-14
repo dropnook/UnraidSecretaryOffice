@@ -534,8 +534,10 @@ with nothing written after it): the engine asks `list` (as the door lists it, ea
 there) and builds on the newest of its own the partner has too — or, when the partner has a newer one that is gone
 here, on the bookmark of the last one sent when it is that one; else it offers the common one all the same and sends
 whole in the same run when the copy can't take it (`base_not_newest`; the door then puts its copy aside) — but only
-when the partner's quota has room for the whole stream beside that copy (`pu_whole_room`: asked with `quota`; else
-`no_room`, nothing sent, the copy stays). The door looks before a byte is read (`written@<from>` 0, else
+when the partner's quota has room for a new copy beside that one (`pu_whole_room`: asked with `quota`; what it takes is
+the larger of zfs's estimate and the snapshot's own `referenced`, capped by the `referenced` of the partner's newest;
+else `no_room`, nothing sent, the copy stays; in doubt it is sent). An interrupted transfer whose snapshot is gone here
+(`pu_snap_gone`) is let go and the unit sent anew. The door looks before a byte is read (`written@<from>` 0, else
 `base_not_newest`) and never rolls back: a copy that holds anything beyond its most recent snapshot is `copy_changed`,
 its log names the one command that discards it — HARDENING.md. **Bringing it back:** Mr.
 Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
@@ -770,9 +772,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   a restore ticket for the pair is open (`partner_ticket`: tickets.json, up to 7 days or until it is taken back), never
   held, cloned or mounted (a mount is never taken off by her); the newest goes too, but only from a clean
   read-only copy (`snapshotPartnerHead()`: `written` 0, `readonly=on`, no ZFS bookmark in the way — else
-  `partner_changed`, `partner_writable`, `partner_bookmark`), and she puts the copy's head back to the one before at
+  `partner_changed`, `partner_writable`, `partner_bookmark`, `partner_unread`), and she puts the copy's head back to the one before at
   once, behind the same gate (`snapshotPartnerHeadBack()`: the office's one rollback on a partner's copy; refused by
-  zfs: `partner_head`). The estimate for it is what the dataset holds beyond the one before (`written@<it>`): free at once. Her state says `src.del` (ok | last) and `newest` (of the
+  zfs: `partner_head`; another snapshot made in between: `partner_head_newer`). The estimate for it is what the dataset holds beyond the one before (`written@<it>`): free at once. Her state says `src.del` (ok | last) and `newest` (of the
   engine's). The dialog for the newest says both things that can follow (larger; or whole anew with the old copy put
   aside when the sender no longer has the one before) — which of the two depends on what the sender still holds, and
   the partner is never asked. **The one a partner's next transfer builds on**

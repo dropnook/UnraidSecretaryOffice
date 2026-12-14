@@ -9,6 +9,9 @@
 #   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh more                      the second reader's cases (another tool's snapshot on the
 #                                                                          copy, a quiet run, a clock once wrong, written by hand ...)
 #   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh room                      whole without room under the partner's quota: three runs
+#   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh sizes [case ..]           whole, when the stream's size isn't what it takes there:
+#                                                                          log text off/lz4, off/zstd, lz4/lz4, zstd/zstd, off/off, small files
+#   [ENG=..] [DOOR=..] bash partner-snaps-lab.sh broken [case ..]          a broken-off transfer: its snapshot here, renamed, gone ...
 #   bash partner-snaps-lab.sh gate | quota | vol | two                     her gate (a door at work, a restore ticket), a full quota,
 #                                                                          a VM's volume as the copy, two partners on one dataset
 #   bash partner-snaps-lab.sh setup | run [label] | show | door <words> | as_office '<php>' | settings "<d w m>" | clock <when> | day | teardown
@@ -21,9 +24,10 @@ set -u
 [[ $(id -u) == 0 && $(hostname) == USOTest4 ]] || { echo "USOTest4, root only"; exit 1; }
 L=/tmp/uso-ps-lab
 SRC=/tmp/uso-partner-snaps                 # this branch
+WAS=/tmp/uso-partner-snaps-was             # ENG=was / DOOR=was: an earlier commit of this branch (a case red before)
 OLD=/tmp/uso-partner-snaps-old             # the state before it (git archive of the commit the branch stands on)
 ENG=${ENG:-new}; DOOR=${DOOR:-new}         # which engine sends, which door receives: new | old
-src_of() { [[ $1 == old ]] && echo "$OLD" || echo "$SRC"; }
+src_of() { case $1 in old) echo "$OLD" ;; was) echo "$WAS" ;; *) echo "$SRC" ;; esac; }
 ID=5ab0c0de
 ID2=5ab0c0df                               # a second partner of the same sender (two)
 SP=cache/uso-lab-ps
@@ -367,6 +371,49 @@ room() {
     pairs 2 >/dev/null; run raised | grep -E "docs: |warn:"; asides
     doorlog; teardown
 }
+finds() { echo "   what a restore from this partner finds: $(door list share:docs | jq -c '[.snaps[].name | sub("uso-backup-"; "")]')   used $(zfs get -Hp -o value used "$RP/$ID")"; asides; }
+logtext() { php -r 'mt_srand(5);$w=["GET","POST","error","warning","kernel","docker0","nginx","/mnt/user/appdata","connection","refused"];$n=0;while($n<(int)$argv[1]){$l=date("Y-m-d H:i:s",1700000000+($n>>7))." host ".$w[mt_rand(0,9)]." ".$w[mt_rand(0,9)]." id=".mt_rand()." ".$w[mt_rand(0,9)]."\n";$n+=strlen($l);echo $l;}' "$1"; }
+# the third reader's T1: a pair with a quota of 1 GB, two runs with old/old, then the sender has nothing in common any more
+# (its snapshots and its bookmark gone): two runs with ENG and DOOR. off-lz4: compression at the sender - at the partner
+sizes() {
+    local c i e=$ENG d=$DOOR
+    for c in ${*:-off-lz4 off-zstd lz4-lz4 zstd-zstd off-off small}; do
+        teardown >/dev/null 2>&1; setup >/dev/null || exit 1; pairs 1 >/dev/null; clock "2027-01-01 03:00"
+        ENG=old DOOR=old; run b0 >/dev/null; day
+        if [[ $c == small ]]; then
+            php -r 'chdir($argv[1]);for($i=0;$i<130000;$i++){if($i%1000==0)mkdir("d".$i);file_put_contents("d".($i-$i%1000)."/f$i",random_bytes(1500));}' $L/mnt/maple/docs
+        else
+            zfs set compression="${c%-*}" "$SP/maple/docs"; zfs set compression="${c#*-}" "$RP"
+            for i in 1 2 3 4; do logtext 200000000 > $L/mnt/maple/docs/t$i.log; done
+        fi
+        run b1 >/dev/null; day; run b2 >/dev/null; day; ENG=$e DOOR=$d
+        say "$c ($ENG/$DOOR): the copy takes $(zfs get -Hp -o value referenced "$RP/$ID/share-docs"), the sender's $(zfs get -Hp -o value referenced "$SP/maple/docs"), the stream's estimate $(zfs send -nP -L -c "$SP/maple/docs@uso-backup-$(last "$(ssn docs)")" | awk '$1 == "size" { print $2 }'), used $(zfs get -Hp -o value used "$RP/$ID") of 1 GB"
+        zfs destroy "$SP/maple/docs#uso-partner-$ID"; sdel docs $(ssn docs) >/dev/null
+        for i in 1 2; do run n$i | dg | cut -c1-300; day; done; finds; teardown >/dev/null
+    done
+}
+# a transfer of docs broken off after 300 MB (old/old), then two runs with ENG and DOOR. here: nothing else happened; renamed:
+# its snapshot got another name by hand; gone: its snapshot deleted at the sender; alone: gone, and nothing in common any
+# more either; moved: the dataset under another name (its pool's), nothing in common; base: its snapshot is here, the one it
+# builds on and the bookmark are gone; full: alone, and the copy there is too big for a second one
+broken() {
+    local c i n e=$ENG d=$DOOR ds=$RP/$ID/share-docs
+    for c in ${*:-here renamed gone alone moved base full}; do
+        teardown >/dev/null 2>&1; setup >/dev/null || exit 1; pairs 1 >/dev/null; clock "2027-01-01 03:00"
+        ENG=old DOOR=old; head -c "$([[ $c == full ]] && echo 550000000 || echo 200000000)" /dev/urandom > $L/mnt/maple/docs/k.bin; run b0 >/dev/null; day; run b1 >/dev/null; day
+        head -c 350000000 /dev/urandom > $L/mnt/maple/docs/big.bin; echo "share:docs 300000000" > $L/door.cut; run cut >/dev/null; day; ENG=$e DOOR=$d
+        say "$c ($ENG/$DOOR): receiver [$(rsn docs)] used $(zfs get -Hp -o value used "$RP/$ID"), token $(zfs get -H -o value receive_resume_token "$ds" | cut -c1-12), sender [$(ssn docs)]"
+        n=$(last "$(ssn docs)"); rm -f $L/mnt/maple/docs/big.bin
+        case $c in
+            renamed) zfs rename "$SP/maple/docs@uso-backup-$n" "$SP/maple/docs@by-hand" ;;
+            gone) sdel docs "$n" ;;
+            alone|moved|full) zfs destroy "$SP/maple/docs#uso-partner-$ID"; sdel docs $(ssn docs) >/dev/null; [[ $c == moved ]] && zfs rename "$SP/maple" "$SP/oak" ;;
+            base) zfs destroy "$SP/maple/docs#uso-partner-$ID"; for i in $(ssn docs); do [[ $i == "$n" ]] || sdel docs "$i"; done ;;
+        esac
+        for i in 1 2; do run n$i | dg | cut -c1-300; grep -E 'interrupted transfer' "$DATA/logs/latest.log" | sed 's/^/   log: /' | cut -c1-200; day; done
+        echo "   token now: $(zfs get -H -o value receive_resume_token "$ds" | cut -c1-12)"; finds; doorlog; teardown >/dev/null
+    done
+}
 # a VM's dataset as the copy (unit vm:labvm: a vdisk file in a dataset of its own, changed in place), sent by hand
 # through the door - the door and her deletion are the same code for every unit. (A zvol is no unit: the door's first
 # receive sets mountpoint=legacy, which zfs refuses for a volume - tried 2026-12-14.)
@@ -455,4 +502,4 @@ hers() {
     say "the door's log"
     grep -E 'put back|aside|base_not|copy_changed|aborted|refused' $L/office/data/partner/door.log | cut -c1-230 | sed 's/^/   /'
 }
-case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|hdel|asides|her|hers|more|gate|quota|room|vol|two|doorlog|pairs) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | hers | more | gate | quota | vol | two | teardown   (ENG=old|new DOOR=old|new)"; exit 2 ;; esac
+case "$cmd" in setup|run|show|teardown|door|as_office|settings|clock|day|matrix|rsn|ssn|rdel|sdel|hdel|asides|her|hers|more|gate|quota|room|sizes|broken|vol|two|doorlog|pairs) "$cmd" "$@" ;; *) echo "setup | run [label] | show | door <words> | as_office <php> | settings <ret> | clock <when> | day [n] | matrix | hers | more | gate | quota | room | sizes | broken | vol | two | teardown   (ENG=old|was|new DOOR=old|was|new)"; exit 2 ;; esac
