@@ -266,7 +266,7 @@ function targetMarkerHere(string $mount): ?array
         fn ($v) => is_string($v) && preg_match('/^[0-9a-f]{16}$/D', $v))));
     return ['v' => 1, 'id' => $j['id'], 'mode' => $j['mode'], 'server_id' => $j['server_id'], 'server_name' => $text($j['server_name'] ?? null),
             'created' => $text($j['created'] ?? null), 'repo' => $repo, 'folder' => $folder, 'disk_id' => $hex($j['disk_id'] ?? null), 'token' => $hex($j['token'] ?? null),
-            'heir_of' => array_slice($heirs, 0, 16)];
+            'heir_of' => array_slice($heirs, -16)];            // the last ones: whoever was replaced last
 }
 
 /** This server's folder on an unencrypted disk: its name, made one safe name (TARGET_FOLDER_RE) - never the repository's folder */
@@ -318,7 +318,7 @@ function targetMarkerWrite(string $id, string $mount, ?string $repo = null, arra
         }
         $heirs = array_values(array_diff(array_filter($heirs ?? ($same ? $old['heir_of'] : []), fn ($v) => is_string($v) && preg_match('/^[0-9a-f]{16}$/D', $v)), [$sid]));
         if ($heirs) {
-            $m['heir_of'] = array_slice($heirs, 0, 16);
+            $m['heir_of'] = array_slice($heirs, -16);
         }
     }
     targetApart($mount, function () use ($mount, $m): void {

@@ -689,7 +689,11 @@ function rsfConnect(array $r): array
     $id = (string) $marker['id'];
     $own = backupReadTargets($GLOBALS['rs']['targets_file'] ?? null)[$id] ?? null;
     if ($own !== null) {
-        throw new Problem(strcasecmp((string) ($own['fs_uuid'] ?? ''), $uuid) === 0 && $disk['whose'] === 'mine' ? 'restore_target_own' : 'restore_files_twin', ['name' => $disk['label']]);
+        if (strcasecmp((string) ($own['fs_uuid'] ?? ''), $uuid) !== 0) {
+            throw new Problem('restore_files_twin', ['name' => $disk['label']]);
+        }
+        // this server's very disk: its own - or another server took it over since (the marker names that one)
+        throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
     }
     if (isset(rsfConnections()[$id]) || isset(rstRead()['connections'][$id])) {
         throw new Problem('restore_target_connected', ['name' => $disk['label']]);
@@ -1278,8 +1282,9 @@ function rsfDoPlace(array &$j, array $s): array
  * written): `replace` - this server replaces the one that wrote it: its folder goes on, and the old server's id goes into
  * the marker as `heir_of` (only that makes its states this server's: counted, thinned out by the retention) -, or `beside` -
  * another server: a folder of its own beside the old one, whose states are never this server's and never deleted by its
- * runs. Then targets.ini (its bytes kept for the way back), then the marker rewritten with this server's id: the old
- * server's runs refuse the disk from then on. His read-only connection of it goes. Nothing is copied, nothing deleted.
+ * runs (one that is there and not empty is somebody's: the name with this server's id; that one taken too: refused). Then
+ * targets.ini (its bytes kept for the way back), then the marker rewritten with this server's id: the old server's runs refuse
+ * the disk from then on. His read-only connection of it goes. Nothing is copied, nothing deleted.
  */
 function rsfAdopt(array $r): array
 {
@@ -1306,7 +1311,10 @@ function rsfAdopt(array $r): array
     $targets = backupReadTargets($file);
     $have = $targets[$id] ?? null;
     if ($have !== null) {
-        throw new Problem($have['ok'] && strcasecmp((string) ($have['fs_uuid'] ?? ''), $uuid) === 0 && $disk['whose'] === 'mine' ? 'restore_target_own' : 'target_adopt_id_taken');
+        if (!$have['ok'] || strcasecmp((string) ($have['fs_uuid'] ?? ''), $uuid) !== 0) {
+            throw new Problem('target_adopt_id_taken');
+        }
+        throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
     }
     if (count($targets) >= BACKUP_TARGETS_MAX) {
         throw new Problem('target_adopt_too_many', ['n' => BACKUP_TARGETS_MAX]);
@@ -1328,13 +1336,7 @@ function rsfAdopt(array $r): array
         throw new Problem('restore_target_busy', ['name' => $disk['label']]);
     }
     $old = (string) $marker['folder'];
-    $folder = $old;
-    if ($how === 'beside') {
-        $folder = targetFolderName(hostname());
-        if ($folder === $old) {
-            $folder = substr($folder, 0, 58) . '-' . substr($me, 0, 4);          // the same name proves nothing (Unraid's default is Tower): beside, never into it
-        }
-    }
+    $mine = targetFolderName(hostname());
     $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
     $mounted = false;
     try {
@@ -1349,16 +1351,25 @@ function rsfAdopt(array $r): array
         if (!targetMountSafe($mount, false, $ctx) || $now === null || $now['id'] !== $id || $now['mode'] !== 'files' || $now['folder'] !== $old || $now['server_id'] !== $marker['server_id']) {
             throw new Problem('target_adopt_no_marker');        // not the disk that was looked at, or not mounted as the office mounts one
         }
-        $there = targetApart($mount, function () use ($mount, $folder): bool {
+        // replaced: the old server's folder, a real one (or not made yet). Beside: never into a folder that holds something - the
+        // same name proves nothing (Unraid's default is Tower), not the old server's and not that of one before it
+        $folder = targetApart($mount, function () use ($mount, $how, $old, $mine, $me): string {
             clearstatcache();
             $top = @lstat($mount);
-            $st = @lstat("$mount/$folder");
-            return $st === false ? !file_exists("$mount/$folder") : $top !== false && ($st['mode'] & 0170000) === 0040000 && $st['dev'] === $top['dev'];
-        }, false);
-        if (!preg_match(TARGET_FOLDER_RE, $folder) || !$there) {
-            throw new Problem('restore_files_marker', ['name' => $disk['label']]);
+            foreach ($how === 'replace' ? [$old] : [$mine, substr($mine, 0, 58) . '-' . substr($me, 0, 4)] as $name) {
+                $st = @lstat("$mount/$name");
+                $real = $st !== false && $top !== false && ($st['mode'] & 0170000) === 0040000 && $st['dev'] === $top['dev'];
+                $free = $st === false || ($real && is_array($l = @scandir("$mount/$name")) && count($l) === 2);
+                if ($how === 'replace' ? $real || $st === false : $free && $name !== $old) {
+                    return $name;
+                }
+            }
+            return '';
+        }, fn () => throw new Problem('restore_files_silent', ['name' => $disk['label']]));
+        if (!preg_match(TARGET_FOLDER_RE, $folder)) {
+            throw new Problem($how === 'replace' ? 'restore_files_marker' : 'restore_files_beside_taken', ['name' => $disk['label'], 'folder' => $mine]);
         }
-        $heirs = $how === 'replace' ? array_values(array_unique(array_merge($now['heir_of'], [$now['server_id']]))) : [];
+        $heirs = $how === 'replace' ? array_merge(array_diff($now['heir_of'], [$now['server_id']]), [$now['server_id']]) : [];          // the one replaced last: last
         $ini = $file ?? backupTargetsFile();
         clearstatcache(true, $ini);
         $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
