@@ -144,13 +144,22 @@ function testUsbFilesRestoreOpen(): void
         rstIdleTick(hrtime(true) / 1e9 + RST_KEEP + 1);
         same('usb files open: in the agent kept open for the next click (no second mount), let go by the tick', [TARGET_MOUNT_OPTS . ',ro', ['mount ' . TARGET_MOUNT_OPTS . ',ro'], null],
             [$kept, $again, $w['mounted']()]);
-        // ... and at once when he is let go (nothing of his in the tests' data folder: nothing else starts)
+        // ... and at once when he is let go (what other tests of this worker left of his in the tests' data folder lies aside meanwhile: nothing else starts)
+        $others = [];
+        foreach (letGoDataPaths('restore') as $n => $x) {
+            if (rename($x, "$tmp/others-$n")) {
+                $others["$tmp/others-$n"] = $x;
+            }
+        }
         rsfHold(UF_ID);
         rsfReleaseAll();
         $kept = $w['mounted']();
         $w['log']();
         $own = letGoDataPaths('restore');
         $said = $own === [] ? (desks()['restore']['letgo']['clear'])() : [];
+        foreach ($others as $from => $x) {
+            rename($from, $x);
+        }
         same('usb files open: his let-go lets a disk kept for the next click go at once - unmounted, its lock free', [[], TARGET_MOUNT_OPTS . ',ro', [], null, ['umount'], true],
             [$own, $kept, $said, $w['mounted'](), $w['log'](), is_resource($h = targetBusyTake(UF_ID, $ctx)) && (targetBusyFree($h) ?? true)]);
         unset($GLOBALS['rs']['target_keep'], $GLOBALS['rs']['target_backup_runs']);
