@@ -1,10 +1,13 @@
 #!/bin/bash
 ###############################################################################
 # unraid-backup - backup.sh                     Version 2.87.5 - 2026-12-14
-#   2.87.5 Partners (pu_send): the base of an incremental send is the partner's newest snapshot - here by name (and guid, where
-#        its door says it), else the bookmark of the last one sent when it is that very one, else the snapshot goes whole.
-#        Up to 2.87.4 the newest both had: once the last one sent was gone here while an older one stayed on both sides,
-#        every run sent from the older one and the partner could not receive it (recv_failed)
+#   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
+#        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
+#        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the
+#        bookmark of the last one sent is the base when it is that very one; up to 2.87.4 every such run sent from the
+#        older one and the partner could not receive it (recv_failed). Without such a bookmark the common one is offered
+#        all the same, and when the partner's copy can't take it (base_not_newest from a door that looks first; from an
+#        older one zfs's «modified since most recent snapshot») the same snapshot goes whole in that run
 #   2.87.4 A new server (lib/parts.sh parts_net): a source far smaller or empty while the state before isn't one of this server's
 #        (the old server's, its sources going on under the same names, or from before this server's records - history.jsonl)
 #        is said in words of its own (source_shrank_other, source_empty_other). The drift check without a mapping of the
@@ -3808,12 +3811,13 @@ pool_room_check() {
 # first, then the shares and VMs by size, the smallest first (ZFS's referenced: what zfs send moves - a sparse vdisk's
 # holes are no blocks) - each as this run's snapshot of its dataset through the partner's door:
 #   resume <unit>  a transfer an array stop or a lost link interrupted continues first (zfs send -t <token>)
-#   list <unit>    what the partner holds -> its newest uso-backup-* = the base of an incremental send (2.87.5; before:
-#                  the newest both have); gone here (the retention, a deletion) but bookmarked (<dataset>#uso-partner-<id>,
-#                  the last one sent, the same guid) -> -i <bookmark>; neither -> a full send (the status: "from": null)
+#   list <unit>    what the partner holds -> the newest uso-backup-* both have = the base of an incremental send; the
+#                  partner has a newer one that is gone here (the retention, a deletion) but bookmarked
+#                  (<dataset>#uso-partner-<id>, the last one sent, the same guid) -> -i <bookmark> (2.87.5: also while an
+#                  older one both have is still here); nothing in common -> a full send (the status: "from": null)
 #   recv <unit> <snap> [<from>]  zfs send -L -c [-i <base>] <ds>@<snap> | mbuffer | pv | ssh - the door answers one JSON
 #                  line on stderr before it reads (admitted or refused: refused_window, refused_quota, refused_asleep,
-#                  need_full -> a full send, ...) and one after (bytes, seconds, or recv_failed)
+#                  need_full or base_not_newest -> a full send, ...) and one after (bytes, seconds, or recv_failed)
 # then the bookmark moves to the snapshot sent. A partner that doesn't answer: every unit skipped (unreachable) and,
 # like everything that did not arrive, a warning in this very run (2.46, partner_missed - no nights of grace). The array stop
 # ends the phase like Kopia's (partner_stop: SIGTERM to the pipe; the receiver's zfs recv -s keeps a resume token):
@@ -3900,7 +3904,7 @@ partner_bookmark() {
 # ordered stream (zfs send | mbuffer | pv | ssh into the door's zfs recv -s), its own resume token, its own chain; never
 # one dataset twice. The pipes run in the background, everything else - the asks, the results, the bookmarks, the
 # warnings, status.json - in the run itself, one after another.
-declare -A SL_PID=() SL_ID=() SL_U=() SL_DS=() SL_SNAP=() SL_FROM=() SL_TOKEN=() SL_T0=() SL_EST=() SL_BYTES=() SL_STAGE=() SL_ADM=()
+declare -A SL_PID=() SL_ID=() SL_U=() SL_DS=() SL_SNAP=() SL_FROM=() SL_TOKEN=() SL_T0=() SL_EST=() SL_BYTES=() SL_STAGE=() SL_ADM=() SL_TRY=()
 
 # slot_free: the lowest slot number not in use
 slot_free() { local k=0; while [[ -n "${SL_PID[$k]:-}${SL_U[$k]:-}" ]]; do k=$(( k + 1 )); done; printf '%s' "$k"; }
@@ -3978,7 +3982,7 @@ ps_start() {
     fi
     t0="$(date +%s)"
     SL_ID[$k]="$id"; SL_U[$k]="$u"; SL_DS[$k]="$ds"; SL_SNAP[$k]="$snap"; SL_FROM[$k]="$from"; SL_TOKEN[$k]="$token"
-    SL_T0[$k]="$t0"; SL_BYTES[$k]=0; SL_ADM[$k]=""
+    SL_T0[$k]="$t0"; SL_BYTES[$k]=0; SL_ADM[$k]=""; SL_TRY[$k]=""
     # four stages, always: zfs send | mbuffer (or cat) | pv (or cat) | ssh - their exit codes into rc; the subshell in
     # the background (the run looks at the array and the other transfers meanwhile) - partner_stop ends its whole tree
     (
@@ -4050,6 +4054,9 @@ ps_end() {
         why="$(partner_why_ok "$(jq -r '.why // ""' <<<"$d1" 2>/dev/null)")"; PS_WHY="$why"
         case "$why" in
             need_full) log "    $name has no base for it (need_full) - sending it whole"; return 2 ;;
+            # 2.87.5: its copy was changed since the snapshot this one builds on (a door that lists guids looks before it
+            # reads a byte) - the same as no base: whole (the door puts the copy aside, never destroys it)
+            base_not_newest) if [[ -n "${SL_FROM[$k]:-}" ]]; then log "    $name's copy can't take it from ${SL_FROM[$k]} (base_not_newest) - sending it whole"; return 2; fi ;;
             # 2.78: a full quota - what of it the door's earlier copies hold (a door since 2026-10-28 says aside_bytes)
             refused_quota) b="$(jq -r '.aside_bytes // empty' <<<"$d1" 2>/dev/null)"; is_uint "$b" && PARTNER_ASIDE[$id]="$b"
                 log "    $name: not now ($why)"; return 3 ;;
@@ -4072,6 +4079,10 @@ ps_end() {
     if [[ "$ok2" == "false" ]]; then
         why="$(partner_why_ok "$(jq -r '.why // "recv_failed"' <<<"$d2" 2>/dev/null)")"
         detail="$(jq -r '.detail // ""' <<<"$d2" 2>/dev/null | tr -d '\000-\037' | head -c 300)"
+        # 2.87.5: the same, said by zfs at an older door (pu_send's step 3, SL_TRY): nothing was received
+        if [[ -n "${SL_TRY[$k]:-}" && "$why" == "recv_failed" && "$detail" == *"modified"*"most recent snapshot"* ]]; then
+            PS_WHY="need_full"; log "    $name's copy can't take it from ${SL_FROM[$k]} (changed there since) - sending it whole"; return 2
+        fi
         PS_WHY="$why"; partner_fail "$id" "$u" "$why" "$name could not receive it ($why${detail:+: $detail})"; return 1
     fi
     if [[ "$send_rc" != 0 ]]; then PS_WHY="send_failed"; partner_fail "$id" "$u" send_failed "zfs send ended with exit code $send_rc"; return 1; fi
@@ -4083,7 +4094,7 @@ ps_end() {
 # slot_clear <slot>: the slot free again
 slot_clear() {
     local k="$1"
-    unset "SL_PID[$k]" "SL_ID[$k]" "SL_U[$k]" "SL_DS[$k]" "SL_SNAP[$k]" "SL_FROM[$k]" "SL_TOKEN[$k]" "SL_T0[$k]" "SL_EST[$k]" "SL_BYTES[$k]" "SL_STAGE[$k]" "SL_ADM[$k]"
+    unset "SL_PID[$k]" "SL_ID[$k]" "SL_U[$k]" "SL_DS[$k]" "SL_SNAP[$k]" "SL_FROM[$k]" "SL_TOKEN[$k]" "SL_T0[$k]" "SL_EST[$k]" "SL_BYTES[$k]" "SL_STAGE[$k]" "SL_ADM[$k]" "SL_TRY[$k]"
     partner_cur_set
 }
 
@@ -4115,15 +4126,24 @@ pu_begin() {
 
 # pu_send <slot> <id> <unit> <dataset>: what the partner holds of it - the base of an incremental send - and this run's
 # snapshot on its way (whole, should the partner have no base for it)
-# 2.87.5: the base is the partner's NEWEST snapshot (ZFS takes an incremental stream only onto the receiver's most recent
-# one) - that snapshot here (by name, and by guid where the door says it), else the bookmark when it is that very one
-# (by guid; a door that says none: by the name partner-sent.json recorded), else whole. Up to 2.87.4 «the newest both
-# have»: with the last one sent gone here (deleted by hand, or the retention while an older weekly stayed) every run sent
-# from an older one the partner had something newer than - recv_failed, night after night
+# The base (2.87.5), from the door's list as it stands (never sorted here: a new door lists in the order the snapshots
+# came into being there, and a receive keeps the sender's creation time - a clock once wrong here would turn it round)
+# and our own snapshots in their own order (createtxg):
+#   1. the newest of ours the partner has too (the same name, and the same guid where its door says it) - as up to 2.87.4;
+#   2. but the partner has one AFTER it that is not here (the last one sent, gone here: the retention while an older
+#      weekly stayed, a deletion): the bookmark of the last one sent when it is that very one (by guid; a door that
+#      says none: by the name partner-sent.json recorded) - up to 2.87.4 the older common one was sent from, and the
+#      partner's copy, changed since by the newer one, could not take it: recv_failed, run after run;
+#   3. no such bookmark: the newest both have is offered all the same - ZFS takes an incremental stream onto any
+#      snapshot the copy has not changed since (the last transfer brought no change). A door that lists guids looks
+#      before it reads a byte (base_not_newest), an older one lets zfs say it at the stream's first block (recv_failed,
+#      «... has been modified since most recent snapshot», SL_TRY) - either way the same snapshot then goes whole in
+#      this run (ps_end returns 2, as after need_full);
+#   4. nothing in common: whole.
 pu_send() {
-    local k="$1" id="$2" u="$3" ds="$4" name from="" base="" r recorded s g rn="" rg="" bm here=0
-    local -a ours=()
-    local -A have=()
+    local k="$1" id="$2" u="$3" ds="$4" name from="" base="" r recorded s g i bm common="" last="" lg="" past=0 guids=0 try=""
+    local -a ours=() ln=() lgs=()
+    local -A have=() here=() og=()
     name="$(partner_name "$id")"
     PS_UNIT="$u"
     partner_ask "$id" list "$u"; r=$?
@@ -4134,35 +4154,59 @@ pu_send() {
         log "    $name: no list of $u ($(partner_why_ok "$(jq -r '.why // ""' <<<"$PA_JSON" 2>/dev/null)")) - nothing in common"
         PA_JSON=""
     fi
-    # oldest first, as the door lists them (by their creation where every entry says it): the last one is its newest
-    while IFS=$'\t' read -r s g; do [[ "$s" =~ $UB_PARTNER_SNAP_RE ]] && { have[$s]=1; rn="$s"; rg="$g"; }; done < <(jq -r '(.snaps // .snapshots // [])
-        | (if all(.[]; type == "object" and (.creation | type) == "number") then sort_by(.creation) else . end) | .[]
+    while IFS=$'\t' read -r s g; do
+        if [[ "$s" =~ $UB_PARTNER_SNAP_RE ]]; then
+            if [[ "$g" =~ ^[0-9]{1,20}$ ]]; then guids=1; else g=""; fi
+            have[$s]="${g:--}"; ln+=( "$s" ); lgs+=( "$g" )
+        fi
+    done < <(jq -r '(.snaps // .snapshots // [])[]
         | [((if type == "object" then (.name // "") else . end) | tostring | sub("^.*@"; "")),
            (if type == "object" then ((.guid // "") | tostring) else "" end)] | @tsv' <<<"$PA_JSON" 2>/dev/null)
-    [[ "$rg" =~ ^[0-9]{1,20}$ ]] || rg=""
     if [[ -n "${have[$SNAP_NAME]:-}" ]]; then
         log "  $u -> $name: $SNAP_NAME is there already"
         ST_PARTNER_DONE+=( "$id|$u|$SNAP_NAME|$SNAP_NAME|0|0|0" ); partner_bookmark "$id" "$ds" "$SNAP_NAME"; status_write; return 0
     fi
-    if [[ -n "$rn" ]]; then
-        mapfile -t ours < <(zfs list -H -o name -t snapshot -s createtxg -d 1 "$ds" 2>/dev/null | sed -n "s|^$(printf '%s' "$ds" | sed 's/[]\/$*.^[]/\\&/g')@||p")
-        for s in "${ours[@]}"; do [[ "$s" == "$rn" ]] && here=1; done
-        bm="$ds#$UB_PARTNER_BOOKMARK$id"
-        if (( here )) && { [[ -z "$rg" ]] || [[ "$(zfs get -H -p -o value guid "$ds@$rn" 2>/dev/null)" == "$rg" ]]; }; then
-            from="$rn"; base="$ds@$rn"
-        elif zfs list -H -o name -t bookmark "$bm" >/dev/null 2>&1; then
-            # gone here (the retention, a deletion), but the bookmark of the last one sent is that very snapshot
-            if [[ -n "$rg" ]]; then
-                [[ "$(zfs get -H -p -o value guid "$bm" 2>/dev/null)" == "$rg" ]] && { from="$rn"; base="$bm"; }
-            else
-                recorded="$(partner_state_get partner-sent.json ".[\"$id\"][\"$u\"].snap")"
-                [[ -n "$recorded" && "$recorded" == "$rn" ]] && { from="$rn"; base="$bm"; }
+    if (( ${#ln[@]} )); then
+        while IFS=$'\t' read -r s g; do
+            if [[ "$s" == "$ds@"* ]]; then s="${s#"$ds@"}"; ours+=( "$s" ); here[$s]=1; og[$s]="$g"; fi
+        done < <(zfs list -H -p -o name,guid -t snapshot -s createtxg -d 1 "$ds" 2>/dev/null)
+        # 1. the newest of ours they have too
+        for s in "${ours[@]}"; do
+            if [[ "$s" =~ $UB_PARTNER_SNAP_RE && "$s" != "$SNAP_NAME" && -n "${have[$s]:-}" ]] \
+               && [[ "${have[$s]}" == "-" || "${have[$s]}" == "${og[$s]}" ]]; then common="$s"; fi
+        done
+        # 2. one of theirs after it (with nothing in common: any of theirs) that is not here - the last such is their newest
+        for i in "${!ln[@]}"; do
+            s="${ln[$i]}"
+            if [[ -n "$common" && "$s" == "$common" ]]; then past=1; last=""; lg=""; continue; fi
+            if [[ -n "${here[$s]:-}" ]] && [[ -z "${lgs[$i]}" || "${lgs[$i]}" == "${og[$s]}" ]]; then continue; fi
+            if (( past )) || [[ -z "$common" ]]; then last="$s"; lg="${lgs[$i]}"; fi
+        done
+        if [[ -z "$last" ]]; then
+            if [[ -n "$common" ]]; then from="$common"; base="$ds@$common"; fi
+        else
+            bm="$ds#$UB_PARTNER_BOOKMARK$id"
+            if zfs list -H -o name -t bookmark "$bm" >/dev/null 2>&1; then
+                if [[ -n "$lg" ]]; then
+                    if [[ "$(zfs get -H -p -o value guid "$bm" 2>/dev/null)" == "$lg" ]]; then from="$last"; base="$bm"; fi
+                elif (( ! guids )); then
+                    recorded="$(partner_state_get partner-sent.json ".[\"$id\"][\"$u\"].snap")"
+                    if [[ -n "$recorded" && "$recorded" == "$last" ]]; then from="$last"; base="$bm"; fi
+                fi
+            fi
+            if [[ -z "$base" && -n "$common" ]]; then
+                # 3. offered all the same: its copy takes it when nothing changed there since
+                from="$common"; base="$ds@$common"
+                (( guids )) || try=1
+                log "    $name has $last of $u, which is not here, and the bookmark isn't that one - trying from $common, the newest both have"
+            elif [[ -z "$base" ]]; then
+                log "    $name's newest of $u is $last - not here, and the bookmark isn't that one: nothing to build on"
             fi
         fi
-        [[ -n "$base" ]] || log "    $name's newest of $u is $rn - not here any more, and the bookmark isn't that one: nothing to build on"
     fi
     SL_STAGE[$k]="send"
     ps_start "$k" "$id" "$u" "$ds" "$SNAP_NAME" "$from" "$base"
+    SL_TRY[$k]="$try"
 }
 
 # pu_after <slot> <rc>: a transfer in the slot ended with <rc> (ps_end) - the unit's next step: the resumed one done, now
@@ -4342,7 +4386,8 @@ partner_why_text() {
         not_snapshotted) echo "no snapshot" ;; array_stopping) echo "array stop" ;; signal) echo "run stopped" ;;
         recv_failed) echo "receive failed" ;; send_failed) echo "send failed" ;; link_lost) echo "link lost" ;;
         no_answer) echo "no answer" ;; need_full) echo "no common snapshot" ;; refused) echo "refused" ;;
-        base_not_newest) echo "sent from a snapshot that isn't its newest" ;; copy_changed) echo "its copy was changed there" ;;
+        base_not_newest) echo "its copy there changed since the snapshot sent from" ;; copy_changed) echo "its copy was changed there" ;;
+        copy_bookmark) echo "a ZFS bookmark on its copy there is in the way" ;;
         *) echo "$1" ;;
     esac
 }
@@ -4383,6 +4428,7 @@ partner_missed_hint() {
         not_agreed)     echo " - an older office there keeps only what its Team Lead agreed to; update it there" ;;
         link_lost)      echo " - the next run continues it" ;;
         copy_changed)   echo " - its door's log says what; there the copy can be let go and sent anew" ;;
+        copy_bookmark)  echo " - its door's log names it; once it is destroyed there, the next run goes on" ;;
         *)              echo "" ;;
     esac
 }

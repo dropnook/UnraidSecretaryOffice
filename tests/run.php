@@ -15806,7 +15806,8 @@ case "$1" in
     if [[ "$*" == *'-t filesystem'* ]]; then cat "$FAKE/zfs.txt"
     elif [[ "$*" == *'-t bookmark'* ]]; then grep -qxF -- "${@: -1}" "$FAKE/bookmarks.txt" 2>/dev/null && echo "${@: -1}" || exit 1
     elif [[ "$*" == *'-t snapshot'* ]]; then
-      if [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"; else cat "$FAKE/snaps.txt"; fi
+      if [[ "$*" == *'-o name,guid'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt" | sed "s/\$/\t$(cat "$FAKE/guid.here" 2>/dev/null || echo 1)/"     # 2.87.5: each with its guid
+      elif [[ "$*" == *'-d 1'* ]]; then grep "^${@: -1}@" "$FAKE/snaps.txt"; else cat "$FAKE/snaps.txt"; fi
     fi ;;
   snapshot) shift; printf '%s\n' "$@" >>"$FAKE/snaps.txt"; ev "zfs snapshot" ;;
   bookmark) echo "$3" >>"$FAKE/bookmarks.txt"; ev "zfs bookmark $2 $3" ;;
@@ -15873,6 +15874,7 @@ case "$verb" in
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
+        elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
         elif [[ -s "$FAKE/recv/$u" && -s "$FAKE/guid.door" ]]; then jq -c -Rn --arg g "$(cat "$FAKE/guid.door")" '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3, guid: $g}]}' <"$FAKE/recv/$u"
         elif [[ -s "$FAKE/recv/$u" ]]; then jq -c -Rn '{ok: true, snaps: [inputs | select(length > 0) | {name: ., used: 1, referenced: 2, creation: 3}]}' <"$FAKE/recv/$u"
         else echo '{"ok":true,"snaps":[]}'; fi ;;
@@ -15882,6 +15884,15 @@ case "$verb" in
     if [[ -s "$FAKE/badunit" ]] && grep -qxF -- "$unit" "$FAKE/badunit"; then echo '{"ok":false,"why":"bad_unit"}' >&2; exit 1; fi
     if [[ -n "$from" && "$from" != -t ]] && { [[ -e "$FAKE/needfull" ]] || ! grep -qxF -- "$from" "$FAKE/recv/$u" 2>/dev/null; }; then
       echo '{"ok":false,"why":"need_full"}' >&2; exit 1
+    fi
+    # 2.87.5: the copy was changed since <from> - a door that looks before it reads (door.notnewest), an older one
+    # that lets zfs say it at the stream's first block (door.modified; door.otherfail: another failure of zfs)
+    if [[ -n "$from" && "$from" != -t && -e "$FAKE/door.notnewest" ]]; then echo '{"ok":false,"why":"base_not_newest"}' >&2; exit 1; fi
+    if [[ -n "$from" && "$from" != -t ]] && [[ -e "$FAKE/door.modified" || -e "$FAKE/door.otherfail" ]]; then
+      echo '{"ok":true}' >&2; cat >/dev/null
+      if [[ -e "$FAKE/door.modified" ]]; then printf '%s\n' '{"ok":false,"why":"recv_failed","detail":"cannot receive incremental stream: destination tank/x has been modified\nsince most recent snapshot","resumable":false}' >&2
+      else echo '{"ok":false,"why":"recv_failed","detail":"cannot receive incremental stream: checksum mismatch","resumable":false}' >&2; fi
+      exit 1
     fi
     # 2.73: a door that takes one at a time although it said more ($FAKE/door.one): busy while another goes
     mkdir -p "$FAKE/recvact"
@@ -16024,9 +16035,9 @@ SH);
     $d = $byUnit($status()['partner']['done'] ?? []);
     same('partner phase: done - from the snapshot both had, from the bookmark\'s snapshot, whole', [$old1, $old2, null], [$d['share:appdata']['from'] ?? null, $d['share:docs']['from'] ?? null, $v($d['place'] ?? null, 'from')]);
 
-    // --- 2.87.5: the base is the partner's NEWEST snapshot. An older one both have is never taken (ZFS receives an incremental
-    // stream only onto the receiver's most recent snapshot: up to 2.87.4 such a run failed, recv_failed, every time): the
-    // newest gone here - the bookmark when it is that one (the name partner-sent.json recorded), else whole
+    // --- 2.87.5: the base. The newest of ours the partner has too, as before - but when the partner has one after it
+    // that is not here (up to 2.87.4 such a run sent from the older one and failed, recv_failed, every time): the
+    // bookmark when it is that very one, else the common one offered all the same and whole when the copy can't take it
     $settings();
     file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old2, 'dataset' => 'maple/docs', 'time' => 1],
         'vm:vm1' => ['snap' => $old1, 'dataset' => 'maple/domains/vm1', 'time' => 1]]]));
@@ -16035,13 +16046,36 @@ SH);
     [$rc, $out] = $run();
     $n = $names();
     $recv = fn (string $u) => array_values(preg_grep('/^ssh recv ' . preg_quote($u, '/') . ' /', $names()));
-    same('partner phase 2.87.5: the partner\'s newest isn\'t here, an older one both have is - never from the older one: whole (no bookmark)',
-        ["ssh recv share:appdata $snap"], $recv('share:appdata'), json_encode($n) . $out);
-    same('partner phase 2.87.5: … the bookmark is the partner\'s newest (the name recorded): from the bookmark',
+    same('partner phase 2.87.5: the partner has a newer one that isn\'t here, no bookmark - the newest both have is offered (its copy takes it when nothing changed since)',
+        ["ssh recv share:appdata $snap $old1"], $recv('share:appdata'), json_encode($n) . $out);
+    same('partner phase 2.87.5: … the bookmark is that newer one (the name recorded): from the bookmark',
         [["ssh recv share:docs $snap $old2"], true], [$recv('share:docs'), in_array("zfs send -L -c -i maple/docs#uso-partner-$id maple/docs@$snap", $n, true)], json_encode($n));
-    same('partner phase 2.87.5: … a bookmark of an older one sent (the record names another than the partner\'s newest): whole',
-        ["ssh recv vm:vm1 $snap"], $recv('vm:vm1'), json_encode($n));
-    check('partner phase 2.87.5: … the log says why nothing was to build on', str_contains($log(), "vault's newest of share:appdata is $old2 - not here any more"), $log());
+    same('partner phase 2.87.5: … a bookmark of an older one sent (the record names another): never used for the newer one - the newest both have',
+        [["ssh recv vm:vm1 $snap $old1"], true], [$recv('vm:vm1'), in_array("zfs send -L -c -i maple/domains/vm1@$old1 maple/domains/vm1@$snap", $n, true)], json_encode($n));
+    check('partner phase 2.87.5: … the log says what was tried and why', str_contains($log(), "vault has $old2 of share:appdata, which is not here, and the bookmark isn't that one - trying from $old1"), $log());
+    same('partner phase 2.87.5: … nothing failed', 0, $status()['partner_failed'] ?? null);
+
+    // an older door (no guids) whose copy can't take that: zfs there says so at the stream's first block - whole in the same run
+    $settings();
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    touch("$fake/door.modified");
+    $run();
+    same('partner phase 2.87.5: an older door, the copy changed since the common one («modified since most recent snapshot») - the same snapshot whole right after',
+        [["ssh recv share:appdata $snap $old1", "ssh recv share:appdata $snap"], null, 0],
+        [$recv('share:appdata'), $v($byUnit($status()['partner']['done'] ?? [])['share:appdata'] ?? null, 'from'), $status()['partner_failed'] ?? null], $log());
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    touch("$fake/door.otherfail");
+    $run();
+    same('partner phase 2.87.5: … any other failure of the receive stays a failure - never whole for it',
+        [["ssh recv share:appdata $snap $old1"], ['share:appdata' => 'recv_failed']],
+        [$recv('share:appdata'), array_column($status()['partner']['failed'] ?? [], 'why', 'unit')], $log());
+    // the ordinary case - nothing of theirs after the common one - with the same words from zfs: as up to 2.87.4, failed (never whole on its own)
+    $night(['share:appdata' => [$old1]], ["maple/appdata@$old1"]);
+    touch("$fake/door.modified");
+    $run();
+    same('partner phase 2.87.5: the partner\'s newest is here and its copy can\'t take it (an older door) - failed as before, nothing sent whole',
+        [["ssh recv share:appdata $snap $old1"], ['share:appdata' => 'recv_failed']], [$recv('share:appdata'), array_column($status()['partner']['failed'] ?? [], 'why', 'unit')], $log());
+
     // a door that says each snapshot's guid: the same name with another guid is not the same snapshot - the bookmark by its guid
     $settings();
     file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old1, 'dataset' => 'maple/docs', 'time' => 1]]]));
@@ -16059,8 +16093,28 @@ SH);
     $n = $names();
     same('partner phase 2.87.5: … another guid under the same name, a bookmark of another snapshot: both whole',
         [["ssh recv share:appdata $snap"], ["ssh recv share:docs $snap"]], [$recv('share:appdata'), $recv('share:docs')], json_encode($n));
+    // such a door looks at the base before it reads a byte: base_not_newest is «no base» - whole in the same run
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1"]);
+    file_put_contents("$fake/guid.door", '4711');
+    file_put_contents("$fake/guid.here", "4711\n");
+    touch("$fake/door.notnewest");
+    $run();
+    same('partner phase 2.87.5: base_not_newest from the door - the same snapshot whole right after, nothing failed',
+        [["ssh recv share:appdata $snap $old1", "ssh recv share:appdata $snap"], null, 0],
+        [$recv('share:appdata'), $v($byUnit($status()['partner']['done'] ?? [])['share:appdata'] ?? null, 'from'), $status()['partner_failed'] ?? null], $log());
     @unlink("$fake/guid.door");
     @unlink("$fake/guid.here");
+
+    // the door's list is never sorted here (the second reader's F2): a snapshot made while this server's clock was ahead
+    // keeps that creation time at the partner - sorted by it, the «last» was one both have while the partner's newest
+    // was another: recv_failed (an older door), base_not_newest (a new one), run after run. Our own order decides
+    $settings();
+    $night(['share:appdata' => [$old1, $old2]], ["maple/appdata@$old1", "maple/appdata@$old2"]);
+    file_put_contents("$fake/door.list.share-appdata", json_encode(['ok' => true, 'unit' => 'share:appdata', 'snaps' => [
+        ['name' => $old1, 'used' => 1, 'referenced' => 2, 'creation' => 1900000000], ['name' => $old2, 'used' => 1, 'referenced' => 2, 'creation' => 1700000000]]]) . "\n");
+    $run();
+    same('partner phase 2.87.5: a creation time out of order in the door\'s list - from the newest of ours the partner has, by our own order',
+        ["ssh recv share:appdata $snap $old2"], $recv('share:appdata'), json_encode($names()));
 
     // --- need_full: the partner has no base for it - sent whole right after
     $settings();
@@ -17155,7 +17209,7 @@ function testBackupPartnerOffice(): void
     // every text the desk names for a partner's reason exists in English (the engine's codes)
     $en = json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/backup/lang/en.json'), true);
     $codes = ['unreachable', 'refused_quota', 'refused_window', 'refused_asleep', 'array_stopped', 'ended', 'no_key', 'no_ssh', 'snap_prefix', 'not_dataset', 'split', 'no_dataset',
-              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed'];
+              'children', 'name', 'not_snapshotted', 'array_stopping', 'signal', 'recv_failed', 'send_failed', 'link_lost', 'no_answer', 'need_full', 'refused', 'base_not_newest', 'copy_changed', 'copy_bookmark'];
     same('partner office: a short text for every reason the engine gives', [], array_values(array_filter($codes, fn ($c) => !isset($en["partner.why_short.$c"]))));
     same('partner office: a long text for every reason a unit can\'t travel', [], array_values(array_filter(['not_dataset', 'split', 'no_dataset', 'children', 'name'], fn ($c) => !isset($en["partner.why.$c"]))));
     $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh') . file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
