@@ -13,7 +13,10 @@ declare(strict_types=1);
  *     - names come from listing folders, never from a JSON; only real folders on the disk's own device; a state is a
  *       dated folder AND its record (a plain file of at most 1 MiB, in exactly the engine's shape, of the recorded server);
  *     - what goes onto the server from it goes as another server's word (rsForeignPath(): no device nodes, no set-uid
- *       bits, a VM's XML and compose files as from a partner), and every copy looks for links on its way once more.
+ *       bits, no file capabilities, a VM's XML and compose files as from a partner), and every copy looks for links on its
+ *       way once more;
+ *     - it may stop answering. A page's request reads it apart, with a limit (rsfRead()); a copy that could not read
+ *       everything asks the disk itself first, past the cache (rsfAnswers()): gone is «failed», not «a few files».
  *
  *   No Kopia, no container, no password. The same lock as every reader of a target (rstOpen(): the engine's busy lock
  *   shared), the same «kept open between clicks» and the same letting go: at the job's end, by the agent's tick, at
@@ -908,27 +911,25 @@ function rsfRecordNotes(array $rec, string $name, callable $below, bool $suspect
  * How rsync copies from a path that is another server's word: from a target's disk of plain files (every one of them, this
  * server's own too - it may have been lent or edited since, and its marker and records prove nothing about who wrote a
  * file) no device nodes, FIFOs or sockets, no set-uid bit and no set-gid bit of a FILE; the set-gid bit of FOLDERS stays
- * (a share's folders carry it on purpose, and on a folder it gives nobody anything). From a partner's copy as before.
- * What is left out is said: in the plan (`note.usb_plain`) and in the restore's log.
+ * (a share's folders carry it on purpose, and on a folder it gives nobody anything). From a partner's copy no s bit at all.
+ * From either never a file's capabilities (security.capability: a set-uid bit by another name) - with a filter for attributes
+ * rsync no longer leaves system.* out by itself (rsAclArgs()). What is left out is said: in the plan (`note.usb_plain`) and
+ * in the restore's log.
  *
  * @param list<string> $sources
  * @return list<string>
  */
 function rsfForeignOpts(array $sources): array
 {
-    foreach ($sources as $x) {
-        if (rsfUnder((string) $x) === null) {
-            return ['--no-D', '--chmod=ug-s'];
-        }
-    }
-    return $sources ? ['--no-D', '--chmod=u-s,Fg-s'] : ['--no-D', '--chmod=ug-s'];
+    $disk = $sources && !array_filter($sources, fn ($x) => rsfUnder((string) $x) === null);
+    return ['--no-D', $disk ? '--chmod=u-s,Fg-s' : '--chmod=ug-s', '--filter=-x security.capability', '--filter=-x system.*'];
 }
 
 /** … and its line in the restore's log, once per copy from such a disk */
 function rsfForeignSay(array $j, array $sources): void
 {
     if ($sources && !array_filter($sources, fn ($x) => rsfUnder((string) $x) === null)) {
-        rsLog((string) $j['id'], '  from a USB disk of plain files: device files, FIFOs and sockets are not copied; set-uid and set-gid bits of files are dropped (a folder keeps its set-gid bit)');
+        rsLog((string) $j['id'], '  from a USB disk of plain files: device files, FIFOs and sockets are not copied; set-uid and set-gid bits and capabilities of files are dropped (a folder keeps its set-gid bit)');
     }
 }
 
