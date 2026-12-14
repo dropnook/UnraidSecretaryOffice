@@ -501,7 +501,7 @@ function rsfScan(string $mount, string $folder, array $servers): array
                 'place' => (bool) ($states[0]['place'] ?? false), 'current' => null, 'unfinished' => $isUso && rsfRealDir("$uso/neu", $dev), 'unclear' => array_slice($unclear, 0, 50),
                 'parts' => array_slice($states[0]['parts'] ?? [], 0, 200),
                 'states' => array_map(fn ($s) => ['state' => $s['state'], 'seq' => $s['seq'], 'time' => $s['source_time'] ?: $s['finished'], 'finished' => $s['finished'], 'files' => $s['files'],
-                    'bytes' => $s['bytes'], 'missed' => count($s['missed']), 'live' => (bool) $s['live'], 'suspect' => $s['suspect'] && $s['seq'] > $conf, 'doubt' => false], $states)];
+                    'bytes' => $s['bytes'], 'missed' => count($s['missed']), 'live' => (bool) $s['live'], 'suspect' => $s['suspect'] && $s['seq'] > $conf, 'run' => $s['run']], $states)];
         }
     }
     return $out;
@@ -541,7 +541,8 @@ function rsfListUnits(mixed $units): array
                          'files' => $int('files'), 'bytes' => $int('bytes'), 'missed' => is_array($s['missed'] ?? null) ? count($s['missed']) : $int('missed'),
                          'live' => is_array($s['live'] ?? null) ? $s['live'] !== [] : ($s['live'] ?? null) === true,
                          // the engine: `open` = a loss nobody confirmed; his own look: said so already
-                         'suspect' => array_key_exists('open', $s) ? $s['open'] === true : ($s['suspect'] ?? null) === true, 'doubt' => ($s['doubt'] ?? null) === true];
+                         'suspect' => array_key_exists('open', $s) ? $s['open'] === true : ($s['suspect'] ?? null) === true, 'doubt' => ($s['doubt'] ?? null) === true,
+                         'run' => rsfCleanName($s['run'] ?? null) ? (string) $s['run'] : ''];
         }
         $out[] = ['dir' => $dir, 'kind' => RSF_KINDS[$p[0]], 'name' => rsfCleanName($u['name'] ?? null) ? mb_strcut((string) $u['name'], 0, 255) : ($p[1] ?? 'Flash'),
                   'place' => ($u['place'] ?? null) === true, 'current' => is_bool($u['current'] ?? null) ? $u['current'] : null,
@@ -554,7 +555,7 @@ function rsfListUnits(mixed $units): array
 /**
  * What is known of a disk with nothing mounted: {time, source: run|look, size, free, odd, cut, units}; null: nothing yet.
  * This server's own target: the engine's states.json when it speaks of this very disk and folder — or his own look, when
- * that is newer; a disk connected for restore: his own look.
+ * that is newer; a disk connected for restore: his own look. Which states are in doubt the disk itself can't say: rsfDoubt().
  */
 function rsfList(array $k): ?array
 {
@@ -573,12 +574,52 @@ function rsfList(array $k): ?array
     $look = $read(rsfListFile((string) $k['target']));
     $look = $look !== null && ($look['server_id'] ?? null) === $k['server_id'] ? $shape($look, 'look') : null;
     if ($k['ro']) {
-        return $look;
+        return $look === null ? null : rsfDoubt($k, $look, null);
     }
     $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
     $run = $read(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-{$k['tid']}/states.json");
     $run = $run === null ? null : $shape($run, 'run');
-    return $run !== null && ($look === null || $run['time'] >= $look['time']) ? $run : $look;
+    return $run !== null && ($look === null || $run['time'] >= $look['time']) ? rsfDoubt($k, $run, null) : ($look === null ? null : rsfDoubt($k, $look, $run));
+}
+
+/**
+ * The states of this server's own target whose run did not end cleanly (the disk may have lost something it confirmed): what
+ * the engine's last list says of the very same state ($run: that list, when $list is his own newer look), and what its
+ * session.json knows since - the runs it keeps as unclean, and one never closed while no backup runs (the server died). Of a
+ * disk only connected this server knows nothing more. `run` stays here: the list is for the page.
+ */
+function rsfDoubt(array $k, array $list, ?array $run): array
+{
+    $file = ($GLOBALS['rs']['target_ctx']['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-{$k['tid']}/session.json";
+    $s = $k['ro'] || is_link($file) ? null : readJson($file);
+    $runs = [];
+    if ($s !== null && ($s['v'] ?? null) === 1 && is_string($s['fs_uuid'] ?? null) && strcasecmp($s['fs_uuid'], (string) $k['usb']) === 0) {
+        $idle = !(($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null);
+        foreach (array_merge([$s], array_values(is_array($s['disks'] ?? null) ? $s['disks'] : [])) as $d) {       // each disk of the target (a clone has its own)
+            foreach (is_array($d) ? array_merge((array) ($d['unclean'] ?? []), $idle && ($d['open'] ?? null) !== false ? [$d['run'] ?? null] : []) : [] as $r) {
+                if (is_string($r) && $r !== '') {
+                    $runs[$r] = true;
+                }
+            }
+        }
+    }
+    $said = [];
+    foreach ($run['units'] ?? [] as $u) {
+        foreach ($u['states'] as $x) {
+            if ($x['doubt']) {
+                $said["{$u['dir']}|{$x['state']}|{$x['seq']}"] = true;
+            }
+        }
+    }
+    foreach ($list['units'] as &$u) {
+        foreach ($u['states'] as &$x) {
+            $x['doubt'] = $x['doubt'] || isset($runs[$x['run']]) || isset($said["{$u['dir']}|{$x['state']}|{$x['seq']}"]);
+            unset($x['run']);
+        }
+        unset($x);
+    }
+    unset($u);
+    return $list;
 }
 
 /**
