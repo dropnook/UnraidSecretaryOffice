@@ -607,7 +607,12 @@ function rsBrowse(array $r): array
             return $out;
         }
         $out['usb_notes'] = $usbNotes ?? [];
-        [$dirs, $link] = rsBrowseSources($mo['moment'], $from['root'], $rel, $ctx);
+        // looked into and listed in one go: a USB disk that falls silent is given up once (rsfRead()), anything else is read right here
+        $read = function () use ($mo, $from, $rel, &$ctx, $q, $offset): array {
+            [$dirs, $link] = rsBrowseSources($mo['moment'], $from['root'], $rel, $ctx);
+            return [$dirs, $link, $dirs ? rsBrowseList($dirs, $q, $offset) : []];
+        };
+        [$dirs, $link, $list] = isset($mo['moment']['usb']) ? rsfRead((string) $mo['moment']['parts']['kopia']['path'], $read) : $read();
         $out['link'] = $link;
         $out['here'] = (bool) $dirs;
         $times = array_column($dirs, 'time');
@@ -617,8 +622,12 @@ function rsBrowse(array $r): array
                 $m['id'] === $out['snap'] && $out['moments'][$i]['time'] = max($times);
             }
         }
-        return array_merge($out, $dirs ? rsBrowseList($dirs, $q, $offset) : []);
+        return array_merge($out, $list);
     } catch (Problem $p) {
+        if ($p->key === 'restore_files_silent') {
+            $out['usb_no'] = ['key' => $p->key, 'params' => $p->params];
+            return $out;
+        }
         if ($p->key !== 'restore_browse_own_dataset') {
             throw $p;
         }
@@ -827,10 +836,23 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
     // per item: where it lies in the moment (never through a link), whether something is there now
     $infos = [];
     $sleeping = $mo['asleep'];      // where it is read
+    $look = function (string $rel) use ($moment, $root, &$ctx): array {
+        [$src, $link] = rsBrowseSources($moment, $root, $rel, $ctx, true, 'plan');
+        return [$src, $link, $src && (is_link($src[0]['path']) || !is_dir($src[0]['path']))];
+    };
+    // on a USB disk all items looked at (and measured) in one go: one that falls silent is given up once (rsfRead())
+    $usb = !isset($moment['usb']) ? null : rsfRead((string) $moment['parts']['kopia']['path'], function () use ($items, $look): array {
+        $at = array_map($look, $items);
+        foreach ($at as $x) {
+            $x[0] && rsfSizeOf((string) $x[0][0]['path']);
+        }
+        return array_combine($items, $at);
+    });
     foreach ($items as $rel) {
         $own = null;
+        $file = false;
         try {
-            [$src, $link] = rsBrowseSources($moment, $root, $rel, $ctx, true, 'plan');
+            [$src, $link, $file] = $usb[$rel] ?? $look($rel);
         } catch (Problem $p) {
             if ($p->key !== 'restore_browse_own_dataset') {
                 throw $p;
@@ -840,7 +862,6 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
         $T = $user . substr("$root/$rel", strlen('/mnt/user'));
         clearstatcache(true, $T);
         $there = !$dark && (file_exists($T) || is_link($T));
-        $file = $src && (is_link($src[0]['path']) || !is_dir($src[0]['path']));
         $infos[$rel] = ['src' => $src, 'link' => $link, 'T' => $T, 'there' => $there, 'file' => $file,
                         'content' => $there && (!is_dir($T) || is_link($T) || rsDirHasEntries($T))];
         $plan['options']['items'][] = ['rel' => $rel, 'kind' => $file ? 'file' : 'dir', 'there' => $dark ? null : $infos[$rel]['content'], 'found' => (bool) $src];
@@ -933,6 +954,16 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
         array_push($paths, ...$src);
         $restored[] = $to;
         $targets[] = $it['T'];
+    }
+    if (isset($moment['usb'])) {
+        $below = $away = [];
+        foreach ($items as $rel) {
+            $below[] = $at = substr("$root/$rel", strlen('/mnt/user/'));
+            if ($mode === 'swap' && $infos[$rel]['there']) {
+                $away[$at] = rsBeside($infos[$rel]['T'], "aside-$stamp");
+            }
+        }
+        rsfUnitsNote($plan, $moment['usb'], $below, $user, $away);
     }
     $sizes = rsSizes();
     $plan['sizes'] = rsSizesNeed(array_values(array_unique($paths)), $sizes, [], false) + ['free' => $free, 'what' => 'files'];

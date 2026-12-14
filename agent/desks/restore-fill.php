@@ -153,9 +153,9 @@ function rsFromWhich(array $sources, string $rel): ?string
 /**
  * After exit 23 from a backup target: the files that are missing, by name — or null when that can't be said for sure (then
  * the copy failed, as from anywhere else). Every error rsync named must be one of reading; the source must still be there
- * (a disk pulled out reads like one bad file after the other); a half file is taken away (never in a fill, where a file of
- * that name is someone's); and the same copy as a dry run must find nothing else left to do, but another name (a hard link)
- * of a file that is missing.
+ * and its disk answer (one pulled out or gone offline reads like one bad file after the other: rsfAnswers()); a half file is
+ * taken away (never in a fill, where a file of that name is someone's); and the same copy as a dry run must find nothing else
+ * left to do, but another name (a hard link) of a file that is missing.
  *
  * @param list<string> $sources  as rsync got them, without the slash at the end
  * @return list<string>|null  paths below the sources, a folder with a slash at its end
@@ -170,6 +170,9 @@ function rsMissed(array &$j, int $i, array $opts, array $sources, string $to, in
     $r = rsMissedRead($log, $said, $sources, $odd);
     if ($r === null || (!$r['files'] && !$r['dirs'])) {
         return $no($odd ?? 'rsync names nothing');
+    }
+    if (!rsfAnswers($sources)) {
+        return $no('the USB disk does not answer any more');
     }
     clearstatcache();
     foreach ($sources as $s) {
@@ -363,8 +366,11 @@ function rsPlanFill(array $plan, array $moment, array $places, array $e, array $
     if (!isset($step['names'])) {
         $plan['notes'][] = ['key' => 'note.fill_no_putback', 'params' => []];
     }
-    $plan = rsFillRoom($plan, $share, $need, $ctx);
-    return rsFillSteps($plan, $step, $places, $owner, [], $ctx);
+    $plan = rsFillSteps(rsFillRoom($plan, $share, $need, $ctx), $step, $places, $owner, [], $ctx);
+    if (isset($moment['usb'])) {
+        rsfUnitsNote($plan, $moment['usb'], [$share], $user);
+    }
+    return $plan;
 }
 
 /** The room for a fill, said before anything is copied: where Unraid puts it, and on the array that a file needs one disk */
@@ -447,7 +453,7 @@ function rsFillHolds(array $sources, string $path, string $share): bool
     $hit = false;
     foreach (str_starts_with($path, "/mnt/user/$share/") ? $sources : [] as $s) {
         $real = rsSnapReal($s . substr($path, strlen("/mnt/user/$share")));
-        $hit = $hit || ($real !== null && rsThere($real));
+        $hit = $hit || ($real !== null && rsfRead($real, fn (): bool => rsThere($real)));
     }
     rsSnapReadRelease();
     return $hit;
@@ -588,7 +594,7 @@ function rsPlanContinue(array $r, string $stamp): array
             }
         }
         $real = rsSnapReal((string) $s, 'plan');
-        if ($real === null || !is_dir($real)) {
+        if ($real === null || !rsfRead($real, fn (): bool => is_dir($real))) {
             $plan['blockers'][] = ['key' => 'restore_continue_gone', 'params' => ['path' => (string) $s]];
             return $plan;
         }
@@ -619,7 +625,11 @@ function rsPlanContinue(array $r, string $stamp): array
         $step['undo'] = rsFillUndo($step, (string) $step['to']);        // from the start: ended before its copy, «Put back» is here all the same
     }
     $owner = rsFillOwner((string) ($j['target']['path'] ?? "/mnt/user/$share")) ?? ['kind' => 'share', 'name' => $share, 'id' => $share, 'vm_state' => null];
-    return rsFillSteps($plan, $step, rsLocate("/mnt/user/$share", $ctx), $owner, $left, $ctx);
+    $plan = rsFillSteps($plan, $step, rsLocate("/mnt/user/$share", $ctx), $owner, $left, $ctx);
+    if (isset($plan['moment']['usb'])) {
+        rsfUnitsNote($plan, $plan['moment']['usb'], [$share], rtrim((string) ($ctx['user'] ?? '/mnt/user'), '/'));
+    }
+    return $plan;
 }
 
 /** A fresh look for a plan of his (the tests': $GLOBALS['rs']['fill_ctx']) */
@@ -739,6 +749,9 @@ function rsDoFill(array &$j, int $i): array
         $end = rsFillTheirs($j, array_merge($acl, $opts), $from, $dest, null, $missed ?? []);
         if ($end === null) {
             return $fail('what is there could not be compared');
+        }
+        if (($missed || $unsure) && !rsfAnswers($from)) {
+            return $fail('the USB disk does not answer any more');        // not a few bad files: the rest is still to come («Continue copying…»)
         }
         // whole: and on the disks before it is called so
         $out = rsDir($j['id']) . '/look.txt';

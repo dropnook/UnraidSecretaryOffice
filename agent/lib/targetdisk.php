@@ -203,15 +203,15 @@ function targetReleased(string $dev, string $mount, array $ctx = []): bool
 
 /**
  * A read or a write of a mounted disk with a limit (runApart()) - $lost when nothing answered in time. A path that is no
- * mount of a disk's (the tests' folders) is read right here.
+ * mount of a disk's (the tests' folders) is read right here. $each: asked while waiting (runApart()).
  */
-function targetApart(string $mount, callable $f, mixed $lost = null): mixed
+function targetApart(string $mount, callable $f, mixed $lost = null, ?callable $each = null): mixed
 {
     if (!str_starts_with($mount, '/mnt/') && empty($GLOBALS['targetApart'])) {
         return $f();
     }
     try {
-        return runApart($f, (int) ($GLOBALS['targetApartWait'] ?? TARGET_MOUNT_WAIT));
+        return runApart($f, (int) ($GLOBALS['targetApartWait'] ?? TARGET_MOUNT_WAIT), $each);
     } catch (ApartLost $e) {
         logLine("Target disk at $mount: " . $e->getMessage());
         return is_callable($lost) ? $lost() : $lost;

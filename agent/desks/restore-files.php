@@ -296,6 +296,50 @@ function rsfReleaseAll(): void
     unset($GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_upper'], $GLOBALS['rs']['files_req']);
 }
 
+/**
+ * Does the disk these sources lie on still answer? One read the server's cache can't give (O_DIRECT): the disk's marker -
+ * known good, or it would never have been opened. A bridge that hangs or went offline leaves the mount standing and every
+ * folder in the cache: what is left of a copy then looks like one bad file after the other. No answer within the limit:
+ * the disk is gone. Sources on no target's disk: true.
+ *
+ * @param list<string> $sources
+ */
+function rsfAnswers(array $sources): bool
+{
+    $ids = array_unique(array_filter(array_map(fn ($x) => rsfUnder((string) $x)[0] ?? null, $sources)));
+    foreach ($ids as $id) {
+        $mount = targetMountPoint($id, $GLOBALS['rs']['target_ctx'] ?? []);
+        $read = ['dd', "if=$mount/" . TARGET_MARKER, 'of=/dev/null', 'bs=4096', 'count=1', 'iflag=direct'];
+        if (!targetApart($mount, fn (): bool => run($read, (int) ($GLOBALS['targetApartWait'] ?? TARGET_MOUNT_WAIT))[0] === 0, false)) {
+            logLine("Mr. Restori: target $id - its disk does not answer any more");
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * A read on a disk of plain files for a page's request, done apart with a limit (targetApart()): one that hangs - no error,
+ * no answer - never holds the agent. No answer: its Problem. What $f measured on the disk (rsfSizeOf()) comes along. A path
+ * on no such disk: read right here, as ever.
+ */
+function rsfRead(string $path, callable $f): mixed
+{
+    $at = rsfUnder($path);
+    if ($at === null) {
+        return $f();
+    }
+    $r = targetApart(targetMountPoint($at[0], $GLOBALS['rs']['target_ctx'] ?? []),
+        fn (): array => ['r' => $f(), 'req' => $GLOBALS['rs']['files_req'] ?? null, 'upper' => $GLOBALS['rs']['files_upper'] ?? null], null);
+    if ($r === null) {
+        $k = array_values(array_filter(rsfKeys(), fn ($k) => $k['tid'] === $at[0]))[0] ?? null;
+        throw new Problem('restore_files_silent', ['name' => (string) ($k['name'] ?? $at[0])]);
+    }
+    $GLOBALS['rs']['files_req'] = $r['req'];
+    $GLOBALS['rs']['files_upper'] = $r['upper'];
+    return $r['r'];
+}
+
 // ===================================================================== what a record is worth
 
 /** A name as the engine's judge takes it: text without control characters, not empty, under 5000 bytes */
@@ -428,7 +472,8 @@ function rsfStateOpen(string $key, string $dir, string $state, bool $wake = fals
  * Everything on a mounted disk of plain files, listed: units and their states (the engine's _fl_scan and judge, for
  * reading only). Folders are listed, records read, nothing else opened, no link followed, never more than RSF_LOOK_ALL
  * entries. `odd`: what nobody here made (a link, a unit on another device, a name he can't take). A dated folder without
- * a valid record of $servers is `unclear`: never offered. `.uso/neu`: a copy that did not end (`unfinished`).
+ * a valid record of $servers is `unclear`: never offered. `.uso/neu`: a copy that did not end (`unfinished`). Each unit says
+ * that it goes on (runApartBeat()): a slow disk with many states is read to its end, only one that falls silent is given up.
  */
 function rsfScan(string $mount, string $folder, array $servers): array
 {
@@ -476,6 +521,7 @@ function rsfScan(string $mount, string $folder, array $servers): array
                 $out['cut'] = true;
                 break 2;
             }
+            runApartBeat((int) ($GLOBALS['targetApartWait'] ?? TARGET_MOUNT_WAIT));
             $dated = [];
             foreach ($list($u) as $n) {
                 if (rsfStateName($n)) {
@@ -633,7 +679,13 @@ function rsfLook(string $key, bool $wake = false): array
 {
     [$mount] = rsfHold($key, $wake);
     $k = $GLOBALS['rs']['files_held'][$key];
-    $scan = targetApart($mount, fn () => rsfScan($mount, (string) $k['folder'], rsfServers($k)), null);
+    $pulse = hrtime(true);
+    $scan = targetApart($mount, fn () => rsfScan($mount, (string) $k['folder'], rsfServers($k)), null, function () use (&$pulse): void {
+        if (hrtime(true) - $pulse >= 20e9) {            // minutes on a slow disk with many states: the agent is at work all the while
+            $pulse = hrtime(true);
+            houseDockerPulse();
+        }
+    });
     if ($scan === null) {
         throw new Problem('restore_files_silent', ['name' => (string) $k['name']]);
     }
@@ -845,8 +897,10 @@ function rsfMomentHolds(array $moment, bool $whole): ?array
         return null;
     }
     $p = (string) $moment['parts']['kopia']['path'];
-    clearstatcache(true, $p);
-    return rsLinkBelow((string) $moment['parts']['kopia']['top'], $p) || !($whole ? rsDirHasEntries($p) : rsThere($p)) ? [] : ['kopia'];
+    return rsfRead($p, function () use ($p, $moment, $whole): array {
+        clearstatcache(true, $p);
+        return rsLinkBelow((string) $moment['parts']['kopia']['top'], $p) || !($whole ? rsDirHasEntries($p) : rsThere($p)) ? [] : ['kopia'];
+    });
 }
 
 /**
@@ -946,9 +1000,12 @@ function rsfForeignSay(array $j, array $sources): void
  */
 function rsfSizeOf(string $path): ?array
 {
-    if (rsfUnder($path) === null) {
-        return null;
-    }
+    return rsfUnder($path) === null ? null : $GLOBALS['rs']['files_req']['sizes'][$path] ?? rsfRead($path, fn (): ?array => rsfMeasure($path));
+}
+
+/** ... looked at on the disk */
+function rsfMeasure(string $path): ?array
+{
     $req = &$GLOBALS['rs']['files_req'];             // this request's answers and its walking time (rsfReleaseAll() ends it)
     $req ??= ['sizes' => [], 'until' => null, 'seen' => 0, 'upper' => []];
     if (isset($req['sizes'][$path])) {
@@ -1014,6 +1071,52 @@ function rsfSizeOf(string $path): ?array
 }
 
 // ===================================================================== a plan and its job
+
+/**
+ * What a share's state leaves out (the engine, _fl_unit_shares): the folders of apps and VMs that lie on the disk with their own
+ * unit. Those in what comes back ($below: share or share/folder …) and not in this state are said in the plan - and what of
+ * them this server has today and goes aside with the folder around it ($asides: share/folder => where that goes), with its
+ * place there. Nothing is fetched or put back by itself. Both stay in the plan's `after`: said with the result too.
+ */
+function rsfUnitsNote(array &$plan, array $usb, array $below, string $user, array $asides = []): void
+{
+    $k = rsfKeys()[(string) $usb['target']] ?? null;
+    if ($k === null || !str_starts_with((string) $usb['unit'], 'Shares/')) {
+        return;                                             // an app's or VM's own unit holds its folders whole
+    }
+    $share = substr((string) $usb['unit'], strlen('Shares/'));
+    $parts = [];
+    foreach (rsfList($k)['units'] ?? [] as $u) {
+        foreach (in_array($u['kind'], ['app', 'vm'], true) ? $u['parts'] : [] as $p) {
+            if (str_starts_with($p, "$share/") && array_filter($below, fn ($b) => under($p, $b))) {
+                $parts[$p][] = $u['name'];
+            }
+        }
+    }
+    $top = rsfMountRoot() . "/{$k['tid']}/{$k['folder']}/{$usb['unit']}/{$usb['state']}";
+    // an older state may still hold them: from before the app had its own unit
+    $parts = $parts === [] ? [] : rsfRead($top, fn (): array => array_filter($parts, fn ($p) => !rsThere($top . substr((string) $p, strlen($share))), ARRAY_FILTER_USE_KEY));
+    if (!$parts) {
+        return;
+    }
+    ksort($parts, SORT_STRING);
+    $names = rsNamesSome(array_map(fn ($p, $of) => rsNameShown((string) $p) . ' (' . implode(', ', array_unique($of)) . ')', array_keys($parts), $parts));
+    $plan['notes'][] = ['key' => 'note.usb_units', 'warn' => true, 'params' => ['n' => count($parts), 'names' => $names]];
+    $plan['after'][] = ['key' => 'after.usb_units', 'params' => ['n' => count($parts), 'names' => $names]];
+    $aside = [];
+    foreach (array_map('strval', array_keys($parts)) as $p) {
+        foreach ($asides as $at => $to) {
+            clearstatcache(true, "$user/$p");
+            if (under($p, (string) $at) && rsThere("$user/$p")) {
+                $aside[] = rsNameShown($to . substr($p, strlen((string) $at)));
+            }
+        }
+    }
+    if ($aside) {
+        $plan['notes'][] = ['key' => 'note.usb_units_aside', 'warn' => true, 'params' => ['n' => count($aside), 'paths' => rsNamesSome($aside)]];
+        $plan['after'][] = ['key' => 'after.usb_units_aside', 'params' => ['n' => count($aside), 'paths' => rsNamesSome($aside)]];
+    }
+}
 
 /**
  * A plan whose steps read a disk of plain files (a source below a target's mount): those steps are marked as a target's
@@ -1154,10 +1257,17 @@ function rsfBrowse(array $r, string $rel, string $q, int $offset, bool $wake): a
         }
         $out['time'] = $st['record']['source_time'] ?: $st['record']['finished'];
         $path = $rel === '' ? $st['path'] : "{$st['path']}/$rel";
-        $out['link'] = rsLinkBelow($st['path'], $path);
-        clearstatcache(true, $path);
-        $out['here'] = !$out['link'] && is_dir($path);
-        return $out['here'] ? array_merge($out, rsBrowseList([['base' => 'usb', 'path' => $path]], $q, $offset)) : $out;
+        try {
+            return array_merge($out, rsfRead($path, function () use ($st, $path, $q, $offset): array {
+                $link = rsLinkBelow($st['path'], $path);
+                clearstatcache(true, $path);
+                $here = !$link && is_dir($path);
+                return ['link' => $link, 'here' => $here] + ($here ? rsBrowseList([['base' => 'usb', 'path' => $path]], $q, $offset) : []);
+            }));
+        } catch (Problem $p) {
+            $out['usb_no'] = ['key' => $p->key, 'params' => $p->params];
+            return $out;
+        }
     } finally {
         rsfReleaseAll();
     }
@@ -1198,18 +1308,29 @@ function rsfPlanPick(array $r, array $items, bool $wake, string $stamp, array &$
     $within = rtrim((string) ($ctx['user'] ?? '/mnt/user'), '/') . '/' . BACKUP_OFFICE_SHARE;
     $steps = [];
     $need = 0;
+    $is = rsfRead($top, function () use ($top, $items): array {          // each item: a link on its way, not there, a file or a folder (and its size)
+        $is = [];
+        foreach ($items as $rel) {
+            $p = "$top/$rel";
+            clearstatcache(true, $p);
+            $is[$rel] = rsLinkBelow($top, dirname($p)) ? 'link' : (is_link($p) ? 'file' : (!file_exists($p) ? 'none' : (is_dir($p) ? 'dir' : 'file')));
+            if (in_array($is[$rel], ['file', 'dir'], true)) {
+                rsfSizeOf($p);
+            }
+        }
+        return $is;
+    });
     foreach ($items as $rel) {
         $p = "$top/$rel";
-        if (rsLinkBelow($top, dirname($p))) {
+        if ($is[$rel] === 'link') {
             $plan['blockers'][] = ['key' => 'restore_browse_link', 'params' => ['path' => $rel]];
             continue;
         }
-        clearstatcache(true, $p);
-        if (!file_exists($p) && !is_link($p)) {
+        if ($is[$rel] === 'none') {
             $plan['blockers'][] = ['key' => 'restore_not_in_snapshot', 'params' => ['path' => $rel]];
             continue;
         }
-        $file = is_link($p) || !is_dir($p);
+        $file = $is[$rel] === 'file';
         $plan['options']['items'][] = ['rel' => $rel, 'kind' => $file ? 'file' : 'dir', 'there' => false, 'found' => true];
         $to = "$folder/$rel";
         if (!rsCleanPath($to)) {
@@ -1229,6 +1350,7 @@ function rsfPlanPick(array $r, array $items, bool $wake, string $stamp, array &$
     }
     $plan['notes'][] = ['key' => 'note.pick_folder', 'params' => ['path' => $folder]];
     $plan['after'][] = ['key' => 'after.pick_folder', 'params' => ['path' => $folder]];
+    rsfUnitsNote($plan, $plan['moment']['usb'], array_map(fn ($i) => substr($dir, strlen('Shares/')) . "/$i", $items), '');
     $plan['steps'] = $steps;
     return $plan;
 }
@@ -1272,7 +1394,7 @@ function rsfPlanPlace(array $r, string $stamp): array
     }
     $rec = $st['record'];
     // what makes it a backup place: said by its record, and its packages' folder is there (never a link)
-    $shape = array_filter([BACKUP_DESK_DIR, 'unraid-backup'], fn ($sub) => !rsLinkBelow($st['path'], "{$st['path']}/$sub") && is_dir("{$st['path']}/$sub"));
+    $shape = rsfRead($st['path'], fn (): array => array_filter([BACKUP_DESK_DIR, 'unraid-backup'], fn ($sub) => !rsLinkBelow($st['path'], "{$st['path']}/$sub") && is_dir("{$st['path']}/$sub")));
     if (!$rec['place'] || !$shape) {
         $plan['blockers'][] = ['key' => 'restore_files_no_place', 'params' => ['name' => (string) $k['name']]];
         return $plan;
@@ -1304,6 +1426,7 @@ function rsfPlanPlace(array $r, string $stamp): array
         ['do' => 'files_place', 'host' => $host],
     ];
     $plan['after'][] = ['key' => 'after.usb_place', 'params' => ['path' => $host]];
+    rsfUnitsNote($plan, $plan['moment']['usb'], [substr((string) $unit['dir'], strlen('Shares/'))], $user);
     return $plan;
 }
 

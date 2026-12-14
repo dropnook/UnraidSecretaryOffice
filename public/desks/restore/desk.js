@@ -3438,7 +3438,7 @@ function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
   const o = plan.options || {};
   if ((o.moments || []).length) {
     const f = el('div', 'field');
-    const label = el('label', '', T('rd.snap'));
+    const label = el('label', '', T(/^usb:/.test(plan.target.snap || '') ? 'rd.state' : 'rd.snap'));
     const sel = el('select', 'input');
     sel.id = 'rs-snap';
     label.htmlFor = sel.id;
@@ -3943,7 +3943,7 @@ async function browseDialog(from, title) {
     if (named) body.appendChild(el('p', 'role rs-fb-named', T('fb.named', { name: named }) + (j.moment ? ' · ' + date(j.moment.time) : '')));
     else if (!kept && (j.moments || []).length) {
       const f = el('div', 'field');
-      const label = el('label', '', T('rd.snap'));
+      const label = el('label', '', T((j.moment || {}).usb ? 'rd.state' : 'rd.snap'));
       const sel = el('select', 'input');
       sel.id = 'rs-fb-snap';
       label.htmlFor = sel.id;

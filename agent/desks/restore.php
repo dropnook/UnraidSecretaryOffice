@@ -3607,7 +3607,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     // what comes back: the folder, or the entries at the top of the share in this moment
     $guard = rsGuardPaths($ctx['kopia_restore'] ?? null);
     if ($whole) {
-        $e = rsMomentEntries($moment, array_merge(["$user/$share"], array_map(fn ($p) => (string) $p['live'], $places)), $guard);
+        $e = rsfRead((string) ($moment['usb'] ?? null ? $moment['parts']['kopia']['path'] : ''), fn (): array => rsMomentEntries($moment, array_merge(["$user/$share"], array_map(fn ($p) => (string) $p['live'], $places)), $guard));
         if ($e['office']) {
             $plan['notes'][] = ['key' => 'note.files_office_left', 'warn' => true,
                                 'params' => ['names' => implode(', ', array_keys($e['office'])), 'office' => implode(', ', array_unique($e['office']))]];
@@ -3637,9 +3637,19 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     $sizes = rsSizes();
     $infos = [];
+    // on a USB disk every entry looked at (and measured) in one go: one that falls silent is given up once (rsfRead())
+    $usb = !isset($moment['usb']) ? [] : rsfRead((string) $moment['parts']['kopia']['path'], function () use ($names, $moment, $whole): array {
+        $at = [];
+        foreach ($names as $n) {
+            [$src, $covered] = rsItemSources($moment, [], $whole ? "/$n" : '');
+            $src && rsfSizeOf((string) $src[0]['path']);
+            $at[$n] = [$src, $covered, $src && (!is_dir((string) $src[0]['path']) || is_link((string) $src[0]['path'])) ? 'file' : 'dir'];
+        }
+        return $at;
+    });
     foreach ($names as $n) {
         $ip = $whole ? rsItemPlaces($places, $share, $n, $ctx) : $places;
-        [$src, $covered] = rsItemSources($moment, $ip, $whole ? "/$n" : '');
+        [$src, $covered] = $usb[$n] ?? rsItemSources($moment, $ip, $whole ? "/$n" : '');
         $live = array_values(array_filter($ip, fn ($p) => !$p['asleep'] && $p['exists']));
         // what holds something now: a file, or a folder with entries (an empty one — or one holding only what the
         // office leaves aside, Ms. Dustdevil's storeroom, a ZFS snapshot folder made visible — counts as nothing there)
@@ -3653,9 +3663,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             $known = $known && $b !== null;
             $bytes += (int) $b;
         }
-        $first = $src ? rsSnapReal((string) $src[0]['path']) : null;     // a ZFS snapshot: under a mount of the office's own
+        $first = $src && !isset($usb[$n]) ? rsSnapReal((string) $src[0]['path']) : null;     // a ZFS snapshot: under a mount of the office's own
         $infos[$n] = ['places' => $ip, 'sources' => $src, 'covered' => $covered, 'live' => $live, 'content' => $content,
-                      'kind' => $first !== null && (!is_dir($first) || is_link($first)) ? 'file' : 'dir', 'bytes' => $known ? $bytes : null];
+                      'kind' => $usb[$n][2] ?? ($first !== null && (!is_dir($first) || is_link($first)) ? 'file' : 'dir'), 'bytes' => $known ? $bytes : null];
     }
     if ($whole) {
         $plan['options']['entries'] = array_map(fn ($n) => ['name' => $n, 'kind' => $infos[$n]['kind'], 'bases' => array_column($infos[$n]['sources'], 'base'),
@@ -3695,7 +3705,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
 
     // per item: where it goes (onto the share, or as the dataset it is), what goes aside, what stops
-    $copies = $swaps = $userPaths = $restored = $asides = $emptyAsides = $targets = $union = $uncovered = $paths = $snapOf = $itemPaths = $openPaths = [];
+    $copies = $swaps = $userPaths = $restored = $asides = $emptyAsides = $targets = $union = $uncovered = $paths = $snapOf = $itemPaths = $openPaths = $away = [];
     $userItems = false;
     $dsPlace = null;
     foreach ($chosen as $n) {
@@ -3771,7 +3781,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             if ($it['live']) {
                 $swaps[] = ['do' => 'aside', 'path' => $T, 'to' => $asideP, 'dataset' => $ds, 'to_dataset' => $ds !== null ? "$ds.aside-$stamp" : null] + $within;
                 $plan['aside'][] = ['what' => $it['content'] ? 'folder' : 'empty', 'from' => $T, 'to' => $asideP];
-                $asides[] = $asideP;
+                $asides[] = $away["$share/$n"] = $asideP;
                 if (!$it['content']) {
                     $emptyAsides[] = $asideP;
                 }
@@ -3921,6 +3931,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     if ($owner['kind'] === 'vm') {
         $plan['target']['vm'] = $owner['name'];
+    }
+    if (isset($moment['usb'])) {
+        rsfUnitsNote($plan, $moment['usb'], count($chosen) === count($names) && $whole ? [$share] : array_map(fn ($n) => "$share/$n", $chosen), $user, $away);
     }
     $plan['steps'] = $steps;
     return $plan;
