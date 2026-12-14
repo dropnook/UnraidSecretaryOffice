@@ -2735,10 +2735,14 @@ async function fillFlow(browser) {
     fill: null, continue_of: null, continued: null, ...more });
   const snap = '/mnt/cache/photos/.zfs/snapshot/uso-backup-20261213-0430';
   const copy = { do: 'copy', fill: true, share: 'photos', from: snap, sources: [snap], to: '/mnt/user/photos' };
-  const missed = Array.from({ length: 7 }, (x, n) => `2019/Beach/IMG_${4711 + n}.jpg`);
+  const missed = Array.from({ length: 90 }, (x, n) => `2019/Beach/IMG_${4711 + n}.jpg`);
+  const kept = Array.from({ length: 4000 }, (x, n) => `notes/${n + 1}.md`);
   const journals = {
     [sid]: { id: sid, kind: 'files', what: 'photos', result: 'interrupted', aside: [], after: [], steps: [{ do: 'stop', containers: ['photoalbum'], state: 'ok' }, { ...copy, state: 'interrupted' }, { do: 'start', containers: ['photoalbum'], only_stopped: true, state: 'skipped' }] },
-    [mid]: { id: mid, kind: 'files', what: 'photos', result: 'warnings', aside: [], after: [], steps: [{ ...copy, continue: { left: [] }, state: 'warning', note: 'copy_missed', params: { n: 90, names: missed.slice(0, 5).join(', ') + ' + 85' }, missed }] } };
+    [mid]: { id: mid, kind: 'files', what: 'photos', result: 'warnings', aside: [], after: [], steps: [{ ...copy, continue: { left: [] }, state: 'warning', note: 'copy_missed', params: { n: 90, names: missed.slice(0, 5).join(', ') + ' + 85' }, missed: missed.slice(0, 50),
+      more: [{ note: 'copy_kept', params: { n: 5000, names: 'notes/1.md, notes/2.md, notes/3.md, notes/4.md, notes/5.md + 4995' } }, { note: 'copy_kept_dirs', params: { n: 1, names: 'Albums/' } }], kept: kept.slice(0, 50), kept_dirs: ['Albums/'] }] } };
+  const names = { [mid]: { 0: { missed, kept } } };       // what the journal holds only the beginning of
+  const logFile = '/mnt/cache/appdata/unraid-secretary-office/data/restore/x/log.txt';
   const plan = (more) => ({ stamp: 'x', token: 't', kind: 'files', what: 'photos', target: { path: '/mnt/user/photos', snap: 'm1', mode: 'swap', items: null }, blockers: [], aside: [], stops: ['photoalbum'], downtime: 0,
     sizes: { need: 412e9, logical: 412e9, apparent: 412e9, measuring: false, free: 2.4e12 }, after: [{ key: 'after.files_place', params: { path: '/mnt/user/photos' } }],
     steps: [{ do: 'stop', containers: ['photoalbum'] }, copy, { do: 'start', containers: ['photoalbum'], only_stopped: true }], ...more });
@@ -2749,9 +2753,10 @@ async function fillFlow(browser) {
   const half = { ...full, fill: false, fill_open: open, notes: [], stops: [], steps: [{ ...copy, fill: false, to: '/mnt/user/photos.restored-x' }], options: { ...full.options, fill: false, nothing_live: false } };
   const on = plan({ fill: true, continue_of: sid, options: { fill: true, entries: null, asleep: [], woken: [] }, steps: [{ ...copy, continue: { left: [] } }, { do: 'start', containers: ['photoalbum'], also: ['photoalbum'], only_stopped: true }], stops: [],
     sizes: { need: 180e9, measuring: false, free: 2.1e12 }, notes: [{ key: 'note.fill_continue', params: { when: now - 7200 } }, { key: 'note.fill_no_putback', params: {} }, { key: 'note.files_place2', params: { path: '/mnt/user/photos', primary: 'cache', secondary: 'array' } }] });
+  const start = plan({ kind: 'putback', target: { id: sid, of: 'files' }, after: [], sizes: null, stops: [], steps: [{ do: 'start', containers: ['photoalbum'], only_stopped: true, also: ['photoalbum'] }], notes: [] });
   let broken = false;
-  h.setPost('restore.journal', (j) => ({ ok: true, journal: journals[j.id], log: ['…'] }));
-  h.setPost('restore.preview', (j) => ({ ok: true, preview: j.kind === 'continue' ? on : broken ? half : full }));
+  h.setPost('restore.journal', (j) => ({ ok: true, journal: journals[j.id], log: ['…'], names: names[j.id] || {}, file: logFile }));
+  h.setPost('restore.preview', (j) => ({ ok: true, preview: j.kind === 'putback' ? start : j.kind === 'continue' ? on : broken ? half : full }));
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1280, 375]) {
@@ -2782,7 +2787,7 @@ async function fillFlow(browser) {
         if (!(await page.waitForSelector(whole, { timeout: 15000 }).then(() => true, () => false))) { fail('no «whole share» button'); await ctx.close(); continue; }
         await page.locator(whole).first().click();
         let text = await dialog();
-        ok(has(text, 'rd.stops_fill') && has(text, 'rd.failstop_fill') && has(text, 'note.fill_no_putback'), `the empty share's dialog (${text.slice(0, 300)})`);
+        ok(has(text, 'rd.stops_fill') && text.includes(words['rd.failstop_fill_stops']) && has(text, 'note.fill_no_putback'), `the empty share's dialog (${text.slice(0, 300)})`);
         ok((await page.locator(`${dlg} input[name="rs-way"]`).count()) === 0, 'a choice of a way for 900 entries');
         await shot('1-empty-share');
         if (shots && theme === 'dark') { await page.evaluate((s) => { document.querySelector(`${s} .rs-confirm`).scrollIntoView(); }, dlg); await shot('1b-empty-share-end'); }
@@ -2823,7 +2828,30 @@ async function fillFlow(browser) {
         ok(asked().kind === 'continue' && asked().id === sid, 'the entry\'s «Continue copying…»');
         await close();
 
-        // continued elsewhere, with files that could not be read
+        // its «Put back» only starts what was stopped for it: called so, and after it half a share is still half a share
+        const left = { fill: open, can_putback: true, starts: ['photoalbum'] };
+        for (const back of [null, { id: mid, result: 'ok', finished: now - 600, aside: [] }]) {
+          put([rec(sid, 'interrupted', { ...left, can_putback: !back, putback: back })], open);
+          await page.goto('about:blank');
+          await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
+          await page.waitForSelector(row(sid), { timeout: 15000 }).catch(() => fail('no entry'));
+          await page.locator(`${row(sid)} .row-name`).first().click();
+          await page.waitForSelector(`button:has-text("${words['j.fill_continue']}")`, { timeout: 8000 }).catch(() => fail('no «Continue copying…» any more'));
+          await page.waitForTimeout(300);
+          text = await page.evaluate(() => document.querySelector('#sso').innerText);
+          ok(!text.includes(words['j.putback']) && text.includes(words['j.start_left']) === !back && has(text, 'j.started_left') === !!back, `starting what was stopped (${back ? 'done' : 'offered'})`);
+          ok((await wide()) <= 0, 'the entry with its start scrolls sideways');
+          await page.locator(row(sid)).first().evaluate((n) => n.scrollIntoView());
+          await shot(back ? '5c-entry-started' : '5b-entry-start');
+          if (back) continue;
+          await page.locator(`button:has-text("${words['j.start_left']}")`).first().click();
+          text = await dialog();
+          ok(asked().kind === 'putback' && asked().id === sid && (await page.locator(`${dlg} button:has-text("${words['rd.go_start_left']}")`).count()) === 1 && !text.includes(words['rd.go_putback']), `its dialog (${JSON.stringify(asked())})`);
+          await shot('5d-start-dialog');
+          await close();
+        }
+
+        // continued elsewhere, with files that could not be read, some left as they are, a folder kept out
         put([rec(mid, 'warnings', { continue_of: sid }), rec(sid, 'interrupted', { continued: { id: mid, result: 'warnings' } })], null);
         await page.goto('about:blank');
         await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
@@ -2832,13 +2860,17 @@ async function fillFlow(browser) {
         await page.waitForTimeout(300);
         await page.locator(`${row(mid)} .row-name`).first().click();
         await page.waitForTimeout(300);
-        await page.locator(`${row(mid)} details summary`).first().click();
+        await page.locator(row(mid)).first().evaluate((n) => n.scrollIntoView());
+        await shot('6-files-missing');
+        for (const k of ['j.missed', 'j.kept']) await page.locator(`${row(mid)} details summary:text-is("${words[k]}")`).first().click();
         await page.locator(row(mid)).first().scrollIntoViewIfNeeded();
         text = await page.evaluate(() => document.querySelector('#sso').innerText);
-        ok(missed.every((m) => text.includes(m)) && text.includes('… + 83'), 'the files that could not be read: each named, and how many more');
+        ok(missed.every((m) => text.includes(m)), 'the files that could not be read: each named');
+        ok(text.includes('notes/4000.md') && text.includes(logFile) && has(text, 'j.names_more'), 'more names than the page shows: where all of them are');
+        ok(text.includes('Albums/') && text.includes(words['sn.copy_kept_dirs'].one.replace('{names}', 'Albums/').replace('{n}', '1')), 'the folder kept out');
         ok(has(text, 'j.continued') && !text.includes(words['j.fill_continue']), 'the entry that went on elsewhere');
         ok((await wide()) <= 0, 'the missing files scroll sideways');
-        await shot('6-files-missing');
+        await shot('6b-files-missing-names');
         errors.forEach(fail);
         await ctx.close();
       }

@@ -2719,7 +2719,7 @@ function rsJournals(): array
 {
     $ids = array_values(array_filter(@scandir(rsData(), SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => (bool) preg_match(RS_ID_PATTERN, $n)));
     $running = rsRunningJob();
-    $out = [];
+    $out = $filled = [];
     foreach (array_slice($ids, 0, RS_KEEP) as $id) {
         $j = readJson(rsData() . "/$id/journal.json");
         if (!$j) {
@@ -2728,7 +2728,10 @@ function rsJournals(): array
         if (($running['id'] ?? '') !== $id || ($j['result'] ?? '') === 'interrupted') {
             rsJournalSettle($j);
         }
-        $out[] = rsJournalRow($j);
+        $row = rsJournalRow($j);
+        $row['fill'] = isset($filled[$row['fill']['share'] ?? '']) ? null : $row['fill'];          // emptied and filled whole since
+        $filled += officeFilled($j);
+        $out[] = $row;
     }
     // a pull swapped in as its share (gap 6): said on its row — no copy beside it any more, its removal waits for the swap's put back
     foreach ($out as &$row) {
@@ -2799,6 +2802,7 @@ function rsJournalRow(array $j): array
         'putback_of' => $j['putback_of'] ?? null,
         'putback'    => rsPutbackInfo($j),
         'can_putback' => rsCanPutback($j),
+        'starts'     => rsUndoSteps($j) === [] ? rsLeftStopped($j) : [],        // all its «Put back» would do: start what he left stopped
         'after'      => (array) ($j['after'] ?? []),
         // a copy cut midway, not removed yet: said on the page, «Put back» removes it
         'unfinished' => in_array($j['result'] ?? '', ['failed', 'interrupted'], true) && !in_array($j['putback']['result'] ?? '', ['ok', 'warnings'], true)
@@ -2897,7 +2901,19 @@ function rsPutbackDbSteps(array $pre, array $post, string $db, array $also): arr
     return [$pre, $post];
 }
 
-/** A journal for the page: its steps and the end of its log */
+/** The last lines of a restore's log; one of many thousand names is never read whole */
+function rsLogTail(string $id, int $lines = 300): array
+{
+    $file = rsDir($id) . '/log.txt';
+    $at = max(0, (int) @filesize($file) - (1 << 20));
+    $all = explode("\n", rtrim((string) @file_get_contents($file, false, null, $at), "\n"));
+    if ($at > 0) {
+        array_shift($all);              // begun in the middle of a line
+    }
+    return array_values(array_slice($all === [''] ? [] : $all, -$lines));
+}
+
+/** A journal for the page: its steps and the end of its log; `names`: the lists the journal holds only the beginning of, `file` the whole log */
 function rsJournalGet(string $id): array
 {
     $j = rsJournal($id);
@@ -2905,8 +2921,8 @@ function rsJournalGet(string $id): array
         throw new Problem('unknown_target', ['target' => $id]);
     }
     rsJournalSettle($j);
-    $log = @file(rsDir($id) . '/log.txt', FILE_IGNORE_NEW_LINES) ?: [];
-    return ['ok' => true, 'journal' => $j, 'row' => rsJournalRow($j), 'log' => array_slice($log, -300)];
+    clearstatcache();
+    return ['ok' => true, 'journal' => $j, 'row' => rsJournalRow($j), 'log' => rsLogTail($id), 'names' => (object) rsStepNames($j), 'file' => rsDir($id) . '/log.txt'];
 }
 
 /**
@@ -4612,7 +4628,8 @@ function rsUndoSteps(array $j): array
     $undo = [];
     foreach (array_reverse((array) ($j['steps'] ?? [])) as $s) {
         $u = (array) ($s['undo'] ?? []);
-        if ($u && in_array($s['state'] ?? '', ['ok', 'warning', 'failed', 'running', 'interrupted'], true)) {
+        // (a continued copy has it from the one before, however early it ended itself)
+        if ($u && (is_array($s['continue'] ?? null) || in_array($s['state'] ?? '', ['ok', 'warning', 'failed', 'running', 'interrupted'], true))) {
             array_push($undo, ...array_map('rsUndoPaths', $u));
         }
         foreach (rsUnfinishedOf([$s]) as $left) {

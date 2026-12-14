@@ -344,8 +344,8 @@ function otherHolder() {
 const canRestore = () => !!(Office.agent.running && state && !runningJob() && !otherHolder());
 
 /** A small button that opens a restore's preview */
-function restoreButton(text, req, title) {
-  const b = button(text, 'small', () => restoreDialog(req, title || text));
+function restoreButton(text, req, title, how) {
+  const b = button(text, 'small', () => restoreDialog(req, title || text, how));
   b.dataset.own = '1';
   b.disabled = !canRestore();
   if (b.disabled) b.title = runningJob() ? T('rd.wait_restore') : otherHolder() ? T('notice.busy_' + otherHolder()) : '';
@@ -3025,7 +3025,8 @@ function previewView(p, sizes) {
     }
   }
   if ((p.after || []).length) box.appendChild(listBlock(T('rd.after'), p.after.map((a) => T(a.key, nice(a.params)))));
-  if (p.kind !== 'config' && p.kind !== 'kopia') box.appendChild(el('p', 'role', T(p.fill ? 'rd.failstop_fill' : 'rd.failstop')));
+  const onlyStarts = p.kind === 'putback' && !!(p.steps || []).length && p.steps.every((s) => s.do === 'start');       // nothing moved: nothing to bring back
+  if (p.kind !== 'config' && p.kind !== 'kopia' && !onlyStarts) box.appendChild(el('p', 'role', T(!p.fill ? 'rd.failstop' : (p.steps || []).some((s) => s.do === 'start') ? 'rd.failstop_fill_stops' : 'rd.failstop_fill')));
   return box;
 }
 
@@ -3081,7 +3082,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? 'rd.go_putback' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -4006,8 +4007,8 @@ function journalSection() {
 
 /** A record's kind for the bar's pick: its kind, files picked in a moment apart */
 const journalKind = (r) => (r.kind === 'files' && r.target && r.target.pick ? 'pick' : r.kind || 'files');
-/** Put back (all of it or with warnings): a state of its own beside its result */
-const journalPutBack = (r) => !!(r.putback && ['ok', 'warnings'].includes(r.putback.result));
+/** Put back (all of it or with warnings): a state of its own beside its result — never half a share, where it only started what had been stopped */
+const journalPutBack = (r) => !!(!r.fill && r.putback && ['ok', 'warnings'].includes(r.putback.result));
 /** A running or queued record counts as «running» for the state's pick */
 const journalState = (r) => (r.result === 'queued' ? 'running' : r.result || 'running');
 /** The state's pick (built once, beside the bar's own pick): its value, '' = every state */
@@ -4102,7 +4103,7 @@ function journalRow(r) {
   meta.appendChild(r.result === 'running' ? waving(head) : head);
   meta.appendChild(el('span', '', date(r.started || r.created)));
   if (r.finished && r.started) meta.appendChild(el('span', '', fmt.duration(Math.max(60, r.finished - r.started))));
-  if (r.putback) meta.appendChild(chip(T('j.put_back', { result: T('jr.' + r.putback.result) }), 'quiet', T('j.put_back_hint')));
+  if (r.putback && !r.fill) meta.appendChild(chip(T('j.put_back', { result: T('jr.' + r.putback.result) }), 'quiet', T('j.put_back_hint')));
   if (r.fill) meta.appendChild(chip(T('sh.fill_chip'), 'danger', T('j.fill_open', { path: r.fill.path })));
   if (r.continued && r.continued.result !== 'refused') meta.appendChild(chip(T('j.continued_chip'), 'quiet', T('j.continued')));
   if (r.failed) meta.appendChild(el('span', 'role', T('j.failed_at', { n: r.failed.n })));
@@ -4117,7 +4118,7 @@ function journalDetail(r) {
   const box = el('div');
   const live = job && job.id === r.id && ['queued', 'running'].includes(job.result) ? job : null;
   const have = journals.get(r.id);
-  const fill = (j, log) => {
+  const fill = (j, log, names = {}, file = '') => {
     box.innerHTML = '';
     if (r.putback_of) box.appendChild(el('p', 'role', T('j.putback_of')));
     if (r.reason) box.appendChild(el('p', 'callout warn', problemText({ key: r.reason, params: r.reason_params })));
@@ -4127,6 +4128,7 @@ function journalDetail(r) {
     // a whole share's copy that broke off: not complete, and the way on; continued: which entry went on with it
     if (r.fill && !live) {
       box.appendChild(el('p', 'callout warn', T('j.fill_open', { path: r.fill.path })));
+      if (r.putback && r.putback.finished && ['ok', 'warnings'].includes(r.putback.result)) box.appendChild(el('p', 'role', T('j.started_left', { when: date(r.putback.finished) })));
       const p = el('div', 'rs-act');
       p.append(restoreButton(T('j.fill_continue'), { kind: 'continue', id: r.id }, T('rd.title.continue', { share: r.fill.share })), ' ', el('span', 'role', T('j.fill_continue_hint')));
       box.appendChild(p);
@@ -4136,7 +4138,7 @@ function journalDetail(r) {
       box.appendChild(p);
     }
     const ol = el('ol', 'rs-pv-steps rs-j-steps');
-    (j.steps || []).forEach((s) => {
+    (j.steps || []).forEach((s, at) => {
       const li = el('li', 'rs-j-' + (s.state || 'pending'));
       // a step a power cut ended reads «interrupted» (its journal settled by the agent), never with the wave
       const sc = chip(T('state.' + (s.state || 'pending')), resultClass({ ok: 'ok', warning: 'warnings', failed: 'failed', running: 'running', interrupted: 'interrupted' }[s.state] || 'queued'));
@@ -4148,13 +4150,19 @@ function journalDetail(r) {
         if (line) li.append(' · ', line);
         if (pct !== null) { const bar = el('div', 'bar thin rs-bar'); const i = el('i', 'data'); i.style.width = Math.min(100, pct) + '%'; bar.appendChild(i); li.appendChild(bar); }
       }
-      if (s.note && s.state !== 'running') li.appendChild(el('div', 'role', T('sn.' + s.note, nice(s.params))));
+      const notes = s.note && s.state !== 'running' ? [s, ...(s.more || [])] : [];
+      notes.forEach((x) => li.appendChild(el('div', 'role', T('sn.' + x.note, nice(x.params)))));
       if (s.state !== 'running') { const a = adaptedList(s, j.id || r.id); if (a) li.appendChild(a); }
-      [['missed', 'j.missed'], ['kept', 'j.kept']].forEach(([k, title]) => {
-        const list = s[k] || [];
-        if (list.length <= 5) return;                 // the sentence names them; more than the journal keeps: how many, all are in the log
-        const more = s.note === 'copy_' + k ? (s.params || {}).n - list.length : 0;
-        li.appendChild(fold(`${k}:${r.id}`, T(title), el('pre', 'code rs-j-log', list.join('\n') + (more > 0 ? `\n… + ${more}` : ''))));
+      // the sentences name the first five; here all of them (the agent's `names`, where the journal holds only the beginning)
+      notes.forEach((x) => {
+        const k = x.note.replace(/^copy_/, '');
+        const list = (names[at] || {})[k] || s[k] || [];
+        if (list.length <= 5) return;
+        const more = (x.params || {}).n - list.length;
+        const part = el('div');
+        part.appendChild(el('pre', 'code rs-j-log', list.join('\n')));
+        if (more > 0 && file) part.appendChild(el('p', 'role', T('j.names_more', { n: more, file })));
+        li.appendChild(fold(`${k}:${r.id}`, T('j.' + k), part));
       });
       if (s.detail) li.appendChild(el('pre', 'code rs-j-detail', String(s.detail)));
       ol.appendChild(li);
@@ -4162,14 +4170,19 @@ function journalDetail(r) {
     box.appendChild(ol);
     const aside = (j.aside || []);
     if (aside.length) box.appendChild(listBlock(T('rd.aside'), aside.map((a) => { const x = el('span'); x.append(copyCode(a.to), ' ← ', a.from.replace(/^(db|vm):/, '')); return x; })));
-    const pb = r.putback && ['ok', 'warnings'].includes(r.putback.result) ? r.putback : null;
+    const pb = r.putback && !r.fill && ['ok', 'warnings'].includes(r.putback.result) ? r.putback : null;
     if (pb) box.appendChild(putBackView(pb));     // undone: what «Afterwards» said is over — where the restored state went instead
     if (pb && r.unlisted) box.appendChild(unlistedPart(r.unlisted, r.id));
     else if ((j.after || r.after || []).length && ['ok', 'warnings'].includes(j.result || r.result)) box.appendChild(listBlock(T('rd.after'), (j.after || r.after).map((a) => T(a.key, nice(a.params)))));
     // staged in Kopia's restore folder, or pulled beside: each folder it holds to its place, from here (gaps 9 and 8)
     const places = !live && !pb ? placesPart(r) : null;
     if (places) box.appendChild(places);
-    if (log && log.length) box.appendChild(fold(`log:${r.id}`, T('j.log'), el('pre', 'code rs-j-log', log.join('\n'))));
+    if (log && log.length) {
+      const part = el('div');
+      if (log.length >= 300 && file) part.appendChild(el('p', 'role', T('j.log_end', { n: log.length, file })));
+      part.appendChild(el('pre', 'code rs-j-log', log.join('\n')));
+      box.appendChild(fold(`log:${r.id}`, T('j.log'), part));
+    }
     // a pull of a whole share (gap 6): swapped in from here — or it is the share now (its own entry puts it back)
     const sw6 = !live && !pb ? swapPart(r) : null;
     if (sw6) box.appendChild(sw6);
@@ -4179,6 +4192,9 @@ function journalDetail(r) {
       const p = el('div', 'rs-act');
       if (left.length) {
         p.append(restoreButton(T('j.remove_unfinished'), { kind: 'putback', id: r.id }, T('rd.title.unfinished', { what: journalTitle(r) })), ' ', el('span', 'role', T('j.remove_unfinished_hint')));
+      } else if (r.fill && (r.starts || []).length) {
+        const names = r.starts.join(', ');           // nothing of the copy goes aside: it only starts what was stopped for it
+        p.append(restoreButton(T('j.start_left'), { kind: 'putback', id: r.id }, T('rd.title.start_left', { names }), { starts: true }), ' ', el('span', 'role', T('j.start_left_hint', { names })));
       } else {
         p.append(restoreButton(T(r.kind === 'partner' ? 'j.drop' : 'j.putback'), { kind: 'putback', id: r.id }, T('rd.title.putback', { what: journalTitle(r) })), ' ',
           el('span', 'role', T(putbackHint(r))));
@@ -4190,17 +4206,17 @@ function journalDetail(r) {
   // the page may draw this row anew while the journal is on its way: the answer goes to the box shown then
   journalShown.set(r.id, { box, fill, fail });
   if (live) fill(live, null);
-  else if (have && have.journal) fill(have.journal, have.log);
+  else if (have && have.journal) fill(have.journal, have.log, have.names, have.file);
   else if (have && have.error) fail(have.error);      // «Look again» asks again
   else {
     box.appendChild(el('p', 'role', Office.t('common.loading')));
     if (!have) {
       journals.set(r.id, { loading: true });
       Office.api.post(`${ID}.journal`, { id: r.id }).then((j) => {
-        journals.set(r.id, j.ok ? { journal: j.journal, log: j.log } : { error: j.error });
+        journals.set(r.id, j.ok ? { journal: j.journal, log: j.log, names: j.names, file: j.file } : { error: j.error });
         const to = journalShown.get(r.id);
         if (!to || !to.box.isConnected) return;  // folded meanwhile: unfolding shows it
-        if (j.ok) to.fill(j.journal, j.log);
+        if (j.ok) to.fill(j.journal, j.log, j.names, j.file);
         else to.fail(j.error);
       });
     }

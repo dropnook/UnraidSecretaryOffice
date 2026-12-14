@@ -124,7 +124,8 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 - **A database, the templates, a VM's configuration:** he first shows exactly what will happen, step by step.
 - **A share** no app uses comes back whole (what is there goes aside first) or folder by folder.
   Into an empty share everything goes straight in, in one copy; what uses the share stops until it is done. If the copy
-  breaks off, the share is marked *not complete* and *Continue copying…* copies only the rest.
+  breaks off, the share is marked *not complete* and *Continue copying…* copies only the rest. What you save in the share
+  meanwhile stays, and he names it.
 - **Single files and folders:** *Files in it…* browses a local snapshot, a Kopia snapshot or a partner's copy.
   What you pick comes back next to what is there, swapped in, or into a restore folder.
   Ms. Snapshotini's page leads to it too, from any ZFS snapshot of a share, however old.

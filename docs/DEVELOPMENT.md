@@ -1232,16 +1232,24 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   copy step `fill` from the moment's top straight into the share, any number of entries (`RS_ENTRIES_MAX` holds only where
   each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the share's root keeps its mode
   and owner, what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
-  only up to 60 entries — said in the plan. **Broken off** (killed, array stop, power cut) it is never «back»: `officeFillOpen()`
+  only up to 60 entries — said in the plan; beyond that a broken-off one's only starts what was stopped (row key `starts`, the
+  button says so) and the share stays «not complete». **Broken off** (killed, array stop, power cut) it is never «back»: `officeFillOpen()`
   (agent/lib/house.php) is the one answer for his journal, the share's row, a new plan (`fill_open`) and Mr. Backupsy's setup
   (`filling`). «Continue copying…» = kind `continue`, a new journal (`continue_of`, the old one `continued`), its step from the old `plan.json`
   (the journal names a mount that is gone), refused while the old rsync still writes or its source is gone — never from another
-  moment. rsync names a file only once it is whole, so what is there counts; its half files (`.<name>.XXXXXX`) go first; after
-  **another boot** everything since the last checkpoint (`begun.check`, every 2 min a `sync -f` in the background) is compared by
-  content (`--sparse` leaves a file with the right size and time and nothing in it); what the user changed since stays and is
-  named (`copy_kept`). **rsync's exit 23** is a failed copy — except for a step with `target: true` (a copy that lies on a backup target; nobody sets it
+  moment. **Nothing anyone saves there meanwhile is written over or left out without its name**: rsync never touches a name that is
+  there (`--ignore-existing`, every run). It looks at all names first and gets to them later, so a file saved in between would
+  still be replaced: `--backup-dir=.uso-saved-<journal>` in the share, and `rsFillBack()` puts it back. rsync names a file only
+  once it is whole, so what is there counts; its half files (`.<name>.XXXXXX`) go first, but only when they hold nothing but the
+  beginning of `<name>` (`rsFillPart()`: the name alone proves nothing). After **another boot** (`begun.doubt`) everything since
+  the last checkpoint (`begun.check`, every 2 min a `sync -f` in the background, none while in doubt) is compared by content
+  (`--sparse` leaves a file with the right size and time and nothing in it), and only then can a shorter file be the copy's own.
+  After the copy a second look (`rsFillTheirs()`) names what isn't as in the source: `copy_kept` (saved, changed, removed
+  meanwhile), `copy_kept_dirs` (something else lies where a folder goes: all of it is missing), `copy_unsure` (in doubt, and the
+  source can't be read any more); several of them: the first is the step's `note`, the others in `more`. Every name has a line in
+  the log; the journal holds 50, its entry on the page gets up to 4000 (`rsStepNames()`). **rsync's exit 23** is a failed copy — except for a step with `target: true` (a copy that lies on a backup target; nobody sets it
   before piece F4): then the copy ended with the files it names (`rsMissed()`: every error line a read error rsync names, the source still there, a
-  second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>`; a VM whose disk is among them is not
+  second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>` (as `kept-`, `kept_dirs-`, `unsure-`); a VM whose disk is among them is not
   defined. Tests: tests/restore-fill-tests.php. **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only

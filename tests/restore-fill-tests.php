@@ -272,10 +272,13 @@ function testRestoreFillContinue(): void
         // what the broken-off copy left: d whole but …, f1-f40 of 80
         $sh('mkdir ' . $q("$live/d") . '; cp -a ' . $q("$snap/d/.") . ' ' . $q("$live/d/") . '; cp -a ' . implode(' ', array_map(fn ($i) => $q("$snap/f$i"), range(1, 40))) . ' ' . $q("$live/"));
         $sh('cp -a ' . $q("$snap/d/late") . ' ' . $q("$live/d/.late.Ab12Cd") . '; rm -f ' . $q("$live/d/late") . '; chmod 600 ' . $q("$live/d/.late.Ab12Cd"));   // rsync's own half files
-        file_put_contents("$live/d/.dot.Xy34Zz", 'half');
+        file_put_contents("$live/d/.dot.Xy34Zz", substr((string) file_get_contents("$snap/d/.dot"), 0, 5000) . str_repeat("\0", 4096));      // … its end emptied by the power cut
+        file_put_contents("$live/d/.mine2.sqlite", 'an app\'s own file, root\'s alone, beside its mine2');
         chmod("$live/d/.dot.Xy34Zz", 0600);
+        chmod("$live/d/.mine2.sqlite", 0600);
         unlink("$live/d/.dot");
         file_put_contents("$live/d/.report.abc123", 'a file of the user\'s that only looks like one');
+        unlink("$live/d/linked");                                       // broken off between two names of one file
         $n = strlen(str_repeat('emptied ', 2000));
         $put = function (string $f, string $text, int $time) use ($live): void {
             file_put_contents("$live/d/$f", $text);
@@ -310,10 +313,10 @@ function testRestoreFillContinue(): void
         $s = fillStep($j);
         same('fill continue: after a power cut - complete, with what the user changed named and left', ['warning', 'copy_kept', 2, 'd/mine, d/typed'],
             [$s['state'], $s['note'] ?? null, $s['params']['n'] ?? null, $s['params']['names'] ?? null], (string) @file_get_contents(rsDir($j['id']) . '/log.txt'));
-        $mine = ['d/mine' => 1, 'd/typed' => 1, 'd/typed/x' => 1, 'd/new' => 1, 'd/.report.abc123' => 1];
+        $mine = ['d/mine' => 1, 'd/typed' => 1, 'd/typed/x' => 1, 'd/new' => 1, 'd/.report.abc123' => 1, 'd/.mine2.sqlite' => 1];
         same('fill continue: every other file is the snapshot\'s - the emptied one too -, rsync\'s half files gone, the user\'s kept',
-            [array_diff_key($before, $mine), ['the user wrote this since', 'a folder of the user\'s now', 'something new of the user\'s', 'a file of the user\'s that only looks like one']],
-            [array_diff_key($now, $mine), array_map(fn ($f) => @file_get_contents("$live/d/$f"), ['mine', 'typed/x', 'new', '.report.abc123'])]);
+            [array_diff_key($before, $mine), ['the user wrote this since', 'a folder of the user\'s now', 'something new of the user\'s', 'a file of the user\'s that only looks like one', 'an app\'s own file, root\'s alone, beside its mine2']],
+            [array_diff_key($now, $mine), array_map(fn ($f) => @file_get_contents("$live/d/$f"), ['mine', 'typed/x', 'new', '.report.abc123', '.mine2.sqlite'])]);
         same('fill continue: what was there isn\'t copied twice; two names of one file are one again', [$ino, true], [fileinode("$live/f1"), fileinode("$live/d/whole") === fileinode("$live/d/linked")]);
         same('fill continue: the one before says it went on elsewhere - nothing to continue, nothing to put back there; nothing open',
             [null, '20261213-160000-cc02', false, []], (fn ($r) => [$r['fill'], $r['continued']['id'] ?? null, $r['can_putback'], officeOpenFills(rsData())])(rsJournalRow((array) rsJournal('20261213-150000-cc01'))));
@@ -321,12 +324,12 @@ function testRestoreFillContinue(): void
 
         // no power cut: what has the right size and time is believed, nothing read again
         $sh('rm -rf ' . $q("$live/d") . ' ' . $q($live) . '/f*; cp -a ' . $q("$snap/f1") . ' ' . $q("$live/"));
-        file_put_contents("$live/f2", 'zz');
+        file_put_contents("$live/f2", "\0\0");
         touch("$live/f2", filemtime("$snap/f2"));
         file_put_contents("$tmp/boot", "boot-1\n");
         $broken('20261213-170000-cc03', ['since' => $since, 'check' => $since, 'boot' => 'boot-1', 'done' => 0, 'doubt' => false, 'root' => [0777, 99, 100]]);
         $j = fillCopy(rsPlanContinue(['id' => '20261213-170000-cc03'], '20261213-171000'), '20261213-171000-cc04');
-        same('fill continue: the same boot - only the rest copied', ['ok', 'zz', 'f80'], [fillStep($j)['state'], @file_get_contents("$live/f2"), @file_get_contents("$live/f80")], json_encode(fillStep($j)));
+        same('fill continue: the same boot - only the rest copied', ['ok', "\0\0", 'f80'], [fillStep($j)['state'], @file_get_contents("$live/f2"), @file_get_contents("$live/f80")], json_encode(fillStep($j)));
         // … but broken off while it was comparing after a power cut: still in doubt the next time
         $broken('20261213-180000-cc05', ['since' => $since, 'check' => $since, 'boot' => 'boot-1', 'done' => 0, 'doubt' => true, 'root' => [0777, 99, 100]]);
         $j = fillCopy(rsPlanContinue(['id' => '20261213-180000-cc05'], '20261213-181000'), '20261213-181000-cc06');
@@ -455,6 +458,14 @@ function testRestoreFillCheckpoint(): void
             $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
         }
         check('fill checkpoint: the next one that went through counts', $j['steps'][$i]['begun']['check'] > $old);
+        // what was written before a power cut still in doubt: none, however many syncs go through
+        $j['steps'][$i]['begun'] = ['check' => $old, 'doubt' => true] + $j['steps'][$i]['begun'];
+        for ($n = 0; $n < 30; $n++) {
+            usleep(50000);
+            $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
+        }
+        same('fill checkpoint: none while the comparing after a power cut is under way', $old, $j['steps'][$i]['begun']['check']);
+        $j['steps'][$i]['begun']['doubt'] = false;
         $j['steps'][$i]['begun']['check'] = time() + 3600;
         $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
         check('fill checkpoint: the clock set back - the checkpoint goes back with it', $j['steps'][$i]['begun']['check'] < time(), (string) $j['steps'][$i]['begun']['check']);
@@ -570,6 +581,17 @@ function testRestoreMissed(): void
         exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzbad") . '; mkdir ' . escapeshellarg("$tmp/mnt/hazel/zzbad"));
         $j = $run('20261213-160000-9a04', $fill + ['target' => true]);
         same('restore missed: … from a target - ended, named, nothing left open', [['warning', 'copy_missed', ['a/bad', 'dir/', 'zweit']], null], [$short($j), rsJournalRow($j)['fill']], (string) @file_get_contents(rsDir($j['id']) . '/log.txt'));
+        // after a power cut: what is there and can't be compared, because the source can't be read there any more, stays and is named
+        exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzbad") . '; mkdir ' . escapeshellarg("$tmp/mnt/hazel/zzbad") . '; cp -a ' . escapeshellarg("$tmp/src/s/a") . ' ' . escapeshellarg("$tmp/mnt/hazel/zzbad/") . ' 2>/dev/null');
+        file_put_contents("$tmp/mnt/hazel/zzbad/a/bad", str_repeat('x', 400000));
+        touch("$tmp/mnt/hazel/zzbad/a/bad", filemtime("$tmp/src/s/a/bad"));
+        $j = $run('20261213-160000-9a05', $fill + ['target' => true, 'continue' => ['left' => [], 'since' => time() - 60, 'check' => time() - 60, 'boot' => 'boot-0', 'done' => 0, 'doubt' => false, 'root' => [0755, 0, 0]]]);
+        $x = $j['steps'][0];
+        same('restore missed: … in doubt after a power cut and the source unreadable there - it stays, named apart from what is missing', [['a/bad'], 'x', true],
+            [$x['unsure'] ?? null, substr((string) @file_get_contents("$tmp/mnt/hazel/zzbad/a/bad"), 0, 1), in_array('copy_unsure', array_merge([$x['note'] ?? ''], array_column($x['more'] ?? [], 'note')), true)],
+            json_encode($x) . (string) @file_get_contents(rsDir($j['id']) . '/log.txt'));
+        exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzbad") . '; mkdir ' . escapeshellarg("$tmp/mnt/hazel/zzbad"));
+        $j = $run('20261213-160000-9a06', $fill + ['target' => true]);
         // something else missing than rsync named: not «a few files»
         $log = rsDir($j['id']) . '/log.txt';
         $said = (int) filesize($log);
@@ -582,6 +604,251 @@ function testRestoreMissed(): void
     } finally {
         $sh("umount src; dmsetup remove $dm; losetup -d \$(cat src.loop)");
         $w['stop']();
+    }
+}
+
+/** A fill that broke off, as its job's death leaves it: $begun in its copy step, zz-app stopped for it */
+function fillBroken(array $plan, string $id, array $begun): array
+{
+    $j = fillJournal($plan, $id);
+    $j['result'] = 'running';
+    $j['pid'] = 999999999;
+    foreach ($j['steps'] as $i => $s) {
+        $j['steps'][$i]['state'] = $s['do'] === 'copy' ? 'running' : ($s['do'] === 'stop' ? 'ok' : 'pending');
+        if ($s['do'] === 'copy') {
+            $j['steps'][$i]['begun'] = $begun + ['since' => time() - 600, 'check' => time() - 600, 'boot' => 'boot-1', 'done' => 0, 'doubt' => false, 'root' => [0777, 99, 100]];
+            $j['steps'][$i]['undo'] = isset($s['names']) ? array_map(fn ($n) => ['do' => 'aside', 'path' => "{$s['to']}/$n", 'to' => "{$s['to']}/$n.putback-{T}", 'optional' => true], $s['names']) : [];
+        } elseif ($s['do'] === 'stop') {
+            $j['steps'][$i]['stopped'] = $j['stopped'] = ['zz-app'];
+        }
+    }
+    rsJournalWrite($j);
+    rsJournals();
+    return $j;
+}
+
+/**
+ * Someone saves a file in the share while the copy runs — also between rsync's look at that name and its file getting there
+ * (the first file is big, so all names are looked at long before they get there): theirs stays, and is named. The first time
+ * and continued alike.
+ */
+function testRestoreFillSaved(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rssaved-' . getmypid();
+    foreach (['first', 'continued'] as $mode) {
+        $w = fillServer($tmp, function (string $s): void {
+            $h = fopen("$s/a-big", 'w');
+            for ($i = 0, $block = random_bytes(1 << 20); $i < 300; $i++) {
+                fwrite($h, $block);
+            }
+            fclose($h);
+            mkdir("$s/z");
+            foreach (['doc', 'rest', 'gone'] as $n) {
+                file_put_contents("$s/z/$n.txt", "$n: the old version");
+                touch("$s/z/$n.txt", time() - 86400 * 30);
+            }
+        });
+        try {
+            $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+            $first = fillPlan($w, '20261214-100000', 'swap');
+            if ($mode === 'continued') {
+                fillBroken($first, '20261214-100000-bb01', []);
+                $first = rsPlanContinue(['id' => '20261214-100000-bb01'], '20261214-101000');
+                mkdir("{$w['live']}/z");
+                file_put_contents("{$w['live']}/z/gone.txt", 'changed before, removed while the copy runs');
+            }
+            // the «person»: run by the first checkpoint, as soon as rsync runs; saves doc.txt once rsync has made the folder z
+            $z = escapeshellarg("{$w['live']}/z");
+            file_put_contents("$tmp/person", "#!/bin/bash\n[ ! -e $tmp/saved ] || exit 0\ntouch $tmp/saved\nfor i in {1..400}; do [ -d $z ] && break; sleep 0.005; done; sleep 0.1\necho -n 'what the person saved' >$z/doc.txt\nrm -f $z/gone.txt\n");
+            chmod("$tmp/person", 0755);
+            $GLOBALS['rs']['fill_sync'] = 0.0;
+            $GLOBALS['rs']['sync_bin'] = "$tmp/person";
+            $j = fillCopy($first, '20261214-101000-bb02');
+            $s = fillStep($j);
+            $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+            same("fill saved, $mode: the person's file stays, and the rest is there", ['what the person saved', 'rest: the old version', 300 << 20],
+                [@file_get_contents("{$w['live']}/z/doc.txt"), @file_get_contents("{$w['live']}/z/rest.txt"), @filesize("{$w['live']}/a-big")], $log);
+            same("fill saved, $mode: … and it is named, never «ok»", ['warning', 'copy_kept', $mode === 'first' ? ['z/doc.txt'] : ['z/doc.txt', 'z/gone.txt']], [$s['state'], $s['note'] ?? null, $s['kept'] ?? null], $log);
+            same("fill saved, $mode: nothing of the copy's own left in the share", [], array_values(array_filter(scandir($w['live']) ?: [], fn ($n) => str_starts_with($n, '.uso'))));
+        } finally {
+            $w['stop']();
+        }
+    }
+}
+
+/** What rsync moved away (rsFillBack()), what is no more than a part of a file (rsFillPart()) */
+function testRestoreFillBack(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsback-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+        mkdir("$s/d");
+        foreach (['mine', 'twice', 'emptied', 'tagged', 'nofolder'] as $n) {
+            file_put_contents("$s/d/$n", str_repeat("$n of the source ", 1000));
+            touch("$s/d/$n", 1700000000);
+        }
+    });
+    try {
+        [$snap, $live] = [$w['snap'], $w['live']];
+        $j = fillJournal(fillPlan($w, '20261214-100000', 'swap'), '20261214-100000-bc01');
+        $side = '.uso-saved-20261214-100000-bc01';
+        exec('cp -a ' . escapeshellarg("$snap/d") . ' ' . escapeshellarg("$live/") . '; mkdir -p ' . escapeshellarg("$live/$side/d") . ' ' . escapeshellarg("$live/$side/away"));
+        file_put_contents("$live/$side/d/mine", 'saved by the person');
+        file_put_contents("$live/$side/d/twice", 'saved first');
+        file_put_contents("$live/d/twice", 'saved again');
+        file_put_contents("$live/$side/d/emptied", str_repeat("\0", filesize("$snap/d/emptied")));
+        file_put_contents("$live/$side/d/tagged", str_pad('the person\'s, its time and size kept', filesize("$snap/d/tagged"), '.'));
+        touch("$live/$side/d/emptied", 1700000000);
+        touch("$live/$side/d/tagged", 1700000000);
+        file_put_contents("$live/$side/away/x", 'its folder is gone');
+        $out = rsFillBack($j, [$snap], $live, $side);
+        sort($out);
+        same('fill back: named where each lies now', ["$side/away/x", "$side/d/twice", 'd/mine', 'd/tagged'], $out);
+        same('fill back: the person\'s is back, the copy\'s own emptied one gone, one saved again stays beside',
+            ['saved by the person', 'saved again', 'saved first', true, 'the person', false, 'its folder is gone'],
+            [@file_get_contents("$live/d/mine"), @file_get_contents("$live/d/twice"), @file_get_contents("$live/$side/d/twice"), md5_file("$live/d/emptied") === md5_file("$snap/d/emptied"),
+             substr((string) @file_get_contents("$live/d/tagged"), 0, 10), file_exists("$live/$side/d/emptied"), @file_get_contents("$live/$side/away/x")]);
+        symlink('/etc', "$live/.uso-saved-link");
+        same('fill back: never through a link, never a folder of another name', [[], []], [rsFillBack($j, [$snap], $live, '.uso-saved-link'), rsFillBack($j, [$snap], $live, 'd')]);
+
+        $src = "$tmp/src";
+        $f = "$tmp/part";
+        $text = random_bytes(3 << 20);
+        file_put_contents($src, $text);
+        $part = function (string $x, bool $zeros) use (&$j, $f, $src): bool {
+            file_put_contents($f, $x);
+            clearstatcache();
+            return rsFillPart($j, $f, $src, $zeros);
+        };
+        $hole = substr_replace(substr($text, 0, 2000000), str_repeat("\0", 8192), 4096 * 200, 8192);
+        $own = substr_replace(substr($text, 0, 2000000), 'mine', 1900000, 4);
+        same('fill part: the beginning is the copy\'s own, an emptied block only after a power cut, one word of someone\'s never, nor more than the source has',
+            [true, true, false, true, false, false, false],
+            [$part('', false), $part(substr($text, 0, 2000000), false), $part($hole, false), $part($hole, true), $part($own, false), $part($own, true), $part($text . 'x', true)]);
+        same('fill part: a source that can\'t be read proves nothing', false, rsFillPart($j, $f, "$tmp/none", true));
+    } finally {
+        $w['stop']();
+    }
+}
+
+/** Continued: every name left out is said, all of them can be had from the page, a folder kept out by a file of its name as that */
+function testRestoreFillNames(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsnames-' . getmypid();
+    $w = fillServer($tmp, function (string $s): void {
+        mkdir("$s/album");
+        mkdir("$s/docs");
+        for ($i = 1; $i <= 70; $i++) {
+            file_put_contents("$s/album/p$i", "photo $i");
+            file_put_contents(sprintf('%s/docs/d%02d', $s, $i), "doc $i");
+        }
+        file_put_contents("$s/same", str_repeat('backup ', 100));
+        file_put_contents("$s/begin", 'the beginning and the end');
+        touch("$s/same", 1700000000);
+        touch("$s/begin", 1700000000);
+    });
+    try {
+        $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+        $live = $w['live'];
+        $first = fillPlan($w, '20261214-130000', 'swap');
+        $mine = function () use ($live): void {
+            file_put_contents("$live/same", 'mine, its time kept');
+            file_put_contents("$live/begin", 'the beginning');
+            touch("$live/same", 1700000000);
+            touch("$live/begin", 1700000000);
+        };
+        fillBroken($first, '20261214-130000-ee01', []);
+        file_put_contents("$live/album", 'a note of mine called album');
+        mkdir("$live/docs");
+        for ($i = 1; $i <= 70; $i++) {
+            file_put_contents(sprintf('%s/docs/d%02d', $live, $i), "my edit $i");
+        }
+        $mine();
+        $j = fillCopy(rsPlanContinue(['id' => '20261214-130000-ee01'], '20261214-131000'), '20261214-131000-ee02');
+        $s = fillStep($j);
+        $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
+        $said = array_column(array_merge([['note' => $s['note'] ?? '', 'params' => $s['params'] ?? []]], $s['more'] ?? []), 'params', 'note');
+        same('fill names: the same boot - a file with its time kept is the person\'s, never «half a copy»', ['mine, its time kept', 'the beginning'], [file_get_contents("$live/same"), file_get_contents("$live/begin")], $log);
+        same('fill names: 72 files left as they are, and the folder a file of that name keeps out said as missing with all in it', ['warning', 72, ['n' => 1, 'names' => 'album/']],
+            [$s['state'], $said['copy_kept']['n'] ?? null, $said['copy_kept_dirs'] ?? null], json_encode($s));
+        $all = array_merge(['album/', 'begin', 'same'], array_map(fn ($i) => sprintf('docs/d%02d', $i), range(1, 70)));
+        same('fill names: each of them in the log', [], array_values(array_filter($all, fn ($n) => !preg_match('~: ' . preg_quote($n, '~') . '$~m', $log))), substr($log, 0, 600));
+        $page = json_decode(json_encode(rsJournalGet($j['id'])), true);
+        $at = array_search('copy', array_column($j['steps'], 'do'), true);
+        same('fill names: the journal holds the first 50, its entry on the page gets them all', [50, 72], [count($s['kept']), count($page['names'][$at]['kept'] ?? [])]);
+
+        // after a power cut the copy's own short file goes, one that holds anything else stays
+        exec('rm -rf ' . escapeshellarg("$live/docs") . ' ' . escapeshellarg("$live/album"));
+        $mine();
+        fillBroken($first, '20261214-140000-ee03', ['boot' => 'boot-0']);
+        $j = fillCopy(rsPlanContinue(['id' => '20261214-140000-ee03'], '20261214-141000'), '20261214-141000-ee04');
+        same('fill names: after a power cut a shorter file is the copy\'s own only when nothing else is in it', [['same'], 'mine, its time kept', 'the beginning and the end'],
+            [fillStep($j)['kept'] ?? null, file_get_contents("$live/same"), file_get_contents("$live/begin")], (string) @file_get_contents(rsDir($j['id']) . '/log.txt'));
+
+        // the log of many thousand names: its end only, never read whole
+        $log = rsDir($j['id']) . '/log.txt';
+        file_put_contents($log, implode("\n", array_map(fn ($i) => str_pad("line $i", 99, '.'), range(1, 40000))) . "\n");
+        $end = rsJournalGet($j['id']);
+        same('fill names: the log\'s last 300 lines, and where the whole of it lies', [300, 'line 40000', 'line 39701', $log],
+            [count($end['log']), rtrim((string) end($end['log']), '.'), rtrim((string) $end['log'][0], '.'), $end['file'] ?? null]);
+        file_put_contents($log, "one\n");
+        same('fill names: a short log whole', ['one'], rsJournalGet($j['id'])['log']);
+    } finally {
+        $w['stop']();
+    }
+}
+
+/** «Put back» on a broken-off fill: up to 60 entries all of them go aside and the share is as it was; beyond that it only starts what was stopped */
+function testRestoreFillPutback(): void
+{
+    $tmp = sys_get_temp_dir() . '/office-tests-rsfillpb-' . getmypid();
+    foreach ([80, 5] as $n) {
+        $w = fillServer($tmp, function (string $s) use ($n): void {
+            for ($i = 1; $i <= $n; $i++) {
+                file_put_contents("$s/f$i", "f$i");
+            }
+        });
+        try {
+            $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [['zz-app'], []];
+            $first = fillPlan($w, '20261214-120000', 'swap');
+            file_put_contents("{$w['live']}/f1", 'f1');
+            $id = '20261214-120000-dd01';
+            fillBroken($first, $id, []);
+            $state = fn (): array => (fn ($r) => [$r['fill']['share'] ?? null, array_keys(officeOpenFills(rsData(), true)), array_column(rsPlanContinue(['id' => $id], '20261214-122000')['blockers'], 'key')])(rsJournalRow((array) rsJournal($id)));
+            $row = rsJournalRow((array) rsJournal($id));
+            same("fill put back, $n entries: not complete, and what its «Put back» would do", ['zzfill', true, $n === 80 ? ['zz-app'] : []], [$row['fill']['share'] ?? null, $row['can_putback'], $row['starts'] ?? null]);
+            $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+            $half = ['zzfill', ['zzfill'], []];
+            $over = [null, [], ['restore_continue_not']];
+            rsMarkPutback($id, '20261214-121000-dd02', 'ok');
+            same("fill put back, $n entries: " . ($n === 80 ? 'half a share stays «not complete», known to the setup, and it can go on' : 'the share is as it was, nothing open'), $n === 80 ? $half : $over, $state());
+            $plan = rsPlanContinue(['id' => $id], '20261214-122000');
+            $n !== 80 || same('fill put back: what he started again already isn\'t his to start any more', [[], ['copy']], [fillStep($plan)['continue']['left'], array_column($plan['steps'], 'do')]);
+            rsMarkPutback($id, '20261214-121000-dd02', 'failed');
+            same("fill put back, $n entries: one that failed closes nothing", $half, $state());
+            rsMarkPutback($id, '20261214-121000-dd02', 'refused');
+
+            // continued, and ended before its copy began (asked to stop, a container that won't): «Put back» is here now
+            $plan = rsPlanSeal(rsPlanContinue(['id' => $id], '20261214-123000'), '20261214-123000');
+            $j = fillJournal($plan, '20261214-123000-dd03');
+            $j['result'] = 'failed';
+            $j['steps'][0]['state'] = 'failed';
+            $j['steps'] = array_merge([['do' => 'stop', 'containers' => ['zz-app'], 'state' => 'failed']], array_map(fn ($s) => ['state' => 'skipped'] + $s, $j['steps']));
+            rsJournalWrite($j);
+            rsMarkOthers($j, $j['id'], 'failed');
+            $row = rsJournalRow((array) rsJournal($j['id']));
+            $back = rsPlanPutback(['id' => $j['id']], '20261214-124000');
+            same("fill put back, $n entries: a continued one that ended before its copy has the «Put back» of the one before", [true, $n === 80 ? 0 : 5, 'zzfill', false],
+                [$row['can_putback'], count($back['aside']), $row['fill']['share'] ?? null, rsJournalRow((array) rsJournal($id))['can_putback']], json_encode($back));
+
+            // emptied by hand and filled whole since: what broke off before is over
+            $j = fillJournal($first, '20261214-130000-dd04');
+            $j['result'] = 'ok';
+            $j['steps'] = array_map(fn ($s) => ['state' => 'ok'] + $s, $j['steps']);
+            rsJournalWrite($j);
+            same("fill put back, $n entries: filled whole by another restore since - nothing open", [[], []], [officeOpenFills(rsData(), true), array_values(array_filter(array_column(rsJournals(), 'fill')))]);
+        } finally {
+            $w['stop']();
+        }
     }
 }
 
@@ -606,11 +873,11 @@ globalThis.Office = { scope: () => T, t: T, el, store: () => null, desk: () => {
 const r = OFFICE_DESK_TESTS.restore;
 const copy = { do: 'copy', fill: true, from: '/s', to: '/mnt/user/x' };
 const plan = { kind: 'files', notes: [], blockers: [], aside: [], steps: [copy], stops: ['app'], downtime: 0 };
-const has = (p) => ['rd.stops_fill', 'rd.stops ', 'rd.failstop_fill', 'rd.failstop|'].map((k) => text(r.previewView(p)).includes(k));
-console.log(JSON.stringify({ fill: has({ ...plan, fill: true }), old: has(plan), steps: [r.stepText(copy), r.stepText({ ...copy, continue: { left: [] } })].map((x) => x.split(' ')[0]) }));
+const has = (p) => ['rd.stops_fill', 'rd.stops ', 'rd.failstop_fill|', 'rd.failstop|', 'rd.failstop_fill_stops|'].map((k) => text(r.previewView(p)).includes(k));
+console.log(JSON.stringify({ fill: has({ ...plan, fill: true }), stops: has({ ...plan, fill: true, steps: [copy, { do: 'start', containers: ['app'] }] }), old: has(plan), steps: [r.stepText(copy), r.stepText({ ...copy, continue: { left: [] } })].map((x) => x.split(' ')[0]) }));
 JS);
     $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' 2>&1');
     same('fill page: stopped until the copy is done, and what happens when it breaks off; every other restore as before; the rest\'s copy in its own words',
-        ['fill' => [true, false, true, false], 'old' => [false, true, false, true], 'steps' => ['step.copy', 'step.copy_continue']], json_decode($raw, true) ?: $raw);
+        ['fill' => [true, false, true, false, false], 'stops' => [true, false, false, false, true], 'old' => [false, true, false, true, false], 'steps' => ['step.copy', 'step.copy_continue']], json_decode($raw, true) ?: $raw);
     exec('rm -rf ' . escapeshellarg($tmp));
 }

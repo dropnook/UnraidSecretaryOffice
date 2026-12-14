@@ -10,6 +10,9 @@ declare(strict_types=1);
  *     copied, up to when what it wrote is surely on the disks, and on which boot
  *   - «Continue copying…» (rsPlanContinue()): a restore of its own, linked with the one that broke off. What is there
  *     stays, what someone changed since stays too, half files and anything a power cut may have emptied are copied again
+ *   - nothing anyone saves in the share meanwhile is written over or left out without its name: rsync never touches a name
+ *     that is there, what it replaced in the same moment it was saved comes back (rsFillBack()), and after the copy both
+ *     sides are looked at once more (rsFillTheirs())
  *   - rsync's exit 23 from a backup target (`target` in a copy step, set by whoever plans a copy from one): the copy
  *     ended, and the files it could not read are named (rsMissed()); never from anything else
  */
@@ -17,6 +20,7 @@ declare(strict_types=1);
 const RS_FILL_SYNC   = 120.0;       // s: how often a fill has what it wrote brought onto the disks (its checkpoint)
 const RS_MISSED_SHOW = 50;          // names kept in the journal for the page; all of them in the restore's folder
 const RS_MISSED_MAX  = 4000;        // more than that isn't «a few files missing»
+const RS_NAME_LISTS  = ['missed', 'unsure', 'kept', 'kept_dirs'];       // what a copy's end names (rsNamesResult())
 
 // --------------------------------------------------------------------- rsync read by name
 
@@ -102,11 +106,12 @@ function rsIntoFile(array &$j, array $cmd, string $out): int
 
 /**
  * The same copy once more without copying: what it would still do, as [rsync's 11 letters, the path below the source] —
- * lines that name only an attribute (a «.» first) left out. $exit: rsync's; $said: where its errors begin in the log.
+ * lines that name only an attribute (a «.» first) left out; for another name of a file also which one it belongs to (no path
+ * holds «//»; both there, but two files: the letters after «hf» are blanks). $exit: rsync's; $said: where its errors begin in the log.
  *
  * @param-out int $exit
  * @param-out int $said
- * @return Generator<int, array{0: string, 1: string}>
+ * @return Generator<int, array{0: string, 1: string, 2: string}>
  */
 function rsLook(array &$j, array $opts, array $args, ?int &$exit, ?int &$said): Generator
 {
@@ -114,17 +119,17 @@ function rsLook(array &$j, array $opts, array $args, ?int &$exit, ?int &$said): 
     $out = rsDir($j['id']) . '/look.txt';
     clearstatcache(true, $log);
     $said = (int) @filesize($log);
-    $exit = rsIntoFile($j, array_merge(['rsync', '-n', '-aHX', '--sparse', '--numeric-ids', '--no-inc-recursive', '--out-format=%i %n'], $opts, $args), $out);
+    $exit = rsIntoFile($j, array_merge(['rsync', '-n', '-aHX', '--sparse', '--numeric-ids', '--no-inc-recursive', '--out-format=%i %n//%L'], $opts, $args), $out);
     return (function () use (&$j, $out): Generator {
         $h = @fopen($out, 'r');
         for ($n = 1; $h && ($l = fgets($h)) !== false; $n++) {
             if ($n % 500 === 0) {
                 rsBeat($j);                 // a long list looked at on slow disks: the heartbeat goes on
             }
-            if (preg_match('/^([<>ch][fdLDS][^ ]{9}) (.+)$/sD', rtrim($l, "\n"), $m)) {
-                yield [$m[1], rtrim(rsUnescape($m[2]), '/')];
+            if (preg_match('~^([<>ch][fdLDS](?:[^ ]{9}| {9})) (.+?)//(.*)$~sD', rtrim($l, "\n"), $m)) {
+                yield [$m[1], rtrim(rsUnescape($m[2]), '/'), str_starts_with($m[3], ' => ') ? rsUnescape(substr($m[3], 4)) : ''];
             } elseif (preg_match('/^cannot delete non-empty directory: (.+)$/sD', rtrim($l, "\n"), $m)) {
-                yield ['*folder', rsUnescape($m[1])];                  // a folder with something in it where a file should go: not itemized
+                yield ['*folder', rsUnescape($m[1]), ''];                  // a folder with something in it where a file should go: not itemized
             }
         }
         if ($h) {
@@ -148,8 +153,9 @@ function rsFromWhich(array $sources, string $rel): ?string
 /**
  * After exit 23 from a backup target: the files that are missing, by name — or null when that can't be said for sure (then
  * the copy failed, as from anywhere else). Every error rsync named must be one of reading; the source must still be there
- * (a disk pulled out reads like one bad file after the other); a half file is taken away; and the same copy as a dry run
- * must find nothing else left to do, but another name (a hard link) of a file that is missing.
+ * (a disk pulled out reads like one bad file after the other); a half file is taken away (never in a fill, where a file of
+ * that name is someone's); and the same copy as a dry run must find nothing else left to do, but another name (a hard link)
+ * of a file that is missing.
  *
  * @param list<string> $sources  as rsync got them, without the slash at the end
  * @return list<string>|null  paths below the sources, a folder with a slash at its end
@@ -179,7 +185,7 @@ function rsMissed(array &$j, int $i, array $opts, array $sources, string $to, in
             $inodes["{$st['dev']}:{$st['ino']}"] = true;
         }
         $is = @lstat("$to/$rel");
-        if ($is && ($is['mode'] & 0170000) === 0100000 && (!$st || $is['size'] !== $st['size'] || $is['mtime'] !== $st['mtime'])) {
+        if ($is && !in_array('--ignore-existing', $opts, true) && ($is['mode'] & 0170000) === 0100000 && (!$st || $is['size'] !== $st['size'] || $is['mtime'] !== $st['mtime'])) {
             @unlink("$to/$rel");
         }
     }
@@ -193,8 +199,8 @@ function rsMissed(array &$j, int $i, array $opts, array $sources, string $to, in
             return $no("another folder than before can't be listed: " . rsNameShown((string) $d));
         }
     }
-    foreach ($left as [, $rel]) {
-        if (isset($r['files'][$rel]) || rsBelowAny($rel, $r['dirs'])) {
+    foreach ($left as [$what, $rel]) {
+        if (trim(substr($what, 2)) === '' || isset($r['files'][$rel]) || rsBelowAny($rel, $r['dirs'])) {
             continue;
         }
         $src = rsFromWhich($sources, $rel);
@@ -209,16 +215,40 @@ function rsMissed(array &$j, int $i, array $opts, array $sources, string $to, in
     return $out;
 }
 
-/** The end of a copy with files missing: a warning that names them, the first ones in the journal, all in the restore's folder */
+/** The end of a copy with files missing: a warning that names them */
 function rsMissedResult(array &$j, int $i, array $missed): array
 {
-    writeAtomic(rsDir($j['id']) . "/missed-$i", implode("\0", $missed), 0600, 0, 0);
-    $show = rsNamesShown($missed);
-    foreach (array_slice($show, 0, RS_MISSED_MAX) as $n) {
-        rsLog($j['id'], "  not copied, it can't be read: $n");
+    return rsNamesResult($j, $i, 'missed', $missed, "not copied, it can't be read");
+}
+
+/**
+ * A warning that names files: the first ones in the sentence and in the journal (steps[i].<key>), all of them in the
+ * restore's folder (<key>-<step>, for the page: rsStepNames()) and each with a line in the log.
+ */
+function rsNamesResult(array &$j, int $i, string $key, array $names, string $log): array
+{
+    writeAtomic(rsDir($j['id']) . "/$key-$i", implode("\0", $names), 0600, 0, 0);
+    $show = rsNamesShown($names);
+    foreach ($show as $n) {
+        rsLog($j['id'], "  $log: $n");
     }
-    $j['steps'][$i]['missed'] = array_slice($show, 0, RS_MISSED_SHOW);
-    return ['state' => 'warning', 'note' => 'copy_missed', 'params' => ['n' => count($missed), 'names' => rsNamesSome($show)]];
+    $j['steps'][$i][$key] = array_slice($show, 0, RS_MISSED_SHOW);
+    return ['state' => 'warning', 'note' => "copy_$key", 'params' => ['n' => count($names), 'names' => rsNamesSome($show)]];
+}
+
+/** The names a journal holds only the first ones of, for its entry on the page: step => list => names (the first RS_MISSED_MAX) */
+function rsStepNames(array $j): array
+{
+    $out = [];
+    foreach ((array) ($j['steps'] ?? []) as $i => $s) {
+        foreach (RS_NAME_LISTS as $key) {
+            if (is_array($s) && count((array) ($s[$key] ?? [])) >= RS_MISSED_SHOW) {
+                $all = explode("\0", (string) @file_get_contents(rsDir((string) $j['id']) . "/$key-$i", false, null, 0, 1 << 24), RS_MISSED_MAX + 1);
+                $out[$i][$key] = rsNamesShown(array_slice(array_filter($all, fn ($n) => $n !== ''), 0, RS_MISSED_MAX));
+            }
+        }
+    }
+    return $out;
 }
 
 /** @return list<string> */
@@ -517,8 +547,12 @@ function rsPlanContinue(array $r, string $stamp): array
     $part = (int) $need['apparent'] > 0 ? min(1.0, max(0, (int) ($begun['done'] ?? 0)) / (int) $need['apparent']) : 0.0;
     $plan['sizes_all'] = ['need' => (int) $need['need'], 'apparent' => (int) $need['apparent']];
     $plan = rsFillRoom($plan, $share, ['need' => (int) round((int) $need['need'] * (1 - $part)), 'measuring' => false], $ctx);
-    $left = rsLeftStopped($j);
+    // put back meanwhile (only what he had stopped was started again): whatever is stopped now, someone else stopped
+    $left = in_array($j['putback']['result'] ?? '', ['ok', 'warnings'], true) ? [] : rsLeftStopped($j);
     $step['continue'] = ['left' => $left] + $begun;
+    if (!empty($step['names'])) {
+        $step['undo'] = rsFillUndo($step, (string) $step['to']);        // from the start: ended before its copy, «Put back» is here all the same
+    }
     $owner = rsFillOwner((string) ($j['target']['path'] ?? "/mnt/user/$share")) ?? ['kind' => 'share', 'name' => $share, 'id' => $share, 'vm_state' => null];
     return rsFillSteps($plan, $step, rsLocate("/mnt/user/$share", $ctx), $owner, $left, $ctx);
 }
@@ -537,12 +571,20 @@ function rsFillOwner(string $path): ?array
 
 // --------------------------------------------------------------------- the copy
 
+/** «Put back» of a fill: each entry it copied to the top goes aside, when the plan knew them all */
+function rsFillUndo(array $s, string $to): array
+{
+    return rsWithinUndo(array_map(fn ($n) => ['do' => 'aside', 'path' => "$to/$n", 'to' => rsBeside("$to/$n", 'putback-{T}'), 'optional' => true], (array) ($s['names'] ?? [])), $s);
+}
+
 /**
- * The fill's copy step. The first time the share must be empty, and no file that appears meanwhile is written over
- * (--ignore-existing). Continued (`continue`: the `begun` of the copy that broke off), in this order: its rsync's own half
- * files go; after another boot everything written since the last checkpoint is read and compared, not believed by size and
- * time (with --sparse a file a power cut emptied has both right); what someone changed since is left alone and named; then
- * rsync goes on. rsync puts a file into its place only once it is whole, so a file that is there counts.
+ * The fill's copy step. The first time the share must be empty. Continued (`continue`: the `begun` of the copy that broke
+ * off), in this order: its rsync's own half files go; after another boot everything written since the last checkpoint is
+ * read and compared, not believed by size and time (with --sparse a file a power cut emptied has both right); then rsync
+ * goes on. Both times no name that is there is written over (--ignore-existing): rsync puts a file into its place only once
+ * it is whole, so a file that is there counts, or is someone's. One saved after rsync looked and before it got there is
+ * moved away by it (--backup-dir) and comes back (rsFillBack()). At the end both sides are looked at once more: what isn't
+ * as in the source is named, and only a copy without such names is «ok».
  */
 function rsDoFill(array &$j, int $i): array
 {
@@ -581,9 +623,9 @@ function rsDoFill(array &$j, int $i): array
     $boot = rsBootId();
     $b = ['since' => (int) ($was['since'] ?? time()), 'check' => (int) ($was['check'] ?? time()), 'boot' => $boot, 'done' => (int) ($was['done'] ?? 0),
           'doubt' => $was !== null && (!empty($was['doubt']) || ($was['boot'] ?? '') !== $boot),
-          'root' => $was['root'] ?? [$st['mode'] & 07777, $st['uid'], $st['gid']]];
+          'root' => $was['root'] ?? [$st['mode'] & 07777, $st['uid'], $st['gid']], 'side' => $was['side'] ?? '.uso-saved-' . $j['id']];
     $j['steps'][$i]['begun'] = $b;
-    $j['steps'][$i]['undo'] = $undo = rsWithinUndo(array_map(fn ($n) => ['do' => 'aside', 'path' => "$to/$n", 'to' => rsBeside("$to/$n", 'putback-{T}'), 'optional' => true], (array) ($s['names'] ?? [])), $s);
+    $j['steps'][$i]['undo'] = $undo = rsFillUndo($s, $to);
     rsJournalWrite($j);
     run(['sync', rsDir($j['id']) . '/journal.json', rsDir($j['id'])], 120);
 
@@ -593,56 +635,85 @@ function rsDoFill(array &$j, int $i): array
     $acl = rsAclArgs($dest);
     $total = (int) ($j['sizes']['need'] ?? 0) ?: null;
     $target = !empty($s['target']);
-    $kept = [];
     $tick = rsFillTick($j, $i, $dest, $was !== null);
+    $fail = fn (string $why): array => rsFail('copy_failed', ['path' => $to], empty($GLOBALS['rsStop']) ? $why : 'stopped') + ['undo' => $undo];
+    $never = ['--ignore-existing', '--backup', '--backup-dir=' . $b['side']];
+    $back = $unsure = [];
     try {
         if ($was !== null) {
-            rsFillTemps($j, $from, $dest, $b['since']);
-            if ($b['doubt'] && !rsFillAgain($j, $i, $from, $dest, $b['check'], $acl, $opts, $target, $tick)) {
-                return rsFail('copy_failed', ['path' => $to], empty($GLOBALS['rsStop']) ? 'what was written last could not be compared' : 'stopped') + ['undo' => $undo];
+            $back = rsFillBack($j, $from, $dest, $b['side']);
+            rsFillTemps($j, $from, $dest, $b['since'], $b['doubt']);
+            if ($b['doubt']) {
+                $unsure = rsFillAgain($j, $i, $from, $dest, $b['check'], $acl, array_merge($opts, array_slice($never, 1)), $target, $tick);
+                $ours = rsFillBack($j, $from, $dest, $b['side']);
+                $back = array_merge($back, $ours);
+                if ($unsure === null) {
+                    return $fail('what was written last could not be compared');
+                }
+                // names only this comparing can tell: a copy that breaks off again has to make it again
+                $j['steps'][$i]['begun']['doubt'] = $ours || $unsure;
+                rsJournalWrite($j);
             }
-            $j['steps'][$i]['begun']['doubt'] = false;
-            rsJournalWrite($j);
-            $kept = rsFillTheirs($j, array_merge($acl, $opts), $from, $dest);
-            if ($kept === null) {
-                return rsFail('copy_failed', ['path' => $to], empty($GLOBALS['rsStop']) ? 'what is there could not be compared' : 'stopped') + ['undo' => $undo];
+            $there = rsFillTheirs($j, array_merge($acl, $opts), $from, $dest, $b['doubt'] ? $b['check'] : null);
+            if ($there === null) {
+                return $fail('what is there could not be compared');
             }
-            if ($kept) {
-                $list = rsDir($j['id']) . "/kept-$i";
-                writeAtomic($list, implode("\0", array_map('rsPattern', $kept)) . "\0", 0600, 0, 0);
-                array_push($opts, '--from0', "--exclude-from=$list");
+            if ($there['kept'] || $there['dirs']) {
+                $list = rsDir($j['id']) . "/exclude-$i";
+                writeAtomic($list, implode("\0", array_map('rsPattern', array_merge($there['kept'], $there['dirs']))) . "\0", 0600, 0, 0);
+                array_push($never, '--from0', "--exclude-from=$list");
             }
-        } else {
-            $opts[] = '--ignore-existing';
         }
-        [$exit, $said, $acl] = rsRsync($j, $i, $acl, $opts, $args, $total, $tick);
-        $missed = $exit === 23 && $target ? rsMissed($j, $i, array_merge($acl, $opts), $from, $dest, $said) : null;
+        [$exit, $said, $acl] = rsRsync($j, $i, $acl, array_merge($opts, $never), $args, $total, $tick);
+        $back = array_merge($back, rsFillBack($j, $from, $dest, $b['side']));
+        $missed = $exit === 23 && $target ? rsMissed($j, $i, array_merge($acl, $opts, $never), $from, $dest, $said) : null;
         if ($exit !== 0 && $exit !== 24 && $missed === null) {
             return rsFail('copy_failed', ['path' => $to, 'exit' => $exit], 'rsync exit ' . $exit) + ['undo' => $undo];
+        }
+        $end = rsFillTheirs($j, array_merge($acl, $opts), $from, $dest, null, $missed ?? []);
+        if ($end === null) {
+            return $fail('what is there could not be compared');
         }
         // whole: and on the disks before it is called so
         $out = rsDir($j['id']) . '/look.txt';
         if (rsIntoFile($j, array_merge(['sync', '-f'], array_filter((array) $s['places'], 'is_dir') ?: [$dest]), $out) !== 0) {
-            return rsFail('copy_failed', ['path' => $to], 'sync') + ['undo' => $undo];
+            return $fail('sync');
         }
         @unlink($out);
     } finally {
         rsFillRoot($dest, $b['root']);
     }
-    if ($kept) {
-        $j['steps'][$i]['kept'] = array_slice(rsNamesShown($kept), 0, RS_MISSED_SHOW);
-    }
-    if ($missed !== null) {
-        return rsMissedResult($j, $i, $missed) + ['undo' => $undo];
-    }
-    if ($kept) {
-        return ['state' => 'warning', 'note' => 'copy_kept', 'params' => ['n' => count($kept), 'names' => rsNamesSome(rsNamesShown($kept))], 'undo' => $undo];
+    return rsFillResult($j, $i, $from, $exit, ['missed' => $missed ?? [], 'unsure' => array_values(array_diff($unsure, $missed ?? [])),
+        'kept' => rsNamesSorted(array_merge($end['kept'], $end['gone'], $back)), 'kept_dirs' => array_map(fn ($d) => "$d/", $end['dirs'])]) + ['undo' => $undo];
+}
+
+/** @return list<string> */
+function rsNamesSorted(array $names): array
+{
+    $names = array_values(array_unique(array_map('strval', $names)));
+    sort($names, SORT_STRING);
+    return $names;
+}
+
+/** How a fill ended: ok, or a warning for each thing that isn't as in the source — the first as the step's note, the others in `more` */
+function rsFillResult(array &$j, int $i, array $from, int $exit, array $names): array
+{
+    $notes = [];
+    foreach (['missed' => "not copied, it can't be read", 'unsure' => "copied before the server went down, and it can't be read any more to compare",
+              'kept' => 'left as it is in the share', 'kept_dirs' => 'not copied, with all that is in it - something else of that name is there'] as $key => $log) {
+        if ($names[$key]) {
+            $notes[] = rsNamesResult($j, $i, $key, $names[$key], $log);
+        }
     }
     $gaps = rsSubvolGaps($from);
     if ($gaps === null || $gaps) {
-        return ['state' => 'warning', 'note' => $gaps === null ? 'copy_gaps_unknown' : 'copy_gaps', 'params' => ['names' => rsNamesSome((array) $gaps)], 'undo' => $undo];
+        $notes[] = ['state' => 'warning', 'note' => $gaps === null ? 'copy_gaps_unknown' : 'copy_gaps', 'params' => ['names' => rsNamesSome((array) $gaps)]];
     }
-    return $exit === 24 ? ['state' => 'warning', 'note' => 'copy_vanished', 'undo' => $undo] : ['state' => 'ok', 'undo' => $undo];
+    if ($exit === 24) {
+        $notes[] = ['state' => 'warning', 'note' => 'copy_vanished'];
+    }
+    $first = array_shift($notes);
+    return ($first ?? ['state' => 'ok']) + ($notes ? ['more' => array_map(fn ($n) => ['note' => $n['note'], 'params' => $n['params'] ?? []], $notes)] : []);
 }
 
 /** The share's own top folder keeps its mode and owner: rsync gives it the copied folder's (one Kopia brought back is root's alone) */
@@ -660,7 +731,8 @@ function rsFillRoot(string $dest, array $root): void
 /**
  * While rsync copies: how much came over so far, and every RS_FILL_SYNC seconds a checkpoint — everything written brought
  * onto the disks, and only then the moment it began noted. The sync runs beside: nothing here waits for a slow disk, and one
- * that failed notes nothing.
+ * that failed notes nothing. While what was written before a power cut is in doubt there is none: a comparing that breaks
+ * off begins again where everything was sure.
  */
 function rsFillTick(array &$j, int $i, string $dest, bool $rest): callable
 {
@@ -683,11 +755,11 @@ function rsFillTick(array &$j, int $i, string $dest, bool $rest): callable
             rsFillRoot($dest, $b['root']);
         }
         if ($sync !== null && !($st = proc_get_status($sync))['running']) {
-            $b['check'] = $st['exitcode'] === 0 ? min($at, time()) : $b['check'];
+            $b['check'] = $st['exitcode'] === 0 && !$b['doubt'] ? min($at, time()) : $b['check'];
             proc_close($sync);
             $sync = null;
         }
-        if ($sync === null && $now - $last >= $every) {
+        if ($sync === null && !$b['doubt'] && $now - $last >= $every) {
             $last = $now;
             $at = time();
             $null = ['file', '/dev/null', 'r+'];
@@ -711,11 +783,55 @@ function rsFillFind(array &$j, string $dest, array $what): ?array
     return $exit === 0 ? $all : null;
 }
 
+/** Is what lies at $dst by type, size and time what the copy makes of $src? */
+function rsFillSame(string $src, string $dst): bool
+{
+    $s = @lstat($src);
+    $d = @lstat($dst);
+    $type = $s ? $s['mode'] & 0170000 : 0;
+    if (!$d || $type !== ($d['mode'] & 0170000)) {
+        return false;
+    }
+    // a time the share's file system can't hold (before 1901, after 2038 on an older XFS) says nothing
+    $time = $s['mtime'] === $d['mtime'] || $s['mtime'] <= -2147483648 || $s['mtime'] >= 2147483647;
+    return $type === 0100000 ? $time && $s['size'] === $d['size'] : ($type === 0120000 ? @readlink($src) === @readlink($dst) : $type === 0040000 || $s['rdev'] === $d['rdev']);
+}
+
+/**
+ * Is $file no more than a part of $src — its beginning, byte for byte ($zeros: or blocks a power cut emptied, whole or at their end)? Then it is the
+ * copy's own and nobody's work. Anything else in it, or a source that can't be read: no.
+ */
+function rsFillPart(array &$j, string $file, string $src, bool $zeros): bool
+{
+    $s = @lstat($src);
+    $d = @lstat($file);
+    if (!$s || !$d || ($s['mode'] & 0170000) !== 0100000 || ($d['mode'] & 0170000) !== 0100000 || $d['size'] > $s['size'] || !($a = @fopen($file, 'r'))) {
+        return false;
+    }
+    $b = @fopen($src, 'r');
+    for ($at = 0, $same = $b !== false; $same && $at < $d['size']; $at += 1 << 20) {
+        $x = (string) @stream_get_contents($a, 1 << 20);
+        $y = $x !== '' ? (string) @stream_get_contents($b, strlen($x)) : '';
+        $same = strlen($x) === min(1 << 20, $d['size'] - $at) && strlen($y) === strlen($x) && empty($GLOBALS['rsStop']);
+        for ($k = 0; $same && $x !== $y && $k < strlen($x); $k += 4096) {
+            $block = substr($x, $k, 4096);
+            $same = $block === ($of = substr($y, $k, 4096)) || ($zeros && str_starts_with($of, rtrim($block, "\0")));
+        }
+        rsBeat($j);
+    }
+    fclose($a);
+    if ($b) {
+        fclose($b);
+    }
+    return $same;
+}
+
 /**
  * The half files a killed rsync left: .<name>.XXXXXX beside where <name> goes, written since the copy began, still root's
- * alone as rsync makes them — and only where the moment has that <name>, and not a file called so itself.
+ * alone as rsync makes them — and only where the moment has that <name>, not a file called so itself, and the file holds
+ * nothing but the beginning of that <name>. A name alone proves nothing: an app makes .app.db.sqlite beside its app.db.
  */
-function rsFillTemps(array &$j, array $from, string $dest, int $since): void
+function rsFillTemps(array &$j, array $from, string $dest, int $since, bool $doubt): void
 {
     foreach (rsFillFind($j, $dest, ['-user', '0', '-name', '.*.??????', '-newerct', '@' . ($since - 2)]) ?? [] as $rel) {
         $st = @lstat("$dest/$rel");
@@ -723,32 +839,80 @@ function rsFillTemps(array &$j, array $from, string $dest, int $since): void
             continue;
         }
         $in = dirname($rel) === '.' ? '' : dirname($rel) . '/';
-        $of = rsFromWhich($from, $in . substr($m[1], 1)) ?? rsFromWhich($from, $in . $m[1]);       // .x.XXXXXX is x's, or .x's
-        foreach ($of === null && strlen(basename($rel)) > 240 ? $from : [] as $s) {
+        $of = array_filter([rsFromWhich($from, $in . substr($m[1], 1)), rsFromWhich($from, $in . $m[1])]);       // .x.XXXXXX is x's, or .x's
+        foreach (!$of && strlen(basename($rel)) > 240 ? $from : [] as $s) {
             foreach (@scandir(rtrim("$s/$in", '/')) ?: [] as $n) {                                  // a long name is cut for it
-                $of ??= str_starts_with($n, substr($m[1], 1)) || str_starts_with($n, $m[1]) ? "$s/$in$n" : null;
+                if (str_starts_with($n, substr($m[1], 1)) || str_starts_with($n, $m[1])) {
+                    $of[] = "$s/$in$n";
+                }
             }
         }
-        if ($of !== null && @unlink("$dest/$rel")) {
-            rsLog($j['id'], '  half file of the copy before taken away: ' . rsNameShown($rel));
+        foreach ($of as $src) {
+            if (rsFillPart($j, "$dest/$rel", $src, $doubt) && @unlink("$dest/$rel")) {
+                rsLog($j['id'], '  half file of the copy before taken away: ' . rsNameShown($rel));
+                continue 2;
+            }
+        }
+        if ($of) {
+            rsLog($j['id'], '  looks like a half file, but holds something else - left there: ' . rsNameShown($rel));
         }
     }
 }
 
 /**
- * After another boot: what was written since the last checkpoint is read whole on both sides and copied again where it
- * differs. One that can't be read at the source (a target's bad sector) is taken away here: the copy names it then.
+ * What rsync moved away because it was there by the time a file got to its place ($side, a folder in the share): someone
+ * saved it after rsync had looked. It goes back to its name, the copy's file there goes. What was the copy's own (a file a
+ * power cut emptied, compared and copied again) is taken away. Was the name saved once more since, or its folder removed:
+ * the earlier one stays where it is.
+ *
+ * @return list<string>  what is someone's, where it lies now
  */
-function rsFillAgain(array &$j, int $i, array $from, string $dest, int $check, array $acl, array $opts, bool $target, callable $tick): bool
+function rsFillBack(array &$j, array $from, string $dest, string $side): array
 {
-    $lists = [];
+    $root = "$dest/$side";
+    if (!str_starts_with($side, '.uso-saved-') || !rsCleanPath("/$side") || is_link($root) || !is_dir($root)) {
+        return [];
+    }
+    $out = [];
+    $all = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS | FilesystemIterator::CURRENT_AS_PATHNAME), RecursiveIteratorIterator::CHILD_FIRST, RecursiveIteratorIterator::CATCH_GET_CHILD);
+    foreach (iterator_to_array($all, false) as $path) {
+        $path = (string) $path;
+        $rel = substr($path, strlen($root) + 1);
+        clearstatcache();
+        if (is_dir($path) && !is_link($path)) {
+            @rmdir($path);
+            continue;
+        }
+        $src = rsFromWhich($from, $rel);
+        if ($src !== null && is_file($path) && !is_link($path) && rsFillSame($src, $path) && rsFillPart($j, $path, $src, true)) {
+            @unlink($path);
+            continue;
+        }
+        $free = @lstat("$dest/$rel") === false || ($src !== null && !is_dir("$dest/$rel") && rsFillSame($src, "$dest/$rel"));
+        $back = $free && @rename($path, "$dest/$rel");
+        $out[] = $back ? $rel : "$side/$rel";
+        rsLog($j['id'], $back ? '  saved in the share while the copy got there - the saved one is back: ' . rsNameShown($rel)
+            : '  saved in the share while the copy got there, and again since - the earlier one stays in ' . rsNameShown("$side/$rel"));
+    }
+    @rmdir($root);
+    return $out;
+}
+
+/**
+ * After another boot: what was written since the last checkpoint is read whole on both sides and copied again where it
+ * differs (what it replaces goes to the side: rsFillBack() tells an emptied file from someone's). One that can't be read at
+ * the source (a target's bad sector) stays — it may be the last good one — and is named.
+ *
+ * @return list<string>|null  those that could not be compared; null when the comparing did not end
+ */
+function rsFillAgain(array &$j, int $i, array $from, string $dest, int $check, array $acl, array $opts, bool $target, callable $tick): ?array
+{
+    $lists = $unsure = [];
     $found = rsFillFind($j, $dest, ['-newerct', '@' . ($check - 2)]);
     foreach ($found ?? [] as $rel) {
-        $d = @lstat("$dest/$rel");
         foreach ($from as $k => $src) {
-            $s = @lstat("$src/$rel");
-            if ($s !== false) {
-                if ($d && ($s['mode'] & 0170000) === 0100000 && $s['size'] === $d['size'] && $s['mtime'] === $d['mtime']) {
+            if (@lstat("$src/$rel") !== false) {
+                if (is_file("$src/$rel") && rsFillSame("$src/$rel", "$dest/$rel")) {
                     $lists[$k][] = $rel;
                 }
                 break;
@@ -763,51 +927,75 @@ function rsFillAgain(array &$j, int $i, array $from, string $dest, int $check, a
             fn (array $p): array => ['done' => 0, 'percent' => null] + $tick(['done' => 0] + $p));
         @unlink($list);
         $r = $exit === 23 && $target ? rsMissedRead(rsDir($j['id']) . '/log.txt', $said, [$from[$k]]) : null;
-        foreach (array_keys($r['files'] ?? []) as $rel) {
-            @unlink("$dest/$rel");
-        }
+        array_push($unsure, ...array_map('strval', array_keys(($r['files'] ?? []) + ($r['dirs'] ?? []))));
         if ($exit !== 0 && $r === null) {
-            return false;
+            return null;
         }
     }
-    return $found !== null;
+    return $found !== null ? $unsure : null;
 }
 
 /**
- * What lies in the share and isn't what the copy wrote: changed since (another time), or something else of that name. Left
- * as it is. The same time but another size is half a file of the copy's (a power cut) and no one's work: copied again.
+ * What in the share isn't as in the source, by one more look of rsync's that copies nothing:
+ *   - before a continued copy ($missed null): `kept` what lies there and isn't what the copy wrote — another time, another
+ *     size, something else of that name —, `dirs` folders of the source in whose place something else lies. $halves: the last
+ *     checkpoint of a copy a power cut ended: a file written since, shorter, with nothing of its own in it goes.
+ *   - after the copy ($missed: what could not be read, named already): the same, and `gone`: what isn't there (removed
+ *     meanwhile). Two names of one file that a continued copy made two files of are one again.
  * Null when it could not be looked at.
  *
- * @return list<string>|null
+ * @param list<string>|null $missed
+ * @return array{kept: list<string>, dirs: list<string>, gone: list<string>}|null
  */
-function rsFillTheirs(array &$j, array $opts, array $from, string $dest): ?array
+function rsFillTheirs(array &$j, array $opts, array $from, string $dest, ?int $halves, ?array $missed = null): ?array
 {
-    $out = [];
+    $kept = $dirs = $gone = [];
+    $known = array_fill_keys(array_map(fn ($x) => rtrim((string) $x, '/'), $missed ?? []), true);
     $left = rsLook($j, $opts, array_merge(array_map(fn ($x) => "$x/", $from), ["$dest/"]), $exit, $said);
     clearstatcache();
-    foreach ($left as [, $rel]) {
-        $d = @lstat("$dest/$rel");
-        $src = $d ? rsFromWhich($from, $rel) : null;
+    foreach ($left as [$what, $rel, $of]) {
+        $path = "$dest/$rel";
+        $d = @lstat($path);
+        $src = rsFromWhich($from, $rel);
         $s = $src !== null ? @lstat($src) : false;
-        if (!$s) {
+        if (!$s || (!$d && ($missed === null || rsBelowAny($rel, $known)))) {
             continue;
         }
-        $type = $s['mode'] & 0170000;
-        if ($type !== ($d['mode'] & 0170000)) {
-            $out[] = $rel;
-        } elseif ($type === 0100000) {
-            // a time the share's file system can't hold (before 1901, after 2038 on an older XFS) says nothing
-            if ($s['mtime'] !== $d['mtime'] && $s['mtime'] > -2147483648 && $s['mtime'] < 2147483647) {
-                $out[] = $rel;
+        $folder = ($s['mode'] & 0170000) === 0040000;
+        if (!$d) {
+            $gone[] = $folder ? "$rel/" : $rel;
+            $known[$rel] = true;                // what is in it, with it
+        } elseif (!rsFillSame((string) $src, $path)) {
+            if ($halves !== null && !$folder && $d['ctime'] >= $halves - 2 && $d['mtime'] === $s['mtime'] && rsFillPart($j, $path, (string) $src, true)
+                && rsFillStill($path, $d) && @unlink($path)) {
+                continue;
             }
-        } elseif ($type === 0120000) {
-            if (@readlink($src) !== @readlink("$dest/$rel")) {
-                $out[] = $rel;
-            }
-        } elseif ($type !== 0040000) {
-            $out[] = $rel;
+            $folder ? $dirs[] = $rel : $kept[] = $rel;
+            $known[$rel] = true;
+        } elseif ($missed !== null && $what[0] === 'h' && $of !== '' && rsFillSame((string) $src, "$dest/$of")) {
+            rsFillLink($j, "$dest/$of", $path);
         }
     }
-    sort($out, SORT_STRING);
-    return in_array($exit, [0, 23, 24], true) && empty($GLOBALS['rsStop']) ? $out : null;
+    return in_array($exit, [0, 23, 24], true) && empty($GLOBALS['rsStop']) ? ['kept' => $kept, 'dirs' => $dirs, 'gone' => $gone] : null;
+}
+
+/** Is it still the file this lstat() saw? */
+function rsFillStill(string $path, array $was): bool
+{
+    clearstatcache();
+    $now = @lstat($path);
+    return $now && [$now['ino'], $now['ctime'], $now['size']] === [$was['ino'], $was['ctime'], $was['size']];
+}
+
+/** Two names the source has for one file, two files here (the copy broke off between them): one again, when they hold the same */
+function rsFillLink(array &$j, string $one, string $two): void
+{
+    $a = @lstat($one);
+    $b = @lstat($two);
+    $tmp = dirname($two) . '/.uso-link-' . bin2hex(random_bytes(6));
+    if ($a && $b && $a['dev'] === $b['dev'] && $a['ino'] !== $b['ino'] && $a['size'] === $b['size'] && rsFillPart($j, $two, $one, false) && @link($one, $tmp)) {
+        if (!rsFillStill($two, $b) || !@rename($tmp, $two)) {
+            @unlink($tmp);
+        }
+    }
 }

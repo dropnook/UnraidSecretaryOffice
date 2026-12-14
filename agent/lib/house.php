@@ -1291,12 +1291,17 @@ function officeFillOpen(array $j, bool $running = false): ?array
 {
     $went = fn (string $k): bool => is_array($j[$k] ?? null) && ($j[$k]['result'] ?? '') !== 'refused';
     $result = $j['result'] ?? '';
-    if ($went('putback') || $went('continued') || !in_array($result, $running ? ['failed', 'interrupted', 'running', 'queued'] : ['failed', 'interrupted'], true)) {
+    if ($went('continued') || !in_array($result, $running ? ['failed', 'interrupted', 'running', 'queued'] : ['failed', 'interrupted'], true)) {
         return null;
     }
     foreach ((array) ($j['steps'] ?? []) as $s) {
         if (!is_array($s) || empty($s['fill']) || in_array($s['state'] ?? '', ['ok', 'warning'], true) || !is_string($s['share'] ?? null)) {
             continue;
+        }
+        // put back: only when its entries went aside again (`names`: the plan knew them all). Else «Put back» started what had
+        // been stopped, and half a share is still half a share; one that failed or broke off itself closes nothing either
+        if (!empty($s['names']) && $went('putback') && !in_array($j['putback']['result'] ?? '', ['failed', 'interrupted'], true)) {
+            return null;
         }
         // nothing of it was copied yet (stopped before, or the share wasn't empty any more): the share is as it was
         return is_array($s['begun'] ?? $s['continue'] ?? null) || ($running && in_array($result, ['running', 'queued'], true))
@@ -1305,16 +1310,30 @@ function officeFillOpen(array $j, bool $running = false): ?array
     return null;
 }
 
+/** The share a restore filled whole: what broke off in it before is over (a fill only goes into an empty share) */
+function officeFilled(array $j): array
+{
+    $out = [];
+    foreach ((array) ($j['steps'] ?? []) as $s) {
+        if (is_array($s) && !empty($s['fill']) && is_string($s['share'] ?? null) && in_array($s['state'] ?? '', ['ok', 'warning'], true)) {
+            $out[$s['share']] = true;
+        }
+    }
+    return $out;
+}
+
 /** The shares such a copy left incomplete (officeFillOpen()), by his newest journals: share => what broke off last */
 function officeOpenFills(string $dir, bool $running = false): array
 {
-    $out = [];
+    $out = $filled = [];
     $ids = array_values(array_filter(@scandir($dir, SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => preg_match('/^\d{8}-\d{6}-[0-9a-f]{4}$/D', $n) === 1));
     foreach (array_slice($ids, 0, 60) as $id) {
-        $f = officeFillOpen((array) readJson("$dir/$id/journal.json"), $running);
-        if ($f) {
+        $j = (array) readJson("$dir/$id/journal.json");
+        $f = officeFillOpen($j, $running);
+        if ($f && !isset($filled[$f['share']])) {
             $out[$f['share']] ??= $f;
         }
+        $filled += officeFilled($j);
     }
     return $out;
 }
