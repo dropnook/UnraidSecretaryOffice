@@ -3087,6 +3087,9 @@ function moveSection() {
   const kdisks = disks.filter((n) => !fdisks.includes(n));
   // … and whether a disk is a way on this page at all: one of those, one connected here for restore, or the place fetched from one
   const diskWay = disks.length > 0 || !!state.place.target || targets().rows.some((x) => !x.own);
+  // … a disk of plain files has other buttons («States…»), and its states are listed with the share, app or VM itself
+  const filesWay = fdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode === 'files');
+  const kopiaWay = diskWay && (!filesWay || kdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode !== 'files'));
   const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length && !disks.length;       // no copy of the backup place outside
 
   if (!f.known) box.appendChild(el('p', 'callout', T('move.unknown')));
@@ -3130,7 +3133,7 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    f.known ? odd(rest.map((x) => x.name)) : null, guide || others.length ? role('move.s5_path') : null, diskWay ? role('move.s5_target') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, guide || others.length ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
 
   step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
@@ -3272,7 +3275,7 @@ function momentView(m) {
   const ul = el('ul', 'rs-pv-list');
   (m.parts || []).forEach((x) => {
     const li = el('li');
-    li.append(el('strong', '', x.base === 'kopia' ? (m.partner || 'Kopia') : x.base), ': ');
+    li.append(el('strong', '', x.base === 'kopia' ? (m.usb ? m.usb.name : m.partner || 'Kopia') : x.base), ': ');
     if (x.asleep) li.append(T('rd.part_asleep'));
     else if (!x.covered) li.append(T(x.content ? 'rd.part_uncovered_content' : 'rd.part_uncovered'));
     else if (!x.holds) li.append(T('rd.part_empty'));

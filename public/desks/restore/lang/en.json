@@ -1776,6 +1776,7 @@
   "move.s3_local_usb": "From the Kopia repository in your storage the backup place can't be brought back.",
   "move.s3_never_usb": "In the Kopia repository in your storage there is no copy of the backup place yet. More at Mr. Backupsy's.",
   "move.s5_target": "What comes from a USB disk you bring back on my page: «Backup targets» → «Show what it holds», each entry with «Restore…».",
+  "move.s5_files": "What lies on a USB disk of plain files comes back at the share, the app or the VM: its states are in the list there. Single files: «Backup targets» → «States…» → «Browse…».",
   "move.s7_usb": "Of these the only copy outside {name}'s own disks is on a USB disk. They come back only if that disk is still there:",
   "kg.unset_disk": "A backup disk (USB) is the exception: I read it myself, under «Backup targets» below.",
   "move.s3_target_done": "The backup place is back: fetched from the backup target {name} ({when}). Its packages are what I work with now.",

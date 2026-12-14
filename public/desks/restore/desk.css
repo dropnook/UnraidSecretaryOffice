@@ -69,8 +69,8 @@
    control, then its words beside it: office.css's «.field > label» is for a field's title (flex, space-between, bold
    and small) and pushed a short text like «Off» to the right edge (2026-10-10; the caretaker's .ct-opts had the
    same). The font size apart and no stronger than office.css's rule, so the text size switch's floor still wins */
-.rs-opts .field > label.check{justify-content:flex-start; align-items:flex-start; gap:9px; font-weight:400; color:var(--ink2)}
-:where(.rs-opts) .field > label:where(.check){font-size:13.5px}
+.rs-opts .field > label.check, .rs-way > label.check{justify-content:flex-start; align-items:flex-start; gap:9px; font-weight:400; color:var(--ink2)}
+:where(.rs-opts) .field > label:where(.check), :where(.rs-way) > label:where(.check){font-size:13.5px}
 .rs-opts select.input{max-width:100%}
 .rs-entries{display:flex; flex-direction:column; gap:2px; max-height:260px; overflow:auto}
 .rs-entries label.check span{overflow-wrap:anywhere}
@@ -135,6 +135,7 @@
 .rs-how > p.role, .rs-step .role, .rs-flash-boot p{overflow-wrap:anywhere}     /* a long path in a guide's text wraps (375 px) */
 .rs-kept-pkg .row-name::before{content:'↳ '; color:var(--muted)}
 /* a USB disk of plain files: its units fold open to their states (the «States…» dialog) */
+.rs-sources > p.role{margin:0; padding:10px 12px}
 .rs-uf-unit > summary{cursor:pointer}
 .rs-uf-unit > .rs-uf-state{padding-left:26px}
 .rs-uf-state .row-name{font-weight:500}

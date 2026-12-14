@@ -1776,6 +1776,7 @@
   "move.s3_local_usb": "Aus dem Kopia-Repository in deinem Speicher lässt sich die Backup-Ablage nicht zurückholen.",
   "move.s3_never_usb": "Im Kopia-Repository in deinem Speicher gibt es noch keine Kopie der Backup-Ablage. Mehr dazu bei Herrn Backupsi.",
   "move.s5_target": "Was von einer USB-Disk kommt, holst du auf meiner Seite zurück: «Backup-Ziele» → «Zeigen, was darauf liegt», jeder Eintrag mit «Zurückholen…».",
+  "move.s5_files": "Was auf einer USB-Disk mit einfachen Dateien liegt, holst du beim Share, bei der App oder der VM zurück: Dort stehen die Stände der Disk in der Liste. Einzelne Dateien: «Backup-Ziele» → «Stände…» → «Durchsuchen…».",
   "move.s7_usb": "Von diesen liegt die einzige Kopie ausserhalb der eigenen Disks von {name} auf einer USB-Disk. Sie kommen nur zurück, wenn es diese Disk noch gibt:",
   "kg.unset_disk": "Eine Backup-Disk (USB) ist die Ausnahme: Die lese ich selbst, unten unter «Backup-Ziele».",
   "move.s3_target_done": "Die Backup-Ablage ist zurück: vom Backup-Ziel {name} geholt ({when}). Mit ihren Paketen arbeite ich jetzt.",

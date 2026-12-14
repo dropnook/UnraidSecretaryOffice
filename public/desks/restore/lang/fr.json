@@ -1776,6 +1776,7 @@
   "move.s3_local_usb": "Depuis le dépôt Kopia dans ton stockage, l'emplacement des sauvegardes ne peut pas être récupéré.",
   "move.s3_never_usb": "Dans le dépôt Kopia de ton stockage, il n'y a pas encore de copie de l'emplacement des sauvegardes. Plus d'infos chez Monsieur Backupsi.",
   "move.s5_target": "Ce qui vient d'un disque USB, tu le récupères sur ma page : « Destinations de sauvegarde » → « Montrer ce qu'elle contient », chaque entrée avec « Restaurer… ».",
+  "move.s5_files": "Ce qui se trouve sur un disque USB de fichiers simples se récupère auprès du partage, de l'app ou de la VM : les états du disque y sont dans la liste. Fichiers isolés : « Destinations de sauvegarde » → « États… » → « Parcourir… ».",
   "move.s7_usb": "Pour ceux-ci, la seule copie hors des disques de {name} est sur un disque USB. Ils ne reviennent que si ce disque existe encore :",
   "kg.unset_disk": "Un disque de sauvegarde (USB) fait exception : je le lis moi-même, ci-dessous sous « Destinations de sauvegarde ».",
   "move.s3_target_done": "L'emplacement des sauvegardes est revenu : récupéré de la destination {name} ({when}). Je travaille maintenant avec ses paquets.",

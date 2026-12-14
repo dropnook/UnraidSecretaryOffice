@@ -1776,6 +1776,7 @@
   "move.s3_local_usb": "Dal repository Kopia nel tuo spazio di archiviazione il deposito dei backup non si può recuperare.",
   "move.s3_never_usb": "Nel repository Kopia nel tuo spazio di archiviazione non c'è ancora una copia del deposito dei backup. Di più dal signor Backupsi.",
   "move.s5_target": "Ciò che arriva da un disco USB lo recuperi nella mia pagina: «Destinazioni dei backup» → «Mostra che cosa contiene», ogni voce con «Ripristina…».",
+  "move.s5_files": "Ciò che sta su un disco USB con file semplici lo recuperi dalla condivisione, dall'app o dalla VM: lì gli stati del disco sono nell'elenco. Singoli file: «Destinazioni dei backup» → «Stati…» → «Sfoglia…».",
   "move.s7_usb": "Di questi l'unica copia fuori dai dischi di {name} è su un disco USB. Tornano solo se quel disco c'è ancora:",
   "kg.unset_disk": "Un disco di backup (USB) è l'eccezione: lo leggo io stesso, qui sotto in «Destinazioni dei backup».",
   "move.s3_target_done": "Il deposito dei backup è tornato: recuperato dalla destinazione {name} ({when}). Ora lavoro con i suoi pacchetti.",
