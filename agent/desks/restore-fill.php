@@ -659,20 +659,19 @@ function rsFillRoot(string $dest, array $root): void
 
 /**
  * While rsync copies: how much came over so far, and every RS_FILL_SYNC seconds a checkpoint — everything written brought
- * onto the disks, and only then the moment it began noted. The sync runs on its own (a file in the restore's folder says
- * it is done): nothing here waits for a slow disk.
+ * onto the disks, and only then the moment it began noted. The sync runs beside: nothing here waits for a slow disk, and one
+ * that failed notes nothing.
  */
 function rsFillTick(array &$j, int $i, string $dest, bool $rest): callable
 {
     $base = (int) $j['steps'][$i]['begun']['done'];
     $every = (float) ($GLOBALS['rs']['fill_sync'] ?? RS_FILL_SYNC);
     $places = array_values(array_filter((array) $j['steps'][$i]['places'], 'is_dir')) ?: [$dest];
-    $dir = rsDir($j['id']);
     $last = hrtime(true) / 1e9;
     $rooted = 0.0;
-    $mark = null;
+    $sync = null;
     $at = 0;
-    return function (array $prog) use (&$j, $i, $dest, $rest, $base, $every, $places, $dir, &$last, &$rooted, &$mark, &$at): array {
+    return function (array $prog) use (&$j, $i, $dest, $rest, $base, $every, $places, &$last, &$rooted, &$sync, &$at): array {
         $b = &$j['steps'][$i]['begun'];
         $now = hrtime(true) / 1e9;
         $b['done'] = max($b['done'], $base + (int) $prog['done']);
@@ -683,16 +682,16 @@ function rsFillTick(array &$j, int $i, string $dest, bool $rest): callable
             $rooted = $now;
             rsFillRoot($dest, $b['root']);
         }
-        if ($mark !== null && is_file($mark)) {
-            @unlink($mark);
-            $mark = null;
-            $b['check'] = min($at, time());
+        if ($sync !== null && !($st = proc_get_status($sync))['running']) {
+            $b['check'] = $st['exitcode'] === 0 ? min($at, time()) : $b['check'];
+            proc_close($sync);
+            $sync = null;
         }
-        if ($mark === null && $now - $last >= $every) {
+        if ($sync === null && $now - $last >= $every) {
             $last = $now;
             $at = time();
-            $mark = "$dir/synced-" . bin2hex(random_bytes(4));
-            run(array_merge(['sh', '-c', 'm=$1; shift; (sync -f "$@" && : >"$m") </dev/null >/dev/null 2>&1 &', 'sh', $mark], $places), 20);
+            $null = ['file', '/dev/null', 'r+'];
+            $sync = proc_open(array_merge([$GLOBALS['rs']['sync_bin'] ?? 'sync', '-f'], $places), [$null, $null, $null], $pipes, '/', rsEnv()) ?: null;
         }
         if ($rest) {
             // rsync counts in percent of everything, also of what was there before: the rest's own percent instead

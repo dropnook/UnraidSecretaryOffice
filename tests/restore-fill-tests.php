@@ -39,7 +39,7 @@ function fillServer(string $tmp, callable $fill, array $more = []): array
     $GLOBALS['rsStop'] = false;
     return ['ctx' => $ctx, 'owner' => ['kind' => 'share', 'name' => 'zzfill', 'id' => 'zzfill', 'vm_state' => null], 'snap' => $snap, 'live' => "$mnt/hazel/zzfill",
         'user' => "$mnt/user/zzfill", 'stop' => function () use ($tmp): void {
-            foreach (['data', 'job_file', 'ub_data', 'sizes_file', 'users', 'ratios', 'compresses', 'var_ini', 'boot_id', 'vm_disks', 'fill_ctx', 'fill_sync'] as $k) {
+            foreach (['data', 'job_file', 'ub_data', 'sizes_file', 'users', 'ratios', 'compresses', 'var_ini', 'boot_id', 'vm_disks', 'fill_ctx', 'fill_sync', 'sync_bin'] as $k) {
                 unset($GLOBALS['rs'][$k]);
             }
             $GLOBALS['rs']['du'] = ['queue' => [], 'running' => []];
@@ -437,6 +437,24 @@ function testRestoreFillCheckpoint(): void
         }
         $c = $j['steps'][$i]['begun']['check'];
         check('fill checkpoint: after the sync, the time it began', $c >= $t0 && $c <= time(), "$c $t0");
+        // a sync that failed notes nothing, and the next one is tried
+        $GLOBALS['rs']['sync_bin'] = 'false';
+        for ($n = 0; $n < 20; $n++) {                                  // the one still under way ends first
+            usleep(50000);
+            $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
+        }
+        $j['steps'][$i]['begun']['check'] = $old;
+        for ($n = 0; $n < 20; $n++) {
+            usleep(50000);
+            $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
+        }
+        same('fill checkpoint: a sync that failed - no checkpoint', $old, $j['steps'][$i]['begun']['check']);
+        unset($GLOBALS['rs']['sync_bin']);
+        for ($n = 0; $n < 200 && $j['steps'][$i]['begun']['check'] === $old; $n++) {
+            usleep(50000);
+            $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
+        }
+        check('fill checkpoint: the next one that went through counts', $j['steps'][$i]['begun']['check'] > $old);
         $j['steps'][$i]['begun']['check'] = time() + 3600;
         $tick(['done' => 50, 'total' => 200, 'percent' => 3]);
         check('fill checkpoint: the clock set back - the checkpoint goes back with it', $j['steps'][$i]['begun']['check'] < time(), (string) $j['steps'][$i]['begun']['check']);
