@@ -49019,15 +49019,14 @@ function testPartnerDoor(): void
 }
 
 /**
- * The door after a deletion here (task partner-snaps, 2026-12-14; the lab on USOTest4: a partner's copy whose newest snapshot
- * was deleted took no stream any more — «destination has been modified since most recent snapshot», recv_failed run
- * after run — and the second reader's F1–F3, F8, F9): `list` says each snapshot's guid, in the order they came into
- * being here; an incremental stream builds on any snapshot the copy has not changed since (another tool's snapshot of
- * the unchanged copy, a transfer that brought nothing — else base_not_newest, before a byte is read); a head that is no
- * longer its most recent snapshot is put back to it (zfs rollback, never -r/-R) ONLY by Ms. Snapshotini's note on the
- * dataset and only while the copy is exactly what the note says — nothing a person wrote is ever rolled back — else
- * copy_changed; a ZFS bookmark in the rollback's way: copy_bookmark; the head goes back before the quota is looked at.
- * The stand-in takes an incremental stream («FROM:<snapshot> …») as zfs does.
+ * The door and a copy's head (task partner-snaps, 2026-12-14; the second reader's F1-F3 and S1): `list` says each
+ * snapshot's guid, in the order they came into being here; an incremental stream builds on any snapshot the copy has
+ * not changed since (another tool's snapshot of the unchanged copy, a transfer that brought nothing — else
+ * base_not_newest, before a byte is read); a copy that holds ANYTHING beyond its most recent snapshot is refused
+ * copy_changed and left as it is — the door never rolls back, whatever lies on the dataset (a property that looks
+ * like a note of the office's too), so nothing a person wrote can go: not a new file, not a file overwritten in
+ * place with the same number of bytes. Its log names the copy, the bytes, the snapshot and the one command that
+ * discards them. The stand-in takes an incremental stream («FROM:<snapshot> …») as zfs does.
  */
 function testPartnerDoorHead(): void
 {
@@ -49054,16 +49053,6 @@ function testPartnerDoorHead(): void
     $recvd = fn (int $day) => "recv -s -u -x mountpoint -x canmount -x sharesmb -x sharenfs $ds@{$s($day)}";
     $names = fn () => array_column(partnerTestDoor($B, 'list share:docs')['out'][0]['snaps'] ?? [], 'name');
     $guid = fn (string $snap) => (string) ($zfs()['snaps']["$ds@$snap"]['guid'] ?? abs(crc32("$ds@$snap")));
-    // Ms. Snapshotini's deletion of the copy's most recent snapshot, as her agent does it: the note first (with what the
-    // dataset holds beyond the one before), then the destroy — the head keeps what the deleted one brought
-    $hers = function (string $gone, string $onto, ?int $written = null, string $source = 'local') use ($put, $ds, $guid): void {
-        $put(function (array &$st) use ($ds, $gone, $onto, $written, $source, $guid): void {
-            $w = (int) $st['snaps']["$ds@$gone"]['written'] + (int) ($st['ds'][$ds]['written'] ?? 0);
-            $st['ds'][$ds]['user'][PARTNER_HEAD_NOTE] = [partnerHeadNoteText($gone, $guid($gone), $onto, $guid($onto), $written ?? $w, 1797200000), $source];
-            $st['ds'][$ds]['written'] = $w;
-            unset($st['snaps']["$ds@$gone"]);
-        });
-    };
     same('door head: three receives', [0, 0, 0], [partnerTestDoor($B, "recv share:docs {$s(1)}", 'one')['exit'], partnerTestDoor($B, "recv share:docs {$s(2)} {$s(1)}", "FROM:{$s(1)} two")['exit'],
         partnerTestDoor($B, "recv share:docs {$s(3)} {$s(2)}", "FROM:{$s(2)} three")['exit']]);
     partnerTestCalls($B['bin']);
@@ -49105,100 +49094,43 @@ function testPartnerDoorHead(): void
     // ---- the head as the last receive left it: nothing put back
     same('door head: an untouched copy — received, no rollback', [0, [$recvd(6)]], [partnerTestDoor($B, "recv share:docs {$s(6)} {$s(5)}", "FROM:{$s(5)} six")['exit'], $did()]);
 
-    // ---- F3: her «Delete…» of the most recent one, with her note: put back to the one before, then received
-    $hers($s(6), $s(5));
-    $r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven");
-    same('door head: the most recent one deleted by the office (its note fits) — zfs rollback to the most recent now (no -r, no -R, no -f), then the receive',
-        [0, ["rollback $ds@{$s(5)}", $recvd(7)]], [$r['exit'], $did()], $r['raw']);
-    check('door head: … the log says what the note says', str_contains($log(), "the office deleted {$s(6)} of $ds here") && str_contains($log(), "the copy put back to {$s(5)}"), $log());
-    same('door head: … no snapshot destroyed by it, the note taken off', [[$s(1), $s(2), $s(3), $s(4), $s(5), $s(7)], null], [$names(), $zfs()['ds'][$ds]['user'][PARTNER_HEAD_NOTE] ?? null]);
-    partnerTestCalls($B['bin']);
-
-    // ---- F3: somebody wrote into the copy — no snapshot deleted, read-only again: NOTHING is rolled back
-    $put(function (array &$st) use ($ds): void {
-        $st['ds'][$ds]['written'] = 77824;
-        $st['ds'][$ds]['files'] = ['BY-HAND.txt'];
-    });
-    $r = partnerTestDoor($B, "recv share:docs {$s(8)} {$s(7)}", "FROM:{$s(7)} eight");
-    same('door head: written into by hand (readonly on again, the last one received still there, no note) — copy_changed, no rollback, nothing received, the file still there',
-        [1, 'copy_changed', 'the copy was changed here after its most recent snapshot', [], ['BY-HAND.txt']],
-        [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did(), $zfs()['ds'][$ds]['files'] ?? null], $r['raw']);
-    check('door head: … its log names the bytes and claims no deletion', str_contains($log(), "$ds holds 77824 bytes beyond its most recent snapshot {$s(7)}, and the office left no note of a snapshot it deleted here")
-        && substr_count($log(), 'the office deleted') === 1, $log());
-    // … and then the most recent one destroyed by hand as well (zfs destroy: no note)
+    // ---- S1: the copy holds something beyond its most recent snapshot — whatever it is, the door leaves it and says so
+    // a person's edit in place: the newest snapshot was deleted here (the office put the head back at once), then a
+    // file of the copy was overwritten with the same number of bytes — `written` is exactly what the deleted snapshot
+    // had brought. With a property on the dataset that an earlier build read as «the office deleted it: roll back»
     $put(function (array &$st) use ($ds, $s): void {
-        $st['ds'][$ds]['written'] += $st['snaps']["$ds@{$s(7)}"]['written'];
-        unset($st['snaps']["$ds@{$s(7)}"]);
+        $w = (int) $st['snaps']["$ds@{$s(6)}"]['written'];
+        $note = json_encode(['v' => 1, 'gone' => $s(6), 'gone_guid' => (string) ($st['snaps']["$ds@{$s(6)}"]['guid'] ?? abs(crc32("$ds@{$s(6)}"))), 'onto' => $s(5),
+            'onto_guid' => (string) ($st['snaps']["$ds@{$s(5)}"]['guid'] ?? abs(crc32("$ds@{$s(5)}"))), 'written' => $w, 'time' => 1797200000]);
+        unset($st['snaps']["$ds@{$s(6)}"]);
+        $st['ds'][$ds]['user']['uso:newest-deleted'] = [$note, 'local'];
+        $st['ds'][$ds]['written'] = $w;
+        $st['ds'][$ds]['files'] = ['EDITED-IN-PLACE.bin'];
     });
-    $r = partnerTestDoor($B, "recv share:docs {$s(8)} {$s(5)}", "FROM:{$s(5)} eight");
-    same('door head: the most recent one destroyed by hand (no note of the office) — copy_changed, no rollback', [1, 'copy_changed', [], ['BY-HAND.txt']],
-        [$r['exit'], $r['err'][0]['why'] ?? null, $did(), $zfs()['ds'][$ds]['files'] ?? null]);
-    // a note that no longer fits: written after her deletion; a note a stream brought along (received, not local)
-    $put(function (array &$st) use ($ds, $s, $guid): void {
-        $st['ds'][$ds]['user'][PARTNER_HEAD_NOTE] = [partnerHeadNoteText($s(7), '4711', $s(5), $guid($s(5)), (int) $st['ds'][$ds]['written'] - 77824, 1797200000), 'local'];
+    $r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven");
+    same('door head: a file of the copy overwritten in place, as many bytes as the deleted snapshot had brought — copy_changed, NO rollback, nothing received, the edit still there',
+        [1, 'copy_changed', 'the copy was changed here after its most recent snapshot', [], ['EDITED-IN-PLACE.bin']],
+        [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did(), $zfs()['ds'][$ds]['files'] ?? null], $r['raw']);
+    $bytes = (int) $zfs()['ds'][$ds]['written'];
+    check('door head: … its log names the copy, how much lies beyond which snapshot and the one command that discards it — and claims no deletion',
+        str_contains($log(), "$ds holds $bytes bytes beyond its most recent snapshot {$s(5)}") && str_contains($log(), "zfs rollback $ds@{$s(5)}") && !str_contains($log(), 'put back'), implode(' | ', preg_grep('/beyond|deleted|put back/', explode("\n", $log()))));
+    same('door head: … the same every time it knocks (never whole on its own, never put right)', [1, 'copy_changed', []],
+        [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
+    // not read-only, a new file, a snapshot destroyed by hand: all the same to the door
+    $put(function (array &$st) use ($ds): void {
+        $st['ds'][$ds]['props'][] = 'readonly=off';
+        $st['ds'][$ds]['written'] += 4096;
     });
-    same('door head: her note, but the copy holds more beyond its most recent snapshot than she measured (written into afterwards) — copy_changed, no rollback', [1, 'copy_changed', []],
-        [($r = partnerTestDoor($B, "recv share:docs {$s(8)} {$s(5)}", "FROM:{$s(5)} eight"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
-    check('door head: … the log says the note no longer fits', str_contains($log(), "the office's note of a deleted snapshot ({$s(7)}, onto {$s(5)}"), $log());
-    $put(function (array &$st) use ($ds, $s, $guid): void {
-        $st['ds'][$ds]['user'][PARTNER_HEAD_NOTE] = [partnerHeadNoteText($s(7), '4711', $s(5), $guid($s(5)), (int) $st['ds'][$ds]['written'], 1797200000), 'received'];
-    });
-    same('door head: a fitting note that is not a local value (a stream brought the property along) — never read: copy_changed, no rollback', [1, 'copy_changed', []],
-        [($r = partnerTestDoor($B, "recv share:docs {$s(8)} {$s(5)}", "FROM:{$s(5)} eight"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
-    $put(function (array &$st) use ($ds, $s, $guid): void {
-        $st['ds'][$ds]['user'][PARTNER_HEAD_NOTE] = [partnerHeadNoteText($s(7), '4711', $s(4), $guid($s(4)), (int) $st['ds'][$ds]['written'], 1797200000), 'local'];
-    });
-    same('door head: a note that names another snapshot as the most recent — copy_changed, no rollback', [1, 'copy_changed', []],
-        [($r = partnerTestDoor($B, "recv share:docs {$s(8)} {$s(5)}", "FROM:{$s(5)} eight"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
-    // a whole stream never rolls back: the changed copy is put aside as it is (the file with it)
+    same('door head: changed and not read-only — copy_changed, nothing received', [1, 'copy_changed', []],
+        [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(5)}", "FROM:{$s(5)} seven"))['exit'], $r['err'][0]['why'] ?? null, $did()]);
+    // from an older base as well: the head is looked at first
+    same('door head: … from an older base too', [1, 'copy_changed'], [($r = partnerTestDoor($B, "recv share:docs {$s(7)} {$s(3)}", "FROM:{$s(3)} seven"))['exit'], $r['err'][0]['why'] ?? null]);
+    // a whole stream never rolls back either: the changed copy is put aside as it is (the file with it)
     $r = partnerTestDoor($B, "recv share:docs {$s(8)}", 'whole');
     same('door head: a whole stream onto a changed copy — aside as before, no rollback', [0, []], [$r['exit'], array_values(preg_grep('/^rollback/', $did()))]);
     $aside = array_values(preg_grep('/^' . preg_quote("$ds.old-", '/') . '/', array_keys($zfs()['ds'])));
-    same('door head: … the changed copy is the one aside, with what was written into it', [1, ['BY-HAND.txt']], [count($aside), $zfs()['ds'][$aside[0] ?? '']['files'] ?? null]);
-
-    // ---- on the fresh copy: her note fits, but the copy is not read-only / a transfer waits / a bookmark is in the way / zfs won't
-    same('door head: two more receives', [0, 0], [partnerTestDoor($B, "recv share:docs {$s(9)} {$s(8)}", "FROM:{$s(8)} nine")['exit'], partnerTestDoor($B, "recv share:docs {$s(10)} {$s(9)}", "FROM:{$s(9)} ten")['exit']]);
-    $hers($s(10), $s(9));
-    $put(function (array &$st) use ($ds): void {
-        $st['ds'][$ds]['props'][] = 'readonly=off';
-    });
-    partnerTestCalls($B['bin']);
-    $r = partnerTestDoor($B, "recv share:docs {$s(11)} {$s(9)}", "FROM:{$s(9)} eleven");
-    same('door head: changed and not read-only — copy_changed, nothing put back, nothing received',
-        [1, 'copy_changed', 'the copy was changed after its most recent snapshot and is not read-only', []], [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did()]);
-    check('door head: … its log says how much and why it stays', str_contains($log(), "$ds holds " . strlen("FROM:{$s(9)} ten") . " bytes beyond its most recent snapshot {$s(9)} and is not read-only"), $log());
-    // F9: a ZFS bookmark another tool made of the deleted one: zfs rollback would need -r, which destroys it
-    $put(function (array &$st) use ($ds): void {
-        $st['ds'][$ds]['props'][] = 'readonly=on';
-        $st['bookmarks']["$ds#syncoid_x"] = ['txg' => $st['seq']];
-        $st['bookmarks']["$ds#older"] = ['txg' => 1];
-    });
-    $r = partnerTestDoor($B, "recv share:docs {$s(11)} {$s(9)}", "FROM:{$s(9)} eleven");
-    same('door head: a ZFS bookmark made after the most recent snapshot — copy_bookmark with its name (an older bookmark is none), zfs never asked to roll back',
-        [1, 'copy_bookmark', "a ZFS bookmark on the copy is in the way: $ds#syncoid_x", []], [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did()]);
-    $put(function (array &$st): void {
-        unset($st['bookmarks']);
-        $st['rollback_fail'] = true;
-    });
-    $r = partnerTestDoor($B, "recv share:docs {$s(11)} {$s(9)}", "FROM:{$s(9)} eleven");
-    same('door head: zfs refuses the rollback — copy_changed, nothing received',
-        [1, 'copy_changed', 'the copy could not be put back to its most recent snapshot', ["rollback $ds@{$s(9)}"]], [$r['exit'], $r['err'][0]['why'] ?? null, $r['err'][0]['detail'] ?? null, $did()]);
-
-    // ---- F8: the pair at its quota because of what the deleted snapshot held — the head goes back BEFORE the quota is looked at
-    $put(function (array &$st) use ($ds): void {
-        unset($st['rollback_fail']);
-        $st['ds'][$ds]['used'] = 11 * 1024 ** 3;
-        $st['ds'][$ds]['head_used'] = 11 * 1024 ** 3;
-    });
-    $r = partnerTestDoor($B, "recv share:docs {$s(11)} {$s(9)}", "FROM:{$s(9)} eleven");
-    same('door head: a full quota that only the deleted snapshot\'s data fills — put back first, then within the quota: received',
-        [0, ["rollback $ds@{$s(9)}", $recvd(11)]], [$r['exit'], $did()], $r['raw']);
-    // … and two of hers in a row (the note of the second names the one before as the most recent)
-    $hers($s(11), $s(9));
-    $hers($s(9), $s(8));
-    $r = partnerTestDoor($B, "recv share:docs {$s(12)} {$s(8)}", "FROM:{$s(8)} twelve");
-    same('door head: the two most recent ones deleted by the office, one after the other — put back to the third, received', [0, ["rollback $ds@{$s(8)}", $recvd(12)], [$s(8), $s(12)]],
-        [$r['exit'], $did(), $names()], $r['raw']);
+    same('door head: … the changed copy is the one aside, with what was written into it', [1, ['EDITED-IN-PLACE.bin']], [count($aside), $zfs()['ds'][$aside[0] ?? '']['files'] ?? null]);
+    same('door head: the door\'s code has no rollback at all', 0, preg_match('/[\'"]rollback[\'"]/', (string) file_get_contents(OFFICE_DIR . '/agent/partner-door.php')));
     hardeningRm($tmp);
 }
 
@@ -49782,13 +49714,14 @@ function testPartnerEnded(): void
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $bk = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true) ?: [];
         same("partner ended: $l — the run's coded warnings in words, with their parameters", [], array_values(array_filter(['partner_ended' => ['partner'], 'partner_no_key' => ['partner'], 'partner_quota' => ['partner'],
-            'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
+            'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb'],
+            'partner_whole_room' => ['partner', 'unit', 'need', 'free']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
             || array_filter($ps, fn ($x) => !str_contains($bk["warn_code.$c"], '{' . $x . '}')), ARRAY_FILTER_USE_BOTH)));
     }
     preg_match_all('/warn_code (partner_[a-z_]+) /', $engine, $wm);
     $codes = array_values(array_unique($wm[1]));
     sort($codes);
-    same('partner ended: the engine\'s partner warnings are the eight the office words (2.46: partner_missed, 2.78: partner_quota_aside)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix'], $codes);
+    same('partner ended: the engine\'s partner warnings are the nine the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
     check('partner ended: the card says «ended», not «key missing»', $en['partner.why_short.ended'] === 'partnership ended');
     $ct = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/caretaker/lang/en.json'), true);

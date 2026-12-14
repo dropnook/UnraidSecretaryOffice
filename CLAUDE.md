@@ -199,9 +199,11 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   Team Lead's confirmed «Let go…» of the door's own earlier copies (`<unit>.old-<stamp>`, name and ZFS shape checked; HARDENING.md).
   The user's own «Delete…» of single snapshots of a copy is Ms. Snapshotini's (above).
   An incremental stream builds on a snapshot the copy has not changed since — the most recent one, or an older one with
-  nothing written after it (the door: `written@<from>` 0, else `base_not_newest`; the engine then sends whole). The one
-  rollback (`doorHeadBack()`, never `-r`/`-R`): a copy whose most recent snapshot Ms. Snapshotini deleted, by her note on
-  the dataset (`PARTNER_HEAD_NOTE`) and only while it still fits — nothing a person wrote into a copy is ever rolled back.
+  nothing written after it (the door: `written@<from>` 0, else `base_not_newest`; the engine then sends whole, but only
+  with room for it beside the copy there: `pu_whole_room`). **The door never rolls back:** a copy that holds anything
+  beyond its most recent snapshot is `copy_changed` and stays as it is. The office's ONE rollback on a partner's copy is
+  Ms. Snapshotini's, at once after she deletes its most recent snapshot, behind the door's locks, only for a clean
+  read-only copy (`snapshotPartnerHead()`/`snapshotPartnerHeadBack()`, never `-r`/`-R`) — nothing a person wrote is ever rolled back.
 * **USO network** (the office's own Tailscale node, agent/lib/usonet.php, scripts/usonet.sh): only the network underneath —
   the pairing unchanged, the partner code asks only `usonetWrap()`/`usonet_peer`; nothing of the host's network, the user's
   Tailscale or Unraid's sshd touched; the helper pinned by SHA-256; the auth key a secret; leave/remove leaves nothing.
