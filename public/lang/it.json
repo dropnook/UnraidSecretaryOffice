@@ -173,7 +173,7 @@
   "errors.target_format_gone": "Il disco non è più collegato. Non vi è stato scritto altro.",
   "errors.target_format_busy": "Qualcos'altro sta usando il disco in questo momento. Non è stato scritto nulla. Riprova tra un attimo.",
   "errors.target_format_excluded": "Questo disco ora non può diventare una destinazione di backup: il server lo usa (montato, parte di un pool, disco di una VM o già una destinazione di backup). Non è stato scritto nulla.",
-  "errors.target_format_not_empty": "Questo disco non è vuoto, perciò la segreteria non lo formatta. Svuotalo su un PC o in Unassigned Devices, poi guarda di nuovo.",
+  "errors.target_format_not_empty": "Questo disco non è vuoto, perciò la segreteria non lo formatta. Cancellane le partizioni su un PC o in Unassigned Devices con «Clear Disk» (la X rossa, visibile con «Destructive Mode» attivo nelle sue impostazioni) — il suo «Format» non basta: anche un file system sul disco viene rifiutato. Poi guarda di nuovo.",
   "errors.target_format_mode": "La modalità non cifrata (file) non c'è ancora per i dischi USB — scegli Kopia (cifrato).",
   "errors.target_format_name": "Il nome deve avere da 1 a 60 caratteri, senza virgolette, punto e virgola, #, = o parentesi quadre.",
   "errors.target_format_name_taken": "Esiste già una destinazione di backup chiamata «{name}». Scegli un altro nome.",

@@ -675,6 +675,10 @@
 .dialog-body dl{margin:0; display:flex; flex-direction:column; gap:13px}
 .dialog-body dt{font-weight:650; color:var(--ink); font-size:14.5px}
 .dialog-body dd{margin:2px 0 0}
+/* key/value rows in a dialog stay rows (.kv): never the dialog's own stacked list above (the USB wizard's «What will be formatted») */
+.dialog-body dl.kv{display:grid; gap:3px 14px}
+.dialog-body .kv dt{font-weight:inherit; color:var(--muted); font-size:inherit}
+.dialog-body .kv dd{margin:0}
 .dialog-body .props{display:grid; grid-template-columns:auto 1fr; gap:7px 16px; font-size:14px}
 .dialog-body .props dt{color:var(--muted); font-weight:500; font-size:13px; white-space:nowrap}
 .dialog-body .props dd{margin:0; word-break:break-word; overflow-wrap:anywhere; color:var(--ink)}
@@ -804,7 +808,8 @@
   .dialog-body .props{grid-template-columns:1fr; gap:2px}
   .dialog-body .props dd{margin-bottom:8px}
   .kv{grid-template-columns:1fr; gap:0}
-  .kv dd{margin-bottom:5px}
+  .kv dd, .dialog-body .kv dd{margin-bottom:5px}
+  .dialog-body dl.kv{gap:0}
   /* the search's palette: the screen's width (core.js), its chips under the words */
   .palette-item{grid-template-columns:24px minmax(0,1fr); gap:4px 10px; padding:7px 6px}
   .palette-chips{grid-column:2; justify-content:flex-start}

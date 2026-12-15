@@ -315,6 +315,46 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('first estimate: a later run goes by earlier runs, never rough', [p.rough, Math.round(p.eta - now), p.overdue], [false, 505, false]);
 }
 
+// ---------------------------------------------------------------- found on a real server with a USB disk (2026-12-14): the run's extra targets
+{
+  const now = Math.floor(Date.now() / 1000);
+  const est = { sources: { appdata: 60 }, prepare: 100, total: 1740, partner: {} };
+  const tg = (o) => ({ id: 'a1b2c3d4', kind: 'usb', mode: 'files', name: 'WD', state: 'yes', result: 'planned', why: null, done: [], first_copy: false, current: null, current_since: null, ...o });
+  const run = (targets, o) => ({ found: true, running: true, estimates: est, upload: null, rough: null, target_now: [], targets: [],
+    status: { run: 'r1', mode: 'backup', phase: 'kopia', started: now - 600, kopia: { planned: ['appdata'], done: [{ name: 'appdata', ok: true, seconds: 50 }], current: null, current_since: null }, targets }, ...o });
+  // Kopia done, the USB disk's first copy going on: no time, never «99 % · 0 min»
+  const t1 = tg({ result: 'running', first_copy: true, current: 'Fotos', current_since: now - 720, done: [{ name: 'UnraidSecretaryOffice', ok: true, seconds: 20, finished: now - 720 }] });
+  B.setState(run([t1], { target_now: [{ id: 'a1b2c3d4', used: 412 * 10 ** 9, size: 4 * 10 ** 12 }] }));
+  let p = B.progress();
+  same('run card: a USB disk on its first copy after Kopia - no time and no percent, the disk named', [p.eta, p.percent, p.targetFirst && p.targetFirst.name], [null, null, 'WD']);
+  const l = B.targetRunLine(t1);
+  same('run card: the target\'s line - its name, the unit it writes and since when, what is done, how much lies on the disk, no time on a first copy',
+    [l.cls, l.name, l.info], ['current', 'run_target.name {"name":"WD"}',
+      'run_target.now {"what":"Fotos","d":"12 min"} · run_target.done {"n":1} · run_target.used {"used":"412000000000 B","size":"4000000000000 B"} · run_target.first']);
+  // a later copy: at least what is left of a whole run's usual length (29 min)
+  B.setState(run([tg({ result: 'running', current: 'Fotos', current_since: now - 60 })]));
+  p = B.progress();
+  same('run card: a later copy onto the disk - the time left of a whole run, not 0', [Math.round(p.eta - now), p.percent < 99], [1140, true]);
+  // its turn still to come, a first copy: no time either; a disk left out this run (skipped) changes nothing
+  B.setState(run([tg({ first_copy: true })]));
+  same('run card: a first copy still to come - no time', B.progress().eta, null);
+  B.setState(run([tg({ result: 'skipped', first_copy: true })]));
+  same('run card: a disk left out this run (not plugged in) - the time as before', Math.round(B.progress().eta - now), 0);
+  // «Stop the run?»: plain files onto the disk are no Kopia
+  same('stop: plain files being copied say so, Kopia\'s upload says Kopia', [B.abortNowText(run([tg({ result: 'running' })]).status), B.abortNowText(run([]).status), B.abortNowText({ ...run([]).status, phase: 'snapshots' })],
+    ['abort_files {"name":"WD"}', 'abort_kopia', '']);
+  // «Start backup»: a target whose first copy is still to come is named beside the last runs' length
+  const st = run([], { running: false, status: null });
+  st.targets = [{ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: true, present: true, last: { result: 'aborted', finished: now - 3600, first_done: false } },
+    { id: '0badc0de', name: 'Old', kind: 'usb', mode: 'kopia', ok: true, present: false, last: null }];
+  B.setState(st);
+  same('start: the last runs\' length, and the first copy onto the disk on top (one not plugged in left out)', B.startHint(), 'start_hint_first {"duration":"29 min","names":"WD"}');
+  st.targets[0].last.first_done = true;
+  B.setState(st);
+  same('start: ... its first copy made - the length alone', B.startHint(), 'start_hint {"duration":"29 min"}');
+  B.setState(base());
+}
+
 // ---------------------------------------------------------------- 2026-10-23: a unit at a partner says so (the owner: a VM that goes to
 // Nostromo with domains read «only local» on the overview) — which partner holds a row is the agent's word (1.99.8, F2:
 // backupProtectionRows(); tests/run.php testBackupTruthProtection T05/T06 and testBackupProtectionRows reckon it)
@@ -645,6 +685,16 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('tile «Targets»: «2 / 4 up to date», a line per target worst first, alert while one needs a look',
     [tt.value, tt.sub.length, tt.sub[0], tt.alert, tt.label],
     ['targets.current {"n":2,"m":4}', 4, 'targets.line {"name":"Seagate","what":"targets.problem.no_repo"}', true, 'tile.kopia']);
+  // found on a real server (2026-12-14): «main» with a Kopia policy that differs, its copy an hour old - still «up to date», the tile alerts
+  const tm = B.targetsTile({ trouble: true, what: 'stat.kopia_policies_bad' });
+  same('tile «Targets»: «main» with something to look at and a current copy - counted as up to date by its age, the tile alerts',
+    [tm.value, tm.alert], ['targets.current {"n":2,"m":4}', true]);
+  st.targets = [T1];
+  B.setState(st);
+  same('tile «Targets»: ... with one current USB disk: «2 / 2», still alerting for «main»', [B.targetsTile({ trouble: true, what: 'x' }).value, B.targetsTile({ trouble: true, what: 'x' }).alert],
+    ['targets.current {"n":2,"m":2}', true]);
+  st.targets = [T1, T2, T3, { id: 'not-an-id', name: 'x' }];
+  B.setState(st);
   same('tile «Targets»: a file mode and a folder have their own words', [B.targetKind({ kind: 'usb', mode: 'files' }), B.targetKind({ kind: 'folder' }), B.targetKind({})],
     ['usb_files', 'folder', 'main']);
   // the levels are the agent's (1.99.8 F2, backupProtectionRows() with the targets in it - tests/run.php testTargetLevels): the page

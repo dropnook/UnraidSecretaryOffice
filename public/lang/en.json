@@ -173,7 +173,7 @@
   "errors.target_format_gone": "The disk is no longer plugged in. Nothing more was written to it.",
   "errors.target_format_busy": "Something else is using the disk right now. Nothing was written. Try again in a moment.",
   "errors.target_format_excluded": "This disk cannot become a backup target right now: it is in use by the server (mounted, part of a pool, a VM's disk, or already a backup target). Nothing was written.",
-  "errors.target_format_not_empty": "This disk is not empty, so the office does not format it. Empty it on a PC or in Unassigned Devices, then look again.",
+  "errors.target_format_not_empty": "This disk is not empty, so the office does not format it. Delete its partitions on a PC, or in Unassigned Devices with «Clear Disk» (the red X, shown once «Destructive Mode» is on in its settings) — its «Format» is not enough: a file system on the disk is refused too. Then look again.",
   "errors.target_format_mode": "Unencrypted (files) is not available for USB disks yet — choose Kopia (encrypted).",
   "errors.target_format_name": "The name needs 1 to 60 characters, without quotes, semicolon, #, = or square brackets.",
   "errors.target_format_name_taken": "A backup target called «{name}» exists already. Choose another name.",

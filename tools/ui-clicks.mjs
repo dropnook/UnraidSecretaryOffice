@@ -1970,11 +1970,17 @@ async function usbWizard(browser) {
         || !/A USB stick or memory card/.test(d1) || !/The disk is asleep/.test(d1) || !/not against fire, theft/.test(d1)) fail(`${at}: the other disks' reasons or the honest sentence missing (${d1.slice(0, 400)})`);
       // «Wake and look»: only that disk's hint
       const before = posted('backup.target_disks').length;
+      // what the waiting line says meanwhile (found on a real server: «a sleeping disk is not woken» while it wakes one)
+      await page.evaluate(() => { window.__twWait = []; const o = new MutationObserver(() => document.querySelectorAll('#sso-dialog .callout.running').forEach((n) => window.__twWait.push(n.textContent)));
+        o.observe(document.querySelector('#sso'), { childList: true, subtree: true }); window.__twObs = o; });
       await page.click('#sso-dialog button:has-text("Wake and look")');
       await waitDlg(/Can become a backup target/);
       const woke = posted('backup.target_disks').slice(before);
       res.tested++;
       if (!woke.length || woke[woke.length - 1].wake !== true || woke[woke.length - 1].hint !== 'usb-3c4d5e6f7081') fail(`${at}: «Wake and look» didn't send that disk's hint (${JSON.stringify(woke)})`);
+      const waitSaid = await page.evaluate(() => { window.__twObs.disconnect(); return window.__twWait; });
+      res.tested++;
+      if (!waitSaid.some((x) => /Waking the disk/.test(x)) || waitSaid.some((x) => /not woken/.test(x))) fail(`${at}: «Wake and look» waits with the wrong words (${JSON.stringify(waitSaid.slice(0, 3))})`);
       await wide('the disks');
       // Next → the facts, the mode, the word. First the other disk, then Back: its name never stays for this one (S4)
       await pickDisk('My Passport');
@@ -1985,6 +1991,13 @@ async function usbWizard(browser) {
       await waitDlg(/Can become a backup target/);
       await pickDisk('Expansion HDD');
       const nameB = await page.inputValue('#bk-tw-name');
+      // «What will be formatted»: key/value rows, never the dialog's stacked list (found on a real server, 2026-12-14: label above
+      // value, far apart) - on a wide screen each label beside its value, on a phone the pairs close together; Unraid's bare dl rules are in the frame
+      const kv = await page.evaluate(() => { const d = document.querySelector('#sso-dialog .bk-tw dl.kv'); if (!d) return null;
+        const dt = d.querySelector('dt').getBoundingClientRect(), dd = d.querySelector('dd').getBoundingClientRect();
+        return { display: getComputedStyle(d).display, beside: Math.abs(dt.top - dd.top) < 3 && dd.left > dt.right, apart: dd.top - dt.bottom, perRow: d.getBoundingClientRect().height / d.querySelectorAll('dt').length }; });
+      res.tested++;
+      if (!kv || kv.display !== 'grid' || (width > 640 ? !kv.beside || kv.perRow > 40 : kv.apart > 6 || kv.perRow > 70)) fail(`${at}: «What will be formatted» isn't drawn as rows (${JSON.stringify(kv)})`);
       res.tested++;
       if (nameA !== 'My Passport 25E2' || nameB !== 'Expansion HDD') fail(`${at}: «Back» and another disk - the proposed names (${nameA} / ${nameB})`);
       res.tested++;

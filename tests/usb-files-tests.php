@@ -979,3 +979,42 @@ function testUsbFilesFormat(): void
     }
     exec('rm -rf ' . escapeshellarg($tmp));
 }
+
+/**
+ * Found on a real server with a real USB disk (2026-12-14), the office's side: while the disk is written the run card learns how much
+ * lies on it (backupTargetsNow(): only a target being written that is mounted at its own place - statfs, nothing read); «Empty it…»
+ * names what really helps in Unassigned Devices (its «Clear Disk», never its «Format»), and «Wake and look» never waits with «not woken»
+ */
+function testUsbRealDiskPage(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-realdisk-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/root/a1b2c3d4", 0700, true);
+    @mkdir("$tmp/root/0badc0de", 0700, true);
+    try {
+        // a1b2c3d4 is «mounted» (the mounts file says so; its numbers are those of the tests' own file system), 0badc0de isn't
+        file_put_contents("$tmp/mounts", "/dev/sdx1 $tmp/root/a1b2c3d4 xfs rw,noatime 0 0\n");
+        $ctx = ['root' => "$tmp/root", 'mounts' => "$tmp/mounts"];
+        $t = fn (string $id, string $result, string $kind = 'usb') => ['id' => $id, 'kind' => $kind, 'mode' => 'files', 'result' => $result];
+        $now = backupTargetsNow(['targets' => [$t('a1b2c3d4', 'running'), $t('0badc0de', 'running'), $t('deadbeef', 'planned'), $t('../etc', 'running'), $t('00c0ffee', 'running', 's3')]], $ctx);
+        $size = (int) disk_total_space("$tmp/root/a1b2c3d4");
+        same('real disk: how much lies on a USB disk being written - only the one mounted at its own place, never one before its turn, a name that is none or S3',
+            [['a1b2c3d4'], $size, true], [array_column($now, 'id'), $now[0]['size'] ?? null, ($now[0]['used'] ?? -1) >= 0 && ($now[0]['used'] ?? 0) <= $size]);
+        same('real disk: ... no run, no targets: nothing', [[], []], [backupTargetsNow(null, $ctx), backupTargetsNow(['targets' => 'x'], $ctx)]);
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+    $ud = [];
+    $wake = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $office = json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$l.json"), true);
+        $desk = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true);
+        foreach ([$office['errors.target_format_not_empty'] ?? '', $desk['tdisk.verdict.foreign'] ?? '', $desk['tw.leftover_off'] ?? ''] as $x) {
+            $ud[] = str_contains($x, '«Clear Disk»') && str_contains($x, '«Destructive Mode»') && str_contains($x, '«Format»');
+        }
+        $wake[] = isset($desk['tw.looking_wake']) && $desk['tw.looking_wake'] !== $desk['tw.looking'];
+    }
+    same('real disk: «Not empty…» in five languages names Unassigned Devices\' «Clear Disk» and its «Destructive Mode», and that its «Format» is not enough', array_fill(0, 15, true), $ud);
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
+    same('real disk: «Wake and look» waits with words of its own (×5)', [true, true, true, true, true, true], [...$wake, str_contains($js, "T(wake ? 'tw.looking_wake' : 'tw.looking')")]);
+}

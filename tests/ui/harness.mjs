@@ -14,7 +14,7 @@
 //                                    there, else {ok: true} - always with the agent, like the real api.php
 // Around the office the page is Unraid's: its colour palette and the theme variables of its black and white themes
 // (tests/ui/unraid/: Unraid 7.3's default-color-palette.css, themes/black.css and white.css as they are), its fonts
-// (Clear Sans, Bitstream Vera) and its body - so the page, dialogs and menus have Unraid's background and colours.
+// (Clear Sans, Bitstream Vera), its rules for bare dl/dt/dd (default-base.css) and its body - so the page, dialogs and menus have Unraid's background and colours.
 // The theme: ?theme=black|white in the page's address, else the office's own switch (localStorage office.theme:
 // light = white), else black.
 // opts.demo serves tests/ui/demo instead of tests/ui/states: invented family data for screenshots (tools/ui-shots.mjs),
@@ -113,10 +113,34 @@ function unraidCss() {
     font('clear-sans', 'normal', 'italic', 'clear-sans-italic.woff'),
     font('bitstream', 'normal', 'normal', 'bitstream.woff'), font('bitstream', 'bold', 'normal', 'bitstream-bold.woff'),
     read('default-color-palette.css'), theme('black'), theme('white'),
+    unraidDl(read('default-base.css')),
     'html{font-family:clear-sans,sans-serif;font-size:62.5%;height:100%}',
     'body{font-size:1.3rem;color:var(--text-color);background-color:var(--background-color);margin:0;padding:1rem 1rem 4rem;'
       + '-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}',
   ].join('\n');
+}
+
+/**
+ * default-base.css's rules for bare dl, dt and dd as they are (a form grid: labels right of their values from 769 px, the values
+ * flex columns, a padding around each list) - every page of Unraid has them, and a list of the office that loses its own rules
+ * to them is pulled apart there (found on a real server, 2026-12-14: the USB wizard's «What will be formatted»). Only those
+ * blocks: the rest of the file draws Unraid's own page
+ */
+function unraidDl(css) {
+  const out = [];
+  let depth = 0, start = 0, head = '';
+  for (let i = 0; i < css.length; i++) {
+    if (css[i] === '{') { if (depth === 0) { head = css.slice(start, i).replace(/\/\*[\s\S]*?\*\//g, '').trim(); start = i; } depth++; }
+    else if (css[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        const body = css.slice(start, i + 1);
+        if (/^(dl|dt|dd|dl \+ dl)$/.test(head) || (/^@media \(min-width: 769px\)$/.test(head) && /\bdl\s*\{/.test(body))) out.push(head + body);
+        start = i + 1;
+      }
+    }
+  }
+  return out.join('\n');
 }
 
 /** The fields of a state that hold a time (seconds) - moved with the state's own `time` for the demo */

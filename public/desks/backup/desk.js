@@ -445,9 +445,23 @@ function progress() {
   } else if (step === KOPIA_STEP) {
     planned.filter((n) => !done.has(n)).forEach((n) => { remaining += sourceLeft(n); });
   }
+  // the extra targets (status.json targets, engine 2.87) come after Kopia's sources - found on a real server (2026-12-14): a USB
+  // disk being written read «99 % · 0 min left». One still before or in its step: on its first copy no time at all (hours,
+  // never a wrong one); else at least what is left of a whole run's usual length (earlier runs had its step in them)
+  const tgts = pendingTargets(s);
+  const targetFirst = tgts.find((t) => t.first_copy) || null;
+  if (targetFirst) known = false;
+  else if (tgts.length) {
+    if (typeof est.total === 'number') {
+      const rest = est.total - (now - s.started);
+      if (rest > remaining) remaining = rest;
+      else if (rest < 0 && remaining <= 0 && tgts.some((t) => t.result === 'running')) overdue = true;
+    } else known = false;
+  }
   const elapsed = now - s.started;
   const whole = known && !partnerUnknown;
   return {
+    targetFirst,
     step,
     planned,
     done,
@@ -460,6 +474,43 @@ function progress() {
     rough: firstRun && known,
     firstRun,
   };
+}
+
+/** This run's extra targets still to come or being written (status.json targets: result planned | running) */
+const pendingTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && ['planned', 'running'].includes(t.result));
+
+/**
+ * The run card's line of an extra target in this run (found on a real server, 2026-12-14: nothing of the USB disk while it was
+ * written): its name, what it writes now and since when, how many units are done, how much lies on its disk (the agent's look at
+ * its mount: state.target_now) - and on its first copy that no time can be told yet. Pure: {cls, mark, name, info}
+ */
+function targetRunLine(t) {
+  const now = Date.now() / 1000;
+  const done = (Array.isArray(t.done) ? t.done : []).filter((d) => d && typeof d.name === 'string');
+  const bad = done.filter((d) => !d.ok).length;
+  const look = ((state && state.target_now) || []).find((x) => x && x.id === t.id) || null;
+  const info = [];
+  let cls = '';
+  let mark = '·';
+  if (t.result === 'running') {
+    cls = 'current';
+    mark = '';
+    if (t.current) info.push(T('run_target.now', { what: srcLabel(String(t.current)), d: dur(now - (t.current_since || now)) }));
+    if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
+    if (look && look.size > 0) info.push(T('run_target.used', { used: fmt.size(look.used), size: fmt.size(look.size) }));
+    if (t.first_copy) info.push(T('run_target.first'));
+  } else if (t.result === 'planned') {
+    info.push(t.first_copy ? T('run_target.first_next') : T('run_target.next'));
+  } else if (['ok', 'warnings'].includes(t.result)) {
+    cls = t.result === 'ok' ? 'ok' : 'failed';
+    mark = t.result === 'ok' ? '✓' : '!';
+    info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
+  } else if (t.result) {
+    cls = 'failed';
+    mark = '✕';
+    info.push(t.result === 'aborted' ? T('run_target.aborted') : T('failed'));
+  }
+  return { cls, mark, name: T('run_target.name', { name: t.name || t.id }), info: info.join(' · ') };
 }
 
 /** His words in the head; pg 'setup': the setup page (no backup place yet: that first — bubblePlace()) */
@@ -829,9 +880,10 @@ function runningCard() {
   // «Abort» was sent: what the engine still waits for before it cleans up (it hears the signal after its current step)
   if (state.abort_asked) {
     const ph = s && s.phase;
-    const wait = ph === 'stopping_apps' || ph === 'stopping' ? 'apps' : ph === 'vm_shutdown' ? 'vm' : ph === 'kopia' ? 'kopia' : 'step';
+    const ft = pendingTargets(s).find((t) => t.result === 'running' && t.mode === 'files');       // plain files onto a USB disk: no Kopia there
+    const wait = ph === 'stopping_apps' || ph === 'stopping' ? 'apps' : ph === 'vm_shutdown' ? 'vm' : ph === 'kopia' ? (ft ? 'files' : 'kopia') : 'step';
     const note = el('p', 'callout warn bk-aborting');
-    note.append(el('span', 'spin'), ' ', T('aborting_wait.' + wait, { when: fmt.time(state.abort_asked) }));
+    note.append(el('span', 'spin'), ' ', T('aborting_wait.' + wait, { when: fmt.time(state.abort_asked), name: ft ? ft.name || ft.id : '' }));
     card.appendChild(note);
   }
 
@@ -874,7 +926,8 @@ function runningCard() {
   if (p.eta) line.append(T(p.overdue ? 'eta_late' : p.rough ? 'eta_rough' : 'eta_at', { time: fmt.time(p.eta) }));
   else if (p.restEta) line.append(T('eta_partner_unknown', { time: fmt.time(p.restEta) }));
   // the very first backup before its upload: a rough estimate comes once that is measured (2026-10-15)
-  else line.append(T(p.first ? 'eta_first' : p.firstRun && p.planned.length && p.step < KOPIA_STEP ? 'eta_first_wait' : 'eta_unknown'));
+  else line.append(p.targetFirst ? T('eta_target_first', { name: p.targetFirst.name || p.targetFirst.id })
+    : T(p.first ? 'eta_first' : p.firstRun && p.planned.length && p.step < KOPIA_STEP ? 'eta_first_wait' : 'eta_unknown'));
   if (s.downtime_s) line.append(' · ', T('downtime_was', { duration: fmt.duration(s.downtime_s) }));
   if (s.packages && s.packages.written) line.append(' · ', T('pk.run_packed', { apps: nOf('apps', s.packages.apps), vms: nOf('vms', s.packages.vms) }));
   card.appendChild(line);
@@ -923,6 +976,21 @@ function runningCard() {
       if (first) inf.title = T('src_first_hint');
       else if (est[name] && !d) inf.title = T('src_last_hint');
       r.appendChild(inf);
+      list.appendChild(r);
+    });
+    card.appendChild(list);
+  }
+
+  // the extra targets of this run (a USB disk, S3): after Kopia's sources, each with what it does now
+  const tl = (Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && t.result !== 'skipped');
+  if (tl.length) {
+    const list = el('div', 'bk-sources bk-run-targets');
+    tl.forEach((t) => {
+      const x = targetRunLine(t);
+      const r = el('div', 'bk-source' + (x.cls ? ' ' + x.cls : ''));
+      const mark = el('span', 'bk-mark', x.mark);
+      if (x.cls === 'current') mark.appendChild(el('span', 'spin'));
+      r.append(mark, el('span', 'bk-source-name', x.name), el('span', 'bk-source-info', x.info));
       list.appendChild(r);
     });
     card.appendChild(list);
@@ -2449,8 +2517,8 @@ async function chooseRun() {
     label.append(input, text);
     box.appendChild(label);
   });
-  const est = state.estimates || {};
-  if (est.total) box.appendChild(el('p', 'callout', T('start_hint', { duration: dur(est.total) })));
+  const hint = startHint();
+  if (hint) box.appendChild(el('p', 'callout', hint));
   const taken = minuteTaken();
   const note = taken ? el('p', 'callout', T('minute.queue_note', { time: fmt.time(taken.at) })) : null;
   if (note) box.appendChild(note);
@@ -2462,6 +2530,25 @@ async function chooseRun() {
   });
   // one run a minute: its button grey until the minute changes (the head's buttons come back with the next drawing)
   if (d && d.buttons) minuteGuard([d.buttons[1]], () => false, () => { if (note) note.remove(); });
+}
+
+/**
+ * «Start backup»'s word on how long it takes: the last runs' length - and, found on a real server (2026-12-14: «took about 29 min»
+ * with a USB disk's first copy of hours still before it), the targets whose first copy this run makes, whose time nobody knows yet.
+ * Only targets that take copies now (no problem, a USB disk plugged in). '' without an earlier run to go by
+ */
+function startHint() {
+  const est = (state && state.estimates) || {};
+  if (!est.total) return '';
+  const first = extraTargets().filter((t) => t.ok !== false && !(t.kind === 'usb' && t.present === false) && !(t.last && t.last.first_done)).map((t) => t.name || t.id);
+  return first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) });
+}
+
+/** «Stop the run?»: what stops right now in the step of the copies - plain files onto a USB disk, or Kopia's upload ('' otherwise) */
+function abortNowText(s) {
+  if (!s || s.phase !== 'kopia') return '';
+  const ft = (Array.isArray(s.targets) ? s.targets : []).find((t) => t && t.result === 'running' && t.mode === 'files');
+  return ft ? T('abort_files', { name: ft.name || ft.id }) : T('abort_kopia');
 }
 
 /**
@@ -2505,7 +2592,7 @@ async function abortRun() {
   const box = el('div');
   box.appendChild(el('p', '', T(stopKey('abort_text', mode))));
   if (mode === 'backup') {
-    if (s && s.phase === 'kopia') box.appendChild(el('p', 'callout', T('abort_kopia')));
+    if (abortNowText(s)) box.appendChild(el('p', 'callout', abortNowText(s)));
     if (s && s.phase === 'vm_shutdown') box.appendChild(el('p', 'callout', T('abort_vm_shutdown')));
     if (s && ['stopping', 'snapshots', 'starting'].includes(s.phase)) box.appendChild(el('p', 'callout warn', T('abort_downtime')));
   }
@@ -8246,7 +8333,8 @@ async function filesMeant(id, key) {
 function targetsTile(main) {
   const rows = targetRows().map((r) => (r.id === 'main' && main && main.trouble ? { ...r, rank: 0 } : r)).sort((a, b) => a.rank - b.rank);
   if (!rows.length) return null;
-  const cur = rows.filter((r) => r.current && r.rank > 0).length;
+  // «up to date» is the copy's age alone: a target with a recent copy and something to look at (a policy that differs) is up to date and alerts
+  const cur = rows.filter((r) => r.current).length;
   const what = (r) => (r.id === 'main' && main && main.what ? main.what : [targetProblemText(r), targetNowText(r), targetLastText(r)].filter(Boolean)[0]);
   // «main» alone (no extra target): its line as the tile said it before, without the name
   const sub = rows.length === 1 && rows[0].id === 'main' ? [what(rows[0])] : rows.map((r) => T('targets.line', { name: r.name, what: what(r) }));
@@ -8378,7 +8466,7 @@ async function targetWizard(wake, hint) {
   if (!tw) tw = { pick: null, name: '', nameFor: null, typed: false, mode: 'kopia', tick: false };
   const body = el('div', 'bk-tw');
   const wait = el('p', 'callout running');
-  wait.append(el('span', 'spin'), ' ', T('tw.looking'));
+  wait.append(el('span', 'spin'), ' ', T(wake ? 'tw.looking_wake' : 'tw.looking'));         // «Wake and look» wakes that one disk: never «not woken» then
   body.appendChild(wait);
   const d = Office.dialog({ title: T('tw.title'), body, wide: true, buttons: [{ text: Office.t('common.cancel'), act: () => { tw = null; return true; } }] });
   const j = await Office.api.post(`${ID}.target_disks`, wake ? { wake: true, hint } : {});
@@ -8859,7 +8947,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
-    targetRows, targetsTile, targetKind, targetNowText, targetLastText, kopiaTargets, mainLevel, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
+    targetRows, targetsTile, targetRunLine, pendingTargets, startHint, abortNowText, targetKind, targetNowText, targetLastText, kopiaTargets, mainLevel, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
     oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldRaiseApps, oldState, oldPlan, oldAsk, oldSizes, safeName, setupTrial, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,
   };
 }

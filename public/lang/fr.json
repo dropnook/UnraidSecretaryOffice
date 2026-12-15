@@ -173,7 +173,7 @@
   "errors.target_format_gone": "Le disque n'est plus branché. Rien d'autre n'y a été écrit.",
   "errors.target_format_busy": "Autre chose utilise le disque en ce moment. Rien n'a été écrit. Réessaie dans un instant.",
   "errors.target_format_excluded": "Ce disque ne peut pas devenir une cible de sauvegarde pour l'instant : le serveur l'utilise (monté, membre d'un pool, disque d'une VM ou déjà une cible de sauvegarde). Rien n'a été écrit.",
-  "errors.target_format_not_empty": "Ce disque n'est pas vide, le secrétariat ne le formate donc pas. Vide-le sur un PC ou dans Unassigned Devices, puis regarde à nouveau.",
+  "errors.target_format_not_empty": "Ce disque n'est pas vide, le secrétariat ne le formate donc pas. Supprime ses partitions sur un PC, ou dans Unassigned Devices avec «Clear Disk» (le X rouge, visible avec «Destructive Mode» activé dans ses réglages) — son «Format» ne suffit pas : un système de fichiers sur le disque est refusé lui aussi. Puis regarde à nouveau.",
   "errors.target_format_mode": "Le mode non chiffré (fichiers) n'existe pas encore pour les disques USB — choisis Kopia (chiffré).",
   "errors.target_format_name": "Le nom doit compter 1 à 60 caractères, sans guillemets, point-virgule, #, = ni crochets.",
   "errors.target_format_name_taken": "Une cible de sauvegarde nommée «{name}» existe déjà. Choisis un autre nom.",

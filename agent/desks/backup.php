@@ -493,6 +493,7 @@ function backupScan(): array
         'retention'  => backupRetention($settings, $shares, $vms),       // 2026-10-30: what is kept how long, per unit (settings and pairs only)
         // 2.0.0: the backup targets of targets.ini, the USB disks plugged in (device links and sysfs only), a formatting going on or the last
         'targets'    => backupTargetsState(),
+        'target_now' => $running ? backupTargetsNow($status) : [],      // a USB disk being written: how much lies on it now
         'usb'        => backupUsbSeen(),
         'format'     => ($fj = backupFormatJournals()[0] ?? null) !== null ? backupFormatView($fj) : null,
     ];

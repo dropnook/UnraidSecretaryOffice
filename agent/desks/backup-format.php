@@ -977,6 +977,36 @@ function backupTargetRemove(array $r): array
 // ===================================================================== for his page: the targets, the plugged disks
 
 /**
+ * While a run writes to a USB disk (status.json targets: result `running`): how much lies on its filesystem now, for the run card
+ * (found on a real server, 2026-12-14: nothing of the disk was shown while its first copy ran for hours). Only a disk mounted at
+ * its own place right now (/proc/mounts), read by statfs alone - never a look into it, never a disk that isn't written anyway.
+ * [{id, used, size}] in bytes; [] without such a target.
+ *
+ * @return list<array{id: string, used: int, size: int}>
+ */
+function backupTargetsNow(?array $status, ?array $ctx = null): array
+{
+    $ctx ??= backupFormatCtx();
+    $out = [];
+    foreach (is_array($status['targets'] ?? null) ? $status['targets'] : [] as $t) {
+        $id = is_array($t) ? ($t['id'] ?? null) : null;
+        if (!is_string($id) || !preg_match(TARGET_ID_RE, $id) || ($t['result'] ?? null) !== 'running' || ($t['kind'] ?? '') !== 'usb' || count($out) >= 16) {
+            continue;
+        }
+        $mp = targetMountPoint($id, $ctx);
+        if (targetMountSource($mp, $ctx) === null) {
+            continue;                                   // not mounted (yet, or any more): RAM underneath, never its numbers
+        }
+        $size = @disk_total_space($mp);
+        $free = @disk_free_space($mp);
+        if (is_float($size) && is_float($free) && $size > 0) {
+            $out[] = ['id' => $id, 'used' => (int) max(0, $size - $free), 'size' => (int) $size];
+        }
+    }
+    return $out;
+}
+
+/**
  * The backup targets of targets.ini for his page - state files and device links only, never a look at a disk: what
  * each is, where its copies lie (`level`: usb | offsite | local - a folder by its path), whether its disk is plugged
  * in, what the engine noted of the disk (targetDiskState()) and of its last step (state/target-<id>/result.json), and
