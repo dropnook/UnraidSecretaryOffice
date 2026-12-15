@@ -1735,7 +1735,6 @@
   "tg.whose.none": "trägt das Label des Sekretariats, aber kein Zeichen eines Sekretariats",
   "tg.whose.unknown": "wem sie gehört, liess sich nicht sagen (die Identität dieses Servers war nicht lesbar)",
   "tg.files_mode": "einfache Dateien",
-  "tg.files_mode_hint": "Diese Disk enthält eine einfache Dateikopie, kein Kopia-Repository — öffne sie mit irgendeinem Computer; ich liste sie hier nicht auf.",
   "tg.connect": "Zum Zurückholen verbinden…",
   "tg.none": "Hier gibt es kein Backup-Ziel mit einem Kopia-Repository. Eine Backup-Disk eines anderen Servers? Steck sie an und such danach.",
   "tg.unknown": {"one": "Eine USB-Disk mit dem Label des Sekretariats ist angesteckt, die ich noch nicht angesehen habe.", "other": "{n} USB-Disks mit dem Label des Sekretariats sind angesteckt, die ich noch nicht angesehen habe."},

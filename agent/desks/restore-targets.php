@@ -166,7 +166,7 @@ function rstState(array $kopia, array $engine, array $settings): array
                    'present' => targetPartition($c['fs_uuid'], $ctx) !== null, 'server' => $c['server_name'], 'connected' => $c['connected'], 'last' => null,
                    'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid'], 'reading' => rstReading("ro-$id")];
     }
-    foreach (rsfOn() ? rsfRows() : [] as $row) {            // disks of plain files (restore-files.php): no Kopia, their states known with nothing mounted
+    foreach (rsfRows() as $row) {            // disks of plain files (restore-files.php): no Kopia, their states known with nothing mounted
         $uuids[$row['fs_uuid']] = true;
         $rows[] = $row;
     }
@@ -181,7 +181,7 @@ function rstState(array $kopia, array $engine, array $settings): array
               'mapping' => isset($kk['targets']) ? ['slave' => $kk['targets']['slave'], 'ok' => $kk['targets']['ok']] : null,
               'want' => ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE]];
     }
-    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k, 'files' => rsfSwitch()];
+    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k];
 }
 
 /** Whether a target is being read right now: held open here (a page's request, kept for a moment), or by the restore going on */

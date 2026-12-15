@@ -106,6 +106,11 @@ desk('backup', [
         'target_format'     => fn (array $r) => backupTargetFormat($r),          // hands the formatting to atd (job backup-format)
         'target_format_job' => fn (array $r) => backupTargetFormatJob($r),
         'target_remove'     => fn (array $r) => backupTargetRemove($r),          // out of targets.ini only - never a wipe
+        // an unencrypted one (agent/desks/backup-target-files.php): its retention, «that's right» to a loss, a gone unit's states deleted
+        'target_keep'       => fn (array $r) => backupTargetKeep($r),
+        'target_confirm'    => fn (array $r) => backupTargetConfirm($r),
+        'target_forget'     => fn (array $r) => backupTargetForget($r),          // hands it to atd (the engine's --target-forget)
+        'target_forget_job' => fn (array $r) => backupTargetForgetJob($r),
         // a gone app's or VM's package into Ms. Dustdevil's storeroom (agent/desks/backup-gone.php)
         'package_aside' => fn (array $r) => backupPackageAside($r),
         // engine 2.62's nc_datadir_readable: Nextcloud's data folder root closed again after the dialog (agent/desks/backup-ncopen.php)
@@ -414,10 +419,11 @@ function backupScan(): array
     $setup = backupSetupStatus();
     // the lock is shared with setup.sh and Mr. Restori's restores: while they hold it, no backup is running
     // (an unknown holder - an engine before 2.20 writes no note - still counts as a run); nor while
-    // backup.sh --recover brings back what a stopped run left, right after the array start (engine 2.25)
+    // backup.sh --recover brings back what a stopped run left, right after the array start (engine 2.25), nor while it
+    // deletes a unit's states from a USB disk (--target-forget, 2.93)
     $holder = backupLockHolder();
     $running = $holder !== null && !$setup['running'] && !in_array($holder['holder'], ['setup', 'restore'], true)
-        && !($holder['holder'] === 'backup' && $holder['mode'] === 'recover');
+        && !($holder['holder'] === 'backup' && in_array($holder['mode'], ['recover', 'target_forget'], true));
     $status = readJson("$data/state/status.json");
     if ($status && ($status['interface'] ?? 0) < BACKUP_INTERFACE) {
         $status = null;
@@ -2718,6 +2724,7 @@ function backupCheckReady(): string
         throw new Problem(match (true) {
             backupSetupStatus()['running'] || $holder['holder'] === 'setup' => 'setup_running',
             $holder['holder'] === 'restore' => 'restore_running',
+            $holder['mode'] === 'target_forget' => 'target_forget_running',
             default => 'backup_running',
         });
     }

@@ -40,7 +40,7 @@ function officeJobs(?array $hired = null): array
 function officeJobsBackup(string $data, ?array $holder = null, ?array $status = null): array
 {
     $holder ??= backupLockHolder($data);
-    if ($holder === null || in_array($holder['holder'], ['setup', 'restore'], true) || ($holder['holder'] === 'backup' && $holder['mode'] === 'recover')) {
+    if ($holder === null || in_array($holder['holder'], ['setup', 'restore'], true) || ($holder['holder'] === 'backup' && in_array($holder['mode'], ['recover', 'target_forget'], true))) {
         return [];
     }
     $status ??= readJson("$data/state/status.json") ?? [];

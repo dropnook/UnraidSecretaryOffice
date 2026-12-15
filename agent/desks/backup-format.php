@@ -37,9 +37,7 @@ declare(strict_types=1);
  * Consultant's «create» and the engine expect of a target's disk, agent/lib/targetdisk.php): the disk ends as a target
  * in targets.ini without a repository yet (`no_repo`) - the Consultant creates it next.
  * Files mode (unencrypted, engine 2.92): the same disk, the same steps; the marker names this server's folder, the empty
- * folder lies on the disk, and the target is whole at once. Built and tested, not offered: nothing writes such copies
- * yet, so the page never hears of it (`modes`) and the API and the job refuse it (target_format_mode) - but for a
- * tester who, as root on the server, made the switch RUN_DIR/format-files.test (RAM: gone at the next restart).
+ * folder lies on the disk, and the target is whole at once (no password, no repository to follow).
  *
  * Nothing it does can keep the engine's lock (release 2.0.0, piece 5): the disk's work is done apart (runApart(): a child
  * that has given up the lock's handle and the target's), and the job itself only waits - with a limit for every step.
@@ -58,22 +56,12 @@ declare(strict_types=1);
  * $GLOBALS['formatCtx'], ['formatDir'], ['formatLaunch']: the tests' own places and stand-ins.
  */
 
-const FORMAT_MODES    = ['kopia'];                  // what the page offers; 'files' (unencrypted) comes here when its copies are written
+const FORMAT_MODES    = ['kopia', 'files'];         // what the page offers, the first one proposed ('files': unencrypted, plain files)
 const FORMAT_STAGES   = ['check', 'wipe', 'partition', 'mkfs', 'marker', 'target'];
 const FORMAT_JOURNALS = 30;                         // journals looked at for a formatting that did not end
 const FORMAT_SEEN_EVERY = 60.0;                     // s: the tick's look at the plugged USB disks (sysfs names only)
 const FORMAT_QUEUE_MAX = 300;                       // s: a queued job older than this never formats (atd down, a clock step)
 const FORMAT_LEFTOVER  = true;                      // the ONE switch: may a `leftover` disk be formatted on the user's own word at all?
-
-/** The modes a formatting takes right now: what is offered, and 'files' while root's test switch lies in RUN_DIR (a plain file, root's alone) */
-function backupFormatModes(): array
-{
-    $file = ($GLOBALS['formatRunDir'] ?? RUN_DIR) . '/format-files.test';
-    clearstatcache(true, $file);
-    $st = @lstat($file);
-    $on = $st !== false && ($st['mode'] & 0170000) === 0100000 && $st['uid'] === (targetTestRun() ? posix_getuid() : 0) && ($st['mode'] & 0022) === 0;
-    return $on ? [...FORMAT_MODES, 'files'] : FORMAT_MODES;
-}
 
 /** May a disk that is neither empty nor recognised (`leftover`) be formatted on the user's word? (the one switch; the tests') */
 function backupFormatLeftoverAllowed(): bool
@@ -281,7 +269,7 @@ function backupFormatNewId(array $targets, array $ctx): string
 }
 
 /**
- * backup.target_format {disk: <key>, hint?, mode: 'kopia' ('files': backupFormatModes()), name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
+ * backup.target_format {disk: <key>, hint?, mode: 'kopia' | 'files', name, leftover_ok?: bool, wipe_uso?: bool} - on the user's
  * «format»: everything is looked at anew (the disk by the key the page showed - a disk that changed has another key
  * and is not found), the journal written, the job handed to atd. Nothing is written to any disk here.
  * No sleeping disk is woken for it but the one the page names by its `hint` (never the other USB disks).
@@ -290,11 +278,8 @@ function backupTargetFormat(array $r): array
 {
     $key = textField($r, 'disk');
     $mode = textField($r, 'mode');
-    if (!preg_match('/^[0-9a-f]{32}$/D', $key) || !in_array($mode, ['kopia', 'files'], true)) {
+    if (!preg_match('/^[0-9a-f]{32}$/D', $key) || !in_array($mode, FORMAT_MODES, true)) {
         throw new Problem('bad_request');
-    }
-    if (!in_array($mode, backupFormatModes(), true)) {
-        throw new Problem('target_format_mode');            // the unencrypted mode: not offered yet
     }
     $name = backupFormatName($r);
     $leftoverOk = optBool($r, 'leftover_ok');
@@ -750,7 +735,7 @@ function backupFormatRun(array &$j, array $ctx): void
         backupFormatJournalWrite($j);
     };
     $save(['stage' => 'check']);
-    if (!in_array($j['mode'] ?? null, backupFormatModes(), true)) {
+    if (!in_array($j['mode'] ?? null, FORMAT_MODES, true)) {
         throw new Problem('target_format_mode');
     }
     $folder = $j['mode'] === 'files' ? targetFolderName(hostname()) : null;          // files mode: this server's folder on the disk, fixed from here on
@@ -962,6 +947,12 @@ function backupTargetRemove(array $r): array
         backupFormatLockRelease($lock, $ctx);
     }
     logLine("Mr. Backup: target $id («" . mb_substr((string) $t['name'], 0, 60) . '», ' . ($t['kind'] ?? '?') . ') taken out of targets.ini - nothing on its disk or in its folder was touched');
+    return ['ok' => true, 'id' => $id, 'targets' => backupTargetsAnew($ctx)];
+}
+
+/** The targets looked at anew (files and device links only), kept in his state → the rows for the page */
+function backupTargetsAnew(array $ctx = []): array
+{
     $targets = backupTargetsState($ctx);
     if (is_array($GLOBALS['backup'] ?? null) && !isset($GLOBALS['formatDir'])) {
         $GLOBALS['backup'] = ['targets' => $targets] + $GLOBALS['backup'];
@@ -971,7 +962,7 @@ function backupTargetRemove(array $r): array
             logLine('Mr. Backup: could not write his state: ' . $e->getMessage());
         }
     }
-    return ['ok' => true, 'id' => $id, 'targets' => $targets];
+    return $targets;
 }
 
 // ===================================================================== for his page: the targets, the plugged disks
@@ -1040,46 +1031,6 @@ function backupTargetsState(?array $ctx = null): array
                    'files' => $t['ok'] && ($t['mode'] ?? '') === 'files' ? backupTargetFiles($id, $t, $res, $ctx) : null];
     }
     return $rows;
-}
-
-/**
- * What the engine's last step said of an unencrypted disk's units, for his page - its state files alone (result.json,
- * states.json; exact shapes, every text checked): `oldest_unit`/`oldest_copy` - the unit whose newest state is the least
- * recent (0: one that has none yet); `held` - units the last run that reached them left without a new state for a reason
- * the user can answer with «That's intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys
- * for that answer (`empty:<folder>`, `base:<disk or pool>`)}.
- *
- * @return array{oldest_copy: ?int, oldest_unit: ?string, whole: bool, held: list<array{unit: string, code: string, value: string, keys: list<string>}>}
- */
-function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): array
-{
-    $unit = fn ($v): bool => is_string($v) && preg_match('#^(Shares|Apps|VMs)/[^/\x00-\x1f\x7f]{1,255}$|^Flash$#D', $v) && !preg_match('#/\.\.?$#D', $v);
-    $out = ['oldest_copy' => is_int($res['oldest_copy'] ?? null) && $res['oldest_copy'] >= 0 ? $res['oldest_copy'] : null,
-            'oldest_unit' => $unit($res['oldest_unit'] ?? null) ? $res['oldest_unit'] : null, 'whole' => ($res['whole'] ?? null) === true, 'held' => []];
-    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/states.json";
-    clearstatcache(true, $file);
-    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (8 << 20) ? readJson($file) : null;
-    if (!is_array($j) || ($j['v'] ?? null) !== 1 || ($j['id'] ?? null) !== $id || !is_string($j['fs_uuid'] ?? null) || strcasecmp($j['fs_uuid'], (string) ($t['fs_uuid'] ?? '')) !== 0
-        || ($j['folder'] ?? null) !== ($t['folder'] ?? '')) {
-        return $out;
-    }
-    foreach (is_array($j['units'] ?? null) ? $j['units'] : [] as $u) {
-        $last = is_array($u) && ($u['current'] ?? null) === true && is_array($u['last'] ?? null) ? $u['last'] : null;
-        $v = is_string($last['value'] ?? null) ? $last['value'] : '';
-        if ($last === null || ($last['result'] ?? null) !== 'held' || !$unit($u['dir'] ?? null) || $v === '' || strlen($v) > 500 || preg_match('/[\x00-\x1f\x7f]/', $v) || count($out['held']) >= 50) {
-            continue;
-        }
-        $keys = match ($last['code'] ?? null) {
-            // a folder: a clean relative path (the engine names the share, or share/folder)
-            'empty', 'gone' => $v[0] !== '/' && !array_filter(explode('/', $v), fn ($p) => $p === '' || $p === '.' || $p === '..') ? ["empty:$v"] : [],
-            'disk_missing' => array_values(array_filter(array_map(fn ($d) => 'base:' . trim($d), explode(',', $v)), fn ($k) => (bool) preg_match('/^base:[A-Za-z0-9._-]{1,64}$/D', $k))),
-            default => [],
-        };
-        if ($keys) {
-            $out['held'][] = ['unit' => $u['dir'], 'code' => (string) $last['code'], 'value' => $v, 'keys' => $keys];
-        }
-    }
-    return $out;
 }
 
 /** The «seen» list of plugged USB disks (concept §8.11: in the data folder, never RAM - else every reboot made every disk new) */

@@ -174,7 +174,7 @@
   "errors.target_format_busy": "Etwas anderes benutzt die Disk gerade. Es wurde nichts geschrieben. Versuch es gleich noch einmal.",
   "errors.target_format_excluded": "Diese Disk kann gerade kein Backup-Ziel werden: Der Server benutzt sie (eingehängt, Teil eines Pools, Disk einer VM oder schon ein Backup-Ziel). Es wurde nichts geschrieben.",
   "errors.target_format_not_empty": "Diese Disk ist nicht leer, darum formatiert das Sekretariat sie nicht. Lösche ihre Partitionen auf einem PC oder in Unassigned Devices mit «Clear Disk» (das rote X, sichtbar mit «Destructive Mode» in dessen Einstellungen) – dessen «Format» reicht nicht: Auch ein Dateisystem auf der Disk wird abgelehnt. Sieh dann noch einmal nach.",
-  "errors.target_format_mode": "Unverschlüsselt (Dateien) gibt es für USB-Disks noch nicht — wähle Kopia (verschlüsselt).",
+  "errors.target_format_mode": "Diese Art, die Kopien abzulegen, kennt das Sekretariat nicht. Auf die Disk wurde nichts geschrieben.",
   "errors.target_format_name": "Der Name braucht 1 bis 60 Zeichen, ohne Anführungszeichen, Strichpunkt, #, = oder eckige Klammern.",
   "errors.target_format_name_taken": "Ein Backup-Ziel namens «{name}» gibt es schon. Wähle einen anderen Namen.",
   "errors.target_format_max": "Es gibt schon {max} Backup-Ziele — mehr sind nicht möglich.",

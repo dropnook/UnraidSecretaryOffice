@@ -53,7 +53,6 @@ function ufWorld(string $tmp, bool $own = true): array
     $GLOBALS['rs']['job_file'] = "$tmp/data/restore-job.json";
     $GLOBALS['rs']['targets_file'] = "$tmp/targets.ini";
     $GLOBALS['rs']['target_ctx'] = $ctx;
-    $GLOBALS['rs']['files_switch'] = true;
     unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
     return ['ctx' => $ctx, 'server' => $server,
         'mounted' => fn (): ?string => preg_match('#^\S+ ' . preg_quote("$tmp/root/" . UF_ID, '#') . ' xfs (\S+) #m', (string) file_get_contents("$tmp/mounts"), $m) ? $m[1] : null,
@@ -562,10 +561,6 @@ function testUsbFilesRestoreConnect(): void
         ufState("$tmp/disk/Tower", 'Shares/UnraidSecretaryOffice', '2026-12-01_0300', 1, $old, ['backup/server/run.json' => '{}'], ['unit' => ['kind' => 'share', 'name' => 'UnraidSecretaryOffice', 'place' => true]]);
         ufState("$tmp/disk/Tower", 'Shares/Mine', '2026-12-01_0300', 1, (string) targetServerId($w['ctx']));        // a record of THIS server on the old one's disk: not the old server's word
         $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server"), (string) file_get_contents("$tmp/targets.ini")];
-        $GLOBALS['rs']['files_switch'] = false;
-        same('usb files connect: without the tester\'s switch nothing of it is offered or done', [false, false, 'restore_target_mode', []],
-            [rsfOn(), rstState(['enabled' => false], rsEngine([]), [])['files'], $w['try'](fn () => rsfConnect(['disk' => UF_UUID])), rsfConnections()]);
-        $GLOBALS['rs']['files_switch'] = true;
         $w['log']();
         $r = rsfConnect(['disk' => UF_UUID]);
         $c = rsfConnections()[UF_ID] ?? [];
@@ -712,7 +707,7 @@ function ufDisk(string $name, callable $fill, bool $own = true): array
     file_put_contents("$tmp/usb/targets.ini", $own ? "[target \"" . UF_ID . "\"]\nkind = usb\nmode = files\nname = USB Wohnzimmer\nfs_uuid = $uuid\nfolder = Tower\n" : '');
     $lsblk = (string) json_encode(['blockdevices' => [['name' => basename($l2), 'path' => $l2, 'type' => 'loop', 'size' => 400 << 20, 'fstype' => 'xfs', 'uuid' => $uuid, 'mountpoint' => null]]]);
     $ctx = ['root' => "$tmp/usb/root", 'uuid_dir' => "$tmp/usb/uuid", 'var_ini' => "$tmp/usb/var.ini", 'state' => "$tmp/usb/state", 'lsblk' => $lsblk, 'disks_ini' => "$tmp/usb/disks.ini", 'devs_ini' => "$tmp/usb/devs.ini"];
-    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/usb/data/restore", 'job_file' => "$tmp/usb/data/restore-job.json", 'targets_file' => "$tmp/usb/targets.ini", 'target_ctx' => $ctx, 'files_switch' => true,
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/usb/data/restore", 'job_file' => "$tmp/usb/data/restore-job.json", 'targets_file' => "$tmp/usb/targets.ini", 'target_ctx' => $ctx,
         'users' => fn (array $paths, array $roots): array => [[], []], 'ctx' => ['now' => []] + $w['ctx'], 'settings' => []]);
     unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
     if (!$own) {
@@ -1017,8 +1012,8 @@ function testUsbFilesRestoreUnits(): void
 }
 
 /**
- * A release from this branch, for a user without the tester's switch and without a files target: nothing new at all - no
- * row, no button's ground (`files` false), no moment, no action that does anything, no step added to a plan.
+ * A server without a files target and without one connected (F6: no switch any more): a disk of plain files plugged in is only
+ * named - no row, no moment, no step added to a plan, nothing mounted before a click.
  */
 function testUsbFilesRestoreOff(): void
 {
@@ -1026,8 +1021,6 @@ function testUsbFilesRestoreOff(): void
     exec('rm -rf ' . escapeshellarg($tmp));
     $w = ufWorld($tmp, false);
     try {
-        unset($GLOBALS['rs']['files_switch']);                 // as on a user's server: the real switch (root's file in RAM) decides, and it isn't there
-        $GLOBALS['formatRunDir'] = "$tmp/run";
         ufState("$tmp/disk/Tower", 'Shares/Fotos', '2026-12-01_0300', 1, $w['server'], ['a.jpg' => 'a']);
         // even with a list of such a disk lying in the engine's state folder (left by a tester's build)
         @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
@@ -1035,20 +1028,18 @@ function testUsbFilesRestoreOff(): void
         $before = [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")];
         rstLook();
         $st = rstState(['enabled' => false], rsEngine([]), []);
-        same('usb files off: his look names the plugged disk of plain files as before (found, mode files) - and that is all: no row, the page told «off»',
-            [false, false, [], ['files'], false], [rsfSwitch(), rsfOn(), $st['rows'], array_column($st['found'], 'mode'), $st['files']]);
+        same('usb files off: his look names the plugged disk of plain files (found, mode files) - and that is all: no row, no note of it',
+            [[], ['files'], []], [$st['rows'], array_column($st['found'], 'mode'), rsfConnections()]);
         $w['log']();
         $try = $w['try'];
-        same('usb files off: no moment, no list, and every action of it refuses - nothing mounted, nothing written',
-            [[], 'restore_target_mode', 'restore_target_mode', 'target_unknown', 'target_unknown', 'target_unknown', [], [], false],
-            [rsFilesStates('/mnt/user/Fotos', null, ['fs' => []]), $try(fn () => rsfConnect(['disk' => UF_UUID])), $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'replace'])),
-             $try(fn () => rsfStates(['target' => UF_ID])), $try(fn () => rsfStates(['target' => 'ro-' . UF_ID, 'read' => true])), $try(fn () => rsfPlanPlace(['usb' => UF_ID], '20261214-180000')),
-             $w['log'](), rsfConnections(), file_exists(rsfFile())]);
+        same('usb files off: no moment, no list of a disk that is nobody\'s - nothing mounted, nothing written',
+            [[], 'target_unknown', 'target_unknown', 'target_unknown', [], false],
+            [rsFilesStates('/mnt/user/Fotos', null, ['fs' => []]), $try(fn () => rsfStates(['target' => UF_ID])), $try(fn () => rsfStates(['target' => 'ro-' . UF_ID, 'read' => true])),
+             $try(fn () => rsfPlanPlace(['usb' => UF_ID], '20261214-180000')), $w['log'](), file_exists(rsfFile())]);
         $plan = ['kind' => 'files', 'steps' => [['do' => 'stop', 'containers' => ['a']], ['do' => 'copy', 'from' => '/mnt/cache/x', 'sources' => ['/mnt/cache/x'], 'to' => '/mnt/user/y']], 'blockers' => [], 'notes' => [], 'target' => []];
         same('usb files off: a plan that reads no such disk is left exactly as it is', $plan, rsfPlanWrap($plan));
         same('usb files off: the disk and the server untouched', $before, [$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")]);
     } finally {
-        unset($GLOBALS['formatRunDir']);
         $w['stop']();
     }
 }
@@ -1327,7 +1318,7 @@ function testUsbFilesRestoreBadSector(): void
         // no stand-in for mount, umount or the mounts file: the office's own mount of a real XFS
         $ctx = ['root' => "$tmp/usb/root", 'uuid_dir' => "$tmp/usb/uuid", 'var_ini' => "$tmp/usb/var.ini", 'state' => "$tmp/usb/state", 'lsblk' => $lsblk,
                 'disks_ini' => "$tmp/usb/disks.ini", 'devs_ini' => "$tmp/usb/devs.ini"];
-        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/usb/data/restore", 'job_file' => "$tmp/usb/data/restore-job.json", 'targets_file' => "$tmp/usb/targets.ini", 'target_ctx' => $ctx, 'files_switch' => true]);
+        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/usb/data/restore", 'job_file' => "$tmp/usb/data/restore-job.json", 'targets_file' => "$tmp/usb/targets.ini", 'target_ctx' => $ctx]);
         unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
         $mp = "$tmp/usb/root/" . UF_ID;
         $opts = fn (): ?string => preg_match('#^\S+ ' . preg_quote($mp, '#') . ' xfs (\S+) #m', (string) file_get_contents('/proc/mounts'), $m) ? $m[1] : null;

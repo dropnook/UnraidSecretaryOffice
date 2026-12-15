@@ -869,49 +869,30 @@ function testUsbFilesFormat(): void
     $ask = function (callable $f) { try { return $f(); } catch (Problem $p) { return $p->key; } };
     $format = fn (string $name = 'Open disk') => $ask(fn () => backupTargetFormat(['disk' => (string) (targetDiskCandidates(true, $ctx)[0]['key'] ?? ''), 'mode' => 'files', 'name' => $name]));
     $calls = function () use ($tmp): array { $c = @file("$tmp/calls", FILE_IGNORE_NEW_LINES) ?: []; @unlink("$tmp/calls"); return $c; };
-    $switch = "$tmp/run/format-files.test";
 
-    // --- not offered: the page's list of modes, the API, and the job whatever its journal says
-    $offered = backupTargetDisks([])['modes'];
-    $no = [$format()];
-    mkdir($switch);
-    $no[] = $format();
-    rmdir($switch);
-    symlink("$tmp/var.ini", $switch);
-    $no[] = $format();
-    unlink($switch);
-    touch($switch);
-    chmod($switch, 0666);
-    $no[] = $format();
-    chown($switch, 99);
-    chmod($switch, 0600);
-    $no[] = $format();
-    unlink($switch);
-    same('files format: not offered (modes: kopia alone); the API refuses it - also with a switch that is a folder, a link, writable by others or not root\'s; nothing queued, nothing written',
-        [['kopia'], array_fill(0, 5, 'target_format_mode'), [], []], [$offered, $no, glob("$tmp/journal/format-*.json"), $calls()]);
-    touch($switch);
-    chmod($switch, 0600);
+    // --- F6: offered to everybody, Kopia first (the proposed one); a mode nobody knows is refused at the click, and by the job whatever its journal says
+    $ask2 = $ask(fn () => backupTargetFormat(['disk' => (string) (targetDiskCandidates(true, $ctx)[0]['key'] ?? ''), 'mode' => 'zfs', 'name' => 'Open disk']));
+    same('files format: the page is offered both, Kopia first; another mode is refused, nothing queued, nothing written', [['kopia', 'files'], 'bad_request', [], []],
+        [backupTargetDisks([])['modes'], $ask2, glob("$tmp/journal/format-*.json"), $calls()]);
     $r = $format();
-    unlink($switch);
     $id = is_array($r) ? (string) $r['id'] : '';
+    $j = readJson("$tmp/journal/format-$id.json") ?? [];
+    file_put_contents("$tmp/journal/format-$id.json", (string) json_encode(['mode' => 'zfs'] + $j));
     $exit = $id === '' ? null : backupFormatJob([$id]);
     $j = readJson("$tmp/journal/format-$id.json") ?? [];
-    same('files format: queued with the switch, the switch gone before the job starts - the job refuses it too, the disk untouched', [1, 'failed', 'target_format_mode', false, []],
+    same('files format: a journal with a mode nobody knows - the job refuses it too, the disk untouched', [1, 'failed', 'target_format_mode', false, []],
         [$exit, $j['result'] ?? null, $j['reason'] ?? null, $j['wiped'] ?? null, $calls()], json_encode($r));
     $names = function (string $d): array { $l = array_values(array_diff(scandir($d) ?: [], ['.', '..'])); sort($l, SORT_STRING); return $l; };       // Unraid's own locale sorts «Tower» before «.uso»
-    // --- with the switch: an unencrypted target, whole at once
-    touch($switch);
-    chmod($switch, 0600);
-    $offered = backupTargetDisks([])['modes'];
+    // --- an unencrypted target, whole at once
     $r = $format();
     $id = is_array($r) ? (string) $r['id'] : '';
     $exit = $id === '' ? null : backupFormatJob([$id]);
     $t = backupReadTargets("$tmp/targets.ini")[$id] ?? [];
     $marker = targetMarkerRead("$tmp/diskdata") ?? [];
     $folder = targetFolderName(hostname());
-    same('files format: with root\'s switch - the page still isn\'t offered it; the disk mounted with the one set of options; the marker (mode files, this server\'s folder, no repository) and the empty folder on it, no kopia/',
-        [['kopia'], 0, ['wipefs sdaa', 'wipefs sdaa1', 'mount ' . TARGET_MOUNT_OPTS . ' sdaa1', 'umount'], ['files', $folder, null, 'mine'], [TARGET_MARKER, $folder], 2],
-        [$offered, $exit, $calls(), [$marker['mode'] ?? null, $marker['folder'] ?? null, array_key_exists('repo', $marker) ? $marker['repo'] : '?', targetMarkerWhose($marker ?: null, $id, $ctx)],
+    same('files format: the disk mounted with the one set of options; the marker (mode files, this server\'s folder, no repository) and the empty folder on it, no kopia/',
+        [0, ['wipefs sdaa', 'wipefs sdaa1', 'mount ' . TARGET_MOUNT_OPTS . ' sdaa1', 'umount'], ['files', $folder, null, 'mine'], [TARGET_MARKER, $folder], 2],
+        [$exit, $calls(), [$marker['mode'] ?? null, $marker['folder'] ?? null, array_key_exists('repo', $marker) ? $marker['repo'] : '?', targetMarkerWhose($marker ?: null, $id, $ctx)],
          $names("$tmp/diskdata"), count(scandir("$tmp/diskdata/$folder"))], json_encode(readJson("$tmp/journal/format-$id.json")));
     same('files format: the target in targets.ini is whole - fs_uuid, folder, the retention 7 4 6, no config file, no repository; the engine says the same',
         [null, $uuid, $folder, '7 4 6', false, false, 'Open disk', "$id|files|$folder||1"],

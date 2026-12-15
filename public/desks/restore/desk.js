@@ -2153,11 +2153,11 @@ function targetsBlock(s) {
     line(f.label, [
       el('span', '', [f.model, f.size ? fmt.size(f.size) : ''].filter(Boolean).join(' · ')),
       el('span', '', whose),
-      f.mode === 'files' ? chip(T('tg.files_mode'), 'quiet', T(tg.files ? 'uf.mode_hint' : 'tg.files_mode_hint')) : null,
+      f.mode === 'files' ? chip(T('tg.files_mode'), 'quiet', T('uf.mode_hint')) : null,
     ], [
-      // a disk of plain files: read without Kopia and without a password (only where the unencrypted disk is switched on)
-      f.id && f.mode === 'files' && tg.files && f.whose !== 'none' ? act(T('tg.connect'), 'small', () => filesConnectDialog(f)) : null,
-      f.id && f.mode === 'files' && tg.files && f.whose !== 'none' ? act(T('uf.adopt'), 'small plain', () => filesAdoptDialog(f)) : null,
+      // a disk of plain files: read without Kopia and without a password
+      f.id && f.mode === 'files' && f.whose !== 'none' ? act(T('tg.connect'), 'small', () => filesConnectDialog(f)) : null,
+      f.id && f.mode === 'files' && f.whose !== 'none' ? act(T('uf.adopt'), 'small plain', () => filesAdoptDialog(f)) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.connect'), 'small', () => connectDialog(f), ready) : null,
       f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
     ], f.fs_uuid ? 'tg:found:' + f.fs_uuid : null);
@@ -3169,7 +3169,7 @@ function filesMoveLines(where) {
   const line = (text, ...buttons) => { const d = el('div', 'role rs-uf-move', text + ' '); buttons.filter(Boolean).forEach((b) => { b.disabled = b.disabled || !Office.agent.running; d.append(b, ' '); }); out.push(d); };
   const conn = (tg.rows || []).filter((x) => x.mode === 'files' && !x.own);
   if (where === 's3') {
-    (tg.files ? tg.found || [] : []).filter((x) => x.mode === 'files' && x.id && x.whose !== 'none').forEach((x) => line(T('move.s3_files_found', { label: x.label, name: x.server_name || '?' }),
+    (tg.found || []).filter((x) => x.mode === 'files' && x.id && x.whose !== 'none').forEach((x) => line(T('move.s3_files_found', { label: x.label, name: x.server_name || '?' }),
       button(T('tg.connect'), 'small', () => filesConnectDialog(x))));
     conn.forEach((x) => {
       const got = state.place.target && state.place.target.id === x.key;

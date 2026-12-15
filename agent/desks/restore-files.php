@@ -47,15 +47,6 @@ const RSF_WALK_SECONDS = 8.0;
 
 // ===================================================================== which disks
 
-/** Root's test switch for the unencrypted disk (Mr. Backupsy's formatting: backupFormatModes()) */
-function rsfSwitch(): bool
-{
-    if (isset($GLOBALS['rs']['files_switch'])) {
-        return (bool) $GLOBALS['rs']['files_switch'];           // the tests' word
-    }
-    return function_exists('backupFormatModes') && in_array('files', backupFormatModes(), true);
-}
-
 /** His note of the disks of plain files connected for restore: {v: 1, connections: {<id>: {…}}} — root only, his alone */
 function rsfFile(): string
 {
@@ -113,12 +104,6 @@ function rsfOwn(): array
 {
     return array_filter(backupReadTargets($GLOBALS['rs']['targets_file'] ?? null),
         fn ($t) => $t['ok'] && ($t['kind'] ?? '') === 'usb' && ($t['mode'] ?? '') === 'files');
-}
-
-/** Is anything of this to be seen at all: the test switch, a files target of this server, a disk connected for restore */
-function rsfOn(): bool
-{
-    return rsfSwitch() || rsfOwn() !== [] || rsfConnections() !== [];
 }
 
 /** Where the targets are mounted (the tests' own place) */
@@ -773,9 +758,6 @@ function rsfStates(array $r): array
 function rsfConnect(array $r): array
 {
     $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
-    if (!rsfSwitch()) {
-        throw new Problem('restore_target_mode');
-    }
     $uuid = textField($r, 'disk');
     $disk = array_values(array_filter(targetLookDisks($ctx), fn ($d) => $d['fs_uuid'] === $uuid))[0] ?? throw new Problem('target_absent');
     $marker = $disk['marker'] ?? throw new Problem('restore_target_no_marker');
@@ -850,9 +832,6 @@ function rsfDisconnect(string $key): array
  */
 function rsFilesStates(string $path, ?array $owner, array $ctx): array
 {
-    if (!rsfOn()) {
-        return [];
-    }
     $sp = rsSharePath($path, $ctx);
     if (!$sp || $sp[2] !== null || !str_starts_with($path, '/mnt/user/')) {
         return [];
@@ -1462,7 +1441,7 @@ function rsfAdopt(array $r): array
     if (!in_array($how, ['replace', 'beside'], true)) {
         throw new Problem('restore_files_adopt_how');
     }
-    if (!rsfSwitch() || !backupFilesWriter()) {
+    if (!backupFilesWriter()) {
         throw new Problem('restore_target_mode');
     }
     $uuid = textField($r, 'disk');

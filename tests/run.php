@@ -86786,13 +86786,13 @@ SH);
     $wrote = fn (array $c) => array_values(array_filter($c, fn ($l) => preg_match('/^(wipefs -a|sgdisk|mkfs|mount)/', $l)));
     // --- refused before anything is queued
     same('format: refused at the click - a foreign disk (NTFS, LUKS, a blank partition), an unreadable one, a leftover or the office\'s own without the user\'s word for exactly that, '
-        . 'a disk never offered, a key no disk has (changed, unplugged), the unencrypted mode (not built), a name targets.ini could not hold, a wrong type',
+        . 'a disk never offered, a key no disk has (changed, unplugged), a name targets.ini could not hold, a wrong type',
         ['target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"foreign"}', 'target_format_not_empty {"state":"unreadable"}',
          'target_format_confirm {"state":"leftover"}', 'target_format_confirm {"state":"uso"}', 'target_format_confirm {"state":"uso"}', 'target_format_changed', 'target_format_changed',
-         'target_format_mode', 'target_format_name', 'target_format_name', 'bad_request', 'bad_request', 'bad_request'],
+         'target_format_name', 'target_format_name', 'bad_request', 'bad_request', 'bad_request'],
         [$fmt(['disk' => $key('sdbf')]), $fmt(['disk' => $key('sdbh')]), $fmt(['disk' => $key('sdbn')]), $fmt(['disk' => $key('sdbr')]),
          $fmt(['disk' => $key('sdbo')]), $fmt(['disk' => $key('sdbu')]), $fmt(['disk' => $key('sdbu'), 'leftover_ok' => true]), $fmt(['disk' => str_repeat('0', 32)]),
-         $fmt(['disk' => $key('sdba') === '' ? 'x' : strrev($key('sdba'))]), $fmt(['disk' => $key('sdba'), 'mode' => 'files']), $fmt(['disk' => $key('sdba'), 'name' => 'a ; b']),
+         $fmt(['disk' => $key('sdba') === '' ? 'x' : strrev($key('sdba'))]), $fmt(['disk' => $key('sdba'), 'name' => 'a ; b']),
          $fmt(['disk' => $key('sdba'), 'name' => "[target \"x\"]"]), $fmt(['disk' => $key('sdba'), 'mode' => 'zfs']), $fmt(['disk' => 'sdba']), $fmt(['disk' => $key('sdba'), 'leftover_ok' => 'yes'])]);
     same('format: every refusal queued nothing and wrote nothing', [[], [], []], [$launched, glob("$tmp/journal/format-*.json"), $calls()]);
     // --- the engine's lock busy: refused at the click; taken between the click and the job: the job is refused
