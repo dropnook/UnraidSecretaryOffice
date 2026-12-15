@@ -1971,9 +1971,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   disks (`OFFICE_DEV_DISK`); `$ctx['bin']` names stand-ins for mount/umount/sync. `testRestoreTargets`,
   `testRestoreTargetsFlows` (a disk that comes and goes: each take-over failure and what it leaves, the stopped
   restore, the fetched place, the kept-open target).
-* **Mr. Restori reads a USB disk of plain files** (2.0.0, USB piece F4; `agent/desks/restore-files.php`; behind the tester's
-  switch like the formatting: `rsfOn()` = `backupFormatModes()` has `files`, or a files target stands in targets.ini, or a disk
-  is connected). **A disk is a stranger's**: nothing on it is believed before it was checked. **Opening** is `rstOpen()` with
+* **Mr. Restori reads a USB disk of plain files** (2.0.0, USB piece F4; `agent/desks/restore-files.php`; for everybody since F6). His section and tile `usb`
+  («USB disks», `#/restore/usb`, `targetsSection()`) holds the disks of both modes and «Look for backup disks»; `kopia` is the repository alone. **A disk is a stranger's**: nothing on it is believed before it was checked. **Opening** is `rstOpen()` with
   the files branch `rsfOpenChecks()` — the same shared lock, «kept open between clicks» and letting go as for Kopia targets
   (so: at the job's end, by the tick, at the array stop through `agent.sh targets_release`, at a let-go and the remove with
   the agent's end), but no container and no password: plugged in (`restore_files_absent`), not asleep unless `wake` or a
@@ -2111,10 +2110,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `fs_uuid`, `disk_hint`) — it reads **`no_repo` until the Consultant's «create»** (`advisor.kopia_repo` with
   `target: <id>`): **the wizard must lead straight from «formatted» into creating the repository** — a target left at
   `no_repo` makes the engine warn at every run. A failure before leaves no target; the journal
-  (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished` (as in the table). Mode `files` is refused
-  (`target_format_mode`) but for a tester with root's switch — «The unencrypted USB disk» below. Tests name their own disks (`OFFICE_LSBLK`,
+  (`data/backup/format-<id>.json`, `wiped`) makes the half-made disk `unfinished` (as in the table). Mode `files`
+  needs no repository: the disk is ready once formatted — «The unencrypted USB disk» below. Tests name their own disks (`OFFICE_LSBLK`,
   `OFFICE_DEV_DISK`, `$ctx`) and never reach a real tool. **The API (Mr. Backupsy's desk):**
-  * `backup.target_disks {wake?: bool, hint?}` → `{ok, disks: [disk], modes: ['kopia'], min_bytes, leftover_allowed:
+  * `backup.target_disks {wake?: bool, hint?}` → `{ok, disks: [disk], modes: ['kopia', 'files'], min_bytes, leftover_allowed:
     bool, server: {known, name}, targets: {n, max}, job: view|null}`. `wake: true` reads sleeping disks — with `hint`
     only that one. `disk` = `{key: 32 hex|null, hint: 'usb-<12 hex>'|null, dev, vendor, model, size, serial,
     serial_tail, offered: bool, why: code|null, why_params: {path|pool|vm|by|what|name,id}, asleep: bool, parts:
@@ -2181,8 +2180,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `advisor.kopia_repo` with `target` (a USB disk: create only, the password alone; his state's
     `kopia.targets_waiting: [{id, name, kind}]`), then that target's recovery sheet. That route always asks his state
     afresh before it looks for the target: the kept one is older than the disk.
-* **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the ground, 2.93: the copies; no page
-  offers it yet; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`; `testUsbWrite*` in `tests/usb-write-tests.php`, part `usbwrite`: a real XFS in a loop file, root; `testUsbParts*` in `tests/usb-parts-tests.php`, part `usbparts`: whole runs on real ZFS pools of their own, with `lib/parts.sh`). The same disk as in Kopia mode (plain XFS,
+* **The unencrypted USB disk** (`kind = usb`, `mode = files`; engine 2.92: the ground, 2.93: the copies, 2.99.1: offered to everybody; `testLeftRun`, `testUsbFiles*` in `tests/usb-files-tests.php`, part `usbfiles`; `testUsbWrite*` in `tests/usb-write-tests.php`, part `usbwrite`: a real XFS in a loop file, root; `testUsbParts*` in `tests/usb-parts-tests.php`, part `usbparts`: whole runs on real ZFS pools of their own, with `lib/parts.sh`). The same disk as in Kopia mode (plain XFS,
   `fs_uuid` + marker, mounted by the office at `targets/<id>` only while it is used), plain files in this server's folder
   instead of a repository: no Docker, no container, no mapping, no Kopia context. **targets.ini:** `fs_uuid`, `folder` (ONE
   name, `UB_TGT_FOLDER_RE`/`TARGET_FOLDER_RE`, fixed at formatting), `keep` (`d w m`; none = `7 4 6`; unreadable = the target is
@@ -2194,9 +2192,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   or rm onto the server. **The one switch: `backup/lib/files.sh`.** Without it the engine (`declare -F target_files_phase`) calls such a
   target `unsupported` before any look at the disk — never mounted, never «not plugged in», a warning a run — and the office
   (`backupFilesWriter()`) shows `files_later`. The file exists = both believe it: it goes in only when it writes, prunes and
-  guards. **Formatting for tests:** `backup.target_format` takes `mode: 'files'` only while root's plain file
-  `/var/run/unraid-secretary-office/format-files.test` is there (`backupFormatModes()`, asked by the API and again by the job; RAM —
-  gone at the next restart; `target_disks` answers `modes: ['kopia']` all the same).
+  guards. **Offered (F6):** `FORMAT_MODES` in
+  backup-format.php = `kopia` (first, the default) and `files`; the job asks the list again.
   * **The writer (`backup/lib/files.sh`, sourced at the end of `common.sh`; its head comment is the long version):** `target_files_phase <id>`, called by
     `backup.sh`'s phase loop in `TGT_ORDER`, only with `TGT_OK = yes`, also without Kopia and with Docker off; the snapshots are mounted.
     In order: the writers' lock → `target_begin` → everything on the disk read and judged (`_fl_scan`, `UB_FILES_JUDGE`) → `session.json` opened →
@@ -2337,9 +2334,18 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `seen: false` = nothing is known of the disk. `rstOpen()`
     and `targetAdopt()` refuse mode files today (they are Kopia's) — the files provider is its own door, `nosymfollow` is no substitute for
     checking each path (a link is still a link to `readlink` and `lstat`).
-  * **For the pages (F6):** `FORMAT_MODES` is what the wizard offers — `files` goes in there and the switch goes away; a row's
-    `problem: files_later` disappears by itself with `files.sh`. Still Kopia's: `kopiaCopies()` on the page counts Kopia targets only, the phase is called `kopia`,
-    and `target_full`, `target_yanked` and the new-folder messages name Kopia.
+  * **The setup (F6, `agent/desks/backup-target-files.php`, `testUsbFilesDesk`):** a target's row of the desk's state has `files` =
+    `{keep, size, free, time, units: [{dir, current, states, newest, missed, live, last, suspect}], held, forget}` — from what the engine
+    noted under `data/backup/state/target-<id>/`, the disk itself is never touched for it. Actions: `target_keep {id, days, weeks, months}`
+    (the section's `keep`, nothing else of it), `target_confirm {id, unit, seq}` («That's right»: only for exactly the state that was
+    shown, `target_stale` otherwise), `target_forget {id, unit, states}` + `target_forget_job` («Delete states…»: only a unit nobody backs
+    up any more, the engine's own `--target-forget` under the run's lock with the mode `target_forget`, which is no «running backup» anywhere).
+  * **The level (F6, `testUsbFilesLevel`):** for a files disk `backupTargetHolds()` counts the complete states of the noted list, never a
+    run's word. A state with an unconfirmed loss or one copied while in use counts, with the mark `target_suspect` / `target_live` in
+    `why` — not when an undoubted copy lies at the same level. The stamp of `backupTruth()` includes `target-*/states.json` and `confirm.json`.
+  * **The words (F6, `testUsbFilesWords`):** codes `target_files_held`, `_suspect`, `_missed`, `_incomplete`, `_sync`; `target_full`,
+    `target_yanked` and the others carry `mode=files` and have a variant without Kopia (`*_files`). The sentences stand once, in
+    `tests/usb-files-words.json`, and both sides are held against it. The page counts Kopia's copies with `kopiaCopies()`, all with `copyTargets()`.
 * **Bash under pipefail:** a reader that stops early (`grep -q`, `break`) never reads a line-writing helper through a pipe or
   `< <( )` (SIGPIPE) — use `$( )` (`testBackupEpipe`); a `while … | jq … || fallback` loop never ends on `[[ … ]] && cmd`
   (use `if`).

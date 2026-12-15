@@ -116,6 +116,41 @@ What a new folder inherits ([BPMN source](diagrams/new-folder.bpmn), [German](di
 
 <a name="backup-run"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/backup-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/backup-light.png" alt="Mr. Backupsy: a run going on — its steps, its offsite sources, how long still"></picture></a>
 
+### A USB disk
+
+A USB disk at the server is a second place for every backup. You add it under *Set up…* → *Targets* → *Add target…* →
+*USB disk*. The office checks the disk, shows what it will format and waits for your tick. Then each backup also goes there.
+Nothing has to be plugged in and out: the office mounts the disk itself and says when it may be unplugged.
+
+There are two ways to keep the copies on it. You choose once, before formatting:
+
+| | Encrypted (Kopia) | Unencrypted (files) |
+|---|---|---|
+| Who can read it | only who has the password from the recovery sheet | anyone who has the disk: app passwords, databases and the Unraid stick too |
+| What you need to read it | Kopia and the password | any current Unraid or Linux, no password, not even this office |
+| Room | least: compressed, equal parts stored once | unchanged files take room once, a renamed file again |
+| Silent damage | Kopia's check finds it | read errors are noticed, not every flipped bit |
+
+Kopia is the default. If you want both certainty and easy reading, use two disks.
+
+**States on an unencrypted disk.** Each backup makes one state for every share, app and VM: a folder with its date,
+complete in itself. *Targets* shows how many there are and how many are kept (days, weeks, months). An unfinished copy is
+never shown as a state. Three things wait for you there:
+
+- *More than half of it is missing.* The older states stay until you say *That's right*. If it isn't, get the files back first.
+- *No new state*, with the reason: a disk that isn't mounted, a file that can't be read, a folder that is suddenly empty.
+- *No longer backed up.* A share you took out of the backup keeps its states on the disk. *Delete states…* frees the room.
+
+**Reading an unencrypted disk without the office.** Plug it into a current Unraid or Linux and mount it read-only (the
+file system is XFS; Windows and macOS can't read it). `LIESMICH - README.txt` on the disk says what lies where:
+`<server>/Shares/<share>/<date>/`, and the same for `Apps`, `VMs` and `Flash`. Copy out what you need and change nothing on it.
+With the office it is easier: Mr. Restori's section *USB disks* lists the states, also on another server.
+
+**What it protects against.** The level *USB disk* stands between *local* and *offsite*. It covers a broken disk and a
+deletion, not a fire, a theft or a power surge in the same room. The office counts it from the complete states that lie
+on the disk, not from a run that said it went well. A state with an unconfirmed loss, or one copied while something was
+writing, counts too, and says so. For the rest you need a copy elsewhere: a partner office or Kopia in the cloud.
+
 ### Getting something back
 
 Mr. Restori lists every app, VM and share with what can come back from where, with dates.
@@ -212,10 +247,10 @@ on it, they belong in your password manager. This is the same way with example v
 
      Was the backup place in another share? Then write `/<share>` instead of the first `/UnraidSecretaryOffice`, and
      `/unraid-backup` instead of the first `/backup`. The last part stays.
-   From a backup disk (USB) you install the office and Kopia first (step 4; the Consultant's template maps the disks'
-   folder). Plug the disk in, then Mr. Restori's *Offsite (Kopia)* → *Backup targets* → *Look for backup disks* →
-   *Connect for restore…* with the password from the disk's recovery sheet. The disk is only read. *Fetch the backup
-   place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
+   From a backup disk (USB) you install the office first (step 4), and Kopia too if the disk is encrypted (the Consultant's
+   template maps the disks' folder). Plug the disk in, then Mr. Restori's *USB disks* → *Look for backup disks* →
+   *Connect for restore…*, for an encrypted one with the password from its recovery sheet. The disk is only read. *Fetch
+   the backup place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
    separate step for when this server shall write to the disk from now on.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
 5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the

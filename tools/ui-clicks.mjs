@@ -2985,6 +2985,86 @@ async function staleJob(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// The pictures of piece F6 (USO_USB_SHOTS, in German): the wizard with both modes, the setup's step «Ziele» with an unencrypted
+// disk - its retention, a loss to confirm, a unit nobody backs up any more -, the overview's chips and the messages of a run
+async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) {
+  const run = { ...backup.history[0], run: '20261214-0300', result: 'errors', errors: 2, warnings: 3, warning_items: [
+    { code: 'target_files_suspect', params: { id: bt.id, name: bt.name, unit: 'Shares/photos', state: '2026-12-14_0300', was: '2026-12-13_0300', files_before: '48211', files: '1204', bytes_before: '812345678901', bytes: '9876543210', frozen: '12' } },
+    { code: 'target_files_missed', params: { id: bt.id, name: bt.name, unit: 'Shares/media', state: '2026-12-14_0300', n: '3', path: 'Serien/a.mkv' } },
+    { code: 'target_files_incomplete', params: { id: bt.id, name: bt.name, unit: 'VMs/Windows 11', why: 'unreadable', value: 'domains/Windows 11/vdisk1.img', last: '2026-12-13_0300' } },
+    { code: 'target_files_held', params: { id: bt.id, name: bt.name, unit: 'Shares/isos', why: 'part_missing', value: 'disk3', last: '' } },
+    { code: 'target_full', params: { id: bt.id, name: bt.name, free: '3', mode: 'files', gone: 'Shares/Altes', frozen: '' } }] };
+  const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: states ? now - 86400 : null, missed: 0, live: false, last: null, suspect: null, ...more });
+  const files = { ...bt.files, held: [{ unit: 'Shares/isos', code: 'empty', value: 'isos', keys: ['empty:isos'] }], keep: [7, 4, 6], size: 2e12, free: 4.1e11, time: now - 86400, forget: null, units: [
+    unit('Shares/photos', 14, { suspect: { seq: 14, half: true, files: [48211, 1204], bytes: [812345678901, 9876543210] } }), unit('Shares/media', 14, { missed: 3 }), unit('Shares/isos', 3, { last: { code: 'empty', value: 'isos' } }),
+    unit('Apps/notes', 14, { live: true }), unit('VMs/Windows 11', 13, { last: { code: 'unreadable', value: 'domains/Windows 11/vdisk1.img' } }), unit('Flash', 14), unit('Shares/Altes', 9, { current: false, newest: now - 40 * 86400 })] };
+  const own = { ...bt, files };
+  const prot = { ...backup.protection, 'share:photos': { level: 'usb', set: 'offsite', why: ['target_suspect'], since: null, partners: [], missed: [] }, 'share:media': { level: 'usb', set: 'offsite', why: [], since: null, partners: [], missed: [] },
+    'share:nextcloud': { level: 'usb', set: 'offsite', why: ['target_live'], since: null, partners: [], missed: [] } };
+  const st = { ...backup, targets: [own], settings: { ...backup.settings, kopia_enabled: false }, protection: prot, history: [run, ...backup.history.slice(1)] };
+  h.setState('backup', st);
+  const has = (re, ms = 15000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-desk') || {}).innerText || ''), re.source, { timeout: ms }).catch(() => {});
+  const go = async (route, re) => { await page.goto('about:blank'); await page.goto(`${h.url}${route}`, { waitUntil: 'load' }); await has(re); await page.waitForTimeout(300); };
+  const view = (sel, text) => page.evaluate(([q, t]) => { const n = [...document.querySelectorAll(q)].find((x) => x.textContent.includes(t)); if (n) n.scrollIntoView({ block: 'center' }); return !!n; }, [sel, text]);
+  const press = (sel, text) => page.evaluate(([q, t]) => { const n = [...document.querySelectorAll(q)].find((x) => x.textContent.includes(t) && !x.disabled); if (n) n.click(); return !!n; }, [sel, text]);
+  await go('#/backup/protection', /photos/);
+  await view('#sso-desk tr', 'photos');
+  await shot('f6-levels');
+  await go('#/backup', /Windows 11/);
+  await shot('f6-messages');
+  await go('#/backup/setup/targets', /Aufbewahrung/);
+  await view('#sso-desk .bk-target', bt.name);
+  await shot('f6-setup-row');
+  await press('#sso-desk details.bk-target-states summary', 'Stände');
+  await page.evaluate(() => { const n = document.querySelector('#sso-desk .bk-target-keep input'); if (n) { n.value = '14'; n.dispatchEvent(new Event('input', { bubbles: true })); } });
+  await view('#sso-desk details.bk-target-states', 'Stände');
+  await shot('f6-setup-states');
+  await press('#sso-desk .bk-target button', 'Das stimmt so');
+  await dlg(/Verlust/);
+  await shot('f6-right');
+  await page.keyboard.press('Escape');
+  await press('#sso-desk .bk-target button', 'Stände löschen');
+  await dlg(/rückgängig/);
+  await shot('f6-forget');
+  await page.keyboard.press('Escape');
+  h.setPost('backup.target_forget_job', () => ({ ok: true, job: { unit: 'Shares/Altes', state: 'running', why: null } }));
+  h.setState('backup', { ...st, targets: [{ ...own, files: { ...files, forget: { unit: 'Shares/Altes', state: 'running', why: null, states: 0, started: now, finished: null } } }] });
+  await go('#/backup/setup/targets', /werden gelöscht/);
+  await view('#sso-desk .bk-target', bt.name);
+  await shot('f6-forget-running');
+  h.setState('backup', st);
+  await go('#/backup/setup/retention', /Aufbewahrung/);
+  await shot('f6-retention');
+  await go('#/backup/setup/targets', /Ziel hinzufügen/);
+  await page.evaluate(() => { const n = [...document.querySelectorAll('#sso-desk details')].find((x) => /Hilfe|Wie|Was/.test((x.querySelector('summary') || {}).textContent || '') && /unverschlüsselt/i.test(x.textContent)); if (n) { n.open = true; } });
+  await view('#sso-desk *:not(:has(*))', 'Unverschlüsselt: gewöhnliche Dateien');
+  await shot('f6-help');
+  // the wizard: the disk, the mode «unverschlüsselt», its word, the end
+  const open = async () => { await go('#/backup/setup/targets', /Ziel hinzufügen/); await press('#sso-desk button', 'Ziel hinzufügen'); await dlg(/Partner/); await page.click('#sso-dialog .bk-target-opt >> nth=0'); await dlg(/Expansion/); };
+  await open();
+  await page.click('#sso-dialog label.bk-tw-disk:has-text("Expansion HDD") input');
+  await page.click('#sso-dialog-foot button:last-child');
+  await dlg(/Was formatiert wird|formatiert/);
+  await long('f6-wizard-kopia');
+  await page.click('#sso-dialog input[name=bk-tw-mode] >> nth=1');
+  await page.evaluate(() => { const b = document.querySelector('#sso-dialog-body'); if (b) b.scrollTop = 0; document.querySelector('#sso-dialog input[name=bk-tw-mode]').scrollIntoView({ block: 'center' }); });
+  await long('f6-wizard-files');
+  await page.check('#sso-dialog .bk-tw-seen input');
+  await page.check('#sso-dialog .bk-tw-word input');
+  h.setPost('backup.target_format_job', () => ({ ok: true, job: { id: '0badc0de', name: 'Expansion HDD', label: 'USO-0bad', mode: 'files', result: 'done', stage: 'target', wiped: true, in_targets: true, created: now, started: now, finished: now + 9, disk: { model: 'Expansion HDD', size: 2000398934016 } } }));
+  await page.click('#sso-dialog-foot button:last-child');
+  await dlg(/bereit/);
+  await page.waitForTimeout(2500);
+  await shot('f6-wizard-done');
+  h.setPost('backup.target_format_job', null);
+  h.setPost('backup.target_forget_job', null);
+  await page.keyboard.press('Escape');
+  // a run going on: the step «USB-Disk»
+  h.setState('backup', { ...st, running: true, status: { ...(backup.status || {}), run: '20261215-0300', result: 'running', mode: 'backup', phase: 'kopia', started: now - 600, targets: [{ id: bt.id, name: bt.name, kind: 'usb', mode: 'files', result: 'running' }] }, step: 'kopia', since: now - 60 });
+  await go('#/backup', /läuft|USB/);
+  await shot('f6-running');
+}
+
 // ------------------------------------------------------------------ a USB disk of plain files in Mr. Restori's targets (USB piece F4)
 // Behind the tester's switch: a state without such a disk shows nothing of it (a found disk of plain files has no button).
 // With one: its row (plain files, newest state, not plugged in), «States…» → the dialog from the list alone («plug in the
@@ -3051,7 +3131,7 @@ async function usbFiles(browser) {
       const click = (name, text) => page.evaluate(([n, t]) => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => new RegExp(n).test(x.innerText)); const b = r && [...r.querySelectorAll('button')].find((x) => x.textContent.includes(t)); if (b) { b.scrollIntoView({ block: 'center' }); b.click(); } }, [name, text]);
       h.setState('restore', withTargets([row(false), ro], { found: [...base.targets.found, { ...found, fs_uuid: '7a1b2c3d-0000-4000-8000-00000000f22e', label: 'USO-99bb', id: '99bb07c2' }], files: true }));
       h.setPost('restore.target_states', () => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: false, asleep: false, list }));
-      await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+      await page.goto(`${h.url}#/restore/usb`, { waitUntil: 'load' });
       await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
       await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => /USB Wohnzimmer/.test(x.innerText)); if (r) r.scrollIntoView({ block: 'center' }); });
       await shot('row');
@@ -3102,15 +3182,15 @@ async function usbFiles(browser) {
       await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .bk-target')].find((x) => /USB Wohnzimmer/.test(x.innerText)); const b = r && r.querySelector('.bk-target-held button'); if (b) b.click(); });
       await dlg(/gewollt/);
       await shot('backup-meant');
-      // F5: «Hier starten…» of a VM, a VM whose disk lies outside its folders, a template, a stack - and the stack's line afterwards
+      // F5: «Hier einrichten…» of a VM, a VM whose disk lies outside its folders, a template, a stack - and the stack's line afterwards
       const unit = (dir, kind, name) => ({ dir, kind, name, place: false, current: true, unfinished: false, unclear: [], parts: [], states: [st('2026-11-03_0300', starts.vm.moment.time, { files: 6, bytes: 140000 })] });
       const listF5 = { ...list, units: [list.units[0], unit('Apps/stk', 'app', 'stk'), unit('Apps/web', 'app', 'web'), unit('VMs/dup', 'vm', 'dup'), unit('VMs/odd', 'vm', 'odd'), unit('VMs/win', 'vm', 'win')] };
       h.setState('restore', withTargets([row(true)], { files: true }));
       h.setPost('restore.target_states', () => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: true, asleep: false, list: listF5 }));
       h.setPost('restore.preview', startPreview);
-      await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+      await page.goto(`${h.url}#/restore/usb`, { waitUntil: 'load' });
       await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
-      const startOn = async (name, picture, said = /zuerst sein Paket/) => {
+      const startOn = async (name, picture, said = /Gestartet wird nichts/) => {
         await page.keyboard.press('Escape');
         await click('USB Wohnzimmer', 'Stände');
         await page.waitForSelector('#sso-dialog-backdrop:not([hidden]) details.rs-uf-unit', { timeout: 8000 }).catch(() => {});
@@ -3123,7 +3203,7 @@ async function usbFiles(browser) {
         if (picture === null) return;
         await page.evaluate((n) => {
           const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => (x.querySelector('.row-name') || {}).textContent === n);
-          const b = u && [...u.querySelectorAll('.rs-uf-state button')].find((x) => x.textContent === 'Hier starten…');
+          const b = u && [...u.querySelectorAll('.rs-uf-state button')].find((x) => x.textContent === 'Hier einrichten…');
           if (b) b.click();
         }, name);
         await dlg(said);
@@ -3147,9 +3227,9 @@ async function usbFiles(browser) {
       await page.reload({ waitUntil: 'load' });           // only the address's # changed: the page anew, with the state that has the record
       await page.waitForFunction(() => /Zurückgeholt/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
       await page.evaluate(() => { const t = [...document.querySelectorAll('#sso-desk [aria-pressed]')].find((x) => /Zurückgeholt/.test(x.innerText)); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); });
-      await page.waitForFunction(() => /USB-Disk gestartet/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.waitForFunction(() => /USB-Disk eingerichtet/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
       await page.evaluate(() => {
-        const r = [...document.querySelectorAll('#sso-desk details, #sso-desk .row')].find((x) => /USB-Disk gestartet/.test(x.innerText));
+        const r = [...document.querySelectorAll('#sso-desk details, #sso-desk .row')].find((x) => /USB-Disk eingerichtet/.test(x.innerText));
         if (!r) return;
         const s = r.tagName === 'DETAILS' ? r.querySelector('summary') : r;
         if (s) s.click();
@@ -3159,6 +3239,7 @@ async function usbFiles(browser) {
       await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => /Stack jetzt anlegen/.test(x.textContent)); if (b) b.scrollIntoView({ block: 'center' }); });
       await shot('start-journal');
       h.setPost('restore.journal', null);
+      await filesShots(h, page, { shot, dlg, long, now, backup, bt, share });
       await ctx.close();
     }
     h.setState('backup', backup);
