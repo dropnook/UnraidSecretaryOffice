@@ -3256,7 +3256,7 @@ function previewView(p, sizes) {
   const note = (n) => el('p', n.warn ? 'callout warn' : n.key.startsWith('note.method_') ? 'callout' : 'role', T(n.key, nice(n.params)));
   (p.notes || []).filter((n) => !folded.includes(n)).forEach((n) => box.appendChild(note(n)));
   if (folded.length) {
-    const det = el('details', 'rs-pv-more');
+    const det = keepFold(el('details', 'rs-pv-more'), 'pv-more');
     det.appendChild(el('summary', '', T('rd.more')));
     folded.forEach((n) => det.appendChild(note(n)));
     box.appendChild(det);
@@ -4671,7 +4671,7 @@ Office.places(ID, [
   ...[['apps', 'apps'], ['vms', 'vms'], ['shares', 'shares'], ['dbs', 'dbs'], ['kopia', 'kopia'], ['journal', 'journal'], ['move.title', 'move'], ['drill.title', 'drill'], ['flash.title', 'flash']]
     .map(([key, sec]) => ({ kind: 'section', key, route: `#/restore/${sec}` })),
   // the USB disks: found by «USB», «target», «recovery sheet»
-  { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/usb`, part: 'usb' },
+  { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/usb` },
   ...['tiles', 'row', 'shares', 'dbs', 'package', 'snapshots', 'kopia', 'commands', 'chips', 'restoring', 'journal', 'drill']
     .map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
 ]);
@@ -4703,8 +4703,8 @@ Office.placesFrom(ID, (s, part) => {
     route: `#/${ID}/dbs`, anchor: x.key })));
   (s.partners || []).forEach((p) => out.push({ text: T('tile.partner', { name: p.name }), route: `#/${ID}/partner:${p.id}`, anchor: `tile.partner:${p.id}` }));
   const tg = s.targets && typeof s.targets === 'object' ? s.targets : {};
-  (Array.isArray(tg.rows) ? tg.rows : []).forEach((x) => { if (x && x.key) out.push({ text: x.name || x.id || x.key, sub: T('tg.title'), route: `#/${ID}/kopia`, anchor: 'tg:' + x.key }); });
-  (Array.isArray(tg.found) ? tg.found : []).forEach((f) => { if (f && f.fs_uuid) out.push({ text: f.label || f.fs_uuid, sub: T('tg.title'), route: `#/${ID}/kopia`, anchor: 'tg:found:' + f.fs_uuid }); });
+  (Array.isArray(tg.rows) ? tg.rows : []).forEach((x) => { if (x && x.key) out.push({ text: x.name || x.id || x.key, sub: T('tg.title'), route: `#/${ID}/usb`, anchor: 'tg:' + x.key }); });
+  (Array.isArray(tg.found) ? tg.found : []).forEach((f) => { if (f && f.fs_uuid) out.push({ text: f.label || f.fs_uuid, sub: T('tg.title'), route: `#/${ID}/usb`, anchor: 'tg:found:' + f.fs_uuid }); });
   return out;
 });
 

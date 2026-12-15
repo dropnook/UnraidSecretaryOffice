@@ -1795,7 +1795,7 @@
   "partner.where_both_usb": "a {partners} y a un disco USB",
   "partner.via_decides": "Aquí no hay nada que elegir: decide el nivel del recurso compartido.",
   "partner.via_own_source": "Un nivel elegido aquí vale solo para ella — «local + fuera de casa» entonces como fuente de Kopia propia, con su propia retención.",
-  "partner.via_own_source_usb": "Un nivel elegido aquí vale solo para ella.",
+  "partner.via_own_source_usb": "Un nivel elegido aquí, también «local + disco USB», vale solo para ella.",
   "partner.with_share_offsite": "va fuera de casa con {share}",
   "partner.with_share_offsite_usb": "va a un disco USB con {share}",
   "partner.with_share_both": "va a {partners} y fuera de casa con {share}",

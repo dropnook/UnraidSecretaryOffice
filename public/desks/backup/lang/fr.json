@@ -1795,7 +1795,7 @@
   "partner.where_both_usb": "chez {partners} et sur disque USB",
   "partner.via_decides": "Rien à choisir ici : le niveau du partage décide.",
   "partner.via_own_source": "Un niveau choisi ici ne vaut que pour elle — «local + hors site» alors comme source Kopia à part, avec sa propre rétention.",
-  "partner.via_own_source_usb": "Un niveau choisi ici ne vaut que pour elle.",
+  "partner.via_own_source_usb": "Un niveau choisi ici, « local + disque USB » aussi, ne vaut que pour elle.",
   "partner.with_share_offsite": "va hors site avec {share}",
   "partner.with_share_offsite_usb": "va sur disque USB avec {share}",
   "partner.with_share_both": "va chez {partners} et hors site avec {share}",

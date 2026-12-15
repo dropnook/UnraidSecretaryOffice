@@ -1774,7 +1774,7 @@
   "partner.where_both_usb": "to {partners} and a USB disk",
   "partner.via_decides": "Nothing to choose here: the share's level decides.",
   "partner.via_own_source": "A level picked here applies to it alone — «local + offsite» then as a Kopia source of its own, with its own retention.",
-  "partner.via_own_source_usb": "A level picked here applies to it alone.",
+  "partner.via_own_source_usb": "A level picked here, «local + USB disk» too, applies to it alone.",
   "partner.with_share_offsite": "goes offsite with {share}",
   "partner.with_share_offsite_usb": "goes to a USB disk with {share}",
   "partner.with_share_both": "goes to {partners} and offsite with {share}",

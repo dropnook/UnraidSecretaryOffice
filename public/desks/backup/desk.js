@@ -4610,7 +4610,9 @@ function renderSetup() {
   root.appendChild(ph);
   root.appendChild(Office.pageHelp(ID + '-setup', [
     [T('help.targets'), T('help.targets_text')],
-    ...['files', 'files_limits', 'files_read'].map((x) => [T('help.' + x), T(`help.${x}_text`)]),
+    [T('help.files'), T('help.files_text')],
+    [T('help.files_limits'), T('help.files_limits_text')],
+    [T('help.files_read'), T('help.files_read_text')],
     [T('setup.preset.title'), T('help.preset_text')],
     [T('help.never'), T('help.never_text')],
     [T('help.partners'), T('help.partners_text')],

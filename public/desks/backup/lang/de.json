@@ -1774,7 +1774,7 @@
   "partner.where_both_usb": "zu {partners} und auf USB-Disk",
   "partner.via_decides": "Hier gibt es nichts zu wählen: Die Stufe des Shares entscheidet.",
   "partner.via_own_source": "Eine hier gewählte Stufe gilt für sie allein — «lokal + ausser Haus» dann als eigene Kopia-Quelle mit eigener Aufbewahrung.",
-  "partner.via_own_source_usb": "Eine hier gewählte Stufe gilt für sie allein.",
+  "partner.via_own_source_usb": "Eine hier gewählte Stufe, auch «lokal + USB-Disk», gilt für sie allein.",
   "partner.with_share_offsite": "geht mit {share} ausser Haus",
   "partner.with_share_offsite_usb": "geht mit {share} auf USB-Disk",
   "partner.with_share_both": "geht mit {share} zu {partners} und ausser Haus",
