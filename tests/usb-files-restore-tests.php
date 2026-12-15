@@ -1491,8 +1491,8 @@ function testUsbFilesStart(): void
         exec('rm -rf ' . escapeshellarg("$user/domains/win") . ' ' . escapeshellarg("$user/vmdata/win"));
         $GLOBALS['rs']['vm_states'] = ['Other' => 'shut off'];
         $p = $plan('VMs/win', $s2, '20261215-102000');
-        same('usb files start: a state copied while the VM ran - said before anything else, and no blocker', [[], 1, 'note.usb_live'],
-            [$p['blockers'], count(array_filter($p['notes'], fn ($n) => $n['key'] === 'note.usb_live')), $keys($p['notes'])[1] ?? null], json_encode($p['notes']));
+        same('usb files start: a state copied while the VM ran - said before anything else, and no blocker', [[], 1, 'note.usb_live_vm'],
+            [$p['blockers'], count(array_filter($p['notes'], fn ($n) => $n['key'] === 'note.usb_live_vm')), $keys($p['notes'])[1] ?? null], json_encode($p['notes']));
         // a disk the state doesn't hold: the VM is not defined, said, the rest comes
         $p = $plan('VMs/odd', $s1, '20261215-103000');
         same('usb files start: a VM whose disk lies outside its folders - not defined (said, and how to go on), its folder still comes',
