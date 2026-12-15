@@ -1,6 +1,11 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.96 - 2026-12-14
+# unraid-backup - backup.sh                       Version 2.97 - 2026-12-14
+#   2.97 Unencrypted copies (lib/files.sh), found on a server with a real disk: an app or VM without a folder of its own (only a
+#        package) was an error every night - a state with its package now, as Kopia does it; held only when there is no package
+#        either. Nobody waits any more for what is left out (an app whose only folder lies in a share set to off), for a share that was empty
+#        when it was set up and still is, and for a flash that isn't on ZFS (its archive lies in the backup place): «last copy» moves on,
+#        and none of them is the oldest one. states.json: left, and per unit parts
 #   2.96 The engine of several targets (2.95 below) with 1.99.12's 2.87.5 in it (the base of a partner's incremental send after a snapshot is gone: pu_snap_gone)
 #   2.95 The engine of several targets (2.94 below) with 1.99.9's 2.87.4 in it: on a new server a source far smaller or empty
 #        while the state before isn't one of this server's is said in its own words (source_shrank_other, source_empty_other)
@@ -72,7 +77,7 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.95 above were never released: engines of the branch that led to 2.96. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.96 above were never released: engines of the branch that led to 2.97. The 2.87.x from here on are 1.99.4's to 1.99.12's)
 #   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
 #        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
 #        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the

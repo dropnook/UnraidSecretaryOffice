@@ -3040,3 +3040,51 @@ function testUsbWriteKeptReason(): void
     same('usb write: ... not a reason from another filesystem, nor one of a unit nobody copies any more', ['held', [null, null, null, null], [null, null, null, null]], [array_column($j['units'], 'last', 'dir')['Shares/Fotos']['result'] ?? null, $a, $last()], $w->log);
     $w->close('usb write: the reason stays');
 }
+
+/**
+ * Found on a real server (2026-12-14): an app or VM without a folder of its own (an exporter: `kopia = yes`, no `folder`) was held every night
+ * («settings.ini names no folder of it») and the disk never whole. Its package is all there is of it: a state of that, as Kopia does it;
+ * held only without a package too. Nobody waits for what is left out (its only folder in a share set to off), for a flash that isn't on ZFS
+ * (its archive lies in the place), or for a share that was empty at its setup and is nowhere: «last copy» moves on, none of them is the oldest
+ */
+function testUsbWriteOnlyPackage(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: an app with its package only - not run here ($no)", true);
+        return;
+    }
+    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"Priv\"]\nmode = off\n[app \"exporter\"]\nkopia = yes\n[vm \"nodisk\"]\nkopia = yes\n"
+        . "[app \"half\"]\nkopia = yes\nfolder = Priv/half\n";
+    $w = new UsbWrite('pkgonly', 400, [], $set);
+    $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single';
+    $w->src('echo a >a');
+    $w->src('mkdir -p backup/apps/exporter backup/vms/nodisk backup/apps/half; echo "{}" >backup/apps/exporter/manifest.json; echo "<x/>" >backup/apps/exporter/my-exporter.xml; echo "{}" >backup/vms/nodisk/manifest.json; echo "{}" >backup/apps/half/manifest.json',
+        'maple/UnraidSecretaryOffice');
+    $last = fn (string $u) => (fn ($l) => [$l['result'] ?? null, $l['code'] ?? null])(array_column($w->json('states.json')['units'] ?? [], 'last', 'dir')[$u] ?? []);
+    $parts = fn (string $u) => array_column($w->json('states.json')['units'] ?? [], 'parts', 'dir')[$u] ?? null;
+    // the night before, «half» still had its folder in a share that is backed up: a state of it, older than all others from now on
+    $w->settings(str_replace('folder = Priv/half', 'folder = appdata/half', $set));
+    $w->src('mkdir half; echo h >half/h', 'maple/appdata');
+    $w->night('', [], "$all appdata|maple|single");
+    $w->settings($set);
+    $r = $w->night('', [], $all);
+    same('usb write: an app and a VM without a folder of their own - each a state with its package, nothing held; the app whose only folder lies in a share set to off is left out (named in `left`); the disk whole, its last copy tonight, none of them the oldest',
+        [['ok', null], ['ok', null], ['left_out', null], [], 'my-exporter.xml', ['UnraidSecretaryOffice/backup/apps/exporter'], true, true, ['Apps/half'], true],
+        [$last('Apps/exporter'), $last('VMs/nodisk'), $last('Apps/half'), $r['codes'], trim($w->disk("ls Test/Apps/exporter/{$r['state']}/UnraidSecretaryOffice/backup/apps/exporter | grep xml")),
+         $parts('Apps/exporter'), $w->json('result.json')['whole'] ?? null, ($w->json('disk.json')['last_copy'] ?? 0) > 0, $w->json('states.json')['left'] ?? null,
+         !in_array($w->json('states.json')['oldest']['unit'] ?? '', ['Apps/half'], true)], $w->log);
+    // no package either: held, and the disk not whole
+    $w->src('rm -rf backup/apps/exporter', 'maple/UnraidSecretaryOffice');
+    $w->settings($set . "[app \"ghost\"]\nkopia = yes\n");
+    $was = $w->json('disk.json')['last_copy'] ?? -1;
+    $r = $w->night('', [], $all);
+    same('usb write: ... one with neither a folder nor a package is held (no_parts); one whose package went away is held as gone; the last copy stays',
+        [true, ['held', 'gone'], false, $was], [str_contains($r['out'], 'unit=Apps/ghost why=no_parts'), $last('Apps/exporter'), $w->json('result.json')['whole'] ?? null, $w->json('disk.json')['last_copy'] ?? null], $w->log);
+    // the flash set to snapshot on a server whose /boot isn't ZFS (the plan makes an archive of it); a share that was empty when it was set up and is nowhere
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"Leer\"]\nmode = kopia\n[flash]\nmode = snapshot\n");
+    $r = $w->night('', ['FLASH' => 'tar'], $all);
+    same('usb write: ... the flash as an archive and a share empty since its setup: nobody waits for them - the disk whole, the last copy tonight, the oldest one of the units copied',
+        ['ok', true, true, true], [$r['result'], $w->json('result.json')['whole'] ?? null, ($w->json('disk.json')['last_copy'] ?? 0) > $was,
+         in_array($w->json('states.json')['oldest']['unit'] ?? '', ['Shares/Fotos', 'Shares/UnraidSecretaryOffice'], true)], $w->log);
+    $w->close('usb write: an app with its package only');
+}

@@ -1406,7 +1406,7 @@ files_out() {
     [[ -n "$FO" ]]
 }
 files_source() {
-    local s b k mp line rel sh pf x n_had src got full role dst l
+    local s b k mp line rel sh pf x n_had src got full role dst l only="" away=""
     local -a parts=() out=()
     FL_LAYERS=(); FU_PARTS=(); FU_EMPTY=(); FU_LIVE=(); FU_OFF=(); FU_SHARES=(); FU_PRINT=""; FU_PKG=""; FU_MEANT=""
     case "$FU_KIND" in
@@ -1452,7 +1452,12 @@ files_source() {
         return 1
     fi
     FU_LEFT=""
-    (( ${#parts[@]} )) || { files_hold no_parts "" "settings.ini names no folder of it"; return 1; }
+    # 2.97: settings.ini names no folder of it (an app that keeps nothing on the server, a VM without a disk in a share): its package is all there
+    # is of it, and a state of that is whole - as in Kopia. One that is named and can't be used is something else
+    if (( ${#parts[@]} == 0 )); then
+        only=1
+        [[ -z "$(cfg_list "$FU_KIND|$FU_NAME|folder")" ]] || { files_hold no_parts "" "settings.ini names no folder of it that can be used"; return 1; }
+    fi
     for x in "${out[@]}"; do log "  (without $x)"; done
     [[ -n "${DUMPS_SHARE:-}" ]] && parts+=( "pkg|$DUMPS_SHARE|$(dumps_rel)/${FU_KIND}s/$pf" )
     for line in "${parts[@]}"; do IFS='|' read -r _ sh _ <<<"$line"; in_list "$sh" "${FU_SHARES[@]}" || FU_SHARES+=( "$sh" ); done
@@ -1480,18 +1485,25 @@ files_source() {
             files_gone_from "$sh" "$rel" || return 1
             log "  (without $sh/$rel ($FO))"
             [[ "$n_had" != "full" ]] || FU_MEANT=1
+            away="$sh/$rel"
             continue
         fi
         if [[ -z "$full" ]]; then
             if [[ "$n_had" == "full" ]]; then
                 files_meant "empty:$sh/$rel" || { files_hold empty "$sh/$rel" "$sh/$rel is empty tonight and was not before. $UB_FILES_MEANT_T"; return 1; }
-                FU_MEANT=1; log "  ($sh/$rel is empty - you said that's intended)"
+                FU_MEANT=1; log "  ($sh/$rel is empty - you said that's intended)"; away="$sh/$rel"
             fi
             FU_EMPTY+=( "$sh/$rel" )
         fi
         FU_PARTS+=( "$sh/$rel" ); [[ "$role" == "pkg" ]] && FU_PKG="$sh/$rel"
         [[ "${SHARE_MOUNTED[$sh]}" == "live" && "$role" == "folder" ]] && FU_LIVE+=( "$sh/$rel" )
     done
+    # no package either (2.97): nothing to make a state of - held, or left alone when the user said so
+    if (( ${#FU_PARTS[@]} == 0 )) || [[ -n "$only" && "${#FU_EMPTY[@]}" -gt 0 ]]; then
+        [[ -n "$away" ]] || { files_hold no_parts "" "it has neither a folder nor a package"; return 1; }
+        FU_LEFT="$away"; FU_LEFT_T="you said that's intended"
+        return 1
+    fi
     # a VM that is off has nobody writing to its disks: read live all the same, but not torn - as long as it stays off (files_vm_stayed)
     FU_OFF_AT="$(date +%s)"
     if [[ "$FU_KIND" == "vm" ]] && (( ${#FU_LIVE[@]} )) && files_vm_off; then FU_OFF=( "${FU_LIVE[@]}" ); FU_LIVE=(); fi
@@ -2526,7 +2538,8 @@ files_configured() {
     [[ -z "${DUMPS_SHARE:-}" ]] || printf 'Shares/%s\n' "$DUMPS_SHARE"
     while IFS= read -r s; do [[ -n "$s" && "$(share_mode "$s")" == "kopia" ]] && printf 'Shares/%s\n' "$s"; done < <(cfg_names share)
     while IFS='|' read -r t n f; do [[ -n "$f" ]] && files_unit_dir "$t" "$n" "$f"; done < <(kopia_items)
-    [[ "${FLASH_MODE:-}" != "snapshot" ]] || printf 'Flash\n'
+    # 2.97: not on a server whose flash isn't on ZFS - the plan makes an archive of it, and that lies in the backup place
+    [[ "${FLASH_MODE:-}" != "snapshot" || "${PLAN_FLASH:-}" == "tar" ]] || printf 'Flash\n'
     return 0
 }
 # files_whole - 0: every unit settings.ini wants copied got its state in this run, or the user left all of it out. A unit that was not in
@@ -2545,9 +2558,10 @@ files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk
 }
 
 # --- What the pages read while the disk lies in a drawer --------------------------------------------------------------------
-# state/target-<id>/states.json {v: 1, id, fs_uuid, folder, server_id, run, time, size, free, keep, units: [...], odd, others: [folders of other servers]};
+# state/target-<id>/states.json {v: 1, id, fs_uuid, folder, server_id, run, time, size, free, keep, units: [...], odd, others: [folders of other servers], oldest: {unit, time},
+# left: [units the user left out altogether, also one without a state: nobody waits for a copy of it, so it is never the oldest] (2.97)};
 # a unit: dir, kind, name, place, current (still backed up), newest, confirmed, states (newest first: state, seq, run, finished,
-# source_time, files, bytes, missed (number), vanished, live, suspect, open, frozen, doubt), missed (the newest state's, in full),
+# source_time, files, bytes, missed (number), vanished, live, suspect, open, frozen, doubt), missed and (2.97) parts (the newest state's, in full),
 # unclear (dated folders without a valid record: never used, offered or deleted), unfinished {since, tries}, last {run, result: ok|held|failed|left_out, code, value}:
 # what became of it in the last run that reached it (its «run») - one that ended before its turn (the disk full or pulled), left its pool asleep or only
 # deleted something (target_forget) says nothing about it, and «That's intended…» goes by it (files_meant_say). Not for a unit nobody copies any more
@@ -2557,16 +2571,17 @@ files_states_write() {
     tmp="$d/.states.json.$$"
     [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" '
         select(type == "object" and .v == 1 and .fs_uuid == $uuid and .folder == $folder)
-        | [.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object") | {key: .dir, value: .last}] | from_entries' "$d/states.json" 2>/dev/null)"
+        | [(.left[]? | strings | {key: ., value: {result: "left_out"}}), (.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object") | {key: .dir, value: .last})] | from_entries' "$d/states.json" 2>/dev/null)"
     said="$(for k in "${!FL_SAID[@]}"; do jq -nc --arg k "$k" --argjson v "${FL_SAID[$k]}" '{key: $k, value: $v}'; done | jq -sc from_entries)"
     [[ -s "$FL_TMP/others" ]] && others="$(jq -nRc '[inputs | select(length > 0)]' "$FL_TMP/others")"
     if jq -c --arg id "$FL_ID" --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --arg server "$FL_SERVER" --arg run "$TS" --argjson time "$(date +%s)" \
             --argjson size "$FL_SIZE" --argjson free "$FL_AVAIL" --arg keep "${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}" --arg conf "$(files_configured)" \
             --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
         ($conf | split("\n")) as $c
-        | . as $u | ([$c[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
-        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest,
-           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), unclear,
+        | [$c[] | select(length > 0) | . as $d | select(($said[$d] // $was[$d] // {} | .result) == "left_out")] as $left
+        | . as $u | ([($c - $left)[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
+        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest, left: $left,
+           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), parts: (.states[0].parts // []), unclear,
                unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: ($said[$d] // (if any($c[]; . == $d) then $was[$d] else null end)),
                states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
             "$FL_TMP/units.json" >"$tmp" 2>>"${LOG_FILE:-/dev/null}" && [[ -s "$tmp" ]]; then
@@ -2929,6 +2944,16 @@ files_order_held() {
     done < <(cfg_names share | LC_ALL=C sort)
     while IFS='|' read -r t n f; do if [[ -n "$f" && -n "${PART_ITEM[$t:$n]:-}" ]]; then printf '%s\t%s\t%s\n' "$t" "$n" "$f"; fi; done < <(kopia_items)
 }
+# files_order_none - 2.97: a share that was empty when it was set up (settings.ini has no id of it: the drift check's rule) and still is, with nothing of it
+# on the disk: nobody waits for a copy of it
+files_order_none() {
+    local s
+    while IFS= read -r s; do
+        [[ -n "$s" && "$s" != "${DUMPS_SHARE:-}" && -z "${FL_SAID[Shares/$s]:-}" && "$(share_mode "$s")" == "kopia" && -z "$(cfg "share|$s|id")" ]] && files_nowhere "$s" || continue
+        jq -e --arg d "Shares/$s" 'any(.[]; .dir == $d and (.states[0].files // 0) > 0)' "$FL_TMP/units.json" >/dev/null \
+            || FL_SAID[Shares/$s]="$(jq -nc --arg run "$TS" --arg v "$s" '{run: $run, result: "left_out", code: null, value: $v}')"
+    done < <(cfg_names share)
+}
 files_order_plan() {
     local it t n f s
     files_size() { # <dir> <the server's bytes>
@@ -3027,6 +3052,7 @@ target_files_phase() {
                 files_unit "$kind" "$n" "$f"
                 case $? in 0) nd=$((nd+1)) ;; 2) ;; *) nf=$((nf+1)) ;; esac
             done
+            files_order_none
         fi
         if (( nf == 0 )) && [[ -z "$FL_GIVE" ]]; then TGT_RESULT[$id]="ok"
         elif (( nd > 0 )); then TGT_RESULT[$id]="warnings"
