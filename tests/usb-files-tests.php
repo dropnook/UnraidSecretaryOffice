@@ -1145,6 +1145,8 @@ function testUsbFilesLevel(): void
         same('files level: a run that said ok, and no state there (deleted, or never written) - not', [['local', [], null], ['local', [], null]], [$level([]), $level(null)]);
         same('files level: the list of another disk, of another server\'s folder - not', ['local', 'local'],
             [$level([$st(1, $t0 + 50)], ['fs_uuid' => 'aaaa1111-1111-2222-3333-444444444444'])[0], $level([$st(1, $t0 + 50)], ['folder' => 'OldBox'])[0]]);
+        same('files level: states of a share the disk\'s backup leaves out since then (no longer backed up) - not', ['local', [], null],
+            $level([], ['units' => [['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => false, 'states' => [$st(1, $t0 + 50)]]]]));
         same('files level: a loss nobody confirmed counts, with its mark', ['usb', ['target_suspect'], null], $level([$st(2, $t0 + 50, ['open' => true]), $st(1, $t0 - 9000)]));
         same('files level: … also when the state after it looks whole', ['usb', ['target_suspect'], null], $level([$st(3, $t0 + 50), $st(2, $t0 - 50, ['open' => true])]));
         same('files level: … confirmed - no mark any more', ['usb', [], null], $level([$st(2, $t0 + 50, ['open' => true])], [], ['Shares/Fotos' => 2]));
