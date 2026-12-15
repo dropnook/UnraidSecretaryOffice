@@ -10,36 +10,6 @@ declare(strict_types=1);
  * only reads), the deletion is the engine's own (backup.sh --target-forget, through atd).
  */
 
-/** A unit's folder on the disk as the engine names it: Shares/<share>, Apps/<folder>, VMs/<folder> or Flash */
-function backupTargetUnitOk(mixed $v): bool
-{
-    return is_string($v) && preg_match('#^(Shares|Apps|VMs)/[^/\x00-\x1f\x7f]{1,255}$|^Flash$#D', $v) && !preg_match('#/\.\.?$#D', $v);
-}
-
-/** One of the engine's files about a target (JSON, v 1, of exactly this target), null when it isn't there or is another's */
-function backupTargetNote(string $id, string $name, array $ctx = []): ?array
-{
-    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/$name";
-    clearstatcache(true, $file);
-    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (8 << 20) ? readJson($file) : null;
-    return is_array($j) && ($j['v'] ?? null) === 1 ? $j : null;
-}
-
-/** states.json: the engine's list of what lies on this very disk and folder (another disk's list under the same id says nothing) */
-function backupTargetStates(string $id, array $t, array $ctx = []): ?array
-{
-    $j = backupTargetNote($id, 'states.json', $ctx);
-    return $j !== null && ($j['id'] ?? null) === $id && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], (string) ($t['fs_uuid'] ?? '')) === 0
-        && ($j['folder'] ?? null) === ($t['folder'] ?? '') ? $j : null;
-}
-
-/** What the user confirmed on this target: unit => the state's number up to which every loss is right (confirm.json) */
-function backupTargetConfirmed(string $id, array $ctx = []): array
-{
-    $units = backupTargetNote($id, 'confirm.json', $ctx)['units'] ?? null;
-    return array_filter(is_array($units) ? $units : [], fn ($seq, $u) => backupTargetUnitOk($u) && is_int($seq) && $seq > 0, ARRAY_FILTER_USE_BOTH);
-}
-
 /** A target's retention as three numbers: days, weeks, months (targets.ini `keep`; none: the engine's own) */
 function backupTargetKeepNow(array $t): array
 {

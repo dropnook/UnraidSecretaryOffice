@@ -872,7 +872,8 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             yet), kopia_gone (Kopia's container is gone), kopia_docker_off (Docker switched off: no new copies),
  *             kopia_stuck / kopia_away (the storage takes nothing /
  *             can't be reached since `since`), kopia_failed (its last upload failed: an older copy is there),
- *             target_old (2.0.0: its copy on a backup target is older than the newest run - `since` is that copy's time), part_missing
+ *             target_old (2.0.0: its copy on a backup target is older than the newest run - `since` is that copy's time),
+ *             target_suspect / target_live (its newest state on an unencrypted USB disk: a loss nobody confirmed · copied while in use), part_missing
  *             (engine 2.87: a part of it isn't there — held, nothing new is backed up; the earlier copies stay), not_held (engine
  *             2.86.3: no snapshot can hold it, so Kopia has nothing of it either), held_partly (a folder in it is not_held)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
@@ -962,19 +963,25 @@ function backupProtectionTruth(?string $set, array $at, array $settings, ?array 
     $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
     $lastStart = (int) ($truth['last_start'] ?? 0);
     $old = null;
+    $marks = [];            // level => the mark of the copy that makes it (null: one without)
     foreach ((array) ($truth['targets'] ?? []) as $id => $tg) {
         if (!is_array($tg) || !isset($rank[$tg['level'] ?? ''])) {
             continue;
         }
         $when = 0;
+        $mark = null;
         foreach ($truth['runs'] ? $srcs : [] as $src) {
-            $when = max($when, (int) ($tg['good'][$src] ?? 0));
+            if ((int) ($tg['good'][$src] ?? 0) > $when) {
+                $when = (int) $tg['good'][$src];
+                $mark = $tg['mark'][$src] ?? null;
+            }
         }
         $ok = $when > 0;
         $out['targets'][] = ['id' => (string) $id, 'name' => (string) ($tg['name'] ?? $id), 'level' => $tg['level'], 'ok' => $ok];
         if (!$ok) {
             continue;
         }
+        $marks[$tg['level']][] = $mark;
         if ($lastStart > 0 && $when < $lastStart) {
             if ($old === null || $rank[$tg['level']] > $rank[$old['level']] || ($tg['level'] === $old['level'] && $when > $old['when'])) {
                 $old = ['level' => $tg['level'], 'when' => $when];
@@ -989,6 +996,12 @@ function backupProtectionTruth(?string $set, array $at, array $settings, ?array 
             $out['why'][] = 'target_old';
             $out['since'] = $old['when'];
         }
+    }
+    // an unencrypted USB disk's state that a loss nobody confirmed or a writing app makes doubtful counts, and says so - not when
+    // another copy holds the same level (or a better one) without a doubt
+    $kopiaLevel = $set === 'offsite' && $truth['runs'] && !isset($truth['archive_out'][$at['archive'] ?? '']) && backupKopiaTruth($truth, $at['source'] ?? null)['offsite'] ? backupMainProtLevel($truth['kopia']) : null;
+    if (isset($marks[$out['level']]) && $kopiaLevel !== $out['level'] && !in_array(null, $marks[$out['level']], true)) {
+        $out['why'][] = in_array('suspect', $marks[$out['level']], true) ? 'target_suspect' : 'target_live';
     }
     $held = $share !== null ? backupUnheld($truth['unheld'] ?? [], $share, (string) $at['rel']) : null;
     if ($held === 'not_held') {
@@ -1485,7 +1498,8 @@ function backupZfsChildren(): array
  *   cleared   when his let-go cleared the engine's snapshots away (backupLetGoCleared()), as long as no backup run came
  *             after — no local snapshot holds anything then, whatever the runs before made (else null)
  *   targets   2.0.0: id => {name, level (backupTargetLevel()), good: source => when its newest good copy arrived there}
- *             for every target targets.ini names now (the history's runs, engine 2.87 "targets"; 200 runs at most)
+ *             for every target targets.ini names now (the history's runs, engine 2.87 "targets"; 200 runs at most) - an
+ *             unencrypted USB disk: its complete states alone (backupTargetHolds()), with `mark`: source => suspect | live
  * Engine 2.80: state/results.json (backupResults()) fills in what the history no longer holds (it keeps 200 runs): a
  * source's newest good Kopia copy, a unit's newest partner try — the history decides wherever it says something.
  */
@@ -1501,6 +1515,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $letgo = backupLetGoJournalDir($data);
     $journals = backupLetGoJournals($letgo);
     $stamp = $data . '|' . implode('|', array_map(fn ($x) => @filemtime($x) . ':' . @filesize($x), $f))
+        . '|' . implode(',', array_map(fn ($x) => $x . ':' . @filemtime($x) . ':' . @filesize($x), glob("$data/state/target-*/{states,confirm}.json", GLOB_BRACE) ?: []))
         . '|' . implode(',', array_map(fn ($n) => $n . ':' . @filemtime("$letgo/$n") . ':' . @filesize("$letgo/$n"), $journals))
         . "|$sharesIni|" . officeSharesStamp($sharesDir, $sharesIni);
     if (($cache['stamp'] ?? null) === $stamp) {
@@ -1634,6 +1649,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     foreach (backupReadTargets($f['targets']) as $id => $tg) {
         $t['targets'][(string) $id] = ['name' => (string) $tg['name'], 'level' => backupTargetLevel($tg), 'good' => $targetGood[(string) $id] ?? []];
+        if ($tg['ok'] && ($tg['mode'] ?? '') === 'files') {        // an unencrypted disk: what lies there complete, never a run's word
+            $t['targets'][(string) $id] = backupTargetHolds((string) $id, $tg, "$data/state") + $t['targets'][(string) $id];
+        }
     }
     $unheld = readJson($f['unheld']);
     $unheld = is_array($unheld) && ($unheld['v'] ?? null) === 1 && is_array($unheld['items'] ?? null) ? $unheld : null;
@@ -1652,6 +1670,73 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $t['last_start'] = $lastStart;          // the newest run's start: a target's copy older than it is said (S5)
     $cache = ['stamp' => $stamp, 'truth' => $t];
     return $t;
+}
+
+/** A unit's folder on the disk as the engine names it: Shares/<share>, Apps/<folder>, VMs/<folder> or Flash */
+function backupTargetUnitOk(mixed $v): bool
+{
+    return is_string($v) && preg_match('#^(Shares|Apps|VMs)/[^/\x00-\x1f\x7f]{1,255}$|^Flash$#D', $v) && !preg_match('#/\.\.?$#D', $v);
+}
+
+/** One of the engine's files about a target (JSON, v 1, of exactly this target), null when it isn't there or is another's */
+function backupTargetNote(string $id, string $name, array $ctx = []): ?array
+{
+    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/$name";
+    clearstatcache(true, $file);
+    $j = is_file($file) && !is_link($file) && (int) @filesize($file) < (8 << 20) ? readJson($file) : null;
+    return is_array($j) && ($j['v'] ?? null) === 1 ? $j : null;
+}
+
+/** states.json: the engine's list of what lies on this very disk and folder (another disk's list under the same id says nothing) */
+function backupTargetStates(string $id, array $t, array $ctx = []): ?array
+{
+    $j = backupTargetNote($id, 'states.json', $ctx);
+    return $j !== null && ($j['id'] ?? null) === $id && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], (string) ($t['fs_uuid'] ?? '')) === 0
+        && ($j['folder'] ?? null) === ($t['folder'] ?? '') ? $j : null;
+}
+
+/** What the user confirmed on this target: unit => the state's number up to which every loss is right (confirm.json) */
+function backupTargetConfirmed(string $id, array $ctx = []): array
+{
+    $units = backupTargetNote($id, 'confirm.json', $ctx)['units'] ?? null;
+    return array_filter(is_array($units) ? $units : [], fn ($seq, $u) => backupTargetUnitOk($u) && is_int($seq) && $seq > 0, ARRAY_FILTER_USE_BOTH);
+}
+
+/**
+ * What an unencrypted USB disk holds (the engine's states.json, backupTargetStates()): good - source => when its newest
+ * complete state was finished, for every unit still backed up; mark - what is to be said of that state: `suspect` (a loss
+ * nobody has confirmed, backupTargetFiles()), `live` (copied while its app or VM was writing). A suspicious or live state
+ * counts all the same. A unit whose states were deleted holds nothing, whatever the history's runs say.
+ *
+ * @return array{good: array<string, int>, mark: array<string, string>}
+ */
+function backupTargetHolds(string $id, array $t, string $state): array
+{
+    $out = ['good' => [], 'mark' => []];
+    $j = backupTargetStates($id, $t, ['state' => $state]);
+    $confirmed = backupTargetConfirmed($id, ['state' => $state]);
+    foreach (is_array($j['units'] ?? null) ? $j['units'] : [] as $u) {
+        $new = is_array($u) && is_array($u['states'][0] ?? null) ? $u['states'][0] : null;
+        if ($new === null || ($u['current'] ?? null) !== true || !backupTargetUnitOk($u['dir'] ?? null) || !is_string($u['name'] ?? null)) {
+            continue;
+        }
+        $src = match (explode('/', $u['dir'])[0]) {
+            'Shares' => $u['name'],
+            'Apps'   => 'app:' . $u['name'],
+            'VMs'    => 'vm:' . $u['name'],
+            default  => 'flash',
+        };
+        $when = is_int($new['finished'] ?? null) && $new['finished'] > 0 ? $new['finished'] : (int) ($new['source_time'] ?? 0);
+        if ($when <= 0) {
+            continue;
+        }
+        $out['good'][$src] = $when;
+        $open = array_filter($u['states'], fn ($s) => is_array($s) && ($s['open'] ?? null) === true && (int) ($s['seq'] ?? 0) > ($confirmed[$u['dir']] ?? 0));
+        if ($open || !empty($new['live'])) {
+            $out['mark'][$src] = $open ? 'suspect' : 'live';
+        }
+    }
+    return $out;
 }
 
 /**

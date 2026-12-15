@@ -255,6 +255,13 @@ td.bk-filter-none{padding:6px 10px; font-weight:400; white-space:normal}
 .bk-targets{margin:8px 0 6px}
 .bk-target-acts{display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end}
 .bk-target-held{margin-top:4px; align-items:center; overflow-wrap:anywhere}      /* an unencrypted disk: what its backup waits for, with «That's intended…» */
+.bk-target-suspect{color:var(--warn)}
+.bk-target-keep{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; margin:8px 0 2px; font-size:12.5px}
+.bk-target-keep label{display:inline-flex; align-items:center; gap:5px}
+.bk-target-keep .input{width:52px}
+.bk-target-keep small{flex-basis:100%; color:var(--ink2); line-height:1.45}
+.bk-target-states{margin-top:6px; font-size:12.5px}
+.bk-target-states ul{margin:6px 0 2px; padding-left:18px; line-height:1.6; overflow-wrap:anywhere}
 .bk-target-add-line{margin:10px 0 0}
 .bk-note{margin:4px 0 8px 25px; font-size:12.5px; color:var(--ink2)}
 .bk-target-add{display:flex; flex-direction:column; gap:8px}

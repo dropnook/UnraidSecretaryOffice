@@ -2929,14 +2929,14 @@ files_unit() { # files_unit <kind> <name> <folder> - 0: a new state. 1: none. 2:
     if [[ -n "$FU_HELD" ]]; then
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_HELD" --arg v "$FU_HELD_V" '{run: $run, result: "held", code: $c, value: $v}')"
         if [[ -n "$FU_HELD_SAID" ]]; then log "  $FU_KEY: not copied - $FU_HELD_T (see above). What is on the disk stays as it is"
-        else err_code target_files_held "Target '$name': $FU_KEY not copied - $FU_HELD_T. What is on the disk stays as it is" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_HELD" value="$FU_HELD_V"; fi
+        else err_code target_files_held "Target '$name': $FU_KEY not copied - $FU_HELD_T. What is on the disk stays as it is" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_HELD" value="$FU_HELD_V" last="$FU_N"; fi
     elif [[ "$FL_GIVE" == "full" || "$FU_FAIL" == "no_room" ]] && files_no_room; then :
     else
         [[ -n "$FU_FAIL" ]] || { FU_FAIL="unknown"; FU_FAIL_T="it ended without a reason"; }
         FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg c "$FU_FAIL" --arg v "$FU_FAIL_V" '{run: $run, result: "failed", code: $c, value: $v}')"
         case "$FL_GIVE" in
             yanked) log "  $FU_KEY: no new state - $FU_FAIL_T" ;;           # said once, for the disk
-            *) err_code target_files_incomplete "Target '$name': no new state of $FU_KEY - $FU_FAIL_T. Its older states stay as they are" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_FAIL" value="$FU_FAIL_V" ;;
+            *) err_code target_files_incomplete "Target '$name': no new state of $FU_KEY - $FU_FAIL_T. Its older states stay as they are" id="$FL_ID" name="$name" unit="$FU_DIR" why="$FU_FAIL" value="$FU_FAIL_V" last="$FU_N" ;;
         esac
     fi
     if [[ -z "$FL_GIVE" ]]; then files_look "$FU_DIR"; fi

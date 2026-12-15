@@ -999,3 +999,220 @@ function testUsbRealDiskPage(): void
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     same('real disk: «Wake and look» waits with words of its own (×5)', [true, true, true, true, true, true], [...$wake, str_contains($js, "T(wake ? 'tw.looking_wake' : 'tw.looking')")]);
 }
+
+/**
+ * F6: what the office says to an unencrypted USB disk and reads of it (agent/desks/backup-target-files.php): the units on its
+ * page, the retention as three numbers, «that's right» to exactly the loss the page showed, a gone unit's states deleted by the
+ * engine on that word alone - and nothing of it for a Kopia target, a stale page or a unit that is backed up.
+ */
+function testUsbFilesDesk(): void
+{
+    $tmp = usbFilesTmp('office');
+    $id = '7e57f11e';
+    $uuid = 'f0f0f0f0-1111-2222-3333-444444444444';
+    mkdir("$tmp/state/target-$id", 0700, true);
+    mkdir("$tmp/by-uuid", 0700);
+    $ini = "; mine\n[target \"$id\"]\nkind = usb\nmode = files\nname = USB\nfs_uuid = $uuid\nfolder = Tower\nkeep = 7 4 6\n\n[target \"a1b2c3d4\"]\nkind = usb\nmode = kopia\nname = WD\nfs_uuid = aaaa1111-1111-2222-3333-444444444444\n";
+    file_put_contents("$tmp/targets.ini", $ini);
+    $st = fn (int $seq, int $t, array $more = []): array => $more + ['state' => date('Y-m-d_Hi', $t), 'seq' => $seq, 'run' => 'r', 'finished' => $t + 60, 'source_time' => $t, 'files' => 10, 'bytes' => 100,
+        'missed' => 0, 'live' => [], 'suspect' => null, 'open' => false, 'frozen' => false];
+    $t0 = 1791600000;
+    $lost = ['why' => ['files'], 'files' => [9000, 10], 'bytes' => [5000000, 100]];
+    $states = ['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'folder' => 'Tower', 'size' => 1000, 'free' => 400, 'time' => $t0, 'units' => [
+        ['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'last' => ['result' => 'ok', 'code' => '', 'value' => ''], 'states' => [$st(4, $t0, ['suspect' => $lost, 'open' => true]), $st(3, $t0 - 86400, ['frozen' => true])]],
+        ['dir' => 'VMs/win', 'name' => 'win', 'current' => true, 'last' => ['result' => 'failed', 'code' => 'unreadable', 'value' => 'win/vdisk1.img'], 'states' => [$st(1, $t0 - 86400, ['live' => ['domains/win'], 'missed' => 0])]],
+        ['dir' => 'Apps/weg', 'name' => 'weg', 'current' => false, 'last' => null, 'states' => [$st(2, $t0 - 99000), $st(1, $t0 - 199000)]],
+        ['dir' => '../x', 'name' => 'x', 'current' => false, 'states' => [$st(1, $t0)]]]];
+    $write = fn (array $s) => file_put_contents("$tmp/state/target-$id/states.json", json_encode($s));
+    $write($states);
+    $ctx = ['lsblk_file' => "$tmp/none", 'disks_ini' => "$tmp/none", 'devs_ini' => "$tmp/none", 'dev_root' => "$tmp/dev", 'dev_disk' => "$tmp", 'uuid_dir' => "$tmp/by-uuid", 'sys_block' => "$tmp/sys",
+            'mounts' => "$tmp/mounts", 'swaps' => "$tmp/none", 'var_ini' => "$tmp/none", 'root' => "$tmp/root", 'state' => "$tmp/state", 'bin' => "$tmp/bin", 'targets_file' => "$tmp/targets.ini", 'markers' => []];
+    file_put_contents("$tmp/mounts", '');
+    $keep = array_intersect_key($GLOBALS, array_flip(['formatCtx', 'formatDir', 'backupReady', 'backupLaunchTest']));
+    $GLOBALS['formatCtx'] = $ctx;
+    $GLOBALS['formatDir'] = "$tmp/journal";
+    $GLOBALS['backupReady'] = fn (): string => '/engine';
+    $ran = [];
+    $GLOBALS['backupLaunchTest'] = function (array $a) use (&$ran): void { $ran[] = $a; };
+    $ask = function (string $a, array $r) use ($id): string {
+        try {
+            $f = ['keep' => 'backupTargetKeep', 'confirm' => 'backupTargetConfirm', 'forget' => 'backupTargetForget'][$a];
+            $f($r + ['id' => $id]);
+            return 'ok';
+        } catch (Problem $e) {
+            return $e->key;
+        }
+    };
+    $units = fn (): array => array_column(backupTargetFiles($id, backupReadTargets("$tmp/targets.ini")[$id], null, $ctx)['units'], null, 'dir');
+    try {
+        $f = backupTargetFiles($id, backupReadTargets("$tmp/targets.ini")[$id], null, $ctx);
+        same('files office: the retention, the disk\'s room, each unit (one whose name leads out left away)',
+            [[7, 4, 6], 1000, 400, ['Shares/Fotos', 'VMs/win', 'Apps/weg']], [$f['keep'], $f['size'], $f['free'], array_column($f['units'], 'dir')]);
+        $u = $units();
+        same('files office: a loss nobody confirmed - its number and the figures; a unit in use while copied; why there was no new state; a gone one with its states',
+            [['seq' => 4, 'half' => true, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
+            [$u['Shares/Fotos']['suspect'], [$u['VMs/win']['live'], $u['VMs/win']['last'], $u['VMs/win']['states']], [$u['Apps/weg']['current'], $u['Apps/weg']['states'], $u['Apps/weg']['newest']]]);
+
+        // the retention
+        same('files office: three numbers saved', 'ok', $ask('keep', ['days' => 14, 'weeks' => 8, 'months' => 0]));
+        same('files office: … in targets.ini alone there, every other line as it was', str_replace('keep = 7 4 6', 'keep = 14 8 0', $ini), (string) file_get_contents("$tmp/targets.ini"));
+        same('files office: no day at all, a number too long, one missing, text - refused', ['bad_request', 'target_keep', 'target_keep', 'bad_request'],
+            [$ask('keep', ['days' => 0, 'weeks' => 4, 'months' => 6]), $ask('keep', ['days' => 1000, 'weeks' => 4, 'months' => 6]), $ask('keep', ['days' => 7, 'weeks' => 4]), $ask('keep', ['days' => '7', 'weeks' => 4, 'months' => 6])]);
+        same('files office: a Kopia target has no such retention, one unknown neither', ['target_unknown', 'target_unknown'],
+            [$ask('keep', ['id' => 'a1b2c3d4', 'days' => 7, 'weeks' => 4, 'months' => 6]), $ask('keep', ['id' => '00000000', 'days' => 7, 'weeks' => 4, 'months' => 6])]);
+        same('files office: … nothing of it written', str_replace('keep = 7 4 6', 'keep = 14 8 0', $ini), (string) file_get_contents("$tmp/targets.ini"));
+
+        // «that's right»
+        same('files office: «that\'s right» to another loss than the one there, to a unit without one - refused, nothing written', ['target_stale', 'target_stale', false],
+            [$ask('confirm', ['unit' => 'Shares/Fotos', 'seq' => 3]), $ask('confirm', ['unit' => 'VMs/win', 'seq' => 1]), is_file("$tmp/state/target-$id/confirm.json")]);
+        same('files office: … to the one there - noted as the engine reads it, no longer asked', ['ok', ['v' => 1, 'units' => ['Shares/Fotos' => 4]], null],
+            [$ask('confirm', ['unit' => 'Shares/Fotos', 'seq' => 4]), json_decode((string) @file_get_contents("$tmp/state/target-$id/confirm.json"), true), $units()['Shares/Fotos']['suspect']]);
+        $next = $states;
+        array_unshift($next['units'][0]['states'], $st(5, $t0 + 86400, ['suspect' => $lost, 'open' => true]));
+        $write($next);
+        same('files office: … a newer loss is asked about anew', 5, $units()['Shares/Fotos']['suspect']['seq'] ?? null);
+
+        // a gone unit's states
+        same('files office: delete - not while the disk is away', ['target_absent', []], [$ask('forget', ['unit' => 'Apps/weg', 'states' => 2]), $ran]);
+        mkdir("$tmp/dev", 0700);
+        touch("$tmp/dev/sdz1");
+        symlink("$tmp/dev/sdz1", "$tmp/by-uuid/$uuid");
+        $GLOBALS['formatCtx']['uuid_dir'] = "$tmp/by-uuid";
+        same('files office: delete - never a unit still backed up, another number of states than the page showed, a unit not on it',
+            ['target_stale', 'target_stale', 'target_stale', []],
+            [$ask('forget', ['unit' => 'Shares/Fotos', 'states' => 3]), $ask('forget', ['unit' => 'Apps/weg', 'states' => 1]), $ask('forget', ['unit' => 'Apps/none', 'states' => 1]), $ran]);
+        if (targetPartition($uuid, $GLOBALS['formatCtx']) !== null) {
+            same('files office: delete - the engine does it, for exactly this unit', ['ok', [['/engine/backup.sh', "--target-forget=$id", '--unit=Apps/weg']]], [$ask('forget', ['unit' => 'Apps/weg', 'states' => 2]), $ran]);
+        } else {
+            check('files office: the stand-in disk is found', false);
+        }
+        $forget = fn (array $j) => file_put_contents("$tmp/state/target-$id/forget.json", json_encode($j + ['v' => 1, 'id' => $id, 'unit' => 'Apps/weg', 'states' => 1, 'started' => 100, 'finished' => null, 'why' => null]));
+        $forget(['state' => 'running']);
+        file_put_contents("$tmp/state/lock", '');
+        same('files office: «running» with nobody at the engine\'s lock - it ended without a word', ['failed', 'stopped'], (fn ($x) => [$x['state'] ?? null, $x['why'] ?? null])(backupTargetForgetNow($id, $ctx)));
+        $h = fopen("$tmp/state/lock", 'ae');
+        flock($h, LOCK_EX);
+        same('files office: … while it is held - running', 'running', backupTargetForgetNow($id, $ctx)['state'] ?? null);
+        flock($h, LOCK_UN);
+        $forget(['state' => 'done', 'finished' => 120]);
+        $job = fn (int $asked) => backupTargetForgetJob(['id' => $id, 'unit' => 'Apps/weg', 'asked' => $asked])['job']['state'] ?? null;
+        same('files office: how it stands - the job asked for, not the one before', ['done', null], [$job(100), $job(101)]);
+    } finally {
+        foreach (['formatCtx', 'formatDir', 'backupReady', 'backupLaunchTest'] as $k) {
+            unset($GLOBALS[$k]);
+            if (isset($keep[$k])) {
+                $GLOBALS[$k] = $keep[$k];
+            }
+        }
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}
+
+/**
+ * F6: «USB disk» as a level comes from the complete states on the disk (states.json), never from a run's word: a doubtful one (a
+ * loss nobody confirmed, copied while in use) counts and is marked, a deleted one is gone, another disk's list says nothing.
+ */
+function testUsbFilesLevel(): void
+{
+    $tmp = usbFilesTmp('level');
+    $id = '7e57f11e';
+    $uuid = 'f0f0f0f0-1111-2222-3333-444444444444';
+    $dir = "$tmp/data/state/target-$id";
+    mkdir($dir, 0700, true);
+    file_put_contents("$tmp/data/settings.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n");
+    file_put_contents("$tmp/data/targets.ini", "[target \"$id\"]\nkind = usb\nmode = files\nname = USB\nfs_uuid = $uuid\nfolder = Tower\n");
+    $t0 = 1791600000;
+    file_put_contents("$tmp/data/state/history.jsonl", json_encode(['run' => 'r1', 'started' => $t0, 'finished' => $t0 + 100, 'result' => 'ok',
+        'targets' => [['id' => $id, 'done' => [['name' => 'Fotos', 'ok' => true, 'finished' => $t0 + 50]]]]]) . "\n");
+    $turn = 0;
+    $level = function (?array $states, array $more = [], ?array $confirm = null) use ($tmp, $dir, $id, $uuid, &$turn): array {
+        @unlink("$dir/states.json");
+        @unlink("$dir/confirm.json");
+        if ($states !== null) {
+            file_put_contents("$dir/states.json", json_encode($more + ['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'folder' => 'Tower', 'units' => [['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'states' => $states]]]));
+        }
+        $confirm === null || file_put_contents("$dir/confirm.json", json_encode(['v' => 1, 'units' => $confirm]));
+        foreach (glob("$dir/*.json") ?: [] as $f) {
+            touch($f, 1791700000 + ++$turn);          // another file for the truth's stamp every time
+        }
+        $s = backupReadSettings("$tmp/data/settings.ini");
+        $i = backupProtectionInfo('/mnt/user/Fotos/a.jpg', $s, [], backupTruth("$tmp/data", "$tmp/none", "$tmp/none"));
+        return [$i['level'], array_values(array_diff($i['why'], ['kopia_never'])), $i['since']];
+    };
+    $st = fn (int $seq, int $t, array $more = []): array => $more + ['seq' => $seq, 'finished' => $t, 'source_time' => $t - 10, 'live' => [], 'open' => false, 'suspect' => null];
+    try {
+        same('files level: a complete state on the disk - «USB disk»', ['usb', [], null], $level([$st(1, $t0 + 50)]));
+        same('files level: a run that said ok, and no state there (deleted, or never written) - not', [['local', [], null], ['local', [], null]], [$level([]), $level(null)]);
+        same('files level: the list of another disk, of another server\'s folder - not', ['local', 'local'],
+            [$level([$st(1, $t0 + 50)], ['fs_uuid' => 'aaaa1111-1111-2222-3333-444444444444'])[0], $level([$st(1, $t0 + 50)], ['folder' => 'OldBox'])[0]]);
+        same('files level: a loss nobody confirmed counts, with its mark', ['usb', ['target_suspect'], null], $level([$st(2, $t0 + 50, ['open' => true]), $st(1, $t0 - 9000)]));
+        same('files level: … also when the state after it looks whole', ['usb', ['target_suspect'], null], $level([$st(3, $t0 + 50), $st(2, $t0 - 50, ['open' => true])]));
+        same('files level: … confirmed - no mark any more', ['usb', [], null], $level([$st(2, $t0 + 50, ['open' => true])], [], ['Shares/Fotos' => 2]));
+        same('files level: copied while in use counts, with its mark', ['usb', ['target_live'], null], $level([$st(1, $t0 + 50, ['live' => ['Fotos']])]));
+        same('files level: an older copy than the newest run - still «USB disk», since then', ['usb', ['target_old'], $t0 - 9000], $level([$st(1, $t0 - 9000)]));
+        // a second target that holds it without a doubt: no mark
+        $truth = ['runs' => 1, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'stuck' => null, 'away' => null], 'no_snaps' => [], 'new' => [], 'partner' => [],
+                  'targets' => ['7e57f11e' => ['name' => 'USB', 'level' => 'usb', 'good' => ['Fotos' => 5], 'mark' => ['Fotos' => 'suspect']], 'a1b2c3d4' => ['name' => 'WD', 'level' => 'usb', 'good' => ['Fotos' => 5]]]];
+        $s = backupReadSettings("$tmp/data/settings.ini");
+        same('files level: the same share whole on another USB disk - no mark', false, in_array('target_suspect', backupProtectionInfo('/mnt/user/Fotos/a.jpg', $s, [], $truth)['why'], true));
+        $missing = [];
+        foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+            $t = langFile(OFFICE_WEB . "/lang/$l.json");
+            foreach (['target_suspect', 'target_live'] as $w) {
+                isset($t["protect.why.$w"], $t["protect.why_text.$w"]) || $missing[] = "$l $w";
+            }
+        }
+        same('files level: the marks have their words x5', [], $missing);
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}
+
+/**
+ * F6: the messages about an unencrypted USB disk in the run's notification (common.sh ub_files_item) - the sentences of
+ * tests/usb-files-words.json, which the page must say as well (tests/backuptiles.js); every reason the engine gives has words or
+ * the common ones; their keys x5.
+ */
+function testUsbFilesWords(): void
+{
+    $tmp = usbFilesTmp('words');
+    $list = json_decode((string) file_get_contents(OFFICE_DIR . '/tests/usb-files-words.json'), true);
+    $say = function (array $w, string $l) use ($tmp): array {
+        file_put_contents("$tmp/lang", json_encode(['lang' => $l]));
+        $args = implode(' ', array_map(fn ($k, $v) => escapeshellarg("$k=$v"), array_keys($w['params']), $w['params']));
+        [, $out] = runEnv(['bash', '-c', 'source "$1" >/dev/null 2>&1; LOG_FILE=""; warn_code ' . $w['code'] . ' x ' . $args . ' >/dev/null 2>&1; ub_run_items; printf "%s\n%s" "$UB_ITEMS_DESC" "$UB_ITEMS_LINES"', 'sh',
+            OFFICE_DIR . '/backup/lib/common.sh'], ['UB_DATA' => "$tmp/data", 'UB_NOTIFY_LANG_FILE' => "$tmp/lang"], 30);
+        $o = explode("\n", (string) $out, 2);
+        return [$o[0], trim($o[1] ?? '')];
+    };
+    try {
+        check('files words: the list is there', is_array($list) && count($list) > 10);
+        foreach ($list as $i => $w) {
+            [$short, $long] = $say($w, 'de');
+            same("files words: {$w['code']} " . ($w['params']['why'] ?? $w['params']['n'] ?? $i), $w['de'], $long);
+            check("files words: … short, in words ($i)", $short !== '' && strlen($short) <= 80 && !preg_match('#[{}]|Shares/|Apps/|VMs/#', $short), $short);
+        }
+        $bad = [];
+        foreach (['en', 'fr', 'es', 'it'] as $l) {
+            foreach ([0, 3, 6, 8, 9, 14] as $i) {
+                [$short, $long] = $say($list[$i], $l);
+                if ($short === '' || $long === '' || preg_match('/[{}]/', $short . $long)) {
+                    $bad[] = "$l $i: $short / $long";
+                }
+            }
+        }
+        same('files words: the other languages the same way', [], $bad);
+        // the variants' keys, a reason's words: everywhere the same ones
+        $want = null;
+        $diff = [];
+        foreach (['de', 'en', 'fr', 'es', 'it'] as $l) {
+            $keys = array_values(array_filter(array_keys(langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")), fn ($k) => (bool) preg_match('/^files_|^(?:warn_code|notify_item)\.target_files_|^(?:warn_code|notify_item)\.target_(?:full|yanked)_files$/', $k)));
+            sort($keys);
+            $want ??= $keys;
+            $diff = [...$diff, ...array_diff($want, $keys), ...array_diff($keys, $want)];
+        }
+        same('files words: the keys x5', [], $diff);
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}

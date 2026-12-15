@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99"
+UB_VERSION="2.99.1"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -507,13 +507,60 @@ ub_items_codes() {
     [[ -n "$out" ]] || return 0
     printf '%s' "$out" | sort -u | paste -sd, -
 }
+# ub_files_unit <its folder on the disk> - a unit of an unencrypted USB disk in the office's words: Share Fotos, App notes, VM Win, Flash
+ub_files_unit() {
+    local k=""
+    case "$1" in Shares/*) k=share ;; Apps/*) k=app ;; VMs/*) k=vm ;; Flash) k=flash ;; *) printf '%s' "$1"; return 0 ;; esac
+    ub_say "targets.unit.$k" "name=${1#*/}" || printf '%s' "$1"
+}
+# ub_files_item (2.99.1) - a message about an unencrypted USB disk made ready for its words (ub_run_items' c and args, changed in place; the
+# page does the same: desk.js filesItem): units as people call them, sizes, the reason (files_why.<code>), the last complete state's date,
+# the way out of a full disk - and the code of its own words where one code says two things (target_full_files, target_yanked_files,
+# target_files_held_writer, target_files_suspect_part, target_files_no_room_unknown)
+ub_files_item() {
+    local kv k v s l w i
+    local -A p=()
+    for kv in "${args[@]}"; do p[${kv%%=*}]="${kv#*=}"; done
+    for k in gone frozen; do
+        [[ -n "${p[$k]:-}" && "$c" != target_files_suspect ]] || continue
+        v="${p[$k]}"; l=""; i=0
+        for s in Shares/ Apps/ VMs/ Flash; do v="${v//, $s/$'\n'$s}"; done
+        while IFS= read -r w; do i=$((i+1)); (( i <= 3 )) && l+="${l:+, }$(ub_files_unit "$w")"; done <<<"$v"
+        (( i <= 3 )) || l+=" …"
+        p[$k]="$l"
+    done
+    case "$c" in target_full|target_files_no_room|target_files_low)
+        if [[ -n "${p[gone]:-}" ]]; then p[way]="$(ub_say files_way_gone "gone=${p[gone]}")"
+        elif [[ -n "${p[frozen]:-}" ]]; then p[way]="$(ub_say files_way_frozen "frozen=${p[frozen]}")"
+        else p[way]="$(ub_say files_way)"; fi ;;
+    esac
+    [[ -z "${p[unit]:-}" ]] || p[unit]="$(ub_files_unit "${p[unit]}")"
+    if [[ -n "${p[last]+x}" ]]; then
+        if [[ "${p[last]}" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})_([0-9]{2})([0-9]{2})$ ]]; then p[last]="$(ub_say files_last "date=${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}")"
+        else p[last]="$(ub_say files_last_none)"; fi
+    else p[last]=""; fi
+    case "$c" in
+        target_full|target_yanked) c+="_files" ;;
+        target_files_held) [[ "${p[why]:-}" != writer ]] || c+="_writer" ;;
+        target_files_no_room) [[ -n "${p[need]:-}" ]] || c+="_unknown" ;;
+        target_files_suspect) (( ${p[files]:-0} * 2 < ${p[files_before]:-0} || ${p[bytes]:-0} * 2 < ${p[bytes_before]:-0} )) || c+="_part" ;;
+    esac
+    if [[ -n "${p[why]:-}" ]]; then
+        v="${p[value]:-}"; [[ "${p[why]}" != disk_missing ]] || v="${v//,/, }"
+        s=""; [[ "${p[why]}" =~ ^[a-z_]+$ ]] && s="$(ub_say "files_why.${p[why]}")"
+        if [[ -z "$s" || ( "$s" == *"{value}"* && -z "$v" ) ]]; then s="$(ub_say files_why.other)"; fi
+        p[why]="${s//"{value}"/"$v"}"
+    fi
+    for k in free size need; do is_uint "${p[$k]:-}" && [[ "$c" != target_full_files ]] && p[$k]="$(human_sp "${p[$k]}")"; done
+    args=(); for k in "${!p[@]}"; do args+=( "$k=${p[$k]}" ); done
+}
 ub_run_items() {
     UB_ITEMS_DESC=""; UB_ITEMS_LINES=""
     (( ${#WARN_ITEMS[@]} )) || return 0
     ub_lang_dir >/dev/null || return 0
     local UB_SAY_LANG
     UB_SAY_LANG="$(ub_notify_lang)"
-    local i j c kv t s base snap more=0 shown=0 len=0
+    local i j c kv t s base snap files more=0 shown=0 len=0
     local -a order=() f=() args=() short=() lines=()
     local -A bn=() bseen=()
     for i in "${!WARN_ITEMS[@]}"; do [[ -n "${WARN_ITEM_ERR[$i]:-}" ]] && order+=( "$i" ); done
@@ -529,15 +576,18 @@ ub_run_items() {
         IFS=$'\x1f' read -r -a f <<<"${WARN_ITEMS[$i]}"
         c="${f[0]}"; args=()
         [[ "$c" =~ ^[a-z0-9_]+$ ]] || { more=$(( more + 1 )); continue; }
+        files=""; [[ "$c" != target_files_* ]] || files=1
+        if [[ "$c" == target_full || "$c" == target_yanked ]]; then for kv in "${f[@]:1}"; do [[ "$kv" != mode=files ]] || files=1; done; fi
         for kv in "${f[@]:1}"; do
             [[ "$kv" == *=* ]] || continue
-            if [[ "$kv" == why=* ]]; then          # a partner's reason in the office's short words (partner.why_short)
+            if [[ "$kv" == why=* && -z "$files" ]]; then          # a partner's reason in the office's short words (partner.why_short)
                 t="${kv#why=}"
                 if [[ "$t" =~ ^[a-z_]+$ ]] && s="$(ub_say "partner.why_short.$t")"; then kv="why=$s"
                 elif declare -F partner_why_text >/dev/null; then kv="why=$(partner_why_text "$t")"; fi
             fi
             args+=( "$kv" )
         done
+        [[ -z "$files" ]] || ub_files_item
         if [[ "$c" == btrfs_brake ]]; then
             base=""; snap=""
             for kv in "${f[@]:1}"; do [[ "$kv" == base=* ]] && base="${kv#base=}"; [[ "$kv" == snap=* ]] && snap="${kv#snap=}"; done
@@ -548,6 +598,7 @@ ub_run_items() {
         fi
         t="$(ub_say "warn_code.$c" "${args[@]}")" && ub_items_fill "$t" || t=""
         s="$(ub_say "notify_item.$c" "${args[@]}")" && ub_items_fill "$s" || s=""
+        t="${t% }"
         if [[ -z "$s" && -n "$t" ]]; then s="${t%%. *}"; s="${s%.}"; fi
         [[ -n "$t" ]] || t="$s"
         [[ -n "$t" ]] && lines+=( "  $t" )
@@ -7821,7 +7872,7 @@ target_storage_close() {
         # mounted by this step and gone now: pulled, or its bridge fell off the bus (and maybe came back under another
         # name) while it was open (2.91: or seen gone while Kopia uploaded - kopia_one ended the upload)
         yanked="yes"
-        warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (what arrived is kept)" id="$id" name="$name"
+        warn_code target_yanked "The USB disk '$name' was unplugged, or lost its connection, while the office had it open - its copy of this run is not complete. Plug it in again; the next run goes on (what arrived is kept)" id="$id" name="$name" $(target_files "$id" && echo mode=files)
     fi
     [[ "${ARRAY_STOP:-no}" == "yes" || "$yanked" == "yes" ]] && how="lazy"
     [[ -z "$how" ]] && declare -F array_stopping >/dev/null && array_stopping && how="lazy"

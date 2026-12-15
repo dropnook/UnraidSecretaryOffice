@@ -19,7 +19,8 @@ const path = require('path');
 const deskFile = process.argv[2] || path.join(__dirname, '../public/desks/backup/desk.js');
 const coreFile = process.argv[3] || path.join(__dirname, '../public/assets/core.js');
 globalThis.OFFICE_DESK_TESTS = {};
-const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+let words = null;            // a block that looks at the sentences themselves sets it to a language's texts
+const T = (k, p) => (words ? words(k, p || {}) : k + (p ? ' ' + JSON.stringify(p) : ''));
 globalThis.Office = {
   scope: () => T, t: T, has: () => false, store: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {},
   selbar: () => {},
@@ -724,6 +725,16 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   st.targets = [T1, T2, { ...T1, id: '0badc0de', ok: false, problem: 'invalid' }, { ...T1, id: '0ddba11a', mode: 'files' }];
   B.setState(st);
   same('B2: Kopia targets - whole and waiting count, invalid and files mode not', B.kopiaTargets().map((t) => t.id), ['a1b2c3d4', 'deadbeef']);
+  same('F6: the targets that take copies - an unencrypted disk counts, an invalid one not', B.copyTargets().map((t) => t.id), ['a1b2c3d4', 'deadbeef', '0ddba11a']);
+  // «local + USB disk» with an unencrypted disk alone: copies leave the server, no Kopia repository takes one
+  st.settings.kopia_enabled = false;
+  st.targets = [{ ...T1, mode: 'files' }];
+  B.setState(st);
+  const draft = B.setup.draft;
+  B.setup.draft = {};
+  same('F6: an unencrypted disk alone - copies, and no repository', [!!B.kopiaCopies(), !!B.kopiaRepos()], [true, false]);
+  B.setup.draft = draft;
+  st.settings.kopia_enabled = true;
   st.targets = [T1];
   // Kopia off, a USB target only: the tile stays (its target), «main» isn't a row
   st.settings.kopia_enabled = false;
@@ -749,6 +760,27 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('wizard: what was found, in words', B.twFound({ found: [{ kind: 'fs', type: 'ntfs', label: 'Photos', size: 100 }, { kind: 'luks' }] }),
     'tdisk.found.fs {"type":"ntfs"} «Photos» 100 B, tdisk.found.luks {"type":"?"}');
   B.setState(base());
+}
+
+// ---------------------------------------------------------------- 2.0.0 F6: the messages about an unencrypted USB disk - the same
+// sentences as the engine's notification (tests/usb-files-tests.php testUsbFilesWords reads the same list)
+{
+  const de = JSON.parse(fs.readFileSync(path.join(path.dirname(deskFile), 'lang/de.json'), 'utf8'));
+  const keep = Office.has, fmt = { ...Office.fmt };
+  Office.strings = Object.fromEntries(Object.entries(de).map(([k, v]) => ['backup.' + k, v]));
+  Office.has = (k) => Office.strings[k] !== undefined;
+  words = (k, p) => { let s = de[k]; if (s === undefined) return k; if (typeof s === 'object') s = p.n === 1 ? s.one : s.other; return s.replace(/\{(\w+)\}/g, (m, x) => (p[x] === undefined ? m : String(p[x]))); };
+  const two = (n) => String(n).padStart(2, '0');
+  Office.fmt.date = (t) => { const d = new Date(t * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+  Office.fmt.size = (b) => { const g = b / 2 ** 30; return `${g < 10 ? g.toFixed(1) : Math.round(g)} GB`; };
+  const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'usb-files-words.json'), 'utf8'));
+  list.forEach((w) => same(`F6 words: ${w.code} ${w.params.why || w.params.n || ''}`, B.warnLines({ warning_items: [{ code: w.code, params: w.params }] }), [w.de]));
+  same('F6 words: a full Kopia disk keeps its own words', B.warnLines({ warning_items: [{ code: 'target_full', params: { name: 'WD', free: '3' } }] })[0].includes('Kopia'), true);
+  same('F6 words: a message without what its sentence needs is left out', B.warnLines({ warning_items: [{ code: 'target_files_low', params: { name: 'USB' } }] }), []);
+  words = null;
+  Office.has = keep;
+  Object.assign(Office.fmt, fmt);
+  delete Office.strings;
 }
 
 console.log(JSON.stringify(out));

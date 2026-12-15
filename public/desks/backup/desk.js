@@ -2148,8 +2148,14 @@ function warnLines(r, now) {
   const items = (r && r.warning_items) || [];
   let moved = false;      // engine 2.87.4: why a source shrank on a new server is said once, the next ones say «… either» (warn_again.*)
   return items.map((w) => {
-    const key = `${ID}.warn_code.${w && w.code}`;
+    const files = filesItem(w);
+    const key = `${ID}.warn_code.${files ? files.code : w && w.code}`;
     if (!w || typeof w.code !== 'string' || !Office.has(key)) return '';
+    if (files) {
+      const raw = Office.strings[key];
+      const need = [...(typeof raw === 'string' ? raw : Object.values(raw || {}).join(' ')).matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+      return need.every((k) => files.p[k] !== undefined) ? T('warn_code.' + files.code, files.p).trim() : '';
+    }
     if (w.code === 'btrfs_brake') return brakeLine(r, w, items);
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
@@ -2168,6 +2174,37 @@ function warnLines(r, now) {
     if (w.code === 'source_shrank_other' || w.code === 'source_empty_other') moved = true;
     return T((again ? 'warn_again.' : 'warn_code.') + w.code, p);
   }).filter(Boolean);
+}
+
+/**
+ * A message about an unencrypted USB disk made ready for its words (the engine's notification does the same: common.sh
+ * ub_files_item): units as people call them, sizes, the reason (files_why.<code>), the last complete state's date, the way
+ * out of a full disk - and the code of its own words where one code says two things. null: any other message
+ */
+function filesItem(w) {
+  const raw = w && w.params && typeof w.params === 'object' ? w.params : {};
+  let code = w && typeof w.code === 'string' ? w.code : '';
+  if (!code.startsWith('target_files_') && !(['target_full', 'target_yanked'].includes(code) && raw.mode === 'files')) return null;
+  const p = {};
+  Object.entries(raw).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
+  if (p.n !== undefined) p.n = Number(p.n) || 0;
+  const list = (k) => {
+    const all = (p[k] || '').split(/, (?=(?:Shares|Apps|VMs)\/|Flash)/).filter(Boolean).map(filesUnit);
+    return all.slice(0, 3).join(', ') + (all.length > 3 ? ' …' : '');
+  };
+  if (['target_full', 'target_files_no_room', 'target_files_low'].includes(code)) {
+    p.way = p.gone ? T('files_way_gone', { gone: list('gone') }) : p.frozen ? T('files_way_frozen', { frozen: list('frozen') }) : T('files_way');
+  }
+  if (p.unit) p.unit = filesUnit(p.unit);
+  const m = /^(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)$/.exec(p.last || '');
+  p.last = p.last === undefined ? '' : m ? T('files_last', { date: fmt.date(new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() / 1000) }) : T('files_last_none');
+  if (code === 'target_full' || code === 'target_yanked') code += '_files';
+  else if (code === 'target_files_held' && p.why === 'writer') code += '_writer';
+  else if (code === 'target_files_no_room' && !p.need) code += '_unknown';
+  else if (code === 'target_files_suspect' && !(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
+  if (p.why) p.why = filesWhy(p.why, p.value);
+  ['free', 'size', 'need'].forEach((k) => { if (/^\d+$/.test(p[k] || '')) p[k] = fmt.size(Number(p[k])); });
+  return { code, p };
 }
 
 /** A snapshot's name (YYYYMMDD-HHMM, the engine's btrfs folders) as seconds, local time - 0 for anything else */
@@ -8292,6 +8329,8 @@ function targetRowNode(r, opts = {}) {
     });
     main.appendChild(line);
   });
+  if (f) filesRowLines(r, f).forEach((n) => main.appendChild(n));
+  if (f && opts.setup) filesRowSetup(r, f).forEach((n) => main.appendChild(n));
   row.appendChild(main);
   if (!opts.setup || r.id === 'main') return row;
   const acts = el('div', 'bk-target-acts');
@@ -8320,6 +8359,215 @@ function filesUnit(dir) {
   const [kind, ...rest] = String(dir || '').split('/');
   const k = { Shares: 'share', Apps: 'app', VMs: 'vm', Flash: 'flash' }[kind];
   return k ? T('targets.unit.' + k, { name: rest.join('/') }) : String(dir || '');
+}
+
+/** Why a unit got no new state on an unencrypted disk, in words (the engine's codes); one without words of its own, or whose value is missing: see the log */
+function filesWhy(code, value) {
+  const raw = Office.strings[`${ID}.files_why.${code}`];
+  const v = code === 'disk_missing' ? String(value || '').split(',').join(', ') : String(value || '');
+  return typeof raw !== 'string' || (raw.includes('{value}') && !v) ? T('files_why.other') : T('files_why.' + code, { value: v });
+}
+
+const filesUnits = (f) => (f && Array.isArray(f.units) ? f.units : []).filter((u) => u && typeof u.dir === 'string');
+const FILES_LINES = 5;          // so many lines of one kind under a target, the rest counted
+
+/** An unencrypted disk's row: what its last backup could not copy and why, a loss nobody has confirmed («That's right…»), states being deleted */
+function filesRowLines(r, f) {
+  const out = [];
+  const line = (text, btn) => {
+    const l = el('div', 'row-meta bk-target-held');
+    l.appendChild(el('span', '', text));
+    if (btn) l.appendChild(btn);
+    out.push(l);
+    return l;
+  };
+  filesUnits(f).filter((u) => u.suspect).forEach((u) => {
+    const b = button(T('targets.right') + '…', 'small plain', () => filesRight(r.id, u.dir));
+    b.disabled = !canAct();
+    line(T(u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
+  });
+  const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
+  const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir));
+  why.slice(0, FILES_LINES).forEach((u) => line(T('targets.held.other', { unit: filesUnit(u.dir), why: filesWhy(u.last.code, u.last.value) })));
+  if (why.length > FILES_LINES) line(T('targets.held.more', { n: why.length - FILES_LINES }));
+  if (f.forget && f.forget.state === 'running') {
+    const l = line(T('targets.forget_running', { unit: filesUnit(f.forget.unit) }));
+    l.prepend(el('span', 'spin'));
+    filesForgetWatch(r.id, f.forget.unit, f.forget.started || 0);
+  } else if (f.forget && f.forget.state === 'failed' && filesUnits(f).some((u) => u.dir === f.forget.unit && !u.current)) {
+    line(filesForgetFailed(f.forget.unit, f.forget.why));
+  }
+  return out;
+}
+
+const keepDraft = new Map();          // a target's retention while it is typed: a page drawn anew keeps it
+
+/** An unencrypted disk in the setup: its retention as three numbers, the units nobody backs up any more («Delete states…»), each unit's states */
+function filesRowSetup(r, f) {
+  const out = [];
+  const keep = Array.isArray(f.keep) && f.keep.length === 3 ? f.keep : [7, 4, 6];
+  const draft = keepDraft.get(r.id) || keep.map(String);
+  const form = el('div', 'bk-target-keep');
+  const save = button(T('targets.keep_save'), 'small', () => filesKeep(r.id));
+  const good = () => draft.every((v, i) => /^\d{1,3}$/.test(v) && Number(v) >= (i ? 0 : 1));
+  const sync = () => {
+    const changed = draft.some((v, i) => v !== String(keep[i]));
+    if (changed) keepDraft.set(r.id, draft); else keepDraft.delete(r.id);
+    save.hidden = !changed;
+    save.disabled = !good() || !canAct();
+  };
+  ['days', 'weeks', 'months'].forEach((k, i) => {
+    const input = el('input', 'input small');
+    input.inputMode = 'numeric';
+    input.value = draft[i];
+    input.setAttribute('aria-label', T('targets.keep_' + k));
+    input.oninput = () => {
+      draft[i] = input.value.trim();
+      input.classList.toggle('bad', !/^\d{1,3}$/.test(draft[i]) || Number(draft[i]) < (i ? 0 : 1));
+      sync();
+    };
+    const l = el('label', '');
+    l.append(input, ' ', T('targets.keep_' + k));
+    form.appendChild(l);
+  });
+  sync();
+  form.prepend(el('strong', '', T('targets.keep')));
+  form.append(save, el('small', '', T('targets.keep_hint')));
+  out.push(form);
+
+  const running = !!(f.forget && f.forget.state === 'running');
+  filesUnits(f).filter((u) => !u.current && u.states > 0).forEach((u) => {
+    const l = el('div', 'row-meta bk-target-held bk-target-gone');
+    l.appendChild(el('span', '', T('targets.gone', { unit: filesUnit(u.dir), n: u.states, when: u.newest ? fmt.date(u.newest) : '?' })));
+    const b = button(T('targets.forget') + '…', 'small plain', () => filesForget(r.id, u.dir));
+    b.disabled = !canAct() || live() || restoring() || running || !(r.t && r.t.present) || ['writing', 'first', 'reading'].includes(r.now);
+    if (r.t && !r.t.present) b.title = T('targets.forget_absent');
+    l.appendChild(b);
+    out.push(l);
+  });
+
+  const units = filesUnits(f).filter((u) => u.current);
+  if (units.length) {
+    const det = keepFold(el('details', 'bk-target-states'), 'states:' + r.id, false);
+    det.appendChild(el('summary', '', T('targets.states_head', { n: units.length })));
+    const ul = el('ul');
+    units.forEach((u) => {
+      const li = el('li');
+      li.append(el('strong', '', filesUnit(u.dir)), ' ', el('span', '', u.states ? T('targets.states_of', { n: u.states, when: u.newest ? fmt.date(u.newest) : '?' }) : T('targets.states_none')));
+      if (u.live) li.append(' ', chip(T('targets.states_live'), 'warn', T('targets.states_live_tip')));
+      if (u.missed) li.append(' ', chip(T('targets.states_missed', { n: u.missed }), 'warn', T('targets.states_missed_tip')));
+      ul.appendChild(li);
+    });
+    det.appendChild(ul);
+    out.push(det);
+  }
+  return out;
+}
+
+/** The files part of one extra target as the page has it now, null when it is gone or encrypted */
+const filesOf = (id) => ((x) => (x && x.files && typeof x.files === 'object' ? x.files : null))(extraTargets().find((x) => x.id === id));
+/** An action's answer about the targets: kept, its refusal said; a page that was out of date looks again */
+function filesAnswer(j) {
+  if (!j.ok) {
+    Office.toast(Office.errorText(j.error, ID), true);
+    if (j.error && j.error.key === 'target_stale') load(true);
+    return false;
+  }
+  if (state && Array.isArray(j.targets)) state.targets = j.targets;
+  return true;
+}
+
+/** The three numbers saved: they count from the next backup on */
+async function filesKeep(id) {
+  const d = keepDraft.get(id);
+  if (!d) return;
+  const [days, weeks, months] = d.map(Number);
+  if (filesAnswer(await Office.api.post(`${ID}.target_keep`, { id, days, weeks, months }))) {
+    keepDraft.delete(id);
+    Office.toast(T('targets.keep_saved'));
+    renderAny();
+  }
+}
+
+/** «That's right…»: the loss in numbers, asked once more - after it the older states go with the retention again */
+async function filesRight(id, unit) {
+  if (!(await Office.freshState(ID))) return;
+  const u = filesUnits(filesOf(id)).find((x) => x.dir === unit);
+  if (!u || !u.suspect) { renderAny(); return; }
+  const s = u.suspect;
+  const body = el('div');
+  if (s.files && s.bytes) body.appendChild(el('p', '', T('targets.right_numbers', { was: fmt.number(s.files[0]), was_size: fmt.size(s.bytes[0]), now: fmt.number(s.files[1]), now_size: fmt.size(s.bytes[1]) })));
+  body.appendChild(el('p', '', T('targets.right_text')));
+  const d = Office.dialog({
+    title: T('targets.right_title', { unit: filesUnit(unit) }),
+    body,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('targets.right_go'), kind: 'danger', act: async () => {
+        if (filesAnswer(await Office.api.post(`${ID}.target_confirm`, { id, unit, seq: s.seq }))) Office.toast(T('targets.right_done'));
+        renderAny();
+        return true;
+      } },
+    ],
+  });
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+/** «Delete states…» of a unit nobody backs up any more: all of them, for good, on this disk alone */
+async function filesForget(id, unit) {
+  if (!(await Office.freshState(ID))) return;
+  const u = filesUnits(filesOf(id)).find((x) => x.dir === unit);
+  if (!u || u.current || !u.states) { renderAny(); return; }
+  const d = Office.dialog({
+    title: T('targets.forget_title', { unit: filesUnit(unit) }),
+    body: el('p', '', T('targets.forget_text', { n: u.states, unit: filesUnit(unit) })),
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('targets.forget_go'), kind: 'danger', act: async () => {
+        const j = await Office.api.post(`${ID}.target_forget`, { id, unit, states: u.states });
+        if (filesAnswer(j)) {
+          const f = filesOf(id);
+          if (f) f.forget = { unit, state: 'running', why: null, started: j.asked || 0 };
+        }
+        renderAny();
+        return true;
+      } },
+    ],
+  });
+  d.buttons[0].focus();           // safe default: Enter cancels
+}
+
+const filesForgetFailed = (unit, why) => T(Office.has(`${ID}.targets.forget_failed.${why}`) ? 'targets.forget_failed.' + why : 'targets.forget_failed.other', { unit: filesUnit(unit) });
+const FORGET_POLL = 3000;
+const FORGET_START = 90;             // seconds without a word: atd gave it nothing, or another job held the engine's lock
+let forgetWatch = null;
+/** Looks how a deletion stands until it ended - one at a time (the engine's lock), only while this page is shown */
+function filesForgetWatch(id, unit, asked) {
+  if (forgetWatch) return;
+  const since = Date.now();
+  const end = () => { clearTimeout(forgetWatch); forgetWatch = null; };
+  const look = async () => {
+    if (!view || !view.isConnected) { end(); return; }
+    const j = await Office.api.post(`${ID}.target_forget_job`, { id, unit, asked });
+    const job = j.ok ? j.job : null;
+    if (job && job.state !== 'running') {
+      end();
+      if (Array.isArray(j.targets) && state) state.targets = j.targets;
+      Office.toast(job.state === 'done' ? T('targets.forget_done', { unit: filesUnit(unit) }) : filesForgetFailed(unit, job.why), job.state !== 'done');
+      renderAny();
+      return;
+    }
+    if (!job && (Date.now() - since) / 1000 > FORGET_START) {
+      end();
+      const f = filesOf(id);
+      if (f) f.forget = null;
+      Office.toast(T('targets.forget_failed.busy', { unit: filesUnit(unit) }), true);
+      renderAny();
+      return;
+    }
+    forgetWatch = setTimeout(look, FORGET_POLL);
+  };
+  forgetWatch = setTimeout(look, FORGET_POLL);
 }
 
 /** «That's intended…» for what an unencrypted disk's backup waits for: asked once more, the safe default «Cancel»; only what the page still shows */

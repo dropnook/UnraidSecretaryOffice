@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99 - 2026-12-15
+# unraid-backup - backup.sh                       Version 2.99.1 - 2026-12-15
+#   2.99.1 Unencrypted copies: their messages in the office's words (units, sizes, the reason, the last complete state, the way out of a
+#        full disk) - lib/common.sh ub_files_item; target_yanked says mode=files, target_files_held and _incomplete the last state
 #   2.99 Unencrypted copies (review F5b): a share left out as empty since its setup is carried over only while nothing of it is anywhere -
 #        once it holds files it counts for the oldest copy again
 #   2.98 Unencrypted copies (review F5): a unit left out is carried over into a night that gives it no word of its own (a full disk)
@@ -81,7 +83,7 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.98 above were never released: engines of the branch that led to 2.99. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.1. The 2.87.x from here on are 1.99.4's to 1.99.12's)
 #   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
 #        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
 #        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the

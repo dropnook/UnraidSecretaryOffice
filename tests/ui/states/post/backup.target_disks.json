@@ -1,8 +1,6 @@
 {
  "ok": true,
- "modes": [
-  "kopia"
- ],
+ "modes": ["kopia", "files"],
  "min_bytes": 34359738368,
  "leftover_allowed": true,
  "server": {
