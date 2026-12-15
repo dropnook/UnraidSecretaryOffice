@@ -1360,3 +1360,190 @@ function testUsbFilesRestoreBadSector(): void
         $w['stop']();
     }
 }
+
+/**
+ * USB piece F5: «Start here…» of an app, a stack and a VM from a disk of plain files (kind target_start). The disk is written by
+ * the engine itself (UsbWrite: real nights on an XFS in a loop file), then copied onto a disk of the office's (ufDisk) and read
+ * from there. Its package first onto the server, each folder into its place where nothing is, a VM's disks by the map made in
+ * the plan (two vdisk1.img in two shares: two disks), templates and compose files fitted to this server; nothing started.
+ */
+function testUsbFilesStart(): void
+{
+    if (($no = usbWriteNeeds('dmsetup')) !== '') {
+        check("usb files start: not run here ($no)", true);
+        return;
+    }
+    $uuid = '0f5a0f5a-1234-4321-abcd-0123456789ab';
+    $xml = "<domain type='kvm'><name>win</name><uuid>$uuid</uuid><memory unit='KiB'>262144</memory><vcpu placement='static'>1</vcpu>"
+        . "<os><type arch='x86_64' machine='pc-q35-7.2'>hvm</type><loader readonly='yes' type='pflash'>/usr/share/qemu/ovmf-x64/OVMF_CODE-pure-efi.fd</loader>"
+        . "<nvram>/etc/libvirt/qemu/nvram/{$uuid}_VARS-pure-efi.fd</nvram></os><devices><emulator>/usr/local/sbin/qemu</emulator>"
+        . "<disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='/mnt/user/domains/win/vdisk1.img'/><target dev='hdc' bus='virtio'/></disk>"
+        . "<disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='/mnt/cache/vmdata/win/vdisk1.img'/><target dev='hdd' bus='virtio'/></disk>"
+        . "<disk type='file' device='cdrom'><driver name='qemu' type='raw'/><source file='/mnt/user/isos/virtio-uso-f5.iso'/><target dev='hda' bus='sata'/><readonly/></disk>"
+        . '</devices></domain>';
+    $odd = str_replace(['<name>win</name>', $uuid, '/mnt/user/domains/win/vdisk1.img', '/mnt/cache/vmdata/win/vdisk1.img'],
+        ['<name>odd</name>', '0f5a0f5a-1234-4321-abcd-0123456789ac', '/mnt/user/domains/odd/vdisk1.img', '/mnt/user/elsewhere/data.img'], $xml);
+    $set = "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\nfolder = vmdata/win\n[vm \"odd\"]\nkopia = yes\nfolder = domains/odd\n"
+        . "[app \"web\"]\nkopia = yes\nfolder = appdata/web\n[app \"stk\"]\nkopia = yes\nfolder = appdata/stk\n";
+    $w = new UsbWrite('f5start', 300, [], $set);
+    $src = "{$w->t}/src/maple";
+    $put = function (string $rel, string $text) use ($src): void {
+        @mkdir(dirname("$src/$rel"), 0755, true);
+        file_put_contents("$src/$rel", $text);
+    };
+    $pkg = 'UnraidSecretaryOffice/backup';
+    $put('domains/win/vdisk1.img', $diskA = random_bytes(65536));
+    $put('vmdata/win/vdisk1.img', $diskB = random_bytes(65536));
+    $put('domains/odd/vdisk1.img', random_bytes(4096));
+    $put("$pkg/vms/win/manifest.json", (string) json_encode(['interface' => 1, 'engine' => '2.98', 'kind' => 'vm', 'name' => 'win', 'folder' => 'win', 'xml' => 'win.xml', 'uuid' => $uuid,
+        'disks' => [['target' => 'hdc', 'source' => '/mnt/user/domains/win/vdisk1.img'], ['target' => 'hdd', 'source' => '/mnt/cache/vmdata/win/vdisk1.img']],
+        'files' => [['path' => 'win.xml', 'what' => 'xml'], ['path' => "nvram/{$uuid}_VARS-pure-efi.fd", 'what' => 'nvram']]]));
+    $put("$pkg/vms/win/win.xml", $xml);
+    $put("$pkg/vms/win/nvram/{$uuid}_VARS-pure-efi.fd", 'vars');
+    $put("$pkg/vms/odd/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'vm', 'name' => 'odd', 'xml' => 'odd.xml', 'files' => [['path' => 'odd.xml', 'what' => 'xml']]]));
+    $put("$pkg/vms/odd/odd.xml", $odd);
+    $put('appdata/web/config.txt', 'web config');
+    $tpl = '<?xml version="1.0"?><Container version="2"><Name>web</Name><Repository>x/web</Repository>'
+        . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/fastpool/appdata/web</Config>'
+        . '<Config Name="media" Target="/media" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/media-uso-f5</Config></Container>';
+    $put("$pkg/apps/web/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => 'template', 'containers' => [], 'files' => []]));
+    $put("$pkg/apps/web/my-web.xml", $tpl);
+    $put("$pkg/apps/web/db/postgres_web.sql.gz", 'dump');
+    $put('appdata/stk/data.txt', 'stack data');
+    $yaml = "services:\n  stk:\n    image: x/stk\n    volumes:\n      - /mnt/fastpool/appdata/stk:/data\n";
+    $put("$pkg/apps/stk/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'stk', 'type' => 'compose', 'compose' => ['project' => 'stk', 'manager_dir' => 'stk']]));
+    $put("$pkg/apps/stk/compose/compose.yaml", $yaml);
+    $put("$pkg/apps/stk/compose/name", "stk\n");
+    $all = 'UnraidSecretaryOffice|maple|single domains|maple|single vmdata|maple|single appdata|maple|single';
+    $n1 = $w->night('', [], $all);
+    // a second backup: domains without snapshots and the VMs running - their states say they were copied in use
+    $n2 = $w->night('timeout() { if [[ "$*" == *" virsh domstate "* ]]; then echo running; else command timeout "$@"; fi; };', [], str_replace('domains|maple|single', 'domains|maple|live', $all));
+    $units = array_column($w->json('states.json')['units'] ?? [], 'parts', 'dir');
+    same('usb files start: the engine wrote the VM, the app and the stack as units of their own, each with its folders and its package',
+        ['ok', 'ok', ['domains/win', 'vmdata/win', 'UnraidSecretaryOffice/backup/vms/win'], ['appdata/stk', 'UnraidSecretaryOffice/backup/apps/stk'], ['domains/win'], []],
+        [$n1['result'], $n2['result'], $units['VMs/win'] ?? null, $units['Apps/stk'] ?? null, $w->record('VMs/win', $n2['state'])['live'] ?? null, $w->record('VMs/win', $n1['state'])['live'] ?? null], $w->log);
+    [$s1, $s2] = [$n1['state'], $n2['state']];
+    $d = ufDisk('ufstart', function (string $folder) use ($w): void {
+        $w->disk('cp -a Test/. ' . escapeshellarg($folder) . '/');
+    });
+    $w->close('usb files start: the engine\'s disk');
+    $tmp = $d['tmp'];
+    $user = $d['w']['ctx']['user'];
+    $lv = "$tmp/libvirt";
+    $tpls = "$tmp/templates";
+    $old = getenv('OFFICE_PARTNER_BIN');
+    try {
+        foreach (["$lv/qemu/nvram", "$lv/qemu/swtpm/tpm-states", $tpls, "$tmp/pbin", "$tmp/projects"] as $x) {
+            @mkdir($x, 0755, true);
+        }
+        file_put_contents("$tmp/pbin/virsh", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >>'$tmp/virsh.log'\n[[ \"\$1\" == define ]] && cp \"\$2\" '$tmp/defined.xml'\nexit 0\n");
+        chmod("$tmp/pbin/virsh", 0755);
+        putenv("OFFICE_PARTNER_BIN=$tmp/pbin");
+        $shares = ['domains', 'vmdata', 'appdata', BACKUP_OFFICE_SHARE, 'zzfill'];
+        foreach (['domains', 'vmdata', 'appdata'] as $sh) {
+            mkdir("$tmp/mnt/hazel/$sh", 0777);
+            symlink("$tmp/mnt/hazel/$sh", "$user/$sh");
+            $GLOBALS['rs']['ctx']['cfg'][$sh] = ['shareUseCache' => 'only', 'shareCachePool' => 'hazel'];
+            $GLOBALS['rs']['ctx']['shares_ini'][$sh] = ['exclusive' => 'yes'];
+        }
+        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['shares_ini' => array_fill_keys($shares, []), 'libvirt' => $lv, 'templates' => $tpls, 'vm_states' => ['Other' => 'shut off'],
+            'compose_here' => false, 'compose_cli' => false, 'compose_root' => "$tmp/projects", 'pool_here' => fn (string $p): bool => in_array($p, ['hazel', 'cache'], true),
+            'host' => ['cpus' => 4, 'mem_kib' => 8 << 20, 'bridges' => ['br0'], 'networks' => [], 'host' => 'tower']]);
+        $base = $GLOBALS['rs'];
+        $plan = fn (string $unit, string $state, string $stamp): array => $d['plan'](fn (string $s): array => rsfPlanStart(['usb' => $d['key'], 'unit' => $unit, 'state' => $state], $s), $stamp);
+        $keys = fn (array $l): array => array_column($l, 'key');
+        // the step that sets it up, and where the copies go (the disk's own two steps around them, files_close at the end)
+        $start = fn (array $p): array => array_values(array_filter($p['steps'], fn ($x) => $x['do'] === 'files_start'))[0] ?? [];
+        $tos = fn (array $p): array => array_column(array_filter($p['steps'], fn ($x) => $x['do'] === 'copy'), 'to');
+        $restore = "$user/" . BACKUP_OFFICE_SHARE . '/restore/' . UF_ID;
+
+        // ---- the VM: two disks named vdisk1.img in two shares
+        $p = $plan('VMs/win', $s1, '20261215-100000');
+        $map = ['/mnt/user/domains/win/vdisk1.img' => "$user/domains/win/vdisk1.img", '/mnt/cache/vmdata/win/vdisk1.img' => "$user/vmdata/win/vdisk1.img"];
+        $folder = "$restore-start-20261215-100000/win";
+        same('usb files start: a VM - the package into the restore folder first, each folder into its share, then defined by the map made here; nothing blocks',
+            [[], ['files_open', 'copy', 'copy', 'copy', 'files_start', 'files_close'], ["$folder/.uso-backup", "$user/domains/win", "$user/vmdata/win"], $map, true, ['comes', 'comes', 'iso_missing']],
+            [$p['blockers'], array_column($p['steps'], 'do'), $tos($p), $start($p)['map'] ?? null, $start($p)['define'] ?? null,
+             array_column($p['options']['disks'] ?? [], 'here')], json_encode($p));
+        same('usb files start: … what it says: from the disk, its package and folders, the map, the ISO that isn\'t here, a copy\'s word; nothing in use',
+            ['note.usb_from', 'note.usb_plain', 'note.usb_start_iso', 'note.usb_start_map', 'note.usb_start', 'note.usb_start_foreign'], $keys($p['notes']));
+        $j = ufRun($p, '20261215-100000-f501');
+        $defined = (string) @file_get_contents("$tmp/defined.xml");
+        same('usb files start: the job - each disk in its own share with its own content, the package on the server, defined with both new paths, its UEFI variables put; nothing started',
+            [['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], true, true, true, true, true, 'vars', 0],
+            [array_column($j['steps'], 'state'), @file_get_contents("$user/domains/win/vdisk1.img") === $diskA, @file_get_contents("$user/vmdata/win/vdisk1.img") === $diskB,
+             is_file("$folder/.uso-backup/manifest.json"), str_contains($defined, "$user/domains/win/vdisk1.img"), str_contains($defined, "$user/vmdata/win/vdisk1.img"),
+             @file_get_contents("$lv/qemu/nvram/{$uuid}_VARS-pure-efi.fd"), preg_match('/^(start|autostart)/m', (string) @file_get_contents("$tmp/virsh.log"))],
+            (string) @file_get_contents(rsDir($j['id']) . '/log.txt') . json_encode($j['steps']) . $defined);
+        // by the file's name alone (the partner's way, rspRewriteXml: a disk that is there by name) both would be one file
+        [$byName] = rspRewriteXml($xml, "$user/domains/win");
+        same('usb files start: … by the file\'s name alone both disks would point at the same file (why the map is made by folder)', 2,
+            substr_count($byName, "$user/domains/win/vdisk1.img"));
+        same('usb files start: … the journal names it as started from the USB disk, the disk let go', ['target_start', 'vm', 'win', false],
+            [$j['kind'], $j['target']['one']['kind'] ?? null, $j['target']['one']['name'] ?? null, str_contains((string) file_get_contents('/proc/mounts'), $d['mp'])]);
+        // every conflict named before anything runs: the folders hold data now, the VM is defined, a share isn't here
+        $GLOBALS['rs']['vm_states'] = ['win' => 'shut off'];
+        $GLOBALS['rs']['ctx']['now'] = [];
+        unset($GLOBALS['rs']['ctx']['shares_ini']['vmdata']);
+        $p = $plan('VMs/win', $s1, '20261215-101000');
+        same('usb files start: again - the folders that hold data now, the VM defined here, the share that isn\'t here: all named in the plan, nothing run',
+            ['restore_partner_one_vm_defined', 'restore_partner_share_needed', 'restore_partner_start_exists'], (function (array $b): array {
+                $b = array_values(array_unique($b));
+                sort($b);
+                return $b;
+            })($keys($p['blockers'])), json_encode($p['blockers']));
+        $GLOBALS['rs'] = $base;
+        $GLOBALS['rs']['ctx']['now'] = [];
+        same('usb files start: … and never over the restore folder of a start that is there', ['restore_exists'],
+            array_values(array_intersect($keys($plan('VMs/win', $s1, '20261215-100000')['blockers']), ['restore_exists'])));
+        // the state copied while the VM ran: said before anything is copied
+        exec('rm -rf ' . escapeshellarg("$user/domains/win") . ' ' . escapeshellarg("$user/vmdata/win"));
+        $GLOBALS['rs']['vm_states'] = ['Other' => 'shut off'];
+        $p = $plan('VMs/win', $s2, '20261215-102000');
+        same('usb files start: a state copied while the VM ran - said before anything else, and no blocker', [[], 1, 'note.usb_live'],
+            [$p['blockers'], count(array_filter($p['notes'], fn ($n) => $n['key'] === 'note.usb_live')), $keys($p['notes'])[1] ?? null], json_encode($p['notes']));
+        // a disk the state doesn't hold: the VM is not defined, said, the rest comes
+        $p = $plan('VMs/odd', $s1, '20261215-103000');
+        same('usb files start: a VM whose disk lies outside its folders - not defined (said, and how to go on), its folder still comes',
+            [[], false, 'start_vm_disk_outside', '/mnt/user/elsewhere/data.img', ['comes', 'not', 'iso_missing'], true, 'after.usb_start_vm_by_hand'],
+            [$p['blockers'], $start($p)['define'] ?? null, $start($p)['define_why'] ?? null, $start($p)['define_disk'] ?? null, array_column($p['options']['disks'] ?? [], 'here'),
+             in_array('note.usb_start_vm_disk', $keys($p['notes']), true), $p['after'][0]['key'] ?? null], json_encode($p));
+
+        // ---- an app's template with a pool that isn't here and a share that isn't either
+        $p = $plan('Apps/web', $s1, '20261215-104000');
+        $folder = "$restore-start-20261215-104000/web";
+        same('usb files start: a template - the pool that isn\'t here fitted to the share, the share that isn\'t here named, its dump named, nothing blocks',
+            [[], ['files_open', 'copy', 'copy', 'files_start', 'files_close'], [['/mnt/fastpool/appdata', '/mnt/user/appdata']], ['/mnt/user/media-uso-f5'], true],
+            [$p['blockers'], array_column($p['steps'], 'do'), $p['options']['templates'][0]['mapped'] ?? null, $p['options']['templates'][0]['missing'] ?? null,
+             in_array('after.usb_start_dumps', $keys($p['after']), true)], json_encode($p));
+        $j = ufRun($p, '20261215-104000-f502');
+        $t = (string) @file_get_contents("$tpls/my-web.xml");
+        same('usb files start: … the job - its folder in place, the fitted template in Unraid\'s templates, the original beside it in the package; a warning for the share that is missing',
+            ['warnings', 'web config', true, false, $tpl], [$j['result'], @file_get_contents("$user/appdata/web/config.txt"), str_contains($t, '>/mnt/user/appdata/web<'), str_contains($t, 'fastpool'),
+             @file_get_contents("$folder/.uso-backup/my-web.xml.original")], json_encode($j['steps']));
+        $p = $plan('Apps/web', $s1, '20261215-105000');
+        same('usb files start: … a second time: its folder holds data and its template is here - named before anything runs',
+            [['restore_partner_start_exists'], true], [$keys($p['blockers']), in_array('note.usb_start_template_there', $keys($p['notes']), true)]);
+
+        // ---- a stack without the Compose Manager; made days later from the package on the server, the USB disk gone by then
+        $p = $plan('Apps/stk', $s1, '20261215-106000');
+        $folder = "$restore-start-20261215-106000/stk";
+        same('usb files start: a stack, no Compose Manager here - said in the plan, nothing blocks', [[], true], [$p['blockers'], in_array('note.usb_start_no_manager', $keys($p['notes']), true)]);
+        $j = ufRun($p, '20261215-106000-f503');
+        $k = $j['steps'][3]['params']['stacks'][0] ?? [];
+        same('usb files start: … the job - its data in place, the stack waits in the package (fitted there, the original beside), nothing in the Compose Manager\'s projects',
+            ['stack data', 'no_manager', "$folder/.uso-backup/compose", true, $yaml, []],
+            [@file_get_contents("$user/appdata/stk/data.txt"), $k['state'] ?? null, $k['path'] ?? null, str_contains((string) @file_get_contents("$folder/.uso-backup/compose/compose.yaml"), '/mnt/user/appdata/stk:/data'),
+             @file_get_contents("$folder/.uso-backup/compose/compose.yaml.original"), glob("$tmp/projects/*") ?: []], json_encode($j['steps']));
+        $d['die']();
+        $GLOBALS['rs']['compose_here'] = true;
+        $r = rspStackLater($j['id'], 'stk')['stack'] ?? [];
+        same('usb files start: … later, the USB disk dead: «Create the stack now» makes it from the package on the server, fitted, not started',
+            ['created', true, 'created'], [$r['state'] ?? null, str_contains((string) @file_get_contents("$tmp/projects/stk/compose.yaml"), '/mnt/user/appdata/stk:/data'),
+             rsJournal($j['id'])['steps'][3]['params']['stacks'][0]['state'] ?? null]);
+        $d['live_again']();
+    } finally {
+        $old === false ? putenv('OFFICE_PARTNER_BIN') : putenv("OFFICE_PARTNER_BIN=$old");
+        $d['stop']();
+    }
+}

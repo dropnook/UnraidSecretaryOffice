@@ -2280,6 +2280,12 @@ async function filesStatesDialog(key, how = {}) {
         const br = button(T('uf.browse'), 'small plain', () => { d.close(); browseDialog({ usb: key, unit: u.dir, ksnap: x.state }, T('uf.title_browse', { unit: usbUnitLabel(u.dir), when: date(x.time) })); });
         br.disabled = !Office.agent.running;
         right.appendChild(br);
+        // an app (template or stack) or a VM: «Start here…» - its package first onto this server, its folders where nothing is (F5)
+        if (u.kind === 'app' || u.kind === 'vm') {
+          const b = button(T('uf.start'), 'small plain', () => { d.close(); restoreDialog({ kind: 'target_start', usb: key, unit: u.dir, state: x.state }, T('uf.title_start', { name: u.name, when: date(x.time) })); });
+          b.disabled = !canRestore();
+          right.appendChild(b);
+        }
         if (share) {
           const snap = `usb:${key}:s:${x.state}`;
           const b = button(T('uf.restore'), 'small plain', () => { d.close(); restoreDialog({ kind: 'files', path: share.path, snap }, T('uf.title_share', { share: share.name })); });
@@ -3209,6 +3215,7 @@ function stepText(s) {
   if (s.do === 'pull' || s.do === 'pull_local') return T('step.' + key, { ...nice(s), unit: unitLabel(s.unit) });
   // a VM not defined (said why in the plan), one app's folder (2026-11-20): their own words; an older step as before
   if (s.do === 'start_from') return T('step.start_from_' + (s.kind === 'vm' ? (s.define === false ? 'vm_keep' : 'vm') : s.kind === 'look' ? 'look' : s.kind === 'app' && s.to ? 'app' : 'share'), nice(s));
+  if (s.do === 'files_start') return T('step.files_start_' + (s.kind === 'vm' ? (s.define === false ? 'vm_keep' : 'vm') : 'app'), nice(s));
   return T('step.' + key, nice(s));
 }
 
@@ -3317,7 +3324,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'partner_start' || req.kind === 'target_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -3355,7 +3362,7 @@ async function restoreDialog(req, title, how = {}) {
     sizes = plan.sizes;
     if (plan.options) sleepers = [...new Set([...sleepers, ...(plan.options.asleep || []), ...(plan.options.woken || [])])];
     if (plan.options && req.kind === 'files') options();
-    if (plan.options && (req.kind === 'continue' || req.kind === 'usb_place')) { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
+    if (plan.options && (req.kind === 'continue' || req.kind === 'usb_place' || req.kind === 'target_start')) { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
     if (plan.options && req.kind === 'kopia') kopiaOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'pick') pickOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'partner') partnerOptions(opts, plan, ask, onChange);

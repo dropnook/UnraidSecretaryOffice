@@ -3029,6 +3029,10 @@ async function usbFiles(browser) {
     after: [{ key: 'after.files_place', params: { path: `/mnt/user/${share.name}` } }, { key: 'after.usb_units', params: units }], share_now: { share: share.name, state: 'empty', exclusive: false, asleep: [], old: null, old_known: false },
     moment: { ...moment, parts: [{ base: 'kopia', asleep: false, covered: true, holds: true, path: top, content: false }] },
     options: { whole: true, fill: true, nothing_live: true, entries: null, asleep: [], woken: [], parts: ['cache'], share: share.name, moments: [{ ...moment, bases: ['kopia'], holds: ['kopia'] }] } } });
+  // F5 «Start here…» of an app or a VM (kind target_start): the agent's own plans, as testUsbFilesStart made them on Tower (tests/ui/states/restore-usb-start.json)
+  const starts = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore-usb-start.json'), 'utf8'));
+  const startOf = (unit) => ({ 'VMs/odd': 'odd', 'Apps/stk': 'stk' }[unit] || (String(unit || '').startsWith('VMs/') ? 'vm' : 'app'));
+  const startPreview = (d) => ({ ok: true, preview: starts[startOf(((d && d.data) || d || {}).unit)] });
   // USO_USB_SHOTS=<folder>: pictures in German, 1280 and 375 (the row, the states, a state browsed, a share's plan from it, connect, take over, the move page, Mr. Backupsy's row) - no checks
   if (process.env.USO_USB_SHOTS) {
     const out = process.env.USO_USB_SHOTS;
@@ -3098,6 +3102,59 @@ async function usbFiles(browser) {
       await page.evaluate(() => { const r = [...document.querySelectorAll('#sso-desk .bk-target')].find((x) => /USB Wohnzimmer/.test(x.innerText)); const b = r && r.querySelector('.bk-target-held button'); if (b) b.click(); });
       await dlg(/gewollt/);
       await shot('backup-meant');
+      // F5: «Hier starten…» of a VM, a VM whose disk lies outside its folders, a template, a stack - and the stack's line afterwards
+      const unit = (dir, kind, name) => ({ dir, kind, name, place: false, current: true, unfinished: false, unclear: [], parts: [], states: [st('2026-11-03_0300', starts.vm.moment.time, { files: 6, bytes: 140000 })] });
+      const listF5 = { ...list, units: [list.units[0], unit('Apps/stk', 'app', 'stk'), unit('Apps/web', 'app', 'web'), unit('VMs/odd', 'vm', 'odd'), unit('VMs/win', 'vm', 'win')] };
+      h.setState('restore', withTargets([row(true)], { files: true }));
+      h.setPost('restore.target_states', () => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: true, asleep: false, list: listF5 }));
+      h.setPost('restore.preview', startPreview);
+      await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+      await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      const startOn = async (name, picture) => {
+        await page.keyboard.press('Escape');
+        await click('USB Wohnzimmer', 'Stände');
+        await page.waitForSelector('#sso-dialog-backdrop:not([hidden]) details.rs-uf-unit', { timeout: 8000 }).catch(() => {});
+        await page.evaluate((n) => {
+          const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => (x.querySelector('.row-name') || {}).textContent === n);
+          if (!u) return;
+          u.open = true;
+          u.scrollIntoView({ block: 'center' });
+        }, name);
+        if (picture === null) return;
+        await page.evaluate((n) => {
+          const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => (x.querySelector('.row-name') || {}).textContent === n);
+          const b = u && [...u.querySelectorAll('.rs-uf-state button')].find((x) => x.textContent === 'Hier starten…');
+          if (b) b.click();
+        }, name);
+        await dlg(/zuerst sein Paket/);
+        await long(picture);
+      };
+      await startOn('win', null);
+      await shot('start-states');
+      await startOn('win', 'start-vm');
+      await startOn('odd', 'start-vm-by-hand');
+      await startOn('web', 'start-app');
+      await startOn('stk', 'start-stack');
+      await page.keyboard.press('Escape');
+      h.setPost('restore.preview', null);
+      h.setState('restore', { ...withTargets([row(true)], { files: true }), compose_here: true, restores: [starts.stk_row, ...(base.restores || [])] });
+      h.setPost('restore.journal', () => ({ ok: true, journal: starts.stk_journal, log: '', names: {}, file: null }));
+      await page.goto(`${h.url}#/restore`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });           // only the address's # changed: the page anew, with the state that has the record
+      await page.waitForFunction(() => /Zurückgeholt/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const t = [...document.querySelectorAll('#sso-desk [aria-pressed]')].find((x) => /Zurückgeholt/.test(x.innerText)); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); });
+      await page.waitForFunction(() => /USB-Disk gestartet/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => {
+        const r = [...document.querySelectorAll('#sso-desk details, #sso-desk .row')].find((x) => /USB-Disk gestartet/.test(x.innerText));
+        if (!r) return;
+        const s = r.tagName === 'DETAILS' ? r.querySelector('summary') : r;
+        if (s) s.click();
+        r.scrollIntoView({ block: 'start' });
+      });
+      await page.waitForFunction(() => /Stack jetzt anlegen/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
+      await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => /Stack jetzt anlegen/.test(x.textContent)); if (b) b.scrollIntoView({ block: 'center' }); });
+      await shot('start-journal');
+      h.setPost('restore.journal', null);
       await ctx.close();
     }
     h.setState('backup', backup);
@@ -3217,6 +3274,28 @@ async function usbFiles(browser) {
           res.tested++;
           if (!/Which state/i.test(said) || /Which snapshot/i.test(said) || (said.match(/\/immich \(immich\)/g) || []).length !== 2) fail(`${at}: … asks «Which state», and names the app's folder that is not in it, in the notes and for afterwards (${JSON.stringify(said).slice(0, 1500)})`);
           h.setPost('restore.browse', null);
+          h.setPost('restore.preview', null);
+          await page.keyboard.press('Escape');
+          // F5: an app's state - «Start here…» asks the plan of kind target_start for exactly that unit and state; the plan says
+          // its package comes first, and the dialog's button says «Start here»
+          h.setPost('restore.preview', startPreview);
+          await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => /USB Wohnzimmer/.test(y.innerText)); if (x) x.querySelector('button').click(); });
+          await page.waitForSelector('#sso-dialog-backdrop:not([hidden]) details.rs-uf-unit', { timeout: 8000 }).catch(() => {});
+          const app = await page.evaluate(() => {
+            const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => /Notes/.test(x.querySelector('summary').innerText));
+            if (!u) return null;
+            u.open = true;
+            const b = [...u.querySelector('.rs-uf-state').querySelectorAll('button')];
+            const go = b.find((x) => x.textContent === 'Start here…');
+            if (go) go.click();
+            return b.map((x) => x.textContent);
+          });
+          const startShown = await waitDlg(/package first onto this server/);
+          const sent = (posted('restore.preview').pop() || {}).data || {};
+          const startGo = await page.evaluate(() => ([...document.querySelectorAll('#sso-dialog-foot button')].pop() || {}).textContent);
+          res.tested++;
+          if (!app || app.join() !== 'Browse…,Start here…' || !startShown || sent.kind !== 'target_start' || sent.usb !== '5e1f00d5' || sent.unit !== 'Apps/notes'
+            || sent.state !== '2026-12-05_0300' || startGo !== 'Start here' || !(await fits())) fail(`${at}: «Start here…» of an app's state (${JSON.stringify({ app, startShown, sent, startGo })})`);
           h.setPost('restore.preview', null);
           await page.keyboard.press('Escape');
         }

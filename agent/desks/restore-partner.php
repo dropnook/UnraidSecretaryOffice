@@ -2547,9 +2547,11 @@ function rspPutFile(string $from, string $to): bool
 /**
  * A VM's definition from a package inside the copy: XML with the disk paths pointed at the folder the files went to,
  * UEFI variables and TPM state put only where nothing is. $states: libvirt's VMs now (null: the service is off).
+ * $map (a USB disk of plain files, F5): the disk paths by the plan's map, old path → new path (rsfMapXml(): a disk not in
+ * it refuses), and the folders those lie in are the only ones of this server its XML may name; without it as ever.
  * Returns ['state' => ok|skipped|failed, 'why' => …, params] and appends to $undo.
  */
-function rspStartVm(array &$j, int $i, array $m, string $folder, string $lv, ?array $states, array &$undo): array
+function rspStartVm(array &$j, int $i, array $m, string $folder, string $lv, ?array $states, array &$undo, ?array $map = null): array
 {
     $dir = "$folder/" . RSP_INSIDE;
     $pkg = rsVmPackage($m, basename($folder), $dir);
@@ -2567,7 +2569,14 @@ function rspStartVm(array &$j, int $i, array $m, string $folder, string $lv, ?ar
         return ['state' => 'failed', 'note' => 'restore_file_gone', 'params' => ['path' => "$dir/<vm>.xml"], 'name' => $name];
     }
     $original = (string) @file_get_contents("$dir/{$pkg['xml']}", false, null, 0, 1 << 22);
-    [$xml, $rewritten] = rspRewriteXml($original, $folder);
+    if ($map === null) {
+        [$xml, $rewritten] = rspRewriteXml($original, $folder);
+    } else {
+        [$xml, $rewritten, $outside] = rsfMapXml($original, $map);
+        if ($xml === null) {
+            return ['state' => 'failed', 'note' => 'usb_vm_foreign_path', 'params' => ['name' => $name, 'path' => (string) $outside], 'name' => $name];
+        }
+    }
     // 1.60.1: from another server - fitted to this host (what changed said in the step), the original kept beside it
     $host = rspHostFacts();
     $adapted = [];
@@ -2578,9 +2587,9 @@ function rspStartVm(array &$j, int $i, array $m, string $folder, string $lv, ?ar
         }
     }
     // the copy is the partner's word: nothing of this server but the VM's own folder, before anything is put in place
-    [$xml, $safe, $refuse] = rspXmlForeign($xml, $name, [$folder]);
+    [$xml, $safe, $refuse] = $map === null ? rspXmlForeign($xml, $name, [$folder]) : rspXmlForeign($xml, $name, rsfMapRoots($map));
     if ($refuse !== null) {
-        return ['state' => 'failed', 'note' => $refuse['note'], 'params' => ['name' => $name] + $refuse['params'], 'name' => $name];
+        return ['state' => 'failed', 'note' => ($map === null ? '' : 'usb_') . $refuse['note'], 'params' => ['name' => $name] + $refuse['params'], 'name' => $name];
     }
     $adapted = array_merge($adapted, $safe);
     $keep = "$dir/$name.xml.original";
