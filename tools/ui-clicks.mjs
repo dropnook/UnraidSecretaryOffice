@@ -2024,10 +2024,10 @@ async function usbWizard(browser) {
       const modes = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-mode]')].map((r) => [r.checked, r.disabled]));
       const off = await page.evaluate(() => document.querySelector('#sso-dialog-foot button:last-child').disabled);
       res.tested++;
-      if (JSON.stringify(modes) !== JSON.stringify([[true, false], [false, true]])) fail(`${at}: the mode - Kopia picked, files greyed (${JSON.stringify(modes)})`);
+      if (JSON.stringify(modes) !== JSON.stringify([[true, false], [false, false]])) fail(`${at}: the mode - Kopia picked, files to choose (${JSON.stringify(modes)})`);
       res.tested++;
-      if (!/Serial number/.test(d2) || !/NAAB1234/.test(d2) || !/Everything on this disk will be deleted/.test(d2) || !/not yet available/.test(d2) || !off) fail(`${at}: the facts, the warning or «Format» on before the tick (${d2.slice(0, 300)})`);
-      await page.check('#sso-dialog .bk-tw-tick input');
+      if (!/Serial number/.test(d2) || !/NAAB1234/.test(d2) || !/Everything on this disk will be deleted/.test(d2) || !/only the backup place so far/.test(d2) || /not yet available/.test(d2) || !off) fail(`${at}: the facts, the warning or «Format» on before the tick (${d2.slice(0, 300)})`);
+      await page.check('#sso-dialog .bk-tw-word input');
       // refused: the message stays in this dialog, nothing closes, nothing goes on
       h.setPost('backup.target_format', () => ({ ok: false, error: { key: 'target_format_changed', params: {} } }));
       await page.click(lastBtn);
@@ -2042,6 +2042,35 @@ async function usbWizard(browser) {
       if (fmt.disk !== 'k-expansion' || fmt.hint !== 'usb-0c1d2e3f4a5b' || fmt.mode !== 'kopia' || fmt.leftover_ok !== false || fmt.wipe_uso !== false || !fmt.name) fail(`${at}: the format request (${JSON.stringify(fmt)})`);
       res.tested++;
       if (!done || !/Create the repository/.test(await page.evaluate(() => (document.querySelector('#sso-dialog-foot') || {}).textContent || ''))) fail(`${at}: no «ready» with the way to the repository (${(await dlg()).slice(0, 200)})`);
+      // «Unencrypted (files)»: both ticks before «Format», the mode sent, no repository afterwards but the first copy
+      await page.keyboard.press('Escape');
+      await openDisks();
+      await pickDisk('Expansion HDD');
+      const seenHidden = await page.evaluate(() => { const n = document.querySelector('#sso-dialog .bk-tw-seen'); return !n || n.getClientRects().length === 0; });
+      await page.check('#sso-dialog input[name=bk-tw-mode] >> nth=1');
+      const goOff = () => page.evaluate(() => document.querySelector('#sso-dialog-foot button:last-child').disabled);
+      const df = await dlg();
+      await wide('the confirmation, unencrypted');
+      await page.check('#sso-dialog .bk-tw-word input');
+      const oneTick = await goOff();
+      await page.check('#sso-dialog .bk-tw-seen input');
+      res.tested++;
+      if (!seenHidden || !oneTick || (await goOff()) || !/whoever holds this USB disk can read everything/.test(df)) fail(`${at}: unencrypted - «Format» waits for «Understood» too (hidden for Kopia ${seenHidden}, off with one tick ${oneTick}; ${df.slice(-300)})`);
+      const jobF = read('post/backup.target_format_job.json').job;
+      h.setPost('backup.target_format_job', () => ({ ok: true, job: { ...jobF, mode: 'files' } }));
+      await page.click(lastBtn);
+      const doneF = await waitDlg(/The next backup makes the first copy/, 15000);
+      const ff = posted('backup.target_format').pop() || {};
+      const footF = await page.evaluate(() => (document.querySelector('#sso-dialog-foot') || {}).textContent || '');
+      res.tested++;
+      if (!doneF || ff.mode !== 'files' || !/Start the first copy now/.test(footF) || /repository/i.test(footF + (await dlg()))) fail(`${at}: an unencrypted disk formatted (${JSON.stringify(ff)}, ${footF}, ${(await dlg()).slice(0, 200)})`);
+      h.setPost('backup.target_format_job', null);
+      await page.keyboard.press('Escape');
+      await openDisks();
+      await pickDisk('Expansion HDD');
+      await page.check('#sso-dialog .bk-tw-word input');
+      await page.click(lastBtn);
+      await waitDlg(/is ready/, 15000);
       // straight on to the Consultant: only the password, `target` sent
       await page.click(lastBtn);
       const intro = await waitDlg(/The USB disk «Expansion HDD» is formatted/, 15000);
@@ -2101,7 +2130,7 @@ async function usbWizard(browser) {
       const left = await waitDlg(/I know this disk is not blank/);
       res.tested++;
       if (!left) fail(`${at}: a leftover allowed - not its own sentence (${(await dlg()).slice(0, 300)})`);
-      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.check('#sso-dialog .bk-tw-word input');
       await page.click(lastBtn);
       await waitDlg(/is ready/, 15000);
       const lf = posted('backup.target_format').pop() || {};
@@ -2127,7 +2156,7 @@ async function usbWizard(browser) {
       const du = await dlg();
       res.tested++;
       if (!/This disk holds backups of «Vault» \(last copy: (?!never)/.test(du)) fail(`${at}: the office's own disk - whose and its last copy (${du.slice(-400)})`);
-      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.check('#sso-dialog .bk-tw-word input');
       // … and that job fails: its reason, never «ready»
       const job = read('post/backup.target_format_job.json').job;
       h.setPost('backup.target_format_job', () => ({ job: { ...job, result: 'failed', reason: 'target_format_interrupted', reason_params: {}, wiped: false } }));
@@ -2143,7 +2172,7 @@ async function usbWizard(browser) {
       h.setPost('backup.target_format_job', () => ({ ok: false, error: { key: 'unknown_target', params: { target: '0badc0de' } } }));
       await openDisks();
       await pickDisk('Expansion HDD');
-      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.check('#sso-dialog .bk-tw-word input');
       await page.click(lastBtn);
       const unknown = await waitDlg(/The state is unknown/, 15000);
       res.tested++;
@@ -2152,7 +2181,7 @@ async function usbWizard(browser) {
       h.setPost('backup.target_format_job', () => ({ job: { ...job, result: 'running', stage: 'mkfs', finished: null } }));
       await openDisks();
       await pickDisk('Expansion HDD');
-      await page.check('#sso-dialog .bk-tw-tick input');
+      await page.check('#sso-dialog .bk-tw-word input');
       await page.click(lastBtn);
       await waitDlg(/Formatting/);
       const live = await page.evaluate(() => { const n = document.querySelector('#sso-dialog [aria-live]'); return n ? n.textContent : ''; });
@@ -2985,6 +3014,105 @@ async function staleJob(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// The setup's step «Targets» with an unencrypted disk (F6): its retention saved, a loss confirmed (exactly the state shown), the
+// states of a unit nobody backs up any more deleted after a question; Cancel has the focus and sends nothing. Both widths.
+async function usbFilesSetup(browser) {
+  const res = { route: 'usb wizard', theme: 'files disk', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'backup.json'), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: now - 86400, missed: 0, live: false, last: null, suspect: null, ...more });
+  const files = { oldest_copy: now - 86400, oldest_unit: 'Shares/photos', whole: true, held: [], keep: [7, 4, 6], size: 2e12, free: 4e11, time: now - 86400, forget: null,
+    units: [unit('Shares/photos', 14, { suspect: { seq: 14, half: true, files: [48211, 1204], bytes: [8e11, 9e9] } }), unit('Shares/media', 3, { missed: 3 }), unit('Shares/Altes', 9, { current: false })] };
+  const bt = (f = files, present = true) => ({ id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', ok: true, problem: null, created: '2026-12-01', label: 'USO-5e1f', disk_hint: 'usb-5e1f00d5aaaa', level: 'usb', reading: false, present,
+    disk: null, last: { result: 'ok', why: null, finished: now - 86400, first_done: true }, files: f });
+  const posted = (action) => h.posts.filter((x) => x.action === action).map((x) => x.data);
+  try {
+    for (const width of [1440, 375]) {
+      const at = `files disk ${width}`;
+      h.setState('backup', { ...base, targets: [bt()] });
+      h.posts.splice(0, h.posts.length);
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+      const waitDlg = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: ms }).then(() => true, () => false);
+      const open = async () => { await page.goto('about:blank'); await page.goto(`${h.url}#/backup/setup/targets`, { waitUntil: 'load' }); await page.waitForSelector('#sso-desk .bk-target-keep', { timeout: 15000 }).catch(() => {}); };
+      const press = (re) => page.evaluate((src) => { const b = [...document.querySelectorAll('#sso-desk .bk-target button')].find((x) => new RegExp(src).test(x.textContent)); if (!b) return null; if (!b.disabled) b.click(); return !b.disabled; }, re.source);
+      const focused = () => page.evaluate(() => (document.activeElement || {}).textContent || '');
+      await open();
+      const text = await page.evaluate(() => (document.querySelector('#sso-desk .bk-target') || {}).innerText || '');
+      res.tested++;
+      if (!/More than half is missing in share photos/i.test(text) || !/is no longer backed up\. 9 states/.test(text) || /Kopia|repository/i.test(text)) fail(`${at}: the row's lines (${text.slice(0, 600)})`);
+      // the retention: no «Save» before a change; what is typed goes out
+      const save0 = await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk .bk-target-keep button')].find((x) => x.textContent === 'Save'); return !!b && b.getClientRects().length > 0 && !b.disabled; });
+      h.setPost('backup.target_keep', () => ({ ok: true }));
+      await page.fill('#sso-desk .bk-target-keep input >> nth=0', '14');
+      await page.click('#sso-desk .bk-target-keep button:has-text("Save")');
+      await page.waitForTimeout(400);
+      const k = posted('backup.target_keep').pop() || {};
+      res.tested++;
+      if (save0 || k.id !== '5e1f00d5' || Number(k.days) !== 14 || Number(k.weeks) !== 4 || Number(k.months) !== 6) fail(`${at}: the retention saved (before a change ${save0}, ${JSON.stringify(k)})`);
+      // «That's right…»: the numbers, Cancel has the focus, the yes names the state
+      h.setPost('backup.target_confirm', () => ({ ok: true }));
+      await open();
+      await press(/^That's right/);
+      const q = await waitDlg(/48.?211 files before/);
+      const f1 = await focused();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      const none = posted('backup.target_confirm').length;
+      await press(/^That's right/);
+      await waitDlg(/files before/);
+      await page.click('#sso-dialog-foot button:has-text("Yes")');
+      await page.waitForTimeout(400);
+      const c = posted('backup.target_confirm').pop() || {};
+      res.tested++;
+      if (!q || f1 !== 'Cancel' || none || c.id !== '5e1f00d5' || c.unit !== 'Shares/photos' || Number(c.seq) !== 14) fail(`${at}: «That's right…» (${q}, focus ${f1}, sent before the yes ${none}, ${JSON.stringify(c)})`);
+      // «Delete states…» of what is no longer backed up: how many, not undone; started, and watched to its end
+      let state = 'running';
+      h.setPost('backup.target_forget', () => ({ ok: true, asked: now }));
+      h.setPost('backup.target_forget_job', () => ({ ok: true, job: { unit: 'Shares/Altes', state, why: null, started: now, finished: state === 'running' ? null : now + 3 } }));
+      await open();
+      await press(/^Delete states/);
+      const dq = await waitDlg(/all 9 states[\s\S]*can't be undone/);
+      const f2 = await focused();
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      const none2 = posted('backup.target_forget').length;
+      await press(/^Delete states/);
+      await waitDlg(/all 9 states/);
+      await page.click('#sso-dialog-foot button:has-text("Delete states")');
+      await page.waitForTimeout(600);
+      const d = posted('backup.target_forget').pop() || {};
+      res.tested++;
+      if (!dq || f2 !== 'Cancel' || none2 || d.id !== '5e1f00d5' || d.unit !== 'Shares/Altes' || Number(d.states) !== 9 || wide) fail(`${at}: «Delete states…» (${dq}, focus ${f2}, sent before the yes ${none2}, ${JSON.stringify(d)}, wide ${wide})`);
+      state = 'done';
+      const asked = await page.waitForFunction(() => /are deleted/.test(document.body.innerText), null, { timeout: 12000 }).then(() => true, () => false);
+      res.tested++;
+      if (!asked) fail(`${at}: the end of the deleting is not said`);
+      // not plugged in: nothing to press
+      h.setState('backup', { ...base, targets: [bt(files, false)] });
+      await open();
+      const away = await press(/^Delete states/);
+      res.tested++;
+      if (away !== false) fail(`${at}: «Delete states…» with the disk away (${away})`);
+      for (const a of ['target_keep', 'target_confirm', 'target_forget', 'target_forget_job']) h.setPost(`backup.${a}`, null);
+      for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // The pictures of piece F6 (USO_USB_SHOTS, in German): the wizard with both modes, the setup's step «Ziele» with an unencrypted
 // disk - its retention, a loss to confirm, a unit nobody backs up any more -, the overview's chips and the messages of a run
 async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) {
@@ -3116,7 +3244,7 @@ async function usbFiles(browser) {
     after: [{ key: 'after.files_place', params: { path: `/mnt/user/${share.name}` } }, { key: 'after.usb_units', params: units }], share_now: { share: share.name, state: 'empty', exclusive: false, asleep: [], old: null, old_known: false },
     moment: { ...moment, parts: [{ base: 'kopia', asleep: false, covered: true, holds: true, path: top, content: false }] },
     options: { whole: true, fill: true, nothing_live: true, entries: null, asleep: [], woken: [], parts: ['cache'], share: share.name, moments: [{ ...moment, bases: ['kopia'], holds: ['kopia'] }] } } });
-  // F5 «Start here…» of an app or a VM (kind target_start): the agent's own plans, as testUsbFilesStart made them on Tower (tests/ui/states/restore-usb-start.json)
+  // F5 «Set up here…» of an app or a VM (kind target_start): the agent's own plans, as testUsbFilesStart made them on Tower (tests/ui/states/restore-usb-start.json)
   const starts = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore-usb-start.json'), 'utf8'));
   const startOf = (unit) => ({ 'VMs/odd': 'odd', 'VMs/dup': 'dup', 'Apps/stk': 'stk' }[unit] || (String(unit || '').startsWith('VMs/') ? 'vm' : 'app'));
   const startPreview = (d) => ({ ok: true, preview: starts[startOf(((d && d.data) || d || {}).unit)] });
@@ -3264,16 +3392,14 @@ async function usbFiles(browser) {
         const posted = (a) => h.posts.filter((x) => x.action === a || x.a === a);
         const waitDlg = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || ''), re.source, { timeout: ms }).then(() => true, () => false);
         const rowOf = (name) => page.evaluate((n) => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => (x.querySelector('.row-name') || {}).textContent === n); return r && { text: r.innerText, buttons: [...r.querySelectorAll('button')].map((b) => b.textContent) }; }, name);
-        // no switch, no such target: a found disk of plain files is only named - nothing new for a user of a release
-        h.setState('restore', withTargets([], { found: [...base.targets.found, found] }));
-        await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
-        await page.waitForFunction(() => /USO-77aa/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
-        let r = await rowOf('USO-77aa');
+        // no disk of plain files known: no «States…», and the section is still there with «Look for backup disks»
+        h.setState('restore', withTargets([], { found: [...base.targets.found] }));
+        await page.goto(`${h.url}#/restore/usb`, { waitUntil: 'load' });
+        await page.waitForFunction(() => /Look for backup disks/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+        let r = null;
         res.tested++;
-        if (!r || !/plain files/.test(r.text) || r.buttons.length) fail(`${at}: without the switch a found disk of plain files has a button or no chip (${JSON.stringify(r)})`);
-        res.tested++;
-        if (await page.evaluate(() => /States…/.test(document.querySelector('#sso-desk').innerText))) fail(`${at}: «States…» on a page without a disk of plain files`);
-        // with the switch: «Connect for restore…», no password asked
+        if (await page.evaluate(() => /States…/.test(document.querySelector('#sso-desk').innerText) || !/Look for backup disks/.test(document.querySelector('#sso-desk').innerText))) fail(`${at}: the section «USB disks» without a disk of plain files`);
+        // one found: «Connect for restore…», no password asked
         h.setState('restore', withTargets([], { found: [...base.targets.found, found], files: true }));
         h.setPost('restore.files_connect', () => ({ ok: true, target: 'ro-77aa07c2' }));
         h.setPost('restore.target_states', () => ({ ok: true, target: 'ro-77aa07c2', name: 'USO-77aa', own: false, present: true, asleep: false, list: { ...list, source: 'look' } }));
@@ -3281,7 +3407,7 @@ async function usbFiles(browser) {
         await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row')].some((x) => /USO-77aa/.test(x.innerText) && x.querySelector('button')), null, { timeout: 15000 }).catch(() => {});
         r = await rowOf('USO-77aa');
         res.tested++;
-        if (!r || r.buttons.join() !== 'Connect for restore…,Take this disk over…') fail(`${at}: the found disk of plain files with the switch (${JSON.stringify(r)})`);
+        if (!r || r.buttons.join() !== 'Connect for restore…,Take this disk over…') fail(`${at}: the found disk of plain files (${JSON.stringify(r)})`);
         else {
           await page.evaluate(() => [...document.querySelectorAll('#sso-desk .row')].find((x) => /USO-77aa/.test(x.innerText)).querySelector('button').click());
           const dlg = await waitDlg(/plain files, no password/);
@@ -3298,7 +3424,7 @@ async function usbFiles(browser) {
         // this server's own disk, in a drawer: the row, and its states from the list alone
         h.setPost('restore.target_states', (d) => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: false, asleep: false, list }));
         h.setState('restore', withTargets([row(false)]));
-        await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
+        await page.goto(`${h.url}#/restore/usb`, { waitUntil: 'load' });
         await page.reload({ waitUntil: 'load' });
         await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
         r = await rowOf('USB Wohnzimmer');
@@ -3368,8 +3494,8 @@ async function usbFiles(browser) {
           h.setPost('restore.browse', null);
           h.setPost('restore.preview', null);
           await page.keyboard.press('Escape');
-          // F5: an app's state - «Start here…» asks the plan of kind target_start for exactly that unit and state; the plan says
-          // its package comes first, and the dialog's button says «Start here»
+          // F5: an app's state - «Set up here…» asks the plan of kind target_start for exactly that unit and state; the plan says
+          // its package comes first, and the dialog's button says «Set up here»
           h.setPost('restore.preview', startPreview);
           await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => /USB Wohnzimmer/.test(y.innerText)); if (x) x.querySelector('button').click(); });
           await page.waitForSelector('#sso-dialog-backdrop:not([hidden]) details.rs-uf-unit', { timeout: 8000 }).catch(() => {});
@@ -3378,16 +3504,17 @@ async function usbFiles(browser) {
             if (!u) return null;
             u.open = true;
             const b = [...u.querySelector('.rs-uf-state').querySelectorAll('button')];
-            const go = b.find((x) => x.textContent === 'Start here…');
+            const go = b.find((x) => x.textContent === 'Set up here…');
             if (go) go.click();
             return b.map((x) => x.textContent);
           });
-          const startShown = await waitDlg(/package first onto this server/);
+          // what warns stands open («Nothing is started»), what only explains is folded into «Details» (F6), its first note the package
+          const startShown = (await waitDlg(/Nothing is started/)) && await page.evaluate(() => { const m = document.querySelector('#sso-dialog details.rs-pv-more'); return !!m && !m.open && /First the package of/.test(m.textContent); });
           const sent = (posted('restore.preview').pop() || {}).data || {};
           const startGo = await page.evaluate(() => ([...document.querySelectorAll('#sso-dialog-foot button')].pop() || {}).textContent);
           res.tested++;
-          if (!app || app.join() !== 'Browse…,Start here…' || !startShown || sent.kind !== 'target_start' || sent.usb !== '5e1f00d5' || sent.unit !== 'Apps/notes'
-            || sent.state !== '2026-12-05_0300' || startGo !== 'Start here' || !(await fits())) fail(`${at}: «Start here…» of an app's state (${JSON.stringify({ app, startShown, sent, startGo })})`);
+          if (!app || app.join() !== 'Browse…,Set up here…' || !startShown || sent.kind !== 'target_start' || sent.usb !== '5e1f00d5' || sent.unit !== 'Apps/notes'
+            || sent.state !== '2026-12-05_0300' || startGo !== 'Set up here' || !(await fits())) fail(`${at}: «Set up here…» of an app's state (${JSON.stringify({ app, startShown, sent, startGo })})`);
           h.setPost('restore.preview', null);
           await page.keyboard.press('Escape');
         }
@@ -3906,6 +4033,7 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await usbFiles(browser));
+if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbFilesSetup(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
 await browser.close();
 await harness.close();
