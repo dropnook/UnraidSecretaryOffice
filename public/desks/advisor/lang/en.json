@@ -358,7 +358,7 @@
   "sheet.step1": "Install Unraid and switch Docker on. Create the shares UnraidSecretaryOffice and appdata, and domains if you had VMs.",
   "sheet.step2": "⟦Apps⟧ → «kopia» by imagegenius ({image}): Name kopia, PUID and PGID 0, «Path: /source»: ⟦Remove⟧. Add a path for each of these shares: ⟦Container Path⟧ /restore/<share>, ⟦Host Path⟧ /mnt/user/<share>, ⟦Access Mode⟧ ⟦Read/Write⟧.",
   "sheet.step_fs": "The repository's folder must be reachable in the container at {path} again (it was {host}).",
-  "sheet.step_usb": "The repository is on the USB disk with the label {label}, in the folder {folder}/. The simple way: do step 5 first and plug the disk in. Then on Mr. Restori's page: «Offsite (Kopia)» → «Backup targets» → «Look for backup disks» → «Connect for restore…», with the repository password from this sheet. He reads the disk and fetches the backup place, so steps 3 and 4 fall away. By hand instead: mount the disk's partition (XFS) and give it to the Kopia container so that the folder {folder}/ is reachable at {path}.",
+  "sheet.step_usb": "The repository is on the USB disk with the label {label}, in the folder {folder}/. The simple way: do step 5 first and plug the disk in. Then on Mr. Restori's page: «USB disks» → «Look for backup disks» → «Connect for restore…», with the repository password from this sheet. He reads the disk and fetches the backup place, so steps 3 and 4 fall away. By hand instead: mount the disk's partition (XFS) and give it to the Kopia container so that the folder {folder}/ is reachable at {path}.",
   "sheet.target": "Backup target",
   "sheet.disk": "Where",
   "sheet.disk_usb": "USB disk, label {label}, folder {folder}/",

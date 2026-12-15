@@ -8715,7 +8715,8 @@ function twWhy(d) {
   if (!d.why) return '';
   return Office.has(`${ID}.tdisk.why.${d.why}`) ? T('tdisk.why.' + d.why, d.why_params || {}) : d.why;
 }
-/** The data that goes to every target, as far as the plan measured it: {bytes, unknown} or null (no plan on this page) */
+/** The data that goes to every target, as far as the plan measured it: {bytes, unknown} (both 0: nothing is set to go there yet,
+ *  only the backup place does) or null (no plan on this page) */
 function twDataEstimate() {
   const plan = setup.plan;
   if (!plan || !Array.isArray(plan.shares) || !setup.draft) return null;
@@ -8731,7 +8732,7 @@ function twDataEstimate() {
   const m = setup.model || { vms: [], apps: [] };
   m.vms.forEach((x) => { if (levelOf('vm:' + x.name) === 2 && alone(x.folders)) { if (x.v && x.v.bytes > 0) bytes += x.v.bytes; else unknown++; } });
   m.apps.forEach((a) => { if (levelOf('app:' + a.id) === 2 && alone(a.folders)) unknown++; });
-  return bytes || unknown ? { bytes, unknown } : null;
+  return { bytes, unknown };
 }
 
 /** The wizard's own state between its dialogs (one at a time; forgotten when it ends) */
@@ -8890,7 +8891,7 @@ function twConfirm(x) {
   fact(T('tw.f.mode'), T('tw.mode.' + tw.mode));
   const modeFact = dl.lastChild;
   const est = twDataEstimate();
-  if (est) fact(T('tw.f.fit'), est.bytes ? T('tw.fit', { data: fmt.size(est.bytes), size: fmt.size(x.size || 0) }) + (est.unknown ? ' ' + T('tw.fit_unknown', { n: est.unknown }) : '') : T('tw.fit_unmeasured'));
+  if (est) fact(T('tw.f.fit'), est.bytes ? T('tw.fit', { data: fmt.size(est.bytes), size: fmt.size(x.size || 0) }) + (est.unknown ? ' ' + T('tw.fit_unknown', { n: est.unknown }) : '') : T(est.unknown ? 'tw.fit_unmeasured' : 'tw.fit_none'));
   body.appendChild(dl);
   const tight = el('p', 'callout warn');
   body.appendChild(tight);
@@ -9003,6 +9004,8 @@ function twDone(v) {
   body.appendChild(el('p', 'callout', T('tw.done', { name: v.name || v.id, label: v.label || '' })));
   if (v.mode === 'files') {
     body.appendChild(el('p', '', T('tw.files_next')));
+    const est = twDataEstimate();
+    if (est && !est.bytes && !est.unknown) body.appendChild(el('p', 'callout warn', T('tw.fit_none')));
     const now = canAct() && !live() && !restoring();
     twDialog(body, [{ text: now ? T('tw.later') : Office.t('common.close') }, ...(now ? [{ text: T('targets.first'), kind: '', act: () => { startRun('backup'); return true; } }] : [])]);
     return;

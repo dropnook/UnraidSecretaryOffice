@@ -3007,8 +3007,8 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   const go = async (route, re) => { await page.goto('about:blank'); await page.goto(`${h.url}${route}`, { waitUntil: 'load' }); await has(re); await page.waitForTimeout(300); };
   const view = (sel, text) => page.evaluate(([q, t]) => { const n = [...document.querySelectorAll(q)].find((x) => x.textContent.includes(t)); if (n) n.scrollIntoView({ block: 'center' }); return !!n; }, [sel, text]);
   const press = (sel, text) => page.evaluate(([q, t]) => { const n = [...document.querySelectorAll(q)].find((x) => x.textContent.includes(t) && !x.disabled); if (n) n.click(); return !!n; }, [sel, text]);
-  await go('#/backup/protection', /photos/);
-  await view('#sso-desk tr', 'photos');
+  await go('#/backup/prot', /photos/);
+  await view('#sso-desk .box .row, #sso-desk tr', 'photos');
   await shot('f6-levels');
   await go('#/backup', /Windows 11/);
   await shot('f6-messages');
@@ -3034,17 +3034,23 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await shot('f6-forget-running');
   h.setState('backup', st);
   await go('#/backup/setup/retention', /Aufbewahrung/);
+  await view('#sso-desk h2, #sso-desk .section-head', 'Aufbewahrung');
   await shot('f6-retention');
   await go('#/backup/setup/targets', /Ziel hinzufügen/);
-  await page.evaluate(() => { const n = [...document.querySelectorAll('#sso-desk details')].find((x) => /Hilfe|Wie|Was/.test((x.querySelector('summary') || {}).textContent || '') && /unverschlüsselt/i.test(x.textContent)); if (n) { n.open = true; } });
-  await view('#sso-desk *:not(:has(*))', 'Unverschlüsselt: gewöhnliche Dateien');
+  await page.evaluate(() => { const n = document.querySelector('#sso-desk details.page-help'); if (n) n.open = true; });
+  await view('#sso-desk .page-help dt', 'Was eine unverschlüsselte USB-Disk nicht kann');
   await shot('f6-help');
   // the wizard: the disk, the mode «unverschlüsselt», its word, the end
   const open = async () => { await go('#/backup/setup/targets', /Ziel hinzufügen/); await press('#sso-desk button', 'Ziel hinzufügen'); await dlg(/Partner/); await page.click('#sso-dialog .bk-target-opt >> nth=0'); await dlg(/Expansion/); };
-  await open();
-  await page.click('#sso-dialog label.bk-tw-disk:has-text("Expansion HDD") input');
-  await page.click('#sso-dialog-foot button:last-child');
-  await dlg(/Was formatiert wird|formatiert/);
+  const plan = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'post', 'backup.setup_get.json'), 'utf8'));
+  const sized = JSON.parse(JSON.stringify(plan));
+  sized.plan.shares.forEach((x) => { if (['photos', 'media'].includes(x.name)) { x.gb = 620; sized.plan.P[`share|${x.name}|mode`] = 'kopia'; sized.plan.O[`share|${x.name}|mode`] = 'kopia'; } });
+  const first = async () => { await open(); await page.click('#sso-dialog label.bk-tw-disk:has-text("Expansion HDD") input'); await page.click('#sso-dialog-foot button:last-child'); await dlg(/formatiert/); };
+  await first();
+  await shot('f6-wizard-nothing-yet');
+  await page.keyboard.press('Escape');
+  h.setPost('backup.setup_get', sized);
+  await first();
   await long('f6-wizard-kopia');
   await page.click('#sso-dialog input[name=bk-tw-mode] >> nth=1');
   await page.evaluate(() => { const b = document.querySelector('#sso-dialog-body'); if (b) b.scrollTop = 0; document.querySelector('#sso-dialog input[name=bk-tw-mode]').scrollIntoView({ block: 'center' }); });
@@ -3058,6 +3064,7 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await shot('f6-wizard-done');
   h.setPost('backup.target_format_job', null);
   h.setPost('backup.target_forget_job', null);
+  h.setPost('backup.setup_get', null);
   await page.keyboard.press('Escape');
   // a run going on: the step «USB-Disk»
   h.setState('backup', { ...st, running: true, status: { ...(backup.status || {}), run: '20261215-0300', result: 'running', mode: 'backup', phase: 'kopia', started: now - 600, targets: [{ id: bt.id, name: bt.name, kind: 'usb', mode: 'files', result: 'running' }] }, step: 'kopia', since: now - 60 });
