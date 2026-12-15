@@ -2559,28 +2559,35 @@ files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk
 
 # --- What the pages read while the disk lies in a drawer --------------------------------------------------------------------
 # state/target-<id>/states.json {v: 1, id, fs_uuid, folder, server_id, run, time, size, free, keep, units: [...], odd, others: [folders of other servers], oldest: {unit, time},
-# left: [units the user left out altogether, also one without a state: nobody waits for a copy of it, so it is never the oldest] (2.97)};
+# left: [units the user left out altogether, also one without a state: nobody waits for a copy of it, so it is never the oldest] (2.97),
+# started: when the run that wrote it began (2.98)};
 # a unit: dir, kind, name, place, current (still backed up), newest, confirmed, states (newest first: state, seq, run, finished,
 # source_time, files, bytes, missed (number), vanished, live, suspect, open, frozen, doubt), missed and (2.97) parts (the newest state's, in full),
 # unclear (dated folders without a valid record: never used, offered or deleted), unfinished {since, tries}, last {run, result: ok|held|failed|left_out, code, value}:
 # what became of it in the last run that reached it (its «run») - one that ended before its turn (the disk full or pulled), left its pool asleep or only
 # deleted something (target_forget) says nothing about it, and «That's intended…» goes by it (files_meant_say). Not for a unit nobody copies any more
 files_states_write() {
-    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]" was=""
+    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]" was="" since
     [[ -s "$FL_TMP/units.json" ]] || return 0
     tmp="$d/.states.json.$$"
-    [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" '
+    # 2.98 (review F5): what an earlier run said of a unit this run gave no word on is carried over - a «left out» only while its reason can
+    # still hold: neither settings.ini (a share set to off, a VM to off, the folder named) nor a «That's intended…» changed since that run
+    # began. Else nobody knows, and it counts again (a night that copies nothing must not make the oldest copy look newer than it is)
+    since="$(stat -c %Y -- "$UB_SETTINGS" "$UB_FILES_MEANT" 2>/dev/null | sort -n | tail -n 1)"; is_uint "$since" || since=0
+    [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --argjson since "$since" '
         select(type == "object" and .v == 1 and .fs_uuid == $uuid and .folder == $folder)
-        | [(.left[]? | strings | {key: ., value: {result: "left_out"}}), (.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object") | {key: .dir, value: .last})] | from_entries' "$d/states.json" 2>/dev/null)"
+        | ((.started | type) == "number" and .started > $since) as $holds
+        | [(.left[]? | strings | select($holds) | {key: ., value: {result: "left_out"}}),
+           (.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object" and ($holds or .last.result != "left_out")) | {key: .dir, value: .last})] | from_entries' "$d/states.json" 2>/dev/null)"
     said="$(for k in "${!FL_SAID[@]}"; do jq -nc --arg k "$k" --argjson v "${FL_SAID[$k]}" '{key: $k, value: $v}'; done | jq -sc from_entries)"
     [[ -s "$FL_TMP/others" ]] && others="$(jq -nRc '[inputs | select(length > 0)]' "$FL_TMP/others")"
     if jq -c --arg id "$FL_ID" --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --arg server "$FL_SERVER" --arg run "$TS" --argjson time "$(date +%s)" \
             --argjson size "$FL_SIZE" --argjson free "$FL_AVAIL" --arg keep "${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}" --arg conf "$(files_configured)" \
-            --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
+            --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson started "${STARTED_AT:-0}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
         ($conf | split("\n")) as $c
         | [$c[] | select(length > 0) | . as $d | select(($said[$d] // $was[$d] // {} | .result) == "left_out")] as $left
         | . as $u | ([($c - $left)[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
-        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest, left: $left,
+        | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, started: $started, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest, left: $left,
            units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), parts: (.states[0].parts // []), unclear,
                unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: ($said[$d] // (if any($c[]; . == $d) then $was[$d] else null end)),
                states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \

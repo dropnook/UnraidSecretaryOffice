@@ -3088,3 +3088,35 @@ function testUsbWriteOnlyPackage(): void
          in_array($w->json('states.json')['oldest']['unit'] ?? '', ['Shares/Fotos', 'Shares/UnraidSecretaryOffice'], true)], $w->log);
     $w->close('usb write: an app with its package only');
 }
+
+/**
+ * Review F5 (1): a unit left out once was carried as «left out» into every later night that gave it no word of its own (a disk full from the
+ * start) - also after the user had set it back. The oldest copy then looked newer than it was. Carried over now only while its reason can
+ * still hold: settings.ini and the «That's intended…» unchanged since the run that said it began
+ */
+function testUsbWriteLeftKept(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a unit left out, carried over only while that holds - not run here ($no)", true);
+        return;
+    }
+    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"Priv\"]\nmode = off\n[app \"half\"]\nkopia = yes\nfolder = Priv/half\n";
+    $w = new UsbWrite('leftkept', 400, [], str_replace('folder = Priv/half', 'folder = appdata/half', $set));
+    $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single';
+    $w->src('echo a >a');
+    $w->src('mkdir -p backup/apps/half; echo "{}" >backup/apps/half/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir half; echo h >half/h', 'maple/appdata');
+    $old = fn () => touch("{$w->t}/data/settings.ini", time() - 120);
+    $j = fn () => (fn ($s) => [$s['left'] ?? null, $s['oldest']['unit'] ?? null])($w->json('states.json'));
+    $w->night('', [], "$all appdata|maple|single");
+    $w->settings($set);
+    $old();
+    $b = $w->night('', ['CLOCK' => 'now'], $all);
+    same('usb write: an app whose only folder lies in a share set to off is left out - not the oldest', ['ok', [['Apps/half'], 'Shares/Fotos']], [$b['result'], $j()], $w->log);
+    $c = $w->night('', ['CLOCK' => 'now', 'UB_FILES_ROOM' => 1000000000], $all);
+    same('usb write: ... a full disk the night after, nothing changed: still left out (carried over)', ['full', [['Apps/half'], 'Shares/Fotos']], [$c['why'], $j()], $w->log);
+    $w->settings(str_replace('folder = Priv/half', 'folder = appdata/half', $set));
+    $d = $w->night('', ['CLOCK' => 'now', 'UB_FILES_ROOM' => 1000000000], $all);
+    same('usb write: ... set back to a folder that is backed up, the disk still full: no longer «left out» - its state of before is the oldest copy', ['full', [[], 'Apps/half']], [$d['why'], $j()], $w->log);
+    $w->close('usb write: a unit left out, carried over only while that holds');
+}

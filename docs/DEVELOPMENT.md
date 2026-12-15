@@ -2280,7 +2280,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     A disk without `disk_id` while another disk of the target has one: in doubt the same way. The top level is the last disk's (an older engine reads only that).
     `told.json` (when a loss was last said; again after a week; `low`: `{<disk id>: since}`, below). `states.json` also has `oldest: {unit, time}`: of the units still backed up, the one
     whose newest state is oldest, `time` its `source_time` (0 = no state there yet). Not among them, and no reason against «whole»: the units in `left` (2.97) — left out altogether, with or without
-    a state there; a share that was empty at its setup (no `id` in settings.ini) and still is counts as one; a flash that isn't on ZFS is no unit (its archive lies in the place). **A files target's «last copy»**: `disk.json` `last_copy` moves only
+    a state there; carried into a run that gives a unit no word of its own only while settings.ini and meant-empty.json are older than that run's `started` (2.98); a share that was empty at its setup (no `id` in settings.ini) and still is counts as one; a flash that isn't on ZFS is no unit (its archive lies in the place). **A files target's «last copy»**: `disk.json` `last_copy` moves only
     when every unit got its state (not when one unit was copied and others were held or failed), and carries `oldest_copy`, `oldest_unit` (the same as `oldest`);
     `result.json` carries `whole: bool`, `oldest_copy`, `oldest_unit` for a files target. **The page should read `disk.json` `oldest_copy` / `oldest_unit` beside
     `last_copy`** (and `rstLastCopy()` should take a files target's `finished` only with `whole`).

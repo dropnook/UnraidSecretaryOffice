@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.97 - 2026-12-14
+# unraid-backup - setup.sh                        Version 2.98 - 2026-12-15
+#   2.98 No change here (unencrypted copies: backup.sh)
 #   2.97 No change here (unencrypted copies: backup.sh)
 #   2.96 The setup of several targets (2.95 below) with 1.99.12's 2.87.5 in it (no change here)
 #   2.95 The setup of several targets (2.94 below) with 1.99.9's 2.87.4 in it: the old sources with their newest copy and the
@@ -18,7 +19,7 @@
 #   2.88 No change here (backup.sh: a USB disk as an extra target in Kopia mode)
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
-#   (2.87 to 2.96 above were never released: engines of the branch that led to 2.97. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.97 above were never released: engines of the branch that led to 2.98. The 2.87.x from here on are 1.99.4's to 1.99.12's)
 #   2.87.5 No change here (backup.sh: the base of a partner's incremental send).
 #   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
 #        Container Path the repository's sources of this identity were made under (kopia.old_root, only by sources provably
