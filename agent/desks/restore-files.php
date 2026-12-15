@@ -927,7 +927,7 @@ function rsfRecordNotes(array $rec, string $name, callable $below, bool $suspect
     }
     $live = array_values(array_filter($rec['live'], $below));
     if ($live) {
-        $notes[] = ['key' => 'note.usb_live', 'warn' => true, 'params' => ['names' => rsNamesSome(array_map('rsNameShown', $live))]];
+        $notes[] = ['key' => $rec['kind'] === 'vm' ? 'note.usb_live_vm' : 'note.usb_live', 'warn' => true, 'params' => ['names' => rsNamesSome(array_map('rsNameShown', $live))]];
     }
     if ($suspect) {
         $notes[] = ['key' => 'note.usb_suspect', 'warn' => true, 'params' => []];

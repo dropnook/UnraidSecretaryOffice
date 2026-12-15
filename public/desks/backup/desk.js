@@ -4610,6 +4610,7 @@ function renderSetup() {
   root.appendChild(ph);
   root.appendChild(Office.pageHelp(ID + '-setup', [
     [T('help.targets'), T('help.targets_text')],
+    ...['files', 'files_limits', 'files_read'].map((x) => [T('help.' + x), T(`help.${x}_text`)]),
     [T('setup.preset.title'), T('help.preset_text')],
     [T('help.never'), T('help.never_text')],
     [T('help.partners'), T('help.partners_text')],
@@ -9174,7 +9175,8 @@ Office.places(ID, [
   ...[['setup.preset.title', 'help.preset_text'], ['help.never', 'help.never_text'], ['help.partners', 'help.partners_text'],
     ['help.draft', 'help.draft_text'], ['setup.replan', 'help.replan'], ['setup.measure', 'setup.measure_hint'],
     ['help.reasons', 'help.reasons_text'], ['setup.more', 'help.details'], ['help.new', 'help.new_text'], ['help.filter', 'help.filter_text'], ['setup.apply', 'help.apply'],
-    ['setup.forget_short', 'help.forget'], ['help.targets', 'help.targets_text']].map(([key, text]) => ({ kind: 'help', key, text, ...SETUP })),
+    ['setup.forget_short', 'help.forget'], ['help.targets', 'help.targets_text'], ['help.files', 'help.files_text'],
+    ['help.files_limits', 'help.files_limits_text'], ['help.files_read', 'help.files_read_text']].map(([key, text]) => ({ kind: 'help', key, text, ...SETUP })),
 ]);
 
 /**

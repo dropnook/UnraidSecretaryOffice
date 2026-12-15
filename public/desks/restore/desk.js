@@ -11,8 +11,8 @@
 const ID = 'restore';
 const T = Office.scope(ID);
 const { el, fmt } = Office;
-const SECTIONS = ['apps', 'vms', 'shares', 'dbs', 'flash', 'kopia', 'journal', 'move', 'drill'];
-const ICONS = { apps: '📦', vms: '🖥️', shares: '📁', dbs: '🗄️', flash: '💾', kopia: '☁️', journal: '📓', move: '🚚', drill: '🧪', partner: '🏢', kept: '🗂️' };
+const SECTIONS = ['apps', 'vms', 'shares', 'dbs', 'flash', 'kopia', 'usb', 'journal', 'move', 'drill'];
+const ICONS = { apps: '📦', vms: '🖥️', shares: '📁', dbs: '🗄️', flash: '💾', kopia: '☁️', usb: '🔌', journal: '📓', move: '🚚', drill: '🧪', partner: '🏢', kept: '🗂️' };
 const SELF = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) || '';     // drill.js lies next to this file
 const HOLDERS = ['backup', 'check', 'dryrun', 'setup', 'restore', 'other'];
 const JOB_POLL = 2000;
@@ -539,6 +539,12 @@ function tileLine(sec) {
     return [kopia().container ? T('tile.kopia_on', { name: kopia().container })
       : dk === 'off' || dk === 'silent' ? Office.t(`common.docker_${dk}`) : T('tile.kopia_missing'), t ? fmt.relative(t) : ''];
   }
+  if (sec === 'usb') {
+    const tg = targets();
+    const n = tg.rows.length + tg.found.length;
+    const t = Math.max(0, ...tg.rows.map((x) => (x.list ? x.list.newest : x.own ? x.last && x.last.time : x.newest) || 0));
+    return [n ? T('tile.usb_line', { n }) : T('tile.usb_none'), t ? fmt.relative(t) : ''];
+  }
   if (sec === 'drill') return Office.restoreDrill ? Office.restoreDrill.tileLine() : [T('drill.tile_none'), ''];
   if (sec === 'flash') {
     const mode = flashMode();
@@ -615,6 +621,7 @@ function sectionOf(sec) {
   if (sec === 'shares') return sharesSection();
   if (sec === 'dbs') return dbsSection();
   if (sec === 'kopia') return kopiaSection();
+  if (sec === 'usb') return targetsSection();
   if (sec === 'flash') return flashSection();
   if (sec === 'journal') return journalSection();
   if (sec === 'move') return moveSection();
@@ -2031,9 +2038,8 @@ function kopiaSection() {
   const s = sectionBox(T('kopia'), T('kopia_sub'), { place: 'kopia' });
   if (!k.enabled) {
     s.append(...(engine().settings === false ? kopiaUnset() : [el('p', 'callout', T('kg.off')), adviserLink()]).filter(Boolean));
-    // never set up here: nothing comes out of Kopia's own repository through him — a backup disk (USB) he reads himself, below
+    // never set up here: nothing comes out of Kopia's own repository through him — a backup disk (USB) he reads himself («USB disks»)
     if (engine().settings === false) s.appendChild(el('p', 'role', T('kg.unset_disk')));
-    targetsBlock(s);
     return s;
   }
   const box = el('div', 'box rs-guide');
@@ -2094,7 +2100,6 @@ function kopiaSection() {
   }
   s.appendChild(el('div', 'section-sub', T('kg.sources')));
   s.appendChild(src);
-  targetsBlock(s);
   return s;
 }
 
@@ -2102,16 +2107,17 @@ function kopiaSection() {
 const targets = () => (state && state.targets) || { rows: [], found: [], unknown: 0, kopia: null };
 
 /**
- * «Backup targets» under «Offsite»: this server's Kopia targets and the disks connected for restore only, each listed
- * from the target itself on a click; the USB disks his last look found («Connect for restore…», «Take over…»)
+ * «USB disks» (2.0.0 F6: a section of its own, before under «Offsite (Kopia)» - a disk of plain files has nothing of either):
+ * this server's backup targets and the disks connected for restore only, each listed from the target itself on a click; the
+ * USB disks his last look found («Connect for restore…», «Take over…»)
  */
-function targetsBlock(s) {
+function targetsSection() {
   const tg = targets();
-  s.appendChild(Office.place('tg.title', el('div', 'section-sub', T('tg.title'))));
+  const s = sectionBox(T('tg.title'), T('tg.sub'), { place: 'tg.title' });
   const box = el('div', 'box rs-sources');
-  box.appendChild(el('p', 'role', T('tg.sub')));
   const k = tg.kopia;
-  if (k) {
+  const all = [...tg.rows, ...tg.found];
+  if (k && !(all.length && all.every((x) => x.mode === 'files'))) {          // what Kopia needs, only where a disk needs Kopia
     if (!k.container) box.appendChild(el('p', 'callout warn', T(k.docker === 'off' || k.docker === 'silent' ? 'tg.docker_down' : 'tg.no_container')));
     else if (!k.running) box.appendChild(el('p', 'callout warn', T('tg.container_stopped', { name: k.container })));
     else if (!k.mapping || !k.mapping.slave) box.appendChild(el('p', 'callout warn', T('tg.mapping', { name: k.container, host: k.want.host, target: k.want.target })));
@@ -2176,6 +2182,7 @@ function targetsBlock(s) {
   if (tg.looked) foot.append(' ', T('tg.looked_at', { when: date(tg.looked) }));
   box.appendChild(foot);
   s.appendChild(box);
+  return s;
 }
 
 /** A USB disk of plain files in the list: its states are known with nothing mounted; plugged in or not, asleep, being read */
@@ -3228,6 +3235,7 @@ function listBlock(title, items) {
   return box;
 }
 
+const DETAIL_NOTES = new Set(['note.usb_plain', 'note.usb_start_map', 'note.usb_start']);
 /** What a restore will do: where from, the steps, what goes aside where, what stops how long, sizes, what to know */
 function previewView(p, sizes) {
   const box = el('div', 'rs-preview');
@@ -3242,7 +3250,17 @@ function previewView(p, sizes) {
     if (bits.length) src.append(' · ', bits.join(' · '));
     box.appendChild(src);
   }
-  (p.notes || []).forEach((n) => box.appendChild(el('p', n.warn ? 'callout warn' : n.key.startsWith('note.method_') ? 'callout' : 'role', T(n.key, nice(n.params)))));
+  // what nobody must decide on (F6, «Set up here…» from a USB disk: five paragraphs before the steps) folded, warnings never
+  const detail = (p.notes || []).filter((n) => !n.warn && DETAIL_NOTES.has(n.key));
+  const folded = detail.length > 1 ? detail : [];
+  const note = (n) => el('p', n.warn ? 'callout warn' : n.key.startsWith('note.method_') ? 'callout' : 'role', T(n.key, nice(n.params)));
+  (p.notes || []).filter((n) => !folded.includes(n)).forEach((n) => box.appendChild(note(n)));
+  if (folded.length) {
+    const det = el('details', 'rs-pv-more');
+    det.appendChild(el('summary', '', T('rd.more')));
+    folded.forEach((n) => det.appendChild(note(n)));
+    box.appendChild(det);
+  }
   if ((p.steps || []).length) {
     const ol = el('ol', 'rs-pv-steps');
     p.steps.forEach((s) => ol.appendChild(el('li', '', stepText(s))));
@@ -3324,7 +3342,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'partner_start' || req.kind === 'target_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'target_start' ? 'rd.go_setup' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -4652,8 +4670,8 @@ Office.places(ID, [
   ...sw.places(),
   ...[['apps', 'apps'], ['vms', 'vms'], ['shares', 'shares'], ['dbs', 'dbs'], ['kopia', 'kopia'], ['journal', 'journal'], ['move.title', 'move'], ['drill.title', 'drill'], ['flash.title', 'flash']]
     .map(([key, sec]) => ({ kind: 'section', key, route: `#/restore/${sec}` })),
-  // the backup targets under «Offsite» (USB disks, cloud, a folder on the network): found by «USB», «target», «recovery sheet»
-  { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/kopia`, part: 'kopia' },
+  // the USB disks: found by «USB», «target», «recovery sheet»
+  { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/usb`, part: 'usb' },
   ...['tiles', 'row', 'shares', 'dbs', 'package', 'snapshots', 'kopia', 'commands', 'chips', 'restoring', 'journal', 'drill']
     .map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
 ]);

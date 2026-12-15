@@ -29,6 +29,7 @@
     "tile.kopia",
     "tile.move",
     "tile.shares",
+    "tile.usb",
     "tile.vms",
     "vms"
   ],

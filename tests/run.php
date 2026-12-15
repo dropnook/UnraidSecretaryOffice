@@ -74926,11 +74926,11 @@ function testBackupTiles(): void
     check('backup tiles: the run card\'s steps never overlap (ellipsis, a grid of two at a phone\'s width, the name in the title)',
         str_contains($css, 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;')
         && str_contains($css, '@media (max-width:640px){.bk-steps{display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr))} .bk-steps li{min-width:0}}')
-        && str_contains($js, "if (!li.dataset.tip) li.title = T('step.' + name);"));
+        && str_contains($js, "if (!li.dataset.tip) li.title = stepWord(s, name);"));
     // 1.60.1 (a user: «the little Unraid wave would be cool here»): the wave wherever a run or a restore goes - always inside .running
     check('backup tiles: the run card is .running whole - the wave in its title before the name, none on the highlighted step',
         str_contains($js, "const card = el('div', 'card bk-run running');") && str_contains($js, "top.append(el('span', 'spin'), el('span', 'card-name',")
-        && str_contains($js, "const li = el('li', i < p.step ? 'done' : i === p.step ? 'current' : '', T('step.' + name));") && !str_contains($js, "card.classList.add('running');"));
+        && str_contains($js, "const li = el('li', i < p.step ? 'done' : i === p.step ? 'current' : '', stepWord(s, name));") && !str_contains($js, "card.classList.add('running');"));
     check('backup tiles: the last backup\'s tile carries the wave while a run goes', substr_count($js, "label: T('stat.last'), running: live(),") === 2
         && str_contains($js, "label: d.running ? waveLabel(d.label) : d.label,"));
     // Mr. Restori's (and Ms. Moverelli's) card draws its steps with core.js's Office.runSteps (1.61) — same slide, office.css

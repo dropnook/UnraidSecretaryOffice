@@ -621,7 +621,7 @@ function testUsbFilesPageItems(): void
         $write = fn (array $units, array $more = []) => file_put_contents("$tmp/state/target-" . UF_ID . '/states.json',
             json_encode($more + ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'units' => $units]));
         $ask = function () use ($t, &$res, $tmp): array {
-            return backupTargetFiles(UF_ID, $t, $res, ['state' => "$tmp/state"]);
+            return array_intersect_key(backupTargetFiles(UF_ID, $t, $res, ['state' => "$tmp/state"]), array_flip(['oldest_copy', 'oldest_unit', 'whole', 'held']));
         };
         same('usb files items: no list of the disk yet - the last step\'s word alone', ['oldest_copy' => 1764554400, 'oldest_unit' => 'Apps/notes', 'whole' => false, 'held' => []], $ask());
         $write([$unit('Shares/Fotos', $last('empty', 'Fotos')), $unit('Apps/notes', $last('gone', 'appdata/notes')), $unit('Shares/Media', $last('disk_missing', 'disk3,cache2')),

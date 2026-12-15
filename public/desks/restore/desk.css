@@ -140,3 +140,6 @@
 .rs-uf-unit > .rs-uf-state{padding-left:26px}
 .rs-uf-state .row-name{font-weight:500}
 }
+.rs-pv-more{margin:6px 0 10px; font-size:13px}
+.rs-pv-more summary{cursor:pointer}
+.rs-pv-more p{margin:6px 0 0}
