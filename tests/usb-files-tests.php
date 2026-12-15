@@ -813,13 +813,13 @@ function testUsbFilesLook(): void
     same('look: his page\'s row - plugged in, level usb; an office that writes no such copies yet says so (files_later), one that does: whole',
         [['files', 'usb', true, false, 'files_later'], ['files', 'usb', true, true, null]], [$row(false), $row(true)]);
     $js = (string) file_get_contents(OFFICE_DIR . '/public/desks/backup/desk.js');
-    check('look: his page has words for it, in every language (the wizard\'s own: «Unencrypted (files) — not yet available»)',
-        str_contains($js, "if (r.problem === 'files_later') return `\${T('tw.mode.files')} — \${T('tw.mode.later')}`;")
-        && array_filter(['en', 'de', 'fr', 'it', 'es'], fn ($l) => empty(langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['tw.mode.later'])) === []);
+    check('look: his page has words for it, in every language (this version writes no unencrypted copies)',
+        str_contains($js, "if (r.problem === 'files_later') return T('targets.problem.files_later');")
+        && array_filter(['en', 'de', 'fr', 'it', 'es'], fn ($l) => empty(langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['targets.problem.files_later'])) === []);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
-/** The formatting writes an unencrypted target - and only for a tester with root's switch; nobody else is offered it */
+/** The formatting writes an unencrypted target too: offered to everybody, Kopia first */
 function testUsbFilesFormat(): void
 {
     if (posix_getuid() !== 0) {
