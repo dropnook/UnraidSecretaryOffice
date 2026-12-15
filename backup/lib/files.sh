@@ -2567,18 +2567,24 @@ files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk
 # what became of it in the last run that reached it (its «run») - one that ended before its turn (the disk full or pulled), left its pool asleep or only
 # deleted something (target_forget) says nothing about it, and «That's intended…» goes by it (files_meant_say). Not for a unit nobody copies any more
 files_states_write() {
-    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]" was="" since
+    local d="$UB_STATE/target-$FL_ID" tmp k said="" others="[]" was="" since s empty="[]"
     [[ -s "$FL_TMP/units.json" ]] || return 0
     tmp="$d/.states.json.$$"
     # 2.98 (review F5): what an earlier run said of a unit this run gave no word on is carried over - a «left out» only while its reason can
     # still hold: neither settings.ini (a share set to off, a VM to off, the folder named) nor a «That's intended…» changed since that run
     # began. Else nobody knows, and it counts again (a night that copies nothing must not make the oldest copy look newer than it is)
+    # 2.99 (review F5b): a share's «left out» (empty when it was set up, and still) only while nothing of it is anywhere still - once it holds
+    # files nobody has a copy of them. Known only after this run's inventory: without one, no share is carried
     since="$(stat -c %Y -- "$UB_SETTINGS" "$UB_FILES_MEANT" 2>/dev/null | sort -n | tail -n 1)"; is_uint "$since" || since=0
-    [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --argjson since "$since" '
+    if (( ${#INV_SHARES[@]} > 0 )); then
+        empty="$(while IFS= read -r s; do [[ -n "$s" ]] && files_nowhere "$s" && printf '%s\n' "$s"; done < <(cfg_names share) | jq -Rsc 'split("\n") | map(select(length > 0))')"
+    fi
+    [[ -f "$d/states.json" && ! -L "$d/states.json" ]] && was="$(jq -c --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --argjson since "$since" --argjson empty "${empty:-[]}" '
         select(type == "object" and .v == 1 and .fs_uuid == $uuid and .folder == $folder)
         | ((.started | type) == "number" and .started > $since) as $holds
-        | [(.left[]? | strings | select($holds) | {key: ., value: {result: "left_out"}}),
-           (.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object" and ($holds or .last.result != "left_out")) | {key: .dir, value: .last})] | from_entries' "$d/states.json" 2>/dev/null)"
+        | def still: $holds and ((startswith("Shares/") | not) or (ltrimstr("Shares/") as $s | any($empty[]; . == $s)));
+        [(.left[]? | strings | select(still) | {key: ., value: {result: "left_out"}}),
+           (.units[]? | select(type == "object" and (.dir | type) == "string" and (.last | type) == "object" and (.last.result != "left_out" or (.dir | still))) | {key: .dir, value: .last})] | from_entries' "$d/states.json" 2>/dev/null)"
     said="$(for k in "${!FL_SAID[@]}"; do jq -nc --arg k "$k" --argjson v "${FL_SAID[$k]}" '{key: $k, value: $v}'; done | jq -sc from_entries)"
     [[ -s "$FL_TMP/others" ]] && others="$(jq -nRc '[inputs | select(length > 0)]' "$FL_TMP/others")"
     if jq -c --arg id "$FL_ID" --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --arg server "$FL_SERVER" --arg run "$TS" --argjson time "$(date +%s)" \

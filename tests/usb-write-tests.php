@@ -3120,3 +3120,31 @@ function testUsbWriteLeftKept(): void
     same('usb write: ... set back to a folder that is backed up, the disk still full: no longer «left out» - its state of before is the oldest copy', ['full', [[], 'Apps/half']], [$d['why'], $j()], $w->log);
     $w->close('usb write: a unit left out, carried over only while that holds');
 }
+
+/**
+ * Review F5b (6): a share left out because it was empty when it was set up (no id in settings.ini) and still is - carried over into a night
+ * that gives it no word (a disk full from the start) only while it is still empty. Once it holds files, it counts again: nobody has a copy of it
+ */
+function testUsbWriteLeftShareFull(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a share left out as empty, carried over only while it is - not run here ($no)", true);
+        return;
+    }
+    $set = "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"Leer\"]\nmode = kopia\n";
+    $w = new UsbWrite('leftfull', 400, [], $set);
+    $all = 'Fotos|maple|single UnraidSecretaryOffice|maple|single';
+    $w->src('echo a >a');
+    $w->src('mkdir -p backup; echo k >backup/keep', 'maple/UnraidSecretaryOffice');
+    $old = fn () => touch("{$w->t}/data/settings.ini", time() - 120);
+    $j = fn () => (fn ($s) => [$s['left'] ?? null, $s['oldest']['unit'] ?? null])($w->json('states.json'));
+    $old();
+    $a = $w->night('', ['CLOCK' => 'now'], $all);
+    same('usb write: a share empty since its setup and nowhere is left out - named in `left`', ['ok', ['Shares/Leer']], [$a['result'], $j()[0]], $w->log);
+    $b = $w->night('', ['CLOCK' => 'now', 'UB_FILES_ROOM' => 1000000000], $all);
+    same('usb write: ... a full disk the night after, still empty: still left out (carried over)', ['full', ['Shares/Leer']], [$b['why'], $j()[0]], $w->log);
+    $w->src('echo x >x', 'maple/Leer');
+    $c = $w->night('', ['CLOCK' => 'now', 'UB_FILES_ROOM' => 1000000000], "$all Leer|maple|single");
+    same('usb write: ... it got files, the disk full from the start: no longer «left out» - it has no copy on the disk, so it is the oldest', ['full', [[], 'Shares/Leer']], [$c['why'], $j()], $w->log);
+    $w->close('usb write: a share left out as empty, carried over only while it is');
+}
