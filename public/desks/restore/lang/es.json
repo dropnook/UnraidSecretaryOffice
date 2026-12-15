@@ -1910,7 +1910,7 @@
   "note.usb_start_vm_service_off": "La VM {name} no se definirá: el servicio de VM está apagado. Los discos vienen; su configuración queda en {path} — configura la VM cuando el servicio funcione.",
   "note.usb_start_map": "Las rutas de los discos de la VM, cada una según la carpeta en que está en el disco USB ({n}): {names}.",
   "note.usb_start_vm_kept": "VM {name}: variables UEFI o un estado TPM suyos ya están aquí — se quedan, y la VM los usa.",
-  "note.usb_start_mapped": "Rutas adaptadas a este servidor ({n}) — ese pool no está aquí, el recurso compartido sí: {names}. Los originales quedan al lado como *.original.",
+  "note.usb_start_mapped": "Rutas adaptadas a este servidor ({n}) — ese pool no está aquí, o el recurso compartido aquí no está en él; el recurso compartido sí: {names}. Los originales quedan al lado como *.original.",
   "note.usb_start_missing": "No está aquí ({n}): {paths} — así la app no los encuentra. Crea el recurso compartido o corrige la ruta antes de arrancarla.",
   "note.usb_start_template_there": "Ya hay aquí una plantilla con ese nombre ({names}) — se queda como está; la de la copia espera en el paquete.",
   "note.usb_start_no_manager": "Stack {name}: aquí no hay Compose Manager — sus archivos adaptados esperan en el paquete. Una vez instalado: «Crear el stack ahora» en «Restaurados».",
@@ -1932,5 +1932,9 @@
   "jk.target_start": "Arrancado desde el disco USB: {what}",
   "jl.kind.target_start": "Arrancado desde un disco USB",
   "uf.start": "Empezar aquí…",
-  "uf.title_start": "Arrancar {name} aquí desde el disco USB, estado del {when}"
+  "uf.title_start": "Arrancar {name} aquí desde el disco USB, estado del {when}",
+  "errors.restore_files_start_link": "El paquete de {name} en {disk} contiene un enlace ({path}) — configurándolo a través de él leería o escribiría en otro lugar de este servidor, así que no. Sus carpetas se pueden igualmente explorar y traer una a una.",
+  "errors.restore_files_start_disk_twice": "VM {name}: sus discos {disks} están en el mismo lugar de su recurso compartido — aquí serían un solo archivo ({path}), y el disco USB solo contiene uno. No la configuro; sus carpetas se pueden igualmente traer una a una.",
+  "sn.usb_start_vm_gone": "No definida: el disco {disk} de la VM {name} no llegó entero aquí — la configuración está en {path}.",
+  "sn.package_link": "Detenido: {path} en el paquete es un enlace — a través de él leería o escribiría en otro lugar de este servidor, así que no lo uso."
 }

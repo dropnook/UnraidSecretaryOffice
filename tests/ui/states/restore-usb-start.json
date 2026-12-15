@@ -1160,5 +1160,308 @@
   "fill": null,
   "continue_of": null,
   "continued": null
+ },
+ "link": {
+  "kind": "target_start",
+  "what": "stk ← USB Wohnzimmer",
+  "target": {
+   "usb": "5e1f00d5",
+   "unit": "Apps/stk",
+   "state": "2026-11-03_0300",
+   "wake": false,
+   "target": "5e1f00d5",
+   "target_name": "USB Wohnzimmer",
+   "app": "stk",
+   "name": "stk"
+  },
+  "method": "folder",
+  "steps": [],
+  "blockers": [
+   {
+    "key": "restore_files_start_link",
+    "params": {
+     "name": "stk",
+     "disk": "USB Wohnzimmer",
+     "path": "UnraidSecretaryOffice/backup/apps/stk/compose"
+    }
+   }
+  ],
+  "notes": [
+   {
+    "key": "note.usb_from",
+    "params": {
+     "name": "USB Wohnzimmer",
+     "when": 1793671200
+    }
+   },
+   {
+    "key": "note.usb_plain",
+    "params": []
+   }
+  ],
+  "after": [],
+  "aside": [],
+  "stops": [],
+  "downtime": null,
+  "sizes": null,
+  "options": {
+   "kind": "app",
+   "asleep": [],
+   "woken": [],
+   "parts": [],
+   "disks": [],
+   "templates": []
+  },
+  "putback_pre": [],
+  "putback_post": [],
+  "putback_of": null,
+  "continue_of": null,
+  "moment": {
+   "id": "usb:5e1f00d5:Apps/stk:2026-11-03_0300",
+   "name": "2026-11-03_0300",
+   "time": 1793671200,
+   "ours": false,
+   "kopia": true,
+   "aside": null,
+   "partner": null,
+   "usb": {
+    "target": "5e1f00d5",
+    "name": "USB Wohnzimmer",
+    "unit": "Apps/stk",
+    "state": "2026-11-03_0300",
+    "seq": 1
+   },
+   "parts": []
+  },
+  "stamp": "20261215-153000",
+  "token": "67714b3e4450400a7778181a632cd0cd0a09fa6a"
+ },
+ "dup": {
+  "kind": "target_start",
+  "what": "dup ← USB Wohnzimmer",
+  "target": {
+   "usb": "5e1f00d5",
+   "unit": "VMs/dup",
+   "state": "2026-11-03_0300",
+   "wake": false,
+   "target": "5e1f00d5",
+   "target_name": "USB Wohnzimmer",
+   "vm": "dup",
+   "name": "dup",
+   "package": "/mnt/user/UnraidSecretaryOffice/restore/5e1f00d5-start-20261215-156000/dup",
+   "one": {
+    "kind": "vm",
+    "name": "dup",
+    "to": "/mnt/user/domains/dup"
+   }
+  },
+  "method": "folder",
+  "steps": [
+   {
+    "do": "files_open",
+    "target": "5e1f00d5",
+    "target_name": "USB Wohnzimmer",
+    "states": [
+     {
+      "unit": "VMs/dup",
+      "state": "2026-11-03_0300",
+      "seq": 1
+     }
+    ]
+   },
+   {
+    "do": "copy",
+    "from": "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300/UnraidSecretaryOffice/backup/vms/dup",
+    "sources": [
+     "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300/UnraidSecretaryOffice/backup/vms/dup"
+    ],
+    "to": "/mnt/user/UnraidSecretaryOffice/restore/5e1f00d5-start-20261215-156000/dup/.uso-backup",
+    "dataset": null,
+    "tops": [
+     "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300"
+    ],
+    "within": "/mnt/user/UnraidSecretaryOffice",
+    "foreign": true,
+    "target": "5e1f00d5"
+   },
+   {
+    "do": "copy",
+    "from": "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300/domains/dup",
+    "sources": [
+     "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300/domains/dup"
+    ],
+    "to": "/mnt/user/domains/dup",
+    "dataset": null,
+    "into_empty": true,
+    "replaces": true,
+    "putback_to": "/mnt/user/domains/dup.putback-{T}",
+    "tops": [
+     "/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/dup/2026-11-03_0300"
+    ],
+    "within": "/mnt/user/domains",
+    "foreign": true,
+    "target": "5e1f00d5"
+   },
+   {
+    "do": "files_start",
+    "kind": "vm",
+    "name": "dup",
+    "to": "/mnt/user/UnraidSecretaryOffice/restore/5e1f00d5-start-20261215-156000/dup",
+    "libvirt": "/etc/libvirt",
+    "templates": "/boot/config/plugins/dockerMan/templates-user",
+    "define": true,
+    "define_why": null,
+    "define_disk": "",
+    "map": {
+     "/mnt/user/domains/dup/vdisk1.img": "/mnt/user/domains/dup/vdisk1.img",
+     "/mnt/disk1/domains/dup/vdisk1.img": "/mnt/user/domains/dup/vdisk1.img"
+    },
+    "sizes": {
+     "/mnt/user/domains/dup/vdisk1.img": 4096
+    }
+   },
+   {
+    "do": "files_close",
+    "target": "5e1f00d5",
+    "target_name": "USB Wohnzimmer"
+   }
+  ],
+  "blockers": [
+   {
+    "key": "restore_files_start_disk_twice",
+    "params": {
+     "name": "dup",
+     "path": "/mnt/user/domains/dup/vdisk1.img",
+     "disks": "/mnt/user/domains/dup/vdisk1.img, /mnt/disk1/domains/dup/vdisk1.img"
+    }
+   }
+  ],
+  "notes": [
+   {
+    "key": "note.usb_from",
+    "params": {
+     "name": "USB Wohnzimmer",
+     "when": 1793671200
+    }
+   },
+   {
+    "key": "note.usb_plain",
+    "params": []
+   },
+   {
+    "key": "note.usb_start_map",
+    "params": {
+     "n": 2,
+     "names": "/mnt/user/domains/dup/vdisk1.img → /mnt/user/domains/dup/vdisk1.img, /mnt/disk1/domains/dup/vdisk1.img → /mnt/user/domains/dup/vdisk1.img"
+    }
+   },
+   {
+    "key": "note.usb_start",
+    "params": {
+     "name": "dup",
+     "path": "/mnt/user/UnraidSecretaryOffice/restore/5e1f00d5-start-20261215-156000/dup/.uso-backup",
+     "n": 1
+    }
+   },
+   {
+    "key": "note.usb_start_foreign",
+    "params": {
+     "name": "USB Wohnzimmer"
+    },
+    "warn": true
+   }
+  ],
+  "after": [
+   {
+    "key": "after.usb_start_vm",
+    "params": {
+     "name": "dup"
+    }
+   },
+   {
+    "key": "after.usb_start_package",
+    "params": {
+     "path": "/mnt/user/UnraidSecretaryOffice/restore/5e1f00d5-start-20261215-156000/dup/.uso-backup"
+    }
+   }
+  ],
+  "aside": [
+   {
+    "what": "started",
+    "from": "USB Wohnzimmer: domains/dup",
+    "to": "/mnt/user/domains/dup"
+   }
+  ],
+  "stops": [],
+  "downtime": 0,
+  "sizes": {
+   "need": 12288,
+   "free": 102400000000,
+   "measuring": false,
+   "what": "files"
+  },
+  "options": {
+   "kind": "vm",
+   "asleep": [],
+   "woken": [],
+   "parts": [
+    {
+     "part": "domains/dup",
+     "to": "/mnt/user/domains/dup",
+     "here": "comes",
+     "bytes": 4096
+    }
+   ],
+   "disks": [
+    {
+     "device": "disk",
+     "from": "/mnt/user/domains/dup/vdisk1.img",
+     "to": "/mnt/user/domains/dup/vdisk1.img",
+     "here": "comes"
+    },
+    {
+     "device": "disk",
+     "from": "/mnt/disk1/domains/dup/vdisk1.img",
+     "to": "/mnt/user/domains/dup/vdisk1.img",
+     "here": "comes"
+    }
+   ],
+   "templates": [],
+   "space": [
+    {
+     "share": "UnraidSecretaryOffice",
+     "need": 8192,
+     "free": 102400000000
+    },
+    {
+     "share": "domains",
+     "need": 4096,
+     "free": 102400000000
+    }
+   ]
+  },
+  "putback_pre": [],
+  "putback_post": [],
+  "putback_of": null,
+  "continue_of": null,
+  "moment": {
+   "id": "usb:5e1f00d5:VMs/dup:2026-11-03_0300",
+   "name": "2026-11-03_0300",
+   "time": 1793671200,
+   "ours": false,
+   "kopia": true,
+   "aside": null,
+   "partner": null,
+   "usb": {
+    "target": "5e1f00d5",
+    "name": "USB Wohnzimmer",
+    "unit": "VMs/dup",
+    "state": "2026-11-03_0300",
+    "seq": 1
+   },
+   "parts": []
+  },
+  "stamp": "20261215-156000",
+  "token": "a507e546b4f3971058bc4137baf1b7bd963fe553"
  }
 }

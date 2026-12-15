@@ -2522,6 +2522,41 @@ function rspXmlForeign(string $xml, string $name, array $roots): array
 }
 
 /** A small file of the copy into its place - only where nothing is: through a new file beside and a rename */
+/**
+ * The first link at or below $path (review F5b: a package from a USB disk or a partner may hold one - read or written through, it reaches
+ * somewhere else on this server), never followed; null: none. Past $max entries it stops and names $path itself: more than a package holds.
+ */
+function rspHasLink(string $path, int $max = 200000): ?string
+{
+    clearstatcache();
+    $todo = [$path];
+    $n = 0;
+    while ($todo !== []) {
+        $p = array_pop($todo);
+        $st = @lstat($p);
+        if ($st === false) {
+            continue;
+        }
+        $type = $st['mode'] & 0170000;
+        if ($type === 0120000) {
+            return $p;
+        }
+        if ($type !== 0040000) {
+            continue;
+        }
+        foreach (@scandir($p) ?: [] as $e) {
+            if ($e === '.' || $e === '..') {
+                continue;
+            }
+            if (++$n > $max) {
+                return $path;
+            }
+            $todo[] = "$p/$e";
+        }
+    }
+    return null;
+}
+
 function rspPutFile(string $from, string $to): bool
 {
     clearstatcache();
@@ -2616,6 +2651,10 @@ function rspStartVm(array &$j, int $i, array $m, string $folder, string $lv, ?ar
     $tpm = 'none';
     if ($pkg['tpm']) {
         $to = "$lv/qemu/swtpm/tpm-states/{$pkg['uuid']}";
+        // review F5b: a TPM state that is (or holds) a link would make swtpm write wherever it points - refused, nothing defined
+        if (($link = rspHasLink("$dir/tpm/{$pkg['uuid']}")) !== null) {
+            return ['state' => 'failed', 'note' => 'package_link', 'params' => ['path' => $link], 'name' => $name];
+        }
         if (file_exists($to) || is_link($to)) {
             $tpm = 'kept';
         } elseif (!rsMkdirs(dirname($to)) || rsRun($j, ['cp', '-a', "$dir/tpm/{$pkg['uuid']}", $to], 120)[0] !== 0) {
@@ -2662,7 +2701,7 @@ function rspStartApp(array $m, string $folder, string $templates, bool $place, a
     $dumps = array_values(array_map(fn ($d) => "$dir/db/" . basename($d), array_filter(glob("$dir/db/*") ?: [], 'is_file')));
     $stack = ($m['type'] ?? '') === 'compose' && $place ? rspStartStack($m, $dir, $undo) : null;
     if (($stack['state'] ?? '') === 'failed') {
-        return ['state' => 'failed', 'note' => 'copy_failed', 'params' => ['path' => $stack['path']], 'name' => $name];
+        return ['state' => 'failed', 'note' => $stack['note'] ?? 'copy_failed', 'params' => ['path' => $stack['path']], 'name' => $name];
     }
     return ['state' => 'ok', 'name' => $name, 'templates' => $put, 'skipped' => $skipped, 'dumps' => $dumps, 'stack' => $stack];
 }
@@ -2752,6 +2791,10 @@ function rspStartStack(array $m, string $dir, array &$undo): array
     $c = is_array($m['compose'] ?? null) ? $m['compose'] : [];
     $name = rsStr($c['project'] ?? $m['name'] ?? '');
     $folder = rsStr($c['manager_dir'] ?? '') ?: $name;
+    // review F5b: compose/ as a link, or a link in it - fitted or copied through it, a folder of this server would be written or read: refused
+    if (($link = rspHasLink("$dir/compose")) !== null) {
+        return ['state' => 'failed', 'note' => 'package_link', 'path' => $link, 'name' => $name];
+    }
     if (!is_dir("$dir/compose") || !preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/D', $folder)) {
         return ['state' => 'no_files', 'name' => $name];
     }
@@ -2815,7 +2858,7 @@ function rspStackLater(string $id, string $name): array
             $undo = [];
             $r = rspStartStack($m, $dir, $undo);
             if (($r['state'] ?? '') === 'failed') {
-                throw new Problem('restore_file_gone', ['path' => (string) ($r['path'] ?? '')]);
+                throw new Problem(($r['note'] ?? '') === 'package_link' ? 'restore_file_odd' : 'restore_file_gone', ['path' => (string) ($r['path'] ?? '')]);
             }
             $j['steps'][$i]['params']['stacks'][$k] = $r + ['later' => time()];
             $j['steps'][$i]['undo'] = array_merge((array) ($j['steps'][$i]['undo'] ?? []), $undo);

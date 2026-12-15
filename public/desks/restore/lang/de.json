@@ -1910,7 +1910,7 @@
   "note.usb_start_vm_service_off": "VM {name} wird nicht definiert: der VM-Dienst ist aus. Die Disks kommen; ihre Konfiguration bleibt in {path} — richte die VM ein, sobald der Dienst läuft.",
   "note.usb_start_map": "Die Disk-Pfade der VM, jeder nach dem Ordner, in dem die Disk auf der USB-Disk liegt ({n}): {names}.",
   "note.usb_start_vm_kept": "VM {name}: UEFI-Variablen oder ein TPM-Stand von ihr sind schon hier — sie bleiben, und die VM nutzt sie.",
-  "note.usb_start_mapped": "Pfade an diesen Server angepasst ({n}) — der Pool ist nicht hier, der Share schon: {names}. Die Originale bleiben daneben als *.original.",
+  "note.usb_start_mapped": "Pfade an diesen Server angepasst ({n}) — der Pool ist nicht hier, oder der Share liegt hier nicht darauf; der Share ist hier: {names}. Die Originale bleiben daneben als *.original.",
   "note.usb_start_missing": "Nicht hier ({n}): {paths} — so findet die App sie nicht. Leg den Share an oder korrigiere den Pfad, bevor du sie startest.",
   "note.usb_start_template_there": "Ein Template mit diesem Namen ist schon hier ({names}) — es bleibt, wie es ist; das der Kopie wartet im Paket.",
   "note.usb_start_no_manager": "Stack {name}: Hier fehlt der Compose Manager — seine angepassten Dateien warten im Paket. Sobald er installiert ist: «Stack jetzt anlegen» unter «Zurückgeholt».",
@@ -1932,5 +1932,9 @@
   "jk.target_start": "Von der USB-Disk gestartet: {what}",
   "jl.kind.target_start": "Von einer USB-Disk gestartet",
   "uf.start": "Hier starten…",
-  "uf.title_start": "{name} hier starten von der USB-Disk, Stand vom {when}"
+  "uf.title_start": "{name} hier starten von der USB-Disk, Stand vom {when}",
+  "errors.restore_files_start_link": "Das Paket von {name} auf {disk} enthält einen Link ({path}) — darüber eingerichtet, würde ich anderswo auf diesem Server lesen oder schreiben, darum nicht. Seine Ordner kannst du trotzdem durchsuchen und einzeln holen.",
+  "errors.restore_files_start_disk_twice": "VM {name}: ihre Disks {disks} liegen in ihrem Share am selben Ort — hier wären sie eine Datei ({path}), und auf der USB-Disk liegt nur eine davon. Ich richte sie nicht ein; ihre Ordner kannst du trotzdem einzeln holen.",
+  "sn.usb_start_vm_gone": "Nicht definiert: die Disk {disk} der VM {name} ist hier nicht ganz angekommen — die Konfiguration liegt in {path}.",
+  "sn.package_link": "Angehalten: {path} im Paket ist ein Link — darüber würde ich anderswo auf diesem Server lesen oder schreiben, darum nehme ich es nicht."
 }

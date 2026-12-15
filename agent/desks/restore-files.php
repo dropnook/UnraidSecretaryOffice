@@ -1639,6 +1639,11 @@ function rsfPlanStart(array $r, string $stamp): array
         $plan['blockers'][] = ['key' => 'restore_files_start_no_package', 'params' => ['name' => $pf, 'disk' => (string) $k['name']]];
         return $plan;
     }
+    // review F5b: a link anywhere in its package (compose/, tpm/<uuid>, …) - set up through it, a folder of this server would be read or written
+    if ($read['link'] !== null) {
+        $plan['blockers'][] = ['key' => 'restore_files_start_link', 'params' => ['name' => $pf, 'disk' => (string) $k['name'], 'path' => $read['link']]];
+        return $plan;
+    }
     // sizes as every plan from such a disk measures them (rsfSizeOf(): walked within its limits, else the state's whole size)
     $read['package']['bytes'] = (int) (rsfSizeOf("$top/$pkgPart")['bytes'] ?? $rec['bytes']);
     foreach ($read['parts'] as $part => $x) {
@@ -1725,14 +1730,15 @@ function rsfPlanStart(array $r, string $stamp): array
  * Its package and folders in a state, looked at on the disk (inside rsfRead(): a disk that falls silent is given up): the
  * package's manifest (exactly a plain file, its kind), an app's templates, a stack's compose files, its dumps, a VM's XML -
  * each a plain file of at most 1 MiB (the XML 4 MiB), never through a link -, and per folder whether it is a real folder
- * there and how much it holds. `package` null: not a package of this kind.
+ * there and how much it holds. `package` null: not a package of this kind. `link`: the first link in the package (its part's path), `sizes`: each
+ * disk file's size there (what must arrive).
  *
  * @param list<string> $parts
- * @return array{package: ?array, parts: array<string, array{dir: bool, bytes: ?int}>, files: array<string, bool>}
+ * @return array{package: ?array, parts: array<string, array{dir: bool, bytes: ?int}>, files: array<string, bool>, sizes: array<string, ?int>, link: ?string}
  */
 function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind): array
 {
-    $out = ['package' => null, 'parts' => [], 'files' => []];
+    $out = ['package' => null, 'parts' => [], 'files' => [], 'sizes' => [], 'link' => null];
     $st = @lstat($top);
     if ($st === false) {
         return $out;
@@ -1773,6 +1779,8 @@ function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind):
     $xmlName = rsStr($m['xml'] ?? '');
     $xml = $kind === 'vm' && $xmlName !== '' && !str_contains($xmlName, '/') ? $file($xmlName, 4 << 20) : null;
     $out['package'] = ['manifest' => $m, 'templates' => $templates, 'compose' => $compose, 'dumps' => $dumps, 'xml' => $xml, 'bytes' => 0];
+    $link = rspHasLink($pkg);
+    $out['link'] = $link === null ? null : $pkgPart . substr($link, strlen($pkg));
     // a VM's disks: which of the files its XML names lie in the state (a plain file, no link on the way)
     foreach ($xml !== null ? rsfXmlDisks($xml) : [] as $d) {
         $rel = rsfDiskRel($d['path']);
@@ -1781,6 +1789,7 @@ function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind):
             clearstatcache(true, $f);
             $l = @lstat($f);
             $out['files'][$rel] = !rsLinkBelow($top, dirname($f)) && $l !== false && ($l['mode'] & 0170000) === 0100000 && (int) $l['dev'] === $dev;
+            $out['sizes'][$rel] = $out['files'][$rel] ? (int) $l['size'] : null;
         }
     }
     return $out;
@@ -1833,7 +1842,7 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
         $plan['blockers'][] = ['key' => 'restore_partner_one_vm_defined', 'params' => ['name' => $name]];
     }
     $missed = array_column($rec['missed'], 'dir', 'path');
-    $map = [];
+    $map = $sizes = [];
     $why = null;
     $disks = [];
     foreach ($xml === null ? [] : rsfXmlDisks($xml) as $d) {
@@ -1859,10 +1868,19 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
         } else {
             $row['to'] = "$user/$rel";
             $map[$d['path']] = $row['to'];
+            $sizes[$row['to']] = $read['sizes'][$rel] ?? null;
         }
         $disks[] = $row;
     }
     $plan['options']['disks'] = $disks;
+    // review F5b: two disks at one path in their share (/mnt/user/x and /mnt/disk1/x on the old server) - here one file; the USB disk holds only
+    // the one its share showed. Never one file for two disks
+    foreach (array_count_values($map) as $to => $n) {
+        if ($n > 1) {
+            $plan['blockers'][] = ['key' => 'restore_files_start_disk_twice', 'params' => ['name' => $name, 'path' => (string) $to,
+                'disks' => implode(', ', array_keys(array_filter($map, fn ($x) => $x === $to)))]];
+        }
+    }
     $notes = [];
     if ($xml === null) {
         $why = ['start_no_package', ''];
@@ -1893,7 +1911,7 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
     if ($kept || ($pkg['uuid'] !== '' && file_exists("$lv/qemu/swtpm/tpm-states/{$pkg['uuid']}"))) {
         $plan['notes'][] = ['key' => 'note.usb_start_vm_kept', 'params' => ['name' => $name], 'warn' => true];
     }
-    $start += ['define' => $why === null, 'define_why' => $why[0] ?? null, 'define_disk' => $why[1] ?? '', 'map' => $map];
+    $start += ['define' => $why === null, 'define_why' => $why[0] ?? null, 'define_disk' => $why[1] ?? '', 'map' => $map, 'sizes' => $sizes];
     $plan['after'][] = $why === null ? ['key' => 'after.usb_start_vm', 'params' => ['name' => $name]]
         : ['key' => 'after.usb_start_vm_by_hand', 'params' => ['name' => $name, 'path' => $pkgShown]];
 }
@@ -1910,12 +1928,12 @@ function rsfStartAppPlan(array &$plan, array $read, array $dests, array $ctx): v
 {
     $pk = $read['package'];
     $name = (string) $plan['target']['name'];
-    [$poolHere, $shareHere] = rsfHere($ctx['shares_ini'] ?? null);
+    [$poolHere, $shareHere, $onPool] = rsfHere($ctx['shares_ini'] ?? null, $ctx['mnt'] ?? null);
     $pathHere = fn (string $x): bool => file_exists($x) || (bool) array_filter($dests, fn ($d) => under($x, $d) || $x === $d);
     $tpl = rspTemplates();
     $mapped = $missing = $there = [];
     foreach ($pk['templates'] as $f => $text) {
-        [, $mp, $ms] = rsfFitText((string) $text, $poolHere, $shareHere);
+        [, $mp, $ms] = rsfFitText((string) $text, $poolHere, $shareHere, $onPool);
         clearstatcache(true, "$tpl/$f");
         $here = file_exists("$tpl/$f") || is_link("$tpl/$f");
         $plan['options']['templates'][] = ['file' => (string) $f, 'mapped' => $mp, 'missing' => $ms, 'there' => $here];
@@ -1926,9 +1944,10 @@ function rsfStartAppPlan(array &$plan, array $read, array $dests, array $ctx): v
         }
     }
     foreach ($pk['compose'] as $text) {
-        [, $mp, $ms] = rspFitCompose((string) $text, $poolHere, $shareHere, $pathHere);
-        array_push($mapped, ...array_map(fn ($x) => "{$x[0]} → {$x[1]}", $mp));
-        array_push($missing, ...$ms);
+        [$out, $mp, $ms] = rsfFitPool((string) $text, $poolHere, $shareHere, $onPool);
+        [, $mp2, $ms2] = rspFitCompose($out, $poolHere, $shareHere, $pathHere);
+        array_push($mapped, ...array_map(fn ($x) => "{$x[0]} → {$x[1]}", [...$mp, ...$mp2]));
+        array_push($missing, ...$ms, ...$ms2);
     }
     $mapped = array_values(array_unique($mapped));
     $missing = array_values(array_unique($missing));
@@ -1960,23 +1979,55 @@ function rsfStartAppPlan(array &$plan, array $read, array $dests, array $ctx): v
 
 /**
  * Whether a pool and a share are here - as rspStartStack() asks it ($GLOBALS['rs']['pool_here'] for the tests; $shares: the
- * plan's list of shares, else Unraid's now): [poolHere, shareHere]
+ * plan's list of shares, else Unraid's now) - and whether a share lies on a pool here ($mnt: where pools and disks are mounted):
+ * [poolHere, shareHere, onPool(pool, share)]
  */
-function rsfHere(?array $shares = null): array
+function rsfHere(?array $shares = null, ?string $mnt = null): array
 {
     $poolHere = $GLOBALS['rs']['pool_here'] ?? fn (string $p): bool => is_dir("/mnt/$p");
     $shares ??= rspSharesHere();
-    return [$poolHere, fn (string $sh): bool => is_array($shares) ? isset($shares[$sh]) : is_dir("/mnt/user/$sh")];
+    $mnt = rtrim($mnt ?? (string) ($GLOBALS['rs']['ctx']['mnt'] ?? '/mnt'), '/');
+    return [$poolHere, fn (string $sh): bool => is_array($shares) ? isset($shares[$sh]) : is_dir("/mnt/user/$sh"),
+            fn (string $pool, string $sh): bool => is_dir("$mnt/$pool/$sh") && !is_link("$mnt/$pool/$sh")];
+}
+
+/**
+ * Review F5b (4): /mnt/<pool>/<share>/… on a pool that IS here, where that share does not lie on it here - the folder comes to the share
+ * (wherever Unraid keeps it), so that path would be an empty folder: fitted to /mnt/user/<share>/… like a missing pool when the share is
+ * here, else named. A pool that isn't here is rspFitCompose()'s. [text, mapped [[from, to]], missing [path]]
+ */
+function rsfFitPool(string $text, callable $poolHere, callable $shareHere, callable $onPool): array
+{
+    $mapped = $missing = [];
+    $out = preg_replace_callback('#/mnt/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.@ -]*[A-Za-z0-9_.@-])#', function (array $m) use ($poolHere, $shareHere, $onPool, &$mapped, &$missing): string {
+        [$all, $pool, $share] = $m;
+        if (in_array($pool, ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true) || !$poolHere($pool) || $onPool($pool, $share)) {
+            return $all;
+        }
+        if ($shareHere($share)) {
+            $mapped["/mnt/$pool/$share"] = "/mnt/user/$share";
+            return "/mnt/user/$share";
+        }
+        $missing[$all] = true;
+        return $all;
+    }, $text);
+    return [(string) $out, array_map(fn ($f, $t) => [$f, $t], array_keys($mapped), $mapped), array_keys($missing)];
 }
 
 /**
  * A template's text fitted like a compose file (rspFitCompose(): /mnt/<pool>/<share> on a pool that isn't here → /mnt/user/<share>
- * when the share is here, else named), and every /mnt/user/<share> of a share that isn't here named: Docker would make that
- * folder in RAM and the app would start empty. [text, mapped [[from, to]], missing [path]]
+ * when the share is here, else named; with $onPool also on a pool that is here without that share: rsfFitPool()), and every
+ * /mnt/user/<share> of a share that isn't here named: Docker would make that folder in RAM and the app would start empty.
+ * [text, mapped [[from, to]], missing [path]]
  */
-function rsfFitText(string $text, callable $poolHere, callable $shareHere): array
+function rsfFitText(string $text, callable $poolHere, callable $shareHere, ?callable $onPool = null): array
 {
     [$out, $mapped, $missing] = rspFitCompose($text, $poolHere, $shareHere, fn (string $p): bool => true);
+    if ($onPool !== null) {
+        [$out, $mp, $ms] = rsfFitPool($out, $poolHere, $shareHere, $onPool);
+        array_push($mapped, ...$mp);
+        array_push($missing, ...$ms);
+    }
     preg_match_all('#/mnt/user0?/([A-Za-z0-9_.@ -]*[A-Za-z0-9_.@-])#', $out, $mm);
     foreach (array_unique($mm[1]) as $sh) {
         if (!$shareHere($sh)) {
@@ -2079,6 +2130,10 @@ function rsfDoStart(array &$j, int $i): array
     if (!is_array($m) || ($m['kind'] ?? '') !== ($s['kind'] ?? '')) {
         return ['state' => 'warning', 'note' => 'start_no_package', 'params' => ['path' => $folder]];
     }
+    // review F5b: the package as it arrived holds no link (the plan looked on the USB disk; this is what came)
+    if (($link = rspHasLink($dir)) !== null) {
+        return rsFail('package_link', ['path' => $link]);
+    }
     $undo = [];
     if (($s['kind'] ?? '') === 'vm') {
         if (empty($s['define'])) {
@@ -2087,6 +2142,23 @@ function rsfDoStart(array &$j, int $i): array
         }
         $states = array_key_exists('vm_states', $GLOBALS['rs'] ?? []) ? $GLOBALS['rs']['vm_states'] : rsVmStates();
         $map = array_filter((array) ($s['map'] ?? []), fn ($v, $k) => is_string($k) && is_string($v), ARRAY_FILTER_USE_BOTH);
+        // review F5b (1): defined only when every disk arrived whole - each new path a plain file (no link) of the size it has on the USB
+        // disk, each its own file. A copy that could not read one only warns; libvirt must never get a disk that isn't there
+        $sizes = (array) ($s['sizes'] ?? []);
+        $folders = array_values(array_filter(array_map(fn ($x) => ($x['do'] ?? '') === 'copy' && !empty($x['into_empty']) ? (string) $x['to'] : '', $j['steps'])));
+        $gone = count(array_unique($map)) !== count($map) ? (string) array_key_last($map) : null;
+        foreach ($map as $to) {
+            clearstatcache();
+            $l = @lstat($to);
+            $in = array_values(array_filter($folders, fn ($f) => under($to, $f)))[0] ?? null;      // the folder it came with, no link on its way there
+            if ($gone === null && ($l === false || ($l['mode'] & 0170000) !== 0100000 || $in === null || is_link($in) || rsLinkOnWay($to, $in) !== null
+                    || (isset($sizes[$to]) && (int) $l['size'] !== (int) $sizes[$to]))) {
+                $gone = $to;
+            }
+        }
+        if ($gone !== null) {
+            return ['state' => 'warning', 'note' => 'usb_start_vm_gone', 'params' => ['name' => $name, 'path' => $dir, 'disk' => $gone]];
+        }
         $r = rspStartVm($j, $i, $m, $folder, (string) ($s['libvirt'] ?? rspLibvirt()), $states, $undo, $map);
         if ($r['state'] === 'failed') {
             return rsFail($r['note'], $r['params'], (string) ($r['detail'] ?? '')) + ['undo' => $undo];
@@ -2096,9 +2168,12 @@ function rsfDoStart(array &$j, int $i): array
         }
         return ['state' => 'ok', 'undo' => $undo, 'note' => 'start_vm', 'params' => array_diff_key($r, ['state' => 1])];
     }
-    [$poolHere, $shareHere] = rsfHere();
-    $fit = rsfFitTemplates($dir, $poolHere, $shareHere);
-    if ($fit === null) {
+    [$poolHere, $shareHere, $onPool] = rsfHere();
+    $fit = rsfFitTemplates($dir, $poolHere, $shareHere, $onPool);
+    // a stack's compose files: a pool that is here without the share fitted first (rspStartStack() then fits a pool that isn't here)
+    $fitC = is_dir("$dir/compose") && !is_link("$dir/compose") ? rsfFitFiles("$dir/compose", '/^[A-Za-z0-9_.-]+(\.ya?ml)$|^\.env$/D',
+        fn (string $t): array => rsfFitPool($t, $poolHere, $shareHere, $onPool)) : ['mapped' => [], 'missing' => []];
+    if ($fit === null || $fitC === null) {
         return rsFail('copy_failed', ['path' => $dir]);
     }
     $r = rspStartApp($m, $folder, (string) ($s['templates'] ?? rspTemplates()), true, $undo);
@@ -2109,10 +2184,11 @@ function rsfDoStart(array &$j, int $i): array
     $app = $r['name'] . ($r['templates'] ? ' (template put)' : ($r['skipped'] ? ' (template left as it is)' : ($r['stack'] ? ' (a Compose stack)' : ' (no template)')))
         . ($r['dumps'] ? ' · dumps: ' . implode(', ', array_map('basename', $r['dumps'])) : '');
     $trouble = array_filter($stacks, fn ($k) => in_array($k['state'], ['no_manager', 'no_manager_cli', 'exists'], true) || !empty($k['missing']))
-        || $fit['missing'] || $r['skipped'];
+        || $fit['missing'] || $fitC['missing'] || $r['skipped'];
     return ['state' => $trouble ? 'warning' : 'ok', 'undo' => $undo, 'note' => 'start_share_found',
             'params' => ['stacks' => $stacks, 'n_vms' => 0, 'vms' => ['–'], 'refused' => ['–'], 'n_apps' => 1, 'apps' => [$app], 'dumps' => $r['dumps'], 'path' => $folder,
-                         'fitted' => $fit['mapped'], 'missing' => $fit['missing']]];
+                         'fitted' => array_values(array_unique([...$fit['mapped'], ...$fitC['mapped']], SORT_REGULAR)),
+                         'missing' => array_values(array_unique([...$fit['missing'], ...$fitC['missing']]))]];
 }
 
 /**
@@ -2122,17 +2198,29 @@ function rsfDoStart(array &$j, int $i): array
  *
  * @return array{mapped: list<array{0: string, 1: string}>, missing: list<string>}|null
  */
-function rsfFitTemplates(string $dir, callable $poolHere, callable $shareHere): ?array
+function rsfFitTemplates(string $dir, callable $poolHere, callable $shareHere, ?callable $onPool = null): ?array
+{
+    return rsfFitFiles($dir, '/^my-[A-Za-z0-9_.-]+\.xml$/D', fn (string $t): array => rsfFitText($t, $poolHere, $shareHere, $onPool));
+}
+
+/**
+ * Files of $dir whose name matches $re fitted by $fit (text → [text, mapped, missing]): a changed one written anew there (through a new file
+ * and a rename, never through a link), its original beside it as <file>.original (never over one there). {mapped, missing}; null when a
+ * file couldn't be written.
+ *
+ * @return array{mapped: list<array{0: string, 1: string}>, missing: list<string>}|null
+ */
+function rsfFitFiles(string $dir, string $re, callable $fit): ?array
 {
     $mapped = $missing = [];
-    foreach (glob("$dir/my-*.xml") ?: [] as $f) {
+    foreach (glob("$dir/{,.}*", GLOB_BRACE) ?: [] as $f) {
         $b = basename($f);
         clearstatcache(true, $f);
-        if (!preg_match('/^my-[A-Za-z0-9_.-]+\.xml$/D', $b) || !is_file($f) || is_link($f)) {
+        if (!preg_match($re, $b) || !is_file($f) || is_link($f)) {
             continue;
         }
         $text = (string) @file_get_contents($f, false, null, 0, RSF_RECORD_MAX);
-        [$out, $mp, $ms] = rsfFitText($text, $poolHere, $shareHere);
+        [$out, $mp, $ms] = $fit($text);
         array_push($mapped, ...$mp);
         array_push($missing, ...$ms);
         if ($out === $text) {

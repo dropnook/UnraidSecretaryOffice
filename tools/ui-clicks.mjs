@@ -3031,7 +3031,7 @@ async function usbFiles(browser) {
     options: { whole: true, fill: true, nothing_live: true, entries: null, asleep: [], woken: [], parts: ['cache'], share: share.name, moments: [{ ...moment, bases: ['kopia'], holds: ['kopia'] }] } } });
   // F5 «Start here…» of an app or a VM (kind target_start): the agent's own plans, as testUsbFilesStart made them on Tower (tests/ui/states/restore-usb-start.json)
   const starts = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore-usb-start.json'), 'utf8'));
-  const startOf = (unit) => ({ 'VMs/odd': 'odd', 'Apps/stk': 'stk' }[unit] || (String(unit || '').startsWith('VMs/') ? 'vm' : 'app'));
+  const startOf = (unit) => ({ 'VMs/odd': 'odd', 'VMs/dup': 'dup', 'Apps/stk': 'stk' }[unit] || (String(unit || '').startsWith('VMs/') ? 'vm' : 'app'));
   const startPreview = (d) => ({ ok: true, preview: starts[startOf(((d && d.data) || d || {}).unit)] });
   // USO_USB_SHOTS=<folder>: pictures in German, 1280 and 375 (the row, the states, a state browsed, a share's plan from it, connect, take over, the move page, Mr. Backupsy's row) - no checks
   if (process.env.USO_USB_SHOTS) {
@@ -3104,13 +3104,13 @@ async function usbFiles(browser) {
       await shot('backup-meant');
       // F5: «Hier starten…» of a VM, a VM whose disk lies outside its folders, a template, a stack - and the stack's line afterwards
       const unit = (dir, kind, name) => ({ dir, kind, name, place: false, current: true, unfinished: false, unclear: [], parts: [], states: [st('2026-11-03_0300', starts.vm.moment.time, { files: 6, bytes: 140000 })] });
-      const listF5 = { ...list, units: [list.units[0], unit('Apps/stk', 'app', 'stk'), unit('Apps/web', 'app', 'web'), unit('VMs/odd', 'vm', 'odd'), unit('VMs/win', 'vm', 'win')] };
+      const listF5 = { ...list, units: [list.units[0], unit('Apps/stk', 'app', 'stk'), unit('Apps/web', 'app', 'web'), unit('VMs/dup', 'vm', 'dup'), unit('VMs/odd', 'vm', 'odd'), unit('VMs/win', 'vm', 'win')] };
       h.setState('restore', withTargets([row(true)], { files: true }));
       h.setPost('restore.target_states', () => ({ ok: true, target: '5e1f00d5', name: 'USB Wohnzimmer', own: true, present: true, asleep: false, list: listF5 }));
       h.setPost('restore.preview', startPreview);
       await page.goto(`${h.url}#/restore/kopia`, { waitUntil: 'load' });
       await page.waitForFunction(() => /USB Wohnzimmer/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
-      const startOn = async (name, picture) => {
+      const startOn = async (name, picture, said = /zuerst sein Paket/) => {
         await page.keyboard.press('Escape');
         await click('USB Wohnzimmer', 'Stände');
         await page.waitForSelector('#sso-dialog-backdrop:not([hidden]) details.rs-uf-unit', { timeout: 8000 }).catch(() => {});
@@ -3126,7 +3126,7 @@ async function usbFiles(browser) {
           const b = u && [...u.querySelectorAll('.rs-uf-state button')].find((x) => x.textContent === 'Hier starten…');
           if (b) b.click();
         }, name);
-        await dlg(/zuerst sein Paket/);
+        await dlg(said);
         await long(picture);
       };
       await startOn('win', null);
@@ -3135,6 +3135,10 @@ async function usbFiles(browser) {
       await startOn('odd', 'start-vm-by-hand');
       await startOn('web', 'start-app');
       await startOn('stk', 'start-stack');
+      // review F5b: what blocks - two disks that would be one file here; a link in the package (the stack's compose/, as a USB disk could hold it)
+      await startOn('dup', 'start-vm-twice', /am selben Ort/);
+      h.setPost('restore.preview', () => ({ ok: true, preview: starts.link }));
+      await startOn('stk', 'start-link', /enthält einen Link/);
       await page.keyboard.press('Escape');
       h.setPost('restore.preview', null);
       h.setState('restore', { ...withTargets([row(true)], { files: true }), compose_here: true, restores: [starts.stk_row, ...(base.restores || [])] });

@@ -1547,3 +1547,209 @@ function testUsbFilesStart(): void
         $d['stop']();
     }
 }
+
+/**
+ * Review F5b: «Start here…» guards, on a disk the real engine wrote. (1) a vdisk that did not arrive whole - the copy can only warn - is never
+ * defined into a VM: every new path of the map must be a plain file of its size on the USB disk; (2/3) a link anywhere in a package (compose/,
+ * tpm/<uuid>) blocks the plan, and the places that write refuse one too; (4) a template path on a pool that is here, whose share does not lie on
+ * it here, is fitted like a missing pool; (5) two disks that would become one file block the plan
+ */
+function testUsbFilesStartGuards(): void
+{
+    if (($no = usbWriteNeeds('dmsetup', 'xfs_bmap')) !== '') {
+        check("usb files start guards: not run here ($no)", true);
+        return;
+    }
+    $vm = fn (string $name, string $uu, array $paths): string => "<domain type='kvm'><name>$name</name><uuid>$uu</uuid><memory unit='KiB'>262144</memory><vcpu placement='static'>1</vcpu>"
+        . "<os><type arch='x86_64' machine='pc-q35-7.2'>hvm</type></os><devices><emulator>/usr/local/sbin/qemu</emulator>"
+        . implode('', array_map(fn ($p, $k) => "<disk type='file' device='disk'><driver name='qemu' type='raw'/><source file='$p'/><target dev='vd" . chr(97 + $k) . "' bus='virtio'/></disk>", $paths, array_keys($paths)))
+        . '</devices></domain>';
+    $uWin = '0f5a0f5a-1234-4321-abcd-0123456789b1';
+    $uTpm = '0f5a0f5a-1234-4321-abcd-0123456789b2';
+    $set = "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n[vm \"tpm\"]\nkopia = yes\nfolder = domains/tpm\n[vm \"dup\"]\nkopia = yes\nfolder = domains/dup\n"
+        . "[app \"web\"]\nkopia = yes\nfolder = appdata/web\n[app \"stk\"]\nkopia = yes\nfolder = appdata/stk\n";
+    $w = new UsbWrite('f5guard', 300, [], $set);
+    $src = "{$w->t}/src/maple";
+    $put = function (string $rel, string $text) use ($src): void {
+        @mkdir(dirname("$src/$rel"), 0755, true);
+        file_put_contents("$src/$rel", $text);
+    };
+    $pkg = 'UnraidSecretaryOffice/backup';
+    $vmPkg = function (string $name, string $uu, array $paths) use ($put, $pkg, $vm): void {
+        $put("$pkg/vms/$name/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'vm', 'name' => $name, 'xml' => "$name.xml", 'uuid' => $uu, 'host' => 'tower',
+            'files' => [['path' => "$name.xml", 'what' => 'xml']]]));
+        $put("$pkg/vms/$name/$name.xml", $vm($name, $uu, $paths));
+    };
+    // win: its manifest says this host («tower»: a new server named like the old one) - nothing but the map stands between a lost disk and libvirt
+    $put('domains/win/vdisk1.img', random_bytes(262144));
+    $vmPkg('win', $uWin, ['/mnt/user/domains/win/vdisk1.img']);
+    $put('domains/tpm/vdisk1.img', random_bytes(4096));
+    $vmPkg('tpm', $uTpm, ['/mnt/user/domains/tpm/vdisk1.img']);
+    $put('domains/dup/vdisk1.img', random_bytes(4096));
+    $vmPkg('dup', '0f5a0f5a-1234-4321-abcd-0123456789b3', ['/mnt/user/domains/dup/vdisk1.img', '/mnt/disk1/domains/dup/vdisk1.img']);
+    $put('appdata/web/config.txt', 'web config');
+    $put("$pkg/apps/web/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => 'template', 'containers' => [], 'files' => []]));
+    $put("$pkg/apps/web/my-web.xml", '<?xml version="1.0"?><Container version="2"><Name>web</Name><Repository>x/web</Repository>'
+        . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/cache/appdata/web</Config>'
+        . '<Config Name="conf" Target="/conf" Default="" Mode="rw" Type="Path" Display="always">/mnt/hazel/appdata/web/conf</Config>'
+        . '<Config Name="media" Target="/media" Default="" Mode="rw" Type="Path" Display="always">/mnt/cache/media-uso-f5b/web</Config></Container>');
+    $put('appdata/stk/data.txt', 'stack data');
+    $put("$pkg/apps/stk/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'stk', 'type' => 'compose', 'compose' => ['project' => 'stk', 'manager_dir' => 'stk']]));
+    $put("$pkg/apps/stk/compose/compose.yaml", "services:\n  stk:\n    image: x/stk\n");
+    $n1 = $w->night('', [], 'UnraidSecretaryOffice|maple|single domains|maple|single appdata|maple|single');
+    $s1 = $n1['state'];
+    same('usb files start guards: the engine wrote the units', 'ok', $n1['result'], $w->log);
+    $bad = ['cut' => 0, 'bmap' => ''];
+    $d = ufDisk('ufguard', function (string $folder) use ($w, $s1, &$bad): void {
+        $w->disk('cp -a Test/. ' . escapeshellarg($folder) . '/');
+        $out = dirname($folder, 3);
+        @mkdir("$out/victim", 0755, true);
+        @mkdir("$out/victim2", 0755, true);
+        file_put_contents("$out/victim/compose.yaml", "services:\n  other:\n    volumes:\n      - /mnt/fastpool/appdata/other:/data\n");
+        // stk's package: compose/ a link to a folder of this server; tpm's package: tpm/<uuid> a link
+        foreach (glob("$folder/Apps/stk/*/UnraidSecretaryOffice/backup/apps/stk/compose") ?: [] as $c) {
+            exec('rm -rf ' . escapeshellarg($c));
+            symlink("$out/victim", $c);
+        }
+        foreach (glob("$folder/VMs/tpm/*/UnraidSecretaryOffice/backup/vms/tpm") ?: [] as $c) {
+            @mkdir("$c/tpm", 0755);
+            symlink("$out/victim2", "$c/tpm/0f5a0f5a-1234-4321-abcd-0123456789b2");
+        }
+        // where win's vdisk1.img lies on the device: 8 sectors in its middle become unreadable later
+        $f = "$folder/VMs/win/$s1/domains/win/vdisk1.img";
+        exec('sync -f ' . escapeshellarg($folder) . ' && xfs_bmap ' . escapeshellarg($f), $o);
+        if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', implode("\n", $o), $m)) {
+            $bad['cut'] = intdiv((int) $m[1] + intdiv((int) $m[2] - (int) $m[1], 2), 8) * 8;
+        }
+        $bad['bmap'] = implode(' | ', $o);
+    });
+    $w->close('usb files start guards: the engine\'s disk');
+    $tmp = $d['tmp'];
+    $user = $d['w']['ctx']['user'];
+    $lv = "$tmp/libvirt";
+    $tpls = "$tmp/templates";
+    $old = getenv('OFFICE_PARTNER_BIN');
+    try {
+        foreach (["$lv/qemu/nvram", "$lv/qemu/swtpm/tpm-states", $tpls, "$tmp/pbin", "$tmp/projects"] as $x) {
+            @mkdir($x, 0755, true);
+        }
+        file_put_contents("$tmp/pbin/virsh", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >>'$tmp/virsh.log'\n[[ \"\$1\" == define ]] && cp \"\$2\" '$tmp/defined.xml'\nexit 0\n");
+        chmod("$tmp/pbin/virsh", 0755);
+        putenv("OFFICE_PARTNER_BIN=$tmp/pbin");
+        $shares = ['domains', 'appdata', BACKUP_OFFICE_SHARE, 'zzfill'];
+        foreach (['domains', 'appdata'] as $sh) {
+            mkdir("$tmp/mnt/hazel/$sh", 0777);
+            symlink("$tmp/mnt/hazel/$sh", "$user/$sh");
+            $GLOBALS['rs']['ctx']['cfg'][$sh] = ['shareUseCache' => 'only', 'shareCachePool' => 'hazel'];
+            $GLOBALS['rs']['ctx']['shares_ini'][$sh] = ['exclusive' => 'yes'];
+        }
+        // pools here: hazel (where domains and appdata lie) and cache (nothing of appdata on it); this host is «tower», as the old one
+        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['shares_ini' => array_fill_keys($shares, []), 'libvirt' => $lv, 'templates' => $tpls, 'vm_states' => ['Other' => 'shut off'],
+            'compose_here' => false, 'compose_cli' => false, 'compose_root' => "$tmp/projects", 'pool_here' => fn (string $p): bool => in_array($p, ['hazel', 'cache'], true),
+            'host' => ['cpus' => 4, 'mem_kib' => 8 << 20, 'bridges' => ['br0'], 'networks' => [], 'host' => 'tower']]);
+        @mkdir("$tmp/mnt/cache", 0755);
+        $plan = fn (string $unit, string $stamp): array => $d['plan'](fn (string $s): array => rsfPlanStart(['usb' => $d['key'], 'unit' => $unit, 'state' => $s1], $s), $stamp);
+        $start = fn (array $p): array => array_values(array_filter($p['steps'], fn ($x) => $x['do'] === 'files_start'))[0] ?? [];
+        $keys = fn (array $l): array => array_column($l, 'key');
+        $restore = "$user/" . BACKUP_OFFICE_SHARE . '/restore/' . UF_ID;
+
+        // ---- (1) win: a vdisk that is not whole on the server when it is to be defined - none, cut short, a link: never defined, the disk named
+        $p = $plan('VMs/win', '20261215-150000');
+        same('usb files start guards: win plans clean, defined by the map', [[], true], [$p['blockers'], $start($p)['define'] ?? null], json_encode($p));
+        $cut = function (array $s) use ($user): void {
+            if ($s['do'] === 'files_start') {
+                $f = "$user/domains/win/vdisk1.img";
+                $h = fopen($f, 'r+');
+                ftruncate($h, 4096);
+                fclose($h);
+            }
+        };
+        $j = ufRun($p, '20261215-150000-b501', $cut);
+        same('usb files start guards: … its vdisk cut short on the server before it is defined: not defined, a warning naming the disk',
+            [['ok', 'ok', 'ok', 'warning', 'ok'], 'usb_start_vm_gone', "$user/domains/win/vdisk1.img", false],
+            [array_column($j['steps'], 'state'), $j['steps'][3]['note'] ?? null, $j['steps'][3]['params']['disk'] ?? null, is_file("$tmp/defined.xml")], json_encode($j['steps']));
+        exec('rm -rf ' . escapeshellarg("$user/domains/win") . ' ' . escapeshellarg("$restore-start-20261215-150000"));
+        $p = $plan('VMs/win', '20261215-151000');
+        $j = ufRun($p, '20261215-151000-b502', function (array $s) use ($user, $tmp): void {
+            if ($s['do'] === 'files_start') {
+                rename("$user/domains/win/vdisk1.img", "$tmp/vd-aside");
+                symlink("$tmp/vd-aside", "$user/domains/win/vdisk1.img");
+            }
+        });
+        same('usb files start guards: … a link where its vdisk should be: not defined', [['ok', 'ok', 'ok', 'warning', 'ok'], 'usb_start_vm_gone', false],
+            [array_column($j['steps'], 'state'), $j['steps'][3]['note'] ?? null, is_file("$tmp/defined.xml")], json_encode($j['steps']));
+        exec('rm -rf ' . escapeshellarg("$user/domains/win") . ' ' . escapeshellarg("$restore-start-20261215-151000") . ' ' . escapeshellarg("$tmp/vd-aside"));
+        // the real thing: 8 sectors of it unreadable on the USB disk, the disk answers otherwise - the copy warns, rsync leaves no file
+        $p = $plan('VMs/win', '20261215-152000');
+        $dm = 'usoufguard' . getmypid();
+        $l1 = trim((string) file_get_contents("$tmp/l1"));
+        $end = (int) trim((string) shell_exec('blockdev --getsz ' . escapeshellarg($l1)));
+        $c = $bad['cut'];
+        file_put_contents("$tmp/badtable", "0 $c linear $l1 0\n$c 8 error\n" . ($c + 8) . ' ' . ($end - $c - 8) . " linear $l1 " . ($c + 8) . "\n");
+        check('usb files start guards: … the bad sector lies inside the disk', $c > 0 && $c + 8 < $end, $bad['bmap']);
+        shell_exec("cd $tmp && dmsetup suspend --noflush --nolockfs $dm && dmsetup load $dm badtable && dmsetup resume $dm 2>&1");
+        $j = ufRun($p, '20261215-152000-b503');
+        shell_exec("cd $tmp && dmsetup suspend --noflush --nolockfs $dm && dmsetup load $dm table && dmsetup resume $dm 2>&1");
+        same('usb files start guards: … a sector of it unreadable on the USB disk: the copy warns, the VM is not defined, the disk named, no virsh define',
+            [['ok', 'ok', 'warning', 'warning', 'ok'], 'usb_start_vm_gone', "$user/domains/win/vdisk1.img", false, false],
+            [array_column($j['steps'], 'state'), $j['steps'][3]['note'] ?? null, $j['steps'][3]['params']['disk'] ?? null, is_file("$tmp/defined.xml"),
+             str_contains((string) @file_get_contents("$tmp/virsh.log"), 'define')], json_encode($j['steps']));
+        exec('rm -rf ' . escapeshellarg("$user/domains/win"));
+
+        // ---- (2) stk: its package's compose/ a link to a folder of this server
+        $victim = "$tmp/victim/compose.yaml";
+        $before = (string) file_get_contents($victim);
+        $p = $plan('Apps/stk', '20261215-153000');
+        same('usb files start guards: a link in the package (compose/) blocks the plan, named', [['restore_files_start_link'], 'UnraidSecretaryOffice/backup/apps/stk/compose'],
+            [$keys($p['blockers']), $p['blockers'][0]['params']['path'] ?? null], json_encode($p['blockers']));
+        // and the place that writes refuses it as well (the partner path's too): a package on the server whose compose/ is a link
+        $pk = "$tmp/pk-stk/.uso-backup";
+        mkdir($pk, 0755, true);
+        symlink("$tmp/victim", "$pk/compose");
+        $undo = [];
+        $r = rspStartStack(['kind' => 'app', 'name' => 'stk', 'type' => 'compose', 'compose' => ['project' => 'stk']], $pk, $undo);
+        same('usb files start guards: … rspStartStack refuses a compose/ that is a link - nothing fitted through it', ['failed', 'package_link', $before, false],
+            [$r['state'] ?? null, $r['note'] ?? null, (string) file_get_contents($victim), file_exists("$victim.original")]);
+        unlink("$pk/compose");
+        mkdir("$pk/compose");
+        symlink($victim, "$pk/compose/compose.yaml.original");
+        file_put_contents("$pk/compose/compose.yaml", "services:\n  s:\n    volumes:\n      - /mnt/fastpool/appdata/s:/d\n");
+        $r = rspStartStack(['kind' => 'app', 'name' => 'stk', 'type' => 'compose', 'compose' => ['project' => 'stk']], $pk, $undo);
+        same('usb files start guards: … and a link inside it', ['failed', 'package_link', $before], [$r['state'] ?? null, $r['note'] ?? null, (string) file_get_contents($victim)]);
+
+        // ---- (3) tpm: the package's tpm/<uuid> a link
+        $p = $plan('VMs/tpm', '20261215-154000');
+        same('usb files start guards: a link in the package (tpm/<uuid>) blocks the plan', ['restore_files_start_link'], $keys($p['blockers']), json_encode($p['blockers']));
+        $pv = "$tmp/pk-tpm";
+        mkdir("$pv/.uso-backup/tpm", 0755, true);
+        file_put_contents("$pv/.uso-backup/tpm.xml", $vm('tpm', $uTpm, ['/mnt/user/domains/tpm/vdisk1.img']));
+        symlink("$tmp/victim2", "$pv/.uso-backup/tpm/$uTpm");
+        mkdir("$user/domains/tpm", 0755, true);
+        file_put_contents("$user/domains/tpm/vdisk1.img", 'x');
+        $jj = ['id' => '20261215-154000-b504', 'steps' => []];
+        $undo = [];
+        $r = rspStartVm($jj, 0, ['kind' => 'vm', 'name' => 'tpm', 'xml' => 'tpm.xml', 'uuid' => $uTpm, 'host' => 'tower'], $pv, $lv, ['Other' => 'shut off'], $undo,
+            ['/mnt/user/domains/tpm/vdisk1.img' => "$user/domains/tpm/vdisk1.img"]);
+        same('usb files start guards: … rspStartVm refuses a TPM state that is a link - none put, nothing defined', ['failed', 'package_link', false, false],
+            [$r['state'] ?? null, $r['note'] ?? null, file_exists("$lv/qemu/swtpm/tpm-states/$uTpm") || is_link("$lv/qemu/swtpm/tpm-states/$uTpm"), is_file("$tmp/defined.xml")]);
+        exec('rm -rf ' . escapeshellarg("$user/domains/tpm"));
+
+        // ---- (4) web: /mnt/cache/appdata/web - cache is here, appdata does not lie on it; /mnt/hazel/appdata/web/conf - it does; /mnt/cache/media-uso-f5b - no such share
+        $p = $plan('Apps/web', '20261215-155000');
+        $t = $p['options']['templates'][0] ?? [];
+        same('usb files start guards: a template path on a pool that is here, its share not on it: fitted like a missing pool; one on the share\'s pool stays; a share not here named',
+            [[], [['/mnt/cache/appdata', '/mnt/user/appdata']], ['/mnt/cache/media-uso-f5b'], true, true],
+            [$p['blockers'], $t['mapped'] ?? null, $t['missing'] ?? null, in_array('note.usb_start_mapped', $keys($p['notes']), true), in_array('note.usb_start_missing', $keys($p['notes']), true)], json_encode($p));
+        $j = ufRun($p, '20261215-155000-b505');
+        $x = (string) @file_get_contents("$tpls/my-web.xml");
+        same('usb files start guards: … the template put binds where the data went', ['warning', true, true, true],
+            [$j['steps'][3]['state'] ?? null, str_contains($x, '>/mnt/user/appdata/web<'), str_contains($x, '>/mnt/hazel/appdata/web/conf<'), str_contains($x, '>/mnt/cache/media-uso-f5b/web<')], json_encode($j['steps']) . $x);
+
+        // ---- (5) dup: /mnt/user/domains/dup/vdisk1.img and /mnt/disk1/domains/dup/vdisk1.img would be one file here
+        $p = $plan('VMs/dup', '20261215-156000');
+        same('usb files start guards: two disks that would become one file block the plan', ['restore_files_start_disk_twice'], $keys($p['blockers']), json_encode($p['blockers']));
+    } finally {
+        $old === false ? putenv('OFFICE_PARTNER_BIN') : putenv("OFFICE_PARTNER_BIN=$old");
+        $d['stop']();
+    }
+}

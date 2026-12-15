@@ -1910,7 +1910,7 @@
   "note.usb_start_vm_service_off": "La VM {name} non sarà definita: il servizio VM è spento. I dischi arrivano; la sua configurazione resta in {path} — configura la VM quando il servizio è attivo.",
   "note.usb_start_map": "I percorsi dei dischi della VM, ognuno secondo la cartella in cui si trova sul disco USB ({n}): {names}.",
   "note.usb_start_vm_kept": "VM {name}: variabili UEFI o uno stato TPM suoi sono già qui — restano, e la VM li usa.",
-  "note.usb_start_mapped": "Percorsi adattati a questo server ({n}) — quel pool non è qui, la condivisione sì: {names}. Gli originali restano accanto come *.original.",
+  "note.usb_start_mapped": "Percorsi adattati a questo server ({n}) — quel pool non è qui, o la condivisione qui non sta su di esso; la condivisione sì: {names}. Gli originali restano accanto come *.original.",
   "note.usb_start_missing": "Non qui ({n}): {paths} — così l'app non li trova. Crea la condivisione o correggi il percorso prima di avviarla.",
   "note.usb_start_template_there": "Un template con questo nome è già qui ({names}) — resta com'è; quello della copia aspetta nel pacchetto.",
   "note.usb_start_no_manager": "Stack {name}: qui non c’è il Compose Manager — i suoi file adattati aspettano nel pacchetto. Una volta installato: «Crea lo stack adesso» sotto «Ripristinati».",
@@ -1932,5 +1932,9 @@
   "jk.target_start": "Partito dal disco USB: {what}",
   "jl.kind.target_start": "Partito da un disco USB",
   "uf.start": "Parti da qui…",
-  "uf.title_start": "Avvia {name} qui dal disco USB, stato del {when}"
+  "uf.title_start": "Avvia {name} qui dal disco USB, stato del {when}",
+  "errors.restore_files_start_link": "Il pacchetto di {name} su {disk} contiene un link ({path}) — configurandolo attraverso di esso leggerei o scriverei altrove su questo server, quindi non lo faccio. Le sue cartelle si possono comunque sfogliare e recuperare una per una.",
+  "errors.restore_files_start_disk_twice": "VM {name}: i suoi dischi {disks} stanno nello stesso punto della loro condivisione — qui sarebbero un solo file ({path}), e il disco USB ne contiene solo uno. Non la configuro; le sue cartelle si possono comunque recuperare una per una.",
+  "sn.usb_start_vm_gone": "Non definita: il disco {disk} della VM {name} non è arrivato qui intero — la configurazione è in {path}.",
+  "sn.package_link": "Fermato: {path} nel pacchetto è un link — attraverso di esso leggerei o scriverei altrove su questo server, quindi non lo uso."
 }

@@ -1910,7 +1910,7 @@
   "note.usb_start_vm_service_off": "VM {name} will not be defined: the VM service is off. The disks come; its configuration stays in {path} — set the VM up once the service runs.",
   "note.usb_start_map": "The VM's disk paths, each by the folder it lies in on the USB disk ({n}): {names}.",
   "note.usb_start_vm_kept": "VM {name}: UEFI variables or a TPM state of it are here already — they stay, and the VM uses them.",
-  "note.usb_start_mapped": "Paths fitted to this server ({n}) — that pool isn't here, the share is: {names}. The originals stay beside as *.original.",
+  "note.usb_start_mapped": "Paths fitted to this server ({n}) — that pool isn't here, or the share doesn't lie on it here; the share is: {names}. The originals stay beside as *.original.",
   "note.usb_start_missing": "Not here ({n}): {paths} — the app won't find them like this. Create the share or fix the path before you start it.",
   "note.usb_start_template_there": "A template of that name is here already ({names}) — it stays as it is; the copy's waits in the package.",
   "note.usb_start_no_manager": "Stack {name}: there is no Compose Manager here — its fitted files wait in the package. Once it is installed: «Create the stack now» under «Restored».",
@@ -1932,5 +1932,9 @@
   "jk.target_start": "Started from the USB disk: {what}",
   "jl.kind.target_start": "Started from a USB disk",
   "uf.start": "Start here…",
-  "uf.title_start": "Start {name} here from the USB disk, state of {when}"
+  "uf.title_start": "Start {name} here from the USB disk, state of {when}",
+  "errors.restore_files_start_link": "{name}'s package on {disk} holds a link ({path}) — set up through it, I would read or write somewhere else on this server, so I don't. Its folders can still be browsed and fetched one by one.",
+  "errors.restore_files_start_disk_twice": "VM {name}: its disks {disks} lie at the same place in their share — here they would be one file ({path}), and the USB disk holds only one of them. I don't set it up; its folders can still be fetched one by one.",
+  "sn.usb_start_vm_gone": "Not defined: the disk {disk} of the VM {name} didn't arrive whole here — the configuration is in {path}.",
+  "sn.package_link": "Stopped: {path} in the package is a link — through it I would read or write somewhere else on this server, so I don't use it."
 }
