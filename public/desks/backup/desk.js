@@ -7571,7 +7571,7 @@ function setupRetention(plan) {
     const items = setupItems(plan);
     if (items) s.appendChild(items);
   }
-  s.appendChild(el('p', 'role', T('setup.r_exceptions')));
+  s.appendChild(el('p', 'role', T(kopiaCopies() && !kopiaRepos() ? 'setup.r_exceptions_files' : 'setup.r_exceptions')));
   return s;
 }
 

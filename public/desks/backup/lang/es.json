@@ -1192,6 +1192,7 @@
   "setup.r_files": "Cuántos estados conserva un disco USB sin cifrar se ajusta en el propio disco, en",
   "setup.r_exceptions": "Excepciones: por recurso compartido en sus detalles (paso 3), por VM con dataset propio en el paso 1, fuera de casa por app y VM justo encima.",
   "setup.r_exceptions_usb": "Excepciones: por recurso compartido en sus detalles (paso 3), por VM con dataset propio en el paso 1, disco USB por app y VM justo encima.",
+  "setup.r_exceptions_files": "Excepciones: por recurso compartido en sus detalles (paso 3), por VM con dataset propio en el paso 1.",
   "setup.vm_service_off": "El servicio de VMs está apagado — no hay nada que configurar.",
   "setup.vm_none": "No hay VMs.",
   "setup.vm_running": "en marcha",

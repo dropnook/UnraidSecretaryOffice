@@ -120,7 +120,8 @@ What a new folder inherits ([BPMN source](diagrams/new-folder.bpmn), [German](di
 
 A USB disk at the server is a second place for every backup. You add it under *Set up…* → *Targets* → *Add target…* →
 *USB disk*. The office checks the disk, shows what it will format and waits for your tick. Then each backup also goes there.
-Nothing has to be plugged in and out: the office mounts the disk itself and says when it may be unplugged.
+The office mounts the disk itself, only while it uses it. Unplug it only while its row says neither *being written* nor
+*being read*. A backup that doesn't find it goes on without it and says so.
 
 There are two ways to keep the copies on it. You choose once, before formatting:
 

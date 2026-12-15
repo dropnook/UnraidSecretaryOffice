@@ -1186,6 +1186,7 @@
   "setup.r_files": "How many states an unencrypted USB disk keeps stands at the disk itself, under",
   "setup.r_exceptions": "Exceptions: per share in its details (step 3), per VM with a dataset of its own in step 1, offsite per app and VM right above.",
   "setup.r_exceptions_usb": "Exceptions: per share in its details (step 3), per VM with a dataset of its own in step 1, USB disk per app and VM right above.",
+  "setup.r_exceptions_files": "Exceptions: per share in its details (step 3), per VM with a dataset of its own in step 1.",
   "setup.vm_service_off": "The VM service is off — nothing to set up.",
   "setup.vm_none": "There are no VMs.",
   "setup.vm_running": "running",

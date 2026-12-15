@@ -1192,6 +1192,7 @@
   "setup.r_files": "Le nombre d'états que garde un disque USB non chiffré se règle sur le disque lui-même, sous",
   "setup.r_exceptions": "Exceptions : par partage dans ses détails (étape 3), par VM avec un dataset à part à l'étape 1, hors site par appli et par VM juste au-dessus.",
   "setup.r_exceptions_usb": "Exceptions : par partage dans ses détails (étape 3), par VM avec un dataset à part à l'étape 1, disque USB par appli et par VM juste au-dessus.",
+  "setup.r_exceptions_files": "Exceptions : par partage dans ses détails (étape 3), par VM avec un dataset à part à l'étape 1.",
   "setup.vm_service_off": "Le service VM est arrêté — rien à configurer.",
   "setup.vm_none": "Il n'y a pas de VM.",
   "setup.vm_running": "tourne",

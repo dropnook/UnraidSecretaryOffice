@@ -1192,6 +1192,7 @@
   "setup.r_files": "Quanti stati conserva un disco USB non cifrato si imposta sul disco stesso, in",
   "setup.r_exceptions": "Eccezioni: per condivisione nei suoi dettagli (passo 3), per VM con un dataset a sé al passo 1, fuori sede per app e VM qui sopra.",
   "setup.r_exceptions_usb": "Eccezioni: per condivisione nei suoi dettagli (passo 3), per VM con un dataset a sé al passo 1, disco USB per app e VM qui sopra.",
+  "setup.r_exceptions_files": "Eccezioni: per condivisione nei suoi dettagli (passo 3), per VM con un dataset a sé al passo 1.",
   "setup.vm_service_off": "Il servizio VM è spento — niente da configurare.",
   "setup.vm_none": "Non ci sono VM.",
   "setup.vm_running": "in esecuzione",

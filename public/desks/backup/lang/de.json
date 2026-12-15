@@ -1186,6 +1186,7 @@
   "setup.r_files": "Wie viele Stände eine unverschlüsselte USB-Disk behält, steht bei ihr unter",
   "setup.r_exceptions": "Ausnahmen: pro Share in dessen Details (Schritt 3), pro VM mit eigenem Dataset in Schritt 1, ausser Haus pro App und VM gleich oben.",
   "setup.r_exceptions_usb": "Ausnahmen: pro Share in dessen Details (Schritt 3), pro VM mit eigenem Dataset in Schritt 1, USB-Disk pro App und VM gleich oben.",
+  "setup.r_exceptions_files": "Ausnahmen: pro Share in dessen Details (Schritt 3), pro VM mit eigenem Dataset in Schritt 1.",
   "setup.vm_service_off": "Der VM-Dienst ist aus — nichts einzurichten.",
   "setup.vm_none": "Es gibt keine VMs.",
   "setup.vm_running": "läuft",

@@ -3177,7 +3177,7 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await first();
   await shot('f6-wizard-nothing-yet');
   await page.keyboard.press('Escape');
-  h.setPost('backup.setup_get', sized);
+  h.setPost('backup.setup_get', () => sized);
   await first();
   await long('f6-wizard-kopia');
   await page.click('#sso-dialog input[name=bk-tw-mode] >> nth=1');
