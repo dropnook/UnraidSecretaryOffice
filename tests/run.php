@@ -80249,6 +80249,12 @@ b.setup.draft['share|Backups|mode'] = 'snapshot';
 b.setup.draft['general|partner_place'] = ['a1b2c3d4'];
 out.draftPartner = b.placeOffsite(some);
 out.draftPartnerNotOk = b.placeOffsite({ ...some, partner_ok: false });
+b.setState({ targets: [{ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: false }] });
+out.draftTargetBroken = b.placeOffsite({ ...some, partner_ok: false });
+b.setState({ targets: [{ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: true }] });
+out.draftTarget = b.placeOffsite({ ...some, partner_ok: false });
+out.targetSome = b.placeVerdict(some, out.draftTarget);
+b.setState(null);
 // the setup's messages: the engine's two place words give way to the verdict, where the first stood
 delete b.setup.draft['general|partner_place'];
 out.notes = b.placeNotes([{ level: 'ok', step: 'general', code: 'backup_place', items: [] }, { level: 'warn', step: 'general', code: 'place_not_kopia', items: [] },
@@ -80281,6 +80287,8 @@ JS;
         [$r['secLocal'], $r['secOffsite'], $r['array'], $r['live'], $r['nothing']]);
     same('place verdict: it follows the draft - local; the share at «local + offsite» with Kopia on; Kopia off; a partner for the place (only a share that can travel)',
         [null, 'kopia', null, ['partner' => 'Grosseltern'], null], [$r['draftLocal'], $r['draftKopia'], $r['draftKopiaOff'], $r['draftPartner'], $r['draftPartnerNotOk']]);
+    same('place verdict: a USB disk or another extra target that takes copies - the place goes to it, whatever its share\'s mode; not to one with a problem',
+        [null, ['target' => 'WD'], [['warn' => false, 'text' => "setup.place_info_target(WD) setup.place_info_reasons($reasons)"]]], [$r['draftTargetBroken'], $r['draftTarget'], $r['targetSome']]);
     same('place verdict: the setup\'s messages - the engine\'s two place words give way to the verdict, where the first stood; without them nothing changes',
         [[['ok', 'backup_place', ''], ['warn', 'place_verdict', "setup.place_only_here($reasons) setup.place_risk.same_pool setup.place_help"], ['hint', 'kopia_config', '']], 1],
         [$r['notes'], $r['notesNone']]);

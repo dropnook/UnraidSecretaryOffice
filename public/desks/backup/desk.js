@@ -2601,7 +2601,7 @@ async function chooseRun() {
     input.name = 'bk-mode';
     input.checked = m === mode;
     input.onchange = () => { mode = m; };
-    const text = el('span', '', T('mode.' + m));
+    const text = el('span', '', T('mode.' + (m === 'nokopia' && takingNow(true).length ? 'nokopia_files' : m)));
     text.appendChild(el('small', '', runHint(m, kopia)));
     label.append(input, text);
     box.appendChild(label);
@@ -2621,6 +2621,11 @@ async function chooseRun() {
   if (d && d.buttons) minuteGuard([d.buttons[1]], () => false, () => { if (note) note.remove(); });
 }
 
+/** An extra target a run started now copies to: no problem, a USB disk plugged in */
+const takesNow = (t) => t.ok !== false && !(t.kind === 'usb' && t.present === false);
+/** Their names; files: only the USB disks of plain files - they need neither Kopia nor Docker (the engine's phase loop) */
+const takingNow = (files) => extraTargets().filter((t) => takesNow(t) && (!files || t.mode === 'files')).map((t) => t.name || t.id);
+
 /**
  * «Start backup»'s word on how long it takes: the last runs' length - and, found on a real server (2026-12-14: «took about 29 min»
  * with a USB disk's first copy of hours still before it), the targets whose first copy this run makes, whose time nobody knows yet.
@@ -2629,7 +2634,7 @@ async function chooseRun() {
 function startHint() {
   const est = (state && state.estimates) || {};
   if (!est.total) return '';
-  const first = extraTargets().filter((t) => t.ok !== false && !(t.kind === 'usb' && t.present === false) && !(t.last && t.last.first_done)).map((t) => t.name || t.id);
+  const first = extraTargets().filter((t) => takesNow(t) && !(t.last && t.last.first_done)).map((t) => t.name || t.id);
   return first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) });
 }
 
@@ -2650,12 +2655,19 @@ function runHint(m, kopia) {
   if (m !== 'backup' && m !== 'nokopia') return T('mode_hint.' + m);
   const c = state.containers || {};
   const to = (state.partners || []).filter((p) => (p.units || []).length).map((p) => p.name);
+  // what goes to the extra targets all the same (P1, 2026-12-16: «nothing goes offsite» over a USB disk about to be written)
+  const also = (text, names) => (names.length ? `${text} ${T('mode_hint.and_targets', { names: names.join(', ') })}` : text);
   if (c.silent) return T('mode_hint.docker_silent');
-  if (c.up === false) return to.length ? T('mode_hint.nodocker_partners', { partners: to.join(', ') }) : T('mode_hint.nodocker');
-  if (m === 'nokopia') return to.length ? T('mode_hint.nokopia_partners', { partners: to.join(', ') }) : T('mode_hint.nokopia');
-  if (!kopia) return T('mode_hint.backup_local');
-  if (state.kopia_held) return T('mode_hint.backup_held');
-  if (kopiaStuck()) return T('mode_hint.backup_stuck', { when: fmt.date(kopiaStuck().since) });
+  if (c.up === false) return also(to.length ? T('mode_hint.nodocker_partners', { partners: to.join(', ') }) : T('mode_hint.nodocker'), takingNow(true));
+  if (m === 'nokopia') return also(to.length ? T('mode_hint.nokopia_partners', { partners: to.join(', ') }) : T('mode_hint.nokopia'), takingNow(true));
+  if (!kopia) {
+    const now = takingNow();
+    if (now.length) return T('mode_hint.backup_targets', { names: now.join(', ') });
+    const away = extraTargets().filter((t) => t.ok !== false).map((t) => t.name || t.id);
+    return away.length ? T('mode_hint.targets_away', { names: away.join(', ') }) : T('mode_hint.backup_local');
+  }
+  if (state.kopia_held) return also(T('mode_hint.backup_held'), takingNow());
+  if (kopiaStuck()) return also(T('mode_hint.backup_stuck', { when: fmt.date(kopiaStuck().since) }), takingNow());
   return T('mode_hint.backup');
 }
 
@@ -7339,11 +7351,13 @@ const placeShares = (plan) => plan.shares.map((x) => x.name).filter((n) => !['ap
 /**
  * Where the backup place's copies go besides this server, as the DRAFT says (ticking «local + offsite» or a partner for its
  * share changes it at once): 'kopia' (its share to Kopia, Kopia on), a partner's name (general|partner_place, a share
- * that can travel), or null - only local
+ * that can travel), an extra target's ({target}: the place goes to every one of them, whatever its share's mode), or null - only local
  */
 function placeOffsite(sh) {
   if (!sh || !setup.draft) return null;
   if (dget('kopia|enabled') === 'yes' && dget(`share|${sh.name}|mode`, 'off') === 'kopia') return 'kopia';
+  const t = extraTargets().find((x) => x.ok !== false);
+  if (t) return { target: t.name || t.id };
   const ids = (sh.partner_ok && dget(`share|${sh.name}|mode`, 'off') !== 'off' && dget('general|partner_place', [])) || [];
   if (!ids.length) return null;
   const p = setupPartners().find((x) => x.id === ids[0]);
@@ -7374,7 +7388,7 @@ function placeVerdict(sh, offsite) {
   });
   if (offsite) {
     if (reasons.length) {
-      const head = offsite === 'kopia' ? T('setup.place_info_kopia') : T('setup.place_info_partner', { partner: offsite.partner });
+      const head = offsite === 'kopia' ? T('setup.place_info_kopia') : offsite.target ? T('setup.place_info_target', { name: offsite.target }) : T('setup.place_info_partner', { partner: offsite.partner });
       out.unshift({ warn: false, text: `${head} ${T('setup.place_info_reasons', { reasons: reasons.join(', ') })}` });
     }
   } else if (reasons.length) {
