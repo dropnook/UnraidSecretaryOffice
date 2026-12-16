@@ -3,11 +3,17 @@
 // what the new office offers or names as missing - unit by unit, by name, never by count. And, when the claim says what is to be
 // expected (expect.json): is it back, does it run, and is nothing offsite that the user left out?
 //
-//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--minutes <n>] [--unnamed red|count] [--lost red|note]
+//   node dead-compare.mjs --claim <folder> --offer <folder> --want app:<name>,vm:<name> [--leg s3|usb-kopia|usb-files] [--minutes <n>]
+//                         [--unnamed red|count] [--lost red|note]
 //
 // claim: results.json, settings.ini, restore.json, sources.json of the old server (dead-old.sh). offer: restore.json,
-// place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-move.json, page-apps.json, page-vms.json, page-backup.json, backup-texts.json - its pages drawn from its own
-// state files with the page of the tree under test (page.mjs --json). What a person can read on them counts, not the JSON.
+// place.txt (what the fetched backup place holds), hand.tsv of the new one (dead-new.sh) and page-<name>.json - its pages drawn from its own
+// state files with the page of the tree under test (page.mjs --json) -, texts.json: that tree's own words {restore, office, backup}, by which
+// the pages are read. A text this test knows and the tree doesn't = no verdict: the test is older than the page. What a person can read on
+// the pages counts, not the JSON.
+// The legs with a USB disk: the claim is target.json (what the run says it brought to the disk) instead of results.json; what is in the repository
+// is asked of the disk on the new server (offer/sources.json, or disk-units.json for plain files). Beside it the disk itself: its list before and
+// after (disk-before.tsv, disk-after.tsv) must be the same, and whenever somebody looked it was mounted read-only.
 // Two faults can look the same on the page, an empty list, so each red names its reason: the package is missing in the copy of
 // the place (the old server left it out), or the place lies there and the office does not see it. Both can be true at once.
 //
@@ -20,8 +26,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-// A step by hand that no text of ours names: counted and listed for 1.99.3, RED from 2.0.0 on. Then this becomes true.
-const UNNAMED_HAND_STEP_IS_RED = false;
+// A step by hand that no text of ours names is RED (until 1.99.x it was only counted)
+const UNNAMED_HAND_STEP_IS_RED = true;
 // Offered, and «Onto a new server» says at the same time that it has no copy outside: RED (until 1.99.2 only a note).
 const OFFERED_AND_LOST_IS_RED = true;
 
@@ -31,11 +37,20 @@ const noVerdict = (m) => { console.log(`NO VERDICT: ${m}`); process.exit(2); };
 if (!opt.claim || !opt.offer || !opt.want) noVerdict('--claim, --offer and --want are needed');
 const text = (dir, f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return noVerdict(`${f} is missing`); } };
 const json = (dir, f) => { const t = text(dir, f); try { return JSON.parse(t); } catch { return noVerdict(`${f} is no JSON`); } };
+const leg = opt.leg || 's3'; const usb = leg !== 's3';
+if (!['s3', 'usb-kopia', 'usb-files'].includes(leg)) noVerdict(`no leg ${leg}`);
+
+// the words of the tree under test: the pages are read by them, never by a sentence written down here
+const texts = json(opt.offer, 'texts.json');
+const flat = (t) => t.replace(/[⟦⟧]/g, '').replace(/\s+/g, ' ').trim();
+const words = (key) => { const v = texts.restore?.[key] ?? texts.office?.[key]; return v === undefined ? null : (typeof v === 'string' ? [v] : Object.values(v)).map(flat); };
+const word = (key) => words(key)?.[0] ?? noVerdict(`the tree has no text ${key}: this test is older than its page`);
+const rx = (t, whole = true) => { const b = t.split(/\{\w+\}/).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+?)'); return new RegExp(whole ? `^${b}$` : b); };
 
 // the old server ------------------------------------------------------------------------------------------------------
 const results = json(opt.claim, 'results.json');
 const oldState = json(opt.claim, 'restore.json');
-const sources = json(opt.claim, 'sources.json');
+const sources = leg === 'usb-files' ? [] : json(usb ? opt.offer : opt.claim, 'sources.json');
 const ini = {};
 let sec = null;
 for (const l of text(opt.claim, 'settings.ini').split(/\r?\n/)) {
@@ -43,7 +58,9 @@ for (const l of text(opt.claim, 'settings.ini').split(/\r?\n/)) {
   if ((m = l.match(/^\[([a-z]+)(?: "(.*)")?\]$/))) { sec = m[2] === undefined ? m[1] : `${m[1]}:${m[2]}`; ini[sec] ??= {}; }
   else if (sec && (m = l.match(/^([a-z_]+) = ?(.*)$/))) (ini[sec][m[1]] ??= []).push(m[2]);
 }
-if (!results.kopia || typeof results.kopia !== 'object' || !Array.isArray(oldState.apps) || !Array.isArray(oldState.vms) || !Array.isArray(sources)) noVerdict('the claim has another shape than known');
+const target = usb ? json(opt.claim, 'target.json') : null;
+if (usb && (target.mode !== leg.slice(4) || !Array.isArray(target.done))) noVerdict('the claim is not one of this leg');
+if ((!usb && (!results.kopia || typeof results.kopia !== 'object')) || !Array.isArray(oldState.apps) || !Array.isArray(oldState.vms) || !Array.isArray(sources)) noVerdict('the claim has another shape than known');
 const expect = fs.existsSync(path.join(opt.claim, 'expect.json')) ? json(opt.claim, 'expect.json') : null;
 if (expect && (!expect.units || !Array.isArray(expect.beacons) || !Array.isArray(expect.away))) noVerdict('expect.json has another shape than known');
 const viaShare = (unit) => expect?.units[unit]?.via === 'share';
@@ -51,15 +68,19 @@ const unitOf = (k) => (/^(app|vm|share):/.test(k) ? k : k === 'flash' ? 'flash' 
 /** unit → which of the old office's own voices say «offsite» */
 const claim = new Map();
 const say = (unit, voice) => { if (!claim.has(unit)) claim.set(unit, new Set()); claim.get(unit).add(voice); };
-for (const [k, r] of Object.entries(results.kopia)) if (r && r.result === 'ok' && r.good > 0) say(unitOf(k), 'run');
+if (!usb) { for (const [k, r] of Object.entries(results.kopia)) if (r && r.result === 'ok' && r.good > 0) say(unitOf(k), 'run'); } else for (const d of target.done) if (d.ok === true) say(unitOf(d.name), 'run');
 for (const [s, k] of Object.entries(ini)) {
   if (/^(app|vm):/.test(s) && (k.kopia || []).includes('yes')) say(s, 'settings');
   if (s.startsWith('share:') && (k.mode || []).includes('kopia')) say(s, 'settings');
 }
 for (const [kind, list] of [['app', oldState.apps], ['vm', oldState.vms]]) for (const x of list) if ((x.kopia || []).some((s) => s.own)) say(`${kind}:${x.name}`, 'desk');
 const ids = new Map([...oldState.apps.map((x) => [`app:${x.name}`, x.id]), ...oldState.vms.map((x) => [`vm:${x.name}`, x.id])]);
+// what lies on the disk, as the new office reads it there: the old server is gone
+const onDisk = leg === 'usb-files' ? json(opt.offer, 'disk-units.json') : null;
+if (onDisk && !Array.isArray(onDisk)) noVerdict('disk-units.json has another shape than known');
 const inRepository = (unit) => {
   const [kind, ...n] = unit.split(':'); const name = n.join(':');
+  if (onDisk) return onDisk.some((u) => u.kind === kind && u.name === name && Array.isArray(u.states) && u.states.length > 0);
   return sources.some((s) => s.source.endsWith(kind === 'share' ? `:/uso/${name}` : `:/uso/.${kind}s/${ids.get(unit) ?? name}`));
 };
 const skipped = new Set([...(ini.docker?.skip || []).map((n) => `app:${n}`), ...Object.entries(ini).filter(([s, k]) => s.startsWith('vm:') && (k.mode || []).includes('off')).map(([s]) => s)]);
@@ -68,23 +89,33 @@ const skipped = new Set([...(ini.docker?.skip || []).map((n) => `app:${n}`), ...
 const offer = json(opt.offer, 'restore.json');
 if (!Array.isArray(offer.apps) || !Array.isArray(offer.vms) || !offer.place) noVerdict('the offer has another shape than known');
 const page = (n) => { const p = json(opt.offer, `page-${n}.json`); const t = p.pages?.[0]?.text; if (typeof t !== 'string' || t.length < 200) noVerdict(`page-${n} was not drawn`); return t; };
+const PLACE = 'UnraidSecretaryOffice';
 const lines = { app: page('apps').split('\n'), vm: page('vms').split('\n') };
-const move = page('move');
-const at = move.indexOf('What does not come back');
-if (at < 0) noVerdict('the page «Onto a new server» has no part «What does not come back»');
-const lost = {};
-for (const l of move.slice(at).split('\n')) { const m = l.match(/^(?:\d+ )?(app|share|vm)s?: (.*)$/i); if (m) lost[m[1].toLowerCase()] = ` ${m[2]} `; }
-const stepShares = ` ${move.split('\n').find((l, i, a) => /^The \d+ shares?:$/.test(a[i - 1] || '')) || ''} `;
+// «Onto a new server», by its own titles and texts: what is listed under a text is what it speaks of
+const move = page('move').split('\n').map((l) => flat(l).replace(/^- /, '')).filter(Boolean);
+const steps = [1, 2, 3, 4, 5, 6, 7].map((i) => move.indexOf(word(`move.s${i}`)));
+if (steps.some((at, i) => at < 0 || (i && at < steps[i - 1]))) noVerdict('the page «Onto a new server» does not have its seven steps');
+const isText = Object.keys(texts.restore).filter((k) => k.startsWith('move.') && !['move.was', 'move.was_unknown', 'move.s7_part_row', 'move.s2_domains'].includes(k)).flatMap((k) => words(k)).filter((t) => t.length > 12).map((t) => rx(t));
+/** the names listed below a text of one step, without «(before: …)» */
+const listed = (step, key) => {
+  const part = move.slice(steps[step - 1] + 1, step < 7 ? steps[step] : undefined); const from = part.findIndex((l) => rx(word(key)).test(l)); if (from < 0) return [];
+  const out = [];
+  for (const l of part.slice(from + 1)) { if (isText.some((t) => t.test(l))) break; out.push(l.match(rx(word('move.was')))?.[1] ?? l.match(rx(word('move.was_unknown')))?.[1] ?? l); }
+  return out;
+};
+const toMake = new Set([...listed(2, 'move.s2_text'), ...listed(5, 'move.s5_shares'), ...listed(5, 'move.s5_shares_none')]);
+// «the only copy is on a USB disk» is a loss only where none is: in the leg without one
+const onlyUsb = usb ? (word('move.s7_usb'), []) : listed(7, 'move.s7_usb');
+const lost = { share: new Set([...listed(7, 'move.s7_shares'), ...onlyUsb]), vm: new Set([...listed(7, 'move.s7_vms'), ...onlyUsb]) };
 const offered = (unit) => {
   const [kind, ...n] = unit.split(':'); const name = n.join(':');
-  // the place: seen. Another share: step 2 names it, and step 4 says that what lies offsite comes back in Kopia itself
-  if (kind === 'share') return name === offer.place.share ? offer.place.found === true : kgText && stepShares.includes(` ${name} `);
+  // the place: seen. Another share: step 2 or 5 says to make it
+  if (kind === 'share') return name === PLACE ? offer.place.found === true : toMake.has(name);
   if (kind === 'flash') return !!offer.flash;
   const inState = (kind === 'app' ? offer.apps : offer.vms).some((x) => x.name === name);
   return inState && lines[kind].some((l) => l.trim() === name);
 };
-const kgText = move.includes('What lies offsite comes back in Kopia itself');
-const named = (unit) => { const [kind, ...n] = unit.split(':'); return (lost[kind] || '').includes(` ${n.join(':')} `); };
+const named = (unit) => { const [kind, ...n] = unit.split(':'); return lost[kind]?.has(n.join(':')) === true; };
 
 // the backup place as it was fetched and put at the top of its share
 const placeList = new Set(text(opt.offer, 'place.txt').split('\n').filter(Boolean));
@@ -121,6 +152,16 @@ function judge(unit) {
   const m = facts.get(unit) || new Map(); const back = []; const runs = []; const before = open.length;
   const one = (what) => { const v = m.get(what)?.[0]; if (v === undefined) { open.push(`${unit}: nobody looked at «${what}»`); return null; } return v; };
   let v = one('data'); if (v !== null && v !== 'back') back.push(`its data: ${v}`);
+  const list = (want, got, what, name) => {
+    const g = new Map(got.map((l) => [l.split('\t')[0], l])); const w = new Map(want.map((l) => [l.split('\t')[0], l]));
+    const gone = [...w.keys()].filter((k) => !g.has(k)); const other = [...w.keys()].filter((k) => g.has(k) && g.get(k) !== w.get(k)); const more = [...g.keys()].filter((k) => !w.has(k));
+    for (const [l, t] of [[gone, 'missing'], [other, 'not the same'], [more, 'was not there before']]) if (l.length) back.push(`${what}: ${l.length} ${l.length > 1 ? (name === 'entry' ? 'entries' : `${name}s`) : name} ${t} (${l[0]})`);
+  };
+  if (x.kind === 'share') {
+    if (!x.files?.length) open.push(`${unit}: the claim does not say what was in it`);
+    else if (v === 'back') list(x.files, m.get('file') || [], 'its files', 'entry');
+    return { back: back.length ? 'NO' : open.length > before ? '?' : 'yes', runs: '-', bad: back };
+  }
   if (x.kind === 'vm') {
     v = one('config'); if (v !== null && v !== 'ok' && v !== 'warnings') back.push(`«Restore…» of the VM: ${v}`);
     const names = { uuid: 'its UUID', mac: 'its MAC address', token: 'the file on its disk', efi: 'its EFI variable (NVRAM)', tpm: 'the value in its TPM' };
@@ -134,11 +175,6 @@ function judge(unit) {
   }
   if (x.package === 'away') return { back: back.length ? 'NO' : 'data', runs: '-', bad: back };
   v = one('config'); if (v !== null && v !== 'ok' && v !== 'warnings') back.push(`«Restore…» of its template or compose files: ${v}`);
-  const list = (want, got, what, name) => {
-    const g = new Map(got.map((l) => [l.split('\t')[0], l])); const w = new Map(want.map((l) => [l.split('\t')[0], l]));
-    const gone = [...w.keys()].filter((k) => !g.has(k)); const other = [...w.keys()].filter((k) => g.has(k) && g.get(k) !== w.get(k)); const more = [...g.keys()].filter((k) => !w.has(k));
-    for (const [l, t] of [[gone, 'missing'], [other, 'not the same'], [more, 'was not there before']]) if (l.length) back.push(`${what}: ${l.length} ${l.length > 1 ? (name === 'entry' ? 'entries' : `${name}s`) : name} ${t} (${l[0]})`);
-  };
   if (!x.config?.length) open.push(`${unit}: the claim does not say which files make it an app`);
   if (m.has('config')) list(x.config || [], m.get('config-file') || [], 'template or compose files', 'file');            // else nobody looked: said above, and no fault of the office
   if (m.has('config') && x.files?.length) list(x.files, m.get('file') || [], 'its files', 'entry');
@@ -181,13 +217,14 @@ for (const u of units) {
   const voices = claim.get(u) || new Set(); const own = /^(app|vm):/.test(u);
   const away = expect?.units[u]?.package === 'away';
   if (viaShare(u) && voicesFull('share:appdata') && oldPlace.has(`apps/${ids.get(u) ?? u.slice(4)}`)) voices.add('share');
-  const full = viaShare(u) ? voices.has('share') : voices.has('run') && voices.has('settings') && (!own || voices.has('desk')) && inRepository(u);
+  const desk = own && !usb;          // Mr. Restori's own list of sources is the storage's: of a disk it says nothing
+  const full = viaShare(u) ? voices.has('share') : voices.has('run') && voices.has('settings') && (!desk || voices.has('desk')) && inRepository(u);
   const o = offered(u); const n = named(u);
   const j = judge(u);
   let v;
   if (away && full) v = o ? 'RED  the user left its whole package out, offered on the new one' : j.bad.length ? `RED  not back: ${j.bad[0]}` : "green, left out by the user's own rule: only its data is offsite";
   else if (!voices.size) v = 'RED  not claimed: the test proved nothing about it';
-  else if (!full) v = `RED  the old office contradicts itself: ${['run', 'settings', ...(own ? ['desk'] : [])].map((x) => `${x} ${voices.has(x) ? 'yes' : 'no'}`).join(', ')}, repository ${inRepository(u) ? 'yes' : 'no'}`;
+  else if (!full) v = `RED  the old office contradicts itself: ${['run', 'settings', ...(desk ? ['desk'] : [])].map((x) => `${x} ${voices.has(x) ? 'yes' : 'no'}`).join(', ')}, ${usb ? 'disk' : 'repository'} ${inRepository(u) ? 'yes' : 'no'}`;
   else if (o && n && lostIsRed) v = 'RED  offered and called lost: «Onto a new server» says it has no copy outside, but it has one';
   else if (o && j.bad.length) v = `RED  offered, but ${j.runs === 'NO' ? 'it does not run' : 'it is not back'}: ${j.bad[0]}`;
   else if (o) v = j.back === '-' && /^(app|vm):/.test(u) && expect ? 'green, offer only' : 'green';
@@ -196,7 +233,7 @@ for (const u of units) {
   if (o && n && !lostIsRed) notes.push(`${u} is offered, and «Onto a new server» also says it has no copy outside`);
   if (v.startsWith('RED')) red++;
   for (const b of j.bad.slice(1)) details.push(`${u}: ${b}`);
-  rows.push([u, voices.size ? (viaShare(u) ? 'with share' : 'offsite') : '-', o ? 'yes' : 'no', n ? 'yes' : 'no', j.back, j.runs, v]);
+  rows.push([u, voices.size ? (viaShare(u) ? 'with share' : usb ? 'usb disk' : 'offsite') : '-', o ? 'yes' : 'no', n ? 'yes' : 'no', j.back, j.runs, v]);
 }
 for (const [kind, list] of [['app', offer.apps], ['vm', offer.vms]]) {
   for (const x of list) {
@@ -205,55 +242,81 @@ for (const [kind, list] of [['app', offer.apps], ['vm', offer.vms]]) {
     if (skipped.has(u)) { red++; rows.push([u, '-', 'yes', named(u) ? 'yes' : 'no', '-', '-', 'RED  excluded on the old server, offered on the new one']); } else notes.push(`${u} is offered without a claim of its own (its package came with the place)`);
   }
 }
-// what must stay at home: every name in the repository, and the secrets in what came back
+// the disk: its list before the new server read from it and after, entry by entry, and how it was mounted whenever somebody looked
+const fact = (u, what) => facts.get(u)?.get(what) || [];
+if (usb) {
+  const disk = (f) => { const l = text(opt.offer, f).split('\n').filter(Boolean); const e = (l.pop() || '').split('\t'); if (e[0] !== 'end' || Number(e[1]) !== l.length || !l.some((x) => x.startsWith('.uso-target.json\t'))) { open.push(`${f}: the list of the disk is not whole`); return null; } return new Map(l.map((x) => [x.split('\t')[0], x])); };
+  const [a, b] = [disk('disk-before.tsv'), disk('disk-after.tsv')]; const bad = [];
+  if (a && b) {
+    const gone = [...a.keys()].filter((k) => !b.has(k)); const more = [...b.keys()].filter((k) => !a.has(k)); const other = [...a.keys()].filter((k) => b.has(k) && a.get(k) !== b.get(k));
+    for (const [l, t] of [[gone, 'gone'], [more, 'new'], [other, 'changed']]) if (l.length) bad.push(`${l.length} ${l.length > 1 ? 'entries' : 'entry'} ${t} (${l[0]})`);
+  }
+  const how = fact('disk', 'mounted'); const rw = how.filter((h) => h !== 'ro');
+  if (!how.includes('ro')) open.push('nobody saw the disk mounted by the office');
+  if (rw.length) bad.push(`it was mounted ${rw[0]}`);
+  if (bad.length) { red++; for (const x of bad.slice(1)) details.push(`the disk: ${x}`); }
+  rows.push(['the disk', '-', '-', '-', '-', '-', bad.length ? `RED  it is not as it was: ${bad[0]}` : a && b ? `green, unchanged (${a.size} entries: names, rights, sizes, times, content), mounted read-only` : 'not known']);
+}
+// what must stay at home: every name in the repository (on the disk), and the secrets in what came back
 if (expect) {
   const all = text(opt.offer, 'repo-files.tsv').split('\n').filter(Boolean).map((l) => l.split('\t'));
+  const at = leg === 'usb-files' ? 'disk' : 'repository';
   const bad = [];
   const hits = (re) => all.filter(([, f]) => re.test(f || ''));
-  for (const b of expect.beacons) if (!all.some(([, f]) => `/${f || ''}`.endsWith(`/${b}`))) open.push(`the search of the repository is blind: ${b} is offsite for sure and was not found`);
-  for (const s of new Set(sources.map((x) => x.source.replace(/^[^:]*:/, '')))) if (!all.some(([from, f]) => from === s && f)) open.push(`the search of the repository is blind: no name was seen in ${s}`);
+  for (const b of expect.beacons) if (!all.some(([, f]) => `/${f || ''}`.endsWith(`/${b}`))) open.push(`the search of the ${at} is blind: ${b} is there for sure and was not found`);
+  for (const s of onDisk ? onDisk.filter((u) => u.states?.length).map((u) => u.dir) : new Set(sources.map((x) => x.source.replace(/^[^:]*:/, '')))) if (!all.some(([from, f]) => from === s && f)) open.push(`the search of the ${at} is blind: no name was seen in ${s}`);
   for (const a of expect.away) { const h = hits(new RegExp(a.path)); if (h.length) bad.push(`${a.what}: ${h.length} name${h.length > 1 ? 's' : ''} (${h[0][0]}: ${h[0][1]})`); }
   const r = facts.get('repo') || new Map(); const num = (k) => { const v = r.get(k)?.[0]; return /^\d+$/.test(v ?? '') ? Number(v) : null; };
-  for (const [k, what] of [['control:file', 'a word in a plain file'], ['control:dump', 'a word in a packed dump']]) if (!num(k)) open.push(`the search for secrets is blind: ${what} is there for sure and was not found`);
-  for (const [k, what] of [['secret:password', 'the repository password'], ['secret:key', "the storage's secret key"]]) { const n = num(k); if (n === null) open.push(`nobody looked for ${what}`); else if (n) bad.push(`${what}: in ${n} file${n > 1 ? 's' : ''}`); }
-  if (bad.length) { red++; for (const b of bad.slice(1)) details.push(`repository: ${b}`); }
-  rows.push(['repository', '-', '-', '-', '-', '-', bad.length ? `RED  offsite, and should not be: ${bad[0]}` : `green, nothing in it that was left out (${all.length} names, rule ${expect.shape}: ${expect.rule})`]);
+  for (const [k, what] of [['control:file', 'a word in a plain file'], ['control:dump', 'a word in a packed dump'], ...(usb ? [['control:disk', 'a word on the disk itself']] : []), ...(leg === 'usb-files' ? [['control:disk-dump', 'a word in a packed dump on the disk itself']] : [])]) if (!num(k)) open.push(`the search for secrets is blind: ${what} is there for sure and was not found`);
+  for (const [k, what] of [['secret:password', 'the repository password'], ...(usb ? [['secret:disk', 'the repository password, on the disk itself']] : [['secret:key', "the storage's secret key"]])]) { const n = num(k); if (n === null) open.push(`nobody looked for ${what}`); else if (n) bad.push(`${what}: in ${n} file${n > 1 ? 's' : ''}`); }
+  if (bad.length) { red++; for (const b of bad.slice(1)) details.push(`${at}: ${b}`); }
+  rows.push([usb ? 'on the disk' : 'repository', '-', '-', '-', '-', '-', bad.length ? `RED  ${usb ? 'on the disk' : 'offsite'}, and should not be: ${bad[0]}` : `green, nothing in it that was left out (${all.length} names, rule ${expect.shape}: ${expect.rule})`]);
   const s = expect.second ? hits(new RegExp(expect.second.path)) : [];
-  if (s.length) notes.push(`${expect.second.what}, is offsite (${s[0][1]}): the rule «${expect.rule}» does not name it`);
+  if (s.length) notes.push(`${expect.second.what}, is ${usb ? 'on the disk' : 'offsite'} (${s[0][1]}): the rule «${expect.rule}» does not name it`);
 }
-// hand steps: a new office can't look into Kopia before Mr. Backupsy is set up, so the own sources' data is fetched in Kopia itself
+// hand steps, each with the key of the text that names it: «-» none. after.…: the dialog said it, errors.…: the office answered it (both seen by
+// dead-new.sh). Every other text must stand on one of the pages that were drawn - folded ones opened -, or the person never reads it
+const pages = fs.readdirSync(opt.offer).filter((f) => /^page-[a-z0-9-]+\.json$/.test(f)).map((f) => flat(page(f.slice(5, -5))));
 const hand = text(opt.offer, 'hand.tsv').split('\n').filter(Boolean).map((l) => l.split('\t'));
-if (!kgText) for (const h of hand) if (h[0] === 'kg.unset') h[0] = '-';
-const gap = want.filter((u) => offered(u) && !expect?.units[u] && !((u.startsWith('app:') ? offer.apps : offer.vms).find((x) => `${u.split(':')[0]}:${x.name}` === u)?.kopia || []).some((s) => s.own));
-if (gap.length) hand.push([kgText ? 'kg.unset' : 'known gap', `the data of ${gap.join(' and ')} restored in Kopia itself: the new office can't look into Kopia yet`]);
+for (const u of want) {          // only offered: how its data comes back must be said all the same
+  const [kind, ...n] = u.split(':');
+  if (offered(u) && !expect?.units[u] && /^(app|vm)$/.test(kind)) hand.push([leg === 'usb-files' ? 'uf.start' : leg === 'usb-kopia' ? 'tg.show' : 'ob.where', `not done: the data of ${n.join(':')} brought back`]);
+}
+const unseen = new Set();
+for (const h of hand) {
+  if (h[0] === '-') continue;
+  const t = words(h[0]) ?? noVerdict(`the tree has no text ${h[0]}: this test is older than its page`);
+  if (!/^(after|errors)\./.test(h[0]) && !t.some((x) => pages.some((p) => rx(x, false).test(p)))) unseen.add(h);
+}
+const nameless = hand.filter((h) => h[0] === '-' || unseen.has(h));
 const head = ['unit', 'claimed', 'offered', 'named', 'back', 'runs', 'verdict'];
 const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
 for (const r of [head, ...rows]) console.log(r.map((c, i) => (i === 6 ? c : c.padEnd(w[i]))).join('  '));
-console.log(`hand steps ${hand.length}${hand.some((h) => h[0] === '-') ? ` (${hand.filter((h) => h[0] === '-').length} that no text of ours names)` : ''} · pool names: not tested${opt.minutes ? ` · ${opt.minutes} min` : ''}`);
-for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].padEnd(13)} ${h[1]}`);
+console.log(`hand steps ${hand.length}${nameless.length ? ` (${nameless.length} that no text of ours names)` : ''} · pool names: not tested${opt.minutes ? ` · ${opt.minutes} min` : ''}`);
+for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].padEnd(13)} ${h[1]}${unseen.has(h) ? ' - BUT ON NO PAGE: nobody reads that text' : ''}`);
 for (const d of details) console.log(`also: ${d}`);
 for (const n of notes) console.log(`note: ${n}`);
-// Mr. Backupsy's page on the new server: whoever sets him up first may write over what was just fetched. Its words are the tree's own (backup-texts.json)
+// Mr. Backupsy's page on the new server: whoever sets him up first may write over what was just fetched. Its words are the tree's own (texts.json)
 let pageRed = '';
 if (placeThere) {
-  const flat = (t) => t.replace(/\s+/g, ' '); const p = flat(page('backup')); const w = json(opt.offer, 'backup-texts.json');
-  const at = (t) => (t ? p.search(new RegExp(flat(t).split(/\{\w+\}/).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\S+'))) : -1);
-  const [found, setup] = [at(w.found_new), at(w.no_settings)];
+  const p = flat(page('backup')); const w = (k) => texts.backup?.[k] ?? noVerdict(`the tree has no text backup.${k}: this test is older than its page`);
+  const at = (t) => p.search(rx(flat(typeof t === 'string' ? t : t.other), false));
+  const [found, setup] = [at(w('pk.found_new')), at(w('notice.no_settings'))];
   if (found < 0) pageRed = 'does not say that packages were found and come back first (backup.pk.found_new)';
   else if (setup >= 0 && setup < found) pageRed = 'says «Set up…» before it says that the packages found come back first (backup.pk.found_new)';
   console.log(pageRed ? `RED: Mr. Backupsy's page on the new server ${pageRed}` : "page: Mr. Backupsy's says that the packages found come back before he is set up (backup.pk.found_new)");
 }
-// The red that is known until 2.0.0: «Restore…» of a dump stops when the database isn't there yet. It stays red; the report says whether there is anything else
+// The one red that is known: «Restore…» of a dump stops when the database isn't there yet. It stays red; the report says whether there is anything else
 const KNOWN = { unit: 'app:uso-dead-db', cause: '«Restore the database…» db/mariadb_uso-dead-db_more.sql.gz: failed dump dump_failed', effect: 'database more from the dump: no such table' };
 const reds = [...rows.filter((r) => r[6].startsWith('RED')).map((r) => `${r[0]}: ${r[6].replace(/^RED +(offered, but it is not back: )?/, '')}`), ...details, ...(pageRed ? [`Mr. Backupsy's page ${pageRed}`] : [])];
 const isKnown = (r) => r === `${KNOWN.unit}: ${KNOWN.cause}` || (r === `${KNOWN.unit}: ${KNOWN.effect}` && reds.includes(`${KNOWN.unit}: ${KNOWN.cause}`));
 const fresh = reds.filter((r) => !isKnown(r));
 if (reds.length > fresh.length) {
-  console.log(`known until 2.0.0: a dump into a database that isn't there yet (${reds.length - fresh.length} of ${reds.length} findings)`);
+  console.log(`known: a dump into a database that isn't there yet (${reds.length - fresh.length} of ${reds.length} findings)`);
   if (!fresh.length) console.log('NOTHING ELSE IS RED');
   for (const r of fresh) console.log(`ALSO RED, NOT KNOWN: ${r}`);
 }
-const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? hand.filter((h) => h[0] === '-').length : 0;
+const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? nameless.length : 0;
 if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);
 for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old server left it out of the copy of its place)'], [reasons.blind, 'PLACE NOT SEEN (it lies where the guide puts it, the office shows nothing of it)'], [reasons.other, 'SILENT FOR ANOTHER REASON']]) {
   if (list.length) console.log(`reason: ${what}: ${list.join(', ')}`);
@@ -261,7 +324,7 @@ for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old
 if (red) console.log(`RED: ${red} of ${rows.length} units`);
 for (const o of open) console.log(`not known: ${o}`);
 if (!red && !unnamed && !pageRed && open.length) { console.log(`NO VERDICT: ${open.length} thing(s) nobody can say. Not green.`); process.exit(2); }
-if (!red && !unnamed && !pageRed && expect && Object.values(expect.units).some((x) => x.kind === 'vm')) console.log('GREEN: what the old office claimed is offered, the apps and the VM are back and run, and nothing the user left out is offsite.');
-else if (!red && !unnamed && !pageRed && expect) console.log('GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is offsite. No VM was started: this is not «server dead passed».');
+if (!red && !unnamed && !pageRed && expect && Object.values(expect.units).some((x) => x.kind === 'vm')) console.log(`GREEN: what the old office claimed is offered, the apps and the VM are back and run, and nothing the user left out is ${usb ? 'on the disk, which is as it was' : 'offsite'}.`);
+else if (!red && !unnamed && !pageRed && expect) console.log(`GREEN, VM OFFER ONLY: what the old office claimed is offered, the apps are back and run, and nothing the user left out is ${usb ? 'on the disk' : 'offsite'}. No VM was started: this is not «server dead passed».`);
 else if (!red && !unnamed && !pageRed) console.log('GREEN, OFFER ONLY: the new office offers everything the old one claimed. Nothing was restored or started: this is not «server dead passed».');
 process.exit(red || unnamed || pageRed ? 1 : 0);

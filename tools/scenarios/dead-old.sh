@@ -3,6 +3,9 @@
 # that go offsite, and the things that must not) and the backup place are backed up to the test's own bucket by the tree under test.
 # Runs on the test server that plays the old one, as root; sent there by dead.sh.
 #
+# The way the copies leave the house is $USO_DEAD_LEG: s3 (the bucket; when not set), usb-kopia or usb-files: the test's USB disk
+# ($USO_DEAD_SERIAL, about $USO_DEAD_GB GB), made a backup target by the office's own code (dead-target.php).
+#
 #   dead-old.sh check <address>         may it start? reads only
 #   dead-old.sh run <address> <tree> [<shape 1-4>]    four secrets on stdin, one a line: repository password, S3 key, S3 secret, the
 #                                       databases' password. Ends with the claim in $W/claim. The shape: how the user's rule
@@ -29,11 +32,16 @@ readonly POOL=/mnt/cache
 readonly PLACE=$POOL/UnraidSecretaryOffice
 readonly EVERY=("$WEB" "$DB" "$PG" "$NODUMP" "$OFF")    # the apps made from a template; OFF is switched off in the office
 SHAPE=0
+LEG=${USO_DEAD_LEG:-s3}
+[[ $LEG == s3 || $LEG == usb-kopia || $LEG == usb-files ]] || { echo "no leg $LEG"; exit 2; }
+SERIAL=${USO_DEAD_SERIAL:-} GB=${USO_DEAD_GB:-}
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 VMSH=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dead-vm.sh
 readonly VMX_EXPECT=$W/vm-expect.json
 set_vms() { if ((SHAPE)) && [[ -s $VMX_EXPECT ]]; then echo "$VM $VMX"; else echo "$VM"; fi; }
 set_apps() { if ((SHAPE)); then echo "$WEB" "$DB" "$PG" "$NODUMP" "$OFF"; else echo "$DB"; fi; }
-set_own() { if ((SHAPE)); then echo "$WEB" "$DB" "$NODUMP"; else echo "$DB"; fi; }      # with a Kopia source of their own; the rest goes with the share
+# with a Kopia source of their own; the rest goes with the share. On a disk of plain files the stack has its own place too: «Set up here…» is for such
+set_own() { if ((SHAPE == 0)); then echo "$DB"; elif [[ $LEG == usb-files ]]; then echo "$WEB" "$DB" "$NODUMP" "$STACK"; else echo "$WEB" "$DB" "$NODUMP"; fi; }
 readonly LOCAL=$POOL/domains/uso-dead-local             # a folder in a share that is only backed up locally
 readonly KOPIA=uso-dead-kopia
 readonly VM=uso-vm-plain                                # a throw-away VM that exists here already: none is defined for the test
@@ -51,7 +59,9 @@ note() { mkdir -p "$JN" && printf '%s\n' "${2:-}" > "$JN/$1" && sync -f "$JN"; }
 noted() { [[ -f $JN/$1 ]]; }
 live_data() { sed -n 's/^DATA_DIR="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "/boot/config/plugins/$PL/$PL.cfg" | tail -1; }
 ct() { docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null; }
-engine() { env -u XDG_RUNTIME_DIR UB_DATA="$W/data/unraid-backup" UB_STAGE="$STAGE" UB_NO_NOTIFY=1 UB_PARTNER_DIR="$W/none" UB_PARTNER_PAIRS="$W/none/pairs.json" bash "$W/tree/backup/$1" "${@:2}" 7>&- 8>&-; }
+engine() { env -u XDG_RUNTIME_DIR UB_DATA="$W/data/unraid-backup" UB_STAGE="$STAGE" UB_NO_NOTIFY=1 UB_PARTNER_DIR="$W/none" UB_PARTNER_PAIRS="$W/none/pairs.json" UB_TGT_ROOT="$ROOT/targets" bash "$W/tree/backup/$1" "${@:2}" 7>&- 8>&-; }
+share_unraid() { ( SC_DIR=$HERE; KEEP=$W/keep; KEEP_STASH=$W/keep/stash; . "$HERE/states-common.sh"; . "$HERE/states-shares.sh"; "$@" ); }      # share_make and share_remove: Unraid's own pages
+target() { OFFICE_DATA_DIR=$W/data OFFICE_RUN_DIR=$W/run OFFICE_TMP_DIR=$W/run OFFICE_INBOX_DIR=$W/run/inbox php -d date.timezone="$(sed -n 's/^timeZone="\(.*\)"/\1/p' /var/local/emhttp/var.ini)" -d display_errors=stderr "$HERE/dead-target.php" "$W/tree" "$@" 7>&- 8>&-; }
 # without stdin: docker exec -i would swallow what the caller still wants to read (the secrets, a list)
 mc() { timeout 60 docker exec "$MINIO" sh -c 'mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1 && mc "$@"' sh "$@"; }
 snaps() { zfs list -H -t snapshot -o name | grep -E '^[^@]+@uso-dead-[0-9]{8}-[0-9]{4}$'; }
@@ -95,7 +105,13 @@ guards() {
     l=$(cat /boot/config/plugins/$PL/*.cron 2>/dev/null | awk -v now="$(date '+%H %M')" 'BEGIN { split(now, n, " ") } $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { in_ = ($2 * 60 + $1 - n[1] * 60 - n[2] + 1440) % 1440; if (in_ <= 30) print }')
     [[ -n $l ]] && no "due within 30 minutes: $l"
     timeout 20 docker info >/dev/null 2>&1 || { no "Docker does not answer"; return 1; }
-    [[ $(ct "$MINIO") == true ]] || no "$MINIO (the test's S3) does not run"
+    if [[ $LEG == s3 ]]; then
+        [[ $(ct "$MINIO") == true ]] || no "$MINIO (the test's S3) does not run"
+        mc ls "local/$BUCKET" >/dev/null 2>&1 && no "the bucket $BUCKET is left over"
+    else
+        bash "$HERE/dead-disk.sh" guard "$SERIAL" "$GB" || no "the USB disk may not be used"
+    fi
+    [[ -e /boot/config/shares/$XSHARE.cfg || -e $POOL/$XSHARE ]] && no "the share $XSHARE is left over"
     docker network inspect "$LAN" >/dev/null 2>&1 && no "the network $LAN is left over"
     for l in "$KIMG" "$DIMG" "$AIMG" "$PSRC"; do docker image inspect "$l" >/dev/null 2>&1 || no "the image $l is not here"; done
     [[ -n $(docker ps -aq --filter name=uso-dead) ]] && no "a container of an earlier run is left"
@@ -107,7 +123,6 @@ guards() {
     l=$(ls -A /mnt/user/appdata | LC_ALL=C grep -E '[][*?!\\]|^[[:space:]]|[[:space:]]$' | head -1); [[ -n $l ]] && no "a folder in appdata that can't be written as a rule: $l"
     for l in "$LOCAL" "$PLACE/.uso-dead-park" "$VMDIR/.uso-dead-park" "$ROOT" "$W"; do [[ -e $l ]] && no "left over: $l"; done
     for l in "$US/${PL}_backup" "$US/unraid-backup"; do [[ -e $l ]] && no "a User Script of an office is here, the setup would change it: $l"; done
-    mc ls "local/$BUCKET" >/dev/null 2>&1 && no "the bucket $BUCKET is left over"
     [[ -e $POOL/domains/$VMX ]] && no "the folder of the VM $VMX is left over"
     [[ -d $PLACE && -f $VMDIR/vdisk1.img ]] || no "no share UnraidSecretaryOffice, or no VM $VM"
     d=$(df --output=avail -B1G "$POOL" | tail -1); ((d >= 15)) || no "only $d GB free on the pool"
@@ -122,15 +137,42 @@ kopia_secret() {    # <repository password>, <key>, <secret>, then Kopia's argum
         export KOPIA_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; exec kopia --no-progress "$@"' sh "$@"
 }
 
+bucket() {          # <key> <secret>
+    local key=$1 sec=$2
+    say "the target: a bucket of its own without lock days, a key that sees nothing else"
+    note target "$BUCKET" || return 1
+    mc mb "local/$BUCKET" >/dev/null || return 1
+    printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]}]}' "$BUCKET" "$BUCKET" \
+        | docker exec -i "$MINIO" sh -c 'cat > /tmp/uso-dead-policy.json' || return 1
+    printf '%s\n%s\n' "$key" "$sec" | docker exec -i "$MINIO" sh -c 'IFS= read -r k; IFS= read -r s; mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1
+        mc admin user svcacct add local "$MINIO_ROOT_USER" --access-key "$k" --secret-key "$s" --policy /tmp/uso-dead-policy.json >/dev/null 2>&1; rc=$?; rm -f /tmp/uso-dead-policy.json; exit $rc' || { say "no key made"; return 1; }
+}
+# The disk of the two other legs. Plain files: there is a Kopia all the same, for something else and with its password kept in its own folder
+# in appdata, as on many a server. Nothing of it may reach the disk
+disk() {            # <repository password>
+    local id
+    say "the target: the USB disk, formatted by the office's own code"
+    bash "$HERE/dead-disk.sh" guard "$SERIAL" "$GB" || return 1           # once more: this is the last moment
+    id=$(target format "$SERIAL" "${LEG#usb-}" "$ROOT/targets") && [[ $id =~ ^[0-9a-f]{8}$ ]] || { say "the disk was not formatted"; return 1; }
+    echo "$id" > "$W/target"
+    if [[ $LEG == usb-kopia ]]; then
+        printf '%s\n' "$1" | target repo "$id" "$KOPIA" "$ROOT/targets" || { say "no repository on the disk"; return 1; }
+    else
+        printf '%s\n' "$1" | timeout 180 docker exec -i "$KOPIA" sh -c 'IFS= read -r KOPIA_PASSWORD; export KOPIA_PASSWORD; exec kopia --no-progress repository create filesystem --path=/repo' > "$W/repo.out" 2>&1 \
+            || { say "no other repository made: $(tail -2 "$W/repo.out" | tr '\n' ' ')"; return 1; }
+        grep -rqaF -f <(probe_secret "$1") "$POOL/appdata/$KOPIA" || { say "Kopia does not keep its password here: to look for it on the disk would prove nothing"; return 1; }
+    fi
+}
+
 run() {
-    local ip=$1 tree=$2 rpw key sec dpw d i
+    local ip=$1 tree=$2 rpw key sec dpw d i see=()
     IFS= read -r rpw; IFS= read -r key; IFS= read -r sec; IFS= read -r dpw      # first: nothing may read before this
     guards "$ip" < /dev/null || return 2
-    [[ ${#rpw} -ge 20 && $key == USODEAD* && ${#sec} -ge 20 && ${#dpw} -ge 20 && -f $tree/backup/backup.sh ]] || { say "no secrets or no tree"; return 2; }
+    [[ ${#rpw} -ge 20 ]] && { [[ $LEG != s3 ]] || [[ $key == USODEAD* && ${#sec} -ge 20 ]]; } && [[ ${#dpw} -ge 20 && -f $tree/backup/backup.sh ]] || { say "no secrets or no tree"; return 2; }
     mkdir -p "$JN" && looks > "$JN/looks.before" && sync -f "$JN" || return 1
     note open "$(date '+%F %T')" || return 1
     losetup -a | sort > "$SEEN.loops"; : > "$SEEN.txt"
-    mkdir -m 700 "$W" && mkdir -m 700 "$W/data" "$W/data/unraid-backup" "$W/none" "$W/claim" && mv "$tree" "$W/tree" || return 1
+    mkdir -m 700 "$W" && mkdir -m 700 "$W/data" "$W/data/unraid-backup" "$W/none" "$W/claim" "$W/run" && mv "$tree" "$W/tree" || return 1
 
     say "the office's agent off, the backup place and the VM's package aside"
     d=$(cat /var/run/$PL/supervisor.pid 2>/dev/null); if [[ -n $d ]] && kill -0 "$d" 2>/dev/null; then note agent on || return 1; fi
@@ -141,26 +183,26 @@ run() {
     note vm "$(stat -c %i "$VMDIR/.uso-backup" 2>/dev/null)" || return 1
     mkdir -m 700 "$VMDIR/.uso-dead-park" && { [[ ! -e $VMDIR/.uso-backup ]] || mv "$VMDIR/.uso-backup" "$VMDIR/.uso-dead-park/.uso-backup"; } || return 1
 
-    say "the target: a bucket of its own without lock days, a key that sees nothing else"
-    note target "$BUCKET" || return 1
-    mc mb "local/$BUCKET" >/dev/null || return 1
-    printf '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:*"],"Resource":["arn:aws:s3:::%s","arn:aws:s3:::%s/*"]}]}' "$BUCKET" "$BUCKET" \
-        | docker exec -i "$MINIO" sh -c 'cat > /tmp/uso-dead-policy.json' || return 1
-    printf '%s\n%s\n' "$key" "$sec" | docker exec -i "$MINIO" sh -c 'IFS= read -r k; IFS= read -r s; mc alias set local http://127.0.0.1:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null 2>&1
-        mc admin user svcacct add local "$MINIO_ROOT_USER" --access-key "$k" --secret-key "$s" --policy /tmp/uso-dead-policy.json >/dev/null 2>&1; rc=$?; rm -f /tmp/uso-dead-policy.json; exit $rc' || { say "no key made"; return 1; }
+    [[ $LEG != s3 ]] || bucket "$key" "$sec" || return 1
 
     say "the set and the test's own Kopia"
-    mkdir -p "$ROOT/snapshots" "$ROOT/btrfs-snap" "$POOL/appdata/$KOPIA/cache" || return 1
+    mkdir -p "$ROOT/snapshots" "$ROOT/btrfs-snap" "$ROOT/targets" "$W/plain" "$POOL/appdata/$KOPIA/cache" || return 1
     make_vm || return 1                                 # before the databases run: both at once may be too much for this server's memory
     make_set "$dpw" || return 1
+    [[ $LEG == usb-kopia ]] && see=(-v "$ROOT/targets:/uso-targets:rw,slave")
+    [[ $LEG == usb-files ]] && see=(-v "$W/plain:/repo")
     docker run -d --name "$KOPIA" --hostname kopia --network bridge --label net.unraid.docker.icon=/plugins/dynamix.docker.manager/images/question.png \
         -e PUID=0 -e PGID=0 -e UMASK=022 -e KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=true --env-file <(printf 'USERNAME=uso-dead\nPASSWORD=%s\n' "$dpw") \
-        -v "/mnt/user/appdata/$KOPIA:/config" -v "/mnt/user/appdata/$KOPIA/cache:/cache" -v "$ROOT/snapshots:/uso:ro,slave" "$KIMG" >/dev/null || return 1
+        -v "/mnt/user/appdata/$KOPIA:/config" -v "/mnt/user/appdata/$KOPIA/cache:/cache" -v "$ROOT/snapshots:/uso:ro,slave" ${see[@]+"${see[@]}"} "$KIMG" >/dev/null || return 1
     until_ok 60 docker exec "$KOPIA" kopia --version || return 1
-    kopia_secret "$rpw" "$key" "$sec" repository create s3 --bucket="$BUCKET" --prefix=repo/ --endpoint="$ip:9010" --disable-tls \
-        --override-username=root --override-hostname=kopia >"$W/repo.out" 2>&1 || { say "no repository made: $(tail -2 "$W/repo.out" | tr '\n' ' ')"; return 1; }
-    docker restart -t 10 "$KOPIA" >/dev/null
-    until_ok 90 docker exec "$KOPIA" kopia repository status --json || { say "Kopia is not connected after its restart"; return 1; }
+    if [[ $LEG == s3 ]]; then
+        kopia_secret "$rpw" "$key" "$sec" repository create s3 --bucket="$BUCKET" --prefix=repo/ --endpoint="$ip:9010" --disable-tls \
+            --override-username=root --override-hostname=kopia >"$W/repo.out" 2>&1 || { say "no repository made: $(tail -2 "$W/repo.out" | tr '\n' ' ')"; return 1; }
+        docker restart -t 10 "$KOPIA" >/dev/null
+        until_ok 90 docker exec "$KOPIA" kopia repository status --json || { say "Kopia is not connected after its restart"; return 1; }
+    else
+        disk "$rpw" || return 1
+    fi
 
     foreign_look "before the setup"
     say "the setup: only the set is on"
@@ -170,7 +212,7 @@ run() {
     engine setup.sh --apply="$W/decisions.json" > "$W/apply.out" 2>&1; i=$?
     [[ $i == 0 && $(jq -r .result "$ub/state/setup-status.json") == ok ]] \
         || { say "the setup failed ($i): $(jq -r '[.messages[] | select(.level != "ok" and .level != "hint") | .text] | join("; ")' "$ub/state/setup-status.json" 2>/dev/null | cut -c1-600)"; return 1; }
-    [[ $(grep -c '^kopia = yes' "$ub/settings.ini") == $((SHAPE ? 3 + $(set_vms | wc -w) : 2)) && $(grep -c '^mode = kopia' "$ub/settings.ini") == $((SHAPE ? 2 : 1)) ]] || { say "settings.ini is not what was decided"; return 1; }
+    [[ $(grep -c '^kopia = yes' "$ub/settings.ini") == $(($(set_own | wc -w) + $(set_vms | wc -w))) && $(grep -c '^mode = kopia' "$ub/settings.ini") == $((SHAPE ? 2 + $(set_share | wc -w) : 1)) ]] || { say "settings.ini is not what was decided"; return 1; }
 
     say "the backup run"
     foreign_look "before the backup"
@@ -236,6 +278,15 @@ $f
 </Container>
 EOF
 }
+# the test's own share: with a file at its top, difficult names and an empty folder
+set_share() { if ((SHAPE)) && [[ $LEG == usb-files ]]; then echo "$XSHARE"; fi; }
+make_share() {
+    local d=$POOL/$XSHARE
+    [[ -n $(set_share) ]] || return 0
+    note share "$XSHARE" && share_unraid share_make "$XSHARE" only cache >&2 && [[ -d $d ]] || return 1
+    mkdir -p "$d/Fotos & Videos/Ägypten (2019)" "$d/leer" && echo 'uso-dead-beacon' > "$d/BEACON-share.txt" && head -c 200000 /dev/urandom > "$d/Fotos & Videos/Ägypten (2019)/Bild 1.jpg" || return 1
+    chown -R 99:100 "$d/Fotos & Videos" "$d/leer" "$d/BEACON-share.txt" && chmod 640 "$d/BEACON-share.txt"
+}
 # a program that answers every request with a file's first line, run by nc for each
 page_sh() { printf '%s\n' '#!/bin/sh' 'while IFS= read -r l; do [ "${#l}" -le 1 ] && break; done' "printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/plain\\r\\nConnection: close\\r\\n\\r\\n'" "$1"; }
 files_set() {       # what lies in the apps' folders before they start. BEACON: must be found offsite. CANARY: must not
@@ -275,6 +326,7 @@ rows_of() { case $1/$2 in "$DB/dead") echo 1000 ;; "$DB/more") echo 200 ;; "$PG/
 make_set() {        # <password>: each app from its own template by Unraid's own code, then looked at: what doesn't run here proves nothing there
     local a k r i
     files_set || { say "the apps' files were not made"; return 1; }
+    make_share || { say "the share $XSHARE was not made"; return 1; }
     note tpl "$TPL" || return 1
     ((SHAPE)) && { note image "$PIMG" && docker tag "$PSRC" "$PIMG" || return 1; }
     for a in $(set_apps); do
@@ -307,8 +359,9 @@ expect() {
         jq -n --arg u "app:$a" --arg k "$k" --arg via "$via" --arg page "$(page_of "$a")" --argjson bases "$(for b in $(probe_bases "$a"); do jq -n --arg b "$b" --argjson n "$(rows_of "$a" "$b")" '{($b): $n}'; done | jq -s 'add // {}')" \
             --rawfile files <([[ -n $d ]] && probe_files "$POOL/appdata/$a/$d") --rawfile config <(probe_config "$a") \
             '{($u): ({kind: $k, via: $via, bases: $bases, files: ($files | split("\n") | map(select(. != ""))), config: ($config | split("\n") | map(select(. != "")))} + if $page != "" then {page: $page} else {} end)}'
-    done | { cat; [[ -s $VMX_EXPECT ]] && jq --arg u "vm:$VMX" '{($u): .}' "$VMX_EXPECT"; true; } | jq -s --argjson shape "$SHAPE" --arg rule "$(shape)" --arg nd "$NODUMP" --arg kp "$KOPIA" --arg off "$OFF" --arg vm "$VM" '{shape: $shape, rule: $rule, units: (add | .["app:\($nd)"].dump = "away" | if $shape == 4 then .["app:\($nd)"].package = "away" else . end),
-        beacons: ["BEACON-web.txt", "BEACON-db.txt", "BEACON-pg.txt", "BEACON-stack.txt", "\($vm)/vdisk1.img", "server/run.json"],
+    done | { cat; [[ -s $VMX_EXPECT ]] && jq --arg u "vm:$VMX" '{($u): .}' "$VMX_EXPECT"
+        [[ -n $(set_share) ]] && jq -n --arg u "share:$XSHARE" --rawfile files <(probe_files "$POOL/$XSHARE") '{($u): {kind: "share", via: "own", files: ($files | split("\n") | map(select(. != "")))}}'; true; } | jq -s --argjson shape "$SHAPE" --arg rule "$(shape)" --arg nd "$NODUMP" --arg kp "$KOPIA" --arg off "$OFF" --arg vm "$VM" --arg xs "$(set_share)" '{shape: $shape, rule: $rule, units: (add | .["app:\($nd)"].dump = "away" | if $shape == 4 then .["app:\($nd)"].package = "away" else . end),
+        beacons: (["BEACON-web.txt", "BEACON-db.txt", "BEACON-pg.txt", "BEACON-stack.txt", "\($vm)/vdisk1.img", "server/run.json"] + (if $xs != "" then ["BEACON-share.txt"] else [] end)),
         away: [{what: "the folder of the app that is switched off", path: "(^|/)(CANARY-off\\.txt|\($off)(/|$))"}, {what: "a folder of a share that is only backed up locally", path: "(^|/)CANARY-local\\.txt$"},
                {what: "the cache the user leaves out of an app", path: "(^|/)CANARY-cache\\.txt$"}, {what: "the folder of the Kopia that backs up, with its keys", path: "(^|/)(\($kp)/(cache|repository\\.config)|repository\\.config)"},
                {what: "the dumps the user keeps at home", path: (if $shape == 4 then "(^|/)backup/apps/\($nd)/." else "(^|/)backup/apps/\($nd)/db/." end)}],
@@ -317,7 +370,7 @@ expect() {
 # the plan's proposals → what is decided: the set, the VM and the place, nothing else
 decisions() {       # <rules for appdata: the folders that aren't the test's, one a line>
     jq --arg vms "$(set_vms)" --arg k "$KOPIA" --arg root "$ROOT" --arg off "$OFF" --arg db "$DB" --arg nd "$NODUMP" --argjson shape "$SHAPE" --arg rule "$(shape)" --arg others "${1:-}" \
-       --arg apps "$(set_apps)" --arg own "$(set_own)" --arg stack "$FRONT $BACK" '
+       --arg apps "$(set_apps)" --arg own "$(set_own)" --arg stack "$FRONT $BACK" --arg xs "$(set_share)" --arg leg "$LEG" '
         ($apps | split(" ")) as $apps | ($own | split(" ")) as $own | (if $shape > 0 then $stack | split(" ") else [] end) as $stack | ($apps - [$off]) as $on
         | ($vms | split(" ")) as $mine | ([.containers[].name] - $on - $stack - [$k]) as $skip | ([.vms[].name] - $mine) as $vms
         | .P | with_entries(select(.key | test("^(dump|nextcloud|app|partner)\\||\\|(partner|partner_place)$") | not))
@@ -329,7 +382,8 @@ decisions() {       # <rules for appdata: the folders that aren't the test's, on
                "general|dumps_share": "UnraidSecretaryOffice", "general|keep_mounts": "no",
                "docker|stop": "none", "docker|skip": $skip, "docker|no_stop": [], "docker|known": ($skip + $on + $stack + [$k] | unique),
                "flash|mode": "off", "libvirt|mode": "off",
-               "kopia|enabled": "yes", "kopia|container": $k, "kopia|identity": "root@kopia"}
+               "kopia|enabled": (if $leg == "s3" then "yes" else "no" end), "kopia|container": $k, "kopia|identity": "root@kopia"}
+        | if $xs != "" then .["share|\($xs)|mode"] = "kopia" else . end
         | reduce $mine[] as $v (.; .["vm|\($v)|mode"] = "snapshot" | .["vm|\($v)|prepare"] = "none" | .["vm|\($v)|kopia"] = "yes" | .["vm|\($v)|folder"] = ["domains/\($v)"])
         | reduce $own[] as $a (.; .["app|\($a)|kopia"] = "yes" | .["app|\($a)|folder"] = ["appdata/\($a)"])
         | reduce ($on[] | select(test("-(db|pg|nodump)$"))) as $a (.; .["dump|\($a)|type"] = (if $a == $db then "mariadb" else "postgres" end))
@@ -343,11 +397,23 @@ claim() {
     cp "$s/state/results.json" "$s/state/status.json" "$s/settings.ini" "$c/" || return 1
     mkdir -p "$W/run"
     scan "$W/tree" "$W/data" "$W/run" > "$c/restore.json" 2> "$c/scan.err" || { say "Mr. Restori's look failed: $(head -c 300 "$c/scan.err")"; return 1; }
-    docker exec "$KOPIA" kopia --no-progress snapshot list --all --json 2>/dev/null \
-        | jq '[.[] | {source: "\(.source.userName)@\(.source.host):\(.source.path)", id: .id, time: .startTime, files: .rootEntry.summ.files}]' > "$c/sources.json" || return 1
-    docker exec "$KOPIA" kopia --no-progress policy show root@kopia:/uso/UnraidSecretaryOffice --json 2>/dev/null | jq '{ignore: .files.ignore}' > "$c/place-policy.json"
+    if [[ $LEG == s3 ]]; then claim_s3 "$c"; else claim_disk "$c" "$s/state"; fi || return 1
     (cd "$PLACE/backup" && find . -maxdepth 3 -printf '%P\n' | sort) > "$c/place.txt"
     ((SHAPE == 0)) || expect > "$c/expect.json" || { say "what is expected was not written down"; return 1; }
+}
+claim_s3() {
+    docker exec "$KOPIA" kopia --no-progress snapshot list --all --json 2>/dev/null \
+        | jq '[.[] | {source: "\(.source.userName)@\(.source.host):\(.source.path)", id: .id, time: .startTime, files: .rootEntry.summ.files}]' > "$1/sources.json" || return 1
+    docker exec "$KOPIA" kopia --no-progress policy show root@kopia:/uso/UnraidSecretaryOffice --json 2>/dev/null | jq '{ignore: .files.ignore}' > "$1/place-policy.json"
+    return 0
+}
+# what the run itself says it brought to the disk. A repository: the run's list of what was copied. Plain files: the target's own record of each unit
+claim_disk() {      # <claim> <the engine's state folder>
+    local id; id=$(cat "$W/target") || return 1
+    mkdir -p "$1/target" && cp "$2/target-$id/"*.json "$1/target/" || { say "the run left no record of the target"; return 1; }
+    if [[ $LEG == usb-kopia ]]; then jq --arg id "$id" '{mode: "kopia", done: [.targets[] | select(.id == $id) | .done[] | {name, ok: (.ok == true)}]}' "$2/status.json"
+    else jq '{mode: "files", done: [.units[] | {name: (if .kind == "app" or .kind == "vm" then "\(.kind):\(.name)" else .name end), ok: (.last.result == "ok")}]}' "$1/target/states.json"; fi > "$1/target.json" \
+        || { say "what went to the disk can't be told"; return 1; }
 }
 scan() {            # <tree> <data folder> <run folder> → the desk's state, by the desk's own code, without an agent
     OFFICE_DATA_DIR=$2 OFFICE_RUN_DIR=$3 OFFICE_TMP_DIR=$3 php -d date.timezone="$(sed -n 's/^timeZone="\(.*\)"/\1/p' /var/local/emhttp/var.ini)" -d display_errors=stderr -r '
@@ -386,6 +452,14 @@ user_script_gone() {    # only the one that starts this test's own tree, and onl
     grep -qxF "exec \"$W/tree/backup/backup.sh\" \"\$@\"" "$d/script" 2>/dev/null || { say "$d is not this test's: it stays"; return 1; }
     rm -f "$d/script" "$d/name" && rmdir "$d" && sync -f "$US"
 }
+share_gone() {      # the test's own share, by its exact name: emptied, then Unraid's «Delete»
+    local d=$POOL/$XSHARE
+    [[ $XSHARE == uso-dead-share ]] || return 1
+    [[ -e $d || -e /boot/config/shares/$XSHARE.cfg ]] || return 0
+    grep -qF " $d/" /proc/mounts && { say "something is still mounted below $d"; return 1; }
+    [[ ! -d $d ]] || find "${d:?}" -xdev -mindepth 1 -delete || return 1
+    share_unraid share_remove "$XSHARE" && [[ ! -e $d && ! -e /boot/config/shares/$XSHARE.cfg ]] || { say "the share $XSHARE was not removed"; return 1; }
+}
 undo() {
     local rc=0 p s m f
     [[ -d $JN ]] || { say "no journal: nothing to undo here"; return 0; }
@@ -401,6 +475,7 @@ undo() {
         while read -r m; do umount "$m" 2>/dev/null || { sleep 2; umount "$m" || rc=1; }; done < <(awk -v a="$ROOT/" -v b="$STAGE" 'index($2, a) == 1 || $2 == b { print $2 }' /proc/mounts | sort -r)
         rmdir "$STAGE" 2>/dev/null
         while read -r s; do zfs destroy "$s" 2>/dev/null || { sleep 3; zfs destroy "$s" || rc=1; }; done < <(snaps)
+        noted share && { share_gone || rc=1; }
         user_script_gone || rc=1
         put_back place "$PLACE" backup || rc=1
         put_back vm "$VMDIR" .uso-backup || rc=1
@@ -412,7 +487,7 @@ undo() {
         noted agent && (cd / && env -u XDG_RUNTIME_DIR -u SSH_CLIENT -u SSH_CONNECTION -u SSH_TTY -u SSH_AUTH_SOCK setsid bash /usr/local/emhttp/plugins/$PL/scripts/agent.sh start </dev/null >/dev/null 2>&1)
         ((rc == 0)) || { say "the office runs again; the journal stays in $JN for a look"; return 3; }
     fi
-    for f in place vm vmx agent target tpl image looks.before open; do rm -f "${JN:?}/$f"; done
+    for f in place vm vmx agent target tpl image share looks.before open; do rm -f "${JN:?}/$f"; done
     rmdir "$JN" || return 3
     say "the old server is as before"
 }

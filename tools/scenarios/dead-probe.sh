@@ -8,6 +8,7 @@ readonly PSRC=ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0    
 readonly PIMG=uso-dead-postgres:14                                              # … under a name that isn't Immich's: the office has a way of its own for that
 readonly VMX=uso-dead-vm                               # the VM that boots (dead-vm.sh); part of a run when its disk was built
 readonly WEBPORT=18089 STACKPORT=18090
+readonly XSHARE=uso-dead-share                         # a share of the test's own, only in the leg with plain files: it comes back whole, into an empty one
 
 # probe_kind <app>  -> what it is: web | stack | mariadb | postgres
 probe_kind() { case $1 in "$WEB") echo web ;; "$STACK") echo stack ;; "$DB") echo mariadb ;; "$PG"|"$NODUMP") echo postgres ;; esac; }
@@ -15,6 +16,8 @@ probe_kind() { case $1 in "$WEB") echo web ;; "$STACK") echo stack ;; "$DB") ech
 probe_bases() { case $1 in "$DB") echo dead more ;; "$PG"|"$NODUMP") echo dead ;; esac; }
 # probe_files_of <app>  -> its folder whose files no program changes: compared file by file
 probe_files_of() { case $1 in "$WEB") echo www ;; "$STACK") echo data ;; "$DB"|"$PG") echo notes ;; esac; }
+# probe_secret <words>  -> the words, and what Kopia makes of a password it keeps in a file (base64, without its end: that depends on what follows)
+probe_secret() { printf '%s\n' "$1"; printf '%s' "$1" | base64 | tr -d '\n=' ; echo; }
 
 # probe_config <app>  -> the files that make it an app again (template, or compose file and .env): path, md5, by a tab
 readonly TPL=/boot/config/plugins/dockerMan/templates-user

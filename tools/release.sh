@@ -659,11 +659,11 @@ if [[ -z $dead_due ]]; then
     dead_note="6c server dead: not needed, nothing of backup, restore or what all desks share changed since $last_tag"
     ok "$dead_note"
 else
-    read -r dead_shapes dead_vm <<<"$(rl_dead_needs "$ver")"
+    read -r dead_shapes dead_vm dead_legs <<<"$(rl_dead_needs "$ver")"
     echo "   due: $dead_due"
-    echo "   $ver needs $([[ $dead_shapes == all ]] && echo "all four ways the user's rule is written in" || echo "one way the user's rule is written in"), $([[ $dead_vm == vm ]] && echo 'with a VM that was started' || echo 'the VMs need only be offered')"
-    if (( dry )) || [[ -n $no_dead ]]; then dead_cmd=(); else echo "   \$ ${dead_cmd[*]} <1-4>   (unless a run with the same inputs passed: $dead_runs)"; fi
-    rl_dead "$dead_runs" "$h_dead" "$dead_take" "$dead_shapes" "$dead_vm" ${dead_cmd[@]+"${dead_cmd[@]}"}; rc=$?
+    echo "   $ver needs $([[ $dead_shapes == all ]] && echo "all four ways the user's rule is written in" || echo "one way the user's rule is written in"), $([[ $dead_vm == vm ]] && echo 'with a VM that was started' || echo 'the VMs need only be offered')$([[ $dead_legs == usb ]] && echo ', and once from each kind of USB disk')"
+    if (( dry )) || [[ -n $no_dead ]]; then dead_cmd=(); else echo "   \$ ${dead_cmd[*]} <1-4>$([[ $dead_legs == usb ]] && echo ', … --leg usb-kopia, … --leg usb-files')   (unless a run with the same inputs passed: $dead_runs)"; fi
+    rl_dead "$dead_runs" "$h_dead" "$dead_take" "$dead_shapes" "$dead_vm" "$dead_legs" ${dead_cmd[@]+"${dead_cmd[@]}"}; rc=$?
     if (( rc == 0 )); then
         dead_note="6c server dead: $( (( RL_DEAD_TAKEN )) && echo 'taken, same inputs - ')$RL_DEAD"
         if (( ! dry )); then rl_state_put "$state" dead "$h_dead" green "$RL_DEAD"; rm -f "$dead_owed"; fi

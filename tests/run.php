@@ -82672,16 +82672,17 @@ function testReleaseServerDead(): void
     };
     $put('repo/tools/release-lib.sh', (string) file_get_contents(OFFICE_DIR . '/tools/release-lib.sh'));
     $put('repo/tools/scenarios/prerelease.sh', (string) file_get_contents(OFFICE_DIR . '/tools/scenarios/prerelease.sh'));
-    // STUB: «<exit> <undisturbed|disturbed|unknown> <exit in the result> <its last word>», «<exit> none»: no result is left; STUB<rule shape>
-    // the same for that shape alone
+    // STUB: «<exit> <undisturbed|disturbed|unknown> <exit in the result> <its last word>», «<exit> none»: no result is left; STUB<rule shape>,
+    // STUB_kopia and STUB_files (the legs with the USB disk) the same for that one alone
     $put('repo/tools/scenarios/dead.sh', <<<'SH'
         . tools/release-lib.sh
         [[ $1 == runs ]] && { echo "$RUNS"; exit 0; }
-        [[ $3 == [1-4] ]] || exit 9
-        echo "RAN $1 $2 rule$3"; own=STUB$3; read -r rc quiet res word <<<"${!own:-$STUB}"
+        if [[ $3 == --leg ]]; then [[ $4 == usb-kopia || $4 == usb-files ]] && (($# == 4)) || exit 9; as=$4 own=STUB_${4#usb-}; echo "RAN $1 $2 leg ${4#usb-}"
+        else [[ $3 == [1-4] ]] && (($# == 3)) || exit 9; as=$3 own=STUB$3; echo "RAN $1 $2 rule$3"; fi
+        read -r rc quiet res word <<<"${!own:-$STUB}"
         [[ $quiet == none ]] && exit "$rc"
         n=$RUNS/$(ls "$RUNS" | wc -l | tr -d ' ')-run; mkdir -p "$n"
-        rl_dead_put "$n" "$(rl_dead_hash . "$2" "$(rl_tree .)")" "2027-01-01 00:00:0$(ls "$RUNS" | wc -l | tr -d ' ')" "$res" "$2" "$quiet" "$3" "${word:-$([[ $res == 0 ]] && echo GREEN: all back || echo "WORD$rc")}"
+        rl_dead_put "$n" "$(rl_dead_hash . "$2" "$(rl_tree .)")" "2027-01-01 00:00:$(printf %02d "$(ls "$RUNS" | wc -l | tr -d ' ')")" "$res" "$2" "$quiet" "$as" "${word:-$([[ $res == 0 ]] && echo GREEN: all back || echo "WORD$rc")}"
         exit "$rc"
         SH);
     foreach (['agent/agent.php' => 'a', 'public/desks/restore/desk.js' => 'r', 'public/desks/jack/desk.js' => 'j', 'agent/desks/jack.php' => 'j', 'docs/GUIDE.md' => 'g', 'tests/run.php' => 't'] as $f => $c) {
@@ -82796,13 +82797,39 @@ function testReleaseServerDead(): void
     check('release dead: the third of four is red - the release stops there', $e === 1 && $rules($o) === '123' && str_contains($o, 'STOP RED: rule 3: exit 1, WORD1'), $o);
     [$e, $o] = $go('0 undisturbed 0', ['dry' => '1', 'VER' => '9.10.0']);
     check('release dead: … --dry names what is missing, not what passed', $e === 0 && $rules($o) === '' && str_contains($o, 'would run - rule 3: exit 1, WORD1') && str_contains($o, 'rule 4: never run with this code') && !str_contains($o, 'rule 1:'), $o);
-    [$e, $o] = $go('1 undisturbed 1', ['STUB3' => '0 undisturbed 0']);
+    [$e, $o] = $go('1 undisturbed 1', ['STUB3' => '0 undisturbed 0', 'VER' => '1.9.9']);
     same('release dead: … x.y.z too: another shape\'s green does not hide it, that shape runs', [0, '3'], [$e, $rules($o)], $o);
     foreach (['disturbed' => '0 disturbed 0', 'not run' => '2 unknown 2'] as $what => $stub) {
         $fresh();
         [$e, $o] = $go('0 undisturbed 0', ['VER' => '9.10.0', 'STUB4' => $stub]);
         check("release dead: the fourth of four $what - no release", $e === 1 && $rules($o) === '1234' && str_contains($o, 'STOP no verdict: rule 4'), $o);
     }
+
+    // from 2.0.0 on the copies on a USB disk too: an encrypted one and one of plain files, each once whatever the rule's shape
+    $legs = fn (string $o): array => preg_match_all('/^RAN all \\w+ leg (\\w+)$/m', $o, $m) ? $m[1] : [];
+    foreach (['1.99.9' => [], '1.100.0' => [], '2.0.0' => ['kopia', 'files'], '2.0.1' => ['kopia', 'files'], '10.0.3' => ['kopia', 'files']] as $v => $need) {
+        $fresh();
+        [$e, $o] = $go('0 undisturbed 0', ['VER' => (string) $v]);
+        same("release dead: $v " . ($need ? 'needs both legs with the USB disk, after the storage' : 'does not need the USB disk'), [0, $need, $need !== []], [$e, $legs($o), str_contains($o, 'once from each kind of USB disk')], $o);
+        check('release dead: … the rule shapes ran before them', !$need || preg_match('/^RAN all \w+ rule.*^RAN all \w+ leg kopia$.*^RAN all \w+ leg files$/ms', $o) === 1, $o);
+    }
+    [$e, $o] = $go('1 undisturbed 1', ['VER' => '10.0.4']);
+    check('release dead: … all passed with the same inputs: taken, each named', $e === 0 && $legs($o) === [] && $rules($o) === '' && preg_match('/taken, same inputs - rule \\d: GREEN .*; usb-kopia: GREEN .*; usb-files: GREEN /', $o) === 1, $o);
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '10.0.4', 'fresh' => '1']);
+    same('release dead: … --fresh runs them again', [0, $day, ['kopia', 'files']], [$e, $rules($o), $legs($o)], $o);
+    foreach (['red' => ['1 undisturbed 1', 'STOP RED: usb-files: exit 1, WORD1'], 'disturbed' => ['0 disturbed 0', 'STOP no verdict: usb-files: disturbed'], 'not run' => ['2 unknown 2', 'STOP no verdict: usb-files: exit 2'],
+        'a server not back' => ['3 undisturbed 3', 'NOT BACK AS BEFORE: usb-files: exit 3'], 'no result left' => ['0 none', 'STOP no verdict: usb-files: it ended with 0 and left no result'], 'a VM only offered' => ['0 undisturbed 0 GREEN, VM OFFER ONLY: no VM', 'no VM was started']] as $what => [$stub, $text]) {
+        $fresh();
+        [$e, $o] = $go('0 undisturbed 0', ['VER' => '2.0.1', 'STUB_files' => $stub]);
+        check("release dead: the plain files $what - no release, though the storage and the encrypted disk passed", $e === 1 && $legs($o) === ['kopia', 'files'] && str_contains($o, $text), $o);
+        [$e, $o] = $go('0 undisturbed 0', ['VER' => '2.0.1']);
+        same('release dead: … the next time only that leg runs', [0, '', ['files']], [$e, $rules($o), $legs($o)], $o);
+    }
+    $fresh();
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '2.0.1', 'STUB_kopia' => '1 undisturbed 1']);
+    check('release dead: the encrypted disk red - the release stops there', $e === 1 && $legs($o) === ['kopia'] && str_contains($o, 'STOP RED: usb-kopia: exit 1'), $o);
+    [$e, $o] = $go('0 undisturbed 0', ['VER' => '2.0.1', 'dry' => '1']);
+    check('release dead: … --dry names both, and why', $e === 0 && $legs($o) === [] && str_contains($o, 'would run - usb-kopia: exit 1, WORD1') && str_contains($o, 'usb-files: never run with this code'), $o);
 
     // no VM was started: enough before 2.0.0, said; refused from then on. Nothing else is a pass
     $word = '0 undisturbed 0 GREEN, VM OFFER ONLY: no VM';

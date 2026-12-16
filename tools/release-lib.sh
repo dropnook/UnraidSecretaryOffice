@@ -31,17 +31,19 @@
 #                                       <tree> (all but docs/, tests/, tools/), and the test itself from <test tree> (default: the
 #                                       same; tools/scenarios/ without its README, tests/ui/)
 #   rl_dead_put <run folder> <hash> <when> <exit> <commit> <quiet> <shape> <what>   the run's result, one line in <run folder>/result.tsv. dead.sh
-#                                       writes it at the start (exit 2: not ended) and at its very end; quiet: undisturbed | disturbed | unknown
+#                                       writes it at the start (exit 2: not ended) and at its very end; quiet: undisturbed | disturbed | unknown. <shape>: the
+#                                       rule shape 1-4, or the leg (usb-kopia, usb-files) when the copies lay on the USB disk
 #   rl_dead_last <runs folder> <hash> <shape>   the newest run's result with these inputs and this rule shape («<folder><TAB><its
 #                                       line>»), whatever it was; 1: none
 #   rl_dead_day                         the rule shape a run takes when none is named: 1-4, another one each day
-#   rl_dead_needs <x.y.z>               what a release needs: «all» rule shapes (x.y.0) or «one», and «vm» (from 2.0.0 on a VM must
-#                                       have been started) or «offer» (a run that only looked at the VMs' offer is enough: said in the last lines)
+#   rl_dead_needs <x.y.z>               what a release needs: «all» rule shapes (x.y.0) or «one», «vm» (from 2.0.0 on a VM must
+#                                       have been started) or «offer» (a run that only looked at the VMs' offer is enough: said in the last lines),
+#                                       and «usb» (from 2.0.0 on: both legs with the USB disk too, each once) or «s3»
 #   rl_dead_good <line of rl_dead_last> <vm|offer>   did that run pass, undisturbed, with what is needed? 1: no, the reason in RL_WHY
-#   rl_dead <runs folder> <hash> <take 1|0> <all|one> <vm|offer> <command …>   release.sh's step 6c: of each rule shape the newest run with
-#                                       these inputs counts. Run again (<command …> <shape>: dead.sh all <commit> <shape>) is each shape whose
-#                                       newest run did not pass, and what is needed and was never run; the first that does not
-#                                       pass ends it. Exit 0: all passed; 1: red; 2: no verdict, disturbed or not enough; 3: a server is
+#   rl_dead <runs folder> <hash> <take 1|0> <all|one> <vm|offer> <usb|s3> <command …>   release.sh's step 6c: of each rule shape, and of
+#                                       each leg with the disk, the newest run with these inputs counts. Run again (<command …> <shape>:
+#                                       dead.sh all <commit> <shape>, or … --leg <leg>) is each whose newest run did not pass, and what is
+#                                       needed and was never run; the first that does not pass ends it. Exit 0: all passed; 1: red; 2: no verdict, disturbed or not enough; 3: a server is
 #                                       not back. Only 0 lets a release through. RL_DEAD says it in a line, RL_DEAD_TAKEN is 1 when nothing ran
 #
 # The state file (tools/release.sh: <notes_dir>/releases/<x.y.z>.state, beside the log), one line a step:
@@ -170,7 +172,7 @@ rl_dead_day() { echo $((10#$(date +%j) % 4 + 1)); }
 
 rl_dead_needs() {
     local a b c; IFS=. read -r a b c <<<"$1"
-    echo "$([[ $c == 0 ]] && echo all || echo one) $((( 10#$a >= 2 )) && echo vm || echo offer)"
+    echo "$([[ $c == 0 ]] && echo all || echo one) $((( 10#$a >= 2 )) && echo vm usb || echo offer s3)"
 }
 
 rl_dead_good() {
@@ -187,11 +189,11 @@ rl_dead_good() {
 }
 
 rl_dead() {
-    local runs=$1 hash=$2 take=$3 shapes=$4 vm=$5 s was now rc good='' todo='' why='' day
-    shift 5
+    local runs=$1 hash=$2 take=$3 shapes=$4 vm=$5 legs=$6 s n was now rc good='' todo='' why='' day
+    shift 6
     RL_DEAD='' RL_DEAD_TAKEN=0
     [[ -n $hash ]] || { RL_DEAD='no hash of its inputs: nothing can be proved for this code'; return 2; }
-    [[ $shapes == one || $shapes == all ]] && [[ $vm == vm || $vm == offer ]] || { RL_DEAD='it is not said what is needed'; return 2; }
+    [[ $shapes == one || $shapes == all ]] && [[ $vm == vm || $vm == offer ]] && [[ $legs == usb || $legs == s3 ]] || { RL_DEAD='it is not said what is needed'; return 2; }
     day=$(rl_dead_day)
     for s in 1 2 3 4; do
         was=$(rl_dead_last "$runs" "$hash" "$s")
@@ -200,19 +202,23 @@ rl_dead() {
         elif [[ -n $was || $shapes == all ]]; then todo="$todo $s" why="$why${why:+; }rule $s: $RL_WHY"; fi
     done
     [[ -z $todo$good ]] && todo=" $day" why="rule $day: $( ((take)) && echo 'never run with this code' || echo 'once more')"
+    [[ $legs == s3 ]] || for s in usb-kopia usb-files; do
+        if rl_dead_good "$(rl_dead_last "$runs" "$hash" "$s")" "$vm" && ((take)); then good="$good${good:+; }$s: $RL_WHY"
+        else todo="$todo $s" why="$why${why:+; }$s: $([[ $RL_WHY == GREEN* ]] && echo 'once more' || echo "$RL_WHY")"; fi
+    done
     [[ -z $todo ]] && { RL_DEAD=$good RL_DEAD_TAKEN=1; return 0; }
     (($#)) || { RL_DEAD=$why; return 2; }
     for s in $todo; do
         was=$(rl_dead_last "$runs" "$hash" "$s")
-        "$@" "$s" < /dev/null
+        if [[ $s == usb-* ]]; then n=$s; "$@" --leg "$s" < /dev/null; else n="rule $s"; "$@" "$s" < /dev/null; fi
         rc=$?
         now=$(rl_dead_last "$runs" "$hash" "$s")
-        if [[ -z $now || $now == "$was" ]]; then RL_DEAD="rule $s: it ended with $rc and left no result for this code"; ((rc == 0)) && rc=2
+        if [[ -z $now || $now == "$was" ]]; then RL_DEAD="$n: it ended with $rc and left no result for this code"; ((rc == 0)) && rc=2
         elif rl_dead_good "$now" "$vm" && ((rc == 0)); then
-            good="$good${good:+; }rule $s: $RL_WHY"
+            good="$good${good:+; }$n: $RL_WHY"
             [[ $(cut -f4 <<<"$was") == 1 ]] && good="$good - BUT RED BEFORE with the same inputs: $(cut -f1 <<<"$was")"
             continue
-        else RL_DEAD="rule $s: $RL_WHY"; ((rc == 0)) && rc=2; fi
+        else RL_DEAD="$n: $RL_WHY"; ((rc == 0)) && rc=2; fi
         case $rc in 1|3) return "$rc" ;; *) return 2 ;; esac
     done
     RL_DEAD=$good

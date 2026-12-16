@@ -2,8 +2,11 @@
 # The release test «server dead» (README.md, «Server dead»). Runs on the Mac and drives two
 # test servers: Tower plays the server that dies, USOTest4 the new one, made empty for the time of the test.
 #
-#   dead.sh all <commit> [<1-4>] the whole test with that commit's tree (a tag, a branch, a commit of this repository). The number:
-#                                how the user's rule that keeps some dumps at home is written; default: another one each day
+#   dead.sh all <commit> [--leg s3|usb-kopia|usb-files] [<1-4>]
+#                                the whole test with that commit's tree (a tag, a branch, a commit of this repository). The leg: where the
+#                                copies lie when the old server dies - the test's bucket (default), or a USB disk: an encrypted one, or one
+#                                of plain files. The number: how the user's rule that keeps some dumps at home is written; default:
+#                                another one each day
 #   dead.sh room [<point>]       the room alone: in, and out again. With a point (see dead-selftest.php) «enter» is killed there
 #                                with SIGKILL, then left: the forced interruption. «leave:<point>» kills «leave» there instead
 #   dead.sh hold <commit> [<HH:MM>]   no verdict: the old server as in «all», then the room stays open for a person who plays the
@@ -19,6 +22,11 @@
 #
 # Exit codes, for a release step: 0 passed · 1 red · 2 not run (refused, busy, not reachable, the test itself broke: no
 # verdict) · 3 a server is not back as before, whatever the verdict was: look at it, then «dead.sh leave». Only 0 is green.
+#
+# The two USB legs need a disk that can be moved from one test server to the other: a virtual one. How is this house's own business, so it
+# is in ${USO_RELEASE_CONF:-~/.config/uso-release.conf} and never here: dead_usb_move=<a command>, called with «old», «new» or «away»; it
+# ends with 0 when the disk is there (or nowhere). dead_usb_serial=<its serial number>, dead_usb_gb=<its size, default 40>. THE DISK IS
+# FORMATTED: only one with that serial number, made by a virtual machine's host, of about that size, in use by nobody.
 #
 # What a run keeps lies in $USO_DEAD_RUNS (default: the briefs folder's scenarios/dead) - never a secret: the repository
 # password and the keys are made anew for each run and are only in this process and in the test's own containers.
@@ -41,18 +49,22 @@ on() { local h=$1; shift; ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAli
 word='' result=''                                      # the last word of a run; its folder, once «all» has begun to keep a result
 end() { word=$2; say "$2"; exit "$1"; }
 keep_result() {     # <exit code> <what>: the one line a release step believes. Uses what all() set
-    local q=unknown
+    local q=unknown as=$r_shape
+    [[ $r_leg == s3 ]] || as=$r_leg                     # a run with the disk counts as that leg, whatever way the rule was written in
     [[ -f $result/disturbed.txt ]] && { [[ -s $result/disturbed.txt ]] && q=disturbed || q=undisturbed; }
-    rl_dead_put "$result" "$r_hash" "$r_when" "$1" "$r_commit" "$q" "$r_shape" "$2" || say "note: no result was kept in $result: this run counts for nothing"
+    rl_dead_put "$result" "$r_hash" "$r_when" "$1" "$r_commit" "$q" "$as" "$2" || say "note: no result was kept in $result: this run counts for nothing"
 }
 
 # what must happen at the end, whatever happened before: the room first (a whole server is parked), then the old one
-open_room='' open_old='' open_target='' locks='' compose=''
+open_room='' open_old='' open_target='' open_disk='' locks='' compose=''
+leg=s3 r_leg=s3 disk_move='' disk_serial='' disk_gb=''
 finish() {
     local rc=$? bad=''
     trap - EXIT INT TERM HUP
     trap '' INT HUP
     owner_off
+    # the disk before the room: it was not there when the new server was looked at, and a disk more would count as a change
+    [[ -n $open_disk ]] && { disk_home || bad=1; }
     [[ -n $open_room ]] && { leave_room || bad=1; }
     [[ -n $open_old ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo" || bad=1; }
     [[ -n $open_target ]] && { on "$OLD" "bash $TOOLS/dead-old.sh undo-target" || bad=1; }
@@ -77,6 +89,57 @@ leave_room() {
     done
     return 1
 }
+# the USB disk ----------------------------------------------------------------------------------------------------------
+disk_conf() {       # what the Mac's settings say of it; nothing of it is ever printed but that it is missing
+    local f=${USO_RELEASE_CONF:-$HOME/.config/uso-release.conf}
+    # in a shell of its own: that file has names for tools/release.sh too
+    # shellcheck source=/dev/null
+    { IFS= read -r disk_move; IFS= read -r disk_serial; IFS= read -r disk_gb; } < <([[ -r $f ]] && . "$f" > /dev/null 2>&1; printf '%s\n%s\n%s\n' "${dead_usb_move:-}" "${dead_usb_serial:-}" "${dead_usb_gb:-40}")
+    [[ -n $disk_move && -x $disk_move && $disk_serial =~ ^[A-Za-z0-9._-]{4,64}$ && $disk_gb =~ ^[1-9][0-9]{0,3}$ ]]
+}
+disk_on() { local h=$1 d=$TOOLS; [[ $h == "$NEW" ]] && d=$ROOMDIR; shift; on "$h" "bash $d/dead-disk.sh $*"; }
+disk_wait() { disk_on "$1" "wait $disk_serial $2 ${DISK_WAIT:-90}" || { say "  … on $1"; return 1; }; }
+# disk_to old|new|away: the house's own command moves it, at most three minutes long; then both servers are asked, not the command
+disk_to() {
+    local p i rc
+    say "the USB disk: $1"
+    "$disk_move" "$1" < /dev/null & p=$!
+    for ((i = 0; i < 180; i++)); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+    kill -0 "$p" 2>/dev/null && { say "the command that moves the disk does not end: stopped"; kill "$p" 2>/dev/null; sleep 2; kill -9 "$p" 2>/dev/null; }
+    wait "$p"; rc=$?
+    ((rc == 0)) || { say "the command that moves the disk said $rc"; return 1; }
+    case $1 in
+        old) disk_wait "$NEW" gone && disk_wait "$OLD" there ;;
+        new) disk_wait "$OLD" gone && disk_wait "$NEW" there ;;
+        away) disk_wait "$OLD" gone; i=$?; disk_wait "$NEW" gone && ((i == 0)) ;;
+    esac
+}
+# at the end, wherever it is: nothing holds it any more, then it goes away. The old server's test is undone first: its Kopia has it
+disk_home() {
+    local bad=''
+    on "$NEW" "if [ -f $ROOMDIR/dead-disk.sh ]; then bash $ROOMDIR/dead-disk.sh close $disk_serial; fi" || bad=1
+    [[ -n $open_old ]] && { if on "$OLD" "bash $TOOLS/dead-old.sh undo"; then open_old=''; else bad=1; fi; }
+    on "$OLD" "if [ -f $TOOLS/dead-disk.sh ]; then bash $TOOLS/dead-disk.sh close $disk_serial; fi" || bad=1
+    disk_to away || { say "THE USB DISK IS NOT AWAY"; bad=1; }
+    [[ -z $bad ]] && open_disk=''
+    [[ -z $bad ]]
+}
+disk_env() { [[ $leg == s3 ]] || printf 'USO_DEAD_LEG=%s USO_DEAD_SERIAL=%s USO_DEAD_GB=%s ' "$leg" "$disk_serial" "$disk_gb"; }
+# disk_read <run folder> <before|after>: the disk as the new server sees it without the office, kept with the run
+disk_read() { disk_on "$NEW" "list $disk_serial" > "$1/offer/disk-$2.tsv" && tail -1 "$1/offer/disk-$2.tsv" | grep -q '^end'; }
+# what must not be on it, looked for on the disk itself: every name, the password - and things that are there, or the search proves nothing
+disk_search() {     # <run folder>. Uses rpw of its caller
+    local id o=$1/offer
+    if [[ $leg == usb-kopia ]]; then
+        printf '%s\n' "$rpw" | disk_on "$NEW" "names $disk_serial ghcr.io/imagegenius/kopia:latest" > "$o/repo-files.tsv" || return 1
+        id=$(on "$NEW" "sed 's/^ro-//' $ROOMDIR/usb.key") && [[ $id =~ ^[0-9a-f]{8}$ ]] || return 1
+        printf 'secret:disk\tsecret\t%s\ncontrol:disk\tplain\t%s\n' "$rpw" "$id"
+    else        # <folder of the server>/<Shares|Apps|VMs>/<unit>/<state>/<path>; whatever lies elsewhere is a name too
+        awk -F'\t' '$1 != "end" { n = split($1, p, "/"); if (n >= 5 && p[2] ~ /^(Shares|Apps|VMs|Flash)$/) { u = p[2] "/" p[3]; print u "\t" substr($1, length(p[1]) + length(u) + length(p[4]) + 4) } else print "(disk)\t" $1 }' "$o/disk-before.tsv" > "$o/repo-files.tsv"
+        printf 'secret:disk\tsecret\t%s\ncontrol:disk\tplain\tuso-dead-beacon\ncontrol:disk-dump\tgz\tINSERT INTO `t` VALUES\n' "$rpw"
+    fi | disk_on "$NEW" "words $disk_serial" | sed 's/^/repo\t/' >> "$o/facts.tsv"
+    [[ ${PIPESTATUS[0]}${PIPESTATUS[1]} == 00 ]]
+}
 locks_take() {      # old new | new
     local h
     for h in "$@"; do
@@ -92,10 +155,11 @@ send() {            # <host> <folder> <file…>
 send_compose() { on "$1" "cat > $2/docker-compose && chmod 755 $2/docker-compose && $2/docker-compose version" < "$compose/docker-compose"; }      # <host> <folder>
 send_tree() { git -C "$repo" archive --format=tar "$3" | on "$1" "mkdir -p $2/tree && tar -C $2/tree -xf -"; }
 
-room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-vm.sh dead-hands.sh dead-web.php states-common.sh states-shares.sh ask.php; }
+room_tools() { send "$NEW" "$ROOMDIR" dead-room.php dead-new.sh dead-probe.sh dead-vm.sh dead-hands.sh dead-web.php dead-disk.sh states-common.sh states-shares.sh ask.php; }
+old_tools() { send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh dead-disk.sh dead-target.php states-common.sh states-shares.sh; }
 look() {
     local rc=0
-    if [[ $1 == *old* ]]; then say "$OLD:"; send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
+    if [[ $1 == *old* ]]; then say "$OLD:"; old_tools && on "$OLD" "$(disk_env)bash $TOOLS/dead-old.sh check $OLD_IP" || rc=2; fi
     say "$NEW:"; room_tools && on "$NEW" "php $ROOMDIR/dead-room.php check --ip $NEW_IP" || rc=2
     return $rc
 }
@@ -126,58 +190,93 @@ old_side() {        # [<shape>]: the whole set; without: the small one
     rpw=$(openssl rand -hex 24); key=USODEAD$(openssl rand -hex 7 | tr a-f A-F | cut -c1-13); sec=$(openssl rand -hex 20); dpw=$(openssl rand -hex 16)
     say "== the old server"
     send_tree "$OLD" "$TOOLS" "$commit" || end 2 "NOT RUN: the tree did not reach $OLD"
-    open_old=1 open_target=1
-    printf '%s\n%s\n%s\n%s\n' "$rpw" "$key" "$sec" "$dpw" | on "$OLD" "bash $TOOLS/dead-old.sh run $OLD_IP $TOOLS/tree ${1:-0}"; rc=$?
+    open_old=1; [[ $leg == s3 ]] && open_target=1
+    printf '%s\n%s\n%s\n%s\n' "$rpw" "$key" "$sec" "$dpw" | on "$OLD" "$(disk_env)bash $TOOLS/dead-old.sh run $OLD_IP $TOOLS/tree ${1:-0}"; rc=$?
     on "$OLD" "cd /tmp/uso-dead-old 2>/dev/null && tar -cf - claim \$(ls plan.out apply.out run.out 2>/dev/null)" | tar -C "$run" -xf - 2>/dev/null
     ((rc == 2)) && open_old='' open_target=''           # refused: nothing was made, nothing is undone
     ((rc == 0)) || end 2 "NOT RUN: the backup on the old server failed ($rc) - the tree's own fault or the test's: $run"
     on "$OLD" "bash $TOOLS/dead-old.sh undo" || { disturbed "$run"; end 3 "the old server is not as before"; }
     open_old=''
 }
-all() {
-    local commit run rc rpw key sec dpw from=$SECONDS r shape=${2:-$(rl_dead_day)}
+all() {             # <commit> [--leg <leg>] [<shape>]
+    local commit run rc rpw key sec dpw from=$SECONDS r n env shape of=$1 port=9010; shift
+    [[ ${1:-} != --leg ]] || { leg=${2:-}; shift; shift || true; }
+    shape=${1:-$(rl_dead_day)}
+    [[ $leg == s3 || $leg == usb-kopia || $leg == usb-files ]] || end 2 "NOT RUN: the leg is s3, usb-kopia or usb-files"
     [[ $shape == [1-4] ]] || end 2 "NOT RUN: the rule's shape is a number from 1 to 4"
-    commit=$(git -C "$repo" rev-parse --verify -q "$1^{commit}") || end 2 "NOT RUN: no commit $1 here"
+    commit=$(git -C "$repo" rev-parse --verify -q "$of^{commit}") || end 2 "NOT RUN: no commit $of here"
     command -v node >/dev/null && command -v openssl >/dev/null || end 2 "NOT RUN: node or openssl is missing"
-    run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}
+    [[ $leg == s3 ]] || { port=1; disk_conf || end 2 "NOT RUN: the leg $leg needs dead_usb_move (a command) and dead_usb_serial in the settings of the release"; }
+    run=$RUNS/$(date +%Y%m%d-%H%M)-${commit:0:8}$([[ $leg == s3 ]] || echo "-$leg")
     mkdir -p "$run/claim" "$run/offer" || end 2 "NOT RUN: no folder $run"
     exec > >(tee "$run/log.txt") 2>&1
     # kept from the start as «not ended»: a run that is cut off hard counts as none, not as the one before it
     r_hash=$(t=$(rl_tree "$repo") && rl_dead_hash "$repo" "$commit" "$t") || { r_hash=-; say "note: no hash of the inputs: a release can't take this run"; }
-    r_when=$(date '+%Y-%m-%d %H:%M:%S') r_commit=${commit:0:12} r_shape=$shape result=$run
+    r_when=$(date '+%Y-%m-%d %H:%M:%S') r_commit=${commit:0:12} r_shape=$shape r_leg=$leg result=$run
     rm -f "${run:?}/disturbed.txt" "${run:?}/report.txt"; keep_result 2 'not ended'
-    say "server dead, rule shape $shape: $1 = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
+    echo "$leg" > "$run/leg.txt"
+    say "server dead, leg $leg, rule shape $shape: $of = $(git -C "$repo" log -1 --format='%h %s' "$commit")"
     compose=$(mktemp -d "${TMPDIR:-/tmp}/uso-dead-compose.XXXXXX") && bash "$here/dead-compose.sh" "$compose" || end 2 "NOT RUN: no docker compose for the stack"
     locks_take old new
-    look 'old new' || end 2 "NOT RUN: a server is not free"
+    if [[ $leg != s3 ]]; then
+        old_tools && room_tools || end 2 "NOT RUN: a server is not reachable"
+        open_disk=1
+        disk_to old || end 2 "NOT RUN: the USB disk did not arrive on $OLD"
+    fi
+    look 'old new' || end 2 "NOT RUN: a server is not free$([[ $leg == s3 ]] || echo ', or the disk is not the right one')"
     send_compose "$OLD" "$TOOLS" && send_compose "$NEW" "$ROOMDIR" || end 2 "NOT RUN: docker compose did not reach a server, or does not run there"
     old_side "$shape"
+    if [[ $leg != s3 ]]; then
+        on "$OLD" "bash $TOOLS/dead-disk.sh close $disk_serial" && disk_to away || end 2 "NOT RUN: the USB disk did not leave $OLD"
+        env="USO_DEAD_LEG=$leg "
+    fi
+    env=${env:-}
 
     say "== the new server"
     on "$NEW" "bash $ROOMDIR/dead-new.sh images $ROOMDIR/kopia.tar && bash $ROOMDIR/dead-new.sh images-set $ROOMDIR/set" && send_tree "$NEW" "$ROOMDIR" "$commit" || end 2 "NOT RUN: $NEW was not prepared"
     open_room=1
-    on "$NEW" "php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port 9010"; rc=$?
+    on "$NEW" "php $ROOMDIR/dead-room.php enter --ip $NEW_IP --wall $OLD_IP --port $port"; rc=$?
     ((rc == 2)) && open_room=''
     ((rc == 0)) || end 2 "NOT RUN: the room was not entered ($rc)"
-    on "$NEW" "bash $ROOMDIR/dead-new.sh bare $ROOMDIR/kopia.tar"; rc=$?
-    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh place $OLD_IP"; rc=$?; }
-    ((rc == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh office"; rc=$?; }
+    on "$NEW" "${env}bash $ROOMDIR/dead-new.sh bare $ROOMDIR/kopia.tar"; rc=$?
+    if [[ $leg == s3 ]]; then
+        ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh place $OLD_IP"; rc=$?; }
+        ((rc == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh office"; rc=$?; }
+    elif ((rc == 0)); then
+        disk_to new || end 2 "NOT RUN: the USB disk did not arrive on $NEW"
+        disk_read "$run" before || end 2 "NOT RUN: the USB disk can't be read on $NEW"
+        on "$NEW" "${env}bash $ROOMDIR/dead-new.sh office"; rc=$?
+        ((rc == 0)) && { printf '%s\n' "$rpw" | on "$NEW" "${env}bash $ROOMDIR/dead-new.sh disk $OLD_IP"; rc=$?; }
+    fi
     # from here on nothing can be red by itself: what is missing afterwards is missing in the facts, and the comparison says so
     r=0
-    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "bash $ROOMDIR/dead-new.sh data"; r=$?; ((r == 0)) && { on "$NEW" "bash $ROOMDIR/dead-new.sh apps $ROOMDIR/set"; r=$?; }; on "$NEW" "bash $ROOMDIR/dead-new.sh vm" || r=$?; on "$NEW" "bash $ROOMDIR/dead-new.sh down"; }
+    ((rc == 0)) && { printf '%s\n%s\n%s\n' "$rpw" "$key" "$sec" | on "$NEW" "${env}bash $ROOMDIR/dead-new.sh data"; r=$?; ((r == 0)) && { on "$NEW" "${env}bash $ROOMDIR/dead-new.sh apps $ROOMDIR/set"; r=$?; }; on "$NEW" "${env}bash $ROOMDIR/dead-new.sh vm" || r=$?; }
+    [[ $leg == s3 ]] || ((rc)) || on "$NEW" "${env}bash $ROOMDIR/dead-new.sh disk-off" || say "the office did not disconnect the disk"
+    ((rc == 0)) && on "$NEW" "${env}bash $ROOMDIR/dead-new.sh down"
     ((r == 0)) || say "bringing the set back ended with $r: the report says what is missing"
     on "$NEW" "cd $ROOMDIR && tar -cf - out" | tar -C "$run/offer" --strip-components 1 -xf - 2>/dev/null
     on "$NEW" "cd $JROOM && tar -cf - before-live.json before-quiet.json \$(ls s0*.json)" > "$run/room-journal.tar"
+    if [[ $leg != s3 ]]; then
+        # without the office: is it as it was, and what lies on it? What can't be read is missing for the comparison: no verdict
+        ((rc)) || { disk_on "$NEW" "close $disk_serial" && disk_read "$run" after && disk_search "$run"; } || say "the disk could not be looked at again: there will be no verdict"
+        disk_home || say "THE USB DISK IS NOT AWAY: the verdict comes first, then it is tried once more"
+    fi
     leave_room || say "$NEW IS NOT BACK AS BEFORE: the verdict comes first, then it is tried once more"         # open_room stays set: finish() leaves again and ends with 3
     disturbed "$run"
     ((rc == 1)) && end 1 "RED: the guide did not lead to an office that can be asked - $run"
     ((rc == 0)) || end 2 "NOT RUN to its end ($rc): $run"
 
     say "== claim against offer"
-    git -C "$repo" show "$commit:public/desks/backup/lang/en.json" | node -e 'const t = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(JSON.stringify({ found_new: t["pk.found_new"], no_settings: t["notice.no_settings"] }))' > "$run/offer/backup-texts.json"
-    for r in move apps vms backup; do
-        node "$here/page.mjs" --states "$run/offer/states" "$([[ $r == backup ]] || echo restore/)$r" --lang en --tree "$commit" --json > "$run/offer/page-$r.json" 2> "$run/offer/page-$r.err" || say "page $r: $(tail -1 "$run/offer/page-$r.err")"
-    done
+    # the words of the tree under test: the comparison reads the pages by them
+    git -C "$repo" show "$commit:public/lang/en.json" > "$run/offer/lang-office.txt"; for r in restore backup; do git -C "$repo" show "$commit:public/desks/$r/lang/en.json" > "$run/offer/lang-$r.txt"; done
+    node -e 'const fs = require("fs"); const o = {}; for (const k of ["office", "restore", "backup"]) o[k] = JSON.parse(fs.readFileSync(`${process.argv[1]}/lang-${k}.txt`, "utf8")); console.log(JSON.stringify(o))' "$run/offer" > "$run/offer/texts.json"
+    rm -f "${run:?}"/offer/lang-*.txt
+    mkdir -p "$run/old-states" && cp "$run/claim/restore.json" "$run/old-states/restore.json"
+    draw() { local n=$1; shift; node "$here/page.mjs" "$@" --lang en --tree "$commit" --json > "$run/offer/page-$n.json" 2> "$run/offer/page-$n.err" || say "page $n: $(tail -1 "$run/offer/page-$n.err")"; }
+    for r in move apps vms; do draw $r --states "$run/offer/states" restore/$r; draw $r-open --states "$run/offer/states" restore/$r --open; done
+    draw backup --states "$run/offer/states" backup
+    draw old-move --states "$run/old-states" restore/move --open             # what the person printed while the old server still ran
+    for n in 1 2 3; do [[ ! -d $run/offer/states-$n ]] || for r in move usb; do draw $r-$n --states "$run/offer/states-$n" restore/$r --open; done; done
     blot "$run"
     check "$run" $(((SECONDS - from) / 60)); rc=$?
     word=$(grep -E '^(GREEN|RED|NO VERDICT)' "$run/report.txt" | tail -1)
@@ -291,7 +390,7 @@ disturbed() {
 }
 check() {
     [[ -f $1/offer/versions.txt ]] && cat "$1/offer/versions.txt"
-    node "$here/dead-compare.mjs" --claim "$1/claim" --offer "$1/offer" --want "$WANT" --minutes "${2:-?}" | tee "$1/report.txt"
+    node "$here/dead-compare.mjs" --claim "$1/claim" --offer "$1/offer" --want "$WANT" --leg "$(cat "$1/leg.txt" 2>/dev/null || echo s3)" --minutes "${2:-?}" | tee "$1/report.txt"
     local rc=${PIPESTATUS[0]}
     if [[ ! -f $1/disturbed.txt ]]; then echo "foreign tests on the old server: not looked at" | tee -a "$1/report.txt"; elif [[ -s $1/disturbed.txt ]]; then { echo "DISTURBED: others' tests were seen on the old server during this run - run it again before it counts:"; sed 's/^/  /' "$1/disturbed.txt"; } | tee -a "$1/report.txt"; else echo "undisturbed: no foreign test was seen on the old server" | tee -a "$1/report.txt"; fi
     return "$rc"
@@ -300,12 +399,12 @@ check() {
 trap finish EXIT
 trap 'exit 2' INT TERM HUP
 case ${1:-} in
-    all) all "${2:?a commit}" "${3:-}" ;;
+    all) all "${2:?a commit}" "${@:3}" ;;
     room) room "${2:-}" ;;
     hold) hold "${2:?a commit}" "${3:-}" ;;
     vm-disk)
         locks_take old
-        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || end 2 "NOT RUN: $OLD is not free"
+        old_tools && on "$OLD" "bash $TOOLS/dead-old.sh check $OLD_IP" || end 2 "NOT RUN: $OLD is not free"
         on "$OLD" "bash $TOOLS/dead-vm.sh fetch && bash $TOOLS/dead-vm.sh build"; rc=$?
         on "$OLD" "bash $TOOLS/dead-vm.sh undo" || end 3 "a VM uso-dead-… is left on $OLD"
         exit $rc ;;
@@ -317,7 +416,9 @@ case ${1:-} in
         locks_take old new
         open_room=1
         room_tools && LEAVE=$ROOMDIR/dead-room.php
-        send "$OLD" "$TOOLS" dead-old.sh dead-probe.sh dead-vm.sh || end 3 "$OLD is not reachable"
+        old_tools || end 3 "$OLD is not reachable"
+        # a run with the disk was cut off: it is still on one of the two. Asked of both, for the settings may name a disk that was never moved
+        if disk_conf; then { DISK_WAIT=1 disk_wait "$OLD" gone && DISK_WAIT=1 disk_wait "$NEW" gone; } >/dev/null 2>&1 || open_disk=1; fi
         open_old=1 open_target=1; exit 0 ;;
     check) check "${2:?run folder}" ;;
     runs) echo "$RUNS" ;;
