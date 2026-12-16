@@ -280,7 +280,7 @@ const pages = fs.readdirSync(opt.offer).filter((f) => /^page-[a-z0-9-]+\.json$/.
 const hand = text(opt.offer, 'hand.tsv').split('\n').filter(Boolean).map((l) => l.split('\t'));
 for (const u of want) {          // only offered: how its data comes back must be said all the same
   const [kind, ...n] = u.split(':');
-  if (offered(u) && !expect?.units[u] && /^(app|vm)$/.test(kind)) hand.push([leg === 'usb-files' ? 'uf.start' : leg === 'usb-kopia' ? 'tg.show' : 'ob.where', `not done: the data of ${n.join(':')} brought back`]);
+  if (offered(u) && !expect?.units[u] && /^(app|vm)$/.test(kind)) hand.push([leg === 'usb-files' ? 'move.s5_files' : leg === 'usb-kopia' ? 'move.s5_target' : 'ob.where', `not done: the data of ${n.join(':')} brought back`]);
 }
 const unseen = new Set();
 for (const h of hand) {

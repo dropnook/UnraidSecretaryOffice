@@ -632,25 +632,64 @@ if ($want('held')) {
     foreach (['dead.sh', 'dead-hands.sh', 'dead-owner.sh', 'dead-new.sh', 'dead-old.sh'] as $f) { [$c, $o] = run_real(['bash', '-n', __DIR__ . "/$f"]); ok($c === 0, "$f is a whole script", $o); }
     echo "the person's hands done\n";
 }
+/** The words of this tree, as dead.sh keeps them for the comparison */
+function tree_texts(): array { static $t = null; $j = static fn(string $f): array => json_decode((string) file_get_contents(dirname(__DIR__, 2) . "/public/$f"), true); return $t ??= ['office' => $j('lang/en.json'), 'restore' => $j('desks/restore/lang/en.json'), 'backup' => $j('desks/backup/lang/en.json')]; }
+/**
+ * Mr. Restori's real pages (tests/newserver.js: this tree's own desk.js and words) as dead.sh draws them, written to the folder of an offer. $x: leg, apps, vms
+ * (what he lists), shares (name => how the old server kept it), vm_offsite (the VMs his state knows to have a copy outside), mute: no word of where data lies
+ */
+function draw_pages(string $to, array $x): void
+{
+    $x += ['leg' => 's3', 'shares' => ['appdata' => 'kopia', 'domains' => 'snapshot', 'UnraidSecretaryOffice' => 'kopia'], 'vm_offsite' => $x['vms'], 'mute' => false, 'shown' => null]; $usb = $x['leg'] !== 's3'; $mode = substr($x['leg'], 4);
+    $folder = static fn(string $s, string $n, string $k): array => ['path' => "/mnt/user/$s/$n", 'share' => $s, 'whole' => false, 'exists' => false, 'asleep' => false, 'places' => [], 'snaps' => 0, 'containers' => [$n], 'protection' => null, 'protection_note' => null, 'offsite' => $usb || $x['mute'] ? [] : [['source' => ".$k/$n", 'path' => "$s/$n", 'to' => "$s/$n"]], 'usb' => null];
+    $base = ['time' => 1, 'host' => 'NewBox', 'engine' => ['found' => true, 'settings' => false, 'kopia' => false, 'mount_root' => '/mnt/addons/UnraidSecretaryOffice/snapshots'], 'place' => ['share' => '', 'base' => null, 'asleep' => false, 'found' => false, 'from' => 'settings'], 'unseen' => [], 'docker' => 'up',
+        'kopia' => ['enabled' => false, 'container' => null, 'running' => false, 'root' => null, 'restore' => null], 'shares' => [], 'shares_back' => [], 'apps' => [], 'vms' => [], 'restores' => [], 'kept' => [], 'partners' => [], 'server' => null, 'flash' => null, 'flash_backup' => ['mode' => 'off', 'boot' => null],
+        'run_time' => null, 'vm_service' => true, 'compose_root' => '/boot/config/plugins/compose.manager/projects', 'offsite' => ['from' => null, 'enabled' => false, 'client' => null, 'root' => null, 'repo' => null, 'container' => null, 'running' => false, 'maps' => [], 'shares' => [], 'flash' => null,
+        'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => null, 'last' => null, 'split' => false, 'parts' => []]], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'plugged' => [], 'looked' => null, 'kopia' => null]];
+    $kopia = static fn(bool $map, bool $out): array => ['container' => 'kopia', 'running' => true, 'docker' => 'up', 'mapping' => $map ? ['slave' => true, 'ok' => true] : null, 'restore' => $out, 'want' => ['host' => '/mnt/addons/UnraidSecretaryOffice/targets', 'target' => '/uso-targets']];
+    $found = ['fs_uuid' => '0d15c000-0000-4000-8000-000000000001', 'label' => 'USO-0d15', 'model' => 'Disk', 'size' => 4, 'id' => '0a1b2c3d', 'mode' => $mode, 'server_name' => 'Tower', 'created' => '', 'whose' => 'other_server'];
+    $row = ['key' => 'ro-0a1b2c3d', 'id' => '0a1b2c3d', 'name' => 'USO-0d15', 'kind' => 'usb', 'mode' => $mode, 'own' => false, 'ok' => true, 'present' => true, 'asleep' => false, 'server' => 'Tower', 'connected' => 5, 'last' => null, 'newest' => null, 'label' => 'USO-0d15', 'fs_uuid' => $found['fs_uuid'], 'reading' => false, 'list' => null];
+    $tg = static fn(array $t): array => ['targets' => $t + $base['targets']]; $k = $mode === 'kopia';
+    $end = array_replace($base, ['place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/backup', 'asleep' => false, 'found' => true, 'from' => 'packages'], 'run_time' => 5, 'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => !$usb, 'vm_partner' => [], 'vm_kopia' => $x['vm_offsite'],
+            'shares' => array_map(static fn(string $n): array => ['name' => $n, 'mode' => $x['shares'][$n], 'partner' => false], array_keys($x['shares'])), 'targets' => $usb ? [['name' => 'USO-0d15', 'level' => 'usb', 'mode' => $mode]] : []]],
+        'apps' => array_map(static fn(string $n): array => ['id' => $n, 'name' => $n, 'containers' => [], 'templates' => [], 'compose' => null, 'dumps' => [], 'sqlite' => [], 'files' => [], 'nextcloud' => [], 'needs' => [], 'kopia' => [], 'shares' => [], 'at_partner' => [], 'versions' => [], 'folders' => [$folder('appdata', $n, 'apps')]], $x['apps']),
+        'vms' => array_map(static fn(string $n): array => ['id' => $n, 'name' => $n, 'uuid' => 'u', 'disks' => [], 'nvram' => [], 'kopia' => [], 'at_partner' => [], 'versions' => [], 'folders' => [$folder('domains', $n, 'vms')]], $x['vms']),
+        'offsite' => ['from' => 'settings', 'enabled' => !$usb, 'client' => 'root@kopia', 'root' => '/uso', 'container' => 'kopia', 'shares' => array_map(static fn(string $n): array => ['name' => $n, 'primary' => 'cache', 'secondary' => null], array_keys($x['shares'])),
+            'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => $usb ? 'off' : 'ok', 'last' => $usb ? null : 5, 'split' => false, 'parts' => []]] + $base['offsite']], $usb ? $tg(['rows' => [$row], 'kopia' => $k ? $kopia(true, true) : null]) : []);
+    if ($usb) { $end['place']['target'] = ['id' => 'ro-0a1b2c3d', 'name' => 'USO-0d15', 'time' => 5, 'from' => "$mode@0a1b2c3d"]; }
+    $states = ['' => $end];
+    if ($usb) {
+        $states += ['-1' => array_replace($base, $tg(['found' => [$found], 'kopia' => $k ? $kopia(false, false) : null])), '-2' => array_replace($base, $tg(['found' => [$found], 'kopia' => $k ? $kopia(true, false) : null])), '-3' => array_replace($base, $tg(['rows' => [$row], 'kopia' => $k ? $kopia(true, true) : null])),
+            'old' => array_replace($base, ['engine' => ['found' => true, 'settings' => true, 'kopia' => false]], $tg(['rows' => [['own' => true, 'key' => '0a1b2c3d', 'last' => ['time' => 5]] + $row]]))];
+    }
+    $f = tempnam(sys_get_temp_dir(), 'dead-pages'); file_put_contents($f, json_encode(['states' => $states]));
+    [, $o] = run_real(['node', dirname(__DIR__, 2) . '/tests/newserver.js', dirname(__DIR__, 2) . '/public', $f]); unlink($f); $o = json_decode($o, true)['states'] ?? exit("the pages were not drawn: $o\n");
+    $put = static function (string $n, string $t) use ($to): void { file_put_contents("$to/page-$n.json", json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]])); }; $l = static fn(array $x): string => implode("\n", $x);
+    $put('move', $l($o['']['move'])); $put('apps', implode("\n", $x['shown'] ?? $x['apps'])); $put('vms', implode("\n", $x['vms'])); $put('apps-open', implode("\n", array_map($l, $o['']['apps'])));
+    foreach ($usb ? ['-1', '-2', '-3'] : [] as $n) { $put("move$n", $l($o[$n]['move'])); $put("usb$n", $l($o[$n]['usb']['section'])); } if ($usb) { $put('old-move', $l($o['old']['move'])); }
+    file_put_contents("$to/texts.json", json_encode(tree_texts()));
+}
+/** a text of Mr. Backupsy's, as his page says it */
+function backup_says(string $k): string { $t = tree_texts()['backup'][$k]; return (string) preg_replace('/\{\w+\}/', '3', str_replace(['⟦', '⟧'], '', is_array($t) ? $t['other'] : $t)); }
+
 // 6. the verdict (dead-compare.mjs), on invented claims and offers
 if ($want('compare')) {
     $case = static function (array $x) use ($base): array {
         $d = "$base/compare"; run_real(['rm', '-rf', $d]); mkdir("$d/claim", 0755, true); mkdir("$d/offer");
+        $says = backup_says('pk.found_new') . ' To Mr. Restori'; $bare = backup_says('notice.no_settings') . ' Set up…';
         $x += ['run' => ['app:db', 'vm:v', 'UnraidSecretaryOffice'], 'ini' => "[docker]\nskip = secret\n[app \"db\"]\nkopia = yes\n[vm \"v\"]\nkopia = yes\n[share \"UnraidSecretaryOffice\"]\nmode = kopia\n", 'own' => true,
-            'sources' => ['/uso/.apps/db', '/uso/.vms/v', '/uso/UnraidSecretaryOffice'], 'apps' => ['db'], 'vms' => ['v'], 'shown' => null, 'packages' => ['apps', 'apps/db', 'vms', 'vms/v', 'server/run.json'], 'lost' => "Every share and VM of Tower has a copy outside it\n", 'found' => true];
+            'sources' => ['/uso/.apps/db', '/uso/.vms/v', '/uso/UnraidSecretaryOffice'], 'apps' => ['db'], 'vms' => ['v'], 'shown' => null, 'packages' => ['apps', 'apps/db', 'vms', 'vms/v', 'server/run.json'], 'shares' => ['UnraidSecretaryOffice' => 'kopia', 'appdata' => 'kopia'], 'found' => true];
         $u = static fn(string $n, bool $own): array => ['id' => $n, 'name' => $n, 'kopia' => $own ? [['source' => ".x/$n", 'own' => true]] : []];
         $page = static fn(string $t): string => (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . $t]]]);
+        draw_pages("$d/offer", ['vms' => $x['page_vms'] ?? $x['vms'], 'vm_offsite' => $x['vm_offsite'] ?? $x['page_vms'] ?? $x['vms']] + array_intersect_key($x, ['apps' => 1, 'shares' => 1, 'shown' => 1, 'mute' => 1]));
         file_put_contents("$d/claim/results.json", json_encode(['kopia' => array_fill_keys($x['run'], ['result' => 'ok', 'good' => 5]) + ['app:bad' => ['result' => 'failed', 'good' => 0]]]));
         file_put_contents("$d/claim/settings.ini", $x['ini']);
         file_put_contents("$d/claim/restore.json", json_encode(['apps' => [$u('db', $x['own'])], 'vms' => [$u('v', $x['own'])]]));
         file_put_contents("$d/claim/sources.json", json_encode(array_map(static fn(string $s): array => ['source' => "root@kopia:$s"], $x['sources'])));
         file_put_contents("$d/offer/restore.json", json_encode(['apps' => array_map(static fn(string $n): array => $u($n, false), $x['apps']), 'vms' => array_map(static fn(string $n): array => $u($n, false), $x['vms']), 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => $x['found']]]));
         file_put_contents("$d/offer/place.txt", implode("\n", $x['packages']) . "\n");
-        file_put_contents("$d/offer/hand.tsv", "move.s2_text\ta share\n-\tsomething\n");
-        file_put_contents("$d/offer/page-apps.json", $page(implode("\n", $x['shown'] ?? $x['apps']))); file_put_contents("$d/offer/page-vms.json", $page(implode("\n", $x['vms'])));
-        file_put_contents("$d/offer/page-move.json", $page("5. What does not come back\n" . $x['lost']));
-        file_put_contents("$d/offer/backup-texts.json", json_encode(['found_new' => 'Packages lie in {path} (what?). First bring them back.', 'no_settings' => 'Nothing is set up yet.']));
-        file_put_contents("$d/offer/page-backup.json", $page($x['backup'] ?? "Packages lie in /mnt/user/UnraidSecretaryOffice/backup (what?).\nFirst bring them back. To Mr. Restori\nNothing is set up yet. Set up…"));
+        file_put_contents("$d/offer/hand.tsv", $x['hand'] ?? "move.s2_text\ta share\nkback.a\tKopia\n");
+        file_put_contents("$d/offer/page-backup.json", $page(match ($x['backup'] ?? '') { 'bare' => $bare, 'late' => "$bare $says", default => "$says\n$bare" })); if ($x['edit'] ?? null) { $x['edit']("$d/offer"); }
         if (isset($x['without'])) { unlink("$d/$x[without]"); }
         return run_real(['node', __DIR__ . '/dead-compare.mjs', '--claim', "$d/claim", '--offer', "$d/offer", '--want', 'app:db,vm:v', ...($x['args'] ?? [])]);
     };
@@ -664,10 +703,10 @@ if ($want('compare')) {
         'all there and seen, still not offered' => [['apps' => []], 1, 'reason: SILENT FOR ANOTHER REASON: app:db'],
         'no list of the place' => [['without' => 'offer/place.txt'], 2, 'NO VERDICT'],
         'one silent' => [['apps' => []], 1, 'app:db'],
-        'the VM named as lost though a copy exists' => [['vms' => [], 'lost' => "VM: v\n"], 1, 'wrongly given up'],
-        'offered and called lost' => [['lost' => "2 shares: appdata domains\nVM: v\n"], 1, 'offered and called lost'],
-        'the same with the switch off: a note' => [['lost' => "2 shares: appdata domains\nVM: v\n", 'args' => ['--lost', 'note']], 0, 'note: vm:v is offered'],
-        'only the shares are called lost' => [['lost' => "2 shares: appdata domains\n"], 0, 'GREEN, OFFER ONLY'],
+        'the VM named as lost though a copy exists' => [['vms' => [], 'page_vms' => ['v'], 'vm_offsite' => []], 1, 'wrongly given up'],
+        'offered and called lost' => [['vm_offsite' => []], 1, 'offered and called lost'],
+        'the same with the switch off: a note' => [['vm_offsite' => [], 'args' => ['--lost', 'note']], 0, 'note: vm:v is offered'],
+        'only the shares are called lost' => [['shares' => ['UnraidSecretaryOffice' => 'kopia', 'appdata' => 'snapshot', 'domains' => 'snapshot', 'media' => 'off']], 0, 'GREEN, OFFER ONLY'],
         'a name that only begins like it is not it' => [['vms' => ['v2']], 1, 'vm:v '],
         'in the state but not on the page' => [['shown' => ['Other']], 1, 'app:db'],
         'the run did not bring it offsite' => [['run' => ['vm:v', 'UnraidSecretaryOffice']], 1, 'contradicts itself'],
@@ -676,14 +715,17 @@ if ($want('compare')) {
         'an excluded app is offered' => [['apps' => ['db', 'secret']], 1, 'excluded on the old server'],
         'an app without a claim is a note' => [['apps' => ['db', 'kopia']], 0, 'without a claim'],
         'the place is not found' => [['found' => false], 1, 'share:UnraidSecretaryOffice'],
-        'the data offsite: the page says where it comes back' => [['lost' => "What lies offsite comes back in Kopia itself.\n"], 0, 'kg.unset      the data of app:db and vm:v'],
-        'the data offsite: no page says it' => [[], 0, 'known gap     the data of app:db and vm:v'],
-        'a step by hand no text names is only counted' => [['args' => ['--unnamed', 'count']], 0, '1 that no text'],
-        'the same from 2.0.0 on' => [['args' => ['--unnamed', 'red']], 1, 'RED: 1 step(s) by hand'],
-        "Mr. Backupsy's page only says «Set up…»" => [['backup' => 'Nothing is set up yet. Set up…'], 1, "RED: Mr. Backupsy's page on the new server does not say that packages were found"],
-        '… says it, but after «Set up…»' => [['backup' => 'Nothing is set up yet. Set up… Packages lie in /x (what?). First bring them back.'], 1, 'says «Set up…» before'],
+        'the data offsite: the page says where it comes back' => [[], 0, 'ob.where      not done: the data of db brought back'],
+        'the data offsite: no page says it' => [['mute' => true], 1, 'the data of db brought back - BUT ON NO PAGE: nobody reads that text'],
+        'a step by hand no text names' => [['hand' => "-\tsomething\n"], 1, 'RED: 1 step(s) by hand that no text of ours names'],
+        'the same when it is only counted' => [['hand' => "-\tsomething\n", 'args' => ['--unnamed', 'count']], 0, '1 that no text'],
+        'a step whose text stands on no page' => [['hand' => "tg.look\tlook for disks\n"], 1, 'tg.look       look for disks - BUT ON NO PAGE'],
+        'a text the tree does not have: the test is too old' => [['hand' => "kg.of_yesterday\tx\n"], 2, 'NO VERDICT: the tree has no text kg.of_yesterday'],
+        'a page without its steps: the test is too old' => [['edit' => static function (string $o): void { $f = "$o/page-move.json"; file_put_contents($f, str_replace('5. Bring', '5. Fetch', (string) file_get_contents($f))); }], 2, 'does not have its seven steps'],
+        "Mr. Backupsy's page only says «Set up…»" => [['backup' => 'bare'], 1, "RED: Mr. Backupsy's page on the new server does not say that packages were found"],
+        '… says it, but after «Set up…»' => [['backup' => 'late'], 1, 'says «Set up…» before'],
         '… says it, and a claim is silent too' => [['apps' => []], 1, "page: Mr. Backupsy's says"],
-        '… no package came: nothing to say there' => [['apps' => [], 'vms' => [], 'packages' => ['x'], 'backup' => 'Nothing is set up yet.'], 1, "copy of its place): app:db, vm:v\nRED: 2 of 3"],
+        '… no package came: nothing to say there' => [['apps' => [], 'vms' => [], 'packages' => ['x'], 'backup' => 'bare'], 1, "copy of its place): app:db, vm:v\nRED: 2 of 3"],
         "nobody drew Mr. Backupsy's page" => [['without' => 'offer/page-backup.json'], 2, 'NO VERDICT'],
         'no page' => [['without' => 'offer/page-move.json'], 2, 'NO VERDICT'],
         'no results' => [['without' => 'claim/results.json'], 2, 'NO VERDICT'],

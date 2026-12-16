@@ -57,7 +57,7 @@ keep_result() {     # <exit code> <what>: the one line a release step believes. 
 
 # what must happen at the end, whatever happened before: the room first (a whole server is parked), then the old one
 open_room='' open_old='' open_target='' open_disk='' locks='' compose=''
-leg=s3 r_leg=s3 disk_move='' disk_serial='' disk_gb=''
+leg=s3 r_leg=s3 disk_move='' disk_serial='' disk_gb='' mover=''
 finish() {
     local rc=$? bad=''
     trap - EXIT INT TERM HUP
@@ -99,14 +99,21 @@ disk_conf() {       # what the Mac's settings say of it; nothing of it is ever p
 }
 disk_on() { local h=$1 d=$TOOLS; [[ $h == "$NEW" ]] && d=$ROOMDIR; shift; on "$h" "bash $d/dead-disk.sh $*"; }
 disk_wait() { disk_on "$1" "wait $disk_serial $2 ${DISK_WAIT:-90}" || { say "  … on $1"; return 1; }; }
-# disk_to old|new|away: the house's own command moves it, at most three minutes long; then both servers are asked, not the command
+# mover_done: the command that moves the disk has ended, after three minutes at the latest; its exit code
+mover_done() {
+    local i
+    for ((i = 0; i < 180; i++)); do kill -0 "$mover" 2>/dev/null || break; sleep 1; done
+    kill -0 "$mover" 2>/dev/null && { say "the command that moves the disk does not end: stopped"; kill "$mover" 2>/dev/null; sleep 2; kill -9 "$mover" 2>/dev/null; }
+    wait "$mover"; i=$?; mover=''
+    return $i
+}
+# disk_to old|new|away: the house's own command moves it; then both servers are asked, not the command
 disk_to() {
-    local p i rc
+    local i rc
+    [[ -z $mover ]] || mover_done                       # this run was stopped while it was moving: never two at once
     say "the USB disk: $1"
-    "$disk_move" "$1" < /dev/null & p=$!
-    for ((i = 0; i < 180; i++)); do kill -0 "$p" 2>/dev/null || break; sleep 1; done
-    kill -0 "$p" 2>/dev/null && { say "the command that moves the disk does not end: stopped"; kill "$p" 2>/dev/null; sleep 2; kill -9 "$p" 2>/dev/null; }
-    wait "$p"; rc=$?
+    "$disk_move" "$1" < /dev/null & mover=$!
+    mover_done; rc=$?
     ((rc == 0)) || { say "the command that moves the disk said $rc"; return 1; }
     case $1 in
         old) disk_wait "$NEW" gone && disk_wait "$OLD" there ;;

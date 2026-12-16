@@ -2,7 +2,9 @@
 // Docker, Unraid's «Apply», curl and Mr. Restori, played for the self-test of the set (dead-selftest.php, part «set»): the real
 // dead-old.sh, dead-new.sh and dead-probe.sh run on any machine, below $DP_ROOT, with these in their PATH. Files are real, a database
 // is a file db.json in its data folder that knows each base's rows, a container is a line in docker.json. Nothing here judges.
-//   php dead-played.php docker|compose|curl|wget|rebuild|ask|find|virsh|true <arguments>      DP_FAULT: what goes wrong
+// The USB disk of the two legs with one is the folder disk/ (in mode kopia only its marker and blobs without meaning: the repository's
+// content is repo/ as in the other leg); mounting copies it to the mount point and writes proc/mounts.
+//   php dead-played.php docker|compose|curl|wget|rebuild|ask|find|virsh|lsblk|mount|umount|true <arguments>      DP_FAULT: what goes wrong
 declare(strict_types=1);
 $R = (string) getenv('DP_ROOT'); $F = (string) getenv('DP_FAULT'); $what = $argv[1]; $a = array_slice($argv, 2);
 $file = "$R/docker.json"; $s = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['images' => [], 'cts' => [], 'nets' => []];
@@ -33,8 +35,22 @@ $rows = static function (int $n): string { $t = ''; for ($i = 1; $i <= $n; $i++)
 
 switch ($what) {
     case 'true': exit(0);
-    case 'find':        // the two forms with -printf; all others are the real one's
-        if (!in_array('-printf', $a, true)) { pcntl_exec('/usr/bin/find', $a); }
+    case 'lsblk':       // the three questions of dead-disk.sh, answered from disks.json
+        $dev = basename((string) end($a)); $col = (string) ($a[1] ?? '');
+        foreach (json_decode((string) @file_get_contents("$R/disks.json"), true) ?: [] as $d) {
+            if ($col === 'NAME,TYPE,SERIAL') { echo "$d[name] disk $d[serial]\n"; } elseif ($d['name'] !== $dev) { continue; }
+            elseif ($col === 'TRAN') { echo "$d[tran]\n"; } elseif ($col === 'NAME,FSTYPE') { echo "/dev/$dev \n/dev/{$dev}1 xfs\n"; }
+        }
+        exit(0);
+    case 'mount':       // «mount -t xfs -o ro,… <device> <folder>»: never anything but read-only
+        [$at, $dev, $opt] = [array_pop($a), array_pop($a), explode(',', (string) array_pop($a))]; if (!in_array('ro', $opt, true) || !in_array('norecovery', $opt, true)) { $die('this would write to the disk'); }
+        passthru('cp -Rp ' . escapeshellarg("$R/disk/.") . ' ' . escapeshellarg($at), $e); if ($e) { exit($e); }
+        file_put_contents("$R/proc/mounts", "$dev $at xfs " . implode(',', $opt) . " 0 0\n", FILE_APPEND); exit(0);
+    case 'umount':
+        $f = "$R/proc/mounts"; $l = file($f) ?: []; $o = array_filter($l, static fn(string $x): bool => explode(' ', $x)[1] !== $a[0]); if (count($o) === count($l)) { $die("$a[0]: not mounted"); } if ($F === 'busy') { $die('target is busy'); }
+        file_put_contents($f, implode('', $o)); if ($a[0] === "$R/mnt/addons/uso-dead-disk") { exec('find ' . escapeshellarg($a[0]) . ' -mindepth 1 -delete'); } exit(0);
+    case 'find':        // the two forms with -printf; all others - and the list of the disk - are the real one's
+        if (!in_array('-printf', $a, true) || str_contains(implode(' ', $a), '%T@')) { pcntl_exec('/usr/bin/find', $a); }
         $deep = ($k = array_search('-maxdepth', $a, true)) !== false ? (int) $a[$k + 1] : 99; $f = $a[array_search('-printf', $a, true) + 1]; $min = in_array('-mindepth', $a, true);
         $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($a[0], FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST); $it->setMaxDepth($deep - 1);
         if (!$min) { echo "\n"; }
@@ -103,17 +119,35 @@ switch ($what) {
                 $n = end($a); $k = array_search($n, $s['nets'], true);
                 if ($k === false) { $die("no network $n"); } elseif ($a[0] === 'rm') { foreach ($s['cts'] as $c) { if ($c['net'] === $n) { $die('in use'); } } array_splice($s['nets'], $k, 1); }
                 $save(); exit(0);
+            case 'ps': foreach ($s['cts'] as $n => $c) { echo "$n\n"; } exit(0);
+            case 'run':
+                $c = ['net' => 'bridge', 'env' => [], 'vols' => [], 'ports' => [], 'cmd' => [], 'image' => '']; $n = '';
+                while ($a && $a[0][0] === '-') { $o = array_shift($a); if ($o === '-d') { continue; } $v = (string) array_shift($a); if ($o === '--name') { $n = $v; } elseif ($o === '-v') { [$h, $t] = explode(':', $v); $c['vols'][$t] = $h; $c['how'][$t] = explode(':', $v)[2] ?? 'rw'; } elseif ($o === '--network') { $c['net'] = $v; } }
+                $c['image'] = (string) array_shift($a); $c['cmd'] = $a; $make($n, $c); $s['cts'][$n]['running'] = true; $save(); exit(0);
             case 'rm': foreach (array_slice($a, 1) as $n) { unset($s['cts'][$n]); } $save(); exit(0);
             case 'start': if (!isset($s['cts'][$a[0]])) { $die('no such container'); } $start($a[0]); $save(); exit(0);
             case 'stop': $s['cts'][end($a)]['running'] = false; $save(); exit(0);
             case 'inspect': $c = $s['cts'][end($a)] ?? null; if (!$c) { $die('no such object'); } echo $c['running'] ? 'running' : "exited $c[exit]", "\n"; exit(0);
             case 'exec':
                 $stdin = $a[0] === '-i' && array_shift($a); $n = array_shift($a); $c = $s['cts'][$n] ?? null; if (!$c || !$c['running']) { $die("$n does not run"); }
-                if ($n === 'kopia') {
-                    array_shift($a); array_shift($a); $repo = "$R/repo/";
-                    if ($a[0] === 'ls') { foreach (explode("\0", rtrim((string) shell_exec('cd ' . escapeshellarg($repo . end($a)) . ' && find . -mindepth 1 -print0'))) as $l) { if ($l !== '') { echo substr($l, 2), is_dir($repo . end($a) . substr($l, 1)) ? '/' : '', "\n"; } } exit(0); }
-                    $to = str_replace('/uso-restore/', "$R/mnt/user/UnraidSecretaryOffice/restore/kopia/", $a[3]); @mkdir(dirname($to), 0755, true);
-                    passthru('cp -Rp ' . escapeshellarg($repo . $a[2]) . ' ' . escapeshellarg($to), $e); exit($e);
+                if ($n === 'kopia' || $n === 'uso-dead-look') {
+                    $repo = "$R/repo/"; $look = $n !== 'kopia';
+                    if ($look && ($a[0] ?? '') === 'sh') {          // the test's own Kopia: connected with the password, to the disk it sees read-only
+                        if (($c['how']['/repo'] ?? '') !== 'ro' || $c['net'] !== 'none' || !in_array('--readonly', $a, true)) { $die('this Kopia could write'); }
+                        if (rtrim((string) stream_get_contents(STDIN)) !== trim((string) file_get_contents("$R/disk.pw"))) { $die('invalid repository password'); } touch("$R/look"); exit(0);
+                    }
+                    while ($a && !in_array($a[0], ['ls', 'restore', 'snapshot', '--version'], true)) { array_shift($a); }
+                    if ($look && !is_file("$R/look")) { $die('not connected'); }
+                    switch ($a[0] ?? '') {
+                        case '--version': echo "0\n"; exit(0);
+                        case 'snapshot': readfile("$R/tmp/uso-dead-new/list.json"); exit(0);
+                        case 'ls': foreach (explode("\0", rtrim((string) shell_exec('cd ' . escapeshellarg($repo . end($a)) . ' && find . -mindepth 1 -print0'))) as $l) { if ($l !== '') { echo substr($l, 2), is_dir($repo . end($a) . substr($l, 1)) ? '/' : '', "\n"; } } exit(0);
+                        case 'restore':
+                            if (array_diff(['--mode=local', '--no-overwrite-directories', '--no-overwrite-files', '--no-overwrite-symlinks'], $a)) { $die('this would write over what is there'); }
+                            [$from, $to] = array_slice($a, -2); $to = preg_replace('~^/restore/~', "$R/mnt/user/", $to); if (!file_exists($repo . $from)) { $die("ERROR unable to get filesystem entry for $from: entry not found"); }
+                            @mkdir($to, 0755, true); passthru('cp -Rp ' . escapeshellarg("$repo$from/.") . ' ' . escapeshellarg($to), $e); exit($e);
+                    }
+                    $die('this Kopia command is not played');
                 }
                 $sh = $a[2]; $my = str_contains($sh, 'mariadb'); $d = $data($c) . '/db.json'; $db = json_decode((string) file_get_contents($d), true);
                 if (!isset($c['env'][$my ? 'MARIADB_ROOT_PASSWORD' : 'POSTGRES_PASSWORD']) || $my !== isset($c['vols']['/var/lib/mysql']) || !str_contains($sh, '127.0.0.1')) { $die('the database does not let this in'); }
@@ -130,25 +164,73 @@ switch ($what) {
             default: $die("docker $sub is not played");
         }
 }
-// Mr. Restori, through the mailbox: what preview and start of the two kinds answer
+// Mr. Restori, through the mailbox: the disk first, then what preview and start of each kind answer
 while ($a && str_starts_with($a[0], '--')) { array_splice($a, 0, $a[0] === '--wait' ? 2 : 1); }
-$q = json_decode($a[1] ?? '{}', true); $vm = $q['vm'] ?? null; $q['app'] ??= $vm; $pk = "$R/mnt/user/UnraidSecretaryOffice/backup/" . ($vm ? 'vms' : 'apps') . "/$q[app]"; $answer = static function (array $x): never { echo json_encode($x), "\n"; exit(empty($x['ok']) ? 1 : 0); };
-if (!is_dir($pk)) { $answer(['ok' => false, 'error' => ['key' => 'unknown_target']]); }
-$tpl = "$R/boot/config/plugins/dockerMan/templates-user"; $todo = []; $block = []; $after = [];
-if ($q['kind'] === 'config') {
+$q = json_decode($a[1] ?? '{}', true); $answer = static function (array $x): never { echo json_encode($x), "\n"; exit(empty($x['ok']) ? 1 : 0); }; $no = static function (string $k) use ($answer): never { $answer(['ok' => false, 'error' => ['key' => $k]]); };
+$data_dir = "$R/mnt/cache/office/data"; $usb = json_decode((string) @file_get_contents("$R/usb.json"), true) ?: []; $mark = json_decode((string) @file_get_contents("$R/disk/.uso-target.json"), true) ?: []; $key = 'ro-' . ($mark['id'] ?? ''); $bk = "$R/mnt/user/UnraidSecretaryOffice/backup"; $tower = "$R/disk/Tower";
+$at = "$R/mnt/addons/UnraidSecretaryOffice/targets/" . ($mark['id'] ?? ''); $kc = $s['cts']['kopia']['vols'] ?? [];
+/** a folder into a place where nothing is, or what is there goes first */
+$bring = static function (string $from, string $to) use ($die): void { exec('rm -rf ' . escapeshellarg($to)); @mkdir($to, 0755, true); passthru('cp -Rp ' . escapeshellarg("$from/.") . ' ' . escapeshellarg($to), $e); if ($e) { $die('cp'); } };
+/** the units of a disk of plain files, each with its states */
+$units = static function () use ($tower): array {
+    $o = [];
+    foreach (['Shares' => 'share', 'Apps' => 'app', 'VMs' => 'vm'] as $d => $k) { foreach (glob("$tower/$d/*") ?: [] as $f) { $n = basename($f); $o[] = ['dir' => "$d/$n", 'kind' => $k, 'name' => $n, 'place' => $n === 'UnraidSecretaryOffice', 'states' => array_map(static fn(string $x): array => ['state' => basename($x)], array_reverse(glob("$f/*") ?: []))]; } }
+    return $o;
+};
+/** source (as the list names it) => its folder in repo/ */
+$repo = []; foreach (json_decode((string) @file_get_contents("$R/tmp/uso-dead-new/list.json"), true) ?: [] as $x) { $repo['root@kopia:' . $x['source']['path']] = $x['id']; }
+switch ($a[0]) {
+    case 'restore.refresh':
+        $l = static function (string $k) use ($bk): array { $o = []; foreach (glob("$bk/$k/*") ?: [] as $f) { $o[] = ['id' => basename($f), 'name' => basename($f), 'dumps' => array_map(static fn(string $d): array => ['file' => 'db/' . basename($d)], glob("$f/db/*.sql.gz") ?: [])]; } return $o; };
+        $found = is_file("$bk/server/run.json"); $row = ['key' => $key, 'mode' => $mark['mode'] ?? '', 'own' => false, 'name' => 'USO-0d15'];
+        @mkdir($data_dir, 0755, true); file_put_contents("$data_dir/restore.json", json_encode(['apps' => $l('apps'), 'vms' => $l('vms'), 'place' => ['share' => 'UnraidSecretaryOffice', 'found' => $found, 'base' => $found ? $bk : null],
+            'targets' => ['rows' => ($usb['on'] ?? false) ? [$row] : [], 'found' => ($usb['looked'] ?? false) && !($usb['on'] ?? false) && $mark ? [['fs_uuid' => $mark['fs_uuid'], 'mode' => $mark['mode'], 'label' => 'USO-0d15', 'whose' => 'other_server']] : []]])); $answer(['ok' => true]);
+    case 'restore.targets_look': file_put_contents("$R/usb.json", '{"looked":true}'); $answer(['ok' => true]);
+    case 'restore.files_connect': case 'restore.target_connect':
+        if (!($usb['looked'] ?? false) || ($q['disk'] ?? '') !== $mark['fs_uuid'] || ($mark['mode'] === 'files') !== ($a[0] === 'restore.files_connect')) { $no('restore_target_unknown'); }
+        if ($mark['mode'] === 'kopia') {
+            $f = "$R/var/run/unraid-secretary-office/inbox/$q[secret_ref].secret"; $pw = json_decode((string) @file_get_contents($f), true)['password'] ?? null; if ((fileperms($f) & 0077) || (fileperms(dirname($f)) & 0077)) { $no('secret_open'); } unlink($f);
+            if (!isset($kc['/uso-targets'])) { $no('restore_target_mapping'); } if ($pw !== trim((string) file_get_contents("$R/disk.pw"))) { $no('restore_target_password'); }
+        }
+        file_put_contents("$R/usb.json", '{"looked":true,"on":true}'); file_put_contents("$R/proc/mounts", "/dev/sdx1 $at xfs " . ($F === 'rw' ? 'rw' : 'ro') . ",nosuid,nodev,noexec,noatime 0 0\n", FILE_APPEND); $answer(['ok' => true, 'target' => $key]);
+    case 'restore.target_disconnect': if (!($usb['on'] ?? false)) { $no('unknown_target'); } file_put_contents("$R/usb.json", '{"looked":true}'); file_put_contents("$R/proc/mounts", preg_replace('~^.*' . preg_quote($at, '~') . ' .*\n~m', '', (string) file_get_contents("$R/proc/mounts"))); $answer(['ok' => true]);
+    case 'restore.target_sources': $o = []; foreach ($repo as $n => $x) { $o[] = ['origin' => $n, 'kind' => str_ends_with($n, '/UnraidSecretaryOffice') ? 'place' : (str_contains($n, '/.apps/') ? 'app' : (str_contains($n, '/.vms/') ? 'vm' : 'share'))]; } $answer(['ok' => true, 'sources' => $o]);
+    case 'restore.target_states': $answer(['ok' => true, 'list' => ['units' => $units()]]);
+    case 'restore.kopia_list': if (($q['target'] ?? '') !== $key || !isset($repo[$q['origin']])) { $no('restore_kopia_list'); } $answer(['ok' => true, 'snapshots' => [['id' => $repo[$q['origin']], 'time' => 5, 'incomplete' => '']]]);
+}
+$kind = $q['kind'] ?? ''; $disk = null;
+if (in_array($kind, ['kopia', 'files', 'usb_place', 'target_start'], true)) {
+    if (!($usb['on'] ?? false) || ($q['target'] ?? $q['usb'] ?? explode(':', $q['snap'] ?? ':')[1]) !== $key) { $no('unknown_target'); }
+    $disk = []; $block = []; $after = [];            // from => to
+    if ($kind === 'kopia') { $p = (string) $q['path']; if (!isset($kc['/uso-restore'])) { $block[] = ['key' => 'restore_kopia_none']; } $n = explode('/uso/', $q['origin'])[1]; $disk["$R/repo/$q[snapshot]/" . ($p === '' ? 'backup' : $p)] = $p === '' ? $bk : "$R/mnt/user/" . ($n[0] === '.' ? $p : "$n/$p"); }
+    elseif ($kind === 'usb_place') { $u = array_values(array_filter($units(), static fn(array $x): bool => $x['place'])); if (!$u) { $no('unknown_target'); } $disk["$tower/" . $u[0]['dir'] . '/' . $u[0]['states'][0]['state'] . '/backup'] = $bk; }
+    elseif ($kind === 'files') { $rel = explode('/', substr($q['path'], strlen("$R/mnt/user/")), 2); if (!is_dir("$R/mnt/user/$rel[0]")) { $block[] = ['key' => 'restore_share_missing']; } $disk["$tower/Shares/$rel[0]/" . substr($q['snap'], strlen("usb:$key:s:")) . (isset($rel[1]) ? "/$rel[1]" : '')] = $q['path']; }
+    else {
+        [$k, $n] = explode('/', $q['unit']); $top = "$tower/$q[unit]/$q[state]"; $pk = "$top/UnraidSecretaryOffice/backup/" . strtolower($k) . "/$n"; if (!is_dir($pk)) { $block[] = ['key' => 'restore_files_start_no_package']; }
+        if ($k === 'VMs' && !str_contains((string) file_get_contents("$R/boot/config/domain.cfg"), 'SERVICE="enable"')) { $block = [['key' => 'restore_vm_service_off']]; }
+        foreach (glob("$top/{appdata,domains}/*", GLOB_BRACE) ?: [] as $f) { $disk[$f] = "$R/mnt/user/" . substr($f, strlen("$top/")); }
+        $after[] = ['key' => $k === 'VMs' ? 'after.usb_start_vm' : (is_dir("$pk/compose-files") ? 'after.usb_start_stack_later' : 'after.usb_start_app')]; $q[$k === 'VMs' ? 'vm' : 'app'] = $n; $q['kind'] = $k === 'VMs' ? 'vm' : 'config';
+    }
+    foreach ($disk as $f => $t) { if (!$block && !is_dir($f)) { $block[] = ['key' => 'restore_path_gone']; } }
+}
+$vm = $q['vm'] ?? null; $q['app'] ??= $vm; if ($disk === null) { $pk = "$bk/" . ($vm ? 'vms' : 'apps') . "/$q[app]"; if (!is_dir($pk)) { $no('unknown_target'); } $block = []; $after = []; } $pk ??= ''; $plain = $disk !== null && $kind !== 'target_start';
+$tpl = "$R/boot/config/plugins/dockerMan/templates-user"; $todo = []; $said = $after;
+if ($plain) { /* only folders */ } elseif ($q['kind'] === 'config') {
     foreach (glob("$pk/my-*.xml") as $f) { $todo[$f] = "$tpl/" . basename($f); $after[] = ['key' => 'after.tpl_add']; }
     foreach (['compose.yaml', '.env'] as $n) { if (is_file("$pk/compose-files/$n")) { $todo["$pk/compose-files/$n"] = "$R/mnt/user/appdata/$q[app]/$n"; $after = [['key' => 'after.compose_up']]; } }
     if (!$todo) { $block[] = ['key' => 'restore_config_none']; }
 } elseif ($vm) {
-    $lv = "$R/etc/libvirt/qemu"; $u = preg_match('~<uuid>(.*?)</uuid>~', (string) @file_get_contents("$pk/$vm.xml"), $m) ? $m[1] : ''; $after = [['key' => 'after.vm_disks'], ['key' => 'after.vm_start']]; if ($u === '') { $block[] = ['key' => 'restore_file_gone']; }
+    $lv = "$R/etc/libvirt/qemu"; $u = preg_match('~<uuid>(.*?)</uuid>~', (string) @file_get_contents("$pk/$vm.xml"), $m) ? $m[1] : ''; $after = [['key' => 'after.vm_disks'], ['key' => 'after.vm_start']]; if ($u === '') { $block[] = ['key' => 'restore_file_gone']; } if (!str_contains((string) @file_get_contents("$R/boot/config/domain.cfg"), 'SERVICE="enable"')) { $block = [['key' => 'restore_vm_service_off']]; }
     foreach (glob("$pk/nvram/*") as $f) { $todo[$f] = "$lv/nvram/" . basename($f); } foreach (glob("$pk/tpm/*/*") as $f) { $todo[$f] = "$lv/swtpm/tpm-states/$u/" . basename($f); }
 } elseif (!is_file("$pk/$q[file]")) { $block[] = ['key' => 'restore_file_gone']; } elseif (empty($s['cts'][$q['app']]['running'])) { $block[] = ['key' => 'restore_db_stopped']; }
+if ($said) { $after = $said; }
 if ($a[0] === 'restore.preview') {
     $m = "$R/measured"; $first = !is_file($m); touch($m);
-    $answer(['ok' => true, 'preview' => ['blockers' => $block, 'after' => $after, 'sizes' => $first ? ['measuring' => true] : null, 'stamp' => '20260101-000000', 'token' => sha1("t$q[kind]$q[app]")]]);
+    $answer(['ok' => true, 'preview' => ['blockers' => $block, 'after' => $after, 'sizes' => $first ? ['measuring' => true] : null, 'stamp' => '20260101-000000', 'token' => sha1('t' . json_encode(array_diff_key($q, ['stamp' => 1, 'token' => 1])))]]);
 }
-if ($block || ($q['token'] ?? '') !== sha1("t$q[kind]$q[app]") || ($q['stamp'] ?? '') === '') { $answer(['ok' => false, 'error' => ['key' => 'restore_changed']]); }
+if ($block || ($q['token'] ?? '') !== sha1('t' . json_encode(array_diff_key($q, ['stamp' => 1, 'token' => 1]))) || ($q['stamp'] ?? '') === '') { $answer(['ok' => false, 'error' => ['key' => 'restore_changed']]); }
 $id = '20260101-000000-' . bin2hex(random_bytes(2)); $j = ['result' => 'ok', 'steps' => []];
+foreach ($disk ?? [] as $from => $to) { $bring($from, $to); }
 foreach ($todo as $from => $to) { @mkdir(dirname($to), 0755, true); copy($from, $to); }
 if ($vm) { passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' virsh define ' . escapeshellarg("$pk/$vm.xml")); }
 if ($q['kind'] === 'db') {
