@@ -78,6 +78,7 @@
 .rs-preview{display:flex; flex-direction:column; gap:6px; margin:6px 0 10px}
 .rs-preview p{margin:0}
 .rs-preview .callout{margin:0}
+.rs-preview > .callout, .rs-preview > .role, .rs-pv-more p{overflow-wrap:anywhere}     /* a long path wraps in its box (375 px) */
 .rs-pv-src code{overflow-wrap:anywhere}
 .rs-pv-part{margin-top:4px}
 .rs-pv-steps, .rs-pv-list{margin:4px 0 0; padding-left:22px; font-size:13px; color:var(--ink2)}

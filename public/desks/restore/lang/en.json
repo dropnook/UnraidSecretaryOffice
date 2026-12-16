@@ -493,6 +493,7 @@
   "rd.sparse": "Sparse files: they say {apparent}, but only {data} of it is data — the copy keeps the empty parts empty.",
   "rd.after": "Afterwards",
   "rd.failstop": "If a step fails I stop there and touch nothing more; «Put back» then brings back the state before.",
+  "rd.failstop_drop": "If a step fails I stop there and touch nothing more. What is already removed does not come back.",
   "rd.failstop_fill": "If the copy breaks off, what is there stays. Under «Restored» you then find «Continue copying…».",
   "rd.failstop_fill_stops": "If the copy breaks off, what is there stays. What I stopped stays stopped until you continue the copy under «Restored» or start it there.",
   "rd.confirm": "I have read what will happen.",

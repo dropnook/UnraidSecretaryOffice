@@ -3321,7 +3321,7 @@ function previewView(p, sizes) {
   }
   if ((p.after || []).length) box.appendChild(listBlock(T('rd.after'), p.after.map((a) => T(a.key, nice(a.params)))));
   const onlyStarts = p.kind === 'putback' && !!(p.steps || []).length && p.steps.every((s) => s.do === 'start');       // nothing moved: nothing to bring back
-  if (p.kind !== 'config' && p.kind !== 'kopia' && !onlyStarts) box.appendChild(el('p', 'role', T(!p.fill ? 'rd.failstop' : (p.steps || []).some((s) => s.do === 'start') ? 'rd.failstop_fill_stops' : 'rd.failstop_fill')));
+  if (p.kind !== 'config' && p.kind !== 'kopia' && !onlyStarts) box.appendChild(el('p', 'role', T(drop.length ? 'rd.failstop_drop' : !p.fill ? 'rd.failstop' : (p.steps || []).some((s) => s.do === 'start') ? 'rd.failstop_fill_stops' : 'rd.failstop_fill')));
   return box;
 }
 

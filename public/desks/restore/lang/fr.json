@@ -493,6 +493,7 @@
   "rd.sparse": "Fichiers creux : ils annoncent {apparent}, mais seuls {data} sont des données — la copie laisse vides les parties vides.",
   "rd.after": "Ensuite",
   "rd.failstop": "Si une étape échoue, je m'arrête là et ne touche plus à rien ; « Remettre en place » ramène alors l'état d'avant.",
+  "rd.failstop_drop": "Si une étape échoue, je m'arrête là et ne touche plus à rien. Ce qui est déjà supprimé ne revient pas.",
   "rd.failstop_fill": "Si la copie s'interrompt, ce qui est là reste. Sous « Restaurés », tu trouves alors « Continuer la copie… ».",
   "rd.failstop_fill_stops": "Si la copie s'interrompt, ce qui est là reste. Ce que j'ai arrêté reste arrêté jusqu'à ce que tu continues la copie sous « Restaurés » ou que tu le démarres là.",
   "rd.confirm": "J'ai lu ce qui va se passer.",

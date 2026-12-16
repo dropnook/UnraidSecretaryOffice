@@ -493,6 +493,7 @@
   "rd.sparse": "Archivos dispersos: indican {apparent}, pero solo {data} son datos — la copia deja vacías las partes vacías.",
   "rd.after": "Después",
   "rd.failstop": "Si un paso falla, me detengo allí y no toco nada más; «Devolver a su sitio» trae luego el estado de antes.",
+  "rd.failstop_drop": "Si un paso falla, me detengo allí y no toco nada más. Lo que ya está eliminado no vuelve.",
   "rd.failstop_fill": "Si la copia se interrumpe, lo que hay se queda. En «Restaurados» está entonces «Seguir copiando…».",
   "rd.failstop_fill_stops": "Si la copia se interrumpe, lo que hay se queda. Lo que detuve sigue detenido hasta que sigas copiando en «Restaurados» o lo inicies allí.",
   "rd.confirm": "He leído lo que va a pasar.",
