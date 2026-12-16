@@ -191,6 +191,10 @@ function backupTargetForget(array $r): array
     }
     $dir = ($GLOBALS['backupReady'] ?? 'backupCheckReady')();
     $asked = time();
+    $confirmed = backupTargetConfirmed($id, $ctx);
+    if (isset($confirmed[$unit])) {
+        backupTargetConfirmWrite($id, array_diff_key($confirmed, [$unit => 0]), $ctx);
+    }
     ($GLOBALS['backupLaunchTest'] ?? 'backupLaunch')(["$dir/backup.sh", "--target-forget=$id", "--unit=$unit"]);
     logLine("Mr. Backup: the user had the $n state(s) of $unit on target $id deleted");
     return ['ok' => true, 'asked' => $asked];
