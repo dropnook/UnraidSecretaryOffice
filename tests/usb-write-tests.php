@@ -1737,9 +1737,10 @@ function testUsbWriteOffice(): void
         $noted = $w->json('confirm.json')['units'] ?? null;
         $w->settings($sh('snapshot'));
         $w->night('', [], 'Fotos|maple|single');
+        $launch = $GLOBALS['backupLaunchTest'];
         $GLOBALS['backupLaunchTest'] = function (array $a): void { throw new Problem('atd_off'); };
         $off = [$ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]), $w->json('forget.json')];
-        $GLOBALS['backupLaunchTest'] = function (array $a): void {};
+        $GLOBALS['backupLaunchTest'] = $launch;
         $said = $ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]);
         $now = fn () => (backupTargetForgetNow(UsbWrite::ID, $GLOBALS['formatCtx']) ?? [])['state'] ?? null;
         $begin = [$now(), backupTargetForgetJob(['id' => UsbWrite::ID, 'unit' => 'Shares/Alt', 'asked' => 0])['job']];
