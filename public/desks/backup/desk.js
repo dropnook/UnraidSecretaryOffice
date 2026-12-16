@@ -2650,25 +2650,27 @@ function abortNowText(s) {
  * switched on and the copy isn't held; the storage taking nothing makes its upload fail; a run without the offsite upload
  * still sends to the partners whose units have a partner level (engine 2.42). Docker stopped (engine 2.54): no dumps, no app
  * packages, no Kopia (its container), nothing stopped - the shares, VMs and the flash; Docker silent: the run ends at once.
+ * That containers stand still is said only when one of the running ones would be stopped (2026-12-16: a server without any).
  */
 function runHint(m, kopia) {
   if (m !== 'backup' && m !== 'nokopia') return T('mode_hint.' + m);
   const c = state.containers || {};
   const to = (state.partners || []).filter((p) => (p.units || []).length).map((p) => p.name);
   // what goes to the extra targets all the same (P1, 2026-12-16: «nothing goes offsite» over a USB disk about to be written)
-  const also = (text, names) => (names.length ? `${text} ${T('mode_hint.and_targets', { names: names.join(', ') })}` : text);
+  const stops = (text) => (c.stopped > 0 && c.up !== false ? `${text} ${T('mode_hint.stops')}` : text);
+  const also = (text, names) => stops(names.length ? `${text} ${T('mode_hint.and_targets', { names: names.join(', ') })}` : text);
   if (c.silent) return T('mode_hint.docker_silent');
   if (c.up === false) return also(to.length ? T('mode_hint.nodocker_partners', { partners: to.join(', ') }) : T('mode_hint.nodocker'), takingNow(true));
   if (m === 'nokopia') return also(to.length ? T('mode_hint.nokopia_partners', { partners: to.join(', ') }) : T('mode_hint.nokopia'), takingNow(true));
   if (!kopia) {
     const now = takingNow();
-    if (now.length) return T('mode_hint.backup_targets', { names: now.join(', ') });
+    if (now.length) return stops(T('mode_hint.backup_targets', { names: now.join(', ') }));
     const away = extraTargets().filter((t) => t.ok !== false).map((t) => t.name || t.id);
-    return away.length ? T('mode_hint.targets_away', { names: away.join(', ') }) : T('mode_hint.backup_local');
+    return stops(away.length ? T('mode_hint.targets_away', { names: away.join(', ') }) : T('mode_hint.backup_local'));
   }
   if (state.kopia_held) return also(T('mode_hint.backup_held'), takingNow());
   if (kopiaStuck()) return also(T('mode_hint.backup_stuck', { when: fmt.date(kopiaStuck().since) }), takingNow());
-  return T('mode_hint.backup');
+  return stops(T('mode_hint.backup'));
 }
 
 async function startRun(mode) {

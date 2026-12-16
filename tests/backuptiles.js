@@ -578,7 +578,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   // T26: «Start a backup» says what this run really does
   s = base();
   B.setState(s);
-  same('truth T26: as usual — the full backup\'s words', B.runHint('backup', true), 'mode_hint.backup');
+  same('truth T26: as usual — the full backup\'s words', B.runHint('backup', true), 'mode_hint.backup mode_hint.stops');
   s.containers = { ...s.containers, up: false };
   B.setState(s);
   same('truth T26: Docker stopped — no dumps, no packages, nothing offsite (both full and without upload); the partner named',
@@ -590,18 +590,22 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   s = base();
   s.kopia_held = { repo: 'r1', time: NOW };
   B.setState(s);
-  same('truth T26: the copy held — nothing offsite', B.runHint('backup', true), 'mode_hint.backup_held');
+  same('truth T26: the copy held — nothing offsite', B.runHint('backup', true), 'mode_hint.backup_held mode_hint.stops');
   s = base();
   s.kopia_writes = { state: 'stuck', since: NOW - 7200 };
   B.setState(s);
-  same('truth T26: the storage taking nothing — the upload fails', B.runHint('backup', true), `mode_hint.backup_stuck {"when":"date(${NOW - 7200})"}`);
+  same('truth T26: the storage taking nothing — the upload fails', B.runHint('backup', true), `mode_hint.backup_stuck {"when":"date(${NOW - 7200})"} mode_hint.stops`);
   // P1: a USB disk is a copy, too
   const U = (o) => ({ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: true, present: true, ...o });
   const hint = (o, t, m = 'backup', kopia = false) => { s = { ...base(), ...o, targets: t }; B.setState(s); return B.runHint(m, kopia); };
   same('truth P1: «Start a backup» with a USB disk - never «nothing goes offsite» over a disk about to be written', [
-    hint({}, [U()]), hint({}, [U({ present: false })]), hint({}, [U({ ok: false })]), hint({}, []), hint({}, [U()], 'nokopia', true).endsWith('mode_hint.and_targets {"names":"WD"}'),
+    hint({}, [U()]), hint({}, [U({ present: false })]), hint({}, [U({ ok: false })]), hint({}, []), hint({}, [U()], 'nokopia', true).endsWith('mode_hint.and_targets {"names":"WD"} mode_hint.stops'),
     hint({}, [U({ mode: 'kopia' })], 'nokopia', true).includes('and_targets'), hint({ kopia_held: { repo: 'r1', time: NOW } }, [U({ mode: 'kopia' })], 'backup', true), hint({ containers: { up: false } }, [U()]).endsWith('{"names":"WD"}'), hint({}, [U()], 'backup', true)],
-    ['mode_hint.backup_targets {"names":"WD"}', 'mode_hint.targets_away {"names":"WD"}', 'mode_hint.backup_local', 'mode_hint.backup_local', true, false, 'mode_hint.backup_held mode_hint.and_targets {"names":"WD"}', true, 'mode_hint.backup']);
+    ['mode_hint.backup_targets {"names":"WD"} mode_hint.stops', 'mode_hint.targets_away {"names":"WD"} mode_hint.stops', 'mode_hint.backup_local mode_hint.stops', 'mode_hint.backup_local mode_hint.stops', true, false, 'mode_hint.backup_held mode_hint.and_targets {"names":"WD"} mode_hint.stops', true, 'mode_hint.backup mode_hint.stops']);
+  // 2026-12-16: a server without a container that would be stopped - nothing stands still, nothing is said of it
+  const none = { containers: { ...base().containers, running: 6, stopped: 0 } };
+  same('run hint: no container is stopped - no word of containers standing still', [hint(none, [U()]), hint(none, [], 'nokopia', true), hint(none, [], 'backup', true)],
+    ['mode_hint.backup_targets {"names":"WD"}', 'mode_hint.nokopia_partners {"partners":"Vault"}', 'mode_hint.backup']);
   // T27: old Kopia sources — the user's own are never set to «manual» unseen
   const plan = { kopia: { sources: [{ state: 'orphan', why: 'gone', kind: 'app', name: 'Fotobuch', source: '/x/.apps/Fotobuch' }] } };
   B.setup.retire = null;
