@@ -1842,6 +1842,7 @@
   "uf.kind.vm": "VM",
   "uf.kind.flash": "Flash",
   "uf.states_n": {"one": "{n} estado", "other": "{n} estados"},
+  "uf.states_none": "aún sin estado",
   "uf.files_n": {"one": "{n} archivo", "other": "{n} archivos"},
   "uf.place_hint": "El lugar de las copias: los paquetes de todas las apps y VM y los ajustes del servidor.",
   "uf.not_current": "ya no se copia",

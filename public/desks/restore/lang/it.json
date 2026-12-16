@@ -1842,6 +1842,7 @@
   "uf.kind.vm": "VM",
   "uf.kind.flash": "Flash",
   "uf.states_n": {"one": "{n} stato", "other": "{n} stati"},
+  "uf.states_none": "ancora nessuno stato",
   "uf.files_n": {"one": "{n} file", "other": "{n} file"},
   "uf.place_hint": "Il deposito dei backup: i pacchetti di tutte le app e VM e le impostazioni del server.",
   "uf.not_current": "non più salvato",

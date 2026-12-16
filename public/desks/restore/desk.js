@@ -2242,7 +2242,10 @@ async function filesStatesDialog(key, how = {}) {
     if (!l.units.length) { body.appendChild(el('p', 'empty', T('uf.empty'))); }
     let kind = null;
     let box = null;
-    l.units.forEach((u) => {
+    // one heading a kind, the backup place last among the shares (the list has it apart)
+    const order = ['share', 'app', 'vm', 'flash'];
+    const at = (u) => order.indexOf(u.kind) * 2 + (u.place ? 1 : 0);
+    l.units.map((u, i) => ({ u, i })).sort((a, b) => at(a.u) - at(b.u) || a.i - b.i).map((x) => x.u).forEach((u) => {
       if (u.kind !== kind) {
         kind = u.kind;
         body.appendChild(el('div', 'rs-subhead', T('uf.kind.' + u.kind)));
@@ -2254,7 +2257,7 @@ async function filesStatesDialog(key, how = {}) {
       const main = el('div', 'row-main');
       main.appendChild(el('div', 'row-name text', u.kind === 'flash' ? T('tg.kind.flash') : u.name + (u.name !== u.dir.split('/').slice(1).join('/') ? ` (${u.dir.split('/').slice(1).join('/')})` : '')));
       const meta = el('div', 'row-meta');
-      meta.appendChild(el('span', '', T('uf.states_n', { n: u.states.length })));
+      meta.appendChild(el('span', '', u.states.length ? T('uf.states_n', { n: u.states.length }) : T('uf.states_none')));
       if (u.place) meta.appendChild(chip(T('tg.kind.place'), 'quiet', T('uf.place_hint')));
       if (u.states.length) meta.appendChild(chip(T('uf.newest', { when: fmt.relative(u.states[0].time) }), 'ok', fmt.date(u.states[0].time)));
       if (u.current === false) meta.appendChild(chip(T('uf.not_current'), 'quiet', T('uf.not_current_hint')));
@@ -3268,7 +3271,9 @@ function previewView(p, sizes) {
     part.append(el('div', 'rs-part-title', T('rd.steps')), ol);
     box.appendChild(part);
   }
-  box.appendChild((p.aside || []).length ? listBlock(T('rd.aside'), p.aside.map((a) => T('aside.' + a.what, nice(a))))
+  // («started»: what is set up where - nothing of it is set aside, and the steps say it already; the journal keeps it for «Put back»)
+  const aside = (p.aside || []).filter((a) => a.what !== 'started');
+  box.appendChild(aside.length ? listBlock(T('rd.aside'), aside.map((a) => T('aside.' + a.what, nice(a))))
     : el('p', 'role', T('rd.aside_none')));
   box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }) : T('rd.no_stops')));
   const sz = sizes || p.sizes;

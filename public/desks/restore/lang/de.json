@@ -1842,6 +1842,7 @@
   "uf.kind.vm": "VMs",
   "uf.kind.flash": "Flash",
   "uf.states_n": {"one": "{n} Stand", "other": "{n} Stände"},
+  "uf.states_none": "noch kein Stand",
   "uf.files_n": {"one": "{n} Datei", "other": "{n} Dateien"},
   "uf.place_hint": "Die Backup-Ablage: die Pakete aller Apps und VMs und die Einstellungen des Servers.",
   "uf.not_current": "wird nicht mehr gesichert",

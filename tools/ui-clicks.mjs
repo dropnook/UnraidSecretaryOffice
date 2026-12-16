@@ -3153,6 +3153,8 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await shot('f6-levels');
   await go('#/backup', /Windows 11/);
   await shot('f6-messages');
+  await view('#sso-desk .bk-files-said', '');
+  await shot('f6b-below');
   await go('#/backup/setup/targets', /Aufbewahrung/);
   await view('#sso-desk .bk-target', bt.name);
   await shot('f6-setup-row');
@@ -3211,6 +3213,16 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   h.setState('backup', { ...st, running: true, status: { ...(backup.status || {}), run: '20261215-0300', result: 'running', mode: 'backup', phase: 'kopia', started: now - 600, targets: [{ id: bt.id, name: bt.name, kind: 'usb', mode: 'files', result: 'running' }] }, step: 'kopia', since: now - 60 });
   await go('#/backup', /läuft|USB/);
   await shot('f6-running');
+  await press('#sso-desk button', 'Backup abbrechen');
+  await dlg(/Weiterlaufen lassen/);
+  await shot('f6b-stop');
+  await page.keyboard.press('Escape');
+  // its Kopia part is done, the USB disk still to come: the tile «Ziele» says when that part ended
+  h.setState('backup', { ...st, settings: { ...st.settings, kopia_enabled: true }, history: backup.history.map((r) => ({ ...r, started: r.started - 10 * 3600, finished: r.finished - 10 * 3600 })), running: true, status: { ...(backup.status || {}), run: '20261215-0300', result: 'running', mode: 'backup', phase: 'kopia', started: now - 3600,
+    kopia: { planned: ['photos', 'media'], current: null, done: [{ name: 'photos', ok: true, seconds: 900, finished: now - 1500 }, { name: 'media', ok: true, seconds: 600, finished: now - 900 }] }, targets: [{ id: bt.id, name: bt.name, kind: 'usb', mode: 'files', result: 'running' }] }, step: 'kopia', since: now - 60 });
+  await go('#/backup', /läuft|USB/);
+  await page.evaluate(() => { const t = [...document.querySelectorAll('#sso-desk [aria-pressed]')].find((x) => /^\s*Ziele/i.test(x.innerText)); if (t) t.scrollIntoView({ block: 'center' }); });
+  await shot('f6b-tile');
 }
 
 // ------------------------------------------------------------------ a USB disk of plain files in Mr. Restori's targets (USB piece F4)
@@ -3236,7 +3248,10 @@ async function usbFiles(browser) {
     { dir: `Shares/${share.name}`, kind: 'share', name: share.name, place: false, current: true, unfinished: true, unclear: ['2026-12-03_0300'], parts: [],
       states: [st('2026-12-13_0300', now - 86400, { suspect: true, missed: 2, live: true, doubt: true }), st('2026-12-12_0300', now - 2 * 86400)] },
     { dir: 'Shares/Altes', kind: 'share', name: 'Altes', place: false, current: false, unfinished: false, unclear: [], parts: [], states: [st('2026-12-01_0300', now - 13 * 86400)] },
-    { dir: 'Apps/notes', kind: 'app', name: 'Notes', place: false, current: true, unfinished: false, unclear: [], parts: ['appdata/notes'], states: [st('2026-12-05_0300', now - 9 * 86400)] }] };
+    { dir: 'Apps/notes', kind: 'app', name: 'Notes', place: false, current: true, unfinished: false, unclear: [], parts: ['appdata/notes'], states: [st('2026-12-05_0300', now - 9 * 86400)] },
+    // the backup place comes after the apps in the list, and a first copy that has only begun has no state: one heading «Shares», and it says so
+    { dir: 'Shares/Filmarchiv', kind: 'share', name: 'Filmarchiv', place: false, current: true, unfinished: true, unclear: [], parts: [], states: [] },
+    { dir: 'Shares/UnraidSecretaryOffice', kind: 'share', name: 'UnraidSecretaryOffice', place: true, current: true, unfinished: false, unclear: [], parts: [], states: [st('2026-12-13_0300', now - 86400)] }] };
   const withTargets = (rows, more = {}) => ({ ...base, targets: { ...base.targets, rows: [...base.targets.rows, ...rows], ...more } });
   // one state browsed, and the whole share from it into the empty share (the agent's shapes, as rsfBrowse() and rsPlan() answer)
   const when = now - 86400;
@@ -3287,6 +3302,8 @@ async function usbFiles(browser) {
       await dlg(/angesteckt/);
       await page.evaluate(() => { const u = document.querySelector('#sso-dialog details.rs-uf-unit summary'); if (u) u.click(); });
       await shot('states');
+      await page.evaluate(() => { const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => /Filmarchiv/.test(x.innerText)); if (u) u.scrollIntoView({ block: 'center' }); });
+      await shot('states-begun');
       // the disk plugged in: one state browsed, then the whole share from it into the empty share
       h.setPost('restore.browse', browse);
       h.setPost('restore.preview', preview);
@@ -3449,10 +3466,13 @@ async function usbFiles(browser) {
           const dlg = await waitDlg(/not plugged in/);
           res.tested++;
           const d = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return { text: b.innerText, units: b.querySelectorAll('details.rs-uf-unit').length, read: [...b.querySelectorAll('button')].some((x) => /Read anew/.test(x.textContent)) }; });
-          if (!dlg || d.units !== 3 || d.read || !/plug in the disk/.test(d.text) || !/no longer backed up/.test(d.text) || !/without a valid record/.test(d.text) || !/2 things on the disk/.test(d.text)) fail(`${at}: the states dialog with the disk in a drawer (${JSON.stringify(d).slice(0, 400)})`);
+          if (!dlg || d.units !== 5 || d.read || !/plug in the disk/.test(d.text) || !/no longer backed up/.test(d.text) || !/without a valid record/.test(d.text) || !/2 things on the disk/.test(d.text)) fail(`${at}: the states dialog with the disk in a drawer (${JSON.stringify(d).slice(0, 400)})`);
+          const heads = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); const n = [...b.querySelectorAll('*')].filter((x) => !x.children.length && x.textContent.trim() === 'Shares'); const u = [...b.querySelectorAll('details.rs-uf-unit')].find((x) => /Filmarchiv/.test(x.innerText)); return { shares: n.length, begun: u ? u.querySelector('summary').innerText : '' }; });
+          res.tested++;
+          if (heads.shares !== 1 || !/no state yet/.test(heads.begun) || /0 states/.test(heads.begun) || !/unfinished copy/.test(heads.begun)) fail(`${at}: one heading a kind, a first copy only begun (${JSON.stringify(heads)})`);
           // a unit folds open to its states: the chips, and «Restore…» for the share that is here
-          await page.evaluate(() => document.querySelector('#sso-dialog details.rs-uf-unit summary').click());
-          const open = await page.evaluate(() => { const u = document.querySelector('#sso-dialog details.rs-uf-unit'); return { open: u.open, rows: [...u.querySelectorAll('.rs-uf-state')].map((x) => ({ text: x.innerText, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) })) }; });
+          await page.evaluate(() => [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => x.querySelectorAll('.rs-uf-state').length === 2).querySelector('summary').click());
+          const open = await page.evaluate(() => { const u = [...document.querySelectorAll('#sso-dialog details.rs-uf-unit')].find((x) => x.open); return { open: u.open, rows: [...u.querySelectorAll('.rs-uf-state')].map((x) => ({ text: x.innerText, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) })) }; });
           res.tested++;
           if (!open.open || open.rows.length !== 2 || !/2 files not read/.test(open.rows[0].text) || !/copied while running/.test(open.rows[0].text) || !/in doubt/.test(open.rows[0].text) || open.rows[0].buttons.join() !== 'Browse…,Restore…') fail(`${at}: a unit's states (${JSON.stringify(open).slice(0, 400)})`);
           const sideways = await page.evaluate(() => { const b = document.querySelector('#sso-dialog'); return b.scrollWidth > b.clientWidth + 1; });

@@ -344,6 +344,15 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   // «Stop the run?»: plain files onto the disk are no Kopia
   same('stop: plain files being copied say so, Kopia\'s upload says Kopia', [B.abortNowText(run([tg({ result: 'running' })]).status), B.abortNowText(run([]).status), B.abortNowText({ ...run([]).status, phase: 'snapshots' })],
     ['abort_files {"name":"WD"}', 'abort_kopia', '']);
+  // F6b: the tile «Targets» while a run goes on - its own Kopia part counts once every planned source is through, not yesterday's
+  const part = (kopia, more = {}) => { const r = run([tg({ result: 'running' })]); r.status = { ...r.status, kopia, ...more }; B.setState(r); return B.mainRunDone(); };
+  const did = (name, ok, finished) => ({ name, ok, seconds: 5, finished });
+  same('targets tile: the running backup\'s Kopia part - done, one still to come, one going on, some skipped, a tour',
+    [part({ planned: ['a', 'b'], current: null, done: [did('a', true, now - 900), did('b', false, now - 600)] }), part({ planned: ['a', 'b'], current: null, done: [did('a', true, now - 900)] }),
+      part({ planned: ['a'], current: 'a', done: [did('a', true, now - 900)] }), part({ planned: [], current: null, done: [] }),
+      part({ planned: ['a'], current: null, done: [did('a', true, now - 900)] }, { mode: 'check' })].map((x) => x && x.finished), [now - 600, null, null, null, null]);
+  part({ planned: ['a', 'b'], current: null, done: [did('a', true, now - 900), did('b', false, now - 600)] });
+  same('targets tile: ... the row says the same', B.mainLast(), { finished: now - 600, result: 'warnings' });
   // «Start backup»: a target whose first copy is still to come is named beside the last runs' length
   const st = run([], { running: false, status: null });
   st.targets = [{ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: true, present: true, last: { result: 'aborted', finished: now - 3600, first_done: false } },
@@ -777,6 +786,31 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   list.forEach((w) => same(`F6 words: ${w.code} ${w.params.why || w.params.n || ''}`, B.warnLines({ warning_items: [{ code: w.code, params: w.params }] }), [w.de]));
   same('F6 words: a full Kopia disk keeps its own words', B.warnLines({ warning_items: [{ code: 'target_full', params: { name: 'WD', free: '3' } }] })[0].includes('Kopia'), true);
   same('F6 words: a message without what its sentence needs is left out', B.warnLines({ warning_items: [{ code: 'target_files_low', params: { name: 'USB' } }] }), []);
+  // F6b: the bubble says the two worst, each its first sentence; the callout below holds every one whole
+  {
+    const item = (code, why) => list.find((w) => w.code === code && (!why || w.params.why === why));
+    const unit = (w, name) => ({ code: w.code, params: { ...w.params, unit: `Shares/${name}` } });
+    const low = item('target_files_low'), held = item('target_files_held', 'empty'), bad = item('target_files_suspect'), inc = item('target_files_incomplete', 'unreadable');
+    const s = base();
+    const mk = (items, targets) => { B.setState({ ...s, targets: targets || [], history: [run(NOW - 3600, { result: 'warnings', warnings: items.length, warning_items: items }), ...s.history.slice(1)] }); };
+    const usb = (b) => b.filter((x) => /USB/.test(x) || /…/.test(x) || /mehr als die Hälfte/.test(x));
+    mk([low, held, inc, bad].map((w) => ({ code: w.code, params: w.params })));
+    same('F6b bubble: what costs data first - missing at the source, no new state, not copied, what can wait', B.filesSaid(B.lastRun()).map((m) => m.code), ['target_files_suspect', 'target_files_incomplete', 'target_files_held', 'target_files_low']);
+    const b = B.bubbleText('');
+    same('F6b bubble: ... two short sentences, then how many more stand below', [b.filter((x) => /Hälfte|kein neuer Stand|nicht auf die USB-Disk|wird voll/.test(x)).map((x) => (x.match(/[.!?](\s|$)/g) || []).length), b.includes('… und 2 weitere Meldungen stehen unten.')], [[1, 1], true]);
+    same('F6b bubble: ... on the setup\'s page they stand in the overview, not below', [B.bubbleText('setup').includes('… und 2 weitere Meldungen stehen in meinem Überblick.'), B.bubbleText('setup').some((x) => /stehen unten/.test(x))], [true, false]);
+    same('F6b bubble: ... and below really stands a callout with all four, whole', [B.notices().filter((n) => /bk-files-said/.test(n.cls || '')).length, B.filesSaid(B.lastRun()).map((m) => m.text)], [1, [bad.de, inc.de, held.de, low.de]]);
+    mk([unit(held, 'St. Moritz 2024')]);
+    same('F6b bubble: a full stop in a name ends no sentence; one message has no «more»', [B.filesSaid(B.lastRun())[0].short.replace(/\u00a0/g, ' '), B.bubbleText('').some((x) => /weitere/.test(x))],
+      ['Share St. Moritz 2024 wurde nicht auf die USB-Disk USB kopiert: Fotos war leer und war es vorher nicht.', false]);
+    same('F6b bubble: ... nor «which warning it was, its log says»', B.bubbleText('').includes(de['bubble.warn_in_log']), false);
+    const t = (suspect) => [{ id: bad.params.id, name: 'USB', kind: 'usb', mode: 'files', ok: true, present: true, last: null, files: { units: [{ dir: bad.params.unit, current: true, states: 3, newest: NOW, suspect }], held: [] } }];
+    mk([{ code: bad.code, params: bad.params }], t({ from: 3, seq: 3, half: true }));
+    const open = B.filesSaid(B.lastRun()).length;
+    mk([{ code: bad.code, params: bad.params }], t(null));
+    same('F6b bubble: a loss confirmed since is said no more', [open, B.filesSaid(B.lastRun()).length], [1, 0]);
+    B.setState(base());
+  }
   words = null;
   Office.has = keep;
   Object.assign(Office.fmt, fmt);

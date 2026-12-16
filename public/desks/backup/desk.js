@@ -571,9 +571,13 @@ function bubbleText(pg) {
     if (gap && !unheldOpen().length) out.push(T('bubble.part_solved', { parts: gap }));
     const lines = warnLines(last, true);
     out.push(...lines);
+    // unencrypted USB disks: two short sentences at most, what costs data first - every message stands whole in the callout below (notices)
+    const said = filesSaid(last);
+    out.push(...said.slice(0, FILES_IN_BUBBLE).map((m) => m.short));
+    if (said.length > FILES_IN_BUBBLE) out.push(T(pg === '' ? 'bubble.files_more' : 'bubble.files_more_page', { n: said.length - FILES_IN_BUBBLE }));
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
     // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
-    if (last.result === 'warnings' && !lines.length && !gap && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
+    if (last.result === 'warnings' && !lines.length && !filesItems(last).length && !gap && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -784,6 +788,15 @@ function notices() {
     b.disabled = !canAct();
     callout(T('nc_open.callout', { name: o.name, path: o.path }), true, b);
   });
+  // what the last backup said about unencrypted USB disks, each message whole (the bubble has the first two, short)
+  const said = live() ? [] : filesSaid(lastRun());
+  if (said.length) {
+    const c = el('div', 'callout warn bk-files-said');
+    const ul = el('ul');
+    said.forEach((m) => ul.appendChild(el('li', '', m.text)));
+    c.append(el('strong', '', T('notice.files', { when: fmt.date(lastRun().started, true) })), ul);
+    out.push(c);
+  }
   const sc = state.schedule || {};
   if (sc.script && !sc.enabled) {     // no settings yet: "no settings" says it all
     const b = button(T('schedule.open'), 'small', scheduleDialog);
@@ -1199,7 +1212,8 @@ function overviewTiles() {
   let mainK = null;
   if (set.kopia_enabled) {
     // the newest run that got as far as Kopia (a run that stopped before it says nothing about Kopia)
-    const withKopia = (state.history || []).find((r) => (r.kopia || []).length);
+    // - the run going on counts as soon as its Kopia part is done
+    const withKopia = mainRunDone() || (state.history || []).find((r) => (r.kopia || []).length);
     const k = (withKopia && withKopia.kopia) || [];
     const okCount = k.filter((x) => x.ok).length;
     const skipped = ((withKopia && withKopia.kopia_skipped) || []).length;     // an array stop ended that run: they wait for the next one
@@ -2151,11 +2165,7 @@ function warnLines(r, now) {
     const files = filesItem(w);
     const key = `${ID}.warn_code.${files ? files.code : w && w.code}`;
     if (!w || typeof w.code !== 'string' || !Office.has(key)) return '';
-    if (files) {
-      const raw = Office.strings[key];
-      const need = [...(typeof raw === 'string' ? raw : Object.values(raw || {}).join(' ')).matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
-      return need.every((k) => files.p[k] !== undefined) ? T('warn_code.' + files.code, files.p).trim() : '';
-    }
+    if (files) return now ? '' : filesItemText(files);      // now: the bubble and its callout say them (filesSaid)
     if (w.code === 'btrfs_brake') return brakeLine(r, w, items);
     // now (the bubble): Nextcloud's open data folder is said by its callout with «Close the folder…» while open, and not
     // at all once closed - the run's row keeps it (an agent before 1.66.8 lists no nc_open: said as before)
@@ -2205,6 +2215,39 @@ function filesItem(w) {
   if (p.why) p.why = filesWhy(p.why, p.value);
   ['free', 'size', 'need'].forEach((k) => { if (/^\d+$/.test(p[k] || '')) p[k] = fmt.size(Number(p[k])); });
   return { code, p };
+}
+
+/** Such a message's text - '' when a word of it is missing */
+function filesItemText(files) {
+  const raw = Office.strings[`${ID}.warn_code.${files.code}`];
+  if (!raw) return '';
+  const need = [...(typeof raw === 'string' ? raw : Object.values(raw).join(' ')).matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+  return need.every((k) => files.p[k] !== undefined) ? T('warn_code.' + files.code, files.p).trim() : '';
+}
+/** A run's messages about unencrypted USB disks: {code, w, text, short: its first sentence (a full stop in a name ends none)} */
+function filesItems(r) {
+  return ((r && r.warning_items) || []).map((w) => {
+    const files = filesItem(w);
+    const text = files ? filesItemText(files) : '';
+    if (!text) return null;
+    const glued = filesItemText({ ...files, p: Object.fromEntries(Object.entries(files.p).map(([k, v]) => [k, typeof v === 'string' && k !== 'way' && k !== 'last' ? v.replace(/([.!?]) /g, '$1\u00a0') : v])) });
+    return { code: files.code, w, text, short: glued.split(/(?<=[.!?]) /)[0] };
+  }).filter(Boolean);
+}
+const FILES_IN_BUBBLE = 2;
+// what costs data first: missing at the source, not readable there, then what got no new state, then what can wait
+const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
+  'target_files_no_room', 'target_files_no_room_unknown', 'target_full_files', 'target_yanked_files', 'target_files_hidden', 'target_files_undeleted', 'target_files_low', 'target_files_twin'];
+/** The last run's messages about unencrypted USB disks in that order - without a loss that was confirmed since */
+function filesSaid(r) {
+  const rank = (m) => (FILES_RANK.indexOf(m.code) + FILES_RANK.length + 1) % (FILES_RANK.length + 1);       // one not listed: last
+  const confirmed = ({ w }) => {
+    if (w.code !== 'target_files_suspect') return false;
+    const t = extraTargets().find((x) => x.id === w.params.id);
+    const u = t && t.files ? filesUnits(t.files).find((x) => x.dir === w.params.unit) : null;
+    return !!u && !u.suspect;
+  };
+  return filesItems(r).filter((m) => !confirmed(m)).map((m, i) => ({ m, i })).sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i).map((x) => x.m);
 }
 
 /** A snapshot's name (YYYYMMDD-HHMM, the engine's btrfs folders) as seconds, local time - 0 for anything else */
@@ -2646,7 +2689,7 @@ async function abortRun() {
     title: T(stopKey('abort_title', mode)),
     body: box,
     buttons: [
-      { text: Office.t('common.cancel') },
+      { text: T('abort_stay') },                    // never «Cancel» beside «Cancel the backup»
       { text: T(stopKey('abort', mode)), kind: 'danger', act: async () => {
         const j = await Office.api.post(`${ID}.abort`, {});
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
@@ -8237,9 +8280,17 @@ function onlyUsb() {
   const levels = [...(main ? [mainLevel()] : []), ...copyTargets().map((t) => t.level)];
   return levels.length > 0 && levels.every((l) => l === 'usb');
 }
+/** The run going on has its Kopia part behind it (every planned source done) → {kopia, started: when the last one was done}, as the history has it, or null */
+function mainRunDone() {
+  const st = live() ? status() : null;
+  const k = st && st.mode === 'backup' && st.kopia;
+  const done = k && Array.isArray(k.done) ? k.done : [];
+  const at = Math.max(0, ...done.map((x) => Number(x.finished) || 0));
+  return at && !k.current && done.length >= (k.planned || []).length && !(k.skipped || []).length ? { kopia: done, started: at, finished: at } : null;
+}
 /** «main»'s last copy: the newest backup run that got as far as Kopia → {finished, result} or null */
 function mainLast() {
-  const r = ((state && state.history) || []).find((x) => (x.kopia || []).length);
+  const r = mainRunDone() || ((state && state.history) || []).find((x) => (x.kopia || []).length);
   if (!r) return null;
   const ok = r.kopia.filter((x) => x.ok).length;
   return { finished: r.finished || r.started, result: ok === r.kopia.length ? 'ok' : ok ? 'warnings' : 'failed' };
@@ -9247,7 +9298,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     get setup() { return setup; },
     get sf() { const f = setupFilter().read(); return { text: f.words.join(' '), onlyNew: f.only }; },
     setupFilter,
-    silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
+    lastRun, filesSaid, mainRunDone, mainLast, silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
     overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
     truth, rowProt, shareLeftOut, setupDeriveItems, appNoSnap,

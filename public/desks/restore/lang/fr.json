@@ -1842,6 +1842,7 @@
   "uf.kind.vm": "VM",
   "uf.kind.flash": "Flash",
   "uf.states_n": {"one": "{n} état", "other": "{n} états"},
+  "uf.states_none": "pas encore d'état",
   "uf.files_n": {"one": "{n} fichier", "other": "{n} fichiers"},
   "uf.place_hint": "L'emplacement des sauvegardes : les paquets de toutes les apps et VM et les réglages du serveur.",
   "uf.not_current": "n'est plus sauvegardé",

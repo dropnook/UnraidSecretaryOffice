@@ -1842,6 +1842,7 @@
   "uf.kind.vm": "VMs",
   "uf.kind.flash": "Flash",
   "uf.states_n": {"one": "{n} state", "other": "{n} states"},
+  "uf.states_none": "no state yet",
   "uf.files_n": {"one": "{n} file", "other": "{n} files"},
   "uf.place_hint": "The backup place: the packages of all apps and VMs and the server's settings.",
   "uf.not_current": "no longer backed up",
