@@ -3114,6 +3114,23 @@ async function usbFilesSetup(browser) {
       const away = await press(/^Delete states/);
       res.tested++;
       if (away !== false) fail(`${at}: «Delete states…» with the disk away (${away})`);
+      // «That's right…» rests while that unit's states are being deleted, not while another's are; a name that is backed up again offers nothing to delete
+      h.setPost('backup.target_forget_job', null);
+      const gone2 = (unitName) => ({ ...files, forget: { unit: unitName, state: 'running', why: null, states: 0, started: now, finished: null },
+        units: [unit('Shares/Altes', 9, { current: false, suspect: { from: 8, seq: 9, half: true, back: false, files: [48211, 1204], bytes: [8e11, 9e9] } }), unit('Shares/media', 3), unit('VMs/Win_11', 5, { former: 'Win 11', former_on: true })] });
+      const rests = [];
+      for (const x of ['Shares/Altes', 'Shares/media']) {
+        h.setPost('backup.target_forget_job', () => ({ ok: true, job: { unit: x, state: 'running', why: null, started: now, finished: null } }));
+        h.setState('backup', { ...base, targets: [bt(gone2(x))] });
+        await open();
+        rests.push(await press(/^That's right/));
+        await page.keyboard.press('Escape');
+      }
+      const offered = await page.evaluate(() => [...document.querySelectorAll('#sso-desk .bk-target button')].filter((x) => /^Delete states/.test(x.textContent)).length);
+      const said = await page.evaluate(() => /Win 11 still lie/.test((document.querySelector('#sso-desk .bk-target') || {}).innerText || ''));
+      res.tested += 2;
+      if (rests[0] !== false || rests[1] !== true) fail(`${at}: «That's right…» while the states are being deleted (${JSON.stringify(rests)}, wanted false, true)`);
+      if (offered > 1 || said) fail(`${at}: the states of a name that is backed up again are offered to be deleted (${offered}, ${said})`);
       for (const a of ['target_keep', 'target_confirm', 'target_forget', 'target_forget_job']) h.setPost(`backup.${a}`, null);
       for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
       await ctx.close();

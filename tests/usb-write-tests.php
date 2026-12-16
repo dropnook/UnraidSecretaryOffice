@@ -1717,17 +1717,13 @@ function testUsbWriteOffice(): void
         $w->night('', [], $all);
         $open($w);
         $l = $units($w)['Shares/Alt']['suspect'] ?? [];
-        $ask('backupTargetConfirm', ['unit' => 'Shares/Alt', 'from' => $l['from'] ?? 0, 'seq' => $l['seq'] ?? 0]);
-        $noted = $w->json('confirm.json')['units'] ?? null;
-        $w->settings($sh('snapshot'));
-        $w->night('', [], 'Fotos|maple|single');
-        $said = $ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]);
         // «that's right» from another page while they are being deleted: the number would outlive them
         $lock = fopen("{$w->t}/data/state/lock", 'c');
         flock($lock, LOCK_EX);
         $job = fn (string $unit, string $state) => file_put_contents("{$w->t}/data/state/target-" . UsbWrite::ID . '/forget.json', json_encode(['v' => 1, 'id' => UsbWrite::ID, 'unit' => $unit, 'state' => $state, 'why' => null, 'states' => 0, 'started' => time(), 'finished' => null]));
         $late = fn () => [$ask('backupTargetConfirm', ['unit' => 'Shares/Alt', 'from' => $l['from'] ?? 0, 'seq' => $l['seq'] ?? 0]), $w->json('confirm.json')['units'] ?? null];
-        file_put_contents("{$w->t}/data/state/target-" . UsbWrite::ID . '/confirm.json', json_encode(['v' => 1, 'units' => (object) []]));
+        $none = fn () => file_put_contents("{$w->t}/data/state/target-" . UsbWrite::ID . '/confirm.json', json_encode(['v' => 1, 'units' => (object) []]));
+        $none();
         $job('Shares/Alt', 'running');
         $during = $late();
         $job('Shares/Fotos', 'running');
@@ -1735,7 +1731,13 @@ function testUsbWriteOffice(): void
         flock($lock, LOCK_UN);
         fclose($lock);
         unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/forget.json');
+        $none();
         same('usb office: «that\'s right» while the unit\'s states are being deleted: refused, nothing noted; while another unit\'s are: noted', [['target_forget_running', []], ['ok', ['Shares/Alt' => 4]]], [$during, $other]);
+        $ask('backupTargetConfirm', ['unit' => 'Shares/Alt', 'from' => $l['from'] ?? 0, 'seq' => $l['seq'] ?? 0]);
+        $noted = $w->json('confirm.json')['units'] ?? null;
+        $w->settings($sh('snapshot'));
+        $w->night('', [], 'Fotos|maple|single');
+        $said = $ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]);
         same('usb office: a confirmed loss, later the unit\'s states are deleted: the word goes first', [['Shares/Alt' => 4], 'ok', []], [$noted, $said, $w->json('confirm.json')['units'] ?? null]);
         $out = $engine($w, 'Fotos|maple|single');
         $w->settings($sh('kopia'));
@@ -2510,7 +2512,9 @@ function testUsbWriteTwoNames(): void
         ksort($out);
         return $out;
     };
-    $forget = fn (UsbWrite $w, string $unit, int $n): string => preg_match('/forget rc.*/', $w->night('', ['MODE' => 'forget', 'UNIT' => $unit, 'FOLDER' => '', 'STATES' => (string) $n], $all)['out'], $m) ? $m[0] : '?';
+    $forget = function (UsbWrite $w, string $unit, int $n) use (&$all): string {
+        return preg_match('/forget rc.*/', $w->night('', ['MODE' => 'forget', 'UNIT' => $unit, 'FOLDER' => '', 'STATES' => (string) $n], $all)['out'], $m) ? $m[0] : '?';
+    };
     try {
         $w = new UsbWrite('twonames', 500, ['keep' => '60 0 0'], $set(['Win_11' => 'domains/old'], ['my_db' => 'appdata/a']));
         $w->src('mkdir old new; head -c 300000 /dev/urandom >old/vdisk1.img; head -c 200000 /dev/urandom >new/vdisk1.img', 'maple/domains');
@@ -2553,6 +2557,7 @@ function testUsbWriteTwoNames(): void
         $w->close('usb two names');
 
         // renamed, then the earlier name is backed up again, too: from that moment its states are nobody's earlier ones - before and after the next run
+        $all = 'UnraidSecretaryOffice|maple|single domains|maple|single';
         $w = new UsbWrite('twonames2', 400, [], $set(['Win 11' => 'domains/old']));
         $w->src('mkdir old new; echo old >old/vdisk1.img; echo new >new/vdisk1.img', 'maple/domains');
         $w->src('mkdir -p backup/vms/Win_11; echo "{}" >backup/vms/Win_11/manifest.json', 'maple/UnraidSecretaryOffice');

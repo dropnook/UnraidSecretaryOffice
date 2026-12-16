@@ -3213,8 +3213,32 @@ function nice(params) {
 /** A blocker or a refusal in words */
 const problemText = (p) => Office.errorText({ key: p.key, params: nice(p.params) }, ID);
 
-/** One step of a plan or a journal in words */
-function stepText(s) {
+/**
+ * A path below a USB disk's mount (/mnt/addons/…/targets/<id>/<server>/<unit>/<state>/…) as one knows it: an app's or a VM's
+ * part (domains/win), in a share the share first (Fotos/2024); null: no such path
+ */
+function usbPath(path) {
+  const m = /^\/mnt\/addons\/UnraidSecretaryOffice\/targets\/[^/]+\/[^/]+\/((?:Shares|Apps|VMs)\/([^/]+)|Flash)\/\d{4}-\d\d-\d\d_\d{4}(?:\/+([^]*))?$/.exec(String(path));
+  if (!m) return null;
+  return m[1].startsWith('Shares/') || !m[3] ? [m[2] || m[1], m[3]].filter(Boolean).join('/') : m[3];
+}
+
+/** What a copy step takes from a USB disk, its paths as usbPath() says them; null: no step of that kind */
+function usbFrom(s) {
+  if (s.do !== 'copy') return null;
+  const all = (Array.isArray(s.sources) && s.sources.length ? s.sources : [s.from]).map(usbPath);
+  return all.length && all.every((x) => x !== null) ? all.join(' + ') : null;
+}
+
+/** A step's line: its words, and as its title the same with the whole path where the words leave it out (the log has it, too) */
+function stepLine(node, s, text = stepText(s)) {
+  if (usbFrom(s) !== null) node.title = stepText(s, true);
+  node.append(text);
+  return node;
+}
+
+/** One step of a plan or a journal in words; whole: with a USB disk's path as it is mounted */
+function stepText(s, whole = false) {
   let key = s.do;
   if (s.do === 'start' && s.only_stopped) key = 'start_again';
   if (s.do === 'play' && s.immich) key = 'play_immich';
@@ -3222,6 +3246,8 @@ function stepText(s) {
   if (s.do === 'pull' && s.resume) key = 'pull_resume';
   if (s.do === 'kopia' && s.path) key = 'kopia_path';
   if (s.do === 'copy' && s.continue) key = 'copy_continue';
+  const usb = whole ? null : usbFrom(s);
+  if (usb !== null) return T(s.continue ? 'step.copy_usb_continue' : 'step.copy_usb', { ...nice(s), from: usb });
   if (s.do === 'pull' || s.do === 'pull_local') return T('step.' + key, { ...nice(s), unit: unitLabel(s.unit) });
   // a VM not defined (said why in the plan), one app's folder (2026-11-20): their own words; an older step as before
   if (s.do === 'start_from') return T('step.start_from_' + (s.kind === 'vm' ? (s.define === false ? 'vm_keep' : 'vm') : s.kind === 'look' ? 'look' : s.kind === 'app' && s.to ? 'app' : 'share'), nice(s));
@@ -3266,15 +3292,20 @@ function previewView(p, sizes) {
   }
   if ((p.steps || []).length) {
     const ol = el('ol', 'rs-pv-steps');
-    p.steps.forEach((s) => ol.appendChild(el('li', '', stepText(s))));
+    // the VM's new disk paths stand in the folded part above: the step says where (the journal has no such part)
+    const see = folded.some((n) => n.key === 'note.usb_start_map');
+    p.steps.forEach((s) => ol.appendChild(stepLine(el('li'), s, see && s.do === 'files_start' && s.kind === 'vm' && s.define !== false ? T('step.files_start_vm_see', nice(s)) : stepText(s))));
     const part = el('div', 'rs-pv-part');
     part.append(el('div', 'rs-part-title', T('rd.steps')), ol);
     box.appendChild(part);
   }
   // («started»: what is copied to its place - nothing of it is set aside, and the steps above say it already; the journal has no such entry)
-  const aside = (p.aside || []).filter((a) => a.what !== 'started');
-  box.appendChild(aside.length ? listBlock(T('rd.aside'), aside.map((a) => T('aside.' + a.what, nice(a))))
-    : el('p', 'role', T('rd.aside_none')));
+  const said = (l) => l.map((a) => T('aside.' + a.what, nice(a)));
+  const aside = (p.aside || []).filter((a) => !['started', 'drop'].includes(a.what));
+  // a pull put back removes the dataset it made: said for itself, never under «nothing is deleted»
+  const drop = (p.aside || []).filter((a) => a.what === 'drop');
+  box.appendChild(aside.length ? listBlock(T(drop.length ? 'rd.aside_plain' : 'rd.aside'), said(aside)) : el('p', 'role', T('rd.aside_none')));
+  if (drop.length) box.appendChild(listBlock(T('rd.drop'), said(drop)));
   box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }) : T('rd.no_stops')));
   const sz = sizes || p.sizes;
   if (sz) {
@@ -3309,7 +3340,11 @@ function momentView(m) {
     if (x.asleep) li.append(T('rd.part_asleep'));
     else if (!x.covered) li.append(T(x.content ? 'rd.part_uncovered_content' : 'rd.part_uncovered'));
     else if (!x.holds) li.append(T('rd.part_empty'));
-    else li.append(pathCode(x.path));
+    else {
+      const usb = usbPath(x.path), code = usb === null ? pathCode(x.path) : el('code', '', usb);
+      if (usb !== null) code.title = x.path;
+      li.append(code);
+    }
     ul.appendChild(li);
   });
   wrap.appendChild(ul);
@@ -4171,6 +4206,33 @@ function pickOptions(box, plan, ask, change, sleepers) {
 }
 
 // ------------------------------------------------------------------ the journal
+const FOUND = { 'template put': 'template', 'template left as it is': 'kept', 'a Compose stack': 'stack', 'no template': 'none',
+  'copy only': 'copy_only', 'a VM of that name is here': 'exists', 'VM service off': 'service_off', 'odd name': 'odd' };
+/**
+ * What a copy from a partner or a USB disk held, apps first, only what there is. The journal (an old one, too) has it as the agent
+ * writes it: «stk (a Compose stack) · dumps: a.sql.gz», «vmB (a VM of that name is here)», «–» for none; what it doesn't know stands as it is
+ */
+function foundText(params) {
+  const list = (k) => (Array.isArray(params[k]) ? params[k] : []).map(String).filter((x) => x !== '–');
+  let dumps = false;
+  const app = (x) => {
+    const m = /^([^]*) \((template put|template left as it is|a Compose stack|no template)\)(?: · dumps: ([^]*))?$/.exec(x);
+    if (!m) return x;
+    dumps = dumps || !!m[3];
+    return T('found.app', { name: m[1], how: [T('found.' + FOUND[m[2]]), m[3] ? T('found.dumps', { names: m[3] }) : ''].filter(Boolean).join('; ') });
+  };
+  const vm = (x) => {
+    const m = /^([^]*) \(fitted to this server: [^()]*\)$/.exec(x);
+    return T('found.vm', { name: m ? m[1] : x, how: T(m ? 'found.fitted' : 'found.defined') });
+  };
+  const refused = (x) => {
+    const m = /^([^]*) \((copy only|a VM of that name is here|VM service off|odd name)\)$/.exec(x);
+    return m ? T('found.vm', { name: m[1], how: T('found.' + FOUND[m[2]]) }) : x;
+  };
+  const found = [...list('apps').map(app), ...list('vms').map(vm), ...list('refused').map(refused)].join(', ');
+  return T('sn.start_share_found', { found }) + (dumps ? ' ' + T('sn.start_share_dumps') : '');
+}
+
 /** A VM defined from another server's copy, fitted to this host (1.60.1): what was changed, one line each (sa.<code>) */
 function adaptedList(st, jid = null) {
   const list = st && st.params && Array.isArray(st.params.adapted) ? st.params.adapted.filter((x) => x && Office.has(`${ID}.sa.${x.code}`)) : [];
@@ -4236,7 +4298,7 @@ const stepBytes = (st, j) => (Number(st.bytes) > 0 ? Number(st.bytes) : st.do ==
  * step still to come has a size), the counts. No history: a restore runs once
  */
 function runCardData(j, now) {
-  const steps = j.steps.map((st) => ({ name: shortStep(st), full: stepText(st), state: st.state || 'pending' }));
+  const steps = j.steps.map((st) => ({ name: shortStep(st), full: stepText(st, true), state: st.state || 'pending' }));
   const at = j.steps.findIndex((st) => st.state === 'running');
   const cur = at >= 0 ? j.steps[at] : null;
   const pr = cur && cur.progress ? cur.progress : null;
@@ -4435,7 +4497,8 @@ function journalDetail(r) {
       const li = el('li', 'rs-j-' + (s.state || 'pending'));
       // a step a power cut ended reads «interrupted» (its journal settled by the agent), never with the wave
       const sc = chip(T('state.' + (s.state || 'pending')), resultClass({ ok: 'ok', warning: 'warnings', failed: 'failed', running: 'running', interrupted: 'interrupted' }[s.state] || 'queued'));
-      li.append(s.state === 'running' ? waving(sc) : sc, ' ', stepText(s));
+      li.append(s.state === 'running' ? waving(sc) : sc, ' ');
+      stepLine(li, s);
       const pr = s.progress;
       if (pr && s.state === 'running') {
         const pct = pr.percent !== null && pr.percent !== undefined ? pr.percent : pr.total ? Math.floor(100 * pr.done / pr.total) : null;
@@ -4444,7 +4507,7 @@ function journalDetail(r) {
         if (pct !== null) { const bar = el('div', 'bar thin rs-bar'); const i = el('i', 'data'); i.style.width = Math.min(100, pct) + '%'; bar.appendChild(i); li.appendChild(bar); }
       }
       const notes = s.note && s.state !== 'running' ? [s, ...(s.more || [])] : [];
-      notes.forEach((x) => li.appendChild(el('div', 'role', T('sn.' + x.note, nice(x.params)))));
+      notes.forEach((x) => li.appendChild(el('div', 'role', x.note === 'start_share_found' ? foundText(x.params || {}) : T('sn.' + x.note, nice(x.params)))));
       if (s.state !== 'running') { const a = adaptedList(s, j.id || r.id); if (a) li.appendChild(a); }
       // the sentences name the first five; here all of them (the agent's `names`, where the journal holds only the beginning)
       notes.forEach((x) => {
@@ -4717,6 +4780,6 @@ Office.placesFrom(ID, (s, part) => {
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
     noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
-    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText };
+    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText };
 }
 })();

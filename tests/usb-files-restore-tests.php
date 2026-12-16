@@ -643,6 +643,75 @@ function testUsbFilesPageItems(): void
     }
 }
 
+/** What the page says of a copy from a USB disk (F6c): paths as one knows them with the whole one as the line's title, what a copy held, what is removed for good */
+function testUsbFilesPageWords(): void
+{
+    $node = testsNode();
+    if ($node === '') {
+        check('usb files words: node is missing here - skipped', true);
+        return;
+    }
+    $tmp = hardeningTmp('ufwords');
+    file_put_contents("$tmp/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+const strings = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+const T = (k, p) => { const x = strings[k]; return (typeof x === 'object' ? x.other : x === undefined ? `?${k}` : x).replace(/\{(\w+)\}/g, (_, n) => (p && p[n] !== undefined ? p[n] : `{${n}}`)); };
+const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null ? '' : String(t), children: [], style: {}, dataset: {}, title: '', addEventListener() {},
+  appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {} });
+const text = (n) => (typeof n === 'string' ? n : n.textContent + (n.children || []).map(text).join(''));
+const all = (n, tag) => (typeof n === 'string' ? [] : [...(n.tag === tag ? [n] : []), ...n.children.flatMap((c) => all(c, tag))]);
+globalThis.Office = { scope: () => T, t: T, el, store: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {},
+  sections: () => ({ places: () => [] }), has: (k) => k.replace(/^restore\./, '') in strings,
+  fmt: { size: (b) => b + ' B', relative: (t) => 'rel ' + t, date: (t) => 'date ' + t, time: (t) => 'T' + t, duration: (s) => s + 's' } };
+(0, eval)(fs.readFileSync(process.argv[4], 'utf8'));
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const r = OFFICE_DESK_TESTS.restore;
+const at = '/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/';
+const copy = (from, more = {}) => r.stepText({ do: 'copy', from, sources: [from], to: '/mnt/user/x', ...more });
+const plans = JSON.parse(fs.readFileSync(process.argv[5], 'utf8'));
+const lines = (p) => all(r.previewView(p), 'li').map((x) => [text(x), x.title]);
+const parts = (p) => all(r.previewView(p), 'div').filter((x) => x.className === 'rs-part-title').map(text);
+const found = (p) => r.foundText({ vms: ['–'], refused: ['–'], apps: ['–'], dumps: [], ...p });
+console.log(JSON.stringify({
+  copy: [copy(at + 'VMs/win/2026-11-03_0300/domains/win'), copy(at + 'Shares/Fotos/2026-11-03_0300/2024/a b.jpg'), copy(at + 'Shares/Fotos/2026-11-03_0300'), copy(at + 'Flash/2026-11-03_0300/config'),
+    copy(at + 'Apps/web/2026-11-03_0300/appdata/web', { continue: true }), copy('/mnt/cache/x'), copy(at + 'odd/x')],
+  vm: lines(plans.vm).filter((x) => /win/.test(x[0])).slice(0, 4),
+  journal: r.stepText(plans.vm.steps.find((s) => s.do === 'files_start')),
+  path: Object.values(plans).some((p) => (p.steps || []).some((s) => r.stepText(s).includes('/targets/'))),
+  found: [found(plans.stk_journal.steps[3].params), found({ apps: ['a (b) (template put) · dumps: x.sql.gz, y.sql.gz', 'c (template left as it is)', 'd (no template)'], vms: ['vmA', 'vmC (fitted to this server: machine, cpu)'], refused: ['vmB (a VM of that name is here)', 'vmD (copy only)'] }),
+    found({ apps: ['something else'] })],
+  drop: [{ steps: [], aside: [{ what: 'drop', from: 'p/x', to: '' }] }, { steps: [], aside: [{ what: 'putback', from: '/a', to: '/b' }, { what: 'drop', from: 'p/x', to: '' }] }, { steps: [], aside: [{ what: 'putback', from: '/a', to: '/b' }] }].map((p) => [parts(p), lines(p).map((x) => x[0])]),
+}));
+JS);
+    $say = fn (string $lang): array|string => json_decode($raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' '
+        . escapeshellarg(OFFICE_WEB . "/desks/restore/lang/$lang.json") . ' ' . escapeshellarg(testsRunHelpersJs($tmp)) . ' ' . escapeshellarg(OFFICE_DIR . '/tests/ui/states/restore-usb-start.json') . ' 2>&1'), true) ?: $raw;
+    $r = $say('de');
+    $raw = is_string($r) ? $r : (string) json_encode($r, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $r = is_array($r) ? $r : [];
+    same('usb files words: a copy from a USB disk by its folder, in a share the share first; another path as before', [
+        'Von der USB-Disk kopieren: domains/win → /mnt/user/x', 'Von der USB-Disk kopieren: Fotos/2024/a b.jpg → /mnt/user/x', 'Von der USB-Disk kopieren: Fotos → /mnt/user/x', 'Von der USB-Disk kopieren: Flash/config → /mnt/user/x',
+        'Den Rest von der USB-Disk kopieren: appdata/web → /mnt/user/x', '/mnt/cache/x kopieren → /mnt/user/x', '/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/odd/x kopieren → /mnt/user/x'], $r['copy'] ?? $raw);
+    same('usb files words: … the whole path is the line\'s title, in no step of any plan or journal', ['Von der USB-Disk kopieren: domains/win → /mnt/user/domains/win',
+        '/mnt/addons/UnraidSecretaryOffice/targets/5e1f00d5/Tower/VMs/win/2026-11-03_0300/domains/win kopieren → /mnt/user/domains/win', false], [...($r['vm'][1] ?? [$raw]), $r['path'] ?? null]);
+    same('usb files words: the VM\'s disk paths - the plan points at its folded part, the journal (it has none) says only that they were fitted', [true, true, false],
+        [str_contains($r['vm'][3][0] ?? $raw, '(ihre Disk-Pfade: siehe Einzelheiten)'), str_contains($r['journal'] ?? '', '(ihre Disk-Pfade an diesen Server angepasst)'), str_contains($r['journal'] ?? '', 'Einzelheiten')]);
+    same('usb files words: what a copy held - only what there is, from the journal\'s lines as the partner\'s start writes them, too; a line it doesn\'t know as it stands', ['In der Kopie gefunden: App stk (Compose-Stack).',
+        'In der Kopie gefunden: App a (b) (Template abgelegt; Dumps: x.sql.gz, y.sql.gz), App c (ihr Template nicht abgelegt), App d (ohne Template), VM vmA (definiert), VM vmC (definiert, an diesen Server angepasst), '
+        . 'VM vmB (nicht definiert: eine VM dieses Namens gibt es hier schon), VM vmD (nicht definiert, nur ihre Dateien kopiert). Die Dumps liegen im Ordner .uso-backup/db ihrer App — nach dem Installieren einspielen.',
+        'In der Kopie gefunden: something else.'], $r['found'] ?? $raw);
+    same('usb files words: a dataset that is removed for good - under its own heading, and then nothing on the page says «nothing is deleted»', [
+        [['Was ich endgültig entferne'], ['p/x — was die Rückholung gebracht hat, sonst nichts']],
+        [['Was ich zuerst beiseitelege', 'Was ich endgültig entferne'], ['/a → /b', 'p/x — was die Rückholung gebracht hat, sonst nichts']],
+        [['Was ich zuerst beiseitelege — gelöscht wird nichts'], ['/a → /b']]], $r['drop'] ?? $raw);
+    foreach (['en', 'fr', 'es', 'it'] as $lang) {
+        $x = $say($lang);
+        $flat = is_string($x) ? $x : (string) json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        same("usb files words: $lang - every text is there, no placeholder left, no path of the mount outside a title and an unknown one", [true, 0, 0, 2],
+            [is_array($x), preg_match('/"\?[a-z]|\?(step|found|sn|rd|aside|note)\./', $flat), preg_match('/\{[a-z_]+\}/', $flat), substr_count((string) json_encode(is_array($x) ? [$x['copy'], $x['journal'], $x['found'], $x['vm'][1]] : [], JSON_UNESCAPED_SLASHES), '/targets/')], $flat);
+    }
+}
+
 /**
  * A plan's steps run one after the other as the job does (rsStep(), the first failure ends it), the disk let go at the end:
  * the journal, its result as rsJob() says it. $before: called with each step first
