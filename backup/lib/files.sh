@@ -257,8 +257,8 @@ files_moved() {
 # files_neu_json <file> [clean] - the record of the copy going on, as it is now
 files_neu_json() {
     jq -nc --arg phase "$FL_PHASE" --arg base "$FU_BASE" --arg run "$TS" --arg server "$FL_SERVER" --arg clean "${2:-}" --argjson seq "$FU_SEQ" \
-        --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson check "$FL_CHECK" --argjson tries "$FU_TRIES" \
-        '{v: 1, phase: $phase, base: (if $base == "" then null else $base end), run: $run, seq: $seq, started: $started, copy_from: $copy,
+        --argjson started "$FU_STARTED" --argjson copy "$FL_COPY" --argjson check "$FL_CHECK" --argjson tries "$FU_TRIES" --arg name "$FU_NAME" \
+        '{v: 1, name: $name, phase: $phase, base: (if $base == "" then null else $base end), run: $run, seq: $seq, started: $started, copy_from: $copy,
           checkpoint: $check, clean: ($clean == "clean"), tries: $tries, server_id: $server}' >"$1"
 }
 _fl_checkpoint() { sync -f -- "$2" && _fl_alive && _fl_put "$1" "$3"; }     # <record in RAM> <neu> <neu.json>
@@ -2545,7 +2545,7 @@ files_configured() {
     local s t n f
     [[ -z "${DUMPS_SHARE:-}" ]] || printf 'Shares/%s\n' "$DUMPS_SHARE"
     while IFS= read -r s; do [[ -n "$s" && "$(share_mode "$s")" == "kopia" ]] && printf 'Shares/%s\n' "$s"; done < <(cfg_names share)
-    while IFS='|' read -r t n f; do [[ -n "$f" ]] && files_unit_dir "$t" "$n" "$f"; done < <(kopia_items)
+    while IFS='|' read -r t n f; do [[ -n "$f" ]] && files_unit_dir "$t" "$n" "$f"; done < <(files_items)
     # 2.97: not on a server whose flash isn't on ZFS - the plan makes an archive of it, and that lies in the backup place
     [[ "${FLASH_MODE:-}" != "snapshot" || "${PLAN_FLASH:-}" == "tar" ]] || printf 'Flash\n'
     return 0
@@ -2562,12 +2562,38 @@ files_whole() {
 }
 files_unit_dir() { case "$1" in share) printf 'Shares/%s\n' "$2" ;; app) printf 'Apps/%s\n' "$3" ;; vm) printf 'VMs/%s\n' "$3" ;; flash) printf 'Flash\n' ;; esac; }
 # files_names -> lines «folder<TAB>name»: what the apps and VMs backed up now are called (a share is its folder's name, the flash has none)
-files_names() { local t n f; while IFS='|' read -r t n f; do [[ -z "$f" ]] || printf '%s\t%s\n' "$(files_unit_dir "$t" "$n" "$f")" "$n"; done < <(kopia_items); }
+files_names() { local t n f; while IFS='|' read -r t n f; do [[ -z "$f" ]] || printf '%s\t%s\n' "$(files_unit_dir "$t" "$n" "$f")" "$n"; done < <(files_items); }
+# files_items -> kopia_items' lines «kind|name|folder» with the folder each has on the open disk. An app or a VM keeps the folder whose states (its first
+# copy still unfinished: that one) carry its name, whoever else was added or taken away since: kopia_items gives the folder to the first of two names that
+# come out the same, so «Win 11» beside «Win_11» would take it, and all states of the older one would count as a renamed VM's (review F6b). Who has none
+# gets the next free one: the name made safe, else with the suffix. Kopia's sources and the packages keep kopia_items' names
+files_items() {
+    local t n f k i
+    local -A on=() own=() taken=()
+    while IFS='|' read -r t n f; do [[ -z "$f" ]] || on["$t|$n"]=1; done < <(kopia_items)
+    while IFS=$'\t' read -r t f n; do
+        [[ -n "$n" && -n "${on["$t|$n"]:-}" ]] && { own["$t|$n"]="$f"; taken["$t|$f"]=1; }
+    done < <(jq -r '[.[] | select(.kind == "app" or .kind == "vm") | {kind, f: (.dir | split("/")[1]), n: (.name // .neu.name), t: (.states[0].source_time // 0)}
+        | select(.n | type == "string" and length > 0 and (test("[\u0000-\u001f\u007f]") | not))] | sort_by(.t)[] | "\(.kind)\t\(.f)\t\(.n)"' "$FL_TMP/units.json" 2>/dev/null)
+    while IFS='|' read -r t n f; do
+        [[ -n "$f" ]] || continue
+        f="${own["$t|$n"]:-}"
+        if [[ -z "$f" ]]; then
+            k="$(pkg_folder "$n")"; f="$k"
+            for i in 6 12 32; do [[ -n "${taken["$t|$f"]:-}" ]] || break; f="$k-$(printf '%s' "$n" | md5sum | cut -c1-$i)"; done
+            taken["$t|$f"]=1
+        fi
+        printf '%s|%s|%s\n' "$t" "$n" "$f"
+    done < <(kopia_items)
+    return 0
+}
 # former: the name in a unit's states when ALL of them carry another one than the app or VM that is backed up into this folder now (a VM
-# «Win 11» renamed to «Win_11», files_unit's other_name): it gets no new state while they are there. null: none, or the folder's own
+# «Win 11» renamed to «Win_11», files_unit's other_name): it gets no new state while they are there. null: none, the folder's own, or a name
+# that is itself backed up now - its states are nobody's earlier ones
 # shellcheck disable=SC2016   # jq's
-UB_FILES_FORMER='def former($names): .dir as $d | [$names | split("\n")[] | split("\t") | select(.[0] == $d) | .[1]] as $n | [.states[].unit.name] as $had
-    | if ($n | length) == 1 and ($had | length) > 0 and all($had[]; . != $n[0]) then $had[0] else null end; '
+UB_FILES_FORMER='def former($names): .dir as $d | [$names | split("\n")[] | split("\t") | select(length == 2)] as $l | [$l[] | select(.[0] == $d)] as $n | [.states[].unit.name] as $had
+    | [$l[] | select((.[0] | split("/")[0]) == ($d | split("/")[0])) | .[1]] as $now
+    | if ($n | length) == 1 and ($had | length) > 0 and all($had[]; . as $x | any($now[]; . == $x) | not) then $had[0] else null end; '
 files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk that nobody copies any more
     jq -r --arg c "$(files_configured)" '($c | split("\n")) as $c | [.[] | select((.states | length) > 0) | .dir | select(. as $d | any($c[]; . == $d) | not)] | join(", ")' "$FL_TMP/units.json" 2>/dev/null
 }
@@ -2972,7 +2998,7 @@ files_order_held() {
         [[ -n "$s" && "$(share_mode "$s")" == "kopia" ]] && share_name_ok "$s" && files_nowhere "$s" || continue
         if jq -e --arg d "Shares/$s" 'any(.[]; .dir == $d and (.states[0].files // 0) > 0)' "$FL_TMP/units.json" >/dev/null; then printf 'share\t%s\t\n' "$s"; fi
     done < <(cfg_names share | LC_ALL=C sort)
-    while IFS='|' read -r t n f; do if [[ -n "$f" && -n "${PART_ITEM[$t:$n]:-}" ]]; then printf '%s\t%s\t%s\n' "$t" "$n" "$f"; fi; done < <(kopia_items)
+    while IFS='|' read -r t n f; do if [[ -n "$f" && -n "${PART_ITEM[$t:$n]:-}" ]]; then printf '%s\t%s\t%s\n' "$t" "$n" "$f"; fi; done < <(files_items)
 }
 # files_order_none - 2.97: a share that was empty when it was set up (settings.ini has no id of it: the drift check's rule) and still is, with nothing of it
 # on the disk: nobody waits for a copy of it
@@ -2986,6 +3012,8 @@ files_order_none() {
 }
 files_order_plan() {
     local it t n f s
+    local -A on=()
+    while IFS='|' read -r t n f; do [[ -z "$f" ]] || on["$t|$n"]="$f"; done < <(files_items)
     files_size() { # <dir> <the server's bytes>
         local b; b="$(jq -r --arg d "$1" '(.[] | select(.dir == $d) | .states[0].bytes) // empty' "$FL_TMP/units.json")"
         is_uint "$b" || b="$2"
@@ -2993,8 +3021,8 @@ files_order_plan() {
     }
     if [[ -n "${DUMPS_SHARE:-}" ]] && { in_list "$DUMPS_SHARE" "${PLAN_KOPIA[@]}" || [[ "$DUMPS_SHARE" == "${PLAN_TGT_PLACE:-}" ]]; }; then printf 'share\t%s\t\n' "$DUMPS_SHARE"; fi
     [[ "${PLAN_FLASH:-}" != "snapshot" ]] || printf 'flash\tflash\t\n'
-    for it in "${PLAN_KITEMS[@]}"; do IFS='|' read -r t n f <<<"$it"; [[ "$t" != "app" ]] || printf 'app\t%s\t%s\n' "$n" "$f"; done
-    for it in "${PLAN_KITEMS[@]}"; do IFS='|' read -r t n f <<<"$it"; [[ "$t" != "vm" ]] || printf '%s\tvm\t%s\t%s\n' "$(files_size "VMs/$f" "${VM_APPARENT[$n]:-}")" "$n" "$f"; done | LC_ALL=C sort -s -t $'\t' -k1,1n | cut -f2-
+    for it in "${PLAN_KITEMS[@]}"; do IFS='|' read -r t n f <<<"$it"; f="${on["$t|$n"]:-$f}"; [[ "$t" != "app" ]] || printf 'app\t%s\t%s\n' "$n" "$f"; done
+    for it in "${PLAN_KITEMS[@]}"; do IFS='|' read -r t n f <<<"$it"; f="${on["$t|$n"]:-$f}"; [[ "$t" != "vm" ]] || printf '%s\tvm\t%s\t%s\n' "$(files_size "VMs/$f" "${VM_APPARENT[$n]:-}")" "$n" "$f"; done | LC_ALL=C sort -s -t $'\t' -k1,1n | cut -f2-
     for s in "${PLAN_KOPIA[@]}"; do [[ "$s" == "${DUMPS_SHARE:-}" ]] || printf '%s\tshare\t%s\t\n' "$(files_size "Shares/$s" "${INV_BYTES[$s]:-}")" "$s"; done | LC_ALL=C sort -s -t $'\t' -k1,1n | cut -f2-
     unset -f files_size
     return 0
@@ -3140,9 +3168,8 @@ target_forget() {
     [[ "$folder" != "${TGT[$id|folder]:-}" ]] || folder=""
     [[ -n "$unit" || -n "$folder" ]] || { FG_WHY="unit"; return 1; }
     [[ -z "$unit" || ( "$unit" =~ ^((Shares|Apps|VMs)/[^/]+|Flash)$ && "$unit" != */. && "$unit" != */.. && "$unit" != *[[:cntrl:]]* ) ]] || { FG_WHY="unit"; return 1; }
-    if [[ -z "$folder" ]]; then
-        while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || now=1; done <<<"$(files_configured)"
-        [[ -z "$now" || "$unit" =~ ^(Apps|VMs)/ ]] || { FG_WHY="still_backed_up"; return 1; }
+    if [[ -z "$folder" ]] && ! [[ "$unit" =~ ^(Apps|VMs)/ ]]; then
+        while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || { FG_WHY="still_backed_up"; return 1; }; done <<<"$(files_configured)"
     fi
     TGT_OK[$id]="yes"; TGT_RESULT[$id]=""
     files_open "$id" || { FG_WHY="${TGT_OK[$id]}"; [[ "$FG_WHY" != "yes" ]] || FG_WHY="disk_error"; return 1; }
@@ -3151,6 +3178,8 @@ target_forget() {
         ids="$FL_IDS"; FL_ROOT="$FL_MP/$folder"; FL_IDS='["*"]'; FL_CONFIRM='{}'
         files_look || { FG_WHY="disk_error"; return 1; }
     fi
+    # which folder is an app's or a VM's is known only with the disk open (files_items)
+    if [[ -z "$folder" ]]; then while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || now=1; done <<<"$(files_configured)"; fi
     if [[ -n "$now" ]] && ! jq -e --arg u "$unit" --arg names "$(files_names)" "$UB_FILES_FORMER"'any(.[]; .dir == $u and former($names) != null)' "$FL_TMP/units.json" >/dev/null; then FG_WHY="still_backed_up"; return 1; fi
     FG_BEFORE="$FL_AVAIL"
     mapfile -t dirs < <(jq -r --arg u "$unit" '.[] | select($u == "" or .dir == $u) | .dir' "$FL_TMP/units.json")

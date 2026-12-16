@@ -825,7 +825,8 @@ function rsfDisconnect(string $key): array
 /**
  * The states on his disks of plain files that can hold $path (/mnt/user/<share>[/…]), as moments «brought back elsewhere»
  * (rspRestored()'s shape, rsMoments()'s second list) — from the lists alone, nothing mounted: the share's own unit
- * (Shares/<share>/<state>/…) and, for an app's or VM's folder, that unit (Apps/<package>/<state>/<share>/…). Whether a
+ * (Shares/<share>/<state>/…) and, for an app's or VM's folder, the unit whose states carry its name (Apps/<folder>/<state>/
+ * <share>/…; the engine names the folder, of two names that come out the same not as their packages are). Whether a
  * state really holds the folder is seen when it is picked (the disk plugged in): `path` exists only while the disk is open.
  *
  * @return list<array<string, mixed>>
@@ -837,10 +838,7 @@ function rsFilesStates(string $path, ?array $owner, array $ctx): array
         return [];
     }
     [$share, $rel] = $sp;
-    $want = ["Shares/$share" => $rel === '' ? '' : "/$rel"];
-    if ($owner !== null && in_array($owner['kind'], ['app', 'vm'], true) && rsfUnitName((string) $owner['id'])) {
-        $want[($owner['kind'] === 'app' ? 'Apps/' : 'VMs/') . $owner['id']] = "/$share" . ($rel === '' ? '' : "/$rel");
-    }
+    $own = $owner !== null && in_array($owner['kind'], ['app', 'vm'], true) ? [$owner['kind'], (string) $owner['name']] : null;
     $tctx = $GLOBALS['rs']['target_ctx'] ?? [];
     $out = [];
     foreach (rsfKeys() as $key => $k) {
@@ -849,14 +847,15 @@ function rsFilesStates(string $path, ?array $owner, array $ctx): array
         $root = targetMountPoint((string) $k['tid'], $tctx) . "/{$k['folder']}";
         $present = targetPartition((string) $k['usb'], $tctx) !== null;
         foreach ($list['units'] ?? [] as $u) {
-            if (!isset($want[$u['dir']])) {
+            $in = $u['dir'] === "Shares/$share" ? ($rel === '' ? '' : "/$rel") : ($own === [$u['kind'], $u['name']] ? "/$share" . ($rel === '' ? '' : "/$rel") : null);
+            if ($in === null) {
                 continue;
             }
             foreach (array_slice($u['states'], 0, RS_MOMENTS_MAX) as $s) {
                 $top = "$root/{$u['dir']}/{$s['state']}";
-                $out[] = ['id' => "usb:$key:" . $u['kind'][0] . ":{$s['state']}", 'name' => $k['name'], 'time' => (int) $s['time'], 'path' => $top . $want[$u['dir']],
+                $out[] = ['id' => "usb:$key:" . $u['kind'][0] . ":{$s['state']}", 'name' => $k['name'], 'time' => (int) $s['time'], 'path' => $top . $in,
                           'ours' => false, 'kopia' => true, 'top' => $top,
-                          'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $u['dir'], 'state' => $s['state'], 'seq' => $s['seq'], 'sub' => ltrim($want[$u['dir']], '/'),
+                          'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $u['dir'], 'state' => $s['state'], 'seq' => $s['seq'], 'sub' => ltrim($in, '/'),
                                     'present' => $present, 'bytes' => $s['bytes'], 'missed' => $s['missed'], 'live' => $s['live'], 'suspect' => $s['suspect'], 'doubt' => $s['doubt']]];
             }
         }
@@ -1602,8 +1601,9 @@ function rsfPlanStart(array $r, string $stamp): array
                        'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $dir, 'state' => $state, 'seq' => $rec['seq']], 'parts' => []];
     // what the record says of this state - a part copied while it ran, files it could not read: before anything is copied
     array_push($plan['notes'], ...rsfRecordNotes($rec, (string) $k['name'], fn (string $x): bool => true, $suspect, $doubt));
-    // its package: the one part in the backup place's shape for exactly this unit (the engine: <place>/<backup|unraid-backup>/<apps|vms>/<folder>)
-    $pkgRe = '#^[^/]+/(' . preg_quote(BACKUP_DESK_DIR, '#') . '|unraid-backup)/' . $kind . 's/' . preg_quote($pf, '#') . '$#D';
+    // its package: the one part in the backup place's shape (the engine: <place>/<backup|unraid-backup>/<apps|vms>/<folder>). Its folder need not be called
+    // like the unit's: of two names that come out the same («Win 11», «Win_11») the place and the disk each give the suffix to their own second one
+    $pkgRe = '#^[^/]+/(' . preg_quote(BACKUP_DESK_DIR, '#') . '|unraid-backup)/' . $kind . 's/[^/]+$#D';
     $pkgParts = array_values(array_filter($rec['parts'], fn ($x) => preg_match($pkgRe, $x) === 1));
     $parts = array_values(array_filter($rec['parts'], fn ($x) => preg_match($pkgRe, $x) !== 1));
     if (count($pkgParts) !== 1) {

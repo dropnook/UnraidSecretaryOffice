@@ -3,8 +3,8 @@
 # unraid-backup - backup.sh                       Version 2.99.2 - 2026-12-16
 #   2.99.2 Unencrypted copies: --target-forget with --states=<how many the user saw> deletes nothing when the disk has another number; the
 #        states of an app or a VM of another name in a unit's folder (it was renamed) can be deleted, states.json says whose they are
-#        (`former`). What surely can't fit on the disk is not begun any more: the least a unit needs is measured first (files_too_big),
-#        and an unfinished copy that can't become whole goes
+#        (`former`). An app or a VM keeps the folder on the disk whose states carry its name, whoever else of a name that comes out
+#        the same is added or taken away (files_items); a first copy is in states.json from its beginning on
 #   2.99.1 Unencrypted copies: their messages in the office's words (units, sizes, the reason, the last complete state, the way out of a
 #        full disk) - lib/common.sh ub_files_item; target_yanked says mode=files, target_files_held and _incomplete the last state
 #   2.99 Unencrypted copies (review F5b): a share left out as empty since its setup is carried over only while nothing of it is anywhere -

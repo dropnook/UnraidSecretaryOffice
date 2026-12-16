@@ -8417,8 +8417,8 @@ function filesUnit(dir) {
 
 /** Whose states lie in a unit's folder: its own - or, after a rename, those of the app or VM called `former` before */
 const filesOwner = (u) => filesUnit(u.former ? u.dir.split('/')[0] + '/' + u.former : u.dir);
-/** Units whose states can be deleted here: nobody backs them up any more, or they are a renamed app's or VM's earlier ones */
-const filesGone = (u) => (!u.current || !!u.former) && u.states > 0;
+/** Units whose states can be deleted here: nobody backs them up any more, or they are a renamed app's or VM's earlier ones - not while that name is backed up, too */
+const filesGone = (u) => (!u.current || (!!u.former && !u.former_on)) && u.states > 0;
 
 /** Why a unit got no new state on an unencrypted disk, in words (the engine's codes); one without words of its own, or whose value is missing: see the log */
 function filesWhy(code, value) {
@@ -8442,11 +8442,11 @@ function filesRowLines(r, f, setup = false) {
   };
   filesUnits(f).filter((u) => u.suspect).forEach((u) => {
     const b = button(T('targets.right') + '…', 'small plain', () => filesRight(r.id, u.dir));
-    b.disabled = !canAct();
+    b.disabled = !canAct() || (!!f.forget && f.forget.state === 'running' && f.forget.unit === u.dir);
     line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
   });
   const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
-  const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir) && !(setup && u.former && u.last.code === 'other_name'));
+  const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir) && !(setup && u.former && filesGone(u) && u.last.code === 'other_name'));
   why.slice(0, FILES_LINES).forEach((u) => line(T('targets.held.other', { unit: filesUnit(u.dir), why: filesWhy(u.last.code, u.last.value) })));
   if (why.length > FILES_LINES) line(T('targets.held.more', { n: why.length - FILES_LINES }));
   if (f.forget && f.forget.state === 'running') {

@@ -313,6 +313,8 @@ function testUsbFilesRestoreStates(): void
         $am = rsFilesStates('/mnt/user/appdata/nextcloud', ['kind' => 'app', 'name' => 'Nextcloud', 'id' => 'nextcloud'], $c);
         same('usb files states: an app\'s folder - the state of the app\'s own unit, the folder below its share in it', [['usb:' . UF_ID . ':a:2026-12-09_0300'], "$tmp/root/" . UF_ID . '/Tower/Apps/nextcloud/2026-12-09_0300/appdata/nextcloud'],
             [array_column($am, 'id'), $am[0]['path'] ?? null]);
+        same('usb files states: … by its name, not by its package\'s folder: of two names that come out the same the place and the disk can give the suffix to different ones', [1, 0],
+            [count(rsFilesStates('/mnt/user/appdata/nextcloud', ['kind' => 'app', 'name' => 'Nextcloud', 'id' => 'nextcloud-a1b2c3'], $c)), count(rsFilesStates('/mnt/user/appdata/nextcloud', ['kind' => 'app', 'name' => 'next cloud', 'id' => 'nextcloud'], $c))]);
         same('usb files states: the look changed nothing - not on the disk, not on the server; the disk is let go', [$before, null], [[$w['tree']("$tmp/disk"), $w['tree']("$tmp/server")], $w['mounted']()]);
         same('usb files states: his own list is root\'s alone, in his data folder', 0600, fileperms(rsfListFile(UF_ID)) & 0777);
         $w['log']();
@@ -1415,7 +1417,7 @@ function testUsbFilesStart(): void
         [$n1['result'], $n2['result'], $units['VMs/win'] ?? null, $units['Apps/stk'] ?? null, $w->record('VMs/win', $n2['state'])['live'] ?? null, $w->record('VMs/win', $n1['state'])['live'] ?? null], $w->log);
     [$s1, $s2] = [$n1['state'], $n2['state']];
     $d = ufDisk('ufstart', function (string $folder) use ($w): void {
-        $w->disk('cp -a Test/. ' . escapeshellarg($folder) . '/');
+        $w->disk('cp -a Test/. ' . escapeshellarg($folder) . '/; cp -a Test/Apps/web ' . escapeshellarg("$folder/Apps/web-a1b2c3"));       // its folder called otherwise than its package
     });
     $w->close('usb files start: the engine\'s disk');
     $tmp = $d['tmp'];
@@ -1499,6 +1501,10 @@ function testUsbFilesStart(): void
             [[], false, 'start_vm_disk_outside', '/mnt/user/elsewhere/data.img', ['comes', 'not', 'iso_missing'], true, 'after.usb_start_vm_by_hand'],
             [$p['blockers'], $start($p)['define'] ?? null, $start($p)['define_why'] ?? null, $start($p)['define_disk'] ?? null, array_column($p['options']['disks'] ?? [], 'here'),
              in_array('note.usb_start_vm_disk', $keys($p['notes']), true), $p['after'][0]['key'] ?? null], json_encode($p));
+
+        // ---- the unit's folder on the disk and its package's folder are not called the same (two names that come out the same)
+        $p = $plan('Apps/web-a1b2c3', $s1, '20261215-103500');
+        same('usb files start: a unit whose folder has the suffix and its package hasn\'t: its package is found, nothing blocks', [[], 'web'], [$p['blockers'], $p['target']['name'] ?? null], json_encode($p));
 
         // ---- an app's template with a pool that isn't here and a share that isn't either
         $p = $plan('Apps/web', $s1, '20261215-104000');

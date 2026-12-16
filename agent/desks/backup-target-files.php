@@ -24,7 +24,8 @@ function backupTargetKeepNow(array $t): array
  * intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys for that answer (`empty:<folder>`,
  * `base:<disk or pool>`)}; `keep` - [days, weeks, months]; `size`, `free`, `time` - the disk as the last step left it;
  * `units` - each unit on it (at most 500): {dir, current: still backed up, former: the app's or VM's name its states carry when
- * that isn't the one backed up into this folder now (a VM renamed; the engine's word), or null, states: how many complete
+ * that isn't the one backed up into this folder now (a VM renamed; the engine's word), or null, former_on: an app or a VM of
+ * that name is backed up by now (settings.ini; the engine sorts the folders out in its next run): not to be deleted, states: how many complete
  * ones, newest: its newest state's time, missed, live: marks of that one, last: {code, value} - why the last run made no new
  * state, or null, suspect: {from, seq, half, back, files, bytes} - the losses nobody has confirmed, as one question: from and seq
  * the oldest one's and the newest one's number, files and bytes [the last state before the oldest one, the newest state]; half:
@@ -45,6 +46,7 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
         $out[$k] = is_int($j[$k] ?? null) && $j[$k] >= 0 ? $j[$k] : null;
     }
     $confirmed = backupTargetConfirmed($id, $ctx);
+    $settings = backupReadSettings(dirname($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/settings.ini');
     foreach (is_array($j['units'] ?? null) ? $j['units'] : [] as $u) {
         if (!is_array($u) || !backupTargetUnitOk($u['dir'] ?? null) || count($out['units']) >= 500) {
             continue;
@@ -68,7 +70,8 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
         $new = $states[0] ?? null;
         $open = array_values(array_filter($states, fn ($s) => ($s['open'] ?? null) === true && $s['seq'] > ($confirmed[$u['dir']] ?? 0)));
         $former = $current && is_string($u['former'] ?? null) && $states && $u['former'] !== '' && strlen($u['former']) <= 255 && !preg_match('/[\x00-\x1f\x7f]/', $u['former']) ? $u['former'] : null;
-        $out['units'][] = ['dir' => $u['dir'], 'current' => $current, 'former' => $former, 'states' => count($states), 'newest' => $new === null ? null : ($count($new['source_time'] ?? null) ?: null),
+        $out['units'][] = ['dir' => $u['dir'], 'current' => $current, 'former' => $former,
+                           'former_on' => $former !== null && backupSetting($settings, (str_starts_with($u['dir'], 'VMs/') ? 'vm|' : 'app|') . $former, 'kopia') === 'yes', 'states' => count($states), 'newest' => $new === null ? null : ($count($new['source_time'] ?? null) ?: null),
                            'missed' => $count($new['missed'] ?? null), 'live' => !empty($new['live']), 'last' => $last === null ? null : ['code' => (string) $last['code'], 'value' => $v],
                            'suspect' => $open ? backupTargetLoss($states, $open) : null];
     }
@@ -138,7 +141,8 @@ function backupTargetKeep(array $r): array
 /**
  * backup.target_confirm {id, unit, from, seq} - «that's right»: the losses the page showed (all of the unit's open ones, by the
  * oldest one's and the newest one's number) are intended. Written to confirm.json, which the engine reads: from the next
- * backup on the older states go with the retention again. Another oldest or newest one than shown: nothing is written.
+ * backup on the older states go with the retention again. Another oldest or newest one than shown: nothing is written. Nor
+ * while the unit's states are being deleted: the number would outlive them, and a loss among its new states would count as confirmed.
  */
 function backupTargetConfirm(array $r): array
 {
@@ -150,6 +154,10 @@ function backupTargetConfirm(array $r): array
     $row = array_values(array_filter(backupTargetFiles($id, $t, null, $ctx)['units'], fn ($u) => $u['dir'] === $unit))[0] ?? null;
     if (($row['suspect']['seq'] ?? null) !== $seq || $row['suspect']['from'] !== $from) {
         throw new Problem('target_stale');
+    }
+    $forget = backupTargetForgetNow($id, $ctx);
+    if ($forget !== null && $forget['unit'] === $unit && $forget['state'] === 'running') {
+        throw new Problem('target_forget_running');
     }
     backupTargetConfirmWrite($id, [$unit => $seq] + backupTargetConfirmed($id, $ctx), $ctx);
     logLine("Mr. Backup: target $id - the user confirmed the loss in $unit (state number $from" . ($from === $seq ? '' : " to $seq") . '): its older states go with the retention again');
@@ -177,7 +185,7 @@ function backupTargetForgetNow(string $id, array $ctx = []): ?array
 /**
  * backup.target_forget {id, unit, states} - every state of a unit nobody backs up any more deleted from the disk, on the
  * user's word for exactly that unit with that many states - or those of a renamed app or VM in the folder of the one backed up
- * now (`former`). The engine does it (backup.sh --target-forget, through atd, behind its lock) and refuses a unit that is
+ * now (`former`), unless that name is backed up, too. The engine does it (backup.sh --target-forget, through atd, behind its lock) and refuses a unit that is
  * still backed up and another number of states; state/target-<id>/forget.json says how it stands. A «that's right» of the unit
  * goes first: its numbers begin at 1 again with the next first state, and a loss there would count as confirmed.
  */
@@ -188,7 +196,7 @@ function backupTargetForget(array $r): array
     $unit = textField($r, 'unit');
     $n = optInt($r, 'states', null, 1);
     $row = array_values(array_filter(backupTargetFiles($id, $t, null, $ctx)['units'], fn ($u) => $u['dir'] === $unit))[0] ?? null;
-    if ($row === null || ($row['current'] && $row['former'] === null) || $row['states'] !== $n) {
+    if ($row === null || ($row['current'] && ($row['former'] === null || $row['former_on'])) || $row['states'] !== $n) {
         throw new Problem('target_stale');
     }
     if (targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) === null) {
