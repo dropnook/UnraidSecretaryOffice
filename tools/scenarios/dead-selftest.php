@@ -210,7 +210,7 @@ function sandbox_run(array $cmd): ?array
 /** @param list<string> $cmd @return array{0:int,1:string} */
 function run_real(array $cmd): array { $h = proc_open($cmd, [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $p); $o = (string) stream_get_contents($p[1]); return [proc_close($h), $o]; }
 
-if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) { return; }
+if (debug_backtrace()) { return; }                      // included by dead-room.php: only the played server (SCRIPT_FILENAME is relative, and Unraid's php.ini prepends a file that changes the folder)
 
 // --------------------------------------------------------------------------------------------------------- the test itself
 
@@ -376,7 +376,7 @@ function live_as_person(): void
 
 $parts = array_slice($argv, 1);
 $want = static fn(string $p): bool => !$parts || in_array($p, $parts, true);
-$base = sys_get_temp_dir() . '/uso-dead-selftest-' . getmypid();
+$base = sys_get_temp_dir() . '/dead-selftest-' . getmypid();            // not uso-…: a script below /tmp/uso-… is somebody's test to the guards
 register_shutdown_function(static function () use ($base): void { if (is_dir($base)) { run_real(['chmod', '-R', 'u+rwX', $base]); run_real(['rm', '-rf', $base]); } });
 build("$base/template");
 ok(sb_load()['docker'] === true, 'the sandbox has Docker on');
@@ -705,7 +705,7 @@ if ($want('set')) {
     $lay = static function () use ($R, $put, $js): void {
         foreach (['mnt/cache/appdata', 'mnt/cache/domains', 'mnt/cache/UnraidSecretaryOffice', 'boot/config/plugins/dockerMan/templates-user', 'bin', 'tmp'] as $d) { @mkdir("$R/$d", 0755, true); }
         @symlink('cache', "$R/mnt/user"); $put("$R/boot/config/plugins/uso-dead/entered.mark", '1'); $put("$R/boot/config/plugins/" . PL . '/' . PL . '.cfg', "DATA_DIR=\"$R/mnt/cache/office/data\"\n"); @mkdir("$R/mnt/cache/office/data", 0755, true); $put("$R/proc/meminfo", "MemAvailable:    4000000 kB\n"); $put("$R/proc/sys/kernel/random/uuid", "1b4e28ba-2fa1-41d2-883f-0016d3cca427\n"); $put("$R/usr/share/qemu/ovmf-x64/OVMF_VARS-pure-efi-tpm.fd", 'NVRAM');
-        $play = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/dead-played.php');
+        $play = escapeshellarg(PHP_BINARY) . ' -d auto_prepend_file= ' . escapeshellarg(__DIR__ . '/dead-played.php');          // Unraid's prepended file changes the folder
         foreach (['docker' => 'docker', 'curl' => 'curl', 'wget' => 'wget', 'find' => 'find', 'virsh' => 'virsh', 'emcmd' => 'true', 'chown' => 'true', 'sleep' => 'true', 'sync' => 'true'] as $n => $w) { $put("$R/bin/$n", $w === 'true' ? "#!/bin/sh\nexit 0\n" : "#!/bin/sh\nexec $play $w \"\$@\"\n"); }
         $put("$R/bin/pidof", "#!/bin/sh\ngrep -q 'SERVICE=\"enable\"' $R/boot/config/domain.cfg\n"); $put("$R/bin/qemu-img", "#!/bin/sh\n[ \"\$1 \$2 \$3\" = 'convert -O raw' ] && exec cp \"\$4\" \"\$5\"; exit 1\n"); $put("$R/bin/timeout", "#!/bin/sh\nshift; exec \"\$@\"\n"); $put("$R/bin/zstd", "#!/bin/sh\ncase \$1 in -dcq) cat \"\$2\" ;; *) while [ \"\$1\" != -o ]; do shift; done; cat > \"\$2\" ;; esac\n");
         $put("$R/bin/chmod", "#!/bin/sh\ncase \$1 in --reference=*) exit 0 ;; esac; exec /bin/chmod \"\$@\"\n"); $put("$R/bin/php", '#!/bin/sh' . "\nshift; exec $play ask \"\$@\"\n");
