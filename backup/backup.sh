@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.2 - 2026-12-16
+# unraid-backup - backup.sh                       Version 2.99.3 - 2026-12-16
+#   2.99.3 Unencrypted copies: the text on the disk (LIESMICH - README.txt) names the folders of the other servers on it
 #   2.99.2 Unencrypted copies: --target-forget with --states=<how many the user saw> deletes nothing when the disk has another number; the
 #        states of an app or a VM of another name in a unit's folder (it was renamed) can be deleted, states.json says whose they are
 #        (`former`). An app or a VM keeps the folder on the disk whose states carry its name, whoever else of a name that comes out
@@ -87,7 +88,7 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.2. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.12's)
 #   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
 #        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
 #        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the

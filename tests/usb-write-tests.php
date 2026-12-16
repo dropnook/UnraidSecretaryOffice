@@ -1845,6 +1845,8 @@ function testUsbWriteForget(): void
     $w->disk('cp -a Test Alt-Server; for f in Alt-Server/Shares/Fotos/.uso/2*.json; do jq -c \'.server_id = "00112233445566ff"\' $f >t && mv t $f; done; mkdir -p Alt-Server/Shares/Hand/2020-01-01_0000; echo mine >Alt-Server/Shares/Hand/2020-01-01_0000/x; mkdir -p Privat; echo p >Privat/p; ln -s Test Link');
     $r = $w->night('', [], 'Fotos|maple|single');
     same('usb forget: another server\'s folder is named, a folder of the user\'s own is not', ['Alt-Server'], $w->json('states.json')['others'] ?? null);
+    $readme = $w->disk("cat 'LIESMICH - README.txt'");
+    same('usb forget: … in the text on the disk as well, in both languages, the user\'s own not', [1, 1, 0], [preg_match('/^\* Auch von anderen Servern .*in: Alt-Server$/m', $readme), preg_match('/^\* Copies of other servers .*in: Alt-Server$/m', $readme), substr_count($readme, 'Privat')]);
     $s = $w->sums();
     $o = [$forget('', 'Privat')['out'], $forget('', '../x')['out'], $forget('', 'Link')['out']];
     same('usb forget: only a folder that is another server\'s, never a link (here to this server\'s own)', [1, 1, 1], [preg_match('/rc=1 why=unknown n=0/', $o[0]), preg_match('/rc=1 why=folder/', $o[1]), preg_match('/rc=1 why=unknown n=0/', $o[2])], json_encode($o));

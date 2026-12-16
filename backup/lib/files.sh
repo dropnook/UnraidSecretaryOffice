@@ -2681,8 +2681,12 @@ files_suspects_say() {
 
 # --- The word on the disk ---------------------------------------------------------------------------------------------------
 files_readme() {
-    local host folder="${TGT[$FL_ID|folder]}"
+    local host folder="${TGT[$FL_ID|folder]}" others="" de="" en=""
     host="$(ub_host_name)"
+    # the folders of other servers on this disk (one taken over beside): named, else they look like nobody's
+    others="$(paste -sd , -- "$FL_TMP/others" 2>/dev/null)"; others="${others//,/, }"
+    [[ -z "$others" ]] || { de=$'\n'"* Auch von anderen Servern liegen Kopien hier, gleich aufgebaut, in: $others"
+                            en=$'\n'"* Copies of other servers lie here too, built the same way, in: $others"; }
     cat <<END
 DEUTSCH (English below)
 =======================
@@ -2697,7 +2701,7 @@ Office" legt hier seine unverschluesselten Kopien ab.
   was in ".uso" "neu" heisst, ist noch nicht fertig.
 * "$UB_FILES_RESERVE" (16 MB) enthaelt nichts: es haelt etwas Platz frei, damit das
   Plugin auch auf einer ganz vollen Disk noch alte Staende loeschen kann. Fehlt es,
-  wird es wieder angelegt.
+  wird es wieder angelegt.$de
 * Was in einem Stand nicht gelesen werden konnte, steht in seiner Datei
   .uso/<Datum>.json unter "missed"; "live" nennt, was waehrend des Kopierens in
   Gebrauch war.
@@ -2818,7 +2822,7 @@ Office" keeps its unencrypted copies here.
   in them is not finished.
 * "$UB_FILES_RESERVE" (16 MB) holds nothing: it keeps a little room free, so that the
   plugin can still delete old states on a disk that is completely full. When it is
-  missing, it is made again.
+  missing, it is made again.$en
 * What could not be read for a state is listed in its file .uso/<date>.json under
   "missed"; "live" names what was in use while it was copied.
 
