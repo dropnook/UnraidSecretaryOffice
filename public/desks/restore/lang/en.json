@@ -1465,7 +1465,6 @@
   "errors.mf_rolled_back": "Rolled back: the dataset is in its place again, the job's copy in the storeroom, what was stopped started.",
   "errors.mf_rollback_incomplete": "Rolling back didn't work completely — the journal says what is where; nothing was deleted.",
   "j.start_putback_hint": "Undoes exactly what this start made: the definition removed, the files put aside (never deleted), the copy under UnraidSecretaryOffice-restored destroyed — the partner's copy is never touched.",
-  "aside.started": "Put in place: {from} → {to}",
   "fit.partner_kept": {"one": "This office keeps 1 unit of a partner — I can start from it here («Kept for …»), and pull what partners keep of this server.", "other": "This office keeps {n} units of partners — I can start from them here («Kept for …»), and pull what partners keep of this server."},
   "notice.no_engine_kept": "Mr. Backupsy's backup engine isn't there: no packages of this server's own. What this office keeps for partners is here all the same («Kept for …»).",
   "sn.start_share_found": "Found in the copy — VMs with configuration, defined: {vms}; refused: {refused} · apps: {apps}. Dumps lie beside their app's template in its folder's .uso-backup/db — import after installing.",

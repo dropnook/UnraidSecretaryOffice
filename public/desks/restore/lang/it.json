@@ -1465,7 +1465,6 @@
   "errors.mf_rolled_back": "Annullato: il dataset è di nuovo al suo posto, la copia del lavoro nel ripostiglio, ciò che era fermo riavviato.",
   "errors.mf_rollback_incomplete": "L'annullamento non è riuscito del tutto — il registro dice cosa è dove; non è stato cancellato nulla.",
   "j.start_putback_hint": "Annulla esattamente ciò che questo avvio ha fatto: la definizione rimossa, i file messi da parte (mai cancellati), la copia sotto UnraidSecretaryOffice-restored distrutta — la copia del partner non viene mai toccata.",
-  "aside.started": "Messo al suo posto: {from} → {to}",
   "fit.partner_kept": {"one": "Questa segreteria conserva 1 unità di un partner — posso avviarla qui («Conservato per …»), e recuperare ciò che i partner conservano di questo server.", "other": "Questa segreteria conserva {n} unità di partner — posso avviarle qui («Conservato per …»), e recuperare ciò che i partner conservano di questo server."},
   "notice.no_engine_kept": "L'engine di backup del signor Backupsi non c'è: nessun pacchetto di questo server. Ciò che questa segreteria conserva per i partner è qui lo stesso («Conservato per …»).",
   "sn.start_share_found": "Trovato nella copia — VM con configurazione, definite: {vms}; rifiutate: {refused} · app: {apps}. I dump stanno accanto al template della loro app, nel suo .uso-backup/db — importali dopo l'installazione.",

@@ -3271,7 +3271,7 @@ function previewView(p, sizes) {
     part.append(el('div', 'rs-part-title', T('rd.steps')), ol);
     box.appendChild(part);
   }
-  // («started»: what is set up where - nothing of it is set aside, and the steps say it already; the journal keeps it for «Put back»)
+  // («started»: what is copied to its place - nothing of it is set aside, and the steps above say it already; the journal has no such entry)
   const aside = (p.aside || []).filter((a) => a.what !== 'started');
   box.appendChild(aside.length ? listBlock(T('rd.aside'), aside.map((a) => T('aside.' + a.what, nice(a))))
     : el('p', 'role', T('rd.aside_none')));

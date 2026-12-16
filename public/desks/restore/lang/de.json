@@ -1465,7 +1465,6 @@
   "errors.mf_rolled_back": "Zurückgerollt: das Dataset ist wieder an seinem Platz, die Kopie des Auftrags in der Abstellkammer, was gestoppt war, läuft wieder.",
   "errors.mf_rollback_incomplete": "Das Zurückrollen ging nicht ganz — das Protokoll sagt, was wo ist; gelöscht wurde nichts.",
   "j.start_putback_hint": "Macht genau rückgängig, was dieser Start gemacht hat: die Definition entfernt, die Dateien beiseite (nie gelöscht), die Kopie unter UnraidSecretaryOffice-restored zerstört — die Kopie des Partners wird nie angerührt.",
-  "aside.started": "Aufgestellt: {from} → {to}",
   "fit.partner_kept": {"one": "Dieses Sekretariat bewahrt 1 Einheit eines Partners auf — davon kann ich hier starten («Für … aufbewahrt»), und zurückholen, was Partner von diesem Server aufbewahren.", "other": "Dieses Sekretariat bewahrt {n} Einheiten von Partnern auf — davon kann ich hier starten («Für … aufbewahrt»), und zurückholen, was Partner von diesem Server aufbewahren."},
   "notice.no_engine_kept": "Herrn Backupsis Backup-Engine ist nicht da: keine eigenen Pakete dieses Servers. Was dieses Sekretariat für Partner aufbewahrt, ist trotzdem hier («Für … aufbewahrt»).",
   "sn.start_share_found": "In der Kopie gefunden — VMs mit Konfiguration, definiert: {vms}; abgelehnt: {refused} · Apps: {apps}. Dumps liegen neben dem Template ihrer App in deren .uso-backup/db — nach dem Installieren einspielen.",

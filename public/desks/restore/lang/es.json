@@ -1465,7 +1465,6 @@
   "errors.mf_rolled_back": "Deshecho: el dataset vuelve a estar en su sitio, la copia del trabajo en el trastero, lo detenido arrancado de nuevo.",
   "errors.mf_rollback_incomplete": "Deshacerlo no funcionó del todo — el registro dice qué está dónde; no se borró nada.",
   "j.start_putback_hint": "Deshace exactamente lo que hizo este arranque: la definición quitada, los archivos apartados (nunca borrados), la copia bajo UnraidSecretaryOffice-restored destruida — la copia del socio nunca se toca.",
-  "aside.started": "Puesto en su sitio: {from} → {to}",
   "fit.partner_kept": {"one": "Esta secretaría guarda 1 unidad de un socio — puedo empezar desde ella aquí («Guardado para …»), y traer lo que los socios guardan de este servidor.", "other": "Esta secretaría guarda {n} unidades de socios — puedo empezar desde ellas aquí («Guardado para …»), y traer lo que los socios guardan de este servidor."},
   "notice.no_engine_kept": "El motor de copias del señor Backupsi no está: ningún paquete propio de este servidor. Lo que esta secretaría guarda para socios está aquí igual («Guardado para …»).",
   "sn.start_share_found": "Encontrado en la copia — VM con configuración, definidas: {vms}; rechazadas: {refused} · apps: {apps}. Los volcados están junto a la plantilla de su app, en su .uso-backup/db — impórtalos tras instalar.",

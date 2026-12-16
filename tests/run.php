@@ -51560,7 +51560,7 @@ function testPartnerStart(): void
               'note.partner_start_copy', 'note.partner_start_package', 'note.partner_start_foreign', 'note.partner_start_vm_exists', 'note.partner_start_vm_service_off', 'note.partner_start_empty', 'note.partner_start_beside', 'note.partner_start_copy_only',
               'after.partner_start_vm', 'after.partner_start_vm_by_hand', 'after.partner_start_share', 'after.partner_start_copy_only', 'after.partner_start_keep',
               'errors.restore_partner_share_needed', 'errors.restore_partner_start_exists', 'sn.start_no_package', 'sn.start_vm', 'sn.start_vm_exists', 'sn.start_vm_service_off', 'sn.start_vm_in_copy', 'sn.start_app', 'sn.start_app_none',
-              'jk.partner_start', 'j.start_putback_hint', 'aside.started', 'rd.found_into', 'rd.found_here.comes', 'rd.found_here.exists', 'rd.found_here.vm_defined', 'rd.found_here.odd',
+              'jk.partner_start', 'j.start_putback_hint', 'rd.found_into', 'rd.found_here.comes', 'rd.found_here.exists', 'rd.found_here.vm_defined', 'rd.found_here.odd',
               'errors.restore_partner_start_none', 'errors.restore_partner_one_exists', 'errors.restore_partner_one_vm_defined', 'errors.restore_partner_one_odd', 'rd.one_vm', 'rd.one_vm_files', 'rd.one_app',
               'rd.one_beside', 'rd.one_beside_on', 'rd.one_media_here', 'rd.one_media_missing', 'rd.one_disk_outside', 'sn.start_vm_disk_outside', 'after.partner_start_vm_disk_outside', 'note.partner_start_into', 'note.partner_start_into_stays', 'note.partner_start_into_unmeasured', 'after.partner_start_into', 'after.partner_start_into_stayed'] as $k) {
         check("partner start: the string $k", isset($en[$k]), $k);

@@ -3546,6 +3546,10 @@ async function usbFiles(browser) {
           const sent = (posted('restore.preview').pop() || {}).data || {};
           const startGo = await page.evaluate(() => ([...document.querySelectorAll('#sso-dialog-foot button')].pop() || {}).textContent);
           res.tested++;
+          // what is copied to its place is nothing set aside: no such heading, and that nothing is replaced (the plan's only «aside» entries are «started»)
+          const asideSaid = await page.evaluate(() => document.querySelector('#sso-dialog').innerText);
+          res.tested++;
+          if (/What I put aside first/.test(asideSaid) || !/Nothing is replaced, so nothing needs to go aside/.test(asideSaid) || /Put in place/.test(asideSaid)) fail(`${at}: the plan of «Set up here…» names something as set aside`);
           if (!app || app.join() !== 'Browse…,Set up here…' || !startShown || sent.kind !== 'target_start' || sent.usb !== '5e1f00d5' || sent.unit !== 'Apps/notes'
             || sent.state !== '2026-12-05_0300' || startGo !== 'Set up here' || !(await fits())) fail(`${at}: «Set up here…» of an app's state (${JSON.stringify({ app, startShown, sent, startGo })})`);
           h.setPost('restore.preview', null);
