@@ -2688,6 +2688,7 @@
   "targets.forget_failed.yanked": "Die USB-Disk war plötzlich weg. Nicht alle Stände von {unit} sind gelöscht.",
   "targets.forget_failed.busy": "Das Löschen hat nicht begonnen, etwas anderes lief gerade. Versuch es später nochmals.",
   "files_why.other": "ein Schritt schlug fehl, siehe Protokoll",
+  "targets.forget_failed.states": "Von {unit} liegen nicht so viele Stände auf der USB-Disk wie angezeigt. Es wurde nichts gelöscht. Sieh es dir nochmals an.",
   "files_why.not_mounted": "{value} war auf dem Server nicht eingehängt",
   "files_why.disks_unknown": "Unraids Liste der Disks war nicht lesbar",
   "files_why.disk_missing": "{value} war nicht eingehängt, und ein Teil davon liegt vielleicht dort",

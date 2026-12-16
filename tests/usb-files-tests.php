@@ -1082,7 +1082,7 @@ function testUsbFilesDesk(): void
             ['target_stale', 'target_stale', 'target_stale', []],
             [$ask('forget', ['unit' => 'Shares/Fotos', 'states' => 3]), $ask('forget', ['unit' => 'Apps/weg', 'states' => 1]), $ask('forget', ['unit' => 'Apps/none', 'states' => 1]), $ran]);
         if (targetPartition($uuid, $GLOBALS['formatCtx']) !== null) {
-            same('files office: delete - the engine does it, for exactly this unit', ['ok', [['/engine/backup.sh', "--target-forget=$id", '--unit=Apps/weg']]], [$ask('forget', ['unit' => 'Apps/weg', 'states' => 2]), $ran]);
+            same('files office: delete - the engine does it, for exactly this unit', ['ok', [['/engine/backup.sh', "--target-forget=$id", '--unit=Apps/weg', '--states=2']]], [$ask('forget', ['unit' => 'Apps/weg', 'states' => 2]), $ran]);
         } else {
             check('files office: the stand-in disk is found', false);
         }

@@ -642,9 +642,10 @@
 #                     --part-undo=<sub:… key,…> | empty:… | base:…  takes that back (base: only for the USB disk)
 #                     --part-look  is a part the page shows as missing back? Only state/parts-held.json, no run (2.87)
 #                     --seen       which disks and pools are mounted now, noted in state/disks-seen.json (2.93; the plugin's look)
-#                     --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--folder=<another server's folder>]
+#                     --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--states=<how many>] [--folder=<another server's folder>]
 #                                  (2.93) an unencrypted USB disk: that unit's states deleted (with --folder and no --unit all
-#                                  of it), the disk plugged in; refused while the unit is still backed up. One line of JSON
+#                                  of it), the disk plugged in; refused while the unit is still backed up, and when it has not
+#                                  exactly that many states (--states, 2.99.2). One line of JSON
 #                     --target=<id|main>  a normal run for that target only (2.87): the local part and the partners as
 #                                  ever, Kopia only to that one (main = [kopia] of settings.ini, an id one of targets.ini)
 #   UB_DATA=/path                  another data folder (default <office>/data/unraid-backup)
@@ -697,6 +698,7 @@ for a in "$@"; do
         --about)    jq -nc --arg n "$UB_NAME" --arg v "$UB_VERSION" --argjson i "$UB_INTERFACE" --arg c "$UB_DIR" --arg d "$UB_DATA" \
                         '{name: $n, version: $v, interface: $i, code: $c, data: $d}'; exit 0 ;;
         -h|--help)  usage; exit 0 ;;
+        --states=*) FG_STATES="${a#--states=}" ;;
         *) echo "Unknown option: $a  (see --help)"; exit 2 ;;
     esac
 done
@@ -4787,7 +4789,7 @@ exec 9>>"$UB_STATE/lock"
 # the same as one line of JSON on stdout ({ok, why, ...}), the log's lines go to stderr. Stopped or the array going: the disk let
 # go, the rest at the next try or run
 if [[ "$UB_MODE" == "target_forget" ]]; then
-    FG_ID="${FG_ID:-}"; FG_UNIT="${FG_UNIT:-}"; FG_FOLDER="${FG_FOLDER:-}"; FG_STATE=""
+    FG_ID="${FG_ID:-}"; FG_UNIT="${FG_UNIT:-}"; FG_FOLDER="${FG_FOLDER:-}"; FG_STATES="${FG_STATES:-}"; FG_STATE=""
     exec 3>&1 1>&2
     forget_say() { # forget_say <state> [why]
         local d="$UB_STATE/target-$FG_ID" tmp j
@@ -4818,7 +4820,7 @@ if [[ "$UB_MODE" == "target_forget" ]]; then
     log "===================== $UB_NAME $UB_VERSION - target-forget $TS: ${FG_UNIT:-everything} ${FG_FOLDER:+in $FG_FOLDER }on '${TGT[$FG_ID|name]:-$FG_ID}' ====================="
     mkdir -p -m 0700 "$UB_STATE/target-$FG_ID" 2>/dev/null
     forget_say running
-    target_forget "$FG_ID" "$FG_UNIT" "$FG_FOLDER"; fg_rc=$?
+    target_forget "$FG_ID" "$FG_UNIT" "$FG_FOLDER" "$FG_STATES"; fg_rc=$?
     files_stop                          # the disk let go first. «done» = the states are gone; whether it may be unplugged stands in disk.json
     if (( fg_rc == 0 )); then forget_say done; else forget_say failed "${FG_WHY:-disk_error}"; fi
     exit 0

@@ -2709,6 +2709,7 @@
   "targets.forget_failed.yanked": "Le disque USB a soudain disparu. Tous les états de {unit} ne sont pas supprimés.",
   "targets.forget_failed.busy": "La suppression n'a pas commencé, autre chose était en cours. Réessaie plus tard.",
   "files_why.other": "une étape a échoué, voir le journal",
+  "targets.forget_failed.states": "Le disque USB ne contient pas autant d'états de {unit} qu'affiché. Rien n'a été supprimé. Regarde encore une fois.",
   "files_why.not_mounted": "{value} n'était pas monté sur le serveur",
   "files_why.disks_unknown": "la liste des disques d'Unraid n'était pas lisible",
   "files_why.disk_missing": "{value} n'était pas monté, et une partie s'y trouve peut-être",

@@ -2709,6 +2709,7 @@
   "targets.forget_failed.yanked": "El disco USB desapareció de repente. No están borrados todos los estados de {unit}.",
   "targets.forget_failed.busy": "El borrado no empezó, había otra cosa en marcha. Inténtalo más tarde.",
   "files_why.other": "falló un paso, consulta el registro",
+  "targets.forget_failed.states": "En el disco USB no hay tantos estados de {unit} como se mostraba. No se borró nada. Míralo de nuevo.",
   "files_why.not_mounted": "{value} no estaba montado en el servidor",
   "files_why.disks_unknown": "no se pudo leer la lista de discos de Unraid",
   "files_why.disk_missing": "{value} no estaba montado, y una parte puede estar allí",

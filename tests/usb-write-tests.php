@@ -16,7 +16,7 @@ function usbWriteNeeds(string ...$more): string
         return 'root only';
     }
     foreach (['mkfs.xfs', 'xfs_io', 'losetup', 'unshare', 'rsync', 'jq', 'getfattr', 'setfattr', ...$more] as $b) {
-        if (trim((string) shell_exec('command -v ' . escapeshellarg($b))) === '') {
+        if (trim((string) shell_exec('command -v ' . shellQuote($b))) === '') {
             return "no $b";
         }
     }
@@ -63,9 +63,9 @@ function testsDmGuard(string $tmp, string $dm): Closure
         fi
         down
         SH;
-    $cmd = 'T=' . escapeshellarg((string) realpath($tmp)) . ' DM=' . escapeshellarg($dm) . ' OF=' . getmypid();
-    exec("$cmd setsid bash -c " . escapeshellarg($sh) . ' dmguard wait </dev/null >/dev/null 2>&1 &');
-    return fn (): string => trim((string) shell_exec("$cmd bash -c " . escapeshellarg($sh) . ' dmguard now 2>&1'));
+    $cmd = 'T=' . shellQuote((string) realpath($tmp)) . ' DM=' . shellQuote($dm) . ' OF=' . getmypid();
+    exec("$cmd setsid bash -c " . shellQuote($sh) . ' dmguard wait </dev/null >/dev/null 2>&1 &');
+    return fn (): string => trim((string) shell_exec("$cmd bash -c " . shellQuote($sh) . ' dmguard now 2>&1'));
 }
 
 final class UsbWrite
@@ -82,11 +82,11 @@ final class UsbWrite
     public function __construct(string $name, int $mb = 400, array $targets = [], string $settings = '')
     {
         $this->t = (string) realpath(sys_get_temp_dir()) . "/office-tests-usbwrite-$name-" . getmypid();
-        exec('rm -rf ' . escapeshellarg($this->t));
+        exec('rm -rf ' . shellQuote($this->t));
         foreach (['bin', 'data/state', 'data/logs', 'mnt', 'stage', 'by-uuid', 'by-id', 'targets', 'shares', 'boot', 'src/maple', 'ref', 'look', 'sys', 'dev', 'udev'] as $d) {
             mkdir("{$this->t}/$d", 0755, true);
         }
-        $q = escapeshellarg("{$this->t}/disk.img");
+        $q = shellQuote("{$this->t}/disk.img");
         exec("truncate -s {$mb}M $q && mkfs.xfs -q -f " . implode(' ', FORMAT_XFS_OPTS) . " $q 2>&1", $o, $rc);
         $this->dev = trim((string) shell_exec("losetup -f --show $q"));
         if ($rc !== 0 || $this->dev === '') {
@@ -97,7 +97,7 @@ final class UsbWrite
         $this->disks([]);
         $this->target($targets);
         $this->settings($settings ?: "[share \"Fotos\"]\nmode = kopia\n");
-        $this->disk('printf %s ' . escapeshellarg((string) json_encode(['v' => 1, 'id' => self::ID, 'mode' => 'files', 'server_id' => $this->server(), 'server_name' => 'Test', 'folder' => 'Test', 'created' => '2026-12-07T14:02'])) . ' >' . TARGET_MARKER);
+        $this->disk('printf %s ' . shellQuote((string) json_encode(['v' => 1, 'id' => self::ID, 'mode' => 'files', 'server_id' => $this->server(), 'server_name' => 'Test', 'folder' => 'Test', 'created' => '2026-12-07T14:02'])) . ' >' . TARGET_MARKER);
         // every writer's arguments, for close(): none is ever given a dated path to write to
         foreach (['cp', 'mv', 'rm', 'rsync', 'touch', 'tee', 'truncate', 'chmod', 'chown', 'setfattr', 'ln'] as $b) {
             $real = trim((string) shell_exec("command -v $b"));
@@ -172,7 +172,7 @@ final class UsbWrite
     {
         $d = "{$this->t}/src/$share";
         @mkdir($d, 0755, true);
-        return (string) shell_exec('cd ' . escapeshellarg($d) . " && { $script\n} 2>&1");
+        return (string) shell_exec('cd ' . shellQuote($d) . " && { $script\n} 2>&1");
     }
 
     /** A script on the disk, mounted in a place of its own for that moment */
@@ -181,7 +181,7 @@ final class UsbWrite
         $o = 'noatime,nodev,nosuid,noexec,nosymfollow';
         // a run cut off a moment ago may still hold its mount: a second one would be the same file system, shut down
         $gone = 'for ((i = 0; i < 50; i++)); do [[ -e /sys/fs/xfs/' . basename($this->dev) . ' ]] || break; sleep 0.1; done';
-        return (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("$gone; mount -t xfs -o $o {$this->dev} {$this->t}/look && cd {$this->t}/look && { $script\n}; cd /; umount {$this->t}/look") . ' 2>&1');
+        return (string) shell_exec('unshare -m --propagation private bash -c ' . shellQuote("$gone; mount -t xfs -o $o {$this->dev} {$this->t}/look && cd {$this->t}/look && { $script\n}; cd /; umount {$this->t}/look") . ' 2>&1');
     }
 
     /**
@@ -194,11 +194,11 @@ final class UsbWrite
         $run = date('Ymd-Hi', $this->clock);
         file_put_contents("{$this->t}/pre.sh", $pre);
         @unlink("{$this->t}/log");
-        $e = "T={$this->t} RUN=$run ENGINE_DIR=" . escapeshellarg(getenv('USB_WRITE_ENGINE') ?: OFFICE_DIR . '/backup') . ' SHARES=' . escapeshellarg($shares);
+        $e = "T={$this->t} RUN=$run ENGINE_DIR=" . shellQuote(getenv('USB_WRITE_ENGINE') ?: OFFICE_DIR . '/backup') . ' SHARES=' . shellQuote($shares);
         foreach ($env + $this->env as $k => $v) {
-            $e .= " $k=" . escapeshellarg((string) $v);
+            $e .= " $k=" . shellQuote((string) $v);
         }
-        $out = (string) shell_exec("$e timeout -k 5 600 unshare -m --propagation private bash " . escapeshellarg(OFFICE_DIR . '/tests/usb-write-night.sh') . ' </dev/null 2>&1');
+        $out = (string) shell_exec("$e timeout -k 5 600 unshare -m --propagation private bash " . shellQuote(OFFICE_DIR . '/tests/usb-write-night.sh') . ' </dev/null 2>&1');
         $this->log = $out . "\n-- log\n" . substr((string) @file_get_contents("{$this->t}/log"), -3000);
         $last = preg_match('/^result=(\S*) why=(\S*) codes=(\S*) left=(\d+)/m', $out, $m) ? $m : ['', '', '', '', '9'];
         return ['out' => $out, 'result' => $last[1], 'why' => $last[2], 'codes' => array_values(array_filter(explode(';', $last[3]))), 'left' => (int) $last[4],
@@ -222,7 +222,7 @@ final class UsbWrite
     public function diff(string $state, string $src): string
     {
         $real = trim((string) shell_exec('command -v rsync'));
-        return trim($this->disk("$real -aHAXnci --delete --modify-window=-1 --filter='-x trusted.SGI_ACL_*' " . escapeshellarg("{$this->t}/src/$src/") . ' ' . escapeshellarg("Test/$state/") . ' 2>&1'));
+        return trim($this->disk("$real -aHAXnci --delete --modify-window=-1 --filter='-x trusted.SGI_ACL_*' " . shellQuote("{$this->t}/src/$src/") . ' ' . shellQuote("Test/$state/") . ' 2>&1'));
     }
 
     /** The dated folders of a unit, its records, and whatever else lies in .uso */
@@ -280,14 +280,14 @@ final class UsbWrite
     public function gone(): void
     {
         for ($i = 0; $i < 50 && $this->dev !== ''; $i++) {       // a process of a test still on its way out
-            exec('losetup -d ' . escapeshellarg($this->dev) . ' 2>/dev/null');
+            exec('losetup -d ' . shellQuote($this->dev) . ' 2>/dev/null');
             if (!str_contains((string) shell_exec('losetup -a'), "{$this->t}/")) {
                 break;
             }
             usleep(200000);
         }
         check('usb write: its loop device is let go', !str_contains((string) shell_exec('losetup -a'), "{$this->t}/"));
-        exec('rm -rf ' . escapeshellarg($this->t));
+        exec('rm -rf ' . shellQuote($this->t));
     }
 }
 
@@ -464,7 +464,7 @@ function testUsbWriteJudge(): void
         $a = ['jq', '-nc', '--rawfile', 'list', "$tmp/l", '--slurpfile', 'js', "$tmp/j", '--arg', 'root', '/r', '--argjson', 'ids', json_encode($o['ids'] ?? [$me]), '--arg', 'run', $o['run'] ?? 'now',
               '--argjson', 'd', $k[0], '--argjson', 'w', $k[1], '--argjson', 'm', $k[2], '--argjson', 'confirm', json_encode((object) ($o['confirm'] ?? [])),
               '--argjson', 'unclean', json_encode($o['unclean'] ?? []), '--argjson', 'norecord', json_encode($o['norecord'] ?? false), '-f', "$tmp/p"];
-        return json_decode((string) shell_exec(implode(' ', array_map('escapeshellarg', $a)) . ' 2>&1'), true)[0] ?? [];
+        return json_decode((string) shell_exec(implode(' ', array_map('shellQuote', $a)) . ' 2>&1'), true)[0] ?? [];
     };
     $kept = fn (array $u) => array_values(array_map(fn ($s) => $s['state'], array_filter($u['states'] ?? [], fn ($s) => !$s['drop'])));
     // 400 nights in a row, pruned each night (a retention that forgets would lose the months)
@@ -547,7 +547,7 @@ function testUsbWriteJudge(): void
     $phase = fn (array $n) => $judge([], '7 4 6', ['js' => json_encode(['f' => '/r/Shares/x/.uso/neu.json', 'j' => $n]) . "\n"], ["N\tShares/x\tneu\n", "J\tShares/x\tneu\n"])['neu']['phase'] ?? null;
     same('usb judge: a copy being made goes on only with a whole record, the run that made it among it', ['copy', 'unknown', 'unknown', 'unknown'],
         [$phase($neu), $phase(array_diff_key($neu, ['run' => 1])), $phase(['run' => 7] + $neu), $phase(['server_id' => str_repeat('f', 16)] + $neu)]);
-    exec('rm -rf ' . escapeshellarg($tmp));
+    exec('rm -rf ' . shellQuote($tmp));
 }
 
 /** A few nights on a real disk: every state is its night, also with links, odd names, ACLs - and the older ones never change */
@@ -938,7 +938,7 @@ function testUsbWriteStops(): void
         $neu = json_decode($w->disk('cat Test/Shares/Fotos/.uso/neu.json'), true) ?: [];
         same("usb write: $what: ended within seconds, the disk let go, what arrived is kept", [$result, $why, 0, true, $unplug, $clean, $closed, 'copy'],
             [$r['result'], $r['why'], $r['left'], $took < 45, $w->json('disk.json')['safe_to_unplug'] ?? null, $neu['clean'] ?? null, ($w->json('session.json')['open'] ?? null) === false, $neu['phase'] ?? null], "took $took s; " . $w->log);
-        same("usb write: ... $what: «may be unplugged» is said only then, and nothing of it still runs", [$unplug, ''], [str_contains($r['out'], 'may be unplugged'), trim((string) shell_exec('flock -n ' . escapeshellarg("{$w->t}/data/state/target-a0000001/writer") . ' true || echo held'))], $w->log);
+        same("usb write: ... $what: «may be unplugged» is said only then, and nothing of it still runs", [$unplug, ''], [str_contains($r['out'], 'may be unplugged'), trim((string) shell_exec('flock -n ' . shellQuote("{$w->t}/data/state/target-a0000001/writer") . ' true || echo held'))], $w->log);
         $w->same("usb write: ... $what", $s);
         $r = $w->night('', [], $two);
         same('usb write: ... the next night goes on there and is right', ['ok', '', true], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'goes on where')], $w->log);
@@ -970,8 +970,8 @@ function testUsbWriteStops(): void
     $s = $w->sums();
     $w->night(str_replace('WHEN', '( sleep 3; kill -9 "$ENGINE" ) 7>&- &', $slow));
     $lock = "{$w->t}/data/state/target-a0000001/writer";
-    $held = trim((string) shell_exec('flock -n ' . escapeshellarg($lock) . ' echo free || echo held'));
-    $ps = fn () => trim((string) shell_exec('pgrep -f -- ' . escapeshellarg("[b]wlimit=3000.*{$w->t}/")));
+    $held = trim((string) shell_exec('flock -n ' . shellQuote($lock) . ' echo free || echo held'));
+    $ps = fn () => trim((string) shell_exec('pgrep -f -- ' . shellQuote("[b]wlimit=3000.*{$w->t}/")));
     $was = $ps();
     same('usb write: the engine killed outright - its rsync lives on and holds the writers\' lock', ['held', true], [$held, $was !== '']);
     // what the array stop's hook does then: it never takes the disk away from under it
@@ -980,16 +980,16 @@ function testUsbWriteStops(): void
     file_put_contents("{$w->t}/hookmounts", "{$w->dev} {$w->t}/targets/a0000001 xfs rw 0 0\n");
     mkdir("{$w->t}/hookdata/unraid-backup", 0700, true);
     symlink("{$w->t}/data/state", "{$w->t}/hookdata/unraid-backup/state");
-    $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
+    $did = trim((string) shell_exec('bash -c ' . shellQuote($hook) . ' 2>&1'));
     same('usb write: ... the array stop\'s hook tries a plain unmount, never detaches the disk under it and says that it stays mounted', ["umount {$w->t}/targets/a0000001", true], [$did, str_contains((string) @file_get_contents("{$w->t}/hook.log"), 'it stays mounted')], (string) @file_get_contents("{$w->t}/hook.log"));
     $r = $w->night('', [], $two);
     same('usb write: ... the next run ends it first, says so and is right', ['ok', '', true, ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), str_contains($r['out'], 'is still writing to its disk'), $ps()], $w->log);
     $w->same('usb write: ... a copy left behind', $s);
     @unlink("{$w->t}/hook.did");
-    $did = trim((string) shell_exec('bash -c ' . escapeshellarg($hook) . ' 2>&1'));
+    $did = trim((string) shell_exec('bash -c ' . shellQuote($hook) . ' 2>&1'));
     same('usb write: ... busy with nobody of ours at work (a terminal in it): not detached either', "umount {$w->t}/targets/a0000001", $did);
     // one that no signal ends: nothing goes to the disk
-    $p = proc_open(['bash', '-c', 'exec 7>>' . escapeshellarg($lock) . '; flock 7; exec sleep 600'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    $p = proc_open(['bash', '-c', 'exec 7>>' . shellQuote($lock) . '; flock 7; exec sleep 600'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
     usleep(500000);
     $s = $w->sums();
     $r = $w->night('kill() { [[ "$1" != -TERM && "$1" != -KILL ]] || return 0; builtin kill "$@"; }', ['UB_FILES_LOCK' => 3], $two);
@@ -1022,7 +1022,7 @@ function testUsbWriteMissed(): void
         $cut = [];
         $sh('sync -f src/maple');
         foreach ($files as $f) {
-            if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $sh('xfs_bmap ' . escapeshellarg("src/maple/$f")), $m)) {
+            if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $sh('xfs_bmap ' . shellQuote("src/maple/$f")), $m)) {
                 $cut[] = intdiv((int) $m[1] + (is_dir("$t/src/maple/$f") ? 0 : intdiv((int) $m[2] - (int) $m[1], 2)), 8) * 8;
             }
         }
@@ -1528,7 +1528,7 @@ function testUsbWriteRules(): void
     exec("rm -rf $tmp/src; mkdir $tmp/src; cd $tmp/src; touch xüx x日x x😀x xax xabx x");
     file_put_contents("$tmp/rules", "x?x\n");
     same('usb rules: «?» is one letter, whatever its bytes', "x?x\t" . implode("\x1f", ['x', 'xabx']) . "\x1f", (function (string $o) { $p = explode("\t", $o); $f = array_filter(explode("\x1f", $p[1] ?? '')); sort($f); return $p[0] . "\t" . implode("\x1f", $f) . "\x1f"; })(usbFilesSh($tmp, "O=$tmp; source $tmp/go.sh")));
-    exec('rm -rf ' . escapeshellarg($tmp));
+    exec('rm -rf ' . shellQuote($tmp));
 
     // in a run: the global rules AND the unit's own; a new folder nobody decided on; the folder of an app of its own - but never its package in the place
     $w = new UsbWrite('rules2', 400, []);
@@ -1690,7 +1690,7 @@ final class UsbBadSource
         $cut = [];
         $this->sh('sync -f src/maple');
         foreach ($files as $f) {
-            if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $this->sh('xfs_bmap ' . escapeshellarg("src/maple/$f")), $m)) {
+            if (preg_match('/^\s*0: \[[^\]]*\]: (\d+)\.\.(\d+)/m', $this->sh('xfs_bmap ' . shellQuote("src/maple/$f")), $m)) {
                 $cut[] = intdiv((int) $m[1] + (is_dir("{$this->w->t}/src/maple/$f") ? 0 : intdiv((int) $m[2] - (int) $m[1], 2)), 8) * 8;
             }
         }
@@ -2128,7 +2128,7 @@ function testUsbWriteSeen(): void
 function testUsbWriteLook(): void
 {
     $t = (string) realpath(sys_get_temp_dir()) . '/office-tests-usbwrite-look-' . getmypid();
-    exec('rm -rf ' . escapeshellarg($t));
+    exec('rm -rf ' . shellQuote($t));
     foreach (['plugin/backup', 'run', 'bin', 'data/unraid-backup'] as $d) {
         mkdir("$t/$d", 0700, true);
     }
@@ -2140,7 +2140,7 @@ function testUsbWriteLook(): void
     $disks = fn (array $l, string $serial = 'A_') => file_put_contents("$t/disks.ini", implode('', array_map(fn ($n, $s) => "[\"$n\"]\nname=\"$n\"\nid=\"$serial$n\"\n" . (str_starts_with($n, 'disk') ? '' : "uuid=\"11056283100434325373\"\n") . "fsStatus=\"$s\"\ntemp=\"" . random_int(20, 40) . "\"\n", array_keys($l), $l)));
     $look = function () use ($t): int {
         @unlink("$t/asked");
-        exec('bash -c ' . escapeshellarg("export PATH=$t/bin:\$PATH; source " . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh') . "; DIR=$t/plugin; RUN=$t/run; DISKS_SEEN=$t/run/disks-seen; DISKS_INI=$t/disks.ini; VAR_INI=$t/var.ini; data_dir() { echo $t/data; }; disks_seen") . ' 2>&1');
+        exec('bash -c ' . shellQuote("export PATH=$t/bin:\$PATH; source " . shellQuote(OFFICE_DIR . '/plugin/scripts/agent.sh') . "; DIR=$t/plugin; RUN=$t/run; DISKS_SEEN=$t/run/disks-seen; DISKS_INI=$t/disks.ini; VAR_INI=$t/var.ini; data_dir() { echo $t/data; }; disks_seen") . ' 2>&1');
         $l = @file("$t/asked", FILE_IGNORE_NEW_LINES) ?: [];
         return array_unique($l) === ["--seen $t/data/unraid-backup"] ? count($l) : -count($l);
     };
@@ -2171,7 +2171,7 @@ function testUsbWriteLook(): void
     same('usb look: the engine is asked to note what is mounted exactly when that has changed',
         ['the array is stopped' => 0, 'the first look after a boot' => 1, 'only its temperatures changed' => 0, 'a disk that is not mounted' => 0, 'mounted, the engine can\'t note it' => 1, '... asked again' => 1, '... and then no more' => 0, 'one is gone' => 1, 'another disk in the same place' => 1, 'the engine is not set up' => 0], $got);
     check('usb look: agent.sh watch does it, every five minutes', (bool) preg_match('/^    watch\)     watch; disks_seen ;;$/m', (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh')));
-    exec('rm -rf ' . escapeshellarg($t));
+    exec('rm -rf ' . shellQuote($t));
 }
 
 /** One unit that does not fit: named, with what it needs and what is free; the ones behind it are copied every night; not written to the limit night after night */
@@ -2354,7 +2354,7 @@ function testUsbWriteSecondLines(): void
     $w->target(['keep' => '1 0 0']);
     $r = $w->night('eval "$(declare -f files_prune | sed "1s/.*/real_prune()/")"; files_prune() { command rm -f "$FL_MP/.uso-target.json"; real_prune "$@"; }');
     same('usb write: the disk is asked before each state is put away: its marker gone, none goes', ['disk_error', $s], [$r['why'], $w->sums()], $w->log);
-    $w->disk('printf %s ' . escapeshellarg($marker) . ' >' . TARGET_MARKER);
+    $w->disk('printf %s ' . shellQuote($marker) . ' >' . TARGET_MARKER);
     // something is mounted in what is deleted: never followed. The room does not come back, and that is said
     mkdir("{$w->t}/precious");
     file_put_contents("{$w->t}/precious/photo", "mine\n");
@@ -2439,7 +2439,7 @@ function testUsbWriteOverlay(): void
     @mkdir("{$w->t}/ovl");
     $ov = 'umount $MOUNT_ROOT/Fotos/maple $MOUNT_ROOT/Fotos/disk1; mount -t overlay ub-Fotos -o "ro,lowerdir=$T/src/maple/Fotos:$T/src/disk1/Fotos" $MOUNT_ROOT/Fotos || echo NO OVERLAY; SHARE_MOUNTED[Fotos]=overlay;';
     $real = trim((string) shell_exec('command -v rsync'));
-    $cmp = fn (string $st) => trim((string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("mount -t overlay x -o ro,lowerdir={$w->t}/src/maple/Fotos:{$w->t}/src/disk1/Fotos {$w->t}/ovl; mount -t xfs -o ro {$w->dev} {$w->t}/look; "
+    $cmp = fn (string $st) => trim((string) shell_exec('unshare -m --propagation private bash -c ' . shellQuote("mount -t overlay x -o ro,lowerdir={$w->t}/src/maple/Fotos:{$w->t}/src/disk1/Fotos {$w->t}/ovl; mount -t xfs -o ro {$w->dev} {$w->t}/look; "
         . "$real -aHAXnci --delete --modify-window=-1 --filter='-x trusted.SGI_ACL_*' {$w->t}/ovl/ {$w->t}/look/Test/Shares/Fotos/$st/") . ' 2>&1'));
     foreach (['an overlay', 'an overlay, changed', 'the overlay could not be mounted: one folder per base', 'an overlay again'] as $i => $what) {
         if ($i) {
@@ -2497,7 +2497,7 @@ function testUsbWriteFuzz(): void
         for ($k = 0; $k < 14; $k++) {
             $f = "$d/f" . mt_rand(0, 13);
             $g = "$d/f" . mt_rand(0, 13);
-            [$q, $p] = [escapeshellarg($f), escapeshellarg($g)];
+            [$q, $p] = [shellQuote($f), shellQuote($g)];
             clearstatcache();
             if (!is_file($f) || is_link($f)) {
                 exec("rm -rf $q");
@@ -2529,7 +2529,7 @@ function testUsbWriteFuzz(): void
         if ($n % 2 === 0) {
             $c = $w->night('rsync() { if [[ "$1" == -n || "$1" == -aHAXn ]]; then command rsync "$@"; return; fi; command rsync --bwlimit=' . mt_rand(2000, 9000) . ' "$@" & sleep ' . mt_rand(0, 2) . '.' . mt_rand(0, 9) . '; boom ' . ($n % 4 ? 'kill' : 'power') . '; }', ['UB_FILES_CHECKPOINT' => 1]);
             $cuts += (int) !str_contains($c['out'], 'result=');
-            exec('printf changed | dd of=' . escapeshellarg("$d/sub/s" . mt_rand(0, 11)) . ' bs=1 seek=' . mt_rand(0, 30000) . ' conv=notrunc 2>/dev/null');
+            exec('printf changed | dd of=' . shellQuote("$d/sub/s" . mt_rand(0, 11)) . ' bs=1 seek=' . mt_rand(0, 30000) . ' conv=notrunc 2>/dev/null');
         }
         $r = $w->night();
         $x = $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos');
@@ -2574,14 +2574,14 @@ function testUsbWriteRun(): void
     shell_exec("truncate -s 400M $t/pool.img; mkfs.btrfs -q $t/pool.img 2>&1; truncate -s 0 $t/out");
     // one namespace per call: the pool, its «user» share view, the command, everything gone with it
     $in = function (string $cmd) use ($t, $env): string {
-        return (string) shell_exec('unshare -m --propagation private bash -c ' . escapeshellarg("mount -o loop $t/pool.img $t/mnt/maple || { mkdir -p $t/mnt/maple; mount -o loop $t/pool.img $t/mnt/maple; }; mount --bind $t/mnt/maple $t/mnt/user; $env; $cmd; umount $t/mnt/user; umount -R $t/mnt/maple") . ' 2>&1 </dev/null');
+        return (string) shell_exec('unshare -m --propagation private bash -c ' . shellQuote("mount -o loop $t/pool.img $t/mnt/maple || { mkdir -p $t/mnt/maple; mount -o loop $t/pool.img $t/mnt/maple; }; mount --bind $t/mnt/maple $t/mnt/user; $env; $cmd; umount $t/mnt/user; umount -R $t/mnt/maple") . ' 2>&1 </dev/null');
     };
     @mkdir("$t/mnt/maple");
     $in("cd $t/mnt/maple; mkdir -p Fotos/a Film UnraidSecretaryOffice/backup; for i in 1 2 3; do head -c 300000 /dev/urandom >Fotos/a/\$i; done; echo f >Film/f; cd /");
     $copy = fn () => $in("rm -rf $t/src/maple/Fotos; cp -a $t/mnt/maple/Fotos $t/src/maple/Fotos");
     $copy();
     $run = function (string $args = '') use ($in, $engine, $t): string {
-        $o = $in('bash ' . escapeshellarg("$engine/backup.sh") . " $args; echo \"exit=\$?\"; echo left=\$(grep -c $t/targets /proc/mounts)");
+        $o = $in('bash ' . shellQuote("$engine/backup.sh") . " $args; echo \"exit=\$?\"; echo left=\$(grep -c $t/targets /proc/mounts)");
         return $o . "\n-- log\n" . substr((string) @file_get_contents("$t/data/logs/latest.log"), -6000);
     };
     $o = $run();
@@ -2606,7 +2606,7 @@ function testUsbWriteRun(): void
     // --target-forget
     $s = $w->sums();
     $forget = function (string $a) use ($in, $engine): array {
-        $o = $in('bash ' . escapeshellarg("$engine/backup.sh") . " $a 2>/dev/null");
+        $o = $in('bash ' . shellQuote("$engine/backup.sh") . " $a 2>/dev/null");
         return [json_decode($o, true) ?: [], $o];
     };
     $st = (string) file_get_contents("$t/data/state/status.json");
@@ -2635,7 +2635,7 @@ function testUsbWriteRun(): void
     same('usb run: a share emptied - the disk waits for it, its newest state stays the newest', ['held', 'empty', $was], [$last['result'] ?? null, $last['code'] ?? null, end($now)], $o);
     $bad = [];
     foreach (['Fotos', 'empty:', 'empty:/etc', 'empty:../x', 'empty:a//b', "empty:a\nb", 'base:', 'base:a/b', "base:a\nb", 'ds:', 'ds:1x', 'sub:x'] as $k) {
-        [$j] = $forget(escapeshellarg("--part-accept=$k"));
+        [$j] = $forget(shellQuote("--part-accept=$k"));
         $bad[$k] = $j['why'] ?? $j;
     }
     same('usb run: --part-accept with a key that is none of its own - refused, one line of JSON', array_fill_keys(array_keys($bad), 'key'), $bad);
@@ -2806,7 +2806,7 @@ function testUsbWriteNever(): void
     $all = 'Fotos|maple|single Zwei|maple|single UnraidSecretaryOffice|maple|single';
     $names = ['.uso-jack-copy-0123456789ab', '..uso-jack-copy-0123456789ab.Ab12Cd', 'film.mkv', '.uso-gather-copy', 'uso-jack-copy-x', 'Urlaub.uso-jack-copy-2024.mkv', '.uso-jack-copy-notes',
               '.uso-jack-copy-0123456789abc', '.uso-jack-copy-0123456789AB', '..uso-jack-copy-0123456789ab.Ab12C', 'x.uso-jack-copy-0123456789ab'];
-    $mk = 'mkdir -p deep/er; for d in . deep/er; do for n in ' . implode(' ', array_map('escapeshellarg', $names)) . '; do echo "$n" >"$d/$n"; done; done; echo t >skip.tmp';
+    $mk = 'mkdir -p deep/er; for d in . deep/er; do for n in ' . implode(' ', array_map('shellQuote', $names)) . '; do echo "$n" >"$d/$n"; done; done; echo t >skip.tmp';
     $w->src($mk);
     $w->src($mk, 'maple/Zwei');
     $w->src('mkdir -p backup/apps/mine backup/found-20261101/apps/theirs backup/found-20261101-0300-1/flash backup/found; echo "{}" >backup/apps/mine/manifest.json; echo "{}" >backup/found-20261101/apps/theirs/manifest.json; '
@@ -2854,8 +2854,8 @@ function testUsbWriteTwins(): void
         [$n1['result'], preg_match('/^[0-9a-f]{16}$/D', $m1['disk_id'] ?? ''), preg_match('/^[0-9a-f]{16}$/D', $m1['token'] ?? ''), $se['disks'][$m1['disk_id'] ?? '-']['tokens'] ?? null,
          $se['disks'][$m1['disk_id'] ?? '-']['open'] ?? null, $m1['id'] ?? null, $m1['folder'] ?? null], $w->log);
     // disk B: a copy of A, block by block, taken now (the same filesystem UUID, the same marker)
-    exec('cp --sparse=always ' . escapeshellarg("{$w->t}/disk.img") . ' ' . escapeshellarg("{$w->t}/disk-b.img"));
-    $b = trim((string) shell_exec('losetup -f --show ' . escapeshellarg("{$w->t}/disk-b.img")));
+    exec('cp --sparse=always ' . shellQuote("{$w->t}/disk.img") . ' ' . shellQuote("{$w->t}/disk-b.img"));
+    $b = trim((string) shell_exec('losetup -f --show ' . shellQuote("{$w->t}/disk-b.img")));
     @symlink('/sys/class/block/' . basename($b), "{$w->t}/sys/" . basename($b));
     // A's next night does not end cleanly (a bridge that lied): a file it wrote has the right size and time and other bytes
     $w->src('head -c 120000 /dev/urandom >a/new; head -c 110000 /dev/urandom >a/2');
@@ -2893,7 +2893,7 @@ function testUsbWriteTwins(): void
         [$n5['result'], in_array('target_files_twin', $n5['codes'], true), ($marker()['disk_id'] ?? null) === ($mb['disk_id'] ?? ''), $w->diff("Shares/Fotos/{$n5['state']}", 'maple/Fotos')], $w->log);
     $w->same('usb write: ... the copy', $sb);
     $use($a);
-    exec('losetup -d ' . escapeshellarg($b));
+    exec('losetup -d ' . shellQuote($b));
     // F4: the same token that isn't the one noted, when the server's notes were set back (the data folder restored from before that run)
     $why = fn (array $n) => preg_match('/^item target_files_twin .* why=(\w+)$/m', $n['out'], $m) ? $m[1] : null;
     $says = fn (array $n) => [str_contains($n['out'], 'is a copy of another disk'), str_contains($n['out'], 'notes were set back')];

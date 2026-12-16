@@ -3103,7 +3103,7 @@ target_files_phase() {
 }
 
 # --- A unit's states deleted: the user's word (backup.sh --target-forget) ------------------------------------------------------
-# target_forget <id> <unit dir, or "" with a folder: all of it> [<another server's folder>] -> FG_WHY, FG_N (states deleted), FG_LEFT, FG_BEFORE,
+# target_forget <id> <unit dir, or "" with a folder: all of it> [<another server's folder> [<states>]] -> FG_WHY, FG_N (states deleted), FG_LEFT, FG_BEFORE,
 # FG_AFTER. For a unit nobody backs up any more, and for the folder a server left on a disk that was taken over. The same locks and
 # checks as a run, the same deleter as the retention. Asked for while the unit is still backed up: refused
 FG_WHY=""; FG_N=0; FG_LEFT=0; FG_BEFORE=0; FG_AFTER=0
@@ -3114,7 +3114,7 @@ _fl_tidy() { # <server's folder> <unit> - nothing left in it: the empty folders 
     sync -- "${1%/*}"
 }
 target_forget() {
-    local id="$1" unit="$2" folder="${3:-}" dir st
+    local id="$1" unit="$2" folder="${3:-}" want="${4:-}" dir st now=""
     local ids; local -a dirs=()
     FG_WHY=""; FG_N=0; FG_LEFT=0; FL_FORGET=1
     [[ -z "$folder" || "$folder" =~ $UB_TGT_FOLDER_RE ]] || { FG_WHY="folder"; return 1; }
@@ -3145,6 +3145,10 @@ target_forget() {
     done
     [[ -n "$FL_GIVE" ]] || files_sync
     if [[ -z "$FL_GIVE" ]] && files_look && files_free; then
+    if [[ -n "$want" && "$(jq -r --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | .states | length] | add // 0' "$FL_TMP/units.json")" != "$want" ]]; then
+        [[ -n "$folder" ]] || files_states_write
+        FG_WHY="states"; return 1
+    fi
         FG_LEFT="$(jq --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | (.states | length) + (.unclear | length)] | add // 0' "$FL_TMP/units.json")"; FG_AFTER="$FL_AVAIL"
     fi
     if [[ -n "$folder" && -z "$FL_GIVE" ]]; then         # the list for the pages is this server's own folder again

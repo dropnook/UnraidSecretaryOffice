@@ -61,7 +61,7 @@ trap leave EXIT
 trap 'exit 143' TERM
 [[ ! -s "$T/pre.sh" ]] || source "$T/pre.sh"
 if [[ "${MODE:-step}" == "forget" ]]; then
-    target_forget "$ID" "$UNIT" "${FOLDER:-}"; echo "forget rc=$? why=$FG_WHY n=$FG_N left=$FG_LEFT"
+    target_forget "$ID" "$UNIT" "${FOLDER:-}" "${STATES:-}"; echo "forget rc=$? why=$FG_WHY n=$FG_N left=$FG_LEFT"
 elif [[ "${MODE:-step}" == "meant" ]]; then
     files_meant_say "$HOW" "$UNIT"
 elif [[ "${MODE:-step}" == "seen" ]]; then

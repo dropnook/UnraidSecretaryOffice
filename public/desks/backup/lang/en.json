@@ -2688,6 +2688,7 @@
   "targets.forget_failed.yanked": "The USB disk was suddenly gone. Not all states of {unit} are deleted.",
   "targets.forget_failed.busy": "The deleting did not begin, something else was running. Try again later.",
   "files_why.other": "a step failed, see the log",
+  "targets.forget_failed.states": "The USB disk doesn't hold as many states of {unit} as shown. Nothing was deleted. Look at it again.",
   "files_why.not_mounted": "{value} was not mounted on the server",
   "files_why.disks_unknown": "Unraid's list of disks could not be read",
   "files_why.disk_missing": "{value} was not mounted, and a part of it may lie there",
