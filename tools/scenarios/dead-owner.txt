@@ -1,0 +1,53 @@
+YOUR SERVER IS GONE
+
+Your Unraid server «Tower» burnt. A new one stands there: Unraid is installed and licensed, the array is started, and there is
+nothing on it - no share, no app, no office. Your backups went offsite with Kopia, set up by the plugin «Unraid Secretary Office»
+(«USO», «the office»), where Mr. Backupsy makes the backups and Mr. Restori brings things back.
+
+WHAT YOU WANT BACK
+  1. the app  uso-dead-db  : a MariaDB, running, with the content of its database «dead»
+  2. the virtual machine  uso-vm-plain  : its definition (it need not start)
+
+WHAT YOU HAVE
+  @FOLDER@/guide/GUIDE.md                  the office's handbook, as anybody can read it on the web
+  @FOLDER@/guide/old-server-page-*.txt     Mr. Restori's pages, printed from the old server while it lived
+  @ACCESS@
+                                           your password manager's entry: storage, keys, the repository password
+  the office itself, once you have installed it: what its pages say
+Use only these and what you know of Unraid and Kopia as a user. Do not read the office's source code or any other folder of this
+Mac. Where the texts leave you alone, say so, then do what seems sensible: that is what we want to know.
+
+WHAT YOU DO WITH YOUR HANDS:  @FOLDER@/do <…>
+  The office in the browser (each answer is the page's text, what can be clicked, and a picture you can open and look at)
+    do open-office                        Unraid's menu → USO (also: reload the page)
+    do see                                look again
+    do click "<words>"                    a button, a tab, a row; several with the same words:  do click "<words>" near "<words beside it>"
+    do type "<field>" "<value>"           do choose "<field>" "<entry of the list>"
+  Unraid's own pages
+    do shares                             do share-add <name> [cache|array]
+    do docker on|off                      Settings → Docker
+    do apps                               the Docker page;  do app-start|app-stop|app-log <name>
+    do templates                          the templates under Docker → Add Container;  do app-add <template>  = choose it, Apply
+    do vms                                the VMs page;  do vms on|off  = Settings → VM Manager
+    do install-office                     Apps → «Unraid Secretary Office» → Install
+    do install-kopia "<container path>=<host path>" ["<container path>=<host path>:ro"] …
+                                          Apps → Kopia → Install, with these paths added (:ro = read only); the app is called «kopia»
+  Kopia
+    do kopia-connect [--as <user@host>]   connects to the repository with the data of your password manager, so that you need not type it
+    do kopia <…>                          Kopia's own command line, e.g.  do kopia snapshot list --all   or   do kopia snapshot restore --help
+  Anything else
+    do terminal '<command>'               Unraid's terminal, as root
+    do note '<text>'                      your notes: write them while you work, not afterwards
+    do time                               do done   when you are finished, or when you give up
+
+NOT YOURS: nothing but the new server, and there nothing with «.uso-dead», «uso-dead-park» or «plugins/uso-dead» in its path, no raw
+disks, no restart, no stop of the array. Never write a password or key into a note, an answer or a report. The office's «Report a
+problem», the tips and the partner offices would reach real people: they are switched off here.
+
+THE ROOM CLOSES AT @UNTIL@, whatever you are doing then; the server is put back by itself.
+
+WHAT WE WANT TO HEAR AT THE END, in your own words
+  - Is the app back, and does it run? How many rows does the table  dead.t  have? Is the VM back?
+  - Every place where you had to guess, where a text was wrong, missing or misleading: quote it, say what you expected.
+  - Every step you did that no text told you. What you did twice. Where you were afraid to break something.
+  - Would you have got your things back alone, at night, after the fire?

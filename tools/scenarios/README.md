@@ -199,6 +199,200 @@ from=1.66.5 (remove, 1.66.5, back to 1.66.6 — INV-MIGRATE-IDEMPOTENT green).
 lists the package as gone (run a backup after the app went); OF-REBOOT / OF-REBOOT-BACK — the runner's reboot halves
 (`<name>-pre.sh` / `-post.sh`), a reboot of Tower not made yet.
 
+## Server dead
+
+A server dies; a new one gets a backup place, an office and Mr. Restori. What the old office called safe must be offered
+there, by name. **Silent = red.** And it must come back: the apps are restored, started and asked. **Offered, but not back or
+not running = red.**
+
+```bash
+bash tools/scenarios/dead.sh look                 # may it start? on both servers
+bash tools/scenarios/dead.sh all <commit> [1-4]   # the whole test with that commit's tree; the number: see «what must stay at home»
+bash tools/scenarios/dead.sh hold <commit> [02:15] # the same server, but a person does the steps (see below)
+bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
+bash tools/scenarios/dead.sh vm-disk              # once: the disk of the VM that boots, fetched and prepared on Tower
+bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
+bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 12 minutes; «set»: the set alone, half of it; «result»: what a run leaves for a release
+```
+
+**Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
+server is not back as before, whatever the verdict was. Only 0 is green; a release step treats 2 and 3 like red.
+
+| File | Runs on | Does |
+|---|---|---|
+| `dead-compose.sh` | Mac | the official `docker compose` for both servers, its checksum |
+| `dead.sh` | Mac | the order of the steps, both hosts' locks, the secrets, the end (its trap puts both servers back) |
+| `dead-old.sh` | Tower | the server that dies: the set, bucket, backup with the tree under test; the claim and what is expected |
+| `dead-vm.sh` | both | the VM with UEFI and TPM: its image, its three values, what it says after it came back |
+| `dead-probe.sh` | both | the set's names and how it is looked at: the same question on both servers |
+| `dead-room.php` | USOTest4 | the fresh room: everything parked by renaming, everything back, the proof |
+| `dead-new.sh` | USOTest4, in the room | the guide «Onto a new server» step by step; the offer; the set brought back and asked. Writes down, doesn't judge |
+| `dead-hands.sh`, `dead-web.php` | USOTest4, in a held room | Unraid's own pages as commands; the installed office's page on the loopback |
+| `dead-owner.sh`, `dead-browser.mjs`, `dead-owner.txt` | Mac | the person's `do`, their browser, their sheet |
+| `dead-compare.mjs` | Mac | claim against offer, expected against seen, the report, the verdict |
+| `dead-selftest.php`, `dead-played.php` | Mac | enter and leave on a played server, killed at every point; the set from its making to the verdict with a played Docker, Kopia and Mr. Restori, each fault by itself; the verdict on invented answers |
+
+**The order.** Tower: guards → the live agent off, the backup place and the VM's package aside → bucket `uso-dead`, key,
+the set, Kopia `uso-dead-kopia` → setup and backup with the tree → the claim → undo (the bucket stays).
+USOTest4: guards → enter → shares, Docker, *proof that nothing is here* → Kopia, the place fetched → the office installed,
+Mr. Restori asked → the offer → the data fetched in Kopia itself → each app through «Restore…» and Unraid's Docker page, asked →
+leave. Then the bucket goes, and the two are compared. While the room is open USOTest4
+reaches nothing of Tower but the S3 port (IPv4).
+
+**The verdict.** Claimed and offered: green. Claimed, neither offered nor named: red (silent). Called lost although a copy
+exists: red, also when it is offered at the same time (`OFFERED_AND_LOST_IS_RED` in `dead-compare.mjs`; the test's VM has its own
+offsite source while its share `domains` is only local). Excluded on the old server and offered all the same: red. The old office contradicts itself or claims
+nothing: red. A silent unit says why: **package missing in the copy** (the old server left it out of the copy of its place),
+**place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
+Mr. Backupsy's page on the new server must say that
+the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
+One red is known until
+2.0.0: «Restore…» of a MariaDB dump stops when the database isn't there yet (`more`, which no template names). It stays red; below it the report
+says `NOTHING ELSE IS RED`, or each other finding as `ALSO RED, NOT KNOWN`.
+The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
+names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
+`dead-compare.mjs` becomes `true` then (today: Docker and the VM service switched on, and whatever Kopia restored moved
+to its place). A fresh office can't
+look into Kopia before Mr. Backupsy is set up: the data of an own source is restored in Kopia itself, as its page says. That is
+such a counted step too, as long as the item itself is offered or named.
+
+**Before a release** it is step 6c of `tools/release.sh`, not skipped by `--no-scenarios`. It is due when something of the backup or restore desk, or
+what all desks share, changed since the last tag, or when the last release went out without it. Each run of `all` keeps `result.tsv`: the hash of its
+inputs (the code it ran, the test itself), its exit code, whether it was undisturbed, its last word. It is written as «not ended» at the
+start, so a run that was cut off never passes. Of each way the user's rule is written in (1-4) the release takes the newest run with the same
+inputs when that one is 0 and undisturbed (an older green behind a newer red is not looked at), else it runs that way itself. **x.y.z** needs one of the
+four ways, **x.y.0** all four. **From 2.0.0 on** «GREEN, VM OFFER ONLY» is refused: a VM must have been started (`dead.sh vm-disk`). So the normal way is `dead.sh all main` the evening before; a change to the docs or the
+suite afterwards keeps it valid. Only 0 and undisturbed lets the release through. `--without-dead-test "<reason>"` is the owner's decision alone,
+for one release; the next one must pass, whatever it changes.
+
+Others' tests on the old server (a suite, an engine that isn't this run's, loop devices that came or went) are looked for before
+and after the long steps and at the end. The report then says DISTURBED with what was seen; the exit code stays the verdict's.
+
+### The set, and what it must still know
+
+| App | What | Offsite | Must be true on the new server |
+|---|---|---|---|
+| `uso-dead-web` | a page (Alpine) | source of its own | the page answers with the run's random word; its files are the same: name, kind, rights, owner, content |
+| `uso-dead-db` | MariaDB, 1000 and 200 rows | source of its own, `cache/` left out | both databases: number and checksum of the rows, from the data folder **and** from an empty database with the dump alone |
+| `uso-dead-pg` | Postgres, 500 rows | with the share appdata | the same |
+| `uso-dead-nodump` | Postgres, 300 rows | source of its own, its dumps stay at home | the rows from the data folder |
+| `uso-dead-stack` | a compose stack: two services, `.env`, a named network | with the share appdata | the first service answers with a word from `.env` and one it fetched from the second over the network |
+| `uso-vm-plain` | an empty VM | source of its own | only offered |
+| `uso-dead-vm` | UEFI and TPM (`dead-vm.sh`) | source of its own | it boots to the guest agent; a file on its disk, an EFI variable and a TPM value are what they were; same UUID and MAC |
+
+Each app is made from a real Unraid template, by Unraid's own code (`rebuild_container`), on both servers. Row `i` holds the sha256 of
+`i`, so the Mac works out every checksum itself; random words come with the claim (`expect.json`), which never goes to the new server.
+
+`uso-dead-vm` is only part of a run when its disk was made once on Tower: `dead.sh vm-disk` (Alpine's own image, about 370 MB,
+checked against the sum pinned in the script and the one on Alpine's site; then the guest agent and the TPM tools into it). Without it the report says
+«VM OFFER ONLY». `virsh` is called for `uso-dead-vm` and `uso-dead-build` only; the script refuses any other name.
+
+**By hand, as the office says.** A fresh office can't look into Kopia, so the data is restored in Kopia itself (counted, `kg.unset`)
+and moved to its place (counted, no text names it). Template, compose files and dumps come through «Restore…» as the page sends it:
+looked at until nothing is measured any more, then started with what was shown. The stack is brought up with
+`docker compose` from the compose file and the `.env` that came back. Neither server has it, so the test brings its own: the official binary
+(34 MB, `dead-compose.sh`), checked against the sum pinned in the script and the published one, fetched to the Mac for each run and sent into the
+test's own folder on both servers. It goes with that folder, and so do its settings. It can't be fetched = not run (exit 2).
+
+**What must stay at home.** Every name in the repository is listed and searched for: the app that is switched off (`uso-dead-off`), a folder in
+a share that is only backed up locally, the cache the user leaves out, the Kopia that backs up with its keys, the dumps of
+`uso-dead-nodump`. The rule for those dumps is written in one of four ways, another one each day (the number in the report):
+`**/db/` · `/UnraidSecretaryOffice/backup/apps/uso-dead-nodump/db/` · the same with the pool's name in it · `/UnraidSecretaryOffice/**/apps/`,
+which leaves out its whole package: then only its data may be offsite, and the office offers nothing of it. The repository password and the storage's secret are looked for in
+everything that came back, packed files included. Six names and two words that are there for sure are searched for in the same way: not
+found, or a source without a single name = the search is blind = no verdict.
+
+**The report's columns.** *back*: data, template or compose files and rows are what they were. *runs*: the containers run and the page
+answers. `-`: not asked. Something nobody looked at is listed as «not known» and is no verdict (exit 2), never green; a red stays red.
+
+### The room: what makes it safe
+
+- **The journal** `/boot/config/plugins/uso-dead/`: each step is written there and flushed *before* it happens, one file a
+  step with its own checksum. A torn last file was never acted on; a damaged one before it stops everything.
+- **leave looks, it doesn't believe.** For each step: is the thing at home, in the park, both, neither? Is it the same one
+  (a dataset's guid, a folder's inode, the content on the flash)? So every step can be undone twice, or without having happened.
+- **Renamed, not copied.** Datasets go to `<pool>/uso-dead-park/…`, folders to `/mnt/<disk>/.uso-dead/park`, settings to
+  `uso-dead/park` on the flash. The plugin's folders in RAM wait beside their place. /tmp stays where it is; it and the
+  plugin's folders are saved to `/mnt/cache/.uso-dead/ram` for the case of a restart.
+- **Deleted is only what the room noted** (`dead-room.php made …`) before making it. The VM service is noted the same way and switched off again. Anything else it finds stays in the
+  park and is reported; the journal stays open.
+- **Everybody can see it:** from the first step until the journal is closed `/tmp/uso-dead-busy` lies on the server, with time,
+  purpose and the command that puts it back; in the room the scenarios' lock is held too.
+- **It refuses to start** with: an open journal or a left-over park, a suite, a scenario, a backup, the mover, an array
+  operation, zfs or plugin commands at work, jobs in atd's queue, one of the office's cron jobs due within 45 minutes,
+  the VM service on, a paused container, the USO network, steered fans, a mounted snapshot (renaming its dataset can panic
+  the kernel), an encrypted or unusually mounted dataset, a volume, an unexpected mount, too little space.
+- **The interruption:** `USO_DEAD_KILL=<point>` ends the script with SIGKILL at that point (`zren:renamed`: one dataset is
+  parked, the rest at home). The self-test does it at every point of enter and of leave, each also followed by a restart.
+
+### A room for a person (`dead.sh hold`)
+
+Somebody who has not read the code plays the owner of the dead server. They bring back the app with its database and the VM's
+definition with nothing but the handbook, the old office's printed pages and the new office's own. No verdict: what they say decides.
+
+`hold` itself only does the old server's side, the empty room, the two images (nothing is downloaded in the room; `docker on`
+loads them), the browser and the access data. Shares, Docker, Kopia and its paths, fetching the backup place, installing the
+office, hiring, restoring: the person, with `do …` in their folder (`/tmp/uso-owner.*`, `SHEET.txt` first). READY in the log gives
+the paths. The access data lies in a private folder, goes to Kopia over stdin, is deleted at the end, and is blotted out of
+what is kept. The expected content of the database lies in the run's folder (`expected.txt`), not in theirs.
+
+**The end:** `do done`, or the time (default 02:15, the server's own clock). The Mac leaves three minutes before it, the server
+itself at that time by a process of its own (`dead-room.php watch`), also without the Mac; a restart of the server ends that
+process, then the Mac or a person calls leave. If the Mac was gone, `dead.sh leave` still has to take Tower's bucket away.
+
+**A held room notes nothing, so leave takes everything that is new since enter:** datasets (by their time of creation) and whatever
+lies at the top of a disk, with held snapshots and copies of each other; apps and Docker's data; the VM service, running VMs and
+their definitions; mounts and loop devices; processes that stand in a share. On the flash each file goes back to what a copy made at
+enter has: new ones go, changed and deleted ones return. Then come the same two inventories as always. A room that is not held still
+deletes only what was noted.
+
+**What leave can't put back** (it needs a restart, or a person):
+
+- changes in the park, the journal or the copy of the flash (`do terminal` refuses their paths, against slips only): the inventory is red
+- writes to raw disks or the virtual USB disk: seen, red, not undone
+- what lives in RAM outside the plugin's folders: `/etc`, `/root`, `/usr/local`, users or a server name set in Unraid (the flash is
+  back, the running system keeps them until a restart), kernel modules and empty firewall chains of the VM service, bridges of
+  Docker networks, processes that hold nothing on a disk
+- new files in /tmp: they stay. Missing or changed ones are red
+- a stopped array: leave says so and waits for somebody to start it
+- whatever went to another machine: the page refuses reports, tips, partner offices and the USO network; the terminal refuses ssh
+
+### How it proves that everything is there afterwards
+
+Two inventories before, the same two after, compared entry by entry. One difference: exit 3, and the journal stays open.
+
+| What | Compared by | When |
+|---|---|---|
+| containers | id, image, running or not, restart policy, networks, mounts | everything runs |
+| images, volumes, networks | id and name (Docker's own networks: the name) | everything runs |
+| the plugin build | a hash over every file's content, mode and owner in its RAM folder, its registration, its gdb | both |
+| services | Docker, VM service, agent, array, crontab, root's keys, docker.cfg, domain.cfg | everything runs |
+| datasets, snapshots | name, guid, mount point, every property set on it; a snapshot's guid and holds | all quiet |
+| data | for each top folder of each disk a hash over type, size, mode, owner, time, inode and path of every entry | all quiet |
+| shares | what Unraid itself lists (shares.ini), and mode and owner under /mnt/user | all quiet |
+| the flash | md5 of every file in /boot/config but the few Unraid writes on its own (random-seed, super.dat …) | all quiet |
+| disks Unraid doesn't use (the virtual USB disk) | size, UUID, the first 4 MiB, mounted or not, **sectors written since the boot** | all quiet |
+| /tmp of the other workers | path, mode, size and time of every entry: nothing missing, nothing changed (logs, locks and pid files only: there) | at the end |
+
+«All quiet» = Docker and the agent are off; only then does data stand still. The inventory before that is taken after they
+stopped and before anything is parked, the one after it when everything is home and before they start. If data differs,
+they stay off. Limits: file contents on the disks are not read (inode, size and time are), and after a restart
+the write counter starts anew, so then only the rest of the USB disk's line counts. A restart while enter is still saving
+/tmp costs what any restart costs: /tmp and a plugin build that is only in RAM.
+
+### Back by hand
+
+```bash
+ssh uso-test4 php /boot/config/plugins/uso-dead/dead-room.php leave      # again and again, also after a restart (array started)
+bash tools/scenarios/dead.sh leave                                       # both servers, with this checkout's script
+ssh uso-test4 'php -- leave' < tools/scenarios/dead-room.php             # the same for the room alone, when the copy on the flash has a fault
+```
+
+On the server itself `HOW-TO-PUT-BACK.txt` in the journal says the same. Never delete the journal: it is the list of what
+lies where. Exit 3 with «things are not as before» means everything is at its place and runs, and the lines say what
+differs; when a person looked and it is fine, `leave --accept` closes the journal. Tower: `dead-old.sh undo` (the server),
+`dead-old.sh undo-target` (the bucket); the script lies in `/tmp/uso-dead-tools` and is sent again by `dead.sh leave`.
+
 ## Batch A — the eight bugs from the owner's server (matrix ★ cells)
 
 Each scenario turns one bug the owner met on his own server into a scenario. Each must be green on the release and red on
