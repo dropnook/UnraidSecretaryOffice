@@ -3215,12 +3215,12 @@ const problemText = (p) => Office.errorText({ key: p.key, params: nice(p.params)
 
 /**
  * A path below a USB disk's mount (/mnt/addons/…/targets/<id>/<server>/<unit>/<state>/…) as one knows it: an app's or a VM's
- * part (domains/win), in a share the share first (Fotos/2024); null: no such path
+ * part (domains/win), of a share or the flash that name first (Fotos/2024); null: no such path
  */
 function usbPath(path) {
   const m = /^\/mnt\/addons\/UnraidSecretaryOffice\/targets\/[^/]+\/[^/]+\/((?:Shares|Apps|VMs)\/([^/]+)|Flash)\/\d{4}-\d\d-\d\d_\d{4}(?:\/+([^]*))?$/.exec(String(path));
   if (!m) return null;
-  return m[1].startsWith('Shares/') || !m[3] ? [m[2] || m[1], m[3]].filter(Boolean).join('/') : m[3];
+  return /^(Apps|VMs)/.test(m[1]) && m[3] ? m[3] : [m[2] || m[1], m[3]].filter(Boolean).join('/');
 }
 
 /** What a copy step takes from a USB disk, its paths as usbPath() says them; null: no step of that kind */
