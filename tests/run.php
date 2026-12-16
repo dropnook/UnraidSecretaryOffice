@@ -76180,7 +76180,7 @@ PHP);
     check('new server (page): both desks say it in words of its own; the Offsite tile has its own way there; the flash archive shown',
         str_contains($rjs, "T('notice.found_new', { path: state.place.base })") && str_contains($rjs, "!['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone'")
         && str_contains($bjs, "pk.from === 'packages' ? T('pk.found_new', { path: pk.base })") && str_contains($rjs, "engine().settings === false ? kopiaUnset() : [el('p', 'callout', T('kg.off'))")
-        && str_contains($rjs, "(state.place || {}).from === 'packages' ? 'tar'"));
+        && str_contains($rjs, "state.flash && neverSet() ? 'tar'"));
     check('new server (page): Mr. Backupsy says it at the top of his page, before «Set up…» - bring back first',
         (bool) preg_match("/if \\(bringFirst\\) callout\\(T\\('pk\\.found_new'.*\\n  if \\(!state\\.settings_found\\) callout\\(T\\('notice\\.no_settings'\\), !bringFirst/", $bjs));
     hardeningRm($tmp);
