@@ -299,8 +299,6 @@
   "panel.newest": "His newest — it stays",
   "panel.reading": "A run is reading from it",
   "panel.mounted": "Mounted at {paths} — rename it after unmounting",
-  "panel.now": "Take one now",
-  "panel.now_prefix": "before-",
   "panel.files_btrfs": "Mr. Restori brings back single files from this snapshot on his page.",
   "why.docker": "Belongs to Docker — stays untouched",
   "why.vm": "VM snapshots are managed in Unraid's VM view",

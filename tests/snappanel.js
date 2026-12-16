@@ -99,7 +99,7 @@ const whys = (s) => S.panelOf(s).why;
 
 // ---- the lanes (§4 of the concept): what it offers, what it says instead of a button
 const p = z('uso-plan-p-20261213-0300', plan, { goes: { t: soon, by: 'keep' } });
-same('a schedule\'s: everything', [acts(p), whys(p), S.panelOf(p).note], ['files now hold rename delete', [], true]);
+same('a schedule\'s: everything', [acts(p), whys(p), S.panelOf(p).note], ['files hold rename delete', [], true]);
 same('… from whom, when it goes', [S.panelOf(p).from, S.panelOf(p).goes], [T('panel.from_plan', { name: 'Nightly' }), T('panel.goes_keep', { when: `D${soon}`, n: 24 })]);
 same('… by its days', S.panelOf({ ...p, goes: { t: soon, by: 'days' } }).goes, T('panel.goes_days', { when: `D${soon}`, n: 14 }));
 same('… of which share, its sizes', S.panelOf(p).parts.map(([t]) => t), [T('panel.share', { name: 'photos' }), '18B', T('panel.written', { size: '6B' }), T('panel.used', { size: '4B' })]);
@@ -125,28 +125,28 @@ same('when it goes: not known — no line', S.panelOf(z('uso-plan-p-1', plan)).g
 same('… a date that has passed — no line', S.panelOf({ ...p, goes: { t: 1000, by: 'keep' } }).goes, '');
 same('… a schedule that is gone — no line', S.panelOf({ ...p, src: { lane: 'hers', by: 'plan', plan: 'q' } }).goes, '');
 const held = z('uso-plan-p-2', plan, { goes: { t: soon, by: 'keep' }, holds: ['unraid-secretary-office'] });
-same('held by her: it stays, the hold can go, no delete', [S.panelOf(held).goes, acts(held), whys(held)], [T('panel.held'), 'files now release rename', []]);
+same('held by her: it stays, the hold can go, no delete', [S.panelOf(held).goes, acts(held), whys(held)], [T('panel.held'), 'files release rename', []]);
 const other = z('uso-plan-p-3', plan, { goes: { t: soon, by: 'keep' }, holds: ['sync'] });
-same('held by another: no date, said by whom, no delete', [S.panelOf(other).goes, acts(other), whys(other)], ['', 'files now rename', [T('held_by', { holds: 'sync' })]]);
+same('held by another: no date, said by whom, no delete', [S.panelOf(other).goes, acts(other), whys(other)], ['', 'files rename', [T('held_by', { holds: 'sync' })]]);
 const made = z('before', { lane: 'hers', by: 'made' });
-same('made by hand here', [S.panelOf(made).from, S.panelOf(made).goes, acts(made)], [T('panel.from_made'), '', 'files now hold rename delete']);
+same('made by hand here', [S.panelOf(made).from, S.panelOf(made).goes, acts(made)], [T('panel.from_made'), '', 'files hold rename delete']);
 const fixed = z('mounted', { lane: 'hers', by: 'made' }, { mounts: [{ path: '/mnt/addons/x', kind: 'fixed' }] });
 same('mounted for good: no rename, said why', [acts(fixed).includes('rename'), whys(fixed)], [false, [T('panel.mounted', { paths: '/mnt/addons/x' })]]);
 const clones = z('cl', { lane: 'hers', by: 'made' }, { clones: ['tank/c'] });
 same('with clones: no delete, said why', [acts(clones).includes('delete'), whys(clones)], [false, [T('why.clones', { clones: 'tank/c' })]]);
 
 const his = z('uso-backup-20261212-0300', { lane: 'backup', by: 'backup' });
-same('Mr. Backupsy\'s: no hold, no rename, no note — one at a time', [acts(his), whys(his), S.panelOf(his).note, S.panelOf(his).goes], ['files now delete', ['backup'], false, '']);
+same('Mr. Backupsy\'s: no hold, no rename, no note — one at a time', [acts(his), whys(his), S.panelOf(his).note, S.panelOf(his).goes], ['files delete', ['backup'], false, '']);
 const newest = z('uso-backup-20261213-0300', { lane: 'backup', by: 'backup', newest: true });
-same('… his newest: no delete', [acts(newest), whys(newest)], ['files now', ['backup', T('panel.newest')]]);
+same('… his newest: no delete', [acts(newest), whys(newest)], ['files', ['backup', T('panel.newest')]]);
 S.setState(base({ backup: { prefixes: ['uso-backup-'], found: true, running: true, since: 1 } }));
-same('… during a run: none of his goes', [acts(his), whys(his)], ['files now', ['backup', T('why.engine_running')]]);
+same('… during a run: none of his goes', [acts(his), whys(his)], ['files', ['backup', T('why.engine_running')]]);
 S.setState(base());
 
 const tool = z('autosnap_2026', { lane: 'tool', by: 'sanoid' });
-same('another tool\'s: hold and delete, no rename', [acts(tool), whys(tool), S.panelOf(tool).note], ['files now hold delete', [T('lane.foreign')], true]);
+same('another tool\'s: hold and delete, no rename', [acts(tool), whys(tool), S.panelOf(tool).note], ['files hold delete', [T('lane.foreign')], true]);
 const unknown = z('who-knows', { lane: 'unknown', by: '' });
-same('unknown: the same, and said so', [acts(unknown), S.panelOf(unknown).from], ['files now hold delete', T('panel.from_unknown')]);
+same('unknown: the same, and said so', [acts(unknown), S.panelOf(unknown).from], ['files hold delete', T('panel.from_unknown')]);
 const partner = z('uso-backup-1', { lane: 'partner', by: 'partner' }, { partner: { id: 'a', name: 'Vault', gone: false } });
 same('a partner\'s: nothing', [acts(partner), S.panelOf(partner).note, whys(partner).length], ['', false, 1]);
 const docker = z('1', { lane: 'docker', by: 'docker' }, { docker: true, vol: 'zfs:tank/l', ds: 'tank/l' });
@@ -156,7 +156,7 @@ same('a VM\'s: nothing but why', [acts(vm), S.panelOf(vm).note, whys(vm).length]
 same('… its VM gone: the entry can go, as before', [acts({ ...vm, overlay: null, orphaned: true, unlistable: true }), whys({ ...vm, orphaned: true, unlistable: true })], ['unlist', []]);
 const bt = { id: 'btrfs:/mnt/disk1/.btrfs-snap/a', fs: 'btrfs', pool: 'disk1', vol: 'btrfs:/mnt/disk1', ds: '/mnt/disk1', name: 'a', path: '/mnt/disk1/.btrfs-snap/a', t: 1000, used: null, refer: null, written: null, holds: [], clones: [], mounts: [],
   src: { lane: 'hers', by: 'made' }, without: { n: 1, names: ['domains/Win11'] } };
-same('btrfs: no hold; the subvolume that isn\'t in it by name', [acts(bt), S.panelOf(bt).parts, S.panelOf(bt).without], ['now rename delete', [['disk1', '']], T('panel.without_sub', { n: 1, names: 'domains/Win11' })]);
+same('btrfs: no hold; the subvolume that isn\'t in it by name', [acts(bt), S.panelOf(bt).parts, S.panelOf(bt).without], ['rename delete', [['disk1', '']], T('panel.without_sub', { n: 1, names: 'domains/Win11' })]);
 same('a pool\'s top: so many datasets, three names and more', S.panelOf(z('x', { lane: 'hers', by: 'made' }, { vol: 'zfs:tank', ds: 'tank', without: { n: 14, names: ['a', 'b', 'c'] } })).without, T('panel.without_ds', { n: 14, names: 'a, b, c …' }));
 same('nothing left out — no line', S.panelOf(p).without, '');
 same('no panel offers a path', JSON.stringify([p, bt, his, tool].map((s) => S.panelBox(s).textContent)).match(/\.zfs|btrfs-snap/i), null);
@@ -196,7 +196,7 @@ const row = S.buildRow(p);
 const panel = () => row.querySelector('.sp-panel');
 same('the row is closed at first', [panel(), row.classes.includes('open')], [null, false]);
 row.onclick({ target: new Node('div') });
-same('a click on the row unfolds its panel', [!!panel(), row.classes.includes('open'), panel().all((n) => n.tag === 'button' && n.dataset.act && n.dataset.act !== 'note').map((b) => b.dataset.act)], [true, true, ['files', 'now', 'hold', 'rename', 'delete']]);
+same('a click on the row unfolds its panel', [!!panel(), row.classes.includes('open'), panel().all((n) => n.tag === 'button' && n.dataset.act && n.dataset.act !== 'note').map((b) => b.dataset.act)], [true, true, ['files', 'hold', 'rename', 'delete']]);
 let picked = null;
 const strip = S.timeline([p, { ...made, t: 1000 + 86400 }], (s) => { picked = s.id; });
 const marks = strip.svg.all((n) => n.tag === 'circle');
@@ -254,6 +254,7 @@ same('opening asks the server nothing: no post, no new look', asked, []);
     box = S.axisBox(group());
   }
   same('axis: what is new in it since the newest snapshot', box.querySelector('.sp-lane-new').textContent === '' ? '' : box.all((n) => n.classes.includes('sp-lane-new')).map((n) => n.textContent), [T('axis.new', { size: '77B' })]);
+  same('axis: «+» beside the lane\'s name, where a snapshot can be taken', box.all((n) => n.classes.includes('group-plus')).map((n) => [n.dataset.act, n.title]), [['new', T('new_from_here')]]);
   const click = (i, more = {}) => { const m = marksOf()[i]; box.all((n) => n.classes.includes('sp-track') && n.onclick)[0].onclick({ target: { closest: () => m }, ...more }); };
   const slot = () => box.querySelector('.sp-slot');
   click(0);
@@ -359,7 +360,6 @@ for (const s of [latest('8'), bt]) {
 same('what is sent says which one was shown: its guid, a btrfs one\'s time', sent.map(([, d]) => d.seen), [{ 'zfs:tank/photos@latest': '8' }, { 'btrfs:/mnt/disk1/.btrfs-snap/a': '1000' }]);
 S.setState(base());
 
-for (const k of ['errors.snapshot_other', 'panel.note', 'panel.note_save', 'panel.note_saved', 'panel.note_gone', 'panel.now', 'panel.now_prefix', 'panel.reading', 'panel.used_less', 'panel.pool', 'errors.note_failed']) T(k, { detail: 'x', name: 'y' });
-same('the name «Take one now» begins with is one ZFS takes', /^[a-z]+-$/.test(T('panel.now_prefix')), true);
+for (const k of ['errors.snapshot_other', 'panel.note', 'panel.note_save', 'panel.note_saved', 'panel.note_gone', 'panel.reading', 'panel.used_less', 'panel.pool', 'errors.note_failed']) T(k, { detail: 'x', name: 'y' });
 same('every text is there, with all it names', [...missing], []);
 console.log(JSON.stringify(out));
