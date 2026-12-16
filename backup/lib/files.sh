@@ -1654,23 +1654,12 @@ files_failed() {
     esac
 }
 files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_write _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
-# files_size_from <state, or ""> [<another> ...] -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file as a whole. It is only ever rsync's --compare-dest
-# (read), the target an empty folder in RAM and nothing written there either
-files_size_from() {
-    local rc x
-    local -a with=()
-    mkdir -p "$FL_TMP/empty"
-    for x in "$@"; do [[ -z "$x" ]] || with+=( "--compare-dest=$FU_PATH/$x" ); done
-    files_job "comparing $FU_KEY" _fl_rsync -aHAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h --stats \
-        "${with[@]}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
-    (( rc == 0 || rc == 23 || rc == 24 )) || return 1
-    FU_BYTES_FROM="$(sed -n 's/^Total transferred file size: \([0-9]*\) bytes.*/\1/p' "$FL_TMP/out")"
-    is_uint "$FU_BYTES_FROM"
-}
-# _fl_least <folder> <rsync's arguments> -> bytes: of what rsync would send, at least so much is new on the disk. <folder> holds links: s0, s1 ... the
-# layers (the first that has a name counts), b0, b1 ... what could be taken over from. Per file what it takes in the source, at most its size (a
-# vdisk's holes take nothing), less what its namesakes here take - only what changed is written; a file with several names once
-_fl_least() {
+# _fl_sizes <folder> <rsync's arguments> -> two numbers (bytes) of what rsync would send: how much of it is new on the disk at least, and all of
+# it, a changed file as a whole. <folder> holds links: s000, s001 ... the layers (the first that has a name counts), b0, b1 ... what could be taken
+# over from. At least: what a file takes in the source, at most its size (a vdisk's holes take nothing), less what its namesakes there take -
+# only what changed is written. A file with several names counts once; at least nothing if rsync does not name them all: one of them is there already.
+# rsync without -H, never with: with it and --compare-dest it waits for ever (3.5.1) when one name of a file with several was a folder before
+_fl_sizes() {
     local D="$1" k rc
     shift
     k="$(cd -- "$D" && printf '%s ' s* b*)"
@@ -1681,26 +1670,54 @@ _fl_least() {
             p = p x
             for (i = 1; i <= n; i++) if (d[i] !~ /\*/) printf "%s/%s%c", d[i], p, 0
         }' | { cd -- "$D" && { xargs -0r stat --printf '%h %d:%i %b %B %s %n\0' -- 2>/dev/null || :; }; } | LC_ALL=C awk '
-        function done() { if (a > b) sum += a - b; a = 0; b = 0; got = 0 }
+        function done() {
+            if (id == "") most += size
+            else { names[id]++; links[id] = h; if (a > room[id]) room[id] = a; if (size > whole[id]) whole[id] = size; if (b > has[id]) has[id] = b }
+            if (id == "" && a > b) least += a - b
+            a = 0; b = 0; size = 0; id = ""; got = 0
+        }
         BEGIN { RS = "\0" }
         match($0, /^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /) {
             p = substr($0, RLENGTH + 1); i = index(p, "/"); from = substr(p, 1, 1); p = substr(p, i + 1); x = $3 * $4
             if (p != was) { done(); was = p }
             if (from == "b") { if (x > b) b = x; next }
             if (got++) next
-            if (x > $5) x = $5
-            a = ($1 > 1 && seen[$2]++) ? 0 : x
+            size = $5; a = x > size ? size : x
+            if ($1 > 1) { id = $2; h = $1 }
         }
-        END { done(); printf "%d\n", sum }'
+        END {
+            done()
+            for (i in names) { most += whole[i]; if (names[i] >= links[i] && room[i] > has[i]) least += room[i] - has[i] }
+            printf "%d %d\n", least, most
+        }'
     rc="${PIPESTATUS[0]}"
     return "$rc"
+}
+# files_size_from <state, or ""> [<another> ...] -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file
+# as a whole; FU_LEAST: at least so much is new on the disk. The state is only ever rsync's --compare-dest (read), the target an empty folder in RAM
+# and nothing written there either
+files_size_from() {
+    local rc x i
+    local -a with=()
+    FU_LEAST=0
+    rm -rf -- "$FL_TMP/least" && mkdir -p -- "$FL_TMP/least" "$FL_TMP/empty" || return 1
+    for i in "${!FL_LAYERS[@]}"; do ln -s -- "${FL_LAYERS[$i]}" "$FL_TMP/least/s$(printf '%03d' "$i")" || return 1; done
+    for x in "$@"; do
+        [[ -n "$x" ]] || continue
+        ln -s -- "$FU_PATH/$x" "$FL_TMP/least/b${#with[@]}" || return 1
+        with+=( "--compare-dest=$FU_PATH/$x" )
+    done
+    files_job "comparing $FU_KEY" _fl_sizes "$FL_TMP/least" -aAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h '--out-format=%i %l %n' \
+        "${with[@]}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
+    (( rc == 0 || rc == 23 || rc == 24 )) || return 1
+    read -r FU_LEAST FU_BYTES_FROM <"$FL_TMP/out"
+    is_uint "$FU_LEAST" && is_uint "$FU_BYTES_FROM" || { FU_LEAST=0; FU_BYTES_FROM=0; return 1; }
 }
 files_least_over() { files_free && (( FU_LEAST > (FL_AVAIL > UB_FILES_ROOM ? FL_AVAIL - UB_FILES_ROOM : 0) )); }
 # files_too_big [<1: an unfinished copy would go on>] - 0: the unit can't fit, whatever is taken over: what it needs at least (FU_LEAST) is more than what
 # is free beside the room that always stays, after the retention and with XFS's time to give room back. A LOWER BOUND ONLY: what a compressed ZFS
 # takes is less than XFS will need - so «1» says nothing for certain, the copy begins and runs into the limit if it must. The share's own size
-# known and small enough: no look at all. Else one walk over its names (the copy's own then finds them in RAM), and a second one only when a
-# changed file as a whole would be too much
+# known and small enough: no look at all. Else one walk over its names (the copy's own then finds them in RAM)
 files_too_big() {
     local lim i good known="" rc
     local -a with=()
@@ -1714,14 +1731,6 @@ files_too_big() {
     [[ -z "$good" || "$good" == "$FU_N" ]] || with+=( "$good" )
     [[ -z "${1:-}" ]] || with+=( ".uso/neu" )
     files_size_from "${with[@]}" || return 1
-    (( FU_BYTES_FROM > lim )) || return 1
-    rm -rf -- "$FL_TMP/least" && mkdir -p -- "$FL_TMP/least" "$FL_TMP/empty" || return 1
-    for i in "${!FL_LAYERS[@]}"; do ln -s -- "${FL_LAYERS[$i]}" "$FL_TMP/least/s$(printf '%03d' "$i")" || return 1; done
-    for i in "${!with[@]}"; do ln -s -- "$FU_PATH/${with[$i]}" "$FL_TMP/least/b$i" || return 1; done
-    files_job "measuring $FU_KEY" _fl_least "$FL_TMP/least" -aHAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h '--out-format=%i %l %n' \
-        "${with[@]/#/--compare-dest=$FU_PATH/}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
-    (( rc == 0 || rc == 23 || rc == 24 )) || return 1
-    FU_LEAST="$(head -n 1 "$FL_TMP/out")"; is_uint "$FU_LEAST" || { FU_LEAST=0; return 1; }
     files_least_over && files_still files_least_over
 }
 # files_clone - .uso/neu made from the base (none: empty): «phase clone» first - cut off there it is dropped, not continued
