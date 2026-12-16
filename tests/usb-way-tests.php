@@ -173,3 +173,33 @@ function testUsbWayHire(): void
         $w['stop']();
     }
 }
+
+/** Point 7: an app's dumps - «play them back» only where the database's folder didn't come, whole; else they are the spare */
+function testUsbWayDumps(): void
+{
+    $spare = fn (array $m, array $dumps, array $parts, array $missed = [], bool $holds = true): ?bool => function_exists('rsDumpsSpare') ? rsDumpsSpare($m, $dumps, $parts, $missed, fn (): bool => $holds) : null;
+    $box = fn (string $name, string $image, array $mounts, array $env = []): array => ['name' => $name, 'image' => $image, 'inspect' => ['Config' => ['Env' => $env],
+        'Mounts' => array_map(fn ($b) => ['Type' => $b[2] ?? 'bind', 'Source' => $b[0], 'Destination' => $b[1], 'RW' => true], $mounts)]];
+    $man = function (array $boxes, array $types): array {
+        $m = ['kind' => 'app', 'name' => 'x', 'run' => 'r', 'containers' => $boxes, 'dumps' => [], 'files' => []];
+        foreach ($types as $c => $t) {
+            $m['dumps'][] = ['container' => $c, 'type' => $t];
+            $m['files'][] = ['path' => "db/$c.sql.gz", 'what' => 'dump', 'container' => $c, 'bytes' => 1, 'run' => 'r'];
+        }
+        return $m;
+    };
+    $pg = $man([$box('db', 'postgres:16', [['/mnt/cache/appdata/im/pg', '/var/lib/postgresql/data']])], ['db' => 'postgres']);
+    $pgIn = $man([$box('db', 'postgres:16', [['/mnt/user/appdata/im', '/var/lib/postgresql'], ['/mnt/user/media/wal', '/var/lib/postgresql/data/pg_wal']], ['PGDATA=/var/lib/postgresql/data/x'])], ['db' => 'postgres']);
+    $my = $man([$box('db', 'mariadb:11', [['/mnt/user/dbs/my', '/var/lib/mysql']]), $box('web', 'x/web', [['/mnt/user/appdata/im', '/data']])], ['db' => 'mariadb']);
+    $ls = $man([$box('db', 'lscr.io/linuxserver/mariadb:latest', [['/mnt/user/appdata/mariadb', '/config']])], ['db' => 'mariadb']);
+    $vol = $man([$box('db', 'mongo:7', [['/var/lib/docker/volumes/m/_data', '/data/db', 'volume']])], ['db' => 'mongodb']);
+    $two = $man([$box('a', 'postgres:16', [['/mnt/user/appdata/im/a', '/var/lib/postgresql/data']]), $box('b', 'mongo:7', [['/mnt/user/other/b', '/data/db']])], ['a' => 'postgres', 'b' => 'mongodb']);
+    same('usb way dumps: the database\'s folder came with the app - its dumps are the spare (a folder in it, a share of its own, PGDATA below its bind, linuxserver\'s /config)',
+        [true, true, true, true], [$spare($pg, ['db.sql.gz'], ['appdata/im']), $spare($my, ['db.sql.gz'], ['appdata/im', 'dbs/my']), $spare($pgIn, ['db.sql.gz'], ['appdata/im']), $spare($ls, ['db.sql.gz'], ['appdata/mariadb'])]);
+    same('usb way dumps: it didn\'t come, something of it couldn\'t be read, a volume, one of two, a dump of nobody, no folder at all, one that came empty - «play them back» stays',
+        [false, false, false, false, false, false, false, false, false], [$spare($my, ['db.sql.gz'], ['appdata/im']), $spare($pg, ['db.sql.gz'], ['appdata/im'], ['appdata/im/pg/base/1']), $spare($pg, ['db.sql.gz'], ['appdata/im'], ['appdata/im']),
+            $spare($vol, ['db.sql.gz'], ['appdata/im']), $spare($two, ['a.sql.gz', 'b.sql.gz'], ['appdata/im']), $spare($pg, ['db.sql.gz', 'stray.sql.gz'], ['appdata/im']), $spare($pg, ['db.sql.gz'], []), $spare($pg, [], ['appdata/im']), $spare($pg, ['db.sql.gz'], ['appdata/im'], [], false)]);
+    $de = langFile(OFFICE_WEB . '/desks/restore/lang/de.json');
+    same('usb way dumps: … in words', ['Ihre Dumps ({n}: {names}) liegen im Ordner db des Pakets. Du brauchst sie nur, falls die Datenbank mit ihrem Ordner nicht startet.', true],
+        [$de['after.usb_start_dumps_spare'] ?? null, str_contains((string) ($de['sn.start_share_dumps_spare'] ?? ''), 'nur, falls die Datenbank mit ihrem Ordner nicht startet')]);
+}

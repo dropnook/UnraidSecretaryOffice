@@ -4328,7 +4328,7 @@ function foundText(params) {
     return m ? T('found.vm', { name: m[1], how: T('found.' + FOUND[m[2]]) }) : x;
   };
   const found = [...list('apps').map(app), ...list('vms').map(vm), ...list('refused').map(refused)].join(', ');
-  return T('sn.start_share_found', { found }) + (dumps ? ' ' + T('sn.start_share_dumps') : '');
+  return T('sn.start_share_found', { found }) + (dumps ? ' ' + T(params.dumps_spare ? 'sn.start_share_dumps_spare' : 'sn.start_share_dumps') : '');
 }
 
 /** A VM defined from another server's copy, fitted to this host (1.60.1): what was changed, one line each (sa.<code>) */

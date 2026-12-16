@@ -3196,6 +3196,52 @@ function rsLogin(array $d): array
  */
 function rsDbFolder(string $c, array &$ctx): array
 {
+/**
+ * Are an app's dumps only the spare — every database of them keeps its data in a folder that came back with the app, whole?
+ * Then «play them once the app runs» would put older data over the newer folder (2026-12-16, a trial): they are for a
+ * database that doesn't start with its folder. $m: the package's manifest, $dumps: the dumps that lie there (file names),
+ * $parts: the folders that come (share/path), $missed: paths a backup couldn't read, $holds: does that folder (share/path)
+ * hold anything there (a dataset of its own inside a share can come as an empty folder). Anything not known for sure — a
+ * volume, an image whose data folder isn't known, a dump of no container of it — is no spare: the old word stays.
+ *
+ * @param list<string> $dumps
+ * @param list<string> $parts
+ * @param list<string> $missed
+ */
+function rsDumpsSpare(array $m, array $dumps, array $parts, array $missed, callable $holds): bool
+{
+    $pk = rsAppPackage($m, 'x', '/nonexistent');
+    $of = array_column($pk['dumps'], 'container', 'file');
+    $boxes = array_column($pk['containers'], null, 'name');
+    $envs = array_column(array_filter((array) ($m['containers'] ?? []), 'is_array'), 'inspect', 'name');
+    foreach ($dumps as $f) {
+        $c = $boxes[$of["db/$f"] ?? ''] ?? null;
+        if ($c === null) {
+            return false;
+        }
+        $data = match ($c['db']) {
+            'mariadb'  => str_contains($c['image'], 'linuxserver/') ? '/config/databases' : '/var/lib/mysql',
+            'postgres' => '/var/lib/postgresql/data',
+            'mongodb'  => '/data/db',
+            default    => '',
+        };
+        foreach ($c['db'] === 'postgres' ? (array) ($envs[$c['name']]['Config']['Env'] ?? []) : [] as $e) {
+            $data = is_string($e) && str_starts_with($e, 'PGDATA=/') ? rtrim(substr($e, 7), '/') : $data;
+        }
+        // the bind nearest to the data folder: that one holds it
+        $best = null;
+        foreach ($data === '' ? [] : $c['binds'] as $b) {
+            $dst = rtrim($b['dest'], '/');
+            $best = $dst !== '' && under($data, $dst) && ($best === null || strlen($dst) > strlen($best['dest'])) ? ['dest' => $dst] + $b : $best;
+        }
+        $rel = $best === null ? null : rsfDiskRel($best['source']);
+        if ($rel === null || !array_filter($parts, fn ($p) => under($rel, $p)) || array_filter($missed, fn ($p) => under($p, $rel) || under($rel, $p)) || !$holds($rel)) {
+            return false;
+        }
+    }
+    return $dumps !== [];
+}
+
     $inspect = houseInspect($c);
     if (!$inspect) {
         return ['why' => 'inspect'];

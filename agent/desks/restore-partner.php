@@ -2963,6 +2963,10 @@ function rsDoStartFrom(array &$j, int $i): array
         }
     }
     $vms = $refused = $apps = $notes = $stacks = [];
+    $spare = true;
+    // what came with the copy, as share/path: all of it, or the folders ticked
+    $top = $place ? (string) rsfDiskRel($base) : '';
+    $came = $top === '' ? [] : ($only === null ? [$top] : array_map(fn ($o) => "$top/$o", $only));
     foreach ($folders as $folder) {
         $m = $manifest($folder);
         if (!is_array($m)) {
@@ -2993,6 +2997,8 @@ function rsDoStartFrom(array &$j, int $i): array
             $apps[] = $r['name'] . ($r['templates'] ? ' (template put)' : ($r['skipped'] ? ' (template left as it is)' : ($r['stack'] ? ' (a Compose stack)' : ' (no template)')))
                 . ($r['dumps'] ? ' · dumps: ' . implode(', ', array_map('basename', $r['dumps'])) : '');
             $notes = array_merge($notes, $r['dumps']);
+            $spare = $spare && (!$r['dumps'] || rsDumpsSpare($m, array_map('basename', $r['dumps']), $came, [],
+                fn (string $rel): bool => is_dir($d = $base . substr($rel, strlen($top))) && array_diff(@scandir($d) ?: [], ['.', '..']) !== []));
         }
     }
     if (!$vms && !$refused && !$apps) {
@@ -3000,7 +3006,7 @@ function rsDoStartFrom(array &$j, int $i): array
     }
     $stackTrouble = array_filter($stacks, fn ($k) => in_array($k['state'], ['no_manager', 'no_manager_cli', 'exists'], true) || !empty($k['missing']));
     return ['state' => $refused || $stackTrouble ? 'warning' : 'ok', 'undo' => $undo, 'note' => 'start_share_found',
-            'params' => ['stacks' => $stacks, 'n_vms' => count($vms), 'vms' => $vms ?: ['–'], 'refused' => $refused ?: ['–'], 'n_apps' => count($apps), 'apps' => $apps ?: ['–'], 'dumps' => $notes, 'path' => $base]];
+            'params' => ['stacks' => $stacks, 'n_vms' => count($vms), 'vms' => $vms ?: ['–'], 'refused' => $refused ?: ['–'], 'n_apps' => count($apps), 'apps' => $apps ?: ['–'], 'dumps' => $notes, 'dumps_spare' => $notes && $spare, 'path' => $base]];
 }
 
 // ===================================================================== a pulled share swapped in (the restore matrix's gap 6)

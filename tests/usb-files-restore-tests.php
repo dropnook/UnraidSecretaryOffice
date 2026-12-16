@@ -1466,9 +1466,12 @@ function testUsbFilesStart(): void
     $put("$pkg/vms/odd/odd.xml", $odd);
     $put('appdata/web/config.txt', 'web config');
     $tpl = '<?xml version="1.0"?><Container version="2"><Name>web</Name><Repository>x/web</Repository>'
+    $put('appdata/web/pg/PG_VERSION', '16');
         . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/fastpool/appdata/web</Config>'
         . '<Config Name="media" Target="/media" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/media-uso-f5</Config></Container>';
-    $put("$pkg/apps/web/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => 'template', 'containers' => [], 'files' => []]));
+    $put("$pkg/apps/web/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => 'template',
+        'containers' => [['name' => 'web-db', 'image' => 'postgres:16', 'inspect' => ['Mounts' => [['Type' => 'bind', 'Source' => '/mnt/fastpool/appdata/web/pg', 'Destination' => '/var/lib/postgresql/data', 'RW' => true]]]]],
+        'dumps' => [['container' => 'web-db', 'type' => 'postgres']], 'files' => [['path' => 'db/postgres_web.sql.gz', 'what' => 'dump', 'container' => 'web-db', 'bytes' => 4]]]));
     $put("$pkg/apps/web/my-web.xml", $tpl);
     $put("$pkg/apps/web/db/postgres_web.sql.gz", 'dump');
     $put('appdata/stk/data.txt', 'stack data');
@@ -1578,10 +1581,10 @@ function testUsbFilesStart(): void
         // ---- an app's template with a pool that isn't here and a share that isn't either
         $p = $plan('Apps/web', $s1, '20261215-104000');
         $folder = "$restore-start-20261215-104000/web";
-        same('usb files start: a template - the pool that isn\'t here fitted to the share, the share that isn\'t here named, its dump named, nothing blocks',
-            [[], ['files_open', 'copy', 'copy', 'files_start', 'files_close'], [['/mnt/fastpool/appdata', '/mnt/user/appdata']], ['/mnt/user/media-uso-f5'], true],
+        same('usb files start: a template - the pool that isn\'t here fitted to the share, the share that isn\'t here named, its dump named as the spare (the database\'s folder comes), then only ⟦Add Container⟧; nothing blocks',
+            [[], ['files_open', 'copy', 'copy', 'files_start', 'files_close'], [['/mnt/fastpool/appdata', '/mnt/user/appdata']], ['/mnt/user/media-uso-f5'], ['after.usb_start_dumps_spare', 'after.usb_start_app']],
             [$p['blockers'], array_column($p['steps'], 'do'), $p['options']['templates'][0]['mapped'] ?? null, $p['options']['templates'][0]['missing'] ?? null,
-             in_array('after.usb_start_dumps', $keys($p['after']), true)], json_encode($p));
+             array_slice($keys($p['after']), 0, 2)], json_encode($p));
         $j = ufRun($p, '20261215-104000-f502');
         $t = (string) @file_get_contents("$tpls/my-web.xml");
         same('usb files start: … the job - its folder in place, the fitted template in Unraid\'s templates, the original beside it in the package; a warning for the share that is missing',

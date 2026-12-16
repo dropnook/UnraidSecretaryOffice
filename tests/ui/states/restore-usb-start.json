@@ -389,7 +389,7 @@
   ],
   "after": [
    {
-    "key": "after.usb_start_dumps",
+    "key": "after.usb_start_dumps_spare",
     "params": {
      "n": 1,
      "names": "postgres_web.sql.gz"
@@ -852,7 +852,7 @@
   ],
   "after": [
    {
-    "key": "after.usb_start_app",
+    "key": "after.usb_start_stack_later",
     "params": {
      "name": "stk"
     }
@@ -1091,7 +1091,7 @@
   "downtime": 0,
   "after": [
    {
-    "key": "after.usb_start_app",
+    "key": "after.usb_start_stack_later",
     "params": {
      "name": "stk"
     }
@@ -1144,7 +1144,7 @@
   "starts": [],
   "after": [
    {
-    "key": "after.usb_start_app",
+    "key": "after.usb_start_stack_later",
     "params": {
      "name": "stk"
     }

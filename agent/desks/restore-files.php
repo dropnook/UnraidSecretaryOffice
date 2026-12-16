@@ -1688,7 +1688,7 @@ function rsfPlanStart(array $r, string $stamp): array
     $pkgPart = $pkgParts[0];
     // a folder that lies in another of its folders comes with that one
     $copy = array_values(array_filter($parts, fn ($x) => !array_filter($parts, fn ($y) => $y !== $x && under($x, $y))));
-    $read = rsfRead($top, fn (): array => rsfStartLook($top, $pkgPart, $copy, $kind));
+    $read = rsfRead($top, fn (): array => rsfStartLook($top, $pkgPart, $copy, $kind, array_column($rec['missed'], 'path')));
     if ($read['package'] === null) {
         $plan['blockers'][] = ['key' => 'restore_files_start_no_package', 'params' => ['name' => $pf, 'disk' => (string) $k['name']]];
         return $plan;
@@ -1758,7 +1758,7 @@ function rsfPlanStart(array $r, string $stamp): array
     }
     // 3./4. what it is set up from
     $start = ['do' => 'files_start', 'kind' => $kind, 'name' => $name, 'to' => $folder, 'libvirt' => rspLibvirt(), 'templates' => rspTemplates()];
-    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states) : rsfStartAppPlan($plan, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
+    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states) : rsfStartAppPlan($plan, $start, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
     $steps[] = $start;
     $plan['steps'] = $steps;
     $plan['target']['one'] = ['kind' => $kind, 'name' => $name, 'to' => $dests[0] ?? $folder];
@@ -1785,12 +1785,13 @@ function rsfPlanStart(array $r, string $stamp): array
  * package's manifest (exactly a plain file, its kind), an app's templates, a stack's compose files, its dumps, a VM's XML -
  * each a plain file of at most 1 MiB (the XML 4 MiB), never through a link -, and per folder whether it is a real folder
  * there and how much it holds. `package` null: not a package of this kind. `link`: the first link in the package (its part's path), `sizes`: each
- * disk file's size there (what must arrive).
+ * disk file's size there (what must arrive). `package.spare`: its dumps are only the spare (rsDumpsSpare()).
  *
  * @param list<string> $parts
+ * @param list<string> $missed what the backup couldn't read of it
  * @return array{package: ?array, parts: array<string, array{dir: bool, bytes: ?int}>, files: array<string, bool>, sizes: array<string, ?int>, link: ?string}
  */
-function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind): array
+function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind, array $missed = []): array
 {
     $out = ['package' => null, 'parts' => [], 'files' => [], 'sizes' => [], 'link' => null];
     $st = @lstat($top);
@@ -1832,7 +1833,8 @@ function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind):
     }
     $xmlName = rsStr($m['xml'] ?? '');
     $xml = $kind === 'vm' && $xmlName !== '' && !str_contains($xmlName, '/') ? $file($xmlName, 4 << 20) : null;
-    $out['package'] = ['manifest' => $m, 'templates' => $templates, 'compose' => $compose, 'dumps' => $dumps, 'xml' => $xml, 'bytes' => 0];
+    $out['package'] = ['manifest' => $m, 'templates' => $templates, 'compose' => $compose, 'dumps' => $dumps, 'xml' => $xml, 'bytes' => 0,
+        'spare' => $kind === 'app' && rsDumpsSpare($m, $dumps, $parts, $missed, fn (string $rel): bool => $real("$top/$rel") && array_diff(@scandir("$top/$rel") ?: [], ['.', '..']) !== [])];
     $link = rspHasLink($pkg);
     $out['link'] = $link === null ? null : $pkgPart . substr($link, strlen($pkg));
     // a VM's disks: which of the files its XML names lie in the state (a plain file, no link on the way)
@@ -1974,7 +1976,7 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
  *
  * @param list<string> $dests where its folders go, as /mnt/user/<share>/… (what a template or compose file names)
  */
-function rsfStartAppPlan(array &$plan, array $read, array $dests, array $ctx): void
+function rsfStartAppPlan(array &$plan, array &$start, array $read, array $dests, array $ctx): void
 {
     $pk = $read['package'];
     $name = (string) $plan['target']['name'];
@@ -2022,9 +2024,12 @@ function rsfStartAppPlan(array &$plan, array $read, array $dests, array $ctx): v
         }
     }
     if ($pk['dumps']) {
-        $plan['after'][] = ['key' => 'after.usb_start_dumps', 'params' => ['n' => count($pk['dumps']), 'names' => rsNamesSome($pk['dumps'])]];
+        $start['dumps_spare'] = $pk['spare'];
+        $plan['after'][] = ['key' => $start['dumps_spare'] ? 'after.usb_start_dumps_spare' : 'after.usb_start_dumps', 'params' => ['n' => count($pk['dumps']), 'names' => rsNamesSome($pk['dumps'])]];
     }
-    $plan['after'][] = ['key' => 'after.usb_start_app', 'params' => ['name' => $name]];
+    // how it gets into Docker: its own way only (both stood there for every app)
+    $plan['after'][] = ['key' => ($m['type'] ?? '') === 'compose' ? (rspComposeHere() ? 'after.usb_start_stack' : 'after.usb_start_stack_later')
+        : ($pk['templates'] ? 'after.usb_start_app' : 'after.usb_start_bare'), 'params' => ['name' => $name]];
 }
 
 /**
@@ -2236,7 +2241,7 @@ function rsfDoStart(array &$j, int $i): array
     $trouble = array_filter($stacks, fn ($k) => in_array($k['state'], ['no_manager', 'no_manager_cli', 'exists'], true) || !empty($k['missing']))
         || $fit['missing'] || $fitC['missing'] || $r['skipped'];
     return ['state' => $trouble ? 'warning' : 'ok', 'undo' => $undo, 'note' => 'start_share_found',
-            'params' => ['stacks' => $stacks, 'n_vms' => 0, 'vms' => ['–'], 'refused' => ['–'], 'n_apps' => 1, 'apps' => [$app], 'dumps' => $r['dumps'], 'path' => $folder,
+            'params' => ['stacks' => $stacks, 'n_vms' => 0, 'vms' => ['–'], 'refused' => ['–'], 'n_apps' => 1, 'apps' => [$app], 'dumps' => $r['dumps'], 'dumps_spare' => !empty($s['dumps_spare']), 'path' => $folder,
                          'fitted' => array_values(array_unique([...$fit['mapped'], ...$fitC['mapped']], SORT_REGULAR)),
                          'missing' => array_values(array_unique([...$fit['missing'], ...$fitC['missing']]))]];
 }
