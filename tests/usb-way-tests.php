@@ -250,3 +250,59 @@ function testUsbWayDumps(): void
     same('usb way dumps: … in words', ['Ihre Dumps ({n}: {names}) liegen im Ordner db des Pakets. Du brauchst sie nur, falls die Datenbank mit ihrem Ordner nicht startet.', true],
         [$de['after.usb_start_dumps_spare'] ?? null, str_contains((string) ($de['sn.start_share_dumps_spare'] ?? ''), 'nur, falls die Datenbank mit ihrem Ordner nicht startet')]);
 }
+
+/** Point 8 and 9: the small ones - the fetched place's server by name, its flash archive, where a share without a settings file lies, what a put back leaves */
+function testUsbWaySmall(): void
+{
+    require_once OFFICE_DIR . '/src/api.php';
+    $tmp = hardeningTmp('usbwaysmall');
+    $base = '/mnt/user/UnraidSecretaryOffice/restore/' . UF_ID . '-place-20261216-100000/backup';
+    $place = fn (string $server): array => ['place' => ['share' => 'UnraidSecretaryOffice', 'base' => $base, 'asleep' => false, 'found' => true, 'from' => 'settings', 'snaps' => 0,
+        'target' => ['id' => 'ro-' . UF_ID, 'name' => 'USO-7e57', 'from' => 'files@62d5d7d0a1b2c3d4', 'server' => $server, 'time' => 5, 'top' => dirname($base)]]];
+    $plan = ['kind' => 'files', 'blockers' => [], 'steps' => [], 'aside' => [], 'stops' => [], 'after' => [], 'notes' => [['key' => 'note.files_place', 'params' => ['path' => '/mnt/user/Fotos', 'primary' => 'array']]]];
+    $cases = ['named' => newServerState($place('Tower') + ['flash' => ['path' => "$base/flash/flash.tar.gz", 'time' => 5, 'bytes' => 9], 'plan' => $plan]),
+              'older' => newServerState($place('') + ['server' => ['set' => ['host' => 'OldBox', 'kopia' => false, 'place' => '', 'shares' => [], 'vm_kopia' => [], 'vm_partner' => []]]]),
+              'pool'  => newServerState(['plan' => ['notes' => [['key' => 'note.files_place', 'params' => ['path' => '/mnt/user/Fotos', 'primary' => 'tank']]]] + $plan])];
+    $r = newServerNode($tmp, ['states' => $cases], 'de');
+    if ($r !== null) {
+        $bar = fn (string $c): string => implode(' ', $r['states'][$c]['notices']);
+        same('usb way small: the fetched place - whose it was by the server\'s name, never «files@62d5…» (one fetched before: the name in its own settings)', [true, true, false],
+            [str_contains($bar('named'), 'Tower'), str_contains($bar('older'), 'OldBox'), str_contains($bar('named') . $bar('older'), 'files@')], $bar('named') . $bar('older'));
+        same('usb way small: … the tile knows the flash archive in it', [false, true], [str_contains((string) $r['states']['named']['tiles']['flash'], 'kein'), $r['states']['named']['tiles']['flash'] !== $r['states']['older']['tiles']['flash']], json_encode($r['states']['named']['tiles'], JSON_UNESCAPED_UNICODE));
+        same('usb way small: where Unraid places it - «aufs Array», a pool by its name', [true, false, true],
+            [str_contains($v = implode(' ', $r['states']['named']['plan']['view'] ?? []), 'aufs Array.'), str_contains($v, 'auf array'), str_contains(implode(' ', $r['states']['pool']['plan']['view'] ?? []), 'auf tank.')], $v);
+    }
+
+    // … and hands it out, from exactly there
+    $root = "$tmp/user";
+    $at = "$root/UnraidSecretaryOffice/restore/" . UF_ID . '-place-20261216-100000/backup';
+    mkdir("$at/flash", 0700, true);
+    file_put_contents("$at/flash/flash.tar.gz", 'x');
+    mkdir("$root/UnraidSecretaryOffice/restore/files/backup/flash", 0700, true);
+    file_put_contents("$root/UnraidSecretaryOffice/restore/files/backup/flash/flash.tar.gz", 'x');
+    $get = function (string $base, array $target = ['id' => 'x']) use ($root, $tmp): ?string {
+        $st = ['flash' => ['path' => "$base/flash/flash.tar.gz"], 'place' => ['base' => $base, 'from' => 'settings'] + ($target ? ['target' => $target] : [])];
+        return apiFlashFile($st, apiFlashShare($st, "$tmp/none.ini"), $root);
+    };
+    same('usb way small: the flash archive of a place fetched from a disk can be downloaded', realpath("$at/flash/flash.tar.gz"), $get($at));
+    $other = "$root/UnraidSecretaryOffice/restore/b1b2c3d4-place-20261216-100000";
+    symlink(dirname($at), $other);
+    same('usb way small: … no other folder, none without the place\'s word, none behind a link, none by «..»', [null, null, null, null],
+        [$get("$root/UnraidSecretaryOffice/restore/files/backup"), $get($at, []), $get("$other/backup"), $get(dirname($at) . '/../' . basename(dirname($at)) . '/backup')]);
+
+    // a share without a settings file on the flash: where shares.ini says it lies
+    $ctx = ['cfg' => ['Büro' => [], 'Set' => ['shareUseCache' => 'no']], 'shares_ini' => ['Büro' => ['useCache' => 'only', 'cachePool' => 'tank', 'floor' => '1000', 'exclusive' => 'yes'], 'Set' => ['useCache' => 'only', 'cachePool' => 'tank']],
+            'disks' => ['tank' => ['name' => 'tank', 'fsFree' => '5000'], 'disk1' => ['name' => 'disk1', 'fsFree' => '70000']], 'asleep' => [], 'mnt' => "$tmp/mnt", 'user' => "$tmp/user", 'fs' => [], 'now' => [], 'settings' => []];
+    $sp = fn (string $s): array => array_slice(array_values(rsShareSpace($s, $ctx)), 0, 3);
+    same('usb way small: the room for a share made by hand - on its pool, less its floor, not the array\'s; a settings file that is there counts first',
+        [['tank', null, 4000 * 1024], ['array', null, 70000 * 1024]], [$sp('Büro'), $sp('Set')]);
+
+    $words = [];
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $l) {
+        $w = langFile(OFFICE_WEB . "/desks/restore/lang/$l.json");
+        $never = ['de' => '/nie geschrieben|wird nichts darauf geschrieben|Auf der Disk ändert sich nichts/', 'en' => '/nothing is (ever )?written|Nothing on the disk changes/', 'it' => '/non si scrive mai|si scrive nulla|Sul disco non cambia/',
+                  'fr' => "/jamais écrit|rien n'y est écrit|Rien ne change sur le disque/", 'es' => '/nunca se escribe|no se escribe nada|En el disco no cambia/'][$l];
+        $words[$l] = array_values(array_filter(['uf.connect_text', 'uf.readonly_hint', 'tg.readonly_hint', 'move.s7_files_adopt'], fn ($k) => (bool) preg_match($never, (string) ($w[$k] ?? ''))));
+    }
+    same('usb way small: connecting may finish the disk\'s own journal - no text claims that nothing is written to it', array_fill_keys(['de', 'en', 'it', 'fr', 'es'], []), $words);
+}

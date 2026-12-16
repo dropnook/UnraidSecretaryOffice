@@ -748,11 +748,12 @@ function apiFlashPlaceShare(string $file): string
 
 /**
  * The share apiFlashDownload() checks the archive's path against: the settings' — no settings.ini at all and Mr. Restori's
- * state found the packages in the office's own share (a new server, `place.from` packages): exactly that share, no other.
+ * state found the packages in the office's own share (a new server, `place.from` packages, or a place fetched into it from a
+ * backup disk): exactly that share, no other.
  */
 function apiFlashShare(?array $restore, string $file): string
 {
-    return !file_exists($file) && ($restore['place']['from'] ?? null) === 'packages' ? 'UnraidSecretaryOffice' : apiFlashPlaceShare($file);
+    return !file_exists($file) && (($restore['place']['from'] ?? null) === 'packages' || isset($restore['place']['target'])) ? 'UnraidSecretaryOffice' : apiFlashPlaceShare($file);
 }
 
 /**
@@ -760,7 +761,8 @@ function apiFlashShare(?array $restore, string $file): string
  * Restori's state names (`flash.path`), and only when it is exactly <the backup place>/flash/flash.tar.gz — the place
  * from the engine's settings (apiFlashShare(); the office's share: …/backup, any other: …/unraid-backup, as backupDumpsPath()) —, a
  * regular file, no link, and resolved (realpath) exactly there: no link on the way out of the place, nothing else of the
- * host. $root for the tests.
+ * host. Or the place he fetched from a backup disk onto a new server (2026-12-16: his tile said «no archive here»):
+ * exactly <the office's share>/restore/<id>-place-<time>[/<part>]/(backup|unraid-backup), none of it a link. $root for the tests.
  */
 function apiFlashFile(?array $restore, string $share, string $root = '/mnt/user'): ?string
 {
@@ -769,6 +771,18 @@ function apiFlashFile(?array $restore, string $share, string $root = '/mnt/user'
         return null;
     }
     $place = "$root/$share/" . ($share === 'UnraidSecretaryOffice' ? 'backup' : 'unraid-backup');
+    $base = $restore['place']['base'] ?? null;
+    if (isset($restore['place']['target']) && is_string($base) && preg_match('#^' . preg_quote("$root/UnraidSecretaryOffice", '#')
+            . '(/restore)(/[0-9a-f]{8}-place-[0-9A-Za-z_-]{1,40})(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?/(backup|unraid-backup)$#D', $base, $m)) {
+        $at = "$root/UnraidSecretaryOffice";
+        foreach (array_filter([$m[1], $m[2], $m[3], "/$m[4]"]) as $part) {
+            $at .= $part;
+            if (is_link($at)) {
+                return null;
+            }
+        }
+        $place = $base;
+    }
     if ($path !== "$place/flash/flash.tar.gz") {
         return null;
     }

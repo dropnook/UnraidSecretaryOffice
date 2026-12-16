@@ -1448,7 +1448,7 @@ function rsfPlanPlace(array $r, string $stamp): array
     }
     [$suspect, $doubt] = rsfListFlags($k, (string) $unit['dir'], $state);
     $time = $rec['source_time'] ?: $rec['finished'];
-    $plan['target'] += ['from' => 'files@' . $k['server_id'], 'time' => $time];
+    $plan['target'] += ['from' => 'files@' . $k['server_id'], 'server' => $k['ro'] ? (string) (rsfConnections()[$k['tid']]['server_name'] ?? '') : hostname(), 'time' => $time];
     $plan['moment'] = ['id' => "usb:$key:s:$state", 'name' => $state, 'time' => $time, 'ours' => false, 'kopia' => true, 'aside' => null, 'partner' => null,
                        'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $unit['dir'], 'state' => $state, 'seq' => $rec['seq']], 'parts' => []];
     array_push($plan['notes'], ...rsfRecordNotes($rec, (string) $k['name'], fn (string $p): bool => true, $suspect, $doubt));

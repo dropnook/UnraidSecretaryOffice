@@ -1198,6 +1198,7 @@ function testUsbFilesRestorePlace(): void
         $j = ufRun($p, '20261214-181000-f412');
         $log = (string) @file_get_contents(rsDir($j['id']) . '/log.txt');
         $got = rsTargetPlaces()[0] ?? [];
+        same('usb files place: … whose it was, by the server\'s name', [true, $got['server'] ?? null], [($got['server'] ?? '') !== '', rsfConnections()[substr($key, 3)]['server_name'] ?? null], json_encode($got));
         same('usb files place: the job - copied and noted: his backup place from this disk, read as another server\'s word',
             [['ok', 'ok', 'ok', 'ok'], "$host/" . BACKUP_DESK_DIR, $key, 'files@' . $old, '{"run":"20261210-0300"}', true],
             [array_column($j['steps'], 'state'), $got['path'] ?? null, $got['target'] ?? null, $got['from'] ?? null, @file_get_contents("$host/" . BACKUP_DESK_DIR . '/server/run.json'), rsForeignPath("$host/" . BACKUP_DESK_DIR . '/apps/notes/manifest.json')], $log . json_encode($j['steps']));
@@ -1465,8 +1466,8 @@ function testUsbFilesStart(): void
     $put("$pkg/vms/odd/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'vm', 'name' => 'odd', 'xml' => 'odd.xml', 'files' => [['path' => 'odd.xml', 'what' => 'xml']]]));
     $put("$pkg/vms/odd/odd.xml", $odd);
     $put('appdata/web/config.txt', 'web config');
-    $tpl = '<?xml version="1.0"?><Container version="2"><Name>web</Name><Repository>x/web</Repository>'
     $put('appdata/web/pg/PG_VERSION', '16');
+    $tpl = '<?xml version="1.0"?><Container version="2"><Name>web</Name><Repository>x/web</Repository>'
         . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/fastpool/appdata/web</Config>'
         . '<Config Name="media" Target="/media" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/media-uso-f5</Config></Container>';
     $put("$pkg/apps/web/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => 'template',

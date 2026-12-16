@@ -250,7 +250,7 @@ on it, they belong in your password manager. This is the same way with example v
      `/unraid-backup` instead of the first `/backup`. The last part stays.
    From a backup disk (USB) you install the office first (step 4), and Kopia too if the disk is encrypted (the Consultant's
    template maps the disks' folder). Plug the disk in, then Mr. Restori's *USB disks* → *Look for backup disks* →
-   *Connect for restore…*, for an encrypted one with the password from its recovery sheet. The disk is only read. *Fetch
+   *Connect for restore…*, for an encrypted one with the password from its recovery sheet. Nothing about your files on it changes. *Fetch
    the backup place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
    separate step for when this server shall write to the disk from now on.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.

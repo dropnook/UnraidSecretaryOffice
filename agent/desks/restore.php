@@ -485,11 +485,19 @@ function rsShareNow(string $share, array &$ctx): array
 /**
  * Where Unraid puts something new in a share, and how much room is there: its primary storage, then the
  * secondary one (an exclusive share: its pool only) — the free space emhttp keeps per pool and disk
- * (disks.ini, no disk touched), less the share's minimum free space. Bytes, null when not known.
+ * (disks.ini, no disk touched), less the share's minimum free space. Bytes, null when not known. A share without a
+ * settings file on the flash (a folder made by hand, as for a name ⟦Add Share⟧ refuses): where shares.ini says it lies -
+ * else the plan spoke of the array while the share was on a pool (2026-12-16).
  */
 function rsShareSpace(string $share, array &$ctx): array
 {
-    $set = rsShareSettings(rsShareCfg($share, $ctx), $ctx);
+    $cfg = rsShareCfg($share, $ctx);
+    foreach ($cfg ? [] : (array) ($ctx['shares_ini'][$share] ?? []) as $k => $v) {
+        if (in_array($k, ['useCache', 'cachePool', 'cachePool2', 'floor', 'include', 'exclude'], true)) {
+            $cfg['share' . ucfirst($k)] = $v;
+        }
+    }
+    $set = rsShareSettings($cfg, $ctx);
     $now = rsShareNow($share, $ctx);
     $free = fn (string $name): ?int => ($d = rsShareFrees($name, $set, $ctx)) ? array_sum($d) : null;
     $secondary = $now['exclusive'] ? null : $set['secondary'];
@@ -1222,7 +1230,7 @@ function rsPlacePulled(array $out): array
     $fetched = rsTargetPlaces()[0] ?? null;
     if ($fetched !== null && ($pulled === null || $fetched['time'] >= $pulled['time'])) {
         return ['share' => $out['share'], 'base' => $fetched['path'], 'asleep' => false, 'found' => true, 'places' => [],
-                'target' => ['id' => $fetched['target'], 'name' => $fetched['name'], 'from' => $fetched['from'], 'time' => $fetched['time'], 'top' => $fetched['top']],
+                'target' => ['id' => $fetched['target'], 'name' => $fetched['name'], 'from' => $fetched['from'], 'server' => $fetched['server'], 'time' => $fetched['time'], 'top' => $fetched['top']],
                 'safety' => rsData() . '/safety', 'from' => $out['from'] ?? 'settings'];
     }
     if ($pulled === null) {
@@ -3189,14 +3197,6 @@ function rsLogin(array $d): array
 }
 
 /**
- * The host folder a Postgres container keeps its cluster in — the bind that holds PGDATA — as it lies
- * on its pool or disk, for the fresh way: ['path', 'source', 'base', 'dataset' (its own dataset, or null)],
- * or ['why' => inspect|inside|volume|share|asleep|spread|missing|inner|mountpoint] when there is none to
- * put aside.
- */
-function rsDbFolder(string $c, array &$ctx): array
-{
-/**
  * Are an app's dumps only the spare — every database of them keeps its data in a folder that came back with the app, whole?
  * Then «play them once the app runs» would put older data over the newer folder (2026-12-16, a trial): they are for a
  * database that doesn't start with its folder. $m: the package's manifest, $dumps: the dumps that lie there (file names),
@@ -3242,6 +3242,14 @@ function rsDumpsSpare(array $m, array $dumps, array $parts, array $missed, calla
     return $dumps !== [];
 }
 
+/**
+ * The host folder a Postgres container keeps its cluster in — the bind that holds PGDATA — as it lies
+ * on its pool or disk, for the fresh way: ['path', 'source', 'base', 'dataset' (its own dataset, or null)],
+ * or ['why' => inspect|inside|volume|share|asleep|spread|missing|inner|mountpoint] when there is none to
+ * put aside.
+ */
+function rsDbFolder(string $c, array &$ctx): array
+{
     $inspect = houseInspect($c);
     if (!$inspect) {
         return ['why' => 'inspect'];
@@ -4706,6 +4714,11 @@ function rsPlanPutback(array $r, string $stamp): array
         $plan['steps'] ?: [['do' => '']]))));
     $plan['downtime'] = $plan['stops'] ? (int) ($orig['downtime'] ?? 30) : 0;
     $plan['method'] = $orig['method'] ?? null;
+    // what goes aside in a share stays there (nothing is ever deleted): said, or nobody knows what those folders are
+    $stay = array_values(array_filter(array_column($plan['aside'], 'to'), fn ($p) => !under((string) $p, '/etc') && str_contains(basename((string) $p), '.putback-')));
+    if ($stay) {
+        $plan['after'][] = ['key' => 'after.putback_stays', 'params' => ['name' => basename($stay[0]), 'n' => count($stay)]];
+    }
     if (!$plan['steps']) {
         $plan['blockers'][] = ['key' => 'restore_putback_not', 'params' => []];
     }

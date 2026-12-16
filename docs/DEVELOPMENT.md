@@ -1358,7 +1358,8 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   = one warning. Partner look from his tick, never a page request. **The flash archive's «Download…»** (`restore.flash_download`)
   is the one exception to «the web side never touches the host»: read-only, one file — `src/api.php`
   `apiFlashFile()` hands out only the path his state names when it is exactly `<backup place>/flash/flash.tar.gz` of the
-  engine's settings, a regular file, no link on the way, resolved inside the place; a POST like every request, streamed as
+  engine's settings (or of the place fetched from a backup disk into the office's share, 2.0.0), a regular file, no link on
+  the way, resolved inside the place; a POST like every request, streamed as
   it is (no gzip, no copy), never through the mailbox; the dialog says first that it holds the licence key and the password
   hashes. Single files of the flash are never restored — download and copy by hand (`testFlashDownload`). «Kept for
   <partner>» names the apps and VMs inside each copy: read by his look job once per moment (`rspKeptPeek()`), never in a
@@ -1940,7 +1941,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   while a target was held would have kept the hold for its whole life. A row's
   `reading` (held open here, or the running restore's steps name it) is the page's «being read» chip; Mr. Backupsy's
   page showing it too is piece 4's. **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
-  only (`/dev/disk/by-label/USO-xxxx` → `by-uuid`, USB by sysfs) — the state scan and `rsFit()` never run `lsblk`;
+  only (`/dev/disk/by-label/USO-xxxx` → `by-uuid`, USB by sysfs) — the state scan and `rsFit()` never run `lsblk`; the labels
+  of those not known here yet are the state's `targets.plugged` (`targetPluggedLabels()`);
   `targetLookDisks()` runs on the three clicks alone (look, connect, take over). **A restore that is stopped** (S2):
   `docker exec` hands no signal on, so `rsDoKopia()` ends the Kopia process inside the container before the target is
   let go (`targetKopiaEnd()`: host pids from `docker top` by `--config-file=` and the restore's own folder; INT, TERM
@@ -1953,7 +1955,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   and the flash are staged only, a share or an own source maps to a live path only from a root of one level, a share
   with a leading dot never. **The new-server
   path:** connect → «Fetch the backup place…» (the tagged source restored to `<restore folder>/<id>-place-<time>`) →
-  the job notes it in `targets.json` (`places`: `{top, target, name, from, time, fetched}`, `rstPlaceNote()` — never
+  the job notes it in `targets.json` (`places`: `{top, target, name, from, server, time, fetched}`, `rstPlaceNote()` — never
   derived from the journal list, which shows the newest `RS_KEEP` only; review S3) → `rsTargetPlaces()` makes it his
   backup place, the folder looked at each time (a place that lies there in parts, `uso-layout: split`, only when exactly
   one part holds the packages — the plan says so, `after.kopia_place_split`) (`rsPlacePulled()`'s second provider;
@@ -2026,8 +2028,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
   (`rsfPlanPick()`). **The backup place** (kind `usb_place`, `rsfPlanPlace()`): the place's share as it lay in a state,
   one ordinary copy into `<office's share>/restore/<id>-place-<time>`, then `files_place` notes it like a place fetched
-  from a Kopia target (`rstPlaceNote()`, `from` = `files@<server id>`) — `rsTargetPlaces()` makes it his backup place
-  where this server has none; the flash's archive lies in it as a file (the «Download…» stays the local place's).
+  from a Kopia target (`rstPlaceNote()`, `from` = `files@<server id>`, `server` = its name, what the page says: `placeFrom()`) —
+  `rsTargetPlaces()` makes it his backup place where this server has none; the flash's archive in it counts (`flashMode()`)
+  and can be downloaded (`apiFlashFile()`, only below `<office's share>/restore/<id>-place-<time>`).
   **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
   the folder goes on and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
   that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`; the last 16), `beside`: a folder of its own (a
@@ -2035,6 +2038,20 @@ The same thing has the same word on every desk and text; grammar follows the wor
   old one never this server's and from then on reached by hand only. targets.ini first (its bytes kept for the way
   back), then the marker; nothing copied, nothing deleted; his read-only connection goes. The move page names a found
   and a connected disk in step 3 (connect, fetch the place) and the take-over in step 7 (`filesMoveLines()`).
+  **The way back on another server** (a whole trial, 2026-12-16; tests/usb-way-tests.php). A disk plugged in that isn't connected
+  is the first notice, in the bubble and on the tile `usb`, by its label alone (nothing is mounted for it), and then nothing says «no
+  packages»; connected, the same places say whose it is and how much is on it (`list.kinds`). `rsfMark()` adds to the state per share
+  and per app's or VM's folder what connected disks hold of it (`usb`: n, newest, disks, present; a folder of an app's own unit
+  only where the unit's record names it): the row's button. A share that isn't here: never a button, «create it first», and for a
+  name ⟦Add Share⟧ refuses the command (`shareCommand()`; the office still never makes a share). **He comes alone** where a backup
+  disk is the reason (`rsFit()`: `backup_disk` and `nothing` → `alone`), no setup asked of Mr. Backupsy. **The VM service off** blocks
+  a VM's plan with that sentence alone, before the disk is opened (`rsfPlanStart()`); Docker off doesn't: folders and template
+  land whole. **The move by such a disk** (`byDisk` in `moveSection()`: one connected and no place yet, or the place fetched from
+  one): its way only, Kopia and the partner behind `move.s3_elsewhere`, no word of Kopia from step 4 on. **Dumps** are «play them
+  back» only where the database's own folder didn't come whole (`rsDumpsSpare()`: the bind that holds its data folder, by image and
+  PGDATA; anything unknown: no spare), in the plan, the result and a partner's copy. **Mounted `ro` without `norecovery`** (a disk
+  pulled out while written must be readable): XFS may finish its journal, so no text claims that nothing is written — the files on
+  it don't change; the look does mount `norecovery`.
   **Mr. Backupsy's page** shows of such a target what the engine notes (`backupTargetFiles()`): the unit whose newest state
   lies furthest back (`oldest_copy`, `oldest_unit`), and per unit the last run held for the user's word its «That's
   intended…» with the engine's key (`empty:<folder>` for `empty`/`gone`, `base:<disk>` for `disk_missing`;

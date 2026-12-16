@@ -75,7 +75,7 @@ function rstRead(): array
         if (is_array($pl) && is_string($pl['top'] ?? null) && rsCleanPath($pl['top']) && preg_match('#/[0-9a-f]{8}-place-[0-9A-Za-z_-]{1,40}$#D', $pl['top'])
             && is_string($pl['target'] ?? null) && preg_match('/^(ro-)?[0-9a-f]{8}$/D', $pl['target'])
             && is_string($pl['from'] ?? null) && preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/D', $pl['from'])) {
-            $out['places'][] = ['top' => $pl['top'], 'target' => $pl['target'], 'name' => $text($pl['name'] ?? null), 'from' => $pl['from'],
+            $out['places'][] = ['top' => $pl['top'], 'target' => $pl['target'], 'name' => $text($pl['name'] ?? null), 'from' => $pl['from'], 'server' => $text($pl['server'] ?? null),
                                 'time' => (int) ($pl['time'] ?? 0), 'fetched' => (int) ($pl['fetched'] ?? 0)];
         }
     }
@@ -709,7 +709,7 @@ function rstPlaceNote(array $j, array $s): void
 {
     $t = (array) ($j['target'] ?? []);
     $place = ['top' => (string) ($s['host'] ?? ''), 'target' => (string) ($t['target'] ?? ''), 'name' => (string) ($t['target_name'] ?? ''), 'from' => (string) ($t['from'] ?? ''),
-              'time' => (int) ($t['time'] ?? 0), 'fetched' => time()];
+              'server' => (string) ($t['server'] ?? ''), 'time' => (int) ($t['time'] ?? 0), 'fetched' => time()];
     rstChange(function (array &$st) use ($place): void {
         $st['places'] = array_slice(array_values(array_filter($st['places'], fn ($p) => $p['top'] !== $place['top'] && is_dir($p['top']))), -20);
         $st['places'][] = $place;
@@ -723,7 +723,7 @@ function rstPlaceNote(array $j, array $s): void
  * <top>/<part>/…: taken when exactly ONE part holds the packages, never guessed among several.
  * rspPlaceSnaps()'s shape, newest moment first; `top` is the fetched folder.
  *
- * @return list<array{target: string, name: string, from: string, time: int, path: string, top: string}>
+ * @return list<array{target: string, name: string, from: string, server: string, time: int, path: string, top: string}>
  */
 function rsTargetPlaces(): array
 {
@@ -754,7 +754,7 @@ function rsTargetPlaces(): array
             $base = count($parts) === 1 ? $parts[0] : null;
         }
         if ($base !== null) {
-            $out[] = ['target' => $p['target'], 'name' => $p['name'] !== '' ? $p['name'] : $p['target'], 'from' => $p['from'], 'time' => $p['time'], 'path' => $base, 'top' => $top];
+            $out[] = ['target' => $p['target'], 'name' => $p['name'] !== '' ? $p['name'] : $p['target'], 'from' => $p['from'], 'server' => $p['server'], 'time' => $p['time'], 'path' => $base, 'top' => $top];
         }
     }
     usort($out, fn ($a, $b) => $b['time'] <=> $a['time']);

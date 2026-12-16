@@ -495,6 +495,9 @@ function runCardShort(run) {
   return card;
 }
 
+/** Whose backup place was fetched: the server's name (a disk of plain files), else what Kopia calls its maker (root@tower) */
+const placeFrom = (t) => t.server || (/^files@/.test(t.from) ? ((state.server || {}).set || {}).host || '?' : t.from);
+
 function notices() {
   const out = [];
   const callout = (text, warn) => out.push(el('p', 'callout' + (warn ? ' warn' : ''), text));
@@ -539,7 +542,7 @@ function notices() {
     out.push(p);
   }
   if (e.found && state.place.base && state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true);
-  if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: state.place.target.from, when: date(state.place.target.time), path: state.place.base }), false);
+  if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: placeFrom(state.place.target), when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
@@ -1467,11 +1470,11 @@ function needLine(n) {
 
 /** The names Unraid 7.4's ⟦Add Share⟧ takes (ShareEdit.page); an old share, or one made by hand, can have another */
 const unraidTakes = (name) => /^[A-Za-z][A-Za-z0-9._-]*$/.test(name) && !name.endsWith('.');
+/** … and which Mr. Restori takes for a share at all (the agent's RS_SHARE_NAME) */
+const restoriTakes = (name) => /^[\p{L}\p{N}_ .-]{1,64}$/u.test(name);
 
 /**
  * The command that makes a share Unraid's own form refuses: a folder at the top of the pool the share lay on - where this
-/** … and which Mr. Restori takes for a share at all (the agent's RS_SHARE_NAME) */
-const restoriTakes = (name) => /^[\p{L}\p{N}_ .-]{1,64}$/u.test(name);
  * server has that one, else its first pool, else its first disk -, with the mode and owner Unraid gives a new share (a
  * plain mkdir as root would leave a share only root writes to). The user's command: the office never makes a share
  */
@@ -2866,8 +2869,8 @@ function keptMoments(p, u) {
 
 // ------------------------------------------------------------------ the flash (2026-10-25: a user couldn't find its archive)
 /** How Mr. Backupsy keeps the flash: tar (an archive in the backup place), snapshot (a boot pool's snapshots), off */
-// (found without a setup, on a new server: the archive that lies there, whatever the mode was)
-const flashMode = () => (state.flash && (state.place || {}).from === 'packages' ? 'tar' : (state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
+// (found without a setup, on a new server: the archive that lies there - also in a place fetched from a disk or a partner -, whatever the mode was)
+const flashMode = () => (state.flash && neverSet() ? 'tar' : (state.flash_backup || {}).mode || (state.engine || {}).flash || 'off');
 
 /**
  * «The flash»: the newest archive — when, how big, where it lives (here, offsite with the place's share, at a partner in the
@@ -2910,7 +2913,9 @@ function flashSection() {
   const right = el('div', 'rs-right');
   const b = button(T('flash.download'), 'small', () => flashDownload(f));
   b.dataset.own = '1';
-  right.appendChild(b);
+  // handed out is only what lies in the office's own share (src/api.php apiFlashFile()): elsewhere its path above is the way
+  const p = state.place || {};
+  if (!p.partner && (!p.target || String(f.path).startsWith('/mnt/user/UnraidSecretaryOffice/restore/'))) right.appendChild(b);
   r.appendChild(right);
   box.appendChild(r);
   s.appendChild(box);
@@ -3320,6 +3325,7 @@ function nice(params) {
     else if (['need', 'free', 'bytes'].includes(k) && typeof v === 'number') out[k] = fmt.size(v);
     else if (['when', 'time'].includes(k) && typeof v === 'number') out[k] = fmt.date(v);
     else if (k === 'why') out[k] = T('why.' + v);
+    else if (['primary', 'secondary'].includes(k) && v === 'array') out[k] = T('needs.array');
     else out[k] = typeof v === 'string' ? snapAt(v) : v;
   });
   return out;
@@ -3397,7 +3403,9 @@ function previewView(p, sizes) {
   // what nobody must decide on (F6, «Set up here…» from a USB disk: five paragraphs before the steps) folded, warnings never
   const detail = (p.notes || []).filter((n) => !n.warn && DETAIL_NOTES.has(n.key));
   const folded = detail.length > 1 ? detail : [];
-  const note = (n) => el('p', n.warn ? 'callout warn' : n.key.startsWith('note.method_') ? 'callout' : 'role', T(n.key, nice(n.params)));
+  // «on {primary}» with «array» in it was no sentence («auf array»)
+  const noteKey = (n) => (n.key === 'note.files_place' && (n.params || {}).primary === 'array' ? 'note.files_place_array' : n.key);
+  const note = (n) => el('p', n.warn ? 'callout warn' : n.key.startsWith('note.method_') ? 'callout' : 'role', T(noteKey(n), nice(n.params)));
   (p.notes || []).filter((n) => !folded.includes(n)).forEach((n) => box.appendChild(note(n)));
   if (folded.length) {
     const det = keepFold(el('details', 'rs-pv-more'), 'pv-more');
