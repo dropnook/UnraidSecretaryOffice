@@ -2264,7 +2264,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     the same) whose `server_id` is ours or in the marker's `heir_of`; else it is `unclear`: never a base, never offered, never deleted.
     **Order is `seq`, never the name** (a night with a wrong clock). `.uso/neu.json`: `{v, phase: clone|copy, base, run, seq, started, copy_from, checkpoint, clean, tries, server_id}`.
   * **On the server, `state/target-<id>/`** (0600, written beside and renamed): `states.json` = what is on the disk, for the pages while it lies in a drawer: `{v: 1, id, fs_uuid, folder, server_id,
-    run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), newest, confirmed,
+    run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), former: null | the name its states carry when ALL of them carry another one than the app or VM backed up into this folder now (2.99.2), newest, confirmed,
     missed: [the newest state's, as above], hidden: [the newest state's], parts: [the newest state's] (2.97), unclear: [names], unfinished: null | {since, tries}, last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)} — of the last run that REACHED the unit (`last.run`, not the file's `run`: that one may have ended before its turn, left its pool asleep or only deleted something); null for a unit no longer backed up,
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
     `session.json {v, fs_uuid, run, open, unclean: [runs], disks: {<disk_id>: {run, open, unclean, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
@@ -2335,7 +2335,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     and `targetAdopt()` refuse mode files today (they are Kopia's) — the files provider is its own door, `nosymfollow` is no substitute for
     checking each path (a link is still a link to `readlink` and `lstat`).
   * **The setup (F6, `agent/desks/backup-target-files.php`, `testUsbFilesDesk`):** a target's row of the desk's state has `files` =
-    `{keep, size, free, time, units: [{dir, current, states, newest, missed, live, last, suspect}], held, forget}` — from what the engine
+    `{keep, size, free, time, units: [{dir, current, former, states, newest, missed, live, last, suspect}], held, forget}` — from what the engine
     noted under `data/backup/state/target-<id>/`, the disk itself is never touched for it. Actions: `target_keep {id, days, weeks, months}`
     (the section's `keep`, nothing else of it), `target_confirm {id, unit, from, seq}` («That's right»: one question for all open
     losses of the unit — `suspect` = the oldest one's and the newest one's number, the last state before the oldest one against the newest state; either number another

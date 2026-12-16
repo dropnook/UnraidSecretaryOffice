@@ -3096,6 +3096,18 @@ async function usbFilesSetup(browser) {
       const asked = await page.waitForFunction(() => /are deleted/.test(document.body.innerText), null, { timeout: 12000 }).then(() => true, () => false);
       res.tested++;
       if (!asked) fail(`${at}: the end of the deleting is not said`);
+      // a renamed VM: its earlier name's states, named as such
+      h.setPost('backup.target_forget_job', () => ({ ok: true, job: { unit: 'VMs/Win_11', state: 'done', why: null, started: now, finished: now + 3 } }));
+      await open();
+      const row = await page.evaluate(() => (document.querySelector('#sso-desk .bk-target') || {}).innerText || '');
+      await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk .bk-target button')].filter((x) => /^Delete states/.test(x.textContent)).pop(); if (b) b.click(); });
+      const rq = await waitDlg(/earlier states of VM Win 11\?[\s\S]*5 earlier states of VM Win 11 /);
+      await page.click('#sso-dialog-foot button:has-text("Delete states")');
+      await page.waitForTimeout(400);
+      const rd = posted('backup.target_forget').pop() || {};
+      const gone = await page.waitForFunction(() => /states of VM Win 11 are deleted/.test(document.body.innerText), null, { timeout: 12000 }).then(() => true, () => false);
+      res.tested++;
+      if (!/5 earlier states of VM Win 11 still lie in the folder of VM Win_11/.test(row) || !rq || rd.unit !== 'VMs/Win_11' || Number(rd.states) !== 5 || !gone) fail(`${at}: a renamed VM's earlier states (${rq}, ${JSON.stringify(rd)}, ${gone}, ${row.slice(-500)})`);
       // not plugged in: nothing to press
       h.setState('backup', { ...base, targets: [bt(files, false)] });
       await open();

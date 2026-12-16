@@ -23,9 +23,12 @@ function backupTargetKeepNow(array $t): array
  * `held` - units the last run that reached them left without a new state for a reason the user can answer with «That's
  * intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys for that answer (`empty:<folder>`,
  * `base:<disk or pool>`)}; `keep` - [days, weeks, months]; `size`, `free`, `time` - the disk as the last step left it;
- * `units` - each unit on it (at most 500): {dir, current: still backed up, states: how many complete ones, newest: its
- * newest state's time, missed, live: marks of that one, last: {code, value} - why the last run made no new state, or null,
- * suspect: {seq, half, files, bytes} - a loss nobody has confirmed (half: more than half of the files or the bytes), or null};
+ * `units` - each unit on it (at most 500): {dir, current: still backed up, former: the app's or VM's name its states carry when
+ * that isn't the one backed up into this folder now (a VM renamed; the engine's word), or null, states: how many complete
+ * ones, newest: its newest state's time, missed, live: marks of that one, last: {code, value} - why the last run made no new
+ * state, or null, suspect: {from, seq, half, back, files, bytes} - the losses nobody has confirmed, as one question: from and seq
+ * the oldest one's and the newest one's number, files and bytes [the last state before the oldest one, the newest state]; half:
+ * less than half is left, back: nothing is missing any more; or null};
  * `forget` - the states of a unit being deleted, or the last time: {unit, state, why, finished}.
  */
 function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): array
@@ -72,9 +75,6 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
     return $out;
 }
 
-/** An unencrypted target of targets.ini a request names, whole - with its keys */
-function backupTargetFilesOf(array $r, array $ctx): array
-{
 /**
  * The open losses of a unit as the one question «that's right» answers (it confirms all of them): the last state before the
  * oldest one against the newest state - never the newest loss's own numbers alone, which say nothing of an older one.
@@ -98,6 +98,9 @@ function backupTargetLoss(array $states, array $open): array
             'back' => $open[0]['seq'] !== $new['seq'] && $files !== null && $bytes !== null && !$less($files, 1) && !$less($bytes, 1), 'files' => $files, 'bytes' => $bytes];
 }
 
+/** An unencrypted target of targets.ini a request names, whole - with its keys */
+function backupTargetFilesOf(array $r, array $ctx): array
+{
     $id = textField($r, 'id');
     if (!preg_match(TARGET_ID_RE, $id)) {
         throw new Problem('bad_request');
@@ -143,25 +146,25 @@ function backupTargetConfirm(array $r): array
     [$id, $t] = backupTargetFilesOf($r, $ctx);
     $unit = textField($r, 'unit');
     $seq = optInt($r, 'seq', null, 1) ?? throw new Problem('bad_request');
+    $from = optInt($r, 'from', null, 1) ?? throw new Problem('bad_request');
     $row = array_values(array_filter(backupTargetFiles($id, $t, null, $ctx)['units'], fn ($u) => $u['dir'] === $unit))[0] ?? null;
     if (($row['suspect']['seq'] ?? null) !== $seq || $row['suspect']['from'] !== $from) {
         throw new Problem('target_stale');
-    $from = optInt($r, 'from', null, 1) ?? throw new Problem('bad_request');
     }
     backupTargetConfirmWrite($id, [$unit => $seq] + backupTargetConfirmed($id, $ctx), $ctx);
     logLine("Mr. Backup: target $id - the user confirmed the loss in $unit (state number $from" . ($from === $seq ? '' : " to $seq") . '): its older states go with the retention again');
     return ['ok' => true, 'targets' => backupTargetsAnew($ctx)];
 }
 
-/** forget.json: the states of a unit being deleted, or how that ended - «running» with nobody holding the engine's lock ended without a word */
-function backupTargetForgetNow(string $id, array $ctx = []): ?array
-{
 /** confirm.json written anew: unit => number (none: an empty object, as the engine reads it) */
 function backupTargetConfirmWrite(string $id, array $units, array $ctx): void
 {
     writeAtomic(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/confirm.json", jsonEncode(['v' => 1, 'units' => (object) $units]), 0600, 0, 0);
 }
 
+/** forget.json: the states of a unit being deleted, or how that ended - «running» with nobody holding the engine's lock ended without a word */
+function backupTargetForgetNow(string $id, array $ctx = []): ?array
+{
     $j = backupTargetNote($id, 'forget.json', $ctx);
     if ($j === null || ($j['id'] ?? null) !== $id || !in_array($j['state'] ?? null, ['running', 'done', 'failed'], true) || !backupTargetUnitOk($j['unit'] ?? null)) {
         return null;
@@ -173,8 +176,10 @@ function backupTargetConfirmWrite(string $id, array $units, array $ctx): void
 
 /**
  * backup.target_forget {id, unit, states} - every state of a unit nobody backs up any more deleted from the disk, on the
- * user's word for exactly that unit with that many states. The engine does it (backup.sh --target-forget, through atd, behind
- * its lock) and refuses a unit that is still backed up; state/target-<id>/forget.json says how it stands.
+ * user's word for exactly that unit with that many states - or those of a renamed app or VM in the folder of the one backed up
+ * now (`former`). The engine does it (backup.sh --target-forget, through atd, behind its lock) and refuses a unit that is
+ * still backed up and another number of states; state/target-<id>/forget.json says how it stands. A «that's right» of the unit
+ * goes first: its numbers begin at 1 again with the next first state, and a loss there would count as confirmed.
  */
 function backupTargetForget(array $r): array
 {
@@ -183,7 +188,7 @@ function backupTargetForget(array $r): array
     $unit = textField($r, 'unit');
     $n = optInt($r, 'states', null, 1);
     $row = array_values(array_filter(backupTargetFiles($id, $t, null, $ctx)['units'], fn ($u) => $u['dir'] === $unit))[0] ?? null;
-    if ($row === null || $row['current'] || $row['states'] !== $n) {
+    if ($row === null || ($row['current'] && $row['former'] === null) || $row['states'] !== $n) {
         throw new Problem('target_stale');
     }
     if (targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) === null) {

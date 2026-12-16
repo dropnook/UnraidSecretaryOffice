@@ -1609,6 +1609,171 @@ function testUsbWriteTimes(): void
     $w->close('usb write: times');
 }
 
+/**
+ * The office's word and the engine's deed together (review F6): what the page shows of states.json, what the agent makes of the
+ * user's click, and the engine on the real disk with exactly those arguments - «that's right» and «Delete states…».
+ */
+function testUsbWriteOffice(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb office: not run here ($no)", true);
+        return;
+    }
+    $keep = array_intersect_key($GLOBALS, array_flip(['formatCtx', 'formatDir', 'backupReady', 'backupLaunchTest']));
+    $ran = [];
+    $open = function (UsbWrite $w) use (&$ran): void {
+        $t = $w->t;
+        $GLOBALS['formatCtx'] = ['lsblk_file' => "$t/none", 'disks_ini' => "$t/none", 'devs_ini' => "$t/none", 'dev_root' => '/dev', 'dev_disk' => $t, 'uuid_dir' => "$t/by-uuid", 'sys_block' => "$t/sys",
+                                 'mounts' => "$t/mounts", 'swaps' => "$t/none", 'var_ini' => "$t/none", 'root' => "$t/root", 'state' => "$t/data/state", 'bin' => "$t/bin", 'targets_file' => "$t/data/targets.ini", 'markers' => []];
+        $GLOBALS['formatDir'] = "$t/journal";
+        $GLOBALS['backupReady'] = fn (): string => '/engine';
+        $GLOBALS['backupLaunchTest'] = function (array $a) use (&$ran): void { $ran = $a; };
+        file_put_contents("$t/mounts", '');
+        $ran = [];
+    };
+    $units = fn (UsbWrite $w): array => array_column(backupTargetFiles(UsbWrite::ID, backupReadTargets("{$w->t}/data/targets.ini")[UsbWrite::ID], null, $GLOBALS['formatCtx'])['units'], null, 'dir');
+    $ask = function (string $fn, array $r): string {
+        try {
+            $fn($r + ['id' => UsbWrite::ID]);
+            return 'ok';
+        } catch (Problem $e) {
+            return $e->key;
+        }
+    };
+    // the engine with exactly what the agent handed over
+    $engine = function (UsbWrite $w, string $live, array $more = []) use (&$ran): string {
+        $o = [];
+        foreach ($ran as $a) {
+            !preg_match('/^--(unit|states)=(.*)$/sD', $a, $m) || $o[strtoupper($m[1])] = $m[2];
+        }
+        return preg_match('/forget rc.*/', $w->night('', $more + ['MODE' => 'forget', 'FOLDER' => ''] + $o, $live)['out'], $m) ? $m[0] : '?';
+    };
+    try {
+        // a name that isn't ASCII, and another unit called like what escapeshellarg left of it
+        $sh = fn (string $m) => "[share \"Fotos\"]\nmode = kopia\n[share \"Büro\"]\nmode = $m\n[share \"Bro\"]\nmode = $m\n";
+        $w = new UsbWrite('office', 400, ['keep' => '60 0 0'], $sh('kopia'));
+        foreach (['Fotos', 'Büro', 'Bro'] as $x) {
+            $w->src('for i in 1 2 3; do echo $i >$i; done', "maple/$x");
+        }
+        for ($i = 0; $i < 3; $i++) {
+            $w->night('', [], 'Fotos|maple|single Büro|maple|single Bro|maple|single');
+        }
+        $w->settings($sh('snapshot'));
+        $w->night('', [], 'Fotos|maple|single');
+        $open($w);
+        $left = fn (string $u): int => count(preg_grep('/^\d/', $w->unit($u)['states']) ?: []);
+        same('usb office: «Delete states» of Büro is handed over whole, with the number the user saw', ['ok', ['/engine/backup.sh', '--target-forget=' . UsbWrite::ID, '--unit=Shares/Büro', '--states=3']],
+            [$ask('backupTargetForget', ['unit' => 'Shares/Büro', 'states' => 3]), $ran], $w->log);
+        // meanwhile one of them went: the engine counts for itself
+        $gone = $w->unit('Shares/Büro')['states'][0];
+        $w->disk("rm -rf 'Test/Shares/Büro/$gone' 'Test/Shares/Büro/.uso/$gone.json'");
+        $s = $w->sums();
+        $out = $engine($w, 'Fotos|maple|single');
+        same('usb office: ... another number of states on the disk than the user saw - the engine deletes nothing, and the page has the number that is there',
+            ['forget rc=1 why=states n=0 left=0', 2], [$out, $units($w)['Shares/Büro']['states'] ?? null], $w->log);
+        $w->same('usb office: ... nothing is touched', $s);
+        same('usb office: ... asked again with that number: Büro is gone, Bro as it was', ['ok', 'forget rc=0 why= n=2 left=0', 0, 3],
+            [$ask('backupTargetForget', ['unit' => 'Shares/Büro', 'states' => 2]), $engine($w, 'Fotos|maple|single'), $left('Shares/Büro'), $left('Shares/Bro')], $w->log);
+        $w->close('usb office: names');
+
+        // two losses nobody confirmed: one question, from the last state before the older one to the newest state
+        $w = new UsbWrite('office2', 500, ['keep' => '2 0 0']);
+        $w->src('mkdir -p a b; for i in $(seq 1 6000); do echo $i >a/$i; done');
+        $w->night();
+        $good = $w->night()['state'];
+        $w->src('rm -rf a; mkdir a; for i in $(seq 1 10); do echo $i >a/$i; done');
+        $w->night();
+        $w->src('for i in $(seq 1 2500); do echo $i >b/$i; done');
+        $w->night();
+        $open($w);
+        $one = $units($w)['Shares/Fotos']['suspect'] ?? null;
+        $w->src('rm b/*; for i in $(seq 1 5); do echo $i >b/$i; done');
+        $w->night();
+        $u = $units($w)['Shares/Fotos']['suspect'] ?? null;
+        same('usb office: one loss, later some files more - before it 6000, now 2510', [3, 3, true, false, [6000, 2510]], [$one['from'] ?? null, $one['seq'] ?? null, $one['half'] ?? null, $one['back'] ?? null, $one['files'] ?? null], json_encode($one));
+        same('usb office: a second loss on top - both numbers, 6000 files before the older one and 15 now', [3, 5, true, false, [6000, 15]], [$u['from'] ?? null, $u['seq'] ?? null, $u['half'] ?? null, $u['back'] ?? null, $u['files'] ?? null], json_encode($u));
+        same('usb office: «that\'s right» to what the page showed before the second one, to the second one alone, without the first one\'s number: refused, nothing noted',
+            ['target_stale', 'target_stale', 'bad_request', []], [$ask('backupTargetConfirm', ['unit' => 'Shares/Fotos', 'from' => 3, 'seq' => 3]), $ask('backupTargetConfirm', ['unit' => 'Shares/Fotos', 'from' => 5, 'seq' => 5]),
+                $ask('backupTargetConfirm', ['unit' => 'Shares/Fotos', 'seq' => 5]), $w->json('confirm.json')]);
+        $w->night();
+        check('usb office: ... so the last whole state is still there', in_array($good, $w->unit('Shares/Fotos')['states'], true), $w->log);
+        $w->src('for i in $(seq 1 6100); do echo $i >a/$i; done');
+        $w->night();
+        same('usb office: the files are back, the question stays - and says so', [false, true, [6000, 6105]], (fn ($x) => [$x['half'] ?? null, $x['back'] ?? null, $x['files'] ?? null])($units($w)['Shares/Fotos']['suspect'] ?? []));
+        same('usb office: «that\'s right» to both - noted', ['ok', ['Shares/Fotos' => 5], null], [$ask('backupTargetConfirm', ['unit' => 'Shares/Fotos', 'from' => 3, 'seq' => 5]), $w->json('confirm.json')['units'] ?? null, $units($w)['Shares/Fotos']['suspect'] ?? null]);
+        $w->close('usb office: two losses');
+
+        // the word about a loss goes with the states it was about
+        $sh = fn (string $m) => "[share \"Fotos\"]\nmode = kopia\n[share \"Alt\"]\nmode = $m\n";
+        $w = new UsbWrite('office3', 500, ['keep' => '2 0 0'], $sh('kopia'));
+        $fill = 'mkdir -p a b; for i in $(seq 1 1500); do echo $i >a/$i; done; for i in $(seq 1 1500); do echo $i >b/$i; done';
+        $w->src('echo x >x');
+        $w->src($fill, 'maple/Alt');
+        $all = 'Fotos|maple|single Alt|maple|single';
+        for ($i = 0; $i < 3; $i++) {
+            $w->night('', [], $all);
+        }
+        $w->src('rm -rf b; rm a/1*', 'maple/Alt');
+        $w->night('', [], $all);
+        $open($w);
+        $l = $units($w)['Shares/Alt']['suspect'] ?? [];
+        $ask('backupTargetConfirm', ['unit' => 'Shares/Alt', 'from' => $l['from'] ?? 0, 'seq' => $l['seq'] ?? 0]);
+        $noted = $w->json('confirm.json')['units'] ?? null;
+        $w->settings($sh('snapshot'));
+        $w->night('', [], 'Fotos|maple|single');
+        $said = $ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]);
+        same('usb office: a confirmed loss, later the unit\'s states are deleted: the word goes first', [['Shares/Alt' => 4], 'ok', []], [$noted, $said, $w->json('confirm.json')['units'] ?? null]);
+        $out = $engine($w, 'Fotos|maple|single');
+        $w->settings($sh('kopia'));
+        $w->src($fill, 'maple/Alt');
+        $w->night('', [], $all);
+        $good = $w->night('', [], $all)['state'];
+        $w->src('rm -rf b; rm a/1*', 'maple/Alt');
+        $r = $w->night('', [], $all);
+        $l = $units($w)['Shares/Alt']['suspect'] ?? null;
+        for ($i = 0; $i < 3; $i++) {
+            $w->night('', [], $all);
+        }
+        same('usb office: ... backed up again, a new loss: said, asked about, the last whole state stays', [1, ['target_files_suspect'], [3, 3], true],
+            [preg_match('/rc=0 why= /', $out), $r['codes'], [$l['from'] ?? null, $l['seq'] ?? null], in_array($good, $w->unit('Shares/Alt')['states'], true)], $w->log);
+        $w->close('usb office: a word that goes');
+
+        // renamed, the same folder: the earlier name's states can go - and only those
+        $set = fn (string $vm, string $app) => "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"$vm\"]\nkopia = yes\nfolder = domains/win\n[app \"$app\"]\nkopia = yes\nfolder = appdata/db\n";
+        $w = new UsbWrite('office4', 400, [], $set('Win 11', 'my db'));
+        $w->src('mkdir win; head -c 300000 /dev/urandom >win/vdisk1.img', 'maple/domains');
+        $w->src('mkdir db; echo 1 >db/x', 'maple/appdata');
+        $w->src('mkdir -p backup/vms/Win_11 backup/apps/my_db; echo "{}" >backup/vms/Win_11/manifest.json; echo "{}" >backup/apps/my_db/manifest.json', 'maple/UnraidSecretaryOffice');
+        $all = 'UnraidSecretaryOffice|maple|single domains|maple|single appdata|maple|single';
+        $w->night('', [], $all);
+        $open($w);
+        $names = fn () => array_map(fn ($x) => [$x['former'], $x['last']['code'] ?? null], array_intersect_key($units($w), ['VMs/Win_11' => 1, 'Apps/my_db' => 1]));
+        $s = $w->sums();
+        same('usb office: a VM and an app under their own names - nothing to delete, asked all the same: refused by the agent and by the engine',
+            [['Apps/my_db' => [null, null], 'VMs/Win_11' => [null, null]], 'target_stale', 1],
+            [(function (array $x) { ksort($x); return $x; })($names()), $ask('backupTargetForget', ['unit' => 'VMs/Win_11', 'states' => 1]),
+             preg_match('/why=still_backed_up n=0/', $w->night('', ['MODE' => 'forget', 'UNIT' => 'VMs/Win_11', 'FOLDER' => '', 'STATES' => '1'], $all)['out'])], $w->log);
+        $w->same('usb office: ... own names', $s);
+        $w->settings($set('Win_11', 'my_db'));
+        $r = $w->night('', [], $all);
+        same('usb office: both renamed, the same folders: held, and the page knows whose states lie there', [['target_files_held', 'target_files_held'], ['Apps/my_db' => ['my db', 'other_name'], 'VMs/Win_11' => ['Win 11', 'other_name']]],
+            [$r['codes'], (function (array $x) { ksort($x); return $x; })($names())], $w->log);
+        same('usb office: ... the earlier VM\'s states deleted on the user\'s word; the app\'s stay', ['ok', 'forget rc=0 why= n=1 left=0', 0, 1, false],
+            [$ask('backupTargetForget', ['unit' => 'VMs/Win_11', 'states' => 1]), $engine($w, $all), count(preg_grep('/^\d/', $w->unit('VMs/Win_11')['states']) ?: []), count($w->unit('Apps/my_db')['states']), isset($units($w)['VMs/Win_11'])], $w->log);
+        $w->night('', [], $all);
+        same('usb office: ... and the next backup has a state under the new name; a second word is refused', ['Win_11', null, 'target_stale'],
+            [$w->record('VMs/Win_11', $w->unit('VMs/Win_11')['states'][0] ?? '')['unit']['name'] ?? null, $units($w)['VMs/Win_11']['former'] ?? null, $ask('backupTargetForget', ['unit' => 'VMs/Win_11', 'states' => 1])], $w->log);
+        $w->close('usb office: renamed');
+    } finally {
+        foreach (['formatCtx', 'formatDir', 'backupReady', 'backupLaunchTest'] as $k) {
+            unset($GLOBALS[$k]);
+            if (isset($keep[$k])) {
+                $GLOBALS[$k] = $keep[$k];
+            }
+        }
+    }
+}
+
 /** What the user lets go: a unit no longer backed up, another server's folder; cut off in the middle; never one still backed up */
 function testUsbWriteForget(): void
 {

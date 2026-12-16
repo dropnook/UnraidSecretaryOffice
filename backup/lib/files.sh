@@ -2553,6 +2553,13 @@ files_whole() {
     return 0
 }
 files_unit_dir() { case "$1" in share) printf 'Shares/%s\n' "$2" ;; app) printf 'Apps/%s\n' "$3" ;; vm) printf 'VMs/%s\n' "$3" ;; flash) printf 'Flash\n' ;; esac; }
+# files_names -> lines «folder<TAB>name»: what the apps and VMs backed up now are called (a share is its folder's name, the flash has none)
+files_names() { local t n f; while IFS='|' read -r t n f; do [[ -z "$f" ]] || printf '%s\t%s\n' "$(files_unit_dir "$t" "$n" "$f")" "$n"; done < <(kopia_items); }
+# former: the name in a unit's states when ALL of them carry another one than the app or VM that is backed up into this folder now (a VM
+# «Win 11» renamed to «Win_11», files_unit's other_name): it gets no new state while they are there. null: none, or the folder's own
+# shellcheck disable=SC2016   # jq's
+UB_FILES_FORMER='def former($names): .dir as $d | [$names | split("\n")[] | split("\t") | select(.[0] == $d) | .[1]] as $n | [.states[].unit.name] as $had
+    | if ($n | length) == 1 and ($had | length) > 0 and all($had[]; . != $n[0]) then $had[0] else null end; '
 files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk that nobody copies any more
     jq -r --arg c "$(files_configured)" '($c | split("\n")) as $c | [.[] | select((.states | length) > 0) | .dir | select(. as $d | any($c[]; . == $d) | not)] | join(", ")' "$FL_TMP/units.json" 2>/dev/null
 }
@@ -2561,7 +2568,7 @@ files_old_units() { # -> «Shares/Alt, Apps/weg»: units with states on the disk
 # state/target-<id>/states.json {v: 1, id, fs_uuid, folder, server_id, run, time, size, free, keep, units: [...], odd, others: [folders of other servers], oldest: {unit, time},
 # left: [units the user left out altogether, also one without a state: nobody waits for a copy of it, so it is never the oldest] (2.97),
 # started: when the run that wrote it began (2.98)};
-# a unit: dir, kind, name, place, current (still backed up), newest, confirmed, states (newest first: state, seq, run, finished,
+# a unit: dir, kind, name, place, current (still backed up), former (files_former), newest, confirmed, states (newest first: state, seq, run, finished,
 # source_time, files, bytes, missed (number), vanished, live, suspect, open, frozen, doubt), missed and (2.97) parts (the newest state's, in full),
 # unclear (dated folders without a valid record: never used, offered or deleted), unfinished {since, tries}, last {run, result: ok|held|failed|left_out, code, value}:
 # what became of it in the last run that reached it (its «run») - one that ended before its turn (the disk full or pulled), left its pool asleep or only
@@ -2589,13 +2596,13 @@ files_states_write() {
     [[ -s "$FL_TMP/others" ]] && others="$(jq -nRc '[inputs | select(length > 0)]' "$FL_TMP/others")"
     if jq -c --arg id "$FL_ID" --arg uuid "${TGT[$FL_ID|fs_uuid]:-}" --arg folder "${TGT[$FL_ID|folder]:-}" --arg server "$FL_SERVER" --arg run "$TS" --argjson time "$(date +%s)" \
             --argjson size "$FL_SIZE" --argjson free "$FL_AVAIL" --arg keep "${TGT[$FL_ID|keep]:-$UB_TGT_KEEP}" --arg conf "$(files_configured)" \
-            --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson started "${STARTED_AT:-0}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" '
+            --argjson said "${said:-{\}}" --argjson was "${was:-{\}}" --argjson started "${STARTED_AT:-0}" --argjson odd "$(cat "$FL_TMP/odd" 2>/dev/null || echo 0)" --argjson others "$others" --arg names "$(files_names)" "$UB_FILES_FORMER"'
         ($conf | split("\n")) as $c
         | [$c[] | select(length > 0) | . as $d | select(($said[$d] // $was[$d] // {} | .result) == "left_out")] as $left
         | . as $u | ([($c - $left)[] | select(length > 0) | . as $d | {unit: $d, time: ([$u[] | select(.dir == $d) | .states[0].source_time // 0][0] // 0)}] | sort_by(.time, .unit) | .[0]) as $oldest
         | {v: 1, id: $id, fs_uuid: $uuid, folder: $folder, server_id: $server, run: $run, started: $started, time: $time, size: $size, free: $free, keep: $keep, odd: $odd, others: $others, oldest: $oldest, left: $left,
-           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), parts: (.states[0].parts // []), unclear,
-               unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: ($said[$d] // (if any($c[]; . == $d) then $was[$d] else null end)),
+           units: [.[] | .dir as $d | {dir, kind, name, place, current: any($c[]; . == $d), former: former($names), newest, confirmed, missed: (.states[0].missed // []), hidden: (.states[0].hidden // []), parts: (.states[0].parts // []), unclear,
+               unfinished: (if .neu == null then null else {since: .neu.started, tries: .neu.tries} end), last: ($said[$d] // (if any($c[]; . == $d) and ($was[$d].code == "other_name" and (.states | length) == 0 | not) then $was[$d] else null end)),
                states: [.states[] | {state, seq, run, finished, source_time, files, bytes, missed: (.missed | length), hidden: (.hidden // [] | length), vanished, live, suspect, open, frozen, doubt}]}]}' \
             "$FL_TMP/units.json" >"$tmp" 2>>"${LOG_FILE:-/dev/null}" && [[ -s "$tmp" ]]; then
         chmod 600 "$tmp"; mv -fT -- "$tmp" "$d/states.json"
@@ -3105,7 +3112,9 @@ target_files_phase() {
 # --- A unit's states deleted: the user's word (backup.sh --target-forget) ------------------------------------------------------
 # target_forget <id> <unit dir, or "" with a folder: all of it> [<another server's folder> [<states>]] -> FG_WHY, FG_N (states deleted), FG_LEFT, FG_BEFORE,
 # FG_AFTER. For a unit nobody backs up any more, and for the folder a server left on a disk that was taken over. The same locks and
-# checks as a run, the same deleter as the retention. Asked for while the unit is still backed up: refused
+# checks as a run, the same deleter as the retention. Asked for while the unit is still backed up: refused - but for the states of an app or a VM
+# of another name in its folder (files_names). <states>: how many the user was shown and said yes to; not that many on the disk: nothing is
+# deleted (why `states`), and states.json says how many there are
 FG_WHY=""; FG_N=0; FG_LEFT=0; FG_BEFORE=0; FG_AFTER=0
 _fl_tidy() { # <server's folder> <unit> - nothing left in it: the empty folders go (rmdir only)
     [[ -d "$1/$2/.uso" && ! -L "$1/$2/.uso" ]] && { rm -f -- "$1/$2/.uso/neu.json" "$1/$2/.uso/neu.json.tmp"; rmdir -- "$1/$2/.uso" 2>/dev/null; }
@@ -3122,7 +3131,8 @@ target_forget() {
     [[ -n "$unit" || -n "$folder" ]] || { FG_WHY="unit"; return 1; }
     [[ -z "$unit" || ( "$unit" =~ ^((Shares|Apps|VMs)/[^/]+|Flash)$ && "$unit" != */. && "$unit" != */.. && "$unit" != *[[:cntrl:]]* ) ]] || { FG_WHY="unit"; return 1; }
     if [[ -z "$folder" ]]; then
-        while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || { FG_WHY="still_backed_up"; return 1; }; done <<<"$(files_configured)"
+        while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || now=1; done <<<"$(files_configured)"
+        [[ -z "$now" || "$unit" =~ ^(Apps|VMs)/ ]] || { FG_WHY="still_backed_up"; return 1; }
     fi
     TGT_OK[$id]="yes"; TGT_RESULT[$id]=""
     files_open "$id" || { FG_WHY="${TGT_OK[$id]}"; [[ "$FG_WHY" != "yes" ]] || FG_WHY="disk_error"; return 1; }
@@ -3131,9 +3141,14 @@ target_forget() {
         ids="$FL_IDS"; FL_ROOT="$FL_MP/$folder"; FL_IDS='["*"]'; FL_CONFIRM='{}'
         files_look || { FG_WHY="disk_error"; return 1; }
     fi
+    if [[ -n "$now" ]] && ! jq -e --arg u "$unit" --arg names "$(files_names)" "$UB_FILES_FORMER"'any(.[]; .dir == $u and former($names) != null)' "$FL_TMP/units.json" >/dev/null; then FG_WHY="still_backed_up"; return 1; fi
     FG_BEFORE="$FL_AVAIL"
     mapfile -t dirs < <(jq -r --arg u "$unit" '.[] | select($u == "" or .dir == $u) | .dir' "$FL_TMP/units.json")
     (( ${#dirs[@]} )) || { FG_WHY="unknown"; return 1; }
+    if [[ -n "$want" && "$(jq -r --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | .states | length] | add // 0' "$FL_TMP/units.json")" != "$want" ]]; then
+        [[ -n "$folder" ]] || files_states_write
+        FG_WHY="states"; return 1
+    fi
     for dir in "${dirs[@]}"; do
         while IFS= read -r st; do
             [[ -n "$st" && -z "$FL_GIVE" ]] || continue
@@ -3145,10 +3160,6 @@ target_forget() {
     done
     [[ -n "$FL_GIVE" ]] || files_sync
     if [[ -z "$FL_GIVE" ]] && files_look && files_free; then
-    if [[ -n "$want" && "$(jq -r --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | .states | length] | add // 0' "$FL_TMP/units.json")" != "$want" ]]; then
-        [[ -n "$folder" ]] || files_states_write
-        FG_WHY="states"; return 1
-    fi
         FG_LEFT="$(jq --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | (.states | length) + (.unclear | length)] | add // 0' "$FL_TMP/units.json")"; FG_AFTER="$FL_AVAIL"
     fi
     if [[ -n "$folder" && -z "$FL_GIVE" ]]; then         # the list for the pages is this server's own folder again

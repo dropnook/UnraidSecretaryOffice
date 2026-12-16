@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.1 - 2026-12-15
+# unraid-backup - backup.sh                       Version 2.99.2 - 2026-12-16
+#   2.99.2 Unencrypted copies: --target-forget with --states=<how many the user saw> deletes nothing when the disk has another number; the
+#        states of an app or a VM of another name in a unit's folder (it was renamed) can be deleted, states.json says whose they are
+#        (`former`)
 #   2.99.1 Unencrypted copies: their messages in the office's words (units, sizes, the reason, the last complete state, the way out of a
 #        full disk) - lib/common.sh ub_files_item; target_yanked says mode=files, target_files_held and _incomplete the last state
 #   2.99 Unencrypted copies (review F5b): a share left out as empty since its setup is carried over only while nothing of it is anywhere -
@@ -83,7 +86,7 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.1. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.2. The 2.87.x from here on are 1.99.4's to 1.99.12's)
 #   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
 #        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
 #        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the
@@ -695,10 +698,10 @@ for a in "$@"; do
         --target-forget=*) UB_MODE="target_forget"; FG_ID="${a#--target-forget=}" ;;
         --unit=*)   FG_UNIT="${a#--unit=}" ;;
         --folder=*) FG_FOLDER="${a#--folder=}" ;;
+        --states=*) FG_STATES="${a#--states=}" ;;
         --about)    jq -nc --arg n "$UB_NAME" --arg v "$UB_VERSION" --argjson i "$UB_INTERFACE" --arg c "$UB_DIR" --arg d "$UB_DATA" \
                         '{name: $n, version: $v, interface: $i, code: $c, data: $d}'; exit 0 ;;
         -h|--help)  usage; exit 0 ;;
-        --states=*) FG_STATES="${a#--states=}" ;;
         *) echo "Unknown option: $a  (see --help)"; exit 2 ;;
     esac
 done

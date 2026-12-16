@@ -8332,7 +8332,7 @@ function targetRowNode(r, opts = {}) {
     });
     main.appendChild(line);
   });
-  if (f) filesRowLines(r, f).forEach((n) => main.appendChild(n));
+  if (f) filesRowLines(r, f, !!opts.setup).forEach((n) => main.appendChild(n));
   if (f && opts.setup) filesRowSetup(r, f).forEach((n) => main.appendChild(n));
   row.appendChild(main);
   if (!opts.setup || r.id === 'main') return row;
@@ -8364,6 +8364,11 @@ function filesUnit(dir) {
   return k ? T('targets.unit.' + k, { name: rest.join('/') }) : String(dir || '');
 }
 
+/** Whose states lie in a unit's folder: its own - or, after a rename, those of the app or VM called `former` before */
+const filesOwner = (u) => filesUnit(u.former ? u.dir.split('/')[0] + '/' + u.former : u.dir);
+/** Units whose states can be deleted here: nobody backs them up any more, or they are a renamed app's or VM's earlier ones */
+const filesGone = (u) => (!u.current || !!u.former) && u.states > 0;
+
 /** Why a unit got no new state on an unencrypted disk, in words (the engine's codes); one without words of its own, or whose value is missing: see the log */
 function filesWhy(code, value) {
   const raw = Office.strings[`${ID}.files_why.${code}`];
@@ -8374,8 +8379,8 @@ function filesWhy(code, value) {
 const filesUnits = (f) => (f && Array.isArray(f.units) ? f.units : []).filter((u) => u && typeof u.dir === 'string');
 const FILES_LINES = 5;          // so many lines of one kind under a target, the rest counted
 
-/** An unencrypted disk's row: what its last backup could not copy and why, a loss nobody has confirmed («That's right…»), states being deleted */
-function filesRowLines(r, f) {
+/** An unencrypted disk's row: what its last backup could not copy and why, a loss nobody has confirmed («That's right…»), states being deleted. In the setup a renamed unit stands below, with its «Delete states…» */
+function filesRowLines(r, f, setup = false) {
   const out = [];
   const line = (text, btn) => {
     const l = el('div', 'row-meta bk-target-held');
@@ -8390,15 +8395,18 @@ function filesRowLines(r, f) {
     line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
   });
   const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
-  const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir));
+  const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir) && !(setup && u.former && u.last.code === 'other_name'));
   why.slice(0, FILES_LINES).forEach((u) => line(T('targets.held.other', { unit: filesUnit(u.dir), why: filesWhy(u.last.code, u.last.value) })));
   if (why.length > FILES_LINES) line(T('targets.held.more', { n: why.length - FILES_LINES }));
   if (f.forget && f.forget.state === 'running') {
-    const l = line(T('targets.forget_running', { unit: filesUnit(f.forget.unit) }));
+    const u = filesUnits(f).find((x) => x.dir === f.forget.unit);
+    const name = u ? filesOwner(u) : filesUnit(f.forget.unit);
+    const l = line(T('targets.forget_running', { unit: name }));
     l.prepend(el('span', 'spin'));
-    filesForgetWatch(r.id, f.forget.unit, f.forget.started || 0);
-  } else if (f.forget && f.forget.state === 'failed' && filesUnits(f).some((u) => u.dir === f.forget.unit && !u.current)) {
-    line(filesForgetFailed(f.forget.unit, f.forget.why));
+    filesForgetWatch(r.id, f.forget.unit, f.forget.started || 0, name);
+  } else if (f.forget && f.forget.state === 'failed') {
+    const u = filesUnits(f).find((x) => x.dir === f.forget.unit && filesGone(x));
+    if (u) line(filesForgetFailed(filesOwner(u), f.forget.why));
   }
   return out;
 }
@@ -8439,9 +8447,9 @@ function filesRowSetup(r, f) {
   out.push(form);
 
   const running = !!(f.forget && f.forget.state === 'running');
-  filesUnits(f).filter((u) => !u.current && u.states > 0).forEach((u) => {
+  filesUnits(f).filter(filesGone).forEach((u) => {
     const l = el('div', 'row-meta bk-target-held bk-target-gone');
-    l.appendChild(el('span', '', T('targets.gone', { unit: filesUnit(u.dir), n: u.states, when: u.newest ? fmt.date(u.newest) : '?' })));
+    l.appendChild(el('span', '', T(u.former ? 'targets.former' : 'targets.gone', { unit: filesUnit(u.dir), old: filesOwner(u), n: u.states, when: u.newest ? fmt.date(u.newest) : '?' })));
     const b = button(T('targets.forget') + '…', 'small plain', () => filesForget(r.id, u.dir));
     b.disabled = !canAct() || live() || restoring() || running || !(r.t && r.t.present) || ['writing', 'first', 'reading'].includes(r.now);
     if (r.t && !r.t.present) b.title = T('targets.forget_absent');
@@ -8456,7 +8464,8 @@ function filesRowSetup(r, f) {
     const ul = el('ul');
     units.forEach((u) => {
       const li = el('li');
-      li.append(el('strong', '', filesUnit(u.dir)), ' ', el('span', '', u.states ? T('targets.states_of', { n: u.states, when: u.newest ? fmt.date(u.newest) : '?' }) : T('targets.states_none')));
+      li.append(el('strong', '', filesUnit(u.dir)), ' ', el('span', '', u.states && !u.former ? T('targets.states_of', { n: u.states, when: u.newest ? fmt.date(u.newest) : '?' }) : T('targets.states_none')));
+      if (u.former) { ul.appendChild(li); return; }          // what lies there is another one's
       if (u.live) li.append(' ', chip(T('targets.states_live'), 'warn', T('targets.states_live_tip')));
       if (u.missed) li.append(' ', chip(T('targets.states_missed', { n: u.missed }), 'warn', T('targets.states_missed_tip')));
       ul.appendChild(li);
@@ -8516,14 +8525,15 @@ async function filesRight(id, unit) {
   d.buttons[0].focus();           // safe default: Enter cancels
 }
 
-/** «Delete states…» of a unit nobody backs up any more: all of them, for good, on this disk alone */
+/** «Delete states…» of a unit nobody backs up any more, or of a renamed one's earlier name: all of them, for good, on this disk alone */
 async function filesForget(id, unit) {
   if (!(await Office.freshState(ID))) return;
   const u = filesUnits(filesOf(id)).find((x) => x.dir === unit);
-  if (!u || u.current || !u.states) { renderAny(); return; }
+  if (!u || !filesGone(u)) { renderAny(); return; }
+  const what = { n: u.states, unit: filesUnit(unit), old: filesOwner(u) };
   const d = Office.dialog({
-    title: T('targets.forget_title', { unit: filesUnit(unit) }),
-    body: el('p', '', T('targets.forget_text', { n: u.states, unit: filesUnit(unit) })),
+    title: T(u.former ? 'targets.former_title' : 'targets.forget_title', what),
+    body: el('p', '', T(u.former ? 'targets.former_text' : 'targets.forget_text', what)),
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('targets.forget_go'), kind: 'danger', act: async () => {
@@ -8540,12 +8550,12 @@ async function filesForget(id, unit) {
   d.buttons[0].focus();           // safe default: Enter cancels
 }
 
-const filesForgetFailed = (unit, why) => T(Office.has(`${ID}.targets.forget_failed.${why}`) ? 'targets.forget_failed.' + why : 'targets.forget_failed.other', { unit: filesUnit(unit) });
+const filesForgetFailed = (name, why) => T(Office.has(`${ID}.targets.forget_failed.${why}`) ? 'targets.forget_failed.' + why : 'targets.forget_failed.other', { unit: name });
 const FORGET_POLL = 3000;
 const FORGET_START = 90;             // seconds without a word: atd gave it nothing, or another job held the engine's lock
 let forgetWatch = null;
 /** Looks how a deletion stands until it ended - one at a time (the engine's lock), only while this page is shown */
-function filesForgetWatch(id, unit, asked) {
+function filesForgetWatch(id, unit, asked, name) {
   if (forgetWatch) return;
   const since = Date.now();
   const end = () => { clearTimeout(forgetWatch); forgetWatch = null; };
@@ -8556,7 +8566,7 @@ function filesForgetWatch(id, unit, asked) {
     if (job && job.state !== 'running') {
       end();
       if (Array.isArray(j.targets) && state) state.targets = j.targets;
-      Office.toast(job.state === 'done' ? T('targets.forget_done', { unit: filesUnit(unit) }) : filesForgetFailed(unit, job.why), job.state !== 'done');
+      Office.toast(job.state === 'done' ? T('targets.forget_done', { unit: name }) : filesForgetFailed(name, job.why), job.state !== 'done');
       renderAny();
       return;
     }
@@ -8564,7 +8574,7 @@ function filesForgetWatch(id, unit, asked) {
       end();
       const f = filesOf(id);
       if (f) f.forget = null;
-      Office.toast(T('targets.forget_failed.busy', { unit: filesUnit(unit) }), true);
+      Office.toast(T('targets.forget_failed.busy', { unit: name }), true);
       renderAny();
       return;
     }
