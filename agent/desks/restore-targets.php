@@ -140,7 +140,7 @@ function rstLastCopy(string $id, array $ctx = []): array
  * The backup targets for his page — state files, the device links and one lsblk only, never a look at a disk, never
  * Kopia: this server's Kopia targets (targets.ini) each with its own last copy, the disks connected for restore only,
  * what his last look found (`found`), and how many disks with the office's label are plugged in that he knows nothing
- * of yet (`unknown`). `reading` on a row: he has it open or a restore reads it - not to be unplugged now. `kopia`: what the container offers for them (null when nothing here needs it).
+ * of yet (`unknown`, their labels from the device links in `plugged`). `reading` on a row: he has it open or a restore reads it - not to be unplugged now. `kopia`: what the container offers for them (null when nothing here needs it).
  */
 function rstState(array $kopia, array $engine, array $settings): array
 {
@@ -170,9 +170,11 @@ function rstState(array $kopia, array $engine, array $settings): array
         $uuids[$row['fs_uuid']] = true;
         $rows[] = $row;
     }
-    $plugged = targetPlugged($ctx);                // device links only - never lsblk, never a look at a disk (review piece 3, S8)
+    $plugged = targetPluggedLabels($ctx);                // device links only - never lsblk, never a look at a disk (review piece 3, S8)
     $found = array_values(array_filter($mine['found'], fn ($f) => !isset($uuids[$f['fs_uuid']]) && isset($plugged[$f['fs_uuid']])));
-    $unknown = count(array_diff_key($plugged, $uuids, array_column($found, 'fs_uuid', 'fs_uuid')));
+    $new = array_values(array_diff_key($plugged, $uuids, array_column($found, 'fs_uuid', 'fs_uuid')));
+    sort($new);
+    $unknown = count($new);
     $k = null;
     // what the Kopia container offers: asked only where something here needs it (never for disks of plain files alone)
     if (array_filter($rows, fn ($x) => ($x['mode'] ?? 'kopia') !== 'files') || array_filter($found, fn ($f) => $f['mode'] !== 'files') || $unknown) {
@@ -181,7 +183,7 @@ function rstState(array $kopia, array $engine, array $settings): array
               'mapping' => isset($kk['targets']) ? ['slave' => $kk['targets']['slave'], 'ok' => $kk['targets']['ok']] : null,
               'want' => ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE]];
     }
-    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'looked' => $mine['looked'] ?: null, 'kopia' => $k];
+    return ['rows' => $rows, 'found' => $found, 'unknown' => $unknown, 'plugged' => $new, 'looked' => $mine['looked'] ?: null, 'kopia' => $k];
 }
 
 /** Whether a target is being read right now: held open here (a page's request, kept for a moment), or by the restore going on */

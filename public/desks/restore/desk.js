@@ -59,6 +59,35 @@ function took(j) {
  */
 const neverSet = () => engine().settings === false && ['settings', 'packages'].includes((state.place || {}).from || 'settings');
 
+/**
+ * Backup disks plugged in that he doesn't read yet (2026-12-16: one stood there, and the page said «no packages, start at
+ * Onto a new server»): not looked at (`plugged`, their labels from the device links, nothing mounted for it), or looked at
+ * and not connected. This server's own former disk only where Mr. Backupsy was never set up
+ */
+function newDisks() {
+  const tg = targets();
+  const found = (tg.found || []).filter((f) => f.id && f.label && (['other_server', 'unknown'].includes(f.whose) || (f.whose === 'mine' && neverSet())));
+  return { labels: [...(tg.plugged || []), ...found.map((f) => f.label)], look: (tg.plugged || []).length > 0 };
+}
+
+/** The disks of other servers connected for restore - his first word as long as Mr. Backupsy was never set up here */
+const connectedDisks = () => (neverSet() ? targets().rows.filter((x) => !x.own) : []);
+
+/** «The backup disk of Tower is connected: 5 shares, 2 apps, 1 VM.» - what its list says; a disk read with Kopia has no list here */
+function connectedText(x) {
+  const k = (x.list && x.list.kinds) || {};
+  const what = [['share', 'shares'], ['app', 'apps'], ['vm', 'vms']].filter(([one]) => k[one]).map(([one, many]) => T(`count.${many}`, { n: k[one] }));
+  return T(what.length ? 'notice.usb_connected' : 'notice.usb_connected_only', { server: x.server || '?', what: what.join(', ') });
+}
+
+/** «Look for backup disks»: each with the office's label mounted read-only for a moment (agent: rstLook()) */
+async function lookForDisks() {
+  const j = await Office.api.post(`${ID}.targets_look`, {});
+  if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
+  else Office.toast(T('tg.looked', { n: j.found }));
+  await load(true);
+}
+
 /** «Look again now», beside the sentence that nothing is here */
 function lookAgain() {
   const b = button(T('look_now'), 'small', async () => {
@@ -383,6 +412,9 @@ function bubbleText() {
   const held = kept().reduce((n, p) => n + (p.units || []).filter((u) => (u.n || 0) > 0).length, 0);
   const tp = !state.place.found && ticketPartner();       // a new server with a ticket: the packages come with the partner's copy (gap 10)
   if (!held && !tp && neverSet() && !state.place.found) {
+    const fresh = newDisks().labels;
+    if (fresh.length) return `${T('notice.usb_new', { n: fresh.length, label: andList(fresh) })} ${T('bubble.usb_new')}`;
+    if (connectedDisks().length) return connectedText(connectedDisks()[0]);
     return looking ? T('bubble.looking') : `${T((state.unseen || []).length ? 'bubble.nothing_awake' : 'bubble.nothing_here')} ${T('bubble.old_gone')}`;
   }
   if (!apps().length && !vms().length) return held ? T('bubble.kept_only', { n: held }) : tp ? T('bubble.no_packages_ticket', { name: tp.name }) : T('bubble.no_packages');
@@ -468,7 +500,24 @@ function notices() {
   const callout = (text, warn) => out.push(el('p', 'callout' + (warn ? ' warn' : ''), text));
   const e = engine();
   const ticket = partners().some((p) => p.kind === 'ticket');
-  if (e.found && neverSet() && !state.place.base && !ticket) {
+  // first what is plugged in: a backup disk nobody connected yet, then the connected ones of another server
+  const fresh = newDisks();
+  const joined = connectedDisks();
+  if (fresh.labels.length) {
+    const p = el('p', 'callout', T('notice.usb_new', { n: fresh.labels.length, label: andList(fresh.labels) }));
+    const go = button(T('notice.usb_go'), 'small', () => { openSection('usb'); if (fresh.look && Office.agent.running) lookForDisks(); });
+    p.append(' ', go);
+    out.push(p);
+  }
+  joined.forEach((x) => {
+    const p = el('p', 'callout', connectedText(x));
+    p.append(' ', x.mode === 'files' ? button(T('uf.states'), 'small', () => filesStatesDialog(x.key)) : button(T('notice.usb_go'), 'small', () => openSection('usb')));
+    if (!state.place.found) p.append(' ', button(T('move.title'), 'small plain', () => openSection('move')));
+    out.push(p);
+  });
+  if (e.found && neverSet() && !state.place.base && !ticket && (fresh.labels.length || joined.length)) {
+    // said above: never «nothing here» beside a backup disk
+  } else if (e.found && neverSet() && !state.place.base && !ticket) {
     // a new server, or an office never set up: never a way into the first backup before what lies elsewhere is back
     if (!looking) {
       const p = el('p', 'callout');
@@ -541,7 +590,10 @@ function tileLine(sec) {
   }
   if (sec === 'usb') {
     const tg = targets();
-    const n = tg.rows.length + tg.found.length;
+    const fresh = newDisks().labels;
+    const n = tg.rows.length + tg.found.length + (tg.unknown || 0);
+    if (fresh.length) return [T('tile.usb_line', { n }), T('tile.usb_new', { label: fresh.join(', ') })];
+    if (connectedDisks().length) return [T('tile.usb_line', { n }), T('tile.usb_connected', { server: connectedDisks()[0].server || '?' })];
     const t = Math.max(0, ...tg.rows.map((x) => (x.list ? x.list.newest : x.own ? x.last && x.last.time : x.newest) || 0));
     return [n ? T('tile.usb_line', { n }) : T('tile.usb_none'), t ? fmt.relative(t) : ''];
   }
@@ -1343,7 +1395,7 @@ function unitPart(f, owner) {
   if (!f.whole && !f.exists && !f.asleep) title.append(' ', chip(T('snaps.missing'), 'danger', T('snaps.missing_hint')));
   // from a moment of its snapshots, or from what Kopia brought back into its restore folder
   const fromKopia = (state.restores || []).some((r) => r.kind === 'kopia' && ['ok', 'warnings'].includes(r.result));
-  if (owner && (f.snaps || f.asleep || fromKopia)) {
+  if (owner && (f.snaps || f.asleep || fromKopia || f.usb)) {
     const b = restoreButton(T('files.button'), { kind: 'files', path: f.path }, f.whole ? T('rd.title.share', { share: f.share }) : T('rd.title.files', { what: f.path }));
     if (missingShare(owner, f.share)) {
       b.disabled = true;
@@ -1377,7 +1429,16 @@ function unitPart(f, owner) {
       part.appendChild(look);
     }
   });
+  if (f.usb) part.appendChild(usbLine(f.usb));
   return part;
+}
+
+/** What the USB disks of plain files have of it (agent: rsfMark()): how many states, the newest - known with nothing mounted */
+function usbLine(u) {
+  const line = el('div', 'rs-place');
+  line.appendChild(el('span', '', T('uf.has', { name: andList(u.disks), n: u.n, when: date(u.newest) })));
+  if (!u.present) line.append(' ', chip(T('tg.unplugged'), 'warn', T('uf.plug_hint')));
+  return line;
 }
 
 /** The shares an app or VM keeps its data in, as they are here — before data comes back they must be there */
@@ -1397,9 +1458,35 @@ function needLine(n) {
   line.appendChild(head);
   if (n.state === 'missing') {
     line.appendChild(el('div', 'role', T('needs.create', { share: n.share })));
+    const odd = oddShare(n.share, n.old && n.old.primary);
+    if (odd) line.appendChild(odd);
     oldSettingsLines(n).forEach((x) => line.appendChild(x));
   }
   return line;
+}
+
+/** The names Unraid 7.4's ⟦Add Share⟧ takes (ShareEdit.page); an old share, or one made by hand, can have another */
+const unraidTakes = (name) => /^[A-Za-z][A-Za-z0-9._-]*$/.test(name) && !name.endsWith('.');
+
+/**
+ * The command that makes a share Unraid's own form refuses: a folder at the top of the pool the share lay on - where this
+ * server has that one, else its first pool, else its first disk -, with the mode and owner Unraid gives a new share (a
+ * plain mkdir as root would leave a share only root writes to). The user's command: the office never makes a share
+ */
+function shareCommand(name, primary) {
+  const bases = state.bases || [];
+  const base = bases.includes(primary) ? primary : (primary !== 'array' && bases.find((b) => !/^disk\d+$/.test(b))) || bases.find((b) => /^disk\d+$/.test(b)) || bases[0] || T('sh.ph_pool');
+  const path = `/mnt/${base}/${name}`;
+  const q = /["$`\\!]/.test(path) ? Office.kopiaBack.quote(path) : `"${path}"`;
+  return `mkdir -m 777 ${q} && chown nobody:users ${q}`;
+}
+
+/** For a missing share whose name Unraid may refuse: the command to copy; none for an ordinary name */
+function oddShare(name, primary) {
+  if (unraidTakes(name)) return null;
+  const p = el('div', 'role', T('sh.odd_command') + ' ');
+  p.appendChild(copyCode(shareCommand(name, primary)));
+  return p;
 }
 
 /** A missing share's settings on the old server, from the package — information only: this server may have other pools */
@@ -1740,6 +1827,7 @@ function shareMeta(x) {
   const kc = x.kopia ? kopiaChip([{ ...x.kopia, covers: 'data' }], ['data']) : null;
   if (kc) meta.appendChild(kc);
   (x.at_partner || []).forEach((c) => meta.appendChild(atPartnerChip(c)));
+  if (x.usb) meta.appendChild(chip(T('sh.usb_chip', { when: fmt.relative(x.usb.newest) }), 'ok', T('uf.has', { name: andList(x.usb.disks), n: x.usb.n, when: date(x.usb.newest) })));
   if (x.pulled) meta.appendChild(chip(T('sh.pulled_chip', { n: x.pulled }), 'quiet', T('sh.pulled_hint')));
   const pc = protChip(x);
   if (pc) meta.appendChild(pc);
@@ -1773,6 +1861,8 @@ function shareDetail(x) {
   const box = el('div');
   if (!x.exists) {
     box.appendChild(el('p', 'callout warn', T('sh.missing', { share: x.name })));
+    const odd = oddShare(x.name, x.old && x.old.primary);
+    if (odd) box.appendChild(odd);
     oldSettingsLines({ old: x.old }).forEach((l) => box.appendChild(l));
   }
   const users = [...(x.whole_of || []), ...(x.folders_of || [])];
@@ -1783,9 +1873,9 @@ function shareDetail(x) {
   if (x.fill) box.appendChild(fillOpenNote(x.fill));
   if (firstBack()) box.appendChild(shareFirst(x));
   // local: the whole share, or folders at its top (step 4's dialog, the share its owner)
-  const b = block(T('from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
+  const b = block(T('from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : x.usb && !x.pulled && !shareFromKopia(x) ? T('sh.snaps_usb') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
   const part = unitPart({ ...x, whole: false, containers: [], exists: x.exists }, null);
-  const can = x.exists && (x.snaps || x.asleep || x.pulled || shareFromKopia(x));
+  const can = x.exists && (x.snaps || x.asleep || x.pulled || x.usb || shareFromKopia(x));
   if (can) {
     const t = part.querySelector('.rs-part-title');
     t.append(' ', restoreButton(T('sh.whole'), { kind: 'files', path: x.path, mode: 'swap' }, T('rd.title.share', { share: x.name })),
@@ -2168,15 +2258,12 @@ function targetsSection() {
       f.id && f.mode === 'kopia' ? act(T('tg.adopt'), 'small plain', () => adoptDialog(f), ready) : null,
     ], f.fs_uuid ? 'tg:found:' + f.fs_uuid : null);
   });
-  if (!tg.rows.length && !tg.found.length) box.appendChild(el('p', 'empty', T('tg.none')));
-  if (tg.unknown) box.appendChild(el('p', 'callout', T('tg.unknown', { n: tg.unknown })));
+  if (!tg.rows.length && !tg.found.length && !tg.unknown) box.appendChild(el('p', 'empty', T('tg.none')));
+  if (tg.unknown) box.appendChild(el('p', 'callout', T('tg.unknown', { n: tg.unknown, label: andList(tg.plugged || []) })));
   const foot = el('p', 'role');
   const look = act(T('tg.look'), 'small plain', async () => {
     look.disabled = true;
-    const j = await Office.api.post(`${ID}.targets_look`, {});
-    if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
-    else Office.toast(T('tg.looked', { n: j.found }));
-    await load(true);
+    await lookForDisks();
   });
   foot.appendChild(look);
   if (tg.looked) foot.append(' ', T('tg.looked_at', { when: date(tg.looked) }));
@@ -2267,7 +2354,18 @@ async function filesStatesDialog(key, how = {}) {
       main.appendChild(meta);
       sum.appendChild(main);
       det.appendChild(sum);
-      const share = u.kind === 'share' ? (state.shares_back || []).find((x) => x.name === u.name && x.exists) : null;
+      const known = u.kind === 'share' && !u.place ? (state.shares_back || []).find((x) => x.name === u.name) : null;
+      const share = known && known.exists ? known : null;
+      // a share that isn't here: why its states have no «Restore…», and what to do - never a missing button without a word
+      if (u.kind === 'share' && !u.place && !share) {
+        meta.appendChild(chip(T('needs.missing'), 'danger', T('needs.missing_hint')));
+        if (!known && !/^[\p{L}\p{N}_ .-]{1,64}$/u.test(u.name)) det.appendChild(el('p', 'role', T('uf.odd_share')));       // agent: RS_SHARE_NAME
+        else {
+          det.appendChild(el('p', 'callout warn', T('needs.create', { share: u.name })));
+          const odd = oddShare(u.name, known && known.old && known.old.primary);
+          if (odd) det.appendChild(odd);
+        }
+      }
       u.states.forEach((x) => {
         const r = el('div', 'row nocheck rs-uf-state');
         const m = el('div', 'row-main');
@@ -4779,6 +4877,6 @@ Office.placesFrom(ID, (s, part) => {
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
     noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
-    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText };
+    moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

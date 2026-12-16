@@ -20,7 +20,8 @@ const t = (key, params) => {
 };
 const mk = (tag, cls, text) => ({ tag, cls, text, textContent: text == null ? '' : String(text), children: [], dataset: {}, style: {}, title: '', open: false,
   append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); return c; }, insertBefore(c) { this.children.unshift(c); return c; }, setAttribute() {}, addEventListener() {},
-  querySelector() { return mk('x'); } });
+  querySelector(q) { const c = q.startsWith('.') && below(this, q.slice(1)); return c || mk('x'); } });
+const below = (e, cls) => { for (const c of e.children || []) { if (!c || !c.tag) continue; const hit = ` ${c.cls || ''} `.includes(` ${cls} `) ? c : below(c, cls); if (hit) return hit; } return null; };
 const el = mk;
 globalThis.OFFICE_DESK_TESTS = {};
 globalThis.document = { createTextNode: (x) => x };
@@ -38,11 +39,14 @@ if (from < 0 || to < from) { console.log(JSON.stringify({ error: 'core.js: the b
 new Function('Office', 't', 'el', core.slice(from, to))(Office, t, el);
 (0, eval)(fs.readFileSync(`${pub}/desks/restore/desk.js`, 'utf8'));
 const r = OFFICE_DESK_TESTS.restore;
+let dialog = null;
+Object.assign(Office, { dialog: (x) => { dialog = x; return { close() {} }; }, dialogOpen: () => dialog, toast: () => {}, loadState: async () => {}, withGreeting: (d, x) => x });
 /** the lines of an element in reading order, a command marked with «$ », what is folded with «> » */
 const lines = (e, fold = '') => (e == null ? [] : typeof e === 'string' ? [fold + e]
   : [...(e.textContent !== '' && e.tag !== 'button' ? [fold + (e.tag === 'pre' ? '$ ' : e.tag === 'li' ? '- ' : '') + e.textContent] : e.tag === 'button' ? [`${fold}[${e.textContent}]`] : []),
     ...(e.children || []).flatMap((c) => lines(c, fold || (e.tag === 'details' ? '> ' : '')))]);
 const cases = json(casesFile);
+(async () => {
 const out = { states: {}, commands: (cases.commands || []).map((c) => Office.kopiaBack.command(c)) };
 for (const [name, st] of Object.entries(cases.states || {})) {
   r.setState(st);
@@ -58,6 +62,13 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   x.apps = Object.fromEntries((st.apps || []).map((a) => [a.name, lines(r.appDetail(a))]));
   x.vms = Object.fromEntries((st.vms || []).map((v) => [v.name, lines(r.vmDetail(v))]));
   x.metas = Object.fromEntries([...(st.apps || []).map((a) => [a.name, lines(r.appMeta(a))]), ...(st.vms || []).map((v) => [v.name, lines(r.vmMeta(v))])]);
+  x.usb = { tile: r.tileLine('usb'), section: r.targetsSection ? lines(r.targetsSection()) : [] };
+  if (st.ask && r.filesStatesDialog) {                       // «States…» of a USB disk: {target, answer}
+    Office.api.post = async () => st.ask.answer;
+    await r.filesStatesDialog(st.ask.target);
+    x.dialog = lines(dialog && dialog.body);
+  }
+  if (st.plan) x.plan = { view: lines(r.previewView(st.plan)), notes: (st.plan.notes || []).length };
   x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
 }
 if (cases.sheets) {
@@ -75,3 +86,4 @@ if (cases.sheets) {
 }
 out.missing = [...missing];
 console.log(JSON.stringify(out));
+})();

@@ -1,0 +1,119 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * The way back from a USB disk of plain files on another server (a whole trial of 2026-12-16): what his page says once the
+ * disk is plugged in and once it is connected, the disk's states on the row of a share that has no snapshot, what to do
+ * where a share or the VM service is missing. The page runs under node (tests/newserver.js), the disk is ufWorld()'s.
+ */
+
+/** His page's row of a disk of plain files connected for restore */
+function usbWayRow(array $more = []): array
+{
+    return array_replace(['key' => 'ro-' . UF_ID, 'id' => UF_ID, 'name' => 'USO-7e57', 'kind' => 'usb', 'mode' => 'files', 'own' => false, 'ok' => true, 'present' => true, 'asleep' => false,
+        'server' => 'OldBox', 'connected' => 5, 'last' => null, 'newest' => null, 'label' => 'USO-7e57', 'fs_uuid' => UF_UUID, 'reading' => false,
+        'list' => ['time' => 9, 'source' => 'look', 'units' => 8, 'kinds' => ['share' => 5, 'app' => 2, 'vm' => 1], 'states' => 16, 'newest' => 8, 'oldest' => null, 'suspect' => 0, 'unfinished' => 0, 'odd' => 0, 'cut' => false]], $more);
+}
+
+/** Point 1 and 2: what his state knows of a disk with nothing mounted - its label before any look, then whose, how much, and for which share and folder */
+function testUsbWayState(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-usbway-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp, false);
+    try {
+        $root = "$tmp/disk/Tower";
+        $old = $w['server'];
+        ufState($root, 'Shares/Fotos', '2026-12-01_0300', 1, $old, ['a.jpg' => 'a']);
+        ufState($root, 'Shares/Fotos', '2026-12-09_0300', 2, $old, ['a.jpg' => 'b']);
+        ufState($root, 'Shares/UnraidSecretaryOffice', '2026-12-09_0300', 3, $old, ['backup/x' => 'x'], ['unit' => ['kind' => 'share', 'name' => 'UnraidSecretaryOffice', 'place' => true]]);
+        ufState($root, 'Apps/web', '2026-12-09_0300', 4, $old, ['appdata/web/c' => 'c'], ['parts' => ['appdata/web']]);
+        $st = rstState(['enabled' => false], rsEngine([]), []);
+        same('usb way: a disk of the office\'s plugged in and never looked at - its label is known from the device links, nothing mounted', [1, ['USO-7e57'], []],
+            [$st['unknown'], $st['plugged'] ?? null, $w['log']()]);
+        rstLook();
+        rsfConnect(['disk' => UF_UUID]);
+        $w['log']();
+        $st = rstState(['enabled' => false], rsEngine([]), []);
+        same('usb way: … connected - how many shares, apps and VMs have a state on it (the backup place apart), nothing left to look at', [['share' => 1, 'app' => 1, 'vm' => 0], 'OldBox', []],
+            [$st['rows'][0]['list']['kinds'] ?? null, $st['rows'][0]['server'], $st['plugged'] ?? null]);
+        $folder = fn (string $p): array => ['path' => $p, 'snaps' => 0];
+        $m = rsfMark(['apps' => [['name' => 'web', 'folders' => [$folder('/mnt/user/appdata/web')], 'shares' => [$folder('/mnt/user/Fotos')]], ['name' => 'other', 'folders' => [$folder('/mnt/user/appdata/other')], 'shares' => []]],
+            'vms' => [['name' => 'win', 'folders' => [$folder('/mnt/user/domains/win')]]], 'shares_back' => [$folder('/mnt/user/Fotos'), $folder('/mnt/user/Filme')]]);
+        $t = (int) strtotime('2026-12-09 03:00');
+        $has = fn (int $n): array => ['n' => $n, 'disks' => ['USO-7e57'], 'present' => true, 'newest' => $t];
+        $k = function (?array $x): ?array {
+            $x !== null && ksort($x);
+            return $x;
+        };
+        same('usb way: the share and each folder of an app or VM know the states on the disk - by the share\'s own unit or the app\'s; what it doesn\'t have: none; nothing mounted for it',
+            [$k($has(2)), null, $k($has(1)), $k($has(2)), null, null, []],
+            [$k($m['shares_back'][0]['usb']), $m['shares_back'][1]['usb'], $k($m['apps'][0]['folders'][0]['usb']), $k($m['apps'][0]['shares'][0]['usb']), $m['apps'][1]['folders'][0]['usb'],
+             $m['vms'][0]['folders'][0]['usb'], $w['log']()]);
+    } finally {
+        $w['stop']();
+    }
+}
+
+/** Points 1 to 3 on his page: plugged in, connected, a share whose only states are on the disk, a share that isn't here */
+function testUsbWayPage(): void
+{
+    $tmp = hardeningTmp('usbway');
+    $tg = fn (array $more): array => ['targets' => $more + ['rows' => [], 'found' => [], 'unknown' => 0, 'plugged' => [], 'looked' => null, 'kopia' => null]];
+    $found = ['fs_uuid' => UF_UUID, 'label' => 'USO-7e57', 'model' => 'Elements', 'size' => 4, 'id' => UF_ID, 'mode' => 'files', 'server_name' => 'OldBox', 'created' => '', 'whose' => 'other_server'];
+    $share = fn (string $n, array $more): array => $more + ['name' => $n, 'path' => "/mnt/user/$n", 'exists' => true, 'asleep' => false, 'places' => [], 'snaps' => 0, 'newest' => null, 'kopia' => null, 'at_partner' => [],
+        'pulled' => 0, 'fill' => null, 'whole_of' => [], 'folders_of' => [], 'vms' => [], 'old' => null, 'mode' => 'off', 'protection' => null, 'protection_note' => null, 'usb' => null];
+    $usb = ['n' => 2, 'newest' => 8, 'disks' => ['USO-7e57'], 'present' => true];
+    $unit = fn (string $n): array => ['dir' => "Shares/$n", 'kind' => 'share', 'name' => $n, 'place' => false, 'current' => null, 'unfinished' => false, 'unclear' => [], 'parts' => [],
+        'states' => [['state' => '2026-12-09_0300', 'seq' => 2, 'time' => 8, 'finished' => 8, 'files' => 1, 'bytes' => 2, 'missed' => 0, 'live' => false, 'suspect' => false, 'doubt' => false]]];
+    $cases = [
+        'empty' => newServerState($tg([])),
+        'plugged' => newServerState($tg(['unknown' => 1, 'plugged' => ['USO-7e57']])),
+        'looked' => newServerState($tg(['found' => [$found]])),
+        'nobodys' => newServerState($tg(['found' => [['id' => null, 'whose' => 'none'] + $found]])),
+        'connected' => newServerState($tg(['rows' => [usbWayRow()]])),
+        'shares' => newServerState($tg(['rows' => [usbWayRow()]]) + ['bases' => ['disk1', 'cache', 'tank'], 'shares_back' => [$share('Fotos', ['usb' => $usb]), $share('Filme', []),
+            $share('p1-Büro Ablage', ['exists' => false, 'usb' => $usb, 'old' => ['primary' => 'tank', 'secondary' => null, 'mover' => null, 'allocator' => 'highwater', 'split' => 'any', 'floor' => null, 'include' => [], 'exclude' => [], 'smb' => 'yes', 'security' => 'public', 'nfs' => 'no', 'missing_pools' => []]])],
+            'apps' => [['id' => 'web', 'name' => 'web', 'containers' => [], 'templates' => [], 'compose' => null, 'dumps' => [], 'sqlite' => [], 'files' => [], 'nextcloud' => [], 'needs' => [], 'kopia' => [], 'shares' => [], 'at_partner' => [], 'versions' => [], 'present' => true,
+                'folders' => [['path' => '/mnt/user/appdata/web', 'share' => 'appdata', 'whole' => false, 'exists' => false, 'asleep' => false, 'places' => [], 'snaps' => 0, 'containers' => ['web'], 'protection' => null, 'protection_note' => null, 'usb' => $usb]]]],
+            'ask' => ['target' => 'ro-' . UF_ID, 'answer' => ['ok' => true, 'target' => 'ro-' . UF_ID, 'name' => 'USO-7e57', 'own' => false, 'present' => true, 'asleep' => false,
+                'list' => ['time' => 9, 'source' => 'look', 'odd' => 0, 'cut' => false, 'more' => 0, 'units' => array_map($unit, ['Fotos', 'Videos', 'p1-Büro Ablage', 'R&D'])]]]]),
+    ];
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => $cases], $lang);
+        if ($r === null) {
+            return;
+        }
+        $s = $r['states'];
+        $text = fn (array $l): string => implode(' ', $l);
+        $bar = fn (string $c): array => array_values(array_filter($s[$c]['notices'], fn ($x) => trim($x) !== ''));
+        same("usb way page ($lang): every word is there, no placeholder left", [[], []], [$r['missing'], array_values(preg_grep('/\{\w+\}|\bundefined\b|\bNaN\b/', array_merge(...array_map(fn ($x) => [...$x['notices'], $x['bubble'], ...$x['usb']['tile'], ...$x['usb']['section'], ...($x['dialog'] ?? [])], array_values($s)))))]);
+        if ($lang !== 'de') {
+            continue;
+        }
+        $new = 'Die Backup-Disk USO-7e57 ist angesteckt.';
+        same('usb way page: a backup disk plugged in - first on the page, with the way to it; bubble and bar never say «no packages» and «Onto a new server» beside it',
+            [[$new, '[Zu den USB-Disks]'], [$new, '[Zu den USB-Disks]'], true, false], [$bar('plugged'), $bar('looked'), str_starts_with($s['plugged']['bubble'], $new), (bool) preg_match('/keine Pakete|neuen Server/', $s['plugged']['bubble'] . $s['looked']['bubble'])]);
+        check('usb way page: … the tile names it, the section says neither «none known» nor leaves out its name', $s['plugged']['usb']['tile'] === ['1 USB-Disk', 'USO-7e57 angesteckt'] && str_contains($text($s['plugged']['usb']['section']), $new)
+            && !str_contains($text($s['plugged']['usb']['section']), 'keine Backup-Disk bekannt'), json_encode($s['plugged']['usb'], JSON_UNESCAPED_UNICODE));
+        $is = 'Die Backup-Disk von OldBox ist verbunden: 5 Shares, 2 Apps, 1 VM.';
+        same('usb way page: connected - whose disk, what is on it, «States…»; the tile the same', [[$is, '[Stände…]', '[Auf einen neuen Server]'], $is, 'Disk von OldBox verbunden'],
+            [$bar('connected'), $s['connected']['bubble'], $s['connected']['usb']['tile'][1]]);
+        check('usb way page: no disk, or one that only has the label - as before', str_contains($text($s['empty']['notices']), 'Hier liegen keine Pakete') && $s['empty']['notices'] === $s['nobodys']['notices'] && $s['empty']['usb']['tile'][0] === 'keine bekannt', $text($s['nobodys']['notices']));
+
+        $f = $text($s['shares']['shares']['Fotos']);
+        check('usb way page: a share without a snapshot whose states are on the disk - named on its row, with «Bring back» (what step 5 of the move promises)',
+            str_contains($f, 'Auf der USB-Disk USO-7e57: 2 Stände, der neuste vom D8.') && str_contains($f, '[Ganzen Share zurück…]') && str_contains($f, '[Ordner davon…]') && !str_contains($f, 'Noch kein lokaler Snapshot'), $f);
+        check('usb way page: … a share the disk doesn\'t have - no button, no word of it', !str_contains($x = $text($s['shares']['shares']['Filme']), '[') && !str_contains($x, 'USB-Disk'), $x);
+        check('usb way page: … an app\'s folder the same', str_contains($x = $text($s['shares']['apps']['web']), 'Auf der USB-Disk USO-7e57: 2 Stände') && str_contains($x, '[Zurückholen…]'), $x);
+
+        $d = $s['shares']['dialog'] ?? [];
+        $at = fn (string $n): string => preg_match('/' . preg_quote($n, '/') . ' (.*?)(?=> (?:Videos|p1-Büro Ablage|R&D) |$)/s', $text($d), $m) ? $m[1] : $text($d);
+        $create = 'Leg ihn zuerst in Unraid an: Shares → Add Share, Name';
+        check('usb way page: «States…» of a share that is here - «Bring back…», no word of making one', str_contains($at('Fotos'), '[Zurückholen…]') && !str_contains($at('Fotos'), $create), $at('Fotos'));
+        check('usb way page: … of one that isn\'t here - no button, but why and what to do', !str_contains($at('Videos'), '[Zurückholen…]') && str_contains($at('Videos'), "$create Videos") && !str_contains($at('Videos'), 'mkdir'), $at('Videos'));
+        $cmd = 'mkdir -m 777 "/mnt/tank/p1-Büro Ablage" && chown nobody:users "/mnt/tank/p1-Büro Ablage"';
+        check('usb way page: … with a name Unraid refuses - the command to copy, on the pool it lay on; on its own row as well', str_contains($at('p1-Büro Ablage'), $cmd) && str_contains($text($s['shares']['shares']['p1-Büro Ablage']), $cmd), $at('p1-Büro Ablage'));
+        check('usb way page: … a name he never takes for a share - said, with «Browse…» instead of a command that would lead nowhere', !str_contains($at('R&D'), 'mkdir') && str_contains($at('R&D'), 'Sein Name hat Zeichen'), $at('R&D'));
+    }
+}

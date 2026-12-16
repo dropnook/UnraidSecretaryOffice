@@ -1927,6 +1927,7 @@ function rsScan(): array
         'templates_dir' => RS_TEMPLATES,
         'libvirt_img' => readCfg('/boot/config/domain.cfg')['IMAGE_FILE'] ?? '/mnt/user/system/libvirt/libvirt.img',
         'vm_service' => is_dir(RS_LIBVIRT . '/qemu'),
+        'bases'    => array_map('strval', array_keys($ctx['fs'])),       // the pools and disks here: where a share Unraid's form refuses can be made by hand
         'pools_asleep' => $ctx['pools_asleep'], // ZFS pools asleep (never asked) => when he last looked at them (null: not since the agent started)
         'shares'   => [],
         'shares_back' => [],                   // every share that can come back (rsSharesBack) — his «Shares» tile
@@ -2077,7 +2078,7 @@ function rsScan(): array
         $state = rsOffsiteMark($state, $oldSet, $pk);
     }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
-    return rsWrite($state);
+    return rsWrite(rsfMark($state));
 }
 
 /**

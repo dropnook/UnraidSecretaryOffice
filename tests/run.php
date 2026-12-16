@@ -81432,6 +81432,7 @@ require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)
+require __DIR__ . '/usb-way-tests.php';         // ... and the way back from it on another server: what his page says, the dead ends of a trial (2026-12-16)
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
 require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
@@ -86116,7 +86117,7 @@ function testRestoreTargets(): void
     $main = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
     same('restore targets (review piece 3, S8): the state scan and the hiring question never run lsblk - the plugged disks come from the device links; a look at the disks only on the three clicks (look, connect, take over)',
         [0, 3, 1, 1, 0],
-        [substr_count($code, 'targetUsbDisks('), substr_count($code, 'targetLookDisks('), substr_count($code, 'targetPlugged('), substr_count($main, 'targetPlugged('), substr_count($main, 'targetUsbDisks(')]);
+        [substr_count($code, 'targetUsbDisks('), substr_count($code, 'targetLookDisks('), substr_count($code, 'targetPluggedLabels('), substr_count($main, 'targetPlugged('), substr_count($main, 'targetUsbDisks(')]);
     $diskCalls = @file("$tmp/disk.txt", FILE_IGNORE_NEW_LINES) ?: [];
     same('restore targets: a reader\'s read-only mount is let go without a sync, and only when it was the last reader', [true, false],
         [in_array("umount $tmp/root/$id", $diskCalls, true), (bool) array_filter($diskCalls, fn ($l) => str_starts_with($l, 'sync'))]);
@@ -87637,7 +87638,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteSecondName', 'testUsbWriteTooBig', 'testUsbWriteBegun', 'testUsbWriteTwoNames', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
-                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards'],
+                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage'],
           'usbparts' => ['testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone', 'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsEmpty', 'testPartsYesKept', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];

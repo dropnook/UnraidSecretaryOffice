@@ -682,7 +682,7 @@ function rsfLook(string $key, bool $wake = false): array
     return rsfList($k) ?? throw new Problem('restore_files_silent', ['name' => (string) $k['name']]);
 }
 
-/** A list in short, for his state: how many units and states, the newest state and the unit whose newest one is the oldest */
+/** A list in short, for his state: how many units and states, how many shares (the backup place apart), apps and VMs have one, the newest state and the unit whose newest one is the oldest */
 function rsfListShort(?array $list): ?array
 {
     if ($list === null) {
@@ -691,7 +691,11 @@ function rsfListShort(?array $list): ?array
     $newest = 0;
     $oldest = null;
     $states = $open = $unfinished = 0;
+    $kinds = ['share' => 0, 'app' => 0, 'vm' => 0];
     foreach ($list['units'] as $u) {
+        if ($u['states'] && !$u['place'] && isset($kinds[$u['kind']])) {
+            $kinds[$u['kind']]++;
+        }
         $states += count($u['states']);
         $unfinished += $u['unfinished'] ? 1 : 0;
         $open += count(array_filter($u['states'], fn ($s) => $s['suspect']));
@@ -701,7 +705,7 @@ function rsfListShort(?array $list): ?array
             $oldest = ['unit' => $u['dir'], 'time' => $t];
         }
     }
-    return ['time' => $list['time'] ?: null, 'source' => $list['source'], 'units' => count($list['units']), 'states' => $states, 'newest' => $newest ?: null, 'oldest' => $oldest,
+    return ['time' => $list['time'] ?: null, 'source' => $list['source'], 'units' => count($list['units']), 'kinds' => $kinds, 'states' => $states, 'newest' => $newest ?: null, 'oldest' => $oldest,
             'suspect' => $open, 'unfinished' => $unfinished, 'odd' => $list['odd'], 'cut' => $list['cut']];
 }
 
@@ -822,6 +826,71 @@ function rsfDisconnect(string $key): array
 
 // ===================================================================== states as moments
 
+/** @return array{string, string}|null the unit an app's or a VM's own states lie in: [kind, name] */
+function rsfOwnUnit(?array $owner): ?array
+{
+    return $owner !== null && in_array($owner['kind'], ['app', 'vm'], true) ? [(string) $owner['kind'], (string) $owner['name']] : null;
+}
+
+/** Where in a state of the unit $u the folder $share/$rel lies ('' = the state itself), or null: not a unit of it */
+function rsfInUnit(array $u, string $share, string $rel, ?array $own): ?string
+{
+    $in = $rel === '' ? '' : "/$rel";
+    return $u['dir'] === "Shares/$share" ? $in : ($own === [$u['kind'], $u['name']] ? "/$share$in" : null);
+}
+
+/**
+ * His state with what his USB disks of plain files have of each share and of each folder of an app or VM (`usb`: how many
+ * states, the newest, on which disks) — what rsFilesStates() would offer for it, from the lists alone: each disk's list
+ * read once, nothing mounted. Without it a share that has no snapshot here had no way back on its own row (2026-12-16).
+ */
+function rsfMark(array $state): array
+{
+    $lists = [];
+    foreach (rsfKeys() as $k) {
+        $units = rsfList($k)['units'] ?? [];
+        if ($units) {
+            $lists[] = ['name' => (string) $k['name'], 'present' => targetPartition((string) $k['usb'], $GLOBALS['rs']['target_ctx'] ?? []) !== null, 'units' => $units];
+        }
+    }
+    $has = function (string $path, ?array $owner) use ($lists): ?array {
+        $p = explode('/', $path, 5);
+        if (!str_starts_with($path, '/mnt/user/') || ($p[3] ?? '') === '') {
+            return null;
+        }
+        $out = ['n' => 0, 'newest' => null, 'disks' => [], 'present' => false];
+        foreach ($lists as $l) {
+            $n = 0;
+            foreach ($l['units'] as $u) {
+                $in = rsfInUnit($u, $p[3], $p[4] ?? '', rsfOwnUnit($owner));
+                // an app's or VM's own unit holds only its parts: a share it binds, too, isn't one of them
+                $held = $u['kind'] === 'share' || !$u['parts'] || array_filter($u['parts'], fn ($x) => under(implode('/', array_slice($p, 3)), $x));
+                if ($in !== null && $held) {
+                    $n += count($u['states']);
+                    $out['newest'] = max((int) $out['newest'], (int) ($u['states'][0]['time'] ?? 0)) ?: null;
+                }
+            }
+            if ($n) {
+                $out = ['n' => $out['n'] + $n, 'disks' => [...$out['disks'], $l['name']], 'present' => $out['present'] || $l['present']] + $out;
+            }
+        }
+        return $out['n'] ? $out : null;
+    };
+    foreach (['apps' => 'app', 'vms' => 'vm'] as $list => $kind) {
+        foreach ($state[$list] as $i => $x) {
+            foreach (['folders', 'shares'] as $part) {
+                foreach ((array) ($x[$part] ?? []) as $n => $f) {
+                    $state[$list][$i][$part][$n]['usb'] = $has((string) $f['path'], ['kind' => $kind, 'name' => $x['name']]);
+                }
+            }
+        }
+    }
+    foreach ($state['shares_back'] as $i => $s) {
+        $state['shares_back'][$i]['usb'] = $has((string) $s['path'], null);
+    }
+    return $state;
+}
+
 /**
  * The states on his disks of plain files that can hold $path (/mnt/user/<share>[/…]), as moments «brought back elsewhere»
  * (rspRestored()'s shape, rsMoments()'s second list) — from the lists alone, nothing mounted: the share's own unit
@@ -838,7 +907,7 @@ function rsFilesStates(string $path, ?array $owner, array $ctx): array
         return [];
     }
     [$share, $rel] = $sp;
-    $own = $owner !== null && in_array($owner['kind'], ['app', 'vm'], true) ? [$owner['kind'], (string) $owner['name']] : null;
+    $own = rsfOwnUnit($owner);
     $tctx = $GLOBALS['rs']['target_ctx'] ?? [];
     $out = [];
     foreach (rsfKeys() as $key => $k) {
@@ -847,7 +916,7 @@ function rsFilesStates(string $path, ?array $owner, array $ctx): array
         $root = targetMountPoint((string) $k['tid'], $tctx) . "/{$k['folder']}";
         $present = targetPartition((string) $k['usb'], $tctx) !== null;
         foreach ($list['units'] ?? [] as $u) {
-            $in = $u['dir'] === "Shares/$share" ? ($rel === '' ? '' : "/$rel") : ($own === [$u['kind'], $u['name']] ? "/$share" . ($rel === '' ? '' : "/$rel") : null);
+            $in = rsfInUnit($u, $share, $rel, $own);
             if ($in === null) {
                 continue;
             }

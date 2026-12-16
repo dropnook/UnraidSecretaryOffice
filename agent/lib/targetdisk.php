@@ -488,13 +488,23 @@ function targetMountSafe(string $mount, bool $readOnly, array $ctx = []): bool
  */
 function targetPlugged(array $ctx = []): array
 {
+    return array_map(fn () => true, targetPluggedLabels($ctx));
+}
+
+/**
+ * ... each with its label, as the links say it: what the page may call a disk nobody looked at yet
+ *
+ * @return array<string, string>
+ */
+function targetPluggedLabels(array $ctx = []): array
+{
     $env = getenv('OFFICE_DEV_DISK');
     $root = $ctx['dev_disk'] ?? (is_string($env) && $env !== '' ? $env : '/dev/disk');
     $sys = $ctx['sys_block'] ?? '/sys/class/block';
     $devs = [];
     foreach (@scandir("$root/by-label") ?: [] as $label) {
         if (preg_match('/^USO-[0-9a-f]{4}$/D', $label) && is_string($dev = @realpath("$root/by-label/$label"))) {
-            $devs[$dev] = true;
+            $devs[$dev] = $label;
         }
     }
     $out = [];
@@ -507,7 +517,7 @@ function targetPlugged(array $ctx = []): array
         }
         $where = @realpath("$sys/" . basename($dev));            // …/usb1/1-3/…/block/sdx/sdx1 for a USB disk's partition
         if (is_string($where) && str_contains($where, '/usb')) {
-            $out[$uuid] = true;
+            $out[$uuid] = $devs[$dev];
         }
     }
     return $out;
