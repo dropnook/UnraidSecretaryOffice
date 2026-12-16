@@ -2400,7 +2400,7 @@ async function snapPanel(browser) {
         await page.waitForTimeout(700);
         let v = await look();
         res.tested++;
-        if (!v.row || v.said !== 'true' || !v.panel || v.acts !== 'files,now,hold,rename,delete' || v.closed) fail(`${at}: a click on the row doesn't unfold its panel with its five buttons (${JSON.stringify(v)})`);
+        if (!v.row || v.said !== 'true' || !v.panel || v.acts !== 'files,hold,rename,delete' || v.closed) fail(`${at}: a click on the row doesn't unfold its panel with its four buttons (${JSON.stringify(v)})`);
         if (asked.length) fail(`${at}: opening the panel asked the server: ${asked.join(' · ')}`);
         if (v.wide) fail(`${at}: the page scrolls sideways with the panel open`);
         // the note: typed, the desk drawn anew (the messenger's word), saved
@@ -2614,6 +2614,13 @@ async function snapAxis(browser) {
         await page.waitForTimeout(300);
         v = await look(app);
         want(v.all.length > 2 && v.all.every((x) => x.startsWith('vol|zfs:cache')), `the pool's tile doesn't filter the lanes (${v.all.join(', ')})`, v);
+        // «+» beside the lane's name: the new-snapshot dialog with this dataset ticked - and no such button in a snapshot's panel
+        await page.click(`${lane(app)} .group-plus`);
+        await page.waitForSelector('#snapshot-new-name', { timeout: 5000 });
+        const fresh = await page.evaluate(() => ({ ticked: [...document.querySelectorAll('dialog[open] input[type=checkbox]:checked, [role=dialog] input[type=checkbox]:checked')].map((x) => x.closest('label')?.textContent.trim()), now: document.querySelectorAll('.sp-panel [data-act="now"], .sp-panel [data-act="new"]').length, wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
+        want(fresh.ticked.length === 1 && fresh.ticked[0].includes('appdata') && !fresh.now && !fresh.wide, 'the lane\'s «+»: not the new-snapshot dialog with that dataset ticked', fresh);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(200);
         // the lane's name: the list by dataset, there
         await page.click(`${lane(app)} .sp-lane-name`);
         await page.waitForTimeout(200);

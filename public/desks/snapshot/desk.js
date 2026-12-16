@@ -1480,14 +1480,7 @@ function buildGroup(g) {
     };
     draw();
     head.appendChild(strip.svg);
-    const plus = el('button', 'group-plus', '+');
-    plus.type = 'button';
-    plus.dataset.act = 'new';
-    const vol = (state.zfs.volumes || []).find((x) => x.id === g.vol);
-    plus.title = partnerLocked(vol) ? T('partner.no_target') : T('new_from_here');
-    plus.disabled = !Office.agent.running || partnerLocked(vol);
-    plus.onclick = (e) => { e.stopPropagation(); createDialog([g.vol]); };
-    head.appendChild(plus);
+    head.appendChild(plusOf(g));
   }
 
   const fill = () => { rows.innerHTML = ''; g.items.forEach((s) => rows.appendChild(buildRow(s))); };
@@ -1740,7 +1733,9 @@ function axisLane(g, a) {
     fresh.setAttribute('aria-label', fresh.title);
   }
   const slot = el('div', 'sp-slot');
-  box.append(name, track, fresh, slot);
+  const head = el('div', 'sp-lane-head');
+  head.append(name, ...(targets().some((v) => v.id === g.vol) ? [plusOf(g)] : []));
+  box.append(head, track, fresh, slot);
 
   const focusMark = (m) => { marks.forEach((x) => { x.b.tabIndex = x === m ? 0 : -1; }); };
   if (marks.length) focusMark(marks[marks.length - 1]);
@@ -1807,6 +1802,19 @@ function axisLane(g, a) {
   axis.lanes.push({ key: g.key, paint, draw });
   draw();
   return { box, cells };
+}
+
+/** «+» of a dataset or disk, in its group's head and in its lane: a new snapshot of it (unseen where none can be taken) */
+function plusOf(g) {
+  const vol = (state.zfs?.volumes || []).find((x) => x.id === g.vol);
+  const plus = el('button', 'group-plus', '+');
+  plus.type = 'button';
+  plus.dataset.act = 'new';
+  plus.title = partnerLocked(vol) ? T('partner.no_target') : T('new_from_here');
+  plus.setAttribute('aria-label', `${plus.title}: ${g.title}`);
+  plus.disabled = !Office.agent.running || partnerLocked(vol);
+  plus.onclick = (e) => { e.stopPropagation(); createDialog([g.vol]); };
+  return plus;
 }
 
 /** The time axis: the steps and the arrows, the dates, a lane per group, what the marks mean */
@@ -1932,7 +1940,7 @@ function notable(s) { return ['hers', 'tool', 'unknown'].includes(laneOf(s)) || 
 /**
  * What its panel says and offers, by whose it is (the lanes of round 2):
  * {from, goes, parts: [[text, tip]], without, note, why: [text | 'backup'], files (btrfs: who brings single files back),
- * acts: [files|now|hold|release|rename|unlist|delete]}
+ * acts: [files|hold|release|rename|unlist|delete]}
  */
 function panelOf(s) {
   const lane = laneOf(s);
@@ -1963,7 +1971,6 @@ function panelOf(s) {
 
   const acts = [];
   if (filesOf(s)) acts.push('files');
-  if (['hers', 'backup', 'tool', 'unknown'].includes(lane) && targets().some((v) => v.id === s.vol)) acts.push('now');
   if (s.fs === 'zfs' && !s.docker && !partnerLocked(s)) {
     if (ourHold(s)) acts.push('release');
     else if (!(s.holds || []).length && lane !== 'backup') acts.push('hold');
@@ -2047,7 +2054,6 @@ function reopen() {
 
 const PANEL_ACTS = {
   files: ['files_back', '…', (s) => filesBack(s)],
-  now: ['panel.now', '', (s) => createDialog([s.vol], T('panel.now_prefix'))],
   hold: ['hold', '', (s) => hold(s, true)],
   release: ['release', '', (s) => hold(s, false)],
   rename: ['rename', '…', (s) => renameDialog(s)],
@@ -3242,8 +3248,8 @@ function targetPicker(chosen, recursive, onCount) {
   return { field: targetField, draw, byId };
 }
 
-/** preselected: the datasets and disks ticked; prefix: how its name begins — then the cursor stands right after it */
-async function createDialog(preselected, prefix) {
+/** preselected: the datasets and disks ticked */
+async function createDialog(preselected) {
   if (!(await Office.freshState(ID))) return;      // her picker shows what is there now
   if (!state) return;
   const chosen = new Set(preselected || []);
@@ -3254,7 +3260,7 @@ async function createDialog(preselected, prefix) {
   const name = el('input', 'input mono');
   name.id = 'snapshot-new-name';
   nameLabel.htmlFor = name.id;
-  name.value = (prefix || T('default_prefix')) + stamp();
+  name.value = T('default_prefix') + stamp();
   name.autocomplete = 'off';
   name.spellcheck = false;
   const nameHint = el('small', '', T('create.name_hint'));
@@ -3306,7 +3312,6 @@ async function createDialog(preselected, prefix) {
   });
   draw();
   name.focus();
-  if (prefix) name.setSelectionRange(prefix.length, prefix.length);      // what it is taken before goes there
 }
 
 function check(text, small) {

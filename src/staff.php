@@ -10,6 +10,8 @@ declare(strict_types=1);
  * it again. The agent clears a fired desk away (agent/lib/letgo.php: its
  * settings, schedules, marks — snapshots and backup copies stay), so hiring
  * it again starts fresh; until then nothing of it starts on its own (deskHired()).
+ * Only a let-go clicked here is cleared away, never «isn't hired»: office.fire leaves a note beside the list
+ * (data/office/letgo-<desk>.json, officeLetGoNote() below), a hire takes it away.
  *
  * data/office/staff.json: {"hired": {"<desk>": <since>, …}, "order": ["<desk>", …]}
  *
@@ -94,31 +96,104 @@ function officeStaffAction(string $action, array $data): array
             throw new OfficeProblem('in_training', 400, ['desk' => $id]);
         }
     }
-    officeStaffChange(officeStaffFile(), function (array $staff) use ($ids, $action, $desks): array {
-        $staff = officeStaffMerged($staff, $desks) ?? $staff;
-        $hired = (array) ($staff['hired'] ?? []);
-        officeStaffNeeds($ids, $action, $hired, $desks);
-        foreach ($ids as $id) {
-            if ($action === 'office.hire') {
-                $id === 'restore' && !array_key_exists($id, $hired) && officeStaffRestoreHired();
-                $hired[$id] ??= time();
-            } else {
-                $id === 'restore' && array_key_exists($id, $hired) && officeStaffRestoreClick();
-                unset($hired[$id]);
+    $file = officeStaffFile();
+    $noted = [];
+    try {
+        officeStaffChange($file, function (array $staff) use ($ids, $action, $desks, $file, &$noted): array {
+            $staff = officeStaffMerged($staff, $desks) ?? $staff;
+            $hired = (array) ($staff['hired'] ?? []);
+            officeStaffNeeds($ids, $action, $hired, $desks);
+            foreach ($ids as $id) {
+                if ($action === 'office.hire') {
+                    officeLetGoForget($file, $id);
+                    $id === 'restore' && !array_key_exists($id, $hired) && officeStaffRestoreHired();
+                    $hired[$id] ??= time();
+                } elseif (array_key_exists($id, $hired)) {
+                    // the note first: the agent sweeps as soon as the list says so
+                    $noted[] = $id;
+                    $note = officeLetGoNote($file, $id);
+                    if ($note === null) {
+                        throw new OfficeProblem('office_storage', 503);
+                    }
+                    $id === 'restore' && officeStaffRestoreClick($note);
+                    unset($hired[$id]);
+                }
             }
+            $staff['hired'] = $hired;
+            return $staff;
+        });
+    } catch (Throwable $e) {
+        foreach ($noted as $id) {
+            officeLetGoForget($file, $id);          // the list wasn't written: still hired, so never let go
         }
-        $staff['hired'] = $hired;
-        return $staff;
-    });
+        throw $e;
+    }
     return ['ok' => true, 'hired' => array_keys(officeHired())];
 }
 
-/**
- * Mr. Restori let go by this click (1.99.8, the second reviews' N3): noted beside his journals before the list changes —
- * data/restore/letgo-click.json, the shape the agent's officeAsidesClickWrite() writes (agent/lib/leftovers.php: only such
- * a let-go deletes his ordinary set-asides; the Team Lead's tick notes it too, for a list changed elsewhere). Only into his
- * journals' folder while it is a real folder (none: nothing of his to delete).
+/*
+ * The note that a desk was let go HERE, by office.fire — the one way to let a desk go (the Team Lead's «Let go…», a desk's
+ * ⋯ menu and its own let-go dialog all end in it): data/office/letgo-<desk>.json beside the staff list,
+ * {v: 1, t: when, id: 12 hex, server}. The agent clears a desk away, Ms. Dustdevil's storerooms and Mr. Restori's
+ * set-asides with it, only by such a note (agent/lib/letgo.php; until 1.99.12 «isn't hired» was enough: a fresh office
+ * that hired its first desks deleted the storerooms of the office before it for good). It stays until the desk is hired
+ * again (what a desk's look writes after a restart goes by it too); what is deleted for good is done once per note
+ * (letGoSpend()). Pure functions, the agent loads this file for them.
+ *
+ * A note counts only as written here: a copy of it (a restored or moved data folder) is a new file, its ctime — which no
+ * copy can set — isn't the note's own time; a dataset sent to another server keeps its ctimes, but not the server's GUID.
+ * Any doubt: no note, nothing is cleared away.
  */
+const OFFICE_LETGO_SLACK = 120;      // s between a note's own time and its file's ctime at most
+
+function officeLetGoFile(string $staffFile, string $desk): string
+{
+    return dirname($staffFile) . "/letgo-$desk.json";
+}
+
+/** This server for a note: a hash of the GUID its licence is registered to, else its flash's ('' when Unraid names none) */
+function officeLetGoServer(string $varIni = '/var/local/emhttp/var.ini'): string
+{
+    $var = is_file($varIni) ? (@parse_ini_file($varIni, false, INI_SCANNER_RAW) ?: []) : [];
+    $guid = trim((string) ($var['regGUID'] ?? '')) ?: trim((string) ($var['flashGUID'] ?? ''));
+    return $guid === '' ? '' : substr(hash('sha256', 'uso-letgo:' . strtoupper($guid)), 0, 16);
+}
+
+/** $desk let go now: noted. The note's id, or null when it couldn't be written. */
+function officeLetGoNote(string $staffFile, string $desk): ?string
+{
+    $id = bin2hex(random_bytes(6));
+    $note = (string) json_encode(['v' => 1, 't' => time(), 'id' => $id, 'server' => officeLetGoServer()]);
+    return officeWriteAtomic(officeLetGoFile($staffFile, $desk), $note, 0600) ? $id : null;
+}
+
+/**
+ * The note that $desk was let go here — null: none, or one that can't be trusted (see above)
+ *
+ * @return array{t: int, id: string}|null
+ */
+function officeLetGoNoted(string $staffFile, string $desk): ?array
+{
+    $file = officeLetGoFile($staffFile, $desk);
+    clearstatcache(true, $file);
+    $st = @lstat($file);
+    if ($st === false || ($st['mode'] & 0170000) !== 0100000 || $st['size'] > 4096) {
+        return null;
+    }
+    $j = json_decode((string) @file_get_contents($file), true);
+    return is_array($j) && ($j['v'] ?? null) === 1 && is_int($j['t'] ?? null) && is_string($j['id'] ?? null) && preg_match('/^[0-9a-f]{12}$/D', $j['id'])
+        && ($j['server'] ?? null) === officeLetGoServer() && abs($st['ctime'] - $j['t']) <= OFFICE_LETGO_SLACK
+        ? ['t' => $j['t'], 'id' => $j['id']] : null;
+}
+
+/** $desk hired: an earlier let-go's note (and that it was carried out) goes */
+function officeLetGoForget(string $staffFile, string $desk): void
+{
+    $file = officeLetGoFile($staffFile, $desk);
+    @unlink($file);
+    @unlink("$file.done");
+}
+
 /**
  * Mr. Restori hired (again): his let-go's click and its job's state (letgo-click.json, letgo-tries.json beside his
  * journals) go — the third review's F4: an earlier let-go's click must never stand for a later one (the agent's
@@ -139,12 +214,18 @@ function officeStaffRestoreHired(): void
     }
 }
 
-function officeStaffRestoreClick(): void
+/**
+ * Mr. Restori let go by this click (1.99.8, the second reviews' N3): noted beside his journals too —
+ * data/restore/letgo-click.json with the note's own id, so that the agent deletes only by journals that were there at this
+ * let-go (agent/lib/leftovers.php, officeAsidesLetGoHere()). Only into his journals' folder while it is a real folder
+ * (none: nothing of his to delete).
+ */
+function officeStaffRestoreClick(string $id): void
 {
     $dir = OFFICE_DATA . '/restore';
     clearstatcache(true, $dir);
     if (!is_link($dir) && is_dir($dir)) {
-        officeWriteAtomic("$dir/letgo-click.json", (string) json_encode(['v' => 1, 't' => time(), 'id' => bin2hex(random_bytes(6))]), 0600);
+        officeWriteAtomic("$dir/letgo-click.json", (string) json_encode(['v' => 1, 't' => time(), 'id' => $id]), 0600);
     }
 }
 

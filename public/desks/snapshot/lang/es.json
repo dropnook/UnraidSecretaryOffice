@@ -299,8 +299,6 @@
   "panel.newest": "La más reciente suya — se queda",
   "panel.reading": "Una ejecución está leyendo de ella",
   "panel.mounted": "Montada en {paths} — se renombra después de desmontarla",
-  "panel.now": "Hacer una ahora",
-  "panel.now_prefix": "antes-",
   "panel.files_btrfs": "El señor Restori recupera archivos sueltos de esta instantánea en su página.",
   "why.docker": "Pertenece a Docker — no se toca",
   "why.vm": "Las instantáneas de VM se gestionan en la vista de VMs de Unraid",

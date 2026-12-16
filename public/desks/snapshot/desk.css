@@ -80,6 +80,9 @@
 .sp-lane{display:grid; grid-template-columns:190px minmax(0,1fr) 102px; align-items:center; gap:0 12px; padding:0 12px; border-top:1px solid var(--line)}
 .sp-lane-dates{border-top:0}
 .sp-lane-name{font:600 12.5px/1.3 var(--font); color:var(--ink); background:none; border:0; padding:5px 0; margin:0; min-width:0; text-align:left; cursor:pointer}
+.sp-lane-head{display:flex; align-items:center; gap:6px; min-width:0}
+.sp-lane-head > .sp-lane-name{flex:1 1 auto}
+.sp-lane-head > .group-plus{width:22px; height:22px; font-size:15px}
 .sp-lane-words{display:flex; white-space:nowrap}
 .sp-lane-words > span{overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:0}
 .sp-lane-words > span:nth-child(2){flex-shrink:0; max-width:80%}
@@ -112,6 +115,8 @@ button.sp-before:hover{color:var(--accent)}
 .sp-axis-legend > span{display:inline-flex; align-items:center; gap:5px}
 .sp-axis-narrow .sp-axis-nav{margin:0; flex:1 1 auto; justify-content:space-between}
 .sp-axis-narrow .sp-lane{grid-template-columns:minmax(0,1fr) auto}
+.sp-axis-narrow .sp-lane-head > .sp-lane-name{flex:0 1 auto}
+.sp-axis-narrow .sp-lane-head > .group-plus{width:26px; height:26px}
 .sp-axis-narrow .sp-track{grid-column:1 / -1; grid-row:2; height:34px}
 .sp-axis-narrow .sp-dates{grid-row:1; height:18px}
 }

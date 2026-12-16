@@ -299,8 +299,6 @@
   "panel.newest": "Son plus récent — il reste",
   "panel.reading": "Une exécution est en train d'y lire",
   "panel.mounted": "Monté dans {paths} — à renommer après le démontage",
-  "panel.now": "En faire un maintenant",
-  "panel.now_prefix": "avant-",
   "panel.files_btrfs": "Monsieur Restori ramène les fichiers isolés de ce snapshot sur sa page.",
   "why.docker": "Appartient à Docker — n'est pas touché",
   "why.vm": "Les snapshots de VM se gèrent dans la vue VM d'Unraid",

@@ -299,8 +299,6 @@
   "panel.newest": "Sein neuster — bleibt",
   "panel.reading": "Ein Lauf liest gerade daraus",
   "panel.mounted": "Eingehängt unter {paths} — umbenennen erst nach dem Aushängen",
-  "panel.now": "Jetzt einen machen",
-  "panel.now_prefix": "vor-",
   "panel.files_btrfs": "Einzelne Dateien aus diesem Snapshot bringt Herr Restori auf seiner Seite zurück.",
   "why.docker": "Gehört Docker — bleibt unangetastet",
   "why.vm": "VM-Snapshots verwaltet Unraid in der VM-Ansicht",

@@ -14,11 +14,17 @@ declare(strict_types=1);
  * (LETGO_DATA). Besides, a desk that isn't hired starts nothing on its own (deskHired(), agent/lib/house.php) — the
  * clearing comes on top, it never stands in for that guard.
  *
+ * Only a desk let go HERE (the owner's rule, after 1.99.12: letting go clears, «isn't hired» never does): office.fire leaves
+ * a note beside the staff list (src/staff.php, officeLetGoNote(), officeLetGoNoted(): never a copy of one), and the sweep
+ * touches no desk without it — a fresh office's first hires, a staff list lost, replaced or brought back clear nothing.
+ * What can't come back (her storerooms) is deleted once per note, within LETGO_DAYS (letGoStoreroomsDue()).
+ *
  * Who clears: the Team Lead (caretakerLetGoTick(), agent/desks/caretaker.php) — at his first tick after the agent's start
  * and whenever staff.json changes (any let-go: his own «Let go…», a desk's ⋯ menu, a desk's own let-go dialog, which does
  * its part first while the desk is still hired), a desk that was busy then again every minute; and once at the update
  * that brought this (the migration step `letgo-clear`, agent/lib/migrate.php — before any desk starts, so no start of a
- * let-go desk writes its schedule back). One rule, letGoSweep():
+ * let-go desk writes its schedule back; no let-go was noted then, so the settings go, but neither storerooms nor
+ * set-aside places nor Mr. Restori's journals). One rule, letGoSweep():
  *
  *   - only on a staff list read cleanly (letGoStaffHired()): missing, unreadable, another shape → nothing at all, said
  *     once — «can't read» is never «nobody hired»;
@@ -43,6 +49,9 @@ declare(strict_types=1);
 const LETGO_CRON_JOBS = ['backup' => ['backup'], 'snapshot' => ['snapshots'], 'jack' => ['embycache', 'gather'], 'moverelli' => ['moverelli'],
                          'cleanup' => ['cleanup'], 'logs' => ['logs']];
 const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
+const LETGO_DAYS  = 7;         // a let-go whose storerooms weren't deleted by then (atd off, the server away): they stay
+
+require_once __DIR__ . '/../../src/staff.php';      // the note of a let-go: one code with the web side, which writes it
 
 /*
  * Each desk's own entries in the data folder (1.99.7, the owner: nothing of a let-go desk stays there — its folders whole,
@@ -111,6 +120,41 @@ function letGoDataPaths(string $id, ?string $dir = null, ?array $starts = null):
     return $out;
 }
 
+function letGoStaffFile(): string
+{
+    return $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+}
+
+/**
+ * The let-go by which Ms. Dustdevil's storerooms are to be deleted: she isn't hired (by a list read cleanly), was let go
+ * here at most LETGO_DAYS ago, and it wasn't done yet for this let-go (letGoSpend()) — what comes into a storeroom after
+ * that (a drill's scratch folder, Mr. Backupsy's packages, put there while she isn't hired) stays. Null: nothing to delete.
+ *
+ * @return array{t: int, id: string}|null
+ */
+function letGoStoreroomsDue(?string $staff = null, ?int $now = null): ?array
+{
+    $staff ??= letGoStaffFile();
+    $hired = letGoStaffHired($staff);
+    $note = $hired === null || in_array('cleanup', $hired, true) ? null : officeLetGoNoted($staff, 'cleanup');
+    if ($note === null || ($now ?? time()) - $note['t'] > LETGO_DAYS * 86400) {
+        return null;
+    }
+    $done = @file_get_contents(officeLetGoFile($staff, 'cleanup') . '.done');
+    return $done === false || ($done !== $note['id'] && preg_match('/^[0-9a-f]{12}$/D', $done)) ? $note : null;
+}
+
+/** Desk $desk's let-go $id carried out: what it deletes for good is never deleted by it again */
+function letGoSpend(string $desk, string $id, ?string $staff = null): void
+{
+    $staff ??= letGoStaffFile();
+    try {
+        writeAtomic(officeLetGoFile($staff, $desk) . '.done', $id, 0600, 0, 0);
+    } catch (Throwable) {
+        officeLetGoForget($staff, $desk);       // can't be noted as done: then the let-go itself is forgotten
+    }
+}
+
 /**
  * The hired desks by a staff list read cleanly — a plain file, JSON with `hired` a list or an object — or null when that
  * can't be told (missing, a link, unreadable, another shape). $file: the tests'.
@@ -119,7 +163,7 @@ function letGoDataPaths(string $id, ?string $dir = null, ?array $starts = null):
  */
 function letGoStaffHired(?string $file = null): ?array
 {
-    $file ??= $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    $file ??= letGoStaffFile();
     clearstatcache(true, $file);
     $st = @lstat($file);
     if ($st === false || ($st['mode'] & 0170000) !== 0100000 || $st['size'] > (1 << 20)) {
@@ -227,22 +271,34 @@ function letGoClear(string $id, array $o = []): array
 }
 
 /**
- * Every desk that isn't hired cleared away — only on a staff list read cleanly. Null: the list couldn't be read (said in
+ * Every desk that was let go here (its note: officeLetGoNoted()) and isn't hired cleared away — only on a staff list read
+ * cleanly; a desk that just isn't hired is left alone. A hired desk's note goes (the hire takes it; a list changed
+ * elsewhere), unless it is of this minute: a let-go being written. Null: the list couldn't be read (said in
  * the log, nothing touched); else desk => letGoClear()'s answer for every desk it looked at. $o: staff (the list's file),
- * quiet (a desk at work not said — the minute's retry), and letGoClear()'s; log: the tests'.
+ * quiet (a desk at work not said — the minute's retry), unnoted (true: without a note too — the migration step), and letGoClear()'s; log: the tests'.
  *
  * @return array<string, array{busy: ?string, cleared: list<string>}>|null
  */
 function letGoSweep(array $o = []): ?array
 {
     $log = $o['log'] ?? 'logLine';
-    $hired = letGoStaffHired($o['staff'] ?? null);
+    $staff = $o['staff'] ?? letGoStaffFile();
+    $hired = letGoStaffHired($staff);
     if ($hired === null) {
         $log('Let go: the staff list can\'t be read cleanly — nothing cleared away');
         return null;
     }
+    foreach ($hired as $id) {
+        $at = @filemtime(officeLetGoFile($staff, $id));
+        if ($at !== false && abs(time() - $at) > 60) {
+            officeLetGoForget($staff, $id);
+        }
+    }
     $out = [];
     foreach (letGoUnhired($hired) as $id) {
+        if (empty($o['unnoted']) && officeLetGoNoted($staff, $id) === null) {
+            continue;
+        }
         try {
             $r = letGoClear($id, $o);
         } catch (Throwable $e) {

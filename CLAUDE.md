@@ -208,7 +208,7 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   the pairing unchanged, the partner code asks only `usonetWrap()`/`usonet_peer`; nothing of the host's network, the user's
   Tailscale or Unraid's sshd touched; the helper pinned by SHA-256; the auth key a secret; leave/remove leaves nothing.
 * **Staff:** unhired desks get no write actions (`testAgentHired`) and start nothing on their own (`deskHired()`); letting a
-  desk go clears away everything of it (agent/lib/letgo.php: settings, schedules, at jobs, marks, RAM state; Jack
+  desk go clears away everything of it — only by the note office.fire leaves, never because a desk isn't hired (agent/lib/letgo.php: settings, schedules, at jobs, marks, RAM state; Jack
   Streamer's and Ms. Moverelli's leftovers of interrupted moves by the remove's sweep) — the one exception: Mr. Backupsy's
   settings.ini and records (Mr. Restori finds the backups by them); snapshots, backup copies stay; nothing of a let-go desk
   stays in the data folder (`LETGO_DATA`). Ms. Dustdevil's let-go deletes her storerooms, Mr. Restori's his set-aside places,

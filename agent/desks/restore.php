@@ -209,7 +209,7 @@ desk('restore', [
         'busy'  => fn (): ?string => rsRunningJob() !== null ? 'restore_running' : (drillRunning() !== null ? 'drill_running' : null),
         'clear' => function (): array {
             rstDropIdle();          // a backup target kept open for the next click (its lock, its read-only mount): let go at once
-            return letGoDataPaths('restore') && !officeAsidesEnded(RS_DATA) ? officeAsidesLetGo() : [];
+            return letGoDataPaths('restore') && !officeAsidesHired() && !officeAsidesEnded(RS_DATA) ? officeAsidesLetGo() : [];
         },
         'data'  => false,
         'files' => fn (): array => [drillData() . '/settings.json', drillData() . '/auto.json', DATA_DIR . '/restore-zfs.json',
