@@ -68638,7 +68638,7 @@ function testMoverelliStop(): void
             [$r['exit'], $r['why'], $r['by'], isset((readJson($stop) ?? [])['now']), (readJson($stop) ?? [])['by'] ?? null]);
     }
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/moverelli.php');
-    check('mover started: «by hand» = Unraid\'s own schedule off', str_contains($src, "(int) \$h['look_every'],\n            fn (): bool => jackMoverScheduleOff((\$h['unraid'])()), \$arrayStopping);"));
+    check('mover started: «by hand» = Unraid\'s own schedule off', str_contains($src, "(int) \$h['look_every'],\n            fn (): bool => jackMoverScheduleOff((\$h['unraid'])()), \$arrayStopping, "));
     $sh = (string) file_get_contents(OFFICE_DIR . '/smartmover/custommover_run.sh');
     check('smart mover: one file at a time only with CUSTOMMOVER_STOP (the office); without it the share\'s list at once, as upstream',
         str_contains($sh, "if [[ -n \"\$STOP_FILE\" ]]; then\n        # office: one file at a time") && str_contains($sh, "printf '%s\\n' \"\${FILES[@]}\" | \"\${MOVER_CMD[@]}\" >\"\$mover_out\" 2>&1"));
@@ -68784,7 +68784,7 @@ function testMoverelliArrayStop(): void
     file_put_contents("$tmp/bin/move-gone", "#!/bin/bash\nprintf 'fsState=\"Stopping\"\\n' > " . escapeshellarg($var) . "\nwhile IFS= read -r f; do echo \"move: \$f No such file or directory\"; done\nexit 0\n");
     chmod("$tmp/bin/move-gone", 0755);
     $GLOBALS['moverelliHost']['env']['CUSTOMMOVER_MOVER_BIN'] = "$tmp/bin/move-gone";
-    $GLOBALS['moverelliHost']['look_every'] = 3600;          // the watch never looks: only her end sees the array going
+    $GLOBALS['moverelliHost']['look_every'] = $GLOBALS['moverelliHost']['array_every'] = 3600;     // the watch never looks (on a busy host either): only her end sees the array going
     moverelliJob(['run', '--office'], moverelliHost());
     same('files left, Smart Mover «ok», the array being stopped at her end: stopped, why array', ['stopped', 'array'], [$hist()['result'] ?? null, $hist()['why'] ?? null]);
     // … and a run that moved all it had while the array starts to go a moment later stays «ok»

@@ -149,6 +149,7 @@ function moverelliHost(): array
         'jack_list_dirs'     => $h['jack_list_dirs'] ?? [JACK_DATA, DATA_DIR . '/embycache'],
         'scheduled'     => $h['scheduled'] ?? fn (): bool => officeJobSchedule('moverelli', $h['cron_file'] ?? OFFICE_CRON)['enabled'],
         'gate'          => $h['gate'] ?? [],         // jackRunGate()'s options (the tests: sleep, now, array, max)
+        'array_every'   => $h['array_every'] ?? 2,                  // … is the array being stopped? every … s at most
         'look_every'    => $h['look_every'] ?? JACK_MOVER_LOOK,     // during a real run: is Unraid's mover at work? every … s
         'waitdir'       => $h['waitdir'] ?? RUN_DIR,
         'write_state'   => $h['write_state'] ?? true,
@@ -1599,7 +1600,7 @@ function moverelliInFlight(array $p, array $h): array
  * @return array{exit: int, why: ?string, by: ?string}
  */
 function moverelliRunWatch($proc, string $stopFile, callable $mover, int $every = JACK_MOVER_LOOK, ?callable $byHand = null,
-                           ?callable $arrayStopping = null): array
+                           ?callable $arrayStopping = null, int $arrayEvery = 2): array
 {
     $why = null;
     $by = null;
@@ -1622,7 +1623,7 @@ function moverelliRunWatch($proc, string $stopFile, callable $mover, int $every 
             $f = readJson($stopFile) ?? [];
             $why = in_array($f['why'] ?? '', ['mover', 'now', 'array'], true) ? $f['why'] : 'user';
             $by = $why === 'mover' ? (($f['by'] ?? '') === 'schedule' ? 'schedule' : 'hand') : null;
-        } elseif ($arrayStopping !== null && hrtime(true) / 1e9 - $lastArray >= min($every, 2) && ($lastArray = hrtime(true) / 1e9) && ($arrayStopping)()) {
+        } elseif ($arrayStopping !== null && hrtime(true) / 1e9 - $lastArray >= min($every, $arrayEvery) && ($lastArray = hrtime(true) / 1e9) && ($arrayStopping)()) {
             // D-F8 (2026-10-19): the array is being stopped — after the file in flight, as Unraid stops its own mover at ⟦Stop⟧
             // (before shfs and the disks go)
             $why = 'array';
@@ -1781,7 +1782,7 @@ function moverelliJob(array $args, ?array $h = null): int
     } elseif ($real) {
         $self = getmypid();
         ['exit' => $exit, 'why' => $why, 'by' => $moverBy] = moverelliRunWatch($proc, "$dir/office-stop.json", fn (): bool => ($h['mover_running'])($self), (int) $h['look_every'],
-            fn (): bool => jackMoverScheduleOff(($h['unraid'])()), $arrayStopping);
+            fn (): bool => jackMoverScheduleOff(($h['unraid'])()), $arrayStopping, (int) $h['array_every']);
     } else {
         $exit = proc_close($proc);
     }
