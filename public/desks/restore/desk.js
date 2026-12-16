@@ -1470,6 +1470,8 @@ const unraidTakes = (name) => /^[A-Za-z][A-Za-z0-9._-]*$/.test(name) && !name.en
 
 /**
  * The command that makes a share Unraid's own form refuses: a folder at the top of the pool the share lay on - where this
+/** … and which Mr. Restori takes for a share at all (the agent's RS_SHARE_NAME) */
+const restoriTakes = (name) => /^[\p{L}\p{N}_ .-]{1,64}$/u.test(name);
  * server has that one, else its first pool, else its first disk -, with the mode and owner Unraid gives a new share (a
  * plain mkdir as root would leave a share only root writes to). The user's command: the office never makes a share
  */
@@ -2359,7 +2361,7 @@ async function filesStatesDialog(key, how = {}) {
       // a share that isn't here: why its states have no «Restore…», and what to do - never a missing button without a word
       if (u.kind === 'share' && !u.place && !share) {
         meta.appendChild(chip(T('needs.missing'), 'danger', T('needs.missing_hint')));
-        if (!known && !/^[\p{L}\p{N}_ .-]{1,64}$/u.test(u.name)) det.appendChild(el('p', 'role', T('uf.odd_share')));       // agent: RS_SHARE_NAME
+        if (!known && !restoriTakes(u.name)) det.appendChild(el('p', 'role', T('uf.odd_share')));
         else {
           det.appendChild(el('p', 'callout warn', T('needs.create', { share: u.name })));
           const odd = oddShare(u.name, known && known.old && known.old.primary);
@@ -3183,7 +3185,13 @@ function moveSection() {
   const was = (x) => (x.primary ? T('move.was', { name: x.name, settings: [T('needs.o_primary', { name: store(x.primary) }), x.secondary ? T('needs.o_secondary', { name: store(x.secondary) }) : ''].filter(Boolean).join(', ') }) : x.name);
   const wasOr = (x) => (x.primary ? was(x) : T('move.was_unknown', { name: x.name }));
   // Unraid 7.4's ⟦Add Share⟧ takes only these names (ShareEdit.page); an old share, or one made by hand, can have another
-  const odd = (names) => { const n = names.filter((x) => !/^[A-Za-z][A-Za-z0-9._-]*$/.test(x) || x.endsWith('.')); return n.length ? role('move.odd_name', { names: n.join(', ') }) : null; };
+  // (Kopia: a similar name does, its path is the user's; from a disk of plain files he looks for the share by its own name)
+  const odd = (names) => {
+    const n = names.filter((x) => !unraidTakes(x));
+    if (!byDisk) return n.length ? role('move.odd_name', { names: n.join(', ') }) : null;
+    const takes = n.filter(restoriTakes);
+    return takes.length ? [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })] : null;
+  };
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';
   const isBack = !!f.asSet;                                   // the gone server's backup place is here already
@@ -3202,12 +3210,16 @@ function moveSection() {
   // … and whether a disk is a way on this page at all: one of those, one connected here for restore, or the place fetched from one
   const diskWay = disks.length > 0 || !!state.place.target || targets().rows.some((x) => !x.own);
   // … a disk of plain files has other buttons («States…»), and its states are listed with the share, app or VM itself
-  const filesWay = fdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode === 'files');
+  const conn = targets().rows.filter((x) => !x.own && x.mode === 'files');
+  // the move goes by such a disk: one connected here, the backup place fetched from it or from nowhere yet. Then the page shows that
+  // way only; Kopia and the others are behind one question (2026-12-16: five steps for Kopia beside a disk that needs none)
+  const byDisk = state.place.target ? /^files@/.test(state.place.target.from || '') : !state.place.partner && conn.length > 0;
+  const filesWay = fdisks.length > 0 || conn.length > 0 || byDisk;
   const kopiaWay = diskWay && (!filesWay || kdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode !== 'files'));
   const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length && !disks.length;       // no copy of the backup place outside
 
-  if (!f.known) box.appendChild(el('p', 'callout', T('move.unknown')));
-  else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia ? 'move.back' : 'move.back_no_kopia', { name: old })));
+  if (!f.known && !byDisk) box.appendChild(el('p', 'callout', T('move.unknown')));
+  else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia && !byDisk ? 'move.back' : 'move.back_no_kopia', { name: old })));
 
   const flash = () => {
     const mode = o.from ? o.flash : (here && engine().flash) || null;
@@ -3227,7 +3239,12 @@ function moveSection() {
   const parts = () => [role('move.s3_kopia'), Office.kopiaBack.need(kb), ...Office.kopiaBack.parts({ ...kb, shares: f.known ? f.paths : ['UnraidSecretaryOffice', 'appdata', 'domains'] })];
   const folded = (key, ...kids) => { const d = fold(`move:${key}`, T(`move.${key}`), ...kids); d.dataset.printOpen = '1'; return d; };
   const off = how !== 'off' ? null : kb.last ? el('p', placeAt.length || disks.length ? 'role' : 'callout warn', T('move.s3_off')) : onlyHere ? el('p', 'callout warn', T('move.s3_only_here')) : null;
-  step(T('move.s3'), role('move.s3_text'),
+  if (byDisk) {
+    const got = conn.some((x) => state.place.target && state.place.target.id === x.key);
+    const other = [placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null, ...(guide || how === 'off' ? parts() : [])].filter(Boolean);
+    step(T('move.s3'), role('move.s3_text'), state.place.target && !got ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) }) : null,
+      filesMoveLines('s3'), other.length ? folded('s3_elsewhere', ...other) : null);
+  } else step(T('move.s3'), role('move.s3_text'),
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
       : placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null,
     here && placeMaybe.length && !placeAt.length ? role('move.s3_partner_unsure', { names: andList(placeMaybe) }) : null,
@@ -3247,9 +3264,9 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    f.known ? odd(rest.map((x) => x.name)) : null, guide || others.length ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role('move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
 
-  step(T('move.s6'), guide || others.length ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
+  step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const usbOnly = [...f.usbShares, ...f.usbVms];
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
@@ -3259,7 +3276,7 @@ function moveSection() {
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
-    guide || others.length || disks.length ? role('move.s7_acl') : null,
+    (guide || others.length || disks.length) && !byDisk ? role('move.s7_acl') : null,
     f.asSet ? role('move.s7_as_set', { name: old, when: date(f.asSet.when) }) : null].flat(),
     // … and only at the end, on the user's word: the disk of plain files becomes this server's (nothing was written to it before)
     filesMoveLines('s7'));

@@ -174,6 +174,53 @@ function testUsbWayHire(): void
     }
 }
 
+/**
+ * Point 6: «Onto a new server» with a disk of plain files connected - its way only, Kopia behind one question, no sentence of
+ * Kopia from step 4 on; a name Unraid refuses gets the command (he looks for the share by its own name). Without such a disk: as before.
+ */
+function testUsbWayMove(): void
+{
+    $tmp = hardeningTmp('usbwaymove');
+    $tg = ['rows' => [usbWayRow()], 'found' => [], 'unknown' => 0, 'plugged' => [], 'looked' => 1, 'kopia' => null];
+    $set = ['server' => ['set' => ['host' => 'OldBox', 'kopia' => true, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [],
+        'shares' => array_map(fn ($n) => ['name' => $n, 'mode' => 'kopia', 'partner' => false], ['Büro Ablage', 'R&D', 'big'])]], 'run_time' => 5, 'bases' => ['disk1', 'tank']];
+    $off = newServerState()['offsite'];
+    $off = array_replace($off, ['from' => 'packages', 'enabled' => true, 'client' => 'root@tower', 'root' => '/uso', 'container' => 'kopia', 'flash' => 'tar', 'place' => array_replace($off['place'], ['how' => 'ok'])]);
+    $place = fn (array $more): array => ['place' => $more + ['share' => 'UnraidSecretaryOffice', 'base' => '/mnt/user/UnraidSecretaryOffice/restore/' . UF_ID . '-place-20261216-100000/backup', 'asleep' => false, 'found' => true, 'from' => 'settings', 'snaps' => 0]];
+    $from = fn (string $f, string $id): array => $place(['target' => ['id' => $id, 'name' => 'USO-7e57', 'from' => $f, 'server' => 'OldBox', 'time' => 5, 'top' => '/x']]);
+    $cases = [
+        'none'  => newServerState(),                                                                                      // no disk: Kopia's five parts open
+        'conn'  => newServerState(['targets' => $tg]),
+        'got'   => newServerState(['targets' => $tg, 'offsite' => $off] + $from('files@' . str_repeat('f', 16), 'ro-' . UF_ID) + $set),
+        'gone'  => newServerState(['targets' => ['rows' => []] + $tg, 'offsite' => $off] + $from('files@' . str_repeat('f', 16), 'ro-' . UF_ID) + $set),      // fetched, the disk disconnected since
+        'kopia' => newServerState(['targets' => $tg, 'offsite' => $off] + $from('root@tower', 'b1b2c3d4') + $set),           // fetched from an encrypted disk: as before
+    ];
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => $cases], $lang);
+        if ($r === null) {
+            return;
+        }
+        $w = array_map(fn ($x) => is_string($x) ? str_replace(['⟦', '⟧'], '', $x) : $x, langFile(OFFICE_WEB . "/desks/restore/lang/$lang.json"));
+        $m = array_map(fn ($x) => $x['move'], $r['states']);
+        same("usb way move ($lang): every word is there, no placeholder left", [[], []], [$r['missing'], array_values(preg_grep('/\{\w+\}|\bundefined\b|\bNaN\b/', array_merge(...array_values($m))))]);
+        // what is seen (not folded) of steps 3 to 7: Kopia is named there only without the disk
+        $open = fn (string $c): array => array_values(array_filter(array_slice($m[$c], (int) array_search($w['move.s3'], $m[$c], true)), fn ($l) => !str_starts_with($l, '> ')));
+        $kopia = fn (string $c): array => array_values(preg_grep('/kopia|3 b\)/i', $open($c)));
+        same("usb way move ($lang): from step 3 on nothing seen speaks of Kopia or of 3 b) - connected, fetched, and fetched with the disk gone again", [[], [], []], [$kopia('conn'), $kopia('got'), $kopia('gone')]);
+        check("usb way move ($lang): … it is all there behind one question", in_array('> ' . ($w['move.s3_elsewhere'] ?? '?'), $m['conn'], true) && in_array('> ' . $w['move.s3_kopia'], $m['conn'], true) && in_array('> ' . $w['move.s3_kopia'], $m['got'], true));
+        check("usb way move ($lang): no disk, or the place out of an encrypted one - Kopia's parts open as before, step 5 and 6 with its paths",
+            in_array($w['move.s3_kopia'], $m['none'], true) && in_array($w['move.s5_path'], $m['none'], true) && in_array($w['move.s6_root'], $m['none'], true)
+            && in_array($w['move.s3_kopia'], $m['kopia'], true) && in_array($w['move.s5_path'], $m['kopia'], true) && (bool) preg_grep('/^' . preg_quote(explode('{', $w['move.odd_name'])[0], '/') . '/', $m['kopia']));
+        if ($lang !== 'de') {
+            continue;
+        }
+        $cmd = 'mkdir -m 777 "/mnt/tank/Büro Ablage" && chown nobody:users "/mnt/tank/Büro Ablage"';
+        check('usb way move: a share\'s name Unraid refuses - the command instead of «a similar name»; none for a name he doesn\'t take', in_array($cmd, $m['got'], true) && !preg_grep('/ähnlichen Namen/', $m['got']) && !preg_grep('/mkdir.*R&D/', $m['got']), implode("\n", $m['got']));
+        same('usb way move: the place fetched is said once', [1, 1], [count(preg_grep('/Backup-Ablage ist (zurück|von der USB-Disk)/', $m['got'])), count(preg_grep('/Backup-Ablage ist (zurück|von der USB-Disk)/', $m['gone']))]);
+        check('usb way move: … the way goes on with step 5, without Kopia\'s steps', in_array('Die Backup-Ablage von OldBox ist zurück. Weiter geht es bei Schritt 5.', $m['got'], true), $m['got'][2] ?? '');
+    }
+}
+
 /** Point 7: an app's dumps - «play them back» only where the database's folder didn't come, whole; else they are the spare */
 function testUsbWayDumps(): void
 {
