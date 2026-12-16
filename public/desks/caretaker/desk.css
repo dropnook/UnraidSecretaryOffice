@@ -2,8 +2,9 @@
 #sso{   /* nested in the office's element, like office.css */
 .row.ct-person{grid-template-columns:auto minmax(0,1fr) auto; align-items:center}
 .ct-avatar{width:42px; height:42px; font-size:23px}
+.ct-hire{display:flex; flex-direction:column; align-items:flex-end; gap:6px}
 .ct-candidate .row-name{color:var(--ink2)}
-@media (max-width:600px){ .row.ct-person{grid-template-columns:auto minmax(0,1fr)} .row.ct-person > .btn{grid-column:2; justify-self:start} }
+@media (max-width:600px){ .row.ct-person{grid-template-columns:auto minmax(0,1fr)} .row.ct-person > .btn,.row.ct-person > .ct-hire{grid-column:2; justify-self:start} .ct-hire{align-items:flex-start} }
 .ct-office-actions{display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:flex-end}
 /* «The office»: «Update automatically», its hour and «tell me» */
 .ct-auto-line{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center}

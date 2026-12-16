@@ -169,6 +169,7 @@
   "declined": "ha declinado",
   "hire": "Contratar",
   "hire_with": "Contratar junto con {name}",
+  "hire_alone": "Contratar solo",
   "hire_all": {
     "one": "Contratar",
     "other": "Contratar a los {n}"

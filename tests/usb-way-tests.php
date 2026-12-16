@@ -117,3 +117,59 @@ function testUsbWayPage(): void
         check('usb way page: … a name he never takes for a share - said, with «Browse…» instead of a command that would lead nowhere', !str_contains($at('R&D'), 'mkdir') && str_contains($at('R&D'), 'Sein Name hat Zeichen'), $at('R&D'));
     }
 }
+
+/**
+ * Point 4: a VM from the disk while the VM service is off - the plan stops at that one sentence, before the disk is even opened.
+ * (It copied the disks and left the VM undefined; with the service on afterwards those very disks blocked the second try.)
+ */
+function testUsbWayVmOff(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-usbvmoff-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp, false);
+    try {
+        ufState("$tmp/disk/Tower", 'VMs/win', '2026-12-09_0300', 1, $w['server'], ['domains/win/vdisk1.img' => 'x'], ['parts' => ['domains/win']]);
+        rstLook();
+        rsfConnect(['disk' => UF_UUID]);
+        $w['log']();
+        $GLOBALS['rs']['vm_states'] = null;
+        $GLOBALS['rs']['settings'] = [];
+        $GLOBALS['rs']['ctx'] = ['user' => "$tmp/user", 'mnt' => "$tmp/mnt", 'fs' => [], 'settings' => [], 'shares_ini' => [], 'now' => []];
+        $p = $w['try'](fn () => rsfPlanStart(['usb' => 'ro-' . UF_ID, 'unit' => 'VMs/win', 'state' => '2026-12-09_0300'], '20261216-180000'));
+        same('usb way: a VM with the VM service off - blocked with exactly that (never the missing share first), nothing to run, the disk not opened for it',
+            [['restore_vm_service_off'], [], [], []], is_array($p) ? [array_column($p['blockers'], 'key'), $p['steps'], $p['notes'], $w['log']()] : [$p]);
+        $tmp2 = hardeningTmp('usbvmoff');
+        $r = newServerNode($tmp2, ['states' => ['off' => newServerState(['plan' => is_array($p) ? $p : []])]], 'de');
+        if ($r !== null) {
+            same('usb way: … and the dialog says only how to switch it on', [['error restore_vm_service_off'], 'Schalte zuerst den VM-Dienst ein: ⟦Settings⟧ → ⟦VM Manager⟧ → ⟦Enable VMs⟧: ⟦Yes⟧ → ⟦Apply⟧. Komm dann hierher zurück.'],
+                [$r['states']['off']['plan']['view'] ?? null, readJson(OFFICE_WEB . '/desks/restore/lang/de.json')['errors.restore_vm_service_off'] ?? null]);
+        }
+    } finally {
+        $w['stop']();
+    }
+}
+
+/** Point 5: for a backup disk he comes alone - never with Mr. Backupsy, whose missing setup is then a «must» of the Team Lead's */
+function testUsbWayHire(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-usbhire-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp, false);
+    try {
+        $fit = function (): array {
+            $f = rsFit(['time' => 1, 'apps' => [], 'vms' => []], [], [], ['zfs' => ['cache'], 'btrfs' => []], ['share' => '', 'from' => 'settings']);
+            return [$f['ok'], $f['why'], $f['params']['alone'] ?? null];
+        };
+        $is = [true, 'backup_disk', true];
+        $plugged = $fit();
+        ufState("$tmp/disk/Tower", 'Shares/Fotos', '2026-12-01_0300', 1, $w['server'], ['a.jpg' => 'a']);
+        rsfConnect(['disk' => UF_UUID]);
+        $connected = $fit();
+        unlink("$tmp/devdisk/by-label/USO-7e57");
+        same('usb way: a backup disk plugged in, connected, or connected and unplugged since - he comes, alone', [$is, $is, $is], [$plugged, $connected, $fit()]);
+        rsfDisconnect('ro-' . UF_ID);
+        same('usb way: … no disk of another server: with Mr. Backupsy, as before', [true, 'with_backup', null], $fit());
+    } finally {
+        $w['stop']();
+    }
+}

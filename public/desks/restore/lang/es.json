@@ -9,7 +9,7 @@
   "fire_note": "Lo que aparté para mis restauraciones también se va, para siempre — salvo lo que podría ser la única copia o contiene instantáneas de copias o protegidas. Lo restaurado se queda.",
   "fit.packages": {"one": "En los paquetes del señor Backupsi hay 1 app o VM que puedo traer de vuelta.", "other": "En los paquetes del señor Backupsi hay {n} apps y VMs que puedo traer de vuelta."},
   "fit.no_packages": "El señor Backupsi está configurado, pero todavía no hay paquetes — escribe uno por cada app y VM que copia. Entonces podré traerlas de vuelta.",
-  "fit.with_backup": "Todavía no he encontrado paquetes en este servidor. ¿Tu servidor viejo ya no está? Entonces contrátame ahora: te muestro el camino. Si no, contrátame junto con el señor Backupsi.",
+  "fit.with_backup": "Todavía no he encontrado paquetes en este servidor. ¿Tu servidor viejo ya no está? Entonces contrátame ahora, solo: te muestro el camino. Si no, contrátame junto con el señor Backupsi.",
   "fit.found": "Los paquetes del señor Backupsi están aquí, aunque nunca se configuró en este servidor. ¿Tu servidor viejo ya no está? Entonces contrátame ahora, solo: te muestro el camino y traigo lo que contienen.",
   "fit.nothing": "En este servidor no he encontrado paquetes ni ningún sistema de archivos que pueda hacer instantáneas. ¿Tu servidor viejo ya no está? Entonces contrátame igualmente: te muestro el camino.",
   "look_again": "Ronda",

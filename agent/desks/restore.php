@@ -6896,10 +6896,12 @@ function rsFit(?array $state = null, ?array $lastRun = null, ?array $settings = 
         return fit(true, 'partner_kept', ['n' => $keptUnits]);
     }
     // a backup disk: one connected for restore, or a USB disk with the office's label plugged in (a new server) — he reads it
-    if (rstRead()['connections'] || targetPlugged($GLOBALS['rs']['target_ctx'] ?? [])) {
-        return fit(true, 'backup_disk', ['n' => $n]);
+    // and comes alone (2026-12-16, a trial: hired only together with Mr. Backupsy, whose missing setup was then a «must»)
+    if (rstRead()['connections'] || rsfConnections() || targetPlugged($GLOBALS['rs']['target_ctx'] ?? [])) {
+        return fit(true, 'backup_disk', ['n' => $n, 'alone' => true]);
     }
-    // Mr. Backupsy not set up yet: nothing to bring back — but where he can work, the two come together
+    // Mr. Backupsy not set up yet: nothing to bring back — but where he can work, the two come together, or he alone for a
+    // server that is gone («Onto a new server» is his page: never a refusal)
     $fs ??= houseSnapshotFilesystems();
-    return $fs['zfs'] || $fs['btrfs'] ? fit(true, 'with_backup') : fit(false, 'nothing');
+    return $fs['zfs'] || $fs['btrfs'] ? fit(true, 'with_backup') : fit(true, 'nothing', ['alone' => true]);
 }

@@ -169,6 +169,7 @@
   "declined": "a décliné",
   "hire": "Embaucher",
   "hire_with": "Embaucher avec {name}",
+  "hire_alone": "Embaucher seul",
   "hire_all": {
     "one": "Embaucher",
     "other": "Embaucher les {n}"

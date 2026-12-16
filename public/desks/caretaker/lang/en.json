@@ -169,6 +169,7 @@
   "declined": "declined",
   "hire": "Hire",
   "hire_with": "Hire together with {name}",
+  "hire_alone": "Hire alone",
   "hire_all": {
     "one": "Hire",
     "other": "Hire all {n}"

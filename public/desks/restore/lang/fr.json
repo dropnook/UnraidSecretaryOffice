@@ -9,7 +9,7 @@
   "fire_note": "Ce que j'ai mis de côté pour mes restaurations s'en va aussi, pour de bon — sauf ce qui pourrait être la seule copie ou contient des snapshots de sauvegarde ou protégés. Ce que j'ai restauré reste.",
   "fit.packages": {"one": "Les paquets de Monsieur Backupsi contiennent {n} appli ou VM que je peux ramener.", "other": "Les paquets de Monsieur Backupsi contiennent {n} applis et VM que je peux ramener."},
   "fit.no_packages": "Monsieur Backupsi est configuré, mais il n'y a pas encore de paquets — il en écrit un pour chaque appli et VM qu'il sauvegarde. Alors je pourrai les ramener.",
-  "fit.with_backup": "Je n'ai pas encore trouvé de paquets sur ce serveur. Ton ancien serveur n'est plus là ? Alors embauche-moi maintenant : je te montre le chemin. Sinon, embauche-moi avec Monsieur Backupsi.",
+  "fit.with_backup": "Je n'ai pas encore trouvé de paquets sur ce serveur. Ton ancien serveur n'est plus là ? Alors embauche-moi maintenant, seul : je te montre le chemin. Sinon, embauche-moi avec Monsieur Backupsi.",
   "fit.found": "Les paquets de Monsieur Backupsi sont là, alors qu'il n'a jamais été configuré sur ce serveur. Ton ancien serveur n'est plus là ? Alors embauche-moi maintenant, seul : je te montre le chemin et je ramène ce qu'ils contiennent.",
   "fit.nothing": "Je n'ai trouvé sur ce serveur ni paquets ni système de fichiers capable de faire des snapshots. Ton ancien serveur n'est plus là ? Alors embauche-moi quand même : je te montre le chemin.",
   "look_again": "Tournée",

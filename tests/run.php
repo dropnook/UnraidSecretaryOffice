@@ -21099,7 +21099,8 @@ function testRestore(): void
          $fitOf(rsFit(['time' => 300], [], $set, ['zfs' => [], 'btrfs' => []]))]);
     same('restore fit: a fresh server with ZFS — nothing yet, worth hiring with Mr. Backupsy (never «snapshots»)', [true, 'with_backup', null],
         $fitOf(rsFit(['time' => 0], [], [], $cow)));
-    same('restore fit: neither packages nor ZFS/btrfs', [false, 'nothing', null], $fitOf(rsFit(['time' => 0], [], [], ['zfs' => [], 'btrfs' => []])));
+    same('restore fit: neither packages nor ZFS/btrfs - he comes all the same, alone (his text says «hire me», the row had no button)', [[true, 'nothing', null], true],
+        [$fitOf($none = rsFit(['time' => 0], [], [], ['zfs' => [], 'btrfs' => []])), $none['params']['alone'] ?? null]);
     $en = json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/restore/lang/en.json'), true) ?: [];
     foreach (['packages', 'no_packages', 'with_backup', 'nothing'] as $why) {
         check("restore fit: words for $why", isset($en["fit.$why"]));
@@ -44840,12 +44841,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     c.setState({ staff: { backup, restore: { hired: false, ok: true, why: 'with_backup' } } });
     const rows = {};
     for (const x of c.staff()) {
-      const b = walk(c.teamRow(x)).find((n) => n.tag === 'button');
+      const [b, solo] = walk(c.teamRow(x)).filter((n) => n.tag === 'button');
       if (!b) { rows[x.id] = null; continue; }
       hired.length = 0; toasts.length = 0;
       await b.onclick();
       await sleep(5);
       rows[x.id] = { text: b.textContent, hires: hired[0] || null, toast: toasts[0] || null };
+      if (solo) { hired.length = 0; await solo.onclick(); rows[x.id].solo = [solo.textContent, hired[0]]; }
     }
     out[name] = rows;
   };
@@ -44864,7 +44866,7 @@ JS);
         return;
     }
     same('hire with: Mr. Backupsy not here and would come — Mr. Restori\'s button hires both, the colleague first; the toast names both',
-        ['text' => 'hire_with {"name":"backup.name_with"}', 'hires' => ['backup', 'restore'], 'toast' => 'hired {"names":"backup.name, restore.name"}'],
+        ['text' => 'hire_with {"name":"backup.name_with"}', 'hires' => ['backup', 'restore'], 'toast' => 'hired {"names":"backup.name, restore.name"}', 'solo' => ['hire_alone', ['restore']]],
         $r['both']['restore'] ?? null);
     same('hire with: … Mr. Backupsy\'s own row stays «Hire», him alone', ['text' => 'hire', 'hires' => ['backup']], array_intersect_key($r['both']['backup'] ?? [], ['text' => 1, 'hires' => 1]));
     same('hire with: Mr. Backupsy hired already, declining or still in training — plain «Hire», Mr. Restori alone',
@@ -87638,7 +87640,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteSecondName', 'testUsbWriteTooBig', 'testUsbWriteBegun', 'testUsbWriteTwoNames', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
-                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage'],
+                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage', 'testUsbWayVmOff', 'testUsbWayHire'],
           'usbparts' => ['testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone', 'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsEmpty', 'testPartsYesKept', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];

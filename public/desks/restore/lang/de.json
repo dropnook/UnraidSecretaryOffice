@@ -9,7 +9,7 @@
   "fire_note": "Was ich für meine Rückholungen beiseitegelegt habe, geht auch, endgültig — ausser es könnte die einzige Kopie sein oder hält Backup- oder geschützte Snapshots. Was ich zurückgeholt habe, bleibt.",
   "fit.packages": {"one": "In Herrn Backupsis Paketen liegt 1 App oder VM, die ich zurückholen kann.", "other": "In Herrn Backupsis Paketen liegen {n} Apps und VMs, die ich zurückholen kann."},
   "fit.no_packages": "Herr Backupsi ist eingerichtet, aber noch gibt es keine Pakete — er schreibt eines für jede App und VM, die er sichert. Dann kann ich sie zurückholen.",
-  "fit.with_backup": "Auf diesem Server habe ich noch keine Pakete gefunden. Ist dein alter Server weg? Dann stell mich jetzt ein: Ich zeige dir den Weg. Sonst stell mich zusammen mit Herrn Backupsi ein.",
+  "fit.with_backup": "Auf diesem Server habe ich noch keine Pakete gefunden. Ist dein alter Server weg? Dann stell mich jetzt allein ein: Ich zeige dir den Weg. Sonst stell mich zusammen mit Herrn Backupsi ein.",
   "fit.found": "Herrn Backupsis Pakete sind da, obwohl er auf diesem Server nie eingerichtet war. Ist dein alter Server weg? Dann stell mich jetzt allein ein: Ich zeige dir den Weg und hole zurück, was sie enthalten.",
   "fit.nothing": "Auf diesem Server habe ich keine Pakete gefunden und kein Dateisystem, das Snapshots machen kann. Ist dein alter Server weg? Dann stell mich trotzdem ein: Ich zeige dir den Weg.",
   "look_again": "Rundgang",

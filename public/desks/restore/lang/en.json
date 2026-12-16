@@ -9,7 +9,7 @@
   "fire_note": "What I put aside for my restores goes too, for good — unless it may be the only copy or holds backup or held snapshots. What I brought back stays.",
   "fit.packages": {"one": "Mr. Backupsy's packages hold 1 app or VM I can bring back.", "other": "Mr. Backupsy's packages hold {n} apps and VMs I can bring back."},
   "fit.no_packages": "Mr. Backupsy is set up, but there are no packages yet — he writes one for each app and VM he backs up. Then I can bring them back.",
-  "fit.with_backup": "I haven't found any packages on this server yet. Is your old server gone? Then hire me now: I'll show you the way. Otherwise hire me together with Mr. Backupsy.",
+  "fit.with_backup": "I haven't found any packages on this server yet. Is your old server gone? Then hire me now, alone: I'll show you the way. Otherwise hire me together with Mr. Backupsy.",
   "fit.found": "Mr. Backupsy's packages are here, though he was never set up on this server. Is your old server gone? Then hire me now, alone: I'll show you the way and bring back what they hold.",
   "fit.nothing": "I haven't found any packages on this server, and no file system that can make snapshots. Is your old server gone? Then hire me all the same: I'll show you the way.",
   "look_again": "Tour",

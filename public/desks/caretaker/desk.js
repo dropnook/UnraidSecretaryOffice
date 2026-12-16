@@ -1259,6 +1259,7 @@ function teamRow(x) {
   if (!x.hired && x.ok && needsAway(x)) main.appendChild(el('div', 'row-detail', T('needs_away', { name: Office.t(`${x.id}.name`), with: nameWith(x.desk.needs) })));
   r.appendChild(main);
   let b = null;
+  let solo = null;
   if (x.hired) {
     b = el('button', 'btn small plain', T('fire'));
     b.onclick = () => fire(x.id);
@@ -1269,11 +1270,16 @@ function teamRow(x) {
     const w = colleague(x);
     b = el('button', 'btn small', w ? T('hire_with', { name: nameWith(w.id) }) : T('hire'));
     b.onclick = () => hire(w ? [w.id, x.id] : [x.id]);
+    if (w) {                       // ... and alone, beside it: whom the old server left needs nobody's setup first
+      solo = el('button', 'btn small plain', T('hire_alone'));
+      solo.onclick = () => hire([x.id]);
+    }
   }
   if (b) {
-    b.type = 'button';
-    b.disabled = !Office.agent.running;
-    r.appendChild(b);
+    [b, solo].filter(Boolean).forEach((y) => { y.type = 'button'; y.disabled = !Office.agent.running; });
+    const both = solo ? el('div', 'ct-hire') : b;
+    if (solo) { both.appendChild(b); both.appendChild(solo); }
+    r.appendChild(both);
   } else {
     r.appendChild(el('span'));
   }

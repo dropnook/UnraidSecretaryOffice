@@ -169,6 +169,7 @@
   "declined": "rinuncia",
   "hire": "Assumi",
   "hire_with": "Assumi insieme con {name}",
+  "hire_alone": "Assumi da solo",
   "hire_all": {
     "one": "Assumi",
     "other": "Assumi tutti e {n}"
