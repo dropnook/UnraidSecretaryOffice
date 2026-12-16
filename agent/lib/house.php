@@ -186,7 +186,7 @@ function officeDataTrust(string $data, bool $home = true): array
             $bad[] = $dir;
         }
     }
-    $q = implode(' ', array_map('escapeshellarg', $bad));
+    $q = implode(' ', array_map('shellQuote', $bad));
     return ['ok' => !$bad, 'paths' => $bad, 'cmd' => $bad ? "chown root:root $q && chmod go-w $q" : ''];
 }
 
@@ -648,18 +648,18 @@ function hostLaunch(string $job, array $args, array $env = [], ?string $output =
         throw new Problem('atd_off');
     }
     $file = RUN_DIR . "/$job.sh";
-    $line = implode(' ', array_map(fn ($a) => escapeshellarg((string) $a), $args));
+    $line = implode(' ', array_map(fn ($a) => shellQuote((string) $a), $args));
     $exports = '';
     foreach ($env as $k => $v) {
         if (!is_string($k) || !preg_match('/^[A-Z_][A-Z0-9_]{0,63}\z/', $k)) {
             throw new Problem('command_failed', ['detail' => "bad variable $k"]);
         }
-        $exports .= $k . '=' . escapeshellarg((string) $v) . "\nexport $k\n";
+        $exports .= $k . '=' . shellQuote((string) $v) . "\nexport $k\n";
     }
-    $out = $output !== null ? escapeshellarg($output) : '/dev/null';
+    $out = $output !== null ? shellQuote($output) : '/dev/null';
     $script = "#!/bin/sh\n" . HOST_LAUNCH_MARK . "\n" . HOST_AT_ZONE_LINE . "\n"
             . "PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin\nexport PATH\n$exports"
-            . 'cd ' . escapeshellarg($cwd) . "\n"
+            . 'cd ' . shellQuote($cwd) . "\n"
             . "exec $line </dev/null >$out 2>&1\n";
     @mkdir(RUN_DIR, 0700, true);
     if (@file_put_contents($file, $script) === false) {
