@@ -2823,12 +2823,12 @@ function backupQueue(string $mode, string $dir, int $wait): array
     $file = RUN_DIR . '/' . BACKUP_QUEUE_FILE;
     @unlink($cancel);
     writeAtomic($file, jsonEncode(['at' => $at, 'mode' => $mode]), 0600, 0, 0);
-    $cmd = implode(' ', array_map('escapeshellarg', array_merge(['/bin/bash', "$dir/backup.sh"], BACKUP_MODES[$mode])));
+    $cmd = implode(' ', array_map('shellQuote', array_merge(['/bin/bash', "$dir/backup.sh"], BACKUP_MODES[$mode])));
     // still hired? (1.99.7, the review: let go within that minute, the cancel his clearing writes may come only at the Team
     // Lead's next tick) — exit 3 of `job backup-hired`: not started; the office not answering: it starts as asked
-    $hired = implode(' ', array_map('escapeshellarg', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));
-    $script = 'sleep ' . ($wait + 1) . '; if [ -e ' . escapeshellarg($cancel) . ' ]; then rm -f ' . escapeshellarg($cancel) . '; exit 0; fi; rm -f '
-        . escapeshellarg($file) . "; $hired; [ \$? -eq 3 ] && exit 0; exec $cmd";
+    $hired = implode(' ', array_map('shellQuote', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));
+    $script = 'sleep ' . ($wait + 1) . '; if [ -e ' . shellQuote($cancel) . ' ]; then rm -f ' . shellQuote($cancel) . '; exit 0; fi; rm -f '
+        . shellQuote($file) . "; $hired; [ \$? -eq 3 ] && exit 0; exec $cmd";
     hostLaunch('backup-queued', ['/bin/sh', '-c', $script], ['UB_DATA' => BACKUP_DATA_DIR_USER]);
     logLine("Backup: $mode asked for within a taken minute - queued for " . date('H:i', $at));
     return ['ok' => true, 'started' => false, 'queued' => ['at' => $at, 'mode' => $mode], 'state' => backupScan()];
@@ -3006,7 +3006,7 @@ function backupEngineTrust(string $data): array
     if ($bad === null && ($ini = @lstat("$data/settings.ini")) !== false && !$mine($ini, 0100000)) {
         $bad = "$data/settings.ini";
     }
-    $q = $bad !== null ? escapeshellarg($bad) : '';
+    $q = $bad !== null ? shellQuote($bad) : '';
     return ['ok' => $bad === null, 'path' => (string) $bad, 'cmd' => $bad !== null ? "chown root:root $q && chmod go-w $q" : ''];
 }
 

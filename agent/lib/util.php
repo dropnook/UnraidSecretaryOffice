@@ -568,6 +568,18 @@ function officeHiddenNow(string $path): string
     return $m[1] . ($m[2] === OFFICE_STOREROOM_OLD ? OFFICE_STOREROOM : OFFICE_ASIDE) . $m[3];
 }
 
+/**
+ * One word for a shell: the same bytes in single quotes. Never escapeshellarg(): under the C locale - the agent's - it drops
+ * every byte that isn't ASCII without a word («Büro» becomes «Bro», another share's name). A NUL can't be in a shell's word.
+ */
+function shellQuote(string $word): string
+{
+    if (str_contains($word, "\0")) {
+        throw new Problem('command_failed', ['detail' => 'a NUL in a command']);
+    }
+    return "'" . str_replace("'", "'\\''", $word) . "'";
+}
+
 // ===================================================================== files
 
 function jsonEncode(array $data): string

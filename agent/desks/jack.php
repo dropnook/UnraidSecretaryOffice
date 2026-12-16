@@ -1941,7 +1941,7 @@ function jackGatherIniRam(string $text, string $mode): ?string
  */
 function jackGatherIni(array $gather, array $pools, string $log, string $exclude): string
 {
-    $q = fn (string $v): string => "'" . str_replace("'", "'\\''", $v) . "'";
+    $q = shellQuote(...);
     $dirs = [];
     foreach ($gather['shares'] as $share) {
         if (!preg_match('/^[\w.\- ]+$/uD', $share)) {

@@ -36288,13 +36288,23 @@ function testHostShell(): void
         'logs-flood.php' => ['wrapper'], 'logs.php' => ['wrapper'], 'report.php' => ['literal'], 'restore-dataset.php' => ['literal'],
         'watchman-diskwakes.php' => ['wrapper'], 'watchman-vuln.php' => ['wrapper'], 'watchman.php' => ['wrapper', 'wrapper']], $sites);
 
-    // the one script built from values: every value through escapeshellarg (the wait is an int, the command's words are each escaped)
+    // escapeshellarg drops every byte that isn't ASCII under the C locale («Büro» -> «Bro»): nowhere in the agent or the web side
+    $esc = [];
+    foreach ($files as $file) {
+        $code = (string) preg_replace('/^\s*(?:\*|\/\*|\/\/).*$/m', '', (string) file_get_contents($file));
+        if (stripos($code, 'escapeshell') !== false) {
+            $esc[] = basename($file);
+        }
+    }
+    same('host shell: no escapeshellarg/escapeshellcmd in agent/ and src/ (it loses every non-ASCII byte) - shellQuote()', [], $esc);
+
+    // the one script built from values: every value through shellQuote() (the wait is an int, the command's words are each escaped)
     $backup = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
-    preg_match('/\$cmd = implode\(\' \', array_map\(\'escapeshellarg\', .*?\n\s*\$script = (.*?);\n\s*hostLaunch\(\'backup-queued\', \[\'\/bin\/sh\', \'-c\', \$script\]/s', $backup, $m);
-    preg_match_all('/(escapeshellarg\()?\$([a-z]+)\b/', $m[1] ?? '', $vars, PREG_SET_ORDER);
-    same('host shell: the queue\'s script takes every value through escapeshellarg (the wait an int, the command and the hired question escaped word by word)',
+    preg_match('/\$cmd = implode\(\' \', array_map\(\'shellQuote\', .*?\n\s*\$script = (.*?);\n\s*hostLaunch\(\'backup-queued\', \[\'\/bin\/sh\', \'-c\', \$script\]/s', $backup, $m);
+    preg_match_all('/(shellQuote\()?\$([a-z]+)\b/', $m[1] ?? '', $vars, PREG_SET_ORDER);
+    same('host shell: the queue\'s script takes every value through shellQuote() (the wait an int, the command and the hired question escaped word by word)',
         [true, true, true, []], [isset($m[1]), str_contains($backup, 'function backupQueue(string $mode, string $dir, int $wait): array'),
-                           str_contains($backup, "\$hired = implode(' ', array_map('escapeshellarg', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));"),
+                           str_contains($backup, "\$hired = implode(' ', array_map('shellQuote', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));"),
                            array_values(array_unique(array_map(fn ($v) => $v[2], array_filter($vars, fn ($v) => $v[1] === '' && !in_array($v[2], ['wait', 'cmd', 'hired'], true)))))]);
 
     // for real: the wrapper hands its words on untouched, and odd characters in the queue's paths are a name, never a command
@@ -36303,11 +36313,11 @@ function testHostShell(): void
     $tmp = sys_get_temp_dir() . '/office-tests-hostshell-' . getmypid();
     exec('rm -rf ' . escapeshellarg($tmp));
     @mkdir($tmp, 0700, true);
-    $cancel = "$tmp/it's a \$(echo injected) `echo injected` cancel";       // a name a shell would rewrite if it saw it unquoted
+    $cancel = "$tmp/it's Büros 日本 \$(echo injected) `echo injected` cancel";       // a name a shell would rewrite if it saw it unquoted
     $file = "$tmp/queue.json";
     touch($file);
-    $cmd = implode(' ', array_map('escapeshellarg', ['/bin/echo', 'ran', 'x y', '$(touch ' . $tmp . '/pwned)']));
-    $script = 'sleep 0; if [ -e ' . escapeshellarg($cancel) . ' ]; then rm -f ' . escapeshellarg($cancel) . '; exit 0; fi; rm -f ' . escapeshellarg($file) . "; exec $cmd";
+    $cmd = implode(' ', array_map('shellQuote', ['/bin/echo', 'ran', 'x y', '$(touch ' . $tmp . '/pwned)']));
+    $script = 'sleep 0; if [ -e ' . shellQuote($cancel) . ' ]; then rm -f ' . shellQuote($cancel) . '; exit 0; fi; rm -f ' . shellQuote($file) . "; exec $cmd";
     [$exit, $out] = run(['/bin/sh', '-c', $script], 10);
     same('host shell: the queue\'s script shape - the command runs with its words as they are, the queue file is gone, nothing else happened',
         [0, "ran x y \$(touch $tmp/pwned)", false, false], [$exit, trim($out), file_exists($file), file_exists("$tmp/pwned")]);
@@ -39973,6 +39983,69 @@ function testHostLaunchAtd(): void
     $texts = array_map(fn ($l) => langFile(OFFICE_WEB . "/lang/$l.json")['errors.atd_off'] ?? null, ['en', 'de', 'it', 'fr', 'es']);
     check('atd off: errors.atd_off in all five languages', !in_array(null, $texts, true));
     @unlink($job);
+    hardeningRm($tmp);
+}
+
+/**
+ * The script hostLaunch() writes carries every name byte for byte (review F6, 2026-12-15): escapeshellarg() dropped each
+ * byte that isn't ASCII under the agent's C locale - «Büro» went to the engine as «Bro», another share's name. The script
+ * really run: its words, variables, output file and folder, and a let-go's shares as they arrive in their job.
+ */
+function testHostLaunchBytes(): void
+{
+    $tmp = hardeningTmp('atbytes');
+    $GLOBALS['hostAtdLook'] = ["$tmp/atd.pid", "$tmp/proc"];
+    @mkdir("$tmp/proc/4242", 0700, true);
+    file_put_contents("$tmp/proc/4242/comm", "atd\n");
+    file_put_contents("$tmp/atd.pid", "4242\n");
+    $odd = "Büro & 日本 'x'";
+    $raw = "L\xe4rm \"\$(echo no)\" `x` \\ *";                          // a name that is no UTF-8 (an old Windows copy), and what a shell would read
+    @mkdir("$tmp/bin", 0700, true);
+    @mkdir("$tmp/$odd", 0700, true);
+    // `env TZ=UTC at -M -f <script> now`: the stand-in only keeps the script
+    file_put_contents("$tmp/bin/env", "#!/bin/sh\ncat \"\$5\" >'$tmp/job'\n");
+    file_put_contents("$tmp/say", "#!/bin/sh\nprintf '%s\\n' \"\$@\" \"\$UB_DATA\" \"\$(pwd)\"\n");
+    chmod("$tmp/bin/env", 0755);
+    chmod("$tmp/say", 0755);
+    $path = getenv('PATH');
+    $launch = function (callable $f) use ($tmp, $path): string {
+        @unlink("$tmp/job");
+        putenv("PATH=$tmp/bin:$path");
+        try {
+            $f();
+            return 'handed over';
+        } catch (Problem $p) {
+            return $p->key;
+        } finally {
+            putenv("PATH=$path");
+        }
+    };
+    $out = "$tmp/$odd/out $raw";
+    same('hostLaunch bytes: handed over', 'handed over', $launch(fn () => hostLaunch('uso-test-bytes', ['/bin/sh', "$tmp/say", "--unit=Shares/$odd", $raw, ''], ['UB_DATA' => "/mnt/user/$odd/$raw"], $out, "$tmp/$odd")));
+    run(['/bin/sh', "$tmp/job"], 10);
+    same('hostLaunch bytes: words, variable, folder and output file arrive byte for byte',
+        bin2hex("--unit=Shares/$odd\n$raw\n\n/mnt/user/$odd/$raw\n" . realpath("$tmp/$odd") . "\n"), bin2hex((string) @file_get_contents($out)));
+    same('hostLaunch bytes: a NUL is refused, nothing handed over', ['command_failed', false],
+        [$launch(fn () => hostLaunch('uso-test-bytes', ['/bin/true', "a\0b"])), file_exists("$tmp/job")]);
+
+    // a released caller with names in it: a let-go's sweep gets its shares as JSON
+    $said = [];
+    $launch(function () use (&$said): void {
+        $said = officeLeftoversLetGo('moverelli', null, ['Büro' => '', 'Müsik & Ton' => '']);
+    });
+    $script = (string) @file_get_contents("$tmp/job");
+    check('hostLaunch bytes: a let-go\'s leftovers job gets the shares\' names whole', count($said) === 1 && str_contains($script, '"Büro"') && str_contains($script, '"Müsik & Ton"'), $script);
+    unset($GLOBALS['hostAtdLook']);
+    @unlink(RUN_DIR . '/uso-test-bytes.sh');
+    @unlink(RUN_DIR . '/letgo-leftovers.sh');
+
+    // commands shown to the user
+    $data = "$tmp/$odd/data";
+    @mkdir($data, 0777, true);
+    chmod($data, 0777);
+    $q = "'" . str_replace("'", "'\\''", $data) . "'";
+    same('hostLaunch bytes: the commands shown for a folder name it whole (the data folder, the engine\'s folder)',
+        ["chown root:root $q && chmod go-w $q", "chown root:root $q && chmod go-w $q"], [officeDataTrust($data, false)['cmd'], backupEngineTrust($data)['cmd']]);
     hardeningRm($tmp);
 }
 
@@ -71993,8 +72066,8 @@ function testLetGoStartsNothing(): void
          $said("Backup: the start queued for the next minute not started — Mr. Backupsy isn't hired")]);
     $backup = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('let go: … the queue\'s script: the cancel first, then `job backup-hired` — 3 ends it, before the engine',
-        str_contains($backup, "\$hired = implode(' ', array_map('escapeshellarg', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));")
-        && str_contains($backup, ". escapeshellarg(\$file) . \"; \$hired; [ \\\$? -eq 3 ] && exit 0; exec \$cmd\";")
+        str_contains($backup, "\$hired = implode(' ', array_map('shellQuote', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-hired']));")
+        && str_contains($backup, ". shellQuote(\$file) . \"; \$hired; [ \\\$? -eq 3 ] && exit 0; exec \$cmd\";")
         && isset(desks()['backup']['jobs']['backup-hired']));
     $q = "$tmp/queue-test.sh";
     file_put_contents($q, 'exit ' . '"$1"');
@@ -87544,7 +87617,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
-          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
+          'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testHostLaunchBytes', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
           'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',
