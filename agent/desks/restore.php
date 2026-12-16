@@ -533,7 +533,7 @@ function rsShareFrees(string $name, array $set, array $ctx): array
 /** Unraid's settings of a share (on the flash) */
 function rsShareCfg(string $share, array &$ctx): array
 {
-    if (!preg_match('/^[\w .-]+$/', $share)) {
+    if (!preg_match('/^[\w .-]+$/uD', $share)) {
         return [];
     }
     return $ctx['cfg'][$share] ??= readCfg("/boot/config/shares/$share.cfg");

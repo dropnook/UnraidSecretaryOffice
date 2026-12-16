@@ -23320,6 +23320,8 @@ function testRestoreShares(): void
     // the shares an app needs, as they are; settings in words; where Unraid puts it and how much room
     $c = $ctx;
     same('restore shares: the shares as they are', ['data', 'empty', 'missing'], [rsShareNow('zzdrop', $c)['state'], rsShareNow('zzempty', $c)['state'], rsShareNow('zzgone', $c)['state']]);
+    $named = ['cfg' => ['Büro Ablage' => ['shareUseCache' => 'yes'], 'x/../y' => ['shareUseCache' => 'yes']]];
+    same('a share\'s settings are read by its name with an umlaut, never by a path', [['shareUseCache' => 'yes'], []], [rsShareCfg('Büro Ablage', $named), rsShareCfg('x/../y', $named)]);
     $s = fn (array $cfg) => array_intersect_key(rsShareSettings($cfg, $ctx), array_flip(['primary', 'secondary', 'mover']));
     same('restore shares: primary and secondary storage from the cfg', [
             ['primary' => 'array', 'secondary' => null, 'mover' => null], ['primary' => 'hazel', 'secondary' => null, 'mover' => null],

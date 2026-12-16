@@ -1878,7 +1878,8 @@ function shareDetail(x) {
   if (x.fill) box.appendChild(fillOpenNote(x.fill));
   if (firstBack()) box.appendChild(shareFirst(x));
   // local: the whole share, or folders at its top (step 4's dialog, the share its owner)
-  const b = block(T('from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : x.usb && !x.pulled && !shareFromKopia(x) ? T('sh.snaps_usb') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
+  const usbOnly = !x.snaps && !x.asleep && x.usb && !x.pulled && !shareFromKopia(x);
+  const b = block(T(usbOnly ? 'from_usb' : 'from_snapshots'), x.snaps ? T('sh.snaps_text') : x.asleep ? T('sh.snaps_asleep') : usbOnly ? T('sh.snaps_usb') : x.pulled || shareFromKopia(x) ? T('sh.snaps_other') : T('sh.snaps_none'));
   const part = unitPart({ ...x, whole: false, containers: [], exists: x.exists }, null);
   const can = x.exists && (x.snaps || x.asleep || x.pulled || x.usb || shareFromKopia(x));
   if (can) {
@@ -3429,7 +3430,7 @@ function previewView(p, sizes) {
   const drop = (p.aside || []).filter((a) => a.what === 'drop');
   box.appendChild(aside.length ? listBlock(T(drop.length ? 'rd.aside_plain' : 'rd.aside'), said(aside)) : el('p', 'role', T('rd.aside_none')));
   if (drop.length) box.appendChild(listBlock(T('rd.drop'), said(drop)));
-  box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }) : T('rd.no_stops')));
+  box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }).replace(/\.\.$/, '.') : T('rd.no_stops')));
   const sz = sizes || p.sizes;
   if (sz) {
     if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
@@ -3445,7 +3446,7 @@ function previewView(p, sizes) {
   }
   if ((p.after || []).length) box.appendChild(listBlock(T('rd.after'), p.after.map((a) => T(a.key, nice(a.params)))));
   const onlyStarts = p.kind === 'putback' && !!(p.steps || []).length && p.steps.every((s) => s.do === 'start');       // nothing moved: nothing to bring back
-  if (p.kind !== 'config' && p.kind !== 'kopia' && !onlyStarts) box.appendChild(el('p', 'role', T(drop.length ? 'rd.failstop_drop' : !p.fill ? 'rd.failstop' : (p.steps || []).some((s) => s.do === 'start') ? 'rd.failstop_fill_stops' : 'rd.failstop_fill')));
+  if (p.kind !== 'config' && p.kind !== 'kopia' && !onlyStarts) box.appendChild(el('p', 'role', T(drop.length ? 'rd.failstop_drop' : p.kind === 'putback' ? 'rd.failstop_putback' : !p.fill ? 'rd.failstop' : (p.steps || []).some((s) => s.do === 'start') ? 'rd.failstop_fill_stops' : 'rd.failstop_fill')));
   return box;
 }
 
@@ -3510,7 +3511,7 @@ async function restoreDialog(req, title, how = {}) {
   });
   const go = d.buttons[1];
   const ready = () => !!plan && !(plan.blockers || []).length && (plan.steps || []).length && okBox.checked && !(sizes || plan.sizes || {}).measuring;
-  const update = () => { go.disabled = !ready(); };
+  const update = () => { go.disabled = !ready(); ok.hidden = !!plan && !!(plan.blockers || []).length; };      // blocked: nothing happens, nothing to confirm
   okBox.onchange = update;
 
   // a choice changes only its own field of what is asked — the others (the entries ticked, copy or swap, wake) stay,
