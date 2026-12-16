@@ -1628,7 +1628,8 @@ function rsfAdopt(array $r): array
  *      share must be here (never made), its disks awake (or the user's «wake»);
  *   3. a VM's disks by a map made here, old path → new path, by the folder each lies in on the disk (never by file name:
  *      two vdisk1.img in two shares are two disks); every disk of its XML is in the map, an ISO drive, or named here as not
- *      coming — then the VM is not defined (as is one whose name is defined here: refused, or with the VM service off);
+ *      coming — then the VM is not defined (one whose name is defined here: refused). With the VM service off the plan has
+ *      that one blocker and nothing else (2026-12-16): its disks alone would lie in the way of the real «Start here…»;
  *   4. an app's templates fitted like compose files (a path on a pool that isn't here → /mnt/user/<share>, else named);
  *   5. `files_start`: the VM defined or the template/stack put in place from the local package (rspStartVm() with the
  *      map, rspStartApp()). Nothing is started: no container, no VM. Dumps are named, not played.
@@ -1655,6 +1656,11 @@ function rsfPlanStart(array $r, string $stamp): array
         'target_name' => (string) $k['name'], $kind => $pf, 'name' => $pf]);
     $plan['method'] = 'folder';
     $plan['options'] = ['kind' => $kind, 'asleep' => [], 'woken' => [], 'parts' => [], 'disks' => [], 'templates' => []];
+    $states = $kind !== 'vm' ? [] : (array_key_exists('vm_states', $GLOBALS['rs'] ?? []) ? $GLOBALS['rs']['vm_states'] : rsVmStates());
+    if (!is_array($states)) {
+        $plan['blockers'][] = ['key' => 'restore_vm_service_off', 'params' => []];
+        return $plan;
+    }
     try {
         $st = rsfStateOpen($key, $dir, $state, $wake);
     } catch (Problem $e) {
@@ -1752,7 +1758,7 @@ function rsfPlanStart(array $r, string $stamp): array
     }
     // 3./4. what it is set up from
     $start = ['do' => 'files_start', 'kind' => $kind, 'name' => $name, 'to' => $folder, 'libvirt' => rspLibvirt(), 'templates' => rspTemplates()];
-    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user) : rsfStartAppPlan($plan, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
+    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states) : rsfStartAppPlan($plan, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
     $steps[] = $start;
     $plan['steps'] = $steps;
     $plan['target']['one'] = ['kind' => $kind, 'name' => $name, 'to' => $dests[0] ?? $folder];
@@ -1878,15 +1884,14 @@ function rsfDiskRel(string $path): ?string
 /**
  * A VM's part of the plan: the map of its disks (old path in the XML → its new path: by the folder of the state it lies in),
  * each disk named, the definition only when every disk comes (or is an ISO drive), its XML passes rspXmlForeign() with the
- * new paths, the VM service is on and no VM of its name is here (that one: refused).
+ * new paths and no VM of its name is here (that one: refused). $states: the VMs here (rsVmStates(), the service is on).
  */
-function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, array $parts, string $user): void
+function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, array $parts, string $user, array $states): void
 {
     $name = (string) $start['name'];
     $xml = $read['package']['xml'];
     $pkgShown = "{$start['to']}/" . RSP_INSIDE;
-    $states = array_key_exists('vm_states', $GLOBALS['rs'] ?? []) ? $GLOBALS['rs']['vm_states'] : rsVmStates();
-    if (is_array($states) && isset($states[$name])) {
+    if (isset($states[$name])) {
         $plan['blockers'][] = ['key' => 'restore_partner_one_vm_defined', 'params' => ['name' => $name]];
     }
     $missed = array_column($rec['missed'], 'dir', 'path');
@@ -1944,9 +1949,6 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
         $notes[] = ['key' => match ($why[0]) {
             'usb_start_vm_missed' => 'note.usb_start_vm_missed', 'usb_start_vm_xml' => 'note.usb_start_vm_xml', 'start_no_package' => 'note.usb_start_vm_no_xml',
             default => 'note.usb_start_vm_disk'}, 'params' => ['name' => $name, 'disk' => $why[1], 'path' => $pkgShown], 'warn' => true];
-    } elseif (!is_array($states)) {
-        $why = ['start_vm_service_off', ''];
-        $notes[] = ['key' => 'note.usb_start_vm_service_off', 'params' => ['name' => $name, 'path' => $pkgShown], 'warn' => true];
     }
     if ($map) {
         $plan['notes'][] = ['key' => 'note.usb_start_map', 'params' => ['n' => count($map), 'names' => rsNamesSome(array_map(fn ($f, $t) => "$f → $t", array_keys($map), $map))]];

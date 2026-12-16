@@ -68,7 +68,7 @@ for (const [name, st] of Object.entries(cases.states || {})) {
     await r.filesStatesDialog(st.ask.target);
     x.dialog = lines(dialog && dialog.body);
   }
-  if (st.plan) x.plan = { view: lines(r.previewView(st.plan)), notes: (st.plan.notes || []).length };
+  if (st.plan) x.plan = { view: lines(r.previewView(st.plan)) };
   x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
 }
 if (cases.sheets) {
