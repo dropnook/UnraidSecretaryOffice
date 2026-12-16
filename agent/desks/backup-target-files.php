@@ -64,11 +64,10 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
         $states = array_values(array_filter(is_array($u['states'] ?? null) ? $u['states'] : [], fn ($s) => is_array($s) && is_int($s['seq'] ?? null)));
         $new = $states[0] ?? null;
         $open = array_values(array_filter($states, fn ($s) => ($s['open'] ?? null) === true && $s['seq'] > ($confirmed[$u['dir']] ?? 0)));
-        $why = (array) ($open[0]['suspect']['why'] ?? []);
-        $pair = fn (string $k): ?array => is_int($open[0]['suspect'][$k][0] ?? null) && is_int($open[0]['suspect'][$k][1] ?? null) ? [$open[0]['suspect'][$k][0], $open[0]['suspect'][$k][1]] : null;
-        $out['units'][] = ['dir' => $u['dir'], 'current' => $current, 'states' => count($states), 'newest' => $new === null ? null : ($count($new['source_time'] ?? null) ?: null),
+        $former = $current && is_string($u['former'] ?? null) && $states && $u['former'] !== '' && strlen($u['former']) <= 255 && !preg_match('/[\x00-\x1f\x7f]/', $u['former']) ? $u['former'] : null;
+        $out['units'][] = ['dir' => $u['dir'], 'current' => $current, 'former' => $former, 'states' => count($states), 'newest' => $new === null ? null : ($count($new['source_time'] ?? null) ?: null),
                            'missed' => $count($new['missed'] ?? null), 'live' => !empty($new['live']), 'last' => $last === null ? null : ['code' => (string) $last['code'], 'value' => $v],
-                           'suspect' => $open ? ['seq' => $open[0]['seq'], 'half' => (bool) array_intersect(['files', 'bytes'], $why), 'files' => $pair('files'), 'bytes' => $pair('bytes')] : null];
+                           'suspect' => $open ? backupTargetLoss($states, $open) : null];
     }
     return $out;
 }
@@ -76,6 +75,29 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
 /** An unencrypted target of targets.ini a request names, whole - with its keys */
 function backupTargetFilesOf(array $r, array $ctx): array
 {
+/**
+ * The open losses of a unit as the one question «that's right» answers (it confirms all of them): the last state before the
+ * oldest one against the newest state - never the newest loss's own numbers alone, which say nothing of an older one.
+ *
+ * @param list<array> $states newest first
+ * @param list<array> $open those of them with an open loss, newest first
+ */
+function backupTargetLoss(array $states, array $open): array
+{
+    $first = $open[count($open) - 1];
+    $new = $states[0];
+    $was = array_values(array_filter($states, fn ($s) => $s['seq'] < $first['seq']))[0] ?? null;
+    $pair = function (string $k) use ($was, $first, $new): ?array {
+        $a = $was[$k] ?? $first['suspect'][$k][0] ?? null;       // the state before it gone from the disk: what its record says of it
+        return is_int($a) && is_int($new[$k] ?? null) ? [$a, $new[$k]] : null;
+    };
+    $files = $pair('files');
+    $bytes = $pair('bytes');
+    $less = fn (?array $p, int $by): bool => $p !== null && $p[1] * $by < $p[0];
+    return ['from' => $first['seq'], 'seq' => $open[0]['seq'], 'half' => $less($files, 2) || $less($bytes, 2),
+            'back' => $open[0]['seq'] !== $new['seq'] && $files !== null && $bytes !== null && !$less($files, 1) && !$less($bytes, 1), 'files' => $files, 'bytes' => $bytes];
+}
+
     $id = textField($r, 'id');
     if (!preg_match(TARGET_ID_RE, $id)) {
         throw new Problem('bad_request');
@@ -111,9 +133,9 @@ function backupTargetKeep(array $r): array
 }
 
 /**
- * backup.target_confirm {id, unit, seq} - «that's right»: the loss the page showed (the unit's newest open one, by its
- * number) is intended. Written to confirm.json, which the engine reads: from the next backup on the older states go with
- * the retention again. A newer loss than the one shown stays open and is asked about anew.
+ * backup.target_confirm {id, unit, from, seq} - «that's right»: the losses the page showed (all of the unit's open ones, by the
+ * oldest one's and the newest one's number) are intended. Written to confirm.json, which the engine reads: from the next
+ * backup on the older states go with the retention again. Another oldest or newest one than shown: nothing is written.
  */
 function backupTargetConfirm(array $r): array
 {
@@ -122,18 +144,24 @@ function backupTargetConfirm(array $r): array
     $unit = textField($r, 'unit');
     $seq = optInt($r, 'seq', null, 1) ?? throw new Problem('bad_request');
     $row = array_values(array_filter(backupTargetFiles($id, $t, null, $ctx)['units'], fn ($u) => $u['dir'] === $unit))[0] ?? null;
-    if (($row['suspect']['seq'] ?? null) !== $seq) {
+    if (($row['suspect']['seq'] ?? null) !== $seq || $row['suspect']['from'] !== $from) {
         throw new Problem('target_stale');
+    $from = optInt($r, 'from', null, 1) ?? throw new Problem('bad_request');
     }
-    $units = [$unit => $seq] + backupTargetConfirmed($id, $ctx);
-    writeAtomic(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/confirm.json", jsonEncode(['v' => 1, 'units' => $units]), 0600, 0, 0);
-    logLine("Mr. Backup: target $id - the user confirmed the loss in $unit (state number $seq): its older states go with the retention again");
+    backupTargetConfirmWrite($id, [$unit => $seq] + backupTargetConfirmed($id, $ctx), $ctx);
+    logLine("Mr. Backup: target $id - the user confirmed the loss in $unit (state number $from" . ($from === $seq ? '' : " to $seq") . '): its older states go with the retention again');
     return ['ok' => true, 'targets' => backupTargetsAnew($ctx)];
 }
 
 /** forget.json: the states of a unit being deleted, or how that ended - «running» with nobody holding the engine's lock ended without a word */
 function backupTargetForgetNow(string $id, array $ctx = []): ?array
 {
+/** confirm.json written anew: unit => number (none: an empty object, as the engine reads it) */
+function backupTargetConfirmWrite(string $id, array $units, array $ctx): void
+{
+    writeAtomic(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/confirm.json", jsonEncode(['v' => 1, 'units' => (object) $units]), 0600, 0, 0);
+}
+
     $j = backupTargetNote($id, 'forget.json', $ctx);
     if ($j === null || ($j['id'] ?? null) !== $id || !in_array($j['state'] ?? null, ['running', 'done', 'failed'], true) || !backupTargetUnitOk($j['unit'] ?? null)) {
         return null;

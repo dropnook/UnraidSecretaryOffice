@@ -2675,6 +2675,7 @@
   "targets.held.more": {"one": "Y 1 más sin estado nuevo, consulta el registro.", "other": "Y {n} más sin estado nuevo, consulta el registro."},
   "targets.suspect": "En {unit} falta más de la mitad. Los estados más antiguos se quedan hasta que lo confirmes. ¿No era tu intención? Recupérala de un estado más antiguo.",
   "targets.suspect_part": "En {unit} falta algo que antes estaba. Los estados más antiguos se quedan hasta que lo confirmes. ¿No era tu intención? Recupéralo de un estado más antiguo.",
+  "targets.suspect_back": "Durante un tiempo faltó algo en {unit}, ahora hay al menos tanto como antes. Los estados más antiguos se quedan hasta que lo confirmes.",
   "targets.right": "Es correcto",
   "targets.right_title": "¿Es correcta la pérdida en {unit}?",
   "targets.right_numbers": "Antes {was} archivos ({was_size}), ahora {now} ({now_size}).",

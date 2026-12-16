@@ -2675,6 +2675,7 @@
   "targets.held.more": {"one": "Et {n} autre sans nouvel état, voir le journal.", "other": "Et {n} autres sans nouvel état, voir le journal."},
   "targets.suspect": "Il manque plus de la moitié dans {unit}. Les états plus anciens restent jusqu'à ce que tu confirmes. Pas voulu ? Récupère ce qui manque d'un état plus ancien.",
   "targets.suspect_part": "Il manque dans {unit} quelque chose qui y était. Les états plus anciens restent jusqu'à ce que tu confirmes. Pas voulu ? Récupère-le d'un état plus ancien.",
+  "targets.suspect_back": "Il a manqué quelque chose dans {unit} pendant un temps, il y a maintenant au moins autant qu'avant. Les états plus anciens restent jusqu'à ce que tu confirmes.",
   "targets.right": "C'est juste",
   "targets.right_title": "La perte dans {unit} est-elle juste ?",
   "targets.right_numbers": "Avant {was} fichiers ({was_size}), maintenant {now} ({now_size}).",

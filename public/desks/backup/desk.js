@@ -8387,7 +8387,7 @@ function filesRowLines(r, f) {
   filesUnits(f).filter((u) => u.suspect).forEach((u) => {
     const b = button(T('targets.right') + '…', 'small plain', () => filesRight(r.id, u.dir));
     b.disabled = !canAct();
-    line(T(u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
+    line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
   });
   const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
   const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir));
@@ -8492,7 +8492,7 @@ async function filesKeep(id) {
   }
 }
 
-/** «That's right…»: the loss in numbers, asked once more - after it the older states go with the retention again */
+/** «That's right…»: every loss nobody has confirmed, in one pair of numbers (before the oldest one, now), asked once more - after it the older states go with the retention again */
 async function filesRight(id, unit) {
   if (!(await Office.freshState(ID))) return;
   const u = filesUnits(filesOf(id)).find((x) => x.dir === unit);
@@ -8507,7 +8507,7 @@ async function filesRight(id, unit) {
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('targets.right_go'), kind: 'danger', act: async () => {
-        if (filesAnswer(await Office.api.post(`${ID}.target_confirm`, { id, unit, seq: s.seq }))) Office.toast(T('targets.right_done'));
+        if (filesAnswer(await Office.api.post(`${ID}.target_confirm`, { id, unit, from: s.from, seq: s.seq }))) Office.toast(T('targets.right_done'));
         renderAny();
         return true;
       } },

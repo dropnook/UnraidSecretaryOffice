@@ -2654,6 +2654,7 @@
   "targets.held.more": {"one": "And 1 more without a new state, see the log.", "other": "And {n} more without a new state, see the log."},
   "targets.suspect": "More than half is missing in {unit}. Older states stay until you confirm it. Not intended? Bring it back from an older state.",
   "targets.suspect_part": "Something that was in {unit} before is missing. Older states stay until you confirm it. Not intended? Bring it back from an older state.",
+  "targets.suspect_back": "Something was missing in {unit} for a while, now there is at least as much as before. Older states stay until you confirm it.",
   "targets.right": "That's right",
   "targets.right_title": "Is the loss in {unit} right?",
   "targets.right_numbers": "{was} files before ({was_size}), {now} now ({now_size}).",

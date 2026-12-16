@@ -2337,9 +2337,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **The setup (F6, `agent/desks/backup-target-files.php`, `testUsbFilesDesk`):** a target's row of the desk's state has `files` =
     `{keep, size, free, time, units: [{dir, current, states, newest, missed, live, last, suspect}], held, forget}` — from what the engine
     noted under `data/backup/state/target-<id>/`, the disk itself is never touched for it. Actions: `target_keep {id, days, weeks, months}`
-    (the section's `keep`, nothing else of it), `target_confirm {id, unit, seq}` («That's right»: only for exactly the state that was
-    shown, `target_stale` otherwise), `target_forget {id, unit, states}` + `target_forget_job` («Delete states…»: only a unit nobody backs
-    up any more, the engine's own `--target-forget` under the run's lock with the mode `target_forget`, which is no «running backup» anywhere).
+    (the section's `keep`, nothing else of it), `target_confirm {id, unit, from, seq}` («That's right»: one question for all open
+    losses of the unit — `suspect` = the oldest one's and the newest one's number, the last state before the oldest one against the newest state; either number another
+    than shown: `target_stale`), `target_forget {id, unit, states}` + `target_forget_job` («Delete states…»: only a unit nobody backs
+    up any more, or a renamed one's earlier states (`former`); its entry in `confirm.json` goes first, the number of states is handed to the engine; the engine's own `--target-forget` under the run's lock with the mode `target_forget`, which is no «running backup» anywhere).
   * **The level (F6, `testUsbFilesLevel`):** for a files disk `backupTargetHolds()` counts the complete states of the noted list, never a
     run's word. A state with an unconfirmed loss or one copied while in use counts, with the mark `target_suspect` / `target_live` in
     `why` — not when an undoubted copy lies at the same level. The stamp of `backupTruth()` includes `target-*/states.json` and `confirm.json`.

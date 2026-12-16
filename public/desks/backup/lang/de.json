@@ -2654,6 +2654,7 @@
   "targets.held.more": {"one": "Und 1 weiterer ohne neuen Stand, siehe Protokoll.", "other": "Und {n} weitere ohne neuen Stand, siehe Protokoll."},
   "targets.suspect": "In {unit} fehlt mehr als die Hälfte. Ältere Stände bleiben, bis du es bestätigst. Nicht gewollt? Hol sie aus einem älteren Stand zurück.",
   "targets.suspect_part": "In {unit} fehlt etwas, das vorher da war. Ältere Stände bleiben, bis du es bestätigst. Nicht gewollt? Hol es aus einem älteren Stand zurück.",
+  "targets.suspect_back": "In {unit} fehlte zwischendurch etwas, jetzt ist wieder mindestens so viel da wie vorher. Ältere Stände bleiben, bis du es bestätigst.",
   "targets.right": "Das stimmt so",
   "targets.right_title": "Stimmt der Verlust in {unit}?",
   "targets.right_numbers": "Vorher {was} Dateien ({was_size}), jetzt {now} ({now_size}).",

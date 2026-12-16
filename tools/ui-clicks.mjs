@@ -3025,7 +3025,8 @@ async function usbFilesSetup(browser) {
   const now = Math.floor(Date.now() / 1000);
   const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: now - 86400, missed: 0, live: false, last: null, suspect: null, ...more });
   const files = { oldest_copy: now - 86400, oldest_unit: 'Shares/photos', whole: true, held: [], keep: [7, 4, 6], size: 2e12, free: 4e11, time: now - 86400, forget: null,
-    units: [unit('Shares/photos', 14, { suspect: { seq: 14, half: true, files: [48211, 1204], bytes: [8e11, 9e9] } }), unit('Shares/media', 3, { missed: 3 }), unit('Shares/Altes', 9, { current: false })] };
+    units: [unit('Shares/photos', 14, { suspect: { from: 12, seq: 14, half: true, back: false, files: [48211, 1204], bytes: [8e11, 9e9] } }), unit('Shares/media', 3, { missed: 3 }), unit('Shares/Altes', 9, { current: false }),
+      unit('VMs/Win_11', 5, { former: 'Win 11', last: { code: 'other_name', value: 'Win 11' } })] };
   const bt = (f = files, present = true) => ({ id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', ok: true, problem: null, created: '2026-12-01', label: 'USO-5e1f', disk_hint: 'usb-5e1f00d5aaaa', level: 'usb', reading: false, present,
     disk: null, last: { result: 'ok', why: null, finished: now - 86400, first_done: true }, files: f });
   const posted = (action) => h.posts.filter((x) => x.action === action).map((x) => x.data);
@@ -3071,7 +3072,7 @@ async function usbFilesSetup(browser) {
       await page.waitForTimeout(400);
       const c = posted('backup.target_confirm').pop() || {};
       res.tested++;
-      if (!q || f1 !== 'Cancel' || none || c.id !== '5e1f00d5' || c.unit !== 'Shares/photos' || Number(c.seq) !== 14) fail(`${at}: «That's right…» (${q}, focus ${f1}, sent before the yes ${none}, ${JSON.stringify(c)})`);
+      if (!q || f1 !== 'Cancel' || none || c.id !== '5e1f00d5' || c.unit !== 'Shares/photos' || Number(c.seq) !== 14 || Number(c.from) !== 12) fail(`${at}: «That's right…» (${q}, focus ${f1}, sent before the yes ${none}, ${JSON.stringify(c)})`);
       // «Delete states…» of what is no longer backed up: how many, not undone; started, and watched to its end
       let state = 'running';
       h.setPost('backup.target_forget', () => ({ ok: true, asked: now }));
@@ -3124,7 +3125,7 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
     { code: 'target_full', params: { id: bt.id, name: bt.name, free: '3', mode: 'files', gone: 'Shares/Altes', frozen: '' } }] };
   const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: states ? now - 86400 : null, missed: 0, live: false, last: null, suspect: null, ...more });
   const files = { ...bt.files, held: [{ unit: 'Shares/isos', code: 'empty', value: 'isos', keys: ['empty:isos'] }], keep: [7, 4, 6], size: 2e12, free: 4.1e11, time: now - 86400, forget: null, units: [
-    unit('Shares/photos', 14, { suspect: { seq: 14, half: true, files: [48211, 1204], bytes: [812345678901, 9876543210] } }), unit('Shares/media', 14, { missed: 3 }), unit('Shares/isos', 3, { last: { code: 'empty', value: 'isos' } }),
+    unit('Shares/photos', 14, { suspect: { from: 14, seq: 14, half: true, back: false, files: [48211, 1204], bytes: [812345678901, 9876543210] } }), unit('Shares/media', 14, { missed: 3 }), unit('Shares/isos', 3, { last: { code: 'empty', value: 'isos' } }),
     unit('Apps/notes', 14, { live: true }), unit('VMs/Windows 11', 13, { last: { code: 'unreadable', value: 'domains/Windows 11/vdisk1.img' } }), unit('Flash', 14), unit('Shares/Altes', 9, { current: false, newest: now - 40 * 86400 })] };
   const own = { ...bt, files };
   const prot = { ...backup.protection, 'share:photos': { level: 'usb', set: 'offsite', why: ['target_suspect'], since: null, partners: [], missed: [] }, 'share:media': { level: 'usb', set: 'offsite', why: [], since: null, partners: [], missed: [] },

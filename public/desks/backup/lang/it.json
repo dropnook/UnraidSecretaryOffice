@@ -2660,6 +2660,7 @@
   "targets.held.more": {"one": "E 1 altro senza nuovo stato, vedi il registro.", "other": "E altri {n} senza nuovo stato, vedi il registro."},
   "targets.suspect": "In {unit} manca più della metà. Gli stati più vecchi restano finché non lo confermi. Non era voluto? Recuperala da uno stato più vecchio.",
   "targets.suspect_part": "In {unit} manca qualcosa che prima c'era. Gli stati più vecchi restano finché non lo confermi. Non era voluto? Recuperalo da uno stato più vecchio.",
+  "targets.suspect_back": "In {unit} per un po' è mancato qualcosa, ora c'è almeno quanto prima. Gli stati più vecchi restano finché non lo confermi.",
   "targets.right": "È giusto così",
   "targets.right_title": "La perdita in {unit} è giusta?",
   "targets.right_numbers": "Prima {was} file ({was_size}), ora {now} ({now_size}).",

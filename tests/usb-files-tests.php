@@ -1019,7 +1019,7 @@ function testUsbFilesDesk(): void
     $t0 = 1791600000;
     $lost = ['why' => ['files'], 'files' => [9000, 10], 'bytes' => [5000000, 100]];
     $states = ['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'folder' => 'Tower', 'size' => 1000, 'free' => 400, 'time' => $t0, 'units' => [
-        ['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'last' => ['result' => 'ok', 'code' => '', 'value' => ''], 'states' => [$st(4, $t0, ['suspect' => $lost, 'open' => true]), $st(3, $t0 - 86400, ['frozen' => true])]],
+        ['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'last' => ['result' => 'ok', 'code' => '', 'value' => ''], 'states' => [$st(4, $t0, ['suspect' => $lost, 'open' => true]), $st(3, $t0 - 86400, ['frozen' => true, 'files' => 9000, 'bytes' => 5000000])]],
         ['dir' => 'VMs/win', 'name' => 'win', 'current' => true, 'last' => ['result' => 'failed', 'code' => 'unreadable', 'value' => 'win/vdisk1.img'], 'states' => [$st(1, $t0 - 86400, ['live' => ['domains/win'], 'missed' => 0])]],
         ['dir' => 'Apps/weg', 'name' => 'weg', 'current' => false, 'last' => null, 'states' => [$st(2, $t0 - 99000), $st(1, $t0 - 199000)]],
         ['dir' => '../x', 'name' => 'x', 'current' => false, 'states' => [$st(1, $t0)]]]];
@@ -1050,7 +1050,7 @@ function testUsbFilesDesk(): void
             [[7, 4, 6], 1000, 400, ['Shares/Fotos', 'VMs/win', 'Apps/weg']], [$f['keep'], $f['size'], $f['free'], array_column($f['units'], 'dir')]);
         $u = $units();
         same('files office: a loss nobody confirmed - its number and the figures; a unit in use while copied; why there was no new state; a gone one with its states',
-            [['seq' => 4, 'half' => true, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
+            [['from' => 4, 'seq' => 4, 'half' => true, 'back' => false, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
             [$u['Shares/Fotos']['suspect'], [$u['VMs/win']['live'], $u['VMs/win']['last'], $u['VMs/win']['states']], [$u['Apps/weg']['current'], $u['Apps/weg']['states'], $u['Apps/weg']['newest']]]);
 
         // the retention
@@ -1064,9 +1064,9 @@ function testUsbFilesDesk(): void
 
         // «that's right»
         same('files office: «that\'s right» to another loss than the one there, to a unit without one - refused, nothing written', ['target_stale', 'target_stale', false],
-            [$ask('confirm', ['unit' => 'Shares/Fotos', 'seq' => 3]), $ask('confirm', ['unit' => 'VMs/win', 'seq' => 1]), is_file("$tmp/state/target-$id/confirm.json")]);
+            [$ask('confirm', ['unit' => 'Shares/Fotos', 'from' => 3, 'seq' => 3]), $ask('confirm', ['unit' => 'VMs/win', 'from' => 1, 'seq' => 1]), is_file("$tmp/state/target-$id/confirm.json")]);
         same('files office: … to the one there - noted as the engine reads it, no longer asked', ['ok', ['v' => 1, 'units' => ['Shares/Fotos' => 4]], null],
-            [$ask('confirm', ['unit' => 'Shares/Fotos', 'seq' => 4]), json_decode((string) @file_get_contents("$tmp/state/target-$id/confirm.json"), true), $units()['Shares/Fotos']['suspect']]);
+            [$ask('confirm', ['unit' => 'Shares/Fotos', 'from' => 4, 'seq' => 4]), json_decode((string) @file_get_contents("$tmp/state/target-$id/confirm.json"), true), $units()['Shares/Fotos']['suspect']]);
         $next = $states;
         array_unshift($next['units'][0]['states'], $st(5, $t0 + 86400, ['suspect' => $lost, 'open' => true]));
         $write($next);
