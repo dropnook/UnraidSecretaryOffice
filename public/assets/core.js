@@ -2623,7 +2623,7 @@ Office.hire = async function hire(ids) {
   tipJar(ids);
   return true;
 };
-/** Fire a desk: it leaves the tabs and the reception, its data stays */
+/** Fire a desk: it leaves the tabs and the reception; the agent clears away what was its own (agent/lib/letgo.php) */
 Office.fire = async function fire(id) {
   const j = await Office.api.post('office.fire', { desk: id });
   if (!j.ok) { Office.toast(Office.errorText(j.error), true); return false; }
