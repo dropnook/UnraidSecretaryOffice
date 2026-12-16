@@ -2435,13 +2435,17 @@ function testUsbWriteBegun(): void
         $w->src('mkdir a b; for i in $(seq 1 20); do head -c 8000000 /dev/urandom >a/$i; done; for i in $(seq 1 10); do head -c 8000000 /dev/urandom >b/$i; done; ' . $more);
         $w->night('files_read_judge() { files_why test "" test; return 1; }');
         $was = $w->unit('Shares/Fotos');
+        $ino = fn (string $in): string => trim($w->disk("stat -c %i 'Test/Shares/Fotos/$in/b/1'"));
+        $had = $ino('.uso/neu');
         $w->src('mv a Ferien');
         $got = [];
         foreach ([1, 2, 3] as $i) {
             $r = $w->night($spy);
+            $kept ??= $ino($r['state']);
             $got[] = [$r['result'], $begun($r), $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')];
         }
-        same("usb write: an unfinished copy of 240 MB, less than that free, $what: it goes on and becomes whole, the nights after it as well", [['neu', 'neu.json'], array_fill(0, 3, ['ok', ['Shares/Fotos'], ''])], [$was['rest'], $got], $w->log);
+        same("usb write: an unfinished copy of 240 MB, less than that free, $what: it goes on (the files already there stay the same ones) and becomes whole, the nights after it as well", [['neu', 'neu.json'], true, $had, array_fill(0, 3, ['ok', ['Shares/Fotos'], ''])], [$was['rest'], ctype_digit($had), $kept, $got], $w->log);
+        unset($kept);
         $w->close("usb write: $what");
     }
 
