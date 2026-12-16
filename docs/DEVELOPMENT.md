@@ -1641,8 +1641,12 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
 * **Staff:** a fresh office has only the Team Lead; every desk declares `'fit'`. **Letting a desk go clears it away**
   (agent/lib/letgo.php, the owner 2026-12-10): its schedule's lines, settings, marks and state go — its `'letgo'` part
   (`busy`, `clear`, `files`, `data`) says what, its entries in the data folder by `LETGO_DATA` (folders whole, files,
-  `*.before-*` copies; `testLetGoData`: every name the code writes there has exactly one owner); the Team Lead sweeps at his first look and whenever staff.json changes, the
-  migration step `letgo-clear` once for desks let go before; only on a staff list read cleanly, never the Team Lead or a
+  `*.before-*` copies; `testLetGoData`: every name the code writes there has exactly one owner). **Only a desk let go here, never one that just isn't hired**:
+  office.fire leaves a note beside the staff list (`data/office/letgo-<desk>.json`, `officeLetGoNote()`, src/staff.php; a
+  copy of it or another server's counts for nothing, a hire takes it away), without it the sweep leaves a desk alone; her
+  storerooms go once per note, within `LETGO_DAYS` (`letGoStoreroomsDue()`, `testLetGoOnlyHere`). The Team Lead sweeps at his first look and whenever staff.json changes; the
+  migration step `letgo-clear` once for desks let go before (no note then: settings, schedules and records as decided for 1.99.7, never storerooms,
+  set-aside places or Mr. Restori's journals); only on a staff list read cleanly, never the Team Lead or a
   desk in training, a desk at work later (`testLetGoClears`). Everything of the desk goes (1.99.7, the owner's final
   rules), the one exception Mr. Backupsy's engine folder (settings.ini and its records: Mr. Restori finds the backups by
   them); Ms. Moverelli's let-go tries once more to put Unraid's mover schedule back (the log keeps what it was); Ms.
@@ -1659,7 +1663,7 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   finish stay, noted as ended (`officeAsidesKeptJournals()`, `officeAsidesEnded()`: no retry), so that a later let-go and
   the plugin's remove still know what stays; «Put back» works only while everything such a journal names is still there
   (a failed restore's journal: all its set-asides stayed). The let-go action itself notes the click
-  (`officeStaffRestoreClick()`, src/staff.php; the Team Lead's tick only when none is there since he saw him hired); a
+  (`officeStaffRestoreClick()`, src/staff.php, with the note's id: `officeAsidesLetGoHere()`); a
   hire deletes the click and the job's state (`officeStaffRestoreHired()`, `officeAsidesHiredAgain()`). A deletion the
   Night Watchman's record can't take stays (tried again) — the record covers only what he watches (shares, disks, pools),
   not the flash or libvirt.img; he excuses what it names while the job holds its lock exclusively (`watchmanLetGoBusy()`:

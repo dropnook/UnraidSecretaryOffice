@@ -295,13 +295,13 @@ desk('cleanup', [
     // let go (agent/lib/letgo.php): her looks and their caches, the maps, the Storage history, her schedule's record (her
     // folder and every cleanup-* entry in the data folder: LETGO_DATA) and the places left out — not while a look of hers
     // measures or scans. Her storerooms go too, for good, with everything in
-    // them (1.99.7, the owner's rule 7: agent/lib/leftovers.php, the remove's code, in the background — started once,
-    // while her files are still there). The pictures she hung stay (containers point at them)
+    // them (1.99.7, the owner's rule 7: agent/lib/leftovers.php, the remove's code, in the background) — once, by the note
+    // of her let-go here, never because she isn't hired (letGoStoreroomsDue()). The pictures she hung stay (containers point at them)
     'letgo'   => [
         'busy'  => fn (): ?string => clLetGoBusy(),
         'clear' => function (): array {
             $GLOBALS['clJobs']['queue'] = $GLOBALS['waJobs']['queue'] = $GLOBALS['whereMapJobs']['queue'] = [];
-            return array_filter(clLetGoFiles(), fn (string $p): bool => file_exists($p) || is_link($p)) ? officeStoreroomsLetGo() : [];
+            return officeStoreroomsLetGo();
         },
         'files' => fn (): array => clLetGoFiles(),
     ],

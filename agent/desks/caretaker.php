@@ -241,12 +241,10 @@ function caretakerTick(): void
 /**
  * He hires and lets go — and clears away what a desk let go left (agent/lib/letgo.php): once a minute the staff list's
  * stamp (one stat); at his first look after the agent's start and whenever it changed, a sweep; a desk that was at work
- * then is looked at again every minute (quietly) until it is cleared. Mr. Restori seen going from hired to let go while
- * this agent runs (1.99.8): the click noted beside his journals first (officeAsidesClickWrite() — only such a let-go
- * deletes his ordinary set-asides; never one found at the agent's start) — unless the let-go action noted it already
- * (src/staff.php, officeStaffRestoreClick(): a click since he was last seen hired is kept as it is — the second reviews'
- * N3: a let-go in the agent's first minute is noted there); seen going from let go to hired: the click and his let-go
- * job's state go (officeAsidesHiredAgain()). True when he swept. $file, $sweep, $data: the tests'.
+ * then is looked at again every minute (quietly) until it is cleared. He never notes a let-go himself: a desk gone from
+ * the list says nothing about why (a list replaced or brought back) — only office.fire does (src/staff.php,
+ * officeLetGoNote()). Mr. Restori seen going from let go to hired: the click beside his journals and his let-go job's
+ * state go (officeAsidesHiredAgain()). True when he swept. $file, $sweep, $data: the tests'.
  */
 function caretakerLetGoTick(?string $file = null, ?callable $sweep = null, ?string $data = null): bool
 {
@@ -268,16 +266,11 @@ function caretakerLetGoTick(?string $file = null, ?callable $sweep = null, ?stri
         $hired = letGoStaffHired($file);
         $was = $GLOBALS['ctLetGoHired'] ?? null;
         $restore = rtrim($data ?? DATA_DIR, '/') . '/restore';
-        if ($hired !== null && is_array($was) && in_array('restore', $was, true) && !in_array('restore', $hired, true)
-            && (officeAsidesClick($restore)['t'] ?? PHP_INT_MIN) < (int) ($GLOBALS['ctLetGoSeen'] ?? 0)) {
-            officeAsidesClickWrite($restore);          // the let-go action noted none since he was seen hired (src/staff.php notes its own)
-        }
         if ($hired !== null && is_array($was) && !in_array('restore', $was, true) && in_array('restore', $hired, true)) {
             officeAsidesHiredAgain($restore);          // hired anew: an earlier let-go's click and state go (the web side's hire does it too)
         }
         if ($hired !== null) {
             $GLOBALS['ctLetGoHired'] = $hired;
-            $GLOBALS['ctLetGoSeen'] = time();
         }
     }
     $r = ($sweep ?? 'letGoSweep')(['staff' => $file, 'quiet' => !$changed]);
@@ -310,7 +303,7 @@ function caretakerLetGoRetry(int $now, ?callable $start = null, ?string $staff =
     $GLOBALS['ctLetGoRetryAt'] = $now + CARETAKER_LETGO_RETRY;
     $hired = letGoStaffHired($staff);
     if ($hired === null || in_array('restore', $hired, true) || !letGoDataPaths('restore', $data)
-        || !($due ?? fn (string $restore, int $t): bool => officeAsidesRetryDue($restore, $t))(rtrim($data ?? DATA_DIR, '/') . '/restore', $now)) {
+        || !($due ?? fn (string $restore, int $t): bool => officeAsidesLetGoHere($staff, $restore) && officeAsidesRetryDue($restore, $t))(rtrim($data ?? DATA_DIR, '/') . '/restore', $now)) {
         return false;
     }
     $day = date('Ymd', $now);

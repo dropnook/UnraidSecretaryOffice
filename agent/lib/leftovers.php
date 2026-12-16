@@ -834,13 +834,20 @@ function officeRemoveHidden(array $o = []): array
  * Ms. Dustdevil's let-go (1.99.7, the owner's rule 7): her storerooms deleted for good, with everything in them, by the
  * remove's own code (officeRemoveHidden() with only the storerooms' names: Mr. Restori's set-aside places are his). Her
  * clearing starts it in the background (atd: it walks the shares and may wake a sleeping disk — her let-go is one click
- * of the owner's), once: while her own files are still there (a let-go not cleared yet). What it says for the clearing's
- * log line; atd off: said in the log, nothing started (the remove deletes them all the same). $launch: the tests'.
+ * of the owner's), only by the note of her let-go here (letGoStoreroomsDue(): until 1.99.12 any file of hers was enough, and
+ * the agent writes those on an office she never worked in), once per let-go in this agent; one not carried out yet is
+ * started again at the agent's next start. What it says for the clearing's log line; atd off: said in the log, nothing
+ * started (the remove deletes them all the same). $launch, $staff: the tests'.
  *
  * @return list<string>
  */
-function officeStoreroomsLetGo(?callable $launch = null): array
+function officeStoreroomsLetGo(?callable $launch = null, ?string $staff = null): array
 {
+    $note = letGoStoreroomsDue($staff);
+    if ($note === null || ($GLOBALS['storeroomsStarted'] ?? null) === $note['id']) {
+        return [];
+    }
+    $GLOBALS['storeroomsStarted'] = $note['id'];
     $args = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'letgo-storerooms'];
     try {
         ($launch ?? $GLOBALS['storeroomLaunch'] ?? fn (array $a) => hostLaunch('letgo-storerooms', $a))($args);
@@ -852,25 +859,35 @@ function officeStoreroomsLetGo(?callable $launch = null): array
 }
 
 /**
- * `php agent.php job letgo-storerooms` (officeStoreroomsLetGo()): Ms. Dustdevil still let go (hired again, or the staff
- * list unreadable: nothing), her storerooms deleted; one line in the office's log: how many went, what stays (maybe not
- * the office's, couldn't go). $o: officeRemoveHidden()'s (the tests'), log, hired.
+ * `php agent.php job letgo-storerooms` (officeStoreroomsLetGo()): Ms. Dustdevil still let go by the same note (hired again,
+ * the staff list unreadable, no note: nothing — asked again before each deletion), her storerooms deleted; one line in
+ * the office's log: how many went, what stays (maybe not the office's, couldn't go). Then that let-go is done
+ * (letGoSpend()): it never deletes again. $o: officeRemoveHidden()'s (the tests'), log, hired, staff.
  */
 function officeLetGoStoreroomsJob(array $o = []): int
 {
     $log = $o['log'] ?? 'logLine';
-    if (($o['hired'] ?? fn (): bool => ($h = letGoStaffHired()) === null || in_array('cleanup', $h, true))()) {
-        $log('Let go: cleanup — her storerooms not deleted: hired again (or the staff list can\'t be read cleanly)');
-        return 0;
-    }
+    $staff = $o['staff'] ?? null;
     $lock = officeLetGoLock('storerooms', $o['run_dir'] ?? null);
     if ($lock === null) {
         return 0;                       // another sweep's job at it
     }
-    $r = officeRemoveHidden(['names' => [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD]] + $o);
+    $note = letGoStoreroomsDue($staff);
+    $hired = $o['hired'] ?? fn (): bool => $note === null || (letGoStoreroomsDue($staff)['id'] ?? null) !== $note['id'];
+    if ($hired()) {
+        $log('Let go: cleanup — her storerooms not deleted: hired again, the staff list can\'t be read cleanly, or no let-go of hers noted here that isn\'t carried out');
+        flock($lock, LOCK_UN);
+        fclose($lock);
+        return 0;
+    }
+    $r = officeRemoveHidden(['names' => [OFFICE_STOREROOM, OFFICE_STOREROOM_OLD], 'stop' => $hired] + $o);
+    if (!$r['stopped'] && $note !== null) {
+        letGoSpend('cleanup', $note['id'], $staff);
+    }
     $said = ['deleted for good: ' . count($r['gone']) . ($r['gone'] ? ' (' . implode(', ', $r['gone']) . ')' : '')];
     $r['unclear'] && $said[] = 'kept, maybe not the office\'s own (a copy, a replica): ' . implode(', ', $r['unclear']);
     $r['left'] && $said[] = 'could not be deleted: ' . implode(', ', $r['left']);
+    $r['stopped'] && $said[] = 'stopped: she was hired again';
     $log('Let go: cleanup — her storerooms ' . implode('; ', $said));
     flock($lock, LOCK_UN);
     fclose($lock);
@@ -1479,29 +1496,6 @@ function officeAsidesLetGo(?callable $launch = null, ?string $staff = null, bool
 }
 
 /**
- * A let-go of Mr. Restori's clicked under 1.99.8 or later (the interaction review: a let-go of 1.99.5–1.99.7 whose journals
- * stayed must not delete his ordinary set-asides after the update without a new click — 1.99.7 kept them, and its text
- * said so): the let-go action writes it beside his journals (src/staff.php, officeStaffRestoreClick(), the same shape —
- * the second reviews' N3: a let-go in the agent's first minute), and the Team Lead when he sees him go from hired to let go
- * while this agent runs and no click is there since (caretakerLetGoTick()) — never at the agent's start, never for a list
- * he didn't see change. Only into his journals' folder while it is a real folder (nothing of his there: nothing to
- * delete); deleted with it. True when written.
- */
-function officeAsidesClickWrite(string $restore, ?int $now = null): bool
-{
-    clearstatcache(true, $restore);
-    if (is_link($restore) || !is_dir($restore)) {
-        return false;
-    }
-    try {
-        writeAtomic("$restore/" . LEFTOVER_LETGO_CLICK, jsonEncode(['v' => 1, 't' => $now ?? time(), 'id' => bin2hex(random_bytes(6))]), 0600, 0, 0);
-    } catch (Throwable) {
-        return false;
-    }
-    return true;
-}
-
-/**
  * Mr. Restori hired again (the third review's F4): his let-go's click and its job's state (LEFTOVER_LETGO_CLICK,
  * LEFTOVER_LETGO_STATE) go — an earlier let-go's click never stands for a later one. The web side's hire does it
  * (src/staff.php, officeStaffRestoreHired()), the Team Lead's tick too when he sees him hired anew. Only plain files,
@@ -1524,8 +1518,9 @@ function officeAsidesHiredAgain(string $restore): bool
 }
 
 /**
- * The let-go click beside his journals (officeAsidesClickWrite()): {t, id} — null when there is none in exactly that shape
- * (a let-go of an older version: his ordinary set-asides stay, named once).
+ * The let-go click beside his journals (the let-go action writes it with its note's id: src/staff.php,
+ * officeStaffRestoreClick()): {t, id} — null when there is none in exactly that shape (a let-go of an older version: his
+ * ordinary set-asides stay, named once).
  *
  * @return array{t: int, id: string}|null
  */
@@ -1689,10 +1684,28 @@ function officeLetGoWait(string $name, ?callable $tick = null, ?string $runDir =
     return $h;
 }
 
-/** Mr. Restori hired again — or the staff list can't be read cleanly (then nothing of his is touched) */
+/**
+ * Was Mr. Restori let go here, by the note of it (src/staff.php, officeLetGoNoted()), and not hired since? Never because he
+ * isn't on the list. His journals lead to what is deleted, so they must be the ones that were there then: the click
+ * beside them carries the same note's id (not so for journals brought back from a backup, or of an older let-go).
+ * $staff, $restore (his journals' folder): the tests'.
+ */
+function officeAsidesLetGoHere(?string $staff = null, ?string $restore = null): bool
+{
+    $staff ??= letGoStaffFile();
+    $restore ??= DATA_DIR . '/restore';
+    $hired = letGoStaffHired($staff);
+    $note = $hired === null || in_array('restore', $hired, true) ? null : officeLetGoNoted($staff, 'restore');
+    if ($note === null) {
+        return false;
+    }
+    return (officeAsidesClick($restore)['id'] ?? null) === $note['id'] || !preg_grep(LEFTOVER_ASIDE_ID, @scandir($restore) ?: []);
+}
+
+/** Mr. Restori hired again, the staff list not read cleanly, or no let-go of his noted here (then nothing of his is touched) */
 function officeAsidesHired(): bool
 {
-    return ($h = letGoStaffHired()) === null || in_array('restore', $h, true);
+    return !officeAsidesLetGoHere();
 }
 
 /**
@@ -1722,7 +1735,7 @@ function officeLetGoAsidesJob(array $o = []): int
     $log = $o['log'] ?? 'logLine';
     $hired = $o['hired'] ?? 'officeAsidesHired';
     if ($hired()) {
-        $log('Let go: restore — his set-aside places not deleted: hired again (or the staff list can\'t be read cleanly)');
+        $log('Let go: restore — his set-aside places not deleted: hired again, the staff list can\'t be read cleanly, or no let-go of his noted here');
         return 0;
     }
     $lock = officeLetGoLock('asides', $o['run_dir'] ?? null);

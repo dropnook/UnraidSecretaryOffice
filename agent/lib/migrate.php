@@ -107,7 +107,9 @@ function officeMigrateSteps(): array
 
 /**
  * Step `letgo-clear` (1.99.7): every desk that isn't hired cleared away as a let-go does now (letGoSweep(): only on a staff
- * list read cleanly; never the Team Lead, a desk in training or one at work — that one at the Team Lead's next sweep).
+ * list read cleanly; never the Team Lead, a desk in training or one at work — that one keeps its things). No version before
+ * noted a let-go, so this goes by the list (`unnoted`) — its settings, schedules and records only: Ms. Dustdevil's storerooms,
+ * Mr. Restori's set-aside places and his journals go by a note alone (letGoStoreroomsDue(), officeAsidesLetGoHere()): they stay.
  * No staff list at all: nobody was ever hired here — nothing to clear. One that can't be read cleanly: nothing touched,
  * the step tried again at the next start (it throws). Only for the office's own data folder. What it cleared, for the log.
  */
@@ -121,14 +123,14 @@ function officeMigrateLetGo(string $dir, ?callable $sweep = null): string
         return 'no staff list — nobody was let go here';
     }
     $said = [];
-    $r = ($sweep ?? 'letGoSweep')(['staff' => $staff, 'log' => function (string $line) use (&$said): void { $said[] = $line; logLine($line); }]);
+    $r = ($sweep ?? 'letGoSweep')(['staff' => $staff, 'unnoted' => true, 'log' => function (string $line) use (&$said): void { $said[] = $line; logLine($line); }]);
     if ($r === null) {
         throw new RuntimeException('the staff list can\'t be read cleanly — nothing cleared away, tried again at the next start');
     }
     $done = array_keys(array_filter($r, fn (array $x): bool => $x['cleared'] !== []));
     $busy = array_keys(array_filter($r, fn (array $x): bool => $x['busy'] !== null));
     return ($done ? 'cleared away: ' . implode(', ', $done) : 'nothing left by a desk let go')
-        . ($busy ? ' — at work, cleared at the Team Lead\'s sweep: ' . implode(', ', $busy) : '');
+        . ($busy ? ' — at work, left as it is: ' . implode(', ', $busy) : '');
 }
 
 /**
