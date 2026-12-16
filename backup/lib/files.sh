@@ -91,8 +91,6 @@ FU_MEANT=""                                                # 1: a folder of it i
 FU_RULES_SUM=""; FU_CLAMP_KEPT='[]'; FU_CLAMP_NEW='[]'; FU_CLAMP_N=0; FU_CLAMP_B=0   # files_clamped_keep, files_clamped_find
 declare -ga FU_HIDDEN=()                                   # folders behind a file of the same name on an earlier disk or pool: not copied (files_hidden)
 FU_LEFT=""; FU_LEFT_T=""; FO=""                            # an app or VM the user left out altogether: its (first) folder, why; files_out's answer
-FL_ONLY=""                                                 # the disk is full with the unfinished first copy of the only unit: can it become whole at all?
-FU_LEAST=0                                                 # ... and at least (files_too_big)
 FU_NEED=""                                                 # a unit that did not fit: the bytes it needs at most
 FL_UNITS=0                                                 # how many units tonight that may need room (not those held before they begin, files_order_held)
 declare -ga FU_PARTS=() FU_EMPTY=() FU_LIVE=() FU_SHARES=() FU_OFF=(); FU_OFF_AT=0     # FU_OFF: folders of a VM read live while it is off, since when
@@ -1654,84 +1652,18 @@ files_failed() {
     esac
 }
 files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_write _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
-# _fl_sizes <folder> <rsync's arguments> -> two numbers (bytes) of what rsync would send: how much of it is new on the disk at least, and all of
-# it, a changed file as a whole. <folder> holds links: s000, s001 ... the layers (the first that has a name counts), b0, b1 ... what could be taken
-# over from. At least: what a file takes in the source, at most its size (a vdisk's holes take nothing), less what its namesakes there take -
-# only what changed is written. A file with several names counts once; at least nothing if rsync does not name them all: one of them is there already.
-# rsync without -H, never with: with it and --compare-dest it waits for ever (3.5.1) when one name of a file with several was a folder before
-_fl_sizes() {
-    local D="$1" k rc
-    shift
-    k="$(cd -- "$D" && printf '%s ' s* b*)"
-    _fl_rsync "$@" | LC_ALL=C awk -v k="$k" 'BEGIN { for (i = 0; i < 512; i++) byte[sprintf("%03o", i)] = sprintf("%c", i % 256); n = split(k, d, " ") }
-        /^>f/ && match($0, /^[^ ]+ +[0-9]+ /) {
-            x = substr($0, RLENGTH + 1); p = ""
-            while (match(x, /\\#[0-7][0-7][0-7]/)) { p = p substr(x, 1, RSTART - 1) byte[substr(x, RSTART + 2, 3)]; x = substr(x, RSTART + 5) }
-            p = p x
-            for (i = 1; i <= n; i++) if (d[i] !~ /\*/) printf "%s/%s%c", d[i], p, 0
-        }' | { cd -- "$D" && { xargs -0r stat --printf '%h %d:%i %b %B %s %n\0' -- 2>/dev/null || :; }; } | LC_ALL=C awk '
-        function done() {
-            if (id == "") most += size
-            else { names[id]++; links[id] = h; if (a > room[id]) room[id] = a; if (size > whole[id]) whole[id] = size; if (b > has[id]) has[id] = b }
-            if (id == "" && a > b) least += a - b
-            a = 0; b = 0; size = 0; id = ""; got = 0
-        }
-        BEGIN { RS = "\0" }
-        match($0, /^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /) {
-            p = substr($0, RLENGTH + 1); i = index(p, "/"); from = substr(p, 1, 1); p = substr(p, i + 1); x = $3 * $4
-            if (p != was) { done(); was = p }
-            if (from == "b") { if (x > b) b = x; next }
-            if (got++) next
-            size = $5; a = x > size ? size : x
-            if ($1 > 1) { id = $2; h = $1 }
-        }
-        END {
-            done()
-            for (i in names) { most += whole[i]; if (names[i] >= links[i] && room[i] > has[i]) least += room[i] - has[i] }
-            printf "%d %d\n", least, most
-        }'
-    rc="${PIPESTATUS[0]}"
-    return "$rc"
-}
-# files_size_from <state, or ""> [<another> ...] -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file
-# as a whole; FU_LEAST: at least so much is new on the disk. The state is only ever rsync's --compare-dest (read), the target an empty folder in RAM
-# and nothing written there either
+# files_size_from <state, or ""> -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file as a whole. It is only ever rsync's --compare-dest
+# (read), the target an empty folder in RAM and nothing written there either
 files_size_from() {
-    local rc x i
+    local rc
     local -a with=()
-    FU_LEAST=0
-    rm -rf -- "$FL_TMP/least" && mkdir -p -- "$FL_TMP/least" "$FL_TMP/empty" || return 1
-    for i in "${!FL_LAYERS[@]}"; do ln -s -- "${FL_LAYERS[$i]}" "$FL_TMP/least/s$(printf '%03d' "$i")" || return 1; done
-    for x in "$@"; do
-        [[ -n "$x" ]] || continue
-        ln -s -- "$FU_PATH/$x" "$FL_TMP/least/b${#with[@]}" || return 1
-        with+=( "--compare-dest=$FU_PATH/$x" )
-    done
-    files_job "comparing $FU_KEY" _fl_sizes "$FL_TMP/least" -aAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h '--out-format=%i %l %n' \
+    mkdir -p "$FL_TMP/empty"
+    [[ -z "$1" ]] || with=( "--compare-dest=$FU_PATH/$1" )
+    files_job "comparing $FU_KEY" _fl_rsync -aHAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h --stats \
         "${with[@]}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
     (( rc == 0 || rc == 23 || rc == 24 )) || return 1
-    read -r FU_LEAST FU_BYTES_FROM <"$FL_TMP/out"
-    is_uint "$FU_LEAST" && is_uint "$FU_BYTES_FROM" || { FU_LEAST=0; FU_BYTES_FROM=0; return 1; }
-}
-files_least_over() { files_free && (( FU_LEAST > (FL_AVAIL > UB_FILES_ROOM ? FL_AVAIL - UB_FILES_ROOM : 0) )); }
-# files_too_big [<1: an unfinished copy would go on>] - 0: the unit can't fit, whatever is taken over: what it needs at least (FU_LEAST) is more than what
-# is free beside the room that always stays, after the retention and with XFS's time to give room back. A LOWER BOUND ONLY: what a compressed ZFS
-# takes is less than XFS will need - so «1» says nothing for certain, the copy begins and runs into the limit if it must. The share's own size
-# known and small enough: no look at all. Else one walk over its names (the copy's own then finds them in RAM)
-files_too_big() {
-    local lim i good known="" rc
-    local -a with=()
-    FU_LEAST=0
-    files_free || return 1
-    lim=$(( FL_AVAIL > UB_FILES_ROOM ? FL_AVAIL - UB_FILES_ROOM : 0 ))
-    [[ "$FU_KIND" != "share" ]] || known="${INV_BYTES[$FU_NAME]:-}"
-    if is_uint "$known" && (( known <= lim )); then return 1; fi
-    good="$(jq -r '.good // ""' <<<"$FU_U")"
-    [[ -z "$FU_N" ]] || with+=( "$FU_N" )
-    [[ -z "$good" || "$good" == "$FU_N" ]] || with+=( "$good" )
-    [[ -z "${1:-}" ]] || with+=( ".uso/neu" )
-    files_size_from "${with[@]}" || return 1
-    files_least_over && files_still files_least_over
+    FU_BYTES_FROM="$(sed -n 's/^Total transferred file size: \([0-9]*\) bytes.*/\1/p' "$FL_TMP/out")"
+    is_uint "$FU_BYTES_FROM"
 }
 # files_clone - .uso/neu made from the base (none: empty): «phase clone» first - cut off there it is dropped, not continued
 files_clone() {
@@ -2436,29 +2368,6 @@ files_unit_copy() {
             ph=""
         fi
     fi
-    # an unfinished copy that can't become whole goes, the only unit's too, and the room it took is there again. Noted like one that ran into the
-    # limit: what its source takes there may not say that the whole can't fit either - only when all of it surely fits now it is begun anew at once
-    if [[ -n "$ph" ]] && files_too_big 1; then
-        log "  (an unfinished copy can't become whole: at least $(human "$FU_LEAST") are missing, $(human "$FL_AVAIL") are free - dropped)"
-        files_neu_drop "$FU_DIR" || { files_failed drop "" "an unfinished copy could not be put away"; return 1; }
-        ph=""; FL_ONLY=""
-        files_still files_free                                                      # (until XFS has given the room back)
-        files_size_from "$FU_N" || { files_failed no_room "" "it does not fit on the disk"; return 1; }
-        if (( FU_BYTES_FROM + UB_FILES_ROOM > FL_AVAIL )); then
-            FU_NEED="$FU_BYTES_FROM"; files_noroom_note "$FU_NEED" "$FL_AVAIL"
-            files_why no_room "$FU_NEED" "it does not fit on the disk"
-            return 1
-        fi
-    fi
-    # the disk is full, and this one was only looked at for that
-    if [[ -n "$FL_ONLY" ]]; then FL_GIVE="${FL_GIVE:-full}"; files_failed; return 1; fi
-    if [[ -z "$ph" ]] && files_too_big; then
-        FU_NEED="$FU_BYTES_FROM"
-        log "  (it needs at least $(human "$FU_LEAST"), $(human "$FL_AVAIL") are free - nothing copied)"
-        files_why no_room "$FU_NEED" "it does not fit on the disk"
-        return 1
-    fi
-    [[ -z "$FL_GIVE" ]] || { files_failed; return 1; }
     files_room_again || return 1
     if [[ -n "$ph" ]]; then files_continue || return 1; else files_clone || return 1; fi
     FU_RULES_SUM="$(sha256sum <"$FL_TMP/rules")"; FU_RULES_SUM="${FU_RULES_SUM%% *}"
@@ -2544,7 +2453,7 @@ files_low_say() {
 # the next unit is copied; it is said with its name, what it needs and what is free. Only a disk that is short without it ends the step.
 # Written to the limit night after night it would wear the disk out and keep the others waiting for hours: noroom.json remembers it, and it
 # is tried again when it needs less, when there is more room, and once a week (what it needs is an upper bound: of a changed file only
-# what changed is written). 2.99.2: what surely can't fit is not begun at all (files_too_big), and noted nowhere: it is measured each time
+# what changed is written)
 files_noroom() { local f="$UB_STATE/target-$FL_ID/noroom.json" j=""; [[ -f "$f" && ! -L "$f" ]] && j="$(jq -c 'select(type == "object")' "$f" 2>/dev/null)"; printf '%s' "${j:-{\}}"; }
 files_noroom_note() { # [<need> <free>] - the unit at work; nothing given: it fits again
     local f="$UB_STATE/target-$FL_ID/noroom.json" tmp old new
@@ -3139,7 +3048,6 @@ files_open_failed() {
 }
 target_files_phase() {
     local id="$1" name="${TGT[$1|name]:-$1}" kind n f nd=0 nf=0 l full=""
-    FL_ONLY=""
     local -a order=()
     array_stop_check "before $name"
     TGT_STARTED[$id]="$(date +%s)"
@@ -3159,17 +3067,15 @@ target_files_phase() {
         if [[ -z "$FL_GIVE" ]] && files_still files_full; then
             files_unfinished_drop && files_look
             [[ -n "$FL_GIVE" ]] || ! files_still files_full || full=1
-            # the only unit's first copy stays as long as it may become whole - nobody else needs the room. 2.99.2: whether it can is looked at
-            if [[ -n "$full" && "$FL_UNITS" == 1 ]] && jq -e 'any(.[]; .neu != null)' "$FL_TMP/units.json" >/dev/null; then FL_ONLY=1; full=""; fi
         fi
         if [[ -n "$full" ]]; then FL_GIVE="full"
         elif [[ -z "$FL_GIVE" ]]; then
-            if [[ -z "$FL_ONLY" && "$(jq '[.[].states[]] | length' "$FL_TMP/units.json")" == 0 ]] && ! files_write _fl_reflink "$FL_MP"; then
+            if [[ "$(jq '[.[].states[]] | length' "$FL_TMP/units.json")" == 0 ]] && ! files_write _fl_reflink "$FL_MP"; then
                 TGT_OK[$id]="disk_error"; FL_GIVE="${FL_GIVE:-changed}"
                 err "Target '$name': its filesystem can't share blocks between files (reflinks) - nothing goes there. Let Mr. Backupsy format the disk"
             fi
-            [[ -n "$FL_GIVE$FL_ONLY" ]] || { files_readme >"$FL_TMP/readme"; files_write _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
-            [[ -n "$FL_GIVE$FL_ONLY" ]] || files_write _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting on the disk: $(head -n 1 "$FL_TMP/do"))"
+            [[ -n "$FL_GIVE" ]] || { files_readme >"$FL_TMP/readme"; files_write _fl_readme "$FL_TMP/readme" "$FL_MP/$UB_FILES_README" || log "  (the text '$UB_FILES_README' could not be written)"; }
+            [[ -n "$FL_GIVE" ]] || files_write _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting on the disk: $(head -n 1 "$FL_TMP/do"))"
             for l in "${order[@]}"; do
                 [[ -z "$FL_GIVE" ]] || break
                 IFS=$'\t' read -r kind n f <<<"$l"
