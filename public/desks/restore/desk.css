@@ -138,6 +138,8 @@
 /* a USB disk of plain files: its units fold open to their states (the «States…» dialog) */
 .rs-sources > p.role{margin:0; padding:10px 12px}
 .rs-uf-unit > summary{cursor:pointer}
+.rs-uf-unit > .role{margin:0; padding:8px 12px; overflow-wrap:anywhere}
+.rs-uf-unit > .callout{margin:0 12px 4px}
 .rs-uf-unit > .rs-uf-state{padding-left:26px}
 .rs-uf-state .row-name{font-weight:500}
 }
