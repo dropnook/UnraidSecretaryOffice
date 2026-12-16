@@ -3230,10 +3230,9 @@ function usbFrom(s) {
   return all.length && all.every((x) => x !== null) ? all.join(' + ') : null;
 }
 
-/** A step's line: its words, and as its title the same with the whole path where the words leave it out (the log has it, too) */
-function stepLine(node, s, text = stepText(s)) {
+/** A step's line gets as its title the whole path where its words leave it out (the log has it, too) */
+function stepTitle(node, s) {
   if (usbFrom(s) !== null) node.title = stepText(s, true);
-  node.append(text);
   return node;
 }
 
@@ -3294,7 +3293,7 @@ function previewView(p, sizes) {
     const ol = el('ol', 'rs-pv-steps');
     // the VM's new disk paths stand in the folded part above: the step says where (the journal has no such part)
     const see = folded.some((n) => n.key === 'note.usb_start_map');
-    p.steps.forEach((s) => ol.appendChild(stepLine(el('li'), s, see && s.do === 'files_start' && s.kind === 'vm' && s.define !== false ? T('step.files_start_vm_see', nice(s)) : stepText(s))));
+    p.steps.forEach((s) => ol.appendChild(stepTitle(el('li', '', see && s.do === 'files_start' && s.kind === 'vm' && s.define !== false ? T('step.files_start_vm_see', nice(s)) : stepText(s)), s)));
     const part = el('div', 'rs-pv-part');
     part.append(el('div', 'rs-part-title', T('rd.steps')), ol);
     box.appendChild(part);
@@ -4497,8 +4496,8 @@ function journalDetail(r) {
       const li = el('li', 'rs-j-' + (s.state || 'pending'));
       // a step a power cut ended reads «interrupted» (its journal settled by the agent), never with the wave
       const sc = chip(T('state.' + (s.state || 'pending')), resultClass({ ok: 'ok', warning: 'warnings', failed: 'failed', running: 'running', interrupted: 'interrupted' }[s.state] || 'queued'));
-      li.append(s.state === 'running' ? waving(sc) : sc, ' ');
-      stepLine(li, s);
+      li.append(s.state === 'running' ? waving(sc) : sc, ' ', stepText(s));
+      stepTitle(li, s);
       const pr = s.progress;
       if (pr && s.state === 'running') {
         const pct = pr.percent !== null && pr.percent !== undefined ? pr.percent : pr.total ? Math.floor(100 * pr.done / pr.total) : null;
