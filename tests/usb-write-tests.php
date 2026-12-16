@@ -1737,7 +1737,15 @@ function testUsbWriteOffice(): void
         $noted = $w->json('confirm.json')['units'] ?? null;
         $w->settings($sh('snapshot'));
         $w->night('', [], 'Fotos|maple|single');
+        $GLOBALS['backupLaunchTest'] = function (array $a): void { throw new Problem('atd_off'); };
+        $off = [$ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]), $w->json('forget.json')];
+        $GLOBALS['backupLaunchTest'] = function (array $a): void {};
         $said = $ask('backupTargetForget', ['unit' => 'Shares/Alt', 'states' => $units($w)['Shares/Alt']['states'] ?? 0]);
+        $now = fn () => (backupTargetForgetNow(UsbWrite::ID, $GLOBALS['formatCtx']) ?? [])['state'] ?? null;
+        $begin = [$now(), backupTargetForgetJob(['id' => UsbWrite::ID, 'unit' => 'Shares/Alt', 'asked' => 0])['job']];
+        $f = "{$w->t}/data/state/target-" . UsbWrite::ID . '/forget.json';
+        file_put_contents($f, json_encode(['started' => time() - 200] + (json_decode((string) @file_get_contents($f), true) ?: [])));
+        same('usb office: deleted from the click on, not only once the engine has begun; never begun: nothing said - and nothing noted when it could not be started', [['atd_off', []], ['running', null], null], [$off, $begin, $now()]);
         same('usb office: a confirmed loss, later the unit\'s states are deleted: the word goes first', [['Shares/Alt' => 4], 'ok', []], [$noted, $said, $w->json('confirm.json')['units'] ?? null]);
         $out = $engine($w, 'Fotos|maple|single');
         $w->settings($sh('kopia'));

@@ -170,15 +170,25 @@ function backupTargetConfirmWrite(string $id, array $units, array $ctx): void
     writeAtomic(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/confirm.json", jsonEncode(['v' => 1, 'units' => (object) $units]), 0600, 0, 0);
 }
 
-/** forget.json: the states of a unit being deleted, or how that ended - «running» with nobody holding the engine's lock ended without a word */
+/** How long after the click the engine may take to begin a deletion (it starts through atd) */
+const BACKUP_FORGET_BEGIN = 90;
+
+/**
+ * forget.json: the states of a unit being deleted, or how that ended - «running» with nobody holding the engine's lock ended without a word.
+ * From the click until the engine writes it: the agent's own (`asked`), begun = false; never begun: as if it had not been asked
+ */
 function backupTargetForgetNow(string $id, array $ctx = []): ?array
 {
     $j = backupTargetNote($id, 'forget.json', $ctx);
     if ($j === null || ($j['id'] ?? null) !== $id || !in_array($j['state'] ?? null, ['running', 'done', 'failed'], true) || !backupTargetUnitOk($j['unit'] ?? null)) {
         return null;
     }
-    $dead = $j['state'] === 'running' && !flockHeld(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/lock');
-    return ['unit' => $j['unit'], 'state' => $dead ? 'failed' : $j['state'], 'why' => $dead ? 'stopped' : (is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,40}$/D', $j['why']) ? $j['why'] : null),
+    $asked = ($j['asked'] ?? null) === true;
+    if ($asked && abs(time() - (int) ($j['started'] ?? 0)) > BACKUP_FORGET_BEGIN) {
+        return null;
+    }
+    $dead = !$asked && $j['state'] === 'running' && !flockHeld(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/lock');
+    return ['unit' => $j['unit'], 'begun' => !$asked, 'state' => $dead ? 'failed' : $j['state'], 'why' => $dead ? 'stopped' : (is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,40}$/D', $j['why']) ? $j['why'] : null),
             'states' => is_int($j['states'] ?? null) ? $j['states'] : 0, 'started' => is_int($j['started'] ?? null) ? $j['started'] : 0, 'finished' => is_int($j['finished'] ?? null) ? $j['finished'] : null];
 }
 
@@ -208,7 +218,15 @@ function backupTargetForget(array $r): array
     if (isset($confirmed[$unit])) {
         backupTargetConfirmWrite($id, array_diff_key($confirmed, [$unit => 0]), $ctx);
     }
-    ($GLOBALS['backupLaunchTest'] ?? 'backupLaunch')(["$dir/backup.sh", "--target-forget=$id", "--unit=$unit", "--states=$n"]);
+    // running from here on, not only once the engine writes it: a «that's right» in between would outlive the states
+    $note = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/forget.json";
+    writeAtomic($note, jsonEncode(['v' => 1, 'id' => $id, 'unit' => $unit, 'state' => 'running', 'asked' => true, 'why' => null, 'states' => 0, 'started' => $asked, 'finished' => null]), 0600, 0, 0);
+    try {
+        ($GLOBALS['backupLaunchTest'] ?? 'backupLaunch')(["$dir/backup.sh", "--target-forget=$id", "--unit=$unit", "--states=$n"]);
+    } catch (Throwable $e) {
+        @unlink($note);
+        throw $e;
+    }
     logLine("Mr. Backup: the user had the $n state(s) of $unit on target $id deleted");
     return ['ok' => true, 'asked' => $asked];
 }
@@ -221,6 +239,6 @@ function backupTargetForgetJob(array $r): array
     $unit = textField($r, 'unit');
     $asked = optInt($r, 'asked', 0);
     $now = backupTargetForgetNow($id, $ctx);
-    $mine = $now !== null && $now['unit'] === $unit && $now['started'] >= $asked ? $now : null;
+    $mine = $now !== null && $now['begun'] && $now['unit'] === $unit && $now['started'] >= $asked ? $now : null;
     return ['ok' => true, 'job' => $mine] + ($mine !== null && $mine['state'] !== 'running' ? ['targets' => backupTargetsAnew($ctx)] : []);
 }
