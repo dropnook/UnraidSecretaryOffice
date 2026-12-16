@@ -2728,18 +2728,22 @@ anstecken und Mr. Restori fragen. Von Hand geht es so:
    Am Schluss: cd / && umount /mnt/disks/uso
 
 2. Einen Share zurueckholen
-   Den Share in Unraid anlegen (Reiter "Shares"), dann den Inhalt kopieren:
-     rsync -aHAX --numeric-ids --info=progress2 \\
-       "Shares/Fotos/2026-12-07_0300/" "/mnt/user/Fotos/"
+   Den Share in Unraid anlegen (Reiter "Shares"). Nimmt Unraid den Namen nicht an
+   (Leerzeichen, Umlaute): mkdir "/mnt/<Pool>/<Share>". Dann den Inhalt kopieren:
+     rsync -aHAX --sparse --numeric-ids --info=progress2 \\
+       "Shares/Fotos/2026-12-07_0300/" "\$(realpath "/mnt/user/Fotos")/"
    Der Schraegstrich am Ende beider Pfade gehoert dazu. Meldet rsync, dass das Ziel
    keine ACLs kennt, das grosse A weglassen (-aHX).
+   Nur eine Datei:
+     cp -a "Shares/Fotos/2026-12-07_0300/<Datei>" "/mnt/user/Fotos/"
    Ordner von Apps und VMs mit eigenem Stand fehlen im Share: sie liegen unter Apps/
    und VMs/.
 
 3. Eine App zurueckholen (Container aus Unraids Docker-Seite)
    a) Docker laufen lassen, aber die App noch nicht einrichten.
    b) Ihre Ordner zurueck, jeder an seinen alten Platz:
-        rsync -aHAX --numeric-ids "Apps/<App>/<Datum>/appdata/<App>/" "/mnt/user/appdata/<App>/"
+        rsync -aHAX --sparse --numeric-ids "Apps/<App>/<Datum>/appdata/<App>/" \\
+          "\$(realpath /mnt/user/appdata)/<App>/"
       Hat die App keinen Ordner unter Apps/: ihre Ordner liegen im Stand des Shares
       (Shares/appdata/<Datum>/<App>/).
    c) Ihre Vorlage zurueck. Das Paket liegt unter
@@ -2753,8 +2757,9 @@ anstecken und Mr. Restori fragen. Von Hand geht es so:
 4. Die Datenbank einer App
    Meist genuegt ihr Ordner (3b). Startet die Datenbank damit nicht, hilft ihre
    Sicherung im Paket, Ordner db/ (MariaDB: eine Datei pro Datenbank):
-   a) Den Ordner der Datenbank beiseite raeumen, den Container neu anlegen lassen und
-      warten, bis er laeuft (er legt eine leere Datenbank an).
+   a) Den Container stoppen, den Ordner der Datenbank umbenennen, den Container starten:
+      er legt eine leere Datenbank an. Warten, bis in seinem Log "ready for connections"
+      (PostgreSQL: "ready to accept connections") steht und nichts mehr dazukommt.
    b) Einspielen, je nach Art:
         MariaDB/MySQL: zcat <Paket>/db/<Datei>.sql.gz | docker exec -i <Container> \\
                          sh -c 'exec \$(command -v mariadb || command -v mysql) -uroot -p"\${MARIADB_ROOT_PASSWORD:-\$MYSQL_ROOT_PASSWORD}"'
@@ -2762,25 +2767,37 @@ anstecken und Mr. Restori fragen. Von Hand geht es so:
                          sh -c 'exec psql -U "\${POSTGRES_USER:-postgres}" -d postgres'
         MongoDB:       docker exec -i <Container> mongorestore --drop --archive --gzip \\
                          <<Paket>/db/<Datei>.archive.gz     (mit Anmeldung: -u und -p dazu)
-   c) Die App neu starten.
+      PostgreSQL meldet dabei ERROR, wenn es eine Rolle schon gibt: das ist harmlos.
+   c) MariaDB/MySQL: die Benutzer sind nicht in der Sicherung. Den der App legt der
+      Container meist selbst an. Meldet die App "Access denied":
+        docker exec -it <Container> mariadb -uroot -p          (bei MySQL: mysql)
+        CREATE USER '<Benutzer>'@'%' IDENTIFIED BY '<Passwort>';
+        GRANT ALL ON <Datenbank>.* TO '<Benutzer>'@'%';
+      Benutzer und Passwort stehen in den Einstellungen der App.
+   d) Die App neu starten.
 
 5. Ein Stack (Docker Compose)
    a) Seine Ordner zurueck wie in 3b.
    b) Sein Projekt liegt im Paket: compose/ (der Ordner des Compose-Managers) und
       compose-files/ (Dateien, die anderswo lagen). Compose-Manager-Plugin installieren und
         rsync -a "<Paket>/compose/" "/boot/config/plugins/compose.manager/projects/<Stack>/"
-      Ohne das Plugin: compose/ in einen Ordner auf dem Server kopieren und dort
+      Unraid selbst kennt "docker compose" nicht. Wo es das gibt: compose/ samt der
+      versteckten .env in einen Ordner auf einer Disk kopieren (nicht /root, nicht /tmp: das
+      ist RAM) und dort
         docker compose up -d
    c) Pfade in der Compose-Datei und in .env pruefen, dann starten.
 
 6. Eine VM
+   Zuerst Settings > VM Manager > Enable VMs: Yes > Apply. Erst dann gibt es den Share
+   domains und /etc/libvirt.
    a) Ihre Disks zurueck, jede an ihren alten Platz:
-        rsync -aHAX --numeric-ids --sparse "VMs/<VM>/<Datum>/domains/<VM>/" "/mnt/user/domains/<VM>/"
+        rsync -aHAX --sparse --numeric-ids "VMs/<VM>/<Datum>/domains/<VM>/" \\
+          "\$(realpath /mnt/user/domains)/<VM>/"
       Hat die VM keinen Ordner unter VMs/: Shares/domains/<Datum>/<VM>/.
    b) Ihre Definition liegt im Paket
         VMs/<VM>/<Datum>/$DUMPS_SHARE/$(dumps_rel)/vms/<VM>/
       nvram/ (UEFI) und tpm/ gehoeren dazu, falls es sie gibt. Zuerst diese:
-        cp -a <Paket>/nvram/. /etc/libvirt/qemu/nvram/
+        cp -a <Paket>/nvram/* /etc/libvirt/qemu/nvram/
         mkdir -p /etc/libvirt/qemu/swtpm/tpm-states
         cp -a <Paket>/tpm/. /etc/libvirt/qemu/swtpm/tpm-states/
    c) In <VM>.xml die Pfade der Disks pruefen (source file=...), dann
@@ -2831,18 +2848,22 @@ Mr. Restori. By hand:
    At the end: cd / && umount /mnt/disks/uso
 
 2. Bring back a share
-   Create the share in Unraid (tab "Shares"), then copy its content:
-     rsync -aHAX --numeric-ids --info=progress2 \\
-       "Shares/Photos/2026-12-07_0300/" "/mnt/user/Photos/"
+   Create the share in Unraid (tab "Shares"). If Unraid does not take its name (spaces,
+   umlauts): mkdir "/mnt/<pool>/<share>". Then copy its content:
+     rsync -aHAX --sparse --numeric-ids --info=progress2 \\
+       "Shares/Photos/2026-12-07_0300/" "\$(realpath "/mnt/user/Photos")/"
    The slash at the end of both paths matters. If rsync says that the target knows no
    ACLs, leave out the capital A (-aHX).
+   One file only:
+     cp -a "Shares/Photos/2026-12-07_0300/<file>" "/mnt/user/Photos/"
    Folders of apps and VMs with states of their own are not in the share: they lie under
    Apps/ and VMs/.
 
 3. Bring back an app (a container of Unraid's Docker page)
    a) Docker runs, the app is not set up yet.
    b) Its folders back, each to its old place:
-        rsync -aHAX --numeric-ids "Apps/<app>/<date>/appdata/<app>/" "/mnt/user/appdata/<app>/"
+        rsync -aHAX --sparse --numeric-ids "Apps/<app>/<date>/appdata/<app>/" \\
+          "\$(realpath /mnt/user/appdata)/<app>/"
       No folder of the app under Apps/: its folders lie in the share's state
       (Shares/appdata/<date>/<app>/).
    c) Its template back. The package lies in
@@ -2856,8 +2877,9 @@ Mr. Restori. By hand:
 4. An app's database
    Mostly its folder is enough (3b). If the database does not start with it, its dump in
    the package helps, folder db/ (MariaDB: one file per database):
-   a) Move the database's folder aside, let the container be made anew and wait until it
-      runs (it makes an empty database).
+   a) Stop the container, rename the database's folder, start the container: it makes an
+      empty database. Wait until its log says "ready for connections" (PostgreSQL: "ready
+      to accept connections") and nothing more is added.
    b) Play the dump in, by kind:
         MariaDB/MySQL: zcat <package>/db/<file>.sql.gz | docker exec -i <container> \\
                          sh -c 'exec \$(command -v mariadb || command -v mysql) -uroot -p"\${MARIADB_ROOT_PASSWORD:-\$MYSQL_ROOT_PASSWORD}"'
@@ -2865,25 +2887,36 @@ Mr. Restori. By hand:
                          sh -c 'exec psql -U "\${POSTGRES_USER:-postgres}" -d postgres'
         MongoDB:       docker exec -i <container> mongorestore --drop --archive --gzip \\
                          <<package>/db/<file>.archive.gz     (with a login: add -u and -p)
-   c) Restart the app.
+      PostgreSQL says ERROR when a role is there already: that does no harm.
+   c) MariaDB/MySQL: the users are not in the dump. The container mostly makes the app's
+      itself. If the app says "Access denied":
+        docker exec -it <container> mariadb -uroot -p          (with MySQL: mysql)
+        CREATE USER '<user>'@'%' IDENTIFIED BY '<password>';
+        GRANT ALL ON <database>.* TO '<user>'@'%';
+      User and password are in the app's settings.
+   d) Restart the app.
 
 5. A stack (Docker Compose)
    a) Its folders back as in 3b.
    b) Its project lies in the package: compose/ (the Compose Manager's folder) and
       compose-files/ (files that lay elsewhere). Install the Compose Manager plugin and
         rsync -a "<package>/compose/" "/boot/config/plugins/compose.manager/projects/<stack>/"
-      Without the plugin: copy compose/ into a folder on the server and there
+      Unraid itself has no "docker compose". Where there is one: copy compose/ with its
+      hidden .env into a folder on a disk (not /root, not /tmp: that is RAM) and there
         docker compose up -d
    c) Check the paths in the compose file and in .env, then start it.
 
 6. A VM
+   First Settings > VM Manager > Enable VMs: Yes > Apply. Only then are there the share
+   domains and /etc/libvirt.
    a) Its disks back, each to its old place:
-        rsync -aHAX --numeric-ids --sparse "VMs/<vm>/<date>/domains/<vm>/" "/mnt/user/domains/<vm>/"
+        rsync -aHAX --sparse --numeric-ids "VMs/<vm>/<date>/domains/<vm>/" \\
+          "\$(realpath /mnt/user/domains)/<vm>/"
       No folder of the VM under VMs/: Shares/domains/<date>/<vm>/.
    b) Its definition lies in the package
         VMs/<vm>/<date>/$DUMPS_SHARE/$(dumps_rel)/vms/<vm>/
       nvram/ (UEFI) and tpm/ belong to it, where they exist. These first:
-        cp -a <package>/nvram/. /etc/libvirt/qemu/nvram/
+        cp -a <package>/nvram/* /etc/libvirt/qemu/nvram/
         mkdir -p /etc/libvirt/qemu/swtpm/tpm-states
         cp -a <package>/tpm/. /etc/libvirt/qemu/swtpm/tpm-states/
    c) Check the disks' paths in <vm>.xml (source file=...), then
