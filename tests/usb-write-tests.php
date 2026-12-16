@@ -607,7 +607,7 @@ function testUsbWriteCuts(): void
     $w = new UsbWrite('cuts', 500, ['keep' => '60 0 0']);
     $w->src('mkdir a z; for i in $(seq 1 40); do echo "a $i" >a/$i; echo "z $i" >z/$i; done; head -c 2000000 /dev/urandom >a/big; head -c 2000000 /dev/urandom >z/big; echo l >a/l1; ln a/l1 z/l2; ln a/l1 a/l3; touch -d "1970-01-01 UTC" a/7 z/7');
     // the copy in halves: «a» first, then - with a file damaged that has the right size and time, as a lost write leaves it - the cut
-    $half = fn (string $how, string $mid = '') => 'rsync() { if [[ "$1" == -aHAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; ' . $mid
+    $half = fn (string $how, string $mid = '') => 'rsync() { if [[ "$1" == -aAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; ' . $mid
         . ' dd if=/dev/zero of="${to}a/big" bs=1000 count=900 seek=500 conv=notrunc 2>/dev/null; command touch -r "$T/src/maple/Fotos/a/big" "${to}a/big"; printf "q 9\n" >"${to}a/9"; command touch -r "$T/src/maple/Fotos/a/9" "${to}a/9"; printf "x 7\n" >"${to}a/7"; command touch -d "1970-01-01 UTC" "${to}a/7"; boom ' . $how . '; }';
     $w->night();
     $n = 0;
@@ -1916,7 +1916,7 @@ function testUsbWriteDoubt(): void
     $w->src('mkdir a z; for i in $(seq 1 20); do head -c 100000 /dev/urandom >a/$i; done');
     $w->night();
     // the first half copied, one of its files with right size and time and other bytes, the engine killed
-    $cut = 'rsync() { if [[ "$1" == -aHAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; '
+    $cut = 'rsync() { if [[ "$1" == -aAXn || "$1" == -n ]]; then command rsync "$@"; return; fi; local to="${@: -1}"; command rsync "${@:1:$#-2}" "--filter=- /z" "${@: -2}"; '
         . 'dd if=/dev/zero of="${to}a/n3" bs=4096 count=10 seek=5 conv=notrunc 2>/dev/null; command touch -r "$T/src/maple/Fotos/a/n3" "${to}a/n3"; boom kill; }';
     $session = "{$w->t}/data/state/target-a0000001/session.json";
     foreach (['its last checkpoint is later than the damage' => '.', 'it calls itself clean' => '.clean = true'] as $what => $more) {
@@ -1974,7 +1974,7 @@ function testUsbWriteLinks(): void
     $w->src('mkdir a; echo base >a/base');
     $w->night();
     $w->src('head -c 300000 /dev/urandom >a/one; ln a/one a/two');
-    $c = $w->night('rsync() { if [[ "$1" == -n || "$1" == -aHAXn ]]; then command rsync "$@"; return; fi; command rsync "$@"; sleep 1; boom kill; }');
+    $c = $w->night('rsync() { if [[ "$1" == -n || "$1" == -aAXn ]]; then command rsync "$@"; return; fi; command rsync "$@"; sleep 1; boom kill; }');
     $linked = trim($w->disk('cd Test/Shares/Fotos/.uso/neu/a && stat -c %h one'));
     $w->src('cp -a a/two a/t2; mv a/t2 a/two; printf XXXX | dd of=a/two bs=1 seek=1000 conv=notrunc 2>/dev/null');
     $r = $w->night();
@@ -2092,7 +2092,7 @@ function testUsbWriteUnlisted(): void
         $w->same('usb write: ... 1601', $old);
         // the disk has another time than the nearest one: something is wrong, and it says so
         $n = count($w->unit('Shares/Fotos')['states']);
-        $r = $w->night('rsync() { command rsync "$@"; local rc=$?; [[ "$1" == -n || "$1" == -aHAXn ]] || command touch -d "2001-01-01 UTC" "${@: -1}b/win"; return $rc; }', [], $two);
+        $r = $w->night('rsync() { command rsync "$@"; local rc=$?; [[ "$1" == -n || "$1" == -aAXn ]] || command touch -d "2001-01-01 UTC" "${@: -1}b/win"; return $rc; }', [], $two);
         same('usb write: ... with another time on the disk than the nearest it can hold: no state', ['failed', $n], [$r['result'], count($w->unit('Shares/Fotos')['states'])], $w->log);
     }
     $s->close();
@@ -2362,6 +2362,44 @@ function testUsbWriteLook(): void
         ['the array is stopped' => 0, 'the first look after a boot' => 1, 'only its temperatures changed' => 0, 'a disk that is not mounted' => 0, 'mounted, the engine can\'t note it' => 1, '... asked again' => 1, '... and then no more' => 0, 'one is gone' => 1, 'another disk in the same place' => 1, 'the engine is not set up' => 0], $got);
     check('usb look: agent.sh watch does it, every five minutes', (bool) preg_match('/^    watch\)     watch; disks_seen ;;$/m', (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh')));
     exec('rm -rf ' . shellQuote($t));
+}
+
+/** A file the state has gets a second name on the server: rsync 3.5.1 with -H and --compare-dest waits for ever then - the looks beforehand go without -H (review F6c) */
+function testUsbWriteSecondName(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a second name while something is measured - not run here ($no)", true);
+        return;
+    }
+    // an open loss: which state is nearer is looked at before the copy
+    $w = new UsbWrite('secondloss', 400, ['keep' => '7 4 6'], "[share \"Alt\"]\nmode = kopia\n[share \"Fotos\"]\nmode = kopia\n");
+    $w->env = ['UB_FILES_STALL' => 15];
+    $w->src('mkdir a b; for i in $(seq 1 1500); do echo $i >a/$i; echo $i >b/$i; done', 'maple/Alt');
+    $w->src('echo photo >p');
+    $all = 'Alt|maple|single Fotos|maple|single';
+    $w->night('', [], $all);
+    $w->src('rm -rf b; rm a/1*', 'maple/Alt');
+    $w->night('', [], $all);
+    $w->src('ln a/2 a/2-linked', 'maple/Alt');
+    $r = $w->night('', [], $all);
+    same('usb write: a file gets a second name while a loss is open: both shares have their state, the links with it', ['yes', 3, 3, ''],
+        [$r['why'], count($w->unit('Shares/Alt')['states']), count($w->unit('Shares/Fotos')['states']), is_string($r['state']) ? $w->diff("Shares/Alt/{$r['state']}", 'maple/Alt') : 'no state'], $w->log);
+    $w->close('usb write: a second name while a loss is open');
+    // a unit that does not fit: what it needs is measured
+    $w = new UsbWrite('secondneed', 400, ['keep' => '7 4 6'], "[share \"Gross\"]\nmode = kopia\n[share \"Fotos\"]\nmode = kopia\n");
+    $w->env = ['UB_FILES_ROOM' => 20000000, 'UB_FILES_STALL' => 15];
+    $w->src('echo x >one', 'maple/Gross');
+    $w->src('echo photo >p');
+    $all = 'Gross|maple|single Fotos|maple|single';
+    $w->night('', [], $all);
+    $w->src('ln one two; head -c 450000000 /dev/urandom >big', 'maple/Gross');
+    foreach ([false, true] as $i => $again) {
+        $w->src("echo $i >p");
+        $r = $w->night('rsync() { command rsync --bwlimit=150000 "$@"; }', [], $all);
+        same('usb write: ... in a share that does not fit' . ($again ? ', the night after (not tried)' : '') . ': said and remembered, the one behind it is copied', ['yes', ['target_files_no_room'], ['Shares/Gross'], $again, 2 + $i],
+            [$r['why'], $r['codes'], array_keys($w->json('noroom.json') ?? []), str_contains($r['out'], 'not tried'), count($w->unit('Shares/Fotos')['states'])], $w->log);
+    }
+    $w->close('usb write: a second name in a share that does not fit');
 }
 
 /** One unit that does not fit: named, with what it needs and what is free; the ones behind it are copied every night; not written to the limit night after night */
@@ -2707,7 +2745,7 @@ function testUsbWriteVmLive(): void
     $w->src('mkdir win; head -c 5000000 /dev/urandom >win/vdisk1.img', 'maple/domains');
     $virsh = fn (string $first, string $then) => 'timeout() { if [[ "$*" == *" virsh domstate "* ]]; then if [[ -e $T/asked ]]; then echo "' . $then . '"; else : >$T/asked; echo "' . $first . '"; fi; else command timeout "$@"; fi; }; rm -f $T/asked;';
     foreach (['off' => ['shut off', 'shut off', '', []], 'running' => ['running', 'running', '', ['domains/win']], 'started while its disk is read' => ['shut off', 'running', '', ['domains/win']],
-              'started and off again while its disk is read' => ['shut off', 'shut off', 'rsync() { [[ "$1" == -n || "$1" == -aHAXn ]] || command touch "$T/src/maple/domains/win/vdisk1.img"; command rsync "$@"; };', ['domains/win']]] as $what => [$a, $b, $more, $live]) {
+              'started and off again while its disk is read' => ['shut off', 'shut off', 'rsync() { [[ "$1" == -n || "$1" == -aAXn ]] || command touch "$T/src/maple/domains/win/vdisk1.img"; command rsync "$@"; };', ['domains/win']]] as $what => [$a, $b, $more, $live]) {
         $w->src('printf X | dd of=win/vdisk1.img bs=1 seek=' . random_int(1, 4000000) . ' conv=notrunc 2>/dev/null', 'maple/domains');
         sleep(2);
         $r = $w->night($virsh($a, $b) . $more, [], 'UnraidSecretaryOffice|maple|single domains|maple|live');
@@ -2908,7 +2946,7 @@ function testUsbWriteFuzz(): void
             };
         }
         if ($n % 2 === 0) {
-            $c = $w->night('rsync() { if [[ "$1" == -n || "$1" == -aHAXn ]]; then command rsync "$@"; return; fi; command rsync --bwlimit=' . mt_rand(2000, 9000) . ' "$@" & sleep ' . mt_rand(0, 2) . '.' . mt_rand(0, 9) . '; boom ' . ($n % 4 ? 'kill' : 'power') . '; }', ['UB_FILES_CHECKPOINT' => 1]);
+            $c = $w->night('rsync() { if [[ "$1" == -n || "$1" == -aAXn ]]; then command rsync "$@"; return; fi; command rsync --bwlimit=' . mt_rand(2000, 9000) . ' "$@" & sleep ' . mt_rand(0, 2) . '.' . mt_rand(0, 9) . '; boom ' . ($n % 4 ? 'kill' : 'power') . '; }', ['UB_FILES_CHECKPOINT' => 1]);
             $cuts += (int) !str_contains($c['out'], 'result=');
             exec('printf changed | dd of=' . shellQuote("$d/sub/s" . mt_rand(0, 11)) . ' bs=1 seek=' . mt_rand(0, 30000) . ' conv=notrunc 2>/dev/null');
         }

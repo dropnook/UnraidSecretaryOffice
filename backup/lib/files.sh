@@ -1653,13 +1653,14 @@ files_failed() {
 }
 files_neu_put() { files_neu_json "$FL_TMP/neu.json" "${1:-}" && files_write _fl_put "$FL_TMP/neu.json" "$FL_NEU.json"; }
 # files_size_from <state, or ""> -> FU_BYTES_FROM: how much would be copied with this state as the base (none: all of it), a changed file as a whole. It is only ever rsync's --compare-dest
-# (read), the target an empty folder in RAM and nothing written there either
+# (read), the target an empty folder in RAM and nothing written there either. Never with rsync's -H here: with it and --compare-dest rsync 3.5.1 waits for ever
+# once a file the state has got a second name (ln one two; review F6c). So a file with several names counts once per name: what is needed at most
 files_size_from() {
     local rc
     local -a with=()
     mkdir -p "$FL_TMP/empty"
     [[ -z "$1" ]] || with=( "--compare-dest=$FU_PATH/$1" )
-    files_job "comparing $FU_KEY" _fl_rsync -aHAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h --stats \
+    files_job "comparing $FU_KEY" _fl_rsync -aAXn --numeric-ids --modify-window=-1 '--filter=-xsr trusted.SGI_ACL_*' --from0 "--filter=. $FL_TMP/rules" --no-h --stats \
         "${with[@]}" "${FL_LAYERS[@]}" "$FL_TMP/empty/"; rc=$?
     (( rc == 0 || rc == 23 || rc == 24 )) || return 1
     FU_BYTES_FROM="$(sed -n 's/^Total transferred file size: \([0-9]*\) bytes.*/\1/p' "$FL_TMP/out")"
