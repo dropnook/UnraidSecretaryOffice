@@ -3188,7 +3188,8 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await shot('f6-forget');
   await page.keyboard.press('Escape');
   h.setPost('backup.target_forget_job', () => ({ ok: true, job: { unit: 'Shares/Altes', state: 'running', why: null } }));
-  h.setState('backup', { ...st, targets: [{ ...own, files: { ...files, forget: { unit: 'Shares/Altes', state: 'running', why: null, states: 0, started: now, finished: null } } }] });
+  h.setState('backup', { ...st, targets: [{ ...own, files: { ...files, forget: { unit: 'Shares/Altes', state: 'running', why: null, states: 0, started: now, finished: null },
+    units: files.units.map((u) => (u.dir === 'Shares/Altes' ? { ...u, suspect: { from: 9, seq: 9, half: true, back: false, files: [1200, 31], bytes: [8e10, 2e9] } } : u)) } }] });
   await go('#/backup/setup/targets', /werden gelöscht/);
   await view('#sso-desk .bk-target', bt.name);
   await shot('f6-forget-running');
@@ -3420,6 +3421,24 @@ async function usbFiles(browser) {
       await page.waitForFunction(() => /Stack jetzt anlegen/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
       await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => /Stack jetzt anlegen/.test(x.textContent)); if (b) b.scrollIntoView({ block: 'center' }); });
       await shot('start-journal');
+      // a pull put back: the dataset it made is removed for good - under its own heading
+      const pulled = (base.restores || []).find((x) => x.kind === 'partner');
+      const ds = pulled.target.dataset;
+      h.setState('restore', { ...base, restores: [{ ...pulled, putback: null, can_putback: true }] });
+      h.setPost('restore.journal', () => ({ ok: true, journal: { id: pulled.id, kind: 'partner', result: 'ok', target: pulled.target, steps: [{ do: 'pull', unit: pulled.target.unit, snap: pulled.target.snap, partner: pulled.target.partner, dataset: ds, state: 'ok' }], aside: [], after: [] }, log: '', names: {}, file: null }));
+      h.setPost('restore.preview', () => ({ ok: true, preview: { id: null, kind: 'putback', token: 't', what: pulled.what, target: { id: pulled.id }, putback_of: pulled.id, source: null, moment: null, options: {}, blockers: [], notes: [], stops: [], downtime: null, sizes: null, share_now: null,
+        steps: [{ do: 'drop', dataset: ds }], aside: [{ what: 'drop', from: ds, to: '' }], after: [] } }));
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction(() => /Zurückgeholt/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const t = [...document.querySelectorAll('#sso-desk [aria-pressed]')].find((x) => /Zurückgeholt/.test(x.innerText)); if (t && t.getAttribute('aria-pressed') !== 'true') t.click(); });
+      await page.waitForFunction(() => /Vom Partner zurückgeholt/.test((document.querySelector('#sso-desk') || {}).innerText || ''), null, { timeout: 15000 }).catch(() => {});
+      await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk details, #sso-desk .row')].find((y) => /Vom Partner zurückgeholt/.test(y.innerText)); const b = x && (x.tagName === 'DETAILS' ? x.querySelector('summary') : x); if (b) b.click(); });
+      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk button')].some((x) => /^Zurückgeholtes entfernen/.test(x.textContent)), null, { timeout: 8000 }).catch(() => {});
+      await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => /^Zurückgeholtes entfernen/.test(x.textContent)); if (b) b.click(); });
+      await dlg(/endgültig/);
+      await shot('putback-drop');
+      await page.keyboard.press('Escape');
+      h.setPost('restore.preview', null);
       h.setPost('restore.journal', null);
       await filesShots(h, page, { shot, dlg, long, now, backup, bt, share });
       await ctx.close();
@@ -3538,7 +3557,7 @@ async function usbFiles(browser) {
           const shown = await waitDlg(/set-uid/);
           const said = await page.evaluate(() => document.querySelector('#sso-dialog').innerText);
           res.tested++;
-          if (!shown || /Kopia/.test(said) || !/USB Wohnzimmer: \/mnt\/addons/.test(said.replace(/\s+/g, ' ')) || !(await fits())) fail(`${at}: a share's plan from a state names the disk, never Kopia (${JSON.stringify(said).slice(0, 500)})`);
+          if (!shown || /Kopia/.test(said) || !/USB Wohnzimmer: appdata [\s\S]*Copy from the USB disk: appdata → \/mnt\/user\/appdata/.test(said.replace(/\s+/g, ' ')) || /\/targets\//.test(said) || !(await fits())) fail(`${at}: a share's plan from a state names the disk and the folder on it, never its mount, never Kopia (${JSON.stringify(said).slice(0, 500)})`);
           res.tested++;
           if (!/Which state/i.test(said) || /Which snapshot/i.test(said) || (said.match(/\/immich \(immich\)/g) || []).length !== 2) fail(`${at}: … asks «Which state», and names the app's folder that is not in it, in the notes and for afterwards (${JSON.stringify(said).slice(0, 1500)})`);
           h.setPost('restore.browse', null);
