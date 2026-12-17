@@ -282,7 +282,7 @@ plain files. The set, the questions and the comparison are the same. What is dif
   does not go away at the end = exit 3.
 * **The disk is formatted**, by the office's own code. Before that `dead-disk.sh guard` must say yes: exactly one disk with that serial number, on USB, made by
   a virtual machine's host (QEMU), about that size, in use by nobody. Else the run ends with 2 and nothing was touched. Asked twice: at the start, and right before.
-* **The order.** away → Tower: the set, the backup, the claim (what the run says it brought to the disk), undo → away → USOTest4: the room, Docker, the proof that nothing is here →
+* **The order.** The disk to Tower: the set, the backup, the claim (what the run says it brought to the disk), undo → away → USOTest4: the room, Docker, the proof that nothing is here →
   the disk → its list → the office, «Look for backup disks», «Connect for restore…», the backup place, the data, the apps, the VM → «Disconnect» → its list again → away → leave. No port
   to Tower is open.
 * **usb-kopia:** the Kopia on the new server gets its two paths one after the other, as his page asks for them; the password from the sheet is handed over as the page does it. The data comes back with
