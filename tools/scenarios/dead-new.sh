@@ -394,7 +394,7 @@ apps() {
     fact repo end done
 }
 vm() {
-    local id='' o='' r k v cfg=/boot/config/domain.cfg
+    local id='' o='' r k v iso cfg=/boot/config/domain.cfg
     in_room; D=$(data_dir); [[ -d $D ]] || { say "no office"; return 2; }
     case $LEG in
         s3) id=$(newest "/uso/.vms/$VMX") ;;
@@ -404,6 +404,9 @@ vm() {
     [[ -n $id ]] || { say "no $VMX among the copies: VMs are only offered"; return 0; }
     vm_back() { if [[ $LEG == usb-files ]]; then set_up "VMs/$VMX" "${1:-}"; else bring "$(jq -cn --arg v "$VMX" '{kind: "vm", vm: $v}')" "${1:-}"; fi; }
     r=$(vm_back look); say "$VMX: «Restore…» without the VM service: $r"
+    # the VM service makes its share for images by itself (the settings' MEDIADIR, «isos») where there is none: noted before, so that it goes again
+    iso=$(sed -n 's|^MEDIADIR="/mnt/user/\([A-Za-z0-9._-]*\)/*"$|\1|p' "$cfg" | head -1)
+    [[ -z $iso || -e /mnt/user/$iso || -e /mnt/cache/$iso ]] || made ds "cache/$iso" || return 2
     made service vms || return 2
     sed 's/^SERVICE="[^"]*"/SERVICE="enable"/' "$cfg" > "$cfg.uso-dead-tmp" && mv "$cfg.uso-dead-tmp" "$cfg" && emcmd cmdStatus=Apply || return 2
     until_ok 180 virsh version || { say "the VM service does not start"; return 2; }
