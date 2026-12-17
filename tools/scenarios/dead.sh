@@ -135,17 +135,18 @@ disk_env() { [[ $leg == s3 ]] || printf 'USO_DEAD_LEG=%s USO_DEAD_SERIAL=%s USO_
 # disk_read <run folder> <before|after>: the disk as the new server sees it without the office, kept with the run
 disk_read() { disk_on "$NEW" "list $disk_serial" > "$1/offer/disk-$2.tsv" && tail -1 "$1/offer/disk-$2.tsv" | grep -q '^end'; }
 # what must not be on it, looked for on the disk itself: every name, the password - and things that are there, or the search proves nothing
-disk_search() {     # <run folder>. Uses rpw of its caller
+disk_search() {     # <run folder>. Uses rpw of its caller. One after the other: each of the two looks mounts the disk for itself
     local id o=$1/offer
     if [[ $leg == usb-kopia ]]; then
         printf '%s\n' "$rpw" | disk_on "$NEW" "names $disk_serial ghcr.io/imagegenius/kopia:latest" > "$o/repo-files.tsv" || return 1
         id=$(on "$NEW" "sed 's/^ro-//' $ROOMDIR/usb.key") && [[ $id =~ ^[0-9a-f]{8}$ ]] || return 1
-        printf 'secret:disk\tsecret\t%s\ncontrol:disk\tplain\t%s\n' "$rpw" "$id"
     else        # <folder of the server>/<Shares|Apps|VMs>/<unit>/<state>/<path>; whatever lies elsewhere is a name too
         awk -F'\t' '$1 != "end" { n = split($1, p, "/"); if (n >= 5 && p[2] ~ /^(Shares|Apps|VMs|Flash)$/) { u = p[2] "/" p[3]; print u "\t" substr($1, length(p[1]) + length(u) + length(p[4]) + 4) } else print "(disk)\t" $1 }' "$o/disk-before.tsv" > "$o/repo-files.tsv"
-        printf 'secret:disk\tsecret\t%s\ncontrol:disk\tplain\tuso-dead-beacon\ncontrol:disk-dump\tgz\tINSERT INTO `t` VALUES\n' "$rpw"
-    fi | disk_on "$NEW" "words $disk_serial" | sed 's/^/repo\t/' >> "$o/facts.tsv"
-    [[ ${PIPESTATUS[0]}${PIPESTATUS[1]} == 00 ]]
+    fi
+    { printf 'secret:disk\tsecret\t%s\n' "$rpw"
+      if [[ $leg == usb-kopia ]]; then printf 'control:disk\tplain\t%s\n' "$id"; else printf 'control:disk\tplain\tuso-dead-beacon\ncontrol:disk-dump\tgz\tINSERT INTO `t` VALUES\n'; fi
+    } | disk_on "$NEW" "words $disk_serial" | sed 's/^/repo\t/' >> "$o/facts.tsv"
+    [[ ${PIPESTATUS[1]} == 0 ]]
 }
 locks_take() {      # old new | new
     local h
