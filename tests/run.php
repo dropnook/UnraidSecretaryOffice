@@ -11228,7 +11228,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.6'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.87.7'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
