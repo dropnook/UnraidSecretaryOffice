@@ -434,6 +434,12 @@ function schedule() {
   const failed = O.scheduleTile('shelf', { schedule: { enabled: true, custom: '30 3 * * *', next: now - 3600 }, last: { at: now - 90000, how: 'failed' } }).tile({});
   same('schedule: a next time gone by is «due now», never a time past; the last run failed — alert', [parts(failed)[1], parts(failed)[2][1], parts(failed)[3]],
     ['due now', `Last: ${O.fmt.relative(now - 90000)} · failed`, true]);
+  // «yesterday» is the calendar's: a run of the day before yesterday, 23:43, was «yesterday» next day but one at 07:42 (2026-12-17)
+  const clock = Date.now;
+  const dec = (...d) => new Date(2026, 11, ...d).getTime();
+  const seen = (then, at2) => { Date.now = () => at2; try { return O.fmt.relative(then / 1000); } finally { Date.now = clock; } };
+  same('relative: days of the calendar', [seen(dec(15, 23, 43), dec(17, 7, 42)), seen(dec(16, 6, 0), dec(17, 7, 42)), seen(dec(15, 8, 0), dec(17, 7, 42)), seen(dec(16, 20, 0), dec(17, 7, 42))],
+    ['2 days ago', 'yesterday', '2 days ago', '12 hours ago']);
   same('schedule: running now; an unknown ending reads as done, never as failed', [O.scheduleLast({ at: now, how: 'running' }), O.scheduleLast({ at: now - 60, how: 'weird' }).endsWith('· done'), O.scheduleLast(null)],
     ['Running now', true, 'Not run yet']);
   const every = O.scheduleTile('shelf', { every: 'a round every five minutes', next: now + 180, last: { at: now - 120, how: 'stopped' } }).tile({});

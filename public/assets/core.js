@@ -200,7 +200,9 @@ Office.fmt = {
     if (abs < 50) return t('time.just_now');
     if (abs < 3600) return rtf.format(Math.round(diff / 60), 'minute');
     if (abs < 86400) return rtf.format(Math.round(diff / 3600), 'hour');
-    if (abs < 86400 * 45) return rtf.format(Math.round(diff / 86400), 'day');
+    // days of the calendar: 32 hours ago, late in the evening, was the day before yesterday — never «yesterday»
+    const day = (ms) => new Date(ms).setHours(0, 0, 0, 0);
+    if (abs < 86400 * 45) return rtf.format(Math.round((day(seconds * 1000) - day(Date.now())) / 86400000), 'day');
     if (abs < 86400 * 548) return rtf.format(Math.round(diff / 86400 / 30.4), 'month');
     return rtf.format(Math.round(diff / 86400 / 365), 'year');
   },

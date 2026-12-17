@@ -8991,7 +8991,9 @@ function twConfirm(x) {
   body.append(seen, tick);
   modeChanged = () => {
     modeFact.textContent = T('tw.mode.' + tw.mode);
-    tight.textContent = T(tw.mode === 'files' ? 'tw.too_small_files' : 'tw.too_small');
+    // far too much for it is said as that (nostromo: 7.4 TB on 466 GB «may hardly fit») — Kopia's compression left room for
+    const big = est && est.bytes > (x.size || 0) * (tw.mode === 'files' ? 1.1 : 2);
+    tight.textContent = big ? T('tw.too_big', { need: fmt.size(est.bytes), size: fmt.size(x.size || 0) }) : T(tw.mode === 'files' ? 'tw.too_small_files' : 'tw.too_small');
     tight.hidden = !(est && est.bytes > (x.size || 0) * 0.9);
     seen.hidden = tw.mode !== 'files';
     if (go) go.disabled = !ready();

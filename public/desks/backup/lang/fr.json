@@ -2646,6 +2646,7 @@
   "tw.fit_unknown": {"one": "(plus {n} de taille inconnue)", "other": "(plus {n} de taille inconnue)"},
   "tw.fit_unmeasured": "tes données : pas encore mesurées",
   "tw.fit_none": "pour l'instant seulement l'emplacement des sauvegardes. Choisis ensuite sous « Configurer » quels partages, applis et VM s'y ajoutent.",
+  "tw.too_big": "Tes données ne tiennent pas sur ce disque : {need} sur {size}. Ce qui n'a pas la place y reste sans copie. Prends-en un plus grand.",
   "tw.too_small": "Tes données tiennent à peine sur ce disque. Kopia compresse et ne range qu'une fois les blocs identiques, mais un disque plus grand est plus sûr.",
   "tw.too_small_files": "Tes données tiennent à peine sur ce disque, et rien n'est compressé en mode non chiffré. Prends-en plutôt un plus grand.",
   "tw.warn": "Tout ce qui est sur ce disque sera supprimé. Ensuite il ne sert plus qu'aux sauvegardes de ce serveur.",

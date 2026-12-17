@@ -2625,6 +2625,7 @@
   "tw.fit_unknown": {"one": "(dazu {n} mit unbekannter Grösse)", "other": "(dazu {n} mit unbekannter Grösse)"},
   "tw.fit_unmeasured": "deine Daten: noch nicht gemessen",
   "tw.fit_none": "bisher nur die Backup-Ablage. Wähl danach unter «Einrichten», welche Shares, Apps und VMs dazukommen.",
+  "tw.too_big": "Deine Daten passen nicht auf diese Disk: {need} auf {size}. Was keinen Platz findet, bleibt dort ohne Kopie. Nimm eine grössere.",
   "tw.too_small": "Deine Daten passen kaum auf diese Disk. Kopia komprimiert und legt gleiche Blöcke nur einmal ab, aber eine grössere Disk ist sicherer.",
   "tw.too_small_files": "Deine Daten passen kaum auf diese Disk, und unverschlüsselt wird nichts komprimiert. Nimm besser eine grössere.",
   "tw.warn": "Alles auf dieser Disk wird gelöscht. Danach ist sie nur noch für Backups dieses Servers da.",

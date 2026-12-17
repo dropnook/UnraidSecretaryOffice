@@ -2631,6 +2631,7 @@
   "tw.fit_unknown": {"one": "(più {n} di dimensione sconosciuta)", "other": "(più {n} di dimensione sconosciuta)"},
   "tw.fit_unmeasured": "i tuoi dati: non ancora misurati",
   "tw.fit_none": "per ora solo il deposito dei backup. Scegli poi in «Configura» quali condivisioni, app e VM si aggiungono.",
+  "tw.too_big": "I tuoi dati non ci stanno su questo disco: {need} su {size}. Ciò che non trova posto resta lì senza copia. Prendine uno più grande.",
   "tw.too_small": "I tuoi dati ci stanno a malapena su questo disco. Kopia comprime e salva una sola volta i blocchi uguali, ma un disco più grande è più sicuro.",
   "tw.too_small_files": "I tuoi dati ci stanno a malapena su questo disco, e senza cifratura nulla viene compresso. Meglio prenderne uno più grande.",
   "tw.warn": "Tutto ciò che è su questo disco verrà cancellato. Dopo serve solo ai backup di questo server.",

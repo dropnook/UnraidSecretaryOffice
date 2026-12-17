@@ -323,7 +323,7 @@ function backupTargetFormat(array $r): array
           'reason' => null, 'reason_params' => null, 'mode' => $mode, 'name' => $name, 'label' => 'USO-' . substr($id, 0, 4), 'fs_uuid' => null,
           'leftover_ok' => $leftoverOk, 'wipe_uso' => $wipeUso, 'wiped' => false, 'in_targets' => false,
           'created' => time(), 'started' => null, 'finished' => null, 'pid' => null, 'host' => hostname(),
-          'disk' => ['by_id' => $row['by_id'], 'key' => $key, 'hint' => $row['hint'], 'size' => $row['size'], 'model' => trim($row['vendor'] . ' ' . $row['model']),
+          'disk' => ['by_id' => $row['by_id'], 'key' => $key, 'hint' => $row['hint'], 'size' => $row['size'], 'model' => trim((str_starts_with($row['model'], $row['vendor']) ? '' : $row['vendor'] . ' ') . $row['model']),
                      'serial_tail' => $row['serial_tail'], 'state' => $row['verdict']['state']]];
     backupFormatJournalWrite($j);
     try {

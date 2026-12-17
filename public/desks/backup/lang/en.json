@@ -2625,6 +2625,7 @@
   "tw.fit_unknown": {"one": "(plus {n} of unknown size)", "other": "(plus {n} of unknown size)"},
   "tw.fit_unmeasured": "your data: not measured yet",
   "tw.fit_none": "only the backup place so far. Choose afterwards under «Set up» which shares, apps and VMs join it.",
+  "tw.too_big": "Your data does not fit on this disk: {need} on {size}. Whatever finds no room stays without a copy there. Take a bigger one.",
   "tw.too_small": "Your data may hardly fit on this disk. Kopia compresses and stores the same block only once, but a bigger disk is safer.",
   "tw.too_small_files": "Your data barely fits on this disk, and nothing is compressed without encryption. Better take a bigger one.",
   "tw.warn": "Everything on this disk will be deleted. Afterwards it is there only for this server's backups.",

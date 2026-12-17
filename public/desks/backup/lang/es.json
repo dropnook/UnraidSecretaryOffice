@@ -2646,6 +2646,7 @@
   "tw.fit_unknown": {"one": "(más {n} de tamaño desconocido)", "other": "(más {n} de tamaño desconocido)"},
   "tw.fit_unmeasured": "tus datos: aún sin medir",
   "tw.fit_none": "por ahora solo el lugar de las copias. Elige después en «Configurar» qué recursos compartidos, apps y VM se añaden.",
+  "tw.too_big": "Tus datos no caben en este disco: {need} en {size}. Lo que no encuentre sitio se queda allí sin copia. Usa uno más grande.",
   "tw.too_small": "Tus datos apenas caben en este disco. Kopia comprime y guarda una sola vez los bloques iguales, pero un disco más grande es más seguro.",
   "tw.too_small_files": "Tus datos apenas caben en este disco, y sin cifrar no se comprime nada. Mejor usa uno más grande.",
   "tw.warn": "Todo lo que hay en este disco se borrará. Después solo sirve para las copias de este servidor.",
