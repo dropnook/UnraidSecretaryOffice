@@ -1330,11 +1330,11 @@ function rsKopia(array $engine, array $settings): array
  * partner: a partner office set), its VMs set to go to a partner or with an offsite source of their own, the host. For «Onto
  * a new server» where this office has no settings of its own — a new server that pulled the gone one's backup place. Settings, not results: said so there.
  * `targets` (2.0.0): that server's extra backup targets as its server/targets.ini names them (no secret in it; only whole
- * ones) — where each one's copies lie (backupTargetLevel(): usb | offsite | local) and its mode. A share in mode kopia went to
- * each of them, whatever «main» was set to.
+ * ones) — its id, where its copies lie (backupTargetLevel(): usb | offsite | local) and its mode. Whatever was set to go offsite
+ * went to each of them, whatever «main» was set to: which folder that is, rsOffsiteMark() says (`taken`).
  *
  * @param list<array> $packages the place's VM packages (rsVmPackage()): an offsite source counts only for a VM whose disks are all in it
- * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>, vm_kopia: list<string>, targets: list<array{name: string, level: string, mode: string}>}|null
+ * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>, vm_kopia: list<string>, targets: list<array{id: string, name: string, level: string, mode: string}>}|null
  */
 function rsPackageSettings(string $dir, array $packages = []): ?array
 {
@@ -1374,11 +1374,10 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
         // a Kopia source of its own (.vms/<vm>): its folders are offsite also when their share is only local - not a folder in
         // a share without snapshots, with mode = off only its package goes there, and not with a disk elsewhere or left out by a rule
-        $in = array_map(fn ($f) => explode('/', (string) $f)[0], $set[$key]['folder'] ?? []);
-        if ($kopia && backupSetting($set, $key, 'kopia', 'no') === 'yes' && backupSetting($set, $key, 'mode', 'snapshot') !== 'off'
-            && $in && !array_diff($in, array_column(array_filter($shares, fn ($x) => $x['mode'] !== 'off'), 'name'))
-            && rsVmDisksGo($packages, substr($key, 3), $set[$key]['folder'], [...$set[$key]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []],
-                fn (string $s): array => array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$s", 'locations', ''))))))) {
+        // (only while «main» was on, as ever: what each extra target has is on the folders themselves, rsOffsiteMark() `taken`)
+        $disks = array_merge(...array_column(array_filter($packages, fn ($p) => $p['name'] === substr($key, 3)), 'disks'));
+        if ($kopia && ($set[$key]['folder'] ?? []) && backupSetting($set, $key, 'kopia', 'no') === 'yes'
+            && $disks && !array_filter($disks, fn ($d) => rsVmDiskTaken(substr($key, 3), (string) $d['source'], $set) !== true)) {
             $vmKopia[] = substr($key, 3);
         }
     }
@@ -1387,9 +1386,9 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
     $targets = [];
     $ini = "$dir/targets.ini";
     clearstatcache(true, $ini);
-    foreach (is_file($ini) && !is_link($ini) && (int) @filesize($ini) <= 1 << 20 ? backupReadTargets($ini) : [] as $t) {
+    foreach (is_file($ini) && !is_link($ini) && (int) @filesize($ini) <= 1 << 20 ? backupReadTargets($ini) : [] as $id => $t) {
         if (!empty($t['ok']) && in_array($t['mode'] ?? '', ['kopia', 'files'], true)) {
-            $targets[] = ['name' => rsStr((string) $t['name']), 'level' => backupTargetLevel($t), 'mode' => (string) $t['mode']];
+            $targets[] = ['id' => (string) $id, 'name' => rsStr((string) $t['name']), 'level' => backupTargetLevel($t), 'mode' => (string) $t['mode']];
         }
     }
     return ['host' => is_string($host) && preg_match(RS_NAME_PATTERN, $host) ? $host : null, 'place' => preg_match(RS_SHARE_NAME, $place) ? $place : null,
@@ -1397,38 +1396,60 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
 }
 
 /**
- * Whether a VM's disks, as its package names them, all lie in the folders of its own offsite source and no ignore rule could
- * leave one out (read generously: «*» over folders too; a rule with «[» or «\» might). In doubt not. A share on several
- * pools can be one subfolder per pool in the source («domains/cache/Win 11/…»): a rule «cache/» fits that one too. A rule
- * read from the top is read as the engine does since 2.87.2 (1.99.6): from the share's top only - «/domains/cache/Win 11/»
- * is a folder of that path, not the pool cache's «Win 11».
- *
- * @param ?callable(string): list<string> $locations the pools and disks a share lay on
+ * Does a VM's disk go offsite by a server's settings - to «main» and to each extra target alike, for each gets the same (the
+ * engine's kopia_items and PLAN_KOPIA; the owner's rule)? By the reader every desk asks (backupProtectionSet(): the source that
+ * takes a path, whether «main» is on or not): the VM's own source (.vms/<vm>) or another unit's that holds its folder - not with
+ * mode = off (only its package goes there), nor with a folder in a share without snapshots -, else its share's. Null: something
+ * takes it, but an ignore rule could leave it out (rsRulesLeaveOut()).
  */
-function rsVmDisksGo(array $packages, string $name, array $folders, array $rules, ?callable $locations = null): bool
+function rsVmDiskTaken(string $vm, string $source, array $set, ?array $appShares = null): ?bool
 {
-    $disks = array_merge(...array_column(array_filter($packages, fn ($p) => $p['name'] === $name), 'disks'));
-    foreach ($disks as $d) {
-        $path = preg_match('#^/mnt/[^/]+/([^/]+/.+)$#D', $d['source'], $m) ? $m[1] : '';
-        if ($path === '' || !array_filter($folders, fn ($f) => str_starts_with($path, "$f/"))) {
+    if (!preg_match('#^/mnt/([^/]+)/([^/]+)/(.+)$#D', $source, $m) || in_array($m[1], ['disks', 'remotes', 'addons', 'rootshare'], true) || backupSetting($set, "vm|$vm", 'mode', 'snapshot') === 'off') {
+        return false;
+    }
+    [, , $share, $rel] = $m;
+    $at = [];
+    backupProtectionSet("/mnt/user/$share/$rel", 0, $set, $appShares, $at);
+    $src = (string) ($at['source'] ?? '');
+    $own = preg_match('/^(app|vm):(.+)$/sD', $src, $x) ? "$x[1]|$x[2]" : null;
+    if ($own !== null) {
+        $in = array_map(fn ($f) => explode('/', (string) $f)[0], $set[$own]['folder'] ?? []);
+        if (backupSetting($set, $own, 'mode', 'snapshot') === 'off' || array_filter($in, fn ($s) => backupSetting($set, "share|$s", 'mode', 'off') === 'off')) {
             return false;
         }
-        [$share, $rest] = explode('/', $path, 2);
-        $on = $locations ? $locations($share) : [];
-        $perPool = count($on) > 1 ? array_map(fn ($b) => "$share/$b/$rest", $on) : [];
-        foreach ($rules as $r) {
-            $x = trim((string) $r, '/');
-            if ($x === '' || $x[0] === '!') {
-                continue;
-            }
-            $top = (str_contains($x, '/') || str_starts_with((string) $r, '/')) && !str_starts_with($x, '**/');    // read from the top (engine rule_anchored)
-            $re = '#' . ($top ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
-            if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || (!$top && preg_grep($re, $perPool))) {
-                return false;
-            }
+    } elseif (backupSetting($set, "share|$share", 'mode', 'off') !== 'kopia') {
+        return false;
+    } elseif ($src !== $share) {
+        return null;            // its share goes, this folder not: a rule leaves it out, or it was new and nobody had decided
+    }
+    $top = $own !== null ? "$share/" : '';                                     // an own source holds <share>/<folder>, a share's the share's own
+    $on = array_values(array_filter(array_map('trim', explode(',', (string) backupSetting($set, "share|$share", 'locations', '')))));
+    $perPool = count($on) > 1 ? array_map(fn ($b) => "$top$b/$rel", $on) : [];
+    return rsRulesLeaveOut("$top$rel", $perPool, [...$set[$own ?? "share|$share"]['kopia_ignore'] ?? [], ...$set['kopia']['ignore'] ?? []]) ? null : true;
+}
+
+/**
+ * Could an ignore rule leave a file out of its source (read generously: «*» over folders too; a rule with «[» or «\» might)?
+ * In doubt yes. A share on several pools can be one subfolder per pool in the source ($perPool, «domains/cache/Win 11/…»): a
+ * rule «cache/» fits that one too. A rule read from the top is read as the engine does since 2.87.2 (1.99.6): from the share's
+ * top only - «/domains/cache/Win 11/» is a folder of that path, not the pool cache's «Win 11».
+ *
+ * @param list<string> $perPool
+ */
+function rsRulesLeaveOut(string $path, array $perPool, array $rules): bool
+{
+    foreach ($rules as $r) {
+        $x = trim((string) $r, '/');
+        if ($x === '' || $x[0] === '!') {
+            continue;
+        }
+        $top = (str_contains($x, '/') || str_starts_with((string) $r, '/')) && !str_starts_with($x, '**/');    // read from the top (engine rule_anchored)
+        $re = '#' . ($top ? '^' : '(^|/)') . strtr(preg_quote($x, '#'), ['\*\*/' => '(.*/)?', '\*' => '.*', '\?' => '.{1,4}']) . '(/|$)#s';
+        if (strpbrk($x, '[\\') !== false || preg_match($re, $path) || (!$top && preg_grep($re, $perPool))) {
+            return true;
         }
     }
-    return $disks !== [];
+    return false;
 }
 
 /**
@@ -3311,7 +3332,8 @@ function rsDbFolder(string $c, array &$ctx): array
  * (the dumps are plain SQL); dropping and recreating in place is the fallback where the folder can't be put
  * aside (a Docker volume, a folder spread over disks) — never for Immich.
  * MariaDB/MySQL and MongoDB: in place (their dumps drop and recreate what they hold; MariaDB's users live
- * outside the dumps, so a fresh server would lose them), the safety dump being the way back.
+ * outside the dumps, so a fresh server would lose them), the safety dump being the way back. A MariaDB database that surely
+ * isn't there yet has nothing to save (rsDoDump()): the dump creates it.
  * A stopped database blocks: a dump only goes into a running one, and he never starts a container —
  * the user starts it on Unraid's Docker page and looks again.
  */
@@ -5559,6 +5581,8 @@ function rsDbScript(string $what, array $s): string
                 // a fresh server over TCP: during its first start the image's init runs one with skip-networking
                 'ready'  => $cli . 'exec "$B" ' . (!empty($s['tcp']) ? '-h127.0.0.1 --protocol=TCP ' : '') . $who . " -N -B -e 'SELECT 1'",
                 'databases' => $cli . 'exec "$B" ' . $who . " -N -B -e 'SHOW DATABASES'",
+                'ask'    => $cli . 'exec "$B" ' . $who . ' -N -B -e "$1"',
+                'open'   => $cli . 'exec "$B" ' . $who . " -N -B -e 'SELECT 1' \"\$1\"",
                 'tables' => $cli . 'exec "$B" ' . $who . " -N -B -e \"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '\$1' AND table_type = 'BASE TABLE'\"",
                 default  => throw new Problem('command_failed', ['detail' => $what]),
             };
@@ -5702,17 +5726,75 @@ function rsGzTail(array &$j, string $file, int $bytes = 8192): ?string
     return $tail;
 }
 
-/** The safety dump: what the database holds now, made like the engine makes its dumps, checked like them */
+/**
+ * What a MariaDB/MySQL server is asked before a database counts as missing: whether this account sees every database (the
+ * global right SHOW DATABASES - without it the server hides the others, and a hidden one is not a missing one), all their
+ * names, and a last line that says the answer is whole.
+ */
+const RS_DB_NAMES_SQL = "SELECT CONCAT('sees ', COUNT(*)) FROM information_schema.user_privileges WHERE privilege_type = 'SHOW DATABASES'"
+    . " AND grantee = CONCAT('''', REPLACE(CURRENT_USER(), '@', '''@'''), '''');"
+    . " SELECT CONCAT('db ', schema_name) FROM information_schema.schemata; SELECT 'end'";
+
+/**
+ * Is the database a dump goes into surely not there (a new server: the database's container made anew, 2.0.0)? Then nothing
+ * can be saved first, and the dump creates it. True only when the running server answers and says so itself, both ways: its
+ * whole list of databases, read by an account that sees them all, doesn't name it (in no spelling), and opening it is refused
+ * with «unknown database» (1049) and nothing else. Everything else - no answer, a wrong password, an account that sees only
+ * its own, an answer cut short - is not known, and not known is never missing: the safety dump is tried as always, and
+ * where it fails nothing is changed.
+ */
+function rsDbMissing(array $s): bool
+{
+    $db = (string) ($s['db'] ?? '');
+    if (($s['type'] ?? '') !== 'mariadb' || !preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $db)) {
+        return false;           // Postgres: its safety dump is the whole cluster's, whatever is in it - always made
+    }
+    $ask = fn (string $what, string $arg): array => run([rsDocker(), 'exec', $s['container'], 'sh', '-c', rsDbScript($what, $s), 'sh', $arg], 30);
+    [$exit, $out] = $ask('ask', RS_DB_NAMES_SQL);
+    $lines = explode("\n", rtrim($out, "\n"));
+    if ($exit !== 0 || array_shift($lines) !== 'sees 1' || array_pop($lines) !== 'end') {
+        return false;
+    }
+    $names = [];
+    foreach ($lines as $l) {
+        if (!str_starts_with($l, 'db ')) {
+            return false;
+        }
+        $names[] = strtolower((string) preg_replace('/^#mysql50#/', '', substr($l, 3)));
+    }
+    if (!in_array('mysql', $names, true) || !in_array('information_schema', $names, true) || in_array(strtolower($db), $names, true)) {
+        return false;           // every server has those two: a list without them is not the whole list
+    }
+    [$exit, $out, $err] = $ask('open', $db);
+    return $exit !== 0 && trim($out) === '' && preg_match_all('/^ERROR (\d+)/m', $err, $m) === 1 && $m[1][0] === '1049';
+}
+
+/** The docker command (tests: a stand-in) */
+function rsDocker(): string
+{
+    return (string) ($GLOBALS['rs']['docker'] ?? 'docker');
+}
+
+/**
+ * The safety dump: what the database holds now, made like the engine makes its dumps, checked like them. A database that
+ * surely isn't there yet (rsDbMissing()) has nothing to save: the step is skipped and says so, the journal notes it
+ * (`absent`), and rsDoPlay() asks once more right before it plays.
+ */
 function rsDoDump(array &$j, array $s): array
 {
     $file = $s['file'];
+    unset($j['absent'][$s['container']]);
+    if (rsDbMissing($s)) {
+        $j['absent'][$s['container']] = array_intersect_key($s, array_flip(['do', 'file', 'type', 'container', 'db', 'login', 'user_var', 'password_var']));
+        return ['state' => 'skipped', 'note' => 'db_missing', 'params' => ['container' => $s['container'], 'db' => (string) $s['db']]];
+    }
     if (file_exists($file) || is_link($file)) {
         return rsFail('exists', ['path' => $file]);
     }
     if (!rsMkdirs(dirname($file))) {
         return rsFail('mkdir_failed', ['path' => dirname($file)]);
     }
-    $cmd = ['docker', 'exec', $s['container'], 'sh', '-c', rsDbScript('dump', $s), 'sh'];
+    $cmd = [rsDocker(), 'exec', $s['container'], 'sh', '-c', rsDbScript('dump', $s), 'sh'];
     if ($s['type'] === 'mariadb') {
         $cmd[] = (string) $s['db'];
     }
@@ -5794,6 +5876,14 @@ function rsDoPlay(array &$j, int $i): array
     if (!is_file($file)) {
         return rsFail('gone', ['path' => $file]);
     }
+    // no safety dump because the database wasn't there: the app's other containers stand still by now - asked once more. Made by
+    // somebody meanwhile, it is saved now like any other; not known any more: nothing is played
+    if (is_array($j['absent'][$c] ?? null)) {
+        $saved = rsDoDump($j, $j['absent'][$c]);
+        if ($saved['state'] === 'failed') {
+            return $saved;
+        }
+    }
     $undo = [];
     $safety = $j['safety'][$c] ?? null;
     if (($s['method'] ?? '') !== 'fresh' && is_string($safety) && is_file($safety) && ($s['putback_file'] ?? '') !== '') {
@@ -5818,7 +5908,7 @@ function rsDoPlay(array &$j, int $i): array
     $total = $gz ? rsGzSize($file) : (int) filesize($file);
     // what the client says goes into the log through the cutter (rsLogCutter(): MariaDB 11.8 echoes a failed statement whole)
     $cutter = rsLogCutter($log);
-    $p = $cutter ? proc_open(['docker', 'exec', '-i', $c, 'sh', '-c', rsDbScript('play', $s), 'sh'],
+    $p = $cutter ? proc_open([rsDocker(), 'exec', '-i', $c, 'sh', '-c', rsDbScript('play', $s), 'sh'],
         [0 => ['pipe', 'r'], 1 => $cutter[1], 2 => $cutter[1]], $pipes, '/', rsEnv()) : false;
     if ($cutter) {
         fclose($cutter[1]);                 // the client's now: the cutter ends when it does
@@ -5949,7 +6039,7 @@ function rsDoVerify(array &$j, array $s): array
             $differ[] = "$db: ?/$n";            // no plain name: not asked for
             continue;
         }
-        [$exit, $out] = rsRun($j, ['docker', 'exec', $s['container'], 'sh', '-c', rsDbScript('tables', $s), 'sh', (string) $db], 120);
+        [$exit, $out] = rsRun($j, [rsDocker(), 'exec', $s['container'], 'sh', '-c', rsDbScript('tables', $s), 'sh', (string) $db], 120);
         $have = $exit === 0 && ctype_digit(trim($out)) ? (int) trim($out) : null;
         $seen[] = "$db: " . ($have ?? '?') . "/$n";
         if (!$have) {

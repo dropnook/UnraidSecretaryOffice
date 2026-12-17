@@ -1318,9 +1318,12 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   first (`move.s3_target`, by this server's own USB targets that got a copy — `state.targets.rows`, `rstLastCopy()`; nothing known:
   `move.s3_target_ask`). A copy on such a disk means the backup place is never «only here» (`onlyHere`, `s3_local_usb`,
   `s3_never_usb`), and a share or VM whose only copy outside is on a USB disk is never «no copy outside»: `moveFacts()` names
-  them apart (`usbShares`, `usbVms`, `move.s7_usb` — here by the level «USB disk» a run made, on a new server by the old
-  settings: mode kopia while «main» was off and the old `server/targets.ini` names a USB target, `rsPackageSettings()` `targets`;
-  an offsite target there keeps them like «main»). An unencrypted disk (files mode): «Mr. Restori reads a USB disk of plain files» below. The
+  them apart (`usbShares`, `usbVms`, `usbApps`, `move.s7_usb` — here by the level «USB disk» a run made, on a new server by the old
+  settings). There each target in the old `server/targets.ini` (`rsPackageSettings()` `targets`) counts as having got what the
+  engine copies to every one of them, «main» on or off: the shares in mode kopia and the apps and VMs with a source of their own
+  (`taken` on each folder, `rsOffsiteTaken()`; a VM with every disk, `rsVmDiskTaken()`, `disks_else` — a disk that an ignore rule
+  could leave out: null, not called saved). An offsite target keeps them like «main», a target in a folder of that server keeps nothing; a
+  disk of plain files connected here is asked by its own list instead (`usb`, `rsfMark()`), not by the settings. An unencrypted disk (files mode): «Mr. Restori reads a USB disk of plain files» below. The
   words and commands are one block for his page and the Consultant (`Office.kopiaBack`, strings `kback.*`): every word quoted,
   `--mode=local` and the three `--no-overwrite-…` flags always, nothing that deletes; docs/GUIDE.md says the same way with
   example values. Tried with Kopia 0.23.1 on Unraid 7.4.1: a folder inside a source goes by the ID of the newest whole snapshot (by the

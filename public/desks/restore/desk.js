@@ -3117,9 +3117,12 @@ const kopiaBackFacts = () => {
  *   shares     every share, with its storage as it was · first: the ones step 2 creates, the office's own and those an app
  *              or VM gets data back into (and appdata: Kopia lives there) · paths: those of them Kopia writes into
  *   lostShares no copy outside at all · partShares: only what some apps and VMs have in it ({name, units}) · lostVms
- *   usbShares, usbVms (2.0.0): their only copy outside the server's own pools is on a USB disk (here: the level «USB disk» a
- *              run made; by the old server's settings: mode kopia while «main» was off and a USB target was set up) — never
- *              «lost», and never called safe: the disk stood beside the server
+ *   usbShares, usbVms, usbApps (2.0.0): their only copy outside the server's own pools is on a USB disk (here: the level «USB
+ *              disk» a run made; on a new server: what went offsite there while only a USB disk took copies) — never «lost»,
+ *              and never called safe: the disk stood beside the server. usbApps: only those whose share isn't there as a whole
+ *   flash      where the flash as a source of its own (snapshot mode) goes: offsite | usb | null
+ * On a new server every place that took copies got the same: whatever went offsite (the agent's `taken`, the engine's rule), and
+ * «main» counts as one of them. A USB disk of plain files connected here is not asked by the settings but by its own list (`usb`).
  * The backup place and the office's own share are step 3, never in the lists of what is lost.
  */
 function moveFacts() {
@@ -3130,40 +3133,55 @@ function moveFacts() {
   const ticket = new Set(partners().filter((p) => p.kind === 'ticket').flatMap((p) => (p.units || []).map((u) => u.unit)));
   const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
   const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
-  // the old server's extra targets (its server/targets.ini): an offsite one keeps what is in mode kopia like «main» does, a USB disk on its own level
-  const tLevels = useHere ? [] : (set.targets || []).map((t) => t.level);
-  const kopiaSet = !useHere && (!!set.kopia || tLevels.includes('offsite'));
-  const usbSet = !useHere && !kopiaSet && tLevels.includes('usb');
   const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
-  const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x))
-    : (x) => !!x && ((x.mode === 'kopia' && kopiaSet) || !!x.partner || ticket.has(`share:${x.name}`));
-  const shareUsb = useHere ? (x) => !!x && x.protection === 'usb' : (x) => !!x && x.mode === 'kopia' && usbSet;
-  const folderKept = (f) => byKopia(f) || (useHere ? noted(f) : shareKept(byName.get(f.share)));
-  const folderUsb = (f) => (useHere ? f.protection === 'usb' : shareUsb(byName.get(f.share)));
-  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 || ((v.folders || []).length > 0 && v.folders.every(folderKept))
-    : (set.vm_partner || []).includes(v.name) || (set.vm_kopia || []).includes(v.name) || ticket.has(`vm:${v.name}`) || (v.folders || []).some((f) => shareKept(byName.get(f.share))));
+  // the old server's places besides «main» (its server/targets.ini): an offsite one keeps what went offsite like «main» does; one in a
+  // folder on that server is gone with it; a USB disk is a level of its own - by its own list where that very disk is connected here
+  const old = useHere ? [] : set.targets || [];
+  const offSet = !useHere && (!!set.kopia || old.some((t) => t.level === 'offsite'));
+  const lists = useHere ? [] : targets().rows.filter((r) => !r.own && r.mode === 'files' && r.list && !r.list.cut && (old.some((t) => t.id === r.id) || (!!set.host && r.server === set.host)));
+  const blind = old.some((t) => t.level === 'usb' && !lists.some((r) => r.id === t.id));
+  const onUsb = (went, has) => (blind && went) || lists.some((r) => ((has || {}).disks || []).includes(r.name));
+  // did a folder go offsite there? (`taken`; an agent before it: «main»'s parts - never enough for a VM, whose disks only `vm_kopia` looked at -, or its share as a whole)
+  const went = (f, vm) => (f.taken === undefined ? (!vm && (f.offsite || []).length > 0) || (byName.get(f.share) || {}).mode === 'kopia' : f.taken === true);
+  const atPartner = (x) => !!x && (!!x.partner || ticket.has(`share:${x.name}`));
+  const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x)) : (x) => !!x && ((x.mode === 'kopia' && offSet) || atPartner(x));
+  const shareUsb = useHere ? (x) => !!x && x.protection === 'usb' : (x) => !!x && onUsb(x.mode === 'kopia', x.usb);
+  const folderKept = (f, vm = false) => (useHere ? byKopia(f) || noted(f) : (offSet && went(f, vm)) || atPartner(byName.get(f.share)));
+  // (null: a rule could have left a disk of the VM out - then no state of the folder says that the disk is in it)
+  const folderUsb = (f, vm = false) => (useHere ? f.protection === 'usb' : f.taken !== null && onUsb(went(f, vm), f.usb));
+  const whole = (v, test) => (v.folders || []).length > 0 && !v.disks_else && v.folders.every((f) => test(f, true));
+  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 || whole(v, folderKept)
+    : (set.vm_partner || []).includes(v.name) || ticket.has(`vm:${v.name}`) || (offSet && (set.vm_kopia || []).includes(v.name)) || whole(v, folderKept));
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
   const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
   const units = new Map();
   const kopiaShares = new Set();
-  const note = (share, name) => { if (share && !places.includes(share)) units.set(share, [...new Set([...(units.get(share) || []), name])]); };
-  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].filter(folderKept).forEach((f) => { note(f.share, a.name); if (byKopia(f)) kopiaShares.add(f.share); }));
+  const usbUnits = new Map();                              // … and what comes back only from a USB disk
+  const note = (share, name, map = units) => { if (share && !places.includes(share)) map.set(share, [...new Set([...(map.get(share) || []), name])]); };
+  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => folderKept(f)).forEach((f) => { note(f.share, a.name); if (byKopia(f)) kopiaShares.add(f.share); }));
   vms().filter(vmKept).forEach((v) => (v.folders || []).forEach((f) => { note(f.share, v.name); if (byKopia(f)) kopiaShares.add(f.share); }));
   const out = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
   const lost = out.filter((n) => !shareUsb(byName.get(n)));
-  const vmUsb = (v) => !vmKept(v) && (v.folders || []).length > 0 && v.folders.every((f) => folderKept(f) || folderUsb(f));
+  const vmUsb = (v) => !vmKept(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
+  const appUsb = (a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => !folderKept(f) && folderUsb(f));
+  apps().forEach((a) => appUsb(a).forEach((f) => note(f.share, a.name, usbUnits)));
+  vms().filter(vmUsb).forEach((v) => v.folders.forEach((f) => note(f.share, v.name, usbUnits)));
+  const inShare = (n) => [...new Set([...(units.get(n) || []), ...(usbUnits.get(n) || [])])];
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
   return {
     known: names.length > 0,
     shares: names.map((n) => ({ name: n, primary: null, secondary: null, ...stores.get(n) })),
-    first: ['UnraidSecretaryOffice', ...sorted(new Set([...units.keys(), ...names.filter((n) => n === 'appdata')]))], paths: ['UnraidSecretaryOffice', ...sorted(kopiaShares)],
+    first: ['UnraidSecretaryOffice', ...sorted(new Set([...units.keys(), ...usbUnits.keys(), ...names.filter((n) => n === 'appdata')]))], paths: ['UnraidSecretaryOffice', ...sorted(kopiaShares)],
     kopia: useHere ? !!engine().kopia : !!set.kopia,
     asSet: useHere ? null : { name: set.host || '?', when: state.run_time },
-    lostShares: lost.filter((n) => !units.has(n)), partShares: lost.filter((n) => units.has(n)).map((n) => ({ name: n, units: units.get(n) })),
+    flash: (useHere ? !!engine().kopia || (state.flash_backup || {}).protection === 'offsite' : offSet) ? 'offsite'
+      : (useHere ? (state.flash_backup || {}).protection === 'usb' : old.some((t) => t.level === 'usb')) ? 'usb' : null,
+    lostShares: lost.filter((n) => !inShare(n).length), partShares: lost.filter((n) => inShare(n).length).map((n) => ({ name: n, units: inShare(n) })),
     lostVms: vms().filter((v) => !vmKept(v) && !vmUsb(v)).map((v) => v.name),
     usbShares: out.filter((n) => shareUsb(byName.get(n))), usbVms: vms().filter(vmUsb).map((v) => v.name),
+    usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share))).map((a) => a.name),
   };
 }
 
@@ -3230,7 +3248,7 @@ function moveSection() {
   const flash = () => {
     const mode = o.from ? o.flash : (here && engine().flash) || null;
     if (mode === 'tar') return onlyHere || (isBack && !state.flash) ? null : role('move.s1_flash_tar', { path: state.flash && isBack ? state.flash.path : '/mnt/user/UnraidSecretaryOffice/backup/flash/flash.tar.gz' });
-    if (mode === 'snapshot' && f.kopia) return role('move.s1_flash_snapshot');
+    if (mode === 'snapshot' && f.flash) return role(f.flash === 'usb' ? 'move.s1_flash_usb' : 'move.s1_flash_snapshot');
     return role(mode === null ? 'move.s1_flash_unknown' : 'move.s1_flash_off');
   };
   step(T('move.s1'), role('move.s1_text'), flash());
@@ -3274,7 +3292,7 @@ function moveSection() {
 
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
-  const usbOnly = [...f.usbShares, ...f.usbVms];
+  const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
     !lost ? role('move.s7_none', { name: old }) : null,

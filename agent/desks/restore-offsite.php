@@ -93,6 +93,15 @@ function rsOffsiteParts(string $share, string $rel, array $set, array $ids, ?arr
     return [...($level === 'offsite' && ($judged['source'] ?? null) === $share ? [['source' => $share, 'path' => $rel, 'to' => $at]] : []), ...array_values($own)];
 }
 
+/**
+ * Did a folder go offsite at all - to «main» or to an extra target, a USB disk too (2.0.0)? Each of them gets the same, so it is
+ * rsOffsiteParts() read as if «main» were on. `offsite` beside it stays «main»'s alone: the Kopia commands are made of it.
+ */
+function rsOffsiteTaken(string $share, string $rel, array $set, array $ids, ?array $appShares = null): bool
+{
+    return $set && rsOffsiteParts($share, $rel, ['kopia' => ['enabled' => ['yes']] + ($set['kopia'] ?? [])] + $set, $ids, $appShares) !== [];
+}
+
 /** The pools and disks a share lay on by a settings.ini (more than one: Kopia may have a folder per pool in its source) */
 function rsOffsiteOn(array $set, string $share): array
 {
@@ -255,6 +264,9 @@ function rsOffsiteWhole(string $share, array $apps, ?array $appShares = null): b
  * Beside each folder of the apps and VMs and beside each share where it lies in Kopia by the old server's settings
  * (`offsite`, rsOffsiteParts()) — only where this server has no settings of its own. A folder of the Kopia app gets none
  * (`offsite_kopia`: the page says why); a share with the new Kopia's or the office's folder in it `offsite_whole` false.
+ * `taken` beside them (2.0.0): whether it went offsite at all, to whichever places took copies there (rsOffsiteTaken()); a VM's
+ * folder only with every disk the VM has in it (rsVmDiskTaken(), null: a rule could leave one out), and the VM says with
+ * `disks_else` that a disk of it lies in none of its folders.
  */
 function rsOffsiteMark(array $state, array $set, ?array $pk, ?array $appShares = null): array
 {
@@ -268,14 +280,22 @@ function rsOffsiteMark(array $state, array $set, ?array $pk, ?array $appShares =
         $state['apps'][$i]['offsite_kopia'] = $kopia;
         foreach (['folders', 'shares'] as $k) {
             foreach ($a[$k] as $j => $f) {
+                $rel = explode('/', (string) $f['path'], 5);
+                $state['apps'][$i][$k][$j]['taken'] = rsOffsiteTaken((string) ($rel[3] ?? ''), (string) ($rel[4] ?? ''), $set, $ids, $appShares);
                 $state['apps'][$i][$k][$j]['offsite'] = $kopia || ($k === 'shares' && !rsOffsiteWhole($f['share'], $state['apps'], $appShares)) ? [] : $parts($f);
             }
         }
     }
     foreach ($state['vms'] as $i => $v) {
+        $else = array_column($v['disks'] ?? [], 'source');
         foreach ($v['folders'] as $j => $f) {
             $state['vms'][$i]['folders'][$j]['offsite'] = $parts($f);
+            $mine = array_filter($else, fn ($d) => under((string) preg_replace('#^/mnt/[^/]+/#', '/mnt/user/', (string) $d), (string) $f['path']));
+            $else = array_diff_key($else, $mine);
+            $took = array_map(fn ($d) => rsVmDiskTaken((string) $v['name'], (string) $d, $set, $appShares), $mine);
+            $state['vms'][$i]['folders'][$j]['taken'] = !$took || in_array(false, $took, true) ? false : (in_array(null, $took, true) ? null : true);
         }
+        $state['vms'][$i]['disks_else'] = $else !== [];
     }
     foreach ($state['shares_back'] as $i => $x) {
         $whole = rsOffsiteWhole($x['name'], $state['apps'], $appShares);

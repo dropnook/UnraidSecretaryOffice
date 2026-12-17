@@ -888,6 +888,10 @@ function rsfMark(array $state): array
     foreach ($state['shares_back'] as $i => $s) {
         $state['shares_back'][$i]['usb'] = $has((string) $s['path'], null);
     }
+    // … and of each share of the server that is gone, also one that isn't here yet («Onto a new server»)
+    foreach ((array) ($state['server']['set']['shares'] ?? []) as $i => $s) {
+        $state['server']['set']['shares'][$i]['usb'] = $has("/mnt/user/{$s['name']}", null);
+    }
     return $state;
 }
 

@@ -306,16 +306,6 @@ if (placeThere) {
   else if (setup >= 0 && setup < found) pageRed = 'says «Set up…» before it says that the packages found come back first (backup.pk.found_new)';
   console.log(pageRed ? `RED: Mr. Backupsy's page on the new server ${pageRed}` : "page: Mr. Backupsy's says that the packages found come back before he is set up (backup.pk.found_new)");
 }
-// The one red that is known: «Restore…» of a dump stops when the database isn't there yet. It stays red; the report says whether there is anything else
-const KNOWN = { unit: 'app:uso-dead-db', cause: '«Restore the database…» db/mariadb_uso-dead-db_more.sql.gz: failed dump dump_failed', effect: 'database more from the dump: no such table' };
-const reds = [...rows.filter((r) => r[6].startsWith('RED')).map((r) => `${r[0]}: ${r[6].replace(/^RED +(offered, but it is not back: )?/, '')}`), ...details, ...(pageRed ? [`Mr. Backupsy's page ${pageRed}`] : [])];
-const isKnown = (r) => r === `${KNOWN.unit}: ${KNOWN.cause}` || (r === `${KNOWN.unit}: ${KNOWN.effect}` && reds.includes(`${KNOWN.unit}: ${KNOWN.cause}`));
-const fresh = reds.filter((r) => !isKnown(r));
-if (reds.length > fresh.length) {
-  console.log(`known: a dump into a database that isn't there yet (${reds.length - fresh.length} of ${reds.length} findings)`);
-  if (!fresh.length) console.log('NOTHING ELSE IS RED');
-  for (const r of fresh) console.log(`ALSO RED, NOT KNOWN: ${r}`);
-}
 const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? nameless.length : 0;
 if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);
 for (const [list, what] of [[reasons.copy, 'PACKAGE MISSING IN THE COPY (the old server left it out of the copy of its place)'], [reasons.blind, 'PLACE NOT SEEN (it lies where the guide puts it, the office shows nothing of it)'], [reasons.other, 'SILENT FOR ANOTHER REASON']]) {

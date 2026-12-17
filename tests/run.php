@@ -51607,7 +51607,7 @@ function testRestoreMoveGuide(): void
         . "[target \"51aa07c2\"]\nkind = usb\nmode = kopia\nname = half\n[other]\nkind = s3\n");
     $tg = rsPackageSettings("$tmp/server", $vmp)['targets'];
     same('move guide (2.0.0): the gone server\'s backup targets from its targets.ini - only whole ones, each with its level and mode',
-        [['name' => 'USB USO-3c1d', 'level' => 'usb', 'mode' => 'kopia']], $tg);
+        [['id' => '3c1d9a70', 'name' => 'USB USO-3c1d', 'level' => 'usb', 'mode' => 'kopia']], $tg);
     rename("$tmp/server/targets.ini", "$tmp/server/targets.real");
     symlink("$tmp/server/targets.real", "$tmp/server/targets.ini");
     same('move guide (2.0.0): … never through a link', [], rsPackageSettings("$tmp/server", $vmp)['targets']);
@@ -51725,11 +51725,11 @@ JS);
     $names = fn (array $f): array => [...$f, 'shares' => array_column($f['shares'], 'name')];
     same('move guide page: here — the shares to create (never the flash), what has no copy outside (Kopia set but never copied counts as none; the backup place never listed), the VMs without one',
         ['known' => true, 'shares' => ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains'], 'paths' => ['UnraidSecretaryOffice'],
-         'kopia' => true, 'asSet' => null, 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => []], $names($r['here']));
+         'kopia' => true, 'asSet' => null, 'flash' => 'offsite', 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['here']));
     same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time; a share of which only VMs went out isn\'t «empty»',
         ['known' => true, 'shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains', 'nextcloud'],
-         'paths' => ['UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117],
-         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => []], $names($r['new']));
+         'paths' => ['UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117], 'flash' => 'offsite',
+         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['new']));
     same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
     $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];
@@ -81659,6 +81659,7 @@ require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source th
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)
 require __DIR__ . '/usb-way-tests.php';         // ... and the way back from it on another server: what his page says, the dead ends of a trial (2026-12-16)
+require __DIR__ . '/usb-move-tests.php';        // ... and what a move finds on it: units of their own, a database that isn't there yet (2026-12-17)
 require __DIR__ . '/always-on-tests.php';       // «always on» (2026-11-22): its part `alwayson`
 require __DIR__ . '/snapshot-lanes-tests.php';   // Ms. Snapshotini's lanes, the job for several at once, the watchman's reader (2026-12-12)
 require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I covered?»: the look (awake places only), the rules, the hint, the Dashboard's line (2026-12-13)
@@ -88083,7 +88084,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteSecondName', 'testUsbWriteTooBig', 'testUsbWriteBegun', 'testUsbWriteTwoNames', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
-                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage', 'testUsbWayVmOff', 'testUsbWayHire', 'testUsbWayMove', 'testUsbWayDumps', 'testUsbWaySmall'],
+                         'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage', 'testUsbWayVmOff', 'testUsbWayHire', 'testUsbWayMove', 'testUsbWayDumps', 'testUsbWaySmall', 'testUsbMoveTaken', 'testUsbMovePage', 'testUsbMoveList', 'testUsbMoveDbMissing'],
           'usbparts' => ['testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone', 'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot'],
           'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsEmpty', 'testPartsYesKept', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseServerDead', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];

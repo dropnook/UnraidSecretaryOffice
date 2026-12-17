@@ -249,9 +249,8 @@ nothing: red. A silent unit says why: **package missing in the copy** (the old s
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
 Mr. Backupsy's page on the new server must say that
 the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
-One red is known: «Restore…» of a MariaDB dump stops when the database isn't there yet (`more`, which no template names). It stays red until
-it is mended; below it the report
-says `NOTHING ELSE IS RED`, or each other finding as `ALSO RED, NOT KNOWN`.
+A MariaDB dump of a database that isn't there yet (`more`, which no template names) goes back like the others: Mr. Restori skips the safety
+dump and the dump creates it.
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the key of the text of
 ours that names it. That text must stand on a page that was drawn from the run's own state files, folded parts opened (or the dialog or the answer said it):
 a step no text names («-»), or one whose text is on no page, is red (`UNNAMED_HAND_STEP_IS_RED` at the top of `dead-compare.mjs`). The pages are read by the words
