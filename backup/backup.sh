@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.3 - 2026-12-16
+# unraid-backup - backup.sh                       Version 2.99.4 - 2026-12-17
+#   2.99.4 The engine of several targets (2.99.3 below) with 1.99.14's 2.87.6 in it: a Kopia snapshot whose upload broke off is no
+#        copy, for an extra target neither (kopia_one waits for its output's filter before it reads Kopia's last word)
 #   2.99.3 Unencrypted copies: the text on the disk (LIESMICH - README.txt) names the folders of the other servers on it
 #   2.99.2 Unencrypted copies: --target-forget with --states=<how many the user saw> deletes nothing when the disk has another number; the
 #        states of an app or a VM of another name in a unit's folder (it was renamed) can be deleted, states.json says whose they are
@@ -88,7 +90,11 @@
 #        target_gone; its maintenance owned and checked (target_maintenance: target_maint_owner, target_maint_stale,
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
-#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.14's)
+#   2.87.6 A Kopia snapshot whose upload broke off is no copy. Kopia asked to end in the middle of an upload (its container
+#        stopped or updated) keeps what it has and ends with 0: the run said ok, offsite - now it reads Kopia's last word
+#        («Created partial snapshot», kopia_partial) and the source failed; the next run goes on from there. And the order
+#        (kopia_order) and the net below a run know a half one by the field Kopia writes (`incomplete`)
 #   2.87.5 Partners (pu_send): the base of an incremental send stays the newest snapshot both have (the same name, and the
 #        same guid where the partner's door says it; the door's list is read as it stands). New: when the partner has one
 #        after it that is gone here (the last one sent - the retention while an older weekly stayed, a deletion), the
@@ -5340,8 +5346,16 @@ KOPIA_DONE=0; KOPIA_FAILED=0
 KOPIA_STALLED=""            # 2.68: the source whose upload took nothing for UB_KOPIA_STALL seconds (ended) - Kopia not asked again
 KOPIA_STALL_AT=0            #   the last moment it moved
 KOPIA_LAST_OK=0             # 2.79: the last kopia_one's upload ended well (future_look then looks over what Kopia read)
+# kopia_partial <bytes>  - yes when Kopia's own last word in the log, from there on, is a snapshot that broke off («Created
+#   partial snapshot with root ...», 0.23.1): asked to end in the middle of an upload - its container stopped, updated -
+#   Kopia keeps what it uploaded and ends with 0, like after a whole one
+kopia_partial() {
+    local said
+    said="$(tail -c "+$(( $1 + 1 ))" "$LOG_FILE" 2>/dev/null | grep -aE '^Created (partial )?snapshot with root ' | tail -n 1)"
+    [[ "$said" == "Created partial "* ]]
+}
 kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --tags k:v ...>]
-    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0
+    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 at why say cap i
     local -a tags=( "${@:3}" )
     KOPIA_LAST_OK=0
     t0="$(date +%s)"
@@ -5360,8 +5374,13 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     (( ${#tags[@]} )) && log_file "  tags: ${tags[*]}"
     # 2.91: its output through kopia_log_cap - a storage that fails every write makes Kopia say so per pack (seen: 1322
     # lines for 8 GB on a pulled USB disk); the run's log keeps the first of them and their number
-    UB_DOCKER_LONG=1 kopia_x snapshot create "$cp" --description "$UB_KOPIA_DESC $TS" "${tags[@]}" > >(kopia_log_cap >>"$LOG_FILE" 9>&-) 2>&1 &     # hours: no docker limit (2.66)
+    # 2.99.4: the filter is this shell's own child, so its end can be waited for before Kopia's last word is read in the log
+    at="$(stat -c %s "$LOG_FILE" 2>/dev/null)"
+    exec {say}> >(kopia_log_cap >>"$LOG_FILE" 9>&-)
+    cap=$!
+    UB_DOCKER_LONG=1 kopia_x snapshot create "$cp" --description "$UB_KOPIA_DESC $TS" "${tags[@]}" >&"$say" 2>&1 {say}>&- &     # hours: no docker limit (2.66)
     KOPIA_PID=$!
+    exec {say}>&-
     # 2.68: no time limit, but a stall watchdog - the kopia process neither reading nor writing for UB_KOPIA_STALL seconds
     # (a storage that takes no writes: Kopia waits for ever) ends it (lib/common.sh kopia_stall_look/_end)
     kopia_stall_begin
@@ -5398,10 +5417,15 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     done
     kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
     KOPIA_PID=""; KOPIA_CP=""
+    why="exit code $rc"
+    (( rc == 0 )) && for (( i = 0; i < 100; i++ )); do kill -0 "$cap" 2>/dev/null || break; sleep 0.05; done       # the filter writes its last line
+    if (( rc == 0 )) && kopia_partial "${at:-0}"; then       # 2.87.6: never «ok, offsite» for a half one
+        rc=1; why="the upload broke off - only a part of it is offsite, the next run goes on from there"
+    fi
     # it ended badly just as the array stop began (Docker going): interrupted by the stop, not failed
     if (( rc != 0 )) && array_stopping; then
         [[ "$KOPIA_TGT" == "main" ]] && ST_KOPIA_INTERRUPTED="$name"
-        array_stop_check "Kopia ended with exit code $rc"
+        array_stop_check "Kopia ended: $why"
     fi
     secs=$(( $(date +%s) - t0 ))
     if (( stalled )); then
@@ -5417,7 +5441,7 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         TGT_DISK[$KOPIA_TGT|yanked]=1; KOPIA_FAILED=$((KOPIA_FAILED+1))
         err "$KOPIA_LABEL snapshot of '$name' ended after $secs s - the target's disk is gone"
     elif [[ $rc -eq 0 ]]; then KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1; log "  ok ($secs s)"; kopia_watch_run ok
-    else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed (exit code $rc)"; fi
+    else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed ($why)"; fi
     kopia_done_add "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)"
     kopia_cur_set "" 0; status_write
 }

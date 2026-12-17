@@ -1685,7 +1685,7 @@ function drillDoKopiaDump(array &$j, int $i, array &$env): array
     $snaps = drillKopiaParse($json);
     $snap = array_values(array_filter($snaps, fn ($x) => $x['incomplete'] === '' && $x['obj'] !== null))[0] ?? null;
     if (!$snap) {
-        return ['state' => 'warning', 'code' => $snaps ? 'kopia_incomplete' : 'kopia_none'] + $out;
+        return drillKopiaNoneWhole($snaps) + $out;
     }
     $out['state_time'] = $snap['time'];
     $out['run'] = (string) $snap['run'];
@@ -2559,6 +2559,12 @@ function drillKopiaParse(string $json): array
     return $out;
 }
 
+/** No whole snapshot of a source: nothing at all is a warning; a first upload still on its way (over nights) only not checked yet */
+function drillKopiaNoneWhole(array $snaps): array
+{
+    return ['state' => $snaps ? 'not_checked' : 'warning', 'code' => 'kopia_none'];
+}
+
 /** A Kopia directory object's entries ({name, type d|f|s, size, obj}) — only in that shape */
 function drillKopiaEntries(string $json): array
 {
@@ -2610,7 +2616,7 @@ function drillDoKopia(array &$j, int $i, array &$env): array
     $snaps = drillKopiaParse($json);
     $complete = array_values(array_filter($snaps, fn ($x) => $x['incomplete'] === ''));
     if (!$complete) {
-        return ['state' => 'warning', 'code' => $snaps ? 'kopia_incomplete' : 'kopia_none'] + $out;
+        return drillKopiaNoneWhole($snaps) + $out;
     }
     $newest = $complete[0];
     $results = [];

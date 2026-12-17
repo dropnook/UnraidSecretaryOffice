@@ -11278,7 +11278,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.3'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.4'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12357,7 +12357,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.3'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.4'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12467,7 +12467,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.3', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.4', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -14037,7 +14037,7 @@ SH);
     $ksnap = fn ($path, $size, $start, $more = []) => ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => $path], 'startTime' => $start,
         'stats' => ['totalSize' => $size]] + $more;
     file_put_contents("$fake/snaplist.json", json_encode([$ksnap('/uso/appdata', 9000000000, '2026-10-01T01:00:00Z'), $ksnap('/uso/appdata', 500, '2026-10-06T01:00:00Z'),
-        $ksnap('/uso/docs', 2000000, '2026-10-06T01:00:00Z'), $ksnap('/uso/docs', 1, '2026-10-07T01:00:00Z', ['incompleteReason' => 'checkpoint']),
+        $ksnap('/uso/docs', 2000000, '2026-10-06T01:00:00Z'), $ksnap('/uso/docs', 1, '2026-10-07T01:00:00Z', ['incomplete' => 'checkpoint']),
         ['source' => ['host' => 'other', 'userName' => 'root', 'path' => '/uso/UnraidSecretaryOffice'], 'startTime' => '2026-10-06T01:00:00Z', 'stats' => ['totalSize' => 1]]]));
     file_put_contents("$pool/domains/vmpause/vdisk1.img", str_repeat("\x5a", 1 << 20));
     // the fixture mounts nothing for real: what the sources of their own bind lies ready in the share's mount point
@@ -14624,9 +14624,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.99.3 everywhere it is named', ['2.99.3', '2.99.3', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.3"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.3** –')]);
+    same('data trust: the engine\'s version 2.99.4 everywhere it is named', ['2.99.4', '2.99.4', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.4"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.4** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16900,7 +16900,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.99.3', [1, '2.99.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.99.4', [1, '2.99.4'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17840,7 +17840,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.99.3', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.99.4', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -17917,7 +17917,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.99.3', [1, '2.99.3'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.99.4', [1, '2.99.4'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -18668,7 +18668,7 @@ SH);
     file_put_contents("$tmp/fake/list.json", json_encode([
         $k('/uso/appdata', '2026-10-10T01:00:00Z', 5), $k('/uso/media', '2026-10-10T01:00:00Z', 5),           // shares that are there
         $k('/uso/oldshare', '2026-09-01T01:00:00Z', 700), $k('/uso/oldshare', '2026-09-02T01:00:00Z', 900),
-        $k('/uso/oldshare', '2026-09-03T01:00:00Z', 5000, 'kopia', ['incompleteReason' => 'checkpoint']),      // a share gone: 3, newest complete 900
+        $k('/uso/oldshare', '2026-09-03T01:00:00Z', 5000, 'kopia', ['incomplete' => 'checkpoint']),      // a share gone: 3, newest complete 900
         $k('/uso/_flash', '2026-10-10T01:00:00Z', 5), $k('/uso', '2026-10-10T01:00:00Z', 5),                  // the flash, the root: never
         $k('/uso/.apps/nextcloud', '2026-10-10T01:00:00Z', 5), $k('/uso/.apps/immich', '2026-10-10T01:00:00Z', 5),
         $k('/uso/.apps/immich-0a1b2c', '2026-10-10T01:00:00Z', 5),                                            // a second of a safe name that is there
@@ -18692,8 +18692,8 @@ SH);
          '/uso/.vms/Win_11' => 'gone', '/uso/_flash' => 'not_offsite', '/uso/media' => 'not_offsite', '/uso/oldshare' => 'gone']],
         [$setup('--orphans'), $file()['mode'] ?? null, $file()['result'] ?? null, $whys()]);
     $old = array_values(array_filter($file()['sources'] ?? [], fn ($s) => $s['path'] === '/uso/oldshare'))[0] ?? [];
-    same('kopia orphans: per source its kind and name, snapshots (checkpoints too), the newest complete one\'s size, the newest start, why',
-        ['source' => 'root@kopia:/uso/oldshare', 'path' => '/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'snapshots' => 3, 'bytes' => 900, 'newest' => '2026-09-03T01:00:00Z', 'why' => 'gone'], $old);
+    same('kopia orphans: per source its kind and name, snapshots (checkpoints too), the newest complete one\'s size and start (2.87.6), why',
+        ['source' => 'root@kopia:/uso/oldshare', 'path' => '/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'snapshots' => 3, 'bytes' => 900, 'newest' => '2026-09-02T01:00:00Z', 'why' => 'gone'], $old);
     same('kopia orphans: the flash as its own kind', ['flash', '_flash', 'not_offsite'],
         array_values(array_intersect_key(array_values(array_filter($file()['sources'] ?? [], fn ($s) => $s['path'] === '/uso/_flash'))[0] ?? [], ['kind' => 1, 'name' => 1, 'why' => 1])));
     $noDocker = [$setup('--orphans', 'export FAKE_NODOCKER=1'), $paths()];
@@ -18935,13 +18935,13 @@ function testBackupKopiaOrder(): void
     file_put_contents("$tmp/list.json", json_encode([
         $ksnap('/uso/appdata', 9000000000, '2026-10-01T01:00:00Z'), $ksnap('/uso/appdata', 5000000000, '2026-10-06T01:00:00Z'),
         $ksnap('/uso/Backups', 1000, '2026-10-05T01:00:00Z'),       // complete but stale: all of it was ignored before the setup changed
-        $ksnap('/uso/Backups', 10, '2026-10-07T03:00:00Z', ['incompleteReason' => 'checkpoint']),
+        $ksnap('/uso/Backups', 10, '2026-10-07T03:00:00Z', ['incomplete' => 'checkpoint']),
         $ksnap('/uso/scripts', 3000000000, '2026-10-06T01:00:00Z'),
         // an array share on XFS (no size from the server): a stale tiny complete snapshot, its first real upload in a newer checkpoint
-        $ksnap('/uso/media', 2000, '2026-10-05T01:00:00Z'), $ksnap('/uso/media', 1500000000000, '2026-10-07T03:00:00Z', ['incompleteReason' => 'checkpoint']),
+        $ksnap('/uso/media', 2000, '2026-10-05T01:00:00Z'), $ksnap('/uso/media', 0, '2026-10-07T03:00:00Z', ['incomplete' => 'checkpoint', 'rootEntry' => ['summ' => ['size' => 1500000000000]]]),
         // a checkpoint older than the newest complete snapshot doesn't count; one never completed counts alone
-        $ksnap('/uso/old', 5000000000, '2026-10-01T01:00:00Z', ['incompleteReason' => 'canceled']), $ksnap('/uso/old', 100, '2026-10-06T01:00:00Z'),
-        $ksnap('/uso/fresh', 7000000000, '2026-10-07T01:00:00Z', ['incompleteReason' => 'checkpoint']),
+        $ksnap('/uso/old', 5000000000, '2026-10-01T01:00:00Z', ['incomplete' => 'canceled']), $ksnap('/uso/old', 100, '2026-10-06T01:00:00Z'),
+        $ksnap('/uso/fresh', 0, '2026-10-07T01:00:00Z', ['incomplete' => 'checkpoint', 'rootEntry' => ['summ' => ['size' => 7000000000]]]),
         ['source' => ['host' => 'other', 'userName' => 'root', 'path' => '/uso/isos'], 'startTime' => '2026-10-06T01:00:00Z', 'stats' => ['totalSize' => 1]],
         ['source' => ['host' => 'kopia', 'userName' => 'root', 'path' => '/uso/.vms/Debian'], 'startTime' => '2026-10-06T01:00:00Z', 'rootEntry' => ['summ' => ['size' => 7]]]]));
     // every snapshot (no -n: a newer checkpoint would hide the complete one)
@@ -22664,9 +22664,9 @@ function testRestoreReviewPaths(): void
     file_put_contents("$K/{$root2}_hazel", $dir([$fent('doc.txt')]));
     $put("$K/data/{$root2}_hazel_doc.txt", 'kopia doc');
     file_put_contents("$K/list.json", json_encode([
-        ['id' => $snapId, 'startTime' => '2026-10-20T00:10:00Z', 'description' => 'uso-backup 20261020-0100', 'incompleteReason' => '',
+        ['id' => $snapId, 'startTime' => '2026-10-20T00:10:00Z', 'description' => 'uso-backup 20261020-0100',
          'rootEntry' => ['obj' => $root, 'summ' => ['size' => 12, 'files' => 2, 'dirs' => 3, 'numFailed' => 0]]],
-        ['id' => $snap2, 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100', 'incompleteReason' => '',
+        ['id' => $snap2, 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100',
          'rootEntry' => ['obj' => $root2, 'summ' => ['size' => 6, 'files' => 1, 'dirs' => 2, 'numFailed' => 0]]]]));
     $kstate = $state + ['kopia' => ['enabled' => true, 'container' => 'kopia', 'running' => true, 'root' => '/uso', 'restore' => ['source' => "$tmp/restore", 'dest' => "$tmp/restore"]],
                         'shares' => [['name' => 'zzdocs', 'mode' => 'kopia', 'last' => $T1]], 'place' => ['share' => 'UnraidSecretaryOffice']];
@@ -22783,7 +22783,7 @@ function testRestoreReviewPaths(): void
     $snap3 = str_repeat('c', 32);
     $snap4 = str_repeat('d', 32);
     $list = json_decode((string) file_get_contents("$K/list.json"), true);
-    $tagged = fn (string $id, array $tags) => ['id' => $id, 'startTime' => '2026-10-18T00:10:00Z', 'description' => 'uso-backup 20261018-0100', 'incompleteReason' => '',
+    $tagged = fn (string $id, array $tags) => ['id' => $id, 'startTime' => '2026-10-18T00:10:00Z', 'description' => 'uso-backup 20261018-0100',
         'rootEntry' => ['obj' => $root2, 'summ' => ['size' => 6, 'files' => 1, 'dirs' => 2, 'numFailed' => 0]], 'tags' => $tags];
     file_put_contents("$K/list.json", json_encode([...$list, $tagged($snap3, ['tag:uso-layout' => 'split', 'tag:uso-parts' => 'hazel|disk1']),
         $tagged($snap4, ['tag:uso-layout' => 'single'])]));
@@ -23759,9 +23759,9 @@ function testRestorePaths(): void
     $put("$K/data/{$root}_Verträge_2024.pdf", 'kopia pdf');
     $put("$K/data/{$root}_Fotos/a.jpg", 'kopia a');
     file_put_contents("$K/list.json", json_encode([
-        ['id' => $snapId, 'startTime' => '2026-10-20T00:10:00Z', 'description' => 'uso-backup 20261020-0100', 'incompleteReason' => '',
+        ['id' => $snapId, 'startTime' => '2026-10-20T00:10:00Z', 'description' => 'uso-backup 20261020-0100',
          'rootEntry' => ['obj' => $root, 'summ' => ['size' => 17, 'files' => 2, 'dirs' => 2, 'numFailed' => 0]]],
-        ['id' => str_repeat('b', 32), 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100', 'incompleteReason' => '',
+        ['id' => str_repeat('b', 32), 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100',
          'rootEntry' => ['obj' => $root, 'summ' => ['size' => 17, 'files' => 2, 'dirs' => 2, 'numFailed' => 0]]]]));
     $kstate = $state + ['kopia' => ['enabled' => true, 'container' => 'kopia', 'running' => true, 'root' => '/uso', 'restore' => ['source' => "$tmp/restore", 'dest' => "$tmp/restore"]],
                         'shares' => [['name' => 'zzdocs', 'mode' => 'kopia', 'last' => $T1], ['name' => 'UnraidSecretaryOffice', 'mode' => 'kopia', 'last' => $T1]],
@@ -23872,9 +23872,9 @@ function testRestorePaths(): void
     $put("$K/data/{$own}_UnraidSecretaryOffice_backup_apps_nc/manifest.json", $man);
     $put("$K/data/{$own}_UnraidSecretaryOffice_backup_apps_nc/my-nc.xml", '<xml>');
     file_put_contents("$K/list.json", json_encode([
-        ['id' => str_repeat('d', 32), 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100', 'incompleteReason' => '', 'rootEntry' => ['obj' => $own, 'summ' => ['size' => 8]]],
-        ['id' => str_repeat('e', 32), 'startTime' => '2026-10-18T00:10:00Z', 'description' => 'uso-backup 20261018-0100', 'incompleteReason' => '', 'rootEntry' => ['obj' => $own, 'summ' => ['size' => 8]]],
-        ['id' => str_repeat('f', 32), 'startTime' => '2026-10-17T00:10:00Z', 'description' => 'x', 'incompleteReason' => 'checkpoint', 'rootEntry' => ['obj' => $pkgObj, 'summ' => ['size' => 8]]]]));
+        ['id' => str_repeat('d', 32), 'startTime' => '2026-10-19T00:10:00Z', 'description' => 'uso-backup 20261019-0100', 'rootEntry' => ['obj' => $own, 'summ' => ['size' => 8]]],
+        ['id' => str_repeat('e', 32), 'startTime' => '2026-10-18T00:10:00Z', 'description' => 'uso-backup 20261018-0100', 'rootEntry' => ['obj' => $own, 'summ' => ['size' => 8]]],
+        ['id' => str_repeat('f', 32), 'startTime' => '2026-10-17T00:10:00Z', 'description' => 'x', 'incomplete' => 'checkpoint', 'rootEntry' => ['obj' => $pkgObj, 'summ' => ['size' => 8]]]]));
     $v = rsVersionsKopia('app', 'nc');
     same('restore paths: Kopia\'s packages of an app — its own source, the same root once, never an incomplete snapshot, the package\'s path in it',
         [[['.apps/nc', str_repeat('d', 32), 'UnraidSecretaryOffice/backup/apps/nc', '20261019-0100', true]]],
@@ -23912,7 +23912,7 @@ function testRestorePaths(): void
          $sp('.apps/nc', ['tag:uso-split' => 'appdata']), $sp('UnraidSecretaryOffice', ['tag:uso-layout' => 'single']), $sp('UnraidSecretaryOffice', []), $sp('.apps/nc', [])]);
     $pk = fn (int $n) => $o("pk$n");
     $snapAt = fn (string $c, string $time, string $root, array $tags) => ['id' => str_repeat($c, 32), 'startTime' => $time, 'description' => 'uso-backup ' . substr(str_replace(['-', 'T', ':'], '', $time), 0, 8) . '-0100',
-        'incompleteReason' => '', 'rootEntry' => ['obj' => $root, 'summ' => ['size' => 8]]] + ($tags ? ['tags' => $tags] : []);
+        'rootEntry' => ['obj' => $root, 'summ' => ['size' => 8]]] + ($tags ? ['tags' => $tags] : []);
     $split = ['tag:uso-layout' => 'split', 'tag:uso-parts' => 'hazel|disk1'];
     // 1: on disk1 (with its manifest); 2: on hazel; 3: untagged (the path as before, no look); 4: split, on no part; 5: single
     file_put_contents("$K/{$pk(1)}_disk1_backup_apps_nc", $dir([$fent('manifest.json', 5)]));
@@ -53431,9 +53431,9 @@ function testRestoreDrill(): void
 
     // ---- Kopia: its list, a directory object, the sample streamed back and compared with the local snapshot
     $k = drillKopiaParse(json_encode([
-        ['id' => 'aaaaaaaaaaaaaaaa1111', 'startTime' => '2026-11-01T02:10:00Z', 'description' => 'uso-backup 20261101-0200', 'incompleteReason' => '',
+        ['id' => 'aaaaaaaaaaaaaaaa1111', 'startTime' => '2026-11-01T02:10:00Z', 'description' => 'uso-backup 20261101-0200',
          'rootEntry' => ['obj' => 'k0123456789abcdef0123456789abcdef', 'summ' => ['size' => 99, 'files' => 3, 'numFailed' => 0]]],
-        ['id' => 'bbbbbbbbbbbbbbbb2222', 'startTime' => '2026-11-02T02:10:00Z', 'description' => 'x', 'incompleteReason' => 'checkpoint',
+        ['id' => 'bbbbbbbbbbbbbbbb2222', 'startTime' => '2026-11-02T02:10:00Z', 'description' => 'x', 'incomplete' => 'checkpoint',
          'rootEntry' => ['obj' => '../etc', 'summ' => ['size' => 1]]],
     ]));
     same('drill Kopia: the list — newest first, its root object (only in its shape), the run from the description', [['checkpoint', null, null], ['', 'k0123456789abcdef0123456789abcdef', '20261101-0200']],
@@ -53524,7 +53524,7 @@ function testRestoreDrill(): void
         [$sample['files'], $sample['compared'], $sample['differs']]);
     // the whole step: list (newest complete), structure, sample
     file_put_contents("$tmp/kopia/list.json", json_encode([['id' => str_repeat('c', 20), 'startTime' => date('c', time() - 3600), 'description' => 'uso-backup 20261101-0200',
-        'incompleteReason' => '', 'rootEntry' => ['obj' => $o('dROOT'), 'summ' => ['size' => 99, 'files' => 3, 'numFailed' => 0]]]]));
+        'rootEntry' => ['obj' => $o('dROOT'), 'summ' => ['size' => 99, 'files' => 3, 'numFailed' => 0]]]]));
     $kenv['ctx']['asleep'] = [];
     file_put_contents("$local/db/pg.sql.gz", $dump);
     $kenv['kopia_left'] = 1 << 20;
@@ -53563,7 +53563,7 @@ function testRestoreDrill(): void
     }
     file_put_contents("$local/db/pg.sql.gz", $kdump);
     file_put_contents("$tmp/kopia/list.json", json_encode([['id' => str_repeat('d', 20), 'startTime' => date('c', (int) rsRunTime('20261101-0200') + 600), 'description' => 'uso-backup 20261101-0200',
-        'incompleteReason' => '', 'rootEntry' => ['obj' => $o('dR2'), 'summ' => ['size' => 99, 'files' => 2, 'numFailed' => 0]]]]));
+        'rootEntry' => ['obj' => $o('dR2'), 'summ' => ['size' => 99, 'files' => 2, 'numFailed' => 0]]]]));
     @mkdir("$tmp/place/apps/immich", 0700, true);
     file_put_contents("$tmp/place/apps/immich/manifest.json", json_encode($man('app-immich')));
     $kdStep = ['copy' => 'kopia', 'do' => 'dump', 'kind' => 'app', 'id' => 'immich', 'name' => 'immich', 'container' => 'immich_postgres', 'type' => 'postgres',
@@ -66447,7 +66447,7 @@ SH);
     file_put_contents("$tmp/fake/snaps.json", json_encode([$src('root', 'kopia', '/uso/appdata'),
         ['startTime' => '2026-09-01T02:00:00Z', 'stats' => ['totalSize' => 500]] + $src('root', 'kopia', '/uso/oldshare'),
         ['startTime' => '2026-09-30T02:00:00Z', 'stats' => ['totalSize' => 9000], 'rootEntry' => ['summ' => ['files' => 40, 'size' => 9000]]] + $src('root', 'kopia', '/uso/oldshare'),
-        ['startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 20], 'incompleteReason' => 'checkpoint'] + $src('root', 'kopia', '/uso/oldshare'),
+        ['startTime' => '2026-10-01T02:00:00Z', 'stats' => ['totalSize' => 20], 'incomplete' => 'checkpoint'] + $src('root', 'kopia', '/uso/oldshare'),
         $src('root', 'kopia', '/backup-snapshots/olddata'), $src('admin', 'laptop', '/home/x')]));
     $hex = str_repeat('ab12', 16);
     $ct = fn ($name, $img, $mounts) => ['Name' => "/$name", 'Id' => "id-$name", 'Config' => ['Image' => $img, 'Env' => [], 'Labels' => new stdClass()],
@@ -66486,8 +66486,8 @@ SH);
         [[['path' => '/uso/oldshare', 'source' => 'root@kopia:/uso/oldshare']], [['path' => '/backup-snapshots/olddata', 'source' => 'root@kopia:/backup-snapshots/olddata']], [['source' => 'admin@laptop:/home/x']]],
         [$by('source_orphan'), $by('source_gone'), $by('source_foreign')]);
     $ks = is_array($plan['kopia']['sources'] ?? null) ? $plan['kopia']['sources'] : [];
-    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots and the newest; 2.87.4 the newest complete one\'s size and files (the page\'s «not back yet?»); an active one its kind, name and newest copy (what goes on is said on its row); the others only state and source',
-        [[['state' => 'orphan', 'source' => 'root@kopia:/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'why' => 'gone', 'snapshots' => 3, 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 9000, 'files' => 40]],
+    same('setup messages (engine): 2.59 the plan\'s old source under its root says what it is - kind, name, why, its snapshots; 2.87.4 the newest complete one\'s size and files, 2.87.6 its start too (the page\'s «not back yet?»); an active one its kind, name and newest copy (what goes on is said on its row); the others only state and source',
+        [[['state' => 'orphan', 'source' => 'root@kopia:/uso/oldshare', 'kind' => 'share', 'name' => 'oldshare', 'why' => 'gone', 'snapshots' => 3, 'newest' => '2026-09-30T02:00:00Z', 'bytes' => 9000, 'files' => 40]],
          [['state' => 'active', 'source' => 'root@kopia:/uso/appdata', 'kind' => 'share', 'name' => 'appdata', 'newest' => '2026-10-01T02:00:00Z', 'bytes' => 1]],
          [['source', 'state'], ['source', 'state']]],
         [array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'orphan')), array_values(array_filter($ks, fn ($x) => ($x['state'] ?? '') === 'active')),
@@ -78732,7 +78732,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.3', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.4', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -81666,6 +81666,7 @@ require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I cov
 require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
 require __DIR__ . '/snapshot-partner-tests.php';   // Ms. Snapshotini and the partners: their copies here, the one their next transfer builds on (2026-12-14)
 require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to its files: the snapshot a link names, the mark it is offered by (2026-12-13)
+require __DIR__ . '/kopia-incomplete-tests.php';  // a Kopia snapshot whose upload broke off is no copy: Kopia's real words (2026-12-17)
 
 /**
  * 2026-11-16 (the owner lets him out): Fanboy is a desk like the others — listed, hireable, not hired by default, steering
@@ -88086,7 +88087,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                          'testUsbWriteDoubt', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteSecondName', 'testUsbWriteTooBig', 'testUsbWriteBegun', 'testUsbWriteTwoNames', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',
                          'testUsbWriteRun', 'testUsbWriteText', 'testUsbWriteHidden', 'testUsbWriteClamped', 'testUsbWriteTwins', 'testUsbWriteOldest', 'testUsbWriteNever', 'testUsbWriteKeptReason', 'testUsbWriteSleepingPool', 'testUsbWriteLow', 'testUsbWriteOnlyPackage', 'testUsbWriteLeftKept', 'testUsbWriteLeftShareFull', 'testUsbFilesStart', 'testUsbFilesStartGuards', 'testUsbWayState', 'testUsbWayPage', 'testUsbWayVmOff', 'testUsbWayHire', 'testUsbWayMove', 'testUsbWayDumps', 'testUsbWaySmall', 'testUsbMoveTaken', 'testUsbMovePage', 'testUsbMoveList', 'testUsbMoveDbMissing'],
           'usbparts' => ['testUsbPartsHeld', 'testUsbPartsPlace', 'testUsbPartsUnmounted', 'testUsbPartsLeftOut', 'testUsbPartsSubvolumes', 'testUsbPartsLook', 'testUsbPartsGone', 'testUsbPartsPoolGone', 'testUsbPartsMeantOver', 'testUsbPartsOffMeanwhile', 'testUsbPartsNotMounted', 'testUsbPartsRoot'],
-          'parts' => ['testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsEmpty', 'testPartsYesKept', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
+          'parts' => ['testKopiaIncompleteName', 'testKopiaIncompleteEngine', 'testKopiaIncompleteRestori', 'testKopiaPartialUpload', 'testPartsFaults', 'testPartsNotStopped', 'testPartsLoss', 'testPartsKept', 'testPartsWhole', 'testPartsVmOff', 'testPartsTaken', 'testPartsInstead', 'testPartsRoot', 'testPartsCopyStays', 'testPartsCover', 'testPartsDoubt', 'testPartsSleep', 'testPartsCopy', 'testPartsEmpty', 'testPartsYesKept', 'testPartsAccept', 'testPartsSetup', 'testPartsOffice', 'testPartsUnheld', 'testPartsNet', 'testPartsFortyNights'],
           'tools' => ['testReleaseHashes', 'testReleaseState', 'testReleaseClicksRetry', 'testReleaseServerDead', 'testReleaseGdbAssets', 'testScenarioToolsSafe', 'testScenarioAsides', 'testScenarioUndoIds', 'testScenarioPoolFull']];
 // php tests/run.php [--only <words>] [--list] [<part>|<test> …] — no name: everything; else every named part and test, each
 // once, in the order of $parts (a part names its tests); one sum at the end. A name nobody knows: said, exit 2, nothing run.

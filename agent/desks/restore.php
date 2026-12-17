@@ -6731,6 +6731,8 @@ function rsKopiaSources(array $state): array
  * `kopia snapshot list --json` as the page needs it, newest first. What a snapshot holds is its root's summary
  * (rootEntry.summ: files, dirs, size) — stats.fileCount counts only the files read anew in that run (cached ones not),
  * 2 files for a night that changed little; it is only the fallback, with cachedFiles + nonCachedFiles before it.
+ * `incomplete`, the one place in PHP that reads it: why an upload broke off («checkpoint», «canceled», «limit reached»), ''
+ * for a whole snapshot — Kopia's JSON has the field only then (up to 1.99.13 another name was read, and every half one passed for whole).
  */
 function rsKopiaParse(string $json): array
 {
@@ -6751,12 +6753,12 @@ function rsKopiaParse(string $json): array
                   'files' => $int($summ['files'] ?? null) ?? $read ?? $int($st['fileCount'] ?? null) ?? 0,
                   'dirs' => $int($summ['dirs'] ?? null) ?? $int($st['dirCount'] ?? null),
                   'failed' => $int($summ['numFailed'] ?? null) ?? $int($st['errorCount'] ?? null) ?? 0,
-                  'description' => $text($s['description'] ?? ''), 'incomplete' => $text($s['incompleteReason'] ?? ''),
+                  'description' => $text($s['description'] ?? ''), 'incomplete' => $text($s['incomplete'] ?? ''),
                   // the engine's own tags (2.80: how the source was put together — rsKopiaLayout()), only in their shape
                   'tags' => array_filter(is_array($s['tags'] ?? null) ? $s['tags'] : [], fn ($v, $k) => is_string($k) && preg_match('/^tag:uso-[a-z-]{1,32}$/D', $k)
                       && is_string($v) && strlen($v) <= 4096 && !preg_match('/[\x00-\x1f\x7f]/', $v), ARRAY_FILTER_USE_BOTH)];
     }
-    usort($out, fn ($a, $b) => $b['time'] <=> $a['time']);
+    usort($out, fn ($a, $b) => [$b['time'], $b['end']] <=> [$a['time'], $a['end']]);       // an upload's checkpoints all carry its start
     return $out;
 }
 
@@ -6783,7 +6785,15 @@ function rsKopiaList(string|array $r): array
 {
     $state = $GLOBALS['rs']['state'] ?? rsScan();
     [$k, $source] = rsKopiaAsk($state, is_array($r) ? $r : ['source' => $r]);
-    return rstWith($k, fn () => ['ok' => true, 'source' => $source, 'snapshots' => array_slice(rsKopiaSnapshots($k, $source), 0, 200)]);
+    // a long upload leaves a half one every 45 minutes: only the newest of them, so the whole ones stay in sight
+    $half = 0;
+    $snaps = [];
+    foreach (rstWith($k, fn () => rsKopiaSnapshots($k, $source)) as $s) {
+        if ($s['incomplete'] === '' || $half++ === 0) {
+            $snaps[] = $s;
+        }
+    }
+    return ['ok' => true, 'source' => $source, 'snapshots' => array_slice($snaps, 0, 200)];
 }
 
 /**
@@ -6877,7 +6887,8 @@ function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $
     if ($snap['bytes'] && $free !== false && $snap['bytes'] > $free * 0.95) {
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $snap['bytes'], 'free' => (int) $free]];
     }
-    $plan['source'] = ['path' => "{$k['root']}/$source", 'time' => $snap['time'], 'bytes' => $snap['bytes'], 'files' => $snap['files']];
+    $plan['source'] = ['path' => "{$k['root']}/$source", 'time' => $snap['time'], 'bytes' => $snap['bytes'], 'files' => $snap['files'],
+                       'incomplete' => $snap['incomplete']];
     $uid = rsKopiaUid($k['container'], $k['cfg_file'] ?? null);
     if (houseDockerSilent()) {
         throw new Problem('docker_silent');            // never a plan as root because Docker didn't say Kopia's user

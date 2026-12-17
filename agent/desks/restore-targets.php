@@ -454,7 +454,7 @@ function rstSourcesParse(string $json, ?int &$skipped = null): array
             $by[$origin]['kind'] = 'place';
         }
         $t = (int) (strtotime((string) ($s['startTime'] ?? '')) ?: 0);
-        if (($s['incompleteReason'] ?? '') === '' && $t > (int) $by[$origin]['last']) {
+        if (($s['incomplete'] ?? '') === '' && $t > (int) $by[$origin]['last']) {
             $by[$origin]['last'] = $t;
             $size = $s['rootEntry']['summ']['size'] ?? $s['stats']['totalSize'] ?? null;
             $by[$origin]['bytes'] = is_int($size) ? $size : null;

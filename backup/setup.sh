@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.3 - 2026-12-16
+# unraid-backup - setup.sh                        Version 2.99.4 - 2026-12-17
+#   2.99.4 The setup of several targets (2.99.3 below) with 1.99.14's 2.87.6 in it
 #   2.99.3 No change here (unencrypted copies: lib/files.sh)
 #   2.99.2 No change here (unencrypted copies: lib/files.sh)
 #   2.99.1 No change here (unencrypted copies: lib/common.sh)
@@ -23,7 +24,9 @@
 #   2.88 No change here (backup.sh: a USB disk as an extra target in Kopia mode)
 #   2.87 Kopia's direct snapshot lists carry the context's config argument (lib/common.sh KOPIA_CFG_ARGS - «main»: none);
 #        snap_prefix uso-usb- is refused (the USB targets' copies). The extra targets (targets.ini) are the run's alone
-#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.12's)
+#   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.14's)
+#   2.87.6 The newest copy of a source (the plan's sources and old sources, --orphans) is its newest complete snapshot; one whose
+#        upload broke off is known by the field Kopia writes (`incomplete`) and no longer passes for it.
 #   2.87.5 No change here (backup.sh: the base of a partner's incremental send).
 #   2.87.4 The plan's old sources carry the size and files of their newest complete snapshot (bytes, files) and the plan the
 #        Container Path the repository's sources of this identity were made under (kopia.old_root, only by sources provably
@@ -2878,7 +2881,8 @@ SOURCES_UNITS="no"; SOURCES_COUNTED=0
 # (else kind empty, why other); why gone | not_offsite (the unit is there - it just no longer goes to Kopia) | unknown (Docker,
 # libvirt or Unraid's share list couldn't be asked); its snapshots and the newest one's start (the first 30 such sources
 # counted; else 0 and empty); 2.87.4 (the move page) the size and files of its newest complete snapshot - what came back on a
-# new server can be held against it («not back yet?») - empty when not counted or none is complete
+# new server can be held against it («not back yet?») - empty when not counted or none is complete; since 2.87.6 the start
+# too is the newest complete one's
 sources_old_unit() {
     local p="$1" src="$2" u kind="" name="" there why="other" n=0 t="" b="" f="" js e=()
     if [[ "$SOURCES_UNITS" != "yes" ]]; then
@@ -2896,11 +2900,11 @@ sources_old_unit() {
                   kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list "$src" --json 2>>"$LOG_FILE")"
         if jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then
             # (the size as --orphans counts it: Kopia's stats, else the root's summary; - when none is complete)
-            IFS=$'\x1f' read -r n t b f <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '[.[]? | select(.source.path == $p
+            IFS=$'\x1f' read -r n t b f <<<"$(jq -r --arg p "$p" --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" "$KOPIA_JQ"'[.[]? | select(.source.path == $p
                 and .source.userName == $u and .source.host == $h)]
-                | ((map(select((.incompleteReason // "") == "")) | max_by(.startTime // "")) // null) as $c
+                | ((map(select(whole)) | max_by(.startTime // "")) // null) as $c
                 | def num: if type == "number" and . >= 0 then floor | tostring else "-" end;
-                  [length, (map(.startTime // "") | max // ""),
+                  [length, ($c.startTime // ""),
                    (if $c == null then "-" else ($c.stats.totalSize // $c.rootEntry.summ.size) | num end),
                    (if $c == null then "-" else ($c.stats.fileCount // $c.rootEntry.summ.files) | num end)] | map(tostring) | join("\u001f")' <<<"$js" 2>/dev/null)"
             [[ "$n" =~ ^[0-9]+$ ]] || { n=0; t=""; }
@@ -3596,21 +3600,22 @@ orphans_scan() {
               kopia --no-progress "${KOPIA_CFG_ARGS[@]}" snapshot list --all --json 2>>"$LOG_FILE")"
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js" || { ORPH_CODE="list_failed"; bad "Kopia did not list its snapshots"; return 1; }
     lines=""
-    # per path of this identity (none with a control character or a backslash): snapshots, the newest complete one's size, the newest start
+    # per path of this identity (none with a control character or a backslash): snapshots, the newest complete one's size and
+    # start (none complete: size 0, the newest start of those that broke off)
     while IFS=$'\t' read -r p n b t; do
         [[ -z "$p" ]] && continue
         kn="$(orphans_kind "$p")" || continue
         IFS=$'\t' read -r kk kname kwhy <<<"$kn"
         lines+="$KOPIA_ID:$p"$'\x1f'"$p"$'\x1f'"$kk"$'\x1f'"$kname"$'\x1f'"$n"$'\x1f'"$b"$'\x1f'"$t"$'\x1f'"$kwhy"$'\n'
         say "  old ($kwhy)  $KOPIA_ID:$p - $n snapshot(s), newest $t"
-    done < <(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '
+    done < <(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" "$KOPIA_JQ"'
                  [.[]? | select(.source.userName == $u and .source.host == $h and (.source.path | type == "string")
                                 and (.source.path | explode | all(. >= 32 and . != 92)))]
                  | group_by(.source.path)[]
-                 | ((map(select((.incompleteReason // "") == "")) | max_by(.startTime // "")) // {}) as $c
+                 | ((map(select(whole)) | max_by(.startTime // "")) // {}) as $c
                  | [.[0].source.path, (length | tostring),
                     ((($c.stats.totalSize // $c.rootEntry.summ.size // 0) | if type == "number" then floor else 0 end) | tostring),
-                    (map(.startTime // "") | max)] | @tsv' <<<"$js")
+                    ($c.startTime // (map(.startTime // "") | max))] | @tsv' <<<"$js")
     ORPH_JSON="$(printf '%s' "$lines" | jq -Rn '[inputs | select(. != "") | split("\u001f")
         | {source: .[0], path: .[1], kind: .[2], name: .[3], snapshots: (.[4] | tonumber), bytes: (.[5] | tonumber), newest: .[6], why: .[7]}]')" \
         || { ORPH_CODE="list_failed"; ORPH_JSON="[]"; return 1; }
