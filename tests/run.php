@@ -86319,7 +86319,7 @@ function testRestoreTargets(): void
     $snap = fn (string $path, string $time, array $more = [], string $host = 'oldbox') => ['id' => md5($path . $time), 'source' => ['host' => $host, 'userName' => 'root', 'path' => $path],
         'startTime' => $time, 'rootEntry' => ['summ' => ['size' => 1000]]] + $more;
     $snaps = [
-        $snap('/uso/Media', '2026-12-01T02:00:00Z'), $snap('/uso/Media', '2026-12-05T02:00:00Z'), $snap('/uso/Media', '2026-12-06T02:00:00Z', ['incompleteReason' => 'canceled']),
+        $snap('/uso/Media', '2026-12-01T02:00:00Z'), $snap('/uso/Media', '2026-12-05T02:00:00Z'), $snap('/uso/Media', '2026-12-06T02:00:00Z', ['incomplete' => 'canceled']),
         $snap('/uso/UnraidSecretaryOffice', '2026-12-05T02:10:00Z', ['tags' => ['tag:uso-place' => '1']]),
         $snap('/uso/.apps/nextcloud', '2026-12-05T02:20:00Z'), $snap('/uso/.vms/Office PC', '2026-12-05T02:30:00Z'), $snap('/uso/_flash', '2026-12-05T02:40:00Z'),
         $snap('/data/photos', '2026-12-04T02:00:00Z', [], 'laptop'),
@@ -86760,7 +86760,7 @@ function testRestoreTargetsFlows(): void
             [$p['blockers'], $p['steps'][0]['do'], $p['steps'][0]['target'], $p['steps'][0]['host'], $p['steps'][0]['dest'],
              [$p['target']['target'], $p['target']['from'], $p['target']['origin'], $p['target']['place'], $p['target']['host'], $p['target']['time']], $p['notes'][0]['key'], $p['after'][0]['key']]);
         same('restore flows: the plan left the target free again', [true, null], [$free(), $mounted()]);
-        file_put_contents("$tmp/snaps-one.json", (string) json_encode([['incompleteReason' => 'canceled'] + $placeSnap]));
+        file_put_contents("$tmp/snaps-one.json", (string) json_encode([['incomplete' => 'canceled'] + $placeSnap]));
         $cut = $plan($placeOrigin, $placeSnap['id']);
         file_put_contents("$tmp/snaps-one.json", (string) json_encode([['tags' => ['tag:uso-place' => '1', 'tag:uso-layout' => 'split', 'tag:uso-parts' => 'cache|disk1']] + $placeSnap]));
         $split = $plan($placeOrigin, $placeSnap['id']);
