@@ -1000,7 +1000,7 @@ parts_remember() {
 parts_net() {
     local l t n fw fn sw sn pr out="" other=""
     [[ -n "${TS:-}" ]] || return 0
-    l="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" '
+    l="$(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" --arg run "$TS" "$KOPIA_JQ"'
         def size: .size? | if type == "number" then . else 0 end;
         def big: .files >= 20 or (.size >= 104857600);
         # walk the states in order: a drop below half is said when no drop was said yet, or the source has been back at the
@@ -1012,7 +1012,7 @@ parts_net() {
             | if $drop and (.hf == null or (.hf > 0 and $mf >= .hf) or (.hb > 0 and $mb >= .hb))
               then {prev: $s, hf: $p.files, hb: $p.size, mf: 0, mb: 0, last: true}
               else {prev: $s, hf, hb, mf: $mf, mb: $mb, last: false} end) | .last;
-        [.[]? | select(.source.userName == $u and .source.host == $h and (.incompleteReason // "") == "" and (.rootEntry.summ.files | type) == "number")]
+        [.[]? | select(.source.userName == $u and .source.host == $h and whole and (.rootEntry.summ.files | type) == "number")]
         | group_by(.source.path)[] | sort_by(.startTime // "") | select(length > 1 and (.[-1].description // "" | tostring | endswith($run)))
         | (.[-1].source.path | split("/")[-1]) as $n | select($n | test("[\u0000-\u001f]") | not)
         | [.[].rootEntry.summ | {files, size: size}] as $st | $st[-1] as $is | $st[-2] as $was

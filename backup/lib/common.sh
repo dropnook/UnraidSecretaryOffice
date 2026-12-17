@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.87.5"
+UB_VERSION="2.87.6"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2091,6 +2091,13 @@ kopia_policies_load() {
     jq -e 'type=="array"' >/dev/null 2>&1 <<<"$KP_JSON" || { KP_JSON="[]"; KP_LISTED=no; }
 }
 
+# The one place that knows a whole snapshot from one that broke off, for every jq that reads «snapshot list --json»:
+# jq "$KOPIA_JQ"'... select(whole) ...'. Kopia (0.23.1) writes `incomplete` with the reason - "checkpoint" (every 45 min of an
+# upload going on), "canceled", "limit reached" - and no such field when it is whole. Up to 2.87.5 a name Kopia's JSON
+# doesn't have was read: every half one passed for a whole one, often for the newest.
+# A checkpoint has no description, the upload's start as its start, and its size only in the root's summary (stats: 0)
+KOPIA_JQ='def whole: (.incomplete // "") == "";'
+
 # The size each source is expected to have, from Kopia (since 2.25, for the Kopia order: kopia_order) -> KSIZE[<container
 # path>] = bytes: the size of its newest complete snapshot of this identity - or, when larger, of a newer incomplete one
 # (a checkpoint of an upload interrupted or still going on, run after run: a lower bound of what the source holds). A share
@@ -2110,14 +2117,13 @@ kopia_sizes_load() {
         [[ -n "$p" ]] && is_uint "$b" && KSIZE[$p]="$b"
     done < <(timeout "${UB_KOPIA_LIST_TIMEOUT:-60}" docker exec -u "$KOPIA_RUN_UID" "${e[@]}" "$KOPIA_CONTAINER" \
                  kopia --no-progress snapshot list --all --json 2>/dev/null \
-             | jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" '
-                 def size: (.stats.totalSize // .rootEntry.summ.size // null) | if type == "number" then floor else null end;
+             | jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" "$KOPIA_JQ"'
+                 def size: [.stats.totalSize?, .rootEntry.summ.size?] | map(numbers) | max | if . == null then null else floor end;
                  [.[]? | select(.source.userName == $u and .source.host == $h)]
                  | group_by(.source.path)[] as $g
-                 | ($g | map(select((.incompleteReason // "") == "")) | max_by(.startTime // "")) as $c
-                 | ($g | map(select((.incompleteReason // "") != "" and ((.startTime // "") > ($c.startTime // ""))))
-                       | max_by(.startTime // "")) as $i
-                 | ([$c, $i] | map(select(. != null) | size) | map(select(. != null)) | max) as $b
+                 | ($g | map(select(whole)) | max_by(.startTime // "")) as $c
+                 | ($g | map(select((whole | not) and ((.startTime // "") > ($c.startTime // ""))))) as $i
+                 | ([$c | select(. != null)] + $i | map(size) | map(select(. != null)) | max) as $b
                  | select($b != null)
                  | [$g[0].source.path, ($b | tostring)] | @tsv' 2>/dev/null)
     return 0
@@ -3302,19 +3308,19 @@ kopia_targets() {
     return 0
 }
 
-# Kopia's newest snapshot of every source in the repository, as its JSON (one question; what reads it below reads it on stdin)
-kopia_sources_json() { kopia_x snapshot list --all --json -n 1 2>/dev/null; }
+# Every snapshot of every source in the repository, as Kopia's JSON (one question; what reads it below reads it on stdin).
+# Never with -n 1: a newer one that broke off would hide the whole one
+kopia_sources_json() { kopia_x snapshot list --all --json 2>/dev/null; }
 # kopia_sources (stdin: kopia_sources_json)  - all sources (user@host:path), one line each
 kopia_sources() { jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u; }
 # kopia_sources_newest (stdin: kopia_sources_json)  - "path<US>start<US>bytes<US>files" of this identity's sources: the newest
-#   snapshot (bytes and files empty while it is one that broke off or still goes on)
+#   whole snapshot (all three empty when there is none yet: an upload that broke off or still goes on is no copy)
 kopia_sources_newest() {
     [[ -n "${KOPIA_ID:-}" ]] || return 0
-    jq -r --arg id "$KOPIA_ID" 'def num: if type == "number" and . >= 0 then floor | tostring else "" end;
+    jq -r --arg id "$KOPIA_ID" "$KOPIA_JQ"'def num: if type == "number" and . >= 0 then floor | tostring else "" end;
         [.[]? | select("\(.source.userName)@\(.source.host)" == $id and (.source.path | type) == "string")]
-        | group_by(.source.path)[] | max_by(.startTime // "") | ((.incompleteReason // "") == "") as $whole
-        | [.source.path, (.startTime // ""), (if $whole then (.stats.totalSize // .rootEntry.summ.size) | num else "" end),
-           (if $whole then (.stats.fileCount // .rootEntry.summ.files) | num else "" end)]
+        | group_by(.source.path)[] | .[0].source.path as $p | (map(select(whole)) | max_by(.startTime // "")) as $c
+        | [$p, ($c.startTime // ""), (($c.stats.totalSize // $c.rootEntry.summ.size) | num), (($c.stats.fileCount // $c.rootEntry.summ.files) | num)]
         | select(all(.[]; test("[\u0000-\u001f]") | not)) | join("\u001f")' 2>/dev/null
 }
 # kopia_old_root (stdin: kopia_sources_json)  - (2.87.4, the move page) the Container Path this identity's sources were made

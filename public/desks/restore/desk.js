@@ -2755,7 +2755,8 @@ function previewView(p, sizes) {
   if (p.source) {
     const src = el('p', 'role rs-pv-src');
     src.append(T('rd.from'), ' ', el('code', '', p.source.path || ''));
-    const bits = [p.source.time ? date(p.source.time) : '', p.source.bytes ? fmt.size(p.source.bytes) : ''].filter(Boolean);
+    const bits = [p.source.time ? date(p.source.time) : '', p.source.bytes ? fmt.size(p.source.bytes) : '',
+      p.source.incomplete ? T('kr.incomplete') : ''].filter(Boolean);         // a Kopia snapshot whose upload broke off
     if (bits.length) src.append(' · ', bits.join(' · '));
     box.appendChild(src);
   }

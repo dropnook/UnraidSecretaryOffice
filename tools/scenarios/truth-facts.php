@@ -317,7 +317,7 @@ if ($kopia['up'] && !isset($opt['no-kopia'])) {
         $kopia['asked'] = true;
         foreach ($list as $s) {
             $p = $s['source']['path'] ?? '';
-            if ($p === '' || !empty($s['incompleteReason'])) {
+            if ($p === '' || !empty($s['incomplete'])) {
                 continue;
             }
             $t = strtotime($s['startTime'] ?? '') ?: 0;

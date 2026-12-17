@@ -355,7 +355,8 @@ function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, 
     $parent = str_contains($rel, '/') ? substr($rel, 0, strrpos($rel, '/')) : '';
     $leaf = basename($rel);
     $entry = array_values(array_filter(rsKopiaDir($k, $uid, (string) $snap['obj'], $parent) ?? [], fn ($e) => $e['name'] === $leaf))[0] ?? null;
-    $plan['source'] = ['path' => "{$k['root']}/$source/$rel", 'time' => $snap['time'], 'bytes' => $entry['bytes'] ?? null, 'files' => $entry['files'] ?? null];
+    $plan['source'] = ['path' => "{$k['root']}/$source/$rel", 'time' => $snap['time'], 'bytes' => $entry['bytes'] ?? null, 'files' => $entry['files'] ?? null,
+                       'incomplete' => $snap['incomplete']];
     if (!$entry) {
         $plan['blockers'][] = ['key' => 'restore_kopia_not_in', 'params' => ['path' => $rel]];
         return $plan;
