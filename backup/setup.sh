@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                      Version 2.87.6 - 2026-12-17
+# unraid-backup - setup.sh                      Version 2.87.7 - 2026-12-17
+#   2.87.7 Nothing here (backup.sh).
 #   2.87.6 The newest copy of a source (the plan's sources and old sources, --orphans) is its newest complete snapshot; one whose
 #        upload broke off is known by the field Kopia writes (`incomplete`) and no longer passes for it.
 #   2.87.5 No change here (backup.sh: the base of a partner's incremental send).

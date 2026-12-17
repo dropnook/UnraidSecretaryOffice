@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                     Version 2.87.6 - 2026-12-17
+# unraid-backup - backup.sh                     Version 2.87.7 - 2026-12-17
+#   2.87.7 An interrupted partner transfer that goes on no longer makes the run take about 540 MB of memory (pu_begin).
 #   2.87.6 A Kopia snapshot whose upload broke off is no copy. Kopia asked to end in the middle of an upload (its container
 #        stopped or updated) keeps what it has and ends with 0: the run said ok, offsite - now it reads Kopia's last word
 #        («Created partial snapshot», kopia_partial) and the source failed; the next run goes on from there. And the order
@@ -4133,7 +4134,8 @@ pu_begin() {
     (( r == 255 )) && { PARTNER_DOWN[$id]="unreachable"; return 0; }
     token="$(jq -r '.token // empty' <<<"$PA_JSON" 2>/dev/null)"
     if [[ -n "$token" ]]; then
-        if [[ ! "$token" =~ ^[0-9a-zA-Z-]{1,8192}$ ]]; then log "    $name: a resume token not in the shape of one - not used"
+        # 2.87.7: the length apart - a count like {1,8192} in a pattern makes bash take about 540 MB, and keep it
+        if (( ${#token} > 8192 )) || [[ ! "$token" =~ ^[0-9a-zA-Z-]+$ ]]; then log "    $name: a resume token not in the shape of one - not used"
         else
             # zfs names the snapshot from the token alone, whether it is still here or not
             told="$(zfs send -nv -t "$token" 2>&1)"
