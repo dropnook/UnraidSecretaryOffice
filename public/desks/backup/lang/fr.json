@@ -248,7 +248,7 @@
   "restore.kopia_text": "Dans KopiaUI (conteneur {container}) : source {root}/<partage> → snapshot → Restore ou Download. Pour une restauration directement sur le serveur, monte un instant un dossier accessible en écriture dans le conteneur.",
   "restore.kopia_example": "({root} n'est qu'un exemple du ⟦Container Path⟧ de ton conteneur Kopia. Je le saurai après la prochaine tournée ou sauvegarde.)",
   "missing.title": "Le moteur de sauvegarde manque",
-  "missing.text": "Une partie de Monsieur Backupsi manque sur ce serveur ({dir}). Réinstaller le plugin sous ⟦Plugins⟧ la remet en place.",
+  "missing.text": "Une partie de Monsieur Backupsi manque sur ce serveur ({dir}). Un redémarrage du serveur la remet en place. N'enlève pas le plugin pour cela : les réglages du secrétariat seraient perdus.",
   "notice.asleep": "Le dossier du moteur est sur un disque endormi. Tu vois le dernier état connu ; rien n'est lu tant que le disque n'est pas réveillé.",
   "notice.too_old": "unraid-backup {version} est trop ancien pour que Monsieur Backupsi puisse lancer ou arrêter des sauvegardes (2.5 ou plus récent nécessaire). Ce qu'il fait est quand même affiché.",
   "notice.no_settings": "Rien n'est encore configuré. Une fois « Configurer… » — je proposerai tout :",

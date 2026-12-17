@@ -245,7 +245,7 @@
   "restore.kopia_text": "In der KopiaUI (Container {container}): Quelle {root}/<share> → Snapshot → Restore oder Download. Für eine Rückholung direkt auf den Server vorübergehend einen beschreibbaren Ordner in den Container mappen.",
   "restore.kopia_example": "({root} ist nur ein Beispiel für den ⟦Container Path⟧ deines Kopia-Containers. Nach dem nächsten Rundgang oder Backup kenne ich ihn.)",
   "missing.title": "Die Backup-Engine fehlt",
-  "missing.text": "Ein Teil von Herrn Backupsi fehlt auf diesem Server ({dir}). Das Plugin unter ⟦Plugins⟧ neu zu installieren bringt ihn zurück.",
+  "missing.text": "Ein Teil von Herrn Backupsi fehlt auf diesem Server ({dir}). Ein Neustart des Servers bringt ihn zurück. Entfern das Plugin dafür nicht: Dabei gingen die Einstellungen des Sekretariats verloren.",
   "notice.asleep": "Der Ordner der Engine liegt auf einer schlafenden Disk. Du siehst den letzten Stand; gelesen wird erst, wenn die Disk wach ist.",
   "notice.too_old": "Mit unraid-backup {version} kann Herr Backupsi keine Backups starten oder abbrechen (2.5 oder neuer nötig). Was es tut, zeigt er trotzdem.",
   "notice.no_settings": "Noch ist nichts eingerichtet. Einmal «Einrichten…» — ich schlage alles vor:",

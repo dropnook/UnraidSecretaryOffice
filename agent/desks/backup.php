@@ -396,9 +396,10 @@ function backupScan(): array
     $data = BACKUP_DATA_DIR;
     $state = ['time' => time(), 'found' => false, 'dir' => $dir, 'data' => $data, 'asleep' => false];
 
-    if (backupHomeAsleep($data)) {
-        // the script folder sits on a sleeping disk: keep what we knew
-        $old = $GLOBALS['backup'] ?? [];
+    $old = $GLOBALS['backup'] ?? [];
+    if (($old['found'] ?? false) && backupHomeAsleep($data)) {
+        // the engine's data sits on a sleeping disk: keep what we knew. Nothing known yet: looked at all the same, else
+        // the page would say «the engine is missing» until a disk wakes (its scripts lie in RAM, with the plugin)
         $state = ['time' => time(), 'asleep' => true] + $old + $state;
         // the schedule lies on the flash: its next time anew, never «next backup 3 hours ago» from the kept state (B14)
         if (is_array($old['schedule'] ?? null)) {
@@ -870,9 +871,9 @@ function backupAbout(string $dir): array
  * Is the script folder on a sleeping disk? Then reading it would wake the
  * disk up — every refresh. Only awake disks and pools are looked at.
  */
-function backupHomeAsleep(string $dir): bool
+function backupHomeAsleep(string $dir, ?array $asleep = null, ?array $mounts = null, string $mnt = '/mnt', string $sharesDir = '/boot/config/shares'): bool
 {
-    $asleep = sleepingDisks();
+    $asleep ??= sleepingDisks();
     if (!in_array(true, $asleep, true)) {
         return false;
     }
@@ -882,9 +883,15 @@ function backupHomeAsleep(string $dir): bool
     if (!preg_match('#^/mnt/user0?/(.+)$#', $dir, $m)) {
         return false;
     }
-    foreach (mountTable() as $mount) {
-        if (preg_match('#^/mnt/([^/]+)$#', $mount['mount'], $x) && !in_array($x[1], ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)
-            && !($asleep[$x[1]] ?? false) && is_dir("/mnt/{$x[1]}/{$m[1]}")) {
+    // a share that lives on its pool only: that pool's sleep counts, not the array's — its folder isn't made before the first setup,
+    // and «nowhere awake» was taken for «on a sleeping disk» (a user's report, 2026-12-15: «the engine is missing» on a new office)
+    $cfg = readCfg("$sharesDir/" . explode('/', $m[1])[0] . '.cfg');
+    if (($cfg['shareUseCache'] ?? '') === 'only' && ($cfg['shareCachePool'] ?? '') !== '' && array_key_exists($cfg['shareCachePool'], $asleep)) {
+        return $asleep[$cfg['shareCachePool']];
+    }
+    foreach ($mounts ?? mountTable() as $mount) {
+        if (preg_match('#^' . preg_quote($mnt, '#') . '/([^/]+)$#', $mount['mount'], $x) && !in_array($x[1], ['user', 'user0', 'disks', 'remotes', 'addons', 'rootshare'], true)
+            && !($asleep[$x[1]] ?? false) && is_dir("$mnt/{$x[1]}/{$m[1]}")) {
             return false;
         }
     }
