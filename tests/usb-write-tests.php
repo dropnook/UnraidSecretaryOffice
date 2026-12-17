@@ -451,18 +451,19 @@ function testUsbWriteJudge(): void
         'finished' => 2, 'source_time' => 1, 'files' => 10, 'bytes' => 10, 'parts' => [], 'empty' => [], 'bases' => ['maple'], 'missed' => [], 'vanished' => 0, 'live' => [], 'suspect' => null, 'confirmed' => null,
         'server_id' => $me, 'complete' => true];
     $judge = function (array $recs, string $keep = '7 4 6', array $o = [], array $lines = []) use ($tmp, $m, $me): array {
-        $list = "U\tShares/x\t\n" . implode('', $lines);
+        $dir = $o['dir'] ?? 'Shares/x';
+        $list = "U\t$dir\t\n" . implode('', $lines);
         $js = '';
         foreach ($recs as $r) {
-            $list .= "D\tShares/x\t{$r['state']}\nJ\tShares/x\t{$r['state']}\n";
-            $js .= json_encode(['f' => "/r/Shares/x/.uso/{$r['state']}.json", 'j' => $r]) . "\n";
+            $list .= "D\t$dir\t{$r['state']}\nJ\t$dir\t{$r['state']}\n";
+            $js .= json_encode(['f' => "/r/$dir/.uso/{$r['state']}.json", 'j' => $r]) . "\n";
         }
         file_put_contents("$tmp/l", $list);
         file_put_contents("$tmp/j", $js . ($o['js'] ?? ''));
         file_put_contents("$tmp/p", $m[1]);
         $k = explode(' ', $keep);
         $a = ['jq', '-nc', '--rawfile', 'list', "$tmp/l", '--slurpfile', 'js', "$tmp/j", '--arg', 'root', '/r', '--argjson', 'ids', json_encode($o['ids'] ?? [$me]), '--arg', 'run', $o['run'] ?? 'now',
-              '--argjson', 'd', $k[0], '--argjson', 'w', $k[1], '--argjson', 'm', $k[2], '--argjson', 'confirm', json_encode((object) ($o['confirm'] ?? [])),
+              '--argjson', 'd', $k[0], '--argjson', 'w', $k[1], '--argjson', 'm', $k[2], '--argjson', 'n', (string) ($o['n'] ?? 2), '--argjson', 'confirm', json_encode((object) ($o['confirm'] ?? [])),
               '--argjson', 'unclean', json_encode($o['unclean'] ?? []), '--argjson', 'norecord', json_encode($o['norecord'] ?? false), '-f', "$tmp/p"];
         return json_decode((string) shell_exec(implode(' ', array_map('shellQuote', $a)) . ' 2>&1'), true)[0] ?? [];
     };
@@ -482,6 +483,32 @@ function testUsbWriteJudge(): void
     same('usb judge: 7 days, 4 weeks, 6 months - of 400 nights, at the year\'s end, in one go', $want, $days($kept($judge($all))));
     $u = $judge($cur);
     check('usb judge: ... pruned again and again: the months stay', array_slice($days($kept($u)), 0, 7) === array_slice($want, 0, 7) && count($kept($u)) >= 12 && count($kept($u)) <= 17, json_encode($days($kept($u))));
+    // a VM: its newest full copies, whatever the days say; of the kind before 2.99.6 (clones) it keeps what the days, weeks and months had kept
+    $vm = fn (string $st, int $seq, bool $full = true, array $more = []) => $rec($st, $seq, $more + ['unit' => ['kind' => 'vm', 'name' => 'x', 'place' => false]] + ($full ? ['full' => true, 'room' => 5] : []));
+    $night = fn (int $i) => date('Y-m-d_Hi', (int) strtotime("2026-01-01 03:00 +$i day"));
+    $ten = array_map(fn ($i) => $vm($night($i), $i), range(1, 10));
+    same('usb judge: full copies of a VM - the newest two, five, one; of this very run: the one before it as well, with one copy too',
+        [[10, 9], [10, 9, 8, 7, 6], [10], [10, 9], [10, 9]],
+        array_map(fn ($x) => array_column(array_filter($x['states'], fn ($y) => !$y['drop']), 'seq'), [$judge($ten, '7 4 6', ['dir' => 'VMs/x']), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 5]),
+            $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 1]), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 1, 'run' => 'r10']), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'run' => 'r10'])]));
+    $ten[7]['suspect'] = ['why' => ['bytes']];
+    same('usb judge: ... a loss nobody confirmed keeps every copy before it, as with a share, and the one that says so', [10, 8, 7, 6, 5, 4, 3, 2, 1], array_column(array_filter($judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 1])['states'], fn ($y) => !$y['drop']), 'seq'));
+    // 200 nights the old way, then the new one: the older ones age as they would have, none for ever - beside two full copies they would count as «the last seven days that have states»
+    $cur = $left = [];
+    for ($i = 1; $i <= 420; $i++) {
+        $cur[] = $vm($night($i), $i, $i > 200);
+        if ($i >= 195) {
+            $u = $judge($cur, '7 4 6', ['dir' => 'VMs/x', 'run' => "r$i"]);
+            $k = $kept($u);
+            $cur = array_values(array_filter($cur, fn ($r) => in_array($r['state'], $k, true)));
+            $left[$i] = [count(array_filter($cur, fn ($r) => !isset($r['full']))), count(array_filter($cur, fn ($r) => isset($r['full'])))];
+        }
+    }
+    same('usb judge: ... states of the old kind after 200 nights, then full copies: all there at first, six days later the weeks and months, half a year later none; two full copies all the time',
+        [true, true, true, 0, [2, 2, 2]], [$left[201][0] >= $left[200][0] - 1, $left[208][0] < $left[201][0] && $left[208][0] >= 7, $left[260][0] >= 3 && $left[260][0] <= 5, $left[420][0], [$left[208][1], $left[300][1], $left[420][1]]], json_encode($left));
+    $weekly = array_map(fn ($i) => $vm($night($i * 7), $i, $i < 8), range(1, 8));
+    $weekly = array_map(fn ($r) => $r['seq'] < 8 ? array_diff_key($r, ['full' => 1, 'room' => 1]) : $r + ['full' => true], $weekly);
+    same('usb judge: ... a disk plugged in once a week: the first full copy takes one of its seven last days, not all that are older than a week', 7, count($kept($judge($weekly, '7 0 0', ['dir' => 'VMs/x']))));
     // only days that HAVE states count: a disk plugged in once a month keeps seven months by its days
     $m1 = [];
     for ($i = 0; $i < 12; $i++) {
@@ -595,6 +622,237 @@ SH);
     same('usb write: states.json on the server - four states, the newest first, the numbers; the session closed after a real unmount', [[4, 3, 2, 1], 'Shares/Fotos', true, false, [], true],
         [array_column($st['units'][0]['states'] ?? [], 'seq'), $st['units'][0]['dir'] ?? null, $st['units'][0]['current'] ?? null, $se['open'] ?? null, $se['unclean'] ?? null, $w->json('disk.json')['safe_to_unplug'] ?? null]);
     $w->close('usb write: nights');
+}
+
+/** The blocks of a file as the disk has them: [first, last] of each extent (512 bytes) */
+function usbWriteBlocks(UsbWrite $w, string $file): array
+{
+    preg_match_all('/^\s*\d+: \[\d+\.\.\d+\]:\s+(\d+)\.\.(\d+)\s/m', $w->disk('xfs_io -r -c "fiemap -v" ' . shellQuote("Test/$file")), $m);
+    return array_map(null, array_map('intval', $m[1]), array_map('intval', $m[2]));
+}
+
+/** How many of these two files' blocks (512 bytes) are the same ones on the disk */
+function usbWriteShared(UsbWrite $w, string $a, string $b): int
+{
+    $n = 0;
+    $y = usbWriteBlocks($w, $b);
+    foreach (usbWriteBlocks($w, $a) as [$f, $t]) {
+        foreach ($y as [$g, $u]) {
+            $n += max(0, min($t, $u) - max($f, $g) + 1);
+        }
+    }
+    return $n;
+}
+
+const USB_WRITE_VM = "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[share \"Fotos\"]\nmode = kopia\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n";
+const USB_WRITE_VM_ALL = 'Fotos|maple|single UnraidSecretaryOffice|maple|single domains|maple|single';
+
+/** 2.99.6: a VM's states are full copies of their own, also of a VM that did not change; of a share only what changed is written, and that as a whole */
+function testUsbWriteWhole(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: whole files - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('whole', 500, ['keep' => '60 0 0'], USB_WRITE_VM);
+    $w->src('mkdir -p backup/vms/win; echo "{\"disks\": []}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir win; truncate -s 90M win/vdisk1.img; head -c 9000000 /dev/urandom | dd of=win/vdisk1.img bs=1M seek=20 conv=notrunc iflag=fullblock status=none; head -c 3000000 /dev/urandom >win/vdisk2.img', 'maple/domains');
+    $w->src('head -c 5000000 /dev/urandom >same; head -c 5000000 /dev/urandom >big');
+    $n = [1 => $w->night('', [], USB_WRITE_VM_ALL)];
+    $s = $w->sums();
+    $w->src('printf X | dd of=big bs=1 seek=2500000 conv=notrunc status=none');
+    $n[2] = $w->night('', [], USB_WRITE_VM_ALL);
+    [$a, $b] = [$n[1]['state'], $n[2]['state']];
+    same('usb write: two nights of a share and a VM - ok', ['ok', 'ok', ''], [$n[1]['result'], $n[2]['result'], $w->diff("Shares/Fotos/$b", 'maple/Fotos')], $w->log);
+    same('usb write: the share\'s unchanged file lies on the disk once, the file with one byte changed has not one block of its older version', [true, 0],
+        [usbWriteShared($w, "Shares/Fotos/$a/same", "Shares/Fotos/$b/same") >= 9760, usbWriteShared($w, "Shares/Fotos/$a/big", "Shares/Fotos/$b/big")], $w->log);
+    $disks = ['domains/win/vdisk1.img', 'domains/win/vdisk2.img'];
+    same('usb write: the VM did not change - its second state is a full copy all the same: not one block in common with the first', [[0, 0], true],
+        [array_map(fn ($f) => usbWriteShared($w, "VMs/win/$a/$f", "VMs/win/$b/$f"), $disks), usbWriteShared($w, "VMs/win/$a/{$disks[1]}", "VMs/win/$a/{$disks[1]}") >= 5856]);
+    $r = $w->record('VMs/win', $b);
+    same('usb write: ... its record: a full copy, of no other state; what it takes on the disk, without its holes', [true, null, true, true], [$r['full'] ?? null, $r['base'] ?? null, ($r['room'] ?? 0) >= 12000000, ($r['room'] ?? 1e9) < 12500000], json_encode($r));
+    $r = $w->record('Shares/Fotos', $b);
+    same('usb write: ... the share\'s: cloned from the first state, no full copy', [$a, false], [$r['base'] ?? null, isset($r['full'])]);
+    $w->same('usb write: whole files', $s);
+    // two copies of the VM, every state of the share - until there are three
+    $n[3] = $w->night('', [], USB_WRITE_VM_ALL);
+    same('usb write: the third night - the VM keeps its two newest copies without a word of the user\'s, the share its days', [[$b, $n[3]['state']], 3], [$w->unit('VMs/win')['states'], count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $j = $w->json('states.json');
+    $v = array_column($j['units'] ?? [], null, 'dir')['VMs/win'] ?? [];
+    same('usb write: ... states.json has it: how many copies, each with what it takes', [2, '60 0 0', [true, true], true], [$j['keep_vms'] ?? null, $j['keep'] ?? null, array_column($v['states'] ?? [], 'full'), min(array_column($v['states'] ?? [['room' => 0]], 'room')) >= 12000000], json_encode($v));
+    $w->target(['keep' => '1 0 0', 'keep_vms' => '4']);
+    $w->night('', [], USB_WRITE_VM_ALL);
+    $w->night('', [], USB_WRITE_VM_ALL);
+    same('usb write: one day of shares, four copies of VMs: each has its own number', [4, 2], [count($w->unit('VMs/win')['states']), count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $w->close('usb write: whole files');
+}
+
+/** One copy of each VM: the older one goes only once the new one is complete, and not when the new one does not come about */
+function testUsbWriteVmOne(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: one copy of a VM - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('vmone', 400, ['keep' => '60 0 0', 'keep_vms' => '1'], USB_WRITE_VM);
+    $w->src('mkdir -p backup/vms/win; echo "{\"disks\": []}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir win; head -c 3000000 /dev/urandom >win/vdisk1.img', 'maple/domains');
+    $w->src('echo p >p');
+    // what complete states there are the moment the VM is copied, and when a state is put away
+    $spy = 'eval "$(declare -f files_pass | sed "1s/files_pass/_fp/")"; files_pass() { [[ "$FU_KIND" != vm ]] || echo "copying beside: $(cd "$FU_PATH" && echo [0-9]*)"; _fp; };'
+         . ' eval "$(declare -f files_drop | sed "1s/files_drop/_fd/")"; files_drop() { [[ "$1" != VMs/* ]] || echo "dropped $2, there: $(cd "$FL_ROOT/$1" && echo [0-9]*)"; _fd "$@"; };';
+    $said = fn (array $r, string $re) => preg_match_all($re, $r['out'], $m) ? $m[1] : [];
+    $st = [];
+    for ($i = 1; $i <= 4; $i++) {
+        $w->src('printf ' . $i . ' | dd of=win/vdisk1.img bs=1 seek=1000 conv=notrunc status=none', 'maple/domains');
+        $r = $w->night($spy, [], USB_WRITE_VM_ALL);
+        $st[$i] = $r['state'];
+        $beside = $said($r, '/^copying beside: (.*)$/m');
+        $drops = $said($r, '/^(dropped .*)$/m');
+        same("usb write: one copy of a VM, night $i: while it is copied the last complete one is there; the one before that goes when the disk was let go cleanly after it, never for the copy to come",
+            ['ok', [$i === 1 ? '[0-9]*' : $st[$i - 1]], $i < 3 ? [] : ["dropped {$st[$i - 2]}, there: {$st[$i - 2]} {$st[$i - 1]}"]], [$r['result'], $beside, $drops], $w->log);
+    }
+    // the new one does not come about, three nights long: the last complete one stays
+    $s = $w->sums('VMs');
+    for ($i = 1; $i <= 3; $i++) {
+        $r = $w->night('rsync() { command rsync "$@" || return; [[ "$1" == -aAXn || "$*" != *VMs/win* ]] || { echo "rsync: something new" >&2; return 5; }; }', [], USB_WRITE_VM_ALL);
+    }
+    same('usb write: ... no new copy in three nights: the last complete one stays', [true, [$st[4]], 'warnings'], [count($s) === 2, array_slice($w->unit('VMs/win')['states'], -1), $r['result']], $w->log);
+    $w->same('usb write: ... one copy', $s, ["VMs/win/{$st[3]}"]);
+    $w->close('usb write: one copy of a VM');
+}
+
+/** Cut off in the middle of a file: what was finished stays, the half one never has its name and begins again; a finished one damaged by the cut is found */
+function testUsbWriteCutFile(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: cut off in a file - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('cutfile', 600, ['keep' => '60 0 0', 'keep_vms' => '20'], USB_WRITE_VM);
+    $w->src('mkdir -p backup/vms/win; echo "{\"disks\": []}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir win', 'maple/domains');
+    $w->src('echo p >p');
+    $cut = fn (string $how, string $only, string $mid) => 'rsync() { if [[ "$1" == -aAXn || "$1" == -n || "$*" != *"' . $only . '/.uso/neu/" ]]; then command rsync "$@"; return; fi; local to="${@: -1}" i; command rsync --bwlimit=4000 "$@" & '
+        . 'for ((i = 0; i < 200; i++)); do sleep 0.1; [[ -z "$(find "${to%neu/}weg-teil" -type f -name ".?-second*" -size +4000k 2>/dev/null)$(find "${to%neu/}weg-teil" -type f -name "*second*" -size +4000k 2>/dev/null)" ]] || break; done; ' . $mid . ' boom ' . $how . '; }';
+    foreach (['kill', 'power'] as $how) {
+        foreach (['VMs/win' => 'domains/win/', 'Shares/Fotos' => ''] as $unit => $in) {
+            $w->src("head -c 5000000 /dev/urandom >win/a-first.img; head -c 30000000 /dev/urandom >win/b-second.img", 'maple/domains');
+            $w->src('head -c 5000000 /dev/urandom >a-first; head -c 30000000 /dev/urandom >b-second');
+            $s = $w->sums();
+            $had = count($w->unit($unit)['states']);
+            $ext = $in === '' ? '' : '.img';
+            // (a power cut loses what was not synced: a checkpoint after the first file)
+            $r = $w->night($cut($how, $unit, $how === 'power' ? 'sleep 3;' : ''), ['UB_FILES_CHECKPOINT' => 1], USB_WRITE_VM_ALL);
+            // the disk as it is after the cut
+            $look = trim($w->disk("cd 'Test/$unit/.uso'; stat -c '%s %i' neu/{$in}a-first$ext; [ -e neu/{$in}b-second$ext ] && { cmp -s neu/{$in}b-second$ext {$w->t}/src/maple/" . ($in ?: 'Fotos/') . "b-second$ext && echo whole || stat -c %s neu/{$in}b-second$ext; } || echo none; ls -A weg-teil | wc -l"));
+            [$first, $second, $half] = explode("\n", $look) + ['', '', ''];
+            $old = $in === '' && $had > 0 ? '30000000' : 'none';
+            check("usb write: $unit cut off in a file ($how): the engine ended there; the first file is whole, the second not there under its name - or as the state before has it -, its half lies apart",
+                !str_contains($r['out'], 'result=') && str_starts_with($first, '5000000 ') && $second === $old && (int) $half === 1, $look . $w->log);
+            $w->same("usb write: ... $unit ($how)", $s);
+            $r = $w->night('', [], USB_WRITE_VM_ALL);
+            $src = $in === '' ? $w->diff("$unit/{$r['state']}", 'maple/Fotos') : trim($w->disk("cd '{$w->t}/src/maple/domains/win'; for f in *; do cmp \"\$f\" \"{$w->t}/look/Test/VMs/win/{$r['state']}/domains/win/\$f\"; done"));
+            $u = $w->unit($unit);
+            same("usb write: ... the next night goes on: the finished file stays the same one, the half one is copied from its start, nothing is left behind", ['ok', true, explode(' ', $first)[1] ?? '', '', $had + 1, []],
+                [$r['result'], str_contains($r['out'], 'goes on where'), trim($w->disk("stat -c %i 'Test/$unit/{$r['state']}/{$in}a-first$ext'")), $src, count($u['states']), $u['rest']], $w->log);
+        }
+    }
+    // a finished file that the cut damaged: right size, right time, other bytes
+    $w->src('head -c 5000000 /dev/urandom >win/a-first.img; head -c 30000000 /dev/urandom >win/b-second.img', 'maple/domains');
+    $bad = 'command dd if=/dev/zero of="${to}domains/win/a-first.img" bs=4096 count=9 seek=50 conv=notrunc status=none; command touch -r "$T/src/maple/domains/win/a-first.img" "${to}domains/win/a-first.img";';
+    $w->night($cut('kill', 'VMs/win', $bad), [], USB_WRITE_VM_ALL);
+    $r = $w->night('', [], USB_WRITE_VM_ALL);
+    same('usb write: a finished file of the VM the cut damaged (its size and time are right): found, copied anew', ['ok', ''],
+        [$r['result'], trim($w->disk("cmp {$w->t}/src/maple/domains/win/a-first.img Test/VMs/win/{$r['state']}/domains/win/a-first.img"))], $w->log);
+    // cut off again and again: a VM's copy goes on however often, its finished file is never thrown away
+    $w->src('head -c 5000000 /dev/urandom >win/a-first.img; head -c 30000000 /dev/urandom >win/b-second.img', 'maple/domains');
+    $ino = [];
+    for ($i = 0; $i < 5; $i++) {
+        $w->night($cut('kill', 'VMs/win', ''), [], USB_WRITE_VM_ALL);
+        $ino[] = trim($w->disk('stat -c %i Test/VMs/win/.uso/neu/domains/win/a-first.img'));
+    }
+    $r = $w->night('', [], USB_WRITE_VM_ALL);
+    same('usb write: ... cut off five nights in a row: its finished file is copied once', [1, 'ok', $ino[0]], [count(array_unique($ino)), $r['result'], trim($w->disk("stat -c %i Test/VMs/win/{$r['state']}/domains/win/a-first.img"))], $w->log);
+    // an unfinished copy of the kind before: cloned from a state, so with its blocks - never gone on with
+    $w->night($cut('kill', 'VMs/win', ''), [], USB_WRITE_VM_ALL);
+    $last = array_slice($w->unit('VMs/win')['states'], -1)[0] ?? '';
+    $w->disk("cd Test/VMs/win/.uso && rm -rf neu weg-teil && cp -a --reflink=always ../$last neu && jq -c '.base = \"$last\"' neu.json >t && cat t >neu.json && rm t");
+    $r = $w->night('', [], USB_WRITE_VM_ALL);
+    same('usb write: an unfinished copy of a VM begun by an earlier version: dropped, the new state is a full copy', ['ok', true, 0, null],
+        [$r['result'], str_contains($r['out'], 'begun anew as a full copy'), usbWriteShared($w, "VMs/win/$last/domains/win/a-first.img", "VMs/win/{$r['state']}/domains/win/a-first.img"), $w->record('VMs/win', $r['state'])['base'] ?? null], $w->log);
+    $w->close('usb write: cut off in a file');
+}
+
+/** The room is looked at before a copy begins: a VM with all it takes, its holes not; a share with its changed files as a whole. Too little: no state goes for it */
+function testUsbWriteRoomFirst(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the room first - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('roomfirst', 400, ['keep' => '60 0 0'], USB_WRITE_VM);
+    $w->env = ['UB_FILES_ROOM' => 20000000];
+    $w->src('mkdir -p backup/vms/win; echo "{\"disks\": []}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
+    $w->src('mkdir win; truncate -s 2G win/vdisk1.img; head -c 110000000 /dev/urandom | dd of=win/vdisk1.img bs=1M seek=700 conv=notrunc iflag=fullblock status=none', 'maple/domains');
+    $w->src('echo 1 >p');
+    $spy = 'eval "$(declare -f files_pass | sed "1s/files_pass/_fp/")"; files_pass() { echo "writes $FU_PATH"; _fp; }';
+    $wrote = fn (array $r, string $unit): bool => (bool) preg_match('#^writes .*' . preg_quote($unit, '#') . '$#m', $r['out']);
+    $n = [];
+    foreach ([1, 2] as $i) {
+        $n[$i] = $w->night($spy, [], USB_WRITE_VM_ALL);
+    }
+    same('usb write: a VM of 2 GB with 110 MB in it on a disk of 400 MB: its holes don\'t count, two copies fit', ['ok', 'ok', 2], [$n[1]['result'], $n[2]['result'], count($w->unit('VMs/win')['states'])], $w->log);
+    $s = $w->sums();
+    $w->src('echo 2 >p');
+    $r = $w->night($spy, [], USB_WRITE_VM_ALL);
+    preg_match('/item target_files_no_room .*unit=VMs\/win need=(\d+) free=(\d+)/', $r['out'], $m);
+    same('usb write: the third copy does not fit beside the two: known before a byte of it is written, said with what it needs; no state goes for it, nothing half is left, the share is copied', ['warnings', ['target_files_no_room'], false, true, 2, [], ''],
+        [$r['result'], $r['codes'], $wrote($r, 'VMs/win'), (int) ($m[1] ?? 0) >= 110000000 && (int) ($m[1] ?? 0) < 112000000, count($w->unit('VMs/win')['states']), $w->unit('VMs/win')['rest'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    $w->same('usb write: ... too little room for a VM', $s);
+    $w->target(['keep' => '60 0 0', 'keep_vms' => '1']);
+    $r = $w->night($spy, [], USB_WRITE_VM_ALL);
+    same('usb write: ... one copy fewer, the user\'s word: the older one goes first, then it fits', ['ok', 2, true], [$r['result'], count($w->unit('VMs/win')['states']), $wrote($r, 'VMs/win')], $w->log);
+    $w->close('usb write: the room first, a VM');
+
+    $w = new UsbWrite('roomshare', 300, ['keep' => '60 0 0']);
+    $w->env = ['UB_FILES_ROOM' => 20000000];
+    $w->src('head -c 120000000 /dev/urandom >image; head -c 50000000 /dev/urandom >still');
+    $w->night($spy);
+    $s = $w->sums();
+    $w->src('printf X | dd of=image bs=1 seek=5000 conv=notrunc status=none');
+    $r = $w->night($spy);
+    preg_match('/item target_files_no_room .*unit=Shares\/Fotos need=(\d+)/', $r['out'], $m);
+    same('usb write: one byte of a 120 MB file of a share changed, 100 MB free: it is written as a whole, so it does not fit - known before', [['target_files_no_room'], '120000000', false, 1], [$r['codes'], $m[1] ?? '', $wrote($r, 'Shares/Fotos'), count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $w->same('usb write: ... too little room for a share', $s);
+    $w->close('usb write: the room first, a share');
+}
+
+/** Large files of a share that change every time are named, with how often in a row - and copied like everything else */
+function testUsbWriteBig(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: large files that change - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('bigfiles', 500, ['keep' => '60 0 0']);
+    $w->env = ['UB_FILES_BIG' => 2000000];
+    $w->src('mkdir db; head -c 3000000 /dev/urandom >"db/im age.img"; head -c 4000000 /dev/urandom >still; head -c 1000 /dev/urandom >small');
+    $big = fn () => array_map(fn ($x) => [$x['path'] ?? null, $x['size'] ?? null, $x['n'] ?? null], $w->json('states.json')['units'][0]['big'] ?? []);
+    $got = [];
+    for ($i = 1; $i <= 4; $i++) {
+        $r = $w->night();
+        $got[] = [$big(), str_contains($r['out'], 'large files that change every time')];
+        $w->src("printf '$i' | dd of='db/im age.img' bs=1 seek=1000 conv=notrunc status=none; echo $i >small; head -c 2500000 /dev/urandom >new$i");
+    }
+    $x = fn (int $n) => [['db/im age.img', 3000000, $n]];
+    same('usb write: a large file that changes every time is counted, one that is new or stays is not; named from the third time on', [[[], false], [$x(1), false], [$x(2), false], [$x(3), true]], $got, $w->log);
+    $w->night('rsync() { command rsync "$@"; [[ "$1" == -aAXn || "$1" == -n ]] || { sleep 1; boom kill; }; }');
+    $r = $w->night();
+    same('usb write: ... also when its copy was cut off and went on', [$x(4), 'ok', ''], [$big(), $r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    $w->night();
+    same('usb write: ... one night without a change: no longer named', [], $big(), $w->log);
+    $w->close('usb write: large files that change');
 }
 
 /** Cut off (concept 4.4): the engine killed, or the power gone, at every step of a unit and of a delete - each time the older states are as they were and the next night is right */
@@ -782,10 +1040,11 @@ function testUsbWriteFull(): void
     $s = $w->sums();
     check('usb write: full: three states of 40 MB and one of another unit are there', count($s) === 4, json_encode($s) . $w->log);
     $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Voll\"]\nmode = kopia\n");
-    // 150 MB new with 190 MB free: the loop ends it below 40 MB
+    // 220 MB new with 190 MB free, and nobody saw it before (files that grow while they are copied): the loop ends it below 40 MB
+    $blind = 'files_fits() { :; }; ';
     $w->src('head -c 220000000 /dev/urandom >big; echo 4 >n');
     $w->src('head -c 10000000 /dev/urandom >v', 'maple/Voll');
-    $r = $w->night('rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Fotos|maple|single');
+    $r = $w->night($blind . 'rsync() { command rsync --bwlimit=40000 "$@"; }', $env, 'Fotos|maple|single');
     $u = $w->unit('Shares/Fotos');
     same('usb write: the disk gets full while it copies - ended in time, the unit has no new state, its unfinished copy is deleted, the older states stay; the room is back, so the disk is not called full', ['failed', 'yes', 3, []],
         [$r['result'], $r['why'], count($u['states']), $u['rest']], $w->log);
@@ -795,19 +1054,19 @@ function testUsbWriteFull(): void
     // really full (no look in time): the writes themselves fail
     $again = fn () => @unlink("{$w->t}/data/state/target-a0000001/noroom.json");       // it did not fit the night before: not tried (testUsbWriteTooBig)
     $again();
-    $r = $w->night('rsync() { command rsync "$@"; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+    $r = $w->night($blind . 'rsync() { command rsync "$@"; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
     same('usb write: full to the last block - the same', ['failed', 'yes', 3, []], [$r['result'], $r['why'], count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
     $w->same('usb write: ... to the last block', $s);
-    check('usb write: ... it took the reserve to delete its unfinished copy', str_contains($r['out'], 'reserve kept for deleting is used') && trim($w->disk('ls -A | grep -c reserve')) === '0', $w->log);
+    check('usb write: ... the writes were refused; the half file went first, so deleting the rest needed no reserve', str_contains($w->log, 'No space left') && trim($w->disk('ls -A | grep -c reserve')) === '1', $w->log);
     // rsync's own «no space» is lost, as 3.5.2 does it on a fast disk (the small record beside the copy still finds room)
     $again();
-    $r = $w->night('rsync() { command rsync "$@" 2>/dev/null; local rc=$?; (( rc == 0 )) || { echo "rsync: [sender] write error: Broken pipe (32)" >&2; echo "rsync error: error in socket IO (code 10) at io.c(967) [sender=3.5.2]" >&2; rc=10; }; return $rc; }; _fl_checkpoint() { :; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+    $r = $w->night($blind . 'rsync() { command rsync "$@" 2>/dev/null; local rc=$?; (( rc == 0 )) || { echo "rsync: [sender] write error: Broken pipe (32)" >&2; echo "rsync error: error in socket IO (code 10) at io.c(967) [sender=3.5.2]" >&2; rc=10; }; return $rc; }; _fl_checkpoint() { :; }', ['UB_FILES_ROOM' => 0, 'UB_ARRAY_LOOK' => 60, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
     same('usb write: ... and rsync only says «Broken pipe»: it did not fit, nothing about a broken disk', ['failed', 'yes', ['target_files_no_room'], []], [$r['result'], $r['why'], $r['codes'], $w->unit('Shares/Fotos')['rest']], $w->log);
     $w->same('usb write: ... Broken pipe', $s);
     // no room for the record of a copy that stays; the same words from a sync are a lost write
     foreach (['cat: write error' => ['yes', ['target_files_no_room']], "sync: error syncing 'x'" => ['disk_error', ['target_files_incomplete', 'target_files_sync']]] as $says => $want) {
         $again();
-        $r = $w->night('rsync() { command rsync --max-size=1 "$@"; echo "rsync: something new" >&2; return 5; }; _fl_checkpoint() { echo "' . $says . ': No space left on device" >&2; return 1; }', ['UB_FILES_ROOM' => 0, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
+        $r = $w->night($blind . 'rsync() { command rsync --max-size=1 "$@"; echo "rsync: something new" >&2; return 5; }; _fl_checkpoint() { echo "' . $says . ': No space left on device" >&2; return 1; }', ['UB_FILES_ROOM' => 0, 'UB_TGT_MIN_FREE_PCT' => 1], 'Fotos|maple|single');
         $codes = $r['codes'];
         sort($codes);
         same("usb write: ... the copy's record can't be written ($says)", ['failed', ...$want], [$r['result'], $r['why'], $codes], $w->log);
@@ -1007,7 +1266,7 @@ function testUsbWriteMissed(): void
         check("usb write: missed files - not run here ($no)", true);
         return;
     }
-    $w = new UsbWrite('missed', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
+    $w = new UsbWrite('missed', 400, ['keep' => '60 0 0', 'keep_vms' => '60'], "[share \"Fotos\"]\nmode = kopia\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[app \"db\"]\nkopia = yes\nfolder = appdata/db\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
     $t = $w->t;
     $dm = 'usowrite' . getmypid();
     testsDmGuard($t, $dm);
@@ -2570,7 +2829,7 @@ function testUsbWriteTwoNames(): void
         return preg_match('/forget rc.*/', $w->night('', ['MODE' => 'forget', 'UNIT' => $unit, 'FOLDER' => '', 'STATES' => (string) $n], $all)['out'], $m) ? $m[0] : '?';
     };
     try {
-        $w = new UsbWrite('twonames', 500, ['keep' => '60 0 0'], $set(['Win_11' => 'domains/old'], ['my_db' => 'appdata/a']));
+        $w = new UsbWrite('twonames', 500, ['keep' => '60 0 0', 'keep_vms' => '60'], $set(['Win_11' => 'domains/old'], ['my_db' => 'appdata/a']));
         $w->src('mkdir old new; head -c 300000 /dev/urandom >old/vdisk1.img; head -c 200000 /dev/urandom >new/vdisk1.img', 'maple/domains');
         $w->src('mkdir a b; echo a >a/x; echo b >b/x', 'maple/appdata');
         $w->src('mkdir -p backup/vms/Win_11 backup/apps/my_db; echo "{}" >backup/vms/Win_11/manifest.json; echo "{}" >backup/apps/my_db/manifest.json', 'maple/UnraidSecretaryOffice');
@@ -2743,7 +3002,7 @@ function testUsbWriteVmLive(): void
         check("usb write: a VM read live - not run here ($no)", true);
         return;
     }
-    $w = new UsbWrite('vmlive', 400, ['keep' => '60 0 0'], "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
+    $w = new UsbWrite('vmlive', 400, ['keep' => '60 0 0', 'keep_vms' => '60'], "[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n[vm \"win\"]\nkopia = yes\nfolder = domains/win\n");
     $w->src('mkdir -p backup/vms/win; echo "{\"disks\": []}" >backup/vms/win/manifest.json', 'maple/UnraidSecretaryOffice');
     $w->src('mkdir win; head -c 5000000 /dev/urandom >win/vdisk1.img', 'maple/domains');
     $virsh = fn (string $first, string $then) => 'timeout() { if [[ "$*" == *" virsh domstate "* ]]; then if [[ -e $T/asked ]]; then echo "' . $then . '"; else : >$T/asked; echo "' . $first . '"; fi; else command timeout "$@"; fi; }; rm -f $T/asked;';
@@ -3110,8 +3369,8 @@ function testUsbWriteText(): void
     }
     same('usb text: never a global sync (an array disk asleep or dead would hang it), never a process by name, never a lazy unmount', [], $bad);
     preg_match_all('/^.*\brm -rf\b.*$/m', (string) $code, $m);
-    $rm = array_values(array_filter(array_map('trim', $m[0]), fn ($l) => !str_contains($l, '$FL_TMP') && !str_contains($l, '/tmp') && !str_contains($l, '"$D/weg-lk"')));
-    same('usb text: one deleter of folders (_fl_rm), one that takes a half-read file out of the copy being made (_fl_back), and the hardlinks\' own folder weg-lk', 2, count($rm), implode("\n", $rm));
+    $rm = array_values(array_filter(array_map('trim', $m[0]), fn ($l) => !str_contains($l, '$FL_TMP') && !str_contains($l, '/tmp') && !str_contains($l, '"$D/weg-lk"') && !str_contains($l, '-- "$1/weg-teil"')));
+    same('usb text: one deleter of folders (_fl_rm), one that takes a half-read file out of the copy being made (_fl_back), the hardlinks\' own folder weg-lk and the one of the file being written, weg-teil', 2, count($rm), implode("\n", $rm));
     check('usb text: rsync hides the ACLs\' second face on both sides', substr_count((string) $code, "'--filter=-xsr trusted.SGI_ACL_*'") === 2 && substr_count((string) $code, 'trusted.SGI_ACL_') === 2);
     check('usb text: backup.sh ends the writers before the disk is let go', (bool) preg_match('/files_stop\b/', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh')));
 }

@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.5 - 2026-12-17
+# unraid-backup - backup.sh                       Version 2.99.6 - 2026-12-17
+#   2.99.6 Unencrypted copies: every state of a VM is a full copy of its own, with a retention of its own (targets.ini `keep_vms`, 2 without);
+#        a file that changed is written anew as a whole, never into its older version (no --inplace any more). A copy cut off keeps its
+#        finished files. What a unit needs is looked at before it is copied; large files that change every time are named (`big`)
 #   2.99.5 The engine of several targets (2.99.4 below) with 1.99.16's 2.87.7 in it (the memory an interrupted partner transfer took)
 #   2.99.4 The engine of several targets (2.99.3 below) with 1.99.14's 2.87.6 in it: a Kopia snapshot whose upload broke off is no
 #        copy, for an extra target neither (kopia_one waits for its output's filter before it reads Kopia's last word)

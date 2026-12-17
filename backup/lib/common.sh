@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.5"
+UB_VERSION="2.99.6"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -7138,6 +7138,7 @@ asleep_nights() {
 #   fs_uuid    usb: the XFS partition's UUID, in either mode (2.92: an unencrypted disk is plain XFS too, no pool)
 #   folder     usb files: this server's folder on the disk - ONE name, fixed at formatting, the same in the marker
 #   disk_hint  a hint for the page, never identity       keep       files mode: retention "d w m" (none: UB_TGT_KEEP)
+#   keep_vms   files mode (2.99.6): so many full copies of each VM, the newest (none: UB_TGT_KEEP_VMS)
 #   path_host  folder: the folder on the server
 # Only targets_load reads it - never cfg_load/cfg_validate: an older engine (which refuses unknown sections) never sees
 # it and runs «main» as before. Other sections and unknown keys are left alone (a newer office may write more); a target
@@ -7146,9 +7147,10 @@ asleep_nights() {
 # Every Kopia call of an extra target carries its --config-file (KOPIA_CFG_ARGS, kopia_target_use): a call without it
 # would reach «main». Its state lives in state/target-<id>/ (kopia-*.json as «main»'s in state/, result.json, busy).
 UB_TARGETS_MAX=16
-UB_TARGET_KEYS="kind mode name created config repo fs_uuid folder disk_hint keep path_host"
+UB_TARGET_KEYS="kind mode name created config repo fs_uuid folder disk_hint keep keep_vms path_host"
 UB_TGT_FOLDER_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$'       # a server's folder on the disk: one name, no way out (agent: TARGET_FOLDER_RE)
 UB_TGT_KEEP="7 4 6"                                        # files mode, the retention without one of its own: days weeks months
+UB_TGT_KEEP_VMS=2                                          # ... and of a VM: its newest full copies (lib/files.sh: every one takes its whole room)
 declare -ga TGT_IDS=()          # the targets in targets.ini's order
 declare -gA TGT=()              # TGT[<id>|<key>] = value
 declare -gA TGT_PROBLEM=()      # <id> -> invalid | no_repo | duplicate: not whole, left out
@@ -7242,6 +7244,7 @@ target_validate() {
                        || { TGT_PROBLEM[$id]="invalid"; return 1; }
                    # a retention that can't be read is never guessed: nothing is pruned - and nothing written - by it
                    [[ -z "${TGT[$id|keep]:-}" || "${TGT[$id|keep]}" =~ ^[1-9][0-9]{0,2}(\ (0|[1-9][0-9]{0,2})){2}$ ]] \
+                       && [[ -z "${TGT[$id|keep_vms]:-}" || "${TGT[$id|keep_vms]}" =~ ^[1-9][0-9]{0,2}$ ]] \
                        || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
         folder:*)  [[ "${TGT[$id|path_host]:-}" =~ ^$UB_MNT/[^/] && "/${TGT[$id|path_host]}/" != */../* ]] \
                        || { TGT_PROBLEM[$id]="invalid"; return 1; } ;;
@@ -7800,7 +7803,7 @@ target_full_say() {
 # run only, between target_begin and target_end - the engine holds the target's busy lock). S3: nothing to do. A USB
 # disk: mounted, its marker read, room looked at (open); synced and unmounted, «may be unplugged» (close)
 target_storage_open() {
-    local id="$1" name="${TGT[$1|name]:-$1}" mp dev src rc
+    local id="$1" name="${TGT[$1|name]:-$1}" mp dev src rc more=""
     target_usb "$id" || return 0
     mp="$(target_mount_point "$id")"
     dev="$(target_usb_dev "$id")" || { TGT_OK[$id]="absent"; return 1; }
@@ -7833,7 +7836,10 @@ target_storage_open() {
     # read/write from the start, also before the marker is read: a mount made read-only and remounted read/write stays
     # read-only inside the Kopia container - a remount does not reach a slave mount (seen on Unraid 7.4.0, 2026-12-06:
     # every blob write «read-only file system»). The office itself writes nothing before the marker is checked.
-    ub_left_run "$UB_TGT_MOUNT_TIMEOUT" "${LOG_FILE:-/dev/null}" mount -t xfs -o "$UB_TGT_MOUNT_OPTS" "$dev" "$mp"; rc=$?
+    # plain files: XFS takes room ahead for a file that grows, and at every hole of a sparse one it stays taken for good (a VM disk with 45 MB in
+    # fifteen places took 62 MB, with this 47). No safety option: target_mount_safe does not ask for it
+    ! target_files "$id" || more=",allocsize=64k"
+    ub_left_run "$UB_TGT_MOUNT_TIMEOUT" "${LOG_FILE:-/dev/null}" mount -t xfs -o "$UB_TGT_MOUNT_OPTS$more" "$dev" "$mp"; rc=$?
     target_left "$rc"
     if (( rc != 0 )); then
         # the folder goes: a mount that was left behind and wakes up later finds no place to land (its path is dead)

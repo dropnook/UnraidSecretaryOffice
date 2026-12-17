@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.5 - 2026-12-17
+# unraid-backup - setup.sh                        Version 2.99.6 - 2026-12-17
+#   2.99.6 No change here (unencrypted copies: lib/files.sh, lib/common.sh)
 #   2.99.5 The setup of several targets (2.99.4 below) with 1.99.16's 2.87.7 in it
 #   2.99.4 The setup of several targets (2.99.3 below) with 1.99.14's 2.87.6 in it
 #   2.99.3 No change here (unencrypted copies: lib/files.sh)

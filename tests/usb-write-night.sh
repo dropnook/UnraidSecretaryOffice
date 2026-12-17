@@ -60,6 +60,8 @@ leave() { CLEANUP_DONE=yes; files_stop; targets_finish aborted; echo "result=${T
 trap leave EXIT
 trap 'exit 143' TERM
 [[ ! -s "$T/pre.sh" ]] || source "$T/pre.sh"
+# a test's rsync is the one that copies (and the second look, -n): the looks at what would be copied (files_size_from, -aAXn) are never its fault
+if declare -F rsync >/dev/null; then eval "$(declare -f rsync | sed '1s/^rsync/_test_rsync/')"; rsync() { if [[ "$1" == -aAXn ]]; then command rsync "$@"; else _test_rsync "$@"; fi; }; fi
 if [[ "${MODE:-step}" == "forget" ]]; then
     target_forget "$ID" "$UNIT" "${FOLDER:-}" "${STATES:-}"; echo "forget rc=$? why=$FG_WHY n=$FG_N left=$FG_LEFT"
 elif [[ "${MODE:-step}" == "meant" ]]; then
