@@ -3003,6 +3003,9 @@ function testJackLive(): void
     same('live look: the Plex owner\'s own playback is one of his people\'s — by their plex.tv id, which the fetch gets too', [1, '4711'], $owner($tvAsk, 2840));
     same('live look: … plex.tv asked once a day, not at every look', [1, '4711'], $owner([], 2900));
     check('live look: … kept in RAM without the key', !str_contains((string) file_get_contents("$t/ram/jack-plex-owner.json"), 'k2'));
+    // as a real server that isn't signed in at plex.tv answers (1.43, 2026-12-17): `User` empty, the player names the account
+    $bare = jackLiveSessions('plex', ['Metadata' => [['User' => [], 'Player' => ['state' => 'playing', 'userID' => 1]] + $plexO]]);
+    same('live sessions: Plex without plex.tv — the account its player names', ['1', ''], [$bare[0]['user_id'] ?? null, $bare[0]['user'] ?? null]);
     @unlink("$t/ram/jack-plex-owner.json");
     same('live look: … plex.tv silent and never asked before — nobody is taken for the owner, nothing kept', [[0, null], false],
         [$owner([['https://plex.tv/api/v2/user', 'k2', 401], ['http://plex/', 'k2', ['MediaContainer' => ['myPlexSigninState' => 'ok']]]], 2960), is_file("$t/ram/jack-plex-owner.json")]);

@@ -133,7 +133,7 @@ function jackLiveSessions(string $type, mixed $raw): array
             $path = is_string($part['file'] ?? null) ? $part['file'] : '';
             $player = (array) ($m['Player'] ?? []);
             $show = jackLiveText($m['grandparentTitle'] ?? '', 120);
-            $out[] = ['id' => jackLiveText($m['Session']['id'] ?? ($m['sessionKey'] ?? ''), 64), 'user_id' => jackLiveText($m['User']['id'] ?? '', 64),
+            $out[] = ['id' => jackLiveText($m['Session']['id'] ?? ($m['sessionKey'] ?? ''), 64), 'user_id' => jackLiveText($m['User']['id'] ?? ($player['userID'] ?? ''), 64),      // a server not signed in at plex.tv: `User` is empty
                 'user' => jackLiveText($m['User']['title'] ?? ''), 'item' => jackLiveText($m['ratingKey'] ?? '', 64),
                 'title' => ($show !== '' ? "$show – " : '') . jackLiveText($m['title'] ?? '', 120), 'path' => $path,
                 'paused' => ($player['state'] ?? '') === 'paused',
