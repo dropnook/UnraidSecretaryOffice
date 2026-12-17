@@ -968,10 +968,11 @@ function testUsbWriteStops(): void
     // only the engine is killed: its rsync goes on writing. The next run ends that one first and says so - two never write in one copy
     $w->src('for i in $(seq 1 40); do head -c 300000 /dev/urandom >a/$i; done');
     $s = $w->sums();
-    $w->night(str_replace('WHEN', '( sleep 3; kill -9 "$ENGINE" ) 7>&- &', $slow));
+    // (12 MB at 300 KB/s: at 3000 its rsync was done a second after the kill, on a busy server before the next run came to end it)
+    $w->night(str_replace(['WHEN', 'bwlimit=3000'], ['( sleep 3; kill -9 "$ENGINE" ) 7>&- &', 'bwlimit=300'], $slow));
     $lock = "{$w->t}/data/state/target-a0000001/writer";
     $held = trim((string) shell_exec('flock -n ' . shellQuote($lock) . ' echo free || echo held'));
-    $ps = fn () => trim((string) shell_exec('pgrep -f -- ' . shellQuote("[b]wlimit=3000.*{$w->t}/")));
+    $ps = fn () => trim((string) shell_exec('pgrep -f -- ' . shellQuote("[b]wlimit=300 .*{$w->t}/")));
     $was = $ps();
     same('usb write: the engine killed outright - its rsync lives on and holds the writers\' lock', ['held', true], [$held, $was !== '']);
     // what the array stop's hook does then: it never takes the disk away from under it
