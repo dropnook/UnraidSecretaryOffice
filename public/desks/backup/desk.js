@@ -8483,8 +8483,8 @@ const VM_COPIES = 2;                  // full copies of each VM when nobody chos
 
 /** A VM's disks as they lie here, in bytes, null when the setup's plan doesn't have it */
 const vmBytes = (name) => { const x = (setup.model ? setup.model.vms : []).find((v) => v.name === name); return x && x.v && x.v.bytes > 0 ? x.v.bytes : null; };
-/** What n full copies of these VMs take on a disk at the fullest moment: the older copy goes once the new one is complete and the disk was let go cleanly - with one copy at the next backup only, so each VM has two */
-const vmsNeed = (n, sum, largest) => n * sum + (n === 1 ? sum : largest);
+/** What n full copies of these VMs take on a disk at the fullest moment: one VM at a time, its oldest copy goes once its new one is complete */
+const vmsNeed = (n, sum, largest) => n * sum + largest;
 
 /**
  * What one copy of every VM of an unencrypted disk takes: {sum, largest, lies, rough, unknown} - as the engine measured it there, for

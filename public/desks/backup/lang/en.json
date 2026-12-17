@@ -2679,7 +2679,7 @@
   "targets.keep_weeks": "weeks",
   "targets.keep_months": "months",
   "targets.keep_vms": "full copies of each VM",
-  "targets.vms_need": {"one": "{n} full copy of each VM takes about {need}: once the new one is complete, the old one stays until the next backup, so there are two. On the disk there is {has} for it.", "other": "{n} full copies of each VM take about {need}, with room for the new copy: the oldest goes only once the new one is complete. On the disk there is {has} for it."},
+  "targets.vms_need": {"one": "{n} full copy of each VM takes about {need}, with room for the new copy: the old one goes only once the new one is complete. On the disk there is {has} for it.", "other": "{n} full copies of each VM take about {need}, with room for the new copy: the oldest goes only once the new one is complete. On the disk there is {has} for it."},
   "targets.vms_short": "That is not enough, about {miss} are missing. A VM that finds no room gets no new state; nothing is deleted to make room.",
   "targets.vms_rough": "Estimated from the size of the VM disks; after the next copy the office knows it exactly.",
   "targets.vms_unknown": {"one": "{n} VM of unknown size is not counted.", "other": "{n} VMs of unknown size are not counted."},

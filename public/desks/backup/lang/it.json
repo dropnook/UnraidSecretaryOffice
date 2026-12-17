@@ -2685,7 +2685,7 @@
   "targets.keep_weeks": "settimane",
   "targets.keep_months": "mesi",
   "targets.keep_vms": "copie complete di ogni VM",
-  "targets.vms_need": {"one": "{n} copia completa di ogni VM occupa circa {need}: quando la nuova è completa, la vecchia resta fino al prossimo backup, quindi ce ne sono due. Sul disco ci sono {has} per questo.", "other": "{n} copie complete di ogni VM occupano circa {need}, con lo spazio per la copia nuova: la più vecchia se ne va solo quando la nuova è completa. Sul disco ci sono {has} per questo."},
+  "targets.vms_need": {"one": "{n} copia completa di ogni VM occupa circa {need}, con lo spazio per la copia nuova: la vecchia se ne va solo quando la nuova è completa. Sul disco ci sono {has} per questo.", "other": "{n} copie complete di ogni VM occupano circa {need}, con lo spazio per la copia nuova: la più vecchia se ne va solo quando la nuova è completa. Sul disco ci sono {has} per questo."},
   "targets.vms_short": "Non basta, mancano circa {miss}. Una VM che non trova spazio non riceve un nuovo stato; per farle posto non viene cancellato nulla.",
   "targets.vms_rough": "Stimato in base alla dimensione dei dischi delle VM; dopo la prossima copia la segreteria lo sa con più precisione.",
   "targets.vms_unknown": {"one": "{n} VM di dimensione sconosciuta non è contata.", "other": "{n} VM di dimensione sconosciuta non sono contate."},

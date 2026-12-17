@@ -2679,7 +2679,7 @@
   "targets.keep_weeks": "Wochen",
   "targets.keep_months": "Monate",
   "targets.keep_vms": "Vollkopien jeder VM",
-  "targets.vms_need": {"one": "{n} Vollkopie jeder VM braucht etwa {need}: Ist die neue fertig, bleibt die alte noch bis zum nächsten Backup, es liegen also zwei da. Auf der Disk sind dafür {has} da.", "other": "{n} Vollkopien jeder VM brauchen etwa {need}, mit Platz für die neue Kopie: Die älteste geht erst, wenn die neue fertig ist. Auf der Disk sind dafür {has} da."},
+  "targets.vms_need": {"one": "{n} Vollkopie jeder VM braucht etwa {need}, mit Platz für die neue Kopie: Die alte geht erst, wenn die neue fertig ist. Auf der Disk sind dafür {has} da.", "other": "{n} Vollkopien jeder VM brauchen etwa {need}, mit Platz für die neue Kopie: Die älteste geht erst, wenn die neue fertig ist. Auf der Disk sind dafür {has} da."},
   "targets.vms_short": "Das reicht nicht, es fehlen etwa {miss}. Eine VM, die keinen Platz findet, bekommt keinen neuen Stand; gelöscht wird dafür nichts.",
   "targets.vms_rough": "Geschätzt nach der Grösse der VM-Disks; nach der nächsten Kopie weiss es das Sekretariat genauer.",
   "targets.vms_unknown": {"one": "{n} VM mit unbekannter Grösse ist nicht eingerechnet.", "other": "{n} VMs mit unbekannter Grösse sind nicht eingerechnet."},

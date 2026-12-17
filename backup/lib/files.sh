@@ -701,7 +701,9 @@ _fl_scan() {
 #              stays. Of a VM (2.99.6) the newest n full copies; its states of the old kind (full not true) run out as the days, weeks and
 #              months would have it with the states made since, also those that are gone already - counted by themselves they would
 #              stay for ever beside two full copies. Never the newest; and while that one is in doubt (or of this very run: the session isn't over), never the
-#              one before it that isn't
+#              one before it that isn't. A VM's full copy of this very run is the exception (2.99.6): it was committed after a `sync -f` that went
+#              well, and what the user set is the number of copies he means to have - so the copies beyond it go right after it, not in the
+#              next run (between runs exactly keep_vms, while one is written one more)
 # shellcheck disable=SC2016   # jq's
 UB_FILES_JUDGE='
 def whole: type == "number" and . >= 0 and . < 1e15 and . == floor;
@@ -756,7 +758,7 @@ def keep_vm($d; $w; $m; $n):
    | def stay: if ($dir | kind_of) == "vm" then keep_vm($d; $w; $m; $n) else keep($d; $w; $m) end;
      ([$all[] | select($first != null and .seq >= $first and .seq < $last)] | stay) as $k1
    | ([$all[] | select($first == null or .seq >= $last)] | stay) as $k2
-   | (reduce $all[] as $s ({on: true, k: []}; if .on then .k += [$s.state] | .on = ($s.doubt or $s.run == $run) else . end) | .k) as $safe
+   | (reduce $all[] as $s ({on: true, k: []}; if .on then .k += [$s.state] | .on = ($s.doubt or ($s.run == $run and ($s.full != true))) else . end) | .k) as $safe
    | ($all | map(. + {drop: ((.frozen or (.open and (.seq == $first or .seq == $last)) or (.state as $x | any(($k1 + $k2 + $safe)[]; . == $x))) | not)})) as $all
    | {dir: $dir, kind: ($dir | kind_of), name: ($all[0].unit.name // null), place: ($all[0].unit.place // false), confirmed: $conf,
       newest: ($all[0].state // null), good: (if $last == null then null else ([$all[] | select(.seq < $last)][0].state // null) end),

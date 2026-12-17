@@ -3058,14 +3058,14 @@ async function usbFilesSetup(browser) {
       if (!/More than half is missing in share photos/i.test(text) || !/is no longer backed up\. 9 states/.test(text) || /Kopia|repository/i.test(text.replace('For many states of a VM take a Kopia target.', ''))) fail(`${at}: the row's lines (${text.slice(0, 600)})`);
       res.tested++;
       if (!/The file catalogue\/library database\.img in share photos .* changed in each of the last 5 backups/.test(text) || !/2 full copies of each VM take about 745 GB, .* there is 931 GB for it/.test(text) || /not enough/.test(text) || !/every state here is a full copy/.test(text)) fail(`${at}: full copies of VMs, large files that change (${text.slice(0, 1500)})`);
-      // more copies than the disk has room for: said while it is typed; one: that there are two for a while; none: not taken
+      // more copies than the disk has room for: said while it is typed; one: room for the new one beside it; none: not taken
       const typed = {};
       for (const n of ['5', '1', '0']) {
         await page.fill('#sso-desk .bk-target-keep input >> nth=3', n);
         typed[n] = await page.evaluate(() => ({ text: document.querySelector('#sso-desk .bk-target-room').innerText, off: [...document.querySelectorAll('#sso-desk .bk-target-keep button')].some((b) => b.disabled), wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
       }
       res.tested++;
-      if (!/5 full copies .* about 1\.5 TB[\s\S]*not enough, about 652 GB are missing/.test(typed[5].text) || !/1 full copy of each VM takes about 559 GB.*so there are two/.test(typed[1].text) || /not enough/.test(typed[1].text) || typed[5].off || !typed[0].off || typed[5].wide) fail(`${at}: the room for so many copies (${JSON.stringify(typed)})`);
+      if (!/5 full copies .* about 1\.5 TB[\s\S]*not enough, about 652 GB are missing/.test(typed[5].text) || !/1 full copy of each VM takes about 466 GB, with room for the new copy: the old one goes only once/.test(typed[1].text) || /not enough/.test(typed[1].text) || typed[5].off || !typed[0].off || typed[5].wide) fail(`${at}: the room for so many copies (${JSON.stringify(typed)})`);
       await page.fill('#sso-desk .bk-target-keep input >> nth=3', '2');
       // the retention: no «Save» before a change; what is typed goes out
       const save0 = await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk .bk-target-keep button')].find((x) => x.textContent === 'Save'); return !!b && b.getClientRects().length > 0 && !b.disabled; });

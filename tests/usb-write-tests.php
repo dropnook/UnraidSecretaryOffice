@@ -487,8 +487,8 @@ function testUsbWriteJudge(): void
     $vm = fn (string $st, int $seq, bool $full = true, array $more = []) => $rec($st, $seq, $more + ['unit' => ['kind' => 'vm', 'name' => 'x', 'place' => false]] + ($full ? ['full' => true, 'room' => 5] : []));
     $night = fn (int $i) => date('Y-m-d_Hi', (int) strtotime("2026-01-01 03:00 +$i day"));
     $ten = array_map(fn ($i) => $vm($night($i), $i), range(1, 10));
-    same('usb judge: full copies of a VM - the newest two, five, one; of this very run: the one before it as well, with one copy too',
-        [[10, 9], [10, 9, 8, 7, 6], [10], [10, 9], [10, 9]],
+    same('usb judge: full copies of a VM - the newest two, five, one; of this very run too (committed after a sync that went well: the older go right then)',
+        [[10, 9], [10, 9, 8, 7, 6], [10], [10], [10, 9]],
         array_map(fn ($x) => array_column(array_filter($x['states'], fn ($y) => !$y['drop']), 'seq'), [$judge($ten, '7 4 6', ['dir' => 'VMs/x']), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 5]),
             $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 1]), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'n' => 1, 'run' => 'r10']), $judge($ten, '7 4 6', ['dir' => 'VMs/x', 'run' => 'r10'])]));
     $ten[7]['suspect'] = ['why' => ['bytes']];
@@ -687,7 +687,7 @@ function testUsbWriteWhole(): void
     $w->close('usb write: whole files');
 }
 
-/** One copy of each VM: the older one goes only once the new one is complete, and not when the new one does not come about */
+/** One copy of each VM: the older one goes right after the new one is complete, and not when the new one does not come about; two: after each run two */
 function testUsbWriteVmOne(): void
 {
     if (($no = usbWriteNeeds()) !== '') {
@@ -709,16 +709,30 @@ function testUsbWriteVmOne(): void
         $st[$i] = $r['state'];
         $beside = $said($r, '/^copying beside: (.*)$/m');
         $drops = $said($r, '/^(dropped .*)$/m');
-        same("usb write: one copy of a VM, night $i: while it is copied the last complete one is there; the one before that goes when the disk was let go cleanly after it, never for the copy to come",
-            ['ok', [$i === 1 ? '[0-9]*' : $st[$i - 1]], $i < 3 ? [] : ["dropped {$st[$i - 2]}, there: {$st[$i - 2]} {$st[$i - 1]}"]], [$r['result'], $beside, $drops], $w->log);
+        same("usb write: one copy of a VM, night $i: while it is copied the last complete one is there; it goes right after the new one is complete, never for the copy to come; after the run exactly one",
+            ['ok', [$i === 1 ? '[0-9]*' : $st[$i - 1]], $i < 2 ? [] : ["dropped {$st[$i - 1]}, there: {$st[$i - 1]} {$st[$i]}"], [$st[$i]]],
+            [$r['result'], $beside, $drops, $w->unit('VMs/win')['states']], $w->log);
     }
     // the new one does not come about, three nights long: the last complete one stays
     $s = $w->sums('VMs');
     for ($i = 1; $i <= 3; $i++) {
         $r = $w->night('rsync() { command rsync "$@" || return; [[ "$1" == -aAXn || "$*" != *VMs/win* ]] || { echo "rsync: something new" >&2; return 5; }; }', [], USB_WRITE_VM_ALL);
     }
-    same('usb write: ... no new copy in three nights: the last complete one stays', [true, [$st[4]], 'warnings'], [count($s) === 2, array_slice($w->unit('VMs/win')['states'], -1), $r['result']], $w->log);
-    $w->same('usb write: ... one copy', $s, ["VMs/win/{$st[3]}"]);
+    same('usb write: ... no new copy in three nights: the last complete one stays, alone', [true, [$st[4]], 'warnings'], [count($s) === 1, $w->unit('VMs/win')['states'], $r['result']], $w->log);
+    $w->same('usb write: ... one copy', $s);
+    // two copies (the default): after each run exactly two, while one is written three
+    $w->target(['keep' => '60 0 0', 'keep_vms' => '2']);
+    for ($i = 5; $i <= 7; $i++) {
+        $w->src('printf ' . $i . ' | dd of=win/vdisk1.img bs=1 seek=1000 conv=notrunc status=none', 'maple/domains');
+        $r = $w->night($spy, [], USB_WRITE_VM_ALL);
+        $st[$i] = $r['state'];
+        $beside = $said($r, '/^copying beside: (.*)$/m');
+        $drops = $said($r, '/^(dropped .*)$/m');
+        $before = $i === 5 ? [$st[4]] : [$st[$i - 2], $st[$i - 1]];
+        same("usb write: two copies of a VM, night $i: the two complete ones are there while it is copied, after the run exactly two",
+            ['ok', [implode(' ', $before)], $i === 5 ? [] : ["dropped {$st[$i - 2]}, there: {$st[$i - 2]} {$st[$i - 1]} {$st[$i]}"], [$st[$i - 1], $st[$i]]],
+            [$r['result'], $beside, $drops, $w->unit('VMs/win')['states']], $w->log);
+    }
     $w->close('usb write: one copy of a VM');
 }
 
@@ -812,7 +826,7 @@ function testUsbWriteRoomFirst(): void
     $w->same('usb write: ... too little room for a VM', $s);
     $w->target(['keep' => '60 0 0', 'keep_vms' => '1']);
     $r = $w->night($spy, [], USB_WRITE_VM_ALL);
-    same('usb write: ... one copy fewer, the user\'s word: the older one goes first, then it fits', ['ok', 2, true], [$r['result'], count($w->unit('VMs/win')['states']), $wrote($r, 'VMs/win')], $w->log);
+    same('usb write: ... one copy fewer, the user\'s word: the older one goes first, then it fits; the one before goes once the new one is complete', ['ok', 1, true], [$r['result'], count($w->unit('VMs/win')['states']), $wrote($r, 'VMs/win')], $w->log);
     $w->close('usb write: the room first, a VM');
 
     $w = new UsbWrite('roomshare', 300, ['keep' => '60 0 0']);

@@ -141,8 +141,8 @@ complete in itself. *Targets* shows how many there are and how many are kept. An
   states don't replace a second disk. A large file that changes every time (a disk image, a catalogue) is named there, because
   every state holds it whole. The office never leaves it out on its own.
 - *VMs* have a number of their own: so many full copies of each, 2 unless you change it. Every state is a full copy, even
-  when the VM didn't change, so no state depends on another. The new copy is completed first, then the oldest goes; with 1
-  copy the old one stays until the next backup, so there are two. Beside the number stands what that takes and what the disk has. For many states of a VM
+  when the VM didn't change, so no state depends on another. The new copy is completed first, then the oldest goes at once:
+  between two backups there are as many as you set, while one is written one more. Beside the number stands what that takes and what the disk has. For many states of a VM
   take a Kopia target.
 
 The office never deletes a state because the disk is full; it warns. Three things wait for you there:
