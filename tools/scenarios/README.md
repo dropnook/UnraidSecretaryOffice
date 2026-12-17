@@ -249,6 +249,7 @@ nothing: red. A silent unit says why: **package missing in the copy** (the old s
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
 Mr. Backupsy's page on the new server must say that
 the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
+From a USB disk the place comes into a folder of Mr. Restori's own, which no backup run touches: there the page must send to him (`backup.notice.other_server`).
 A MariaDB dump of a database that isn't there yet (`more`, which no template names) goes back like the others: Mr. Restori skips the safety
 dump and the dump creates it.
 The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the key of the text of

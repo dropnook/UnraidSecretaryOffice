@@ -296,15 +296,19 @@ console.log(`hand steps ${hand.length}${nameless.length ? ` (${nameless.length} 
 for (const h of hand) console.log(`  ${h[0] === '-' ? 'no text      ' : h[0].padEnd(13)} ${h[1]}${unseen.has(h) ? ' - BUT ON NO PAGE: nobody reads that text' : ''}`);
 for (const d of details) console.log(`also: ${d}`);
 for (const n of notes) console.log(`note: ${n}`);
-// Mr. Backupsy's page on the new server: whoever sets him up first may write over what was just fetched. Its words are the tree's own (texts.json)
+// Mr. Backupsy's page on the new server. Its words are the tree's own (texts.json). From the storage the place lies in his own share: whoever
+// sets him up first moves aside what was just fetched, so that is said, and above «Set up…». From a disk Mr. Restori keeps it in a folder of his
+// own (restore/…), which no backup run touches: there his page sends to Mr. Restori first, as on every server he was never set up on
 let pageRed = '';
 if (placeThere) {
   const p = flat(page('backup')); const w = (k) => texts.backup?.[k] ?? noVerdict(`the tree has no text backup.${k}: this test is older than its page`);
   const at = (t) => p.search(rx(flat(typeof t === 'string' ? t : t.other), false));
-  const [found, setup] = [at(w('pk.found_new')), at(w('notice.no_settings'))];
-  if (found < 0) pageRed = 'does not say that packages were found and come back first (backup.pk.found_new)';
+  const [found, setup] = [at(w(usb ? 'notice.other_server' : 'pk.found_new')), at(w('notice.no_settings'))];
+  if (usb) pageRed = found < 0 ? 'does not send to Mr. Restori for the backups of another server (backup.notice.other_server)' : '';
+  else if (found < 0) pageRed = 'does not say that packages were found and come back first (backup.pk.found_new)';
   else if (setup >= 0 && setup < found) pageRed = 'says «Set up…» before it says that the packages found come back first (backup.pk.found_new)';
-  console.log(pageRed ? `RED: Mr. Backupsy's page on the new server ${pageRed}` : "page: Mr. Backupsy's says that the packages found come back before he is set up (backup.pk.found_new)");
+  console.log(pageRed ? `RED: Mr. Backupsy's page on the new server ${pageRed}` : usb ? "page: Mr. Backupsy's sends to Mr. Restori for the backups of another server (backup.notice.other_server)"
+    : "page: Mr. Backupsy's says that the packages found come back before he is set up (backup.pk.found_new)");
 }
 const unnamed = (opt.unnamed ? opt.unnamed === 'red' : UNNAMED_HAND_STEP_IS_RED) ? nameless.length : 0;
 if (unnamed) console.log(`RED: ${unnamed} step(s) by hand that no text of ours names`);

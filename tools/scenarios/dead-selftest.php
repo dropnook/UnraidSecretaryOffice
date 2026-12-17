@@ -846,7 +846,7 @@ if ($want('set')) {
         [$e, $o] = $drive("disk_read $R/run after && disk_search $R/run"); $log .= "after $e\n$o"; ok(!str_contains((string) file_get_contents("$R/proc/mounts"), '/dev/sdx') && !glob("$R/mnt/addons/uso-dead-disk") && !isset($js("$R/docker.json")['cts']['uso-dead-look']), 'nothing holds the disk any more');
         if (isset($x['facts'])) { $put("$O/facts.tsv", $x['facts']((string) file_get_contents("$O/facts.tsv"))); } foreach ($x['out'] ?? [] as $a => $c) { $put("$O/$a", $c((string) file_get_contents("$O/$a"))); }
         $r = $js("$O/restore.json"); draw_pages($O, ($x['pages'] ?? []) + ['leg' => $leg, 'apps' => array_column($r['apps'], 'name'), 'vms' => array_column($r['vms'], 'name'), 'shares' => ['appdata' => 'kopia', 'domains' => 'snapshot', 'UnraidSecretaryOffice' => 'kopia'] + ($files ? ['uso-dead-share' => 'kopia'] : [])]);
-        $put("$O/page-backup.json", (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . backup_says('pk.found_new') . "\n" . backup_says('notice.no_settings')]]])); foreach ($x['undrawn'] ?? [] as $a) { unlink("$O/page-$a.json"); }
+        $put("$O/page-backup.json", (string) json_encode(['pages' => [['text' => str_repeat("The office\n", 30) . backup_says('notice.no_settings') . "\n" . backup_says($x['backup_says'] ?? 'notice.other_server')]]])); foreach ($x['undrawn'] ?? [] as $a) { unlink("$O/page-$a.json"); }
         $all = ''; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($O, FilesystemIterator::SKIP_DOTS)) as $q) { $all .= file_get_contents((string) $q); } ok(!str_contains($all, $secrets[0]), 'no secret is in what is kept');
         [$e, $o] = run_real(['node', __DIR__ . '/dead-compare.mjs', '--leg', $leg, '--claim', "$base/claim", '--offer', $O, '--want', 'app:uso-dead-db,vm:uso-vm-plain']);
         return [$e, $o, $log];
@@ -964,6 +964,7 @@ if ($want('set')) {
         'the password stands on the disk' => [['disk' => $add('kopia/note.txt', "x $secrets[0] x")], 1, 'should not be: the repository password, on the disk itself: in 1 file'],
         'the repository changed while it was read' => [['touch' => $add('kopia/q1/new.f')], 1, 'RED  it is not as it was: '],
         'the search of the repository is blind' => [['out' => ['repo-files.tsv' => $gone('~^/uso/\\.apps/uso-dead-nodump\\t.*\\n~m')]], 2, 'no name was seen in /uso/.apps/uso-dead-nodump'],
+        'Mr. Backupsy does not send to Mr. Restori' => [['backup_says' => 'notice.no_settings'], 1, 'does not send to Mr. Restori for the backups of another server (backup.notice.other_server)'],
         'nobody reads about the second path' => [['undrawn' => ['usb-2']], 1, 'kr.none       Docker → kopia → Edit: a writable folder for restores - BUT ON NO PAGE'],
     ], 'usb-files' => [
         'everything good' => [[], 0, 'nothing the user left out is on the disk, which is as it was'],
