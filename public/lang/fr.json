@@ -189,7 +189,7 @@
   "errors.target_format_stale": "Le formatage n'a pas démarré à temps après ton clic : rien n'a été fait, rien n'a été écrit. Regarde à nouveau les disques et recommence.",
   "errors.target_format_interrupted": "Le formatage a été arrêté (l'array s'arrête ou le serveur s'éteint). Aucune cible de sauvegarde n'a été créée. Regarde ensuite à nouveau les disques — le disque peut simplement être formaté à nouveau.",
   "errors.target_remove_busy": "La cible de sauvegarde «{name}» est utilisée en ce moment (une sauvegarde y écrit, ou on y lit). Rien n'a été modifié. Réessaie quand c'est terminé.",
-  "errors.target_keep": "Les jours demandent un nombre de 1 à 999, les semaines et les mois de 0 à 999. Rien n'a été changé.",
+  "errors.target_keep": "Les jours et les copies de VM demandent un nombre de 1 à 999, les semaines et les mois de 0 à 999. Rien n'a été changé.",
   "errors.target_save": "Impossible d'enregistrer. Rien n'a été changé.",
   "errors.target_stale": "Quelque chose a changé sur le disque USB depuis. Rien n'a été fait. Regarde encore une fois.",
   "errors.target_forget_running": "Des états sont en cours de suppression sur un disque USB. Réessaie ensuite.",

@@ -189,7 +189,7 @@
   "errors.target_format_stale": "Die Formatierung ist nach deinem Klick nicht rechtzeitig gestartet, darum wurde nichts getan und nichts geschrieben. Sieh dir die Disks noch einmal an und starte neu.",
   "errors.target_format_interrupted": "Die Formatierung wurde angehalten (das Array wird gestoppt oder der Server fährt herunter). Es wurde kein Backup-Ziel angelegt. Sieh dir die Disks danach noch einmal an — die Disk lässt sich einfach neu formatieren.",
   "errors.target_remove_busy": "Das Backup-Ziel «{name}» ist gerade in Gebrauch (ein Backup schreibt darauf, oder es wird daraus gelesen). Es wurde nichts geändert. Versuch es noch einmal, wenn das fertig ist.",
-  "errors.target_keep": "Tage brauchen eine Zahl von 1 bis 999, Wochen und Monate von 0 bis 999. Es wurde nichts geändert.",
+  "errors.target_keep": "Tage und VM-Kopien brauchen eine Zahl von 1 bis 999, Wochen und Monate von 0 bis 999. Es wurde nichts geändert.",
   "errors.target_save": "Das liess sich nicht speichern. Es wurde nichts geändert.",
   "errors.target_stale": "Auf der USB-Disk hat sich seither etwas geändert. Es wurde nichts getan. Sieh es dir nochmals an.",
   "errors.target_forget_running": "Gerade werden Stände auf einer USB-Disk gelöscht. Versuch es danach nochmals.",

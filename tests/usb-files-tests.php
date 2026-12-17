@@ -132,15 +132,17 @@ function testUsbFilesIni(): void
         . $t('a0000009', "fs_uuid = aaaa-0009\nfolder = Tower\nkeep = all")
         . $t('a000000d', "fs_uuid = aaaa-000d\nfolder = Tower\nkeep = 7 08 09")   // octal to a shell
         . $t('a000000e', "fs_uuid = aaaa-000e\nfolder = Tower\nkeep = 1 0 10")
+        . $t('a000000f', "fs_uuid = aaaa-000f\nfolder = Tower\nkeep_vms = 12")
+        . $t('a0000010', "fs_uuid = aaaa-0010\nfolder = Tower\nkeep_vms = 0")     // 2.99.6: no copy of a VM at all is no retention
         . $t('a000000a', "fs_uuid = AAAA-0001\nfolder = Other")                  // the first one's disk
         . $t('a000000b', 'pool_guid = 123456789')                               // what a pool would have been
         . "[target \"a000000c\"]\nkind = usb\nmode = kopia\nconfig = /config/uso-a000000c.config\nrepo = 5e0c111122223333\nfs_uuid = aaaa-0001\n");
     $want = 'a0000001=ok a0000002=ok a0000003=invalid a0000004=invalid a0000005=invalid a0000006=invalid a0000007=invalid a0000008=invalid a0000009=invalid '
-        . 'a000000d=invalid a000000e=ok a000000a=duplicate a000000b=invalid a000000c=ok';
+        . 'a000000d=invalid a000000e=ok a000000f=ok a0000010=invalid a000000a=duplicate a000000b=invalid a000000c=ok';
     $php = backupReadTargets("$tmp/targets.ini");
     same('targets.ini (files): known by fs_uuid and one safe folder name; a retention that can\'t be read is never guessed; one disk, two unencrypted targets: the second not; '
         . 'the engine and the office say the same; counted apart from the Kopia targets',
-        [$want, $want, 'files=3 kopia=1'],
+        [$want, $want, 'files=4 kopia=1'],
         [usbFilesSh($tmp, "targets_load $tmp/targets.ini; for id in \"\${TGT_IDS[@]}\"; do printf '%s=%s ' \"\$id\" \"\${TGT_PROBLEM[\$id]:-ok}\"; done"),
          implode(' ', array_map(fn ($id, $x) => "$id=" . ($x['problem'] ?? 'ok'), array_keys($php), $php)),
          usbFilesSh($tmp, "targets_load $tmp/targets.ini; echo \"files=\$TGT_FILES_N kopia=\$TGT_KOPIA_N\"")]);
@@ -154,8 +156,8 @@ function testUsbFilesIni(): void
     same('kopia context: none for an unencrypted target - refused, the context stays «main»\'s, no state folder is made',
         ['rc=1 main', false], [usbFilesSh($tmp, "targets_load $one; kopia_target_use a0000001; echo \"rc=\$? \$KOPIA_TGT\""), is_dir("$tmp/data/state/target-a0000001")]);
     // one rule, two sides
-    same('one rule on both sides: the folder\'s name, the mount options, the default retention', ['Tower Tower-2 my.box', TARGET_MOUNT_OPTS, TARGET_KEEP, trim(TARGET_FOLDER_RE, '/D')],
-        explode("\n", usbFilesSh($tmp, 'o=""; for f in Tower Tower-2 my.box . .. a/b "a b" "" -x; do [[ "$f" =~ $UB_TGT_FOLDER_RE ]] && o+="$f "; done; echo "${o% }"; echo "$UB_TGT_MOUNT_OPTS"; echo "$UB_TGT_KEEP"; echo "$UB_TGT_FOLDER_RE"')));
+    same('one rule on both sides: the folder\'s name, the mount options, the default retention, the full copies of a VM', ['Tower Tower-2 my.box', TARGET_MOUNT_OPTS, TARGET_KEEP, (string) TARGET_KEEP_VMS, trim(TARGET_FOLDER_RE, '/D')],
+        explode("\n", usbFilesSh($tmp, 'o=""; for f in Tower Tower-2 my.box . .. a/b "a b" "" -x; do [[ "$f" =~ $UB_TGT_FOLDER_RE ]] && o+="$f "; done; echo "${o% }"; echo "$UB_TGT_MOUNT_OPTS"; echo "$UB_TGT_KEEP"; echo "$UB_TGT_KEEP_VMS"; echo "$UB_TGT_FOLDER_RE"')));
     same('the server\'s name as its folder: kept where it is one safe name, made one where not, never the repository\'s folder',
         ['Tower', 'my.box', 'M-nchen-NAS', 'hidden', 'Server', 'Server', 'Kopia-server', 63],
         [targetFolderName('Tower'), targetFolderName('my.box'), targetFolderName('München NAS'), targetFolderName('..hidden'), targetFolderName('..'), targetFolderName(''),
@@ -328,7 +330,7 @@ function testUsbFilesSeam(): void
     same('files seam: target_begin opens the disk (the one set of options), holds the target; its folder is there; target_storage_there looks at the server; target_end unmounts, lets go - '
         . 'no Docker, and no look at the room: a full disk opens (its step prunes first)',
         [['begin=0 yes open=a0000001', 'busy', '.uso-target.json,Tower', 'there=0', 'end=0 open=', 'free', 'gone'],
-         ["mount -t xfs -o $opts /sdx1 /targets/a0000001", 'umount /targets/a0000001']], [explode("\n", $out), $ev]);
+         ["mount -t xfs -o $opts,allocsize=64k /sdx1 /targets/a0000001", 'umount /targets/a0000001']], [explode("\n", $out), $ev]);
     $d = json_decode((string) file_get_contents("$tmp/data/state/target-a0000001/disk.json"), true);
     // (files mode: a last copy only when every unit got its state - target_files_phase's TGT_DISK whole, set by hand here)
     same('files seam: disk.json as a Kopia disk\'s - present, unmounted, may be unplugged', [true, false, true, true], [$d['present'] ?? null, $d['mounted'] ?? null, $d['safe_to_unplug'] ?? null, ($d['last_copy'] ?? 0) > 0]);
@@ -1019,7 +1021,8 @@ function testUsbFilesDesk(): void
     $t0 = 1791600000;
     $lost = ['why' => ['files'], 'files' => [9000, 10], 'bytes' => [5000000, 100]];
     $states = ['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'folder' => 'Tower', 'size' => 1000, 'free' => 400, 'time' => $t0, 'units' => [
-        ['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'last' => ['result' => 'ok', 'code' => '', 'value' => ''], 'states' => [$st(4, $t0, ['suspect' => $lost, 'open' => true]), $st(3, $t0 - 86400, ['frozen' => true, 'files' => 9000, 'bytes' => 5000000])]],
+        ['dir' => 'Shares/Fotos', 'name' => 'Fotos', 'current' => true, 'last' => ['result' => 'ok', 'code' => '', 'value' => ''],
+            'big' => [['path' => 'a.img', 'size' => 5, 'n' => 3], ['path' => 'b.img', 'size' => 9, 'n' => 4], ['path' => 'twice.img', 'size' => 99, 'n' => 2], ['path' => "a\nb", 'size' => 9, 'n' => 9], 'x'], 'states' => [$st(4, $t0, ['suspect' => $lost, 'open' => true]), $st(3, $t0 - 86400, ['frozen' => true, 'files' => 9000, 'bytes' => 5000000])]],
         ['dir' => 'VMs/win', 'name' => 'win', 'current' => true, 'last' => ['result' => 'failed', 'code' => 'unreadable', 'value' => 'win/vdisk1.img'], 'states' => [$st(1, $t0 - 86400, ['live' => ['domains/win'], 'missed' => 0])]],
         ['dir' => 'Apps/weg', 'name' => 'weg', 'current' => false, 'last' => null, 'states' => [$st(2, $t0 - 99000), $st(1, $t0 - 199000)]],
         ['dir' => '../x', 'name' => 'x', 'current' => false, 'states' => [$st(1, $t0)]]]];
@@ -1048,6 +1051,8 @@ function testUsbFilesDesk(): void
         $f = backupTargetFiles($id, backupReadTargets("$tmp/targets.ini")[$id], null, $ctx);
         same('files office: the retention, the disk\'s room, each unit (one whose name leads out left away)',
             [[7, 4, 6], 1000, 400, ['Shares/Fotos', 'VMs/win', 'Apps/weg']], [$f['keep'], $f['size'], $f['free'], array_column($f['units'], 'dir')]);
+        same('files office: large files of a share that changed three times in a row and more, the largest first - not one that did twice, no name with a line break',
+            [['share' => 'Fotos', 'path' => 'b.img', 'size' => 9, 'n' => 4], ['share' => 'Fotos', 'path' => 'a.img', 'size' => 5, 'n' => 3]], $f['big']);
         $u = $units();
         same('files office: a loss nobody confirmed - its number and the figures; a unit in use while copied; why there was no new state; a gone one with its states',
             [['from' => 4, 'seq' => 4, 'half' => true, 'back' => false, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
@@ -1061,6 +1066,21 @@ function testUsbFilesDesk(): void
         same('files office: a Kopia target has no such retention, one unknown neither', ['target_unknown', 'target_unknown'],
             [$ask('keep', ['id' => 'a1b2c3d4', 'days' => 7, 'weeks' => 4, 'months' => 6]), $ask('keep', ['id' => '00000000', 'days' => 7, 'weeks' => 4, 'months' => 6])]);
         same('files office: … nothing of it written', str_replace('keep = 7 4 6', 'keep = 14 8 0', $ini), (string) file_get_contents("$tmp/targets.ini"));
+
+        // 2.99.6: the full copies of each VM beside them; a page of before that names none leaves their number
+        $had = (string) file_get_contents("$tmp/targets.ini");
+        $now = fn () => backupTargetFiles($id, backupReadTargets("$tmp/targets.ini")[$id], null, $ctx);
+        same('files office: copies of a VM: 2 when nobody chose; saved, read again; kept when the page names none', [2, 'ok', 5, 'ok', 5, [7, 4, 6]],
+            [$now()['keep_vms'], $ask('keep', ['days' => 7, 'weeks' => 4, 'months' => 6, 'vms' => 5]), $now()['keep_vms'], $ask('keep', ['days' => 7, 'weeks' => 4, 'months' => 6]), $now()['keep_vms'], $now()['keep']]);
+        $was = (string) file_get_contents("$tmp/targets.ini");
+        same('files office: … none, too many, text - refused, nothing written', ['target_keep', 'target_keep', 'bad_request', $was],
+            [$ask('keep', ['days' => 7, 'weeks' => 4, 'months' => 6, 'vms' => 0]), $ask('keep', ['days' => 7, 'weeks' => 4, 'months' => 6, 'vms' => 1000]), $ask('keep', ['days' => 7, 'weeks' => 4, 'months' => 6, 'vms' => '2']), (string) file_get_contents("$tmp/targets.ini")]);
+        file_put_contents("$tmp/targets.ini", $had);
+        $vm = fn (string $name, array $st, bool $cur = true) => ['dir' => "VMs/$name", 'current' => $cur, 'states' => $st];
+        same('files office: what a copy of every VM takes: measured where it is, else the files\' size (and said so); what lies there; a VM without a state counted; a former one not',
+            [['n' => 2, 'sum' => 70, 'largest' => 40, 'lies' => 75, 'measured' => false, 'without' => 1], ['n' => 0, 'sum' => 0, 'largest' => 0, 'lies' => 0, 'measured' => true, 'without' => 0]],
+            [backupTargetVms([$vm('a', [['full' => true, 'room' => 40, 'bytes' => 900], ['full' => true, 'room' => 35], ['full' => false, 'room' => null, 'bytes' => 900]]), $vm('b', [['bytes' => 30]]), $vm('c', []),
+                $vm('d', [['full' => true, 'room' => 999]], false), ['dir' => 'Shares/x', 'current' => true, 'states' => [['bytes' => 5]]], 'x']), backupTargetVms([])]);
 
         // «that's right»
         same('files office: «that\'s right» to another loss than the one there, to a unit without one - refused, nothing written', ['target_stale', 'target_stale', false],

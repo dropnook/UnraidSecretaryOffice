@@ -17,12 +17,57 @@ function backupTargetKeepNow(array $t): array
     return array_map('intval', explode(' ', preg_match(TARGET_KEEP_RE, $keep) ? $keep : TARGET_KEEP));
 }
 
+/** ... and how many full copies of each VM (targets.ini `keep_vms`; none: the engine's own) */
+function backupTargetKeepVms(array $t): int
+{
+    $keep = (string) ($t['keep_vms'] ?? '');
+    return preg_match(TARGET_KEEP_VMS_RE, $keep) ? (int) $keep : TARGET_KEEP_VMS;
+}
+
+/** A large file of a share that changed in so many states in a row is named on the page */
+const BACKUP_BIG_FROM = 3;
+
+/**
+ * What the VMs take on an unencrypted disk (engine 2.99.6: every state a full copy), for the question how many fit: `n` - VMs
+ * backed up that have a state there, `sum` and `largest` - what one copy of all of them and of the largest one takes (the
+ * newest states' `room`; a state of an earlier engine, or one whose room is not known: its files' sizes, then `measured` is false - a
+ * thin disk counts whole there), `lies` - what their full copies on the disk take now, `without` - VMs backed up without a state there.
+ *
+ * @param list<array> $units states.json's
+ */
+function backupTargetVms(array $units): array
+{
+    $out = ['n' => 0, 'sum' => 0, 'largest' => 0, 'lies' => 0, 'measured' => true, 'without' => 0];
+    $num = fn ($v): ?int => is_int($v) && $v >= 0 ? $v : null;
+    foreach ($units as $u) {
+        if (!is_array($u) || ($u['current'] ?? null) !== true || !backupTargetUnitOk($u['dir'] ?? null) || !str_starts_with($u['dir'], 'VMs/')) {
+            continue;
+        }
+        $states = array_values(array_filter(is_array($u['states'] ?? null) ? $u['states'] : [], 'is_array'));
+        if (!$states) {
+            $out['without']++;
+            continue;
+        }
+        $room = $num($states[0]['room'] ?? null);
+        $one = $room ?? $num($states[0]['bytes'] ?? null) ?? 0;
+        $out['n']++;
+        $out['sum'] += $one;
+        $out['largest'] = max($out['largest'], $one);
+        $out['measured'] = $out['measured'] && $room !== null;
+        foreach ($states as $s) {
+            $out['lies'] += ($s['full'] ?? null) === true ? ($num($s['room'] ?? null) ?? 0) : 0;
+        }
+    }
+    return $out;
+}
+
 /**
  * What the engine's last step said of an unencrypted disk's units, for his page - its state files alone (exact shapes, every
  * text checked): `oldest_unit`/`oldest_copy` - the unit whose newest state is the least recent (0: one that has none yet);
  * `held` - units the last run that reached them left without a new state for a reason the user can answer with «That's
  * intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys for that answer (`empty:<folder>`,
- * `base:<disk or pool>`)}; `keep` - [days, weeks, months]; `size`, `free`, `time` - the disk as the last step left it;
+ * `base:<disk or pool>`)}; `keep` - [days, weeks, months], `keep_vms` - full copies of each VM, `vms` - what those take (backupTargetVms());
+ * `big` - large files of shares that changed in the last states in a row (from BACKUP_BIG_FROM on, the largest first, at most 20): {share, path, size, n}; `size`, `free`, `time` - the disk as the last step left it;
  * `units` - each unit on it (at most 500): {dir, current: still backed up, former: the app's or VM's name its states carry when
  * that isn't the one backed up into this folder now (a VM renamed; the engine's word), or null, former_on: an app or a VM of
  * that name is backed up by now (settings.ini; the engine sorts the folders out in its next run): not to be deleted, states: how many complete
@@ -37,7 +82,7 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
     $count = fn ($v): int => is_int($v) && $v > 0 ? $v : 0;
     $out = ['oldest_copy' => is_int($res['oldest_copy'] ?? null) && $res['oldest_copy'] >= 0 ? $res['oldest_copy'] : null,
             'oldest_unit' => backupTargetUnitOk($res['oldest_unit'] ?? null) ? $res['oldest_unit'] : null, 'whole' => ($res['whole'] ?? null) === true, 'held' => [],
-            'keep' => backupTargetKeepNow($t), 'size' => null, 'free' => null, 'time' => null, 'units' => [], 'forget' => backupTargetForgetNow($id, $ctx)];
+            'keep' => backupTargetKeepNow($t), 'keep_vms' => backupTargetKeepVms($t), 'vms' => null, 'big' => [], 'size' => null, 'free' => null, 'time' => null, 'units' => [], 'forget' => backupTargetForgetNow($id, $ctx)];
     $j = backupTargetStates($id, $t, $ctx);
     if ($j === null) {
         return $out;
@@ -45,6 +90,7 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
     foreach (['size', 'free', 'time'] as $k) {
         $out[$k] = is_int($j[$k] ?? null) && $j[$k] >= 0 ? $j[$k] : null;
     }
+    $out['vms'] = backupTargetVms(is_array($j['units'] ?? null) ? $j['units'] : []);
     $confirmed = backupTargetConfirmed($id, $ctx);
     $settings = backupReadSettings(dirname($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/settings.ini');
     foreach (is_array($j['units'] ?? null) ? $j['units'] : [] as $u) {
@@ -52,6 +98,11 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
             continue;
         }
         $current = ($u['current'] ?? null) === true;
+        foreach ($current && str_starts_with($u['dir'], 'Shares/') && is_array($u['big'] ?? null) ? $u['big'] : [] as $b) {
+            if (is_array($b) && is_string($b['path'] ?? null) && $b['path'] !== '' && strlen($b['path']) < 4096 && !preg_match('/[\x00-\x1f\x7f]/', $b['path']) && $count($b['size'] ?? null) && $count($b['n'] ?? null) >= BACKUP_BIG_FROM) {
+                $out['big'][] = ['share' => substr($u['dir'], 7), 'path' => $b['path'], 'size' => $b['size'], 'n' => $b['n']];
+            }
+        }
         $last = $current && is_array($u['last'] ?? null) && in_array($u['last']['result'] ?? null, ['held', 'failed'], true) && preg_match('/^[a-z_]{1,40}$/D', (string) ($u['last']['code'] ?? ''))
             ? $u['last'] : null;
         $v = is_string($last['value'] ?? null) && strlen($last['value']) <= 500 && !preg_match('/[\x00-\x1f\x7f]/', $last['value']) ? $last['value'] : '';
@@ -75,6 +126,8 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
                            'missed' => $count($new['missed'] ?? null), 'live' => !empty($new['live']), 'last' => $last === null ? null : ['code' => (string) $last['code'], 'value' => $v],
                            'suspect' => $open ? backupTargetLoss($states, $open) : null];
     }
+    usort($out['big'], fn ($a, $b) => $b['size'] <=> $a['size']);
+    $out['big'] = array_slice($out['big'], 0, 20);
     return $out;
 }
 
@@ -116,8 +169,9 @@ function backupTargetFilesOf(array $r, array $ctx): array
 }
 
 /**
- * backup.target_keep {id, days, weeks, months} - how many states of each unit this disk keeps (targets.ini `keep`): the
- * newest of each of the last so many days, weeks and months that have one. Fewer: the next backup deletes the rest - the
+ * backup.target_keep {id, days, weeks, months, vms?} - how many states of each unit this disk keeps (targets.ini `keep`): the
+ * newest of each of the last so many days, weeks and months that have one; of a VM the newest `vms` full copies (`keep_vms`; an older
+ * page names none: it stays as it is). Fewer: the next backup deletes the rest - the
  * office never shortens it by itself. Not while a formatting enters its target in the same file.
  */
 function backupTargetKeep(array $r): array
@@ -128,13 +182,18 @@ function backupTargetKeep(array $r): array
     if (!preg_match(TARGET_KEEP_RE, $keep)) {
         throw new Problem('target_keep');
     }
+    $vms = optInt($r, 'vms', null);
+    if ($vms !== null && !preg_match(TARGET_KEEP_VMS_RE, (string) $vms)) {
+        throw new Problem('target_keep');
+    }
     if (backupFormatRunning() !== null) {
         throw new Problem('target_format_running');
     }
-    if (!backupTargetSet($id, ['keep' => $keep], $ctx['targets_file'] ?? null)) {
+    if (!backupTargetSet($id, ['keep' => $keep] + ($vms === null ? [] : ['keep_vms' => (string) $vms]), $ctx['targets_file'] ?? null)) {
         throw new Problem('target_save');
     }
-    logLine("Mr. Backup: target $id keeps $keep (days weeks months), before: " . implode(' ', backupTargetKeepNow($t)));
+    logLine("Mr. Backup: target $id keeps $keep (days weeks months), before: " . implode(' ', backupTargetKeepNow($t))
+        . ($vms === null ? '' : "; $vms full copies of each VM, before: " . backupTargetKeepVms($t)));
     return ['ok' => true, 'targets' => backupTargetsAnew($ctx)];
 }
 

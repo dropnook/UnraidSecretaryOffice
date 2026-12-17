@@ -129,14 +129,23 @@ There are two ways to keep the copies on it. You choose once, before formatting:
 |---|---|---|
 | Who can read it | only who has the password from the recovery sheet | anyone who has the disk: app passwords, databases and the Unraid stick too |
 | What you need to read it | Kopia and the password | any current Unraid or Linux, no password, not even this office |
-| Room | least: compressed, equal parts stored once | unchanged files take room once, a renamed file again |
+| Room | least: compressed, equal parts stored once | unchanged files take room once, a changed or renamed file is copied as a whole; every state of a VM is a full copy |
 | Silent damage | Kopia's check finds it | read errors are noticed, not every flipped bit |
 
 Kopia is the default. If you want both certainty and easy reading, use two disks.
 
 **States on an unencrypted disk.** Each backup makes one state for every share, app and VM: a folder with its date,
-complete in itself. *Targets* shows how many there are and how many are kept (days, weeks, months). An unfinished copy is
-never shown as a state. Three things wait for you there:
+complete in itself. *Targets* shows how many there are and how many are kept. An unfinished copy is never shown as a state.
+
+- *Shares, apps and flash* keep days, weeks and months. An unchanged file lies on the disk once, however many states show it:
+  states don't replace a second disk. A large file that changes every time (a disk image, a catalogue) is named there, because
+  every state holds it whole. The office never leaves it out on its own.
+- *VMs* have a number of their own: so many full copies of each, 2 unless you change it. Every state is a full copy, even
+  when the VM didn't change, so no state depends on another. The new copy is completed first, then the oldest goes; with 1
+  copy the old one stays until the next backup, so there are two. Beside the number stands what that takes and what the disk has. For many states of a VM
+  take a Kopia target.
+
+The office never deletes a state because the disk is full; it warns. Three things wait for you there:
 
 - *More than half of it is missing.* The older states stay until you say *That's right*. If it isn't, get the files back first.
 - *No new state*, with the reason: a disk that isn't mounted, a file that can't be read, a folder that is suddenly empty.

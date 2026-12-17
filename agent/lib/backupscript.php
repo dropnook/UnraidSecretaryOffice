@@ -530,13 +530,16 @@ function backupSetting(array $settings, string $section, string $key, ?string $d
 }
 
 /** Engine 2.87: the keys of a target in targets.ini (the engine's UB_TARGET_KEYS) and how many it takes at most */
-const BACKUP_TARGET_KEYS = ['kind', 'mode', 'name', 'created', 'config', 'repo', 'fs_uuid', 'folder', 'disk_hint', 'keep', 'path_host'];
+const BACKUP_TARGET_KEYS = ['kind', 'mode', 'name', 'created', 'config', 'repo', 'fs_uuid', 'folder', 'disk_hint', 'keep', 'keep_vms', 'path_host'];
 const BACKUP_TARGETS_MAX = 16;
 /** Engine 2.92, a USB disk in files mode: this server's folder on it - ONE name, no way out (the engine's UB_TGT_FOLDER_RE) */
 const TARGET_FOLDER_RE = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/D';
 /** ... and its retention, days weeks months (the engine's UB_TGT_KEEP and its rule) */
 const TARGET_KEEP    = '7 4 6';
 const TARGET_KEEP_RE = '/^[1-9][0-9]{0,2}( (0|[1-9][0-9]{0,2})){2}$/D';
+/** Engine 2.99.6: ... and of a VM so many full copies, the newest (the engine's UB_TGT_KEEP_VMS and its rule) */
+const TARGET_KEEP_VMS    = 2;
+const TARGET_KEEP_VMS_RE = '/^[1-9][0-9]{0,2}$/D';
 
 /**
  * Does this office write unencrypted copies (mode files)? The engine's own sign: its file with target_files_phase
@@ -702,7 +705,8 @@ function backupTargetProblem(string $id, array $t): ?string
     $ok = match ("$kind:$mode") {
         'usb:kopia' => (bool) preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $t['fs_uuid'] ?? ''),
         'usb:files' => preg_match('/^[0-9A-Fa-f-]{4,64}$/D', $t['fs_uuid'] ?? '') && preg_match(TARGET_FOLDER_RE, $t['folder'] ?? '')
-            && (($t['keep'] ?? '') === '' || preg_match(TARGET_KEEP_RE, $t['keep'])),
+            && (($t['keep'] ?? '') === '' || preg_match(TARGET_KEEP_RE, $t['keep']))
+            && (($t['keep_vms'] ?? '') === '' || preg_match(TARGET_KEEP_VMS_RE, $t['keep_vms'])),
         'folder:kopia' => (bool) preg_match('#^/mnt/[^/]#', $t['path_host'] ?? '') && !in_array('..', explode('/', (string) $t['path_host']), true),
         default => true,
     };

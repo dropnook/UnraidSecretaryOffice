@@ -8479,39 +8479,86 @@ function filesRowLines(r, f, setup = false) {
 }
 
 const keepDraft = new Map();          // a target's retention while it is typed: a page drawn anew keeps it
+const VM_COPIES = 2;                  // full copies of each VM when nobody chose (the engine's UB_TGT_KEEP_VMS)
 
-/** An unencrypted disk in the setup: its retention as three numbers, the units nobody backs up any more («Delete states…»), each unit's states */
+/** A VM's disks as they lie here, in bytes, null when the setup's plan doesn't have it */
+const vmBytes = (name) => { const x = (setup.model ? setup.model.vms : []).find((v) => v.name === name); return x && x.v && x.v.bytes > 0 ? x.v.bytes : null; };
+/** What n full copies of these VMs take on a disk at the fullest moment: the older copy goes once the new one is complete and the disk was let go cleanly - with one copy at the next backup only, so each VM has two */
+const vmsNeed = (n, sum, largest) => n * sum + (n === 1 ? sum : largest);
+
+/**
+ * What one copy of every VM of an unencrypted disk takes: {sum, largest, lies, rough, unknown} - as the engine measured it there, for
+ * a VM without a copy on it as its disks lie here (`rough`); before the first backup the setup's VMs that go offsite. null: no VM
+ */
+function filesVms(f) {
+  const v = f.vms && typeof f.vms === 'object' ? f.vms : { n: 0, sum: 0, largest: 0, lies: 0, measured: true };
+  const out = { sum: v.sum || 0, largest: v.largest || 0, lies: v.lies || 0, rough: v.n > 0 && !v.measured, unknown: 0 };
+  const units = filesUnits(f).filter((u) => u.current);
+  const names = units.length ? units.filter((u) => u.dir.startsWith('VMs/') && (!u.states || u.former)).map((u) => u.dir.slice(4))
+    : (setup.model ? setup.model.vms : []).filter((x) => levelOf('vm:' + x.name) === 2).map((x) => x.name);
+  names.forEach((name) => {
+    const b = vmBytes(name);
+    if (b === null) { out.unknown++; return; }
+    out.sum += b;
+    out.largest = Math.max(out.largest, b);
+    out.rough = true;
+  });
+  return out.sum || out.unknown ? out : null;
+}
+
+/** The lines under the number of VM copies: what so many take, what the disk has for them, whether that is enough */
+function filesVmsLines(f, n) {
+  const v = filesVms(f);
+  if (!v) return [];
+  const out = [];
+  if (v.sum) {
+    const need = vmsNeed(n, v.sum, v.largest);
+    const has = (f.free || 0) + v.lies;
+    out.push(el('small', '', [T('targets.vms_need', { n, need: fmt.size(need), has: Number.isFinite(f.free) ? fmt.size(has) : '?' }), v.unknown ? T('targets.vms_unknown', { n: v.unknown }) : '', v.rough ? T('targets.vms_rough') : ''].filter(Boolean).join(' ')));
+    if (Number.isFinite(f.free) && need > has) out.push(el('small', 'bk-target-short', T('targets.vms_short', { miss: fmt.size(need - has) })));
+  }
+  return out;
+}
+
+/** An unencrypted disk in the setup: its retention as three numbers and the full copies of each VM, large files that change every time, the units nobody backs up any more («Delete states…»), each unit's states */
 function filesRowSetup(r, f) {
   const out = [];
-  const keep = Array.isArray(f.keep) && f.keep.length === 3 ? f.keep : [7, 4, 6];
+  const keep = [...(Array.isArray(f.keep) && f.keep.length === 3 ? f.keep : [7, 4, 6]), f.keep_vms > 0 ? f.keep_vms : VM_COPIES];
   const draft = keepDraft.get(r.id) || keep.map(String);
   const form = el('div', 'bk-target-keep');
   const save = button(T('targets.keep_save'), 'small', () => filesKeep(r.id));
-  const good = () => draft.every((v, i) => /^\d{1,3}$/.test(v) && Number(v) >= (i ? 0 : 1));
+  const okAt = (i) => /^\d{1,3}$/.test(draft[i]) && Number(draft[i]) >= (i === 0 || i === 3 ? 1 : 0);
+  const good = () => draft.every((v, i) => okAt(i));
+  const room = el('div', 'bk-target-room');
   const sync = () => {
     const changed = draft.some((v, i) => v !== String(keep[i]));
     if (changed) keepDraft.set(r.id, draft); else keepDraft.delete(r.id);
     save.hidden = !changed;
     save.disabled = !good() || !canAct();
+    if (okAt(3)) room.replaceChildren(...filesVmsLines(f, Number(draft[3])));
   };
-  ['days', 'weeks', 'months'].forEach((k, i) => {
+  const field = (k, i) => {
     const input = el('input', 'input small');
     input.inputMode = 'numeric';
     input.value = draft[i];
     input.setAttribute('aria-label', T('targets.keep_' + k));
     input.oninput = () => {
       draft[i] = input.value.trim();
-      input.classList.toggle('bad', !/^\d{1,3}$/.test(draft[i]) || Number(draft[i]) < (i ? 0 : 1));
+      input.classList.toggle('bad', !okAt(i));
       sync();
     };
     const l = el('label', '');
     l.append(input, ' ', T('targets.keep_' + k));
-    form.appendChild(l);
-  });
+    return l;
+  };
+  form.append(el('strong', '', T('targets.keep')), ...['days', 'weeks', 'months'].map(field), el('small', '', T('targets.keep_hint')),
+    field('vms', 3), save, room, el('small', '', T('targets.vms_why')));
   sync();
-  form.prepend(el('strong', '', T('targets.keep')));
-  form.append(save, el('small', '', T('targets.keep_hint')));
   out.push(form);
+
+  const big = (Array.isArray(f.big) ? f.big : []).filter((b) => b && b.path);
+  big.slice(0, FILES_LINES).forEach((b) => out.push(el('div', 'row-meta bk-target-held bk-target-big', T('targets.big', { file: b.path, share: b.share, size: fmt.size(b.size), n: b.n }))));
+  if (big.length > FILES_LINES) out.push(el('div', 'row-meta bk-target-held', T('targets.big_more', { n: big.length - FILES_LINES })));
 
   const running = !!(f.forget && f.forget.state === 'running');
   filesUnits(f).filter(filesGone).forEach((u) => {
@@ -8556,12 +8603,12 @@ function filesAnswer(j) {
   return true;
 }
 
-/** The three numbers saved: they count from the next backup on */
+/** The numbers saved: they count from the next backup on */
 async function filesKeep(id) {
   const d = keepDraft.get(id);
   if (!d) return;
-  const [days, weeks, months] = d.map(Number);
-  if (filesAnswer(await Office.api.post(`${ID}.target_keep`, { id, days, weeks, months }))) {
+  const [days, weeks, months, vms] = d.map(Number);
+  if (filesAnswer(await Office.api.post(`${ID}.target_keep`, { id, days, weeks, months, vms }))) {
     keepDraft.delete(id);
     Office.toast(T('targets.keep_saved'));
     renderAny();
@@ -8794,8 +8841,8 @@ function twWhy(d) {
   if (!d.why) return '';
   return Office.has(`${ID}.tdisk.why.${d.why}`) ? T('tdisk.why.' + d.why, d.why_params || {}) : d.why;
 }
-/** The data that goes to every target, as far as the plan measured it: {bytes, unknown} (both 0: nothing is set to go there yet,
- *  only the backup place does) or null (no plan on this page) */
+/** The data that goes to every target, as far as the plan measured it: {bytes, unknown, vms} (both 0: nothing is set to go there yet,
+ *  only the backup place does; `vms`: what an unencrypted disk needs beside it, as each VM's states are full copies) or null (no plan on this page) */
 function twDataEstimate() {
   const plan = setup.plan;
   if (!plan || !Array.isArray(plan.shares) || !setup.draft) return null;
@@ -8811,7 +8858,9 @@ function twDataEstimate() {
   const m = setup.model || { vms: [], apps: [] };
   m.vms.forEach((x) => { if (levelOf('vm:' + x.name) === 2 && alone(x.folders)) { if (x.v && x.v.bytes > 0) bytes += x.v.bytes; else unknown++; } });
   m.apps.forEach((a) => { if (levelOf('app:' + a.id) === 2 && alone(a.folders)) unknown++; });
-  return { bytes, unknown };
+  const vms = m.vms.filter((x) => levelOf('vm:' + x.name) === 2).map((x) => vmBytes(x.name) || 0);
+  const sum = vms.reduce((n, b) => n + b, 0);
+  return { bytes, unknown, vms: sum ? vmsNeed(VM_COPIES, sum, Math.max(...vms)) - sum : 0 };
 }
 
 /** The wizard's own state between its dialogs (one at a time; forgotten when it ends) */
@@ -8970,12 +9019,16 @@ function twConfirm(x) {
   fact(T('tw.f.mode'), T('tw.mode.' + tw.mode));
   const modeFact = dl.lastChild;
   const est = twDataEstimate();
-  if (est) fact(T('tw.f.fit'), est.bytes ? T('tw.fit', { data: fmt.size(est.bytes), size: fmt.size(x.size || 0) }) + (est.unknown ? ' ' + T('tw.fit_unknown', { n: est.unknown }) : '') : T(est.unknown ? 'tw.fit_unmeasured' : 'tw.fit_none'));
+  const needs = () => est.bytes + (tw.mode === 'files' ? est.vms : 0);
+  const fitText = () => (est.bytes ? T(tw.mode === 'files' && est.vms ? 'tw.fit_vms' : 'tw.fit', { data: fmt.size(needs()), size: fmt.size(x.size || 0) }) + (est.unknown ? ' ' + T('tw.fit_unknown', { n: est.unknown }) : '') : T(est.unknown ? 'tw.fit_unmeasured' : 'tw.fit_none'));
+  if (est) fact(T('tw.f.fit'), fitText());
+  const fitFact = est ? dl.lastChild : null;
   body.appendChild(dl);
   const tight = el('p', 'callout warn');
   body.appendChild(tight);
   body.appendChild(el('p', 'callout warn', T('tw.warn')));
-  body.appendChild(el('p', 'bk-note', T('tw.first_time')));
+  const first = el('p', 'bk-note');
+  body.appendChild(first);
   // the user's word for exactly this disk
   const sentence = how === 'leftover' ? T('tdisk.leftover.confirm') : how === 'uso'
     ? T('tw.confirm_uso', { server: (v.uso && v.uso.server_name) || '?', when: v.uso && v.uso.last_write ? fmt.date(v.uso.last_write) : T('tw.f.never') })
@@ -8991,10 +9044,12 @@ function twConfirm(x) {
   body.append(seen, tick);
   modeChanged = () => {
     modeFact.textContent = T('tw.mode.' + tw.mode);
+    if (fitFact) fitFact.textContent = fitText();
+    first.textContent = T(tw.mode === 'files' ? 'tw.first_time_files' : 'tw.first_time');
     // far too much for it is said as that (nostromo: 7.4 TB on 466 GB «may hardly fit») — Kopia's compression left room for
-    const big = est && est.bytes > (x.size || 0) * (tw.mode === 'files' ? 1.1 : 2);
-    tight.textContent = big ? T('tw.too_big', { need: fmt.size(est.bytes), size: fmt.size(x.size || 0) }) : T(tw.mode === 'files' ? 'tw.too_small_files' : 'tw.too_small');
-    tight.hidden = !(est && est.bytes > (x.size || 0) * 0.9);
+    const big = est && needs() > (x.size || 0) * (tw.mode === 'files' ? 1.1 : 2);
+    tight.textContent = big ? T('tw.too_big', { need: fmt.size(needs()), size: fmt.size(x.size || 0) }) : T(tw.mode === 'files' ? 'tw.too_small_files' : 'tw.too_small');
+    tight.hidden = !(est && needs() > (x.size || 0) * 0.9);
     seen.hidden = tw.mode !== 'files';
     if (go) go.disabled = !ready();
   };

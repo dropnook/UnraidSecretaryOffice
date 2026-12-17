@@ -2209,7 +2209,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `fs_uuid` + marker, mounted by the office at `targets/<id>` only while it is used), plain files in this server's folder
   instead of a repository: no Docker, no container, no mapping, no Kopia context. **targets.ini:** `fs_uuid`, `folder` (ONE
   name, `UB_TGT_FOLDER_RE`/`TARGET_FOLDER_RE`, fixed at formatting), `keep` (`d w m`; none = `7 4 6`; unreadable = the target is
-  `invalid`, never a guess), `name`, `created`, `disk_hint`; no `config`, no `repo`. **Marker:** `mode: files` and `folder`, both
+  `invalid`, never a guess), `keep_vms` (2.99.6: so many full copies of each VM, 1-999; none = `UB_TGT_KEEP_VMS`/`TARGET_KEEP_VMS` 2; unreadable = the same), `name`, `created`, `disk_hint`; no `config`, no `repo`. **Marker:** `mode: files` and `folder`, both
   equal to targets.ini's, one JSON object in a plain file of at most 4096 bytes. **The options** `UB_TGT_MOUNT_OPTS` =
   `TARGET_MOUNT_OPTS` (`noatime,nodev,nosuid,noexec,nosymfollow`) are on EVERY mount of a target's disk, of both modes (a new
   mount takes the constant, the test greps); an unencrypted disk is believed only when the mounts file shows them in force
@@ -2224,8 +2224,15 @@ The same thing has the same word on every desk and text; grammar follows the wor
     In order: the writers' lock → `target_begin` → everything on the disk read and judged (`_fl_scan`, `UB_FILES_JUDGE`) → `session.json` opened →
     what was half deleted, the retention, and only then the room → the units (the place, flash, apps, VMs, shares; the smallest first) →
     `states.json` → `files_let_go` (one last sync, `target_end`, the session closed). `files_stop` (backup.sh `cleanup`) ends its
-    writers and does the same. **One unit:** the source's guard → `cp -a --no-preserve=links --reflink=always` of the base into `.uso/neu` → `sync -f` →
-    3 s → one rsync over all layers (`FL_RS`, up to three passes: `files_pass`) → the guard again → what was missed put back → suspicion → commit.
+    writers and does the same. **One unit:** the source's guard → `cp -a --no-preserve=links --reflink=always` of the base into `.uso/neu` (a VM: an empty folder, never a base) → `sync -f` →
+    3 s → the room it needs (`files_fits`) → one rsync over all layers (`FL_RS`, up to three passes: `files_pass`) → the guard again → what was missed put back → suspicion → commit.
+  * **Nothing is patched (2.99.6; `testUsbWriteWhole`, `…VmOne`, `…CutFile`, `…RoomFirst`, `…Big`).** rsync runs with `--whole-file` and `--temp-dir` = `.uso/weg-teil`, never `--inplace`: a changed file is written
+    beside the copy and renamed into it, so a file in `.uso/neu` is the base's or a finished one, never half. **A VM's state is a full copy of its own** (`full: true`, no `base`), each time; of a share, an app, the flash
+    unchanged files are the base's blocks. **A copy cut off** goes on: what was finished stays; after an unclean end, or when written since the last checkpoint, it is read and compared with the source first (`files_verify`);
+    the file being written begins again from its start — a single file that takes longer than the time between two stops never finishes. An unfinished copy of a VM with a `base` (an engine before) is dropped and begun anew.
+    **Retention of a VM** (`keep_vm` in the judge): the newest `keep_vms` full copies; states of the engine before (no `full`) beside them by `keep`, less the days, weeks and months since — they run out.
+    A state made by this very run never justifies deleting the one before it, so with `keep_vms = 1` the older copy goes at the next run's begin. **Room first** (`files_need_from`): changed files as a whole without their
+    holes; what doesn't fit isn't begun (`target_files_no_room`). A copy that goes on with a base isn't asked beforehand, the guard while it runs ends it. The mount has `allocsize=64k` beside the options below: what XFS takes ahead would stay in the holes of a VM disk.
   * **Never break:** no writer gets a dated path (cp and rsync write into `.uso/neu`, rm into `.uso/weg-…`; a dated folder is only ever renamed).
     `sync -f` says a lost write ONCE: never tried again, a failed one = no checkpoint, no commit, the end of the step. Never a global
     `sync`. The engine's own shell never touches the disk: questions through `files_do` (a limit), whatever writes or syncs through `files_write` (`ub_left_wait`:
@@ -2276,7 +2283,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     never detached (below).
   * **A state's record** `<unit>/.uso/<YYYY-MM-DD_HHMM>.json` (one line): `{v: 1, state, seq, unit: {kind: share|app|vm|flash, name, place: bool}, run, started, copy_from,
     finished, source_time, engine, base: state|null, files, bytes, parts: [rel], empty: [rel], bases: [disk or pool], missed: [{path, from: state|null, dir?: true, escaped?: true, why?: subvolume|dataset|mount}],
-    hidden: [rel], clamped: null | {rules: sha256 of the unit's rules, files: [{path, size, mtime, ctime}]}, vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`.
+    hidden: [rel], clamped: null | {rules: sha256 of the unit's rules, files: [{path, size, mtime, ctime}]}, vanished: n, live: [rel], suspect: null | {why: [files|bytes|vm_disk|disk], against, files: [before, now], bytes: [before, now], disks: [rel]}, confirmed: seq|null, server_id, complete: true}`, a VM's (2.99.6) also `full: true, room: bytes` (what it takes on the disk), a share's `big: [{path, size, n}]` when there are some.
     `suspect`: `files` = fewer than half and at least 1000 gone; `bytes` = less than half and at least 100 MB gone (`UB_FILES_LOST`).
     Times are epoch seconds; `source_time` is when the snapshots were made. `parts` = an app's or a VM's folders and its package, as `<share>/<path>`; `empty` = those
     that are empty in the source. `missed`: not readable that night — `from` names the state its content really comes from, null = it isn't there.
@@ -2291,9 +2298,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
     **Two names, one folder** (2.99.2, `files_items`, `testUsbWriteTwoNames`): of two apps or VMs whose names come out the same («Win 11», «Win_11») each keeps the folder whose states carry its name; only one without states
     gets the next free name (the hashed one). Kopia's sources and the packages go by the order of the names alone (`kopia_items`, `pkg_apps`): a unit's folder and its package's folder can differ — who looks for a unit on the disk goes by its `name`.
   * **On the server, `state/target-<id>/`** (0600, written beside and renamed): `states.json` = what is on the disk, for the pages while it lies in a drawer: `{v: 1, id, fs_uuid, folder, server_id,
-    run, time, size, free, keep, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), former: null | the name its states carry when ALL of them carry another one than the app or VM backed up into this folder now, and none of them one that is itself backed up (2.99.2), newest, confirmed,
+    run, time, size, free, keep, keep_vms, odd: n, others: [folders of other servers on it], units: [{dir, kind, name, place, current: bool (still backed up), former: null | the name its states carry when ALL of them carry another one than the app or VM backed up into this folder now, and none of them one that is itself backed up (2.99.2), newest, confirmed,
     missed: [the newest state's, as above], hidden: [the newest state's], parts: [the newest state's] (2.97), unclear: [names], unfinished: null | {since, tries} (a unit's first copy is listed from its beginning on, the file written anew then: 2.99.2), last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)} — of the last run that REACHED the unit (`last.run`, not the file's `run`: that one may have ended before its turn, left its pool asleep or only deleted something); null for a unit no longer backed up,
-    states: [newest first: {state, seq, run, finished, source_time, files, bytes, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
+    big: [{path, size, n}] (2.99.6, a share's: files from `UB_FILES_BIG` 1 GiB on that changed in the newest n states in a row; the page names them from `BACKUP_BIG_FROM` 3 on, nothing is ever left out for it),
+    states: [newest first: {state, seq, run, finished, source_time, files, bytes, full: bool, room: bytes|null, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
     `session.json {v, fs_uuid, run, open, unclean: [runs], disks: {<disk_id>: {run, open, unclean, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
     Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in

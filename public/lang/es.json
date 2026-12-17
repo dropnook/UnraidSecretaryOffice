@@ -189,7 +189,7 @@
   "errors.target_format_stale": "El formateo no empezó a tiempo tras tu clic, así que no se hizo ni se escribió nada. Vuelve a mirar los discos y empieza de nuevo.",
   "errors.target_format_interrupted": "El formateo se detuvo (el array se está deteniendo o el servidor se apaga). No se creó ningún destino de backup. Vuelve a mirar los discos después — el disco se puede formatear de nuevo sin más.",
   "errors.target_remove_busy": "El destino de backup «{name}» está en uso ahora mismo (un backup escribe en él, o se está leyendo de él). No se cambió nada. Inténtalo de nuevo cuando termine.",
-  "errors.target_keep": "Los días necesitan un número de 1 a 999, las semanas y los meses de 0 a 999. No se cambió nada.",
+  "errors.target_keep": "Los días y las copias de VM necesitan un número de 1 a 999, las semanas y los meses de 0 a 999. No se cambió nada.",
   "errors.target_save": "No se pudo guardar. No se cambió nada.",
   "errors.target_stale": "Desde entonces ha cambiado algo en el disco USB. No se hizo nada. Míralo otra vez.",
   "errors.target_forget_running": "Ahora mismo se están borrando estados en un disco USB. Inténtalo después.",

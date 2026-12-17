@@ -2055,7 +2055,7 @@ async function usbWizard(browser) {
       const oneTick = await goOff();
       await page.check('#sso-dialog .bk-tw-seen input');
       res.tested++;
-      if (!seenHidden || !oneTick || (await goOff()) || !/whoever holds this USB disk can read everything/.test(df)) fail(`${at}: unencrypted - «Format» waits for «Understood» too (hidden for Kopia ${seenHidden}, off with one tick ${oneTick}; ${df.slice(-300)})`);
+      if (!seenHidden || !oneTick || (await goOff()) || !/whoever holds this USB disk can read everything/.test(df) || !/copies only changed files, but each VM as a whole/.test(df) || /copies only changed files/.test(d2)) fail(`${at}: unencrypted - «Format» waits for «Understood» too (hidden for Kopia ${seenHidden}, off with one tick ${oneTick}; ${df.slice(-300)})`);
       const jobF = read('post/backup.target_format_job.json').job;
       h.setPost('backup.target_format_job', () => ({ ok: true, job: { ...jobF, mode: 'files' } }));
       await page.click(lastBtn);
@@ -3031,7 +3031,8 @@ async function usbFilesSetup(browser) {
   const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'backup.json'), 'utf8'));
   const now = Math.floor(Date.now() / 1000);
   const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: now - 86400, missed: 0, live: false, last: null, suspect: null, ...more });
-  const files = { oldest_copy: now - 86400, oldest_unit: 'Shares/photos', whole: true, held: [], keep: [7, 4, 6], size: 2e12, free: 4e11, time: now - 86400, forget: null,
+  const files = { oldest_copy: now - 86400, oldest_unit: 'Shares/photos', whole: true, held: [], keep: [7, 4, 6], keep_vms: 2, vms: { n: 2, sum: 3e11, largest: 2e11, lies: 6e11, measured: true, without: 0 },
+    big: [{ share: 'photos', path: 'catalogue/library database.img', size: 6e10, n: 5 }], size: 2e12, free: 4e11, time: now - 86400, forget: null,
     units: [unit('Shares/photos', 14, { suspect: { from: 12, seq: 14, half: true, back: false, files: [48211, 1204], bytes: [8e11, 9e9] } }), unit('Shares/media', 3, { missed: 3 }), unit('Shares/Altes', 9, { current: false }),
       unit('VMs/Win_11', 5, { former: 'Win 11', last: { code: 'other_name', value: 'Win 11' } })] };
   const bt = (f = files, present = true) => ({ id: '5e1f00d5', name: 'USB Wohnzimmer', kind: 'usb', mode: 'files', ok: true, problem: null, created: '2026-12-01', label: 'USO-5e1f', disk_hint: 'usb-5e1f00d5aaaa', level: 'usb', reading: false, present,
@@ -3054,16 +3055,28 @@ async function usbFilesSetup(browser) {
       await open();
       const text = await page.evaluate(() => (document.querySelector('#sso-desk .bk-target') || {}).innerText || '');
       res.tested++;
-      if (!/More than half is missing in share photos/i.test(text) || !/is no longer backed up\. 9 states/.test(text) || /Kopia|repository/i.test(text)) fail(`${at}: the row's lines (${text.slice(0, 600)})`);
+      if (!/More than half is missing in share photos/i.test(text) || !/is no longer backed up\. 9 states/.test(text) || /Kopia|repository/i.test(text.replace('For many states of a VM take a Kopia target.', ''))) fail(`${at}: the row's lines (${text.slice(0, 600)})`);
+      res.tested++;
+      if (!/The file catalogue\/library database\.img in share photos .* changed in each of the last 5 backups/.test(text) || !/2 full copies of each VM take about 745 GB, .* there is 931 GB for it/.test(text) || /not enough/.test(text) || !/every state here is a full copy/.test(text)) fail(`${at}: full copies of VMs, large files that change (${text.slice(0, 1500)})`);
+      // more copies than the disk has room for: said while it is typed; one: that there are two for a while; none: not taken
+      const typed = {};
+      for (const n of ['5', '1', '0']) {
+        await page.fill('#sso-desk .bk-target-keep input >> nth=3', n);
+        typed[n] = await page.evaluate(() => ({ text: document.querySelector('#sso-desk .bk-target-room').innerText, off: [...document.querySelectorAll('#sso-desk .bk-target-keep button')].some((b) => b.disabled), wide: document.documentElement.scrollWidth > window.innerWidth + 1 }));
+      }
+      res.tested++;
+      if (!/5 full copies .* about 1\.5 TB[\s\S]*not enough, about 652 GB are missing/.test(typed[5].text) || !/1 full copy of each VM takes about 559 GB.*so there are two/.test(typed[1].text) || /not enough/.test(typed[1].text) || typed[5].off || !typed[0].off || typed[5].wide) fail(`${at}: the room for so many copies (${JSON.stringify(typed)})`);
+      await page.fill('#sso-desk .bk-target-keep input >> nth=3', '2');
       // the retention: no «Save» before a change; what is typed goes out
       const save0 = await page.evaluate(() => { const b = [...document.querySelectorAll('#sso-desk .bk-target-keep button')].find((x) => x.textContent === 'Save'); return !!b && b.getClientRects().length > 0 && !b.disabled; });
       h.setPost('backup.target_keep', () => ({ ok: true }));
       await page.fill('#sso-desk .bk-target-keep input >> nth=0', '14');
+      await page.fill('#sso-desk .bk-target-keep input >> nth=3', '3');
       await page.click('#sso-desk .bk-target-keep button:has-text("Save")');
       await page.waitForTimeout(400);
       const k = posted('backup.target_keep').pop() || {};
       res.tested++;
-      if (save0 || k.id !== '5e1f00d5' || Number(k.days) !== 14 || Number(k.weeks) !== 4 || Number(k.months) !== 6) fail(`${at}: the retention saved (before a change ${save0}, ${JSON.stringify(k)})`);
+      if (save0 || k.id !== '5e1f00d5' || Number(k.days) !== 14 || Number(k.weeks) !== 4 || Number(k.months) !== 6 || Number(k.vms) !== 3) fail(`${at}: the retention saved (before a change ${save0}, ${JSON.stringify(k)})`);
       // «That's right…»: the numbers, Cancel has the focus, the yes names the state
       h.setPost('backup.target_confirm', () => ({ ok: true }));
       await open();
@@ -3160,7 +3173,8 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
     { code: 'target_files_held', params: { id: bt.id, name: bt.name, unit: 'Shares/isos', why: 'part_missing', value: 'disk3', last: '' } },
     { code: 'target_full', params: { id: bt.id, name: bt.name, free: '3', mode: 'files', gone: 'Shares/Altes', frozen: '' } }] };
   const unit = (dir, states, more = {}) => ({ dir, current: true, states, newest: states ? now - 86400 : null, missed: 0, live: false, last: null, suspect: null, ...more });
-  const files = { ...bt.files, held: [{ unit: 'Shares/isos', code: 'empty', value: 'isos', keys: ['empty:isos'] }], keep: [7, 4, 6], size: 2e12, free: 4.1e11, time: now - 86400, forget: null, units: [
+  const files = { ...bt.files, held: [{ unit: 'Shares/isos', code: 'empty', value: 'isos', keys: ['empty:isos'] }], keep: [7, 4, 6], keep_vms: 2, vms: { n: 1, sum: 1.9e11, largest: 1.9e11, lies: 3.8e11, measured: true, without: 0 },
+    big: [{ share: 'photos', path: 'Katalog/Bibliothek.img', size: 6.4e10, n: 5 }], size: 2e12, free: 4.1e11, time: now - 86400, forget: null, units: [
     unit('Shares/photos', 14, { suspect: { from: 14, seq: 14, half: true, back: false, files: [48211, 1204], bytes: [812345678901, 9876543210] } }), unit('Shares/media', 14, { missed: 3 }), unit('Shares/isos', 3, { last: { code: 'empty', value: 'isos' } }),
     unit('Apps/notes', 14, { live: true }), unit('VMs/Windows 11', 13, { last: { code: 'unreadable', value: 'domains/Windows 11/vdisk1.img' } }), unit('Flash', 14), unit('Shares/Altes', 9, { current: false, newest: now - 40 * 86400 })] };
   const own = { ...bt, files };
@@ -3183,7 +3197,8 @@ async function filesShots(h, page, { shot, dlg, long, now, backup, bt, share }) 
   await view('#sso-desk .bk-target', bt.name);
   await shot('f6-setup-row');
   await press('#sso-desk details.bk-target-states summary', 'Stände');
-  await page.evaluate(() => { const n = document.querySelector('#sso-desk .bk-target-keep input'); if (n) { n.value = '14'; n.dispatchEvent(new Event('input', { bubbles: true })); } });
+  await page.evaluate(() => { const n = document.querySelector('#sso-desk .bk-target-keep input'); if (n) { n.value = '14'; n.dispatchEvent(new Event('input', { bubbles: true })); }
+    const v = document.querySelectorAll('#sso-desk .bk-target-keep input')[3]; if (v) { v.value = '6'; v.dispatchEvent(new Event('input', { bubbles: true })); } });
   await view('#sso-desk details.bk-target-states', 'Stände');
   await shot('f6-setup-states');
   await press('#sso-desk .bk-target button', 'Das stimmt so');

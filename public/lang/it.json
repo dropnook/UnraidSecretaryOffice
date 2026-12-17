@@ -189,7 +189,7 @@
   "errors.target_format_stale": "La formattazione non è partita in tempo dopo il tuo clic, quindi non è stato fatto né scritto nulla. Guarda di nuovo i dischi e ricomincia.",
   "errors.target_format_interrupted": "La formattazione è stata fermata (l'array si sta fermando o il server si spegne). Non è stata creata alcuna destinazione di backup. Poi guarda di nuovo i dischi — il disco si può semplicemente formattare di nuovo.",
   "errors.target_remove_busy": "La destinazione di backup «{name}» è in uso in questo momento (un backup vi scrive, oppure vi si sta leggendo). Non è stato cambiato nulla. Riprova quando è finito.",
-  "errors.target_keep": "I giorni richiedono un numero da 1 a 999, settimane e mesi da 0 a 999. Non è stato cambiato nulla.",
+  "errors.target_keep": "I giorni e le copie di VM richiedono un numero da 1 a 999, settimane e mesi da 0 a 999. Non è stato cambiato nulla.",
   "errors.target_save": "Non si è potuto salvare. Non è stato cambiato nulla.",
   "errors.target_stale": "Nel frattempo sul disco USB è cambiato qualcosa. Non è stato fatto nulla. Guarda di nuovo.",
   "errors.target_forget_running": "In questo momento si stanno cancellando stati su un disco USB. Riprova dopo.",

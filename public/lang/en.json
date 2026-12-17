@@ -189,7 +189,7 @@
   "errors.target_format_stale": "The formatting did not start in time after your click, so nothing was done and nothing was written. Look at the disks again and start anew.",
   "errors.target_format_interrupted": "The formatting was stopped (the array is being stopped or the server shuts down). No backup target was created. Look at the disks again afterwards — the disk can simply be formatted again.",
   "errors.target_remove_busy": "The backup target «{name}» is in use right now (a backup writes to it, or something is being read from it). Nothing was changed. Try again when that is done.",
-  "errors.target_keep": "Days need a number from 1 to 999, weeks and months from 0 to 999. Nothing was changed.",
+  "errors.target_keep": "Days and copies of a VM need a number from 1 to 999, weeks and months from 0 to 999. Nothing was changed.",
   "errors.target_save": "That could not be saved. Nothing was changed.",
   "errors.target_stale": "Something has changed on the USB disk since. Nothing was done. Look at it again.",
   "errors.target_forget_running": "States on a USB disk are being deleted right now. Try again after that.",
