@@ -119,7 +119,13 @@ function rstKopia(): array
         return $GLOBALS['rs']['target_kopia'];              // tests: a stand-in
     }
     $settings = backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
-    return rsKopia(['kopia' => true] + rsEngine($settings), $settings);
+    $engine = ['kopia' => true] + rsEngine($settings);
+    $k = rsKopia($engine, $settings);
+    if (!$k['container'] || !$k['running']) {
+        houseContainersKnown(true);                         // before «no Kopia» is said: the list may be 20 s old, the container installed since
+        $k = rsKopia($engine, $settings);
+    }
+    return $k;
 }
 
 /** When a target's last copy went well, and how its last run ended — its own result file, the disk's note beside it */

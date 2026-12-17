@@ -39636,7 +39636,13 @@ function testDockerOffSaid(): void
     same('docker off: … Mr. Restori\'s look the same', ['EmbyServer' => true, 'kopia' => false], rsContainersNow());
     touch("$tmp/none");
     same('docker off: no containers at all — an empty list, not «unknown»', [[], [], 'up'], [houseContainersKnown(true), houseContainers(true), houseDockerState()]);
+    // «server dead» from a USB disk, 2026-12-17: Kopia installed two seconds before «Connect for restore…» - he said there is none
+    file_put_contents("$tmp/docker", str_replace('exited', 'running', $mute = (string) file_get_contents("$tmp/docker")));
     unlink("$tmp/none");
+    unset($GLOBALS['rs']['target_kopia']);
+    $k = rstKopia();
+    same('docker off: … a Kopia installed a moment ago is there for his disks, though the list kept says none', ['kopia', true], [$k['container'], $k['running']]);
+    file_put_contents("$tmp/docker", $mute);
     touch("$tmp/off");
     same('docker off: Docker stopped — unknown (null), the old reader still an empty list, state off, cached as unknown',
         [null, [], 'off', null], [houseContainersKnown(true), houseContainers(true), houseDockerState(), houseContainersKnown()]);
@@ -39655,6 +39661,7 @@ function testDockerOffSaid(): void
         && str_contains($restore, "\$state['docker'] = houseDockerState();"));
     check('docker off: Restori — Kopia\'s container unknown, never «no Kopia container» (tile and guide)',
         str_contains($restore, "\$out['docker'] = houseDockerState();") && str_contains($src('public/desks/restore/desk.js'), "T('kg.docker_down'"));
+    check('docker off: Restori — «Read again» looks at the containers afresh, never the 20 s cache', str_contains($restore, "'state' => rsDockerBackScan()]"));
     same('docker off: Restori — the database, SQLite and put-back plans block with restore_docker_off', 3, substr_count($restore, "'key' => 'restore_docker_off'"));
     check('docker off: Restori\'s drill — «Docker isn\'t running», never «its image isn\'t on this server»', str_contains($src('agent/desks/restore-drill.php'), "'code' => 'docker_off'"));
     $rjs = $src('public/desks/restore/desk.js');

@@ -166,7 +166,7 @@ desk('restore', [
     'checks'  => fn (): array => array_merge(drillChecks(), rsStaleChecks()),
     'metrics' => fn (): array => drillMetrics(),
     'actions' => [
-        'refresh'    => fn (array $r) => ['ok' => true, 'state' => rsScan()],
+        'refresh'    => fn (array $r) => ['ok' => true, 'state' => rsDockerBackScan()],      // a click: never the 20 s cache (a Kopia installed just now)
         'versions'   => fn (array $r) => rsVersions(textField($r, 'kind'), textField($r, 'id')),
         'preview'    => fn (array $r) => ['ok' => true, 'preview' => rsPlan($r)],
         'start'      => fn (array $r) => rsStart($r),
