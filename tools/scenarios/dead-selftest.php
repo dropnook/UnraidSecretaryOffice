@@ -1025,7 +1025,7 @@ if ($want('result')) {
     $put("$R/bin/node", "#!/bin/sh\ncase \$1 in *dead-compare*) ;; *) exit 0 ;; esac\ncase \$PLAY in red) echo 'RED: 1 of 3 units'; exit 1 ;; open) echo 'NO VERDICT: 1 thing(s)'; exit 2 ;; *) echo 'GREEN: everything is back'; exit 0 ;; esac\n", 0755); $put("$R/bin/sleep", "#!/bin/sh\nexit 0\n", 0755);
     run_real(['bash', '-c', 'cd "$1" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m one', 'x', "$R/repo"]);
     $env = static fn(string $play): array => ['env', "PLAY=$play", "PATH=$R/bin:" . getenv('PATH'), "USO_DEAD_RUNS=$R/runs", "USO_TOWER_LOCK=$R/lock/tower.lock", "TMPDIR=$R/tmp"]; @mkdir("$R/tmp");
-    $take = static function () use ($R, $env): array { return run_real([...$env(''), 'bash', '-c', 'cd "$1" && . tools/release-lib.sh && rl_dead "$2" "$(rl_dead_hash . "$(rl_tree .)")" 1 one vm; e=$?; echo "$RL_DEAD_TAKEN $RL_DEAD"; exit $e', 'x', "$R/repo", "$R/runs"]); };
+    $take = static function (string $legs = 's3') use ($R, $env): array { return run_real([...$env(''), 'bash', '-c', 'cd "$1" && . tools/release-lib.sh && rl_dead "$2" "$(rl_dead_hash . "$(rl_tree .)")" 1 one vm "$3"; e=$?; echo "$RL_DEAD_TAKEN $RL_DEAD"; exit $e', 'x', "$R/repo", "$R/runs", $legs]); };
     foreach (['' => [0, 'undisturbed', 'GREEN: everything is back', 0], 'disturbed' => [0, 'disturbed', 'GREEN: everything is back', 2], 'red' => [1, 'undisturbed', 'RED: 1 of 3 units', 2], 'open' => [2, 'undisturbed', 'NO VERDICT: 1 thing(s)', 2],
         'stays' => [3, 'undisturbed', 'a server is not back as before; the verdict was exit 0: GREEN: everything is back', 2], 'room' => [2, 'unknown', 'NOT RUN: the room was not entered (1)', 2], 'away' => [2, 'unknown', 'NOT RUN: uso-test not reachable', 2], 'nocompose' => [2, 'unknown', 'NOT RUN: no docker compose for the stack', 2], 'cut' => [137, 'unknown', 'not ended', 2]] as $play => [$code, $quiet, $what, $rel]) {
         run_real(['rm', '-rf', "$R/runs", "$R/there"]); $cmd = [...$env($play), 'bash', "$R/repo/tools/scenarios/dead.sh", 'all', 'HEAD', '3'];
@@ -1042,6 +1042,64 @@ if ($want('result')) {
         }
         ok(!glob("$R/tmp/uso-dead-compose.*") || $play === 'cut', 'the binary is gone from the Mac');
     }
+    // the legs with the USB disk: where it is, is the file «where»; the command that moves it is a stand-in, each server sees it only when it is there
+    $put("$R/bin/ssh", <<<SH
+        #!/bin/sh
+        while [ "\$1" = -o ]; do shift 2; done; h=\$1; shift; c="\$*"; w=\$(cat $R/where); here=no; case "\$h \$w" in 'uso-test old'|'uso-test4 new') here=yes ;; esac
+        echo "\$h \$c" | head -1 | cut -c1-200 >> $R/calls
+        case "\$c" in
+            *'dead-disk.sh wait '*' there '*) [ \$here = yes ]; exit ;;
+            *'dead-disk.sh wait '*' gone '*) [ \$here = no ]; exit ;;
+            *'dead-old.sh check'*) case "\$c" in *USO_DEAD_LEG=usb-*USO_DEAD_SERIAL=DEAD-0001*USO_DEAD_GB=40*) ;; *) exit 9 ;; esac; [ "\$PLAY" = serial ] && { echo 'NO: no disk with the serial number'; exit 2; } ;;
+            *'dead-disk.sh list'*) [ \$here = yes ] || exit 2; [ "\$PLAY" = unread ] && exit 2; printf '.uso-target.json\tf\nend\t1\n'; exit 0 ;;
+            *'dead-disk.sh names'*) cat > /dev/null; printf '/uso/a\tb\n'; exit 0 ;;
+            *'dead-disk.sh words'*) sed 's/\t.*/\t0/'; exit 0 ;;
+            *usb.key*) echo 0a1b2c3d; exit 0 ;;
+            *'dead-disk.sh close'*) [ "\$PLAY" = held ] && [ "\$h" = uso-test4 ] && exit 1 ;;
+            *'dead-room.php enter'*) [ "\$PLAY" = room ] && exit 1 ;;
+        esac
+        cat > /dev/null < /dev/null; exit 0
+
+        SH, 0755);
+    $put("$R/move", <<<SH
+        #!/bin/sh
+        echo "move \$1" >> $R/calls
+        case "\$PLAY \$1" in
+            'fails new') exit 5 ;;
+            'lost new') exit 0 ;;                                   # says it is done, and it is not there
+            'hangs new') exec /bin/sleep 300 ;;
+            'stuck away') [ "\$(cat $R/where)" = new ] && exit 1 ;;
+            'stopped-old old'|'stopped-new new') kill -TERM \$PPID; /bin/sleep 1 ;;         # the person stops the run while the disk is on its way
+        esac
+        echo "\$1" > $R/where
+
+        SH, 0755);
+    $put("$R/conf", "ver=somebody-elses\ndead_usb_move=$R/move\ndead_usb_serial=DEAD-0001\n"); $put("$R/conf.none", "other=1\n"); $put("$R/conf.bad", "dead_usb_move=$R/nothing-there\ndead_usb_serial=DEAD-0001\n");
+    $dead = static function (string $play, array $args, string $conf = 'conf') use ($R, $env, $put): array { $put("$R/calls", ''); [$c, $o] = run_real([...$env($play), "USO_RELEASE_CONF=$R/$conf", 'bash', "$R/repo/tools/scenarios/dead.sh", ...$args]); return [$c, $o, (string) file_get_contents("$R/calls")]; };
+    $moves = static fn(string $l): string => implode(' ', preg_match_all('/^move (\w+)$/m', $l, $m) ? $m[1] : []);
+    run_real(['rm', '-rf', "$R/runs"]);
+    foreach (['usb-kopia', 'usb-files'] as $leg) {
+        $put("$R/where", "away\n"); [$c, $o, $l] = $dead('', ['all', 'HEAD', '--leg', $leg, '3']); $f = glob("$R/runs/*-$leg/result.tsv"); $x = $f ? explode("\t", rtrim((string) file_get_contents($f[0]), "\n")) : [];
+        ok($c === 0 && count($x) === 7 && $x[5] === $leg && $x[4] === 'undisturbed' && str_contains($o, "leg $leg, rule shape 3"), "$leg: a run leaves its result under its own name (exit $c)", implode(' | ', $x) . "\n$o");
+        ok($moves($l) === 'old away new away' && trim((string) file_get_contents("$R/where")) === 'away', "$leg: the disk goes to the old server, away, to the new one, away", $l);
+        $at = static fn(string $t, int $from = 0): int => ($i = strpos($l, $t, $from)) === false ? -1 : $i; $order = [$at('move old'), $at('dead-old.sh check'), $at('dead-old.sh run'), $at('dead-old.sh undo'), $at('move away'), $at('dead-room.php enter'), $at('dead-new.sh bare'), $at('move new'), $at('dead-disk.sh list'), $at('dead-new.sh office'), $at('dead-new.sh disk '), $at('dead-new.sh data'), $at('dead-new.sh apps'), $at('dead-new.sh vm'), $at('dead-new.sh disk-off'), $at('dead-disk.sh list', $at('dead-new.sh disk-off')), $at('dead-disk.sh words'), strrpos($l, 'move away'), $at('dead-room.php leave')];
+        $sorted = $order; sort($sorted); ok($order === $sorted && $order[0] >= 0 && count(array_unique($order)) === count($order), "$leg: every step in its order: the room is entered and left without the disk", json_encode($order) . "\n$l");
+        ok(!str_contains($l, 'undo-target') && !str_contains($l, 'dead-new.sh place') && preg_match('/enter .*--port 1$/m', $l) === 1 && substr_count($l, "USO_DEAD_LEG=$leg bash") === 8, "$leg: nothing of the storage, and no port open to the old server", $l);
+        ok(!str_contains($o, 'DEAD-0001'), "$leg: the serial number is not in what is said", $o);
+        [$e, $t] = $take('usb'); ok($e === 2 && str_contains($t, $leg === 'usb-kopia' ? 'usb-files: never run' : 'rule '), "… and the release still wants the others (exit $e)", $t);
+    }
+    $rows = glob("$R/runs/*/result.tsv"); ok(count($rows) === 2, 'each leg has a folder of its own');
+    foreach (['serial' => [2, 'or the disk is not the right one', 'old away', false], 'fails' => [2, 'the USB disk did not arrive on uso-test4', 'old away new away', true], 'lost' => [2, 'the USB disk did not arrive on uso-test4', 'old away new away', true], 'hangs' => [2, 'did not arrive on uso-test4', 'old away new away', true],
+        'unread' => [2, "the USB disk can't be read", 'old away new away', true], 'room' => [2, 'the room was not entered', 'old away away', true], 'stopped-old' => [2, '', 'old away', false], 'stopped-new' => [2, '', 'old away new away', true], 'stuck' => [3, 'THE USB DISK IS NOT AWAY', 'old away new away away', true], 'held' => [3, 'A SERVER IS NOT BACK AS BEFORE', 'old away new away away', true]] as $play => [$code, $text, $way, $room]) {
+        run_real(['rm', '-rf', "$R/runs"]); $put("$R/where", "away\n"); [$c, $o, $l] = $dead($play, ['all', 'HEAD', '--leg', 'usb-files', '3']); $w = trim((string) file_get_contents("$R/where")); $last = strrpos($l, 'move away');
+        ok($c === $code && ($text === '' || str_contains($o, $text)) && $moves($l) === $way, "the disk, $play (exit $c, moves: " . $moves($l) . ')', "$o\n$l");
+        ok($w === ($play === 'stuck' ? 'new' : 'away') && str_contains($l, 'dead-room.php leave') === $room && (!$room || strrpos($l, 'dead-room.php leave') > strpos($l, 'dead-room.php enter')) && (!str_contains($l, 'dead-old.sh run') || str_contains($l, 'dead-old.sh undo')), "… both servers are put back, and the disk is $w", $l);
+        $f = glob("$R/runs/*/result.tsv"); $x = explode("\t", (string) @file_get_contents($f[0] ?? '')); ok(($x[2] ?? '') === (string) $code && ($x[5] ?? '') === 'usb-files', '… and the result says so', implode(' | ', $x));
+    }
+    foreach (['conf.none' => 'needs dead_usb_move', 'conf.bad' => 'needs dead_usb_move', 'conf.not-there' => 'needs dead_usb_move'] as $conf => $text) { [$c, $o, $l] = $dead('', ['all', 'HEAD', '--leg', 'usb-kopia', '3'], $conf); ok($c === 2 && str_contains($o, $text) && $l === '', "nothing is touched when the settings don't name the disk ($conf, exit $c)", "$o\n$l"); }
+    [$c, $o, $l] = $dead('', ['all', 'HEAD', '--leg', 'usb', '3']); ok($c === 2 && $l === '', "no such leg (exit $c)", $o);
+    // cut off hard, the disk still on a server: «leave» takes it away first. Nowhere: it is not moved
+    foreach (['new' => 'away', 'old' => 'away', 'away' => ''] as $w => $way) { $put("$R/where", "$w\n"); [$c, $o, $l] = $dead('', ['leave']); ok($c === 0 && $moves($l) === $way && trim((string) file_get_contents("$R/where")) === 'away' && ($way === '' || strpos($l, 'move away') < strpos($l, 'dead-room.php leave')), "leave, the disk is $w (exit $c)", "$o\n$l"); }
     echo "the result done\n";
 }
 printf("%d checks, %d failed\n", $checks, $fails);
