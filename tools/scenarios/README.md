@@ -213,7 +213,7 @@ bash tools/scenarios/dead.sh hold <commit> [02:15] # the same server, but a pers
 bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
 bash tools/scenarios/dead.sh vm-disk              # once: the disk of the VM that boots, fetched and prepared on Tower
 bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
-bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 20 minutes; «set»: the set alone, most of it; «result»: what a run leaves for a release
+bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 5 minutes on a test server; «set»: the set alone, most of it; «result»: what a run leaves for a release
 ```
 
 **Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
