@@ -41,8 +41,8 @@ function testKopiaIncompleteEngine(): void
         '/uso/docs=6000000 /uso/media=45097156608 /uso/photos=5000000',
         $sh('kopia_sizes_load; for k in $(printf "%s\n" "${!KSIZE[@]}" | LC_ALL=C sort); do printf "%s=%s " "$k" "${KSIZE[$k]}"; done'));
     same('kopia incomplete: the setup\'s newest copy is the newest whole one, though a half one is newer; never whole — no copy at all',
-        ["/uso/docs|2026-12-17T00:25:46.92519197Z|6000000|6", '/uso/media|||'],
-        array_slice(explode("\n", strtr($sh('kopia_sources_newest <"$L"'), "\x1f", '|')), 0, 2));
+        ["/uso/docs|2026-12-17T00:25:46.92519197Z|6000000|6", '/uso/media|||', '/uso/photos|2026-12-17T00:25:47.538617027Z|5000000|5'],      // photos: 5 files, 3 of them read anew
+        explode("\n", strtr($sh('kopia_sources_newest <"$L"'), "\x1f", '|')));
     same('kopia incomplete: all snapshots are asked for — with -n 1 the half one would hide the whole one', 'snapshot list --all --json',
         $sh('kopia_x() { echo "$*"; }; kopia_sources_json'));
     // the run of the half one: it stopped in the middle, no file was lost at the source

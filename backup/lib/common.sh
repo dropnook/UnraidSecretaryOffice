@@ -3651,12 +3651,13 @@ kopia_sources_json() { kopia_x snapshot list --all --json 2>/dev/null; }
 kopia_sources() { jq -r '.[]? | "\(.source.userName)@\(.source.host):\(.source.path)"' 2>/dev/null | LC_ALL=C sort -u; }
 # kopia_sources_newest (stdin: kopia_sources_json)  - "path<US>start<US>bytes<US>files" of this identity's sources: the newest
 #   whole snapshot (all three empty when there is none yet: an upload that broke off or still goes on is no copy)
+#   Its files by its root's summary: stats.fileCount counts only those read anew in that run (8 of 18)
 kopia_sources_newest() {
     [[ -n "${KOPIA_ID:-}" ]] || return 0
     jq -r --arg id "$KOPIA_ID" "$KOPIA_JQ"'def num: if type == "number" and . >= 0 then floor | tostring else "" end;
         [.[]? | select("\(.source.userName)@\(.source.host)" == $id and (.source.path | type) == "string")]
         | group_by(.source.path)[] | .[0].source.path as $p | (map(select(whole)) | max_by(.startTime // "")) as $c
-        | [$p, ($c.startTime // ""), (($c.stats.totalSize // $c.rootEntry.summ.size) | num), (($c.stats.fileCount // $c.rootEntry.summ.files) | num)]
+        | [$p, ($c.startTime // ""), (($c.stats.totalSize // $c.rootEntry.summ.size) | num), (($c.rootEntry.summ.files // $c.stats.fileCount) | num)]
         | select(all(.[]; test("[\u0000-\u001f]") | not)) | join("\u001f")' 2>/dev/null
 }
 # kopia_old_root (stdin: kopia_sources_json)  - (2.87.4, the move page) the Container Path this identity's sources were made

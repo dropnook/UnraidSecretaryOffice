@@ -2906,7 +2906,7 @@ sources_old_unit() {
                 | def num: if type == "number" and . >= 0 then floor | tostring else "-" end;
                   [length, ($c.startTime // ""),
                    (if $c == null then "-" else ($c.stats.totalSize // $c.rootEntry.summ.size) | num end),
-                   (if $c == null then "-" else ($c.stats.fileCount // $c.rootEntry.summ.files) | num end)] | map(tostring) | join("\u001f")' <<<"$js" 2>/dev/null)"
+                   (if $c == null then "-" else ($c.rootEntry.summ.files // $c.stats.fileCount) | num end)] | map(tostring) | join("\u001f")' <<<"$js" 2>/dev/null)"
             [[ "$n" =~ ^[0-9]+$ ]] || { n=0; t=""; }
             [[ "$b" =~ ^[0-9]+$ ]] || b=""
             [[ "$f" =~ ^[0-9]+$ ]] || f=""
