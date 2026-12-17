@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.4 - 2026-12-17
+# unraid-backup - backup.sh                       Version 2.99.5 - 2026-12-17
+#   2.99.5 The engine of several targets (2.99.4 below) with 1.99.16's 2.87.7 in it (the memory an interrupted partner transfer took)
 #   2.99.4 The engine of several targets (2.99.3 below) with 1.99.14's 2.87.6 in it: a Kopia snapshot whose upload broke off is no
 #        copy, for an extra target neither (kopia_one waits for its output's filter before it reads Kopia's last word)
 #   2.99.3 Unencrypted copies: the text on the disk (LIESMICH - README.txt) names the folders of the other servers on it
@@ -91,6 +92,7 @@
 #        never --safety=none). «main» not running: its new-folder notes are carried over unchanged (new_main_runs).
 #        The backup place on an extra target is tagged uso-place:1.
 #   (2.87 to 2.99 above were never released: engines of the branch that led to 2.99.3. The 2.87.x from here on are 1.99.4's to 1.99.14's)
+#   2.87.7 An interrupted partner transfer that goes on no longer makes the run take about 540 MB of memory (pu_begin).
 #   2.87.6 A Kopia snapshot whose upload broke off is no copy. Kopia asked to end in the middle of an upload (its container
 #        stopped or updated) keeps what it has and ends with 0: the run said ok, offsite - now it reads Kopia's last word
 #        («Created partial snapshot», kopia_partial) and the source failed; the next run goes on from there. And the order
@@ -4287,7 +4289,8 @@ pu_begin() {
     (( r == 255 )) && { PARTNER_DOWN[$id]="unreachable"; return 0; }
     token="$(jq -r '.token // empty' <<<"$PA_JSON" 2>/dev/null)"
     if [[ -n "$token" ]]; then
-        if [[ ! "$token" =~ ^[0-9a-zA-Z-]{1,8192}$ ]]; then log "    $name: a resume token not in the shape of one - not used"
+        # 2.87.7: the length apart - a count like {1,8192} in a pattern makes bash take about 540 MB, and keep it
+        if (( ${#token} > 8192 )) || [[ ! "$token" =~ ^[0-9a-zA-Z-]+$ ]]; then log "    $name: a resume token not in the shape of one - not used"
         else
             # zfs names the snapshot from the token alone, whether it is still here or not
             told="$(zfs send -nv -t "$token" 2>&1)"
