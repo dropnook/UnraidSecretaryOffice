@@ -131,7 +131,7 @@ build() {
 build_in() {        # <cache> <work folder> <uuid>
     local c=$1 w=$2 u=$3 a b t
     qemu-img convert -O qcow2 "$c/$IMG" "$w/disk.qcow2" && qemu-img resize -q "$w/disk.qcow2" +300M || return 1
-    printf '%s\n' '#cloud-config' 'hostname: uso-dead-vm' 'ssh_pwauth: false' 'package_update: true' 'packages: [qemu-guest-agent, tpm2-tools]' 'runcmd:' '  - rc-update add qemu-guest-agent default' \
+    printf '%s\n' '#cloud-config' 'hostname: uso-dead-vm' 'ssh_pwauth: false' 'package_update: true' 'packages: [qemu-guest-agent, tpm2-tools, tpm2-tss-tcti-device]' 'runcmd:' '  - rc-update add qemu-guest-agent default' \
         '  - touch /etc/cloud/cloud-init.disabled' '  - sync' 'power_state: {mode: poweroff, delay: now, timeout: 30}' > "$w/user-data"
     printf 'instance-id: uso-dead-build\nlocal-hostname: uso-dead-vm\n' > "$w/meta-data"
     truncate -s 4M "$w/seed.img" && mkfs.vfat -n CIDATA "$w/seed.img" >/dev/null && mcopy -i "$w/seed.img" "$w/user-data" "$w/meta-data" :: || return 1
