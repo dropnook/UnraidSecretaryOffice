@@ -183,16 +183,43 @@ function jackLiveMono(): int
     return intdiv(hrtime(true), 1_000_000_000);
 }
 
-/** One server's sessions asked (Jellyfin/Emby /Sessions, Plex /status/sessions) through the plan's client — null: no answer */
-function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host): ?array
+/**
+ * One server's sessions asked (Jellyfin/Emby /Sessions, Plex /status/sessions) through the plan's client — null: no answer.
+ * Plex names its owner «1» in a session, his settings and the plan know them by their plex.tv id: named by that here
+ * (issue 25: the owner's own playback was «not among the people in my setup»).
+ */
+function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host, string $runDir = RUN_DIR): ?array
 {
     try {
         $api = JackPlanServer::forInstance($inst, $cfg['api_timeout'], $host);
         $raw = json_decode((string) json_encode($api->get($inst['type'] === 'plex' ? '/status/sessions' : '/Sessions')), true);
-        return jackLiveSessions($inst['type'], $raw);
+        $sessions = jackLiveSessions($inst['type'], $raw);
+        if ($api instanceof JackPlanPlex && in_array('1', array_column($sessions, 'user_id'), true)) {
+            $owner = jackLivePlexOwner($api, $inst, $runDir);
+            $sessions = array_map(fn (array $s): array => $s['user_id'] === '1' ? ['user_id' => $owner] + $s : $s, $sessions);
+        }
+        return $sessions;
     } catch (JackPlanApiError | JackPlanCrash) {
         return null;
     }
+}
+
+/** The owner's plex.tv id, asked at plex.tv once a day per server (kept in RAM under the hash of address and key); not to be had: the last one known, else «admin», as his setup stores them then */
+function jackLivePlexOwner(JackPlanPlex $api, array $inst, string $runDir): string
+{
+    $file = "$runDir/jack-plex-owner.json";
+    $key = hash('sha256', $inst['url'] . "\n" . jpStr($inst['api_key']));
+    $kept = readJson($file) ?? [];
+    $row = $kept[$key] ?? null;
+    if (is_string($row['id'] ?? null) && $row['id'] !== '' && is_int($row['at'] ?? null) && abs(time() - $row['at']) < 86400) {
+        return $row['id'];
+    }
+    $id = $api->ownerId();
+    if ($id === '') {
+        return is_string($row['id'] ?? null) && $row['id'] !== '' ? $row['id'] : 'admin';
+    }
+    writeAtomic($file, jsonEncode(array_slice([$key => ['id' => $id, 'at' => time()]] + $kept, 0, 8, true)));
+    return $id;
 }
 
 // ===================================================================== the look: which playback to fetch
@@ -369,7 +396,7 @@ function jackLiveLookJob(array $o = []): int
     $host = $o['host'] ?? new JackPlanLive($env);
     $looked = [];
     foreach ($cfg['instances'] as $n => $inst) {
-        $looked[] = ['inst' => $n, 'server' => jpStr($inst['servername']), 'type' => $inst['type'], 'url' => $inst['url'], 'sessions' => jackLiveAsk($inst, $cfg, $host)];
+        $looked[] = ['inst' => $n, 'server' => jpStr($inst['servername']), 'type' => $inst['type'], 'url' => $inst['url'], 'sessions' => jackLiveAsk($inst, $cfg, $host, $runDir)];
     }
     $seen = readJson("$runDir/" . JACK_LIVE_SEEN);
     $list = "$dir/mediacache_exclude.txt";

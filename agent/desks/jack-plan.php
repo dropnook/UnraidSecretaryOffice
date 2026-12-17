@@ -1217,6 +1217,14 @@ final class JackPlanPlex extends JackPlanServer
         return $out;
     }
 
+    /** USO (2026-12-17, issue 25): the owner's id at plex.tv — the server itself calls them «1»; '' while plex.tv doesn't say */
+    public function ownerId(): string
+    {
+        $this->loadUsers();
+        $id = (string) (array_values($this->tokens ?? [])[0][0] ?? '');
+        return $id === 'admin' ? '' : $id;
+    }
+
     private function token(mixed $uid): string
     {
         $this->loadUsers();

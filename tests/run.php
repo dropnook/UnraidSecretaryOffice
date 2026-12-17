@@ -2987,6 +2987,25 @@ function testJackLive(): void
     same('live look: already on the pool (nothing needed) and a viewer not his — one entry each, the viewer named; nothing fetched',
         [[['skipped', 'on_pool', 'Filme/Old/old.mkv', 'anna'], ['skipped', 'not_his', null, 'gast']], $n0 + 2, 3],
         [array_map(fn ($e) => [$e['result'], $e['why'], $e['rel'] ?? null, $e['user']], $top), count(jackLiveEntries("$t/data")), $launched]);
+    // issue 25: Plex names its owner «1» in a session, his settings know them by the plex.tv id — one of his people, fetched like anyone's
+    $plexO = $plexA;
+    $plexO['User'] = ['id' => '1', 'title' => 'owner'];
+    $plexO['Session']['id'] = 'ps5';
+    $tvAsk = [['https://plex.tv/api/v2/user', 'k2', ['id' => 4711, 'title' => 'owner']], ['http://plex/', 'k2', ['MediaContainer' => ['machineIdentifier' => 'mid']]],
+        ['https://plex.tv/api/servers/mid/shared_servers', 'k2', '<MediaContainer><SharedServer userID="55" username="gast" accessToken="t5"/></MediaContainer>']];
+    $owner = function (array $tv, int $now) use ($t, $lookJob, $answers, $plexO, &$launched): array {
+        @unlink("$t/ram/" . JACK_LIVE_ASK);
+        file_put_contents("$t/ram/" . JACK_LIVE_SEEN, json_encode(['1|ps5|17' => ['first' => 0]]));
+        $n = $launched;
+        $lookJob(array_merge($answers([], [$plexO]), $tv), $now);
+        return [$launched - $n, readJson("$t/ram/" . JACK_LIVE_ASK)['session']['user_id'] ?? null];
+    };
+    same('live look: the Plex owner\'s own playback is one of his people\'s — by their plex.tv id, which the fetch gets too', [1, '4711'], $owner($tvAsk, 2840));
+    same('live look: … plex.tv asked once a day, not at every look', [1, '4711'], $owner([], 2900));
+    check('live look: … kept in RAM without the key', !str_contains((string) file_get_contents("$t/ram/jack-plex-owner.json"), 'k2'));
+    @unlink("$t/ram/jack-plex-owner.json");
+    same('live look: … plex.tv silent and never asked before — nobody is taken for the owner, nothing kept', [[0, null], false],
+        [$owner([['https://plex.tv/api/v2/user', 'k2', 401], ['http://plex/', 'k2', ['MediaContainer' => ['myPlexSigninState' => 'ok']]]], 2960), is_file("$t/ram/jack-plex-owner.json")]);
     check('live look: a playback\'s ids never in his data folder (`play` is a hash)',
         !str_contains((string) file_get_contents("$t/data/" . JACK_LIVE_LOG), 'ps9') && preg_match('/^[0-9a-f]{16}$/D', (string) ($top[1]['play'] ?? '')) === 1);
 
@@ -9071,6 +9090,21 @@ function testBackupAsleepNoMust(): void
     $bp = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('asleep no must: the backup place while its disks sleep - no must «couldn\'t check»',
         str_contains($bp, "if (!\$dsSleeps) {\n            \$out[] = finding('dumps_share', 'required', !\$dsBad,"));
+    // a new office (no data of the engine yet) while the array's disks sleep: «the engine is missing» (a user's report, 2026-12-15)
+    $t = hardeningTmp('home-asleep');
+    foreach (['cache/appdata/Office/data', 'disk1/mixed/data/ub', 'cache/mixed', 'shares'] as $d) {
+        @mkdir("$t/$d", 0777, true);
+    }
+    file_put_contents("$t/shares/appdata.cfg", "shareUseCache=\"only\"\nshareCachePool=\"cache\"\n");
+    file_put_contents("$t/shares/mixed.cfg", "shareUseCache=\"yes\"\nshareCachePool=\"cache\"\n");
+    $mounts = [['mount' => "$t/cache"], ['mount' => "$t/disk1"], ['mount' => "$t/user"]];
+    $home = fn (string $dir, array $asleep): bool => backupHomeAsleep($dir, $asleep, $mounts, $t, "$t/shares");
+    same('asleep no must: the engine\'s data on a share of its pool only — not made yet, the array asleep: not asleep; its pool asleep: asleep', [false, true, false],
+        [$home('/mnt/user/appdata/Office/data/unraid-backup', ['disk1' => true, 'cache' => false]), $home('/mnt/user/appdata/Office/data/unraid-backup', ['disk1' => false, 'cache' => true]),
+         $home('/mnt/user/appdata/Office/data/unraid-backup', ['disk1' => false, 'cache' => false])]);
+    same('asleep no must: … a share that may lie on the array — on its sleeping disk as before, awake not', [true, false],
+        [$home('/mnt/user/mixed/data/ub', ['disk1' => true, 'disk2' => false, 'cache' => false]), $home('/mnt/user/mixed/data/ub', ['disk1' => false, 'disk2' => true, 'cache' => false])]);
+    check('asleep no must: nothing known of the engine yet — looked at, never «missing» from a sleeping disk', str_contains($bp, "if ((\$old['found'] ?? false) && backupHomeAsleep(\$data)) {"));
     $desks = '';
     foreach (glob(OFFICE_DIR . '/agent/desks/*.php') ?: [] as $file) {
         $desks .= (string) file_get_contents($file);
