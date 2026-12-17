@@ -288,7 +288,8 @@ plain files. The set, the questions and the comparison are the same. What is dif
 * **usb-kopia:** the Kopia on the new server gets its two paths one after the other, as his page asks for them; the password from the sheet is handed over as the page does it. The data comes back with
   «Show what it holds» → «Restore…».
 * **usb-files:** there is no Kopia on the new server, not even its image. Apps, the stack and the VM come back with «Set up here…», the share `uso-dead-share` into an empty one, and `uso-dead-pg`, which
-  has no unit of its own, out of the share appdata. On the old server another Kopia runs whose repository has the run's password: it must be nowhere on the disk.
+  has no unit of its own, out of the share appdata. When the user's rule leaves out the whole package of `uso-dead-nodump` (way 4), there is nothing to set it
+  up from: its folder comes back with «States…» → «Browse…» and is moved to its place by hand (`after.pick_folder`). On the old server another Kopia runs whose repository has the run's password: it must be nowhere on the disk.
 * **The disk must be as it was:** both lists (`disk-before.tsv`, `disk-after.tsv`: name, kind, rights, owner, size, time, link, checksum of the content) are the same, and whenever the test looked, the office had it
   mounted read-only. Nobody saw it mounted = no verdict.
 * **What must stay at home** is looked for on the disk itself: every name (in the repository: by a Kopia of the test's own without a network), the password in clear, as Kopia writes it down (base64)

@@ -312,7 +312,7 @@ bring() {
     done
     r=$(jq -r '[.preview.blockers[].key] | join(" ")' <<< "$p"); [[ -z $r ]] || { echo "blocked $r"; return; }
     [[ ${2:-} == look ]] && { echo open; return; }
-    jq -r '.preview.after[]? | .key' <<< "$p" > "$HERE/after.txt"
+    jq -r '.preview.after[]? | .key' <<< "$p" > "$HERE/after.txt"; jq -r '[.preview.after[]? | select(.key == "after.pick_folder") | .params.path][0] // empty' <<< "$p" > "$HERE/picked.txt"
     q=$(php "$HERE/ask.php" --wait 180 restore.start "$(jq -c --argjson r "$1" '$r + {stamp: .preview.stamp, token: .preview.token}' <<< "$p")")
     id=$(jq -r '.id // empty' <<< "$q" 2>/dev/null); [[ $id =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]+$ ]] || { echo "refused $(jq -r '.error.key // "no answer"' <<< "$q" 2>/dev/null)"; return; }
     for ((i = 0; i < 900; i++)); do
@@ -326,6 +326,19 @@ told() { local k; for k; do grep -qxF "$k" "$HERE/after.txt" 2>/dev/null && { ec
 set_up() {
     local st; st=$(state_of "$1"); [[ -n $st ]] || { echo 'no state of it on the disk'; return; }
     bring "$(jq -cn --arg t "$(usb_key)" --arg u "$1" --arg s "$st" '{kind: "target_start", usb: $t, unit: $u, state: $s}')" "${2:-}"
+}
+
+# picked <app>: its package is not on the disk (the user's own rule leaves it out), so there is nothing to set up from. The folder alone, as the page
+# offers it: «States…» → «Browse…» → into the restore folder, from there the person moves it to its place
+picked() {
+    local r f to=/mnt/user/appdata/$1 st; st=$(state_of "Apps/$1"); [[ -n $st ]] || { echo 'no state of it on the disk'; return; }
+    r=$(bring "$(jq -cn --arg t "$(usb_key)" --arg u "Apps/$1" --arg s "$st" --arg i "appdata/$1" '{kind: "pick", usb: $t, unit: $u, ksnap: $s, items: [$i], mode: "folder"}')")
+    [[ $r == ok || $r == warnings ]] || { echo "$r"; return; }
+    f=$(< "$HERE/picked.txt"); [[ $f == /mnt/user/$SHARE/restore/?* && $f != *..* && -d $f/appdata/$1 && ! -L $f/appdata/$1 ]] || { echo "the office does not say where it lies (${f:-nothing})"; return; }
+    [[ ! -e $to ]] || { echo "$to is there already"; return; }
+    mv "$f/appdata/$1" "$to" || { echo 'not moved to its place'; return; }
+    hand "$(told after.pick_folder)" "the folder of $1 moved from the restore folder to appdata" >&2
+    echo "$r"
 }
 
 page_up() { [[ -n $(probe_page "$1") ]]; }
@@ -348,7 +361,9 @@ apps() {
         : > "$HERE/after.txt"
         if [[ $LEG == usb-files && $a != "$PG" ]]; then
             say "$a: «Set up here…», then made and started"
-            r=$(set_up "Apps/$a"); fact "app:$a" data "$(done_is "$r")"
+            r=$(set_up "Apps/$a"); d=$r
+            [[ $a != "$NODUMP" || $r != 'blocked restore_files_start_no_package' ]] || d=$(picked "$a")
+            fact "app:$a" data "$(done_is "$d")"
         else
             say "$a: «Restore…», then made and started"
             r=$(bring "$(jq -cn --arg a "$a" '{kind: "config", app: $a}')")
@@ -358,6 +373,7 @@ apps() {
         probe_config "$a" | while IFS= read -r f; do printf 'app:%s\tconfig-file\t%s\n' "$a" "$f"; done >> "$OUT/facts.tsv"
         if [[ $a == "$STACK" ]]; then
             r=$(stack_up "/mnt/user/appdata/$STACK"); fact "app:$a" up "$r"; hand "$(told after.compose_up after.usb_start_stack after.usb_start_stack_later)" "docker compose up in appdata/$STACK, from the files that came back"
+        elif [[ ! -f $TPL/my-$a.xml ]]; then say "$a: no template came back, so there is nothing to add it from"      # offered all the same: «config» says it, red
         else
             probe_make "$a"; hand "$(told after.tpl_add after.usb_start_app)" "Docker → Add Container → template $a → Apply"
         fi

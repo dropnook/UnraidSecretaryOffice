@@ -199,12 +199,13 @@ switch ($a[0]) {
     case 'restore.kopia_list': if (($q['target'] ?? '') !== $key || !isset($repo[$q['origin']])) { $no('restore_kopia_list'); } $answer(['ok' => true, 'snapshots' => [['id' => $repo[$q['origin']], 'time' => 5, 'incomplete' => '']]]);
 }
 $kind = $q['kind'] ?? ''; $disk = null;
-if (in_array($kind, ['kopia', 'files', 'usb_place', 'target_start'], true)) {
+if (in_array($kind, ['kopia', 'files', 'usb_place', 'target_start', 'pick'], true)) {
     if (!($usb['on'] ?? false) || ($q['target'] ?? $q['usb'] ?? explode(':', $q['snap'] ?? ':')[1]) !== $key) { $no('unknown_target'); }
     $disk = []; $block = []; $after = [];            // from => to
     if ($kind === 'kopia') { $p = (string) $q['path']; if (!isset($kc['/uso-restore'])) { $block[] = ['key' => 'restore_kopia_none']; } $n = explode('/uso/', $q['origin'])[1]; $disk["$R/repo/$q[snapshot]/" . ($p === '' ? 'backup' : $p)] = $p === '' ? $bk : "$R/mnt/user/" . ($n[0] === '.' ? $p : "$n/$p"); }
     elseif ($kind === 'usb_place') { $u = array_values(array_filter($units(), static fn(array $x): bool => $x['place'])); if (!$u) { $no('unknown_target'); } $disk["$tower/" . $u[0]['dir'] . '/' . $u[0]['states'][0]['state'] . '/backup'] = $bk; }
     elseif ($kind === 'files') { $rel = explode('/', substr($q['path'], strlen("$R/mnt/user/")), 2); if (!is_dir("$R/mnt/user/$rel[0]")) { $block[] = ['key' => 'restore_share_missing']; } $disk["$tower/Shares/$rel[0]/" . substr($q['snap'], strlen("usb:$key:s:")) . (isset($rel[1]) ? "/$rel[1]" : '')] = $q['path']; }
+    elseif ($kind === 'pick') { $to = "$R/mnt/user/UnraidSecretaryOffice/restore/files/picked"; foreach ($q['items'] as $i) { $disk["$tower/$q[unit]/$q[ksnap]/$i"] = "$to/$i"; } $after[] = ['key' => 'after.pick_folder', 'params' => ['path' => $to]]; }
     else {
         [$k, $n] = explode('/', $q['unit']); $top = "$tower/$q[unit]/$q[state]"; $pk = "$top/UnraidSecretaryOffice/backup/" . strtolower($k) . "/$n"; if (!is_dir($pk)) { $block[] = ['key' => 'restore_files_start_no_package']; }
         if ($k === 'VMs' && !str_contains((string) file_get_contents("$R/boot/config/domain.cfg"), 'SERVICE="enable"')) { $block = [['key' => 'restore_vm_service_off']]; }
@@ -218,7 +219,7 @@ $tpl = "$R/boot/config/plugins/dockerMan/templates-user"; $todo = []; $said = $a
 if ($plain) { /* only folders */ } elseif ($q['kind'] === 'config') {
     foreach (glob("$pk/my-*.xml") as $f) { $todo[$f] = "$tpl/" . basename($f); $after[] = ['key' => 'after.tpl_add']; }
     foreach (['compose.yaml', '.env'] as $n) { if (is_file("$pk/compose-files/$n")) { $todo["$pk/compose-files/$n"] = "$R/mnt/user/appdata/$q[app]/$n"; $after = [['key' => 'after.compose_up']]; } }
-    if (!$todo) { $block[] = ['key' => 'restore_config_none']; }
+    if (!$todo && !$block) { $block[] = ['key' => 'restore_config_none']; }
 } elseif ($vm) {
     $lv = "$R/etc/libvirt/qemu"; $u = preg_match('~<uuid>(.*?)</uuid>~', (string) @file_get_contents("$pk/$vm.xml"), $m) ? $m[1] : ''; $after = [['key' => 'after.vm_disks'], ['key' => 'after.vm_start']]; if ($u === '') { $block[] = ['key' => 'restore_file_gone']; } if (!str_contains((string) @file_get_contents("$R/boot/config/domain.cfg"), 'SERVICE="enable"')) { $block = [['key' => 'restore_vm_service_off']]; }
     foreach (glob("$pk/nvram/*") as $f) { $todo[$f] = "$lv/nvram/" . basename($f); } foreach (glob("$pk/tpm/*/*") as $f) { $todo[$f] = "$lv/swtpm/tpm-states/$u/" . basename($f); }

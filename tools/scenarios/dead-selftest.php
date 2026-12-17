@@ -994,7 +994,7 @@ if ($want('set')) {
         'the page does not say that the share must be made' => [['pages' => ['shares' => ['appdata' => 'kopia', 'UnraidSecretaryOffice' => 'kopia']]], 1, 'share:uso-dead-share'],
     ]];
     foreach ($legs as $leg => $cases) {
-        if ($only !== '' && $only !== 'everything good' && !str_starts_with($only, 'usb')) { continue; }
+        if ($only !== '' && $only !== 'everything good' && $only !== 'usb') { continue; }
         run_real(['rm', '-rf', $R, "$base/set.old"]); $old(2); rename($R, "$base/set.old");
         foreach ($cases as $t => [$x, $code, $text]) {
             if ($only === 'everything good' && $t !== $only) { continue; }
@@ -1012,6 +1012,11 @@ if ($want('set')) {
             $put("$R/proc/mounts", "/dev/sdx1 $R/mnt/held xfs rw 0 0\n"); [$c, $l] = $ask('list', 'DEAD-0001'); ok($c === 2 && str_contains($l, 'the office still holds it'), "a mounted disk is not listed (exit $c)", $l); [$c, $l] = $sh($g, ['close', 'DEAD-0001'], '', 'busy'); ok($c === 1 && str_contains($l, 'still mounted'), "a disk that stays busy is said (exit $c)", $l); [$c, $l] = $ask('close', 'DEAD-0001'); ok($c === 0 && $was('proc/mounts') === '', "and let go (exit $c)", $l);
         }
     }
+    if ($only === '' || $only === 'usb-rules') { foreach (['usb-kopia', 'usb-files'] as $leg) { foreach ([1, 3, 4] as $shape) {       // a release takes the rule of the day
+        run_real(['rm', '-rf', $R, "$base/set.old"]); $old($shape); rename($R, "$base/set.old"); [$c, $o, $l] = $new2([], $shape);
+        ok($c === 0 && str_contains($o, "rule $shape: ") && str_contains($o, "left out by the user's own rule") === ($shape === 4) && str_contains($o, 'after.pick_folder ') === ($shape === 4 && $leg === 'usb-files') && !str_contains($o, 'no text of ours'), "$leg, the user's rule written in the way $shape (exit $c)", "$o\n$l");
+        if ($shape === 4 && $leg === 'usb-files') { [$c, $o, $l] = $new2(['disk' => $drop("$T/Apps/uso-dead-nodump/$ST/appdata/uso-dead-nodump")], 4); ok($c === 1 && str_contains($o, 'RED  not back: its data: blocked restore_path_gone'), "… and its folder is not on the disk (exit $c)", "$o\n$l"); }
+    } } }
     $leg = 's3'; echo "the legs with the disk done\n";
 }
 // 8. what a run leaves for the release step (result.tsv): the real dead.sh in a repository of its own, the servers played by an ssh that says
