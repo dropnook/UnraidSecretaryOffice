@@ -408,7 +408,7 @@ active, `backup/` is left alone.
   gets one retry: green alone = «flaky», named), the scenarios of the touched desks on Tower (tools/scenarios/README.md
   «Before a release and every week») and the suite on a test server; a step green in an earlier run of the same version
   with the same inputs is taken from its state file, not run again (`--fresh` runs all; the table in its head); then the test «server dead» when backup, restore or what all desks share changed
-  (tools/scenarios/README.md «Server dead»; a passed run with the same inputs is taken); then
+  (tools/scenarios/README.md «Server dead»; from 2.0.0 on also with the copies on a USB disk, encrypted and plain; a passed run with the same inputs is taken); then
   the commit, `gh release create`, the Action, the release's assets, then the servers one after another (the partner
   test server as the canary, watched 5 min, then the test server, then the main one), stopping at the first red step
   (a red build, click test, scenario, suite or «server dead», or Ctrl-C before the commit, puts the version lines back). `--no-main` stops

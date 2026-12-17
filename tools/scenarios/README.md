@@ -208,11 +208,12 @@ not running = red.**
 ```bash
 bash tools/scenarios/dead.sh look                 # may it start? on both servers
 bash tools/scenarios/dead.sh all <commit> [1-4]   # the whole test with that commit's tree; the number: see «what must stay at home»
+bash tools/scenarios/dead.sh all <commit> --leg usb-kopia [1-4]   # the copies only on an encrypted USB disk; usb-files: on one of plain files
 bash tools/scenarios/dead.sh hold <commit> [02:15] # the same server, but a person does the steps (see below)
 bash tools/scenarios/dead.sh room [<point>]       # the room alone; with a point: killed there, then left
 bash tools/scenarios/dead.sh vm-disk              # once: the disk of the VM that boots, fetched and prepared on Tower
 bash tools/scenarios/dead.sh status | leave       # what is open | both servers back, after whatever was cut off
-bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 12 minutes; «set»: the set alone, half of it; «result»: what a run leaves for a release
+bash tools/scenarios/dead.sh selftest [set|result] # without a server, about 20 minutes; «set»: the set alone, most of it; «result»: what a run leaves for a release
 ```
 
 **Exit codes:** `0` passed · `1` red · `2` not run (refused, busy, not reachable, the test broke: no verdict) · `3` a
@@ -224,6 +225,8 @@ server is not back as before, whatever the verdict was. Only 0 is green; a relea
 | `dead.sh` | Mac | the order of the steps, both hosts' locks, the secrets, the end (its trap puts both servers back) |
 | `dead-old.sh` | Tower | the server that dies: the set, bucket, backup with the tree under test; the claim and what is expected |
 | `dead-vm.sh` | both | the VM with UEFI and TPM: its image, its three values, what it says after it came back |
+| `dead-disk.sh` | both | the USB disk without the office: is it there, may it be formatted, what lies on it (read-only) |
+| `dead-target.php` | Tower | makes the disk a backup target, by the office's own code, in the test's own data folder |
 | `dead-probe.sh` | both | the set's names and how it is looked at: the same question on both servers |
 | `dead-room.php` | USOTest4 | the fresh room: everything parked by renaming, everything back, the proof |
 | `dead-new.sh` | USOTest4, in the room | the guide «Onto a new server» step by step; the offer; the set brought back and asked. Writes down, doesn't judge |
@@ -235,7 +238,7 @@ server is not back as before, whatever the verdict was. Only 0 is green; a relea
 **The order.** Tower: guards → the live agent off, the backup place and the VM's package aside → bucket `uso-dead`, key,
 the set, Kopia `uso-dead-kopia` → setup and backup with the tree → the claim → undo (the bucket stays).
 USOTest4: guards → enter → shares, Docker, *proof that nothing is here* → Kopia, the place fetched → the office installed,
-Mr. Restori asked → the offer → the data fetched in Kopia itself → each app through «Restore…» and Unraid's Docker page, asked →
+Mr. Restori asked → the offer → the data fetched in Kopia itself, with the commands his page prints → each app through «Restore…» and Unraid's Docker page, asked →
 leave. Then the bucket goes, and the two are compared. While the room is open USOTest4
 reaches nothing of Tower but the S3 port (IPv4).
 
@@ -246,27 +249,50 @@ nothing: red. A silent unit says why: **package missing in the copy** (the old s
 **place not seen** (it lies where the guide puts it, the office shows nothing of it), or another reason; both can be true at once.
 Mr. Backupsy's page on the new server must say that
 the packages found come back before he is set up (`backup.pk.found_new`, in the tree's own words, above «Set up…»): silent or below it = red.
-One red is known until
-2.0.0: «Restore…» of a MariaDB dump stops when the database isn't there yet (`more`, which no template names). It stays red; below it the report
+One red is known: «Restore…» of a MariaDB dump stops when the database isn't there yet (`more`, which no template names). It stays red until
+it is mended; below it the report
 says `NOTHING ELSE IS RED`, or each other finding as `ALSO RED, NOT KNOWN`.
-The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the text of ours that names it («-»: none does). A step no text
-names is counted and listed for 1.99.3 and is red from 2.0.0 on: the constant `UNNAMED_HAND_STEP_IS_RED` at the top of
-`dead-compare.mjs` becomes `true` then (today: Docker and the VM service switched on, and whatever Kopia restored moved
-to its place). A fresh office can't
-look into Kopia before Mr. Backupsy is set up: the data of an own source is restored in Kopia itself, as its page says. That is
-such a counted step too, as long as the item itself is offered or named.
+The verdict and the look for others' tests come even when the room could not be left cleanly; the exit code is 3 then. Work by hand is counted, each step with the key of the text of
+ours that names it. That text must stand on a page that was drawn from the run's own state files, folded parts opened (or the dialog or the answer said it):
+a step no text names («-»), or one whose text is on no page, is red (`UNNAMED_HAND_STEP_IS_RED` at the top of `dead-compare.mjs`). The pages are read by the words
+of the tree under test (`texts.json`), never by a sentence written down here. A key this test knows and the tree doesn't = no verdict: the test is older than the page.
 
 **Before a release** it is step 6c of `tools/release.sh`, not skipped by `--no-scenarios`. It is due when something of the backup or restore desk, or
 what all desks share, changed since the last tag, or when the last release went out without it. Each run of `all` keeps `result.tsv`: the hash of its
 inputs (the code it ran, the test itself), its exit code, whether it was undisturbed, its last word. It is written as «not ended» at the
 start, so a run that was cut off never passes. Of each way the user's rule is written in (1-4) the release takes the newest run with the same
 inputs when that one is 0 and undisturbed (an older green behind a newer red is not looked at), else it runs that way itself. **x.y.z** needs one of the
-four ways, **x.y.0** all four. **From 2.0.0 on** «GREEN, VM OFFER ONLY» is refused: a VM must have been started (`dead.sh vm-disk`). So the normal way is `dead.sh all main` the evening before; a change to the docs or the
+four ways, **x.y.0** all four. **From 2.0.0 on** «GREEN, VM OFFER ONLY» is refused: a VM must have been started (`dead.sh vm-disk`). And **both legs with the USB disk** are needed,
+each once for any release that needs the test, whatever way the rule is written in; their runs count under the leg's name, never as one of the four ways. So the normal way is `dead.sh all main` the evening before; a change to the docs or the
 suite afterwards keeps it valid. Only 0 and undisturbed lets the release through. `--without-dead-test "<reason>"` is the owner's decision alone,
 for one release; the next one must pass, whatever it changes.
 
 Others' tests on the old server (a suite, an engine that isn't this run's, loop devices that came or went) are looked for before
 and after the long steps and at the end. The report then says DISTURBED with what was seen; the exit code stays the verdict's.
+
+### The legs with a USB disk
+
+`--leg usb-kopia` and `--leg usb-files`: the storage is never set up. The only copy is on a USB disk, encrypted (a Kopia repository on it) or of
+plain files. The set, the questions and the comparison are the same. What is different:
+
+* **The disk wanders.** It is a virtual one that the house moves from one test server to the other. That command is not in this repository:
+  `~/.config/uso-release.conf` names it (`dead_usb_move=<command>`, `dead_usb_serial=<serial number>`, `dead_usb_gb=<size, default 40>`). It is called with one
+  word: `old`, `new` or `away`. Exit 0 = the disk is plugged in there and only there (`away`: nowhere). It must also work when the disk is there already, and when
+  it is still where an earlier run left it. It has three minutes. Then `dead.sh` asks both servers itself, 90 seconds at most. Any other exit, or a disk that does not arrive = not run; a disk that
+  does not go away at the end = exit 3.
+* **The disk is formatted**, by the office's own code. Before that `dead-disk.sh guard` must say yes: exactly one disk with that serial number, on USB, made by
+  a virtual machine's host (QEMU), about that size, in use by nobody. Else the run ends with 2 and nothing was touched. Asked twice: at the start, and right before.
+* **The order.** away → Tower: the set, the backup, the claim (what the run says it brought to the disk), undo → away → USOTest4: the room, Docker, the proof that nothing is here →
+  the disk → its list → the office, «Look for backup disks», «Connect for restore…», the backup place, the data, the apps, the VM → «Disconnect» → its list again → away → leave. No port
+  to Tower is open.
+* **usb-kopia:** the Kopia on the new server gets its two paths one after the other, as his page asks for them; the password from the sheet is handed over as the page does it. The data comes back with
+  «Show what it holds» → «Restore…».
+* **usb-files:** there is no Kopia on the new server, not even its image. Apps, the stack and the VM come back with «Set up here…», the share `uso-dead-share` into an empty one, and `uso-dead-pg`, which
+  has no unit of its own, out of the share appdata. On the old server another Kopia runs whose repository has the run's password: it must be nowhere on the disk.
+* **The disk must be as it was:** both lists (`disk-before.tsv`, `disk-after.tsv`: name, kind, rights, owner, size, time, link, checksum of the content) are the same, and whenever the test looked, the office had it
+  mounted read-only. Nobody saw it mounted = no verdict.
+* **What must stay at home** is looked for on the disk itself: every name (in the repository: by a Kopia of the test's own without a network), the password in clear, as Kopia writes it down (base64)
+  and in packed files. With the same search for things that are there: else no verdict.
 
 ### The set, and what it must still know
 
@@ -277,6 +303,7 @@ and after the long steps and at the end. The report then says DISTURBED with wha
 | `uso-dead-pg` | Postgres, 500 rows | with the share appdata | the same |
 | `uso-dead-nodump` | Postgres, 300 rows | source of its own, its dumps stay at home | the rows from the data folder |
 | `uso-dead-stack` | a compose stack: two services, `.env`, a named network | with the share appdata | the first service answers with a word from `.env` and one it fetched from the second over the network |
+| `uso-dead-share` | a share with difficult names, only in the leg `usb-files` | itself | every file and folder: name, kind, rights, owner, content |
 | `uso-vm-plain` | an empty VM | source of its own | only offered |
 | `uso-dead-vm` | UEFI and TPM (`dead-vm.sh`) | source of its own | it boots to the guest agent; a file on its disk, an EFI variable and a TPM value are what they were; same UUID and MAC |
 
@@ -287,8 +314,8 @@ Each app is made from a real Unraid template, by Unraid's own code (`rebuild_con
 checked against the sum pinned in the script and the one on Alpine's site; then the guest agent and the TPM tools into it). Without it the report says
 «VM OFFER ONLY». `virsh` is called for `uso-dead-vm` and `uso-dead-build` only; the script refuses any other name.
 
-**By hand, as the office says.** A fresh office can't look into Kopia, so the data is restored in Kopia itself (counted, `kg.unset`)
-and moved to its place (counted, no text names it). Template, compose files and dumps come through «Restore…» as the page sends it:
+**By hand, as the office says.** With the storage a fresh office can't look into Kopia, so the data is restored in Kopia itself, with the command in the app's row (counted, `ob.where`).
+The VM is asked for first while the VM service is off: the office must say so (`errors.restore_vm_service_off`). Template, compose files and dumps come through «Restore…» as the page sends it:
 looked at until nothing is measured any more, then started with what was shown. The stack is brought up with
 `docker compose` from the compose file and the `.env` that came back. Neither server has it, so the test brings its own: the official binary
 (34 MB, `dead-compose.sh`), checked against the sum pinned in the script and the published one, fetched to the Mac for each run and sent into the
