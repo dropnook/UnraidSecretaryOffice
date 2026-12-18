@@ -190,7 +190,6 @@ function testUsbFilesRestoreOpen(): void
             'Kopia mode' => fn (array $m): array => ['mode' => 'kopia'] + $m,
             'another folder' => fn (array $m): array => ['folder' => 'Other'] + $m,
             'a folder that is a way out' => fn (array $m): array => ['folder' => '../server'] + $m,
-            'another server' => fn (array $m): array => ['server_id' => str_repeat('e', 16)] + $m,
             'no JSON' => fn (array $m): string => '{"v":1,',
             'too big' => fn (array $m): string => (string) json_encode($m + ['pad' => str_repeat('x', 8000)]),
         ];
@@ -206,8 +205,15 @@ function testUsbFilesRestoreOpen(): void
         unlink("$tmp/disk/" . TARGET_MARKER);
         $said['none'] = $w['try'](fn () => rsfHold(UF_ID));
         file_put_contents("$tmp/disk/" . TARGET_MARKER, $good);
-        same('usb files open: a marker that lies (id, mode, folder, server), is no JSON, too big, a link or gone - not read', array_fill_keys(array_keys($said), 'restore_files_marker'), $said);
+        same('usb files open: a marker that lies (id, mode, folder), is no JSON, too big, a link or gone - not read', array_fill_keys(array_keys($said), 'restore_files_marker'), $said);
         same('usb files open: … and the disk is let go each time', null, $w['mounted']());
+        // review M1: this server's own disk whose marker names another server (a new USB stick here, or taken over) - read, read-only, as that
+        // server's, and said (testUsbFilesRestoreNewStick)
+        file_put_contents($marker(), json_encode(['server_id' => str_repeat('e', 16), 'server_name' => 'NewBox'] + (array) json_decode($good, true)));
+        $w['log']();
+        same('usb files open: … its marker naming another server - read read-only as that one\'s, said', ["$tmp/root/" . UF_ID, ['mount ' . TARGET_MOUNT_OPTS . ',ro', 'umount'], 'NewBox'],
+            [$w['try'](fn () => rsfHold(UF_ID)[0]), $w['log'](), $GLOBALS['rs']['files_other'][UF_ID] ?? null]);
+        file_put_contents($marker(), $good);
 
         // the server's folder on it must be a real folder of that disk
         rename("$tmp/disk/Tower", "$tmp/disk/Tower.real");
@@ -217,9 +223,12 @@ function testUsbFilesRestoreOpen(): void
         same('usb files open: the server\'s folder not made yet (a fresh disk) - open, nothing on it', "$tmp/root/" . UF_ID, $w['try'](fn () => rsfHold(UF_ID)[0]));
         rename("$tmp/disk/Tower.real", "$tmp/disk/Tower");
 
-        // on other hardware (the data folder restored there): this server's id is another one - the disk is not «ours»
+        // on other hardware (the data folder restored there, or a new USB stick): this server's id is another one - the disk is not «ours»: read
+        // read-only as the server its marker names, and said (review M1)
         file_put_contents("$tmp/var.ini", "regGUID=\"9999-0000-abcd-0123456789AB\"\n");
-        same('usb files open: this server\'s id is computed each time - a disk written by other hardware is not read as this server\'s', 'restore_files_marker', $w['try'](fn () => rsfHold(UF_ID)));
+        $r = $w['try'](fn () => [rsfHold(UF_ID)[0], $w['mounted']()]);
+        same('usb files open: this server\'s id is computed each time - a disk written by other hardware is not read as this server\'s, but read-only as the one its marker names',
+            [["$tmp/root/" . UF_ID, TARGET_MOUNT_OPTS . ',ro'], 'Tower'], [$r, $GLOBALS['rs']['files_other'][UF_ID] ?? null]);
         file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");
 
         // rstState: the row, from state files and links alone
