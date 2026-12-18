@@ -1025,6 +1025,9 @@ function backupTargetsState(?array $ctx = null): array
                    'reading' => targetBeingRead($id, $ctx),
                    'present' => $usb ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
                    'disk' => $usb ? targetDiskState($id, $ctx) : null,
+                   // review M1/F4/W5: its marker names another server, by the last reading of it (marker.json, kept until the marker is read
+                   // again); before that note was kept (an engine before 2.99.6's), by the last step's `why`. '' that server not named
+                   'other' => $usb ? (targetMarkerWord($id, $ctx) !== null ? targetOtherMark($id, $ctx) : (($res['why'] ?? null) === 'other_server' ? '' : null)) : null,
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,
                                                      'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true],
                    // an unencrypted disk: how far back its least recent unit's newest state lies, and what the last run held for a word of the user's

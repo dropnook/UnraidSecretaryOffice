@@ -164,7 +164,7 @@ function rstState(array $kopia, array $engine, array $settings): array
         $uuids[$uuid] = true;
         $rows[] = ['key' => $id, 'id' => $id, 'name' => (string) $t['name'], 'kind' => (string) ($t['kind'] ?? ''), 'own' => true, 'ok' => (bool) $t['ok'],
                    'present' => $usb ? targetPartition($uuid, $ctx) !== null : null, 'server' => null, 'connected' => null, 'last' => rstLastCopy($id), 'newest' => null,
-                   'reading' => rstReading($id)];
+                   'reading' => rstReading($id), 'other' => $usb ? targetOtherMark($id, $ctx) : null];        // review W1: its marker names another server
     }
     foreach ($mine['connections'] as $id => $c) {
         $uuids[$c['fs_uuid']] = true;
@@ -704,6 +704,68 @@ function rstAdopt(array $r, ?string $inbox = null): array
         $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
     });
     return ['ok' => true, 'target' => $done['id'], 'name' => $done['name'], 'from' => $done['from'], 'owner_set' => $done['owner_set']];
+}
+
+/**
+ * Review W1: this server's own USB target in Kopia mode whose marker names another server (a new USB stick here - its id is the
+ * flash's GUID -, or another server took the disk over: the user's answer) - «Take over as this server's»: only its marker is
+ * written anew with this server's id, its repository id kept; nothing of the repository is touched, targets.ini stays as it is.
+ * Only with the tick, never during a backup run or while the target is read, only when the very marker targets.ini knows (its id,
+ * Kopia mode, the disk targets.ini names) is still there.
+ */
+function rstAdoptOwn(array $r): array
+{
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    if (!boolField($r, 'confirm')) {
+        throw new Problem('restore_target_adopt_confirm');
+    }
+    $id = textField($r, 'target');
+    $have = preg_match(TARGET_ID_RE, $id) ? backupReadTargets($GLOBALS['rs']['targets_file'] ?? null)[$id] ?? null : null;
+    if ($have === null || !$have['ok'] || ($have['kind'] ?? '') !== 'usb' || ($have['mode'] ?? '') !== 'kopia') {
+        throw new Problem('target_unknown');
+    }
+    $uuid = (string) ($have['fs_uuid'] ?? '');
+    $disk = array_values(array_filter(targetLookDisks($ctx), fn ($d) => strcasecmp($d['fs_uuid'], $uuid) === 0))[0] ?? throw new Problem('target_absent');
+    $marker = $disk['marker'] ?? throw new Problem('target_adopt_no_marker');
+    if ($marker['id'] !== $id || $marker['mode'] !== 'kopia') {
+        throw new Problem('restore_target_mode');
+    }
+    if ($disk['whose'] !== 'other_server') {
+        targetMarkerWordWrite($id, 'mine', '', $ctx);
+        throw new Problem('restore_target_own');
+    }
+    if (backupLockHolder() !== null) {
+        throw new Problem('restore_target_backup_busy');
+    }
+    rstDrop($id);
+    if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && rstJobUses($id))) {
+        throw new Problem('restore_target_busy', ['name' => (string) $have['name']]);
+    }
+    $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
+    $mounted = false;
+    try {
+        $mp = targetMountPoint($id, $ctx);
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
+            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        }
+        $was = targetMountSource($mp, $ctx) !== null;
+        $mount = targetMount($id, $uuid, false, $ctx);
+        $mounted = !$was;
+        $now = targetMarkerRead($mount);
+        if ($now === null || $now['id'] !== $id || $now['mode'] !== 'kopia' || $now['server_id'] !== $marker['server_id']) {
+            throw new Problem('target_adopt_no_marker');        // not the disk that was looked at
+        }
+        targetMarkerWrite($id, $mount, $now['repo'] ?? null, $ctx);
+        targetMarkerWordWrite($id, 'mine', '', $ctx);
+        logLine("Mr. Restori: target $id (Kopia) - its marker named '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?')
+            . "', taken over as this server's (this server's own target) - the marker written anew, its repository untouched");
+    } finally {
+        if ($mounted) {
+            targetUnmount($id, $ctx);
+        }
+        targetBusyFree($lock);
+    }
+    return ['ok' => true, 'target' => $id, 'name' => (string) $have['name'], 'from' => (string) $marker['server_name']];
 }
 
 /**

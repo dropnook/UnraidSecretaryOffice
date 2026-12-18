@@ -46,6 +46,7 @@ const RSF_WALK_MAX   = 200000;       // entries walked to measure a folder of a 
 const RSF_WALK_SECONDS = 8.0;
 const RSF_FIT_TEMPLATES = '/^my-[A-Za-z0-9_.-]+\.xml$/D';                   // an app's templates in its package
 const RSF_FIT_COMPOSE   = '/^[A-Za-z0-9_.-]+(\.ya?ml)$|^\.env$/D';         // a stack's compose files in its package
+const RSF_COMPOSE_TAKEN = '/^(?![A-Za-z0-9_.-]*\.original$)[A-Za-z0-9_.-]+$/D';   // every file of compose/ a stack's project gets read (rspFitComposeDir)
 
 // ===================================================================== which disks
 
@@ -218,6 +219,10 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
     // is the flash's GUID), or another server took the disk over: which, only the user knows. Read as that server's disk, read-only
     // (the states of the servers its marker names), never written, never taken over by itself (rsfAdopt(): the user's word)
     $other = $same && !$k['ro'] && $marker['server_id'] !== $k['server_id'];
+    if (!$k['ro']) {
+        // what this reading said of this server's own target, noted for both desks until the marker is read again (review F4)
+        targetMarkerWordWrite($id, $marker === null ? 'no_marker' : (!$same ? 'wrong_disk' : ($other ? 'other_server' : 'mine')), $other ? $marker['server_name'] : '', $ctx);
+    }
     if (!$same || ($marker['server_id'] !== $k['server_id'] && !$other)) {
         logLine("Mr. Restori: target $id - the marker on its disk is not the recorded one (id, mode, folder or server) - not read");
         throw new Problem('restore_files_marker', $name);
@@ -634,13 +639,19 @@ function rsfListRead(array $k, string $file): ?array
 
 /**
  * Review M1: the disk of this server's own target carries another server's marker - that server's name ('' when not known), or
- * null: not that anybody saw. What was seen last counts: his own look at the disk (rsfLook(): `other`), or the engine's last step
- * there (state/target-<id>/result.json, `why` other_server). No look at the disk. A disk connected for restore: null.
+ * null: not that anybody saw. What was read of its marker last counts (targetOtherMark(): the engine's step or his own reading -
+ * a step that never got to the marker leaves it, review F4). No look at the disk. A disk connected for restore: null. Before that
+ * note was kept (an engine and agent before 2.99.6's): his own look at the disk (rsfLook(): `other`), or the engine's last step there
+ * (state/target-<id>/result.json, `why` other_server).
  */
 function rsfOther(array $k): ?string
 {
     if ($k['ro']) {
         return null;
+    }
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    if (targetMarkerWord((string) $k['tid'], $ctx) !== null) {
+        return targetOtherMark((string) $k['tid'], $ctx);
     }
     $look = rsfListRead($k, rsfListFile((string) $k['target']));
     $look = $look !== null && ($look['server_id'] ?? null) === $k['server_id'] ? $look : null;          // a look under this server's id now
@@ -824,8 +835,9 @@ function rsfConnect(array $r): array
         if (strcasecmp((string) ($own['fs_uuid'] ?? ''), $uuid) !== 0) {
             throw new Problem('restore_files_twin', ['name' => $disk['label']]);
         }
-        // this server's very disk: its own - or another server took it over since (the marker names that one)
-        throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
+        // this server's very disk: its own - or its marker names another server since (a new USB stick here, or taken over); taken over
+        // beside, into a folder of its own (review F3): that server's, not read through this target any more
+        throw new Problem(rsfTakenKey($disk, $marker, $own), ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
     }
     if (isset(rsfConnections()[$id]) || isset(rstRead()['connections'][$id])) {
         throw new Problem('restore_target_connected', ['name' => $disk['label']]);
@@ -1550,6 +1562,15 @@ function rsfDoPlace(array &$j, array $s): array
     return ['state' => 'ok'];
 }
 
+/** Why this server's own target can't be connected or taken over (again): its own still, another server's mark on its folder, or another server's folder */
+function rsfTakenKey(array $disk, array $marker, array $own): string
+{
+    if ($disk['whose'] !== 'other_server') {
+        return 'restore_target_own';
+    }
+    return ($own['mode'] ?? '') === 'files' && $marker['folder'] === (string) ($own['folder'] ?? '') ? 'restore_files_taken' : 'restore_files_taken_beside';
+}
+
 /**
  * «Take this disk over…» for a disk of plain files, with its question answered (`how`; without an answer nothing is
  * written): `replace` - this server replaces the one that wrote it: its folder goes on, and the old server's id goes into
@@ -1592,7 +1613,7 @@ function rsfAdopt(array $r): array
         // the user's answer): taken (back) only as this server's, the server named its heir - its folder goes on, its states are this
         // server's, targets.ini stays as it is. Its marker must name the very folder targets.ini records
         if ($disk['whose'] !== 'other_server' || ($have['mode'] ?? '') !== 'files' || $marker['folder'] !== (string) ($have['folder'] ?? '')) {
-            throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
+            throw new Problem(rsfTakenKey($disk, $marker, $have), ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
         }
         if ($how !== 'replace') {
             throw new Problem('restore_files_own_beside', ['name' => (string) $have['name']]);
@@ -1661,6 +1682,7 @@ function rsfAdopt(array $r): array
         }
         try {
             targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs);
+            targetMarkerWordWrite($id, 'mine', '', $ctx);       // both desks: this server's from now on, also before the next look or run (review F5)
         } catch (Throwable $e) {
             if (!$own) {
                 is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
@@ -1782,6 +1804,10 @@ function rsfPlanStart(array $r, string $stamp): array
         $plan['blockers'][] = ['key' => 'restore_files_start_link', 'params' => ['name' => $pf, 'disk' => (string) $k['name'], 'path' => $read['link']]];
         return $plan;
     }
+    // review F2: a file too big to be fitted whole - said before anything is copied
+    if ($read['big'] !== null) {
+        $plan['blockers'][] = ['key' => 'restore_files_start_too_big', 'params' => ['name' => $pf, 'path' => $read['big']]];
+    }
     // sizes as every plan from such a disk measures them (rsfSizeOf(): walked within its limits, else the state's whole size)
     $read['package']['bytes'] = (int) (rsfSizeOf("$top/$pkgPart")['bytes'] ?? $rec['bytes']);
     foreach ($read['parts'] as $part => $x) {
@@ -1809,6 +1835,13 @@ function rsfPlanStart(array $r, string $stamp): array
     // 2. its folders, each into its own place where nothing is
     $dests = [];
     $guard = rsGuardPaths();
+    // review F1: the backup place itself, wherever it lies (settings.ini's dumps_share: in another share <share>/unraid-backup), and the
+    // places fetched from a target (his notes) - at, in or above them nothing from a disk goes either
+    foreach (array_merge([backupDumpsPath((string) (rsPlaceShare($settings)['share'] ?? ''))], array_column(rstRead()['places'], 'top')) as $place) {
+        if (is_string($place) && str_starts_with($place, '/')) {
+            $guard[rsGuardKey($place)] ??= rtrim($place, '/');
+        }
+    }
     foreach ($copy as $part) {
         [$share] = explode('/', $part, 2);
         $to = "$user/$part";
@@ -1887,7 +1920,7 @@ function rsfPlanStart(array $r, string $stamp): array
  */
 function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind, array $missed = []): array
 {
-    $out = ['package' => null, 'parts' => [], 'files' => [], 'sizes' => [], 'link' => null];
+    $out = ['package' => null, 'parts' => [], 'files' => [], 'sizes' => [], 'link' => null, 'big' => null];
     $st = @lstat($top);
     if ($st === false) {
         return $out;
@@ -1931,6 +1964,11 @@ function rsfStartLook(string $top, string $pkgPart, array $parts, string $kind, 
         'spare' => $kind === 'app' && rsDumpsSpare($m, $dumps, $parts, $missed, fn (string $rel): bool => $real("$top/$rel") && array_diff(@scandir("$top/$rel") ?: [], ['.', '..']) !== [])];
     $link = rspHasLink($pkg);
     $out['link'] = $link === null ? null : $pkgPart . substr($link, strlen($pkg));
+    // review K3/F2: a template, or any file of compose/ its project gets, bigger than a file is ever read whole - said in the plan (rsfDoStart() refuses it too)
+    if ($kind === 'app') {
+        $out['big'] = rsfFitTooBig($pkg, RSF_FIT_TEMPLATES) ?? ($real("$pkg/compose") ? rsfFitTooBig("$pkg/compose", RSF_COMPOSE_TAKEN) : null);
+        $out['big'] = $out['big'] === null ? null : substr($out['big'], strlen($pkg) + 1);
+    }
     // a VM's disks: which of the files its XML names lie in the state (a plain file, no link on the way)
     foreach ($xml !== null ? rsfXmlDisks($xml) : [] as $d) {
         $rel = rsfDiskRel($d['path']);
@@ -2350,7 +2388,7 @@ function rsfDoStart(array &$j, int $i): array
     $compose = is_dir("$dir/compose") && !is_link("$dir/compose");
     // review K3: a template or compose file over the limit is never fitted in part (read only up to it, the rest would be lost): before
     // anything is fitted or put in place, refused and said - the package keeps every file as it came
-    $big = rsfFitTooBig($dir, RSF_FIT_TEMPLATES) ?? ($compose ? rsfFitTooBig("$dir/compose", RSF_FIT_COMPOSE) : null);
+    $big = rsfFitTooBig($dir, RSF_FIT_TEMPLATES) ?? ($compose ? rsfFitTooBig("$dir/compose", RSF_COMPOSE_TAKEN) : null);
     if ($big !== null) {
         return rsFail('usb_start_too_big', ['path' => $big, 'name' => $name]);
     }

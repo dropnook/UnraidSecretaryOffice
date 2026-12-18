@@ -624,6 +624,64 @@ function targetDiskState(string $id, array $ctx = []): ?array
             'time' => $int($j['time'] ?? 0)];
 }
 
+/** What a reading of a target's marker can say (targetMarkerWord()) */
+const TARGET_MARKER_WORDS = ['mine', 'other_server', 'wrong_disk', 'no_marker'];
+
+/**
+ * The last real reading of a target's marker (state/target-<id>/marker.json, review M1 F4/F5): by the engine's step that read it, or by
+ * a reader here - Mr. Restori's look, his «Take over as this server's». A step that never got to the marker (not plugged in, busy)
+ * leaves it as it is. `whose` (TARGET_MARKER_WORDS), `server_id` this server's id at that moment, `name` the server the marker names
+ * ('' none), `time`. null: none yet, or not in exactly this shape.
+ *
+ * @return array{whose: string, server_id: string, name: string, time: int}|null
+ */
+function targetMarkerWord(string $id, array $ctx = []): ?array
+{
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        return null;
+    }
+    $file = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id/marker.json";
+    clearstatcache(true, $file);
+    $j = is_link($file) ? null : readJson($file);
+    if ($j === null || ($j['v'] ?? null) !== 1 || ($j['id'] ?? null) !== $id || !in_array($j['whose'] ?? null, TARGET_MARKER_WORDS, true)
+            || !is_string($j['server_id'] ?? null) || !preg_match('/^[0-9a-f]{16}$/D', $j['server_id']) || !is_int($j['time'] ?? null)) {
+        return null;
+    }
+    $name = $j['name'] ?? '';
+    return ['whose' => $j['whose'], 'server_id' => $j['server_id'], 'name' => is_string($name) && strlen($name) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $name) ? $name : '',
+            'time' => max(0, $j['time'])];
+}
+
+/** A reading of a target's marker here, noted (targetMarkerWord()). false: not noted (no server id, no folder for it) */
+function targetMarkerWordWrite(string $id, string $whose, string $name, array $ctx = []): bool
+{
+    $sid = targetServerId($ctx);
+    if ($sid === null || !preg_match(TARGET_ID_RE, $id) || !in_array($whose, TARGET_MARKER_WORDS, true)) {
+        return false;
+    }
+    $dir = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id";
+    if (is_link($dir) || (!is_dir($dir) && !@mkdir($dir, 0700, true))) {
+        return false;
+    }
+    $name = strlen($name) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $name) ? $name : '';
+    try {
+        writeAtomic("$dir/marker.json", jsonEncode(['v' => 1, 'id' => $id, 'whose' => $whose, 'server_id' => $sid, 'name' => $name, 'time' => time()]), 0600, 0, 0);
+    } catch (Throwable) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * This server's own target whose marker names another server (a new USB stick here, or taken over), by the last real reading of it
+ * under this server's id: that server's name ('' the marker names none). null: not so, or not read since this server's id is this one.
+ */
+function targetOtherMark(string $id, array $ctx = []): ?string
+{
+    $w = targetMarkerWord($id, $ctx);
+    return $w !== null && $w['whose'] === 'other_server' && $w['server_id'] === targetServerId($ctx) ? $w['name'] : null;
+}
+
 /**
  * lsblk's JSON of the block devices: $ctx['lsblk'] (the text), $ctx['lsblk_file'] (a file, read at every call), the
  * tests' OFFICE_LSBLK for a whole run (a file; none there: no disks - a test server's own disks are never seen by a

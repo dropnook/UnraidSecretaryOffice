@@ -2243,9 +2243,12 @@ function targetsSection() {
       last ? chip(T('tg.last', { when: fmt.relative(last) }), 'ok', fmt.date(last)) : x.own ? chip(T('tg.never'), 'warn', T('tg.never_hint')) : null,
       x.present === false ? chip(T('tg.unplugged'), 'warn', T('tg.unplugged_hint')) : null,
       x.reading ? chip(T('tg.reading'), 'warn', T('tg.reading_hint')) : null,
+      // review W1: this server's own Kopia disk, its mark naming another server (a new USB stick here, or taken over): the user decides
+      otherMark(x) ? chip(T('uf.other'), 'warn', otherHint(x)) : null,
     ], [
       // an own target Mr. Backupsy's list calls not usable (ok false): nothing I could ask - no button that only refuses
       x.own && !x.ok ? null : act(T('tg.show'), 'small', () => targetDialog(x.key), ready && x.present !== false),
+      otherMark(x) ? act(T('uf.adopt_own'), 'small plain', () => kopiaAdoptOwnDialog(x), x.present !== false) : null,
       x.own ? null : act(T('tg.adopt'), 'small plain', () => adoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server, mode: 'kopia' }), ready && x.present !== false),
       x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x)),
     ], 'tg:' + x.key);
@@ -2295,13 +2298,13 @@ function filesTargetLine(x, line, act) {
     otherMark(x) ? chip(T('uf.other'), 'warn', otherHint(x)) : null,
   ], [
     act(T('uf.states'), 'small', () => filesStatesDialog(x.key)),
-    otherMark(x) && x.other ? act(T('uf.adopt_own'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.other, own: true }), x.present !== false) : null,
+    otherMark(x) ? act(T('uf.adopt_own'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.other, own: true }), x.present !== false) : null,
     x.own ? null : act(T('uf.adopt'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server }), x.present !== false),
     x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x, 'uf.disconnect_text')),
   ], 'tg:' + x.key);
 }
 
-/** This server's own disk of plain files whose mark names another server (agent: rsfOther(); '': the engine said so, not read here yet) */
+/** This server's own disk whose mark names another server, by the last reading of it (agent: rsfOther(), targetOtherMark(); '': the mark names none) */
 const otherMark = (x) => !!x && x.own && typeof x.other === 'string';
 const otherHint = (x) => (x.other ? T('uf.other_hint', { name: x.other }) : T('uf.other_hint_unnamed'));
 
@@ -2335,11 +2338,9 @@ async function filesStatesDialog(key, how = {}) {
       body.appendChild(head);
       if (otherMark(j)) {
         const warn = el('p', 'callout warn', otherHint(j) + ' ');
-        const b = !j.other ? null : button(T('uf.adopt_own'), 'small plain', () => { d.close(); filesAdoptDialog({ fs_uuid: j.fs_uuid, label: (row && (row.label || row.name)) || j.name, server_name: j.other, own: true }); });
-        if (b) {
-          b.disabled = !Office.agent.running || j.present === false;
-          warn.appendChild(b);
-        }
+        const b = button(T('uf.adopt_own'), 'small plain', () => { d.close(); filesAdoptDialog({ fs_uuid: j.fs_uuid, label: (row && (row.label || row.name)) || j.name, server_name: j.other, own: true }); });
+        b.disabled = !Office.agent.running || j.present === false;
+        warn.appendChild(b);
         body.appendChild(warn);
       }
     } else {
@@ -2471,8 +2472,8 @@ function filesConnectDialog(f) {
 function filesAdoptDialog(f) {
   const body = el('div');
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
-  body.appendChild(el('p', '', T(f.own ? 'uf.adopt_own_text' : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
-  body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  if (!f.own || f.server_name) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
   let how = f.own ? 'replace' : '';
   const ways = el('div', 'field rs-way');
   (f.own ? [] : ['replace', 'beside']).forEach((m) => {
@@ -2502,7 +2503,40 @@ function filesAdoptDialog(f) {
         if (!ok.checked) { ok.focus(); return false; }
         const j = await Office.api.post(`${ID}.files_adopt`, { disk: f.fs_uuid, confirm: true, how });
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
-        Office.toast(T('tg.adopted', { name: j.name }));
+        Office.toast(T(f.own ? 'tg.adopted_own' : 'tg.adopted', { name: j.name }));
+        await load(true);
+        return true;
+      } },
+    ],
+  });
+}
+
+/**
+ * «Take over as this server's…» for this server's own Kopia disk whose mark names another server (review W1): what it does,
+ * the tick - then only its mark is written anew. No password, no question of how.
+ */
+function kopiaAdoptOwnDialog(x) {
+  const body = el('div');
+  body.appendChild(el('p', '', T(x.other ? 'tg.adopt_own_text' : 'tg.adopt_own_text_unnamed', { label: x.name || x.id, name: x.other || '?' })));
+  if (x.other) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: x.other })));
+  const lab = el('label', 'rs-ok');
+  const ok = el('input');
+  ok.type = 'checkbox';
+  lab.append(ok, ' ', T('tg.adopt_confirm'));
+  body.appendChild(lab);
+  Office.dialog({
+    title: T('tg.adopt_title', { label: x.name || x.id }),
+    body,
+    buttons: [
+      { text: Office.t('common.cancel') },
+      { text: T('tg.adopt_go'), kind: 'danger', act: async () => {
+        if (!ok.checked) { ok.focus(); return false; }
+        if (!(await Office.freshState(ID))) return false;
+        const now = targets().rows.find((r) => r.key === x.key);
+        if (!now || !otherMark(now)) { await load(true); return true; }        // taken over meanwhile (or gone): the page says what is
+        const j = await Office.api.post(`${ID}.target_adopt_own`, { target: x.id, confirm: true });
+        if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+        Office.toast(T('tg.adopted_own', { name: j.name }));
         await load(true);
         return true;
       } },

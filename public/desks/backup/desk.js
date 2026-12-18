@@ -8399,8 +8399,11 @@ function targetRowNode(r, opts = {}) {
     });
     main.appendChild(line);
   });
-  // review M1: its last step found another server's mark on the disk (a new USB stick here, or taken over): the user decides - at Mr. Restori, or by removing it
-  if (r.last && r.last.why === 'other_server' && r.t && r.t.mode === 'files') {
+  // review M1/W5: the last reading of its marker found another server's mark (a new USB stick here, or taken over), either mode: the user
+  // decides - at Mr. Restori, or by removing it. `other` kept until the marker is read again; an agent before it: the last step's why
+  const t = r.t || {};
+  const other = typeof t.other === 'string' || t.other === null ? t.other : (r.last && r.last.why === 'other_server' ? '' : null);
+  if (typeof other === 'string' && t.kind === 'usb') {
     const line = el('div', 'row-meta bk-target-held');
     line.appendChild(el('span', '', T('targets.other_server')));
     const a = el('a', 'btn small plain', T('targets.other_server_go'));

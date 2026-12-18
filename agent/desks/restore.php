@@ -184,6 +184,7 @@ desk('restore', [
         'files_connect'     => fn (array $r) => rsfConnect($r) + ['state' => rsScan()],
         'files_adopt'       => fn (array $r) => rsfAdopt($r) + ['state' => rsScan()],
         'target_adopt'      => fn (array $r) => rstAdopt($r) + ['state' => rsScan()],
+        'target_adopt_own'  => fn (array $r) => rstAdoptOwn($r) + ['state' => rsScan()],          // review W1: a Kopia target after a new USB stick
         'kopia_ls'   => fn (array $r) => rsKopiaLs($r),
         'browse'     => fn (array $r) => rsBrowse($r),
         'versions_kopia' => fn (array $r) => rsVersionsKopia(textField($r, 'kind'), textField($r, 'id')),

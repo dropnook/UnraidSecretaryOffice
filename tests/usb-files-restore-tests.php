@@ -79,6 +79,17 @@ function ufWorld(string $tmp, bool $own = true): array
         }];
 }
 
+/** A field of the row of UF_ID in a list of rows (by `id` or `key`) - null as it is; 'none': no such row */
+function ufField(array $rows, string $by, string $field): mixed
+{
+    foreach ($rows as $r) {
+        if (($r[$by] ?? null) === UF_ID) {
+            return $r[$field] ?? null;
+        }
+    }
+    return 'none';
+}
+
 /** A state's record in the engine's shape (backup/lib/files.sh files_commit) */
 function ufRecord(string $dir, string $state, int $seq, string $server, array $more = []): array
 {
@@ -591,6 +602,11 @@ function testUsbFilesRestoreConnect(): void
         $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
         file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['folder' => 'Other'] + $m));
         same('usb files connect: the marker another one than when it was connected - not read', 'restore_files_marker', $w['try'](fn () => rsfLook('ro-' . UF_ID)));
+        // review W9: … its marker naming yet another server by now (taken over there): a connection is read only as the server it noted -
+        // never as «this server's own disk with another server's mark»; nothing noted of it for the desks
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['server_id' => str_repeat('e', 16), 'server_name' => 'NewBox'] + $m));
+        same('usb files connect: its marker naming another server than the one noted - not read, nothing noted', ['restore_files_marker', null, false],
+            [$w['try'](fn () => rsfLook('ro-' . UF_ID)), $GLOBALS['rs']['files_other'][UF_ID] ?? null, file_exists("$tmp/state/target-" . UF_ID . '/marker.json')]);
         file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode($m));
         $before[0] = $w['tree']("$tmp/disk");
 
@@ -1288,6 +1304,15 @@ function testUsbFilesRestoreAdopt(): void
                 [(function () { try { return rsfConnect(['disk' => UF_UUID]); } catch (Problem $p) { return [$p->key, $p->params['server'] ?? null]; } })(),
                  is_array($list) ? array_map(fn ($x) => count($x['states']), $list['units']) : $list, rsfOther(rsfCtx(UF_ID)),
                  $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'beside']))]);
+            // review F3/W2: … taken over there «beside», into a folder of its own: neither read nor taken over here - said so, no promise of
+            // either (the way out: removing the target); his reading noted it as another target's mark, no «another server's» hint
+            $m['folder'] = 'NewBox';
+            file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode($m));
+            same("usb files adopt, $how: taken over by another server beside, in a folder of its own - not read here, not connected, not taken over: said as that",
+                ['restore_files_marker', ['restore_files_taken_beside', 'NewBox'], 'restore_files_taken_beside', 'restore_files_taken_beside', null],
+                [$try(fn () => rsfLook(UF_ID)), (function () { try { return rsfConnect(['disk' => UF_UUID]); } catch (Problem $p) { return [$p->key, $p->params['server'] ?? null]; } })(),
+                 $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'replace'])), $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'beside'])),
+                 rsfOther(rsfCtx(UF_ID))]);
         } finally {
             $GLOBALS['backupFilesWriter'] = $writer;
             if ($writer === null) {
@@ -1388,17 +1413,40 @@ function testUsbFilesRestoreNewStick(): void
             [true, TARGET_MOUNT_OPTS . ',ro', ['mount ' . TARGET_MOUNT_OPTS . ',ro', 'umount'], ['Shares/Fotos'], [1], 'Tower', 'Tower', $before],
             [$me !== $old, $mounted, $w['log'](), array_column($list['units'], 'dir'), array_map(fn ($x) => count($x['states']), $list['units']), rsfOther(rsfCtx(UF_ID)), $rows[UF_ID] ?? null,
              [(string) file_get_contents($mark), (string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk")]]);
-        // the engine's word, when later than his look: a copy made there - nothing to say any more; «another server's» - said
+        // review F4: what the last reading of its marker said counts on both desks until the marker is read again - a later run that never got
+        // to it (not plugged in, busy) leaves it; a mark naming no server: said, unnamed; a reading that found this server's mark ends it
         @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
         $result = fn (?string $why, string $res, int $at = 60) => file_put_contents("$tmp/state/target-" . UF_ID . '/result.json',
             json_encode(['v' => 1, 'id' => UF_ID, 'result' => $res, 'why' => $why, 'finished' => time() + $at]));
+        $word = "$tmp/state/target-" . UF_ID . '/marker.json';
+        $bk = fn () => ufField(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini"] + $w['ctx']), 'id', 'other');
+        $result('absent', 'skipped');
+        $a = [rsfOther(rsfCtx(UF_ID)), $bk()];
+        $result('busy', 'skipped', 120);
+        $b = [rsfOther(rsfCtx(UF_ID)), $bk()];
+        $noted = (string) file_get_contents($word);
+        targetMarkerWordWrite(UF_ID, 'other_server', '', $w['ctx']);
+        $c = [rsfOther(rsfCtx(UF_ID)), $bk()];
+        targetMarkerWordWrite(UF_ID, 'mine', '', $w['ctx']);
+        $d = [rsfOther(rsfCtx(UF_ID)), $bk()];
+        file_put_contents($word, $noted);
+        file_put_contents("$tmp/var.ini", "regGUID=\"1234-5678-abcd-0123456789AB\"\n");          // read under another id of this server: not said
+        $e = [rsfOther(rsfCtx(UF_ID)), $bk()];
+        file_put_contents("$tmp/var.ini", "regGUID=\"9999-8888-abcd-0123456789AB\"\n");
+        same('usb files new stick: the last reading of its mark counts on both desks - a run without the disk or a busy one leaves it, unnamed said unnamed, this server\'s mark read ends it, a reading under another id of this server says nothing',
+            [['Tower', 'Tower'], ['Tower', 'Tower'], ['', ''], [null, null], [null, null], ['v', 'id', 'whose', 'server_id', 'name', 'time']],
+            [$a, $b, $c, $d, $e, array_keys((array) json_decode($noted, true))], $noted);
+        // … before that note was kept (an engine and agent before 2.99.6): the engine's word, when later than his look - a copy made there:
+        // nothing to say any more; «another server's»: said
+        unlink($word);
         $result(null, 'ok');
         $a = rsfOther(rsfCtx(UF_ID));
         $result('other_server', 'skipped');
-        $b = rsfOther(rsfCtx(UF_ID));
+        $b = [rsfOther(rsfCtx(UF_ID)), $bk()];
         unlink(rsfListFile(UF_ID));
         $c = rsfOther(rsfCtx(UF_ID));
-        same('usb files new stick: the engine\'s later word counts - a copy made there: nothing to say; «another server\'s»: said (without his look: no name)', [null, 'Tower', ''], [$a, $b, $c]);
+        same('usb files new stick: without the note (older data) the engine\'s later word counts - a copy made there: nothing to say; «another server\'s»: said (without his look: no name)',
+            [null, ['Tower', ''], ''], [$a, $b, $c]);
         $result('other_server', 'skipped', -3600);                          // the engine's word stays, older than every look from here on
         $try(fn () => rsfLook(UF_ID));
         $w['log']();
@@ -1408,7 +1456,16 @@ function testUsbFilesRestoreNewStick(): void
              $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => false, 'how' => 'replace'])), rsfConnections(),
              [(string) file_get_contents($mark), (string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk")]]);
         $fotos = $w['tree']("$tmp/disk/Tower");
+        // review F5/W5: the look after the take-over fails (a read-only mount refused here) - both desks know it is this server's all the same
+        $mountSh = (string) file_get_contents("$tmp/sbin/mount");
+        file_put_contents("$tmp/sbin/mount", str_replace("[[ -f '$tmp/mount-fails' ]] && exit 32", "[[ -f '$tmp/mount-fails' ]] && exit 32\n[[ -f '$tmp/ro-fails' && \",\$4,\" == *,ro,* ]] && exit 32", $mountSh));
+        touch("$tmp/ro-fails");
         $r = $try(fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'replace']));
+        $after = [rsfOther(rsfCtx(UF_ID)), $bk(), ufField(rsfRows(), 'key', 'other'), is_array(rsfListRead(rsfCtx(UF_ID), rsfListFile(UF_ID)))];
+        unlink("$tmp/ro-fails");
+        file_put_contents("$tmp/sbin/mount", $mountSh);
+        same('usb files new stick: taken over, the look after it failed - neither desk says «another server» any more, also before a run', [null, null, null, true], $after);
+        $w['log']();
         $m = (array) json_decode((string) file_get_contents($mark), true);
         same('usb files new stick: taken over as the replacement - the marker names this server, the old one as heir_of, the folder and the disk\'s id go on; targets.ini as it was; let go',
             [true, UF_ID, $me, [$old], 'Tower', str_repeat('a1', 8), $before[1], null, [], $fotos],
@@ -1789,7 +1846,8 @@ function testUsbFilesStartGuards(): void
         }
         $bad['bmap'] = implode(' | ', $o);
         // review M2: two more states of web whose records name a folder of the office's own as well - its share; its engine's data folder
-        foreach (['2001-01-01_0101' => BACKUP_OFFICE_SHARE . '/planted', '2001-01-01_0102' => 'appdata/usoengine'] as $st => $part) {
+        // (review F1: and one naming the backup place in another share, settings.ini's dumps_share)
+        foreach (['2001-01-01_0101' => BACKUP_OFFICE_SHARE . '/planted', '2001-01-01_0102' => 'appdata/usoengine', '2001-01-01_0103' => 'domains/unraid-backup/vms/planted'] as $st => $part) {
             $u = "$folder/Apps/web";
             exec('cp -a ' . escapeshellarg("$u/$s1") . ' ' . escapeshellarg("$u/$st"));
             @mkdir("$u/$st/$part", 0755, true);
@@ -1833,9 +1891,12 @@ function testUsbFilesStartGuards(): void
         // folder (rsGuardPaths(), as every planner of his): never planned there, said which
         $ub = $GLOBALS['rs']['ub_data'] ?? null;
         $GLOBALS['rs']['ub_data'] = "$user/appdata/usoengine";
+        $settings = $GLOBALS['rs']['settings'] ?? null;
         $m2 = [];
         try {
-            foreach (['2001-01-01_0101', '2001-01-01_0102'] as $st) {
+            foreach (['2001-01-01_0101', '2001-01-01_0102', '2001-01-01_0103'] as $st) {
+                // review F1: the backup place wherever settings.ini puts it - here in the share domains (<share>/unraid-backup, an older setup)
+                $GLOBALS['rs']['settings'] = $st === '2001-01-01_0103' ? ['general' => ['dumps_share' => ['domains']]] : $settings;
                 try {
                     $p = rsfPlanStart(['usb' => $d['key'], 'unit' => 'Apps/web', 'state' => $st], '20261215-140000');
                 } finally {
@@ -1849,11 +1910,17 @@ function testUsbFilesStartGuards(): void
             if ($ub === null) {
                 unset($GLOBALS['rs']['ub_data']);
             }
+            $GLOBALS['rs']['settings'] = $settings;
+            if ($settings === null) {
+                unset($GLOBALS['rs']['settings']);
+            }
         }
         same('usb files start guards: review M2 - a record naming the office\'s share or its engine\'s data folder: never planned there, said which',
             [[['restore_files_start_office'], [['/mnt/user/' . BACKUP_OFFICE_SHARE . '/planted', '/mnt/user/' . BACKUP_OFFICE_SHARE]], [BACKUP_OFFICE_SHARE . '/planted']],
-             [['restore_files_start_office'], [['/mnt/user/appdata/usoengine', "$user/appdata/usoengine"]], ['appdata/usoengine']]], $m2, json_encode($m2));
-        same('usb files start guards: review M2 - nothing written there', [false, false], [file_exists("$user/" . BACKUP_OFFICE_SHARE . '/planted'), file_exists("$user/appdata/usoengine")]);
+             [['restore_files_start_office'], [['/mnt/user/appdata/usoengine', "$user/appdata/usoengine"]], ['appdata/usoengine']],
+             [['restore_files_start_office'], [['/mnt/user/domains/unraid-backup/vms/planted', '/mnt/user/domains/unraid-backup']], ['domains/unraid-backup/vms/planted']]], $m2, json_encode($m2));
+        same('usb files start guards: review M2 - nothing written there', [false, false, false],
+            [file_exists("$user/" . BACKUP_OFFICE_SHARE . '/planted'), file_exists("$user/appdata/usoengine"), file_exists("$user/domains/unraid-backup")]);
 
         // ---- (1) win: a vdisk that is not whole on the server when it is to be defined - none, cut short, a link: never defined, the disk named
         $p = $plan('VMs/win', '20261215-150000');
@@ -2054,7 +2121,54 @@ function testUsbFilesStartIso(): void
         . 'a clean path on nothing asleep - looked at; a share this server doesn\'t have - missing; the URL never reached', [[$un, $un, $un, $un, $un, $gone, $gone], []], [$out, UfProbe::$seen], json_encode($out));
 }
 
-/** Review K3: a template or compose file bigger than a file is ever fitted (RSF_RECORD_MAX) is never fitted in part - the step refuses, says which, the package keeps it as it came */
+/**
+ * Review W1: this server's own USB target in Kopia mode whose marker names another server (a new USB stick here) - «Take over as this
+ * server's»: only with the tick, only its marker written anew (this server's id, its repository id and its date kept), nothing else on
+ * the disk, targets.ini as it was; both desks know it at once. Refused for a disk whose marker is this server's, for an unknown target.
+ */
+function testUsbKopiaAdoptOwn(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufkadopt-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $w = ufWorld($tmp);
+    try {
+        $old = $w['server'];
+        $try = $w['try'];
+        $repo = 'abcdef0123456789abcdef01';
+        file_put_contents("$tmp/targets.ini", "[target \"" . UF_ID . "\"]\nkind = usb\nmode = kopia\nname = USB Kopia\nfs_uuid = " . UF_UUID . "\nconfig = /app/config/uso-" . UF_ID . ".config\nrepo = $repo\n");
+        $mark = "$tmp/disk/" . TARGET_MARKER;
+        file_put_contents($mark, (string) json_encode(['v' => 1, 'id' => UF_ID, 'mode' => 'kopia', 'server_id' => $old, 'server_name' => 'Tower', 'created' => '2026-11-30T10:00', 'repo' => $repo]));
+        @mkdir("$tmp/disk/" . TARGET_REPO_DIR, 0700, true);
+        file_put_contents("$tmp/disk/" . TARGET_REPO_DIR . '/kopia.repository.f', 'the repository');
+        same('usb kopia adopt own: a disk whose marker is this server\'s - nothing to take over', 'restore_target_own', $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true])));
+        file_put_contents("$tmp/var.ini", "regGUID=\"9999-8888-abcd-0123456789AB\"\n");             // the new stick
+        $me = (string) targetServerId($w['ctx']);
+        targetMarkerWordWrite(UF_ID, 'other_server', 'Tower', $w['ctx']);                       // as the engine's next night read it (testUsbWriteMarkerWord)
+        $bk = fn () => ufField(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini"] + $w['ctx']), 'id', 'other');
+        $seen = [targetOtherMark(UF_ID, $w['ctx']), $bk()];
+        $before = [(string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk/" . TARGET_REPO_DIR), (string) file_get_contents($mark)];
+        $w['log']();
+        same('usb kopia adopt own: said on both desks; without the tick, for a target not known - nothing written, nothing mounted',
+            [['Tower', 'Tower'], 'restore_target_adopt_confirm', 'target_unknown', $before, []],
+            [$seen, $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => false])), $try(fn () => rstAdoptOwn(['target' => 'ffffffff', 'confirm' => true])),
+             [(string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk/" . TARGET_REPO_DIR), (string) file_get_contents($mark)], $w['log']()]);
+        $r = $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true]));
+        $m = (array) json_decode((string) file_get_contents($mark), true);
+        same('usb kopia adopt own: taken over - the marker names this server, its repository id and date kept; the repository and targets.ini as they were; let go; neither desk says «another server»',
+            [true, UF_ID, 'kopia', $me, $repo, '2026-11-30T10:00', [$before[0], $before[1]], ['mount ' . TARGET_MOUNT_OPTS, 'sync', 'umount'], null, null, null],
+            [$r['ok'] ?? $r, $m['id'] ?? null, $m['mode'] ?? null, $m['server_id'] ?? null, $m['repo'] ?? null, $m['created'] ?? null,
+             [(string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk/" . TARGET_REPO_DIR)], $w['log'](), $w['mounted'](), targetOtherMark(UF_ID, $w['ctx']), $bk()], json_encode([$r, $m]));
+        same('usb kopia adopt own: a second time - it is this server\'s', 'restore_target_own', $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true])));
+    } finally {
+        $w['stop']();
+    }
+}
+
+/**
+ * Review K3/F2: a template, or any file of compose/ its project gets (not only the YAML: a seed.sql, a Dockerfile), bigger than a file is
+ * ever read whole (RSF_RECORD_MAX) is never fitted or copied in part - the plan says it before anything is copied (rsfStartLook() `big`),
+ * the step refuses, says which, the package keeps it as it came
+ */
 function testUsbFilesStartTooBig(): void
 {
     $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufbig-' . getmypid();
@@ -2071,13 +2185,20 @@ function testUsbFilesStartTooBig(): void
                 . str_repeat('<!-- filler -->', intdiv(RSF_RECORD_MAX, 15) + 10) . '</Container>', ['type' => 'template', 'containers' => [], 'files' => []]],
             'compose' => ['compose/compose.yaml', "services:\n  web:\n    image: x/web\n    volumes:\n      - /mnt/hazel/appdata/web:/data\n" . str_repeat("# filler line\n", intdiv(RSF_RECORD_MAX, 14) + 10),
                 ['type' => 'compose', 'compose' => ['project' => 'web', 'manager_dir' => 'web']]],
+            'seed' => ['compose/seed.sql', str_repeat("INSERT INTO t VALUES (1);\n", intdiv(RSF_RECORD_MAX, 26) + 20000), ['type' => 'compose', 'compose' => ['project' => 'web', 'manager_dir' => 'web']]],
+            'dockerfile' => ['compose/Dockerfile', "FROM x/web\n" . str_repeat("# filler line\n", intdiv(RSF_RECORD_MAX, 14) + 10), ['type' => 'compose', 'compose' => ['project' => 'web', 'manager_dir' => 'web']]],
         ];
+        $looked = [];
         foreach ($cases as $what => [$rel, $text, $more]) {
             $folder = "$tmp/$what/web";
             $dir = "$folder/" . RSP_INSIDE;
             @mkdir(dirname("$dir/$rel"), 0755, true);
             file_put_contents("$dir/manifest.json", (string) json_encode(['interface' => 1, 'kind' => 'app', 'name' => 'web'] + $more));
+            if (str_starts_with($rel, 'compose/') && $rel !== 'compose/compose.yaml') {
+                file_put_contents("$dir/compose/compose.yaml", "services:\n  web:\n    image: x/web\n");          // the YAML itself small
+            }
             file_put_contents("$dir/$rel", $text);
+            $looked[$what] = rsfStartLook($folder, RSP_INSIDE, [], 'app')['big'];
             $j = ['steps' => [['do' => 'files_start', 'kind' => 'app', 'name' => 'web', 'to' => $folder, 'templates' => "$tmp/templates"]]];
             $r = rsfDoStart($j, 0);
             same("usb files start too big, $what: refused, the file named - nothing fitted, no .original, nothing put in place",
@@ -2085,6 +2206,8 @@ function testUsbFilesStartTooBig(): void
                 [$r['state'] ?? null, $r['note'] ?? null, $r['params']['path'] ?? null, md5((string) file_get_contents("$dir/$rel")), file_exists("$dir/$rel.original"),
                  array_values(array_diff((array) scandir("$tmp/templates"), ['.', '..'])), array_values(array_diff((array) scandir("$tmp/projects"), ['.', '..']))], json_encode($r));
         }
+        same('usb files start too big: the plan sees each before anything is copied (rsfStartLook big: the file in its package)',
+            ['template' => 'my-web.xml', 'compose' => 'compose/compose.yaml', 'seed' => 'compose/seed.sql', 'dockerfile' => 'compose/Dockerfile'], $looked);
     } finally {
         $GLOBALS['rs'] = $saved;
         exec('rm -rf ' . escapeshellarg($tmp));

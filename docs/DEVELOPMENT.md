@@ -1990,7 +1990,19 @@ The same thing has the same word on every desk and text; grammar follows the wor
   read-only by the office with every option of `TARGET_MOUNT_OPTS` and the mounts file saying so of exactly its partition
   (`restore_files_unsafe`), the marker the recorded one — id, `mode: files`, `folder`, `server_id` (this server's own id
   computed each time; a connection's as noted at the connecting) — and the server's folder a real folder of that disk
-  (`restore_files_marker`). **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
+  (`restore_files_marker`). **This server's own target whose marker names another server** (same id, mode and folder, another
+  `server_id`: a new USB stick here — the id goes with the flash's GUID — or another server took it over; only the user knows
+  which) is read all the same, read-only, as that server's disk (its states and those of its `heir_of`), never written; the
+  page says «another server's mark» and offers **«Take over as this server's…»** (`files_adopt` with `how: replace` only:
+  marker written anew with this server's id, the old one its heir, targets.ini as it is; `restore_files_own_beside` for
+  «beside»). The same for an own **Kopia** USB target (`target_adopt_own`, `rstAdoptOwn()`): only its marker written anew, its
+  `repo` kept, nothing of the repository touched. **Who decides it was seen**: `state/target-<id>/marker.json` {v, id, whose
+  (mine | other_server | wrong_disk | no_marker), server_id (this server's id at that reading), name, time} — written by the
+  engine's step whenever it really read the marker (`target_marker_note`, 2.99.6), by his own reading (`rsfOpenChecks()`) and by
+  a take-over (`mine`); a step that never got to the marker (absent, busy, a disk that did not answer) leaves it, so the hint
+  stays until the marker is read again (`targetMarkerWord()`, `targetOtherMark()`: only under this server's id now). Both desks
+  go by it (`rsfOther()`, `backupTargetsState()` `other`); without the file (an engine before 2.99.6): the last look's `other`
+  and result.json's `why`. **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
   a state = a dated folder and its record, a plain file ≤ 1 MiB in exactly the engine's shape for this folder, this state and
   this server (`rsfRecord()` = `UB_FILES_JUDGE`'s `good`). **Lists only show**: this server's target by the engine's
   `state/target-<id>/states.json` (or his own look when newer), a connected disk by his own look
@@ -2014,7 +2026,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsfConnect()`): no password; noted in `data/restore/files-targets.json` (his alone, root only — never targets.ini, never
   targets.json, whose older readers would drop it); refused for this server's own target, a connected one, and a disk
   carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock; this server's
-  very disk whose marker names another server by now: `restore_files_taken`).
+  very disk whose marker names another server by now: `restore_files_taken` — read and taken over as its own target there —,
+  or another server and another folder, taken over «beside»: `restore_files_taken_beside` — neither read nor taken over here,
+  the way out is removing the target).
   **What comes from such a disk** (`rsfForeignOpts()`, every disk of plain files, this server's own too — its marker and
   records prove nothing about who wrote a file): no device nodes, FIFOs or sockets, no set-uid bit, no set-gid bit of a
   file; a FOLDER keeps its set-gid bit (`--chmod=u-s,Fg-s`: a share's folders carry it on purpose, and it gives nobody
@@ -2329,6 +2343,12 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
     bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
     `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
+  * **A disk refused by its marker after the mount** (both modes, `target_storage_open`, 2.99.6): `target_other_server {id, name}`
+    (a warning: a new USB stick here, or another server took it over), errors `target_wrong_disk {id, name}` (another target's
+    marker, another mode or folder, or this server's folder is no folder there), `target_no_marker {id, name}`, `target_disk_silent
+    {id, name}` (the marker could not be read in `UB_TGT_MOUNT_TIMEOUT`). Each `skipped` with that `why` in result.json, the disk
+    unmounted and may be unplugged; nothing was written, so `files_let_go` syncs nothing (`TGT_DISK[id|refused]`: a dying disk is
+    not waited for). What the reading said goes to `marker.json` (see Mr. Restori above), never from a step that did not read it.
   * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
     `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
     * **«Moves»** = another value in the COMPLETED counters of the partition's and its disk's `/sys/class/block/<x>/stat`: requests and sectors read, written,
