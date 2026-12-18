@@ -372,9 +372,28 @@ function otherHolder() {
 /** May he start a restore now? (the agent checks again) */
 const canRestore = () => !!(Office.agent.running && state && !runningJob() && !otherHolder());
 
-/** Why no restore may start now ('' = it may): a restore going on, who holds the engine's lock, the agent away */
-const restoreWhyNot = () => (canRestore() ? '' : runningJob() ? T('rd.wait_restore') : otherHolder() ? T('notice.busy_' + otherHolder())
-  : !Office.agent.running ? Office.t('agent.away') : '');
+/**
+ * Why no restore may start now ('' = it may): a restore going on, the agent away (then who held the lock at his last look is
+ * no longer known), who holds the engine's lock
+ */
+const restoreWhyNot = () => (canRestore() ? '' : runningJob() ? T('rd.wait_restore') : !Office.agent.running ? Office.t('agent.away')
+  : otherHolder() ? T('notice.busy_' + otherHolder()) : '');
+
+/** How often a dialog whose button waits asks for his kept look (heldAnew()) */
+const HELD_ASK = 4000;
+
+/**
+ * His kept look, as kept (never a look): taken when it is newer; marked `outdated` or older than refresh_after (`stale`) → his look
+ * taken anew (the wait of a «Look again», at most every 10 s). A failure says nothing: the reason beside the button stays as it was
+ */
+let heldFreshAt = 0;
+async function heldAnew() {
+  const j = await Office.loadState(ID, { stored: true }, (k) => {
+    if (!(k.ok && k.state && state && k.state.time !== state.time)) return;
+    if (view) Office.keepInPlace(null, () => took(k)); else took(k);
+  });
+  if (j && j.ok && j.state && j.stale && Date.now() - heldFreshAt >= 10000) { heldFreshAt = Date.now(); await load(true); }
+}
 
 /** A small button that opens a restore's preview */
 function restoreButton(text, req, title, how) {
@@ -4187,10 +4206,18 @@ async function browseDialog(from, title) {
     if (w) { w.textContent = why; w.hidden = !why; }
   };
   update();
-  let freshAt = 0;
+  // round 6 (review 5 M1/F3): what his kept look says, every few seconds - the agent marks it `outdated` once the lock it saw held is
+  // free (rsRunTick()); then (or when it is older than refresh_after) his look taken anew. The agent away: nothing asked, the
+  // reason beside the button says so (restoreWhyNot()), never a red message at every turn
+  let askedAt = 0;
+  let asking = false;
   const watch = setInterval(async () => {
     if (!Office.dialogOpen() || !document.body.contains(goBtn)) { clearInterval(watch); return; }
-    if (picked.size && !canRestore() && Date.now() - freshAt >= 10000) { freshAt = Date.now(); await Office.freshState(ID); }
+    if (picked.size && !canRestore() && Office.agent.running && !asking && Date.now() - askedAt >= HELD_ASK) {
+      asking = true;
+      askedAt = Date.now();
+      try { await heldAnew(); } finally { asking = false; }
+    }
     update();
   }, 2000);
 

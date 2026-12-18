@@ -1943,3 +1943,73 @@ JS);
     same('… German', ['{list} wartet auf {what}.', '{what}: hier {here}, alte Kopie {was}', 'Läuft sie weiter, verfallen die vollständigen alten Kopien mit der Zeit.', 'Letzte Kopie {when}.'],
         [$de['setup.oldbox.waits_for']['one'] ?? null, $de['setup.oldbox.sizes'] ?? null, $de['setup.oldbox.risk']['one'] ?? null, $de['setup.oldbox.last'] ?? null]);
 }
+
+/**
+ * Round 6 (review 5 M1, the restore tester's N6): his look taken while Mr. Backupsy's plan held the engine's lock kept `holder`
+ * «setup» for refresh_after (300 s), the browse dialog's button grey beside a reason long gone. The tick now marks it `outdated`
+ * within RS_HELD_EVERY once the lock is free; the dialog asks for his kept look and takes it anew when it is stale.
+ */
+function testRestoreHeldOver(): void
+{
+    $tmp = hardeningTmp('heldover');
+    @mkdir("$tmp/ub/state", 0700, true);
+    file_put_contents("$tmp/staff.json", '{"hired":["restore"]}');
+    $look = function (int $t, array $engine) use ($tmp) { $s = ['time' => $t, 'engine' => $engine]; $GLOBALS['rs']['state'] = $s; file_put_contents("$tmp/restore.json", json_encode($s)); };
+    $outdated = fn () => !empty(json_decode((string) file_get_contents("$tmp/restore.json"), true)['outdated']);
+    $held = false;
+    $asleep = false;
+    $hired = true;
+    $h = ['data' => "$tmp/ub", 'state_file' => "$tmp/restore.json", 'staff' => "$tmp/staff.json", 'held' => function () use (&$held) { return $held; },
+          'hired' => function () use (&$hired) { return $hired; }, 'asleep' => function () use (&$asleep) { return $asleep; }];
+    $was = [$GLOBALS['rs']['run_memo'] ?? null, $GLOBALS['rs']['state'] ?? null];
+    unset($GLOBALS['rs']['run_memo']);
+    $first = null;
+    $ticks = function (float $from, float $to) use ($h, &$first): int {
+        $k = 0;
+        for ($t = $from; $t <= $to; $t += 1.0) {
+            if (rsRunTick($t, $h)) { $k++; $first ??= $t; }
+        }
+        return $k;
+    };
+    // Tower 2026-12-18: the run ends, its mark; the plan takes the lock, the page's look in that moment; the plan made, the lock free
+    $look(1, ['busy' => false, 'holder' => null]);
+    $a = [$ticks(100, 160)];
+    file_put_contents("$tmp/ub/state/last-run.json", '{"finished":1}');
+    $a[] = $ticks(161, 200);
+    $held = true;
+    $look(2, ['busy' => true, 'holder' => ['holder' => 'setup']]);
+    $a[] = $ticks(201, 260);                                    // held all the while: never
+    $held = false;
+    file_put_contents("$tmp/ub/state/setup-plan.json", '{}');
+    $first = null;
+    $a[] = $ticks(261, 561);                                    // the next 300 s: once, within RS_HELD_EVERY
+    $a[] = $first !== null && $first - 261 <= RS_HELD_EVERY;
+    $a[] = $outdated();
+    // the data folder asleep: no look at the lock; awake again: marked
+    $look(3, ['busy' => true, 'holder' => ['holder' => 'check']]);
+    $asleep = true;
+    $a[] = $ticks(562, 600);
+    $asleep = false;
+    $a[] = $ticks(601, 610);
+    // not hired: never
+    $look(4, ['busy' => true, 'holder' => ['holder' => 'setup']]);
+    $hired = false;
+    file_put_contents("$tmp/staff.json", '{"hired":[]}');
+    $a[] = $ticks(611, 700);
+    same('held over: none before the run, the run\'s mark, none while the plan holds the lock, once after it within RS_HELD_EVERY, outdated; '
+        . 'asleep none, awake marked; not hired none', [0, 1, 0, 1, true, true, 0, 1, 0], $a);
+    [$GLOBALS['rs']['run_memo'], $GLOBALS['rs']['state']] = $was;
+    exec('rm -rf ' . escapeshellarg($tmp));
+
+    // the browse dialog: asks for his kept look while the button waits and the agent runs, takes it anew when stale; never freshState
+    // there (its red message at every turn while the agent is away); the agent away is the reason said, before a holder he saw
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    $watch = preg_match('/const watch = setInterval\(async \(\) => \{.*?\n  \}, 2000\);/s', $js, $m) ? $m[0] : '';
+    $anew = preg_match('/async function heldAnew\(\) \{.*?\n\}/s', $js, $m) ? $m[0] : '';
+    check('held over: the dialog asks only while the agent runs, one ask at a time, never freshState',
+        str_contains($watch, 'Office.agent.running && !asking') && str_contains($watch, 'heldAnew()') && !str_contains($watch, 'freshState'), $watch);
+    check('held over: his kept look asked as kept (stored), taken anew only when the server calls it stale',
+        str_contains($anew, '{ stored: true }') && str_contains($anew, 'j.stale') && str_contains($anew, 'load(true)'), $anew);
+    check('held over: the agent away is said before the holder of an old look',
+        (bool) preg_match("/!Office\.agent\.running \? Office\.t\('agent\.away'\)\s*: otherHolder\(\)/", $js));
+}

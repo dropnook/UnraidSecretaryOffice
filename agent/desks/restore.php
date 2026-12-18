@@ -75,6 +75,7 @@ const RS_DOCKER_DIR   = '/var/lib/docker/containers';        // a folder per con
 const RS_LIBVIRT_SOCK = '/var/run/libvirt/libvirt-sock';     // there while the VM service runs (RAM)
 const RS_SHARES_EVERY = 1.0;         // s: how often his tick compares the share files' stamp (officeSharesStamp(), lib/house.php)
 const RS_RUN_EVERY    = 30.0;        // s: how often his tick looks whether a backup run ended or the setup was applied (rsRunTick())
+const RS_HELD_EVERY   = 5.0;         // s: … and, while his look says the engine's lock is held, whether it is free again (rsRunTick())
 
 define('RS_DATA', DATA_DIR . '/restore');
 define('RS_JOB_FILE', DATA_DIR . '/restore-job.json');       // the running (or last) restore, polled by the page (api part "job")
@@ -2319,25 +2320,32 @@ function rsServicesTick(?float $now = null, ?array $h = null): ?array
  * the times of the engine's settings.ini and last-run.json. Changed and the engine's lock free → his state is marked
  * `outdated`: the page's next look takes his look anew (src/api.php apiLook()), never this tick. The first call only notes
  * the stamp. $now, $h (data, staff, hired, asleep, held, state_file) for the tests; true when it marked his state.
+ *
+ * Round 6 (review 5 M1, N6): his look keeps who held the engine's lock at that moment (rsEngine(): `busy`, `holder`). A plan,
+ * a check or a dry run of Mr. Backupsy's changes neither file above, so a look taken while one of them held the lock said
+ * «held» for refresh_after (300 s) and every «Bring back…» stayed grey with a reason long gone. Now, every RS_HELD_EVERY
+ * while his look says `busy` (and he is hired, the data folder awake): the lock free → his state marked `outdated` the same way.
  */
 function rsRunTick(?float $now = null, ?array $h = null): bool
 {
     $GLOBALS['rs']['run_memo'] ??= ['next' => 0.0, 'stamp' => null, 'staff' => null, 'hired' => false];
     $m = &$GLOBALS['rs']['run_memo'];
+    $m['held_next'] ??= 0.0;
     $now ??= hrtime(true) / 1e9;
+    $look = $GLOBALS['rs']['state'] ?? null;
+    if ($now >= $m['held_next'] && is_array($look) && !empty($look['engine']['busy']) && empty($look['outdated'])) {
+        $m['held_next'] = $now + RS_HELD_EVERY;
+        $data = $h['data'] ?? rsUbData();
+        if (rsRunHired($m, $h) && !($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()
+            && !($h['held'] ?? fn (): bool => flockHeld("$data/state/lock"))()) {
+            return rsRunMark($h, 'the engine\'s lock his look saw held is free again');
+        }
+    }
     if ($now < $m['next']) {
         return false;
     }
     $m['next'] = $now + RS_RUN_EVERY;
-    $staffFile = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
-    clearstatcache(true, $staffFile);
-    $st = @stat($staffFile);
-    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
-    if ($staff !== $m['staff']) {
-        $m['staff'] = $staff;
-        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($staffFile), true))();
-    }
-    if (!$m['hired']) {
+    if (!rsRunHired($m, $h)) {
         $m['stamp'] = null;                             // hired again: his first look is new anyway, this one only notes
         return false;
     }
@@ -2360,6 +2368,26 @@ function rsRunTick(?float $now = null, ?array $h = null): bool
         return false;                                   // a run or the setup still at work: once it ends
     }
     $m['stamp'] = $stamp;
+    return rsRunMark($h, 'a backup run ended or the setup was applied');
+}
+
+/** Whether he is hired: staff.json's stat, read again only when it changed (rsRunTick()'s memo) */
+function rsRunHired(array &$m, ?array $h): bool
+{
+    $staffFile = $h['staff'] ?? $GLOBALS['agentStaffFile'] ?? DATA_DIR . '/office/staff.json';
+    clearstatcache(true, $staffFile);
+    $st = @stat($staffFile);
+    $staff = $st ? $st['mtime'] . ':' . $st['size'] . ':' . $st['ino'] : '-';
+    if ($staff !== $m['staff']) {
+        $m['staff'] = $staff;
+        $m['hired'] = ($h['hired'] ?? fn (): bool => in_array('restore', staffHired($staffFile), true))();
+    }
+    return $m['hired'];
+}
+
+/** His kept look marked `outdated` (rsRunTick()), once: true when it was marked now */
+function rsRunMark(?array $h, string $why): bool
+{
     $file = $h['state_file'] ?? deskFile('restore');
     $state = $GLOBALS['rs']['state'] ?? null;
     if (!is_array($state) || !is_file($file) || !empty($state['outdated'])) {
@@ -2368,7 +2396,7 @@ function rsRunTick(?float $now = null, ?array $h = null): bool
     $state['outdated'] = true;
     $GLOBALS['rs']['state'] = $state;
     writeAtomic($file, jsonEncode($state));
-    logLine('Mr. Restori: a backup run ended or the setup was applied - his page looks anew when it is opened');
+    logLine("Mr. Restori: $why - his page looks anew when it is opened");
     return true;
 }
 
