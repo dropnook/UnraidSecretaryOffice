@@ -2220,7 +2220,8 @@ function filesItem(w) {
     const u = t && t.files ? filesUnits(t.files).find((x) => x.dir === raw.unit) : null;
     // round 4 (K6 again): the row judges every open loss against the newest state (backupTargetLoss()) - the head says what the row says,
     // never «more than half» above «something is missing» for the same unit
-    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.half ? '' : '_part';
+    // round 5 (N7): the newest loss made good again, an older one not: said in the past, never «is missing» now
+    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.again ? '_again' : u.suspect.half ? '' : '_part';
     else if (!(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
   }
   if (p.why) p.why = filesWhy(p.why, p.value);
@@ -2247,7 +2248,7 @@ function filesItems(r) {
 }
 const FILES_IN_BUBBLE = 2;
 // what costs data first: missing at the source, not readable there, then what got no new state, then what can wait
-const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_suspect_back', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
+const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_suspect_again', 'target_files_suspect_back', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
   'target_files_no_room', 'target_files_no_room_unknown', 'target_full_files', 'target_yanked_files', 'target_files_hidden', 'target_files_undeleted', 'target_files_low', 'target_files_twin'];
 /** The last run's messages about unencrypted USB disks in that order - without a loss that was confirmed since */
 function filesSaid(r) {
@@ -8491,7 +8492,7 @@ function filesRowLines(r, f, setup = false) {
   filesUnits(f).filter((u) => u.suspect).forEach((u) => {
     const b = button(T('targets.right') + '…', 'small plain', () => filesRight(r.id, u.dir));
     b.disabled = !canAct() || (!!f.forget && f.forget.state === 'running' && f.forget.unit === u.dir);
-    line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
+    line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.again ? 'targets.suspect_again' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
   });
   const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
   const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir) && !(setup && u.former && filesGone(u) && u.last.code === 'other_name'));

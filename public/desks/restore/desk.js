@@ -372,12 +372,16 @@ function otherHolder() {
 /** May he start a restore now? (the agent checks again) */
 const canRestore = () => !!(Office.agent.running && state && !runningJob() && !otherHolder());
 
+/** Why no restore may start now ('' = it may): a restore going on, who holds the engine's lock, the agent away */
+const restoreWhyNot = () => (canRestore() ? '' : runningJob() ? T('rd.wait_restore') : otherHolder() ? T('notice.busy_' + otherHolder())
+  : !Office.agent.running ? Office.t('agent.away') : '');
+
 /** A small button that opens a restore's preview */
 function restoreButton(text, req, title, how) {
   const b = button(text, 'small', () => restoreDialog(req, title || text, how));
   b.dataset.own = '1';
   b.disabled = !canRestore();
-  if (b.disabled) b.title = runningJob() ? T('rd.wait_restore') : otherHolder() ? T('notice.busy_' + otherHolder()) : '';
+  if (b.disabled) b.title = restoreWhyNot();
   return b;
 }
 
@@ -2472,7 +2476,9 @@ function filesConnectDialog(f) {
 function filesAdoptDialog(f) {
   const body = el('div');
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
-  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  // round 5 (N8): the disk named in its text as in the title
+  const shown = f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label;
+  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: shown, name: f.server_name || '?' })));
   // review K3: what the server that wrote it called the disk, when its mark says so
   if (!f.own && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
   if (!f.own || f.server_name) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
@@ -2496,7 +2502,7 @@ function filesAdoptDialog(f) {
   lab.append(ok, ' ', T('tg.adopt_confirm'));
   body.appendChild(lab);
   Office.dialog({
-    title: T('tg.adopt_title', { label: f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label }),
+    title: T('tg.adopt_title', { label: shown }),
     body,
     buttons: [
       { text: Office.t('common.cancel') },
@@ -4171,8 +4177,22 @@ async function browseDialog(from, title) {
   let seq = 0;
   let last = null;
   const picked = new Map();      // rel -> {kind}: what is ticked, across folders of the one moment
-  const update = () => { goBtn.disabled = !picked.size || !canRestore(); };
+  // round 5 (the restore tester's N6): the button grey only with the reason beside it, and looked at again while the dialog is open -
+  // it is free as soon as what holds it is over, without a new pick or a reload
+  const update = () => {
+    const why = picked.size ? restoreWhyNot() : '';
+    goBtn.disabled = !picked.size || !canRestore();
+    goBtn.title = why;
+    const w = body.querySelector('.rs-fb-wait');
+    if (w) { w.textContent = why; w.hidden = !why; }
+  };
   update();
+  let freshAt = 0;
+  const watch = setInterval(async () => {
+    if (!Office.dialogOpen() || !document.body.contains(goBtn)) { clearInterval(watch); return; }
+    if (picked.size && !canRestore() && Date.now() - freshAt >= 10000) { freshAt = Date.now(); await Office.freshState(ID); }
+    update();
+  }, 2000);
 
   async function look() {
     const mine = ++seq;
@@ -4267,6 +4287,10 @@ async function browseDialog(from, title) {
     foot.appendChild(n);
     if (picked.size) foot.append(' ', button(T('fb.clear'), 'small plain', () => { picked.clear(); update(); draw(last); }));
     body.appendChild(foot);
+    const wait = el('p', 'callout rs-fb-wait');
+    wait.hidden = true;
+    body.appendChild(wait);
+    update();
   }
 
   function list(wrap, j, crumb) {

@@ -925,7 +925,7 @@ function rstAdoptOwn(array $r): array
     $repo = (string) ($have['repo'] ?? '');
     if ($repo !== '' && ($marker['repo'] ?? null) !== null && $marker['repo'] !== $repo) {
         logLine("Mr. Restori: target $id - the marker on its disk names repository {$marker['repo']}, recorded $repo - not taken over");
-        throw new Problem('restore_target_wrong_repo', ['name' => (string) $have['name']]);
+        throw new Problem('restore_target_adopt_repo', ['name' => (string) $have['name']]);
     }
     if ($disk['whose'] !== 'other_server') {
         targetMarkerWordWrite($id, 'mine', '', $ctx);
@@ -942,8 +942,10 @@ function rstAdoptOwn(array $r): array
     $mounted = false;
     try {
         $mp = targetMountPoint($id, $ctx);
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
-            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
+        // still standing on it keeps it, and the take-over waits
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx) && !targetUnmount($id, $ctx, false)) {
+            throw new Problem('target_adopt_held', ['name' => (string) $have['name']]);
         }
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);

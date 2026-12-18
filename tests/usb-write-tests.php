@@ -4067,15 +4067,16 @@ function testUsbWriteClosedWord(): void
     $m1 = $marker();
     $w->src('head -c 20000 /dev/urandom >f4');
     $refuse = 'eval "$(declare -f _fl_put | sed \'1s/^_fl_put/_rv_put/\')"; _fl_put() { if [[ "$1" == */marker.new ]]; then echo "No space left on device" >&2; return 1; fi; _rv_put "$@"; }';
-    $n2 = $w->night($refuse);
+    $n2 = $w->night($refuse, [], $two);
     $m2 = $marker();
+    $after2 = $w->unit('Shares/Fotos')['states'];
     $w->settings("[share \"Fotos\"]\nmode = kopia\n");          // Zwei no longer backed up: its states may be deleted
     $f = $w->night($refuse, ['MODE' => 'forget', 'UNIT' => 'Shares/Zwei']);
     $n3 = $w->night();
     same('usb write closed (round 4, C2; round 5, W1): a marker that says «ended cleanly» and can\'t be renewed - the run writes all the same, with the old token; '
         . 'deleting a unit\'s states on such a disk is not refused; the next run writes again', [true, 'ok', [$n1['state'], $n2['state']], $m1['token'] ?? '-', true, 1, 'ok', ''],
-        [($m1['closed'] ?? '') === ($m1['token'] ?? '-'), $n2['result'], $w->unit('Shares/Fotos')['states'],
-         $m2['token'] ?? null, str_contains($n2['out'], 'could not be renewed'), preg_match('/^forget rc=0 why= n=1 left=0$/m', $f['out']), $n3['result'], $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')],
+        [($m1['closed'] ?? '') === ($m1['token'] ?? '-'), $n2['result'], $after2,
+         $m2['token'] ?? null, str_contains($n2['out'], 'could not be renewed'), preg_match('/^forget rc=0 why= n=2 left=0$/m', $f['out']), $n3['result'], $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')],
         $n2['out'] . $f['out'] . $w->log);
     $w->gone();
 

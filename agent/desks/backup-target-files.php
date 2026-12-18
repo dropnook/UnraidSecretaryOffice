@@ -74,7 +74,8 @@ function backupTargetVms(array $units): array
  * ones, newest: its newest state's time, missed, live: marks of that one, last: {code, value} - why the last run made no new
  * state, or null, suspect: {from, seq, half, back, files, bytes} - the losses nobody has confirmed, as one question: from and seq
  * the oldest one's and the newest one's number, files and bytes [the last state before the oldest one, the newest state]; half:
- * less than half is left, back: nothing is missing any more; or null};
+ * less than half is left, back: nothing is missing any more; again (round 5, the restore tester's N7): not back, but the newest state
+ * has at least as much as the one before the NEWEST loss - what is missing went before that; or null};
  * `forget` - the states of a unit being deleted, or the last time: {unit, state, why, finished}.
  */
 function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): array
@@ -150,8 +151,18 @@ function backupTargetLoss(array $states, array $open): array
     $files = $pair('files');
     $bytes = $pair('bytes');
     $less = fn (?array $p, int $by): bool => $p !== null && $p[1] * $by < $p[0];
-    return ['from' => $first['seq'], 'seq' => $open[0]['seq'], 'half' => $less($files, 2) || $less($bytes, 2),
-            'back' => $open[0]['seq'] !== $new['seq'] && $files !== null && $bytes !== null && !$less($files, 1) && !$less($bytes, 1), 'files' => $files, 'bytes' => $bytes];
+    $back = $open[0]['seq'] !== $new['seq'] && $files !== null && $bytes !== null && !$less($files, 1) && !$less($bytes, 1);
+    // the state before the newest loss (or what that loss's record says of it), against the newest state
+    $last = array_values(array_filter($states, fn ($s) => $s['seq'] < $open[0]['seq']))[0] ?? null;
+    $near = function (string $k) use ($last, $open, $new): ?array {
+        $a = $last[$k] ?? $open[0]['suspect'][$k][0] ?? null;
+        return is_int($a) && is_int($new[$k] ?? null) ? [$a, $new[$k]] : null;
+    };
+    $f2 = $near('files');
+    $b2 = $near('bytes');
+    return ['from' => $first['seq'], 'seq' => $open[0]['seq'], 'half' => $less($files, 2) || $less($bytes, 2), 'back' => $back,
+            'again' => !$back && $files !== null && $bytes !== null && count($open) > 1 && $open[0]['seq'] !== $new['seq'] && $f2 !== null && $b2 !== null && !$less($f2, 1) && !$less($b2, 1),
+            'files' => $files, 'bytes' => $bytes];
 }
 
 /** An unencrypted target of targets.ini a request names, whole - with its keys */

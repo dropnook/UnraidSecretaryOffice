@@ -1055,7 +1055,7 @@ function testUsbFilesDesk(): void
             [['share' => 'Fotos', 'path' => 'b.img', 'size' => 9, 'n' => 4], ['share' => 'Fotos', 'path' => 'a.img', 'size' => 5, 'n' => 3]], $f['big']);
         $u = $units();
         same('files office: a loss nobody confirmed - its number and the figures; a unit in use while copied; why there was no new state; a gone one with its states',
-            [['from' => 4, 'seq' => 4, 'half' => true, 'back' => false, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
+            [['from' => 4, 'seq' => 4, 'half' => true, 'back' => false, 'again' => false, 'files' => [9000, 10], 'bytes' => [5000000, 100]], [true, ['code' => 'unreadable', 'value' => 'win/vdisk1.img'], 1], [false, 2, $t0 - 99000]],
             [$u['Shares/Fotos']['suspect'], [$u['VMs/win']['live'], $u['VMs/win']['last'], $u['VMs/win']['states']], [$u['Apps/weg']['current'], $u['Apps/weg']['states'], $u['Apps/weg']['newest']]]);
 
         // the retention
@@ -1091,6 +1091,17 @@ function testUsbFilesDesk(): void
         array_unshift($next['units'][0]['states'], $st(5, $t0 + 86400, ['suspect' => $lost, 'open' => true]));
         $write($next);
         same('files office: … a newer loss is asked about anew', 5, $units()['Shares/Fotos']['suspect']['seq'] ?? null);
+        // round 5 (the restore tester's N7): 147 files, a loss to 145 (open), 145, a loss to 30 (open), 145 again - the newest loss is made good, the first not:
+        // `again` (said «was missing»); the newest as much as before the first loss: `back`; the newest the open loss itself: neither
+        $s = fn (int $seq, int $files, ?array $sus = null) => ['seq' => $seq, 'files' => $files, 'bytes' => $files * 10] + ($sus === null ? [] : ['suspect' => $sus]);
+        $l1 = $s(2, 145, ['files' => [147, 145], 'bytes' => [1470, 1450]]);
+        $l2 = $s(4, 30, ['files' => [145, 30], 'bytes' => [1450, 300]]);
+        $loss = fn (array $states, array $open) => array_intersect_key(backupTargetLoss($states, $open), ['half' => 1, 'back' => 1, 'again' => 1]);
+        same('files office (N7): the newest loss made good again, an older one not - «again»; all made good - «back»; the loss the newest state itself - neither',
+            [['half' => false, 'back' => false, 'again' => true], ['half' => false, 'back' => true, 'again' => false], ['half' => true, 'back' => false, 'again' => false],
+             ['half' => false, 'back' => false, 'again' => false]],
+            [$loss([$s(5, 145), $l2, $s(3, 145), $l1, $s(1, 147)], [$l2, $l1]), $loss([$s(5, 147), $l2, $s(3, 145), $l1, $s(1, 147)], [$l2, $l1]),
+             $loss([$l2, $s(3, 145), $l1, $s(1, 147)], [$l2, $l1]), $loss([$s(3, 145), $l1, $s(1, 147)], [$l1])]);
 
         // a gone unit's states
         same('files office: delete - not while the disk is away', ['target_absent', []], [$ask('forget', ['unit' => 'Apps/weg', 'states' => 2]), $ran]);

@@ -1663,8 +1663,10 @@ function rsfAdopt(array $r): array
     $mounted = false;
     try {
         $mp = targetMountPoint($id, $ctx);
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
-            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
+        // still standing on it keeps it, and the take-over waits
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx) && !targetUnmount($id, $ctx, false)) {
+            throw new Problem('target_adopt_held', ['name' => $name]);
         }
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);
