@@ -173,6 +173,7 @@ function snapshotLaneCtx(array $all): array
         'newest'   => [],
         'copies'   => [],       // a partner's copies here, per dataset: how many of the engine's snapshots (others' never count), the id of the newest of them
         'partner_ok' => false,  // the request carries the page's confirmation for a partner's copy or base (snapshotDelete())
+        'left'     => array_key_exists('left', $t) ? (array) $t['left'] : snapshotEngineLeft(),
     ];
     $ctx['shared'] = $ctx['hired'] ? snapshotSharedRead($settings) : [];
     foreach ($all as $s) {
@@ -508,6 +509,9 @@ function snapshotEngineHolds(array $s, array $ctx): bool
     $off = fn (string $section): bool => in_array(backupSetting($settings, $section, 'mode', 'off'), ['off', ''], true);
     $parts = ($s['fs'] ?? '') === 'zfs' ? explode('/', (string) ($s['ds'] ?? '')) : [];
     if (isset($parts[1])) {
+        if (in_array((string) ($s['ds'] ?? ''), (array) ($ctx['left'] ?? []), true)) {
+            return false;                   // a share Unraid deleted: his last run says he leaves its dataset out (1.99.16)
+        }
         if (!isset($settings["share|$parts[1]"])) {
             return true;                    // not a share his settings know: never «he left it»
         }
@@ -522,6 +526,28 @@ function snapshotEngineHolds(array $s, array $ctx): bool
         }
     }
     return backupSetting($settings, 'flash', 'mode') === 'snapshot';
+}
+
+/**
+ * The datasets of shares Unraid deleted that only their snapshots keep - his last run (drift.json, code
+ * share_deleted_snapshots, engine 2.69) says he leaves them out: his newest there is free. Without this the way his
+ * warning names (delete its snapshots at Ms. Snapshotini) was refused here (1.99.16)
+ *
+ * @return list<string>
+ */
+function snapshotEngineLeft(): array
+{
+    $out = [];
+    foreach ((array) (readJson(BACKUP_DATA_DIR . '/state/drift.json')['items'] ?? []) as $it) {
+        if (is_array($it) && ($it['code'] ?? '') === 'share_deleted_snapshots') {
+            foreach (explode(',', (string) ($it['params']['datasets'] ?? '')) as $ds) {
+                if (($ds = trim($ds)) !== '') {
+                    $out[] = $ds;
+                }
+            }
+        }
+    }
+    return array_values(array_unique($out));
 }
 
 /** One of his snapshots that stays: his newest on its dataset or disk, while he still backs that up */
