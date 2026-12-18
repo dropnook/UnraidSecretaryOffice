@@ -213,7 +213,12 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
         logLine("Mr. Restori: target $id - what is mounted at $mount is not its disk read-only with the office's options - not read");
         throw new Problem('restore_files_unsafe', $name);
     }
-    $marker = targetMarkerRead($mount);
+    // round 4 (review Z1): a disk that does not answer in time says nothing of its marker - the note for both desks stays as it was
+    $marker = targetApart($mount, fn () => targetMarkerHere($mount), false);
+    if ($marker === false) {
+        logLine("Mr. Restori: target $id - its disk did not answer in time - not read");
+        throw new Problem('restore_files_silent', $name);
+    }
     $same = $marker !== null && $marker['id'] === $id && $marker['mode'] === 'files' && $marker['folder'] === $k['folder'] && is_string($k['server_id']);
     // review M1: this server's own target (targets.ini), its marker naming another server - this server got a new USB stick (its id
     // is the flash's GUID), or another server took the disk over: which, only the user knows. Read as that server's disk, read-only
@@ -688,7 +693,10 @@ function rsfDoubt(array $k, array $list, ?array $run): array
     if ($s !== null && ($s['v'] ?? null) === 1 && is_string($s['fs_uuid'] ?? null) && strcasecmp($s['fs_uuid'], (string) $k['usb']) === 0) {
         $idle = !(($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null);
         foreach (array_merge([$s], array_values(is_array($s['disks'] ?? null) ? $s['disks'] : [])) as $d) {       // each disk of the target (a clone has its own)
-            foreach (is_array($d) ? array_merge((array) ($d['unclean'] ?? []), $idle && ($d['open'] ?? null) !== false ? [$d['run'] ?? null] : []) : [] as $r) {
+            // round 4 (review K4): of its runs in doubt only for want of notes, those whose session said its clean end on the disk (`trusted`, engine 2.99.6 round 4):
+            // compared by the next backup all the same, never called «in doubt» here
+            $trusted = is_array($d) ? array_filter((array) ($d['trusted'] ?? []), 'is_string') : [];
+            foreach (is_array($d) ? array_merge(array_diff(array_filter((array) ($d['unclean'] ?? []), 'is_string'), $trusted), $idle && ($d['open'] ?? null) !== false ? [$d['run'] ?? null] : []) : [] as $r) {
                 if (is_string($r) && $r !== '') {
                     $runs[$r] = true;
                 }
@@ -1405,7 +1413,6 @@ function rsfPlanPick(array $r, array $items, bool $wake, string $stamp, array &$
     $dir = textField($r, 'unit');
     $state = textField($r, 'ksnap');
     $k = rsfCtx($key);
-    $label = basename($dir) . '-' . $state;
     $plan = rsPlanBase('files', rsPickWhat($k['name'] . ' ' . $dir, $items),
         ['usb' => $key, 'unit' => $dir, 'ksnap' => $state, 'mode' => 'folder', 'wake' => $wake, 'owner' => 'usb', 'id' => $key, 'items' => $items, 'pick' => true]);
     $plan['pick'] = true;
@@ -1420,6 +1427,9 @@ function rsfPlanPick(array $r, array $items, bool $wake, string $stamp, array &$
     }
     $rec = $st['record'];
     $top = $st['path'];
+    // round 4 (tester N4): the folder named by the time the page shows for the state (when its source was read), not by its folder's name (when the run began)
+    $shown = (int) ($rec['source_time'] ?: $rec['finished']);
+    $label = basename($dir) . '-' . ($shown > 0 ? date('Y-m-d_Hi', $shown) : $state);
     [$suspect, $doubt] = rsfListFlags($k, $dir, $state);
     $plan['moment'] = ['id' => "usb:$key:$dir:$state", 'name' => $state, 'time' => $rec['source_time'] ?: $rec['finished'], 'ours' => false, 'kopia' => true, 'aside' => null, 'partner' => null,
                        'usb' => ['target' => $key, 'name' => $k['name'], 'unit' => $dir, 'state' => $state, 'seq' => $rec['seq']], 'parts' => []];
