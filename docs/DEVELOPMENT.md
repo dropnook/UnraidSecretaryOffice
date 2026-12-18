@@ -2006,7 +2006,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   page says «another server's mark» and offers **«Take over as this server's…»** (`files_adopt` with `how: replace` only:
   marker written anew with this server's id, the old one its heir, targets.ini as it is; `restore_files_own_beside` for
   «beside»). The same for an own **Kopia** USB target (`target_adopt_own`, `rstAdoptOwn()`): only its marker written anew, its
-  `repo` kept, nothing of the repository touched. **Who decides it was seen**: `state/target-<id>/marker.json` {v, id, whose
+  `repo` kept (one naming another repository than targets.ini: `restore_target_wrong_repo`), nothing of the repository touched. **Who decides it was seen**: `state/target-<id>/marker.json` {v, id, whose
   (mine | other_server | wrong_disk | no_marker), server_id (this server's id at that reading), name, time} — written by the
   engine's step whenever it really read the marker (`target_marker_note`, 2.99.6), by his own reading (`rsfOpenChecks()`) and by
   a take-over (`mine`); a step that never got to the marker (absent, busy, a disk that did not answer) leaves it, so the hint
@@ -2058,7 +2058,14 @@ The same thing has the same word on every desk and text; grammar follows the wor
   below what comes back and not in the picked state (`note.usb_units`, `after.usb_units`: the plan and the result), and when a
   folder around one is swapped in, where today's lies afterwards (`…_aside`). Nothing is fetched or moved back by itself.
   **In doubt**: the disk can't say it. `rsfDoubt()` keeps the engine's word for the same state and number when his own newer
-  look is shown, and adds the runs its `session.json` holds as unclean or never closed (while no backup runs).
+  look is shown, and adds the runs its `session.json` holds as unclean or never closed (while no backup runs) - not those in `trusted` (their session said its
+  clean end on the disk: compared by the next backup, never «in doubt» here).
+  **Let go:** a reader's last close and the agent's sweep (`rstSweep()`, every 10 s: a disk mounted read-only that nobody of the office holds - a killed job,
+  two readers that each left it to the other) unmount **never lazily**: a disk something outside the lock still stands on stays mounted, both desks say «being
+  read», the sweep tries again (said in the log once). The sweep takes Kopia USB disks too (this server's target, a connection), never under a Kopia process
+  still reading through its config in the container (docker top, at most once a minute). A restore job asks a target's lock again for up to `RST_JOB_WAIT`
+  10 s: the agent holds it alone for the moment it unmounts what it kept for the page. «Look for backup disks» reads the states of his own disks of plain
+  files anew (`rsfLook()`), and notes a marker as none only when the disk was really looked at (`seen`; a disk that did not answer leaves the note).
   **From «States…»** any unit's state is browsed (`rsfBrowse()`: a share this server doesn't have, an app's or VM's
   unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
   (`rsfPlanPick()`). **The backup place** (kind `usb_place`, `rsfPlanPlace()`): the place's share as it lay in a state,
@@ -2331,7 +2338,12 @@ The same thing has the same word on every desk and text; grammar follows the wor
     missed: [the newest state's, as above], hidden: [the newest state's], parts: [the newest state's] (2.97), unclear: [names], unfinished: null | {since, tries} (a unit's first copy is listed from its beginning on, the file written anew then: 2.99.2), last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)} — of the last run that REACHED the unit (`last.run`, not the file's `run`: that one may have ended before its turn, left its pool asleep or only deleted something); null for a unit no longer backed up,
     big: [{path, size, n}] (2.99.6, a share's: files from `UB_FILES_BIG` 1 GiB on that changed in the newest n states in a row; the page names them from `BACKUP_BIG_FROM` 3 on, nothing is ever left out for it),
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, full: bool, room: bytes|null, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
-    `session.json {v, fs_uuid, run, open, unclean: [runs], disks: {<disk_id>: {run, open, unclean, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    `session.json {v, fs_uuid, run, open, unclean: [runs], trusted: [runs], disks: {<disk_id>: {run, open, unclean, trusted, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    **The disk's own word of its end** (`closed` in the marker = its token, 2.99.6 round 4): written only when nothing on the disk is in doubt here (`unclean` empty but
+    `trusted`), just before the disk is let go, and taken off by every session that writes (with the new token; a marker that says it and can't be renewed, the reserve
+    tried too: nothing is written in that run). It **never stands in for comparing**: a disk opened without notes of its newest states (another server's, or after a
+    take-over) has them compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt for
+    want of notes whose session said its end go into `trusted` - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`).
     Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
