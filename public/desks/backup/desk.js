@@ -2174,6 +2174,9 @@ function warnLines(r, now) {
     if (now && w.code === 'not_held_subvol' && unheldKnown()) return '';
     // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
     if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
+    // … and a disk with another server's mark once its marker was read since and names none (taken over here at Mr. Restori, round 4 N5):
+    // the head never advises a take-over after the take-over (its row says the same; an agent before 2.99.6 lists no `other`: said as before)
+    if (now && w.code === 'target_other_server' && w.params && extraTargets().some((t) => t.id === w.params.id && t.other === null)) return '';
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
@@ -2215,7 +2218,9 @@ function filesItem(w) {
     // review K6: what the run saw missing is back by now (the disk's row says so): said as the row says it, never «more than half is missing» beside it
     const t = extraTargets().find((x) => x.id === raw.id);
     const u = t && t.files ? filesUnits(t.files).find((x) => x.dir === raw.unit) : null;
-    if (u && u.suspect && u.suspect.back) code += '_back';
+    // round 4 (K6 again): the row judges every open loss against the newest state (backupTargetLoss()) - the head says what the row says,
+    // never «more than half» above «something is missing» for the same unit
+    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.half ? '' : '_part';
     else if (!(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
   }
   if (p.why) p.why = filesWhy(p.why, p.value);
@@ -8419,7 +8424,8 @@ function targetRowNode(r, opts = {}) {
   const other = typeof t.other === 'string' || t.other === null ? t.other : (r.last && r.last.why === 'other_server' ? '' : null);
   if (typeof other === 'string' && t.kind === 'usb') {
     const line = el('div', 'row-meta bk-target-held');
-    line.appendChild(el('span', '', other ? T('targets.other_server_named', { server: other }) : T('targets.other_server')));     // review K9: named as Mr. Restori names it
+    // review K9: named as Mr. Restori names it; round 4 (W4): a server of this one's name (a new USB stick here) is never «another» that took it over
+    line.appendChild(el('span', '', other ? T(t.other_same === true ? 'targets.other_server_same' : 'targets.other_server_named', { server: other }) : T('targets.other_server')));
     const a = el('a', 'btn small plain', T('targets.other_server_go'));
     a.href = '#/restore/usb';
     line.appendChild(a);

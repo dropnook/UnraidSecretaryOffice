@@ -820,6 +820,14 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     const open = B.filesSaid(B.lastRun()).length;
     mk([{ code: bad.code, params: bad.params }], t(null));
     same('F6b bubble: a loss confirmed since is said no more', [open, B.filesSaid(B.lastRun()).length], [1, 0]);
+    // round 4 (K6 again): the run said «more than half» of the open state against its own predecessor; the row judges the open loss against the newest
+    // state (backupTargetLoss()) and says «something is missing» - the bubble says what the row says, never «more than half» above it
+    const said = (suspect) => { mk([{ code: bad.code, params: bad.params }], t(suspect)); return /mehr als die Hälfte/.test(B.filesSaid(B.lastRun())[0].text) ? 'half' : /fehlt etwas/.test(B.filesSaid(B.lastRun())[0].text) ? 'part' : /zwischendurch/.test(B.filesSaid(B.lastRun())[0].text) ? 'back' : '?'; };
+    same('F6b bubble (K6): the row\'s word - half, something, back again', [said({ from: 3, seq: 3, half: true }), said({ from: 3, seq: 3, half: false }), said({ from: 3, seq: 3, half: false, back: true })], ['half', 'part', 'back']);
+    // round 4 (N5): «take it over at Mr. Restori» from the last run - not in the head once the marker was read since and names no other server
+    const os = (other) => { mk([{ code: 'target_other_server', params: { id: bad.params.id, name: 'USB' } }], [{ ...t(null)[0], ...(other === undefined ? {} : { other }) }]); return B.warnLines(B.lastRun(), true).length; };
+    same('F6b bubble (N5): another server\'s mark - said while it is there (named or not) and by an agent that knows no marker word; not after the take-over',
+      [os('Alt'), os(''), os(undefined), os(null), B.warnLines(B.lastRun(), false).length], [1, 1, 1, 0, 1]);
     B.setState(base());
   }
   words = null;
