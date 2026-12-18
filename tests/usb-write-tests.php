@@ -3955,9 +3955,9 @@ function testUsbWriteLeftShareFull(): void
 
 /**
  * Review M2, K4: a disk taken over at Mr. Restori (state/target-<id>/marker.json `adopted`) that another server wrote on since this one
- * last did - its token on the disk is no copy's: never «a copy of another disk»; and a session that ended well says so on the disk itself
- * (the marker's `closed` = its token), so that whoever opens it next without notes of its own - another server, a disk taken over - does
- * not take the newest states for doubtful. Not said when its end was not reached.
+ * last did - its token on the disk is no copy's: never «a copy of another disk»; and a session that ended well notes its run beside its states
+ * (Test/.uso-ended.json, round 5 - up to round 4 the marker's `closed`), so that whoever opens it next without notes of its own - another
+ * server, a disk taken over - does not take the newest states for doubtful. Not noted when its end was not reached.
  */
 function testUsbWriteTakenOver(): void
 {
@@ -3968,16 +3968,17 @@ function testUsbWriteTakenOver(): void
     $w = new UsbWrite('taken');
     $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
     $put = fn (array $x) => $w->disk('printf %s ' . shellQuote((string) json_encode($x)) . ' >' . TARGET_MARKER);
+    $ended = fn () => array_column(json_decode($w->disk('cat Test/.uso-ended.json'), true)['runs'] ?? [], 'server_id', 'run');
     $dir = "{$w->t}/data/state/target-" . UsbWrite::ID;
     $w->src('mkdir a; for i in 1 2 3; do echo "a $i" >a/$i; done');
     $n1 = $w->night();
     $m1 = $marker();
-    same('usb write taken over (review K4): a session that ended well says so on the disk - its marker\'s `closed` is its token', ['ok', true],
-        [$n1['result'], preg_match('/^[0-9a-f]{16}$/D', $m1['closed'] ?? '') === 1 && ($m1['closed'] ?? '') === ($m1['token'] ?? '-')], $w->log);
+    same('usb write taken over (review K4, round 5): a session that ended well notes its run beside its states, with the server that made it; the marker says nothing of it',
+        ['ok', [$n1['run'] => $w->server()], false], [$n1['result'], $ended(), array_key_exists('closed', $m1)], $w->log);
 
-    // another server wrote on it (a new token, its clean end said); then this server took it over at Mr. Restori - after its notes
+    // another server wrote on it (a new token; its run, noted above, is the newest on the disk); then this server took it over at Mr. Restori - after its notes
     $other = str_repeat('5', 16);
-    $put(['token' => $other, 'closed' => $other] + $m1);
+    $put(['token' => $other] + $m1);
     touch("$dir/session.json", time() - 100);
     $adopted = time() - 50;
     file_put_contents("$dir/marker.json", json_encode(['v' => 1, 'id' => UsbWrite::ID, 'whose' => 'mine', 'server_id' => $w->server(), 'name' => '', 'time' => $adopted, 'adopted' => $adopted]));
@@ -3987,15 +3988,17 @@ function testUsbWriteTakenOver(): void
     $n2 = $w->night();
     $m2 = $marker();
     $doubt = array_column($w->json('states.json')['units'][0]['states'] ?? [], 'doubt', 'state');
-    same('usb write taken over (review M2, K4; round 4): never called a copy of another disk - said as taken over; its last session ended cleanly by its own word: '
-        . 'its newest state is compared all the same (the hurt file is right in the new state), the states before it kept for it, and not called in doubt; the take-over kept in the note; '
-        . 'this session\'s end said (nothing in doubt but what the disk vouched for)', ['hurt', 'ok', false, true, true, false, '', [$n1['run']], [$n2['state'] => false, $n1['state'] => false], true, $adopted],
-        [trim($hurt), $n2['result'], in_array('target_files_twin', $n2['codes'], true), str_contains($n2['out'], 'it was taken over here'), str_contains($n2['out'], 'ended cleanly, by its own word'),
+    same('usb write taken over (review M2, K4; rounds 4, 5): never called a copy of another disk - said as taken over; the run that made its newest state ended cleanly, '
+        . 'as noted on the disk: that state is compared all the same (the hurt file is right in the new state), the states before it kept for it, and not called in doubt; '
+        . 'the take-over kept in the note; this run noted beside the one before', ['hurt', 'ok', false, true, true, false, '', [$n1['run']], [$n2['state'] => false, $n1['state'] => false],
+        [$n1['run'], $n2['run']], false, $adopted],
+        [trim($hurt), $n2['result'], in_array('target_files_twin', $n2['codes'], true), str_contains($n2['out'], 'it was taken over here'), str_contains($n2['out'], 'ended cleanly, as noted on the disk'),
          str_contains($n2['out'], 'did not end cleanly'), $w->diff("Shares/Fotos/{$n2['state']}", 'maple/Fotos'), $w->json('session.json')['trusted'] ?? null, $doubt,
-         ($m2['closed'] ?? '') === ($m2['token'] ?? '-'), $w->json('marker.json')['adopted'] ?? null], $w->log);
+         array_keys($ended()), array_key_exists('closed', $m2), $w->json('marker.json')['adopted'] ?? null], $w->log);
 
-    // another server again, its end not said (it was cut off) - and no take-over since this server's notes: the old word, the old doubt
-    $put(['token' => $other] + array_diff_key($m2, ['closed' => 1]));
+    // another server again, its run's end not noted (it was cut off) - and no take-over since this server's notes: the old word, the old doubt
+    $put(['token' => $other] + $m2);
+    $w->disk('jq -c --arg r ' . shellQuote($n2['run']) . ' \'.runs |= map(select(.run != $r))\' Test/.uso-ended.json >e && mv -f e Test/.uso-ended.json');
     $w->src('echo c >a/c');
     $n3 = $w->night();
     same('usb write taken over: a token not this server\'s and no take-over since its notes - a copy of another disk or notes set back, as before; '
@@ -4008,16 +4011,16 @@ function testUsbWriteTakenOver(): void
     $n4 = $w->night('rsync() { kill -9 "$ENGINE"; sleep 2; return 1; }');
     sleep(3);
     $m4 = $marker();
-    same('usb write taken over (review K4): a session cut off - its end never said on the disk', [false, true],
-        [($m4['closed'] ?? '') === ($m4['token'] ?? '-'), preg_match('/^[0-9a-f]{16}$/D', $m4['token'] ?? '') === 1], $n4['out'] . $w->log);
+    same('usb write taken over (review K4, round 5): a session cut off - its run never noted on the disk', [false, true, true],
+        [array_key_exists($n4['run'], $ended()), array_key_exists($n3['run'], $ended()), preg_match('/^[0-9a-f]{16}$/D', $m4['token'] ?? '') === 1], $n4['out'] . $w->log);
     $w->close('usb write: a disk taken over');
 }
 
 
 /**
- * Round 4 (the coordinator on reviews C1, C2, W1, W2): a disk's word that its last session ended cleanly (`closed` in its marker) is only ever
- * SAID - it never stands in for comparing its newest states, nor for keeping the states before them. It is written only while nothing on the
- * disk is in doubt here, and taken off first by every session that writes; a marker that can't be renewed while it says so: nothing written.
+ * Round 4 (the coordinator on reviews C1, C2, W1, W2), round 5 (K4 of the restore tester): the word that a run ended cleanly is only ever
+ * SAID - it never stands in for comparing the newest states, nor for keeping the states before them. Since round 5 it is noted per run beside
+ * the states (Test/.uso-ended.json), whatever else on the disk is in doubt; the marker's `closed` of round 4 is only taken off.
  */
 function testUsbWriteClosedWord(): void
 {
@@ -4028,10 +4031,9 @@ function testUsbWriteClosedWord(): void
     // C1 / W2: a doubt this server keeps from an earlier session - a later clean session that never reached that unit says nothing of its end on the disk
     $two = 'Fotos|maple|single Zwei|maple|single';
     $w = new UsbWrite('closedheld', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
-    $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
     $w->src('for i in 1 2 3; do head -c 20000 /dev/urandom >f$i; done');
     $w->src('echo z >z', 'maple/Zwei');
-    $w->night('', [], $two);
+    $n1 = $w->night('', [], $two);
     $w->src('head -c 20000 /dev/urandom >f4');
     $w->src('echo z2 >z2', 'maple/Zwei');
     $n2 = $w->night('files_let_go() { boom kill; }', [], $two);          // both units get a state, the run is killed before its session's end
@@ -4039,52 +4041,99 @@ function testUsbWriteClosedWord(): void
     $hurt = $w->disk("cd 'Test/Shares/Fotos/{$n2['state']}' && t=\$(stat -c %y f4) && head -c 20000 /dev/zero >f4 && touch -d \"\$t\" f4 && sync . && echo hurt");
     $w->src('echo z3 >z3', 'maple/Zwei');
     $n3 = $w->night('', [], 'Zwei|maple|single');                      // Fotos not in this run: its state of night 2 stays in doubt
-    $m3 = $marker();
     $s3 = $w->json('session.json');
+    $e3 = array_column(json_decode($w->disk('cat Test/.uso-ended.json'), true)['runs'] ?? [], 'run');
     @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/session.json');   // whoever opens it next has no notes of it (a server after a take-over)
     $w->src('echo new >g');
     $n4 = $w->night('', [], $two);
-    $doubt = array_column(array_values(array_filter($w->json('states.json')['units'] ?? [], fn ($u) => $u['dir'] === 'Shares/Fotos'))[0]['states'] ?? [], 'doubt', 'state');
-    same('usb write closed (round 4, C1/W2): night 3 ended well but a state of night 2 is still in doubt here - its end is not said on the disk; opened without notes, '
-        . 'night 2\'s state of Fotos is compared (the hurt file is right in the new state) and called in doubt',
-        ['hurt', 'warnings', [false, [$n2['run']]], true, '', true],
-        [trim($hurt), $n3['result'], [($m3['closed'] ?? '') === ($m3['token'] ?? '-'), $s3['unclean'] ?? null], str_contains($n4['out'], 'did not end cleanly'),
-         $w->diff("Shares/Fotos/{$n4['state']}", 'maple/Fotos'), $doubt[$n2['state']] ?? null], $n3['out'] . $w->log);
+    $doubt = fn (string $dir) => array_column(array_values(array_filter($w->json('states.json')['units'] ?? [], fn ($u) => $u['dir'] === $dir))[0]['states'] ?? [], 'doubt', 'state');
+    same('usb write closed (round 4, C1/W2; round 5, K4): night 3 ended well while a state of night 2 is still in doubt here - night 3 is noted on the disk, night 2 not; '
+        . 'opened without notes, night 2\'s state of Fotos is compared (the hurt file is right in the new state) and called in doubt, night 3\'s of Zwei is compared and not',
+        ['hurt', 'warnings', [[$n2['run']], [$n1['run'], $n3['run']]], true, '', '', true, false],
+        [trim($hurt), $n3['result'], [$s3['unclean'] ?? null, $e3], str_contains($n4['out'], 'did not end cleanly'),
+         $w->diff("Shares/Fotos/{$n4['state']}", 'maple/Fotos'), $w->diff("Shares/Zwei/{$n4['state']}", 'maple/Zwei'), $doubt('Shares/Fotos')[$n2['state']] ?? null, $doubt('Shares/Zwei')[$n3['state']] ?? null],
+        $n3['out'] . $w->log);
     $w->gone();
 
-    // C2: the marker can't be renewed (a full disk, the reserve gone too) while it says its last session ended cleanly - nothing is written in this run
-    $w = new UsbWrite('closedstale', 400, ['keep' => '60 0 0']);
+    // C2, round 5 (review W1): the marker can't be renewed (a full disk, the reserve gone too) and it says its last session ended cleanly (`closed`, as
+    // an engine of round 4 left it): nothing rests on that word any more - the run goes on with the old token and takes the word off nowhere; deleting
+    // states (Mr. Restori's «Delete states…», --target-forget) is not refused either
+    $w = new UsbWrite('closedstale', 400, ['keep' => '60 0 0'], "[share \"Fotos\"]\nmode = kopia\n[share \"Zwei\"]\nmode = kopia\n");
     $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
     $w->src('for i in 1 2 3; do head -c 20000 /dev/urandom >f$i; done');
-    $n1 = $w->night();
+    $w->src('echo z >z', 'maple/Zwei');
+    $n1 = $w->night('', [], $two);
+    $w->disk('jq -c ".closed = .token" ' . TARGET_MARKER . ' >m && mv -f m ' . TARGET_MARKER);
     $m1 = $marker();
     $w->src('head -c 20000 /dev/urandom >f4');
     $refuse = 'eval "$(declare -f _fl_put | sed \'1s/^_fl_put/_rv_put/\')"; _fl_put() { if [[ "$1" == */marker.new ]]; then echo "No space left on device" >&2; return 1; fi; _rv_put "$@"; }';
     $n2 = $w->night($refuse);
     $m2 = $marker();
-    $after2 = $w->unit('Shares/Fotos')['states'];
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n");          // Zwei no longer backed up: its states may be deleted
+    $f = $w->night($refuse, ['MODE' => 'forget', 'UNIT' => 'Shares/Zwei']);
     $n3 = $w->night();
-    same('usb write closed (round 4, C2): a marker that says «ended cleanly» and can\'t be renewed - nothing written in that run (no state), the marker as it was; '
-        . 'the next run writes again', [true, 'failed', [$n1['state']], $m1['token'] ?? '-', true, 'ok', ''],
-        [($m1['closed'] ?? '') === ($m1['token'] ?? '-'), $n2['result'], $after2,
-         $m2['token'] ?? null, str_contains($n2['out'], 'could not be renewed'), $n3['result'], $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')], $n2['out'] . $w->log);
+    same('usb write closed (round 4, C2; round 5, W1): a marker that says «ended cleanly» and can\'t be renewed - the run writes all the same, with the old token; '
+        . 'deleting a unit\'s states on such a disk is not refused; the next run writes again', [true, 'ok', [$n1['state'], $n2['state']], $m1['token'] ?? '-', true, 1, 'ok', ''],
+        [($m1['closed'] ?? '') === ($m1['token'] ?? '-'), $n2['result'], $w->unit('Shares/Fotos')['states'],
+         $m2['token'] ?? null, str_contains($n2['out'], 'could not be renewed'), preg_match('/^forget rc=0 why= n=1 left=0$/m', $f['out']), $n3['result'], $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')],
+        $n2['out'] . $f['out'] . $w->log);
     $w->gone();
 
     // the retention: opened without notes, the newest state is in doubt - the one before it stays for it, also when the disk says its session ended cleanly
     $w = new UsbWrite('closedkeep', 400, ['keep' => '1 0 0']);
-    $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
     $nights = [];
     foreach ([1, 2, 3] as $i) {
         $w->src("echo $i >f$i");
         $nights[$i] = $w->night();
     }
     $before = $w->unit('Shares/Fotos')['states'];
-    $m = $marker();
     @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/session.json');
     $w->src('echo 4 >f4');
     $n4 = $w->night();
-    same('usb write closed (round 4, N1): «1 0 0», the disk\'s session ended cleanly, opened without notes: the newest state before this run (in doubt, not called so) '
-        . 'and the one before it stay for this run', [[$nights[3]['state'], $nights[2]['state']], true, 'ok', [$n4['state'], $nights[3]['state'], $nights[2]['state']]],
-        [array_values(array_reverse($before)), ($m['closed'] ?? '') === ($m['token'] ?? '-'), $n4['result'], array_values(array_reverse($w->unit('Shares/Fotos')['states']))], $w->log);
+    same('usb write closed (round 4, N1): «1 0 0», the run that made the newest state ended cleanly (noted on the disk), opened without notes: that state (in doubt, '
+        . 'not called so) and the one before it stay for this run', [[$nights[3]['state'], $nights[2]['state']], true, 'ok', [$n4['state'], $nights[3]['state'], $nights[2]['state']]],
+        [array_values(array_reverse($before)), in_array($nights[3]['run'], array_column(json_decode($w->disk('cat Test/.uso-ended.json'), true)['runs'] ?? [], 'run'), true), $n4['result'],
+         array_values(array_reverse($w->unit('Shares/Fotos')['states']))], $w->log);
+    $w->gone();
+
+    // round 5 (the restore tester's K4): A ends cleanly while an older state of its own is still in doubt -> B takes the disk over (no notes of it) and
+    // ends cleanly -> A writes again. Neither A's nor B's last state is called in doubt; the one cut off stays so. A run name with a blank in a
+    // record another tool wrote (review K3): the disk is not refused for it night after night
+    $w = new UsbWrite('closedchain', 400, ['keep' => '60 0 0']);
+    $notes = "{$w->t}/data/state/target-" . UsbWrite::ID . '/session.json';
+    $doubt = fn () => array_column($w->json('states.json')['units'][0]['states'] ?? [], 'doubt', 'state');
+    $w->src('for i in 1 2 3; do head -c 20000 /dev/urandom >f$i; done');
+    $a1 = $w->night();
+    $w->src('echo 2 >f2');
+    $a2 = $w->night('files_let_go() { boom kill; }');                    // a state, then cut off before its session's end
+    sleep(3);
+    $w->src('echo 3 >f3');
+    $a3 = $w->night();
+    $sa = (string) file_get_contents($notes);                              // server A's notes
+    unlink($notes);                                                        // server B: none of this disk
+    $w->src('echo 4 >f4');
+    $b4 = $w->night();
+    $db = $doubt();
+    $diff4 = $w->diff("Shares/Fotos/{$b4['state']}", 'maple/Fotos');
+    $sb = (string) file_get_contents($notes);
+    file_put_contents($notes, $sa);                                       // server A again, with its notes
+    $w->src('echo 5 >f5');
+    $a5 = $w->night();
+    $da = $doubt();
+    same('usb write closed (round 5, K4): A ends cleanly with a state of its own in doubt, B takes over and ends cleanly, A writes again - B calls A\'s last state not in doubt, '
+        . 'A calls B\'s not in doubt; A\'s state cut off stays in doubt; each run compared what it had to (the new states are right)',
+        [['ok', 'ok', 'ok'], [$b4['state'] => false, $a3['state'] => false], [$a5['state'] => false, $b4['state'] => false, $a3['state'] => false, $a2['state'] => true], '', '', false],
+        [[$a3['result'], $b4['result'], $a5['result']], array_intersect_key($db, [$b4['state'] => 1, $a3['state'] => 1]),
+         array_intersect_key($da, [$a5['state'] => 1, $b4['state'] => 1, $a3['state'] => 1, $a2['state'] => 1]),
+         $diff4, $w->diff("Shares/Fotos/{$a5['state']}", 'maple/Fotos'), str_contains($b4['out'], 'did not end cleanly')],
+        $b4['out'] . $a5['out'] . $w->log . $sb);
+    // K3: the newest state's record names its run with a blank, the disk opened without notes
+    $w->disk("jq -c '.run = \"x y\"' 'Test/Shares/Fotos/.uso/{$a5['state']}.json' >r && mv -f r 'Test/Shares/Fotos/.uso/{$a5['state']}.json'");
+    unlink($notes);
+    $w->src('echo 6 >f6');
+    $k6 = $w->night();
+    $k7 = $w->night();
+    same('usb write closed (review K3): a run named with a blank in a record - the session is noted, the disk written, night after night', [['ok', 'ok'], false, ['x y']],
+        [[$k6['result'], $k7['result']], str_contains($k6['out'] . $k7['out'], 'could not be noted'), $w->json('session.json')['unclean'] ?? null], $k6['out'] . $w->log);
     $w->close('usb write: the disk\'s word of its clean end');
 }
