@@ -89,6 +89,7 @@ declare -ga FL_LAYERS=() FL_RS=()                          # rsync's sources of 
 FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.json; session.json (files_session_read); 1: ours is open
 FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_TOKEN=""                # which disk this is (files_session_read): its id, same|new|legacy|clone, a clone's old id, the marker's token
 FL_DISK_WHY=""; FL_OPENS=0                                 # a clone's token: copy|set_back|unknown; how often this disk was opened
+FL_TAKEN=""; FL_CLEAN=""; FL_TOK_NOW=""                    # taken over here since our notes (review M2); its last session ended cleanly (review K4); the token this run gave it
 FL_DISK_NEW=""                                             # 1: the notes have no entry for this disk yet, its marker doesn't carry FL_DISK and the token
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
 FL_KEPT=""                                                 # the first unit something old of which could not be deleted
@@ -933,12 +934,15 @@ files_session_disks() {
                                and (.tokens | type) == "array" and (.seen | type) == "number")))' "$1" 2>/dev/null
 }
 files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DISK_OLD, FL_DISK_WHY, FL_TOKEN, FL_OPENS (the marker read into $FL_TMP/marker)
-    local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 m='{}' was no why n
+    local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 mclosed="" m='{}' was no why n
     FL_UNCLEAN='[]'; FL_NORECORD=true; FL_DISK=""; FL_DISK_WAS="new"; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
-    read -r mid mtok mn <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
-        select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n)"' "$FL_TMP/marker" 2>/dev/null)"
+    read -r mid mtok mn mclosed <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
+        select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n) \(.closed // "-" | strings)"' "$FL_TMP/marker" 2>/dev/null)"
     [[ "$mid" =~ ^[0-9a-f]{16}$ ]] || mid=""
     [[ "$mtok" =~ ^[0-9a-f]{16}$ ]] && FL_TOKEN="$mtok"
+    # review K4: the session that gave the disk its token said on the disk that it ended cleanly - whichever server that was
+    FL_CLEAN=""
+    if [[ -n "$FL_TOKEN" && "$mclosed" == "$FL_TOKEN" ]]; then FL_CLEAN=1; fi
     [[ -n "$mid" ]] || FL_DISK_WAS="legacy"
     if [[ -f "$f" && ! -L "$f" ]]; then
         m="$(files_session_disks "$f")"; [[ -n "$m" ]] || m='{}'
@@ -974,9 +978,12 @@ files_session_read() { # -> FL_UNCLEAN, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DI
 # token noted on the server (of a disk the notes know) and then written into its marker. 1 = not noted on the server, 2 = the marker could not be written
 files_session_open() {
     local tok old="[]"
-    FL_UNCLEAN="$(jq -c --argjson old "$FL_UNCLEAN" --argjson no "$FL_NORECORD" \
+    # a disk these notes don't know: the newest state of each unit in doubt - unless the session that wrote it last said on the disk
+    # that it ended cleanly (review K4: another server's states, a disk taken over); an unfinished copy stays in doubt all the same
+    FL_UNCLEAN="$(jq -c --argjson old "$FL_UNCLEAN" --argjson no "$FL_NORECORD" --argjson clean "$([[ -n "$FL_CLEAN" ]] && echo true || echo false)" \
         '([.[] | .neu.run? // empty | strings]) as $neu | ([.[].states[].run] + $neu | unique) as $on
-         | (if $no then [.[].states[0].run // empty] + $neu else [] end + $old | unique) | [.[] | . as $r | select(any($on[]; . == $r))]' "$FL_TMP/units.json")" || return 1
+         | (if $no then (if $clean then [] else [.[].states[0].run // empty] end) + $neu else [] end + $old | unique) | [.[] | . as $r | select(any($on[]; . == $r))]' "$FL_TMP/units.json")" || return 1
+    [[ "$FL_DISK_WAS" == "same" || -z "$FL_CLEAN" ]] || log "  (the disk's last session ended cleanly, by its own word - its newest states are not compared for that)"
     [[ -n "$FL_UNCLEAN" ]] || return 1
     tok="$(files_rand)"; [[ "$tok" =~ ^[0-9a-f]{16}$ ]] || return 1
     [[ "$FL_DISK_WAS" != "same" ]] || old="[\"$FL_TOKEN\"]"
@@ -991,8 +998,24 @@ files_session_open() {
         rm -f "$FL_TMP/marker.new"                      # a .tmp it left on the disk goes with the next write (_fl_put)
         return 0
     fi
-    FL_DISK_NEW=""
+    FL_DISK_NEW=""; FL_TOK_NOW="$tok"
     files_session_write true "$FL_UNCLEAN" "[\"$tok\"]" || return 1
+    return 0
+}
+# files_closed_note - the end of a session that went well (its last sync came through, nothing in doubt): said on the disk itself, its
+# marker's `closed` = this session's token, so that whoever opens it next - this server or another one that takes it over - knows the
+# states it holds need no comparing for that (review K4). Written last, after that sync; anything that fails here only means the next one
+# compares (the old rule). Never on a disk that was refused, cut off or written with a doubt
+files_closed_note() {
+    local id="$FL_ID"
+    [[ -n "$FL_TOK_NOW" && -n "$FL_SESSION" && -z "$FL_UNSURE" && -z "$FL_GIVE" && -z "${TGT_DISK[$id|lost]:-}" && -z "${TGT_DISK[$id|refused]:-}" ]] || return 0
+    array_stopping && return 0
+    jq -c --arg t "$FL_TOK_NOW" '. + {closed: $t}' "$FL_TMP/marker.new" >"$FL_TMP/marker.closed" 2>/dev/null \
+        && (( $(stat -c %s -- "$FL_TMP/marker.closed") <= 4096 )) || { rm -f "$FL_TMP/marker.closed"; return 0; }
+    if ! files_write _fl_put "$FL_TMP/marker.closed" "$FL_MP/$UB_TGT_MARKER"; then
+        log "  (the end of this session could not be said on the disk - whoever opens it next compares its newest states)"
+    fi
+    rm -f "$FL_TMP/marker.closed"
     return 0
 }
 # files_let_go - the end of the step, also of one cut off (files_stop): one last sync of our own - it is the one that hears of a
@@ -1005,6 +1028,7 @@ files_let_go() {
         :                                         # refused by its marker: nothing of this run went there, nothing to sync - a dying disk is not waited for (review W3)
     elif [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$FL_GIVE" ]] && ! array_stopping; then
         files_sync && sync_ok=1
+        [[ -z "$sync_ok" ]] || files_closed_note
     elif [[ "$FL_GIVE" == "full" && -n "${TGT_DISK[$id|mounted]:-}" ]] && ! array_stopping; then
         if files_write sync -f -- "$FL_MP"; then sync_ok=1; elif [[ "$FL_GIVE" == "full" ]]; then files_gone || FL_GIVE="sync"; fi
     fi
@@ -3282,7 +3306,7 @@ files_order_plan() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
+    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0; FL_TOK_NOW=""; FL_CLEAN=""; FL_TAKEN=""
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -3296,6 +3320,13 @@ files_open() {
     # synced there by files_let_go - with no path that sync failed and the refusal was said as «the disk did not keep something»
     FL_MP="$(target_mount_point "$id")"; FL_ROOT="$FL_MP/${TGT[$id|folder]}"
     target_begin "$id" || return 1
+    # review M2: this server took the disk over (the office's «Take over…», state/target-<id>/marker.json) after it last noted anything of it:
+    # another server wrote on it in between - its token on the disk is no copy's and no sign of notes set back
+    FL_TAKEN=""; l="$(jq -r 'select(type == "object" and .whose == "mine") | .adopted | numbers | floor' "$UB_STATE/target-$id/marker.json" 2>/dev/null)"
+    if is_uint "$l"; then
+        local st; st="$(stat -c %Y -- "$UB_STATE/target-$id/session.json" 2>/dev/null)"
+        if ! is_uint "$st" || (( l >= st )); then FL_TAKEN=1; fi
+    fi
     FL_SERVER="$(target_server_id)" || { TGT_OK[$id]="no_server_id"; err "Target '$name': this server's id can't be told - nothing goes there"; return 1; }
     if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others"; then files_open_failed; return 1; fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"
@@ -3309,7 +3340,11 @@ files_open() {
     (( l == 0 )) || { TGT_OK[$id]="disk_error"; err "Target '$name': its session could not be noted in $UB_STATE (no room there?) - nothing is written to the disk"; return 1; }
     FL_SESSION=1
     case "$FL_DISK_WAS" in
-        clone)  case "$FL_DISK_WHY" in
+        clone)  if [[ -n "$FL_TAKEN" ]]; then
+                    log "  (another server wrote on this disk since this server last did - it was taken over here; its newest state of each unit is compared with the server${FL_CLEAN:+ unless its last session ended cleanly})"
+                    return 0
+                fi
+                case "$FL_DISK_WHY" in
                     copy)     l="this disk is a copy of another disk of this target, made before that one was last used here" ;;
                     set_back) l="this disk was used here after this server's notes about it end - the notes were set back (the office's data restored or rolled back, say)" ;;
                     *)        l="this disk and this server's notes about it don't match - it is a copy of another disk of this target, or the notes were set back (the office's data restored or rolled back, say)" ;;
@@ -3390,7 +3425,7 @@ target_files_phase() {
         (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && files_whole && TGT_DISK[$id|whole]=1
         files_states_write
         l="${TGT_DISK[$id|oldest]:-}"
-        log "Target $name: $nd copied, $nf not, $(human "$FL_AVAIL") free$( [[ -z "$l" ]] || { [[ "${l%% *}" == 0 ]] && echo " - ${l#* } has no copy on it yet" || echo " - the oldest copy on it: ${l#* } of $(date -d "@${l%% *}" '+%Y-%m-%d %H:%M')"; } )"
+        log "Target $name: $nd copied, $nf not, $(human "$FL_AVAIL") free$( [[ -z "$l" ]] || { [[ "${l%% *}" == 0 ]] && echo " - ${l#* } has no copy on it yet" || echo " - copied longest ago: ${l#* }, its newest state of $(date -d "@${l%% *}" '+%Y-%m-%d %H:%M')"; } )"
         [[ -n "${TGT_DISK[$id|whole]:-}" ]] || (( nd == 0 )) || log "  (not every unit got its copy tonight: the disk's «last copy» stays at its last whole one)"
     fi
     ST_TGT_ID=""; ST_TGT_CUR=""

@@ -7662,13 +7662,17 @@ TGT_MARK_SEEN=""; TGT_MARK_NAME=""
 # whose (mine, other_server, wrong_disk, no_marker), this server's id now, the server the marker names. The pages go by it until the marker is
 # really read again - a run without the disk (absent, busy) or one whose disk did not answer leaves it as it is (review F4)
 target_marker_note() {
-    local id="$1" whose="$2" name="$3" d="$UB_STATE/target-$1" sid tmp
+    local id="$1" whose="$2" name="$3" d="$UB_STATE/target-$1" sid tmp adopted=""
     [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" && -n "$whose" ]] || return 0
     sid="$(target_server_id)" || return 0
     mkdir -p -m 0700 "$d" 2>/dev/null || return 0
+    # when this server took the disk over (the office's «Take over…»): kept while the disk is this server's - files_open reads it (review M2)
+    [[ "$whose" != "mine" || ! -f "$d/marker.json" || -L "$d/marker.json" ]] \
+        || adopted="$(jq -r 'select(type == "object" and .whose == "mine") | .adopted | numbers | floor' "$d/marker.json" 2>/dev/null)"
+    is_uint "$adopted" || adopted=""
     tmp="$d/.marker.json.$$"
-    if jq -nc --arg id "$id" --arg whose "$whose" --arg sid "$sid" --arg name "$name" --argjson time "$(date +%s)" \
-            '{v: 1, id: $id, whose: $whose, server_id: $sid, name: $name, time: $time}' >"$tmp" 2>/dev/null; then
+    if jq -nc --arg id "$id" --arg whose "$whose" --arg sid "$sid" --arg name "$name" --argjson time "$(date +%s)" --arg ad "$adopted" \
+            '{v: 1, id: $id, whose: $whose, server_id: $sid, name: $name, time: $time} + (if $ad == "" then {} else {adopted: ($ad | tonumber)} end)' >"$tmp" 2>/dev/null; then
         chmod 600 "$tmp"; mv -f "$tmp" "$d/marker.json"
     else
         rm -f "$tmp"
