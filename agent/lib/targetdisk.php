@@ -550,13 +550,14 @@ function targetPluggedLabels(array $ctx = []): array
 
 /**
  * Unmounts a target's disk: synced and unmounted, each waited for while the disk moves (targetRunMoving()); busy or given
- * up: detached lazily. true = «may be unplugged»: written out without an error, unmounted, and the filesystem gone from
+ * up: detached lazily - never with $lazy false (a reader's read-only mount, round 4 review A2: it stays mounted and is
+ * said as «being read» on both desks while something outside the office's lock still stands on it; false). true = «may be unplugged»: written out without an error, unmounted, and the filesystem gone from
  * the kernel (targetReleased()); false = anything less. The caller's
  * Kopia calls have ended (they are synchronous) - a disk is never detached under a Kopia still writing there, it
  * would make its folders anew in the RAM folder underneath. After a detach the mount folder stays (the engine's
  * target_unmount: the same rule).
  */
-function targetUnmount(string $id, array $ctx = []): bool
+function targetUnmount(string $id, array $ctx = [], bool $lazy = true): bool
 {
     $mount = targetMountPoint($id, $ctx);
     $dev = targetMountSource($mount, $ctx);
@@ -568,6 +569,9 @@ function targetUnmount(string $id, array $ctx = []): bool
     // a sync left behind waits in the kernel with the disk open: an unmount could only wait with it
     $u = runWasLeft($s) ? $s : targetRunMoving([targetBin('umount', $ctx), $mount], $dev, $ctx);
     if ($u[0] !== 0) {
+        if (!$lazy) {
+            return false;                                      // a reader's mount someone still stands on: stays mounted, said as read (review A2)
+        }
         if (targetMountSource($mount, $ctx) !== null) {
             run([targetBin('umount', $ctx), '-l', $mount], 20);
         }

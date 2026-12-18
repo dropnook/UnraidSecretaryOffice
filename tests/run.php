@@ -86918,8 +86918,26 @@ function testRestoreTargetsFlows(): void
                   targetKopiaEnd("$tmp/bin/docker", 'kopia', '/config/../x', '', 1, $deaf)];
         rstClose($kk, true);
         $stays = [$mounted(), $free()];
+        // round 4 (review W3): the agent's sweep - never under that Kopia (docker top finds it by the config file), once it is gone the disk is let go
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        unset($GLOBALS['rs']['sweep_kopia']);
+        $sweep = function () use ($mounted): ?string {
+            $GLOBALS['rs']['sweep_next'] = 0.0;
+            rstIdleTick();
+            return $mounted();
+        };
+        $w3 = [$sweep()];
         proc_terminate($inner, SIGKILL);
         proc_close($inner);
+        $w3[] = [$sweep()];
+        unset($GLOBALS['rs']['sweep_kopia']);
+        $w3[] = [$sweep(), $free()];
+        unset($GLOBALS['rs']['target_backup_runs']);
+        same('restore flows (round 4, review W3): a Kopia disk left mounted read-only with nobody of the office reading it - the sweep never unmounts it under a Kopia '
+            . 'still reading through its config, looks into the container no more than once a minute, and lets it go once that Kopia is gone',
+            ['ro', ['ro'], [null, true]], $w3);
+        rstOpen($kk = rstCtx("ro-$id"));                                                                  // as before: mounted for the next lines
+        rstClose($kk, true);
         $kk = rstCtx("ro-$id");
         rstOpen($kk);
         rstClose($kk);

@@ -4993,6 +4993,7 @@ function rsJob(array $args): int
     }
     $GLOBALS['rsStop'] = false;
     $GLOBALS['rsStopWhy'] = null;
+    $GLOBALS['rs']['target_wait'] = RST_JOB_WAIT;          // round 4 (review A1): a target the agent lets go right now is waited for, a few seconds
     if (function_exists('pcntl_async_signals')) {
         pcntl_async_signals(true);
         foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) {

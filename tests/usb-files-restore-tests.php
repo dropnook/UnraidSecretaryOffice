@@ -24,7 +24,9 @@ function ufWorld(string $tmp, bool $own = true): array
     // mounted = moved to the mount point, with its line in the mounts file: the options exactly as asked ($tmp/mount-opts: others)
     file_put_contents("$tmp/sbin/mount", "#!/bin/bash\necho \"mount \$4\" >> '$tmp/disk.txt'\n[[ -f '$tmp/mount-fails' ]] && exit 32\nrmdir \"\$6\" && mv '$tmp/disk' \"\$6\" || exit 1\n"
         . "o=\"\$4\"; [[ \",\$o,\" == *,ro,* ]] || o=\"rw,\$o\"; [[ -f '$tmp/mount-opts' ]] && o=\$(cat '$tmp/mount-opts')\necho \"\$5 \$6 xfs \$o 0 0\" >> '$tmp/mounts'\n");
-    file_put_contents("$tmp/sbin/umount", "#!/bin/bash\nl=''; [[ \"\$1\" == -l ]] && { l=' -l'; shift; }\necho \"umount\$l\" >> '$tmp/disk.txt'\n"
+    // $tmp/umount-busy: something outside the office stands on the disk - a plain umount refuses (round 4, review A2), a lazy one detaches
+    file_put_contents("$tmp/sbin/umount", "#!/bin/bash\nl=''; [[ \"\$1\" == -l ]] && { l=' -l'; shift; }\n"
+        . "[[ -z \"\$l\" && -f '$tmp/umount-busy' ]] && { echo 'umount busy' >> '$tmp/disk.txt'; echo \"umount: \$1: target is busy.\" >&2; exit 32; }\necho \"umount\$l\" >> '$tmp/disk.txt'\n"
         . "grep -v \" \$1 xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\nmv \"\$1\" '$tmp/disk' && mkdir \"\$1\"\n");
     file_put_contents("$tmp/sbin/sync", "#!/bin/bash\necho sync >> '$tmp/disk.txt'\n");
     foreach (['mount', 'umount', 'sync'] as $b) {
@@ -392,7 +394,9 @@ function testUsbFilesRestoreStates(): void
                   'a run never closed' => ['run' => '20261201-0300', 'open' => true, 'unclean' => []],
                   'on one of its disks' => ['run' => 'x', 'open' => false, 'unclean' => [], 'disks' => [str_repeat('a1', 8) => ['run' => '20261201-0300', 'open' => true, 'unclean' => []]]],
                   'all closed well' => ['run' => '20261201-0300', 'open' => false, 'unclean' => []],
-                  'another disk\'s' => ['run' => 'x', 'open' => false, 'unclean' => ['20261201-0300'], 'fs_uuid' => 'aaaa-bbbb']] as $what => $s) {
+                  'another disk\'s' => ['run' => 'x', 'open' => false, 'unclean' => ['20261201-0300'], 'fs_uuid' => 'aaaa-bbbb'],
+                  // round 4 (K4): in doubt only for want of notes, its session's clean end said on the disk - compared by the backup, not «in doubt» here
+                  'unclean but trusted' => ['run' => '20261210-0300', 'open' => false, 'unclean' => ['20261201-0300'], 'trusted' => ['20261201-0300']]] as $what => $s) {
             file_put_contents($session, json_encode($s + ['v' => 1, 'fs_uuid' => UF_UUID]));
             $runs[$what] = array_intersect_key($doubt(), $fotos2) === $fotos2;
         }
@@ -400,7 +404,7 @@ function testUsbFilesRestoreStates(): void
         $GLOBALS['rs']['target_backup_runs'] = true;
         $runs['open while a backup runs'] = array_intersect_key($doubt(), $fotos2) === $fotos2;
         same('usb files states: … and the runs its session.json holds as unclean or never closed, of this very disk', ['an unclean run' => true, 'a run never closed' => true, 'on one of its disks' => true, 'all closed well' => false,
-            'another disk\'s' => false, 'open while a backup runs' => false], $runs);
+            'another disk\'s' => false, 'unclean but trusted' => false, 'open while a backup runs' => false], $runs);
         unlink($session);
         unlink(rsfListFile(UF_ID));
         unset($GLOBALS['rs']['target_backup_runs']);
@@ -988,8 +992,18 @@ function testUsbFilesRestoreDiskHangs(): void
             'a pick\'s plan' => $ask(fn () => rsfPlanPick(['usb' => UF_ID, 'unit' => 'Shares/zzfill', 'ksnap' => $state], ['deep'], false, '20261214-200000', $c)['kind']),
             'a share\'s plan' => $ask(fn () => rsPlanFilesFor('/mnt/user/zzfill', $id, 'copy', false, $x['w']['owner'], '20261214-200000', $c, ['deep'])['kind']),
             'a pick of the share' => $ask(fn () => rsPlanPickFor('/mnt/user/zzfill', $x['w']['owner'], $id, ['deep'], 'copy', false, '20261214-200000', $c)['kind']),
+            // round 4 (review Z1): opened anew (another reader's process) while the disk answers nothing - its marker not read, and so not noted as none
+            'opening it anew' => $ask(function () use ($c, $x): string {
+                targetMarkerWordWrite(UF_ID, 'other_server', 'Alt', $c);
+                exec('dd if=' . escapeshellarg("{$x['mp']}/" . TARGET_MARKER) . ' iflag=nocache count=0 2>/dev/null');     // its marker read from the disk, not the cache
+                unset($GLOBALS['rs']['files_held'], $GLOBALS['rs']['target_open']);
+                rsfHold(UF_ID);
+                return 'held';
+            }),
         ];
         same('usb files disk hangs: the disk answers nothing - each gives up at the limit and says so', ['the job\'s look' => [false, true]] + array_fill_keys(array_keys($said), ['restore_files_silent', true]), $said);
+        same('usb files disk hangs (round 4, review Z1): ... a marker not read is never noted as «no marker» - another server\'s mark still said on both desks',
+            ['other_server', 'Alt'], [targetMarkerWord(UF_ID, $c)['whose'] ?? null, targetOtherMark(UF_ID, $c)]);
         unset($GLOBALS['targetApart'], $GLOBALS['targetApartWait']);
     } finally {
         unset($GLOBALS['targetApart'], $GLOBALS['targetApartWait']);
@@ -1207,6 +1221,14 @@ function testUsbFilesRestorePlace(): void
         $folder = "{$w['ctx']['user']}/$share/" . RS_PICK_DIR . "/Fotos-$state-20261214-180000";
         same('usb files place: a pick - only into the restore folder, the disk\'s own steps around the copies', [[], ['files_open', 'copy', 'copy', 'files_close'], ["$folder/a.jpg", "$folder/album"], ['folder']],
             [$p['blockers'], array_column($p['steps'], 'do'), array_values(array_filter(array_column($p['steps'], 'to'))), $p['options']['way'] ?? null], json_encode($p));
+        // round 4 (tester N4): a state whose source was read a few minutes after its run began - the folder named by the time the page shows
+        $recf = "$disk/Tower/Shares/Fotos/.uso/$state.json";
+        $was = (string) file_get_contents($recf);
+        file_put_contents($recf, json_encode(['source_time' => (int) strtotime('2026-12-10 03:04')] + (array) json_decode($was, true)) . "\n");
+        $n4 = $pick(['a.jpg'])['options']['folder'] ?? null;
+        file_put_contents($recf, $was);
+        same('usb files place (round 4, tester N4): a pick\'s folder carries the state\'s time as shown (its source read at 03:04), not its folder\'s name (03:00)',
+            "{$w['ctx']['user']}/$share/" . RS_PICK_DIR . '/Fotos-2026-12-10_0304-20261214-180000', $n4);
         same('usb files place: a pick through the link, a pick of what isn\'t there - refused', [['restore_browse_link'], ['restore_not_in_snapshot']],
             [array_column($pick(['evil/passwd'])['blockers'], 'key'), array_column($pick(['none.jpg'])['blockers'], 'key')]);
         $j = ufRun($p, '20261214-180000-f411');
@@ -2155,6 +2177,12 @@ function testUsbKopiaAdoptOwn(): void
             [['Tower', 'Tower'], 'restore_target_adopt_confirm', 'target_unknown', $before, []],
             [$seen, $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => false])), $try(fn () => rstAdoptOwn(['target' => 'ffffffff', 'confirm' => true])),
              [(string) file_get_contents("$tmp/targets.ini"), $w['tree']("$tmp/disk/" . TARGET_REPO_DIR), (string) file_get_contents($mark)], $w['log']()]);
+        // round 4 (review Z3): a marker that names another repository than targets.ini's - never taken over
+        $good = (string) file_get_contents($mark);
+        file_put_contents($mark, (string) json_encode(['repo' => str_repeat('9', 24)] + (array) json_decode($good, true)));
+        $wrong = [$try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true])), $w['log']()];
+        file_put_contents($mark, $good);
+        same('usb kopia adopt own (round 4, review Z3): another repository in the marker than recorded - refused, nothing mounted', ['restore_target_wrong_repo', []], $wrong);
         $r = $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true]));
         $m = (array) json_decode((string) file_get_contents($mark), true);
         same('usb kopia adopt own: taken over - the marker names this server, its repository id and date kept; the repository and targets.ini as they were; let go; neither desk says «another server»',
@@ -2283,6 +2311,50 @@ function testUsbFilesReadMount(): void
         rsfReleaseAll();
         same('usb read mount (review M3): a disk another reader holds is never let go by the tick - the reader\'s own end does it', [[[], true], [false, false, false]], [$a, $both()]);
 
+        // round 4 (review A1): the agent holds the lock alone for the moment it lets the disk go - a restore job asking then waits a few seconds
+        // (`target_wait`, set by rsJob()); the page's own request never waits
+        $alone = function (float $for) use ($tmp) {
+            $p = proc_open([PHP_BINARY, '-r', '$h = fopen($argv[1], "c"); flock($h, LOCK_EX); echo "x"; usleep((int) ($argv[2] * 1e6));', "$tmp/state/target-" . UF_ID . '/busy', (string) $for],
+                [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
+            fread($pipes[1], 1);                           // it holds the lock now
+            return [$p, $pipes];
+        };
+        $a1 = [];
+        foreach ([0, RST_JOB_WAIT] as $wait) {
+            $GLOBALS['rs']['target_wait'] = $wait;
+            [$p, $pipes] = $alone(1.0);
+            $t0 = hrtime(true);
+            $a1[] = [$try(fn () => rsfHold(UF_ID)[0] !== '' ? 'held' : '?'), (hrtime(true) - $t0) / 1e9 >= 0.5];
+            rsfReleaseAll();
+            fclose($pipes[1]);
+            proc_close($p);
+        }
+        unset($GLOBALS['rs']['target_wait']);
+        $w['log']();
+        same('usb read mount (round 4, review A1): the lock held alone for a moment - the page\'s request says «busy» at once, a restore job waits and reads',
+            [['restore_target_busy', false], ['held', true]], $a1);
+
+        // round 4 (review A2): something outside the office's lock still stands on the disk (a shell in its folder, a leftover rsync) - the
+        // reader's end and the sweep never detach it lazily: it stays mounted, both desks say «being read», said in the log once; let go once free
+        $GLOBALS['rs']['target_keep'] = 0;
+        touch("$tmp/umount-busy");
+        rsfHold(UF_ID);
+        $w['log']();
+        rsfReleaseAll();
+        $a2 = [$w['log'](), $both()];
+        $GLOBALS['rs']['sweep_next'] = 0.0;
+        rstIdleTick(1000.0);
+        $GLOBALS['rs']['sweep_next'] = 0.0;
+        rstIdleTick(1020.0);
+        $a2[] = [$w['log'](), $both(), array_keys($GLOBALS['rs']['sweep_said'] ?? [])];
+        unlink("$tmp/umount-busy");
+        $GLOBALS['rs']['sweep_next'] = 0.0;
+        rstIdleTick(1040.0);
+        $a2[] = [$w['log'](), $both(), array_keys($GLOBALS['rs']['sweep_said'] ?? [])];
+        same('usb read mount (round 4, review A2): busy outside the lock - never detached lazily, the disk stays mounted and «being read» on both desks, '
+            . 'tried again by each sweep (said once); once free, let go',
+            [['umount busy'], [true, true, true], [['umount busy', 'umount busy'], [true, true, true], [UF_ID]], [['umount'], [false, false, false], []]], $a2);
+
         // K2: «being read» only while really mounted - kept here, but the disk let go underneath: not said
         $GLOBALS['rs']['target_keep'] = 45;
         rsfLook(UF_ID);
@@ -2317,6 +2389,15 @@ function testUsbFilesReadMount(): void
         same('usb read mount (review K8): his state looked at anew when his disk is plugged out or in - the first look only notes, nothing between two looks, nothing when nothing changed',
             [0, 0, 1, 1, 2], $seen);
 
+        // round 4 (tester N2): another server wrote a newer state since his last reading - «Look for backup disks» reads the states anew: his row's newest is the disk's
+        $newest = fn () => array_values(array_filter(rsfRows(), fn ($r) => $r['key'] === UF_ID))[0]['list']['newest'] ?? null;
+        $n2 = [$newest()];
+        ufState("$tmp/disk/Tower", 'Shares/Fotos', '2026-12-07_0300', 3, $me, ['a.jpg' => 'a']);
+        $n2[] = $newest();
+        rstLook();
+        $n2[] = $newest();
+        same('usb read mount (round 4, tester N2): after «Look for backup disks» his row\'s newest state is the one on the disk, not that of his last reading',
+            [(int) strtotime('2026-12-05 03:00'), (int) strtotime('2026-12-05 03:00'), (int) strtotime('2026-12-07 03:00')], $n2);
         // M1: «Look for backup disks» reads the mark of this server's own disk and notes it for both desks at once
         $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
         file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['server_id' => str_repeat('e', 16), 'server_name' => 'NewBox', 'target_name' => 'Keller'] + $m));
@@ -2325,6 +2406,13 @@ function testUsbFilesReadMount(): void
         $after = [rsfOther(rsfCtx(UF_ID)), ufField(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini"] + $w['ctx']), 'id', 'other')];
         same('usb read mount (review M1): «Look for backup disks» notes the mark of this server\'s own disk - another server\'s shown on both desks at once, '
             . 'never only after «States…» → «Read again»', [[null, null], ['NewBox', 'NewBox']], [$before, $after]);
+        // round 4 (review Z1): the next look gets no answer from the disk (not mounted for the look, or too slow) - that says nothing of its mark
+        $GLOBALS['rs']['target_ctx']['unseen'] = [UF_UUID => true];
+        file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode($m));
+        rstLook();
+        unset($GLOBALS['rs']['target_ctx']['unseen']);
+        same('usb read mount (round 4, review Z1): a look that did not see the disk - the other server\'s mark still said on both desks', ['NewBox', 'NewBox'],
+            [rsfOther(rsfCtx(UF_ID)), ufField(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini"] + $w['ctx']), 'id', 'other')]);
         file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode($m));
         rstLook();
         same('usb read mount (review M1): its own mark again - looked for, nothing said any more', [null, null],
