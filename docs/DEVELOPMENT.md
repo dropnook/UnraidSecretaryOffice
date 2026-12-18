@@ -1946,12 +1946,22 @@ The same thing has the same word on every desk and text; grammar follows the wor
   once a backup run is going (the engine takes a target alone at its step and never waits — a run that reaches that
   step within the same tick still finds it busy and skips the target with its warning). The lock files are opened
   close-on-exec (`fopen(…, 'ce')`): on PHP 8.4 a plain handle reaches every `proc_open` child, and a job launched
-  while a target was held would have kept the hold for its whole life. A row's
-  `reading` (held open here, or the running restore's steps name it) is the page's «being read» chip; Mr. Backupsy's
-  page showing it too is piece 4's. **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
+  while a target was held would have kept the hold for its whole life. **A kept one goes at once when a restore job reads
+  it** (review M3): the job is then the last reader and unmounts at its end - kept here, the job's end found the hold and
+  left the disk mounted, and 45 s later the agent let go while the job still held it. **Nobody reading, still mounted**:
+  every `RST_SWEEP_EVERY` (10 s) `rstSweep()` takes the lock of a files disk mounted read-only that no request of his, no
+  restore job and no backup run holds, shared like any reader, and lets it go (unmounted when it is the last one). A USB
+  row's `reading` is **the office's read-only mount** (`targetReadMounted()`, /proc/mounts) - on both desks, so they say
+  the same, and never «being read» without a mount (K2); a Kopia target elsewhere keeps `rstReading()`. Through /mnt/user
+  a reader's flock need not show in /proc/locks at all (shfs gave the busy file an inode without its backing one), so a
+  lock seen there is no answer to «may it be unplugged?». `rstPlugTick()` (3 s): his USB targets' device links and mounts
+  changed - his state looked at anew (K8: «not plugged in» here while Mr. Backupsy, who looks each time, said «plugged in»). **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
   only (`/dev/disk/by-label/USO-xxxx` → `by-uuid`, USB by sysfs) — the state scan and `rsFit()` never run `lsblk`; the labels
   of those not known here yet are the state's `targets.plugged` (`targetPluggedLabels()`);
-  `targetLookDisks()` runs on the three clicks alone (look, connect, take over). **A restore that is stopped** (S2):
+  `targetLookDisks()` runs on the four clicks alone (look, connect, take over, take over as this server's). «Look for backup
+  disks» notes the marker of this server's own targets among them in `marker.json` (review M1: the foreign mark in the
+  row at once, not after «States…» → «Read again»); each found disk keeps the marker's `target_name` (what its server
+  called it, written by the office into the marker since 2.0.0) for the take-over dialog (K3). **A restore that is stopped** (S2):
   `docker exec` hands no signal on, so `rsDoKopia()` ends the Kopia process inside the container before the target is
   let go (`targetKopiaEnd()`: host pids from `docker top` by `--config-file=` and the restore's own folder; INT, TERM
   at 10 s, KILL at 15 s); one that will not end keeps the disk mounted (`rstClose($k, true)`), only the lock goes.
@@ -2002,7 +2012,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   a take-over (`mine`); a step that never got to the marker (absent, busy, a disk that did not answer) leaves it, so the hint
   stays until the marker is read again (`targetMarkerWord()`, `targetOtherMark()`: only under this server's id now). Both desks
   go by it (`rsfOther()`, `backupTargetsState()` `other`); without the file (an engine before 2.99.6): the last look's `other`
-  and result.json's `why`. **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
+  and result.json's `why`. A take-over notes `adopted` (its time) there, kept by every later reading that finds the disk this
+  server's (`target_marker_note` too): the engine's next step finds another server's token on the disk and says why
+  (review M2: «taken over here», a log line, never the «copy of another disk» warning) - only while the take-over is newer than
+  `session.json`. A take-over from another server is read at once (K1), never an empty «States…». **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
   a state = a dated folder and its record, a plain file ≤ 1 MiB in exactly the engine's shape for this folder, this state and
   this server (`rsfRecord()` = `UB_FILES_JUDGE`'s `good`). **Lists only show**: this server's target by the engine's
   `state/target-<id>/states.json` (or his own look when newer), a connected disk by his own look
@@ -2191,8 +2204,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
     label, disk_hint, level: usb|offsite|local (backupTargetLevel()), reading: bool, present: bool|null, disk:
     targetDiskState()|null, last: {result, why, finished, first_done}|null}]`, `usb: {plugged: [{hint, model, size, new: bool, target: id|null}]}` (sysfs once a
     minute; the seen list `data/backup/devs-seen.json` — the first look takes everything as seen), `format`: the newest
-    formatting's `view` or null. `reading` (targetBeingRead()): Mr. Restori's shared hold of the target's busy lock,
-    seen as a READ flock in /proc/locks — never by taking the lock (his page: «being read»).
+    formatting's `view` or null. `reading`: a USB target while the office has its disk mounted read-only
+    (`targetReadMounted()`, review M3 - what Mr. Restori's rows say); another target by `targetBeingRead()`, his shared hold
+    seen as a READ flock in /proc/locks — never by taking the lock. A target without `disk_hint` (taken over at Mr. Restori)
+    is matched to its plugged disk by its filesystem's device link: never offered as «newly plugged in» (K8).
   * **«local + USB disk» in the setup:** while every Kopia target that takes copies is a USB disk, «main» too (`onlyUsb()`), the keys of `USB_WORDS` (desk.js) are read from
     their twin `<key>_usb`: the level's name wherever it is picked or quoted, its hints, what travels with a share. A new text with «offsite» for that level gets a twin and its line there.
   * **Levels from what arrived (2.0.0):** `backupTargetLevel()` — `usb` for a USB disk (both modes) and a folder under
