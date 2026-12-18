@@ -693,7 +693,7 @@ function rsfDoubt(array $k, array $list, ?array $run): array
     if ($s !== null && ($s['v'] ?? null) === 1 && is_string($s['fs_uuid'] ?? null) && strcasecmp($s['fs_uuid'], (string) $k['usb']) === 0) {
         $idle = !(($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null);
         foreach (array_merge([$s], array_values(is_array($s['disks'] ?? null) ? $s['disks'] : [])) as $d) {       // each disk of the target (a clone has its own)
-            // round 4 (review K4): of its runs in doubt only for want of notes, those whose session said its clean end on the disk (`trusted`, engine 2.99.6 round 4):
+            // rounds 4, 5 (review K4): of its runs in doubt only for want of notes, those whose clean end is noted on the disk (`trusted`, engine 2.99.6 round 5):
             // compared by the next backup all the same, never called «in doubt» here
             $trusted = is_array($d) ? array_filter((array) ($d['trusted'] ?? []), 'is_string') : [];
             foreach (is_array($d) ? array_merge(array_diff(array_filter((array) ($d['unclean'] ?? []), 'is_string'), $trusted), $idle && ($d['open'] ?? null) !== false ? [$d['run'] ?? null] : []) : [] as $r) {
