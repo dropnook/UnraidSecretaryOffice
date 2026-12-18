@@ -9,13 +9,13 @@
 #   1. The Tower lock (tower-lock.sh: the Mac's lock, no other run on Tower - a release, a worker - waited for at most
 #      --wait s, default 7200); not free → nightly.md says so, exit 4.
 #   2. The tree: a detached worktree of this repository at <ref> (default origin/main, fetched first) in
-#      ~/Claude/UnraidSecretaryOffice-worktrees/nightly (USO_NIGHTLY_TREE), made the first time and reset to <ref>
+#      ~/Claude_USO/UnraidSecretaryOffice-worktrees/nightly (USO_NIGHTLY_TREE), made the first time and reset to <ref>
 #      every run (only that worktree - it is the nightly's own); --tree DIR runs DIR as it is.
 #   3. `USO_RUN_TAG=nightly run.sh tower --all --dev-sync` from that tree (--released: without --dev-sync, the plugin
 #      Tower has). Only Tower: run.sh refuses USOPartner and nostromo by their addresses.
 #   4. Every red one (red, dirty, error, timeout, busy; at most 20) once more: `USO_RUN_TAG=nightly-rerun run.sh tower
 #      --only <them>`. Red and then green = flaky, listed apart; red twice = red.
-#   5. ~/Claude/UnraidSecretaryOffice-briefs/scenarios/<date>/nightly.md (atop: the feedback inbox, tools/inbox-health.sh -
+#   5. ~/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/<date>/nightly.md (atop: the feedback inbox, tools/inbox-health.sh -
 #      red when it takes no reports; and nightly.tsv: name, verdict, first verdict,
 #      seconds, red invariants - what the next run compares with), the diff to the last run before: new reds, fixed,
 #      flaky flips, new and gone scenarios; run.sh's own reports beside in tower-nightly/ and tower-nightly-rerun/.
@@ -29,8 +29,8 @@ set -u
 {
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-BRIEFS=${USO_BRIEFS:-$HOME/Claude/UnraidSecretaryOffice-briefs}
-WT=${USO_NIGHTLY_TREE:-$HOME/Claude/UnraidSecretaryOffice-worktrees/nightly}
+BRIEFS=${USO_BRIEFS:-$HOME/Claude_USO/UnraidSecretaryOffice-briefs}
+WT=${USO_NIGHTLY_TREE:-$HOME/Claude_USO/UnraidSecretaryOffice-worktrees/nightly}
 MAX_RERUN=20
 
 # ------------------------------------------------------------------------------------------------- the diff

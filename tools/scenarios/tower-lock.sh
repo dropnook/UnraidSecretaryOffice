@@ -7,7 +7,7 @@
 #
 # Tower's own lock (flock /tmp/uso-scenarios.lock) is held scenario by scenario only, so two runs would interleave and one's
 # base reset would land in the other's run; workers' run.sh calls take no Mac lock - the look for run-local.sh catches them.
-TOWER_LOCK=${USO_TOWER_LOCK:-$HOME/Claude/UnraidSecretaryOffice-briefs/scenarios/.tower.lock}
+TOWER_LOCK=${USO_TOWER_LOCK:-$HOME/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/.tower.lock}
 TOWER_WHY=''
 
 _tl_owner() { cat "$TOWER_LOCK/owner" 2>/dev/null; }
