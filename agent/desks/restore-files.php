@@ -1323,8 +1323,12 @@ function rsfDoOpen(array &$j, array $s): array
 {
     $key = is_string($s['target'] ?? null) ? $s['target'] : '';
     $name = (string) ($s['target_name'] ?? $key);
+    $wait = $GLOBALS['rs']['target_wait'] ?? null;
     try {
+        // the job's own step: a disk the agent lets go right now is waited for a few seconds (round 4, review A1 - rsJob() says it for every step)
+        $GLOBALS['rs']['target_wait'] = $wait ?? RST_JOB_WAIT;
         rsfHold($key, true);
+        $GLOBALS['rs']['target_wait'] = $wait;
         foreach ((array) ($s['states'] ?? []) as $st) {
             $rec = rsfStateOpen($key, (string) ($st['unit'] ?? ''), (string) ($st['state'] ?? ''), true)['record'];
             if ($rec['seq'] !== ($st['seq'] ?? null)) {
@@ -1333,6 +1337,8 @@ function rsfDoOpen(array &$j, array $s): array
         }
     } catch (Problem $p) {
         return rsFail('target_not_ready', ['name' => $name], $p->key);
+    } finally {
+        $GLOBALS['rs']['target_wait'] = $wait;
     }
     return ['state' => 'ok'];
 }
