@@ -7640,6 +7640,7 @@ target_storage_fs() { [[ "${TGT[$1|kind]:-}" =~ ^(usb|folder)$ ]]; }
 # most 4097 bytes); judged is that copy.
 target_marker_check() {
     local id="$1" tmp rc
+    TGT_MARK_SEEN=""; TGT_MARK_NAME=""
     tmp="$(mktemp)" || { TGT_OK[$id]="mount"; return 1; }
     ub_left_run "$UB_TGT_MOUNT_TIMEOUT" "$tmp" bash -c '[[ -f "$1" && ! -L "$1" ]] && exec head -c 4097 -- "$1"' _ "$2/$UB_TGT_MARKER"; rc=$?
     target_left "$rc"
@@ -7648,8 +7649,35 @@ target_marker_check() {
         124|125) TGT_OK[$id]="mount"; rc=1; err "Target '${TGT[$id|name]:-$id}': its disk does not answer (its marker could not be read within $UB_TGT_MOUNT_TIMEOUT s)" ;;
         *)       TGT_OK[$id]="no_marker"; rc=1 ;;
     esac
+    # what this reading said, for target_marker_note: whose (mine, other_server, wrong_disk, no_marker; "" the disk did not answer or this
+    # server's id can't be told), the server an other_server marker names
+    if (( rc == 0 )); then TGT_MARK_SEEN=mine
+    else case "${TGT_OK[$id]}" in other_server|wrong_disk|no_marker) TGT_MARK_SEEN="${TGT_OK[$id]}" ;; esac; fi
+    [[ "$TGT_MARK_SEEN" != other_server ]] || TGT_MARK_NAME="$(jq -rn 'first(inputs | select(type == "object") | .server_name | strings | explode | map(select(. >= 32 and . != 127)) | implode | .[0:200]) // empty' "$tmp" 2>/dev/null)"
     rm -f "$tmp"
     return "$rc"
+}
+TGT_MARK_SEEN=""; TGT_MARK_NAME=""
+# target_marker_note <id> <whose> <name> - state/target-<id>/marker.json: what the step's reading of the marker said (a real run only; 2.99.6):
+# whose (mine, other_server, wrong_disk, no_marker), this server's id now, the server the marker names. The pages go by it until the marker is
+# really read again - a run without the disk (absent, busy) or one whose disk did not answer leaves it as it is (review F4)
+target_marker_note() {
+    local id="$1" whose="$2" name="$3" d="$UB_STATE/target-$1" sid tmp adopted=""
+    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" && -n "$whose" ]] || return 0
+    sid="$(target_server_id)" || return 0
+    mkdir -p -m 0700 "$d" 2>/dev/null || return 0
+    # when this server took the disk over (the office's «Take over…»): kept while the disk is this server's - files_open reads it (review M2)
+    [[ "$whose" != "mine" || ! -f "$d/marker.json" || -L "$d/marker.json" ]] \
+        || adopted="$(jq -r 'select(type == "object" and .whose == "mine") | .adopted | numbers | floor' "$d/marker.json" 2>/dev/null)"
+    is_uint "$adopted" || adopted=""
+    tmp="$d/.marker.json.$$"
+    if jq -nc --arg id "$id" --arg whose "$whose" --arg sid "$sid" --arg name "$name" --argjson time "$(date +%s)" --arg ad "$adopted" \
+            '{v: 1, id: $id, whose: $whose, server_id: $sid, name: $name, time: $time} + (if $ad == "" then {} else {adopted: ($ad | tonumber)} end)' >"$tmp" 2>/dev/null; then
+        chmod 600 "$tmp"; mv -f "$tmp" "$d/marker.json"
+    else
+        rm -f "$tmp"
+    fi
+    return 0
 }
 target_marker_judge() { # <id> <the marker's copy>
     local id="$1" f="$2" mid msid mine size
@@ -7855,18 +7883,22 @@ target_storage_open() {
         TGT_OK[$id]="mount"; err "Target '$name': $mp is mounted read-only, or without the options the office asks for ($UB_TGT_MOUNT_OPTS) - nothing on the disk is read, nothing goes there"; return 1
     fi
     target_disk_note "$id" present=yes mounted=yes safe=no "dev=${dev##*/}" "device=${TGT_DISK[$id|device]}" "seen=$(date +%s)" absent=0 told=0
-    if ! target_marker_check "$id" "$mp"; then
+    target_marker_check "$id" "$mp"; rc=$?
+    target_marker_note "$id" "$TGT_MARK_SEEN" "$TGT_MARK_NAME"
+    if (( rc != 0 )); then
+        TGT_DISK[$id|refused]=1                   # nothing was written: files_let_go has nothing to sync (review W3)
         case "${TGT_OK[$id]}" in
             other_server) warn_code target_other_server "Target '$name': the disk belongs to another server (its marker) - nothing is written there. Mr. Restori reads it; taking it over is your word" id="$id" name="$name" ;;
-            wrong_disk)   err "Target '$name': the disk's marker names another target$(target_files "$id" && echo ", another mode or another folder than targets.ini") - nothing is written there" ;;
+            wrong_disk)   err_code target_wrong_disk "Target '$name': the disk's marker names another target$(target_files "$id" && echo ", another mode or another folder than targets.ini") - nothing is written there" id="$id" name="$name" ;;
             no_server_id) err "Target '$name': this server's id can't be told (Unraid's var.ini names no GUID) - nothing is written there" ;;
-            mount)        ;;                          # said: it does not answer
-            *)            err "Target '$name': the disk carries no marker of the office (.uso-target.json) - nothing is written there" ;;
+            mount)        WARN_ITEM_ERR[${#WARN_ITEMS[@]}]=1          # said and counted: it does not answer - in the office's words too (review W3)
+                          WARN_ITEMS+=( "target_disk_silent"$'\x1f'"id=$id"$'\x1f'"name=$name" ) ;;
+            *)            err_code target_no_marker "Target '$name': the disk carries no marker of the office (.uso-target.json) - nothing is written there" id="$id" name="$name" ;;
         esac
         return 1
     fi
     if target_files "$id" && ! target_folder_check "$id" "$mp" make; then
-        TGT_OK[$id]="wrong_disk"; err "Target '$name': what the disk has under the name of this server's folder (${TGT[$id|folder]}) is no folder, or could not be made or read - nothing is written there"; return 1
+        TGT_OK[$id]="wrong_disk"; err_code target_wrong_disk "Target '$name': what the disk has under the name of this server's folder (${TGT[$id|folder]}) is no folder, or could not be made or read - nothing is written there" id="$id" name="$name"; return 1
     fi
     # an unencrypted disk: its own step prunes first and looks at the room then
     if ! target_files "$id" && target_free_low "$mp"; then
@@ -7937,7 +7969,7 @@ target_storage_close() {
         [[ -n "${TGT_DISK[$id|oldest]:-}" ]] && more+=( "oldest=${TGT_DISK[$id|oldest]%% *}" "oldest_unit=${TGT_DISK[$id|oldest]#* }" )
         target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "seen=$now" "${more[@]}"
     fi
-    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""; TGT_DISK[$id|whole]=""; TGT_DISK[$id|oldest]=""
+    TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|refused]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""; TGT_DISK[$id|whole]=""; TGT_DISK[$id|oldest]=""
     return 0
 }
 # target_twins_say <id> - two disks with its UUID are plugged in: neither is touched, said once a run

@@ -869,7 +869,7 @@ function backupFormatRun(array &$j, array $ctx): void
         if ($folder !== null && !targetMountSafe($mount, false, $ctx)) {
             throw new Problem('target_format_failed', ['step' => 'marker']);
         }
-        targetMarkerWrite($id, $mount, null, $ctx, $folder);
+        targetMarkerWrite($id, $mount, null, $ctx, $folder, null, (string) $j['name']);
         $dir = "$mount/" . ($folder ?? TARGET_REPO_DIR);
         if (!is_dir($dir) && !@mkdir($dir, 0700)) {
             throw new Problem('target_format_failed', ['step' => 'marker']);
@@ -1022,9 +1022,16 @@ function backupTargetsState(?array $ctx = null): array
                    'ok' => $t['ok'] && !$later, 'problem' => $later ? 'files_later' : $t['problem'],
                    'created' => (string) ($t['created'] ?? ''), 'label' => $usb ? 'USO-' . substr($id, 0, 4) : null, 'disk_hint' => $usb ? (string) ($t['disk_hint'] ?? '') : null,
                    'level' => backupTargetLevel($t),
-                   'reading' => targetBeingRead($id, $ctx),
+                   // review M3/K2: a USB disk while the office has it mounted read-only (Mr. Restori reads it) - the mount, never a lock seen
+                   // or not (through /mnt/user his flock may not show at all); what his own rows say too
+                   'reading' => $usb ? targetReadMounted($id, $ctx) : targetBeingRead($id, $ctx),
                    'present' => $usb ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null : null,
                    'disk' => $usb ? targetDiskState($id, $ctx) : null,
+                   // review M1/F4/W5: its marker names another server, by the last reading of it (marker.json, kept until the marker is read
+                   // again); before that note was kept (an engine before 2.99.6's), by the last step's `why`. '' that server not named
+                   'other' => $usb ? (targetMarkerWord($id, $ctx) !== null ? targetOtherMark($id, $ctx) : (($res['why'] ?? null) === 'other_server' ? '' : null)) : null,
+                   // round 4 (W4): ... and that server bears this one's name (a new USB stick here: the same name, another id) - never named as «another»
+                   'other_same' => $usb && is_string($o = targetOtherMark($id, $ctx)) && $o !== '' && strcasecmp($o, (string) ($ctx['host'] ?? hostname())) === 0,
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,
                                                      'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true],
                    // an unencrypted disk: how far back its least recent unit's newest state lies, and what the last run held for a word of the user's
@@ -1078,9 +1085,21 @@ function backupUsbSeen(bool $ack = false, ?array $ctx = null): array
         }
     }
     $hints = [];
+    $devs = array_flip(array_map(fn ($p) => $p['dev'], $plugged));
     foreach (backupReadTargets($ctx['targets_file'] ?? null) as $id => $t) {
         if (($t['disk_hint'] ?? '') !== '') {
             $hints[(string) $t['disk_hint']] = (string) $id;
+            continue;
+        }
+        // review K8: a target without a hint (one Mr. Restori took over from another server) - its disk by its filesystem's device link,
+        // never offered as a new disk to make a target of
+        $part = ($t['kind'] ?? '') === 'usb' ? targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) : null;
+        $at = $part !== null ? @realpath(($ctx['sys_block'] ?? '/sys/class/block') . '/' . basename($part)) : false;
+        $disk = is_string($at) && basename(dirname($at)) !== 'block' ? basename(dirname($at)) : ($part !== null ? (string) preg_replace('/p?[0-9]+$/D', '', basename($part)) : '');
+        foreach ($disk !== '' && isset($devs[$disk]) ? $plugged : [] as $hint => $p) {
+            if ($p['dev'] === $disk) {
+                $hints[$hint] = (string) $id;
+            }
         }
     }
     $out = [];

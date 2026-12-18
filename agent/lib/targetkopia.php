@@ -153,16 +153,23 @@ function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx 
         is_resource($lock) && flock($lock, LOCK_SH | LOCK_NB);    // a refused upgrade may have let the shared hold go: taken again
         return null;
     }
+    $mount = null;
     try {
-        if (!targetUnmount($id, $ctx)) {
-            return null;                                       // busy (only detached): not his to read now
+        if (targetUnmount($id, $ctx)) {                        // else busy (only detached): not his to read now
+            logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
+            $mount = targetMount($id, $fsUuid, true, $ctx);
+            $mount = targetMountIsReadOnly($mount, $ctx) ? $mount : null;
         }
-        logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
-        $mount = targetMount($id, $fsUuid, true, $ctx);
-        return targetMountIsReadOnly($mount, $ctx) ? $mount : null;
     } finally {
-        flock($lock, LOCK_SH | LOCK_NB);
+        // review K6: flock(2) turns a hold over in two steps - between them the engine may take it alone. Then this reader holds
+        // nothing: never read as if it did (busy)
+        $back = flock($lock, LOCK_SH | LOCK_NB);
     }
+    if (!$back) {
+        logLine("Target $id: the shared hold could not be taken back after the remount (someone took the disk) - not read");
+        return null;
+    }
+    return $mount;
 }
 
 /**
@@ -170,6 +177,8 @@ function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx 
  * read-only — a reader's mount, never the engine's — is unmounted. true: unmounted here. flock(2) turns a shared hold
  * into the only one by letting the shared one go first; fine here, the handle is released right after either way.
  * $unmount false: a Kopia process of the reader's is still at work there (targetKopiaEnd() said so) - the disk stays.
+ * Never detached lazily (round 4, review A2): a disk someone outside the lock still stands on (a shell in its folder, a
+ * leftover rsync, a container's own mount) stays mounted - both desks say «being read» - and is tried again by the sweep.
  */
 function targetBusyShareFree(mixed $h, string $id, array $ctx = [], bool $unmount = true): bool
 {
@@ -180,7 +189,7 @@ function targetBusyShareFree(mixed $h, string $id, array $ctx = [], bool $unmoun
     if ($unmount && flock($h, LOCK_EX | LOCK_NB)) {
         $mount = targetMountPoint($id, $ctx);
         if (targetMountSource($mount, $ctx) !== null && targetMountIsReadOnly($mount, $ctx)) {
-            $done = targetUnmount($id, $ctx);
+            $done = targetUnmount($id, $ctx, false);           // never lazily (review A2): busy, it stays mounted and is said as read
         }
     }
     flock($h, LOCK_UN);
@@ -195,7 +204,10 @@ function targetBusyShareFree(mixed $h, string $id, array $ctx = [], bool $unmoun
  * TARGET_LOOK_ROOT for the look and let go at once — nothing on the disk changes. Asked by a click, never in the tick.
  * $ctx['markers'] (tests): fs uuid => the marker's folder.
  *
- * @return list<array{fs_uuid: string, dev: string, label: string, size: int, model: string, marker: ?array, whose: string, mounted: ?string}>
+ * `seen` (round 4, review Z1): its top was really looked at - false: not mounted for the look, or no answer in time; then no marker
+ * says nothing about whose it is.
+ *
+ * @return list<array{fs_uuid: string, dev: string, label: string, size: int, model: string, marker: ?array, whose: string, mounted: ?string, seen: bool}>
  */
 function targetLookDisks(array $ctx = []): array
 {
@@ -206,15 +218,20 @@ function targetLookDisks(array $ctx = []): array
                 continue;
             }
             $marker = null;
+            $seen = true;
             if (isset($ctx['markers'])) {
-                $marker = isset($ctx['markers'][$p['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$p['uuid']]) : null;
+                $seen = !isset($ctx['unseen'][$p['uuid']]);                 // tests: a disk that did not answer
+                $marker = $seen && isset($ctx['markers'][$p['uuid']]) ? targetMarkerRead((string) $ctx['markers'][$p['uuid']]) : null;
             } elseif ($p['mount'] !== null) {
-                $marker = targetMarkerRead($p['mount']);
+                $marker = targetApart($p['mount'], fn () => targetMarkerHere($p['mount']), false);
+                $seen = $marker !== false;
+                $marker = $seen ? $marker : null;
             } else {
-                $marker = targetLookMarker($p['dev'], $p['uuid'], $ctx);
+                $f = targetLookFacts($p['dev'], $p['uuid'], $ctx);
+                [$marker, $seen] = [$f['marker'], $f['seen']];
             }
             $out[] = ['fs_uuid' => $p['uuid'], 'dev' => $p['dev'], 'label' => $p['label'], 'size' => $d['size'], 'model' => $d['model'], 'marker' => $marker,
-                      'whose' => $marker === null ? 'none' : targetMarkerWhose($marker, $marker['id'], $ctx), 'mounted' => $p['mount']];
+                      'whose' => $marker === null ? 'none' : targetMarkerWhose($marker, $marker['id'], $ctx), 'mounted' => $p['mount'], 'seen' => $seen];
         }
     }
     return $out;
@@ -556,7 +573,7 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
                 throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
             }
             try {
-                targetMarkerWrite($id, $mount, $st['repo'], $ctx);
+                targetMarkerWrite($id, $mount, $st['repo'], $ctx, null, null, $name);
             } catch (Throwable $e) {
                 // the disk did not take the write (full, read-only after an error, pulled): targets.ini back as it was
                 is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again

@@ -1946,12 +1946,22 @@ The same thing has the same word on every desk and text; grammar follows the wor
   once a backup run is going (the engine takes a target alone at its step and never waits — a run that reaches that
   step within the same tick still finds it busy and skips the target with its warning). The lock files are opened
   close-on-exec (`fopen(…, 'ce')`): on PHP 8.4 a plain handle reaches every `proc_open` child, and a job launched
-  while a target was held would have kept the hold for its whole life. A row's
-  `reading` (held open here, or the running restore's steps name it) is the page's «being read» chip; Mr. Backupsy's
-  page showing it too is piece 4's. **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
+  while a target was held would have kept the hold for its whole life. **A kept one goes at once when a restore job reads
+  it** (review M3): the job is then the last reader and unmounts at its end - kept here, the job's end found the hold and
+  left the disk mounted, and 45 s later the agent let go while the job still held it. **Nobody reading, still mounted**:
+  every `RST_SWEEP_EVERY` (10 s) `rstSweep()` takes the lock of a files disk mounted read-only that no request of his, no
+  restore job and no backup run holds, shared like any reader, and lets it go (unmounted when it is the last one). A USB
+  row's `reading` is **the office's read-only mount** (`targetReadMounted()`, /proc/mounts) - on both desks, so they say
+  the same, and never «being read» without a mount (K2); a Kopia target elsewhere keeps `rstReading()`. Through /mnt/user
+  a reader's flock need not show in /proc/locks at all (shfs gave the busy file an inode without its backing one), so a
+  lock seen there is no answer to «may it be unplugged?». `rstPlugTick()` (3 s): his USB targets' device links and mounts
+  changed - his state looked at anew (K8: «not plugged in» here while Mr. Backupsy, who looks each time, said «plugged in»). **Plugged disks without a look** (S8): `targetPlugged()` reads the device links
   only (`/dev/disk/by-label/USO-xxxx` → `by-uuid`, USB by sysfs) — the state scan and `rsFit()` never run `lsblk`; the labels
   of those not known here yet are the state's `targets.plugged` (`targetPluggedLabels()`);
-  `targetLookDisks()` runs on the three clicks alone (look, connect, take over). **A restore that is stopped** (S2):
+  `targetLookDisks()` runs on the four clicks alone (look, connect, take over, take over as this server's). «Look for backup
+  disks» notes the marker of this server's own targets among them in `marker.json` (review M1: the foreign mark in the
+  row at once, not after «States…» → «Read again»); each found disk keeps the marker's `target_name` (what its server
+  called it, written by the office into the marker since 2.0.0) for the take-over dialog (K3). **A restore that is stopped** (S2):
   `docker exec` hands no signal on, so `rsDoKopia()` ends the Kopia process inside the container before the target is
   let go (`targetKopiaEnd()`: host pids from `docker top` by `--config-file=` and the restore's own folder; INT, TERM
   at 10 s, KILL at 15 s); one that will not end keeps the disk mounted (`rstClose($k, true)`), only the lock goes.
@@ -1990,7 +2000,22 @@ The same thing has the same word on every desk and text; grammar follows the wor
   read-only by the office with every option of `TARGET_MOUNT_OPTS` and the mounts file saying so of exactly its partition
   (`restore_files_unsafe`), the marker the recorded one — id, `mode: files`, `folder`, `server_id` (this server's own id
   computed each time; a connection's as noted at the connecting) — and the server's folder a real folder of that disk
-  (`restore_files_marker`). **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
+  (`restore_files_marker`). **This server's own target whose marker names another server** (same id, mode and folder, another
+  `server_id`: a new USB stick here — the id goes with the flash's GUID — or another server took it over; only the user knows
+  which) is read all the same, read-only, as that server's disk (its states and those of its `heir_of`), never written; the
+  page says «another server's mark» and offers **«Take over as this server's…»** (`files_adopt` with `how: replace` only:
+  marker written anew with this server's id, the old one its heir, targets.ini as it is; `restore_files_own_beside` for
+  «beside»). The same for an own **Kopia** USB target (`target_adopt_own`, `rstAdoptOwn()`): only its marker written anew, its
+  `repo` kept (one naming another repository than targets.ini: `restore_target_wrong_repo`), nothing of the repository touched. **Who decides it was seen**: `state/target-<id>/marker.json` {v, id, whose
+  (mine | other_server | wrong_disk | no_marker), server_id (this server's id at that reading), name, time} — written by the
+  engine's step whenever it really read the marker (`target_marker_note`, 2.99.6), by his own reading (`rsfOpenChecks()`) and by
+  a take-over (`mine`); a step that never got to the marker (absent, busy, a disk that did not answer) leaves it, so the hint
+  stays until the marker is read again (`targetMarkerWord()`, `targetOtherMark()`: only under this server's id now). Both desks
+  go by it (`rsfOther()`, `backupTargetsState()` `other`); without the file (an engine before 2.99.6): the last look's `other`
+  and result.json's `why`. A take-over notes `adopted` (its time) there, kept by every later reading that finds the disk this
+  server's (`target_marker_note` too): the engine's next step finds another server's token on the disk and says why
+  (review M2: «taken over here», a log line, never the «copy of another disk» warning) - only while the take-over is newer than
+  `session.json`. A take-over from another server is read at once (K1), never an empty «States…». **Names come from listing folders, never from a JSON**; only real folders on the disk's device;
   a state = a dated folder and its record, a plain file ≤ 1 MiB in exactly the engine's shape for this folder, this state and
   this server (`rsfRecord()` = `UB_FILES_JUDGE`'s `good`). **Lists only show**: this server's target by the engine's
   `state/target-<id>/states.json` (or his own look when newer), a connected disk by his own look
@@ -2014,7 +2039,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsfConnect()`): no password; noted in `data/restore/files-targets.json` (his alone, root only — never targets.ini, never
   targets.json, whose older readers would drop it); refused for this server's own target, a connected one, and a disk
   carrying the id of one of this server's targets (`restore_files_twin`: one id is one mount point and one lock; this server's
-  very disk whose marker names another server by now: `restore_files_taken`).
+  very disk whose marker names another server by now: `restore_files_taken` — read and taken over as its own target there —,
+  or another server and another folder, taken over «beside»: `restore_files_taken_beside` — neither read nor taken over here,
+  the way out is removing the target).
   **What comes from such a disk** (`rsfForeignOpts()`, every disk of plain files, this server's own too — its marker and
   records prove nothing about who wrote a file): no device nodes, FIFOs or sockets, no set-uid bit, no set-gid bit of a
   file; a FOLDER keeps its set-gid bit (`--chmod=u-s,Fg-s`: a share's folders carry it on purpose, and it gives nobody
@@ -2031,7 +2058,14 @@ The same thing has the same word on every desk and text; grammar follows the wor
   below what comes back and not in the picked state (`note.usb_units`, `after.usb_units`: the plan and the result), and when a
   folder around one is swapped in, where today's lies afterwards (`…_aside`). Nothing is fetched or moved back by itself.
   **In doubt**: the disk can't say it. `rsfDoubt()` keeps the engine's word for the same state and number when his own newer
-  look is shown, and adds the runs its `session.json` holds as unclean or never closed (while no backup runs).
+  look is shown, and adds the runs its `session.json` holds as unclean or never closed (while no backup runs) - not those in `trusted` (their session said its
+  clean end on the disk: compared by the next backup, never «in doubt» here).
+  **Let go:** a reader's last close and the agent's sweep (`rstSweep()`, every 10 s: a disk mounted read-only that nobody of the office holds - a killed job,
+  two readers that each left it to the other) unmount **never lazily**: a disk something outside the lock still stands on stays mounted, both desks say «being
+  read», the sweep tries again (said in the log once). The sweep takes Kopia USB disks too (this server's target, a connection), never under a Kopia process
+  still reading through its config in the container (docker top, at most once a minute). A restore job asks a target's lock again for up to `RST_JOB_WAIT`
+  10 s: the agent holds it alone for the moment it unmounts what it kept for the page. «Look for backup disks» reads the states of his own disks of plain
+  files anew (`rsfLook()`), and notes a marker as none only when the disk was really looked at (`seen`; a disk that did not answer leaves the note).
   **From «States…»** any unit's state is browsed (`rsfBrowse()`: a share this server doesn't have, an app's or VM's
   unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
   (`rsfPlanPick()`). **The backup place** (kind `usb_place`, `rsfPlanPlace()`): the place's share as it lay in a state,
@@ -2177,8 +2211,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
     label, disk_hint, level: usb|offsite|local (backupTargetLevel()), reading: bool, present: bool|null, disk:
     targetDiskState()|null, last: {result, why, finished, first_done}|null}]`, `usb: {plugged: [{hint, model, size, new: bool, target: id|null}]}` (sysfs once a
     minute; the seen list `data/backup/devs-seen.json` — the first look takes everything as seen), `format`: the newest
-    formatting's `view` or null. `reading` (targetBeingRead()): Mr. Restori's shared hold of the target's busy lock,
-    seen as a READ flock in /proc/locks — never by taking the lock (his page: «being read»).
+    formatting's `view` or null. `reading`: a USB target while the office has its disk mounted read-only
+    (`targetReadMounted()`, review M3 - what Mr. Restori's rows say); another target by `targetBeingRead()`, his shared hold
+    seen as a READ flock in /proc/locks — never by taking the lock. A target without `disk_hint` (taken over at Mr. Restori)
+    is matched to its plugged disk by its filesystem's device link: never offered as «newly plugged in» (K8).
   * **«local + USB disk» in the setup:** while every Kopia target that takes copies is a USB disk, «main» too (`onlyUsb()`), the keys of `USB_WORDS` (desk.js) are read from
     their twin `<key>_usb`: the level's name wherever it is picked or quoted, its hints, what travels with a share. A new text with «offsite» for that level gets a twin and its line there.
   * **Levels from what arrived (2.0.0):** `backupTargetLevel()` — `usb` for a USB disk (both modes) and a folder under
@@ -2302,7 +2338,12 @@ The same thing has the same word on every desk and text; grammar follows the wor
     missed: [the newest state's, as above], hidden: [the newest state's], parts: [the newest state's] (2.97), unclear: [names], unfinished: null | {since, tries} (a unit's first copy is listed from its beginning on, the file written anew then: 2.99.2), last: null | {run, result: ok|held|failed|left_out, code, value, free? (only with `no_room`: `value` = what it needs, "" = not to be told)} — of the last run that REACHED the unit (`last.run`, not the file's `run`: that one may have ended before its turn, left its pool asleep or only deleted something); null for a unit no longer backed up,
     big: [{path, size, n}] (2.99.6, a share's: files from `UB_FILES_BIG` 1 GiB on that changed in the newest n states in a row; the page names them from `BACKUP_BIG_FROM` 3 on, nothing is ever left out for it),
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, full: bool, room: bytes|null, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
-    `session.json {v, fs_uuid, run, open, unclean: [runs], disks: {<disk_id>: {run, open, unclean, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    `session.json {v, fs_uuid, run, open, unclean: [runs], trusted: [runs], disks: {<disk_id>: {run, open, unclean, trusted, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
+    **The disk's own word of its end** (`closed` in the marker = its token, 2.99.6 round 4): written only when nothing on the disk is in doubt here (`unclean` empty but
+    `trusted`), just before the disk is let go, and taken off by every session that writes (with the new token; a marker that says it and can't be renewed, the reserve
+    tried too: nothing is written in that run). It **never stands in for comparing**: a disk opened without notes of its newest states (another server's, or after a
+    take-over) has them compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt for
+    want of notes whose session said its end go into `trusted` - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`).
     Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
@@ -2329,6 +2370,12 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
     bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
     `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
+  * **A disk refused by its marker after the mount** (both modes, `target_storage_open`, 2.99.6): `target_other_server {id, name}`
+    (a warning: a new USB stick here, or another server took it over), errors `target_wrong_disk {id, name}` (another target's
+    marker, another mode or folder, or this server's folder is no folder there), `target_no_marker {id, name}`, `target_disk_silent
+    {id, name}` (the marker could not be read in `UB_TGT_MOUNT_TIMEOUT`). Each `skipped` with that `why` in result.json, the disk
+    unmounted and may be unplugged; nothing was written, so `files_let_go` syncs nothing (`TGT_DISK[id|refused]`: a dying disk is
+    not waited for). What the reading said goes to `marker.json` (see Mr. Restori above), never from a step that did not read it.
   * **A slow, stalled, cloned or still used disk** (both modes; engine `ub_left_wait`, `target_unmount`, `target_released`, `target_twins`; office
     `targetRunMoving()`, `targetUnmount()`, `targetReleased()`, `targetTwins()`; `testUsbFilesStalled`, `testUsbFilesOffice`):
     * **«Moves»** = another value in the COMPLETED counters of the partition's and its disk's `/sys/class/block/<x>/stat`: requests and sectors read, written,

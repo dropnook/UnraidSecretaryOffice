@@ -162,6 +162,7 @@ desk('restore', [
         rsSnapReadTick();       // snapshot mounts a killed job left: taken down (once a minute, a look at a RAM folder)
         rsSnapReadRelease();    // a look's mounts never kept between rounds
         rstIdleTick();          // a backup target kept open for the next click: let go once nobody asked for RST_KEEP seconds
+        rstPlugTick();          // a USB disk of his plugged in or out, mounted or let go: his state looked at anew (review K8)
     },
     'checks'  => fn (): array => array_merge(drillChecks(), rsStaleChecks()),
     'metrics' => fn (): array => drillMetrics(),
@@ -184,6 +185,7 @@ desk('restore', [
         'files_connect'     => fn (array $r) => rsfConnect($r) + ['state' => rsScan()],
         'files_adopt'       => fn (array $r) => rsfAdopt($r) + ['state' => rsScan()],
         'target_adopt'      => fn (array $r) => rstAdopt($r) + ['state' => rsScan()],
+        'target_adopt_own'  => fn (array $r) => rstAdoptOwn($r) + ['state' => rsScan()],          // review W1: a Kopia target after a new USB stick
         'kopia_ls'   => fn (array $r) => rsKopiaLs($r),
         'browse'     => fn (array $r) => rsBrowse($r),
         'versions_kopia' => fn (array $r) => rsVersionsKopia(textField($r, 'kind'), textField($r, 'id')),
@@ -4991,6 +4993,7 @@ function rsJob(array $args): int
     }
     $GLOBALS['rsStop'] = false;
     $GLOBALS['rsStopWhy'] = null;
+    $GLOBALS['rs']['target_wait'] = RST_JOB_WAIT;          // round 4 (review A1): a target the agent lets go right now is waited for, a few seconds
     if (function_exists('pcntl_async_signals')) {
         pcntl_async_signals(true);
         foreach ([SIGTERM, SIGINT, SIGHUP] as $sig) {

@@ -135,7 +135,7 @@
   "protect.why_text.held_partly": "A folder in it can't be held by a snapshot, so it isn't offsite either. Mr. Backupsy says which one and what to do.",
   "protect.why_text.kopia_held": "The offsite storage suddenly holds nothing — the backup sends nothing more there until you have looked at it.",
   "protect.why_text.target_old": "The backup target got no newer copy since — its disk wasn't plugged in, or the last tries failed. Mr. Backupsy shows it under «Targets».",
-  "protect.why_text.target_suspect": "Much that was there before is missing in the newest state. The older states stay until you confirm it at Mr. Backupsy's under «Targets».",
+  "protect.why_text.target_suspect": "Much that was there before is missing in the newest state. The states from before the loss stay until you confirm it at Mr. Backupsy's under «Targets»; newer ones are thinned out by the retention as usual.",
   "protect.why_text.target_live": "The newest state was made while something could write in it. Single files may be half written.",
   "protect.why_text.part_missing": "A part of it is missing or can't be read (a locked dataset, a pool or a disk). Nothing new is backed up until that is solved; the earlier backups stay. Mr. Backupsy's page says which part.",
   "protect.why_text.archive_out": "A Kopia rule for the backup place also leaves this archive out of its offsite copy. Mr. Backupsy's page says which rule.",

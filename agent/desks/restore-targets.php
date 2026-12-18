@@ -35,6 +35,10 @@ declare(strict_types=1);
 
 /** For how long a target stays open after a page's request (the next click finds it mounted and checked) — seconds */
 const RST_KEEP = 45;
+const RST_SWEEP_EVERY = 10;    // seconds between two looks for a disk mounted for reading that nobody reads (rstSweep())
+const RST_JOB_WAIT = 10;       // seconds a restore job waits for a target's lock the agent holds alone for a moment (it lets the disk go: rstOpen())
+const RST_SWEEP_KOPIA = 60;    // ... and between two looks into the Kopia container for a reader of such a disk of Kopia's (docker top)
+const RST_PLUG_EVERY = 3;      // seconds between two looks at his disks' device links and mounts (rstPlugTick())
 
 /** His own note of the targets: {v: 1, connections: {<id>: {…}}, found: [...], places: [...], looked} — root only */
 function rstFile(): string
@@ -66,7 +70,7 @@ function rstRead(): array
         if (is_array($f) && $hex($f['fs_uuid'] ?? null, '/^[0-9A-Fa-f-]{4,64}$/D') !== '') {
             $out['found'][] = ['fs_uuid' => $f['fs_uuid'], 'label' => $text($f['label'] ?? null), 'model' => $text($f['model'] ?? null), 'size' => (int) ($f['size'] ?? 0),
                 'id' => $hex($f['id'] ?? null, TARGET_ID_RE) ?: null, 'mode' => in_array($f['mode'] ?? null, ['kopia', 'files'], true) ? $f['mode'] : null,
-                'server_name' => $text($f['server_name'] ?? null), 'created' => $text($f['created'] ?? null),
+                'server_name' => $text($f['server_name'] ?? null), 'created' => $text($f['created'] ?? null), 'target_name' => $text($f['target_name'] ?? null),
                 'whose' => in_array($f['whose'] ?? null, ['mine', 'other_server', 'none', 'unknown'], true) ? $f['whose'] : 'none'];
         }
     }
@@ -164,13 +168,14 @@ function rstState(array $kopia, array $engine, array $settings): array
         $uuids[$uuid] = true;
         $rows[] = ['key' => $id, 'id' => $id, 'name' => (string) $t['name'], 'kind' => (string) ($t['kind'] ?? ''), 'own' => true, 'ok' => (bool) $t['ok'],
                    'present' => $usb ? targetPartition($uuid, $ctx) !== null : null, 'server' => null, 'connected' => null, 'last' => rstLastCopy($id), 'newest' => null,
-                   'reading' => rstReading($id)];
+                   // review M3/K2: a USB disk «being read» while the office has it mounted read-only - what Mr. Backupsy says too
+                   'reading' => $usb ? targetReadMounted($id, $ctx) : rstReading($id), 'other' => $usb ? targetOtherMark($id, $ctx) : null];        // review W1: its marker names another server
     }
     foreach ($mine['connections'] as $id => $c) {
         $uuids[$c['fs_uuid']] = true;
         $rows[] = ['key' => "ro-$id", 'id' => (string) $id, 'name' => $c['name'] !== '' ? $c['name'] : $c['label'], 'kind' => 'usb', 'own' => false, 'ok' => true,
                    'present' => targetPartition($c['fs_uuid'], $ctx) !== null, 'server' => $c['server_name'], 'connected' => $c['connected'], 'last' => null,
-                   'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid'], 'reading' => rstReading("ro-$id")];
+                   'newest' => $c['newest'] ?: null, 'label' => $c['label'], 'fs_uuid' => $c['fs_uuid'], 'reading' => targetReadMounted((string) $id, $ctx)];
     }
     foreach (rsfRows() as $row) {            // disks of plain files (restore-files.php): no Kopia, their states known with nothing mounted
         $uuids[$row['fs_uuid']] = true;
@@ -206,16 +211,51 @@ function rstReading(string $key): bool
  */
 function rstLook(): array
 {
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
     $found = [];
-    foreach (targetLookDisks($GLOBALS['rs']['target_ctx'] ?? []) as $d) {
+    $own = [];
+    foreach (backupReadTargets($GLOBALS['rs']['targets_file'] ?? null) as $id => $t) {
+        if ($t['ok'] && ($t['kind'] ?? '') === 'usb' && is_string($t['fs_uuid'] ?? null) && $t['fs_uuid'] !== '') {
+            $own[strtolower($t['fs_uuid'])] = [(string) $id, $t];
+        }
+    }
+    foreach (targetLookDisks($ctx) as $d) {
         $m = $d['marker'];
+        // review M1: this server's own target among them - what its marker says noted for both desks at once (a foreign mark shown in its
+        // row with «Take over as this server's…», never only after «States…» → «Read again» or the next backup run)
+        if (isset($own[strtolower($d['fs_uuid'])])) {
+            [$id, $t] = $own[strtolower($d['fs_uuid'])];
+            $mode = (string) ($t['mode'] ?? '');
+            $same = $m !== null && $m['id'] === $id && $m['mode'] === $mode && ($mode !== 'files' || $m['folder'] === (string) ($t['folder'] ?? ''));
+            // round 4 (review Z1): a disk that did not answer (or could not be mounted for the look) says nothing of its marker - the note stays as it was
+            $whose = $m === null ? (($d['seen'] ?? true) ? 'no_marker' : '') : (!$same ? 'wrong_disk' : ($d['whose'] === 'other_server' ? 'other_server' : ($d['whose'] === 'mine' ? 'mine' : '')));
+            $whose === '' || targetMarkerWordWrite($id, $whose, $whose === 'other_server' ? $m['server_name'] : '', $ctx);
+        }
         $found[] = ['fs_uuid' => $d['fs_uuid'], 'label' => $d['label'], 'model' => $d['model'], 'size' => $d['size'], 'id' => $m['id'] ?? null, 'mode' => $m['mode'] ?? null,
-                    'server_name' => $m['server_name'] ?? '', 'created' => $m['created'] ?? '', 'whose' => $d['whose']];
+                    'server_name' => $m['server_name'] ?? '', 'created' => $m['created'] ?? '', 'target_name' => $m['target_name'] ?? '', 'whose' => $d['whose']];
     }
     rstChange(function (array &$s) use ($found): void {
         $s['found'] = $found;
         $s['looked'] = time();
     });
+    // round 4 (tester N2): a disk of plain files of his own (this server's target, one connected for restore) that the look saw with its very
+    // marker - its states read anew as by «States…» → «Read again», so that his row's «newest state» is the disk's, not that of his last
+    // reading (another server may have written since). Busy (a backup run), asleep, not answering: his last reading stays, as it says
+    $seen = [];
+    foreach ($found as $f) {
+        $seen[strtolower($f['fs_uuid'])] = $f['mode'] === 'files' ? $f['id'] : null;
+    }
+    foreach (rsfKeys() as $key => $k) {
+        if (($seen[strtolower((string) $k['usb'])] ?? null) === $k['tid']) {
+            try {
+                rsfLook((string) $key);
+            } catch (Problem $p) {
+                logLine("Mr. Restori: target {$k['tid']} - its states not read anew after the look ({$p->key})");
+            } finally {
+                rsfReleaseAll();
+            }
+        }
+    }
     logLine('Mr. Restori: looked for backup disks - ' . count($found) . ' with the office\'s label');
     return ['ok' => true, 'found' => count($found)];
 }
@@ -275,7 +315,7 @@ function rstOpen(array $k): void
         rstDrop($id);                                      // kept, but the disk went or another connection asks: anew
     }
     $docker = $GLOBALS['rs']['docker'] ?? 'docker';
-    $lock = targetBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
+    $lock = rstBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
     try {
         if (($k['mode'] ?? '') === 'files') {
             // a disk of plain files: no container, no repository - its own checks (restore-files.php), the same lock
@@ -312,6 +352,23 @@ function rstOpen(array $k): void
         throw $e;
     }
     $GLOBALS['rs']['target_open'][$id] = ['n' => 1, 'lock' => $lock, 'key' => (string) $k['target'], 'idle' => null];
+}
+
+/**
+ * The target's lock shared for a reader (targetBusyShare()) - in a restore job (`target_wait`, rsJob()) asked again for a few seconds:
+ * the agent that kept the disk for the page lets it go when the job starts reading (rstIdleTick()), holding the lock alone for the moment
+ * of its unmount; a job asking exactly then never ends on «target busy» for it (round 4, review A1). Anywhere else never waited for.
+ *
+ * @return resource|null
+ */
+function rstBusyShare(string $id, array $ctx = [])
+{
+    $wait = (float) ($GLOBALS['rs']['target_wait'] ?? 0);
+    $t0 = hrtime(true) / 1e9;
+    while (($h = targetBusyShare($id, $ctx)) === null && hrtime(true) / 1e9 - $t0 < $wait) {
+        usleep(200000);
+    }
+    return $h;
 }
 
 /**
@@ -354,24 +411,158 @@ function rstDrop(string $id): void
 /**
  * The agent's tick: from here on targets are kept open between requests, and what idled for RST_KEEP seconds is let
  * go - at once when a backup run is going (it takes a target alone at that target's step, never waiting: a kept
- * reader would make it skip the target). Nothing kept: nothing looked at.
+ * reader would make it skip the target), and at once when a restore job reads it (review M3: the job is then the last
+ * reader and unmounts the disk at its end - kept here, the job's end found it held and left it mounted). Every
+ * RST_SWEEP_EVERY seconds rstSweep(). Nothing kept, nothing mounted: nothing looked at but /proc/mounts.
  */
 function rstIdleTick(?float $now = null): void
 {
     if (!defined('AGENT_LIBRARY_ONLY')) {
         $GLOBALS['rs']['target_keep'] = RST_KEEP;          // the agent itself only: a job, a tool or a test never keeps one
     }
-    $kept = array_filter((array) ($GLOBALS['rs']['target_open'] ?? []), fn ($held) => $held['n'] === 0);
-    if (!$kept) {
-        return;
-    }
     $now ??= hrtime(true) / 1e9;
-    $run = ($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null;          // tests: said
-    foreach ($kept as $id => $held) {
-        if ($run || ($held['idle'] !== null && $now - $held['idle'] >= RST_KEEP)) {
-            rstDrop((string) $id);
+    $kept = array_filter((array) ($GLOBALS['rs']['target_open'] ?? []), fn ($held) => $held['n'] === 0);
+    if ($kept) {
+        $run = ($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null;          // tests: said
+        $job = rsRunningJob() !== null;
+        foreach ($kept as $id => $held) {
+            if ($run || ($held['idle'] !== null && $now - $held['idle'] >= RST_KEEP) || ($job && rstJobUses((string) $held['key']))) {
+                rstDrop((string) $id);
+            }
         }
     }
+    if ($now >= (float) ($GLOBALS['rs']['sweep_next'] ?? 0.0)) {
+        $GLOBALS['rs']['sweep_next'] = $now + RST_SWEEP_EVERY;
+        rstSweep();
+    }
+}
+
+/**
+ * A USB disk the office mounted read-only for reading that nobody reads any more: unmounted (review M3). A reader that ended without
+ * letting go (a job killed, a reader whose last close found another one still there that then went), or two readers that each left it
+ * to the other: the disk stayed mounted - «being read» on both desks, and no way to let it go. Only what no reader of this agent holds,
+ * no restore job reads and no backup run is going (it takes the lock alone at its step, never waiting); the lock taken shared and let go
+ * like every reader (targetBusyShareFree(): unmounted only when it was the last one, never lazily - round 4, review A2: a disk something
+ * outside the lock still stands on stays mounted, said as «being read», and is tried again here; said in the log once). Round 4 (review
+ * W3): a disk of Kopia's too - this server's Kopia target on a USB disk, a disk connected for restore only - but only while no Kopia process
+ * in the container reads it through its config (a job killed leaves its Kopia going: docker exec hands no signal on), looked at no more
+ * often than every RST_SWEEP_KOPIA seconds. true per target unmounted here.
+ *
+ * @return array<string, bool>
+ */
+function rstSweep(): array
+{
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    $out = [];
+    $ids = [];
+    foreach (rsfKeys() as $key => $k) {
+        $ids[(string) $k['tid']] = [(string) $key, null];
+    }
+    foreach (backupReadTargets($GLOBALS['rs']['targets_file'] ?? null) as $id => $t) {
+        if ($t['ok'] && ($t['kind'] ?? '') === 'usb' && ($t['mode'] ?? '') === 'kopia' && !isset($ids[(string) $id])) {
+            $ids[(string) $id] = [(string) $id, [targetKopiaConfig((string) $id), targetKopiaConfig((string) $id, true)]];
+        }
+    }
+    foreach (array_keys(rstRead()['connections']) as $id) {
+        $ids[(string) $id] ??= ["ro-$id", [targetKopiaConfig((string) $id), targetKopiaConfig((string) $id, true)]];
+    }
+    $note = &$GLOBALS['rs']['sweep_said'];
+    $note ??= [];
+    foreach ($ids as $id => [$key, $cfgs]) {
+        if (isset($GLOBALS['rs']['target_open'][$id]) || !targetReadMounted($id, $ctx)) {
+            unset($note[$id]);
+            continue;
+        }
+        if ((($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null) || (rsRunningJob() !== null && (rstJobUses($key) || rstJobUses($id) || rstJobUses("ro-$id")))) {
+            continue;
+        }
+        if ($cfgs !== null && !rstSweepKopiaGone($id, $cfgs)) {
+            continue;                                      // a Kopia of a reader still at work there (or not known now): never under it
+        }
+        $h = targetBusyShare($id, $ctx);
+        if ($h === null) {
+            continue;                                      // the engine holds it alone right now: its step, not ours
+        }
+        $out[$id] = targetBusyShareFree($h, $id, $ctx);
+        if ($out[$id]) {
+            unset($note[$id]);
+            logLine("Mr. Restori: target $id - its disk was still mounted read-only with nobody reading it - let go (unmounted)");
+        } elseif (!isset($note[$id]) && targetReadMounted($id, $ctx)) {
+            $note[$id] = true;
+            logLine("Mr. Restori: target $id - its disk is mounted read-only with nobody of the office reading it, but something else still has it open - it stays mounted (said as being read), tried again");
+        }
+    }
+    return $out;
+}
+
+/**
+ * ... for a disk of Kopia's: no Kopia process in the container works through one of its config files (docker top, never a signal);
+ * the container not running: none. Looked at no more often than every RST_SWEEP_KOPIA seconds per target (false meanwhile).
+ *
+ * @param list<string> $cfgs
+ */
+function rstSweepKopiaGone(string $id, array $cfgs): bool
+{
+    $now = hrtime(true) / 1e9;
+    $next = &$GLOBALS['rs']['sweep_kopia'][$id];
+    if ($now < (float) ($next ?? 0.0)) {
+        return false;
+    }
+    $next = $now + RST_SWEEP_KOPIA;
+    if (isset($GLOBALS['rs']['sweep_kopia_gone'])) {
+        return ($GLOBALS['rs']['sweep_kopia_gone'])($id, $cfgs);      // tests: said
+    }
+    $k = rstKopia();
+    if (!$k['container'] || !$k['running']) {
+        return true;
+    }
+    foreach ($cfgs as $cfg) {
+        if (!targetKopiaEnd($GLOBALS['rs']['docker'] ?? 'docker', (string) $k['container'], $cfg, '', 0)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * His backup disks plugged in or not, mounted for reading or not - device links and /proc/mounts only, no disk looked at: what his
+ * page's rows say (`present`, `reading`). Changed since the last tick: his state looked at anew (review K8: «not plugged in» here
+ * while Mr. Backupsy, who looks each time, said «plugged in»; and «being read» after the disk was let go). Every RST_PLUG_EVERY
+ * seconds; the first look only notes. $h (tests): now, scan, hired. The new state or null.
+ */
+function rstPlugTick(?array $h = null): ?array
+{
+    $now = $h['now'] ?? hrtime(true) / 1e9;
+    $m = &$GLOBALS['rs']['plug'];
+    $m ??= ['next' => 0.0, 'stamp' => null];
+    if ($now < $m['next']) {
+        return null;
+    }
+    $m['next'] = $now + RST_PLUG_EVERY;
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    $stamp = [];
+    foreach (backupReadTargets($GLOBALS['rs']['targets_file'] ?? null) as $id => $t) {
+        if (($t['kind'] ?? '') === 'usb') {
+            $stamp[(string) $id] = [targetPartition((string) ($t['fs_uuid'] ?? ''), $ctx) !== null, targetReadMounted((string) $id, $ctx)];
+        }
+    }
+    foreach (rstRead()['connections'] as $id => $c) {
+        $stamp["ro-$id"] = [targetPartition($c['fs_uuid'], $ctx) !== null, targetReadMounted((string) $id, $ctx)];
+    }
+    foreach (rsfConnections() as $id => $c) {
+        $stamp["ro-$id"] = [targetPartition($c['fs_uuid'], $ctx) !== null, targetReadMounted((string) $id, $ctx)];
+    }
+    ksort($stamp);
+    $was = $m['stamp'];
+    $m['stamp'] = $stamp;
+    if ($was === null || $was === $stamp) {
+        return null;
+    }
+    $hired = $h['hired'] ?? fn (): bool => in_array('restore', staffHired($GLOBALS['agentStaffFile'] ?? null), true);
+    if (!$hired() || !is_file($h['state_file'] ?? deskFile('restore'))) {
+        return null;
+    }
+    return ($h['scan'] ?? 'rsScan')();
 }
 
 /** Every target kept open that nobody uses right now: let go (before the office itself starts a backup run) */
@@ -704,6 +895,74 @@ function rstAdopt(array $r, ?string $inbox = null): array
         $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
     });
     return ['ok' => true, 'target' => $done['id'], 'name' => $done['name'], 'from' => $done['from'], 'owner_set' => $done['owner_set']];
+}
+
+/**
+ * Review W1: this server's own USB target in Kopia mode whose marker names another server (a new USB stick here - its id is the
+ * flash's GUID -, or another server took the disk over: the user's answer) - «Take over as this server's»: only its marker is
+ * written anew with this server's id, its repository id kept; nothing of the repository is touched, targets.ini stays as it is.
+ * Only with the tick, never during a backup run or while the target is read, only when the very marker targets.ini knows (its id,
+ * Kopia mode, the disk targets.ini names) is still there.
+ */
+function rstAdoptOwn(array $r): array
+{
+    $ctx = $GLOBALS['rs']['target_ctx'] ?? [];
+    if (!boolField($r, 'confirm')) {
+        throw new Problem('restore_target_adopt_confirm');
+    }
+    $id = textField($r, 'target');
+    $have = preg_match(TARGET_ID_RE, $id) ? backupReadTargets($GLOBALS['rs']['targets_file'] ?? null)[$id] ?? null : null;
+    if ($have === null || !$have['ok'] || ($have['kind'] ?? '') !== 'usb' || ($have['mode'] ?? '') !== 'kopia') {
+        throw new Problem('target_unknown');
+    }
+    $uuid = (string) ($have['fs_uuid'] ?? '');
+    $disk = array_values(array_filter(targetLookDisks($ctx), fn ($d) => strcasecmp($d['fs_uuid'], $uuid) === 0))[0] ?? throw new Problem('target_absent');
+    $marker = $disk['marker'] ?? throw new Problem('target_adopt_no_marker');
+    if ($marker['id'] !== $id || $marker['mode'] !== 'kopia') {
+        throw new Problem('restore_target_mode');
+    }
+    // round 4 (review Z3): the very marker targets.ini knows - its repository too (a marker naming none, as old ones may: the engine asks the repository itself)
+    $repo = (string) ($have['repo'] ?? '');
+    if ($repo !== '' && ($marker['repo'] ?? null) !== null && $marker['repo'] !== $repo) {
+        logLine("Mr. Restori: target $id - the marker on its disk names repository {$marker['repo']}, recorded $repo - not taken over");
+        throw new Problem('restore_target_wrong_repo', ['name' => (string) $have['name']]);
+    }
+    if ($disk['whose'] !== 'other_server') {
+        targetMarkerWordWrite($id, 'mine', '', $ctx);
+        throw new Problem('restore_target_own');
+    }
+    if (backupLockHolder() !== null) {
+        throw new Problem('restore_target_backup_busy');
+    }
+    rstDrop($id);
+    if (isset($GLOBALS['rs']['target_open'][$id]) || (rsRunningJob() !== null && rstJobUses($id))) {
+        throw new Problem('restore_target_busy', ['name' => (string) $have['name']]);
+    }
+    $lock = targetBusyTake($id, $ctx) ?? throw new Problem('target_adopt_busy');
+    $mounted = false;
+    try {
+        $mp = targetMountPoint($id, $ctx);
+        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
+            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
+        }
+        $was = targetMountSource($mp, $ctx) !== null;
+        $mount = targetMount($id, $uuid, false, $ctx);
+        $mounted = !$was;
+        $now = targetMarkerRead($mount);
+        if ($now === null || $now['id'] !== $id || $now['mode'] !== 'kopia' || $now['server_id'] !== $marker['server_id'] || ($now['repo'] ?? null) !== ($marker['repo'] ?? null)) {
+            throw new Problem('target_adopt_no_marker');        // not the disk that was looked at
+        }
+        targetMarkerWrite($id, $mount, $now['repo'] ?? null, $ctx, null, null, (string) $have['name']);
+        targetMarkerWordWrite($id, 'mine', '', $ctx, time());
+        logLine("Mr. Restori: target $id (Kopia) - its marker named '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?')
+            . "', taken over as this server's (this server's own target) - the marker written anew, its repository untouched");
+    } finally {
+        if ($mounted) {
+            targetUnmount($id, $ctx);
+        }
+        targetBusyFree($lock);
+    }
+    return ['ok' => true, 'target' => $id, 'name' => (string) $have['name'], 'from' => (string) $marker['server_name']];
 }
 
 /**

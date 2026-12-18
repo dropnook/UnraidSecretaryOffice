@@ -2174,6 +2174,9 @@ function warnLines(r, now) {
     if (now && w.code === 'not_held_subvol' && unheldKnown()) return '';
     // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
     if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
+    // … and a disk with another server's mark once its marker was read since and names none (taken over here at Mr. Restori, round 4 N5):
+    // the head never advises a take-over after the take-over (its row says the same; an agent before 2.99.6 lists no `other`: said as before)
+    if (now && w.code === 'target_other_server' && w.params && extraTargets().some((t) => t.id === w.params.id && t.other === null)) return '';
     const p = {};
     Object.entries(w.params && typeof w.params === 'object' ? w.params : {}).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
     if (p.why !== undefined) p.why = partnerWhyShort(p.why);      // engine 2.46 partner_missed: the reason in the office's words
@@ -2211,7 +2214,15 @@ function filesItem(w) {
   if (code === 'target_full' || code === 'target_yanked') code += '_files';
   else if (code === 'target_files_held' && p.why === 'writer') code += '_writer';
   else if (code === 'target_files_no_room' && !p.need) code += '_unknown';
-  else if (code === 'target_files_suspect' && !(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
+  else if (code === 'target_files_suspect') {
+    // review K6: what the run saw missing is back by now (the disk's row says so): said as the row says it, never «more than half is missing» beside it
+    const t = extraTargets().find((x) => x.id === raw.id);
+    const u = t && t.files ? filesUnits(t.files).find((x) => x.dir === raw.unit) : null;
+    // round 4 (K6 again): the row judges every open loss against the newest state (backupTargetLoss()) - the head says what the row says,
+    // never «more than half» above «something is missing» for the same unit
+    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.half ? '' : '_part';
+    else if (!(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
+  }
   if (p.why) p.why = filesWhy(p.why, p.value);
   ['free', 'size', 'need'].forEach((k) => { if (/^\d+$/.test(p[k] || '')) p[k] = fmt.size(Number(p[k])); });
   return { code, p };
@@ -2236,7 +2247,7 @@ function filesItems(r) {
 }
 const FILES_IN_BUBBLE = 2;
 // what costs data first: missing at the source, not readable there, then what got no new state, then what can wait
-const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
+const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_suspect_back', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
   'target_files_no_room', 'target_files_no_room_unknown', 'target_full_files', 'target_yanked_files', 'target_files_hidden', 'target_files_undeleted', 'target_files_low', 'target_files_twin'];
 /** The last run's messages about unencrypted USB disks in that order - without a loss that was confirmed since */
 function filesSaid(r) {
@@ -2622,7 +2633,8 @@ async function chooseRun() {
 }
 
 /** An extra target a run started now copies to: no problem, a USB disk plugged in */
-const takesNow = (t) => t.ok !== false && !(t.kind === 'usb' && t.present === false);
+// review K7: a USB disk whose last reading found another server's mark takes nothing either (the engine leaves it out) - never «the copy … is made»
+const takesNow = (t) => t.ok !== false && !(t.kind === 'usb' && (t.present === false || typeof t.other === 'string'));
 /** Their names; files: only the USB disks of plain files - they need neither Kopia nor Docker (the engine's phase loop) */
 const takingNow = (files) => extraTargets().filter((t) => takesNow(t) && (!files || t.mode === 'files')).map((t) => t.name || t.id);
 
@@ -2653,6 +2665,12 @@ function abortNowText(s) {
  * That containers stand still is said only when one of the running ones would be stopped (2026-12-16: a server without any).
  */
 function runHint(m, kopia) {
+  const said = runHintBase(m, kopia);
+  if (m !== 'backup' && m !== 'nokopia') return said;
+  const marked = extraTargets().filter((t) => t.ok !== false && t.kind === 'usb' && t.present !== false && typeof t.other === 'string').map((t) => t.name || t.id);
+  return marked.length ? `${said} ${T('mode_hint.other_mark', { names: marked.join(', ') })}` : said;
+}
+function runHintBase(m, kopia) {
   if (m !== 'backup' && m !== 'nokopia') return T('mode_hint.' + m);
   const c = state.containers || {};
   const to = (state.partners || []).filter((p) => (p.units || []).length).map((p) => p.name);
@@ -8357,6 +8375,7 @@ function targetNowText(r) {
 function targetLastText(r) {
   if (!r.last) return T('targets.last_none');
   const when = fmt.relative(r.last.finished);
+  if (r.last.result === 'skipped') return T('targets.last_skipped', { when });        // review K9: a try that wrote nothing is no «last copy»
   return r.last.result === 'ok' ? T('targets.last', { when }) : T('targets.last_result', { when, result: T('result.' + r.last.result) });
 }
 function targetProblemText(r) {
@@ -8399,6 +8418,19 @@ function targetRowNode(r, opts = {}) {
     });
     main.appendChild(line);
   });
+  // review M1/W5: the last reading of its marker found another server's mark (a new USB stick here, or taken over), either mode: the user
+  // decides - at Mr. Restori, or by removing it. `other` kept until the marker is read again; an agent before it: the last step's why
+  const t = r.t || {};
+  const other = typeof t.other === 'string' || t.other === null ? t.other : (r.last && r.last.why === 'other_server' ? '' : null);
+  if (typeof other === 'string' && t.kind === 'usb') {
+    const line = el('div', 'row-meta bk-target-held');
+    // review K9: named as Mr. Restori names it; round 4 (W4): a server of this one's name (a new USB stick here) is never «another» that took it over
+    line.appendChild(el('span', '', other ? T(t.other_same === true ? 'targets.other_server_same' : 'targets.other_server_named', { server: other }) : T('targets.other_server')));
+    const a = el('a', 'btn small plain', T('targets.other_server_go'));
+    a.href = '#/restore/usb';
+    line.appendChild(a);
+    main.appendChild(line);
+  }
   if (f) filesRowLines(r, f, !!opts.setup).forEach((n) => main.appendChild(n));
   if (f && opts.setup) filesRowSetup(r, f).forEach((n) => main.appendChild(n));
   row.appendChild(main);
