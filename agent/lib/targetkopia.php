@@ -563,7 +563,7 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
                 throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
             }
             try {
-                targetMarkerWrite($id, $mount, $st['repo'], $ctx);
+                targetMarkerWrite($id, $mount, $st['repo'], $ctx, null, null, $name);
             } catch (Throwable $e) {
                 // the disk did not take the write (full, read-only after an error, pulled): targets.ini back as it was
                 is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again

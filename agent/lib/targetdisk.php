@@ -80,6 +80,20 @@ function targetPartition(string $fsUuid, array $ctx = []): ?string
     return is_string($dev) ? $dev : null;
 }
 
+/**
+ * Is a target's disk mounted read-only by the office right now (a reader's mount: Mr. Restori's look, a restore)? What both desks
+ * say as «being read - don't unplug» (review M3, K2): the mount itself, never whose lock is seen - through /mnt/user a reader's flock
+ * may not show in /proc/locks at all. /proc/mounts only, no look at the disk.
+ */
+function targetReadMounted(string $id, array $ctx = []): bool
+{
+    if (!preg_match(TARGET_ID_RE, $id)) {
+        return false;
+    }
+    $mount = targetMountPoint($id, $ctx);
+    return targetMountSource($mount, $ctx) !== null && targetMountIsReadOnly($mount, $ctx);
+}
+
 /** What is mounted at a path (/proc/mounts' last word on it), null when nothing */
 function targetMountSource(string $mount, array $ctx = []): ?string
 {
@@ -231,7 +245,7 @@ function targetFolderEmpty(string $mount, string $dir): bool
  *
  * `heir_of` (files mode): the ids of servers this one replaced - their states on the disk are this server's too (the engine's FL_IDS).
  *
- * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string, disk_id: ?string, token: ?string, heir_of: list<string>}|null
+ * @return array{v: int, id: string, mode: string, server_id: string, server_name: string, created: string, repo: ?string, folder: ?string, disk_id: ?string, token: ?string, closed: ?string, target_name: string, heir_of: list<string>}|null
  */
 function targetMarkerRead(string $mount): ?array
 {
@@ -266,6 +280,9 @@ function targetMarkerHere(string $mount): ?array
         fn ($v) => is_string($v) && preg_match('/^[0-9a-f]{16}$/D', $v))));
     return ['v' => 1, 'id' => $j['id'], 'mode' => $j['mode'], 'server_id' => $j['server_id'], 'server_name' => $text($j['server_name'] ?? null),
             'created' => $text($j['created'] ?? null), 'repo' => $repo, 'folder' => $folder, 'disk_id' => $hex($j['disk_id'] ?? null), 'token' => $hex($j['token'] ?? null),
+            // engine 2.99.6: `closed` the token of the session that ended cleanly (its last sync went through and it said so on the disk);
+            // the office 2.0.0: `target_name` what the server that wrote it last called the target (review K3) - both only shown, read with a default
+            'closed' => $hex($j['closed'] ?? null), 'target_name' => $text($j['target_name'] ?? null),
             'heir_of' => array_slice($heirs, -16)];            // the last ones: whoever was replaced last
 }
 
@@ -291,7 +308,7 @@ function targetFolderName(string $server): string
  *
  * @param list<string>|null $heirs
  */
-function targetMarkerWrite(string $id, string $mount, ?string $repo = null, array $ctx = [], ?string $folder = null, ?array $heirs = null): array
+function targetMarkerWrite(string $id, string $mount, ?string $repo = null, array $ctx = [], ?string $folder = null, ?array $heirs = null, ?string $name = null): array
 {
     $sid = targetServerId($ctx);
     if ($sid === null) {
@@ -309,12 +326,20 @@ function targetMarkerWrite(string $id, string $mount, ?string $repo = null, arra
     if ($repo !== null && preg_match('/^[0-9a-f]{16,128}$/D', $repo)) {
         $m['repo'] = $repo;
     }
+    // what this server calls the target: another server that finds the disk can say «here it was called …» (review K3)
+    $name ??= $old !== null && $old['id'] === $id ? $old['target_name'] : '';
+    if ($name !== '' && strlen($name) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $name)) {
+        $m['target_name'] = $name;
+    }
     if ($folder !== null) {
         $m['folder'] = $folder;
         $same = $old !== null && $old['id'] === $id && $old['disk_id'] !== null;
         $m['disk_id'] = $same ? $old['disk_id'] : bin2hex(random_bytes(8));
         if ($same && $old['token'] !== null) {
             $m['token'] = $old['token'];
+            if ($old['closed'] === $old['token']) {
+                $m['closed'] = $old['closed'];            // its last session ended cleanly: still so (review K4)
+            }
         }
         $heirs = array_values(array_diff(array_filter($heirs ?? ($same ? $old['heir_of'] : []), fn ($v) => is_string($v) && preg_match('/^[0-9a-f]{16}$/D', $v)), [$sid]));
         if ($heirs) {
@@ -631,9 +656,11 @@ const TARGET_MARKER_WORDS = ['mine', 'other_server', 'wrong_disk', 'no_marker'];
  * The last real reading of a target's marker (state/target-<id>/marker.json, review M1 F4/F5): by the engine's step that read it, or by
  * a reader here - Mr. Restori's look, his «Take over as this server's». A step that never got to the marker (not plugged in, busy)
  * leaves it as it is. `whose` (TARGET_MARKER_WORDS), `server_id` this server's id at that moment, `name` the server the marker names
- * ('' none), `time`. null: none yet, or not in exactly this shape.
+ * ('' none), `time`; `adopted` when this server took the disk over (Mr. Restori: «Take over…», review M2) - kept by every later
+ * reading that finds it this server's, so that the engine's next step knows why another server's token is on it. null: none yet,
+ * or not in exactly this shape.
  *
- * @return array{whose: string, server_id: string, name: string, time: int}|null
+ * @return array{whose: string, server_id: string, name: string, time: int, adopted: ?int}|null
  */
 function targetMarkerWord(string $id, array $ctx = []): ?array
 {
@@ -649,11 +676,14 @@ function targetMarkerWord(string $id, array $ctx = []): ?array
     }
     $name = $j['name'] ?? '';
     return ['whose' => $j['whose'], 'server_id' => $j['server_id'], 'name' => is_string($name) && strlen($name) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $name) ? $name : '',
-            'time' => max(0, $j['time'])];
+            'time' => max(0, $j['time']), 'adopted' => is_int($j['adopted'] ?? null) && $j['adopted'] > 0 ? $j['adopted'] : null];
 }
 
-/** A reading of a target's marker here, noted (targetMarkerWord()). false: not noted (no server id, no folder for it) */
-function targetMarkerWordWrite(string $id, string $whose, string $name, array $ctx = []): bool
+/**
+ * A reading of a target's marker here, noted (targetMarkerWord()). $adopted: this server took it over just now (its time); else a
+ * take-over noted before stays while the disk is this server's. false: not noted (no server id, no folder for it)
+ */
+function targetMarkerWordWrite(string $id, string $whose, string $name, array $ctx = [], ?int $adopted = null): bool
 {
     $sid = targetServerId($ctx);
     if ($sid === null || !preg_match(TARGET_ID_RE, $id) || !in_array($whose, TARGET_MARKER_WORDS, true)) {
@@ -664,8 +694,11 @@ function targetMarkerWordWrite(string $id, string $whose, string $name, array $c
         return false;
     }
     $name = strlen($name) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $name) ? $name : '';
+    $was = targetMarkerWord($id, $ctx);
+    $adopted ??= $whose === 'mine' && $was !== null && $was['whose'] === 'mine' ? $was['adopted'] : null;
     try {
-        writeAtomic("$dir/marker.json", jsonEncode(['v' => 1, 'id' => $id, 'whose' => $whose, 'server_id' => $sid, 'name' => $name, 'time' => time()]), 0600, 0, 0);
+        writeAtomic("$dir/marker.json", jsonEncode(['v' => 1, 'id' => $id, 'whose' => $whose, 'server_id' => $sid, 'name' => $name, 'time' => time()]
+            + ($adopted !== null ? ['adopted' => $adopted] : [])), 0600, 0, 0);
     } catch (Throwable) {
         return false;
     }

@@ -761,8 +761,10 @@ function rsfListShort(?array $list): ?array
         $open += count(array_filter($u['states'], fn ($s) => $s['suspect']));
         $t = (int) ($u['states'][0]['time'] ?? 0);
         $newest = max($newest, $t);
-        if ($u['states'] && $u['current'] !== false && ($oldest === null || $t < $oldest['time'])) {
-            $oldest = ['unit' => $u['dir'], 'time' => $t];
+        // review K5: how far back the disk goes - the oldest state of any unit on it (the states of the servers this one replaced with them)
+        $first = (int) (end($u['states'])['time'] ?? 0);
+        if ($u['states'] && !$u['place'] && ($oldest === null || $first < $oldest['time'])) {
+            $oldest = ['unit' => $u['dir'], 'time' => $first];
         }
     }
     return ['time' => $list['time'] ?: null, 'source' => $list['source'], 'units' => count($list['units']), 'kinds' => $kinds, 'states' => $states, 'newest' => $newest ?: null, 'oldest' => $oldest,
@@ -787,7 +789,7 @@ function rsfRows(): array
         $rows[] = ['key' => $key, 'id' => $k['tid'], 'name' => $k['name'], 'kind' => 'usb', 'mode' => 'files', 'own' => !$k['ro'], 'ok' => true, 'present' => $present,
                    'asleep' => $present && rsfAsleep((string) $k['usb'], $ctx), 'server' => $c['server_name'] ?? null, 'connected' => $c['connected'] ?? null,
                    'last' => $k['ro'] ? null : rstLastCopy((string) $k['tid'], $ctx), 'newest' => null, 'label' => $c['label'] ?? 'USO-' . substr((string) $k['tid'], 0, 4),
-                   'fs_uuid' => $k['usb'], 'reading' => rstReading($key), 'list' => rsfListShort(rsfList($k)), 'other' => rsfOther($k)];
+                   'fs_uuid' => $k['usb'], 'reading' => targetReadMounted((string) $k['tid'], $ctx), 'list' => rsfListShort(rsfList($k)), 'other' => rsfOther($k)];
     }
     return $rows;
 }
@@ -1681,8 +1683,10 @@ function rsfAdopt(array $r): array
             throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
         }
         try {
-            targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs);
-            targetMarkerWordWrite($id, 'mine', '', $ctx);       // both desks: this server's from now on, also before the next look or run (review F5)
+            targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs, $name);
+            // both desks: this server's from now on, also before the next look or run (review F5); taken over now - the engine's next step
+            // finds another server's token on it and knows why (review M2)
+            targetMarkerWordWrite($id, 'mine', '', $ctx, time());
         } catch (Throwable $e) {
             if (!$own) {
                 is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
@@ -1699,8 +1703,9 @@ function rsfAdopt(array $r): array
         }
         targetBusyFree($lock);
     }
-    if ($own) {
-        // what his page knows of the disk: looked at anew (read-only) - his last look still says «another server's»
+    {
+        // what his page knows of the disk: looked at anew (read-only) - his last look still says «another server's», and a disk taken over
+        // from another server is known at once, its states listed (review K1: never an empty «States…» right after the take-over)
         try {
             rsfLook($id, true);
         } catch (Throwable $e) {

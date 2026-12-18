@@ -162,6 +162,7 @@ desk('restore', [
         rsSnapReadTick();       // snapshot mounts a killed job left: taken down (once a minute, a look at a RAM folder)
         rsSnapReadRelease();    // a look's mounts never kept between rounds
         rstIdleTick();          // a backup target kept open for the next click: let go once nobody asked for RST_KEEP seconds
+        rstPlugTick();          // a USB disk of his plugged in or out, mounted or let go: his state looked at anew (review K8)
     },
     'checks'  => fn (): array => array_merge(drillChecks(), rsStaleChecks()),
     'metrics' => fn (): array => drillMetrics(),
