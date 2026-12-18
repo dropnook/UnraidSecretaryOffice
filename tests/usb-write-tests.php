@@ -969,6 +969,56 @@ function testUsbWriteCutDeletes(): void
     $w->close('usb write: first copy');
 }
 
+/**
+ * Review F4/W3: what a step's reading of the marker said is noted (state/target-<id>/marker.json, the desks go by it) and stays until
+ * the marker is read again - a night without the disk, or with a disk that does not answer, leaves it. A disk refused by its marker
+ * after the mount is said with a code of its own; nothing was written to it, so it is not synced - a dying disk is not waited for.
+ */
+function testUsbWriteMarkerWord(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: marker word - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('mword');
+    $w->src('mkdir a; for i in $(seq 1 5); do echo "a $i" >a/$i; done');
+    $n1 = $w->night();
+    $word = fn (): array => array_intersect_key($w->json('marker.json'), ['whose' => 1, 'server_id' => 1, 'name' => 1]);
+    same('usb write marker word: a night that read the marker - noted: this server\'s, under its id', ['ok', ['whose' => 'mine', 'server_id' => $w->server(), 'name' => '']], [$n1['result'], $word()], $w->log);
+    $before = $w->sums();
+    $m = (array) json_decode(trim($w->disk('cat ' . TARGET_MARKER)), true);
+    $put = fn (?array $x) => $w->disk($x === null ? 'rm -f ' . TARGET_MARKER : 'printf %s ' . shellQuote((string) json_encode($x)) . ' >' . TARGET_MARKER);
+    $w->src('echo b >a/b');
+    $got = [];
+    foreach (['wrong_disk' => ['folder' => 'Other'] + $m, 'no_marker' => null, 'other_server' => ['server_id' => str_repeat('e', 16), 'server_name' => 'NewBox'] + $m] as $why => $x) {
+        $put($x);
+        $n = $w->night();
+        $got[$why] = [$n['why'], $w->json('result.json')['why'] ?? null, array_values(array_intersect($n['codes'], ['target_wrong_disk', 'target_no_marker', 'target_other_server'])), $word()['whose'] ?? null, $word()['name'] ?? null];
+    }
+    same('usb write marker word: refused by its marker after the mount - each said with its own code, the reading noted (the server\'s name with it)',
+        ['wrong_disk' => ['wrong_disk', 'wrong_disk', ['target_wrong_disk'], 'wrong_disk', ''], 'no_marker' => ['no_marker', 'no_marker', ['target_no_marker'], 'no_marker', ''],
+         'other_server' => ['other_server', 'other_server', ['target_other_server'], 'other_server', 'NewBox']], $got, $w->log);
+    // not plugged in: nothing read, the word stays
+    unlink("{$w->t}/by-uuid/aaaa-0001");
+    $w->night();
+    $w->plug();
+    $absent = $word();
+    // the disk mounts, then its marker does not answer and every sync of its filesystem hangs (a dying disk): said at once, never waited for
+    $pre = 'target_marker_check() { TGT_MARK_SEEN=""; TGT_MARK_NAME=""; TGT_OK[$1]="mount"; err "Target: its disk does not answer (stand-in)"; return 1; }; '
+        . 'sync() { if [[ "$1" == -f && -n "${3:-}" && "$FL_DOING" == sync ]]; then exec sleep 300; fi; command sync "$@"; }';
+    $t0 = hrtime(true);
+    $n = $w->night($pre, ['UB_TGT_STILL' => 15]);
+    $took = (int) ((hrtime(true) - $t0) / 1e9);
+    same('usb write marker word: a night without the disk, and one whose disk did not answer, leave the word; the silent disk said with its code, not synced, not waited for',
+        [['whose' => 'other_server', 'server_id' => $w->server(), 'name' => 'NewBox'], 'mount', true, true, ['whose' => 'other_server', 'server_id' => $w->server(), 'name' => 'NewBox']],
+        [$absent, $n['why'], in_array('target_disk_silent', $n['codes'], true), $took < 12, $word()], "took $took s; " . $w->log);
+    $w->same('usb write marker word: nothing written while refused', $before);
+    $put($m);
+    $n = $w->night();
+    same('usb write marker word: its own marker again - written, noted as this server\'s', ['ok', 'mine'], [$n['result'], $word()['whose'] ?? null], $w->log);
+    $w->close('usb write marker word');
+}
+
 /** Each step stalled, or refused by the disk: the run goes on, nothing half becomes a state, the next night is right */
 function testUsbWriteRefused(): void
 {

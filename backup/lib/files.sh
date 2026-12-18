@@ -1001,7 +1001,9 @@ files_session_open() {
 # it once), or of what nobody heard because the sync was ended: it gets our word for it, |lost
 files_let_go() {
     local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" sync_ok="" un="$FL_UNCLEAN" d had="$FL_GIVE"
-    if [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$FL_GIVE" ]] && ! array_stopping; then
+    if [[ -n "${TGT_DISK[$id|refused]:-}" ]]; then
+        :                                         # refused by its marker: nothing of this run went there, nothing to sync - a dying disk is not waited for (review W3)
+    elif [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$FL_GIVE" ]] && ! array_stopping; then
         files_sync && sync_ok=1
     elif [[ "$FL_GIVE" == "full" && -n "${TGT_DISK[$id|mounted]:-}" ]] && ! array_stopping; then
         if files_write sync -f -- "$FL_MP"; then sync_ok=1; elif [[ "$FL_GIVE" == "full" ]]; then files_gone || FL_GIVE="sync"; fi
