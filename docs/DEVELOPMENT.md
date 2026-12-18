@@ -2342,8 +2342,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     **The end of a run, noted beside its states** (`<folder>/.uso-ended.json {v: 1, runs: [{run, server_id}]}`, 2.99.6 round 5, `files_ended_note`): a session
     whose last sync went through notes its run there - whatever else on the disk is still in doubt, and whichever server reads it next; runs with no state left
     go out of it. It **never stands in for comparing**: a disk opened without notes of its newest states (another server's, or after a take-over) has them
-    compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt whose end is noted
-    (by the server every state of that run names) go into `trusted` - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`). Up to
+    compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt only for want of notes whose end is
+    noted (by the server every state of that run names) go into `trusted` (a run this server's own notes hold in doubt stays so) - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`). Up to
     round 4 the marker's `closed` said it for the whole disk and was taken off by every session that wrote - after a take-over the next server saw the
     end of the one before only while nothing else was in doubt. `closed` is only taken off now (with the new token); a marker that can't be renewed no
     longer refuses a run or a delete.

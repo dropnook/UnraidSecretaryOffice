@@ -989,8 +989,9 @@ files_session_open() {
     local tok old="[]" both ended
     # a disk these notes don't know: the newest state of each unit in doubt, and its unfinished copy - also when the run that wrote it
     # noted its clean end beside its states (another server's states, a disk taken over): compared all the same, and the states before it
-    # kept for it (round 4: that note never stands in for either). Of the runs in doubt, those noted so are trusted: never called «in doubt»
-    # (round 5). A note counts for a run only while every state of that run on the disk is of the server it names
+    # kept for it (round 4: that note never stands in for either). Of the runs in doubt only for want of notes, those noted so are trusted:
+    # never called «in doubt» (round 5) - a run this server's own notes hold in doubt stays so, whatever the disk says. A note counts for a run
+    # only while every state of that run on the disk is of the server it names
     ended="$(jq -sc 'first | if type == "object" and .v == 1 and (.runs | type) == "array" then [.runs[] | objects | select((.run | type) == "string" and (.server_id | type) == "string")] else [] end' \
         "$FL_TMP/ended" 2>/dev/null)"
     [[ -n "$ended" ]] || ended='[]'
@@ -1001,7 +1002,7 @@ files_session_open() {
          | ([.[].states[] | {run, server_id}]) as $st
          | [$ended[] | . as $e | select([$st[] | select(.run == $e.run)] | length > 0 and all(.server_id == $e.server_id)) | .run] as $noted
          | ((if $no then $newest + $neu else [] end) + $old | unique | here) as $u
-         | ([$tr[] | . as $r | select(any($old[]; . == $r))] + [$u[] | . as $r | select(any($noted[]; . == $r))] | unique | here) as $t
+         | ([$tr[] | . as $r | select(any($old[]; . == $r))] + (if $no then $newest - $old - $neu | map(. as $r | select(any($noted[]; . == $r))) else [] end) | unique | here) as $t
          | "\($u | tojson)\n\($t | tojson)"' "$FL_TMP/units.json")" || return 1
     # two lines: a run's name may hold a blank (a record another tool wrote, review K3 of round 5)
     { read -r FL_UNCLEAN; read -r FL_TRUSTED; } <<<"$both"
@@ -3489,12 +3490,12 @@ target_files_phase() {
 # of another name in its folder (files_names). <states>: how many the user was shown and said yes to; not that many on the disk: nothing is
 # deleted (why `states`), and states.json says how many there are
 FG_WHY=""; FG_N=0; FG_LEFT=0; FG_BEFORE=0; FG_AFTER=0
-_fl_tidy() { # <server's folder> <unit> [<1: the folder too>] - nothing left in it: the empty folders go (rmdir only; a folder that holds nothing
-             # else but its note of clean ends, files_ended_note, takes it along)
+_fl_tidy() { # <server's folder> <unit> [<1: the folder too>] - nothing left in it: the empty folders go (rmdir only; a folder forgotten
+             # altogether takes its note of clean ends along, files_ended_note: it speaks only of the states deleted)
     [[ -d "$1/$2/.uso" && ! -L "$1/$2/.uso" ]] && { rm -f -- "$1/$2/.uso/neu.json" "$1/$2/.uso/neu.json.tmp"; rmdir -- "$1/$2/.uso" 2>/dev/null; }
     rmdir -- "$1/$2" 2>/dev/null; [[ "$2" != */* ]] || rmdir -- "$1/${2%%/*}" 2>/dev/null
     if [[ -n "${3:-}" ]]; then
-        [[ -L "$1/$UB_FILES_ENDED" || -n "$(find "$1" -mindepth 1 -maxdepth 1 ! -name "$UB_FILES_ENDED" -print -quit 2>/dev/null)" ]] || rm -f -- "$1/$UB_FILES_ENDED"
+        [[ -L "$1/$UB_FILES_ENDED" ]] || rm -f -- "$1/$UB_FILES_ENDED"
         rmdir -- "$1" 2>/dev/null
     fi
     sync -- "${1%/*}"
