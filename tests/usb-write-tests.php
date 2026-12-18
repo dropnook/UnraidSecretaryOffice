@@ -4144,3 +4144,44 @@ function testUsbWriteClosedWord(): void
         [[$k6['result'], $k7['result']], str_contains($k6['out'] . $k7['out'], 'could not be noted'), $w->json('session.json')['unclean'] ?? null], $k6['out'] . $w->log);
     $w->close('usb write: the disk\'s word of its clean end');
 }
+
+/**
+ * Round 6 (review 5 K2, K3): the note of the runs that ended cleanly (<folder>/.uso-ended.json) only says what is said of a state. «Delete states»
+ * of ONE unit in another server's folder never takes that folder's note along (only forgetting the whole folder does); a note that can't be read
+ * (a read error right there: `head` fails for it - the stand-in) never refuses the disk: taken as none, said in the log, written anew at the end.
+ */
+function testUsbWriteEndedNote(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write ended note: not run here ($no)", true);
+        return;
+    }
+    $two = "[share \"Fotos\"]\nmode = kopia\n[share \"Alt\"]\nmode = kopia\n";
+    $w = new UsbWrite('endednote', 400, ['keep' => '60 0 0'], $two);
+    foreach (['Fotos', 'Alt'] as $x) {
+        $w->src('for i in 1 2 3; do head -c 5000 /dev/urandom >$i; done', "maple/$x");
+    }
+    $all = 'Fotos|maple|single Alt|maple|single';
+    $n1 = $w->night('', [], $all);
+    $w->disk('cp -a Test Alt-Server; for f in Alt-Server/Shares/*/.uso/2*.json; do jq -c \'.server_id = "00112233445566ff"\' $f >t && mv t $f; done');
+    $n2 = $w->night('', [], $all);
+    $has = fn (): array => [trim($w->disk('test -f Alt-Server/.uso-ended.json && echo note')), trim($w->disk('ls Alt-Server/Shares 2>/dev/null | tr "\n" " "'))];
+    $before = $has();
+    $f1 = $w->night('', ['MODE' => 'forget', 'UNIT' => 'Shares/Alt', 'FOLDER' => 'Alt-Server'], $all);
+    $after1 = $has();
+    $f2 = $w->night('', ['MODE' => 'forget', 'UNIT' => '', 'FOLDER' => 'Alt-Server'], $all);
+    same('ended note (round 6, review 5 K2): one unit of another server\'s folder forgotten - its note and the other unit stay; the whole folder forgotten - the note goes with it',
+        [['ok', 'ok'], ['note', 'Alt Fotos '], 1, ['note', 'Fotos '], 1, false],
+        [[$n1['result'], $n2['result']], $before, preg_match('/forget rc=0 why= n=1 /', $f1['out']), $after1, preg_match('/forget rc=0 why= n=1 /', $f2['out']),
+         trim($w->disk('test -f Alt-Server/.uso-ended.json && echo note')) === 'note'], $f1['out'] . $f2['out'] . $w->log);
+
+    // K3: this server's note can't be read (a read error on that file alone) - the run goes on, says so once, and notes its own clean end anew
+    $w->src('echo x >x', 'maple/Fotos');
+    $n3 = $w->night('head() { case "$*" in *.uso-ended.json*) echo "head: error reading: Input/output error" >&2; return 1;; esac; command head "$@"; }', [], $all);
+    $runs = array_column(json_decode($w->disk('cat Test/.uso-ended.json'), true)['runs'] ?? [], 'run');
+    same('ended note (round 6, review 5 K3): its note not to be read - the disk is not refused, the run is ok, the log says it was taken as none, this run noted anew',
+        ['ok', true, false, true],
+        [$n3['result'], str_contains($n3['out'], 'could not be read - taken as none'), str_contains($n3['out'], "what is on its disk can't be read"),
+         in_array($n3['run'], $runs, true)], $n3['out'] . $w->log);
+    $w->gone();
+}

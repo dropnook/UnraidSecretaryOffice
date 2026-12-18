@@ -3217,8 +3217,12 @@ _fl_facts() {
     head -c 4096 -- "$1/$UB_TGT_MARKER" >"$3" || return 1
     : >"$4"
     if [[ -n "${5:-}" ]]; then         # the runs that ended cleanly (files_ended_note): a plain file of its own or nothing
-        : >"$5"
-        [[ -f "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2" ]] && { head -c 262144 -- "$1/$2/$UB_FILES_ENDED" >"$5" || return 1; }
+        : >"$5"; rm -f -- "$5.unread"
+        # not to be read (a bad sector right there): no note - it only says what is said of a state, never a reason to refuse the disk
+        # (round 6, review 5 K3); the next clean end writes it anew
+        if [[ -f "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2" ]] && ! head -c 262144 -- "$1/$2/$UB_FILES_ENDED" >"$5"; then
+            : >"$5"; : >"$5.unread"
+        fi
     fi
     for d in "$1"/*/; do
         d="${d%/}"; b="${d##*/}"
@@ -3373,6 +3377,10 @@ files_open() {
     fi
     FL_SERVER="$(target_server_id)" || { TGT_OK[$id]="no_server_id"; err "Target '$name': this server's id can't be told - nothing goes there"; return 1; }
     if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others" "$FL_TMP/ended"; then files_open_failed; return 1; fi
+    if [[ -e "$FL_TMP/ended.unread" ]]; then
+        rm -f -- "$FL_TMP/ended.unread"
+        log "  (the note of the runs that ended cleanly ($UB_FILES_ENDED) could not be read - taken as none: what was in doubt for want of notes stays so)"
+    fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"
     [[ -n "$FL_IDS" ]] || FL_IDS="[\"$FL_SERVER\"]"
     files_confirm_read; files_seen_look
@@ -3501,7 +3509,7 @@ _fl_tidy() { # <server's folder> <unit> [<1: the folder too>] - nothing left in 
     sync -- "${1%/*}"
 }
 target_forget() {
-    local id="$1" unit="$2" folder="${3:-}" want="${4:-}" dir st now=""
+    local id="$1" unit="$2" folder="${3:-}" want="${4:-}" dir st now="" whole=""
     local ids; local -a dirs=()
     FG_WHY=""; FG_N=0; FG_LEFT=0; FL_FORGET=1
     [[ -z "$folder" || "$folder" =~ $UB_TGT_FOLDER_RE ]] || { FG_WHY="folder"; return 1; }
@@ -3522,6 +3530,7 @@ target_forget() {
     if [[ -z "$folder" ]]; then while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || now=1; done <<<"$(files_configured)"; fi
     if [[ -n "$now" ]] && ! jq -e --arg u "$unit" --arg names "$(files_names)" "$UB_FILES_FORMER"'any(.[]; .dir == $u and former($names) != null)' "$FL_TMP/units.json" >/dev/null; then FG_WHY="still_backed_up"; return 1; fi
     FG_BEFORE="$FL_AVAIL"
+    [[ -n "$unit" ]] || whole="$folder"
     mapfile -t dirs < <(jq -r --arg u "$unit" '.[] | select($u == "" or .dir == $u) | .dir' "$FL_TMP/units.json")
     (( ${#dirs[@]} )) || { FG_WHY="unknown"; return 1; }
     if [[ -n "$want" && "$(jq -r --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | .states | length] | add // 0' "$FL_TMP/units.json")" != "$want" ]]; then
@@ -3535,7 +3544,8 @@ target_forget() {
         done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .states | reverse[].state' "$FL_TMP/units.json")"
         [[ -n "$FL_GIVE" || "$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .neu != null' "$FL_TMP/units.json")" != "true" ]] || files_neu_drop "$dir"
         while IFS= read -r st; do [[ -z "$st" || -n "$FL_GIVE" ]] || files_rm "$dir" "$st"; done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .weg[]' "$FL_TMP/units.json")"
-        [[ -n "$FL_GIVE" ]] || { files_there && files_write _fl_tidy "$FL_ROOT" "$dir" "$folder"; }
+        # the folder itself (and its note of clean ends) only when the whole folder is forgotten, never for one unit of it (round 6, review 5 K2)
+        [[ -n "$FL_GIVE" ]] || { files_there && files_write _fl_tidy "$FL_ROOT" "$dir" "$whole"; }
     done
     [[ -n "$FL_GIVE" ]] || files_sync
     if [[ -z "$FL_GIVE" ]] && files_look && files_free; then
