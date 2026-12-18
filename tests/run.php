@@ -83255,7 +83255,7 @@ function testScenarioPoolFull(): void
         file_put_contents("$mnt.full", $answer);
         file_put_contents("$mnt.ssh", '');
         [$e, $out] = run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", "SSH_RC=$rc", '/bin/bash', OFFICE_DIR . '/tools/scenarios/run.sh', 'tower', '--only', 'x'], 60);
-        return [$e, trim($out), count(file("$mnt.ssh")), is_dir("$tmp/home/Claude")];
+        return [$e, trim($out), count(file("$mnt.ssh")), is_dir("$tmp/home/Claude_USO")];
     };
     same('run.sh: a pool above 70 % - not started, said which and how full, nothing else asked or made', [2, 'run: not started: on tower more than 70 % of a pool is used (big 83 %, cache 71 %) - make room first (what base.sh set aside: base.sh --prune --dry)', 2, false], $start("big 83\ncache 71\n"));
     same('run.sh: … no answer - not started either', [4, 'run: tower: could not ask how full its pools are', 2, false], $start('', '255'));
