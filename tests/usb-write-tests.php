@@ -1901,8 +1901,9 @@ function testUsbWriteTimes(): void
     $w->src('touch a/1');
     $w->disk("cd Test/Shares/Fotos/{$n2['state']}/a; touch -r 9 {$w->t}/ref/t; dd if=/dev/zero of=9 bs=4096 count=3 conv=notrunc 2>/dev/null; touch -r {$w->t}/ref/t 9");
     unlink($f);
+    $w->disk('jq -c "del(.closed)" ' . TARGET_MARKER . ' >m && mv -f m ' . TARGET_MARKER);   // its end not said on the disk (an engine before 2.99.6)
     $r = $w->night();
-    same('usb write: no word of the session before on the server - the same', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    same('usb write: no word of the session before on the server, nor of its end on the disk - the same', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
 
     // the clock: nights with a wrong date are in the order they were made
     $s = $w->sums();
@@ -3755,7 +3756,7 @@ function testUsbWriteOldest(): void
     same('usb write: ... one share copied, the other failed - no new «last copy», the oldest is Zwei of the night before, the run not whole, and the log says so', [
         'warnings', $d1['last_copy'] ?? -1, $t1, 'Shares/Zwei', false, $t1, 'Shares/Zwei', true, true],
         [$n2['result'], $d2['last_copy'] ?? null, $d2['oldest_copy'] ?? null, $d2['oldest_unit'] ?? null, $r2['whole'] ?? null, $r2['oldest_copy'] ?? null, $r2['oldest_unit'] ?? null,
-         str_contains($n2['out'], 'the oldest copy on it: Shares/Zwei of '), str_contains($n2['out'], 'stays at its last whole one')], $w->log);
+         str_contains($n2['out'], 'copied longest ago: Shares/Zwei, its newest state of '), str_contains($n2['out'], 'stays at its last whole one')], $w->log);
     $n3 = $w->night('', [], $two);
     $t3 = $w->record('Shares/Zwei', $n3['state'])['source_time'] ?? -1;
     $d3 = $w->json('disk.json');
@@ -3931,3 +3932,59 @@ function testUsbWriteLeftShareFull(): void
     same('usb write: ... it got files, the disk full from the start: no longer «left out» - it has no copy on the disk, so it is the oldest', ['full', [[], 'Shares/Leer']], [$c['why'], $j()], $w->log);
     $w->close('usb write: a share left out as empty, carried over only while it is');
 }
+
+/**
+ * Review M2, K4: a disk taken over at Mr. Restori (state/target-<id>/marker.json `adopted`) that another server wrote on since this one
+ * last did - its token on the disk is no copy's: never «a copy of another disk»; and a session that ended well says so on the disk itself
+ * (the marker's `closed` = its token), so that whoever opens it next without notes of its own - another server, a disk taken over - does
+ * not take the newest states for doubtful. Not said when its end was not reached.
+ */
+function testUsbWriteTakenOver(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a disk taken over - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('taken');
+    $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
+    $put = fn (array $x) => $w->disk('printf %s ' . shellQuote((string) json_encode($x)) . ' >' . TARGET_MARKER);
+    $dir = "{$w->t}/data/state/target-" . UsbWrite::ID;
+    $w->src('mkdir a; for i in 1 2 3; do echo "a $i" >a/$i; done');
+    $n1 = $w->night();
+    $m1 = $marker();
+    same('usb write taken over (review K4): a session that ended well says so on the disk - its marker\'s `closed` is its token', ['ok', true],
+        [$n1['result'], preg_match('/^[0-9a-f]{16}$/D', $m1['closed'] ?? '') === 1 && ($m1['closed'] ?? '') === ($m1['token'] ?? '-')], $w->log);
+
+    // another server wrote on it (a new token, its clean end said); then this server took it over at Mr. Restori - after its notes
+    $other = str_repeat('5', 16);
+    $put(['token' => $other, 'closed' => $other] + $m1);
+    touch("$dir/session.json", time() - 100);
+    $adopted = time() - 50;
+    file_put_contents("$dir/marker.json", json_encode(['v' => 1, 'id' => UsbWrite::ID, 'whose' => 'mine', 'server_id' => $w->server(), 'name' => '', 'time' => $adopted, 'adopted' => $adopted]));
+    $w->src('echo b >a/b');
+    $n2 = $w->night();
+    $m2 = $marker();
+    same('usb write taken over (review M2, K4): never called a copy of another disk - said as taken over; its last session ended cleanly by its own word: nothing compared for that; '
+        . 'the take-over kept in the note', ['ok', false, true, true, false, '', true, $adopted],
+        [$n2['result'], in_array('target_files_twin', $n2['codes'], true), str_contains($n2['out'], 'it was taken over here'), str_contains($n2['out'], 'ended cleanly, by its own word'),
+         str_contains($n2['out'], 'did not end cleanly'), $w->diff("Shares/Fotos/{$n2['state']}", 'maple/Fotos'), ($m2['closed'] ?? '') === ($m2['token'] ?? '-'), $w->json('marker.json')['adopted'] ?? null], $w->log);
+
+    // another server again, its end not said (it was cut off) - and no take-over since this server's notes: the old word, the old doubt
+    $put(['token' => $other] + array_diff_key($m2, ['closed' => 1]));
+    $w->src('echo c >a/c');
+    $n3 = $w->night();
+    same('usb write taken over: a token not this server\'s and no take-over since its notes - a copy of another disk or notes set back, as before; '
+        . 'its end not said: its newest states compared', ['ok', true, false, true, ''],
+        [$n3['result'], in_array('target_files_twin', $n3['codes'], true), str_contains($n3['out'], 'it was taken over here'), str_contains($n3['out'], 'did not end cleanly'),
+         $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')], $w->log);
+
+    // a session cut off before its end (killed in its copy): its token on the disk, its end never said
+    $w->src('echo d >a/d');
+    $n4 = $w->night('rsync() { kill -9 "$ENGINE"; sleep 2; return 1; }');
+    sleep(3);
+    $m4 = $marker();
+    same('usb write taken over (review K4): a session cut off - its end never said on the disk', [false, true],
+        [($m4['closed'] ?? '') === ($m4['token'] ?? '-'), preg_match('/^[0-9a-f]{16}$/D', $m4['token'] ?? '') === 1], $n4['out'] . $w->log);
+    $w->close('usb write: a disk taken over');
+}
+
