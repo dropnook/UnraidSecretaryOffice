@@ -2291,12 +2291,19 @@ function filesTargetLine(x, line, act) {
     l && l.unfinished ? chip(T('uf.unfinished'), 'warn', T('uf.unfinished_hint')) : null,
     x.present === false ? chip(T('tg.unplugged'), 'warn', T('uf.plug_hint')) : x.asleep ? chip(T('uf.asleep'), 'quiet', T('uf.asleep_hint')) : null,
     x.reading ? chip(T('tg.reading'), 'warn', T('tg.reading_hint')) : null,
+    // review M1: this server's own disk, its mark naming another server (a new USB stick here, or taken over): read read-only, the user decides
+    otherMark(x) ? chip(T('uf.other'), 'warn', otherHint(x)) : null,
   ], [
     act(T('uf.states'), 'small', () => filesStatesDialog(x.key)),
+    otherMark(x) && x.other ? act(T('uf.adopt_own'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.other, own: true }), x.present !== false) : null,
     x.own ? null : act(T('uf.adopt'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server }), x.present !== false),
     x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x, 'uf.disconnect_text')),
   ], 'tg:' + x.key);
 }
+
+/** This server's own disk of plain files whose mark names another server (agent: rsfOther(); '': the engine said so, not read here yet) */
+const otherMark = (x) => !!x && x.own && typeof x.other === 'string';
+const otherHint = (x) => (x.other ? T('uf.other_hint', { name: x.other }) : T('uf.other_hint_unnamed'));
 
 /** A unit's folder on the disk in words: «Share Fotos», «App nextcloud», «VM Windows 11», «Flash» */
 function usbUnitLabel(dir) {
@@ -2326,6 +2333,15 @@ async function filesStatesDialog(key, how = {}) {
       if (l && l.time) head.append(T(l.source === 'run' ? 'uf.known_run' : 'uf.known_look', { when: date(l.time) }), ' ');
       if (j.present !== false) { const b = read(!!j.asleep); b.disabled = !Office.agent.running; head.appendChild(b); }
       body.appendChild(head);
+      if (otherMark(j)) {
+        const warn = el('p', 'callout warn', otherHint(j) + ' ');
+        const b = !j.other ? null : button(T('uf.adopt_own'), 'small plain', () => { d.close(); filesAdoptDialog({ fs_uuid: j.fs_uuid, label: (row && (row.label || row.name)) || j.name, server_name: j.other, own: true }); });
+        if (b) {
+          b.disabled = !Office.agent.running || j.present === false;
+          warn.appendChild(b);
+        }
+        body.appendChild(warn);
+      }
     } else {
       const b = read(j.error && j.error.key === 'restore_files_asleep');
       b.disabled = !Office.agent.running;
@@ -2454,11 +2470,12 @@ function filesConnectDialog(f) {
  */
 function filesAdoptDialog(f) {
   const body = el('div');
-  body.appendChild(el('p', '', T('uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
+  body.appendChild(el('p', '', T(f.own ? 'uf.adopt_own_text' : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
   body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
-  let how = '';
+  let how = f.own ? 'replace' : '';
   const ways = el('div', 'field rs-way');
-  ['replace', 'beside'].forEach((m) => {
+  (f.own ? [] : ['replace', 'beside']).forEach((m) => {
     const l = el('label', 'check');
     const r = el('input');
     r.type = 'radio';
@@ -2469,7 +2486,7 @@ function filesAdoptDialog(f) {
     l.append(r, text);
     ways.appendChild(l);
   });
-  body.appendChild(ways);
+  if (!f.own) body.appendChild(ways);
   const lab = el('label', 'rs-ok');
   const ok = el('input');
   ok.type = 'checkbox';

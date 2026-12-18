@@ -44,6 +44,8 @@ const RSF_STATES_MAX = 400;          // states listed of one unit
 const RSF_LOOK_ALL   = 60000;        // entries listed on a disk for one look, at most
 const RSF_WALK_MAX   = 200000;       // entries walked to measure a folder of a state
 const RSF_WALK_SECONDS = 8.0;
+const RSF_FIT_TEMPLATES = '/^my-[A-Za-z0-9_.-]+\.xml$/D';                   // an app's templates in its package
+const RSF_FIT_COMPOSE   = '/^[A-Za-z0-9_.-]+(\.ya?ml)$|^\.env$/D';         // a stack's compose files in its package
 
 // ===================================================================== which disks
 
@@ -211,12 +213,22 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
         throw new Problem('restore_files_unsafe', $name);
     }
     $marker = targetMarkerRead($mount);
-    if ($marker === null || $marker['id'] !== $id || $marker['mode'] !== 'files' || $marker['folder'] !== $k['folder']
-        || !is_string($k['server_id']) || $marker['server_id'] !== $k['server_id']) {
+    $same = $marker !== null && $marker['id'] === $id && $marker['mode'] === 'files' && $marker['folder'] === $k['folder'] && is_string($k['server_id']);
+    // review M1: this server's own target (targets.ini), its marker naming another server - this server got a new USB stick (its id
+    // is the flash's GUID), or another server took the disk over: which, only the user knows. Read as that server's disk, read-only
+    // (the states of the servers its marker names), never written, never taken over by itself (rsfAdopt(): the user's word)
+    $other = $same && !$k['ro'] && $marker['server_id'] !== $k['server_id'];
+    if (!$same || ($marker['server_id'] !== $k['server_id'] && !$other)) {
         logLine("Mr. Restori: target $id - the marker on its disk is not the recorded one (id, mode, folder or server) - not read");
         throw new Problem('restore_files_marker', $name);
     }
-    $GLOBALS['rs']['files_heirs'][$id] = $marker['heir_of'];          // the servers its server replaced: their states are its own (rsfServers())
+    if ($other) {
+        logLine("Mr. Restori: target $id - its marker names another server ('" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?')
+            . "') - read as that server's disk, read-only; nothing is written to it until it is taken over");
+    }
+    // the servers its server replaced: their states are its own (rsfServers()) - for another server's marker that server's too
+    $GLOBALS['rs']['files_heirs'][$id] = $other ? array_merge([$marker['server_id']], $marker['heir_of']) : $marker['heir_of'];
+    $GLOBALS['rs']['files_other'][$id] = $other ? $marker['server_name'] : null;
     $ok = targetApart($mount, function () use ($mount, $k): bool {
         $root = "$mount/{$k['folder']}";
         clearstatcache();
@@ -593,15 +605,7 @@ function rsfListUnits(mixed $units): array
  */
 function rsfList(array $k): ?array
 {
-    $read = function (string $file) use ($k): ?array {
-        clearstatcache(true, $file);
-        if (is_link($file) || !is_file($file) || (int) @filesize($file) > RSF_LIST_MAX) {
-            return null;
-        }
-        $j = json_decode((string) @file_get_contents($file, false, null, 0, RSF_LIST_MAX), true, 16);
-        return is_array($j) && ($j['v'] ?? null) === 1 && ($j['id'] ?? null) === $k['tid'] && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], (string) $k['usb']) === 0
-            && ($j['folder'] ?? null) === $k['folder'] ? $j : null;
-    };
+    $read = fn (string $file): ?array => rsfListRead($k, $file);
     $shape = fn (array $j, string $source): array => ['time' => rsfWhole($j['time'] ?? null) ? (int) $j['time'] : 0, 'source' => $source,
         'size' => rsfWhole($j['size'] ?? null) ? (int) $j['size'] : null, 'free' => rsfWhole($j['free'] ?? null) ? (int) $j['free'] : null,
         'odd' => rsfWhole($j['odd'] ?? null) ? (int) $j['odd'] : 0, 'cut' => ($j['cut'] ?? null) === true, 'units' => rsfListUnits($j['units'] ?? null)];
@@ -614,6 +618,49 @@ function rsfList(array $k): ?array
     $run = $read(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-{$k['tid']}/states.json");
     $run = $run === null ? null : $shape($run, 'run');
     return $run !== null && ($look === null || $run['time'] >= $look['time']) ? rsfDoubt($k, $run, null) : ($look === null ? null : rsfDoubt($k, $look, $run));
+}
+
+/** A list of states (the engine's states.json or his own look) of exactly this disk and folder - as it is in the file, or null */
+function rsfListRead(array $k, string $file): ?array
+{
+    clearstatcache(true, $file);
+    if (is_link($file) || !is_file($file) || (int) @filesize($file) > RSF_LIST_MAX) {
+        return null;
+    }
+    $j = json_decode((string) @file_get_contents($file, false, null, 0, RSF_LIST_MAX), true, 16);
+    return is_array($j) && ($j['v'] ?? null) === 1 && ($j['id'] ?? null) === $k['tid'] && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], (string) $k['usb']) === 0
+        && ($j['folder'] ?? null) === $k['folder'] ? $j : null;
+}
+
+/**
+ * Review M1: the disk of this server's own target carries another server's marker - that server's name ('' when not known), or
+ * null: not that anybody saw. What was seen last counts: his own look at the disk (rsfLook(): `other`), or the engine's last step
+ * there (state/target-<id>/result.json, `why` other_server). No look at the disk. A disk connected for restore: null.
+ */
+function rsfOther(array $k): ?string
+{
+    if ($k['ro']) {
+        return null;
+    }
+    $look = rsfListRead($k, rsfListFile((string) $k['target']));
+    $look = $look !== null && ($look['server_id'] ?? null) === $k['server_id'] ? $look : null;          // a look under this server's id now
+    $named = is_string($look['other'] ?? null) && strlen($look['other']) <= 200 && !preg_match('/[\x00-\x1f\x7f]/', $look['other']) ? $look['other'] : null;
+    $file = ($GLOBALS['rs']['target_ctx']['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-{$k['tid']}/result.json";
+    clearstatcache(true, $file);
+    $res = is_link($file) ? null : readJson($file);
+    $res = is_array($res) && ($res['v'] ?? null) === 1 && ($res['id'] ?? null) === $k['tid'] ? $res : null;
+    $ran = $res === null ? 0 : (rsfWhole($res['finished'] ?? null) && $res['finished'] > 0 ? (int) $res['finished'] : (int) @filemtime($file));
+    // the engine's later word counts where it read the marker: «another server's», or a copy made there; a step that never got to the
+    // marker (not plugged in, busy, …) says nothing of it
+    if ($res !== null && $ran > (int) ($look['time'] ?? 0)) {
+        if (($res['why'] ?? null) === 'other_server') {
+            return $named ?? '';
+        }
+        if (($res['why'] ?? null) === null && in_array($res['result'] ?? null, ['ok', 'warnings'], true)) {
+            return null;
+        }
+    }
+    return $look === null ? null : $named;
 }
 
 /**
@@ -674,7 +721,9 @@ function rsfLook(string $key, bool $wake = false): array
     if ($scan === null) {
         throw new Problem('restore_files_silent', ['name' => (string) $k['name']]);
     }
-    $list = ['v' => 1, 'id' => $k['tid'], 'fs_uuid' => $k['usb'], 'folder' => $k['folder'], 'server_id' => $k['server_id'], 'time' => time()] + $scan;
+    // `other`: this server's own target whose marker named another server at this look (that server's name) - rsfOther()
+    $list = ['v' => 1, 'id' => $k['tid'], 'fs_uuid' => $k['usb'], 'folder' => $k['folder'], 'server_id' => $k['server_id'], 'time' => time(),
+             'other' => $k['ro'] ? null : ($GLOBALS['rs']['files_other'][$k['tid']] ?? null)] + $scan;
     rsPrivateDir(rsData());
     writeAtomic(rsfListFile($key), jsonEncode($list), 0600, 0, 0);
     logLine("Mr. Restori: target {$k['tid']} - its disk read: " . count($scan['units']) . ' unit(s), ' . array_sum(array_map(fn ($u) => count($u['states']), $scan['units']))
@@ -727,7 +776,7 @@ function rsfRows(): array
         $rows[] = ['key' => $key, 'id' => $k['tid'], 'name' => $k['name'], 'kind' => 'usb', 'mode' => 'files', 'own' => !$k['ro'], 'ok' => true, 'present' => $present,
                    'asleep' => $present && rsfAsleep((string) $k['usb'], $ctx), 'server' => $c['server_name'] ?? null, 'connected' => $c['connected'] ?? null,
                    'last' => $k['ro'] ? null : rstLastCopy((string) $k['tid'], $ctx), 'newest' => null, 'label' => $c['label'] ?? 'USO-' . substr((string) $k['tid'], 0, 4),
-                   'fs_uuid' => $k['usb'], 'reading' => rstReading($key), 'list' => rsfListShort(rsfList($k))];
+                   'fs_uuid' => $k['usb'], 'reading' => rstReading($key), 'list' => rsfListShort(rsfList($k)), 'other' => rsfOther($k)];
     }
     return $rows;
 }
@@ -748,6 +797,7 @@ function rsfStates(array $r): array
     }
     $present = targetPartition((string) $k['usb'], $ctx) !== null;
     return ['ok' => true, 'target' => $key, 'name' => $k['name'], 'own' => !$k['ro'], 'present' => $present, 'asleep' => $present && rsfAsleep((string) $k['usb'], $ctx),
+            'other' => rsfOther($k), 'fs_uuid' => $k['usb'],
             'list' => $list === null ? null : ['units' => array_slice($list['units'], 0, 500), 'more' => max(0, count($list['units']) - 500)] + $list];
 }
 
@@ -1136,6 +1186,13 @@ function rsfUnitsNote(array &$plan, array $usb, array $below, string $user, arra
         return;                                             // an app's or VM's own unit holds its folders whole
     }
     $share = substr((string) $usb['unit'], strlen('Shares/'));
+    // review M3: a share's state holds what the backup's rules let through - folders left out by a rule, new ones nobody decided on yet
+    // are not in it (unlike a local snapshot). What of them is here today goes aside with the folder it lies in: said, with that place
+    if ($asides) {
+        $paths = rsNamesSome(array_map(fn ($to) => rsNameShown((string) $to), array_values(array_unique(array_map('strval', $asides)))));
+        $plan['notes'][] = ['key' => 'note.usb_rules_aside', 'warn' => true, 'params' => ['n' => count(array_unique($asides)), 'paths' => $paths]];
+        $plan['after'][] = ['key' => 'after.usb_rules_aside', 'params' => ['n' => count(array_unique($asides)), 'paths' => $paths]];
+    }
     $parts = [];
     foreach (rsfList($k)['units'] ?? [] as $u) {
         foreach (in_array($u['kind'], ['app', 'vm'], true) ? $u['parts'] : [] as $p) {
@@ -1526,22 +1583,32 @@ function rsfAdopt(array $r): array
     $me = targetServerId($ctx) ?? throw new Problem('target_no_server_id');
     $targets = backupReadTargets($file);
     $have = $targets[$id] ?? null;
-    if ($have !== null) {
+    $own = $have !== null;
+    if ($own) {
         if (!$have['ok'] || strcasecmp((string) ($have['fs_uuid'] ?? ''), $uuid) !== 0) {
             throw new Problem('target_adopt_id_taken');
         }
-        throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
-    }
-    if (count($targets) >= BACKUP_TARGETS_MAX) {
-        throw new Problem('target_adopt_too_many', ['n' => BACKUP_TARGETS_MAX]);
-    }
-    foreach ($targets as $t) {
-        if (strcasecmp((string) ($t['fs_uuid'] ?? ''), $uuid) === 0) {
-            throw new Problem('target_adopt_id_taken');            // the disk is another target's here already
+        // review M1: this server's own target whose marker names another server (a new USB stick here, or another server took it over -
+        // the user's answer): taken (back) only as this server's, the server named its heir - its folder goes on, its states are this
+        // server's, targets.ini stays as it is. Its marker must name the very folder targets.ini records
+        if ($disk['whose'] !== 'other_server' || ($have['mode'] ?? '') !== 'files' || $marker['folder'] !== (string) ($have['folder'] ?? '')) {
+            throw new Problem($disk['whose'] === 'other_server' ? 'restore_files_taken' : 'restore_target_own', ['name' => $disk['label'], 'server' => (string) $marker['server_name'] ?: '?']);
+        }
+        if ($how !== 'replace') {
+            throw new Problem('restore_files_own_beside', ['name' => (string) $have['name']]);
+        }
+    } else {
+        if (count($targets) >= BACKUP_TARGETS_MAX) {
+            throw new Problem('target_adopt_too_many', ['n' => BACKUP_TARGETS_MAX]);
+        }
+        foreach ($targets as $t) {
+            if (strcasecmp((string) ($t['fs_uuid'] ?? ''), $uuid) === 0) {
+                throw new Problem('target_adopt_id_taken');            // the disk is another target's here already
+            }
         }
     }
-    $name = trim(optText($r, 'name')) ?: 'USB ' . $disk['label'];
-    if (!preg_match('/^[^\x00-\x1f\x7f]{1,60}$/uD', $name) || preg_match('/\s[;#]|^\s|\s$|"/', $name)) {
+    $name = $own ? (string) $have['name'] : (trim(optText($r, 'name')) ?: 'USB ' . $disk['label']);
+    if (!$own && (!preg_match('/^[^\x00-\x1f\x7f]{1,60}$/uD', $name) || preg_match('/\s[;#]|^\s|\s$|"/', $name))) {
         throw new Problem('target_adopt_name');
     }
     if (backupLockHolder() !== null) {
@@ -1589,23 +1656,36 @@ function rsfAdopt(array $r): array
         $ini = $file ?? backupTargetsFile();
         clearstatcache(true, $ini);
         $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
-        if (!backupTargetSet($id, ['kind' => 'usb', 'mode' => 'files', 'name' => $name, 'fs_uuid' => $uuid, 'folder' => $folder, 'created' => date('Y-m-d\TH:i')], $file)) {
+        if (!$own && !backupTargetSet($id, ['kind' => 'usb', 'mode' => 'files', 'name' => $name, 'fs_uuid' => $uuid, 'folder' => $folder, 'created' => date('Y-m-d\TH:i')], $file)) {
             throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
         }
         try {
             targetMarkerWrite($id, $mount, null, $ctx, $folder, $heirs);
         } catch (Throwable $e) {
-            is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
+            if (!$own) {
+                is_string($before) ? writeAtomic($ini, $before, 0600) : @unlink($ini);      // made by this very call: gone again
+            }
             logLine("Mr. Restori: target $id - the marker could not be rewritten (" . ($e instanceof Problem ? $e->key : $e->getMessage()) . ') - targets.ini put back, nothing taken over');
             throw $e instanceof Problem ? $e : new Problem('target_adopt_marker');
         }
         logLine("Mr. Restori: target $id (plain files) - taken over from '" . ($marker['server_name'] !== '' ? $marker['server_name'] : '?') . "' as "
-            . ($how === 'replace' ? "its replacement - the folder $folder goes on, its states are this server's" : "another server - a folder of its own, $folder, beside $old (never touched)"));
+            . ($how === 'replace' ? "its replacement - the folder $folder goes on, its states are this server's" : "another server - a folder of its own, $folder, beside $old (never touched)")
+            . ($own ? ' (this server\'s own target, its marker named that server)' : ''));
     } finally {
         if ($mounted) {
             targetUnmount($id, $ctx);
         }
         targetBusyFree($lock);
+    }
+    if ($own) {
+        // what his page knows of the disk: looked at anew (read-only) - his last look still says «another server's»
+        try {
+            rsfLook($id, true);
+        } catch (Throwable $e) {
+            logLine("Mr. Restori: target $id - its disk read again after the take-over: " . ($e instanceof Problem ? $e->key : $e->getMessage()));
+        } finally {
+            rsfReleaseAll();
+        }
     }
     if (isset(rsfConnections()[$id])) {
         rsfChange(function (array &$c) use ($id): void {
@@ -1728,12 +1808,22 @@ function rsfPlanStart(array $r, string $stamp): array
                'within' => "$user/" . BACKUP_OFFICE_SHARE, 'foreign' => true]];
     // 2. its folders, each into its own place where nothing is
     $dests = [];
+    $guard = rsGuardPaths();
     foreach ($copy as $part) {
         [$share] = explode('/', $part, 2);
         $to = "$user/$part";
         $row = ['part' => $part, 'to' => $to, 'here' => 'comes', 'bytes' => $read['parts'][$part]['bytes'] ?? null];
         if (!rsCleanPath($to)) {
             throw new Problem('unknown_target', ['target' => $to]);
+        }
+        // review M2: the record names the folders - another server's word. Never at, in or above the office's own folders (its data folder,
+        // the engine's: rsGuardPaths(), as every planner of his), nor anywhere in the office's share (the backup place, the restore folder):
+        // what lay there would be read as the office's own later. A VM's disks lie in these folders: they are held back with them
+        $office = rsGuardHit($to, $guard) ?? rsGuardHit("/mnt/user/$part", $guard) ?? ($share === BACKUP_OFFICE_SHARE ? '/mnt/user/' . BACKUP_OFFICE_SHARE : null);
+        if ($office !== null) {
+            $plan['blockers'][] = ['key' => 'restore_files_start_office', 'params' => ['path' => "/mnt/user/$part", 'office' => $office, 'name' => $pf]];
+            $plan['options']['parts'][] = ['here' => 'taken'] + $row;
+            continue;
         }
         if (!($read['parts'][$part]['dir'] ?? false)) {
             $plan['blockers'][] = ['key' => 'restore_files_state', 'params' => ['unit' => $dir, 'state' => $state]];
@@ -1762,7 +1852,7 @@ function rsfPlanStart(array $r, string $stamp): array
     }
     // 3./4. what it is set up from
     $start = ['do' => 'files_start', 'kind' => $kind, 'name' => $name, 'to' => $folder, 'libvirt' => rspLibvirt(), 'templates' => rspTemplates()];
-    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states) : rsfStartAppPlan($plan, $start, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
+    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states, $ctx) : rsfStartAppPlan($plan, $start, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
     $steps[] = $start;
     $plan['steps'] = $steps;
     $plan['target']['one'] = ['kind' => $kind, 'name' => $name, 'to' => $dests[0] ?? $folder];
@@ -1892,7 +1982,7 @@ function rsfDiskRel(string $path): ?string
  * each disk named, the definition only when every disk comes (or is an ISO drive), its XML passes rspXmlForeign() with the
  * new paths and no VM of its name is here (that one: refused). $states: the VMs here (rsVmStates(), the service is on).
  */
-function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, array $parts, string $user, array $states): void
+function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, array $parts, string $user, array $states, array $ctx = []): void
 {
     $name = (string) $start['name'];
     $xml = $read['package']['xml'];
@@ -1913,10 +2003,10 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
         $isMissed = $rel !== null && array_filter(array_keys($missed), fn ($mp) => $mp === $rel || ($missed[$mp] && under($rel, (string) $mp)));
         $row = ['device' => $d['device'], 'from' => $d['path'], 'to' => null, 'here' => 'comes'];
         if ($d['device'] === 'cdrom' || $d['path'] === '') {
-            clearstatcache(true, $d['path']);
-            $row['here'] = $d['path'] === '' ? 'empty' : (file_exists($d['path']) ? 'iso' : 'iso_missing');
-            if ($row['here'] === 'iso_missing') {
-                $plan['notes'][] = ['key' => 'note.usb_start_iso', 'params' => ['name' => $name, 'path' => $d['path']], 'warn' => true];
+            $here = $d['path'] === '' ? null : rsfIsoHere($d['path'], $ctx);
+            $row['here'] = $d['path'] === '' ? 'empty' : ($here === null ? 'iso_unchecked' : ($here ? 'iso' : 'iso_missing'));
+            if ($row['here'] === 'iso_missing' || $row['here'] === 'iso_unchecked') {
+                $plan['notes'][] = ['key' => $row['here'] === 'iso_missing' ? 'note.usb_start_iso' : 'note.usb_start_iso_unchecked', 'params' => ['name' => $name, 'path' => $d['path']], 'warn' => true];
             }
         } elseif ($in === null || !($read['files'][$rel] ?? false)) {
             $row['here'] = 'not';
@@ -1970,6 +2060,35 @@ function rsfStartVmPlan(array &$plan, array &$start, array $read, array $rec, ar
     $start += ['define' => $why === null, 'define_why' => $why[0] ?? null, 'define_disk' => $why[1] ?? '', 'map' => $map, 'sizes' => $sizes];
     $plan['after'][] = $why === null ? ['key' => 'after.usb_start_vm', 'params' => ['name' => $name]]
         : ['key' => 'after.usb_start_vm_by_hand', 'params' => ['name' => $name, 'path' => $pkgShown]];
+}
+
+/**
+ * Review K1: is the ISO a VM's XML names (another server's word) here? Looked at only as a clean path below /mnt/<share or disk or
+ * pool>/ of this server - never a URL (a stream wrapper would reach out), never anywhere else on the server - and only when no
+ * disk it may lie on sleeps (a share's: all its disks and pools). null: not looked at («not checked»).
+ */
+function rsfIsoHere(string $path, array $ctx): ?bool
+{
+    if (!rsCleanPath($path) || !preg_match('#^/mnt/([A-Za-z0-9._-]+)/([^/]+)/.#D', $path, $m) || in_array($m[1], ['disks', 'remotes', 'addons', 'rootshare', 'user0'], true)) {
+        return null;
+    }
+    $asleep = (array) ($ctx['asleep'] ?? []);
+    $ctx += ['fs' => [], 'settings' => [], 'cfg' => []];
+    $shares = $m[1] === 'user' ? rspSharesHere() : null;
+    if (is_array($shares) && !isset($shares[$m[2]])) {
+        return false;                   // a share this server doesn't have (Unraid's list): not here, without a look
+    }
+    $bases = $m[1] === 'user' ? rsShareBases($m[2], $ctx) : [$m[1]];
+    if ($bases === []) {
+        return null;                    // a share whose parts aren't known here: through /mnt/user it could touch every disk
+    }
+    foreach ($bases as $base) {
+        if (baseAsleep((string) $base, $asleep)) {
+            return null;
+        }
+    }
+    clearstatcache(true, $path);
+    return file_exists($path);
 }
 
 /**
@@ -2228,10 +2347,16 @@ function rsfDoStart(array &$j, int $i): array
         return ['state' => 'ok', 'undo' => $undo, 'note' => 'start_vm', 'params' => array_diff_key($r, ['state' => 1])];
     }
     [$poolHere, $shareHere, $onPool] = rsfHere();
+    $compose = is_dir("$dir/compose") && !is_link("$dir/compose");
+    // review K3: a template or compose file over the limit is never fitted in part (read only up to it, the rest would be lost): before
+    // anything is fitted or put in place, refused and said - the package keeps every file as it came
+    $big = rsfFitTooBig($dir, RSF_FIT_TEMPLATES) ?? ($compose ? rsfFitTooBig("$dir/compose", RSF_FIT_COMPOSE) : null);
+    if ($big !== null) {
+        return rsFail('usb_start_too_big', ['path' => $big, 'name' => $name]);
+    }
     $fit = rsfFitTemplates($dir, $poolHere, $shareHere, $onPool);
     // a stack's compose files: a pool that is here without the share fitted first (rspStartStack() then fits a pool that isn't here)
-    $fitC = is_dir("$dir/compose") && !is_link("$dir/compose") ? rsfFitFiles("$dir/compose", '/^[A-Za-z0-9_.-]+(\.ya?ml)$|^\.env$/D',
-        fn (string $t): array => rsfFitPool($t, $poolHere, $shareHere, $onPool)) : ['mapped' => [], 'missing' => []];
+    $fitC = $compose ? rsfFitFiles("$dir/compose", RSF_FIT_COMPOSE, fn (string $t): array => rsfFitPool($t, $poolHere, $shareHere, $onPool)) : ['mapped' => [], 'missing' => []];
     if ($fit === null || $fitC === null) {
         return rsFail('copy_failed', ['path' => $dir]);
     }
@@ -2259,7 +2384,19 @@ function rsfDoStart(array &$j, int $i): array
  */
 function rsfFitTemplates(string $dir, callable $poolHere, callable $shareHere, ?callable $onPool = null): ?array
 {
-    return rsfFitFiles($dir, '/^my-[A-Za-z0-9_.-]+\.xml$/D', fn (string $t): array => rsfFitText($t, $poolHere, $shareHere, $onPool));
+    return rsfFitFiles($dir, RSF_FIT_TEMPLATES, fn (string $t): array => rsfFitText($t, $poolHere, $shareHere, $onPool));
+}
+
+/** The first file of $dir whose name matches $re and that is bigger than a file is ever fitted (RSF_RECORD_MAX) - its path, or null */
+function rsfFitTooBig(string $dir, string $re): ?string
+{
+    foreach (glob("$dir/{,.}*", GLOB_BRACE) ?: [] as $f) {
+        clearstatcache(true, $f);
+        if (preg_match($re, basename($f)) && is_file($f) && !is_link($f) && (int) @filesize($f) > RSF_RECORD_MAX) {
+            return $f;
+        }
+    }
+    return null;
 }
 
 /**
@@ -2278,7 +2415,10 @@ function rsfFitFiles(string $dir, string $re, callable $fit): ?array
         if (!preg_match($re, $b) || !is_file($f) || is_link($f)) {
             continue;
         }
-        $text = (string) @file_get_contents($f, false, null, 0, RSF_RECORD_MAX);
+        $text = @file_get_contents($f, false, null, 0, RSF_RECORD_MAX + 1);
+        if (!is_string($text) || strlen($text) > RSF_RECORD_MAX) {
+            return null;                                  // never fitted in part (review K3: rsfFitTooBig() said it before)
+        }
         [$out, $mp, $ms] = $fit($text);
         array_push($mapped, ...$mp);
         array_push($missing, ...$ms);

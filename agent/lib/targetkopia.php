@@ -153,16 +153,23 @@ function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx 
         is_resource($lock) && flock($lock, LOCK_SH | LOCK_NB);    // a refused upgrade may have let the shared hold go: taken again
         return null;
     }
+    $mount = null;
     try {
-        if (!targetUnmount($id, $ctx)) {
-            return null;                                       // busy (only detached): not his to read now
+        if (targetUnmount($id, $ctx)) {                        // else busy (only detached): not his to read now
+            logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
+            $mount = targetMount($id, $fsUuid, true, $ctx);
+            $mount = targetMountIsReadOnly($mount, $ctx) ? $mount : null;
         }
-        logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
-        $mount = targetMount($id, $fsUuid, true, $ctx);
-        return targetMountIsReadOnly($mount, $ctx) ? $mount : null;
     } finally {
-        flock($lock, LOCK_SH | LOCK_NB);
+        // review K6: flock(2) turns a hold over in two steps - between them the engine may take it alone. Then this reader holds
+        // nothing: never read as if it did (busy)
+        $back = flock($lock, LOCK_SH | LOCK_NB);
     }
+    if (!$back) {
+        logLine("Target $id: the shared hold could not be taken back after the remount (someone took the disk) - not read");
+        return null;
+    }
+    return $mount;
 }
 
 /**

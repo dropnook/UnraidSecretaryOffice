@@ -8399,6 +8399,15 @@ function targetRowNode(r, opts = {}) {
     });
     main.appendChild(line);
   });
+  // review M1: its last step found another server's mark on the disk (a new USB stick here, or taken over): the user decides - at Mr. Restori, or by removing it
+  if (r.last && r.last.why === 'other_server' && r.t && r.t.mode === 'files') {
+    const line = el('div', 'row-meta bk-target-held');
+    line.appendChild(el('span', '', T('targets.other_server')));
+    const a = el('a', 'btn small plain', T('targets.other_server_go'));
+    a.href = '#/restore/usb';
+    line.appendChild(a);
+    main.appendChild(line);
+  }
   if (f) filesRowLines(r, f, !!opts.setup).forEach((n) => main.appendChild(n));
   if (f && opts.setup) filesRowSetup(r, f).forEach((n) => main.appendChild(n));
   row.appendChild(main);
