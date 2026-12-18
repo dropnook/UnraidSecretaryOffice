@@ -1014,7 +1014,7 @@ files_session_open() {
         [[ -z "$FL_GIVE" ]] || return 2
         # a full disk: once more with the room of the reserve (it is made again after the retention)
         if _fl_reserve_is "$FL_MP/$UB_FILES_RESERVE" && files_write _fl_reserve_use "$FL_MP/$UB_FILES_RESERVE" && files_write _fl_put "$FL_TMP/marker.new" "$FL_MP/$UB_TGT_MARKER"; then
-            log "  (the disk is full to the last block - the reserve kept for deleting was used to renew its marker)"
+            log "  (the disk is full to the last block - the reserve kept for deleting is used: its marker renewed in that room, the rest of it left for deleting)"
         else
             [[ -z "$FL_GIVE" ]] || return 2
             rm -f "$FL_TMP/marker.new"                  # a .tmp it left on the disk goes with the next write (_fl_put)
