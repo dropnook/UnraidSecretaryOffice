@@ -292,6 +292,14 @@ function testSnapshotLanes(): void
         [$newestOn('bootpool/boot', $ctx['settings'] + ['flash' => ['mode' => ['snapshot']]]), $newestOn('tank/elsewhere', $ctx['settings']),
          $newestOn('bootpool', ['share|photos' => ['mode' => ['off']], 'flash' => ['mode' => ['snapshot']]]),
          $newestOn('bootpool', ['share|photos' => ['mode' => ['off']], 'flash' => ['mode' => ['tar']]]), $newestOn('tank/films', $ctx['settings'])]);
+    $leftOn = function (string $ds, array $left) use ($z, $ctx): ?string {
+        $c = ['settings' => $ctx['settings'], 'newest' => ["zfs:$ds" => 300], 'left' => $left] + $ctx;
+        return snapshotLaneRefusal($z('uso-backup-20261210-0300', ['id' => "zfs:$ds@uso-backup-20261210-0300", 'pool' => explode('/', $ds)[0], 'ds' => $ds, 't' => 300]), 'delete', $c)['key'] ?? null;
+    };
+    same('refusals (1.99.16): his newest on a deleted share\'s dataset his last run leaves out (drift share_deleted_snapshots) is free; '
+        . 'another dataset, a child of it, or nothing reported: stays',
+        [null, 'engine_newest', 'engine_newest', 'engine_newest'],
+        [$leftOn('tank/gone', ['tank/gone']), $leftOn('tank/other', ['tank/gone']), $leftOn('tank/gone/child', ['tank/gone']), $leftOn('tank/gone', [])]);
     same('refusals: a VM\'s own dataset below a share he backs up — free when his settings switch that VM off, his otherwise; below a share switched off: free',
         [null, 'engine_newest', 'engine_newest', 'engine_newest', null],
         [$newestOn('cache/domains/Win11', $vms), $newestOn('cache/domains/Debian', $vms), $newestOn('cache/domains/Unlisted', $vms), $newestOn('cache/domains', $vms),

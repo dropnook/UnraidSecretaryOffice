@@ -29,7 +29,7 @@
 #
 # Then (not --dry): the Tower lock (tower-lock.sh: the Mac's lock and no other run on Tower, waited for at most --wait),
 # `USO_RUN_TAG=prerelease run.sh tower --only <the scenarios> --dev-sync` (its own tree and report folder on Tower,
-# reports in ~/Claude/UnraidSecretaryOffice-briefs/scenarios/<date>/tower-prerelease/), and its last lines.
+# reports in ~/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/<date>/tower-prerelease/), and its last lines.
 # With --host2 (release.sh: scen_host2 in its conf): which scenarios the second host can run is asked there - each
 # scenario's `needs` line through lib.sh's own needs() on that host, what run-local.sh would skip there stays on Tower
 # (test3, the plain server: only `needs any`/`docker`/… - `needs tower` means an apps server, Tower or test4). The ones it

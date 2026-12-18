@@ -18,7 +18,7 @@
 #      run-local.sh --one there. Exit 3 (dirty), a timeout or an error → base.sh before the next (not with --keep).
 #      Reboot halves (<name>-pre.sh, <name>-post.sh): pre, the reports copied here, the reboot (the runner's when pre left
 #      the VM up), then wait for ssh, the array Started and a fresh heartbeat; the tree and the reports back; post.
-#   4. The reports to ~/Claude/UnraidSecretaryOffice-briefs/scenarios/<date>/<host>[-<worktree>]/ (<name>.md, .result, .pending, .out,
+#   4. The reports to ~/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/<date>/<host>[-<worktree>]/ (<name>.md, .result, .pending, .out,
 #      run.info, base-*.log); Mac-side checks of <name>.pending (plan_changes: tools/scenarios/plan-changes.mjs on the
 #      copied plan, page_text / page_clean / page_value: page.mjs on the copied state files, page_truth (INV-TRUTH):
 #      truth.mjs on the copied look and its truth.json — with the page of the release
@@ -92,7 +92,7 @@ fi
 
 stamp=$(date +%Y%m%d-%H%M)
 OUT=$VMDIR/$stamp-$host${tag:+-$tag}
-local_dir=$HOME/Claude/UnraidSecretaryOffice-briefs/scenarios/$(date +%Y-%m-%d)/$host${tag:+-$tag}
+local_dir=$HOME/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/$(date +%Y-%m-%d)/$host${tag:+-$tag}
 # an earlier run of the day: its reports beside, as <host>-<HHMM> (the summary is this run's alone)
 if [[ -n $(ls -A "$local_dir" 2>/dev/null) ]]; then
     was=$(sed -n 's/^stamp=.* \([0-9][0-9]\):\([0-9][0-9]\)$/\1\2/p' "$local_dir/run.info" 2>/dev/null | head -1)

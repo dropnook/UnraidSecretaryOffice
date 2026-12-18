@@ -129,7 +129,7 @@ results of 2026-12-09 are in the briefs folder (`lab/real-lab-report.md`). Tower
 * **The weekly full run** (`nightly.sh` - the name stays; launchd `uso-scenarios-nightly.plist`, **Saturday 20:00** —
   written, installed only by the coordinator with the owner's OK; the install lines are in the plist): every scenario
   (171 in about 11 h on 2026-11-14, the reds' rerun about 1 h more), so once a week, not every night; origin/main in its own detached worktree
-  (`~/Claude/UnraidSecretaryOffice-worktrees/nightly`), `run.sh tower --all --dev-sync`, every red one once more (red,
+  (`~/Claude_USO/UnraidSecretaryOffice-worktrees/nightly`), `run.sh tower --all --dev-sync`, every red one once more (red,
   then green = **flaky**, listed apart), `scenarios/<date>/nightly.md` + `nightly.tsv` with the diff to the run before
   (new reds, fixed, flaky flips, new and gone scenarios). `--dry` says what it would do. By hand:
   `bash tools/scenarios/nightly.sh` (it writes into `scenarios/<date>/nightly.log`, not the terminal).
