@@ -4185,3 +4185,67 @@ function testUsbWriteEndedNote(): void
          in_array($n3['run'], $runs, true)], $n3['out'] . $w->log);
     $w->gone();
 }
+
+/**
+ * Round 6 (review 5, H3 - the code reviewer's proof as a test): the note of clean ends with two REAL server ids (the chain of round 5 keeps one id
+ * and only swaps the notes). A ends cleanly, B (another id, A its heir_of) writes and ends cleanly, A again (B its heir_of, its old notes): no state
+ * in doubt. Then a run of B cut off, noted for A (the wrong server): opened without notes, that state stays in doubt.
+ */
+function testUsbWriteTwoServers(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write two servers: not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('twoservers', 400, ['keep' => '60 0 0']);
+    $notes = "{$w->t}/data/state/target-" . UsbWrite::ID . '/session.json';
+    $marker = fn () => json_decode($w->disk('cat ' . TARGET_MARKER), true) ?: [];
+    $put = fn (array $x) => $w->disk('printf %s ' . shellQuote((string) json_encode($x)) . ' >' . TARGET_MARKER);
+    $ended = fn () => array_column(json_decode($w->disk('cat Test/.uso-ended.json'), true)['runs'] ?? [], 'server_id', 'run');
+    $doubt = fn () => array_column($w->json('states.json')['units'][0]['states'] ?? [], 'doubt', 'state');
+    $var = fn (string $guid) => file_put_contents("{$w->t}/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"$guid\"\n");
+    $A = $w->server();
+    $B = substr(hash('sha256', 'uso-target:9999-5678-ABCD-0123456789AB'), 0, 16);
+    $w->src('for i in 1 2 3; do head -c 20000 /dev/urandom >f$i; done');
+    $a1 = $w->night();
+    $sa = (string) file_get_contents($notes);
+    // B takes it over as A's replacement
+    $var('9999-5678-abcd-0123456789AB');
+    $put(['server_id' => $B, 'heir_of' => [$A]] + $marker());
+    unlink($notes);
+    $w->src('echo b >fb');
+    $b1 = $w->night();
+    $db = $doubt();
+    $eb = $ended();
+    // A takes it back, with its old notes
+    $var('1234-5678-abcd-0123456789AB');
+    $put(['server_id' => $A, 'heir_of' => [$B]] + $marker());
+    file_put_contents($notes, $sa);
+    $w->src('echo a2 >fa2');
+    $a2 = $w->night();
+    $da = $doubt();
+    same('two servers (round 6, review 5 H3): A, B, A all ok; B says of [its own, A\'s] state: not in doubt; A of [its new, B\'s, its old]: not in doubt; the note after B names both servers, '
+        . 'after A all three runs; never «did not end cleanly»; each state carries its server\'s id',
+        [['ok', 'ok', 'ok'], [false, false], [false, false, false], [$a1['run'] => $A, $b1['run'] => $B], [$a1['run'] => $A, $b1['run'] => $B, $a2['run'] => $A], false, false, [$A, $B, $A]],
+        [[$a1['result'], $b1['result'], $a2['result']], [$db[$b1['state']] ?? null, $db[$a1['state']] ?? null], [$da[$a2['state']] ?? null, $da[$b1['state']] ?? null, $da[$a1['state']] ?? null],
+         $eb, $ended(), str_contains($b1['out'], 'did not end cleanly'), str_contains($a2['out'], 'did not end cleanly'),
+         array_map(fn ($s) => $w->record('Shares/Fotos', $s)['server_id'] ?? null, [$a1['state'], $b1['state'], $a2['state']])], $b1['out'] . $a2['out'] . $w->log);
+    // B again: cut off after a state; someone notes that run for server A (the wrong one); then A without notes (B its heir_of)
+    $var('9999-5678-abcd-0123456789AB');
+    $put(['server_id' => $B, 'heir_of' => [$A]] + $marker());
+    unlink($notes);
+    $w->src('echo b2 >fb2');
+    $b2 = $w->night('files_let_go() { boom kill; }');
+    sleep(3);
+    $w->disk('jq -c --arg r ' . shellQuote($b2['run']) . ' --arg s ' . shellQuote($A) . ' \'.runs += [{run: $r, server_id: $s}]\' Test/.uso-ended.json >e && mv -f e Test/.uso-ended.json');
+    $var('1234-5678-abcd-0123456789AB');
+    $put(['server_id' => $A, 'heir_of' => [$B]] + $marker());
+    unlink($notes);
+    $w->src('echo a3 >fa3');
+    $a3 = $w->night();
+    $d3 = $doubt();
+    same('two servers: a run of B cut off, noted for A (the wrong server) - opened without notes: ok, that state in doubt, not trusted, «did not end cleanly» said',
+        ['ok', true, false, true],
+        [$a3['result'], $d3[$b2['state']] ?? null, in_array($b2['run'], (array) ($w->json('session.json')['trusted'] ?? []), true), str_contains($a3['out'], 'did not end cleanly')], $a3['out'] . $w->log);
+    $w->gone();
+}
