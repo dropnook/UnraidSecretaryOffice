@@ -4116,6 +4116,8 @@ function testUsbWriteClosedWord(): void
     $b4 = $w->night();
     $db = $doubt();
     $diff4 = $w->diff("Shares/Fotos/{$b4['state']}", 'maple/Fotos');
+    $w->src('echo 4b >f4b');
+    $b4b = $w->night();                                                    // B once more: A's state is still on the disk, but nothing of it is compared now
     $sb = (string) file_get_contents($notes);
     file_put_contents($notes, $sa);                                       // server A again, with its notes
     $w->src('echo 5 >f5');
@@ -4127,6 +4129,10 @@ function testUsbWriteClosedWord(): void
         [[$a3['result'], $b4['result'], $a5['result']], array_intersect_key($db, [$b4['state'] => 1, $a3['state'] => 1]),
          array_intersect_key($da, [$a5['state'] => 1, $b4['state'] => 1, $a3['state'] => 1, $a2['state'] => 1]),
          $diff4, $w->diff("Shares/Fotos/{$a5['state']}", 'maple/Fotos'), str_contains($b4['out'], 'did not end cleanly')],
+        $b4['out'] . $a5['out'] . $w->log . $sb);
+    same('usb write closed (round 5, review W2): B\'s next night - A\'s run still noted as taken over, its state still on the disk, but nothing of it compared: '
+        . 'no word of comparing in the log', ['ok', true, false, false],
+        [$b4b['result'], str_contains($b4['out'], 'each is compared'), str_contains($b4b['out'], 'each is compared'), str_contains($b4b['out'], 'did not end cleanly')],
         $b4['out'] . $a5['out'] . $w->log . $sb);
     // K3: the newest state's record names its run with a blank, the disk opened without notes
     $w->disk("jq -c '.run = \"x y\"' 'Test/Shares/Fotos/.uso/{$a5['state']}.json' >r && mv -f r 'Test/Shares/Fotos/.uso/{$a5['state']}.json'");
