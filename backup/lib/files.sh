@@ -2945,7 +2945,7 @@ files_suspects_say() {
             new="$(jq -c --arg d "$dir" --argjson o "$old" '.[$d] = $o[$d]' <<<"$new")"; continue
         fi
         new="$(jq -c --arg d "$dir" --argjson s "$seq" --argjson now "$now" '.[$d] = {seq: $s, at: $now}' <<<"$new")"
-        warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. The $n state(s) from before its first loss are kept until you say that this is right (Mr. Backupsy) - newer ones are thinned out by the retention as ever, also several states of one day (the newest of them stays)" \
+        warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. The $n state(s) from before its first loss are kept until you say that this is right (Mr. Backupsy) - newer ones are thinned out by the retention as ever (of several states of one day, at most the newest stays)" \
             id="$FL_ID" name="$name" unit="$dir" state="$state" was="$was" files_before="$of" files="$nf" bytes_before="$ob" bytes="$nb" frozen="$n"
     done <<<"$(jq -r '.[] | .dir as $d | ([.states[] | select(.frozen)] | length) as $n | [.states[] | select(.open)][0] // empty
         | "\(.seq)\t\(.state)\t\(.suspect.against // "-")\t\(.suspect.files[0] // 0)\t\(.suspect.files[1] // 0)\t\(.suspect.bytes[0] // 0)\t\(.suspect.bytes[1] // 0)\t\($n)\t\($d)"' "$FL_TMP/units.json")"
