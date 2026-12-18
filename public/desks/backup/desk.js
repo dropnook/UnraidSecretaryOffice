@@ -2220,8 +2220,9 @@ function filesItem(w) {
     const u = t && t.files ? filesUnits(t.files).find((x) => x.dir === raw.unit) : null;
     // round 4 (K6 again): the row judges every open loss against the newest state (backupTargetLoss()) - the head says what the row says,
     // never «more than half» above «something is missing» for the same unit
-    // round 5 (N7): the newest loss made good again, an older one not: said in the past, never «is missing» now
-    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.again ? '_again' : u.suspect.half ? '' : '_part';
+    // round 5 (N7): the newest loss made good again, an older one not: said in the past, never «is missing» now - round 6 (review 5
+    // F1): unless more than half is still missing against the first loss, that comes first
+    if (u && u.suspect) code += u.suspect.back ? '_back' : u.suspect.half ? '' : u.suspect.again ? '_again' : '_part';
     else if (!(p.files * 2 < p.files_before || p.bytes * 2 < p.bytes_before)) code += '_part';
   }
   if (p.why) p.why = filesWhy(p.why, p.value);
@@ -8492,7 +8493,8 @@ function filesRowLines(r, f, setup = false) {
   filesUnits(f).filter((u) => u.suspect).forEach((u) => {
     const b = button(T('targets.right') + '…', 'small plain', () => filesRight(r.id, u.dir));
     b.disabled = !canAct() || (!!f.forget && f.forget.state === 'running' && f.forget.unit === u.dir);
-    line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.again ? 'targets.suspect_again' : u.suspect.half ? 'targets.suspect' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
+    // more than half still missing comes before «was missing» (review 5 F1), as in the head (filesItem())
+    line(T(u.suspect.back ? 'targets.suspect_back' : u.suspect.half ? 'targets.suspect' : u.suspect.again ? 'targets.suspect_again' : 'targets.suspect_part', { unit: filesUnit(u.dir) }), b).classList.add('bk-target-suspect');
   });
   const asked = new Set((Array.isArray(f.held) ? f.held : []).map((h) => h.unit));
   const why = filesUnits(f).filter((u) => u.last && !asked.has(u.dir) && !(setup && u.former && filesGone(u) && u.last.code === 'other_name'));

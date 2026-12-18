@@ -826,7 +826,9 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     same('F6b bubble (K6): the row\'s word - half, something, back again', [said({ from: 3, seq: 3, half: true }), said({ from: 3, seq: 3, half: false }), said({ from: 3, seq: 3, half: false, back: true })], ['half', 'part', 'back']);
     // round 5 (the restore tester's N7): the newest loss made good again, an older one not - said in the past, never «is missing» now
     const was = (suspect) => { mk([{ code: bad.code, params: bad.params }], t(suspect)); return /fehlte etwas, das vorher da war: Der neuste Stand hat wieder/.test(B.filesSaid(B.lastRun())[0].text); };
-    same('F6b bubble (N7): the newest loss made good again - «was missing», not «is missing»', [was({ from: 1, seq: 3, half: false, again: true }), was({ from: 1, seq: 3, half: true, again: true }), was({ from: 1, seq: 3, half: false })], [true, true, false]);
+    same('F6b bubble (N7): the newest loss made good again - «was missing», not «is missing»', [was({ from: 1, seq: 3, half: false, again: true }), was({ from: 1, seq: 3, half: false })], [true, false]);
+    // round 6 (review 5 F1): made good against the last loss, but more than half still missing against the first - «more than half», never the past
+    same('F6b bubble (F1): half and again - «more than half is missing», not «was missing»', [said({ from: 1, seq: 3, half: true, again: true }), was({ from: 1, seq: 3, half: true, again: true })], ['half', false]);
     // round 4 (N5): «take it over at Mr. Restori» from the last run - not in the head once the marker was read since and names no other server
     const os = (other) => { mk([{ code: 'target_other_server', params: { id: bad.params.id, name: 'USB' } }], [{ ...t(null)[0], ...(other === undefined ? {} : { other }) }]); return B.warnLines(B.lastRun(), true).length; };
     same('F6b bubble (N5): another server\'s mark - said while it is there (named or not) and by an agent that knows no marker word; not after the take-over',
