@@ -2298,7 +2298,7 @@ function filesTargetLine(x, line, act) {
     otherMark(x) ? chip(T('uf.other'), 'warn', otherHint(x)) : null,
   ], [
     act(T('uf.states'), 'small', () => filesStatesDialog(x.key)),
-    otherMark(x) ? act(T('uf.adopt_own'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.other, own: true }), x.present !== false) : null,
+    otherMark(x) ? act(T('uf.adopt_own'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, name: x.name, server_name: x.other, own: true }), x.present !== false) : null,
     x.own ? null : act(T('uf.adopt'), 'small plain', () => filesAdoptDialog({ fs_uuid: x.fs_uuid, label: x.label || x.name, server_name: x.server }), x.present !== false),
     x.own ? null : act(T('tg.disconnect'), 'small plain', () => targetDisconnect(x, 'uf.disconnect_text')),
   ], 'tg:' + x.key);
@@ -2338,7 +2338,7 @@ async function filesStatesDialog(key, how = {}) {
       body.appendChild(head);
       if (otherMark(j)) {
         const warn = el('p', 'callout warn', otherHint(j) + ' ');
-        const b = button(T('uf.adopt_own'), 'small plain', () => { d.close(); filesAdoptDialog({ fs_uuid: j.fs_uuid, label: (row && (row.label || row.name)) || j.name, server_name: j.other, own: true }); });
+        const b = button(T('uf.adopt_own'), 'small plain', () => { d.close(); filesAdoptDialog({ fs_uuid: j.fs_uuid, label: (row && (row.label || row.name)) || j.name, name: row ? row.name : j.name, server_name: j.other, own: true }); });
         b.disabled = !Office.agent.running || j.present === false;
         warn.appendChild(b);
         body.appendChild(warn);
@@ -2473,6 +2473,8 @@ function filesAdoptDialog(f) {
   const body = el('div');
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
   body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  // review K3: what the server that wrote it called the disk, when its mark says so
+  if (!f.own && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
   if (!f.own || f.server_name) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
   let how = f.own ? 'replace' : '';
   const ways = el('div', 'field rs-way');
@@ -2494,7 +2496,7 @@ function filesAdoptDialog(f) {
   lab.append(ok, ' ', T('tg.adopt_confirm'));
   body.appendChild(lab);
   Office.dialog({
-    title: T('tg.adopt_title', { label: f.label }),
+    title: T('tg.adopt_title', { label: f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label }),
     body,
     buttons: [
       { text: Office.t('common.cancel') },
@@ -2633,6 +2635,7 @@ function connectDialog(f) {
 function adoptDialog(f) {
   const body = el('div');
   body.appendChild(el('p', '', T('tg.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  if (f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
   body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
   body.appendChild(el('p', 'role', T('tg.adopt_retention')));
   const [field, pw] = passwordField(T('tg.password'), T('tg.password_hint'));
