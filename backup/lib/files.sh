@@ -3290,8 +3290,10 @@ files_open() {
     fi
     # what a run killed outright left in /tmp (both locks are ours: nobody works there)
     find /tmp -maxdepth 1 -type d -user root -name 'uso-files.??????' -mmin +1440 ! -path "$FL_TMP" -exec rm -rf -- {} + 2>/dev/null
-    target_begin "$id" || return 1
+    # where its disk is mounted, before it is: a disk mounted and then refused (another server's marker, another target's …) is
+    # synced there by files_let_go - with no path that sync failed and the refusal was said as «the disk did not keep something»
     FL_MP="$(target_mount_point "$id")"; FL_ROOT="$FL_MP/${TGT[$id|folder]}"
+    target_begin "$id" || return 1
     FL_SERVER="$(target_server_id)" || { TGT_OK[$id]="no_server_id"; err "Target '$name': this server's id can't be told - nothing goes there"; return 1; }
     if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others"; then files_open_failed; return 1; fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"

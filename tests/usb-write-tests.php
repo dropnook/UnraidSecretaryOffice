@@ -2433,6 +2433,44 @@ function testUsbWriteNewDisk(): void
     $w->close('usb write: a disk nobody knew');
 }
 
+/**
+ * Review M1: the flash stick died - this server's id is a new one, the data folder stayed. The disk's marker names the old id: the
+ * next run writes nothing there and says why (Mr. Backupsy and Mr. Restori go by result.json). Taken over as the replacement (Mr.
+ * Restori: the new id, the old one as heir_of - testUsbFilesRestoreNewStick), the next run writes again, its old states its own.
+ */
+function testUsbWriteNewStick(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: new stick - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('stick');
+    $w->src('mkdir a; for i in $(seq 1 5); do echo "a $i" >a/$i; done');
+    $n1 = $w->night();
+    same('usb write new stick: the first night writes', 'ok', $n1['result'], $w->log);
+    $before = $w->sums();
+    $old = $w->server();
+    file_put_contents("{$w->t}/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"9999-8888-abcd-0123456789AB\"\n");
+    $new = substr(hash('sha256', 'uso-target:9999-8888-ABCD-0123456789AB'), 0, 16);
+    $w->src('echo b >a/b');
+    $n2 = $w->night();
+    $res = $w->json('result.json');
+    same('usb write new stick: the next night - the disk is another server\'s by its marker: nothing written, said with its code; result.json says why, with its time',
+        ['other_server', true, 'other_server', true, [$n1['state']]],
+        [$n2['why'], in_array('target_other_server', $n2['codes'], true), $res['why'] ?? null, ($res['finished'] ?? 0) > 0, $w->unit('Shares/Fotos')['states']], $w->log . json_encode($res));
+    $w->same('usb write new stick: not written', $before);
+    // Mr. Restori's «Take it over as this server's»: the marker anew with this server's id, the old one as heir_of
+    $w->disk('printf %s ' . shellQuote((string) json_encode(['v' => 1, 'id' => UsbWrite::ID, 'mode' => 'files', 'server_id' => $new, 'server_name' => 'Test', 'folder' => 'Test',
+        'created' => '2026-12-07T14:02', 'heir_of' => [$old]])) . ' >' . TARGET_MARKER);
+    $n3 = $w->night();
+    $r = $w->record('Shares/Fotos', $n3['state']);
+    same('usb write new stick: taken over - the next night writes again, on the old state (its own now), which stays',
+        ['ok', [$n1['state'], $n3['state']], $new, $n1['state'], ''], [$n3['result'], $w->unit('Shares/Fotos')['states'], $r['server_id'] ?? null, $r['base'] ?? null, $w->diff("Shares/Fotos/{$n3['state']}", 'maple/Fotos')],
+        $w->log . json_encode($r));
+    $w->same('usb write new stick: the old state', $before);
+    $w->close('usb write new stick');
+}
+
 /** Can something of a share lie there? Only on a disk that was mounted once: a new one, not formatted yet, holds nothing up; the user's yes for one that is gone; what counts the first time, without a memory */
 function testUsbWriteSeen(): void
 {
