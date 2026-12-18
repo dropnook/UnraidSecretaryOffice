@@ -135,7 +135,7 @@
   "protect.why_text.held_partly": "Einen Ordner darin kann kein Snapshot festhalten, also ist er auch nicht ausser Haus. Herr Backupsi sagt, welcher es ist und was zu tun ist.",
   "protect.why_text.kopia_held": "Der Speicher ausser Haus ist plötzlich leer — das Backup schickt nichts mehr dorthin, bis du nachgesehen hast.",
   "protect.why_text.target_old": "Das Backup-Ziel hat seither keine neuere Kopie bekommen — seine Disk war nicht angesteckt, oder die letzten Versuche sind fehlgeschlagen. Herr Backupsi zeigt es unter «Ziele».",
-  "protect.why_text.target_suspect": "Im neuesten Stand fehlt viel, das vorher da war. Die älteren Stände bleiben, bis du es bei Herrn Backupsi unter «Ziele» bestätigst.",
+  "protect.why_text.target_suspect": "Im neuesten Stand fehlt viel, das vorher da war. Die Stände von vor dem Verlust bleiben, bis du es bei Herrn Backupsi unter «Ziele» bestätigst; neuere dünnt die Aufbewahrung aus wie immer.",
   "protect.why_text.target_live": "Der neueste Stand entstand, während etwas darin schreiben konnte. Einzelne Dateien können halb geschrieben sein.",
   "protect.why_text.part_missing": "Ein Teil davon fehlt oder ist nicht lesbar (ein gesperrtes Dataset, ein Pool oder eine Disk). Solange wird nichts Neues gesichert; die früheren Stände bleiben. Welcher Teil, steht auf Herrn Backupsis Seite.",
   "protect.why_text.archive_out": "Eine Kopia-Regel für die Backup-Ablage lässt auch dieses Archiv aus ihrer Kopie ausser Haus weg. Welche Regel, steht auf Herrn Backupsis Seite.",
