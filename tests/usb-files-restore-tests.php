@@ -1012,6 +1012,51 @@ function testUsbFilesRestoreDiskHangs(): void
 }
 
 /**
+ * Round 5 (review K2): a read/write mount left behind (an engine step killed) that someone outside the lock still stands on (a shell in
+ * its folder). A reader that comes never detaches it lazily: it stays mounted - in /proc/mounts, said «being read» - and the reader says busy.
+ */
+function testUsbFilesRestoreHeldMount(): void
+{
+    if (($no = usbWriteNeeds('dmsetup', 'blkid')) !== '') {
+        check("usb files held mount: not run here ($no)", true);
+        return;
+    }
+    $x = ufDisk('held', function (string $root, string $server): void {
+        ufState($root, 'Shares/Fotos', '2026-12-01_0300', 1, $server, ['a.jpg' => 'a']);
+    });
+    $mp = (string) $x['mp'];
+    $inMounts = fn (): bool => str_contains((string) file_get_contents('/proc/mounts'), " $mp ");
+    $sh = null;
+    try {
+        $GLOBALS['rs']['target_keep'] = 0;
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        $devp = (string) realpath("{$x['tmp']}/usb/uuid/" . trim((string) file_get_contents("{$x['tmp']}/uuid")));
+        @mkdir($mp, 0700, true);
+        $o = trim((string) shell_exec('mount -o rw,noatime ' . escapeshellarg($devp) . ' ' . escapeshellarg($mp) . ' 2>&1'));
+        $sh = proc_open(['bash', '-c', 'cd ' . escapeshellarg($mp) . ' && exec sleep 600'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+        usleep(300000);
+        $before = [$inMounts(), targetMountIsReadOnly($mp, $GLOBALS['rs']['target_ctx']), $o];
+        try {
+            rsfLook((string) $x['key']);
+            $said = 'read';
+        } catch (Problem $p) {
+            $said = $p->key;
+        }
+        rsfReleaseAll();
+        same('usb files held mount (round 5, review K2): a read/write mount left behind, a shell standing in it - the reader says busy and leaves it mounted, never detached lazily',
+            [[true, false, ''], 'restore_target_busy', true], [$before, $said, $inMounts()]);
+    } finally {
+        if (is_resource($sh)) {
+            proc_terminate($sh, 9);
+            proc_close($sh);
+            usleep(500000);
+        }
+        $inMounts() && shell_exec('umount ' . escapeshellarg($mp) . ' 2>&1');
+        ($x['stop'])();
+    }
+}
+
+/**
  * Review F4, point 7: a file's capabilities (security.capability - a set-uid bit by another name) never come along, not from a
  * USB disk and not from a partner's copy; its other attributes do.
  */
@@ -2182,7 +2227,7 @@ function testUsbKopiaAdoptOwn(): void
         file_put_contents($mark, (string) json_encode(['repo' => str_repeat('9', 24)] + (array) json_decode($good, true)));
         $wrong = [$try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true])), $w['log']()];
         file_put_contents($mark, $good);
-        same('usb kopia adopt own (round 4, review Z3): another repository in the marker than recorded - refused, nothing mounted', ['restore_target_wrong_repo', []], $wrong);
+        same('usb kopia adopt own (round 4, review Z3; round 5, K4): another repository in the marker than recorded - refused with its own words, nothing mounted', ['restore_target_adopt_repo', []], $wrong);
         $r = $try(fn () => rstAdoptOwn(['target' => UF_ID, 'confirm' => true]));
         $m = (array) json_decode((string) file_get_contents($mark), true);
         same('usb kopia adopt own: taken over - the marker names this server, its repository id and date kept; the repository and targets.ini as they were; let go; neither desk says «another server»',
