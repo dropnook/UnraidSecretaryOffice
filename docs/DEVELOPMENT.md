@@ -2339,11 +2339,14 @@ The same thing has the same word on every desk and text; grammar follows the wor
     big: [{path, size, n}] (2.99.6, a share's: files from `UB_FILES_BIG` 1 GiB on that changed in the newest n states in a row; the page names them from `BACKUP_BIG_FROM` 3 on, nothing is ever left out for it),
     states: [newest first: {state, seq, run, finished, source_time, files, bytes, full: bool, room: bytes|null, missed: n, hidden: n, vanished, live, suspect, open, frozen, doubt}]}]}`.
     `session.json {v, fs_uuid, run, open, unclean: [runs], trusted: [runs], disks: {<disk_id>: {run, open, unclean, trusted, tokens, opens, seen}}}`: still open at the next begin = that run's states and its unfinished copies are in doubt, what they wrote is compared by content.
-    **The disk's own word of its end** (`closed` in the marker = its token, 2.99.6 round 4): written only when nothing on the disk is in doubt here (`unclean` empty but
-    `trusted`), just before the disk is let go, and taken off by every session that writes (with the new token; a marker that says it and can't be renewed, the reserve
-    tried too: nothing is written in that run). It **never stands in for comparing**: a disk opened without notes of its newest states (another server's, or after a
-    take-over) has them compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt for
-    want of notes whose session said its end go into `trusted` - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`).
+    **The end of a run, noted beside its states** (`<folder>/.uso-ended.json {v: 1, runs: [{run, server_id}]}`, 2.99.6 round 5, `files_ended_note`): a session
+    whose last sync went through notes its run there - whatever else on the disk is still in doubt, and whichever server reads it next; runs with no state left
+    go out of it. It **never stands in for comparing**: a disk opened without notes of its newest states (another server's, or after a take-over) has them
+    compared as always, and the states before them kept for that run (`UB_FILES_JUDGE` `$safe`). It only says what they are: runs in doubt whose end is noted
+    (by the server every state of that run names) go into `trusted` - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`). Up to
+    round 4 the marker's `closed` said it for the whole disk and was taken off by every session that wrote - after a take-over the next server saw the
+    end of the one before only while nothing else was in doubt. `closed` is only taken off now (with the new token); a marker that can't be renewed no
+    longer refuses a run or a delete.
     Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
