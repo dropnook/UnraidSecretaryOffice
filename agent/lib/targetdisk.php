@@ -562,6 +562,8 @@ function targetPluggedLabels(array $ctx = []): array
  * still holds the filesystem - not mounted here any more), 'write' (unmounted, the sync said an error); '' with true. A sync or
  * umount of this target left behind and still waiting: never a second one beside it - without $lazy at once 'hangs' (one
  * click of a reader on a disk that hangs stands TARGET_STILL, the next ones say so at once and leave nothing behind).
+ *
+ * @param-out string $why
  */
 function targetUnmount(string $id, array $ctx = [], bool $lazy = true, ?string &$why = null): bool
 {

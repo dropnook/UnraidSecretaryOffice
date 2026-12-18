@@ -2517,7 +2517,7 @@ function testTargetUnmountWhy(): void
     $put(true);
     touch("$tmp/umount-busy");
     $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev()];
-    $a[] = [$adopt(), $mounted()];
+    $a[] = [$adopt(), $mounted(), $ev()];
     unlink("$tmp/umount-busy");
     // an umount of this target left behind, still waiting: no second one, at once «does not answer»; the take-over says that, never «stands on it»
     $p = proc_open(['sleep', '30'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
@@ -2532,17 +2532,17 @@ function testTargetUnmountWhy(): void
     // unmounted, the filesystem still held by the server (its /sys/fs/xfs entry stays): not «still mounted» - its own word
     $put(true);
     @mkdir("$tmp/xfs/sdz1", 0700, true);
-    $a[] = [$adopt(), $mounted()];
+    $a[] = [$adopt(), $mounted(), $ev()];
     rmdir("$tmp/xfs/sdz1");
     // a read/write mount: written out and unmounted, true and ''
     $put(false);
     $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev()];
     same('unmount why (round 6, review 5 F5/K1): busy - stays, «stands on it»; a left umount waiting - at once «hangs», nothing started, «does not answer»; '
         . 'it ended - unmounted; unmounted but held - «not let go»; read/write - synced, unmounted',
-        [[false, 'busy', true, ['umount']], ['target_adopt_held:USB', true],
+        [[false, 'busy', true, ['umount']], ['target_adopt_held:USB', true, ['umount']],
          [false, 'hangs', true, [], true], ['restore_files_silent:USB', true, []],
          [true, '', false, ['umount'], false],
-         ['target_adopt_released:USB', false],
+         ['target_adopt_released:USB', false, ['umount']],
          [true, '', false, ['sync', 'umount']]], $a);
     $GLOBALS['targetLeft'] = $was;
     $words = [];

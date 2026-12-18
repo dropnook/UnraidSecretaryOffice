@@ -143,6 +143,8 @@ function targetBusyShare(string $id, array $ctx = [])
  * read-only - only when this reader is the only one (its shared hold turned into the only one for the moment);
  * otherwise refused (null). $lock: targetBusyShare()'s handle. $why: targetUnmount()'s word when that mount could not be
  * taken down ('hangs': the disk does not answer - the callers say so, never «in use»).
+ *
+ * @param-out string $why
  */
 function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx = [], ?string &$why = null): ?string
 {
