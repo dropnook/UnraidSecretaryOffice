@@ -329,7 +329,8 @@ function rstOpen(array $k): void
                 throw new Problem('restore_target_mapping', ['host' => TARGET_ROOT, 'target' => TARGET_INSIDE, 'name' => (string) $k['container']]);
             }
             // read-only, always: a read/write mount nobody holds is put up anew, one in use refuses (review piece 3, S6)
-            $mount = targetMountForRead($id, (string) $k['usb'], $lock, $ctx) ?? throw new Problem('restore_target_busy', ['name' => (string) $k['name']]);
+            $mount = targetMountForRead($id, (string) $k['usb'], $lock, $ctx, $why)
+                ?? throw new Problem($why === 'hangs' ? 'restore_files_silent' : 'restore_target_busy', ['name' => (string) $k['name']]);
             $marker = targetMarkerRead($mount);
             if ($marker === null || $marker['id'] !== $id) {
                 throw new Problem('restore_target_no_marker');
@@ -752,7 +753,8 @@ function rstConnect(array $r, ?string $inbox = null): array
         rstDrop($id);
         ['cfg' => $cfg, 'env' => $env] = targetKopiaArgs($id, true);
         $lock = targetBusyShare($id, $ctx) ?? throw new Problem('restore_target_busy', ['name' => $disk['label']]);
-        $mount = targetMountForRead($id, $uuid, $lock, $ctx) ?? throw new Problem('restore_target_busy', ['name' => $disk['label']]);
+        $mount = targetMountForRead($id, $uuid, $lock, $ctx, $why)
+            ?? throw new Problem($why === 'hangs' ? 'restore_files_silent' : 'restore_target_busy', ['name' => $disk['label']]);
         clearstatcache(true, "$mount/" . TARGET_REPO_DIR);
         if (!is_dir("$mount/" . TARGET_REPO_DIR) || is_link("$mount/" . TARGET_REPO_DIR)) {
             throw new Problem('restore_target_no_repo');
@@ -944,9 +946,7 @@ function rstAdoptOwn(array $r): array
         $mp = targetMountPoint($id, $ctx);
         // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
         // still standing on it keeps it, and the take-over waits
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx) && !targetUnmount($id, $ctx, false)) {
-            throw new Problem('target_adopt_held', ['name' => (string) $have['name']]);
-        }
+        targetAdoptUnheld($id, (string) $have['name'], $ctx);
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);
         $mounted = !$was;

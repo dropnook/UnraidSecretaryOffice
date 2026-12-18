@@ -546,6 +546,7 @@
   "errors.target_secret_missing": "La password non è arrivata (viaggia nella memoria del server e si usa una volta). Inseriscila di nuovo.",
   "errors.target_adopt_busy": "Questo disco è in uso in questo momento — da un'esecuzione del backup o da un ripristino. Riprova dopo.",
   "errors.target_adopt_held": "{name} è ancora montato in sola lettura, e qualcosa fuori dall'ufficio ci sta sopra (una shell nella sua cartella, un programma). Non lo smonto con la forza: termina quello e riprova.",
+  "errors.target_adopt_released": "{name} è smontato, ma il server non ha ancora rilasciato il suo file system. Non è stato rilevato nulla. Riprova più tardi.",
   "errors.target_adopt_connect": "Kopia non è riuscito a collegarsi al repository su questo disco — di solito è la password. Nulla è stato preso in carico. Kopia ha detto: {output}",
   "errors.target_adopt_id_taken": "Un'altra destinazione di questo server usa già l'identificativo di questo disco — nulla è stato preso in carico.",
   "errors.target_adopt_mapping": "Il contenitore di Kopia non vede ancora i dischi USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Poi riprova.",

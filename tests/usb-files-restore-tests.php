@@ -2479,3 +2479,149 @@ function testUsbFilesReadMount(): void
         $w['stop']();
     }
 }
+
+/**
+ * Round 6 (review 5 F5/K1): a reader's or a take-over's unmount says what stopped it - something stands on the mount (busy), the disk
+ * does not answer (a sync or umount left behind: never a second one beside it), unmounted but the filesystem not let go (held). The
+ * take-over says each as it is (target_adopt_held only for busy). Stand-ins: mount table, umount, sync; a «left behind» umount is a
+ * process of the test's own.
+ */
+function testTargetUnmountWhy(): void
+{
+    $tmp = hardeningTmp('unmountwhy');
+    foreach (['bin', 'root', 'xfs'] as $d) {
+        @mkdir("$tmp/$d", 0700, true);
+    }
+    $id = '5e5e00a1';
+    $mp = "$tmp/root/$id";
+    file_put_contents("$tmp/bin/umount", "#!/bin/bash\necho \"umount \$*\" >> '$tmp/ev'\nmp=\"\${@: -1}\"\n"
+        . "[ -f '$tmp/umount-busy' ] && [ \"\$1\" != -l ] && exit 32\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
+    file_put_contents("$tmp/bin/sync", "#!/bin/sh\necho \"sync \$*\" >> '$tmp/ev'\nexit 0\n");
+    chmod("$tmp/bin/umount", 0755);
+    chmod("$tmp/bin/sync", 0755);
+    $ctx = ['root' => "$tmp/root", 'mounts' => "$tmp/mounts", 'bin' => "$tmp/bin", 'sys_xfs' => "$tmp/xfs", 'mount_wait' => 10];
+    $put = function (bool $ro) use ($tmp, $mp): void { @mkdir($mp, 0700, true); file_put_contents("$tmp/mounts", "$tmp/sdz1 $mp xfs " . ($ro ? 'ro' : 'rw') . ",noatime 0 0\n"); };
+    $ev = function () use ($tmp): array { $e = @file("$tmp/ev", FILE_IGNORE_NEW_LINES) ?: []; @unlink("$tmp/ev"); return array_map(fn ($l) => explode(' ', $l)[0], $e); };
+    $mounted = fn (): bool => targetMountSource($mp, $ctx) !== null;
+    $adopt = function () use ($id, $ctx): string {
+        try {
+            targetAdoptUnheld($id, 'USB', $ctx);
+            return 'on';
+        } catch (Problem $p) {
+            return $p->key . ':' . ($p->params['name'] ?? '?');
+        }
+    };
+    $was = $GLOBALS['targetLeft'] ?? null;
+    $a = [];
+    // something stands on it: busy, stays mounted; the take-over says so
+    $put(true);
+    touch("$tmp/umount-busy");
+    $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev()];
+    $a[] = [$adopt(), $mounted()];
+    unlink("$tmp/umount-busy");
+    // an umount of this target left behind, still waiting: no second one, at once «does not answer»; the take-over says that, never «stands on it»
+    $p = proc_open(['sleep', '30'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    $GLOBALS['targetLeft'][$id] = $p;
+    $t0 = hrtime(true);
+    $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev(), (hrtime(true) - $t0) / 1e9 < 1];
+    $a[] = [$adopt(), $mounted(), $ev()];
+    proc_terminate($p, 9);
+    proc_close($p);
+    // ... once it ended: unmounted as ever
+    $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev(), isset($GLOBALS['targetLeft'][$id])];
+    // unmounted, the filesystem still held by the server (its /sys/fs/xfs entry stays): not «still mounted» - its own word
+    $put(true);
+    @mkdir("$tmp/xfs/sdz1", 0700, true);
+    $a[] = [$adopt(), $mounted()];
+    rmdir("$tmp/xfs/sdz1");
+    // a read/write mount: written out and unmounted, true and ''
+    $put(false);
+    $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev()];
+    same('unmount why (round 6, review 5 F5/K1): busy - stays, «stands on it»; a left umount waiting - at once «hangs», nothing started, «does not answer»; '
+        . 'it ended - unmounted; unmounted but held - «not let go»; read/write - synced, unmounted',
+        [[false, 'busy', true, ['umount']], ['target_adopt_held:USB', true],
+         [false, 'hangs', true, [], true], ['restore_files_silent:USB', true, []],
+         [true, '', false, ['umount'], false],
+         ['target_adopt_released:USB', false],
+         [true, '', false, ['sync', 'umount']]], $a);
+    $GLOBALS['targetLeft'] = $was;
+    $words = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        $j = json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$l.json"), true);
+        $r = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$l.json"), true);
+        $words[] = [str_contains((string) ($j['errors.target_adopt_released'] ?? ''), '{name}'), str_contains((string) ($r['errors.restore_files_silent'] ?? ''), '{name}')];
+    }
+    same('unmount why: the words, with the disk\'s name, in every language', array_fill(0, 5, [true, true]), $words);
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * Round 6 (review 5 K1, on a real disk): a read/write mount left behind on a disk that hangs. The first reader's click waits the still time once
+ * and says «does not answer»; the next clicks say so at once and leave no second sync behind. Answering again: nothing left waiting.
+ */
+function testUsbFilesRestoreStallOnce(): void
+{
+    if (($no = usbWriteNeeds('dmsetup', 'blkid')) !== '' || !function_exists('pcntl_fork')) {
+        check("usb files stall once: not run here ($no)", true);
+        return;
+    }
+    $x = ufDisk('stallonce', function (string $root, string $server): void {
+        ufState($root, 'Shares/Fotos', '2026-12-01_0300', 1, $server, ['a.jpg' => 'a']);
+    });
+    $mp = (string) $x['mp'];
+    $inMounts = fn (): bool => str_contains((string) file_get_contents('/proc/mounts'), " $mp ");
+    $left = fn (): int => (int) trim((string) shell_exec('pgrep -af ' . escapeshellarg('[s]ync -f ' . $mp) . ' | wc -l'));
+    $pid = null;
+    try {
+        $GLOBALS['rs']['target_keep'] = 0;
+        $GLOBALS['rs']['target_backup_runs'] = false;
+        $GLOBALS['rs']['target_ctx']['still'] = 6;
+        $GLOBALS['rs']['target_ctx']['look_every'] = 2;
+        $devp = (string) realpath("{$x['tmp']}/usb/uuid/" . trim((string) file_get_contents("{$x['tmp']}/uuid")));
+        @mkdir($mp, 0700, true);
+        $o = trim((string) shell_exec('mount -o rw,noatime ' . escapeshellarg($devp) . ' ' . escapeshellarg($mp) . ' 2>&1'));
+        file_put_contents("$mp/dirty", str_repeat('x', 100000));       // something not written out yet
+        ($x['hang'])();
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            $res = [];
+            foreach ([1, 2, 3] as $i) {
+                $t = hrtime(true);
+                try {
+                    rsfLook((string) $x['key']);
+                    $said = 'read';
+                } catch (Throwable $p) {
+                    $said = $p instanceof Problem ? $p->key : get_class($p);
+                }
+                rsfReleaseAll();
+                $res[] = [$said, round((hrtime(true) - $t) / 1e9, 1), $inMounts(), $left()];
+                file_put_contents("{$x['tmp']}/clicks", json_encode($res));
+            }
+            posix_kill(getmypid(), 9);
+        }
+        $t = hrtime(true);
+        while (pcntl_waitpid($pid, $s, WNOHANG) === 0 && hrtime(true) - $t < 120e9) {
+            usleep(200000);
+        }
+        $pid = null;
+        $c = json_decode((string) @file_get_contents("{$x['tmp']}/clicks"), true) ?: [];
+        same('usb files stall once (round 6, review 5 K1): the disk hangs under a read/write mount - each click says «does not answer», the mount stays, one sync left in all',
+            ['', ['restore_files_silent', 'restore_files_silent', 'restore_files_silent'], [true, true, true], [1, 1, 1]],
+            [$o, array_column($c, 0), array_column($c, 2), array_column($c, 3)], json_encode($c));
+        check('usb files stall once: the first click waits the still time, the next ones answer at once', count($c) === 3 && $c[0][1] >= 6 && $c[1][1] < 3 && $c[2][1] < 3, json_encode($c));
+        ($x['live_again'])();
+        $t = hrtime(true);
+        while ($left() > 0 && hrtime(true) - $t < 20e9) {
+            usleep(200000);
+        }
+        same('usb files stall once: answering again - nothing left waiting', 0, $left());
+    } finally {
+        if ($pid) {
+            @posix_kill($pid, 9);
+            pcntl_waitpid($pid, $s);
+        }
+        unset($GLOBALS['rs']['target_ctx']['still'], $GLOBALS['rs']['target_ctx']['look_every']);
+        $inMounts() && shell_exec('umount ' . escapeshellarg($mp) . ' 2>&1');
+        ($x['stop'])();
+    }
+}

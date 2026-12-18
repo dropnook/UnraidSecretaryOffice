@@ -556,20 +556,38 @@ function targetPluggedLabels(array $ctx = []): array
  * Kopia calls have ended (they are synchronous) - a disk is never detached under a Kopia still writing there, it
  * would make its folders anew in the RAM folder underneath. After a detach the mount folder stays (the engine's
  * target_unmount: the same rule).
+ *
+ * $why (round 6, review 5 F5/K1) says what «false» was: 'busy' (umount refused - something stands on the mount, it stays),
+ * 'hangs' (a sync or umount not done in time, left behind waiting in the kernel; it stays), 'held' (unmounted, but the server
+ * still holds the filesystem - not mounted here any more), 'write' (unmounted, the sync said an error); '' with true. A sync or
+ * umount of this target left behind and still waiting: never a second one beside it - without $lazy at once 'hangs' (one
+ * click of a reader on a disk that hangs stands TARGET_STILL, the next ones say so at once and leave nothing behind).
  */
-function targetUnmount(string $id, array $ctx = [], bool $lazy = true): bool
+function targetUnmount(string $id, array $ctx = [], bool $lazy = true, ?string &$why = null): bool
 {
+    $why = '';
     $mount = targetMountPoint($id, $ctx);
     $dev = targetMountSource($mount, $ctx);
     if ($dev === null) {
         @rmdir($mount);
         return true;
     }
+    if (!$lazy && targetLeftWaits($id)) {
+        $why = 'hangs';
+        return false;
+    }
     $s = targetMountIsReadOnly($mount, $ctx) ? [0, '', ''] : targetRunMoving([targetBin('sync', $ctx), '-f', $mount], $dev, $ctx);      // nothing to sync on a read-only mount (a reader's)
     // a sync left behind waits in the kernel with the disk open: an unmount could only wait with it
     $u = runWasLeft($s) ? $s : targetRunMoving([targetBin('umount', $ctx), $mount], $dev, $ctx);
+    if (runWasLeft($u) && ($GLOBALS['runLeft'] ?? []) !== []) {
+        $GLOBALS['targetLeft'][$id] = end($GLOBALS['runLeft']);       // the one just left behind (runAll()): asked before the next try
+    }
     if ($u[0] !== 0) {
         if (!$lazy) {
+            $why = runWasLeft($u) ? 'hangs' : 'busy';
+            if ($why === 'hangs') {
+                logLine("Target $id: its disk was not written out or unmounted in time - it does not answer, the mount stays ($mount)");
+            }
             return false;                                      // a reader's mount someone still stands on: stays mounted, said as read (review A2)
         }
         if (targetMountSource($mount, $ctx) !== null) {
@@ -580,14 +598,27 @@ function targetUnmount(string $id, array $ctx = [], bool $lazy = true): bool
     }
     @rmdir($mount);
     if ($s[0] !== 0) {
+        $why = 'write';
         logLine("Target $id: the server could not write everything to its disk - " . substr(trim($s[2]), 0, 200));
         return false;
     }
     if (!targetReleased($dev, $mount, $ctx)) {
+        $why = 'held';
         logLine("Target $id: its disk is unmounted, but the server still holds its filesystem - not to be unplugged yet ($dev)");
         return false;
     }
     return true;
+}
+
+/** A sync or umount of this target that targetUnmount() left behind, still waiting in the kernel (forgotten once it ended) */
+function targetLeftWaits(string $id): bool
+{
+    $p = $GLOBALS['targetLeft'][$id] ?? null;
+    if (is_resource($p) && !empty(proc_get_status($p)['running'])) {
+        return true;
+    }
+    unset($GLOBALS['targetLeft'][$id]);
+    return false;
 }
 
 /**

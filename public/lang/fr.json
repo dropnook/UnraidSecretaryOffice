@@ -546,6 +546,7 @@
   "errors.target_secret_missing": "Le mot de passe n'est pas arrivé (il passe par la mémoire du serveur et sert une fois). Saisis-le à nouveau.",
   "errors.target_adopt_busy": "Ce disque est utilisé en ce moment — par une sauvegarde ou une restauration. Réessaie ensuite.",
   "errors.target_adopt_held": "{name} est encore montée en lecture seule, et quelque chose hors du bureau s'y trouve (un shell dans son dossier, un programme). Je ne la démonte pas de force : termine-le et réessaie.",
+  "errors.target_adopt_released": "{name} est démontée, mais le serveur n'a pas encore lâché son système de fichiers. Rien n'a été repris. Réessaie plus tard.",
   "errors.target_adopt_connect": "Kopia n'a pas pu se connecter au dépôt de ce disque — le plus souvent le mot de passe. Rien n'a été repris. Kopia a dit : {output}",
   "errors.target_adopt_id_taken": "Une autre destination de ce serveur utilise déjà l'identifiant de ce disque — rien n'a été repris.",
   "errors.target_adopt_mapping": "Le conteneur Kopia ne voit pas encore les disques USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Puis réessaie.",

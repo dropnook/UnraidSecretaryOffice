@@ -208,7 +208,8 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
     if (empty($k['wake']) && targetMountSource($mount, $ctx) !== $dev && rsfAsleep($uuid, $ctx)) {
         throw new Problem('restore_files_asleep', $name);
     }
-    $mount = targetMountForRead($id, $uuid, $lock, $ctx) ?? throw new Problem('restore_target_busy', $name);
+    // a disk that does not answer is said so (round 6, review 5 K1), never «in use»
+    $mount = targetMountForRead($id, $uuid, $lock, $ctx, $why) ?? throw new Problem($why === 'hangs' ? 'restore_files_silent' : 'restore_target_busy', $name);
     if (targetMountSource($mount, $ctx) !== $dev || !targetMountSafe($mount, true, $ctx)) {
         logLine("Mr. Restori: target $id - what is mounted at $mount is not its disk read-only with the office's options - not read");
         throw new Problem('restore_files_unsafe', $name);
@@ -1665,9 +1666,7 @@ function rsfAdopt(array $r): array
         $mp = targetMountPoint($id, $ctx);
         // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
         // still standing on it keeps it, and the take-over waits
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx) && !targetUnmount($id, $ctx, false)) {
-            throw new Problem('target_adopt_held', ['name' => $name]);
-        }
+        targetAdoptUnheld($id, $name, $ctx);
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);
         $mounted = !$was;
