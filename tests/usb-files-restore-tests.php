@@ -2495,7 +2495,7 @@ function testTargetUnmountWhy(): void
     $id = '5e5e00a1';
     $mp = "$tmp/root/$id";
     file_put_contents("$tmp/bin/umount", "#!/bin/bash\necho \"umount \$*\" >> '$tmp/ev'\nmp=\"\${@: -1}\"\n"
-        . "[ -f '$tmp/umount-busy' ] && [ \"\$1\" != -l ] && exit 32\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
+        . "[ -f '$tmp/umount-busy' ] && [ \"\$1\" != -l ] && exit 32\n[ -f '$tmp/umount-slow' ] && [ \"\$1\" != -l ] && exec sleep 30\ngrep -v \" \$mp xfs \" '$tmp/mounts' > '$tmp/mounts.new'; mv '$tmp/mounts.new' '$tmp/mounts'\n");
     file_put_contents("$tmp/bin/sync", "#!/bin/sh\necho \"sync \$*\" >> '$tmp/ev'\nexit 0\n");
     chmod("$tmp/bin/umount", 0755);
     chmod("$tmp/bin/sync", 0755);
@@ -2534,15 +2534,29 @@ function testTargetUnmountWhy(): void
     @mkdir("$tmp/xfs/sdz1", 0700, true);
     $a[] = [$adopt(), $mounted(), $ev()];
     rmdir("$tmp/xfs/sdz1");
+    // round 7 (review 6 K4): an umount not done in time that dies at the kill (not left behind) - «hangs» as well, never «stands on it»
+    $put(true);
+    touch("$tmp/umount-slow");
+    $slow = ['mount_wait' => 2] + $ctx;
+    $a[] = [targetUnmount($id, $slow, false, $why), $why, $mounted(), $ev(), isset($GLOBALS['targetLeft'][$id])];
+    try {
+        targetAdoptUnheld($id, 'USB', $slow);
+        $a[] = 'on';
+    } catch (Problem $p) {
+        $a[] = $p->key;
+    }
+    unlink("$tmp/umount-slow");
+    $ev();
     // a read/write mount: written out and unmounted, true and ''
     $put(false);
     $a[] = [targetUnmount($id, $ctx, false, $why), $why, $mounted(), $ev()];
     same('unmount why (round 6, review 5 F5/K1): busy - stays, «stands on it»; a left umount waiting - at once «hangs», nothing started, «does not answer»; '
-        . 'it ended - unmounted; unmounted but held - «not let go»; read/write - synced, unmounted',
+        . 'it ended - unmounted; unmounted but held - «not let go»; killed at the limit - «hangs», «does not answer» (round 7); read/write - synced, unmounted',
         [[false, 'busy', true, ['umount']], ['target_adopt_held:USB', true, ['umount']],
          [false, 'hangs', true, [], true], ['restore_files_silent:USB', true, []],
          [true, '', false, ['umount'], false],
          ['target_adopt_released:USB', false, ['umount']],
+         [false, 'hangs', true, ['umount'], false], 'restore_files_silent',
          [true, '', false, ['sync', 'umount']]], $a);
     $GLOBALS['targetLeft'] = $was;
     $words = [];

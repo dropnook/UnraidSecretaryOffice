@@ -1991,13 +1991,19 @@ function testRestoreHeldOver(): void
     $a[] = $ticks(562, 600);
     $asleep = false;
     $a[] = $ticks(601, 610);
+    // round 7 (review 6 K3): a look taken between the two asks of the lock - `busy` false, a `holder` named (the page greys by it): marked
+    // within RS_HELD_EVERY once the lock is free
+    $look(5, ['busy' => false, 'holder' => ['holder' => 'setup']]);
+    $first = null;
+    $a[] = $ticks(611, 640);
+    $a[] = $first !== null && $first - 611 <= RS_HELD_EVERY;
     // not hired: never
     $look(4, ['busy' => true, 'holder' => ['holder' => 'setup']]);
     $hired = false;
     file_put_contents("$tmp/staff.json", '{"hired":[]}');
-    $a[] = $ticks(611, 700);
+    $a[] = $ticks(641, 700);
     same('held over: none before the run, the run\'s mark, none while the plan holds the lock, once after it within RS_HELD_EVERY, outdated; '
-        . 'asleep none, awake marked; not hired none', [0, 1, 0, 1, true, true, 0, 1, 0], $a);
+        . 'asleep none, awake marked; only a holder named (round 7) marked within RS_HELD_EVERY; not hired none', [0, 1, 0, 1, true, true, 0, 1, 1, true, 0], $a);
     [$GLOBALS['rs']['run_memo'], $GLOBALS['rs']['state']] = $was;
     exec('rm -rf ' . escapeshellarg($tmp));
 
@@ -2006,8 +2012,54 @@ function testRestoreHeldOver(): void
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
     $watch = preg_match('/const watch = setInterval\(async \(\) => \{.*?\n  \}, 2000\);/s', $js, $m) ? $m[0] : '';
     $anew = preg_match('/async function heldAnew\(\) \{.*?\n\}/s', $js, $m) ? $m[0] : '';
-    check('held over: the dialog asks only while the agent runs, one ask at a time, never freshState',
-        str_contains($watch, 'Office.agent.running && !asking') && str_contains($watch, 'heldAnew()') && !str_contains($watch, 'freshState'), $watch);
+    check('held over: the dialog asks one at a time, never freshState',
+        str_contains($watch, '!asking') && str_contains($watch, 'heldAnew()') && !str_contains($watch, 'freshState'), $watch);
+    // round 7 (review 6 K1): the dialog's own beat in node, with stand-ins for what it calls - his kept look asked brings the agent's
+    // state (core.js setAgent()); the agent away a few seconds, back, the lock free: the button free again without a new pick
+    $node = trim((string) shell_exec('command -v node 2>/dev/null')) ?: (is_executable('/usr/local/bin/node') ? '/usr/local/bin/node' : '');
+    $beat = preg_match('/setInterval\((async \(\) => \{.*\n  \}), 2000\);$/s', $watch, $m) ? $m[1] : '';
+    if ($node === '') {
+        check('held over: node is missing here - the dialog\'s beat skipped', true);
+    } elseif ($beat === '') {
+        check('held over: the dialog\'s beat found', false, $watch);
+    } else {
+        $tmp = hardeningTmp('heldover-js');
+        file_put_contents("$tmp/t.js", <<<JS
+let now = 0;
+Date.now = () => now;
+const HELD_ASK = 4000;
+const Office = { agent: { running: true }, dialogOpen: () => true };
+const document = { body: { contains: () => true } };
+const goBtn = { disabled: true };
+const picked = new Map([['a.jpg', { kind: 'file' }]]);
+let server = { running: true, holder: 'setup' };    // what the server answers now
+let holder = 'setup';                               // who held the lock at his kept look
+let asks = 0;
+const canRestore = () => !!(Office.agent.running && !holder);
+const update = () => { goBtn.disabled = !picked.size || !canRestore(); };
+const heldAnew = async () => { asks++; Office.agent.running = server.running; if (server.running) holder = server.holder; };
+const clearInterval = () => {};
+let watch;
+const beat = $beat;
+(async () => {
+  const out = [];
+  const run = async (s) => { for (let i = 0; i < s; i += 2) { now += 2000; await beat(); } };
+  await run(4);
+  out.push([goBtn.disabled, asks]);                 // held: grey, asked
+  server = { running: false, holder: 'setup' };
+  await run(6);
+  out.push([goBtn.disabled, Office.agent.running]); // the agent away: grey, «away»
+  server = { running: true, holder: null };
+  await run(10);
+  out.push([goBtn.disabled, Office.agent.running]); // back, the lock free: free
+  console.log(JSON.stringify(out));
+})();
+JS);
+        [, $out, $err] = run([$node, "$tmp/t.js"], 30);
+        hardeningRm($tmp);
+        same('held over (round 7, review 6 K1): held - grey, asked; the agent away - grey; back and the lock free - the button free, without a new pick',
+            [[true, 1], [true, false], [false, true]], json_decode(trim((string) $out), true), $err);
+    }
     check('held over: his kept look asked as kept (stored), taken anew only when the server calls it stale',
         str_contains($anew, '{ stored: true }') && str_contains($anew, 'j.stale') && str_contains($anew, 'load(true)'), $anew);
     check('held over: the agent away is said before the holder of an old look',
