@@ -2324,7 +2324,8 @@ function rsServicesTick(?float $now = null, ?array $h = null): ?array
  * Round 6 (review 5 M1, N6): his look keeps who held the engine's lock at that moment (rsEngine(): `busy`, `holder`). A plan,
  * a check or a dry run of Mr. Backupsy's changes neither file above, so a look taken while one of them held the lock said
  * «held» for refresh_after (300 s) and every «Bring back…» stayed grey with a reason long gone. Now, every RS_HELD_EVERY
- * while his look says `busy` (and he is hired, the data folder awake): the lock free → his state marked `outdated` the same way.
+ * while his look says `busy` or names a `holder` (and he is hired, the data folder awake): the lock free → his state marked
+ * `outdated` the same way.
  */
 function rsRunTick(?float $now = null, ?array $h = null): bool
 {
@@ -2333,7 +2334,8 @@ function rsRunTick(?float $now = null, ?array $h = null): bool
     $m['held_next'] ??= 0.0;
     $now ??= hrtime(true) / 1e9;
     $look = $GLOBALS['rs']['state'] ?? null;
-    if ($now >= $m['held_next'] && is_array($look) && !empty($look['engine']['busy']) && empty($look['outdated'])) {
+    // round 7 (review 6 K3): `busy` or a `holder` - rsEngine() asks the lock twice, a holder can come between (the page greys by the holder)
+    if ($now >= $m['held_next'] && is_array($look) && (!empty($look['engine']['busy']) || !empty($look['engine']['holder'])) && empty($look['outdated'])) {
         $m['held_next'] = $now + RS_HELD_EVERY;
         $data = $h['data'] ?? rsUbData();
         if (rsRunHired($m, $h) && !($h['asleep'] ?? fn (): bool => function_exists('backupHomeAsleep') && backupHomeAsleep($data))()
