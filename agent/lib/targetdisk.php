@@ -558,7 +558,7 @@ function targetPluggedLabels(array $ctx = []): array
  * target_unmount: the same rule).
  *
  * $why (round 6, review 5 F5/K1) says what «false» was: 'busy' (umount refused - something stands on the mount, it stays),
- * 'hangs' (a sync or umount not done in time, left behind waiting in the kernel; it stays), 'held' (unmounted, but the server
+ * 'hangs' (a sync or umount not done in time - left behind waiting in the kernel, or killed at the limit; it stays), 'held' (unmounted, but the server
  * still holds the filesystem - not mounted here any more), 'write' (unmounted, the sync said an error); '' with true. A sync or
  * umount of this target left behind and still waiting: never a second one beside it - without $lazy at once 'hangs' (one
  * click of a reader on a disk that hangs stands TARGET_STILL, the next ones say so at once and leave nothing behind).
@@ -586,7 +586,8 @@ function targetUnmount(string $id, array $ctx = [], bool $lazy = true, ?string &
     }
     if ($u[0] !== 0) {
         if (!$lazy) {
-            $why = runWasLeft($u) ? 'hangs' : 'busy';
+            // round 7 (review 6 K4): any sync or umount ended by the time limit hangs - left behind or killed; only a refusal is «busy»
+            $why = $u[0] === 124 ? 'hangs' : 'busy';
             if ($why === 'hangs') {
                 logLine("Target $id: its disk was not written out or unmounted in time - it does not answer, the mount stays ($mount)");
             }
@@ -595,7 +596,7 @@ function targetUnmount(string $id, array $ctx = [], bool $lazy = true, ?string &
         if (targetMountSource($mount, $ctx) !== null) {
             run([targetBin('umount', $ctx), '-l', $mount], 20);
         }
-        logLine("Target $id: its disk was " . (runWasLeft($u) ? 'not written out in time' : 'busy') . " - detached lazily ($mount)");
+        logLine("Target $id: its disk was " . ($u[0] === 124 ? 'not written out in time' : 'busy') . " - detached lazily ($mount)");
         return false;
     }
     @rmdir($mount);
