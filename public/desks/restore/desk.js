@@ -4207,13 +4207,15 @@ async function browseDialog(from, title) {
   };
   update();
   // round 6 (review 5 M1/F3): what his kept look says, every few seconds - the agent marks it `outdated` once the lock it saw held is
-  // free (rsRunTick()); then (or when it is older than refresh_after) his look taken anew. The agent away: nothing asked, the
-  // reason beside the button says so (restoreWhyNot()), never a red message at every turn
+  // free (rsRunTick()); then (or when it is older than refresh_after) his look taken anew. The agent away: the reason beside the
+  // button says so (restoreWhyNot()), never a red message at every turn. Round 7 (review 6 K1): asked also while the agent is away -
+  // the kept look is read without him and says nothing red (heldAnew()); its answer is the only one that says he is back (the page's
+  // own beat rests while a dialog is open)
   let askedAt = 0;
   let asking = false;
   const watch = setInterval(async () => {
     if (!Office.dialogOpen() || !document.body.contains(goBtn)) { clearInterval(watch); return; }
-    if (picked.size && !canRestore() && Office.agent.running && !asking && Date.now() - askedAt >= HELD_ASK) {
+    if (picked.size && !canRestore() && !asking && Date.now() - askedAt >= HELD_ASK) {
       asking = true;
       askedAt = Date.now();
       try { await heldAnew(); } finally { asking = false; }
