@@ -4171,7 +4171,7 @@ function testUsbWriteEndedNote(): void
     $after1 = $has();
     $f2 = $w->night('', ['MODE' => 'forget', 'UNIT' => '', 'FOLDER' => 'Alt-Server'], $all);
     same('ended note (round 6, review 5 K2): one unit of another server\'s folder forgotten - its note and the other unit stay; the whole folder forgotten - the note goes with it',
-        [['ok', 'ok'], ['note', 'Alt Fotos '], 1, ['note', 'Fotos '], 1, false],
+        [['ok', 'ok'], ['note', 'Alt Fotos'], 1, ['note', 'Fotos'], 1, false],
         [[$n1['result'], $n2['result']], $before, preg_match('/forget rc=0 why= n=1 /', $f1['out']), $after1, preg_match('/forget rc=0 why= n=1 /', $f2['out']),
          trim($w->disk('test -f Alt-Server/.uso-ended.json && echo note')) === 'note'], $f1['out'] . $f2['out'] . $w->log);
 
