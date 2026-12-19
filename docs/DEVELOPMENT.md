@@ -1269,7 +1269,16 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (a dataset's own top always), the btrfs moment's folder, looked into on awake places only (a ZFS snapshot always through a
   read-only mount of the office's own, never `.zfs`: restore-mounts.php, «Snapshot automounts») — his count, «newest», each
   place's latest and the dialog's moments come from that one list; a sleeping ZFS pool shows what held the folder at his
-  last look (`held` in his file), never a look now. A missing share blocks; never a
+  last look (`held` in his file), never a look now. **His kept look marked `outdated`** (`rsRunTick()`, only while he is hired
+  and the engine's data folder is awake; `apiLook()` then takes his look anew at the page's next ask, never the tick): every
+  `RS_RUN_EVERY` 30 s, settings.ini or last-run.json changed (a run ended, the setup applied) and the engine's lock free; and
+  (2.0.0 round 6, the restore tester's N6) every `RS_HELD_EVERY` 5 s while his look saw the lock held — `engine.busy` or a
+  `engine.holder` named (round 7: `rsEngine()` asks the lock twice, a plan or a check can come between) — as soon as it is free:
+  a plan, check or dry run of Mr. Backupsy's changes neither file. The browse dialog with a pick and a grey button asks for his
+  kept look every `HELD_ASK` 4 s (`heldAnew()`: `stored`, never `freshState`, nothing red), takes it anew only when the server
+  calls it `stale` (at most every 10 s), and asks also while the agent is away (round 7): that answer is the only one that says
+  he is back while a dialog is open (the page's beat rests). The button is grey only with its reason beside it
+  (`restoreWhyNot()`). A missing share blocks; never a
   folder holding a running VM's disks; never starts containers; credentials only as variable names; partner pulls into a NEW
   dataset beside, never a `zfs clone`. **A whole share into an empty share** (agent/desks/restore-fill.php, USB piece F3): one
   copy step `fill` from the moment's top straight into the share, any number of entries (`RS_ENTRIES_MAX` holds only where
@@ -2064,7 +2073,17 @@ The same thing has the same word on every desk and text; grammar follows the wor
   two readers that each left it to the other) unmount **never lazily**: a disk something outside the lock still stands on stays mounted, both desks say «being
   read», the sweep tries again (said in the log once). The sweep takes Kopia USB disks too (this server's target, a connection), never under a Kopia process
   still reading through its config in the container (docker top, at most once a minute). A restore job asks a target's lock again for up to `RST_JOB_WAIT`
-  10 s: the agent holds it alone for the moment it unmounts what it kept for the page. «Look for backup disks» reads the states of his own disks of plain
+  10 s: the agent holds it alone for the moment it unmounts what it kept for the page.
+  **An unmount says what stopped it** (`targetUnmount()`'s `$why`, 2.0.0 round 6): `busy` (umount refused: something stands on
+  the mount, it stays), `hangs` (a sync or umount not done in time — left behind waiting in the kernel or, round 7, killed at
+  the limit; it stays), `held` (unmounted, the server still holds the filesystem), `write` (unmounted, the sync said an error).
+  A sync or umount left behind is **remembered by the target's id** (`$GLOBALS['targetLeft']`, `targetLeftWaits()`: while that
+  process still runs): a reader's next unmount (never `$lazy`) says `hangs` at once and starts nothing beside it — one click on a
+  disk that hangs waits the still time once, the next ones not; forgotten once the command ends. Unknown after an agent restart
+  and in a job's own process: there a new try is made and waited for, as before. The readers say `hangs` as `restore_files_silent`; the three take-overs (`rsfAdopt()`, `rstAdoptOwn()`,
+  `targetAdopt()`, all through `targetAdoptUnheld()` before anything is written): `busy` → `target_adopt_held`, `hangs` →
+  `restore_files_silent`, `held` → `target_adopt_released`. The sweep (`targetBusyShareFree()`) returns at once for a remembered
+  hang. Callers with `$lazy` (the engine's end, formatting, the Consultant) only remember the hang; they still detach. «Look for backup disks» reads the states of his own disks of plain
   files anew (`rsfLook()`), and notes a marker as none only when the disk was really looked at (`seen`; a disk that did not answer leaves the note).
   **From «States…»** any unit's state is browsed (`rsfBrowse()`: a share this server doesn't have, an app's or VM's
   unit, the flash — a kept moment's shape, `usb` in the request) and picked into the restore folder only
@@ -2346,7 +2365,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
     noted (by the server every state of that run names) go into `trusted` (a run this server's own notes hold in doubt stays so) - compared, but never called «in doubt» (`states.json` `doubt`, `rsfDoubt()`). Up to
     round 4 the marker's `closed` said it for the whole disk and was taken off by every session that wrote - after a take-over the next server saw the
     end of the one before only while nothing else was in doubt. `closed` is only taken off now (with the new token); a marker that can't be renewed no
-    longer refuses a run or a delete.
+    longer refuses a run or a delete. A note that can't be read (round 6) refuses nothing either: taken as none, one log line, written anew at the next
+    clean end (with only that run: older runs in doubt for want of notes are called «in doubt» again - the display only).
     Kept **per disk** (`files_session_read`): the marker of a files disk carries `disk_id` (16 hex; made by `targetMarkerWrite()` when the office formats it,
     kept when it writes the marker again for the same target, else by the first run of this engine) and `token` (16 hex, new each time a run opens the disk: noted in
     `tokens` first, then written into the marker, then `tokens` = only the new one). A marker whose token is not in its disk's `tokens` is a block-by-block copy of
@@ -2363,7 +2383,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     **`confirm.json` is the OFFICE's, the engine only reads it:** `{v: 1, units: {"Shares/Fotos": <seq>}}` — «that loss is right», for every loss up to that state's `seq`. Until then
     the states before it are `frozen`: no retention takes them — nor the first and the last state with an open loss (`UB_FILES_JUDGE`): only they say that something is frozen.
   * **`backup.sh --target-forget=<id> --unit=<Shares/x|Apps/x|VMs/x|Flash> [--states=<n>] [--folder=<another server's folder>]`** deletes a unit's states on the user's word (with `--folder`
-    alone: all of that folder); only what is no longer backed up, or a renamed app's or VM's earlier states (`former`); with `--states` only when there are exactly that many (2.99.2). Behind the engine's lock, no run of its own. It can take long — start it through `atd`, poll
+    alone: all of that folder, its `.uso-ended.json` with it; one `--unit` of it keeps the folder and its note, round 6); only what is no longer backed up, or a renamed app's or VM's earlier states (`former`); with `--states` only when there are exactly that many (2.99.2). Behind the engine's lock, no run of its own. It can take long — start it through `atd`, poll
     `state/target-<id>/forget.json`: `{v: 1, id, unit, folder, state: running|done|failed, why, states, left, free_before, free_after, started, finished}` (from the click until the engine begins, at most 90 s: the agent's own, with `asked: true`); the same with `ok` as one line
     of JSON on stdout. `why`: `busy`, `target`, `no_settings`, `unit`, `folder`, `still_backed_up`, `unknown`, `states` (another number than `--states`; `states.json` is written anew), `left` (dated folders without a valid record stay), `yanked`, `disk_error`, `array_stopping`, `stopped`.
   * **Codes whose words are still to be written (F6; until then the engine's English shows):** errors `target_files_held {id, name, unit, why, value}` — why `not_mounted`, `disks_unknown`,
