@@ -2035,6 +2035,8 @@ const picked = new Map([['a.jpg', { kind: 'file' }]]);
 let server = { running: true, holder: 'setup' };    // what the server answers now
 let holder = 'setup';                               // who held the lock at his kept look
 let asks = 0;
+let asking = false;
+let askedAt = 0;
 const canRestore = () => !!(Office.agent.running && !holder);
 const update = () => { goBtn.disabled = !picked.size || !canRestore(); };
 const heldAnew = async () => { asks++; Office.agent.running = server.running; if (server.running) holder = server.holder; };
