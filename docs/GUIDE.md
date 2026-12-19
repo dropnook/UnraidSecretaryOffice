@@ -147,7 +147,8 @@ complete in itself. *Targets* shows how many there are and how many are kept. An
 
 The office never deletes a state because the disk is full; it warns. Three things wait for you there:
 
-- *More than half of it is missing.* The older states stay until you say *That's right*. If it isn't, get the files back first.
+- *More than half of it is missing.* The states from before the first loss stay until you say *That's right*. Newer ones the retention thins out as
+  usual: of several states of one day, at most the newest stays - what was only in the others is gone then. If it isn't right, get the files back first.
 - *No new state*, with the reason: a disk that isn't mounted, a file that can't be read, a folder that is suddenly empty.
 - *No longer backed up.* A share you took out of the backup keeps its states on the disk. *Delete states…* frees the room.
 

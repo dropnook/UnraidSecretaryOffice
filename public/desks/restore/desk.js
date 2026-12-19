@@ -372,12 +372,35 @@ function otherHolder() {
 /** May he start a restore now? (the agent checks again) */
 const canRestore = () => !!(Office.agent.running && state && !runningJob() && !otherHolder());
 
+/**
+ * Why no restore may start now ('' = it may): a restore going on, the agent away (then who held the lock at his last look is
+ * no longer known), who holds the engine's lock
+ */
+const restoreWhyNot = () => (canRestore() ? '' : runningJob() ? T('rd.wait_restore') : !Office.agent.running ? Office.t('agent.away')
+  : otherHolder() ? T('notice.busy_' + otherHolder()) : '');
+
+/** How often a dialog whose button waits asks for his kept look (heldAnew()) */
+const HELD_ASK = 4000;
+
+/**
+ * His kept look, as kept (never a look): taken when it is newer; marked `outdated` or older than refresh_after (`stale`) → his look
+ * taken anew (the wait of a «Look again», at most every 10 s). A failure says nothing: the reason beside the button stays as it was
+ */
+let heldFreshAt = 0;
+async function heldAnew() {
+  const j = await Office.loadState(ID, { stored: true }, (k) => {
+    if (!(k.ok && k.state && state && k.state.time !== state.time)) return;
+    if (view) Office.keepInPlace(null, () => took(k)); else took(k);
+  });
+  if (j && j.ok && j.state && j.stale && Date.now() - heldFreshAt >= 10000) { heldFreshAt = Date.now(); await load(true); }
+}
+
 /** A small button that opens a restore's preview */
 function restoreButton(text, req, title, how) {
   const b = button(text, 'small', () => restoreDialog(req, title || text, how));
   b.dataset.own = '1';
   b.disabled = !canRestore();
-  if (b.disabled) b.title = runningJob() ? T('rd.wait_restore') : otherHolder() ? T('notice.busy_' + otherHolder()) : '';
+  if (b.disabled) b.title = restoreWhyNot();
   return b;
 }
 
@@ -2472,7 +2495,9 @@ function filesConnectDialog(f) {
 function filesAdoptDialog(f) {
   const body = el('div');
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
-  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  // round 5 (N8): the disk named in its text as in the title
+  const shown = f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label;
+  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: shown, name: f.server_name || '?' })));
   // review K3: what the server that wrote it called the disk, when its mark says so
   if (!f.own && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
   if (!f.own || f.server_name) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
@@ -2496,7 +2521,7 @@ function filesAdoptDialog(f) {
   lab.append(ok, ' ', T('tg.adopt_confirm'));
   body.appendChild(lab);
   Office.dialog({
-    title: T('tg.adopt_title', { label: f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label }),
+    title: T('tg.adopt_title', { label: shown }),
     body,
     buttons: [
       { text: Office.t('common.cancel') },
@@ -4171,8 +4196,32 @@ async function browseDialog(from, title) {
   let seq = 0;
   let last = null;
   const picked = new Map();      // rel -> {kind}: what is ticked, across folders of the one moment
-  const update = () => { goBtn.disabled = !picked.size || !canRestore(); };
+  // round 5 (the restore tester's N6): the button grey only with the reason beside it, and looked at again while the dialog is open -
+  // it is free as soon as what holds it is over, without a new pick or a reload
+  const update = () => {
+    const why = picked.size ? restoreWhyNot() : '';
+    goBtn.disabled = !picked.size || !canRestore();
+    goBtn.title = why;
+    const w = body.querySelector('.rs-fb-wait');
+    if (w) { w.textContent = why; w.hidden = !why; }
+  };
   update();
+  // round 6 (review 5 M1/F3): what his kept look says, every few seconds - the agent marks it `outdated` once the lock it saw held is
+  // free (rsRunTick()); then (or when it is older than refresh_after) his look taken anew. The agent away: the reason beside the
+  // button says so (restoreWhyNot()), never a red message at every turn. Round 7 (review 6 K1): asked also while the agent is away -
+  // the kept look is read without him and says nothing red (heldAnew()); its answer is the only one that says he is back (the page's
+  // own beat rests while a dialog is open)
+  let askedAt = 0;
+  let asking = false;
+  const watch = setInterval(async () => {
+    if (!Office.dialogOpen() || !document.body.contains(goBtn)) { clearInterval(watch); return; }
+    if (picked.size && !canRestore() && !asking && Date.now() - askedAt >= HELD_ASK) {
+      asking = true;
+      askedAt = Date.now();
+      try { await heldAnew(); } finally { asking = false; }
+    }
+    update();
+  }, 2000);
 
   async function look() {
     const mine = ++seq;
@@ -4267,6 +4316,10 @@ async function browseDialog(from, title) {
     foot.appendChild(n);
     if (picked.size) foot.append(' ', button(T('fb.clear'), 'small plain', () => { picked.clear(); update(); draw(last); }));
     body.appendChild(foot);
+    const wait = el('p', 'callout rs-fb-wait');
+    wait.hidden = true;
+    body.appendChild(wait);
+    update();
   }
 
   function list(wrap, j, crumb) {

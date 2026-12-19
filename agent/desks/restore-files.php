@@ -208,7 +208,8 @@ function rsfOpenChecks(array $k, mixed $lock, array $ctx): void
     if (empty($k['wake']) && targetMountSource($mount, $ctx) !== $dev && rsfAsleep($uuid, $ctx)) {
         throw new Problem('restore_files_asleep', $name);
     }
-    $mount = targetMountForRead($id, $uuid, $lock, $ctx) ?? throw new Problem('restore_target_busy', $name);
+    // a disk that does not answer is said so (round 6, review 5 K1), never «in use»
+    $mount = targetMountForRead($id, $uuid, $lock, $ctx, $why) ?? throw new Problem($why === 'hangs' ? 'restore_files_silent' : 'restore_target_busy', $name);
     if (targetMountSource($mount, $ctx) !== $dev || !targetMountSafe($mount, true, $ctx)) {
         logLine("Mr. Restori: target $id - what is mounted at $mount is not its disk read-only with the office's options - not read");
         throw new Problem('restore_files_unsafe', $name);
@@ -693,7 +694,7 @@ function rsfDoubt(array $k, array $list, ?array $run): array
     if ($s !== null && ($s['v'] ?? null) === 1 && is_string($s['fs_uuid'] ?? null) && strcasecmp($s['fs_uuid'], (string) $k['usb']) === 0) {
         $idle = !(($GLOBALS['rs']['target_backup_runs'] ?? null) ?? backupLockHolder() !== null);
         foreach (array_merge([$s], array_values(is_array($s['disks'] ?? null) ? $s['disks'] : [])) as $d) {       // each disk of the target (a clone has its own)
-            // round 4 (review K4): of its runs in doubt only for want of notes, those whose session said its clean end on the disk (`trusted`, engine 2.99.6 round 4):
+            // rounds 4, 5 (review K4): of its runs in doubt only for want of notes, those whose clean end is noted on the disk (`trusted`, engine 2.99.6 round 5):
             // compared by the next backup all the same, never called «in doubt» here
             $trusted = is_array($d) ? array_filter((array) ($d['trusted'] ?? []), 'is_string') : [];
             foreach (is_array($d) ? array_merge(array_diff(array_filter((array) ($d['unclean'] ?? []), 'is_string'), $trusted), $idle && ($d['open'] ?? null) !== false ? [$d['run'] ?? null] : []) : [] as $r) {
@@ -1663,9 +1664,9 @@ function rsfAdopt(array $r): array
     $mounted = false;
     try {
         $mp = targetMountPoint($id, $ctx);
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
-            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
-        }
+        // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
+        // still standing on it keeps it, and the take-over waits
+        targetAdoptUnheld($id, $name, $ctx);
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);
         $mounted = !$was;

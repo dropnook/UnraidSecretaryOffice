@@ -11,6 +11,7 @@
 #   .uso-target.json             the marker (the office's)
 #   .uso-reserve                 16 MB for the day the disk is full: XFS then refuses even the rename a delete begins with (_fl_reserve)
 #   <folder>/                    this server's folder (targets.ini and the marker name it)
+#     .uso-ended.json            the runs that ended cleanly, by the server that made them (files_ended_note): only for what is said of a state
 #     Shares/<share>/  Apps/<app>/  VMs/<vm>/  Flash/        a UNIT: what is copied and goes back as one
 #       <YYYY-MM-DD_HHMM>/       a STATE: complete, the unit as it was that night - every dated folder is one
 #       .uso/<YYYY-MM-DD_HHMM>.json   its record; a dated folder without a valid one counts for nothing and is never touched
@@ -77,6 +78,7 @@ UB_FILES_BIG_MAX=50                                        # so many of them at 
 UB_FILES_STATE_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$'
 UB_FILES_README="LIESMICH - README.txt"
 UB_FILES_RESERVE=".uso-reserve"; UB_FILES_RESERVE_SIZE=16777216
+UB_FILES_ENDED=".uso-ended.json"; UB_FILES_ENDED_MAX=1000   # in the server's folder: the runs that ended cleanly (files_ended_note)
 
 FL_ID=""; FL_MP=""; FL_ROOT=""; FL_TMP=""                  # the target, its mount, its folder there, our files in RAM
 FL_GIVE=""                                                 # why the rest of the step isn't tried: full | yanked | sync | stuck | changed
@@ -89,8 +91,8 @@ declare -ga FL_LAYERS=() FL_RS=()                          # rsync's sources of 
 FL_CONFIRM='{}'; FL_UNCLEAN='[]'; FL_NORECORD=false; FL_SESSION=""   # confirm.json; session.json (files_session_read); 1: ours is open
 FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_TOKEN=""                # which disk this is (files_session_read): its id, same|new|legacy|clone, a clone's old id, the marker's token
 FL_DISK_WHY=""; FL_OPENS=0                                 # a clone's token: copy|set_back|unknown; how often this disk was opened
-FL_TAKEN=""; FL_CLEAN=""; FL_TOK_NOW=""                    # taken over here since our notes (review M2); its last session ended cleanly (review K4); the token this run gave it
-FL_TRUSTED='[]'                                            # of FL_UNCLEAN: the runs in doubt only for want of notes, whose session said its clean end on the disk - compared all the same, never called «in doubt» (review K4, round 4)
+FL_TAKEN=""                                                # taken over here since our notes (review M2)
+FL_TRUSTED='[]'                                            # of FL_UNCLEAN: the runs whose clean end is noted on the disk beside their states (UB_FILES_ENDED) - compared all the same, never called «in doubt» (review K4, rounds 4 and 5)
 FL_DISK_NEW=""                                             # 1: the notes have no entry for this disk yet, its marker doesn't carry FL_DISK and the token
 FL_CP_NEW=0; FL_CP_MOVES=""; FL_CP_AT=0                    # the time of the checkpoint going on; what the disk had done, and when that last changed
 FL_KEPT=""                                                 # the first unit something old of which could not be deleted
@@ -898,11 +900,12 @@ files_prune() {
 # open when the next begins: that run's states are in doubt. unclean keeps the runs whose states, or unfinished copies, are still
 # on the disk. No such file (a data folder set back, a new server) but states on the disk: the newest of each unit and its
 # unfinished copy are in doubt.
-# THE DISK'S OWN WORD (`closed` in its marker, review K4 and round 4): a session that ended well, with no state in doubt on the disk (unclean,
-# its trusted runs aside), writes its token there as `closed` just before the disk is let go. It is only ever SAID: whoever opens the disk
-# without notes of it compares its newest states all the same and keeps the older ones for them, as above - but those of a run whose session
-# said its clean end are `trusted` (kept beside unclean; never called «in doubt» in states.json, nor on Mr. Restori's page). A session that
-# writes takes the old `closed` off first, with the new token; a marker that can't be renewed while it says `closed`: nothing is written.
+# THE END OF A RUN, NOTED BESIDE ITS STATES (review K4, round 5): a session that ended well (its last sync came through) notes its run in
+# <folder>/.uso-ended.json {v: 1, runs: [{run, server_id}]} - whatever else on the disk is still in doubt, and whichever server opens it next.
+# It is only ever SAID: whoever opens the disk without notes of it compares its newest states all the same and keeps the older ones for them,
+# as above - but those of a run noted there are `trusted` (kept beside unclean; never called «in doubt» in states.json, nor on Mr. Restori's
+# page). A run cut off never gets there. Up to round 4 the disk's marker said it (`closed`, one word for the whole disk, taken off by every
+# session that wrote): the next server saw the end of the one before only while nothing else was in doubt. That word is only taken off now.
 # ONE TARGET, SEVERAL DISKS: two disks that are copies of each other (cloned block by block: the same filesystem UUID, the same
 # marker) and used in turn are one target - and the doubt of one must never be dropped because the other was here. So every disk
 # has an id of its own in its marker (disk_id, 16 hex; made when the office formats it, or by the first run of this engine on it) and a
@@ -942,16 +945,12 @@ files_session_disks() {
                                and (.tokens | type) == "array" and (.seen | type) == "number")))' "$1" 2>/dev/null
 }
 files_session_read() { # -> FL_UNCLEAN, FL_TRUSTED, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DISK_OLD, FL_DISK_WHY, FL_TOKEN, FL_OPENS (the marker read into $FL_TMP/marker)
-    local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 mclosed="" m='{}' was no why n
+    local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 m='{}' was no why n
     FL_UNCLEAN='[]'; FL_TRUSTED='[]'; FL_NORECORD=true; FL_DISK=""; FL_DISK_WAS="new"; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
-    read -r mid mtok mn mclosed <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
-        select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n) \(.closed // "-" | strings)"' "$FL_TMP/marker" 2>/dev/null)"
+    read -r mid mtok mn <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
+        select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n)"' "$FL_TMP/marker" 2>/dev/null)"
     [[ "$mid" =~ ^[0-9a-f]{16}$ ]] || mid=""
     [[ "$mtok" =~ ^[0-9a-f]{16}$ ]] && FL_TOKEN="$mtok"
-    # review K4: the session that gave the disk its token said on the disk that it ended cleanly - whichever server that was. Only ever
-    # for what is SAID (its states are not called in doubt, FL_TRUSTED): never instead of comparing, never instead of keeping older states (round 4)
-    FL_CLEAN=""
-    if [[ -n "$FL_TOKEN" && "$mclosed" == "$FL_TOKEN" ]]; then FL_CLEAN=1; fi
     [[ -n "$mid" ]] || FL_DISK_WAS="legacy"
     if [[ -f "$f" && ! -L "$f" ]]; then
         m="$(files_session_disks "$f")"; [[ -n "$m" ]] || m='{}'
@@ -987,27 +986,32 @@ files_session_read() { # -> FL_UNCLEAN, FL_TRUSTED, FL_NORECORD, FL_DISK, FL_DIS
 # files_session_open - after the first look at the disk (files_look): the runs in doubt kept, this one entered, the disk's new
 # token noted on the server (of a disk the notes know) and then written into its marker. 1 = not noted on the server, 2 = the marker could not be written
 files_session_open() {
-    local tok old="[]" both clean=false
-    [[ -z "$FL_CLEAN" ]] || clean=true
-    # a disk these notes don't know: the newest state of each unit in doubt, and its unfinished copy - also when the session that wrote it
-    # last said on the disk that it ended cleanly (another server's states, a disk taken over): compared all the same, and the states
-    # before it kept for it (round 4: that word never stands in for either). Of those, the runs whose session said so are trusted: never
-    # called «in doubt». Trusted from before: while still in doubt
-    both="$(jq -r --argjson old "$FL_UNCLEAN" --argjson tr "$FL_TRUSTED" --argjson no "$FL_NORECORD" --argjson clean "$clean" \
+    local tok old="[]" both ended
+    # a disk these notes don't know: the newest state of each unit in doubt, and its unfinished copy - also when the run that wrote it
+    # noted its clean end beside its states (another server's states, a disk taken over): compared all the same, and the states before it
+    # kept for it (round 4: that note never stands in for either). Of the runs in doubt only for want of notes, those noted so are trusted:
+    # never called «in doubt» (round 5) - a run this server's own notes hold in doubt stays so, whatever the disk says. A note counts for a run
+    # only while every state of that run on the disk is of the server it names
+    ended="$(jq -sc 'first | if type == "object" and .v == 1 and (.runs | type) == "array" then [.runs[] | objects | select((.run | type) == "string" and (.server_id | type) == "string")] else [] end' \
+        "$FL_TMP/ended" 2>/dev/null)"
+    [[ -n "$ended" ]] || ended='[]'
+    both="$(jq -r --argjson old "$FL_UNCLEAN" --argjson tr "$FL_TRUSTED" --argjson no "$FL_NORECORD" --argjson ended "$ended" \
         '([.[] | .neu.run? // empty | strings]) as $neu | ([.[].states[].run] + $neu | unique) as $on
          | def here: [.[] | . as $r | select(any($on[]; . == $r))];
          ([.[].states[0].run // empty] | unique) as $newest
+         | ([.[].states[] | {run, server_id}]) as $st
+         | [$ended[] | . as $e | select([$st[] | select(.run == $e.run)] | length > 0 and all(.server_id == $e.server_id)) | .run] as $noted
          | ((if $no then $newest + $neu else [] end) + $old | unique | here) as $u
-         | ((if $no and $clean then $newest - $old - $neu else [] end) + [$tr[] | . as $r | select(any($old[]; . == $r))] | unique | here) as $t
-         | "\($u | tojson) \($t | tojson)"' "$FL_TMP/units.json")" || return 1
-    read -r FL_UNCLEAN FL_TRUSTED <<<"$both"
+         | ([$tr[] | . as $r | select(any($old[]; . == $r))] + (if $no then $newest - $old - $neu | map(. as $r | select(any($noted[]; . == $r))) else [] end) | unique | here) as $t
+         | "\($u | tojson)\n\($t | tojson)"' "$FL_TMP/units.json")" || return 1
+    # two lines: a run's name may hold a blank (a record another tool wrote, review K3 of round 5)
+    { read -r FL_UNCLEAN; read -r FL_TRUSTED; } <<<"$both"
     [[ -n "$FL_UNCLEAN" && -n "$FL_TRUSTED" ]] || return 1
-    [[ "$FL_DISK_WAS" == "same" || -z "$FL_CLEAN" ]] || log "  (the disk's last session ended cleanly, by its own word - its newest states are compared all the same, and not called in doubt)"
     tok="$(files_rand)"; [[ "$tok" =~ ^[0-9a-f]{16}$ ]] || return 1
     [[ "$FL_DISK_WAS" != "same" ]] || old="[\"$FL_TOKEN\"]"
     FL_NORECORD=false; FL_OPENS=$(( FL_OPENS + 1 ))
     files_session_write true "$FL_UNCLEAN" "$(jq -c --arg t "$tok" '. + [$t]' <<<"$old")" || return 1
-    # the old word of a clean end goes with the new token: this session has not ended yet (round 4, review C2)
+    # `closed`, the disk's word of a clean end up to round 4, goes with the new token: nobody reads it any more (round 5)
     jq -c --arg d "$FL_DISK" --arg t "$tok" --argjson n "$FL_OPENS" '. + {disk_id: $d, token: $t, opens: $n} | del(.closed)' "$FL_TMP/marker" >"$FL_TMP/marker.new" 2>/dev/null \
         && (( $(stat -c %s -- "$FL_TMP/marker.new") <= 4096 )) || return 1
     if ! files_write _fl_put "$FL_TMP/marker.new" "$FL_MP/$UB_TGT_MARKER"; then
@@ -1018,39 +1022,35 @@ files_session_open() {
         else
             [[ -z "$FL_GIVE" ]] || return 2
             rm -f "$FL_TMP/marker.new"                  # a .tmp it left on the disk goes with the next write (_fl_put)
-            # it says that its last session ended cleanly: writing now, under that word, would let a cut-off session pass for a clean one
-            if [[ -n "$FL_CLEAN" ]]; then
-                files_session_write false "$FL_UNCLEAN" || true
-                return 3
-            fi
             # a full disk (the reserve is for deleting): the old token stays good beside the new one; a disk the notes don't know stays one
             log "  (the disk's marker could not be renewed: $(head -c 200 "$FL_TMP/do" | tr '\n' ' ') - it keeps its token for now)"
             return 0
         fi
     fi
-    FL_DISK_NEW=""; FL_TOK_NOW="$tok"
+    FL_DISK_NEW=""
     files_session_write true "$FL_UNCLEAN" "[\"$tok\"]" || return 1
     return 0
 }
-# files_closed_note - the end of a session that went well (its last sync came through, nothing in doubt): said on the disk itself, its
-# marker's `closed` = this session's token, so that whoever opens it next - this server or another one that takes it over - does not
-# call the states it holds in doubt for that (review K4; compared all the same, round 4). Written last, after that sync. Never on a disk
-# that was refused, cut off or written with a doubt, never while a state on the disk is in doubt here (unclean, its trusted runs aside:
-# round 4, review C1/W2), never by a session whose marker could not be renewed (FL_TOK_NOW)
-files_closed_note() {
-    local id="$FL_ID"
-    [[ -n "$FL_TOK_NOW" && -n "$FL_SESSION" && -z "$FL_UNSURE" && -z "$FL_GIVE" && -z "${TGT_DISK[$id|lost]:-}" && -z "${TGT_DISK[$id|refused]:-}" ]] || return 0
+# files_ended_note - the end of a session that went well (its last sync came through): its run noted in <folder>/.uso-ended.json beside
+# its states, so that whoever opens the disk next - this server or another one that takes it over - does not call them in doubt for want
+# of notes (review K4, round 5; compared all the same, round 4). Written last, after that sync; whatever else on the disk is in doubt.
+# Never for a run that was refused, cut off, given up or whose writing was not heard to its end, never while only deleting (target_forget).
+# The runs of which no state is left go out of it
+files_ended_note() {
+    local id="$FL_ID" old
+    [[ -n "$FL_SESSION" && -z "$FL_FORGET" && -z "$FL_UNSURE" && -z "$FL_GIVE" && -z "${TGT_DISK[$id|lost]:-}" && -z "${TGT_DISK[$id|refused]:-}" ]] || return 0
     array_stopping && return 0
-    if ! jq -ne --argjson u "$FL_UNCLEAN" --argjson t "$FL_TRUSTED" '($u - $t) == []' >/dev/null 2>&1; then
-        log "  (a state on the disk is still in doubt here - its end is not said on the disk: whoever opens it next calls its newest states in doubt)"
-        return 0
+    jq -e --arg r "$TS" 'any(.[].states[]; .run == $r)' "$FL_TMP/units.json" >/dev/null 2>&1 || return 0
+    old="$(jq -sc 'first | if type == "object" and .v == 1 and (.runs | type) == "array" then [.runs[] | objects | select((.run | type) == "string" and (.server_id | type) == "string") | {run, server_id}] else [] end' \
+        "$FL_TMP/ended" 2>/dev/null)"
+    [[ -n "$old" ]] || old='[]'
+    jq -c --argjson old "$old" --arg r "$TS" --arg s "$FL_SERVER" --argjson max "$UB_FILES_ENDED_MAX" \
+        '([.[].states[].run] | unique) as $on | {v: 1, runs: ([$old[] | select(.run as $x | $x != $r and any($on[]; . == $x))] + [{run: $r, server_id: $s}] | .[-$max:])}' \
+        "$FL_TMP/units.json" >"$FL_TMP/ended.new" 2>/dev/null || { rm -f "$FL_TMP/ended.new"; return 0; }
+    if ! files_write _fl_put "$FL_TMP/ended.new" "$FL_ROOT/$UB_FILES_ENDED"; then
+        log "  (the clean end of this run could not be noted on the disk - whoever opens it next without notes calls its newest states in doubt)"
     fi
-    jq -c --arg t "$FL_TOK_NOW" '. + {closed: $t}' "$FL_TMP/marker.new" >"$FL_TMP/marker.closed" 2>/dev/null \
-        && (( $(stat -c %s -- "$FL_TMP/marker.closed") <= 4096 )) || { rm -f "$FL_TMP/marker.closed"; return 0; }
-    if ! files_write _fl_put "$FL_TMP/marker.closed" "$FL_MP/$UB_TGT_MARKER"; then
-        log "  (the end of this session could not be said on the disk - whoever opens it next compares its newest states)"
-    fi
-    rm -f "$FL_TMP/marker.closed"
+    rm -f "$FL_TMP/ended.new"
     return 0
 }
 # files_let_go - the end of the step, also of one cut off (files_stop): one last sync of our own - it is the one that hears of a
@@ -1063,7 +1063,7 @@ files_let_go() {
         :                                         # refused by its marker: nothing of this run went there, nothing to sync - a dying disk is not waited for (review W3)
     elif [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$FL_GIVE" ]] && ! array_stopping; then
         files_sync && sync_ok=1
-        [[ -z "$sync_ok" ]] || files_closed_note
+        [[ -z "$sync_ok" ]] || files_ended_note
     elif [[ "$FL_GIVE" == "full" && -n "${TGT_DISK[$id|mounted]:-}" ]] && ! array_stopping; then
         if files_write sync -f -- "$FL_MP"; then sync_ok=1; elif [[ "$FL_GIVE" == "full" ]]; then files_gone || FL_GIVE="sync"; fi
     fi
@@ -1887,7 +1887,7 @@ files_clone() {
         if [[ "$(jq -r --arg s "$FU_BASE" '.states[] | select(.state == $s) | .doubt' <<<"$FU_U")" == "true" ]]; then
             since=$(( $(jq -r --arg s "$FU_BASE" '.states[] | select(.state == $s) | .copy_from' <<<"$FU_U") - 2 ))
             if jq -e --arg s "$FU_BASE" --argjson t "$FL_TRUSTED" '.states[] | select(.state == $s) | .run as $r | any($t[]; . == $r)' <<<"$FU_U" >/dev/null 2>&1; then
-                log "  (the state $FU_BASE is not known to this server's notes - what it wrote is compared; its session ended cleanly, by its own word)"
+                log "  (the state $FU_BASE is not known to this server's notes - what it wrote is compared; the run that made it ended cleanly, as noted on the disk)"
             else
                 log "  (the state $FU_BASE was made in a run that did not end cleanly - what it wrote is compared)"
             fi
@@ -2945,7 +2945,7 @@ files_suspects_say() {
             new="$(jq -c --arg d "$dir" --argjson o "$old" '.[$d] = $o[$d]' <<<"$new")"; continue
         fi
         new="$(jq -c --arg d "$dir" --argjson s "$seq" --argjson now "$now" '.[$d] = {seq: $s, at: $now}' <<<"$new")"
-        warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. The $n state(s) from before its first loss are kept until you say that this is right (Mr. Backupsy) - newer ones are thinned out by the retention as ever" \
+        warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. The $n state(s) from before its first loss are kept until you say that this is right (Mr. Backupsy) - newer ones are thinned out by the retention as ever (of several states of one day, at most the newest stays)" \
             id="$FL_ID" name="$name" unit="$dir" state="$state" was="$was" files_before="$of" files="$nf" bytes_before="$ob" bytes="$nb" frozen="$n"
     done <<<"$(jq -r '.[] | .dir as $d | ([.states[] | select(.frozen)] | length) as $n | [.states[] | select(.open)][0] // empty
         | "\(.seq)\t\(.state)\t\(.suspect.against // "-")\t\(.suspect.files[0] // 0)\t\(.suspect.files[1] // 0)\t\(.suspect.bytes[0] // 0)\t\(.suspect.bytes[1] // 0)\t\($n)\t\($d)"' "$FL_TMP/units.json")"
@@ -3216,6 +3216,14 @@ _fl_facts() {
     local d b
     head -c 4096 -- "$1/$UB_TGT_MARKER" >"$3" || return 1
     : >"$4"
+    if [[ -n "${5:-}" ]]; then         # the runs that ended cleanly (files_ended_note): a plain file of its own or nothing
+        : >"$5"; rm -f -- "$5.unread"
+        # not to be read (a bad sector right there): no note - it only says what is said of a state, never a reason to refuse the disk
+        # (round 6, review 5 K3); the next clean end writes it anew
+        if [[ -f "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2/$UB_FILES_ENDED" && ! -L "$1/$2" ]] && ! head -c 262144 -- "$1/$2/$UB_FILES_ENDED" >"$5"; then
+            : >"$5"; : >"$5.unread"
+        fi
+    fi
     for d in "$1"/*/; do
         d="${d%/}"; b="${d##*/}"
         [[ -d "$d" && ! -L "$d" && "$b" != "$2" && "$b" =~ $UB_TGT_FOLDER_RE ]] || continue
@@ -3346,7 +3354,7 @@ files_order_plan() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0; FL_TOK_NOW=""; FL_CLEAN=""; FL_TAKEN=""; FL_TRUSTED='[]'
+    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0; FL_TAKEN=""; FL_TRUSTED='[]'
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -3368,7 +3376,11 @@ files_open() {
         if ! is_uint "$st" || (( l >= st )); then FL_TAKEN=1; fi
     fi
     FL_SERVER="$(target_server_id)" || { TGT_OK[$id]="no_server_id"; err "Target '$name': this server's id can't be told - nothing goes there"; return 1; }
-    if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others"; then files_open_failed; return 1; fi
+    if ! files_do "$UB_FILES_DO" _fl_facts "$FL_MP" "${TGT[$id|folder]}" "$FL_TMP/marker" "$FL_TMP/others" "$FL_TMP/ended"; then files_open_failed; return 1; fi
+    if [[ -e "$FL_TMP/ended.unread" ]]; then
+        rm -f -- "$FL_TMP/ended.unread"
+        log "  (the note of the runs that ended cleanly ($UB_FILES_ENDED) could not be read - taken as none: what was in doubt for want of notes stays so)"
+    fi
     FL_IDS="$(jq -c --arg me "$FL_SERVER" '[$me] + [.heir_of // empty | if type == "array" then .[] else . end | strings | select(test("^[0-9a-f]{16}$"))] | unique' "$FL_TMP/marker" 2>/dev/null)"
     [[ -n "$FL_IDS" ]] || FL_IDS="[\"$FL_SERVER\"]"
     files_confirm_read; files_seen_look
@@ -3377,11 +3389,6 @@ files_open() {
     while IFS=$'\t' read -r _ _ l; do [[ -z "$l" ]] || FL_ODD[$l]=1; done <<<"$(grep -P '^X\t(Shares|Apps|VMs|Flash)\t' "$FL_TMP/scan.list")"
     files_session_open; l=$?
     if (( l == 2 )); then files_open_failed; return 1; fi
-    if (( l == 3 )); then
-        TGT_OK[$id]="disk_error"
-        err "Target '$name': its disk's marker could not be renewed (no room?) while it says that its last session ended cleanly - nothing is written there in this run"
-        return 1
-    fi
     (( l == 0 )) || { TGT_OK[$id]="disk_error"; err "Target '$name': its session could not be noted in $UB_STATE (no room there?) - nothing is written to the disk"; return 1; }
     FL_SESSION=1
     case "$FL_DISK_WAS" in
@@ -3417,8 +3424,12 @@ target_files_phase() {
     else
         TGT_RESULT[$id]="running"; status_write
         log "Target $name: plain files on its disk, $(human "$FL_AVAIL") free$( [[ -z "${TGT_FIRST[$id]:-}" ]] || echo " - its first copy")"
-        if jq -ne --argjson u "$FL_UNCLEAN" --argjson t "$FL_TRUSTED" '($u - $t) != []' >/dev/null 2>&1; then log "  (its last time did not end cleanly - what that run wrote is compared with the server)"
-        elif [[ "$FL_UNCLEAN" != '[]' ]]; then log "  (this server's notes don't know the disk's newest states - each is compared with the server; their session ended cleanly, by its own word)"; fi
+        # said only for what this run really compares (round 5, review W2): a newest state, or an unfinished copy, of a run in doubt -
+        # a run in doubt stays so as long as a state of it is on the disk, the comparing is done once
+        l="$(jq -r --argjson u "$FL_UNCLEAN" --argjson t "$FL_TRUSTED" '[.[] | (.states[0].run // empty), (.neu.run? // empty | strings)] | unique
+            | map(. as $r | select(any($u[]; . == $r))) | if . == [] then "" elif (. - $t) != [] then "doubt" else "noted" end' "$FL_TMP/units.json" 2>/dev/null)"
+        if [[ "$l" == "doubt" ]]; then log "  (its last time did not end cleanly - what that run wrote is compared with the server)"
+        elif [[ "$l" == "noted" ]]; then log "  (this server's notes don't know the disk's newest states - each is compared with the server; the run that made them ended cleanly, as noted on the disk)"; fi
         l="$(jq -r '[.[] | .dir as $d | .unclear[] | "\($d)/\(.)"] | join(", ")' "$FL_TMP/units.json")"
         [[ -z "$l" ]] || log "  (dated folders without a valid record - never used, never deleted: ${l:0:1000})"
         files_seen_say
@@ -3487,14 +3498,18 @@ target_files_phase() {
 # of another name in its folder (files_names). <states>: how many the user was shown and said yes to; not that many on the disk: nothing is
 # deleted (why `states`), and states.json says how many there are
 FG_WHY=""; FG_N=0; FG_LEFT=0; FG_BEFORE=0; FG_AFTER=0
-_fl_tidy() { # <server's folder> <unit> - nothing left in it: the empty folders go (rmdir only)
+_fl_tidy() { # <server's folder> <unit> [<1: the folder too>] - nothing left in it: the empty folders go (rmdir only; a folder forgotten
+             # altogether takes its note of clean ends along, files_ended_note: it speaks only of the states deleted)
     [[ -d "$1/$2/.uso" && ! -L "$1/$2/.uso" ]] && { rm -f -- "$1/$2/.uso/neu.json" "$1/$2/.uso/neu.json.tmp"; rmdir -- "$1/$2/.uso" 2>/dev/null; }
     rmdir -- "$1/$2" 2>/dev/null; [[ "$2" != */* ]] || rmdir -- "$1/${2%%/*}" 2>/dev/null
-    [[ -z "${3:-}" ]] || rmdir -- "$1" 2>/dev/null
+    if [[ -n "${3:-}" ]]; then
+        [[ -L "$1/$UB_FILES_ENDED" ]] || rm -f -- "$1/$UB_FILES_ENDED"
+        rmdir -- "$1" 2>/dev/null
+    fi
     sync -- "${1%/*}"
 }
 target_forget() {
-    local id="$1" unit="$2" folder="${3:-}" want="${4:-}" dir st now=""
+    local id="$1" unit="$2" folder="${3:-}" want="${4:-}" dir st now="" whole=""
     local ids; local -a dirs=()
     FG_WHY=""; FG_N=0; FG_LEFT=0; FL_FORGET=1
     [[ -z "$folder" || "$folder" =~ $UB_TGT_FOLDER_RE ]] || { FG_WHY="folder"; return 1; }
@@ -3515,6 +3530,7 @@ target_forget() {
     if [[ -z "$folder" ]]; then while IFS= read -r dir; do [[ "$dir" != "$unit" ]] || now=1; done <<<"$(files_configured)"; fi
     if [[ -n "$now" ]] && ! jq -e --arg u "$unit" --arg names "$(files_names)" "$UB_FILES_FORMER"'any(.[]; .dir == $u and former($names) != null)' "$FL_TMP/units.json" >/dev/null; then FG_WHY="still_backed_up"; return 1; fi
     FG_BEFORE="$FL_AVAIL"
+    [[ -n "$unit" ]] || whole="$folder"
     mapfile -t dirs < <(jq -r --arg u "$unit" '.[] | select($u == "" or .dir == $u) | .dir' "$FL_TMP/units.json")
     (( ${#dirs[@]} )) || { FG_WHY="unknown"; return 1; }
     if [[ -n "$want" && "$(jq -r --arg u "$unit" '[.[] | select($u == "" or .dir == $u) | .states | length] | add // 0' "$FL_TMP/units.json")" != "$want" ]]; then
@@ -3528,7 +3544,8 @@ target_forget() {
         done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .states | reverse[].state' "$FL_TMP/units.json")"
         [[ -n "$FL_GIVE" || "$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .neu != null' "$FL_TMP/units.json")" != "true" ]] || files_neu_drop "$dir"
         while IFS= read -r st; do [[ -z "$st" || -n "$FL_GIVE" ]] || files_rm "$dir" "$st"; done <<<"$(jq -r --arg d "$dir" '.[] | select(.dir == $d) | .weg[]' "$FL_TMP/units.json")"
-        [[ -n "$FL_GIVE" ]] || { files_there && files_write _fl_tidy "$FL_ROOT" "$dir" "$folder"; }
+        # the folder itself (and its note of clean ends) only when the whole folder is forgotten, never for one unit of it (round 6, review 5 K2)
+        [[ -n "$FL_GIVE" ]] || { files_there && files_write _fl_tidy "$FL_ROOT" "$dir" "$whole"; }
     done
     [[ -n "$FL_GIVE" ]] || files_sync
     if [[ -z "$FL_GIVE" ]] && files_look && files_free; then

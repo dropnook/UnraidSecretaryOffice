@@ -141,10 +141,14 @@ function targetBusyShare(string $id, array $ctx = [])
  * The disk mounted for a reader: read-only, always. A mount found read/write (one a killed engine step left - never
  * one in use: the reader holds the lock shared, the engine's step would hold it alone) is taken down and put up
  * read-only - only when this reader is the only one (its shared hold turned into the only one for the moment);
- * otherwise refused (null). $lock: targetBusyShare()'s handle.
+ * otherwise refused (null). $lock: targetBusyShare()'s handle. $why: targetUnmount()'s word when that mount could not be
+ * taken down ('hangs': the disk does not answer - the callers say so, never «in use»).
+ *
+ * @param-out string $why
  */
-function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx = []): ?string
+function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx = [], ?string &$why = null): ?string
 {
+    $why = '';
     $mount = targetMount($id, $fsUuid, true, $ctx);            // not plugged in, mounted elsewhere, not mountable: its own Problem
     if (targetMountIsReadOnly($mount, $ctx)) {
         return $mount;
@@ -155,7 +159,7 @@ function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx 
     }
     $mount = null;
     try {
-        if (targetUnmount($id, $ctx)) {                        // else busy (only detached): not his to read now
+        if (targetUnmount($id, $ctx, false, $why)) {          // else busy - left mounted, never detached lazily (round 5, review K2): not his to read now
             logLine("Target $id: a read/write mount nobody held - taken down, mounted read-only for reading");
             $mount = targetMount($id, $fsUuid, true, $ctx);
             $mount = targetMountIsReadOnly($mount, $ctx) ? $mount : null;
@@ -173,12 +177,33 @@ function targetMountForRead(string $id, string $fsUuid, mixed $lock, array $ctx 
 }
 
 /**
+ * Before a take-over: a reader's read-only mount nobody holds any more is taken down - never detached lazily (round 5, review K2).
+ * Not taken down: said as it is (round 6, review 5 F5/K1) - something stands on it (`target_adopt_held`), the disk does not
+ * answer (`restore_files_silent`; a second click while that umount still waits says so at once), or unmounted but the
+ * filesystem not let go yet (`target_adopt_released`). Nothing of the take-over is written before.
+ */
+function targetAdoptUnheld(string $id, string $name, array $ctx = []): void
+{
+    $mp = targetMountPoint($id, $ctx);
+    if (targetMountSource($mp, $ctx) === null || !targetMountIsReadOnly($mp, $ctx) || targetUnmount($id, $ctx, false, $why)) {
+        return;
+    }
+    throw new Problem(match ($why) {
+        'hangs' => 'restore_files_silent',
+        'held'  => 'target_adopt_released',
+        default => 'target_adopt_held',
+    }, ['name' => $name]);
+}
+
+/**
  * A reader lets a target go: when it was the last one (its shared hold turns into the only one), a disk mounted
  * read-only — a reader's mount, never the engine's — is unmounted. true: unmounted here. flock(2) turns a shared hold
  * into the only one by letting the shared one go first; fine here, the handle is released right after either way.
  * $unmount false: a Kopia process of the reader's is still at work there (targetKopiaEnd() said so) - the disk stays.
- * Never detached lazily (round 4, review A2): a disk someone outside the lock still stands on (a shell in its folder, a
- * leftover rsync, a container's own mount) stays mounted - both desks say «being read» - and is tried again by the sweep.
+ * Never detached lazily (round 4, review A2): a disk someone outside the lock still stands on in the host's mounts (a shell in
+ * its folder, a leftover rsync) stays mounted - both desks say «being read» - and is tried again by the sweep. Not so a process
+ * in a mount namespace of its own (a container with a private bind of /mnt, review K1 of round 5): the host's mount is not
+ * held, it goes, and the filesystem lives on in there - targetReleased() logs it, the desks say nothing of it (not changed).
  */
 function targetBusyShareFree(mixed $h, string $id, array $ctx = [], bool $unmount = true): bool
 {
@@ -518,9 +543,9 @@ function targetAdopt(array $disk, string $password, string $name, array $k, arra
     $mounted = false;
     try {
         $mp = targetMountPoint($id, $ctx);
-        if (targetMountSource($mp, $ctx) !== null && targetMountIsReadOnly($mp, $ctx)) {
-            targetUnmount($id, $ctx);                           // a reader's mount nobody holds any more: read/write anew
-        }
+        // a reader's mount nobody holds any more: read/write anew - never detached lazily (round 5, review K2): someone outside the lock
+        // still standing on it keeps it, and the take-over waits
+        targetAdoptUnheld($id, $name, $ctx);
         $was = targetMountSource($mp, $ctx) !== null;
         $mount = targetMount($id, $uuid, false, $ctx);
         $mounted = !$was;
