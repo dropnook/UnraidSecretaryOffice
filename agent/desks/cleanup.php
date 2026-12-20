@@ -239,6 +239,12 @@ const CL_WHERE_DEBOUNCE = 60;      // «where_refresh»: a look younger than thi
 // which leaves this mark in RAM; her tick takes it and tours as a click on «Tour» would — never with «wake»
 const CL_TOUR_DUE     = 'cleanup-tour.due';
 const CL_TOUR_DUE_MAX = 6 * 3600;   // a mark older than this (the agent away all that time) goes unread: the next one comes
+// her purges as the Night Watchman reads them (2026-12-20): what she empties herself is no loss — a purge between two of
+// his rounds leaves no rm in /proc for him to see (2026-12-19: «202 313 files gone from appdata»). RAM, root only: the
+// path being emptied, when it began and ended, the rm's pid; at most CL_PURGE_NOTES, an ended one kept CL_PURGE_KEEP
+const CL_PURGE_RECORD = 'cleanup-purges.json';
+const CL_PURGE_NOTES  = 32;
+const CL_PURGE_KEEP   = 86400;
 
 $GLOBALS['clState'] = null;
 $GLOBALS['clCtx'] = ['roots' => [], 'asleep' => []];
@@ -333,7 +339,7 @@ function clSkipSet(array $list): array
 function clLetGoFiles(): array
 {
     return [clCacheFile(), clScheduleFile(), DATA_DIR . '/' . WHERE_FILE, DATA_DIR . '/' . WHERE_SIZES_FILE, DATA_DIR . '/' . WHERE_MAP_FILE,
-            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE];
+            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE, RUN_DIR . '/' . CL_PURGE_RECORD];
 }
 
 function clLetGoBusy(): ?string
@@ -6810,7 +6816,45 @@ function clJobStart(array $job): ?array
         }
         $in = $last ? null : $pipes[1];
     }
+    if ($job['type'] === 'purge') {
+        clPurgeNote(substr($job['key'], 6), proc_get_status($procs[0])['pid'], null);
+    }
     return $job + ['procs' => $procs, 'exit' => array_fill(0, $n, null), 'pipe' => $pipe, 'buf' => '', 'cut' => false, 'since' => time()];
+}
+
+/**
+ * Her purge in her record for the Night Watchman (CL_PURGE_RECORD, his watchmanFlowPurges()): begun with the rm's pid, or
+ * ended ($finished). Entries she doesn't know the shape of are dropped; ended ones after CL_PURGE_KEEP; the newest
+ * CL_PURGE_NOTES kept. Never throws: the record only spares him a false alarm.
+ */
+function clPurgeNote(string $path, int $pid, ?int $finished, ?string $file = null): void
+{
+    $file ??= RUN_DIR . '/' . CL_PURGE_RECORD;
+    $now = time();
+    $old = is_link($file) ? null : readJson($file);
+    $list = [];
+    foreach (is_array($old['purges'] ?? null) ? $old['purges'] : [] as $e) {
+        if (is_array($e) && is_string($e['path'] ?? null) && is_int($e['started'] ?? null) && is_int($e['pid'] ?? null)
+            && (($e['finished'] ?? null) === null || (is_int($e['finished']) && $e['finished'] > $now - CL_PURGE_KEEP))) {
+            $list[] = ['path' => $e['path'], 'started' => $e['started'], 'finished' => $e['finished'] ?? null, 'pid' => $e['pid']];
+        }
+    }
+    if ($finished === null) {
+        $list = array_values(array_filter($list, fn ($e) => $e['path'] !== $path || $e['finished'] !== null));
+        $list[] = ['path' => $path, 'started' => $now, 'finished' => null, 'pid' => $pid];
+    } else {
+        foreach ($list as $i => $e) {
+            if ($e['path'] === $path && $e['finished'] === null) {
+                $list[$i]['finished'] = $finished;
+            }
+        }
+    }
+    try {
+        @mkdir(dirname($file), 0700, true);
+        writeAtomic($file, json_encode(['v' => 1, 'purges' => array_slice($list, -CL_PURGE_NOTES)], JSON_UNESCAPED_SLASHES) . "\n", 0600, 0, 0);
+    } catch (Throwable $e) {
+        logLine('Dustdevil could not note her purge for the Night Watchman: ' . $e->getMessage());
+    }
 }
 
 /**
@@ -6966,6 +7010,7 @@ function clJobDone(array $job, bool $killed): void
         $GLOBALS['clIconNext'] = true;                  // the next few right after this one (clJobsTick(), once saved)
     } elseif ($job['type'] === 'purge') {
         $path = substr($key, 6);
+        clPurgeNote($path, 0, time());              // ended (also when not all of it went): for the Night Watchman
         if (file_exists($path)) {
             $GLOBALS['clPurgeTries'][$path] = ($GLOBALS['clPurgeTries'][$path] ?? 0) + 1;
             logLine("Dustdevil could not empty $path completely");
