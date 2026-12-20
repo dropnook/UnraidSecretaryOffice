@@ -162,13 +162,48 @@ function partnerStreamsOf(s) {
 /** «appdata» — or, several at once, «appdata and 2 more» */
 const partnerUnitsLabel = (units) => (units.length > 1 ? T('partner.units_more', { unit: unitLabel(units[0]), n: units.length - 1 }) : unitLabel(units[0]));
 const partnerNowUnits = (s) => partnerUnitsLabel((partnerStreamsOf(s) || [s.partner.current]).map((x) => x.unit));
+/**
+ * The whole partner step in bytes, over every unit of the run like its «(24 of 28 done)»: what left so far (the units sent,
+ * the ones going on) and about all of it (those, plus what the engine expects to send of each unit still waiting:
+ * status.json partner.planned[].estimate — proposed for the engine, its run log already names the sizes). Null when a unit
+ * going on or waiting has no size (an engine without that field, a resumed transfer): then the line of the units going on
+ * only, as before. A real server (2026-12-19, a first transfer of ~2.6 TB) read «88 GB of ~358 GB» — the two units going on.
+ */
+function partnerTotalOf(s) {
+  const p = s && s.partner;
+  if (!p || !Array.isArray(p.planned) || !p.planned.length) return null;
+  const key = (x) => `${x.id}|${x.unit}`;
+  const num = (v) => (typeof v === 'number' && v >= 0 ? v : null);
+  const over = new Set();
+  let done = 0, total = 0;
+  (p.done || []).forEach((x) => { over.add(key(x)); done += num(x.bytes) || 0; total += num(x.bytes) || 0; });
+  [...(p.skipped || []), ...(p.failed || [])].forEach((x) => over.add(key(x)));      // nothing more goes of these
+  const going = Array.isArray(p.streams) && p.streams.length ? p.streams : (p.current ? [p.current] : []);
+  for (const x of going) {
+    if (over.has(key(x))) continue;
+    over.add(key(x));
+    if (!(num(x.estimate) > 0)) return null;
+    done += num(x.bytes) || 0;
+    total += Math.max(x.estimate, num(x.bytes) || 0);
+  }
+  for (const x of p.planned) {
+    if (over.has(key(x))) continue;
+    if (num(x.estimate) === null) return null;
+    total += x.estimate;
+  }
+  return { done, total };
+}
 function partnerNowText(s) {
   const pc = s.partner.current;
   const r = partnerRateOf(s) || { bytes: pc.bytes || 0, estimate: null, rate: null, eta: null };
   const base = { name: partnerName(pc.id, s.partner), unit: partnerNowUnits(s), n: partnerDoneCount(s.partner), total: (s.partner.planned || []).length };
-  const parts = [r.estimate ? T('partner.now_of', { ...base, done: fmt.size(r.bytes), size: fmt.size(r.estimate) }) : T('partner.now', { ...base, size: fmt.size(r.bytes) })];
+  const all = partnerTotalOf(s);
+  const parts = [all ? T('partner.now_all', { ...base, done: fmt.size(all.done), size: fmt.size(all.total) })
+    : r.estimate ? T('partner.now_of', { ...base, done: fmt.size(r.bytes), size: fmt.size(r.estimate) }) : T('partner.now', { ...base, size: fmt.size(r.bytes) })];
   if (r.rate) parts.push(T('partner.rate', { rate: fmt.size(r.rate) }));
-  if (r.eta !== null && r.rate) parts.push(r.eta < 60 ? T('partner.left_soon') : T('partner.left', { left: fmt.duration(Math.ceil(r.eta / 60) * 60) }));
+  // the time left: all of it at the measured rate when every unit has its size, else that of the units going on
+  const eta = all && r.rate ? Math.ceil(Math.max(0, all.total - all.done) / r.rate) : r.eta;
+  if (eta !== null && r.rate) parts.push(eta < 60 ? T('partner.left_soon') : T('partner.left', { left: fmt.duration(Math.ceil(eta / 60) * 60) }));
   return parts.join(' · ');
 }
 
@@ -424,7 +459,10 @@ function progress() {
     // its last transfer's seconds less the time it is on its way —, then the partner units after it, then Kopia's sources
     // — past that time without a rate: «longer than usual», never a 99 % that sits (2026-10-17)
     const pr = partnerRateOf(s);
-    if (pr && pr.eta !== null && pr.rate) remaining += pr.eta;
+    // every unit with its size (partnerTotalOf) and a rate: all that is left of the step at that rate, the units waiting too
+    const pt = pr && pr.rate ? partnerTotalOf(s) : null;
+    if (pt) remaining += Math.max(0, pt.total - pt.done) / pr.rate;
+    else if (pr && pr.eta !== null && pr.rate) remaining += pr.eta;
     else if (sp && sp.current && typeof pest[unitKey(sp.current)] === 'number') {
       // several at once (engine 2.73): they go side by side — the one with the most left
       const left = Math.max(...(partnerStreamsOf(s) || [sp.current]).map((x) => (typeof pest[unitKey(x)] === 'number' ? pest[unitKey(x)] : pest[unitKey(sp.current)])
@@ -432,7 +470,7 @@ function progress() {
       if (left < 0) overdue = true;
       remaining += Math.max(0, left);
     } else if (sp && sp.current) partnerUnknown = true;
-    remaining += partnerLeft();
+    if (!pt) remaining += partnerLeft();
     planned.forEach((n) => { remaining += sourceLeft(n); });
   } else if (step < KOPIA_STEP) {
     // the part before the partner step (an agent before 2026-10-12: before Kopia, the partners' last time in it)
@@ -9415,7 +9453,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
     presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupMigrated, LEVEL_FIELDS,
-    partnerNowText, partnerRateOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
+    partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
     warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,

@@ -1850,6 +1850,7 @@
   "partner.bubble": "I'm sending {unit} to {name} right now ({n} of {total}) — only what changed since the last backup, I counted every block!",
   "partner.now": "To {name}: {unit} — {size} so far ({n} of {total} done)",
   "partner.now_of": "To {name}: {unit} — {done} of ~{size} ({n} of {total} done)",
+  "partner.now_all": "To {name}: now {unit} — {done} of ~{size} in all ({n} of {total} done)",
   "partner.rate": "{rate}/s",
   "partner.left": "about {left} left",
   "partner.left_soon": "nearly done",

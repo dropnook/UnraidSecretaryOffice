@@ -1871,6 +1871,7 @@
   "partner.bubble": "Estoy enviando {unit} a {name} ahora mismo ({n} de {total}) — solo lo que cambió desde la última copia, ¡he contado cada bloque!",
   "partner.now": "A {name}: {unit} — {size} hasta ahora ({n} de {total} hechos)",
   "partner.now_of": "A {name}: {unit} — {done} de ~{size} ({n} de {total} hechos)",
+  "partner.now_all": "A {name}: ahora {unit} — en total {done} de ~{size} ({n} de {total} hechos)",
   "partner.rate": "{rate}/s",
   "partner.left": "quedan unos {left}",
   "partner.left_soon": "casi listo",
