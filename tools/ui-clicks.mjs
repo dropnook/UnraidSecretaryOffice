@@ -4251,7 +4251,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 

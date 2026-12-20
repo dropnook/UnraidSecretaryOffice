@@ -795,7 +795,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   Office.fmt.size = (b) => { const g = b / 2 ** 30; return `${g < 10 ? g.toFixed(1) : Math.round(g)} GB`; };
   const list = JSON.parse(fs.readFileSync(path.join(__dirname, 'usb-files-words.json'), 'utf8'));
   list.forEach((w) => same(`F6 words: ${w.code} ${w.params.why || w.params.n || ''}`, B.warnLines({ warning_items: [{ code: w.code, params: w.params }] }), [w.de]));
-  same('F6 words: a full Kopia disk keeps its own words', B.warnLines({ warning_items: [{ code: 'target_full', params: { name: 'WD', free: '3' } }] })[0].includes('Kopia'), true);
+  same('F6 words: a full Kopia disk keeps its own words', B.warnLines({ warning_items: [{ code: 'target_full', params: { name: 'WD', free: '3', keep: '50' } }] })[0].includes('Kopia'), true);
   same('F6 words: a message without what its sentence needs is left out', B.warnLines({ warning_items: [{ code: 'target_files_low', params: { name: 'USB' } }] }), []);
   // F6b: the bubble says the two worst, each its first sentence; the callout below holds every one whole
   {
