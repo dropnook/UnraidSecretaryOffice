@@ -5,6 +5,8 @@
 #        looked at before each source and every few seconds while Kopia uploads (kopia_one: target_room_look, one df on the monotonic
 #        clock); below it the upload ends (SIGINT to this target's Kopia, kopia_stop), the target is full, the rest not begun - and
 #        Kopia is asked whether the repository still reads (target_repo_check: status and snapshot list, error target_repo_unread)
+#        status.json partner.planned[] each with estimate: whole - the dataset's referenced; incremental - zfs send -nP right before its
+#        send, null before that (partner_plan, ps_start)
 #   2.99.6 Unencrypted copies: every state of a VM is a full copy of its own, with a retention of its own (targets.ini `keep_vms`, 2 without);
 #        a file that changed is written anew as a whole, never into its older version (no --inplace any more). A copy cut off keeps its
 #        finished files. What a unit needs is looked at before it is copied; large files that change every time are named (`big`)
@@ -4002,14 +4004,16 @@ PARTNER_CANT=()             # "id|unit|why" - ticked, but it can't travel (skipp
 declare -A PARTNER_DOWN=()  # id -> why every unit of that partner is skipped (unreachable, no_key, ...)
 
 partner_plan() {
-    local id u ds b lc lf lo
+    local id u ds b lc lf lo sent
     local -a units=() rows=()
     local -A seen=()
-    PARTNER_ORDER=(); PARTNER_CANT=(); ST_PARTNER_IDS=(); ST_PARTNER_PLAN=(); ST_PARTNER_LEFT=()
+    PARTNER_ORDER=(); PARTNER_CANT=(); ST_PARTNER_IDS=(); ST_PARTNER_PLAN=(); ST_PARTNER_LEFT=(); ST_PARTNER_EST=()
     while IFS= read -r id; do
         [[ -n "$id" ]] || continue
         mapfile -t units < <(partner_units "$id")
         (( ${#units[@]} )) || continue
+        # 2.99.7: the units this partner got before (partner-sent.json) go incrementally - their estimate waits for zfs send -nP
+        sent="$(jq -r --arg id "$id" '.[$id] // {} | if type == "object" then keys[] else empty end' "$UB_STATE/partner-sent.json" 2>/dev/null)"
         ST_PARTNER_IDS+=( "$id|$(partner_name "$id")" )
         rows=(); seen=()
         for u in "${units[@]}"; do
@@ -4031,6 +4035,9 @@ partner_plan() {
         while IFS='|' read -r _ u ds b; do
             [[ -n "$u" ]] || continue
             PARTNER_ORDER+=( "$id|$u|$ds|$b" ); ST_PARTNER_PLAN+=( "$id|$u" )
+            # 2.99.7: what it means to send - a first (whole) transfer: the dataset's referenced; one that builds on what the
+            # partner has: not known before its zfs send -nP (ps_start) - never referenced for it
+            if grep -qxF -- "$u" <<<"$sent"; then ST_PARTNER_EST["$id|$u"]=""; else ST_PARTNER_EST["$id|$u"]="$b"; fi
         done < <(printf '%s\n' "${rows[@]}" | sed '/^$/d' | sort -t'|' -s -k1,1n -k4,4n)
         for u in "${PARTNER_CANT[@]}"; do [[ "$u" == "$id|"* ]] && ST_PARTNER_PLAN+=( "$(cut -d'|' -f1,2 <<<"$u")" ); done
     done < <(partner_ids)
@@ -4152,6 +4159,11 @@ ps_start() {
         b="$(zfs send -nP -L -c ${base:+-i "$base"} "$ds@$snap" 2>/dev/null | awk '$1 == "size" { print $2; exit }')"
         if is_uint "$b" && (( b > 0 )); then SL_EST[$k]="$b"; log "    about $(human "$b") to send"; fi
     fi
+    # 2.99.7: status.json partner.planned[].estimate, now that it is known how it goes - whole: the dataset's referenced (as
+    # planned); incremental: zfs send -nP's size, or null; a resumed transfer: null (what is left of it no one says)
+    if [[ -n "$token" ]]; then ST_PARTNER_EST["$id|$u"]=""
+    elif [[ -n "$base" ]]; then ST_PARTNER_EST["$id|$u"]="$( (( SL_EST[$k] > 0 )) && echo "${SL_EST[$k]}")"
+    else ST_PARTNER_EST["$id|$u"]="${ZDS_REF[$ds]:-}"; fi
     t0="$(date +%s)"
     SL_ID[$k]="$id"; SL_U[$k]="$u"; SL_DS[$k]="$ds"; SL_SNAP[$k]="$snap"; SL_FROM[$k]="$from"; SL_TOKEN[$k]="$token"
     SL_T0[$k]="$t0"; SL_BYTES[$k]=0; SL_ADM[$k]=""; SL_TRY[$k]=""

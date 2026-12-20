@@ -4684,7 +4684,7 @@ drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" =
 #   line like any run; "kopia" carries "skipped" (the planned sources it didn't do - not failed: the
 #   next run does them) and "interrupted" (the source whose upload was interrupted, null if none)
 #   since 2.27 "partner" (section 12; null when the run sends to no partner): partners [{id, name}], planned
-#   [{id, unit}], current {id, unit, since, bytes} | null, done [{id, unit, snap, from, bytes, seconds, mbit, resumed}],
+#   [{id, unit} + 2.99.7 estimate: bytes | null], current {id, unit, since, bytes} | null, done [{id, unit, snap, from, bytes, seconds, mbit, resumed}],
 #   skipped [{id, unit, why}], failed [{id, unit, why}], interrupted {id, unit} | null; and the counts partner_ok,
 #   partner_failed, partner_skipped at the top (history.jsonl keeps partner without planned/current)
 #   since 2.28 "asleep" (section 13; null unless [general] asleep_pools = skip): mode, pools, shares, units (how many
@@ -6911,6 +6911,10 @@ ST_PARTNER_IDS=()         # "id|name" of the partners this run sends to (empty: 
 declare -gA ST_PARTNER_WALL=() # 2.76: id -> the seconds its transfers took from the first start to the last end (several at
                                # once: the wall time, status.json partners[].seconds - the office's Mbit/s)
 ST_PARTNER_PLAN=()        # "id|unit" in the phase's order
+declare -gA ST_PARTNER_EST=()  # 2.99.7: "id|unit" -> the bytes the run means to send of it (status.json partner.planned[].estimate;
+                          # "" = null): whole - the dataset's referenced (ZDS_REF, as the plan's log says it); incremental - zfs
+                          # send -nP's size, asked right before its send (ps_start), never referenced; null until then, when it
+                          # can't be told, and for a resumed transfer (backup.sh partner_plan, ps_start)
 ST_PARTNER_CUR=""         # "id|unit" being sent
 ST_PARTNER_CUR_T=0
 ST_PARTNER_CUR_BYTES=0    # what left so far (pv's count, every 10 s - status.json every 10 s too since 2.42)
@@ -6933,7 +6937,9 @@ partner_status_json() {
         wall="$(jq -c --arg k "$k" --argjson v "${ST_PARTNER_WALL[$k]}" '.[$k] = $v' <<<"$wall")" || wall='{}'
     done
     ids="$(jq -c --argjson w "$wall" 'map(if $w[.id] != null then .seconds = $w[.id] else . end)' <<<"$ids")" || ids='[]'
-    plan="$(printf '%s\n' "${ST_PARTNER_PLAN[@]}" | jq -R 'select(length > 0) | split("|") | {id: .[0], unit: .[1]}' | jq -sc .)" || plan='[]'
+    # 2.99.7: each with estimate - the bytes the run means to send of it (ST_PARTNER_EST), null when not known
+    plan="$(for k in "${ST_PARTNER_PLAN[@]}"; do printf '%s|%s\n' "$k" "${ST_PARTNER_EST[$k]:-}"; done | jq -R 'select(length > 0) | split("|")
+        | {id: .[0], unit: .[1], estimate: (if (.[2] // "") | test("^[0-9]+$") then (.[2] | tonumber | if . > 0 then . else null end) else null end)}' | jq -sc .)" || plan='[]'
     done_="$(printf '%s\n' "${ST_PARTNER_DONE[@]}" | jq -R 'select(length > 0) | split("|")
         | {id: .[0], unit: .[1], snap: .[2], from: (if .[3] == "" then null else .[3] end), bytes: (.[4] | tonumber),
            seconds: (.[5] | tonumber), resumed: (.[6] == "1")}

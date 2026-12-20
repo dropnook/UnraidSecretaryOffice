@@ -16253,6 +16253,11 @@ SH);
     same('partner phase: status.json partner - partners (2.76: with the wall time of its transfers), planned (the place, by size, the one not covered last), skipped',
         [[['id' => $id, 'name' => 'vault', 'seconds' => true]], ['place', 'share:docs', 'vm:vm1', 'share:appdata', 'share:rootfolder'], [['id' => $id, 'unit' => 'share:rootfolder', 'why' => 'not_dataset']], [], null, null],
         [array_map(fn ($x) => is_array($x) ? array_replace($x, ['seconds' => is_int($x['seconds'] ?? null) && $x['seconds'] >= 0]) : $x, $p['partners'] ?? []) ?: null, array_column($p['planned'] ?? [], 'unit'), $p['skipped'] ?? null, $p['failed'] ?? null, $v($p, 'current'), $v($p, 'interrupted')], json_encode($p));
+    // 2.99.7: each planned unit with estimate - the bytes the run means to send of it (the page reckons amount and time left over all of them):
+    // a first, whole transfer the dataset's referenced (zfs list); one that can't go (not a dataset) null
+    same('partner phase 2.99.7: planned[].estimate - every unit whole on a first night: its dataset\'s referenced; the one not covered null',
+        ['place' => 10, 'share:docs' => 300, 'vm:vm1' => 900, 'share:appdata' => 5000, 'share:rootfolder' => null],
+        array_map(fn ($x) => $v($x, 'estimate'), array_column($p['planned'] ?? [], null, 'unit')), json_encode($p['planned'] ?? null));
     $d = $byUnit($p['done'] ?? []);
     same('partner phase: done - per unit snap, from (null: whole), bytes (what left, pv\'s count), seconds, Mbit/s',
         [$snap, null, 100000, true, true, false], [$d['share:appdata']['snap'] ?? null, $v($d['share:appdata'] ?? null, 'from'), $d['share:appdata']['bytes'] ?? null,
@@ -16285,6 +16290,9 @@ SH);
     check('partner phase: a rate - pv -L in bytes/s (8 Mbit/s = 1000000)', in_array('pv -n -b -i 2 -L 1000000', $n, true), json_encode($n));
     $d = $byUnit($status()['partner']['done'] ?? []);
     same('partner phase: done - from the snapshot both had, from the bookmark\'s snapshot, whole', [$old1, $old2, null], [$d['share:appdata']['from'] ?? null, $d['share:docs']['from'] ?? null, $v($d['place'] ?? null, 'from')]);
+    $pe = array_column($status()['partner']['planned'] ?? [], null, 'unit');
+    same('partner phase 2.99.7: planned[].estimate - incremental: zfs send -nP\'s size (asked right before the send, as before), never the referenced; whole: the referenced',
+        [4300000, 4300000, 10], [$v($pe['share:appdata'] ?? null, 'estimate'), $v($pe['share:docs'] ?? null, 'estimate'), $v($pe['place'] ?? null, 'estimate')], json_encode($pe));
 
     // --- 2.87.5: the base. The newest of ours the partner has too, as before - but when the partner has one after it
     // that is not here (up to 2.87.4 such a run sent from the older one and failed, recv_failed, every time): the
@@ -16578,6 +16586,16 @@ SH);
     check('partner phase 2.46: no nights counted (partner-skips.json not written)', !file_exists("$data/state/partner-skips.json"));
     $run();
     same('partner phase 2.46: unreachable again the same day - warned again', 1, substr_count($log(), "WARNING: Partner vault: this run's copy did not arrive"), $log());
+    // 2.99.7: what the plan says before any unit began (here none begins): a unit the partner never got goes whole - its referenced; one it got
+    // before (partner-sent.json) builds on it - null until its zfs send -nP; and zfs send -nP is never asked for a unit that does not go
+    $sentWas = @file_get_contents("$data/state/partner-sent.json");
+    file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old2, 'dataset' => 'maple/docs', 'time' => 1]]]));
+    $run();
+    $pe = array_column($status()['partner']['planned'] ?? [], null, 'unit');
+    same('partner phase 2.99.7: planned[].estimate as planned (nothing began) - never sent: referenced; sent before: null; no zfs send -nP for a unit that does not go',
+        [10, null, 900, 5000, []], [$v($pe['place'] ?? null, 'estimate'), $v($pe['share:docs'] ?? null, 'estimate'), $v($pe['vm:vm1'] ?? null, 'estimate'),
+         $v($pe['share:appdata'] ?? null, 'estimate'), array_values(preg_grep('/^zfs send -nP/', $names()))], json_encode($pe));
+    $sentWas === false ? @unlink("$data/state/partner-sent.json") : file_put_contents("$data/state/partner-sent.json", $sentWas);
     $night();
     $run();
     same('partner phase: it answers again - no partner warning', [0, []], [substr_count($log(), 'WARNING: Partner'), $missed($status())], $log());
