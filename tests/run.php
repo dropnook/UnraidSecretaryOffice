@@ -84903,7 +84903,8 @@ case "$1" in
                 for (1 .. 300) { last if $how =~ m{^/} && -e $how; select(undef, undef, undef, 0.1); }
                 unlink("$f/kopia.top"); ev("kopia $ctx $cp"); exit 0;' "$FAKE" "$ctx" "$3" "$how"
             fi
-            ev "kopia $ctx $3" ;;
+            ev "kopia $ctx $3"
+            [[ -x "$FAKE/on-ok" ]] && "$FAKE/on-ok" ;;    # 2.99.7: what happens to the disk after an upload that ended well
           "maintenance info") cat "$FAKE/maint-$ctx.json" 2>/dev/null || echo '{}' ;;
           "maintenance set") for a in "$@"; do [[ "$a" == --owner=* ]] && printf '{"owner":"%s"}\n' "${a#--owner=}" >"$FAKE/maint-$ctx.json"; done ;;
           "maintenance run") [[ -e "$FAKE/fail-maint-$ctx" ]] && exit 1 ;;
@@ -84951,7 +84952,8 @@ if [[ "$t" == "$FAKE_TGT"/* ]]; then echo "$(date +%s) umount $([[ "$*" == *-l* 
 exit 0
 SH);
     // df: a USB target's room as the test says ("<size> <avail>" in bytes), else the real one
-    file_put_contents("$tmp/bin/df", "#!/bin/bash\nif [[ -s \"\$FAKE/df\" && \"\${@: -1}\" == \"\$FAKE_TGT\"/* ]]; then read -r s a <\"\$FAKE/df\"; "
+    file_put_contents("$tmp/bin/df", "#!/bin/bash\n[[ \"\${@: -1}\" == \"\$FAKE_TGT\"/* ]] && echo x >>\"\$FAKE/df.calls\"\n"
+        . "if [[ -s \"\$FAKE/df\" && \"\${@: -1}\" == \"\$FAKE_TGT\"/* ]]; then read -r s a <\"\$FAKE/df\"; "
         . "printf 'Filesystem 1-blocks Used Available Capacity Mounted on\\n/dev/x %s 0 %s 0%% /x\\n' \"\$s\" \"\$a\"; exit 0; fi\nfor d in /usr/bin/df /bin/df; do [[ -x \$d ]] && exec \$d \"\$@\"; done\n");
     foreach (['zpool', 'btrfs', 'ssh'] as $b) {
         file_put_contents("$tmp/bin/$b", "#!/bin/bash\nexit 0\n");
@@ -85631,6 +85633,84 @@ SH);
     @unlink("$fake/go");
     $knob("slow-uso-$uid", null);
     $plug(true);
+
+    // --- 2.99.7: a USB disk in Kopia mode is never filled to the last byte (real test F7, 2026-12-19: a 500 GB disk written down to 92 KB in
+    // one upload). The line before the step (5 %, at most 50 GB) is looked at before each source and every few seconds while Kopia uploads;
+    // below it the upload is ended by SIGINT, the target is full, the rest not begun - and Kopia is asked whether the repository still reads
+    $low = "1000000000000 20000000000\n";              // 20 GB of 1 TB free: below the line (50 GB)
+    $roomy = "1000000000000 500000000000\n";
+    $repoChecked = fn () => str_contains($log(), 'its repository still reads after the disk ran full');
+    // (a) room enough before the step, too little before the next source (the first upload filled it): that one is not begun
+    $knob('df', $roomy);
+    file_put_contents("$fake/on-ok", "#!/bin/bash\necho '$low' >\"\$FAKE/df\"\n");
+    chmod("$fake/on-ok", 0755);
+    [$code, $out] = $run();
+    $s = $status();
+    $ev = $evs();
+    same('usb target (2.99.7): room enough before the step, too little before the next source - the first uploaded, the next not begun; '
+        . 'full/failed, target_full, no maintenance, the repository asked and still reads, unmounted',
+        ['full', 'failed', 1, 0, true, [], true, false, 'umount target'],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia uso-$uid /", $ev)), count(preg_grep("/^kopia failed uso-$uid /", $ev)),
+         isset($items($s)['target_full']), array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), $repoChecked(), isset($items($s)['target_repo_unread']),
+         $ev[count($ev) - 1] ?? null], $out . $log());
+    check('usb target (2.99.7): … the log names the source not begun and the line kept free', str_contains($log(), 'and what follows not begun - its disk has only 19 GB left, less than the 47 GB the office keeps free there'), $log());
+    @unlink("$fake/on-ok");
+    // (b) the disk runs low WHILE Kopia uploads: SIGINT to this target's Kopia, the upload failed (its client exits 0), the rest not begun
+    $knob("slow-uso-$uid", 'hold');
+    $knob('int-exit', "0\n");
+    $knob('df', $roomy);
+    @unlink("$fake/df.calls");
+    $slowScript('sleep 2; echo \'' . trim($low) . '\' >"$FAKE/df"');
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5');
+    $s = $status();
+    $ev = $evs();
+    same('usb target (2.99.7): the disk below the line while Kopia uploads - the upload ended inside the container (SIGINT), not at its end; failed though its client exits 0; '
+        . 'the rest not begun; full/failed, target_full, no maintenance, the repository asked and still reads; unmounted (not lazily); no upload left in the container',
+        ['full', 'failed', 1, 1, 0, true, [], true, 'umount target', false, true],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia start uso-$uid /", $ev)), count(preg_grep("/^kopia interrupted uso-$uid /", $ev)),
+         count(preg_grep("/^kopia uso-$uid /", $ev)), isset($items($s)['target_full']), array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), $repoChecked(),
+         $ev[count($ev) - 1] ?? null, is_file("$fake/kopia.top"), $took < 25], $out . $log() . " took $took");
+    check('usb target (2.99.7): … the room looked at more than once during the upload, and the log says why it was ended',
+        count(@file("$fake/df.calls") ?: []) >= 3 && str_contains($log(), 'the office keeps free there; the upload is ended'), $log());
+    // (c) the same, and afterwards Kopia can't read the repository: its list is no list - the error target_repo_unread (id, name)
+    $slowScript('sleep 2; echo \'{"x":1}\' >"$FAKE/snaps-uso-' . $uid . '.json"; echo \'' . trim($low) . '\' >"$FAKE/df"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5');
+    $s = $status();
+    same('usb target (2.99.7): below the line in the upload, and the snapshot list does not read afterwards - full/failed, target_full and the error target_repo_unread (id, name), no maintenance',
+        ['full', 'failed', true, $uid, 'WD Elements', false, []],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, isset($items($s)['target_full']), $items($s)['target_repo_unread']['id'] ?? null,
+         $items($s)['target_repo_unread']['name'] ?? null, $repoChecked(), array_values(preg_grep('/maintenance run/', $calls("uso-$uid")))], $out . $log());
+    $knob("snaps-uso-$uid.json", null);
+    // (d) … or repository status itself fails afterwards
+    $slowScript('sleep 2; mv "$FAKE/repo-uso-' . $uid . '.json" "$FAKE/repo-aside.json"; echo \'' . trim($low) . '\' >"$FAKE/df"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5');
+    $s = $status();
+    @rename("$fake/repo-aside.json", "$fake/repo-uso-$uid.json");
+    same('usb target (2.99.7): below the line in the upload, and repository status fails afterwards - full, the error target_repo_unread, never «still reads»',
+        ['full', $uid, false], [$usbT($s)['state'] ?? null, $items($s)['target_repo_unread']['id'] ?? null, $repoChecked()], $out . $log());
+    // (e) room enough the whole time: the run as before - both uploaded, ok, maintenance, no word of room; the room looked at during the upload
+    @unlink("$fake/go");
+    @unlink("$fake/df.calls");
+    $knob("slow-uso-$uid", "$fake/go");
+    $slowScript('sleep 3; : >"$FAKE/go"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5');
+    $s = $status();
+    $ev = $evs();
+    same('usb target (2.99.7): room enough the whole time - nothing ended: both uploaded, ok, its maintenance run, no target_full, no repository check, unmounted the ordinary way',
+        ['yes', 'ok', 0, 2, false, false, 'umount target', true],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia interrupted uso-$uid /", $ev)), count(preg_grep("/^kopia uso-$uid /", $ev)),
+         isset($items($s)['target_full']), $repoChecked(), $ev[count($ev) - 1] ?? null, (bool) preg_grep('/maintenance run/', $calls("uso-$uid"))], $out . $log());
+    check('usb target (2.99.7): … the room was looked at while it uploaded (each second here)', count(@file("$fake/df.calls") ?: []) >= 4, (string) count(@file("$fake/df.calls") ?: []));
+    $knob('int-exit', null);
+    $knob('df', null);
+    @unlink("$fake/on-slow");
+    @unlink("$fake/on-slow.done");
+    @unlink("$fake/go");
+    @unlink("$fake/df.calls");
+    $knob("slow-uso-$uid", null);
 
     // --- not plugged in: left out, the run fine and without a warning of it; said at once, after 7 days, then every 7 days; never «emptied»
     $knob("snaps-uso-$uid.json", json_encode(array_fill(0, 12, ['source' => ['userName' => 'root', 'host' => 'kopia', 'path' => '/uso/appdata']])));

@@ -1,6 +1,10 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.6 - 2026-12-17
+# unraid-backup - backup.sh                       Version 2.99.7 - 2026-12-20
+#   2.99.7 A USB disk in Kopia mode is never filled to the last byte: the line kept free there (5 %, at most 50 GB, or min_free_gb) is
+#        looked at before each source and every few seconds while Kopia uploads (kopia_one: target_room_look, one df on the monotonic
+#        clock); below it the upload ends (SIGINT to this target's Kopia, kopia_stop), the target is full, the rest not begun - and
+#        Kopia is asked whether the repository still reads (target_repo_check: status and snapshot list, error target_repo_unread)
 #   2.99.6 Unencrypted copies: every state of a VM is a full copy of its own, with a retention of its own (targets.ini `keep_vms`, 2 without);
 #        a file that changed is written anew as a whole, never into its older version (no --inplace any more). A copy cut off keeps its
 #        finished files. What a unit needs is looked at before it is copied; large files that change every time are named (`big`)
@@ -79,7 +83,8 @@
 #        the container maps the targets' folder Read/Write - Slave (target_mapping) and sees the marker from INSIDE
 #        (the RAM guard, target_not_visible). A disk not plugged in: left out, the run stays fine - said at once and
 #        every 7 days (target_absent_note), never «emptied» or «gone» (kopia_storage_absent, also for «main» in a
-#        folder that isn't mounted). Full (target_full: before the step under 5 %, in the step after a failed source)
+#        folder that isn't mounted). Full (target_full: before the step under 5 %, in the step after a failed source;
+#        2.99.7: also before each source and while Kopia uploads)
 #        and pulled (target_yanked) end the step at once and keep what is there; an array stop detaches the disk
 #        lazily. state/target-<id>/disk.json (for the pages) and state/target-expected.json (for the Night Watchman).
 #   2.87 Extra backup targets (lib/common.sh section 14): targets.ini beside settings.ini (an older engine never reads it),
@@ -5361,7 +5366,7 @@ kopia_partial() {
     [[ "$said" == "Created partial "* ]]
 }
 kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --tags k:v ...>]
-    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 at why say cap i
+    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 full=0 at why say cap i
     local -a tags=( "${@:3}" )
     KOPIA_LAST_OK=0
     t0="$(date +%s)"
@@ -5395,6 +5400,9 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     # not end by itself on a dead disk - it reads the whole source and fails every pack (seen: 334 s for 8 GB; with
     # terabytes hours, the lock held and the next targets waiting)
     target_gone_begin
+    # 2.99.7: and the room on that disk (Kopia mode; lib/common.sh target_room_look - one df every UB_TGT_ROOM_LOOK s on the
+    # monotonic clock): below the line the engine keeps free there, the upload is ended - never a disk filled to the last byte
+    target_room_begin
     local w got
     while :; do
         array_stop_check "Kopia was uploading $name"
@@ -5418,6 +5426,13 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
             log "  The disk of '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' is gone since $(dur_h $(( SECONDS - TG_SINCE ))) (unplugged, or it lost its connection) - the upload is ended"
             kopia_stop "$UB_TGT_GONE_STOP"
             rc=125                      # whatever its client said: a docker exec ended by a signal exits 0 - a stopped upload is never ok
+            break
+        fi
+        if [[ "$KOPIA_TGT" != "main" ]] && target_room_look "$KOPIA_TGT"; then
+            full=1
+            log "  The USB disk '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' has only $(human_sp "${TGT_DF#* }") left - less than the $(human_sp "$TGT_KEEP") the office keeps free there; the upload is ended (Kopia keeps what it uploaded)"
+            kopia_stop "$UB_TGT_FULL_STOP"
+            rc=125                      # as above: a stopped upload is never ok
             break
         fi
     done
@@ -5446,6 +5461,10 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         # words when the disk is let go (target_storage_close: target_yanked)
         TGT_DISK[$KOPIA_TGT|yanked]=1; KOPIA_FAILED=$((KOPIA_FAILED+1))
         err "$KOPIA_LABEL snapshot of '$name' ended after $secs s - the target's disk is gone"
+    elif (( full )); then
+        # 2.99.7: the room on the disk fell below the line - the step ends here, said once as target_full (target_kopia_phase)
+        TGT_DISK[$KOPIA_TGT|full]=1; KOPIA_FAILED=$((KOPIA_FAILED+1))
+        err "$KOPIA_LABEL snapshot of '$name' ended after $secs s - its disk has no more room than the office keeps free there"
     elif [[ $rc -eq 0 ]]; then KOPIA_DONE=$((KOPIA_DONE+1)); KOPIA_LAST_OK=1; log "  ok ($secs s)"; kopia_watch_run ok
     else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed ($why)"; fi
     kopia_done_add "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)"
@@ -5679,8 +5698,15 @@ target_kopia_phase() {
             kopia_sizes_load
             mapfile -t order < <(target_kopia_order)
             local failed0 done0 gave_up=""
+            TGT_DISK[$id|full]=""; TGT_DISK[$id|unread]=""
             for ko in "${order[@]}"; do
                 IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
+                # 2.99.7, a USB disk: before each source the same line as before the step (lib/common.sh target_free_low) -
+                # below it this source and the ones after it are not begun
+                if target_usb "$id" && target_free_low "$(target_mount_point "$id")"; then
+                    log "$KOPIA_LABEL: ${ko_item:-$ko_kind} and what follows not begun - its disk has only $(human_sp "${TGT_DF#* }") left, less than the $(human_sp "$TGT_KEEP") the office keeps free there"
+                    gave_up="full"; break
+                fi
                 failed0="$KOPIA_FAILED"; done0="$KOPIA_DONE"
                 case "$ko_kind" in
                     flash) kopia_flash_one ;;
@@ -5693,7 +5719,8 @@ target_kopia_phase() {
                     # gone: also a disk that came back under another name - its mount here is dead (target_disk_gone)
                     # (2.91: or seen gone while it uploaded - kopia_one ended the upload)
                     if [[ -n "${TGT_DISK[$id|yanked]:-}" ]] || target_disk_gone "$id"; then gave_up="yanked"; break; fi
-                    if target_full_now "$id"; then gave_up="full"; break; fi
+                    # (2.99.7: or ended below the line while it uploaded - kopia_one ended the upload)
+                    if [[ -n "${TGT_DISK[$id|full]:-}" ]] || target_full_now "$id"; then gave_up="full"; break; fi
                 elif (( KOPIA_DONE > done0 )) && target_usb "$id"; then
                     TGT_DISK[$id|last_ok]="$(date +%s)"        # the disk proved fine until now (target_expected_write)
                 fi
@@ -5702,8 +5729,10 @@ target_kopia_phase() {
             elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
             else TGT_RESULT[$id]="failed"; fi
             case "$gave_up" in
-                full)   # Kopia failed the snapshot for want of room: what was there before stays readable, said with the ways out
-                        TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; target_full_say "$id" ;;
+                full)   # Kopia failed the snapshot for want of room, or (2.99.7) the room fell below the line before a source or
+                        # while it uploaded: what was there before stays readable, said with the ways out - and asked of Kopia
+                        # whether its repository still reads (target_repo_check: reading only, its own code when not)
+                        TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; target_full_say "$id"; target_repo_check "$id" ;;
                 yanked) TGT_OK[$id]="yanked"; TGT_RESULT[$id]="failed" ;;   # said by target_storage_close
             esac
             if target_place_missing "$id"; then

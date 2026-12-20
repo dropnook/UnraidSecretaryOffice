@@ -2314,6 +2314,8 @@
   "warn_code.target_maint_stale": "Kopias Wartung des Backup-Ziels {name} ist seit {days} Tagen nicht durchgelaufen: Das Repository wächst nur noch, und mit Object Lock werden die Sperren nicht mehr verlängert.",
   "notify_item.target_full": "USB-Disk {name} ist voll",
   "warn_code.target_full": "Die USB-Disk {name} ist voll ({free} GB frei): Es geht nichts mehr dorthin. Was schon drauf ist, bleibt lesbar – Herr Restori holt es zurück. Der Ausweg: eine grössere Disk oder eine kürzere Aufbewahrung in Kopia (das Sekretariat kürzt sie nie von sich aus).",
+  "notify_item.target_repo_unread": "Kopia konnte das Repository auf der vollen USB-Disk {name} nicht lesen",
+  "warn_code.target_repo_unread": "Die USB-Disk {name} lief voll, und danach konnte Kopia ihr Repository nicht lesen. Bis Kopia es wieder liest, kann Herr Restori womöglich nicht zurückholen, was darauf liegt. Prüf das Repository mit Kopia und schaff Platz auf der Disk: eine grössere Disk oder eine kürzere Aufbewahrung in Kopia (das Sekretariat kürzt sie nie von sich aus).",
   "notify_item.target_full_files": "USB-Disk {name} ist voll",
   "warn_code.target_full_files": "Die USB-Disk {name} ist voll. {way} Vorhandene Stände bleiben lesbar.",
   "notify_item.target_yanked": "USB-Disk {name} wurde während des Schreibens abgezogen oder verlor die Verbindung",

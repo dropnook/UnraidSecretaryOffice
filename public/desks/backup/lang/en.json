@@ -2314,6 +2314,8 @@
   "warn_code.target_maint_stale": "Kopia's maintenance of the backup target {name} has not run through for {days} days: its repository only grows, and with Object Lock the locks are no longer extended.",
   "notify_item.target_full": "the USB disk {name} is full",
   "warn_code.target_full": "The USB disk {name} is full ({free} GB free): nothing more goes there. What is already on it stays readable – Mr. Restori brings it back. The way out: a bigger disk, or a shorter retention in Kopia (the office never shortens it on its own).",
+  "notify_item.target_repo_unread": "Kopia could not read the repository on the full USB disk {name}",
+  "warn_code.target_repo_unread": "The USB disk {name} ran full, and then Kopia could not read its repository there. Until Kopia reads it again, Mr. Restori may not be able to bring back what is on it. Check the repository with Kopia, and make room on the disk: a bigger disk, or a shorter retention in Kopia (the office never shortens it on its own).",
   "notify_item.target_full_files": "USB disk {name} is full",
   "warn_code.target_full_files": "The USB disk {name} is full. {way} The states on it stay readable.",
   "notify_item.target_yanked": "the USB disk {name} was unplugged, or lost its connection, while being written",

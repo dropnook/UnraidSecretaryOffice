@@ -2335,6 +2335,8 @@
   "warn_code.target_maint_stale": "El mantenimiento de Kopia del destino de copia {name} no ha terminado desde hace {days} días: el repositorio solo crece, y con Object Lock los bloqueos ya no se prolongan.",
   "notify_item.target_full": "el disco USB {name} está lleno",
   "warn_code.target_full": "El disco USB {name} está lleno ({free} GB libres): ya no llega nada allí. Lo que ya contiene sigue legible – el Señor Restori lo restaura. La salida: un disco más grande, o una retención más corta en Kopia (la secretaría nunca la acorta por su cuenta).",
+  "notify_item.target_repo_unread": "Kopia no pudo leer el repositorio del disco USB lleno {name}",
+  "warn_code.target_repo_unread": "El disco USB {name} se llenó, y después Kopia no pudo leer su repositorio. Mientras Kopia no lo lea de nuevo, puede que el Señor Restori no logre restaurar lo que contiene. Revisa el repositorio con Kopia y haz sitio en el disco: un disco más grande, o una retención más corta en Kopia (la secretaría nunca la acorta por su cuenta).",
   "notify_item.target_full_files": "el disco USB {name} está lleno",
   "warn_code.target_full_files": "El disco USB {name} está lleno. {way} Los estados que contiene siguen legibles.",
   "notify_item.target_yanked": "el disco USB {name} se desconectó, o perdió la conexión, mientras se escribía",

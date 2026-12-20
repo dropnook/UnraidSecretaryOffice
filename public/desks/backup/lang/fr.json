@@ -2335,6 +2335,8 @@
   "warn_code.target_maint_stale": "La maintenance de Kopia pour la destination de sauvegarde {name} n'a pas abouti depuis {days} jours : le dépôt ne fait que grossir, et avec Object Lock les verrous ne sont plus prolongés.",
   "notify_item.target_full": "le disque USB {name} est plein",
   "warn_code.target_full": "Le disque USB {name} est plein ({free} Go libres) : plus rien n'y va. Ce qui s'y trouve déjà reste lisible – Monsieur Restori le restaure. L'issue : un disque plus grand, ou une conservation plus courte dans Kopia (le secrétariat ne la raccourcit jamais de lui-même).",
+  "notify_item.target_repo_unread": "Kopia n'a pas pu lire le dépôt sur le disque USB plein {name}",
+  "warn_code.target_repo_unread": "Le disque USB {name} s'est rempli, puis Kopia n'a pas pu y lire son dépôt. Tant que Kopia ne le lit pas à nouveau, Monsieur Restori ne pourra peut-être pas restaurer ce qui s'y trouve. Vérifie le dépôt avec Kopia et fais de la place sur le disque : un disque plus grand, ou une conservation plus courte dans Kopia (le secrétariat ne la raccourcit jamais de lui-même).",
   "notify_item.target_full_files": "le disque USB {name} est plein",
   "warn_code.target_full_files": "Le disque USB {name} est plein. {way} Les états qui s'y trouvent restent lisibles.",
   "notify_item.target_yanked": "le disque USB {name} a été débranché, ou a perdu sa connexion, pendant l'écriture",
