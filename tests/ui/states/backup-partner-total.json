@@ -1,0 +1,83 @@
+{
+ "_about": "Overlay for tests/ui/states/backup.json (tools/ui-clicks.mjs partnerTotal): a run in its partner step - two units sent, two going on side by side, two big ones still waiting with the sizes the engine expects to send (status.json partner.planned[].estimate, proposed 2026-12-20). The page fills in started and since.",
+ "status": {
+  "phase": "partner",
+  "result": "running",
+  "finished": 0,
+  "partner": {
+   "planned": [
+    {
+     "unit": "place",
+     "estimate": 291504128
+    },
+    {
+     "unit": "share:isos",
+     "estimate": 42949672960
+    },
+    {
+     "unit": "share:appdata",
+     "estimate": 137438953472
+    },
+    {
+     "unit": "share:domains",
+     "estimate": 249108103168
+    },
+    {
+     "unit": "share:photos",
+     "estimate": 756987985920
+    },
+    {
+     "unit": "place:pool",
+     "estimate": 1395864371200
+    }
+   ],
+   "streams": [
+    {
+     "unit": "share:appdata",
+     "bytes": 64424509440,
+     "estimate": 137438953472
+    },
+    {
+     "unit": "share:domains",
+     "bytes": 30064771072,
+     "estimate": 249108103168
+    }
+   ],
+   "done": [
+    {
+     "unit": "place",
+     "snap": "uso-backup-20261219-1100",
+     "from": null,
+     "bytes": 291504128,
+     "seconds": 4,
+     "mbit": 583.0,
+     "resumed": false
+    },
+    {
+     "unit": "share:isos",
+     "snap": "uso-backup-20261219-1100",
+     "from": null,
+     "bytes": 42949672960,
+     "seconds": 600,
+     "mbit": 572.6,
+     "resumed": false
+    }
+   ],
+   "skipped": [],
+   "failed": [],
+   "interrupted": null,
+   "interrupted_all": []
+  }
+ },
+ "current": {
+  "unit": "share:appdata",
+  "bytes": 94489280512,
+  "estimate": 386547056640,
+  "units": [
+   "share:appdata",
+   "share:domains"
+  ],
+  "rate": 74448896,
+  "eta": 3960
+ }
+}

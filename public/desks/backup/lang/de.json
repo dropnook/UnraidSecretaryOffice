@@ -1850,6 +1850,7 @@
   "partner.bubble": "Ich schicke gerade {unit} zu {name} ({n} von {total}) — nur was sich seit dem letzten Backup geändert hat, ich habe jeden Block gezählt!",
   "partner.now": "Zu {name}: {unit} — bisher {size} ({n} von {total} fertig)",
   "partner.now_of": "Zu {name}: {unit} — {done} von ~{size} ({n} von {total} fertig)",
+  "partner.now_all": "Zu {name}: gerade {unit} — insgesamt {done} von ~{size} ({n} von {total} fertig)",
   "partner.rate": "{rate}/s",
   "partner.left": "noch ~{left}",
   "partner.left_soon": "gleich fertig",

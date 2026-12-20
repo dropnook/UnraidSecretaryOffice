@@ -1871,6 +1871,7 @@
   "partner.bubble": "J'envoie {unit} vers {name} en ce moment ({n} sur {total}) — seulement ce qui a changé depuis la dernière sauvegarde, j'ai compté chaque bloc !",
   "partner.now": "Vers {name} : {unit} — {size} jusqu'ici ({n} sur {total} faits)",
   "partner.now_of": "Vers {name} : {unit} — {done} sur ~{size} ({n} sur {total} faits)",
+  "partner.now_all": "Vers {name} : en cours {unit} — en tout {done} sur ~{size} ({n} sur {total} faits)",
   "partner.rate": "{rate}/s",
   "partner.left": "encore environ {left}",
   "partner.left_soon": "presque fini",
