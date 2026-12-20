@@ -699,7 +699,7 @@
   "gone.kept": "Davon noch {size} in ihren Snapshots.",
   "gone.who_clients": "Damals bewegten über SMB, NFS oder SSH Daten: {list}.",
   "gone.who_smb": "Verbundene SMB-Benutzer: {users}.",
-  "gone.who_near": "Zur selben Zeit über SMB, NFS oder SSH verbunden: {list}.",
+  "gone.who_near": "Damals verbunden, ohne Daten zu bewegen (unter 1 MB): {list}.",
   "gone.who_server": "Kein Client bewegte damals über SMB, NFS oder SSH Daten — es kam vom Server selbst.",
   "gone.who_server_guess": "Kein Client bewegte damals über SMB, NFS oder SSH Daten — es kam vom Server selbst. Vermutlich: {list} — Vermutung aus der Einrichtung, nicht gemessen.",
   "gone.disk": "Gemessen für die ganze Disk ({fs}), nicht pro Share.",

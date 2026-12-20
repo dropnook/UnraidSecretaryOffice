@@ -74,7 +74,7 @@ const RUNDIR_FILES = [
     'look-[a-z0-9_.-]+\.lock|snapshot-(?:plans|bulk|notes)\.lock|backup-wait\.lock|movers-start\.lock|jack-[a-z]+-wait\.(?:lock|json)|jack-live-hold-[a-z]+\.lock|watchman-(?:round|book)-[0-9a-f]{8}\.lock|watchman-feeds\.lock|letgo-[a-z]+\.lock'
         => ['max' => 4096, 'bound' => 'empty, or a pid', 'gone' => 'stay (locks); the wait record at its end'],
     'cleanup-tour\.due|logs-tour\.due' => ['max' => 64, 'bound' => 'a time', 'gone' => 'read and removed'],
-    'cleanup-purges\.json'        => ['max' => 32768, 'bound' => 'CL_PURGE_NOTES 32 of Ms. Dustdevil\'s purges: a path and three numbers each (the Night Watchman reads it)', 'gone' => 'rewritten; an ended one after a day; her let-go'],
+    'cleanup-purges\.json'        => ['max' => 32768, 'bound' => 'CL_PURGE_NOTES 32 of Ms. Dustdevil\'s purges: a path and six numbers each (the Night Watchman reads it)', 'gone' => 'rewritten; a line not written for a day; her let-go'],
     'backup-(?:silent|partner-rate|upload|rough|queued|abort)\.json|backup-queued\.cancel|moverelli-silent\.json'
         => ['max' => 262144, 'bound' => '≤ 80 samples, the looks of one run, one size per Kopia source', 'gone' => 'rewritten per run'],
     'watchman-rules\.json' => ['max' => 262144, 'bound' => 'WATCH_RULES_MAX 300 rules, no notes', 'gone' => 'rewritten on every change'],

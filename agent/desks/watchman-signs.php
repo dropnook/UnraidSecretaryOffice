@@ -72,12 +72,15 @@ function watchmanSignBump(array &$book, string $kind, string $key, int $time, in
  * online within WATCH_SIGN_WAKE s — no failing disk. Booked as a plain line, done by himself (`by` usb_wake, key
  * «hw_io:<dev>:<day>:wake»: a real error of that disk the same day is still an entry of its own and told). Two errors of
  * the device within the window, another sector, a write, another error kind, a disk not on USB, or no «online» line: an
- * ordinary hw_io. An error near the end of what a round read waits for the next round's lines (state.json signs.held).
+ * ordinary hw_io; so is the WATCH_SIGN_WAKE_DAY-th wake of a disk in a day and every one after it. An error of a USB disk
+ * near the end of what a round read waits for the next round's lines (state.json signs.held); another disk's never waits.
  */
 const WATCH_SIGN_WAKE      = 30;
 const WATCH_SIGN_WAKE_HELD = 20;        // errors waiting for the next round's lines at most
-// «emhttpd: online: <id> (<dev>)» — emhttpd's own tag right after the syslog's time and host (as LOGSIGNS_KERNEL for the kernel)
-const WATCH_SIGN_ONLINE = '/^(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[0-9:.+-]{8,40}) \S{1,253} emhttpd: online: \S.{0,200} \((?<dev>[a-z][a-z0-9]{1,15})\)$/D';
+const WATCH_SIGN_WAKE_DAY  = 5;         // a disk waking like this that often in a day (a loose cable, a dying bridge): told again
+// «emhttpd: online: <id> (<dev>) 512 <sectors> => data partition: …» (nostromo 2026-12-19) — emhttpd's own tag right after
+// the syslog's time and host (as LOGSIGNS_KERNEL for the kernel), the id one word, the device in brackets after it
+const WATCH_SIGN_ONLINE = '/^(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[0-9:.+-]{8,40}) \S{1,253} emhttpd: online: \S{1,200} \((?<dev>[a-z][a-z0-9]{1,15})\)(?: [^\x00-\x1f]{0,400})?$/D';
 // the read at a disk's first sector, as the block layer words it (block/blk-mq.c; older kernels: «blk_update_request: » before it)
 const WATCH_SIGN_WAKE_LINE = '/(?:^|\s)I\/O error, dev [a-z][a-z0-9]{1,15}, sector 0 op 0x0:\(READ\)/';
 
@@ -219,6 +222,12 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
                 $book[array_key_last($book)]['noted'] = $now;           // a plain line, done by himself: nothing to tell
                 $book[array_key_last($book)]['by'] = 'usb_wake';
             }
+            $woke = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === "hw_io:{$w['dev']}:$day:wake"))[0]['count'] ?? 0;
+            $real = "hw_io:{$w['dev']}:$day";
+            $first = !in_array($real, array_column($book, 'key'), true);
+            if ($woke >= WATCH_SIGN_WAKE_DAY && watchmanSignBump($book, 'hw_io', $real, $w['t'], $first ? (int) $woke : 1, $p, $w['line'])) {
+                $added[] = 'hw_io';         // waking like this again and again: told as read errors
+            }
         } elseif (watchmanSignBump($book, 'hw_io', "hw_io:{$w['dev']}:$day", $w['t'], 1, $p, $w['line'])) {
             $added[] = 'hw_io';
         }
@@ -260,8 +269,8 @@ function watchmanSignWakes(array $signs, array $wakes, array $held, array $onlin
         $up = (bool) array_filter($online, fn ($o) => is_array($o) && ($o['dev'] ?? null) === $w['dev'] && $ours($o['host'] ?? null)
             && is_int($o['time'] ?? null) && $o['time'] >= $w['t'] && $o['time'] <= $w['t'] + WATCH_SIGN_WAKE);
         $how = match (true) {
-            $near > 1                                                   => 'error',
-            $up                                                         => $usb($w['dev']) ? 'wake' : 'error',
+            $near > 1, !$usb($w['dev'])                                 => 'error',      // an internal disk's: at once, never held
+            $up                                                         => 'wake',
             $w['t'] + WATCH_SIGN_WAKE >= $now && $kept < WATCH_SIGN_WAKE_HELD => 'held',
             default                                                     => 'error',
         };
