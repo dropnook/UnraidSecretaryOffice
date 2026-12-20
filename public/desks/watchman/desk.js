@@ -1853,7 +1853,7 @@ function quietBook() {
  */
 const journal = { open: false, data: null, loading: false };
 const NOTED_BY = ['teamlead', 'baseline', 'auto', 'office', 'office_partner', 'office_drill', 'office_cron', 'schedule', 'array', 'unraid', 'plugin', 'back',
-  'router', 'parity', 'rule', 'known', 'relearn'];
+  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake'];
 function journalBox() {
   const j = state.journal || {};
   if (!j.has && !Number(j.cut)) return null;
@@ -2607,6 +2607,7 @@ function goneMore(p) {
   if (p.kept > 0) out.push(T('gone.kept', { size: fmt.size(p.kept) }));
   if (p.from === 'clients') out.push(T('gone.who_clients', { list: (p.clients || []).join(', ') }));
   else if (p.from === 'server') out.push(Array.isArray(p.guess) && p.guess.length ? T('gone.who_server_guess', { list: guessList(p, 'user/' + (p.share || '')) }) : T('gone.who_server'));
+  if ((p.near || []).length) out.push(T('gone.who_near', { list: p.near.join(', ') }));      // connected then, hardly any data (agent: watchmanFlowCompare())
   if ((p.users || []).length) out.push(T('gone.who_smb', { users: p.users.join(', ') }));
   if (p.files !== undefined && p.bytes !== undefined) out.push(T('gone.files', { n: Number(p.files) || 0 }));
   if (p.files !== undefined && p.renames) out.push(T('gone.renames'));
@@ -2789,6 +2790,7 @@ function details(e) {
       }
       if (e.kind === 'flow_gone' && p.kept) add(T('detail.kept'), fmt.size(p.kept));
       if (e.kind === 'flow_gone' && p.from) add(T('detail.who'), p.from === 'clients' ? (p.clients || []).join(', ') : T('detail.who_server'));
+      if (e.kind === 'flow_gone' && (p.near || []).length) add(T('detail.who_near'), p.near.join(', '));
       if (e.kind === 'flow_gone' && (p.asleep || []).length) add(T('detail.asleep'), p.asleep.join(', '));
       if (e.kind === 'flow_gone' && p.files !== undefined) add(T('detail.files'), T('gone.files_n', { n: Number(p.files) || 0 }));
       if (!p.learning) add(T('detail.usual'), usualText(e.kind, p));
@@ -2796,6 +2798,7 @@ function details(e) {
     } else if (p.files !== undefined) {           // files deleted (ZFS per share, XFS per disk): a count
       add(T('detail.files'), flowSaid(e, T('gone.files_n', { n: Number(flowShape(e) === 'hour' ? p.hour : p.files) || 0 })));
       if (p.from) add(T('detail.who'), p.from === 'clients' ? (p.clients || []).join(', ') : T('detail.who_server'));
+      if ((p.near || []).length) add(T('detail.who_near'), p.near.join(', '));
       if (!p.learning) add(T('detail.usual'), usualText(e.kind, p));
       if (p.peak) add(T('detail.peak'), T('gone.files_n', { n: Number(p.peak) }));
     }

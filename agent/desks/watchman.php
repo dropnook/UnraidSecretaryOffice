@@ -490,6 +490,8 @@ function watchmanPaths(): array
         'agents'     => '/boot/config/plugins/dynamix/notifications/agents',
         'var_ini'    => '/var/local/emhttp/var.ini',
         'disks_ini'  => '/var/local/emhttp/disks.ini',
+        'devs_ini'   => '/var/local/emhttp/devs.ini',       // Unraid's unassigned disks: a USB disk waking up (watchmanSignUsb())
+        'sys_block'  => '/sys/block',
         // snapshots that vanish (watchmanSnaps())
         'zfs'        => 'zfs',
         'zpool'      => 'zpool',
@@ -498,6 +500,7 @@ function watchmanPaths(): array
         'snap_record' => DATA_DIR . '/snapshot/deletes.jsonl',     // Ms. Snapshotini's own record (root only)
         'letgo_record' => DATA_DIR . '/office/letgo/deletes.jsonl',  // what Mr. Restori's let-go deleted (root only, officeLetGoRecord())
         'letgo_lock' => RUN_DIR . '/letgo-asides.lock',             // … held exclusively while its job runs (officeLetGoLock(), watchmanLetGoBusy())
+        'store_purges' => RUN_DIR . '/cleanup-purges.json',         // what Ms. Dustdevil empties herself (her clPurgeNote(), RAM, root only: watchmanFlowPurges())
         'engine'     => BACKUP_DATA_DIR,
         // the office's own moving (watchmanFlowOfficeRuns()): Jack Streamer's and the gather's run records, Ms. Moverelli's
         // run record and her night (night.json), Unraid's mover's pid file
@@ -1834,7 +1837,9 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
         // signs in the log: what this round read (taken over anew: the log's history, none of it booked)
         if (!$fresh) {
             $added = array_merge($added, watchmanSignsCompare($book, $st, (array) ($read['signs'] ?? []), $signHost, $signDisks, $now,
-                $set['host']['crashes'], watchmanTargetExpected($paths['engine'] ?? null, $now)));
+                $set['host']['crashes'], watchmanTargetExpected($paths['engine'] ?? null, $now), (array) ($read['online'] ?? []),
+                fn (string $dev): bool => watchmanSignUsb($dev, array_merge(array_values($signDisks), isset($paths['devs_ini']) && is_file((string) $paths['devs_ini'])
+                    ? array_values(readCfg((string) $paths['devs_ini'], true)) : []), $paths['sys_block'] ?? null)));
         }
         // too warm for hours: the minutes over per sensor; taken over anew, only counted
         $added = array_merge($added, watchmanHotCompare($book, $st, $hotLook, $hotSet, $now, $fresh));
@@ -2190,13 +2195,13 @@ function watchmanSyslogFull(array $paths): ?array
  * learning: from now on. At most WATCH_READ_MAX / WATCH_LEARN_MAX of a file
  * (its newest part); only whole lines — an unfinished one waits.
  *
- * @return array{0: list<array>, 1: ?array, 2: array{read: int, skipped: int, rotated: bool, signs: list<array>, signs_more: int}}  events, new
- *         position, what was read (with the signs in the log: logsignsMatch() + time, host)
+ * @return array{0: list<array>, 1: ?array, 2: array{read: int, skipped: int, rotated: bool, signs: list<array>, signs_more: int, online: list<array>}}  events, new
+ *         position, what was read (with the signs in the log: logsignsMatch() + time, host; emhttpd's «online» lines)
  */
 function watchmanReadLogins(string $syslog, ?array $pos, bool $learn, array $known, int $now): array
 {
     $events = [];
-    $info = ['read' => 0, 'skipped' => 0, 'rotated' => false, 'signs' => [], 'signs_more' => 0];
+    $info = ['read' => 0, 'skipped' => 0, 'rotated' => false, 'signs' => [], 'signs_more' => 0, 'online' => []];
     clearstatcache();
     $st = @stat($syslog);
     if (!$st) {
@@ -2269,6 +2274,10 @@ function watchmanReadFile(string $path, int $from, int $max, array $known, int $
             } else {
                 $info['signs_more']++;
             }
+        }
+        // emhttpd saw a disk online (a USB disk waking up after a read error at its first sector: watchmanSignWakes())
+        if (str_contains($line, 'emhttpd: online: ') && count($info['online']) < WATCH_SIGN_MAX && preg_match(WATCH_SIGN_ONLINE, rtrim($line, "\r\n"), $m)) {
+            $info['online'][] = ['dev' => $m['dev'], 'time' => watchmanLineTime($line, $now), 'host' => logsignsHost($line)];
         }
     }
     fclose($h);
@@ -6238,6 +6247,7 @@ const WATCH_FLOW_PART     = 0.2;                // … or into a share over this
 const WATCH_FLOW_WRITE    = 1024 ** 3;          //     at least this much (1 GB)
 const WATCH_FLOW_LETGO    = 3600;               // what Mr. Restori's let-go named and no round saw vanish yet: kept while its job runs, then this long
 const WATCH_FLOW_TINY     = 1024 ** 2;          // a past hour under this (1 MB) isn't kept
+const WATCH_FLOW_ACTIVE   = 1024 ** 2;          // a client «moving data» in a round sent at least this (1 MB); less: only connected
 const WATCH_FLOW_GOING    = 2 * WATCH_EVERY + 120;   // rounds this close: the same pull going on
 const WATCH_FLOW_TRICKLE  = 16;                 // … unless a round brings under 1/16 of the floor per hour (128 MB, 125 files): a trickle ends it
 const WATCH_FLOW_LONG     = 3600;               // counters older than this (a part not looked at meanwhile): its bytes came over that long
@@ -6390,6 +6400,7 @@ function watchmanFlowLook(array $paths, ?array $containers): array
             'where' => fn (string $disk, int $gen): ?array => watchmanBtrfsWhere(rtrim($paths['mnt'] ?? '/mnt', '/') . "/$disk", $gen), 'moving' => watchmanFlowMovers($paths['proc'] ?? '/proc'),
             'runs' => watchmanFlowOfficeRuns($paths), 'move_shares' => watchmanFlowMoveShares($paths) + watchmanFlowMoverShares($paths['proc'] ?? '/proc'),
             'store_disks' => watchmanFlowStoreDisks($paths['proc'] ?? '/proc'), 'moved_off' => watchmanFlowMovedOff($paths),
+            'purges' => isset($paths['store_purges']) ? watchmanFlowPurges((string) $paths['store_purges'], $paths['proc'] ?? '/proc') : [],
             'partner' => watchmanFlowPartner($paths, $holder['holder'] ?? null),
             'letgo' => isset($paths['letgo_record']) ? fn (?array $pos, bool $fresh): ?array
                 => watchmanLetGoDeletes((string) $paths['letgo_record'], $pos, $fresh, (string) ($paths['mnt'] ?? '/mnt')) : null,
@@ -6819,6 +6830,61 @@ function watchmanFlowMoverShares(string $proc = '/proc'): array
         }
     }
     return array_map(fn (array $s): array => array_map('strval', array_keys($s)), $out);
+}
+
+/**
+ * Ms. Dustdevil's purges by her own record (her clPurgeNote(), RAM; 2026-12-20): a purge that began and ended between two
+ * rounds leaves no rm in /proc (watchmanFlowMoverArgs() sees none) — 2026-12-19 on nostromo her click emptied a storeroom
+ * folder in appdata and he told «202 313 files gone». Only a plain file of root that no one else may write; only entries in
+ * exactly her shape whose path lies in a storeroom (storeroomIn()) under /mnt; one without an end whose rm is gone (the
+ * agent restarted meanwhile) is left out. Each: when it began and ended (null: at work), the share its path names (none at
+ * a pool's top) and its disk or pool (never /mnt/user) — what vanishes elsewhere is still told.
+ * @return list<array{started: int, finished: ?int, share: ?string, disk: ?string}>
+ */
+function watchmanFlowPurges(string $file, string $proc = '/proc'): array
+{
+    clearstatcache(true, $file);
+    $st = @lstat($file);
+    if (!$st || ($st['mode'] & 0170000) !== 0100000 || $st['uid'] !== 0 || ($st['mode'] & 0022) || $st['size'] > 65536) {
+        return [];
+    }
+    $j = readJson($file);
+    $out = [];
+    foreach (($j['v'] ?? null) === 1 && is_array($j['purges'] ?? null) ? $j['purges'] : [] as $e) {
+        if (!is_array($e) || !is_string($e['path'] ?? null) || !is_int($e['started'] ?? null) || !is_int($e['pid'] ?? null)
+            || !(($e['finished'] ?? null) === null || is_int($e['finished'])) || !storeroomIn($e['path']) || preg_match('/[\x00-\x1f]|\/\.\.?(?:\/|$)/', $e['path'])
+            || !preg_match('#^/mnt/([A-Za-z0-9_.-]{1,64})/([^/]{1,255})/#', $e['path'], $m) || in_array($m[1], ['user', 'user0', 'remotes', 'disks', 'addons', 'rootshare'], true)) {
+            continue;
+        }
+        if (($e['finished'] ?? null) === null && ($e['pid'] <= 1 || !is_dir("$proc/{$e['pid']}"))) {
+            continue;                   // cut off: its rm is gone, its end never noted
+        }
+        $out[] = ['started' => $e['started'], 'finished' => $e['finished'] ?? null, 'share' => storeroomName($m[2]) ? null : $m[2], 'disk' => $m[1]];
+    }
+    return $out;
+}
+
+/**
+ * The shares and disks of Ms. Dustdevil's purges that count this round ($purges: watchmanFlowPurges()): at work now, or
+ * ended since the last round (a minute's slack, like the office's runs) — never one that began after now.
+ * @return array{shares: list<string>, disks: list<string>}
+ */
+function watchmanFlowPurged(array $purges, ?int $prevTime, int $now): array
+{
+    $shares = $disks = [];
+    foreach ($purges as $p) {
+        if (!is_array($p) || !is_int($p['started'] ?? null) || $p['started'] > $now
+            || !(($p['finished'] ?? null) === null || $prevTime === null || (is_int($p['finished']) && $p['finished'] >= $prevTime - 60))) {
+            continue;
+        }
+        if (is_string($p['share'] ?? null)) {
+            $shares[$p['share']] = true;
+        }
+        if (is_string($p['disk'] ?? null)) {
+            $disks[$p['disk']] = true;
+        }
+    }
+    return ['shares' => array_map('strval', array_keys($shares)), 'disks' => array_map('strval', array_keys($disks))];
 }
 
 /** The disks and pools Ms. Dustdevil's purge works on (her storeroom emptied there is no loss: a disk counts only per disk) */
@@ -8034,12 +8100,17 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
     // in $moved like the movers'), her storeroom's disks whole (1.96 step 6g — up to 1.95 anywhere)
     $storeDisks = array_fill_keys(array_map('strval', array_merge(in_array('storeroom', $moving, true) ? (array) ($look['store_disks'] ?? []) : [],
         (array) ($prev['store_disks'] ?? []))), true);
+    // … and by her own record (watchmanFlowPurges(), 2026-12-20): a purge at work or ended since the last round — and the last
+    // round's once more (ZFS frees a large folder's space after the rm has ended): its share like a mover's, its disk whole
+    $purged = watchmanFlowPurged(is_array($look['purges'] ?? null) ? $look['purges'] : [], $prevTime, $now);
+    $moved += array_fill_keys(array_merge($purged['shares'], array_map('strval', (array) ($prev['purged']['shares'] ?? []))), true);
+    $storeDisks += array_fill_keys(array_merge($purged['disks'], array_map('strval', (array) ($prev['purged']['disks'] ?? []))), true);
     $officeShares = array_flip(array_map('strval', (array) ($look['office_shares'] ?? [])));
     $ack = fn (string $key): int => (int) ($bf['ack'][$key]['bytes'] ?? 0);
     $added = [];
     $next = ['time' => $now, 'conns' => null, 'cts' => null, 'ds' => null, 'smb' => null, 'ref' => null, 'disks' => null, 'moving' => null, 'zx' => null, 'fsd' => null,
              'store_disks' => array_values(array_map('strval', (array) ($look['store_disks'] ?? []))),
-             'door' => !empty($look['partner']['door'])];
+             'door' => !empty($look['partner']['door'])] + ($purged['shares'] || $purged['disks'] ? ['purged' => $purged] : []);
     // the partner door at work — receiving now, at the last round, or a receive finished since: what it wrote into the
     // partners' place and the pairs' SSH bytes are the office's own; so are they while this office sends (phase partner)
     $pl = is_array($look['partner'] ?? null) ? $look['partner'] : [];
@@ -8076,6 +8147,7 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
         return $take;
     };
     $active = null;                 // who moved data over SMB, NFS or SSH this round (for what vanished), null: can't be told
+    $near = [];                     // … who was only connected then (under WATCH_FLOW_ACTIVE: a terminal, an idle mapped drive)
 
     // SMB: users, machines, the hours they start sessions
     $names = [];
@@ -8146,17 +8218,27 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
             if (!is_array($was)) {
                 continue;               // the first look: counters only
             }
+            $sum["$peer|$c[service]"] ??= 0;    // connected this round, whatever it moved
             $before = $was[$k] ?? null;
             $d = $before !== null && $c['sent'] >= $before ? $c['sent'] - (int) $before : (int) $c['sent'];   // new since (or a new one on the same ports)
             if ($d > 0) {
-                $sum["$peer|$c[service]"] = ($sum["$peer|$c[service]"] ?? 0) + $d;
+                $sum["$peer|$c[service]"] += $d;
             }
         }
         $active = is_array($was) ? [] : null;
         foreach ($sum as $key => $d) {
             [$ip, $svc] = explode('|', (string) $key, 2);
-            if ($active !== null && $svc !== 'web' && count($active) < WATCH_LIST_MAX) {
-                $active[] = "$ip (" . WATCH_FLOW_SERVICES[$svc] . ')';
+            // moving data: at least WATCH_FLOW_ACTIVE sent this round — a session only connected (2026-12-19: a reading ssh
+            // beside Ms. Dustdevil emptying her storeroom was named as moving data) is said as connected, never as the mover
+            if ($active !== null && $svc !== 'web') {
+                if ($d >= WATCH_FLOW_ACTIVE && count($active) < WATCH_LIST_MAX) {
+                    $active[] = "$ip (" . WATCH_FLOW_SERVICES[$svc] . ')';
+                } elseif ($d < WATCH_FLOW_ACTIVE && count($near) < WATCH_LIST_MAX) {
+                    $near[] = "$ip (" . WATCH_FLOW_SERVICES[$svc] . ')';
+                }
+            }
+            if ($d <= 0) {
+                continue;               // connected, nothing sent
             }
             $flow['totals']['sent'][$svc] = (int) ($flow['totals']['sent'][$svc] ?? 0) + $d;
             $s = is_array($flow['clients'][$key] ?? null) ? $flow['clients'][$key] : watchmanFlowSeries($now);
@@ -8378,8 +8460,10 @@ function watchmanFlowCompare(?array &$bf, array $flow, ?array $prev, array $look
     foreach ((array) ($smb['sessions'] ?? []) as $x) {
         $users[(string) $x['user']] = true;
     }
+    // «from the server itself» only when no client was connected at all; connected ones without data: `near` (additive — an
+    // older page shows nothing for them, never «the server itself»; always set, so an entry brought up to date drops the old)
     $whoNow = ['clients' => $active ?? [], 'users' => array_slice(array_keys($users), 0, WATCH_LIST_MAX),
-               'from' => $active === null ? null : ($active ? 'clients' : 'server')];
+               'from' => $active === null ? null : ($active ? 'clients' : ($near ? null : 'server')), 'near' => $near];
     // $limit: a disk with a folder of a moved share — at most this much of its loss is the movers' (null: all of it)
     $gone = function (string $key, int $loss, int $size, array $who, ?int $limit = null) use (&$flow, &$added, &$book, $now, $prevTime, $fromOf, $expected, $whoNow, $ack, $door,
                                                                                          $moved, $look, $set, $ruleFor, $hit, $judgeBy, $mustOf, $goneMin, $dataFactor, $office,
@@ -10611,6 +10695,9 @@ function watchmanGoneMore(array $p, ?string $lang): string
     } elseif (($p['from'] ?? null) === 'server') {
         $guess = watchmanFlowGuessText($p, 'user/' . (string) ($p['share'] ?? ''), $lang, false, true);
         $out[] = $guess !== null ? $t('gone.who_server_guess', ['list' => $guess]) : $t('gone.who_server');
+    }
+    if ((array) ($p['near'] ?? [])) {
+        $out[] = $t('gone.who_near', ['list' => implode(', ', array_map('strval', (array) $p['near']))]);
     }
     if ((array) ($p['users'] ?? [])) {
         $out[] = $t('gone.who_smb', ['users' => implode(', ', array_map('strval', (array) $p['users']))]);
