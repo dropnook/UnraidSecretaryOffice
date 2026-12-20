@@ -1907,7 +1907,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   folder on something unmounted). Not plugged in: `absent`, no warning, a message at once and every 7 days
   (`target_absent_note`, `notify.target_absent*`). Full and pulled end the step and keep what is there (`target_full` — 2.99.7: the line
   `target_free_low` looked at before each source and, `target_room_look` in `kopia_one`'s wait loop, every few seconds while Kopia
-  uploads; below it `kopia_stop`, then `target_repo_check` reads the repository (`target_repo_unread`) — a disk is never filled to the last byte;
+  uploads; below it `kopia_stop`, then `target_repo_check` reads the repository (`target_repo_unread`; Kopia silent: `target_repo_silent`),
+  then `target_full_tidy` (Kopia's retention and maintenance, also below the line before the step) — a disk is never filled to the last byte;
   `target_yanked` — gone = the UUID no longer names the partition that is mounted AND (2.92) the kernel has no such
   partition any more in `/sys/class/block`; 2.91: looked at also WHILE Kopia
   uploads, `target_gone_look` in `kopia_one`'s wait loop — links and the mounts file only, never a read of the disk; gone

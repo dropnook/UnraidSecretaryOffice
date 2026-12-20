@@ -11595,7 +11595,12 @@ SH);
          str_contains($out, 'errors=0'), count($set), str_starts_with($set[0] ?? '', "root@kopia:/uso/domains $adds --remove-ignore")], $out);
     // the engine never deletes a Kopia snapshot for this: what an earlier run uploaded ages out by the retention
     $code = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh') . (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
-    check('layout rules: neither the run nor the library deletes a Kopia snapshot', !preg_match('/kopia_x\s+snapshot\s+(delete|expire)/', $code));
+    // (2.99.7, review G2 M3: one exception, not for this - a USB disk below its reserve gets no upload, so Kopia's own retention, which
+    // otherwise runs after each snapshot, is applied by `snapshot expire` in target_full_tidy alone; never `snapshot delete`)
+    preg_match_all('/kopia_x\s+snapshot\s+(delete|expire)/', $code, $kx);
+    $tidy = preg_match('/\ntarget_full_tidy\(\) \{\n(.*?)\n\}\n/s', $code, $tm) ? $tm[1] : '';
+    check('layout rules: neither the run nor the library deletes a Kopia snapshot (only target_full_tidy applies Kopia\'s retention)',
+        $kx[1] === ['expire'] && preg_match_all('/kopia_x\s+snapshot\s+expire --delete/', $tidy) === 1, json_encode($kx[1]));
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -16258,6 +16263,9 @@ SH);
     same('partner phase 2.99.7: planned[].estimate - every unit whole on a first night: its dataset\'s referenced; the one not covered null',
         ['place' => 10, 'share:docs' => 300, 'vm:vm1' => 900, 'share:appdata' => 5000, 'share:rootfolder' => null],
         array_map(fn ($x) => $v($x, 'estimate'), array_column($p['planned'] ?? [], null, 'unit')), json_encode($p['planned'] ?? null));
+    // (review G2 M1) a first transfer is remembered while it is under way (state/partner-begun.json) and let go once it is through
+    same('partner phase 2.99.7: partner-begun.json - the first transfers were noted and, all through, let go again', [$id => []],
+        json_decode((string) @file_get_contents("$data/state/partner-begun.json"), true));
     $d = $byUnit($p['done'] ?? []);
     same('partner phase: done - per unit snap, from (null: whole), bytes (what left, pv\'s count), seconds, Mbit/s',
         [$snap, null, 100000, true, true, false], [$d['share:appdata']['snap'] ?? null, $v($d['share:appdata'] ?? null, 'from'), $d['share:appdata']['bytes'] ?? null,
@@ -16485,6 +16493,8 @@ SH);
     $r = array_values(preg_grep('/^ssh recv share:appdata/', $n));
     same('partner phase: a resume token - continued (recv … -t), then incremental from it', ["ssh recv share:appdata $old1 -t", "ssh recv share:appdata $snap $old1"], $r, json_encode($n));
     check('partner phase: the resumed stream is zfs send -t <token>', in_array('zfs send -t 1-0123abcd-token', $n, true), json_encode($n));
+    check('partner phase 2.99.7 (review G2 M1): what is left of the resumed transfer asked of zfs send -nP -t (its estimate), right before it goes',
+        array_search('zfs send -nP -t 1-0123abcd-token', $n, true) !== false && array_search('zfs send -nP -t 1-0123abcd-token', $n, true) < array_search('zfs send -t 1-0123abcd-token', $n, true), json_encode($n));
     $done = array_values(array_filter($status()['partner']['done'] ?? [], fn ($x) => $x['unit'] === 'share:appdata'));
     same('partner phase: done twice - the resumed one marked', [[$old1, true], [$snap, false]], array_map(fn ($x) => [$x['snap'], $x['resumed']], $done));
     $rss = trim((string) @file_get_contents("$fake/token.rss"));
@@ -16587,15 +16597,20 @@ SH);
     $run();
     same('partner phase 2.46: unreachable again the same day - warned again', 1, substr_count($log(), "WARNING: Partner vault: this run's copy did not arrive"), $log());
     // 2.99.7: what the plan says before any unit began (here none begins): a unit the partner never got goes whole - its referenced; one it got
-    // before (partner-sent.json) builds on it - null until its zfs send -nP; and zfs send -nP is never asked for a unit that does not go
+    // before (partner-sent.json) builds on it - null until its zfs send -nP; and zfs send -nP is never asked for a unit that does not go.
+    // (review G2 M1) a first transfer begun before and not through (partner-begun.json: the partner may keep a resume token) - null, never
+    // the whole referenced
     $sentWas = @file_get_contents("$data/state/partner-sent.json");
     file_put_contents("$data/state/partner-sent.json", json_encode([$id => ['share:docs' => ['snap' => $old2, 'dataset' => 'maple/docs', 'time' => 1]]]));
+    file_put_contents("$data/state/partner-begun.json", json_encode([$id => ['vm:vm1' => 1]]));
     $run();
     $pe = array_column($status()['partner']['planned'] ?? [], null, 'unit');
-    same('partner phase 2.99.7: planned[].estimate as planned (nothing began) - never sent: referenced; sent before: null; no zfs send -nP for a unit that does not go',
-        [10, null, 900, 5000, []], [$v($pe['place'] ?? null, 'estimate'), $v($pe['share:docs'] ?? null, 'estimate'), $v($pe['vm:vm1'] ?? null, 'estimate'),
+    same('partner phase 2.99.7: planned[].estimate as planned (nothing began) - never sent: referenced; sent before: null; begun before, not through: null; '
+        . 'no zfs send -nP for a unit that does not go',
+        [10, null, null, 5000, []], [$v($pe['place'] ?? null, 'estimate'), $v($pe['share:docs'] ?? null, 'estimate'), $v($pe['vm:vm1'] ?? null, 'estimate'),
          $v($pe['share:appdata'] ?? null, 'estimate'), array_values(preg_grep('/^zfs send -nP/', $names()))], json_encode($pe));
     $sentWas === false ? @unlink("$data/state/partner-sent.json") : file_put_contents("$data/state/partner-sent.json", $sentWas);
+    @unlink("$data/state/partner-begun.json");
     $night();
     $run();
     same('partner phase: it answers again - no partner warning', [0, []], [substr_count($log(), 'WARNING: Partner'), $missed($status())], $log());
@@ -84860,6 +84875,8 @@ case "$1" in
   compose) exit 1 ;;
   top)
     if [[ "$4" == pid,uid,args ]]; then printf 'PID UID COMMAND\n7 0 /app/kopia server start\n'; exit 0; fi
+    # 2.99.7 (review G2 K1): "top-ends" - the upload ends by itself while docker top is asked (once)
+    if [[ -e "$FAKE/top-ends" ]]; then rm -f "$FAKE/top-ends"; : >"$FAKE/go"; sleep 1; fi
     echo 'PID COMMAND'; echo '7 /app/kopia server start'; cat "$FAKE/kopia.top" 2>/dev/null
     for f in "$FAKE"/top.d/*; do [[ -f "$f" ]] && read -r p _ <"$f" && kill -0 "$p" 2>/dev/null && ! grep -q '^State:[[:space:]]*Z' "/proc/$p/status" 2>/dev/null && cat "$f"; done
     exit 0 ;;
@@ -84898,7 +84915,8 @@ case "$1" in
         if [[ "$1" == --config-file=* ]]; then ctx="${1#--config-file=/config/}"; ctx="${ctx%.config}"; shift; fi
         printf '%s %s\n' "$ctx" "$*" >>"$FAKE/kopia.log"
         case "$1 ${2:-}" in
-          "repository status") [[ -f "$FAKE/repo-$ctx.json" ]] || { echo "ERROR: repository not connected" >&2; exit 1; }; cat "$FAKE/repo-$ctx.json" ;;
+          "repository status") [[ -e "$FAKE/hang-status" ]] && sleep 20     # 2.99.7: a Kopia that does not answer
+            [[ -f "$FAKE/repo-$ctx.json" ]] || { echo "ERROR: repository not connected" >&2; exit 1; }; cat "$FAKE/repo-$ctx.json" ;;
           "policy list") cat "$FAKE/policies-$ctx.json" 2>/dev/null || echo '[]' ;;
           "policy set") grep -qxF -- "$3" "$FAKE/fail-policy-$ctx" 2>/dev/null && exit 1 ;;
           "snapshot list") cat "$FAKE/snaps-$ctx.json" 2>/dev/null || echo '[]' ;;
@@ -84917,7 +84935,11 @@ case "$1" in
               [[ "$how" == array ]] && echo 'fsState="Stopping"' >"$FAKE/var.ini"
               exec perl -e '($f, $ctx, $cp, $how) = @ARGV;
                 sub ev { my $t = qx(date +%s); chomp $t; open(my $h, ">>", "$f/events"); print $h "$t $_[0]\n"; close($h); }
-                $SIG{INT} = sub { ev("kopia interrupted $ctx $cp"); unlink("$f/kopia.top"); my $x = 1; if (open(my $h, "<", "$f/int-exit")) { $x = int(<$h>); close($h); } exit $x; };
+                $SIG{INT} = sub { ev("kopia interrupted $ctx $cp");
+                  # 2.99.7: "int-hold" - its client goes on after the SIGINT (gone from docker top: the process inside ends), and Unraid
+                  # begins to stop the array meanwhile
+                  if (-e "$f/int-hold") { unlink("$f/kopia.top"); open(my $v, ">", "$f/var.ini"); print $v "fsState=\"Stopping\"\n"; close($v); return; }
+                  unlink("$f/kopia.top"); my $x = 1; if (open(my $h, "<", "$f/int-exit")) { $x = int(<$h>); close($h); } exit $x; };
                 for (1 .. 300) { last if $how =~ m{^/} && -e $how; select(undef, undef, undef, 0.1); }
                 unlink("$f/kopia.top"); ev("kopia $ctx $cp"); exit 0;' "$FAKE" "$ctx" "$3" "$how"
             fi
@@ -85518,14 +85540,33 @@ SH);
              $word['whose'] ?? null], $out . $log());
     }
     $marker($mine);
-    // --- no room before the step: left out, said with the ways out; nothing uploaded
+    // --- no room before the step: nothing uploaded, said with the reserve and the ways out
+    // 2.99.7 (review G2 M2, M3): the reserve named ({keep}: 5 % of 1 TB = 47 GB, rounded up); the step still opens for Kopia's retention of
+    // this server's own sources (never another identity's) and its maintenance - so a shorter retention gives room back; skipped, not failed
     $knob('df', "1000000000000 20000000000\n");
+    $countWas = @file_get_contents("$data/state/target-$uid/kopia-count.json");        // its count as before these two runs (they count 2 more)
+    $knob("snaps-uso-$uid.json", json_encode([['source' => ['userName' => 'root', 'host' => 'kopia', 'path' => '/uso/appdata']],
+        ['source' => ['userName' => 'root', 'host' => 'kopia', 'path' => '/uso/appdata']], ['source' => ['userName' => 'other', 'host' => 'laptop', 'path' => '/home']]]));
     [$code, $out] = $run();
     $s = $status();
-    same('usb target: under 5 % free before its step - full, nothing uploaded, target_full (name, GB free), unmounted',
-        ['full', [], 'WD Elements', '18', 'umount target'],
-        [$usbT($s)['state'] ?? null, array_values(preg_grep('/snapshot create/', $calls("uso-$uid"))), $items($s)['target_full']['name'] ?? null, $items($s)['target_full']['free'] ?? null,
-         $evs()[count($evs()) - 1] ?? null], $out . $log());
+    same('usb target: under 5 % free before its step - full/skipped, nothing uploaded, target_full (name, GB free, the reserve), unmounted',
+        ['full', 'skipped', [], 'WD Elements', '18', '47', 'umount target'],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, array_values(preg_grep('/snapshot create/', $calls("uso-$uid"))), $items($s)['target_full']['name'] ?? null,
+         $items($s)['target_full']['free'] ?? null, $items($s)['target_full']['keep'] ?? null, $evs()[count($evs()) - 1] ?? null], $out . $log());
+    same('usb target (2.99.7, M3): … below the reserve its repository read, then Kopia\'s retention for this server\'s own source only, then its maintenance - never --safety=none',
+        [["uso-$uid snapshot expire --delete /uso/appdata"], true, [], true],
+        [array_values(preg_grep('/snapshot expire/', $calls("uso-$uid"))), (bool) preg_grep('/maintenance run/', $calls("uso-$uid")), array_values(preg_grep('/safety/', $calls("uso-$uid"))),
+         str_contains($log(), 'its repository still reads with the disk at its reserve')], $out . $log());
+    // … and with too little room even for that (under 1 GiB): neither retention nor maintenance, said in the log
+    $knob('df', "1000000000000 500000000\n");
+    [$code, $out] = $run();
+    $s = $status();
+    same('usb target (2.99.7, M3): under 1 GiB free - full/skipped, target_full, no retention and no maintenance, the log says why',
+        ['full', 'skipped', true, [], [], true],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, isset($items($s)['target_full']), array_values(preg_grep('/snapshot expire/', $calls("uso-$uid"))),
+         array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), str_contains($log(), 'too little room even for Kopia\'s retention and maintenance')], $out . $log());
+    $knob("snaps-uso-$uid.json", null);
+    $countWas === false ? @unlink("$data/state/target-$uid/kopia-count.json") : file_put_contents("$data/state/target-$uid/kopia-count.json", $countWas);
     // review piece 2, S6: 5 % of a big disk is hundreds of GB - never more than 50 GB wanted
     $knob('df', "16000000000000 800000000000\n");
     [$code, $out] = $run();
@@ -85657,7 +85698,7 @@ SH);
     // below it the upload is ended by SIGINT, the target is full, the rest not begun - and Kopia is asked whether the repository still reads
     $low = "1000000000000 20000000000\n";              // 20 GB of 1 TB free: below the line (50 GB)
     $roomy = "1000000000000 500000000000\n";
-    $repoChecked = fn () => str_contains($log(), 'its repository still reads after the disk ran full');
+    $repoChecked = fn () => str_contains($log(), 'its repository still reads with the disk at its reserve');
     // (a) room enough before the step, too little before the next source (the first upload filled it): that one is not begun
     $knob('df', $roomy);
     file_put_contents("$fake/on-ok", "#!/bin/bash\necho '$low' >\"\$FAKE/df\"\n");
@@ -85665,11 +85706,12 @@ SH);
     [$code, $out] = $run();
     $s = $status();
     $ev = $evs();
+    // review G2 (the coordinator's word): no source it began failed - full, with warnings, never «failed»; its maintenance runs (M3)
     same('usb target (2.99.7): room enough before the step, too little before the next source - the first uploaded, the next not begun; '
-        . 'full/failed, target_full, no maintenance, the repository asked and still reads, unmounted',
-        ['full', 'failed', 1, 0, true, [], true, false, 'umount target'],
+        . 'full/warnings (not failed), target_full, the repository asked and still reads, its maintenance run, unmounted',
+        ['full', 'warnings', 1, 0, true, true, true, false, 'umount target'],
         [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia uso-$uid /", $ev)), count(preg_grep("/^kopia failed uso-$uid /", $ev)),
-         isset($items($s)['target_full']), array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), $repoChecked(), isset($items($s)['target_repo_unread']),
+         isset($items($s)['target_full']), (bool) preg_grep('/maintenance run/', $calls("uso-$uid")), $repoChecked(), isset($items($s)['target_repo_unread']),
          $ev[count($ev) - 1] ?? null], $out . $log());
     check('usb target (2.99.7): … the log names the source not begun and the line kept free', str_contains($log(), 'and what follows not begun - its disk has only 19 GB left, less than the 47 GB the office keeps free there'), $log());
     @unlink("$fake/on-ok");
@@ -85683,10 +85725,10 @@ SH);
     $s = $status();
     $ev = $evs();
     same('usb target (2.99.7): the disk below the line while Kopia uploads - the upload ended inside the container (SIGINT), not at its end; failed though its client exits 0; '
-        . 'the rest not begun; full/failed, target_full, no maintenance, the repository asked and still reads; unmounted (not lazily); no upload left in the container',
-        ['full', 'failed', 1, 1, 0, true, [], true, 'umount target', false, true],
+        . 'the rest not begun; full/failed, target_full, the repository asked and still reads, then its maintenance (M3); unmounted (not lazily); no upload left in the container',
+        ['full', 'failed', 1, 1, 0, true, true, true, 'umount target', false, true],
         [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia start uso-$uid /", $ev)), count(preg_grep("/^kopia interrupted uso-$uid /", $ev)),
-         count(preg_grep("/^kopia uso-$uid /", $ev)), isset($items($s)['target_full']), array_values(preg_grep('/maintenance run/', $calls("uso-$uid"))), $repoChecked(),
+         count(preg_grep("/^kopia uso-$uid /", $ev)), isset($items($s)['target_full']), (bool) preg_grep('/maintenance run/', $calls("uso-$uid")), $repoChecked(),
          $ev[count($ev) - 1] ?? null, is_file("$fake/kopia.top"), $took < 25], $out . $log() . " took $took");
     check('usb target (2.99.7): … the room looked at more than once during the upload, and the log says why it was ended',
         count(@file("$fake/df.calls") ?: []) >= 3 && str_contains($log(), 'the office keeps free there; the upload is ended'), $log());
@@ -85708,6 +85750,47 @@ SH);
     @rename("$fake/repo-aside.json", "$fake/repo-uso-$uid.json");
     same('usb target (2.99.7): below the line in the upload, and repository status fails afterwards - full, the error target_repo_unread, never «still reads»',
         ['full', $uid, false], [$usbT($s)['state'] ?? null, $items($s)['target_repo_unread']['id'] ?? null, $repoChecked()], $out . $log());
+    // (f) review G2 K1: Kopia ends by itself while the office asks docker top to end it - its upload counts (ok), the next source not begun:
+    // full/warnings, never failed, nothing interrupted
+    $knob("slow-uso-$uid", "$fake/go");
+    @unlink("$fake/go");
+    $slowScript('sleep 2; echo \'' . trim($low) . '\' >"$FAKE/df"; : >"$FAKE/top-ends"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5');
+    $s = $status();
+    $ev = $evs();
+    same('usb target (2.99.7, K1): Kopia ended by itself during the stop - its upload ok (not interrupted, not failed), the next not begun; full/warnings, target_full',
+        ['full', 'warnings', 0, 1, true, true],
+        [$usbT($s)['state'] ?? null, $usbT($s)['result'] ?? null, count(preg_grep("/^kopia interrupted uso-$uid /", $ev)), count(preg_grep("/^kopia uso-$uid /", $ev)),
+         isset($items($s)['target_full']), str_contains($log(), '(Kopia had ended by itself - its upload counts as it ended)')], $out . $log());
+    @unlink("$fake/top-ends");
+    @unlink("$fake/go");
+    // (g) review G2 K2: Kopia does not end after the SIGINT, and the array begins to stop meanwhile - not waited out (UB_TGT_FULL_STOP 30 s here):
+    // the run stops for the array at once, no «did not end» warning
+    $knob("slow-uso-$uid", 'hold');
+    $knob('int-hold', "1\n");
+    $slowScript('sleep 2; echo \'' . trim($low) . '\' >"$FAKE/df"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=30');
+    $s = $status();
+    same('usb target (2.99.7, K2): the array stopping while Kopia ends after the SIGINT - not waited for the 30 s: the run aborted (array_stopping) within 20 s, no «did not end»',
+        ['aborted', 'array_stopping', 1, true, false, true],
+        [$s['result'] ?? null, $s['message'] ?? null, count(preg_grep("/^kopia interrupted uso-$uid /", $evs())), str_contains($log(), "(the array is being stopped - not waited for Kopia's end)"),
+         str_contains($log(), 'Kopia did not end after'), $took < 20], $out . $log() . " took $took");
+    $knob('int-hold', null);
+    $run('--recover');
+    // (h) review G2 finding 1: Kopia does not answer when asked whether the repository still reads - never «could not read» (target_repo_unread):
+    // the warning target_repo_silent (id, name), and no retention or maintenance asked of a silent Kopia
+    $knob("slow-uso-$uid", 'hold');
+    $slowScript('sleep 2; : >"$FAKE/hang-status"; echo \'' . trim($low) . '\' >"$FAKE/df"');
+    $knob('df', $roomy);
+    [$code, $out, $took] = $runEnv('UB_TGT_ROOM_LOOK=1 UB_TGT_FULL_STOP=5 UB_KOPIA_TIMEOUT=3');
+    $s = $status();
+    @unlink("$fake/hang-status");
+    same('usb target (2.99.7): Kopia silent after the disk reached its reserve - target_full and the warning target_repo_silent (id, name), never target_repo_unread; no maintenance',
+        ['full', true, $uid, 'WD Elements', false, []],
+        [$usbT($s)['state'] ?? null, isset($items($s)['target_full']), $items($s)['target_repo_silent']['id'] ?? null, $items($s)['target_repo_silent']['name'] ?? null,
+         isset($items($s)['target_repo_unread']), array_values(preg_grep('/maintenance run/', $calls("uso-$uid")))], $out . $log());
     // (e) room enough the whole time: the run as before - both uploaded, ok, maintenance, no word of room; the room looked at during the upload
     @unlink("$fake/go");
     @unlink("$fake/df.calls");
@@ -85723,6 +85806,9 @@ SH);
          isset($items($s)['target_full']), $repoChecked(), $ev[count($ev) - 1] ?? null, (bool) preg_grep('/maintenance run/', $calls("uso-$uid"))], $out . $log());
     check('usb target (2.99.7): … the room was looked at while it uploaded (each second here)', count(@file("$fake/df.calls") ?: []) >= 4, (string) count(@file("$fake/df.calls") ?: []));
     $knob('int-exit', null);
+    $knob('int-hold', null);
+    @unlink("$fake/hang-status");
+    @unlink("$fake/top-ends");
     $knob('df', null);
     @unlink("$fake/on-slow");
     @unlink("$fake/on-slow.done");

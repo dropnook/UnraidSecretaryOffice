@@ -4,9 +4,12 @@
 #   2.99.7 A USB disk in Kopia mode is never filled to the last byte: the line kept free there (5 %, at most 50 GB, or min_free_gb) is
 #        looked at before each source and every few seconds while Kopia uploads (kopia_one: target_room_look, one df on the monotonic
 #        clock); below it the upload ends (SIGINT to this target's Kopia, kopia_stop), the target is full, the rest not begun - and
-#        Kopia is asked whether the repository still reads (target_repo_check: status and snapshot list, error target_repo_unread)
+#        Kopia is asked whether the repository still reads (target_repo_check: status and snapshot list, error target_repo_unread;
+#        Kopia silent: warning target_repo_silent). Below the line - before its step too - no upload, but Kopia's retention of this
+#        server's own sources and its ordinary maintenance (target_full_tidy: from 1 GiB free; a maintenance on a USB disk ended under
+#        256 MiB). target_full names the reserve ({keep}). A target where no source it began failed is full with warnings, not failed
 #        status.json partner.planned[] each with estimate: whole - the dataset's referenced; incremental - zfs send -nP right before its
-#        send, null before that (partner_plan, ps_start)
+#        send, null before that; a first transfer begun and not through (state/partner-begun.json) null, resumed: zfs send -nP -t
 #   2.99.6 Unencrypted copies: every state of a VM is a full copy of its own, with a retention of its own (targets.ini `keep_vms`, 2 without);
 #        a file that changed is written anew as a whole, never into its older version (no --inplace any more). A copy cut off keeps its
 #        finished files. What a unit needs is looked at before it is copied; large files that change every time are named (`big`)
@@ -3618,9 +3621,11 @@ array_stop_notify() {
 # not enough, the process in the container would keep running and hold the mounts. docker top names
 # the container's processes by their host PIDs; when Docker doesn't answer (it is being stopped), the
 # same process is found on the host - its command line begins with kopia (the client's with docker).
-kopia_stop() { # kopia_stop [seconds its client may take to end after the SIGINT: 60]
+KS_SENT=0; KS_TERM=0; KS_RC=""   # 2.99.7: the last kopia_stop - SIGINT sent to a Kopia process (1) or none found (0); its client TERMed (1); its exit code
+kopia_stop() { # kopia_stop [seconds its client may take to end after the SIGINT: 60] [watch: an array stop ends the wait]
+    KS_SENT=0; KS_TERM=0; KS_RC=""
     [[ -n "$KOPIA_PID" ]] || return 0
-    local pid args t sent=0 patience="${1:-60}"
+    local pid args t sent=0 patience="${1:-60}" watch="${2:-}" early=""
     log "Ending the running Kopia snapshot ..."
     while read -r pid args; do
         if [[ "$pid" =~ ^[0-9]+$ && "$args" == *"snapshot create"* && "$args" == *"$KOPIA_CP"* ]] && kopia_stop_mine "$args"; then
@@ -3635,16 +3640,20 @@ kopia_stop() { # kopia_stop [seconds its client may take to end after the SIGINT
         done
     fi
     (( sent )) || log "  (no Kopia process found in the container - its client is ended)"
+    KS_SENT="$sent"
+    # 2.99.7 (review G2 K2): a stop the run made itself (the disk below its line, or gone) looks at var.ini meanwhile - an array
+    # stop does not wait out the patience (Kopia has its SIGINT; Docker's stop ends it); the cleanup's own stop waits as ever
     for (( t = 0; t < patience; t++ )); do
         kill -0 "$KOPIA_PID" 2>/dev/null || break
+        [[ -n "$watch" ]] && array_stopping && { early=1; log "  (the array is being stopped - not waited for Kopia's end)"; break; }
         sleep 1
     done
     if kill -0 "$KOPIA_PID" 2>/dev/null; then
-        pkill -TERM -P "$KOPIA_PID" 2>/dev/null; kill -TERM "$KOPIA_PID" 2>/dev/null
-        warn "Kopia did not end after $patience s"
+        pkill -TERM -P "$KOPIA_PID" 2>/dev/null; kill -TERM "$KOPIA_PID" 2>/dev/null; KS_TERM=1
+        [[ -n "$early" ]] || warn "Kopia did not end after $patience s"
         sleep 2; kill -0 "$KOPIA_PID" 2>/dev/null && kill -KILL "$KOPIA_PID" 2>/dev/null     # it holds the log (and the lock) open
     fi
-    wait "$KOPIA_PID" 2>/dev/null
+    wait "$KOPIA_PID" 2>/dev/null; KS_RC=$?
     KOPIA_PID=""
 }
 # kopia_stop_mine <a process's arguments> - it is the upload of the Kopia context at work (2.91): an extra target's carries
@@ -4004,7 +4013,7 @@ PARTNER_CANT=()             # "id|unit|why" - ticked, but it can't travel (skipp
 declare -A PARTNER_DOWN=()  # id -> why every unit of that partner is skipped (unreachable, no_key, ...)
 
 partner_plan() {
-    local id u ds b lc lf lo sent
+    local id u ds b lc lf lo sent begun
     local -a units=() rows=()
     local -A seen=()
     PARTNER_ORDER=(); PARTNER_CANT=(); ST_PARTNER_IDS=(); ST_PARTNER_PLAN=(); ST_PARTNER_LEFT=(); ST_PARTNER_EST=()
@@ -4014,6 +4023,9 @@ partner_plan() {
         (( ${#units[@]} )) || continue
         # 2.99.7: the units this partner got before (partner-sent.json) go incrementally - their estimate waits for zfs send -nP
         sent="$(jq -r --arg id "$id" '.[$id] // {} | if type == "object" then keys[] else empty end' "$UB_STATE/partner-sent.json" 2>/dev/null)"
+        # (review G2 M1) and the first transfers begun before and not yet through (partner-begun.json): the partner may keep a
+        # resume token - what is left of it is not known before zfs send -nP -t (ps_start), never the whole referenced
+        begun="$(jq -r --arg id "$id" '.[$id] // {} | if type == "object" then keys[] else empty end' "$UB_STATE/partner-begun.json" 2>/dev/null)"
         ST_PARTNER_IDS+=( "$id|$(partner_name "$id")" )
         rows=(); seen=()
         for u in "${units[@]}"; do
@@ -4037,7 +4049,7 @@ partner_plan() {
             PARTNER_ORDER+=( "$id|$u|$ds|$b" ); ST_PARTNER_PLAN+=( "$id|$u" )
             # 2.99.7: what it means to send - a first (whole) transfer: the dataset's referenced; one that builds on what the
             # partner has: not known before its zfs send -nP (ps_start) - never referenced for it
-            if grep -qxF -- "$u" <<<"$sent"; then ST_PARTNER_EST["$id|$u"]=""; else ST_PARTNER_EST["$id|$u"]="$b"; fi
+            if grep -qxF -- "$u" <<<"$sent" || grep -qxF -- "$u" <<<"$begun"; then ST_PARTNER_EST["$id|$u"]=""; else ST_PARTNER_EST["$id|$u"]="$b"; fi
         done < <(printf '%s\n' "${rows[@]}" | sed '/^$/d' | sort -t'|' -s -k1,1n -k4,4n)
         for u in "${PARTNER_CANT[@]}"; do [[ "$u" == "$id|"* ]] && ST_PARTNER_PLAN+=( "$(cut -d'|' -f1,2 <<<"$u")" ); done
     done < <(partner_ids)
@@ -4077,6 +4089,9 @@ partner_bookmark() {
     partner_state_set partner-sent.json '.[$v.id][$v.unit] = {snap: $v.snap, dataset: $v.ds, time: $v.time}' \
         "$(jq -nc --arg id "$1" --arg unit "$PS_UNIT" --arg snap "$3" --arg ds "$2" --argjson time "$(date +%s)" \
             '{id: $id, unit: $unit, snap: $snap, ds: $ds, time: $time}')"
+    [[ -s "$UB_STATE/partner-begun.json" ]] && partner_state_set partner-begun.json 'del(.[$v.id][$v.unit])' \
+        "$(jq -nc --arg id "$1" --arg unit "$PS_UNIT" '{id: $id, unit: $unit}')"
+    return 0
 }
 
 # The transfers going on (2.73): one slot each - up to UB_PARTNER_STREAMS datasets of one partner at once, each its own
@@ -4160,10 +4175,17 @@ ps_start() {
         if is_uint "$b" && (( b > 0 )); then SL_EST[$k]="$b"; log "    about $(human "$b") to send"; fi
     fi
     # 2.99.7: status.json partner.planned[].estimate, now that it is known how it goes - whole: the dataset's referenced (as
-    # planned); incremental: zfs send -nP's size, or null; a resumed transfer: null (what is left of it no one says)
-    if [[ -n "$token" ]]; then ST_PARTNER_EST["$id|$u"]=""
+    # planned); incremental: zfs send -nP's size, or null; a resumed transfer (review G2 M1): what is left of it, zfs send
+    # -nP -t (local, no data read - as cheap as the one above), or null; never the whole referenced
+    if [[ -n "$token" ]]; then
+        b="$(zfs send -nP -t "$token" 2>/dev/null | awk '$1 == "size" { print $2; exit }')"
+        ST_PARTNER_EST["$id|$u"]="$(is_uint "$b" && (( b > 0 )) && echo "$b")"
     elif [[ -n "$base" ]]; then ST_PARTNER_EST["$id|$u"]="$( (( SL_EST[$k] > 0 )) && echo "${SL_EST[$k]}")"
     else ST_PARTNER_EST["$id|$u"]="${ZDS_REF[$ds]:-}"; fi
+    # a first transfer begun (or one continued): remembered until it is through (partner_bookmark) - the plan of a later run
+    # does not take it for whole (partner_plan)
+    [[ -n "$base" ]] || partner_state_set partner-begun.json '.[$v.id][$v.unit] = $v.time' \
+        "$(jq -nc --arg id "$id" --arg unit "$u" --argjson time "$(date +%s)" '{id: $id, unit: $unit, time: $time}')"
     t0="$(date +%s)"
     SL_ID[$k]="$id"; SL_U[$k]="$u"; SL_DS[$k]="$ds"; SL_SNAP[$k]="$snap"; SL_FROM[$k]="$from"; SL_TOKEN[$k]="$token"
     SL_T0[$k]="$t0"; SL_BYTES[$k]=0; SL_ADM[$k]=""; SL_TRY[$k]=""
@@ -5436,15 +5458,20 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         if [[ "$KOPIA_TGT" != "main" ]] && target_gone_look "$KOPIA_TGT"; then
             gone=1
             log "  The disk of '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' is gone since $(dur_h $(( SECONDS - TG_SINCE ))) (unplugged, or it lost its connection) - the upload is ended"
-            kopia_stop "$UB_TGT_GONE_STOP"
+            kopia_stop "$UB_TGT_GONE_STOP" watch
             rc=125                      # whatever its client said: a docker exec ended by a signal exits 0 - a stopped upload is never ok
             break
         fi
         if [[ "$KOPIA_TGT" != "main" ]] && target_room_look "$KOPIA_TGT"; then
+            # Kopia may have ended by itself during the look (review G2 K1): then its upload is whole - taken as it ended,
+            # and the look before the next source ends the step
+            if ! kill -0 "$KOPIA_PID" 2>/dev/null; then wait "$KOPIA_PID"; rc=$?; break; fi
             full=1
             log "  The USB disk '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' has only $(human_sp "${TGT_DF#* }") left - less than the $(human_sp "$TGT_KEEP") the office keeps free there; the upload is ended (Kopia keeps what it uploaded)"
-            kopia_stop "$UB_TGT_FULL_STOP"
+            kopia_stop "$UB_TGT_FULL_STOP" watch
             rc=125                      # as above: a stopped upload is never ok
+            # ... unless no Kopia process was there to stop: it had ended by itself meanwhile - its client's word counts
+            if (( ! KS_SENT && ! KS_TERM )) && [[ "$KS_RC" =~ ^[0-9]+$ ]]; then full=0; rc="$KS_RC"; log "  (Kopia had ended by itself - its upload counts as it ended)"; fi
             break
         fi
     done
@@ -5704,20 +5731,34 @@ target_kopia_phase() {
         if [[ "$KOPIA_HELD" == "yes" ]]; then
             TGT_OK[$id]="held"; TGT_RESULT[$id]="failed"
             log "$KOPIA_LABEL held - the repository is suddenly empty (see above): nothing went there"
+        elif [[ -n "${TGT_DISK[$id|full_open]:-}" ]]; then
+            # 2.99.7 (review G2 M3): below the line when its step opened (said there: target_full) - nothing uploaded; once its
+            # repository reads, its policies as settings.ini wants them (a retention shortened there - a few small manifests),
+            # then its retention applied and its maintenance (target_full_tidy) give room back
+            TGT_OK[$id]="full"; TGT_RESULT[$id]="skipped"
+            log "$KOPIA_LABEL: nothing uploaded - its disk is below the line the office keeps free there"
+            if [[ -z "$KOPIA_STALLED" ]] && target_repo_check "$id"; then
+                target_policies_align || log "  $KOPIA_LABEL: its policies could not be set - its retention is applied as Kopia has it"
+                kopia_count_save run; kopia_lock_save; target_full_tidy "$id"
+            fi
         elif ! target_policies_align; then
             TGT_OK[$id]="policy"; TGT_RESULT[$id]="failed"
         else
             kopia_sizes_load
             mapfile -t order < <(target_kopia_order)
-            local failed0 done0 gave_up=""
-            TGT_DISK[$id|full]=""; TGT_DISK[$id|unread]=""
+            local failed0 done0 gave_up="" full_failed="" repo_ok=""
+            TGT_DISK[$id|full]=""; TGT_DISK[$id|df_off]=""
             for ko in "${order[@]}"; do
                 IFS='|' read -r _ ko_kind ko_item ko_folder _ <<<"$ko"
                 # 2.99.7, a USB disk: before each source the same line as before the step (lib/common.sh target_free_low) -
                 # below it this source and the ones after it are not begun
-                if target_usb "$id" && target_free_low "$(target_mount_point "$id")"; then
-                    log "$KOPIA_LABEL: ${ko_item:-$ko_kind} and what follows not begun - its disk has only $(human_sp "${TGT_DF#* }") left, less than the $(human_sp "$TGT_KEEP") the office keeps free there"
-                    gave_up="full"; break
+                # (UB_TGT_ROOM_LIMIT s at most; a disk that gave no answer is not asked again before a source in this step)
+                if target_usb "$id" && [[ -z "${TGT_DISK[$id|df_off]:-}" && -z "$KOPIA_STALLED" ]]; then
+                    if target_free_low "$(target_mount_point "$id")" "$UB_TGT_ROOM_LIMIT"; then
+                        log "$KOPIA_LABEL: ${ko_item:-$ko_kind} and what follows not begun - its disk has only $(human_sp "${TGT_DF#* }") left, less than the $(human_sp "$TGT_KEEP") the office keeps free there"
+                        gave_up="full"; break
+                    fi
+                    [[ -n "$TGT_DF" ]] || { TGT_DISK[$id|df_off]=1; log_file "  (the room on its disk could not be read before ${ko_item:-$ko_kind} - not looked at again before a source in this step)"; }
                 fi
                 failed0="$KOPIA_FAILED"; done0="$KOPIA_DONE"
                 case "$ko_kind" in
@@ -5732,7 +5773,7 @@ target_kopia_phase() {
                     # (2.91: or seen gone while it uploaded - kopia_one ended the upload)
                     if [[ -n "${TGT_DISK[$id|yanked]:-}" ]] || target_disk_gone "$id"; then gave_up="yanked"; break; fi
                     # (2.99.7: or ended below the line while it uploaded - kopia_one ended the upload)
-                    if [[ -n "${TGT_DISK[$id|full]:-}" ]] || target_full_now "$id"; then gave_up="full"; break; fi
+                    if [[ -n "${TGT_DISK[$id|full]:-}" ]] || target_full_now "$id"; then gave_up="full"; full_failed=1; break; fi
                 elif (( KOPIA_DONE > done0 )) && target_usb "$id"; then
                     TGT_DISK[$id|last_ok]="$(date +%s)"        # the disk proved fine until now (target_expected_write)
                 fi
@@ -5743,8 +5784,13 @@ target_kopia_phase() {
             case "$gave_up" in
                 full)   # Kopia failed the snapshot for want of room, or (2.99.7) the room fell below the line before a source or
                         # while it uploaded: what was there before stays readable, said with the ways out - and asked of Kopia
-                        # whether its repository still reads (target_repo_check: reading only, its own code when not)
-                        TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; target_full_say "$id"; target_repo_check "$id" ;;
+                        # whether its repository still reads (target_repo_check: reading only, its own code when not).
+                        # Failed only when a source it began failed (review G2, the coordinator's word); one not begun for the
+                        # line fails nothing: what was uploaded stands (warnings), nothing uploaded - skipped
+                        TGT_OK[$id]="full"
+                        if [[ -n "$full_failed" ]]; then TGT_RESULT[$id]="failed"
+                        elif [[ "${TGT_RESULT[$id]}" == "ok" ]]; then TGT_RESULT[$id]="warnings"; (( KOPIA_DONE > 0 )) || TGT_RESULT[$id]="skipped"; fi
+                        target_full_say "$id"; target_repo_check "$id" && repo_ok=1 ;;
                 yanked) TGT_OK[$id]="yanked"; TGT_RESULT[$id]="failed" ;;   # said by target_storage_close
             esac
             if target_place_missing "$id"; then
@@ -5752,9 +5798,12 @@ target_kopia_phase() {
                 [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
             fi
             log "$KOPIA_LABEL: $KOPIA_DONE source(s) done, $KOPIA_FAILED not"
-            # its count, its lock record - and its maintenance: an extra repository has no Kopia server to do it
-            # (a full disk: counted, not maintained - Kopia's maintenance writes before it frees, and frees nothing quickly)
-            if [[ -z "$KOPIA_STALLED" && "$gave_up" != "yanked" ]]; then kopia_count_save run; kopia_lock_save; [[ "$gave_up" == "full" ]] || target_maintenance "$id"; fi
+            # its count, its lock record - and its maintenance: an extra repository has no Kopia server to do it. 2.99.7 (review
+            # G2 M3): below the line its retention and maintenance too - only once its repository read well (target_full_tidy)
+            if [[ -z "$KOPIA_STALLED" && "$gave_up" != "yanked" ]]; then
+                kopia_count_save run; kopia_lock_save
+                if [[ "$gave_up" != "full" ]]; then target_maintenance "$id"; elif [[ -n "$repo_ok" ]]; then target_full_tidy "$id"; fi
+            fi
         fi
     fi
     TGT_FINISHED[$id]="$(date +%s)"
