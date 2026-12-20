@@ -1098,7 +1098,16 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   count as normal for judging it (its last `WATCH_FLOW_OWN` hours and all a long-spread pull fills — a pull that starts
   slowly is told too; one going on for days is the normal), a pull that has ended does. An entry says what tripped (`watchmanFlowShape()`, `entry.<kind>`, `_hour`, `_span`): the pull in its
   minutes (up to 3 h, holding the hour), else the hour (`hour`), or so much in so long (`gap`); «I know, thanks» makes an
-  hour normal (`peak`), never a pull's sum.
+  hour normal (`peak`), never a pull's sum. Ms. Dustdevil emptying her storeroom is no loss — by her rm in /proc and by
+  her own record `RUN_DIR/cleanup-purges.json` (her `clPurgeNote()`, his `watchmanFlowPurges()`: root's plain file, paths
+  in a storeroom under /mnt only; a purge between two rounds leaves no rm to see — nostromo 2026-12-19). Her purge runs
+  `rm -rfv | awk` (`clPurgeJob()`): the names it removed so far (files and folders, as ZFS's nunlinks and XFS count them)
+  and the bytes her tour measured go into the record; an unfinished line counts only while its pid's cmdline is rm of
+  exactly that path, a line not written for a day goes. He takes only that much off, like the let-go's (`$letgoTake`,
+  key `zpool:<pool>:<share>` or `disk:<name>`), only on that pool or disk, never writing; «always tell» on what is left;
+  what a purge at work removed beyond her last count waits one round (`purge_owed`).
+  **Who moved data** (`clients`, `gone.who_clients`): only a client that sent and received `WATCH_FLOW_ACTIVE` (1 MB) or
+  more in the round; one only connected is `near` (`gone.who_near`), said beside «the server itself» and its guess.
   «Who woke my disks?» (agent/desks/watchman-diskwakes.php, data/watchman/wakes.json; Ms. Protocolli's up to 1.95 — the
   step `wakes-watchman` moved her logs-wakes.json; who a process is: agent/lib/procwho.php, shared with «What holds the
   array?»): in his tick, only while hired and
@@ -1180,7 +1189,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   hw_mce, hw_ecc, hw_aer, hw_throttle, hw_kernel from /proc and /sys, this boot's counts in `RUN_DIR/watchman-hw.json`
   shared by day and night; C known CPU faults: watchman-cpu-faults.json, tips cpu_fault, old_microcode; E the disks' wear:
   hw_wear from Unraid's SMART files via `waSmart()`, data/watchman/hw.json a point a day, 90 days), watchman-heat.php (D
-  hw_hot), agent/lib/logsigns.php + watchman-signs.php (H: host_oom, host_crash, host_flood, hw_io), watchman-boot.php (F
+  hw_hot), agent/lib/logsigns.php + watchman-signs.php (H: host_oom, host_crash, host_flood, hw_io; a USB disk waking up —
+  one READ error at sector 0, emhttpd's «online» for it within `WATCH_SIGN_WAKE` s, nothing else of it near — is a plain line
+  done by himself, `by` usb_wake, its own key: `watchmanSignWakes()`; from the `WATCH_SIGN_WAKE_DAY`-th wake of a day
+  told as hw_io; only a USB disk's error waits a round for its «online»), watchman-boot.php (F
   flash_boot, ld_preload) and watchnet.php (G net_gateway, net_dns), watchman-vuln.php (A vuln_known, tips unraid_newer (2026-11-28: Unraid's own update check, /tmp/unraidcheck/result.json — releases.unraid.net is never fetched, its site terms forbid automated access),
   software_eol; off until switched on; «maybe» is never an entry since 2026-11-23 — the page's list `vuln.unsure`, a CVE
   record's ADP ranges read when its CNA named none; then NVD's CPE ranges (CVE API 2.0, no key, only the unsure CVEs, 40 a

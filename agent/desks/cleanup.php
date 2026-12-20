@@ -239,6 +239,17 @@ const CL_WHERE_DEBOUNCE = 60;      // «where_refresh»: a look younger than thi
 // which leaves this mark in RAM; her tick takes it and tours as a click on «Tour» would — never with «wake»
 const CL_TOUR_DUE     = 'cleanup-tour.due';
 const CL_TOUR_DUE_MAX = 6 * 3600;   // a mark older than this (the agent away all that time) goes unread: the next one comes
+// her purges as the Night Watchman reads them (2026-12-20): what she empties herself is no loss — a purge between two of
+// his rounds leaves no rm in /proc for him to see (2026-12-19: «202 313 files gone from appdata»). RAM, root only: the
+// path being emptied, when it began and ended, the rm's pid, how many names it removed so far (rm -v counted by awk: files
+// and folders, as ZFS's nunlinks and XFS's own counter count them) and the bytes her measurement found in it (null: not
+// measured); at most CL_PURGE_NOTES; a line not written for CL_PURGE_KEEP (ended, or cut off by an agent restart) goes
+const CL_PURGE_RECORD = 'cleanup-purges.json';
+const CL_PURGE_NOTES  = 32;
+const CL_PURGE_KEEP   = 86400;
+const CL_PURGE_EVERY  = 10;          // seconds between notes of a purge's count while it runs
+// rm -v prints a line per name it removed: counted, a line every 2000 and the sum at the end (a few bytes, never its names)
+const CL_PURGE_COUNT  = '{n++} n%2000==0{print n; fflush()} END{print n+0}';
 
 $GLOBALS['clState'] = null;
 $GLOBALS['clCtx'] = ['roots' => [], 'asleep' => []];
@@ -333,7 +344,7 @@ function clSkipSet(array $list): array
 function clLetGoFiles(): array
 {
     return [clCacheFile(), clScheduleFile(), DATA_DIR . '/' . WHERE_FILE, DATA_DIR . '/' . WHERE_SIZES_FILE, DATA_DIR . '/' . WHERE_MAP_FILE,
-            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE];
+            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE, RUN_DIR . '/' . CL_PURGE_RECORD];
 }
 
 function clLetGoBusy(): ?string
@@ -679,7 +690,7 @@ function clScan(bool $wake = false, bool $jobs = true, bool $deep = false): arra
     }
     foreach ($raw['trash'] as $run) {
         if ($run['purging'] && ($GLOBALS['clPurgeTries'][$run['path']] ?? 0) < 3) {
-            clJobAdd('purge:' . $run['path'], 'purge', [['rm', '-rf', '--', $run['path']]], 0, true);
+            clPurgeJob($run['path'], null);
         }
     }
     $state = clBuild();
@@ -5166,8 +5177,9 @@ function clPurge(array $ids, bool $volumes, bool $images): array
             $results[] = ['id' => $run['id'], 'ok' => false, 'error' => ['key' => 'cleanup_move_failed', 'params' => ['path' => $run['path'], 'detail' => '']]];
             continue;
         }
+        $size = clCache()['sizes'][$run['path']] ?? null;          // her measurement of it, for the Night Watchman
         clForgetSize($run['path']);
-        clJobAdd('purge:' . $run['path'] . '.purging', 'purge', [['rm', '-rf', '--', $run['path'] . '.purging']], 0, true);
+        clPurgeJob($run['path'] . '.purging', $size && empty($size['error']) && empty($size['partial']) ? (int) $size['bytes'] : null);
         logLine("Dustdevil empties {$run['path']}");
         // what the stacks in it left in Docker — docker refuses what a container still uses
         foreach ($run['items'] as $it) {
@@ -5567,7 +5579,7 @@ function clVolumeDrop(string $root, string $path): void
     }
     $dir = "$root/$stamp.purging";
     if (!is_link($root) && @mkdir($dir, 0700) && @rename($path, "$dir/volume")) {
-        clJobAdd("purge:$dir", 'purge', [['rm', '-rf', '--', $dir]], 0, true);
+        clPurgeJob($dir, null);
         return;
     }
     @rmdir($dir);
@@ -6767,6 +6779,9 @@ function clJobsTick(): void
     $changed = false;
     foreach ($jobs['running'] as $key => $job) {
         $cut = clJobPull($jobs['running'][$key]);          // what it printed so far, never more than its limit
+        if ($job['type'] === 'purge') {
+            clPurgeProgress($jobs['running'][$key]);       // its count so far into her record (only its last line kept)
+        }
         $job = $jobs['running'][$key];
         $alive = false;
         foreach ($job['procs'] as $i => $p) {
@@ -6871,7 +6886,77 @@ function clJobStart(array $job): ?array
         }
         $in = $last ? null : $pipes[1];
     }
-    return $job + ['procs' => $procs, 'exit' => array_fill(0, $n, null), 'pipe' => $pipe, 'buf' => '', 'cut' => false, 'since' => time()];
+    if ($job['type'] === 'purge') {
+        clPurgeNote(substr($job['key'], 6), 'begin', proc_get_status($procs[0])['pid'], is_int($job['bytes'] ?? null) ? $job['bytes'] : null);
+    }
+    return $job + ['procs' => $procs, 'exit' => array_fill(0, $n, null), 'pipe' => $pipe, 'buf' => '', 'cut' => false, 'since' => time(), 'noted' => hrtime(true)];
+}
+
+/** A run emptied for good in the background: rm -v, its names counted (CL_PURGE_COUNT) for her record; $bytes: her measurement */
+function clPurgeJob(string $path, ?int $bytes): void
+{
+    clJobAdd("purge:$path", 'purge', [['rm', '-rfv', '--', $path], ['awk', CL_PURGE_COUNT]], 0, true, ['bytes' => $bytes]);
+}
+
+/** The count a purge's output ends with so far (its last whole line), or null */
+function clPurgeCount(string $buf): ?int
+{
+    $lines = explode("\n", rtrim($buf, "\n"));
+    $last = trim((string) end($lines));
+    return ctype_digit($last) && strlen($last) < 16 ? (int) $last : null;
+}
+
+/** While a purge runs: only its last line kept (the count), a new count noted every CL_PURGE_EVERY s (monotonic clock) */
+function clPurgeProgress(array &$job): void
+{
+    $buf = (string) ($job['buf'] ?? '');
+    $nl = strrpos(rtrim($buf, "\n"), "\n");
+    $job['buf'] = $nl === false ? $buf : substr($buf, $nl + 1);
+    $n = clPurgeCount($job['buf']);
+    $since = hrtime(true) - (int) ($job['noted'] ?? 0);
+    if ($n !== null && (($n !== ($job['noted_n'] ?? null) && $since >= CL_PURGE_EVERY * 1_000_000_000) || $since >= 3600 * 1_000_000_000)) {
+        $job['noted'] = hrtime(true);           // a new count, or an hour on (her line stays younger than CL_PURGE_KEEP)
+        $job['noted_n'] = $n;
+        clPurgeNote(substr($job['key'], 6), 'count', $n);
+    }
+}
+
+/**
+ * Her purge in her record for the Night Watchman (CL_PURGE_RECORD, his watchmanFlowPurges()): $do «begin» ($n: the rm's
+ * pid, $bytes: her measurement), «count» or «end» ($n: the names removed so far). Lines she doesn't know the shape of are
+ * dropped, so is one not written for CL_PURGE_KEEP (`at`); the newest CL_PURGE_NOTES kept. Never throws: the record only
+ * spares him a false alarm.
+ */
+function clPurgeNote(string $path, string $do, int $n, ?int $bytes = null, ?string $file = null): void
+{
+    $file ??= RUN_DIR . '/' . CL_PURGE_RECORD;
+    $now = time();
+    $old = is_link($file) ? null : readJson($file);
+    $list = [];
+    foreach (is_array($old['purges'] ?? null) ? $old['purges'] : [] as $e) {
+        if (is_array($e) && is_string($e['path'] ?? null) && is_int($e['started'] ?? null) && is_int($e['pid'] ?? null) && is_int($e['files'] ?? null)
+            && is_int($e['at'] ?? null) && $e['at'] > $now - CL_PURGE_KEEP && (($e['finished'] ?? null) === null || is_int($e['finished']))
+            && (($e['bytes'] ?? null) === null || is_int($e['bytes']))) {
+            $list[] = ['path' => $e['path'], 'started' => $e['started'], 'finished' => $e['finished'] ?? null, 'pid' => $e['pid'],
+                       'files' => $e['files'], 'bytes' => $e['bytes'] ?? null, 'at' => $e['at']];
+        }
+    }
+    if ($do === 'begin') {
+        $list = array_values(array_filter($list, fn ($e) => $e['path'] !== $path || $e['finished'] !== null));
+        $list[] = ['path' => $path, 'started' => $now, 'finished' => null, 'pid' => $n, 'files' => 0, 'bytes' => $bytes, 'at' => $now];
+    } else {
+        foreach ($list as $i => $e) {
+            if ($e['path'] === $path && $e['finished'] === null) {
+                $list[$i] = ['files' => max($e['files'], $n), 'at' => $now] + ($do === 'end' ? ['finished' => $now] : []) + $e;
+            }
+        }
+    }
+    try {
+        @mkdir(dirname($file), 0700, true);
+        writeAtomic($file, jsonEncode(['v' => 1, 'purges' => array_slice($list, -CL_PURGE_NOTES)]) . "\n", 0600, 0, 0);
+    } catch (Throwable $e) {
+        logLine('Dustdevil could not note her purge for the Night Watchman: ' . $e->getMessage());
+    }
 }
 
 /**
@@ -7027,6 +7112,7 @@ function clJobDone(array $job, bool $killed): void
         $GLOBALS['clIconNext'] = true;                  // the next few right after this one (clJobsTick(), once saved)
     } elseif ($job['type'] === 'purge') {
         $path = substr($key, 6);
+        clPurgeNote($path, 'end', clPurgeCount($text) ?? 0);       // ended (also when not all of it went): for the Night Watchman
         if (file_exists($path)) {
             $GLOBALS['clPurgeTries'][$path] = ($GLOBALS['clPurgeTries'][$path] ?? 0) + 1;
             logLine("Dustdevil could not empty $path completely");

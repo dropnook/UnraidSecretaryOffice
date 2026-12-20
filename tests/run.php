@@ -31942,6 +31942,427 @@ function testWatchmanRules6g(): void
 }
 
 /**
+ * Ms. Dustdevil emptying her storeroom is no loss — by her own record (2026-12-20; nostromo 2026-12-19 18:48: her click
+ * emptied a storeroom folder in appdata between two rounds, no rm in /proc for either, and he told «202313 files gone from
+ * appdata»). Her purge runs rm -v counted by awk; clPurgeNote() writes begin (pid, her measured bytes), the count every
+ * CL_PURGE_EVERY s and the end; a line not written for a day goes. His watchmanFlowPurges() takes only root's plain file,
+ * lines of her shape in a storeroom under /mnt, an unfinished one only while its pid is her rm of exactly that path. What
+ * she removed since the last round is taken off the loss there like the let-go's — only that much, only at that pool and
+ * share or disk, never writing, never «always tell»; what a purge at work removed beyond her last count waits one round.
+ */
+function testWatchmanPurgeRecord(): void
+{
+    $gb = 1024 ** 3;
+    $tmp = hardeningTmp('watch-purge');
+    $rec = "$tmp/run/cleanup-purges.json";
+    $run = '/mnt/master/appdata/' . OFFICE_STOREROOM . '/20261207-154654.purging';
+    $rm = function (int $pid, array $argv) use ($tmp): void {
+        @mkdir("$tmp/proc/$pid", 0700, true);
+        file_put_contents("$tmp/proc/$pid/cmdline", implode("\0", $argv) . "\0");
+    };
+    $rm(4242, ['rm', '-rfv', '--', $run]);
+    // her record: begun, counted, ended; her job's pipeline and its count
+    clPurgeNote($run, 'begin', 4242, 300 * $gb, $rec);
+    $j = readJson($rec);
+    $e0 = $j['purges'][0] ?? [];
+    same('purge record: begun — the path, no end, the rm\'s pid, nothing removed yet, her measured bytes; root\'s, 0600',
+        [1, $run, 'NULL', 4242, 0, 300 * $gb, true, '600'], [$j['v'] ?? null, $e0['path'] ?? null, array_key_exists('finished', $e0) ? var_export($e0['finished'], true) : 'missing',
+         $e0['pid'] ?? null, $e0['files'] ?? null, $e0['bytes'] ?? null, is_int($e0['started'] ?? null), substr(sprintf('%o', fileperms($rec)), -3)]);
+    clPurgeNote($run, 'count', 50000, null, $rec);
+    $got = watchmanFlowPurges($rec, "$tmp/proc");
+    same('purge record: counted — he reads it while her rm of exactly that path runs: appdata on master, 50 000 names so far',
+        [[null, 50000, 300 * $gb, 'appdata', 'master']], array_map(fn ($p) => [$p['finished'], $p['files'], $p['bytes'], $p['share'], $p['disk']], $got));
+    // M1: the agent restarted meanwhile — the pid gone, or given to another program: the unfinished line counts not
+    $rm(4242, ['/usr/sbin/smbd', '--foreground']);
+    $other = watchmanFlowPurges($rec, "$tmp/proc");
+    $rm(4242, ['rm', '-rfv', '--', '/mnt/master/appdata/' . OFFICE_STOREROOM . '/other.purging']);
+    $otherPath = watchmanFlowPurges($rec, "$tmp/proc");
+    exec('rm -rf ' . escapeshellarg("$tmp/proc/4242"));
+    same('purge record: unfinished, its pid another program now, or an rm of another path, or gone — left out', [[], [], []],
+        [$other, $otherPath, watchmanFlowPurges($rec, "$tmp/proc")]);
+    clPurgeNote($run, 'end', 202313, null, $rec);
+    $j = readJson($rec);
+    same('purge record: ended — the end and the count on its line, nothing added; it counts though its rm is gone', [1, true, 202313, [[202313, 'appdata']]],
+        [count($j['purges']), is_int($j['purges'][0]['finished'] ?? null), $j['purges'][0]['files'] ?? null,
+         array_map(fn ($p) => [$p['files'], $p['share']], watchmanFlowPurges($rec, "$tmp/proc"))]);
+    // a line not written for a day goes (an unfinished one cut off by an agent restart too); foreign shapes; bounded
+    $old = readJson($rec);
+    $old['purges'][] = ['path' => '/mnt/x/' . OFFICE_STOREROOM . '/y', 'started' => 'soon', 'pid' => 1, 'files' => 0, 'at' => time()];
+    $old['purges'][] = ['path' => '/mnt/x/' . OFFICE_STOREROOM . '/cut', 'started' => time() - 3 * 86400, 'finished' => null, 'pid' => 7, 'files' => 9, 'bytes' => null, 'at' => time() - CL_PURGE_KEEP - 1];
+    file_put_contents($rec, json_encode($old));
+    clPurgeNote('/mnt/disk3/Media/' . OFFICE_STOREROOM . '/a.purging', 'begin', 99, null, $rec);
+    same('purge record: a line not in her shape, an unfinished one not written for a day — dropped', [$run, '/mnt/disk3/Media/' . OFFICE_STOREROOM . '/a.purging'],
+        array_column(readJson($rec)['purges'], 'path'));
+    for ($i = 0; $i < CL_PURGE_NOTES + 5; $i++) {
+        clPurgeNote("/mnt/disk3/Media/" . OFFICE_STOREROOM . "/2026120$i.purging", 'begin', 100 + $i, null, $rec);
+    }
+    $j = readJson($rec);
+    same('purge record: the newest CL_PURGE_NOTES kept', [CL_PURGE_NOTES, 100 + CL_PURGE_NOTES + 4], [count($j['purges']), end($j['purges'])['pid'] ?? null]);
+    clPurgeNote("/mnt/disk3/Media/" . OFFICE_STOREROOM . "/bad\xff.purging", 'begin', 5, null, $rec);
+    same('purge record: a path that is no UTF-8 never empties the record (jsonEncode)', CL_PURGE_NOTES, count(readJson($rec)['purges'] ?? []));
+    // her job: rm -v, its names counted by awk; the count her tick reads, only its last line kept
+    $GLOBALS['clJobs'] = ['queue' => [], 'running' => []];
+    clPurgeJob($run, 7);
+    $q = $GLOBALS['clJobs']['queue']["purge:$run"] ?? [];
+    same('purge job: rm -rfv of exactly the path, counted by awk, her bytes along', [[['rm', '-rfv', '--', $run], ['awk', CL_PURGE_COUNT]], 7], [$q['pipeline'] ?? null, $q['bytes'] ?? null]);
+    $GLOBALS['clJobs'] = ['queue' => [], 'running' => []];
+    @mkdir("$tmp/gone/a/b", 0700, true);
+    touch("$tmp/gone/a/b/1");
+    touch("$tmp/gone/a/2");
+    [$ex, $out] = run(['sh', '-c', 'rm -rfv -- "$1" | awk "$2"', 'sh', "$tmp/gone", CL_PURGE_COUNT], 30);
+    $job = ['key' => "purge:$run", 'buf' => "2000\n4000\n6", 'noted' => hrtime(true)];
+    clPurgeProgress($job);
+    same('purge count: rm -v\'s lines counted (2 files and 3 folders = 5, as nunlinks counts); the tick keeps the last line only',
+        [0, '5', '6', 6], [$ex, trim($out), $job['buf'], clPurgeCount("2000\n4000\n6\n")]);
+    same('purge record: her let-go clears it; his paths read it', [true, RUN_DIR . '/cleanup-purges.json'],
+        [in_array(RUN_DIR . '/' . CL_PURGE_RECORD, clLetGoFiles(), true), watchmanPaths()['store_purges'] ?? null]);
+    // what he refuses: a world-writable file, a link, lines outside a storeroom or under /mnt/user or with «..»
+    $bad = ['v' => 1, 'purges' => [
+        ['path' => '/mnt/master/appdata/Plex/cache', 'started' => 1, 'finished' => 2, 'pid' => 1, 'files' => 5, 'bytes' => null, 'at' => 3],
+        ['path' => '/mnt/user/appdata/' . OFFICE_STOREROOM . '/x.purging', 'started' => 1, 'finished' => 2, 'pid' => 1, 'files' => 5, 'bytes' => null, 'at' => 3],
+        ['path' => '/mnt/master/appdata/' . OFFICE_STOREROOM . '/../Plex', 'started' => 1, 'finished' => 2, 'pid' => 1, 'files' => 5, 'bytes' => null, 'at' => 3],
+        ['path' => '/mnt/master/Fotos/' . OFFICE_STOREROOM . '/a.purging', 'started' => 1, 'finished' => 2, 'pid' => 1, 'files' => -5, 'bytes' => null, 'at' => 3],
+        ['path' => '/mnt/master/Fotos/' . OFFICE_STOREROOM . '/b.purging', 'started' => 1, 'finished' => 2, 'pid' => 1, 'files' => 5, 'bytes' => 9, 'at' => 3],
+        ['path' => '/mnt/cache/' . OFFICE_STOREROOM . '/c.purging', 'started' => 1, 'finished' => 5, 'pid' => 1, 'files' => 5, 'bytes' => null, 'at' => 3]]];
+    file_put_contents($rec, json_encode($bad));
+    chmod($rec, 0600);
+    same('purge record: only in a storeroom under a disk or pool (never /mnt/user, no «..», no negative count); at a pool\'s top: its pool, no share',
+        [['Fotos', 'master'], [null, 'cache']], array_map(fn ($p) => [$p['share'], $p['disk']], watchmanFlowPurges($rec, "$tmp/proc")));
+    chmod($rec, 0666);
+    $wide = watchmanFlowPurges($rec, "$tmp/proc");
+    chmod($rec, 0600);
+    symlink($rec, "$tmp/link.json");
+    same('purge record: a file others may write, a link — nothing read', [[], []], [$wide, watchmanFlowPurges("$tmp/link.json", "$tmp/proc")]);
+    hardeningRm($tmp);
+
+    // rounds: ZFS nunlinks and used space of appdata on two pools; her purge in master/appdata
+    $t0 = strtotime('2026-12-19 18:38:00');
+    $ds = fn (int $r, int $x = 0) => ['w' => 0, 'u' => $r, 's' => 1000, 'r' => $r, 'b' => 0, 'x' => $x];
+    $look = fn (array $o) => $o + ['conns' => [], 'smb' => ['on' => true, 'sessions' => []], 'containers' => null, 'nfs' => false, 'holder' => null, 'kopia' => 'kopia',
+                                   'zfs' => null, 'office_shares' => ['UnraidSecretaryOffice'], 'disks' => null, 'moving' => []];
+    $zfs = fn (array $sets) => ['datasets' => ['master' => $ds(1), 'cache' => $ds(1)] + $sets, 'pools' => ['master', 'cache'], 'asleep' => []];
+    $before = ['master/appdata' => $ds(500 * $gb, 1000), 'cache/appdata' => $ds(1000 * $gb, 50), 'master/Fotos' => $ds(1000 * $gb, 100)];
+    $pg = fn (int $files, ?int $end, ?int $bytes = null, string $path = '/mnt/master/appdata/.UnraidSecretaryOffice-trash/20261207-154654.purging', int $start = 60)
+        => ['path' => $path, 'started' => $t0 + $start, 'finished' => $end, 'files' => $files, 'bytes' => $bytes,
+            'share' => explode('/', $path)[3], 'disk' => explode('/', $path)[2]];
+    // $rounds: [datasets after, purges] per round after the first — the keys told and whether «always tell», per round
+    $rounds = function (array $rounds) use ($look, $zfs, $before, $t0): array {
+        $bf = null;
+        $book = [];
+        [, $flow, $cnt] = watchmanFlowCompare($bf, [], null, $look(['zfs' => $zfs($before)]), $book, $t0);
+        $out = [];
+        $sets = $before;
+        foreach ($rounds as $i => [$after, $purges]) {
+            $sets = $after + $sets;
+            $book = [];
+            [, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['zfs' => $zfs($sets), 'purges' => $purges]), $book, $t0 + 300 * ($i + 1));
+            $open = array_filter($book, 'watchmanOpen');
+            $keys = array_map(fn ($e) => $e['key'] . (!empty($e['p']['_must']) ? '!' : '') . (isset($e['p']['files']) && !isset($e['p']['bytes']) ? '=' . $e['p']['files'] : ''), $open);
+            sort($keys);
+            $out[] = $keys;
+        }
+        return $out;
+    };
+    $gone = ['master/appdata' => $ds(500 * $gb, 1000 + 202313)];
+    same('purge rounds: 202 313 files deleted in appdata between two rounds — told without her record (as on nostromo)', [['flow_gone:files:share:appdata!=202313']],
+        $rounds([[$gone, []]]));
+    same('purge rounds: … her purge removed 202 313 names there between the rounds — nothing told', [[]], $rounds([[$gone, [$pg(202313, $t0 + 120)]]]));
+    same('purge rounds: … she counted 200 000 so far — within her margin (1 % and 100), nothing', [[]], $rounds([[$gone, [$pg(200400, $t0 + 120)]]]));
+    same('purge rounds: … she removed only 100 000 — the rest told (less her margin, 1 % and 100)', [['flow_gone:files:share:appdata=101213']], $rounds([[$gone, [$pg(100000, $t0 + 120)]]]));
+    // review G1 1: her purge on master never covers cache/appdata — 150 000 files and 750 GB gone there are told, «always tell» too
+    same('purge rounds: her purge on master (300 GB measured), 150 000 files and 800 GB gone from cache/appdata meanwhile — told, «always tell»',
+        [['flow_gone:share:appdata!']],
+        $rounds([[['master/appdata' => $ds(500 * $gb, 1000 + 202313), 'cache/appdata' => $ds(200 * $gb, 50 + 150000)], [$pg(202313, $t0 + 120, 300 * $gb)]]]));
+    same('purge rounds: … 150 000 files deleted in cache/appdata alone (space not yet freed) — all of them told',
+        [['flow_gone:files:share:appdata=150000']],
+        $rounds([[['master/appdata' => $ds(500 * $gb, 1000 + 202313), 'cache/appdata' => $ds(1000 * $gb, 50 + 150000)], [$pg(202313, $t0 + 120, 300 * $gb)]]]));
+    same('purge rounds: her purge in Fotos meanwhile — appdata\'s deletions still told', [['flow_gone:files:share:appdata!=202313']],
+        $rounds([[$gone, [$pg(500000, $t0 + 120, null, '/mnt/master/Fotos/' . OFFICE_STOREROOM . '/x.purging')]]]));
+    // at work across rounds: what she counted since the last round each time; beyond her last count — waits one round
+    same('purge rounds: at work over three rounds — each round what she removed since; the files beyond her count wait one round and are covered',
+        [[], [], []],
+        $rounds([[['master/appdata' => $ds(500 * $gb, 1000 + 80000)], [$pg(60000, null)]],
+                 [['master/appdata' => $ds(500 * $gb, 1000 + 160000)], [$pg(150000, null)]],
+                 [['master/appdata' => $ds(500 * $gb, 1000 + 202313)], [$pg(202313, $t0 + 700)]]]));
+    same('purge rounds: … what her count never covers is told the round after (80 000 less her 30 000 and its margin)',
+        [[], ['flow_gone:files:share:appdata=49600']],
+        $rounds([[['master/appdata' => $ds(500 * $gb, 1000 + 80000)], [$pg(30000, null)]],
+                 [['master/appdata' => $ds(500 * $gb, 1000 + 80000)], [$pg(30000, $t0 + 400)]]]));
+    // her measured bytes: the space ZFS frees after the rm — once, as much as she measured
+    $freed = ['master/appdata' => $ds(200 * $gb, 1000 + 202313)];
+    same('purge rounds: the space freed the round after — her 300 GB measured, nothing; 199 GB more later — told',
+        [[], [], ['flow_gone:share:appdata']],
+        $rounds([[$gone, [$pg(202313, $t0 + 120, 300 * $gb)]], [$freed, [$pg(202313, $t0 + 120, 300 * $gb)]],
+                 [['master/appdata' => $ds(1 * $gb, 1000 + 202313)], [$pg(202313, $t0 + 120, 300 * $gb)]]]));
+    same('purge rounds: an old purge seen first (after an update), one that begins after now — nothing taken off',
+        [['flow_gone:files:share:appdata!=202313'], ['flow_gone:files:share:appdata!=202313']],
+        [$rounds([[$gone, [$pg(202313, $t0 - 3600, null, '/mnt/master/appdata/.UnraidSecretaryOffice-trash/20261207-154654.purging', -7200)]]])[0],
+         $rounds([[$gone, [$pg(202313, null, null, '/mnt/master/appdata/.UnraidSecretaryOffice-trash/20261207-154654.purging', 3600)]]])[0]]);
+    // writing into appdata meanwhile is no business of hers
+    $bf = null;
+    $book = [];
+    [, $flow, $cnt] = watchmanFlowCompare($bf, [], null, $look(['zfs' => $zfs($before)]), $book, $t0);
+    $w = $before;
+    $w['master/appdata']['w'] = 400 * $gb;
+    $w['master/appdata']['x'] = 1000 + 202313;
+    watchmanFlowCompare($bf, $flow, $cnt, $look(['zfs' => $zfs($w), 'purges' => [$pg(202313, $t0 + 120)]]), $book, $t0 + 300);
+    same('purge rounds: 400 GB written into appdata while she empties — told as written', ['flow_written:master/appdata'],
+        array_values(array_column(array_filter($book, 'watchmanOpen'), 'key')));
+
+    // XFS: a disk's own deletion counter — her purge on that disk, only as much as she removed; another disk with Media untouched
+    $disks = ['disks' => ['disk3' => ['fs' => 'xfs', 'used' => 1000 * $gb, 'snap' => null, 'shares' => ['Media']],
+                          'disk5' => ['fs' => 'xfs', 'used' => 1000 * $gb, 'snap' => null, 'shares' => ['Media']]], 'asleep' => []];
+    $fsl = fn (int $rm3, int $rm5) => ['disks' => ['disk3' => ['fs' => 'xfs', 'rm' => $rm3, 'w' => 0, 'busy' => false], 'disk5' => ['fs' => 'xfs', 'rm' => $rm5, 'w' => 0, 'busy' => false]], 'asleep' => []];
+    $xfs = function (int $rm3, int $rm5, array $purges) use ($look, $disks, $fsl, $t0): array {
+        $bf = null;
+        $book = [];
+        [, $flow, $cnt] = watchmanFlowCompare($bf, [], null, $look(['disks' => $disks, 'fs' => $fsl(10, 10)]), $book, $t0);
+        $book = [];
+        watchmanFlowCompare($bf, $flow, $cnt, $look(['disks' => $disks, 'fs' => $fsl(10 + $rm3, 10 + $rm5), 'purges' => $purges]), $book, $t0 + 300);
+        $keys = array_column(array_filter($book, 'watchmanOpen'), 'key');
+        sort($keys);
+        return $keys;
+    };
+    $x3 = ['path' => '/mnt/disk3/Media/' . OFFICE_STOREROOM . '/x.purging', 'started' => $t0 + 30, 'finished' => $t0 + 200, 'files' => 150000, 'bytes' => null, 'share' => 'Media', 'disk' => 'disk3'];
+    same('purge rounds XFS: 150 000 deleted on disk3 — told; her purge of 150 000 on disk3 — hers; 150 000 on disk5 meanwhile — told',
+        [['flow_gone:files:disk:disk3'], [], ['flow_gone:files:disk:disk5']], [$xfs(150000, 0, []), $xfs(150000, 0, [$x3]), $xfs(150000, 150000, [$x3])]);
+}
+
+/**
+ * «Moving data then» names only who moved data (2026-12-20; nostromo 2026-12-19: a reading ssh beside the storeroom's purge
+ * was named as moving data): a client at WATCH_FLOW_ACTIVE or more sent and received in the round; one only connected is
+ * said apart («connected … without moving data», `near`), and with no mover the server itself stays, its guess too.
+ */
+function testWatchmanGoneNear(): void
+{
+    $gb = 1024 ** 3;
+    $t0 = strtotime('2026-12-19 18:38:00');
+    $ds = fn (int $r, int $x = 0) => ['w' => 0, 'u' => $r, 's' => 1000, 'r' => $r, 'b' => 0, 'x' => $x];
+    $zfs = fn (int $x) => ['datasets' => ['tank' => $ds(1), 'tank/Fotos' => $ds(1000 * $gb, $x)], 'pools' => ['tank'], 'asleep' => []];
+    $conn = fn (string $peer, string $svc, int $port, int $sent, int $rcvd = 0) => ['local' => '192.0.2.1', 'lport' => $port, 'peer' => $peer, 'pport' => 50000, 'service' => $svc, 'sent' => $sent, 'rcvd' => $rcvd];
+    $look = fn (array $o) => $o + ['smb' => ['on' => true, 'sessions' => []], 'containers' => null, 'nfs' => false, 'holder' => null, 'kopia' => 'kopia',
+                                   'office_shares' => [], 'disks' => null, 'moving' => []];
+    $p = function (array $conns0, array $conns1) use ($look, $zfs, $t0): array {
+        $bf = null;
+        $book = [];
+        [, $flow, $cnt] = watchmanFlowCompare($bf, [], null, $look(['zfs' => $zfs(100), 'conns' => $conns0]), $book, $t0);
+        $book = [];
+        watchmanFlowCompare($bf, $flow, $cnt, $look(['zfs' => $zfs(30100), 'conns' => $conns1]), $book, $t0 + 300);
+        $e = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === 'flow_gone:files:share:Fotos'))[0] ?? ['p' => []];
+        return $e;
+    };
+    $ssh0 = $conn('192.0.2.125', 'ssh', 22, 1000);
+    $e = $p([$ssh0, $conn('192.0.2.50', 'smb', 445, 0)], [$conn('192.0.2.125', 'ssh', 22, 3000), $conn('192.0.2.50', 'smb', 445, 50 * 1024 ** 2)]);
+    same('who: the SMB client that sent 50 MB moved data; the ssh that sent 2 KB was only connected', ['clients', ['192.0.2.50 (SMB)'], ['192.0.2.125 (SSH)']],
+        [$e['p']['from'] ?? null, $e['p']['clients'] ?? null, $e['p']['near'] ?? null]);
+    $e = $p([$ssh0], [$conn('192.0.2.125', 'ssh', 22, 3000)]);
+    same('who: only a reading ssh connected — not «moving data»: from the server itself, the ssh said beside it', ['server', [], ['192.0.2.125 (SSH)']],
+        [$e['p']['from'] ?? null, $e['p']['clients'] ?? null, $e['p']['near'] ?? null]);
+    $words = watchmanText($e, 'en')['more'] ?? '';
+    check('who: … in words — the server itself (and his guess, as with nobody connected) and «Connected then without moving data (under 1 MB): 192.0.2.125 (SSH).»',
+        str_contains($words, 'Connected then without moving data (under 1 MB): 192.0.2.125 (SSH).') && !str_contains($words, 'Moving data')
+        && ($alone = (string) (watchmanText($p([], []), 'en')['more'] ?? '')) !== '' && str_contains($words, $alone));
+    $e = $p([$conn('192.0.2.50', 'smb', 445, 1000, 1000)], [$conn('192.0.2.50', 'smb', 445, 2000, 1000 + 50 * 1024 ** 2)]);
+    same('who: an SMB client that sent the server 50 MB (deleting, writing; received by the server) moved data', ['clients', ['192.0.2.50 (SMB)'], []],
+        [$e['p']['from'] ?? null, $e['p']['clients'] ?? null, $e['p']['near'] ?? null]);
+    $e = $p([$conn('192.0.2.50', 'smb', 445, 1000, 1000)], [$conn('192.0.2.50', 'smb', 445, 1000 + WATCH_FLOW_ACTIVE / 2, 1000 + WATCH_FLOW_ACTIVE / 2)]);
+    same('who: half of WATCH_FLOW_ACTIVE each way — moved data', ['clients'], [$e['p']['from'] ?? null]);
+    $e = $p([], []);
+    same('who: nobody connected — from the server itself, nobody «near»', ['server', []], [$e['p']['from'] ?? null, $e['p']['near'] ?? null]);
+    $e = $p([$ssh0], [$conn('192.0.2.125', 'ssh', 22, 1000 + WATCH_FLOW_ACTIVE)]);
+    same('who: the ssh at WATCH_FLOW_ACTIVE moved data', ['clients', ['192.0.2.125 (SSH)'], []], [$e['p']['from'] ?? null, $e['p']['clients'] ?? null, $e['p']['near'] ?? null]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/public/desks/watchman/desk.js');
+    check('who: the page says the connected ones too (goneMore, the details)', substr_count($src, "T('gone.who_near'") === 1 && substr_count($src, "T('detail.who_near')") === 2);
+}
+
+/**
+ * A USB disk waking up is no failing disk (2026-12-20; nostromo 2026-12-19 18:40: «I/O error, dev sdn, sector 0 op
+ * 0x0:(READ)», five seconds later «emhttpd: online: TOSHIBA_External_USB_3.0_… (sdn)», SMART clean — told as «read or write
+ * errors»): one read error at sector 0 of a USB disk, emhttpd seeing it online within WATCH_SIGN_WAKE s — a plain line done
+ * by himself, never told. Two errors, another sector, a write, a disk not on USB, no «online» line, another host's line:
+ * told as ever; an error at the end of a round's lines waits for the next round's.
+ */
+function testWatchmanUsbWake(): void
+{
+    $tmp = hardeningTmp('watch-usbwake');
+    $now = strtotime('2026-12-19 18:45:00');
+    $t = $now - 300 + 20;           // 18:40:20
+    $line = fn (int $t, string $msg, string $host = 'Nostromo') => date('M ', $t) . str_pad(date('j', $t), 2, ' ', STR_PAD_LEFT) . date(' H:i:s', $t) . " $host $msg\n";
+    $err = fn (int $t, string $dev = 'sdn', int $sector = 0, string $op = '0x0:(READ)') => $line($t, "kernel: I/O error, dev $dev, sector $sector op $op flags 0x80700 phys_seg 1 prio class 2");
+    $up = fn (int $t, string $dev = 'sdn', string $host = 'Nostromo') => $line($t, "emhttpd: online: TOSHIBA_External_USB_3.0_20190301012345F-0:0 ($dev) 512 5860533164 => data partition: {$dev}1 type: gpt start: 2048 size: 2930265540 code: 0xee (5)", $host);
+    // nostromo's own lines (2026-12-19), word for word
+    $real = <<<'LOG'
+        Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 UNKNOWN(0x2003) Result: hostbyte=0x07 driverbyte=DRIVER_OK cmd_age=1s
+        Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 Sense Key : 0x4 [current] 
+        Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 ASC=0x0 ASCQ=0x0 
+        Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 CDB: opcode=0x88 88 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00
+        Dec 19 18:40:08 Nostromo kernel: I/O error, dev sdn, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+        Dec 19 18:40:13 Nostromo emhttpd: online: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdn) 512 5860533164 => data partition: sdn1 type: gpt start: 2048 size: 2930265540 code: 0xee (5)
+        Dec 19 18:40:14 Nostromo emhttpd: read SMART /dev/sdn
+
+        LOG;
+
+    // read with the logins: emhttpd's online lines (its own tag only), their devices and times
+    $log = "$tmp/syslog";
+    file_put_contents($log, '');
+    [, $pos] = watchmanReadLogins($log, null, false, [], $now);
+    file_put_contents($log, $line($t - 1, 'kernel: sd 10:0:0:0: [sdn] tag#0 UNKNOWN(0x2003) Result: hostbyte=0x07 driverbyte=DRIVER_OK cmd_age=0s')
+        . $err($t) . $up($t + 5) . $line($t + 5, 'emhttpd: read SMART /dev/sdn') . $line($t + 6, 'root: emhttpd: online: x (sdq)'), FILE_APPEND);
+    [, , $info] = watchmanReadLogins($log, $pos, false, [], $now);
+    same('usb wake read: the error as a sign, emhttpd\'s «online» with device, time and host — a line another program wrote is none',
+        [[['hw_io', 'sdn']], [['dev' => 'sdn', 'time' => $t + 5, 'host' => 'nostromo']]],
+        [array_map(fn ($s) => [$s['kind'], $s['thing']], $info['signs']), $info['online']]);
+    file_put_contents($log, '');
+    [, $pos] = watchmanReadLogins($log, null, false, [], $now);
+    file_put_contents($log, $real, FILE_APPEND);
+    [, , $info] = watchmanReadLogins($log, $pos, false, [], $now);
+    same('usb wake read: nostromo\'s own lines — one hw_io sign at sector 0, «online» of sdn at 18:40:13 (more follows its «(sdn)»)',
+        [[['hw_io', 'sdn', 'kernel: I/O error, dev sdn, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2']],
+         [['dev' => 'sdn', 'time' => strtotime('2026-12-19 18:40:13'), 'host' => 'nostromo']]],
+        [array_map(fn ($s) => [$s['kind'], $s['thing'], $s['line'] ?? null], $info['signs']), $info['online']]);
+    same('usb wake read: «online» with nothing after «(sdn)» too; a word between, or another program\'s line — none',
+        [1, 0, 0, 0], array_map(fn ($l) => preg_match(WATCH_SIGN_ONLINE, $l), ['Dec 19 18:40:13 Nostromo emhttpd: online: TOSHIBA_X-0:0 (sdn)',
+         'Dec 19 18:40:13 Nostromo emhttpd: online: TOSHIBA X (sdn) 512', 'Dec 19 18:40:13 Nostromo root: emhttpd: online: X (sdn) 512',
+         "Dec 19 18:40:13 Nostromo emhttpd: online: X (sdn) 512\x1b[0m"]));
+
+    // decided: the cases
+    $signsOf = function (string $text) use ($now): array {
+        $out = ['signs' => [], 'online' => []];
+        foreach (explode("\n", trim($text)) as $l) {
+            $m = logsignsMatch($l);
+            if ($m !== null) {
+                $out['signs'][] = $m + ['time' => watchmanLineTime($l, $now), 'host' => logsignsHost($l)];
+            } elseif (preg_match(WATCH_SIGN_ONLINE, $l, $o)) {
+                $out['online'][] = ['dev' => $o['dev'], 'time' => watchmanLineTime($l, $now), 'host' => logsignsHost($l)];
+            }
+        }
+        return $out;
+    };
+    $usbDevs = ['sdn' => true];
+    $case = function (string $text, int $at = 0, ?array &$st = null, ?array &$book = null) use ($signsOf, $now, &$usbDevs): array {
+        $book ??= [];
+        $st ??= [];
+        $s = $signsOf($text);
+        $added = watchmanSignsCompare($book, $st, $s['signs'], 'nostromo', [], $at ?: $now, WATCH_SIGN_CRASHES, [], $s['online'], fn (string $d): bool => isset($usbDevs[$d]));
+        return [$added, array_map(fn ($e) => [$e['key'], !empty($e['noted']), $e['by'] ?? null, watchmanImportant($e) && watchmanOpen($e)], $book)];
+    };
+    $day = date('Y-m-d', $t);
+    same('usb wake: one read error at sector 0 of a USB disk, online 5 s later — a plain line done by himself, nothing to tell',
+        [[], [["hw_io:sdn:$day:wake", true, 'usb_wake', false]]], $case($err($t) . $up($t + 5)));
+    same('usb wake: nostromo\'s own lines — the wake, nothing to tell', [[], [['hw_io:sdn:2026-12-19:wake', true, 'usb_wake', false]]], $case($real));
+    same('usb wake: the same disk not on USB (an internal one) — told', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]],
+        (function () use ($case, $err, $up, $t, &$usbDevs) {
+            $usbDevs = [];
+            $r = $case($err($t) . $up($t + 5));
+            $usbDevs = ['sdn' => true];
+            return $r;
+        })());
+    same('usb wake: two read errors at sector 0 — told (both lines)', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]], $case($err($t) . $err($t + 2) . $up($t + 5)));
+    same('usb wake: another sector — told', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]], $case($err($t, 'sdn', 2048) . $up($t + 5)));
+    same('usb wake: a write at sector 0 — told', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]], $case($err($t, 'sdn', 0, '0x1:(WRITE)') . $up($t + 5)));
+    same('usb wake: a medium error at sector 0 — told', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]],
+        $case($line($t, 'kernel: critical medium error, dev sdn, sector 0 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0') . $up($t + 5)));
+    same('usb wake: online more than WATCH_SIGN_WAKE s later, or before the error, or another disk, or another host\'s line — told',
+        array_fill(0, 4, [['hw_io'], [["hw_io:sdn:$day", false, null, true]]]),
+        [$case($err($t) . $up($t + WATCH_SIGN_WAKE + 1)), $case($up($t - 1) . $err($t)), $case($err($t) . $up($t + 5, 'sdo')), $case($err($t) . $up($t + 5, 'sdn', 'Othernas'))]);
+    same('usb wake: a second error a little later besides the wake — told', [['hw_io'], [["hw_io:sdn:$day", false, null, true]]],
+        $case($err($t) . $up($t + 5) . $err($t + 20, 'sdn', 64)));
+
+    // at the end of what a round read: waits for the next round — online then: a wake; none: told, with its own time
+    $st = [];
+    $book = [];
+    $first = $case($err($now - 3), $now, $st, $book);
+    same('usb wake held: the error 3 s before the round, no «online» yet — nothing booked, held', [[[], []], 1], [$first, count($st['signs']['held'] ?? [])]);
+    $next = $case($up($now + 2), $now + 300, $st, $book);
+    same('usb wake held: the next round reads «online» 5 s after it — the wake, nothing held', [[[], [["hw_io:sdn:" . date('Y-m-d', $now) . ':wake', true, 'usb_wake', false]]], false],
+        [$next, isset($st['signs']['held'])]);
+    $st = [];
+    $book = [];
+    $case($err($now - 3), $now, $st, $book);
+    $next = $case('', $now + 300, $st, $book);
+    same('usb wake held: no «online» in the next round either — told, at the error\'s time', [['hw_io'], $now - 3, false],
+        [$next[0], $book[0]['time'] ?? null, isset($st['signs']['held'])]);
+    $st = [];
+    $book = [];
+    $usbDevs = [];
+    $first = $case($err($now - 3), $now, $st, $book);
+    $usbDevs = ['sdn' => true];
+    same('usb wake held: an internal disk\'s error at sector 0 at the end of a round — told at once, never held',
+        [['hw_io'], false], [$first[0], isset($st['signs']['held'])]);
+
+    // waking again and again the same day (a loose cable, a dying bridge): from the WATCH_SIGN_WAKE_DAY-th on, told
+    $st = [];
+    $book = [];
+    $told = [];
+    for ($i = 0; $i < WATCH_SIGN_WAKE_DAY + 1; $i++) {
+        $at = $t - 6 * 3600 + 1800 * $i;
+        $told[] = $case($err($at) . $up($at + 5), $at + 300, $st, $book)[0];
+    }
+    $byKey = array_column($book, null, 'key');
+    same('usb wake: woken WATCH_SIGN_WAKE_DAY times in a day — the last one told as read errors (with all its wakes), the next counted on it',
+        [array_merge(array_fill(0, WATCH_SIGN_WAKE_DAY - 1, []), [['hw_io'], []]), WATCH_SIGN_WAKE_DAY + 1, WATCH_SIGN_WAKE_DAY + 1, true],
+        [$told, $byKey["hw_io:sdn:$day:wake"]['count'] ?? null, $byKey["hw_io:sdn:$day"]['count'] ?? null, watchmanImportant($byKey["hw_io:sdn:$day"] ?? []) && watchmanOpen($byKey["hw_io:sdn:$day"] ?? [])]);
+
+    // a real error later the same day stays an entry of its own, told
+    $st = [];
+    $book = [];
+    $case($err($t) . $up($t + 5), 0, $st, $book);
+    $later = $case($err($t + 3600, 'sdn', 123456), $now + 3600, $st, $book);
+    same('usb wake: a real read error that evening — its own entry, told', [['hw_io'], 2, "hw_io:sdn:$day"], [$later[0], count($book), $book[1]['key'] ?? null]);
+    same('usb wake: words — the entry\'s own, the note', ['entry.hw_io_wake', 'sdn woke up: one read error at its first sector, then Unraid saw the USB disk online — 1× that day'],
+        [watchmanEntryKey($book[0]), officeNotifyText('watchman', 'entry.hw_io_wake', watchmanText($book[0], 'en') + ['n' => 1], 'en')]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/public/desks/watchman/desk.js');
+    check('usb wake: the page knows who noted it (NOTED_BY usb_wake)', (bool) preg_match("/const NOTED_BY = \\[[^\\]]*'usb_wake'/", $src));
+
+    // a USB disk: Unraid's transport, or its place in /sys/block under a USB controller
+    @mkdir("$tmp/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host10/target10:0:0/10:0:0:0/block/sdn", 0700, true);
+    @mkdir("$tmp/devices/pci0000:00/0000:00:1f.2/ata1/host0/target0:0:0/0:0:0:0/block/sdb", 0700, true);
+    @mkdir("$tmp/block", 0700, true);
+    symlink("$tmp/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host10/target10:0:0/10:0:0:0/block/sdn", "$tmp/block/sdn");
+    symlink("$tmp/devices/pci0000:00/0000:00:1f.2/ata1/host0/target0:0:0/0:0:0:0/block/sdb", "$tmp/block/sdb");
+    same('usb disk: under a USB controller in /sys/block; an ATA disk not; Unraid\'s transport «usb»; no /sys/block: only Unraid\'s word',
+        [true, false, true, false, false],
+        [watchmanSignUsb('sdn', [], "$tmp/block"), watchmanSignUsb('sdb', [], "$tmp/block"), watchmanSignUsb('sdq', [['device' => 'sdq', 'transport' => 'usb']], "$tmp/block"),
+         watchmanSignUsb('sdn', [], null), watchmanSignUsb('../sdn', [], "$tmp/block")]);
+
+    // a whole round: the wake noted by himself, nothing told; the paths read Unraid's unassigned disks and /sys/block
+    $data = "$tmp/data";
+    $src = "$tmp/src";
+    foreach (['plugins', 'extra', 'ssh'] as $d) {
+        @mkdir("$src/$d", 0700, true);
+    }
+    $paths = ['syslog' => "$src/syslog", 'plugins' => "$src/plugins", 'go' => "$src/go", 'extra' => "$src/extra", 'passwd' => "$src/passwd",
+              'shadow' => "$src/shadow", 'ssh' => "$src/ssh", 'etc_passwd' => "$src/passwd", 'host_name' => 'Nostromo', 'disks_ini' => "$tmp/disks.ini",
+              'devs_ini' => "$tmp/devs.ini", 'sys_block' => "$tmp/block"];
+    file_put_contents("$tmp/disks.ini", "[\"disk1\"]\nname=\"disk1\"\ndevice=\"sdb\"\ntransport=\"ata\"\n");
+    file_put_contents("$tmp/devs.ini", '');
+    file_put_contents($paths['syslog'], $line($now - 3600, 'kernel: usb 2-1: new SuperSpeed USB device number 3 using xhci_hcd'));
+    file_put_contents($paths['go'], "#!/bin/bash\n");
+    file_put_contents($paths['passwd'], "root:x:0:0::/root:/bin/bash\n");
+    file_put_contents($paths['shadow'], "root:*:20000:0:99999:7:::\n");
+    $notified = "$tmp/notified";
+    file_put_contents("$tmp/notify", "#!/bin/bash\nfor a in \"\$@\"; do printf '%s\\x1f' \"\$a\"; done >> " . escapeshellarg($notified) . "\necho >> " . escapeshellarg($notified) . "\n");
+    chmod("$tmp/notify", 0755);
+    $envBefore = getenv('OFFICE_NOTIFY_BIN');
+    putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
+    $docker = fn () => [];
+    watchmanRound($paths, $data, 1000, $now, $docker, true, "$tmp/acks.json");
+    file_put_contents($paths['syslog'], $err($now + 100) . $up($now + 105) . $err($now + 110, 'sdb', 4096), FILE_APPEND);
+    watchmanRound($paths, $data, 1000, $now + 300, $docker, true, "$tmp/acks.json");
+    $io = array_column(array_values(array_filter(watchmanLoad($data)['book'], fn ($e) => $e['kind'] === 'hw_io')), null, 'key');
+    $calls = array_values(array_filter(explode("\n", (string) @file_get_contents($notified))));
+    $dayN = date('Y-m-d', $now);
+    putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
+    same('usb wake round: the USB disk\'s wake done by himself, the ATA disk\'s error told — one notification, naming disk1',
+        [true, 'usb_wake', false, true, 1, true],
+        [!empty($io["hw_io:sdn:$dayN:wake"]['noted']), $io["hw_io:sdn:$dayN:wake"]['by'] ?? null, !empty($io["hw_io:sdn:$dayN:wake"]['told']),
+         !empty($io["hw_io:sdb:$dayN"]['told']), count($calls), str_contains($calls[0] ?? '', 'disk1 (sdb)')]);
+    same('usb wake: the day\'s paths read Unraid\'s unassigned disks and /sys/block', ['/var/local/emhttp/devs.ini', '/sys/block'],
+        [watchmanPaths()['devs_ini'] ?? null, watchmanPaths()['sys_block'] ?? null]);
+    hardeningRm($tmp);
+}
+
+/**
  * 1.96 step 7 — his history: lines he (or an exception) noted leave the book after a quiet week, or earlier while the book is
  * over its bound, into data/watchman/journal/YYYY-MM.jsonl; a person's answers and open lines stay; a full month is counted;
  * 13 months kept; never through a link; the page reads a month a hundred lines at a time.
@@ -34891,7 +35312,8 @@ function testWatchmanFlowGone(): void
     $now['tank/Serien'] = $ds(700 * $gb, 200 * $gb);
     unset($now['cold/Serien'], $now['tank/Filme/old'], $now['tank/Filme/tmp'], $now['tank/_UnraidSecretaryOffice-trash-20261005-090000-junk']);
     $now['tank/Filme/_UnraidSecretaryOffice-trash-20261006-140500-old'] = $ds(20 * $gb);
-    [$added, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['conns' => [$conn('192.0.2.7', 2000)], 'zfs' => $zfs($now, ['cold']),
+    // (2026-12-20: «moving data» only from WATCH_FLOW_ACTIVE on — the ssh client sends 50 MB here; 1 KB was a reading terminal)
+    [$added, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['conns' => [$conn('192.0.2.7', 1000 + 50 * 1024 ** 2)], 'zfs' => $zfs($now, ['cold']),
         'disks' => $disks(9800 * $gb, 4000 * $gb, $t0 + 200)]), $book, $t0 + 300);
     $by = array_column(array_filter($book, 'watchmanOpen'), null, 'key');
     $se = $by['flow_gone:share:Serien']['p'] ?? [];
@@ -34916,13 +35338,14 @@ function testWatchmanFlowGone(): void
     $now['tank/Musik'] = $ds(400 * $gb);
     [$added3, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['conns' => [$conn('192.0.2.7', 2000)], 'zfs' => $zfs($now), 'holder' => 'backup']), $book, $t0 + 1200);
     $now['tank/Musik'] = $ds(200 * $gb);
-    [$added4, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['conns' => [$conn('192.0.2.7', 2000)], 'zfs' => $zfs($now)]), $book, $t0 + 1500);
+    // nobody connected at all (2026-12-20: a client still connected, sending nothing, is «connected at the same time», never «the server itself»)
+    [$added4, $flow, $cnt] = watchmanFlowCompare($bf, $flow, $cnt, $look(['conns' => [], 'zfs' => $zfs($now)]), $book, $t0 + 1500);
     $mu = array_column(array_filter($book, 'watchmanOpen'), null, 'key')['flow_gone:share:Musik']['p'] ?? [];
     // 1.96 step 6g: the office at work excuses only its own shares — 200 GB gone from Musik while a backup runs is told (up to
     // 1.95 it was expected anywhere), the round after updates that line
-    same('gone: the mover moving (and the round after) — expected; then, a backup running, 200 GB gone from Musik with nobody connected: the server itself, told',
-        [[], [], ['flow_gone'], [], 200 * $gb, 'server', []],
-        [$added, $added2, $added3, $added4, array_sum($flow['gone']['share:Musik']['o'] ?? []), $mu['from'] ?? null, $flow['can']['moving'] ?? null]);
+    same('gone: the mover moving (and the round after) — expected; then, a backup running, 200 GB gone from Musik with nobody connected: the server itself (the client connected the round before dropped), told',
+        [[], [], ['flow_gone'], [], 200 * $gb, 'server', [], []],
+        [$added, $added2, $added3, $added4, array_sum($flow['gone']['share:Musik']['o'] ?? []), $mu['from'] ?? null, $mu['near'] ?? null, $flow['can']['moving'] ?? null]);
 
     // a whole share (with a child dataset) put into the storeroom, later the storeroom emptied: never a loss
     $now['tank/Alt'] = $ds(90 * $gb);
@@ -88436,7 +88859,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk', 'testLetGoOnlyHere',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testBackupPartnerTotal', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
