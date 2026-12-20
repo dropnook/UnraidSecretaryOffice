@@ -1579,10 +1579,11 @@ function snapshotPartnerMark(array $zfs, ?string $pairs = null): array
         }
         $known ??= partnerLookPairs($file);
         if ($d['id'] === null && !$d['trash']) {
-            return ['id' => null, 'name' => null, 'gone' => $known === [], 'place' => true];
+            return ['id' => null, 'name' => null, 'gone' => $known === [], 'place' => true, 'trash' => false];
         }
         $pair = !$d['trash'] && $d['id'] !== null ? ($known[$d['id']] ?? null) : null;
-        return ['id' => $d['id'], 'name' => $pair['name'] ?? null, 'gone' => $pair === null, 'place' => false];
+        // `trash` (2.0.0): one Ms. Dustdevil put away already — her page's way to her room «What partners left» is not for it
+        return ['id' => $d['id'], 'name' => $pair['name'] ?? null, 'gone' => $pair === null, 'place' => false, 'trash' => $d['trash']];
     };
     foreach (['volumes' => 'name', 'snapshots' => 'ds'] as $list => $field) {
         foreach ((array) ($zfs[$list] ?? []) as $i => $x) {

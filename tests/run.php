@@ -54243,8 +54243,8 @@ function testSnapshotPartner(): void
     $z = snapshotPartnerMark(snapshotReadZfs(null, false), $pairs);
     $vol = array_column($z['volumes'], 'partner', 'name');
     same('snapshot partner: datasets under the partners\' place carry the pair — its name, or gone; the place itself; others nothing', [
-        ['id' => null, 'name' => null, 'gone' => false, 'place' => true], ['id' => 'a1b2c3d4', 'name' => 'vault', 'gone' => false, 'place' => false],
-        ['id' => 'deadbeef', 'name' => null, 'gone' => true, 'place' => false], false],
+        ['id' => null, 'name' => null, 'gone' => false, 'place' => true, 'trash' => false], ['id' => 'a1b2c3d4', 'name' => 'vault', 'gone' => false, 'place' => false, 'trash' => false],
+        ['id' => 'deadbeef', 'name' => null, 'gone' => true, 'place' => false, 'trash' => false], false],
         [$vol["tank/$P"] ?? null, $vol["tank/$P/a1b2c3d4/share-appdata"] ?? null, $vol["tank/$P/deadbeef/vm-old"] ?? null, isset($vol['tank/appdata'])]);
     $snap = array_column($z['snapshots'], null, 'id');
     $copy = $snap["zfs:tank/$P/a1b2c3d4/share-appdata@uso-backup-20261001-0200"] ?? [];
@@ -54974,6 +54974,8 @@ function testCleanupPartner(): void
     $marked = snapshotPartnerMark(['volumes' => [['name' => "tank/$P/a1b2c3d4/share-old"], ['name' => $unitTrash]], 'snapshots' => []], $pairs);
     same('cleanup partner: Ms. Snapshotini keeps her hands off a dropped unit until it is put away', [true, false],
         [snapshotPartnerLocked($marked['volumes'][0]), snapshotPartnerLocked($marked['volumes'][1])]);
+    same('cleanup partner: Ms. Snapshotini knows what lies in Ms. Dustdevil\'s storeroom already (her way to «What partners left» is not for it)', [false, true],
+        [$marked['volumes'][0]['partner']['trash'] ?? null, $marked['volumes'][1]['partner']['trash'] ?? null]);
 
     // «Where is what»: the partners' places with sizes per pair
     $GLOBALS['waPartnerHost'] = ['pools' => [['tank'], ['cold']], 'zfs' => $zfs, 'pairs' => $pairs];

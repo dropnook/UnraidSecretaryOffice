@@ -548,7 +548,8 @@ pulled…* destroys exactly that dataset. **When a server is gone**, a new one s
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the
 gone server's copies — and Mr. Restori's *Onto a new server* pulls the backup place first, then the shares and VMs.
 The Night Watchman knows the door's line and its refusals, Ms. Snapshotini deletes single snapshots of a partner's copies only on the user's tick and never renames or holds them, Ms.
-Dustdevil puts away what an ended partnership left, Ms. Protocolli reads the door's log. The security of the door:
+Dustdevil puts away what an ended partnership left (Ms. Snapshotini's panel and dataset head of such a copy link to her room
+«What partners left», `cleanupWay()`; she not hired: to the Team Lead), Ms. Protocolli reads the door's log. The security of the door:
 [HARDENING.md](../HARDENING.md).
 
 **Pairing anew:** the accept and finish looks name the pairs of the same address or server key
