@@ -54895,24 +54895,51 @@ function testCleanupPartner(): void
     $recWas = @file_get_contents($recFile);
     partnerWritePrivate($recFile, ['pair' => 'a1b2c3d4', 'units' => ['share:appdata' => ['snap' => 'uso-backup-20261008-0200', 'bytes' => 1, 'seconds' => 1, 'time' => time() - 86400, 'snaps' => 3],
         'share:old' => ['snap' => 'uso-backup-20260901-0200', 'bytes' => 1, 'seconds' => 1, 'time' => time() - 40 * 86400, 'snaps' => 6],
+        'share:again' => ['snap' => 'uso-backup-20260901-0200', 'bytes' => 1, 'seconds' => 1, 'time' => time() - 40 * 86400, 'snaps' => 4],
         'share:keep.old-20260101-0000' => ['snap' => 'uso-backup-20260901-0200', 'bytes' => 1, 'seconds' => 1, 'time' => time() - 40 * 86400, 'snaps' => 1]], 'used_bytes' => 1705, 'time' => time() - 86400]);
     // 2026-10-28: the door's earlier copies of a unit (<unit>.old-<time>) are no unit that stopped coming — the Team Lead's
     // card lets them go; a unit really named so (received as one) still is one
-    $zfs2 = fn (array $args) => [0, "tank/$P\t3000\t0\ntank/$P/a1b2c3d4\t1705\t0\ntank/$P/a1b2c3d4/share-appdata\t1000\t300\n"
-        . "tank/$P/a1b2c3d4/share-old\t600\t60\ntank/$P/a1b2c3d4/vm-Gone\t100\t10\ntank/$P/a1b2c3d4/odd_name\t5\t0\n"
-        . "tank/$P/a1b2c3d4/share-appdata.old-20261008-0100\t400\t40\ntank/$P/a1b2c3d4/share-keep.old-20260101-0000\t3\t0\n"];
+    // 2.0.0 (seen on a real server: two units in their first transfer listed as «no longer kept»): a unit never received
+    // yet is on its way while its dataset is younger than PARTNER_STALE_DAYS (share-new; share-nodate: zfs says no age),
+    // one the door receives right now too (vm-Gone, never received, and share-again, received once 40 days ago) — a first
+    // transfer that never finished long ago (share-stuck) is listed like one that stopped coming (share-old)
+    $asked2 = [];
+    $zfs2 = function (array $args) use ($P, &$asked2): array {
+        if (($args[0] ?? '') === 'get') {
+            $asked2[] = implode(' ', $args);
+            return [0, "tank/$P/a1b2c3d4/share-new\tcreation\t" . (time() - 2 * 86400) . "\n"
+                . "tank/$P/a1b2c3d4/share-stuck\tcreation\t" . (time() - 40 * 86400) . "\n"
+                . "tank/$P/a1b2c3d4/vm-Gone\tcreation\t" . (time() - 40 * 86400) . "\n"
+                . "tank/$P/a1b2c3d4/share-nodate\tcreation\t-\ntank/$P/a1b2c3d4/share-new\tused\t1\n"];
+        }
+        return [0, "tank/$P\t3000\t0\ntank/$P/a1b2c3d4\t1705\t0\ntank/$P/a1b2c3d4/share-appdata\t1000\t300\n"
+            . "tank/$P/a1b2c3d4/share-old\t600\t60\ntank/$P/a1b2c3d4/vm-Gone\t100\t10\ntank/$P/a1b2c3d4/odd_name\t5\t0\n"
+            . "tank/$P/a1b2c3d4/share-appdata.old-20261008-0100\t400\t40\ntank/$P/a1b2c3d4/share-keep.old-20260101-0000\t3\t0\n"
+            . "tank/$P/a1b2c3d4/share-new\t70\t0\ntank/$P/a1b2c3d4/share-stuck\t80\t0\ntank/$P/a1b2c3d4/share-nodate\t90\t0\n"
+            . "tank/$P/a1b2c3d4/share-again\t40\t4\n"];
+    };
     file_put_contents("$tmp/run/door-4242.json", json_encode(['pid' => 4242, 'pair' => 'a1b2c3d4', 'unit' => 'vm:Gone', 'dataset' => "tank/$P/a1b2c3d4/vm-Gone", 'since' => time()]));
-    $r2 = clPartners(['pools' => [['tank'], []], 'zfs' => $zfs2, 'pairs' => $pairs, 'run' => "$tmp/run", 'alive' => fn (int $pid) => in_array($pid, [getmypid(), 4242], true)]);
+    file_put_contents("$tmp/run/door-4243.json", json_encode(['pid' => 4243, 'pair' => 'a1b2c3d4', 'unit' => 'share:again', 'dataset' => "tank/$P/a1b2c3d4/share-again", 'since' => time()]));
+    $r2 = clPartners(['pools' => [['tank'], []], 'zfs' => $zfs2, 'pairs' => $pairs, 'run' => "$tmp/run", 'alive' => fn (int $pid) => in_array($pid, [getmypid(), 4242, 4243], true)]);
     $drop = array_column($r2['list'], null, 'id');
     ksort($drop);
-    same('cleanup partner: a dropped unit of a pair of today listed (its used, its snapshots, «<unit> of <name>»), the kept one, an odd name and the door\'s earlier copy not, the transfer guard per unit',
-        [["partner:tank/a1b2c3d4/share-keep.old-20260101-0000", "partner:tank/a1b2c3d4/share-old", "partner:tank/a1b2c3d4/vm-Gone"],
-         ['dropped', 'share:old', 'vault', "tank/$P/a1b2c3d4/share-old", 600, 60, null, 'share:old · vault'], ['vm:Gone', 'transfer']],
+    same('cleanup partner: a dropped unit of a pair of today listed (its used, its snapshots, «<unit> of <name>»), the kept one, an odd name and the door\'s earlier copy not',
+        [["partner:tank/a1b2c3d4/share-keep.old-20260101-0000", "partner:tank/a1b2c3d4/share-old", "partner:tank/a1b2c3d4/share-stuck"],
+         ['dropped', 'share:old', 'vault', "tank/$P/a1b2c3d4/share-old", 600, 60, null, 'share:old · vault']],
         [array_keys($drop), [$drop["partner:tank/a1b2c3d4/share-old"]['category'] ?? null, $drop["partner:tank/a1b2c3d4/share-old"]['unit'] ?? null,
           $drop["partner:tank/a1b2c3d4/share-old"]['pair_name'] ?? null, $drop["partner:tank/a1b2c3d4/share-old"]['dataset'] ?? null,
           $drop["partner:tank/a1b2c3d4/share-old"]['bytes'] ?? null, $drop["partner:tank/a1b2c3d4/share-old"]['snaps'] ?? null,
-          array_key_exists('why', $drop["partner:tank/a1b2c3d4/share-old"] ?? []) ? $drop["partner:tank/a1b2c3d4/share-old"]['why'] : 'x', clLabel($drop["partner:tank/a1b2c3d4/share-old"] ?? ['kind' => '', 'name' => ''])],
-         [$drop["partner:tank/a1b2c3d4/vm-Gone"]['unit'] ?? null, $drop["partner:tank/a1b2c3d4/vm-Gone"]['why'] ?? null]]);
+          array_key_exists('why', $drop["partner:tank/a1b2c3d4/share-old"] ?? []) ? $drop["partner:tank/a1b2c3d4/share-old"]['why'] : 'x', clLabel($drop["partner:tank/a1b2c3d4/share-old"] ?? ['kind' => '', 'name' => ''])]]);
+    same('cleanup partner: a unit on its way is never «no longer kept» — the door receiving it (first transfer or again), or never received and younger than PARTNER_STALE_DAYS (no age from zfs: on its way); a first transfer that never finished long ago is, by its dataset\'s age',
+        [false, false, false, false, true, ['dropped', 'share:stuck', 80, null], ["get -Hp -o name,property,value creation tank/$P/a1b2c3d4/share-new tank/$P/a1b2c3d4/share-stuck tank/$P/a1b2c3d4/share-nodate"]],
+        [isset($drop["partner:tank/a1b2c3d4/vm-Gone"]), isset($drop["partner:tank/a1b2c3d4/share-again"]), isset($drop["partner:tank/a1b2c3d4/share-new"]),
+         isset($drop["partner:tank/a1b2c3d4/share-nodate"]), isset($drop["partner:tank/a1b2c3d4/share-stuck"]),
+         [$drop["partner:tank/a1b2c3d4/share-stuck"]['category'] ?? null, $drop["partner:tank/a1b2c3d4/share-stuck"]['unit'] ?? null,
+          $drop["partner:tank/a1b2c3d4/share-stuck"]['bytes'] ?? null, array_key_exists('why', $drop["partner:tank/a1b2c3d4/share-stuck"] ?? []) ? $drop["partner:tank/a1b2c3d4/share-stuck"]['why'] : 'x'], $asked2]);
+    same('cleanup partner: the age of a unit on its way — up to PARTNER_STALE_DAYS, and unknown, on its way', [true, true, true, false],
+        [clPartnerUnitUnderway(1000000, 1000000 + 86400), clPartnerUnitUnderway(1000000, 1000000 + PARTNER_STALE_DAYS * 86400),
+         clPartnerUnitUnderway(null, 1000000), clPartnerUnitUnderway(1000000, 1000000 + PARTNER_STALE_DAYS * 86400 + 1)]);
+    @unlink("$tmp/run/door-4243.json");
     if ($recWas === false) {
         @unlink($recFile);
     } else {

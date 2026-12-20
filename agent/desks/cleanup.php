@@ -3660,7 +3660,7 @@ function clPartnerUnitBusy(array $doors, string $id, string $unit, string $datas
  * <pool>/UnraidSecretaryOffice-partners/<pair> whose pair is gone from data/partner/pairs.json — a leftover of her
  * room «partners», its size ZFS's `used` (its units and their snapshots), `why` transfer while the door receives for
  * it; and of a pair still there every unit dataset <pair>/<unit> nothing came of for PARTNER_STALE_DAYS (category
- * `dropped`, `unit`, `pair_name`; `why` transfer while a transfer of the door names that unit). Also every dataset
+ * `dropped`, `unit`, `pair_name`) — never one on its way (clPartnerUnitUnderway()). Also every dataset
  * of the partners' places (her storeroom's parked ones are found by it — never mounted) and the sleeping pools (not
  * looked at). Tests: `$GLOBALS['clPartnerHost']` = pools [awake, asleep], zfs (a callable
  * like run()), pairs (the file), run, alive.
@@ -3698,7 +3698,7 @@ function clPartners(?array $host = null): array
     }
     $doors = partnerLookDoors($host['run'] ?? partnerRunDir(), $host['alive'] ?? null);
     $busy = array_flip(array_column($doors, 'pair'));
-    $list = $there = [];
+    $list = $there = $first = [];
     foreach ($places as $pool => $pl) {
         $there[$pl['dataset']] = true;
         foreach ($pl['trash'] as $ds => $_) {
@@ -3720,10 +3720,19 @@ function clPartners(?array $host = null): array
                         continue;
                     }
                     $ds = $x['dataset'] . "/$uds";
-                    $list[] = ['id' => "partner:$pool/$id/$uds", 'kind' => 'partner', 'category' => 'dropped', 'name' => (string) $id, 'pool' => (string) $pool,
-                               'pair_name' => $pairs[$id]['name'], 'unit' => $unit, 'dataset' => $ds, 'bytes' => $used, 'snaps' => $x['unit_snaps'][$uds] ?? null,
-                               'units' => [$unit], 'why' => clPartnerUnitBusy($doors, (string) $id, $unit, $ds) ? 'transfer' : null, 'force' => false,
-                               'used_by' => [], 'notes' => [], 'path' => null];
+                    // a unit the door receives right now comes again — never «no longer kept» (2.0.0: two units in their
+                    // first transfer were listed so, label «receiving»); one never received yet waits for its age below
+                    if (clPartnerUnitBusy($doors, (string) $id, $unit, $ds)) {
+                        continue;
+                    }
+                    $item = ['id' => "partner:$pool/$id/$uds", 'kind' => 'partner', 'category' => 'dropped', 'name' => (string) $id, 'pool' => (string) $pool,
+                             'pair_name' => $pairs[$id]['name'], 'unit' => $unit, 'dataset' => $ds, 'bytes' => $used, 'snaps' => $x['unit_snaps'][$uds] ?? null,
+                             'units' => [$unit], 'why' => null, 'force' => false, 'used_by' => [], 'notes' => [], 'path' => null];
+                    if (in_array($unit, $received[$id] ?? [], true)) {
+                        $list[] = $item;            // received once and nothing since PARTNER_STALE_DAYS: it stopped coming
+                    } else {
+                        $first[$ds] = $item;
+                    }
                 }
                 continue;
             }
@@ -3734,7 +3743,59 @@ function clPartners(?array $host = null): array
                        'why' => isset($busy[$id]) ? 'transfer' : null, 'force' => false, 'used_by' => [], 'notes' => [], 'path' => null];
         }
     }
+    if ($first) {
+        $born = clPartnerUnitsBorn(array_keys($first), $host['zfs'] ?? null);
+        foreach ($first as $ds => $item) {
+            if (!clPartnerUnitUnderway($born[$ds] ?? null, $now)) {
+                $list[] = $item;
+            }
+        }
+    }
     return ['list' => $list, 'there' => $there, 'asleep' => array_values($asleep)];
+}
+
+/**
+ * When the datasets of units never received yet came into being here (ZFS's `creation`, -p: seconds): ONE `zfs get` for
+ * all of them, only lines in exactly its shape; a dataset zfs doesn't answer for is missing (unknown).
+ *
+ * @param list<string> $datasets
+ * @return array<string, int>
+ */
+function clPartnerUnitsBorn(array $datasets, ?callable $zfs = null): array
+{
+    $datasets = array_values(array_filter($datasets, fn ($d) => is_string($d) && clZfsNameOk($d)));
+    if (!$datasets) {
+        return [];
+    }
+    $zfs ??= function (array $args): array {
+        $bin = partnerBin('zfs');
+        return $bin === null ? [127, ''] : run(array_merge([$bin], $args), 60);
+    };
+    [, $text] = $zfs(array_merge(['get', '-Hp', '-o', 'name,property,value', 'creation'], $datasets));
+    $out = [];
+    foreach (preg_split('/\n/', (string) $text) ?: [] as $line) {
+        $f = explode("\t", trim($line));
+        if (count($f) === 3 && $f[1] === 'creation' && in_array($f[0], $datasets, true) && preg_match('/^[1-9]\d{0,11}$/D', $f[2])) {
+            $out[$f[0]] = (int) $f[2];
+        }
+    }
+    return $out;
+}
+
+/**
+ * Is a unit of a pair of today that was never received here (not in received/<id>.json) still on its way — its first
+ * transfer going on or waiting to go on — rather than one that stopped coming? The door writes a unit into its record
+ * only once a transfer of it went through, so a first transfer (hours or days for a big share, interrupted and resumed
+ * with `zfs recv -s`) has a dataset here and no record: it is not dust. Its age is its dataset's `creation` (the start
+ * of the first receive; a partial receive keeps it, and its resume token carries no time). Younger than
+ * PARTNER_STALE_DAYS: on its way, not listed. Older: a first transfer that never finished and nothing finished since —
+ * listed as «no longer kept» like a unit that stopped coming, else it would stay for good (a first transfer resumed for
+ * longer than that is listed between its parts; putting it away is the user's click, never while the door receives,
+ * and goes into her storeroom). Unknown age (zfs didn't say): on its way — what isn't known is never dust.
+ */
+function clPartnerUnitUnderway(?int $born, int $now): bool
+{
+    return $born === null || $now - $born <= PARTNER_STALE_DAYS * 86400;
 }
 
 // ===================================================================== trash
