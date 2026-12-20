@@ -521,7 +521,8 @@ pairs**: the receiver's consent is the pairing — its rules (pool, quota, reten
 partner…*, its door takes any unit of the pair up to the quota, at any time; what a server sends is the level
 *local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). A unit the receiver never
 saw before is chipped «new» on its card; one nothing came of for 30 days «no longer comes» (Ms. Dustdevil offers to put
-it away). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its
+it away — never one on its way: the door receiving it, or never received yet and its dataset younger than 30 days,
+`clPartnerUnitUnderway()`; a first transfer that never finished for longer is listed). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its
 Team Lead agreed to, so the mutual watch offers it the units through its door until it is updated.
 
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
@@ -547,7 +548,8 @@ pulled…* destroys exactly that dataset. **When a server is gone**, a new one s
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the
 gone server's copies — and Mr. Restori's *Onto a new server* pulls the backup place first, then the shares and VMs.
 The Night Watchman knows the door's line and its refusals, Ms. Snapshotini deletes single snapshots of a partner's copies only on the user's tick and never renames or holds them, Ms.
-Dustdevil puts away what an ended partnership left, Ms. Protocolli reads the door's log. The security of the door:
+Dustdevil puts away what an ended partnership left (Ms. Snapshotini's panel and dataset head of such a copy link to her room
+«What partners left», `cleanupWay()`; she not hired: to the Team Lead), Ms. Protocolli reads the door's log. The security of the door:
 [HARDENING.md](../HARDENING.md).
 
 **Pairing anew:** the accept and finish looks name the pairs of the same address or server key

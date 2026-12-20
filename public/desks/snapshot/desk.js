@@ -189,6 +189,25 @@ function partnerLabel(p) {
 }
 /** A partner's copy, its pair still there: never renamed, held or a target of hers; deleted only one at a time, after its note and tick */
 function partnerLocked(x) { return !!(x && x.partner && !x.partner.gone); }
+/**
+ * The way to Ms. Dustdevil for what an ended partnership left (2.0.0, the owner: deleting it here one at a time was
+ * tedious, and he didn't know she puts all of it away at once): her room «What partners left» (#/cleanup/tidy/partners),
+ * or — she isn't hired — the Team Lead, who can hire her. Only on a copy of an ended pair: never the partners' place
+ * itself, never what already lies in her storeroom (`trash`). Null otherwise. The link never folds a group's head.
+ */
+function cleanupWay(x) {
+  const p = x && x.partner;
+  if (!p || !p.gone || p.place || p.trash) return null;
+  const hired = !!Office.desks?.get?.('cleanup')?.hired;
+  const span = el('span', '', T(hired ? 'partner.left_way' : 'partner.left_way_hire') + ' ');
+  const a = el('a', '', T(hired ? 'partner.left_way_link' : 'partner.left_way_hire_link'));
+  a.href = hired ? '#/cleanup/tidy/partners' : '#/caretaker';
+  a.dataset.act = 'cleanup';
+  a.onclick = (e) => e.stopPropagation();
+  a.onkeydown = (e) => e.stopPropagation();
+  span.appendChild(a);
+  return span;
+}
 /** Does it go (the agent's word `del`): 'ok' one at a time, 'last' the last one of its dataset stays, '' an older agent says nothing — hands off as before */
 function partnerDel(s) { return partnerLocked(s) && s.src && typeof s.src.del === 'string' ? s.src.del : ''; }
 /** The partners whose next transfer builds on it — one of Mr. Backupsy's the agent marked (`shared`) */
@@ -1451,6 +1470,8 @@ function buildGroup(g) {
   const mounted = g.items.filter((s) => fixedMounts(s).length).length;
   if (mounted) meta.push('📌 ' + T('mounted_count', { n: mounted }));
   mid.appendChild(el('div', 'group-meta', meta.join(' · ')));
+  const way = g.kind === 'zfs' && cleanupWay((state.zfs.volumes || []).find((x) => x.id === g.vol));
+  if (way) mid.appendChild(el('div', 'group-meta')).appendChild(way);
 
   head.append(cb, arrow, mid);
   const orphanVm = g.kind === 'vm' && grouping === 'dataset' && vmFolder(g.title)?.orphan;
@@ -1967,6 +1988,7 @@ function panelOf(s) {
     if ((s.clones || []).length) why.push(T('why.clones', { clones: s.clones.join(', ') }));
     if (lane === 'hers' && fixed.length && !usedByBackup(s)) why.push(T('panel.mounted', { paths: fixed.map((m) => m.path).join(', ') }));
     if (lane === 'tool' || lane === 'unknown') why.push(T('lane.foreign'));
+    if (cleanupWay(s)) why.push('cleanup');
   }
 
   const acts = [];
@@ -2097,6 +2119,7 @@ function panelBox(s, close) {
     const l = el('p', 'sp-panel-why');
     p.why.forEach((w, i) => {
       if (i) l.append(' · ');
+      if (w === 'cleanup') { l.appendChild(cleanupWay(s)); return; }
       if (w !== 'backup') { l.append(w); return; }
       const there = Office.desks?.get?.('backup')?.hired;
       const a = el(there ? 'a' : 'span', '', T('panel.backup'));

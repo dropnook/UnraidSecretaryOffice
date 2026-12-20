@@ -2866,6 +2866,66 @@ async function snapPartner(browser) {
         res.tested++;
         if (sent.length !== 1 || 'partner_ok' in sent[0] || said('snapshot.base').length) fail(`${at}: one of her own is sent with partner_ok or asks for a base (${JSON.stringify(sent)})`);
       }
+      // ---- an ended partnership's copy (2.0.0): its panel and its dataset's head lead to Ms. Dustdevil's «What partners
+      // left» — she isn't hired: to the Team Lead; one already in her storeroom says nothing of it
+      {
+        const st = state();
+        const P = 'UnraidSecretaryOffice-partners';
+        const pool = copy.pool;
+        const add = (ds, partner) => {
+          const vol = { ...st.zfs.volumes.find((v) => v.id === copy.vol), id: `zfs:${ds}`, name: ds, partner };
+          const snap = { ...copy, id: `zfs:${ds}@${copy.name}`, vol: vol.id, ds, partner, src: { lane: 'partner' }, holds: [], mounts: [] };
+          st.zfs.volumes.push(vol);
+          st.zfs.snapshots.push(snap);
+          return snap;
+        };
+        const left = add(`${pool}/${P}/deadbeef/share-Alt`, { id: 'deadbeef', name: null, gone: true, place: false, trash: false });
+        const stored = add(`${pool}/${P}/_UnraidSecretaryOffice-trash-20261201-101010-share-Weg-deadbeef/share-Weg`, { id: 'deadbeef', name: null, gone: true, place: false, trash: true });
+        h.setState('snapshot', st);
+        // her tour found what it left (her room «What partners left» shows only then; else her page opens on «Tidying up»)
+        const cl = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'cleanup.json'), 'utf8'));
+        cl.partners = { asleep: [], list: [{ id: `partner:${pool}/deadbeef`, kind: 'partner', category: 'leftover', name: 'deadbeef', pool, dataset: `${pool}/${P}/deadbeef`,
+          bytes: 157507584, snaps: 0, units: ['share:Alt'], why: null, force: false, used_by: [], notes: [], path: null }] };
+        h.setState('cleanup', cl);
+        for (const hired of [true, false]) {
+          const sel = await open(left);
+          if (!hired) {
+            // not hired: the panel built anew (closed and opened again) — the heads were drawn while she was
+            await page.evaluate(() => { Office.desks.get('cleanup').hired = false; });
+            await page.click(`${sel} .row-name`);
+            await page.waitForTimeout(200);
+            if (!(await page.$(`${sel} .sp-panel`))) await page.click(`${sel} .row-name`);
+            await page.waitForSelector(`${sel} .sp-panel`, { timeout: 5000 });
+          }
+          const w = await page.evaluate(([q, vol]) => {
+            const a = document.querySelector(`${q} .sp-panel a[data-act="cleanup"]`);
+            const g = [...document.querySelectorAll('.group')].find((n) => n.dataset.id === `vol|${vol}`);
+            const ga = g && g.querySelector('.group-head a[data-act="cleanup"]');
+            return { text: a ? a.parentNode.textContent : '', href: a ? a.getAttribute('href') : null, head: g ? (ga ? ga.getAttribute('href') : '') : null };
+          }, [sel, left.vol]);
+          const want = hired ? ['#/cleanup/tidy/partners', "Everything this ended partnership left goes into Ms. Dustdevil's storeroom in one step — her tour lists it: «What partners left» →"]
+            : ['#/caretaker', "Everything this ended partnership left could go into Ms. Dustdevil's storeroom in one step. She doesn't work here — the Team Lead can hire her: to the Team Lead →"];
+          res.tested++;
+          if (w.href !== want[0] || w.text !== want[1]) fail(`${at}: an ended partnership's copy, Ms. Dustdevil ${hired ? 'hired' : 'not hired'}: its panel's way is not ${want[0]} (${JSON.stringify(w)})`);
+          if (hired && w.head !== want[0]) fail(`${at}: its dataset's head doesn't lead to ${want[0]} (${JSON.stringify(w)})`);
+          if (hired) {
+            // her page opens with that room alone (the address keeps her page: #/cleanup/tidy)
+            await page.click(`${sel} .sp-panel a[data-act="cleanup"]`);
+            await page.waitForSelector('#cl-rooms-body', { timeout: 8000 });
+            await page.waitForTimeout(400);
+            res.tested++;
+            const there = await page.evaluate(() => ({ hash: location.hash, room: document.getElementById('cl-rooms-body')?.dataset.active || '' }));
+            if (there.hash !== '#/cleanup/tidy' || there.room !== 'partners') fail(`${at}: the way to Ms. Dustdevil doesn't open her room «What partners left» (${JSON.stringify(there)})`);
+          }
+        }
+        const sel = await open(stored);
+        const t = await page.evaluate((q) => ({ panel: !!document.querySelector(`${q} .sp-panel a[data-act="cleanup"]`) }), sel);
+        res.tested++;
+        if (t.panel) fail(`${at}: a copy already in Ms. Dustdevil's storeroom still shows the way to her`);
+        await page.evaluate(() => { Office.desks.get('cleanup').hired = true; });
+        h.setState('snapshot', undefined);
+        h.setState('cleanup', undefined);
+      }
       if (errors.length) fail(`${at}: ${errors.join(' · ')}`);
       await ctx.close();
     }
