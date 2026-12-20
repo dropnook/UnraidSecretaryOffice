@@ -75324,7 +75324,7 @@ JS;
     same('partner total (page): no rate yet — the whole amount, no time left; the run\'s end as before (no rate, units never sent: unknown)',
         ['partner.now_all {' . $base . ',"done":"3800 B","size":"26650 B"}', ['done' => 3800, 'total' => 26650], null], array_values($r['noRate'] ?? []));
     same('partner total (page): a resumed transfer without its estimate — as before',
-        [null, null], [$r['resumed']['total'] ?? 'missing', $r['resumed']['eta'] ?? 'missing']);
+        [null, null], array_slice(array_values($r['resumed'] ?? ['missing', 'missing', 'missing']), 1));
     same('partner total (page): more sent than reckoned — that unit counts with what left, «gleich fertig», the end Kopia\'s only',
         ['partner.now_all {"name":"Nostromo","unit":"Backups","n":3,"total":4,"done":"4500 B","size":"4500 B"} · partner.rate {"rate":"10 B"} · partner.left_soon', ['done' => 4500, 'total' => 4500], 100],
         array_values($r['over'] ?? []));
