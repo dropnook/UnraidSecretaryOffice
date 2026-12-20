@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.6"
+UB_VERSION="2.99.7"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -4684,7 +4684,7 @@ drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" =
 #   line like any run; "kopia" carries "skipped" (the planned sources it didn't do - not failed: the
 #   next run does them) and "interrupted" (the source whose upload was interrupted, null if none)
 #   since 2.27 "partner" (section 12; null when the run sends to no partner): partners [{id, name}], planned
-#   [{id, unit}], current {id, unit, since, bytes} | null, done [{id, unit, snap, from, bytes, seconds, mbit, resumed}],
+#   [{id, unit} + 2.99.7 estimate: bytes | null], current {id, unit, since, bytes} | null, done [{id, unit, snap, from, bytes, seconds, mbit, resumed}],
 #   skipped [{id, unit, why}], failed [{id, unit, why}], interrupted {id, unit} | null; and the counts partner_ok,
 #   partner_failed, partner_skipped at the top (history.jsonl keeps partner without planned/current)
 #   since 2.28 "asleep" (section 13; null unless [general] asleep_pools = skip): mode, pools, shares, units (how many
@@ -6911,6 +6911,10 @@ ST_PARTNER_IDS=()         # "id|name" of the partners this run sends to (empty: 
 declare -gA ST_PARTNER_WALL=() # 2.76: id -> the seconds its transfers took from the first start to the last end (several at
                                # once: the wall time, status.json partners[].seconds - the office's Mbit/s)
 ST_PARTNER_PLAN=()        # "id|unit" in the phase's order
+declare -gA ST_PARTNER_EST=()  # 2.99.7: "id|unit" -> the bytes the run means to send of it (status.json partner.planned[].estimate;
+                          # "" = null): whole - the dataset's referenced (ZDS_REF, as the plan's log says it); incremental - zfs
+                          # send -nP's size, asked right before its send (ps_start), never referenced; null until then, when it
+                          # can't be told, and for a resumed transfer (backup.sh partner_plan, ps_start)
 ST_PARTNER_CUR=""         # "id|unit" being sent
 ST_PARTNER_CUR_T=0
 ST_PARTNER_CUR_BYTES=0    # what left so far (pv's count, every 10 s - status.json every 10 s too since 2.42)
@@ -6933,7 +6937,9 @@ partner_status_json() {
         wall="$(jq -c --arg k "$k" --argjson v "${ST_PARTNER_WALL[$k]}" '.[$k] = $v' <<<"$wall")" || wall='{}'
     done
     ids="$(jq -c --argjson w "$wall" 'map(if $w[.id] != null then .seconds = $w[.id] else . end)' <<<"$ids")" || ids='[]'
-    plan="$(printf '%s\n' "${ST_PARTNER_PLAN[@]}" | jq -R 'select(length > 0) | split("|") | {id: .[0], unit: .[1]}' | jq -sc .)" || plan='[]'
+    # 2.99.7: each with estimate - the bytes the run means to send of it (ST_PARTNER_EST), null when not known
+    plan="$(for k in "${ST_PARTNER_PLAN[@]}"; do printf '%s|%s\n' "$k" "${ST_PARTNER_EST[$k]:-}"; done | jq -R 'select(length > 0) | split("|")
+        | {id: .[0], unit: .[1], estimate: (if (.[2] // "") | test("^[0-9]+$") then (.[2] | tonumber | if . > 0 then . else null end) else null end)}' | jq -sc .)" || plan='[]'
     done_="$(printf '%s\n' "${ST_PARTNER_DONE[@]}" | jq -R 'select(length > 0) | split("|")
         | {id: .[0], unit: .[1], snap: .[2], from: (if .[3] == "" then null else .[3] end), bytes: (.[4] | tonumber),
            seconds: (.[5] | tonumber), resumed: (.[6] == "1")}
@@ -6965,6 +6971,8 @@ partner_status_json() {
 # partner-sent.json  {"<id>": {"<unit>": {"snap", "dataset", "time"}}} - the last snapshot each partner got of each unit:
 #                    with the bookmark <dataset>#uso-partner-<id> it is the base of the next incremental send even when
 #                    the engine's retention destroyed that snapshot here
+# partner-begun.json {"<id>": {"<unit>": <time>}} (2.99.7) - a first transfer begun and not yet through (gone once it is:
+#                    partner_bookmark): the next plan says no estimate for it (the partner may keep a resume token)
 # partner-skips.json (up to 2.45: nights in a row unreachable, the day each warning was said) - no longer read or
 #                    written since 2.46 (a partner that got nothing is said in the same run); a stale one is harmless
 partner_state_get() { # partner_state_get <file> <jq path, e.g. .["id"]["unit"].snap>
@@ -7346,9 +7354,14 @@ UB_TGT_MOUNT_TIMEOUT="${UB_TGT_MOUNT_TIMEOUT:-60}"         # a mount or a read m
 UB_TGT_MOUNT_OPTS="noatime,nodev,nosuid,noexec,nosymfollow"   # every mount of a target's disk (agent: TARGET_MOUNT_OPTS)
 UB_TGT_MIN_FREE_PCT="${UB_TGT_MIN_FREE_PCT:-5}"            # less room than this (or [general] min_free_gb): nothing goes there (an unencrypted disk: said once, files.sh files_low)
 UB_TGT_MIN_FREE_CAP_GB="${UB_TGT_MIN_FREE_CAP_GB:-50}"     # ... but never more than this wanted: 5 % of 16 TB is 800 GB
+UB_TGT_ROOM_LOOK="${UB_TGT_ROOM_LOOK:-5}"                  # 2.99.7, Kopia mode: the room looked at so often (s) while Kopia uploads (target_room_look)
+UB_TGT_ROOM_LIMIT="${UB_TGT_ROOM_LIMIT:-10}"               #   one look may take so long (s) - then no more looks in that upload
+UB_TGT_FULL_STOP="${UB_TGT_FULL_STOP:-60}"                 #   below the line: Kopia's client given so long after the SIGINT (kopia_stop), then TERM
+UB_TGT_TIDY_ROOM="${UB_TGT_TIDY_ROOM:-1073741824}"         #   below the line: Kopia's retention and maintenance begun only with so much free (target_full_tidy)
+UB_TGT_TIDY_FLOOR="${UB_TGT_TIDY_FLOOR:-268435456}"        #   ... and a maintenance on a USB disk ended when less is free (target_maint_run)
 UB_TGT_ABSENT_EVERY="${UB_TGT_ABSENT_EVERY:-604800}"       # a disk not plugged in: said at once, then every 7 days
 UB_TGT_EXPECTED_RUNS="${UB_TGT_EXPECTED_RUNS:-60}"
-declare -gA TGT_DISK=()         # <id>|<key> -> this run's facts of a USB target's disk (dev, device, opened, lazy, yanked)
+declare -gA TGT_DISK=()         # <id>|<key> -> this run's facts of a USB target's disk (dev, device, opened, lazy, yanked; 2.99.7: full - below the line in an upload, full_open - below it when opened, df_off - no more looks before a source)
 TGT_LEFT=""                     # what this run left behind on a target's disk (pid:start ...), see target_left
 TGT_LOST=""                     # target_unmount: the sync said that something could not be written
 TGT_SYNCED=""                   # target_unmount: the sync ended without an error - without one nothing is «may be unplugged»
@@ -7791,16 +7804,17 @@ target_kopia_end() {
         sleep 1
     done
 }
-# target_free_low <mount point> -> 0 when the filesystem has less room than the engine wants before it writes there
-# (UB_TGT_MIN_FREE_PCT of its size - at most UB_TGT_MIN_FREE_CAP_GB: a big disk is not «full» with hundreds of GB
-# left -, or [general] min_free_gb); TGT_FREE_GB = what is free
-TGT_FREE_GB=0; TGT_DF=""
-# target_df <mount point> -> "<size> <free>" in bytes, with a limit; empty when it can't be had
+# target_free_low <mount point> [limit in s] -> 0 when the filesystem has less room than the engine wants before it writes
+# there (UB_TGT_MIN_FREE_PCT of its size - at most UB_TGT_MIN_FREE_CAP_GB: a big disk is not «full» with hundreds of GB
+# left -, or [general] min_free_gb); TGT_FREE_GB = what is free, TGT_KEEP = the line (bytes). 2.99.7, Kopia mode: asked
+# before the step, before each source and while Kopia uploads (target_room_look) - the same line each time
+TGT_FREE_GB=0; TGT_DF=""; TGT_KEEP=0
+# target_df <mount point> [limit in s: UB_TGT_MOUNT_TIMEOUT] -> "<size> <free>" in bytes; empty when it can't be had
 target_df() {
     local out rc
     TGT_DF=""
     out="$(mktemp)" || return 1
-    ub_left_run "$UB_TGT_MOUNT_TIMEOUT" "$out" df -P -B1 -- "$1"; rc=$?
+    ub_left_run "${2:-$UB_TGT_MOUNT_TIMEOUT}" "$out" df -P -B1 -- "$1"; rc=$?
     target_left "$rc"
     (( rc == 0 )) && TGT_DF="$(awk 'NR == 2 { print $2, $4 }' "$out")"
     rm -f "$out"
@@ -7808,23 +7822,122 @@ target_df() {
 }
 target_free_low() {
     local size avail want
-    target_df "$1"; read -r size avail <<<"$TGT_DF"
+    target_df "$1" "${2:-}"; read -r size avail <<<"$TGT_DF"
     is_uint "$size" && is_uint "$avail" && (( size > 0 )) || return 1         # not to be had: never «full»
     TGT_FREE_GB=$(( avail / 1073741824 ))
     want=$(( size / 100 * UB_TGT_MIN_FREE_PCT ))
     (( want > UB_TGT_MIN_FREE_CAP_GB * 1073741824 )) && want=$(( UB_TGT_MIN_FREE_CAP_GB * 1073741824 ))
-    (( avail < want )) && return 0
-    is_uint "${MIN_FREE_GB:-}" && (( avail < MIN_FREE_GB * 1073741824 )) && return 0
+    if is_uint "${MIN_FREE_GB:-}" && (( MIN_FREE_GB * 1073741824 > want )); then want=$(( MIN_FREE_GB * 1073741824 )); fi
+    TGT_KEEP="$want"
+    (( avail < want ))
+}
+# --- (2.99.7) A USB disk in Kopia mode is never filled to the last byte -----------------------------------------------------
+# Benj's rule: «a USB disk may never be filled to 100 %». Kopia's repository needs room of its own after an upload - its
+# index, a checkpoint, its maintenance -, and a disk written down to 92 KB (seen 2026-12-19 on a WD 500 GB, «async write
+# error … can't save pack» from one source on) is a repository nobody can tidy up any more. Up to 2.99.6 the line
+# (target_free_low) was looked at only before the step, and the step ended only after a source had FAILED. Now:
+#  * before each source of the step the same look (backup.sh target_kopia_phase): below the line this source and the ones
+#    after it are not begun - target_full as before;
+#  * while Kopia uploads, kopia_one's wait loop asks target_room_look - every UB_TGT_ROOM_LOOK seconds on the monotonic
+#    clock (/proc/uptime: a step of the wall clock neither hurries nor stops the looks): one df of the mount point
+#    (statfs - XFS answers from its counters in memory, nothing is read from the disk) with a limit of UB_TGT_ROOM_LIMIT
+#    seconds. Below the line: kopia_stop - SIGINT to this target's Kopia process alone (Kopia saves a checkpoint into the
+#    room that is left), its client given UB_TGT_FULL_STOP seconds, then TERM -, the upload failed, the target full, the
+#    rest of the step not begun; target_repo_check then asks whether the repository still reads;
+#  * a df that does not answer in time (a disk that stalls): never «full», and no further look in that upload - a look
+#    every few seconds would only pile up stuck processes (one left behind is remembered: target_left). Before a source
+#    the same: UB_TGT_ROOM_LIMIT seconds, then no more looks before a source in that step (TGT_DISK df_off);
+#  * below the line - before its step too - no upload, but Kopia's retention and its ordinary maintenance
+#    (target_full_tidy): without them a shorter retention never gives room back on a disk that gets no upload.
+TR_AT=""; TR_OFF=""            # the monotonic second of the last look ("": none yet in this upload); TR_OFF: no more looks
+target_room_begin() { TR_AT=""; TR_OFF=""; }
+target_room_look() { # target_room_look <id> -> 0: its disk, mounted by this step (Kopia mode), has less room than the line now
+    local id="$1" up _ now
+    target_usb "$id" && ! target_files "$id" && [[ -n "${TGT_DISK[$id|mounted]:-}" && -z "$TR_OFF" ]] || return 1
+    read -r up _ </proc/uptime; now="${up%.*}"
+    if [[ -n "$TR_AT" ]] && (( now - TR_AT < UB_TGT_ROOM_LOOK )); then return 1; fi
+    TR_AT="$now"
+    target_free_low "$(target_mount_point "$id")" "$UB_TGT_ROOM_LIMIT" && return 0
+    if [[ -z "$TGT_DF" ]]; then
+        TR_OFF=1
+        log_file "  (the room on the disk of '${TGT[$id|name]:-$id}' could not be read (df failed, or gave no answer within $UB_TGT_ROOM_LIMIT s) - not looked at again in this upload)"
+    fi
     return 1
 }
-# target_full_say <id> - the disk is full (before the step: nothing goes there; in it: Kopia's snapshot failed). Kopia's
-# maintenance frees no room quickly and the office never shortens a retention on its own: said, with the ways out
+# target_room_below <id> <bytes> -> 0: its disk (mounted by this step) has less than so much free now - one df, UB_TGT_ROOM_LIMIT
+# seconds at most; not to be had: never «below» (target_maint_run's look while Kopia maintains a USB disk)
+target_room_below() {
+    local size avail
+    target_usb "$1" && [[ -n "${TGT_DISK[$1|mounted]:-}" ]] || return 1
+    target_df "$(target_mount_point "$1")" "$UB_TGT_ROOM_LIMIT"; read -r size avail <<<"$TGT_DF"
+    is_uint "$avail" && is_uint "$size" && (( size > 0 && avail < $2 ))
+}
+# target_full_tidy <id> - (2.99.7, review G2 M3) in its step and context, its disk below the line and its repository read well:
+# Kopia's retention applied to this server's own sources (`snapshot expire --delete <path>...` - the user's retention as the
+# policies have it (below the line before its step, target_policies_align wrote settings.ini's first), never a shorter one;
+# another identity's sources are left alone) and its ordinary maintenance (target_maintenance: owner checked,
+# quick, or full once a day, safety full - never --safety=none). An extra repository has no Kopia server: without this a
+# shorter retention would never give room back on a disk that gets no upload. Kopia deletes what they let go only after its
+# own safety time (seen on 0.23.1: «unused contents that are too recent to delete»), so the room comes back with a later run.
+# What they write themselves, measured on 0.23.1 (a 700 MB disk, six snapshots, logs-kopia-reserve/real-kopia-maint-lab):
+# expire, quick and full maintenance together less than 1 MB. Later, when Kopia rewrites what is left in packs it frees,
+# the new packs are written before the old go - begun only with UB_TGT_TIDY_ROOM (1 GiB) free, and a maintenance on a USB
+# disk is ended below UB_TGT_TIDY_FLOOR (256 MiB, target_maint_run): never a disk filled to the last byte by tidying either
+target_full_tidy() {
+    local id="$1" size avail js
+    local -a paths=()
+    target_df "$(target_mount_point "$id")" "$UB_TGT_ROOM_LIMIT"; read -r size avail <<<"$TGT_DF"
+    if ! is_uint "$avail" || (( avail < UB_TGT_TIDY_ROOM )); then
+        log "  $KOPIA_LABEL: too little room even for Kopia's retention and maintenance ($(human_sp "${avail:-0}") free, they are begun from $(human_sp "$UB_TGT_TIDY_ROOM")) - not tidied in this run"
+        return 0
+    fi
+    log "  $KOPIA_LABEL: its disk is below the line - Kopia's retention and its maintenance run anyway (they give room back; Kopia deletes what they free only after its safety time)"
+    if js="$(kopia_x snapshot list --all --json 2>>"${LOG_FILE:-/dev/null}")"; then
+        mapfile -t paths < <(jq -r --arg u "$KOPIA_USER" --arg h "$KOPIA_HOST" 'if type == "array" then [.[] | select(.source.userName == $u and .source.host == $h) | .source.path] | unique | .[] else empty end' 2>/dev/null <<<"$js")
+    fi
+    if (( ${#paths[@]} )); then
+        if kopia_x snapshot expire --delete "${paths[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1; then log "  $KOPIA_LABEL: its retention applied to ${#paths[@]} source(s)"
+        else log "  $KOPIA_LABEL: Kopia's retention did not run through (see $LOG_FILE) - the next run tries again"; fi
+    fi
+    target_maintenance "$id"
+}
+# target_repo_check <id> - (2.99.7) in its step and context, after its disk was found full: does its repository still read?
+# Asked of Kopia itself and only reading - `repository status` and `snapshot list --all`, judged by their exit codes and
+# the list's shape (a JSON array), never by a word of their output. One that fails: the error target_repo_unread. Kopia
+# not answering (kopia_silent - before, or within these calls): nothing is known of the repository - the warning
+# target_repo_silent, never «could not read». Nothing is repaired here; never --safety=none. 0: it reads
+target_repo_check() {
+    local id="$1" name="${TGT[$1|name]:-$1}" js what=""
+    if ! kopia_silent; then
+        if ! kopia_x repository status --json >/dev/null 2>>"${LOG_FILE:-/dev/null}"; then what="status"
+        elif ! js="$(kopia_x snapshot list --all --json 2>>"${LOG_FILE:-/dev/null}")" || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$js"; then what="list"; fi
+        if [[ -z "$what" ]]; then
+            log "  $KOPIA_LABEL: its repository still reads with the disk at its reserve (status and snapshot list)"
+            return 0
+        fi
+    fi
+    if kopia_silent; then
+        warn_code target_repo_silent "$KOPIA_LABEL: the USB disk '$name' reached its reserve, and Kopia did not answer - whether its repository there still reads was not checked in this run. Check that the Kopia container runs and answers" \
+            id="$id" name="$name"
+        return 1
+    fi
+    err_code target_repo_unread "$KOPIA_LABEL: after the USB disk '$name' reached its reserve, Kopia could not read its repository (kopia $([[ "$what" == status ]] && echo "repository status" || echo "snapshot list") failed, see $LOG_FILE) - what is on it may not come back until Kopia reads it again. Check it with Kopia, and make room on the disk: a bigger disk, or a shorter retention in Kopia" \
+        id="$id" name="$name"
+    return 1
+}
+# target_full_say <id> - the disk reached the line (before the step or a source, while Kopia uploads, or Kopia's snapshot failed
+# for want of room): said once, with the reserve and why it stays free (2.99.7, review G2 M2: «full» with up to 50 GB free
+# said nothing of it) and the ways out. {free}: whole GB free (rounded down), {keep}: the reserve in whole GB (rounded up -
+# so always more than {free}). The office never shortens a retention; one shortened in Kopia is applied by the following
+# backups, and Kopia's maintenance gives the room back (target_full_tidy)
 target_full_say() {
-    local id="$1" name="${TGT[$1|name]:-$1}"
+    local id="$1" name="${TGT[$1|name]:-$1}" keep
     [[ -n "${TGT_DISK[$id|full_said]:-}" ]] && return 0
     TGT_DISK[$id|full_said]=1
-    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free) - nothing more goes there. What is on it stays readable (Mr. Restori). A bigger disk, or a shorter retention in Kopia (the office never shortens it on its own)" \
-        id="$id" name="$name" free="$TGT_FREE_GB"
+    (( TGT_KEEP > 0 )) || target_free_low "$(target_mount_point "$id")" "$UB_TGT_ROOM_LIMIT"
+    keep=$(( (TGT_KEEP + 1073741823) / 1073741824 ))
+    warn_code target_full "The USB disk '$name' has reached the reserve the office keeps free on it ($TGT_FREE_GB GB free, the reserve is $keep GB) - nothing more goes there for now. The reserve stays free so that Kopia always has room for its own work on the repository (its index, its maintenance); what is on it stays readable (Mr. Restori). A bigger disk, or a shorter retention in Kopia (the office never shortens it on its own): the following backups apply it, and Kopia's maintenance gives the room back" \
+        id="$id" name="$name" free="$TGT_FREE_GB" keep="$keep"
 }
 
 # target_storage_open <id> / target_storage_close <id> - the storage made ready for its step and let go after it (a real
@@ -7901,8 +8014,10 @@ target_storage_open() {
         TGT_OK[$id]="wrong_disk"; err_code target_wrong_disk "Target '$name': what the disk has under the name of this server's folder (${TGT[$id|folder]}) is no folder, or could not be made or read - nothing is written there" id="$id" name="$name"; return 1
     fi
     # an unencrypted disk: its own step prunes first and looks at the room then
+    # 2.99.7 (review G2 M3): below it the step still opens - the repository guard follows (target_begin), then no upload but
+    # Kopia's retention and maintenance (backup.sh target_kopia_phase, target_full_tidy)
     if ! target_files "$id" && target_free_low "$mp"; then
-        TGT_OK[$id]="full"; target_full_say "$id"; return 1
+        TGT_DISK[$id|full_open]=1; target_full_say "$id"
     fi
     return 0
 }
@@ -7970,6 +8085,7 @@ target_storage_close() {
         target_disk_note "$id" present=yes "mounted=$mounted" "safe=$safe" "seen=$now" "${more[@]}"
     fi
     TGT_DISK[$id|opened]=""; TGT_DISK[$id|mounted]=""; TGT_DISK[$id|refused]=""; TGT_DISK[$id|last_ok]=""; TGT_DISK[$id|yanked]=""; TGT_DISK[$id|lost]=""; TGT_DISK[$id|whole]=""; TGT_DISK[$id|oldest]=""
+    TGT_DISK[$id|full]=""; TGT_DISK[$id|full_open]=""; TGT_DISK[$id|df_off]=""
     return 0
 }
 # target_twins_say <id> - two disks with its UUID are plugged in: neither is touched, said once a run
@@ -8415,6 +8531,7 @@ target_maint_run() {
     TGT_MAINT_ARG="${KOPIA_CFG_ARGS[*]} maintenance run"; TGT_MAINT_CT="$KOPIA_CONTAINER"
     UB_KOPIA_TIMEOUT="$lim" kopia_x "${args[@]}" >>"${LOG_FILE:-/dev/null}" 2>&1 &
     TGT_MAINT_PID=$!
+    local id="${KOPIA_TGT:-main}" floor=""
     while :; do
         declare -F array_stop_check >/dev/null && array_stop_check "Kopia was maintaining the repository of an extra target"
         sleep "${UB_ARRAY_LOOK:-5}" 9>&- 8>&- &
@@ -8425,9 +8542,16 @@ target_maint_run() {
             wait "$w" 2>/dev/null
             kill -0 "$TGT_MAINT_PID" 2>/dev/null || { wait "$TGT_MAINT_PID"; rc=$?; break; }
         fi
+        # 2.99.7: a USB disk in Kopia mode is never filled to the last byte by its maintenance either (Kopia writes new packs
+        # before it lets the old ones go) - below UB_TGT_TIDY_FLOOR it is ended (safety full: the next one goes on)
+        if [[ "$id" != "main" ]] && ! target_files "$id" && target_room_below "$id" "$UB_TGT_TIDY_FLOOR"; then
+            floor=1; log "  $KOPIA_LABEL: its disk has less than $(human_sp "$UB_TGT_TIDY_FLOOR") left - the maintenance is ended"
+            target_maint_stop; rc=1; break
+        fi
     done
     kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
     TGT_MAINT_PID=""
+    [[ -z "$floor" ]] || rc=1
     return "$rc"
 }
 # target_maint_stop - a maintenance going on when the run ends early: its process inside the container (by its config
