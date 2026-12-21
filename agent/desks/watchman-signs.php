@@ -170,7 +170,7 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
     $mine = is_array($st['signs'] ?? null) ? $st['signs'] : [];
     $usb ??= fn (string $dev): bool => watchmanSignUsb($dev, $disks);
     $ports ??= fn (string $dev): array => watchmanSignUsbPorts($dev);
-    // the USB ports' resets: this round's and the last round's newest (an error early in a round may follow one of those)
+    // the USB ports' resets: this round's and the last round's newest (an error early in a round, or a held one, may follow one of those)
     $resets = array_values(array_filter(array_merge((array) ($mine['usb'] ?? []), $resets), fn ($r) => is_array($r) && is_string($r['port'] ?? null)
         && is_int($r['time'] ?? null) && (($r['host'] ?? null) === null || is_string($r['host']))));
     $wakes = [];        // read errors at a USB disk's first sector: decided after the loop (watchmanSignWakes())
@@ -265,7 +265,7 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
             $added[] = 'hw_io';
         }
     }
-    $recent = array_slice(array_values(array_filter($resets, fn ($r) => $r['time'] > $now - WATCH_SIGN_RESET && $r['time'] <= $now + 300)), -WATCH_SIGN_WAKE_HELD);
+    $recent = array_slice(array_values(array_filter($resets, fn ($r) => $r['time'] > $now - WATCH_SIGN_RESET - WATCH_SIGN_WAKE && $r['time'] <= $now + 300)), -WATCH_SIGN_WAKE_HELD);     // a held error's too
     $st['signs'] = ['crash' => $crash, 'evidence' => $evidence] + ($held ? ['held' => $held] : []) + ($recent ? ['usb' => $recent] : []);
     return $added;
 }
@@ -276,7 +276,9 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
  * online within WATCH_SIGN_WAKE s after it (this server's lines only). No «online» line yet while the window reaches past
  * what was read (now): held for the next round (at most WATCH_SIGN_WAKE_HELD; more: errors). Held ones in exactly their shape only.
  * A reset: no «online», but the kernel reset, disconnected or newly found one of the disk's USB ports ($ports) at most
- * WATCH_SIGN_RESET s before the error ($resets: [port, time, host], this server's lines only) — decided at once.
+ * WATCH_SIGN_RESET s before the error ($resets: [port, time, host], this server's lines only) — decided only once the
+ * error's WATCH_SIGN_WAKE s are read (held like the others till then: a second error of the disk in the next round's lines
+ * makes both errors, as in one round).
  *
  * @return list<array{0: array{dev: string, disk: ?string, t: int, line: string}, 1: string}>
  */
@@ -311,8 +313,8 @@ function watchmanSignWakes(array $signs, array $wakes, array $held, array $onlin
         $how = match (true) {
             $near > 1, !$isUsb                                          => 'error',      // an internal disk's: at once, never held
             $up                                                         => 'wake',
-            $reset                                                      => 'reset',
             $w['t'] + WATCH_SIGN_WAKE >= $now && $kept < WATCH_SIGN_WAKE_HELD => 'held',
+            $reset && $w['t'] + WATCH_SIGN_WAKE < $now                  => 'reset',      // only once its window is read: a second error in it is none
             default                                                     => 'error',
         };
         $kept += $how === 'held' ? 1 : 0;
