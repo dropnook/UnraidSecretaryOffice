@@ -1192,7 +1192,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   hw_hot), agent/lib/logsigns.php + watchman-signs.php (H: host_oom, host_crash, host_flood, hw_io; a USB disk waking up —
   one READ error at sector 0, emhttpd's «online» for it within `WATCH_SIGN_WAKE` s, nothing else of it near — is a plain line
   done by himself, `by` usb_wake, its own key: `watchmanSignWakes()`; from the `WATCH_SIGN_WAKE_DAY`-th wake of a day
-  told as hw_io; only a USB disk's error waits a round for its «online»), watchman-boot.php (F
+  told as hw_io; only a USB disk's error waits a round for its «online»; the same one error at most `WATCH_SIGN_RESET` s
+  after the kernel reset, lost or found the disk's own USB port or a hub above it — `watchmanSignUsbPorts()` from
+  /sys/block — is `by` usb_reset, same key and count), watchman-boot.php (F
   flash_boot, ld_preload) and watchnet.php (G net_gateway, net_dns), watchman-vuln.php (A vuln_known, tips unraid_newer (2026-11-28: Unraid's own update check, /tmp/unraidcheck/result.json — releases.unraid.net is never fetched, its site terms forbid automated access),
   software_eol; off until switched on; «maybe» is never an entry since 2026-11-23 — the page's list `vuln.unsure`, a CVE
   record's ADP ranges read when its CNA named none; then NVD's CPE ranges (CVE API 2.0, no key, only the unsure CVEs, 40 a

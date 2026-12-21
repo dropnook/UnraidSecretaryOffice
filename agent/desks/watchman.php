@@ -1839,7 +1839,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $added = array_merge($added, watchmanSignsCompare($book, $st, (array) ($read['signs'] ?? []), $signHost, $signDisks, $now,
                 $set['host']['crashes'], watchmanTargetExpected($paths['engine'] ?? null, $now), (array) ($read['online'] ?? []),
                 fn (string $dev): bool => watchmanSignUsb($dev, array_merge(array_values($signDisks), isset($paths['devs_ini']) && is_file((string) $paths['devs_ini'])
-                    ? array_values(readCfg((string) $paths['devs_ini'], true)) : []), $paths['sys_block'] ?? null)));
+                    ? array_values(readCfg((string) $paths['devs_ini'], true)) : []), $paths['sys_block'] ?? null),
+                (array) ($read['usb'] ?? []), fn (string $dev): array => watchmanSignUsbPorts($dev, $paths['sys_block'] ?? null)));
         }
         // too warm for hours: the minutes over per sensor; taken over anew, only counted
         $added = array_merge($added, watchmanHotCompare($book, $st, $hotLook, $hotSet, $now, $fresh));
@@ -2195,13 +2196,13 @@ function watchmanSyslogFull(array $paths): ?array
  * learning: from now on. At most WATCH_READ_MAX / WATCH_LEARN_MAX of a file
  * (its newest part); only whole lines — an unfinished one waits.
  *
- * @return array{0: list<array>, 1: ?array, 2: array{read: int, skipped: int, rotated: bool, signs: list<array>, signs_more: int, online: list<array>}}  events, new
- *         position, what was read (with the signs in the log: logsignsMatch() + time, host; emhttpd's «online» lines)
+ * @return array{0: list<array>, 1: ?array, 2: array{read: int, skipped: int, rotated: bool, signs: list<array>, signs_more: int, online: list<array>, usb: list<array>}}  events, new
+ *         position, what was read (with the signs in the log: logsignsMatch() + time, host; emhttpd's «online» lines, the USB ports' resets)
  */
 function watchmanReadLogins(string $syslog, ?array $pos, bool $learn, array $known, int $now): array
 {
     $events = [];
-    $info = ['read' => 0, 'skipped' => 0, 'rotated' => false, 'signs' => [], 'signs_more' => 0, 'online' => []];
+    $info = ['read' => 0, 'skipped' => 0, 'rotated' => false, 'signs' => [], 'signs_more' => 0, 'online' => [], 'usb' => []];
     clearstatcache();
     $st = @stat($syslog);
     if (!$st) {
@@ -2278,6 +2279,10 @@ function watchmanReadFile(string $path, int $from, int $max, array $known, int $
         // emhttpd saw a disk online (a USB disk waking up after a read error at its first sector: watchmanSignWakes())
         if (str_contains($line, 'emhttpd: online: ') && count($info['online']) < WATCH_SIGN_MAX && preg_match(WATCH_SIGN_ONLINE, rtrim($line, "\r\n"), $m)) {
             $info['online'][] = ['dev' => $m['dev'], 'time' => watchmanLineTime($line, $now), 'host' => logsignsHost($line)];
+        }
+        // the kernel reset, lost or found a USB port (a read error at a USB disk's first sector right after it: watchmanSignWakes())
+        if (str_contains($line, ' kernel: usb ') && count($info['usb']) < WATCH_SIGN_MAX && preg_match(WATCH_SIGN_USB_EVENT, rtrim($line, "\r\n"), $m)) {
+            $info['usb'][] = ['port' => $m['port'], 'time' => watchmanLineTime($line, $now), 'host' => logsignsHost($line)];
         }
     }
     fclose($h);

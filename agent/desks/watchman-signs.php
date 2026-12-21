@@ -74,6 +74,12 @@ function watchmanSignBump(array &$book, string $kind, string $key, int $time, in
  * the device within the window, another sector, a write, another error kind, a disk not on USB, or no «online» line: an
  * ordinary hw_io; so is the WATCH_SIGN_WAKE_DAY-th wake of a disk in a day and every one after it. An error of a USB disk
  * near the end of what a round read waits for the next round's lines (state.json signs.held); another disk's never waits.
+ *
+ * The same after a USB reset (2026-12-21, nostromo: «usb 2-1.4: reset SuperSpeed USB device number 6 using xhci_hcd», the
+ * same second «I/O error, dev sdy, sector 0 op 0x0:(READ)», no «online» of sdy, SMART clean): the one read error at the
+ * first sector comes at most WATCH_SIGN_RESET s after the kernel reset, disconnected or newly found the disk's own USB
+ * port or a hub above it (the ports from its place in /sys/block: watchmanSignUsbPorts()) — `by` usb_reset, the same key
+ * and the same count as a wake. A port he can't read from /sys/block: no reset known, as before.
  */
 const WATCH_SIGN_WAKE      = 30;
 const WATCH_SIGN_WAKE_HELD = 20;        // errors waiting for the next round's lines at most
@@ -82,6 +88,10 @@ const WATCH_SIGN_WAKE_DAY  = 5;         // a disk waking like this that often in
 // the syslog's time and host (as LOGSIGNS_KERNEL for the kernel), the id one word, the device in brackets after it
 const WATCH_SIGN_ONLINE = '/^(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[0-9:.+-]{8,40}) \S{1,253} emhttpd: online: \S{1,200} \((?<dev>[a-z][a-z0-9]{1,15})\)(?: [^\x00-\x1f]{0,400})?$/D';
 // the read at a disk's first sector, as the block layer words it (block/blk-mq.c; older kernels: «blk_update_request: » before it)
+// the USB core's own words for a port (drivers/usb/core/hub.c): «usb 2-1.4: reset SuperSpeed USB device number 6 using
+// xhci_hcd», «usb 2-1.3: USB disconnect, device number 8», «usb 2-1: new high-speed USB device number 3 using xhci_hcd»
+const WATCH_SIGN_RESET = 60;
+const WATCH_SIGN_USB_EVENT = '/^(?:[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[0-9:.+-]{8,40}) \S{1,253} kernel: usb (?<port>\d{1,3}-\d{1,3}(?:\.\d{1,3}){0,7}): (?:(?:reset|new) [A-Za-z0-9 -]{1,40} USB device number \d{1,5} using [a-z0-9_-]{1,32}|USB disconnect, device number \d{1,5})$/D';
 const WATCH_SIGN_WAKE_LINE = '/(?:^|\s)I\/O error, dev [a-z][a-z0-9]{1,15}, sector 0 op 0x0:\(READ\)/';
 
 /**
@@ -100,6 +110,21 @@ function watchmanSignUsb(string $dev, array $disks, ?string $sysBlock = '/sys/bl
     }
     $real = $sysBlock === null ? false : @realpath("$sysBlock/$dev");
     return is_string($real) && (bool) preg_match('#/usb\d+/#', $real);
+}
+
+/**
+ * The USB ports a disk hangs on, as the kernel names them in its lines: its own and every hub's above it, read from its
+ * place in /sys/block («…/usb2/2-1/2-1.4/2-1.4:1.0/host109/…/block/sdy» → 2-1, 2-1.4). Nothing for a disk not on USB.
+ *
+ * @return list<string>
+ */
+function watchmanSignUsbPorts(string $dev, ?string $sysBlock = '/sys/block'): array
+{
+    $real = $sysBlock === null || !preg_match('/^[a-z][a-z0-9]{1,15}$/D', $dev) ? false : @realpath("$sysBlock/$dev");
+    if (!is_string($real) || !preg_match('#/usb\d+/#', $real)) {
+        return [];
+    }
+    return array_values(array_filter(explode('/', $real), fn ($part) => (bool) preg_match('/^\d{1,3}-\d{1,3}(?:\.\d{1,3}){0,7}$/D', $part)));
 }
 
 /** How long after a backup target's disk was pulled its last read and write errors may still come (s) */
@@ -140,10 +165,14 @@ function watchmanTargetExpected(?string $engineDir, int $now): array
  * @return list<string>  the kinds booked new
  */
 function watchmanSignsCompare(array &$book, array &$st, array $signs, string $host, array $disks, int $now, int $crashes = WATCH_SIGN_CRASHES, array $expected = [],
-                              array $online = [], ?callable $usb = null): array
+                              array $online = [], ?callable $usb = null, array $resets = [], ?callable $ports = null): array
 {
     $mine = is_array($st['signs'] ?? null) ? $st['signs'] : [];
     $usb ??= fn (string $dev): bool => watchmanSignUsb($dev, $disks);
+    $ports ??= fn (string $dev): array => watchmanSignUsbPorts($dev);
+    // the USB ports' resets: this round's and the last round's newest (an error early in a round may follow one of those)
+    $resets = array_values(array_filter(array_merge((array) ($mine['usb'] ?? []), $resets), fn ($r) => is_array($r) && is_string($r['port'] ?? null)
+        && is_int($r['time'] ?? null) && (($r['host'] ?? null) === null || is_string($r['host']))));
     $wakes = [];        // read errors at a USB disk's first sector: decided after the loop (watchmanSignWakes())
     $crash = [];
     foreach ((array) ($mine['crash'] ?? []) as $prog => $times) {
@@ -212,17 +241,21 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
         }
     }
     $held = [];
-    foreach (watchmanSignWakes($signs, $wakes, (array) ($mine['held'] ?? []), $online, $host, $disks, $now, $usb) as [$w, $how]) {
+    foreach (watchmanSignWakes($signs, $wakes, (array) ($mine['held'] ?? []), $online, $host, $disks, $now, $usb, $resets, $ports) as [$w, $how]) {
         $day = date('Y-m-d', $w['t']);
         $p = ['dev' => $w['dev'], 'disk' => $w['disk']];
         if ($how === 'held') {
             $held[] = $w;
-        } elseif ($how === 'wake') {
-            if (watchmanSignBump($book, 'hw_io', "hw_io:{$w['dev']}:$day:wake", $w['t'], 1, $p + ['wake' => true], $w['line'])) {
-                $book[array_key_last($book)]['noted'] = $now;           // a plain line, done by himself: nothing to tell
-                $book[array_key_last($book)]['by'] = 'usb_wake';
+        } elseif ($how === 'wake' || $how === 'reset') {
+            $key = "hw_io:{$w['dev']}:$day:wake";
+            $new = watchmanSignBump($book, 'hw_io', $key, $w['t'], 1, $p + ['wake' => true] + ($how === 'reset' ? ['reset' => true] : []), $w['line']);
+            foreach ($book as $i => $e) {
+                if (($e['key'] ?? '') === $key) {
+                    $book[$i]['noted'] = $new ? $now : ($e['noted'] ?? $now);       // a plain line, done by himself: nothing to tell
+                    $book[$i]['by'] = $how === 'reset' ? 'usb_reset' : 'usb_wake';     // the words of the newest one
+                }
             }
-            $woke = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === "hw_io:{$w['dev']}:$day:wake"))[0]['count'] ?? 0;
+            $woke = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === $key))[0]['count'] ?? 0;
             $real = "hw_io:{$w['dev']}:$day";
             $first = !in_array($real, array_column($book, 'key'), true);
             if ($woke >= WATCH_SIGN_WAKE_DAY && watchmanSignBump($book, 'hw_io', $real, $w['t'], $first ? (int) $woke : 1, $p, $w['line'])) {
@@ -232,19 +265,22 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
             $added[] = 'hw_io';
         }
     }
-    $st['signs'] = ['crash' => $crash, 'evidence' => $evidence] + ($held ? ['held' => $held] : []);
+    $recent = array_slice(array_values(array_filter($resets, fn ($r) => $r['time'] > $now - WATCH_SIGN_RESET && $r['time'] <= $now + 300)), -WATCH_SIGN_WAKE_HELD);
+    $st['signs'] = ['crash' => $crash, 'evidence' => $evidence] + ($held ? ['held' => $held] : []) + ($recent ? ['usb' => $recent] : []);
     return $added;
 }
 
 /**
  * The read errors at a disk's first sector ($wakes, this round's; $held, the last round's still waiting) decided: [error,
- * 'wake'|'error'|'held'] each. A wake: a USB disk, the device's only hw_io sign within WATCH_SIGN_WAKE s, and emhttpd saw it
+ * 'wake'|'reset'|'error'|'held'] each. A wake: a USB disk, the device's only hw_io sign within WATCH_SIGN_WAKE s, and emhttpd saw it
  * online within WATCH_SIGN_WAKE s after it (this server's lines only). No «online» line yet while the window reaches past
  * what was read (now): held for the next round (at most WATCH_SIGN_WAKE_HELD; more: errors). Held ones in exactly their shape only.
+ * A reset: no «online», but the kernel reset, disconnected or newly found one of the disk's USB ports ($ports) at most
+ * WATCH_SIGN_RESET s before the error ($resets: [port, time, host], this server's lines only) — decided at once.
  *
  * @return list<array{0: array{dev: string, disk: ?string, t: int, line: string}, 1: string}>
  */
-function watchmanSignWakes(array $signs, array $wakes, array $held, array $online, string $host, array $disks, int $now, callable $usb): array
+function watchmanSignWakes(array $signs, array $wakes, array $held, array $online, string $host, array $disks, int $now, callable $usb, array $resets = [], ?callable $ports = null): array
 {
     $ours = fn ($h): bool => $host === '' || !is_string($h) || $h === $host || str_starts_with($h, "$host.");
     $all = [];
@@ -268,9 +304,14 @@ function watchmanSignWakes(array $signs, array $wakes, array $held, array $onlin
         $near = count(array_filter($errors, fn ($e) => $e[0] === $w['dev'] && abs($e[1] - $w['t']) <= WATCH_SIGN_WAKE));
         $up = (bool) array_filter($online, fn ($o) => is_array($o) && ($o['dev'] ?? null) === $w['dev'] && $ours($o['host'] ?? null)
             && is_int($o['time'] ?? null) && $o['time'] >= $w['t'] && $o['time'] <= $w['t'] + WATCH_SIGN_WAKE);
+        $isUsb = $usb($w['dev']);
+        $on = $isUsb && $ports !== null && $near === 1 && !$up ? $ports($w['dev']) : [];
+        $reset = $on !== [] && array_filter($resets, fn ($r) => is_array($r) && in_array($r['port'] ?? null, $on, true) && $ours($r['host'] ?? null)
+            && is_int($r['time'] ?? null) && $r['time'] <= $w['t'] && $r['time'] >= $w['t'] - WATCH_SIGN_RESET) !== [];
         $how = match (true) {
-            $near > 1, !$usb($w['dev'])                                 => 'error',      // an internal disk's: at once, never held
+            $near > 1, !$isUsb                                          => 'error',      // an internal disk's: at once, never held
             $up                                                         => 'wake',
+            $reset                                                      => 'reset',
             $w['t'] + WATCH_SIGN_WAKE >= $now && $kept < WATCH_SIGN_WAKE_HELD => 'held',
             default                                                     => 'error',
         };
@@ -292,11 +333,12 @@ function watchmanSignText(array $e): array
     };
 }
 
-/** Its words' shape: the connection table full (entry.host_flood_table), a USB disk waking up (entry.hw_io_wake) */
+/** Its words' shape: the connection table full (entry.host_flood_table), a USB disk waking up (entry.hw_io_wake) or reset (entry.hw_io_reset) */
 function watchmanSignVariant(array $e): ?string
 {
     return match (true) {
         ($e['kind'] ?? '') === 'host_flood' && array_key_exists('port', (array) ($e['p'] ?? [])) && $e['p']['port'] === null => 'host_flood_table',
+        ($e['kind'] ?? '') === 'hw_io' && ($e['p']['wake'] ?? null) === true && ($e['p']['reset'] ?? null) === true          => 'hw_io_reset',
         ($e['kind'] ?? '') === 'hw_io' && ($e['p']['wake'] ?? null) === true                                                 => 'hw_io_wake',
         default => null,
     };
