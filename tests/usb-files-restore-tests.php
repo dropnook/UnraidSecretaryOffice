@@ -2207,7 +2207,7 @@ function testUsbFilesStartFixedIp(): void
         @mkdir("$tmp/templates", 0755, true);
         @mkdir("$tmp/projects/here-stack", 0755, true);
         $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['pool_here' => fn (string $p): bool => false, 'shares_ini' => ['appdata' => []], 'templates' => "$tmp/templates",
-            'compose_here' => true, 'compose_cli' => false, 'compose_root' => "$tmp/projects"]);
+            'compose_here' => true, 'compose_cli' => false, 'compose_root' => "$tmp/projects", 'docker_nets' => ['proxynet' => 'bridge', 'lan-mv' => 'macvlan', 'br0' => 'ipvlan']]);
         $tpl = fn (string $net, string $ip): string => '<?xml version="1.0"?><Container version="2"><Name>CKW-Webseite</Name><Repository>x/web</Repository>'
             . "<Network>$net</Network><MyIP>$ip</MyIP><Shell>sh</Shell>"
             . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/appdata/ckw</Config></Container>';
@@ -2259,8 +2259,38 @@ function testUsbFilesStartFixedIp(): void
                         $fixed($app([], ['compose.yaml' => $yaml], '', 'compose', 'here-stack'))]);
         same('usb files start fixed ip: rsFixedIps - a list item\'s network, quotes, a template\'s escaped name',
             [[['name' => 'app', 'ip' => '10.1.2.3', 'net' => 'lan']], [['name' => 'A&B', 'ip' => '192.168.1.5', 'net' => 'eth0']]],
-            [rsFixedIps("services:\n  app:\n    networks:\n      lan:\n        - ipv4_address: '10.1.2.3'\n", 'compose', 'x'),
+            [rsFixedIps("services:\n  app:\n    networks:\n      lan:\n        - ipv4_address: '10.1.2.3'\nnetworks:\n  lan:\n    external: true\n    name: lan-mv\n", 'compose', 'x'),
              rsFixedIps('<Container><Name>A&amp;B</Name><Network>eth0</Network><MyIP> 192.168.1.5 </MyIP></Container>', 'template', 'x')]);
+
+        // review: only a network on the LAN - never one of Docker's own (pihole/unbound's dns_net, a proxy bridge), never a ${VAR}
+        $svcNet = fn (string $net, string $ip, string $decl): string => "services:\n  pihole:\n    image: x/pihole\n    networks:\n      $net:\n        ipv4_address: $ip\n"
+            . "  unbound:\n    image: x/unbound\n    networks:\n      $net:\n        ipv4_address: 172.30.0.3\nnetworks:\n  $net:\n$decl";
+        $tplNet = fn (string $net, string $ip): string => "<Container version=\"2\"><Name>px</Name><Network>$net</Network><MyIP>$ip</MyIP></Container>";
+        same('usb files start fixed ip: none on a network of Docker\'s own - a stack\'s own bridge (driver bridge, none, external bridge, not declared), a template on a bridge network here, '
+            . 'one Docker here doesn\'t know, Docker off; none for a ${VAR} or a word as address',
+            [[], [], [], [], [], [], [], [], []],
+            [rsFixedIps($svcNet('dns_net', '172.30.0.2', "    driver: bridge\n    ipam:\n      config:\n        - subnet: 172.30.0.0/24\n"), 'compose', 'x'),
+             rsFixedIps($svcNet('dns_net', '172.30.0.2', "    ipam:\n      config:\n        - subnet: 172.30.0.0/24\n"), 'compose', 'x'),
+             rsFixedIps($svcNet('proxynet', '172.18.0.5', "    external: true\n"), 'compose', 'x'),
+             rsFixedIps("services:\n  web:\n    networks:\n      br0:\n        ipv4_address: 192.168.7.9\n", 'compose', 'x'),
+             rsFixedIps($tplNet('proxynet', '172.18.0.5'), 'template', 'x'),
+             rsFixedIps($tplNet('oldlan', '192.168.7.5'), 'template', 'x'),
+             (function () use ($tplNet): array {
+                 $GLOBALS['rs']['docker_nets'] = null;          // Docker off: nothing known of its networks
+                 $r = rsFixedIps($tplNet('lan-mv', '192.168.7.5'), 'template', 'x');
+                 $GLOBALS['rs']['docker_nets'] = ['proxynet' => 'bridge', 'lan-mv' => 'macvlan', 'br0' => 'ipvlan'];
+                 return $r;
+             })(),
+             rsFixedIps($svcNet('br0', '${WEB_IP}', "    external: true\n"), 'compose', 'x') === [['name' => 'unbound', 'ip' => '172.30.0.3', 'net' => 'br0']] ? [] : ['${VAR} taken'],
+             rsFixedIps($tplNet('br0', 'auto'), 'template', 'x')]);
+        same('usb files start fixed ip: … said on the LAN - a stack\'s macvlan or ipvlan network, an external br0 (each service), one-line flow style; a template on br0 or on a macvlan network here',
+            [['pihole', 'unbound'], ['pihole', 'unbound'], ['pihole', 'unbound'], [['name' => 'web', 'ip' => '192.168.1.5', 'net' => 'br0']], ['192.168.7.5'], ['192.168.7.5, fd00::5']],
+            [array_column(rsFixedIps($svcNet('lan', '192.168.7.2', "    driver: macvlan\n    driver_opts:\n      parent: br0\n"), 'compose', 'x'), 'name'),
+             array_column(rsFixedIps($svcNet('lan', '192.168.7.2', "    driver: ipvlan\n"), 'compose', 'x'), 'name'),
+             array_column(rsFixedIps($svcNet('br0', '192.168.7.2', "    external: true\n"), 'compose', 'x'), 'name'),
+             rsFixedIps("services:\n  web:\n    networks:\n      br0: { ipv4_address: 192.168.1.5 }\nnetworks:\n  br0:\n    external: true\n", 'compose', 'x'),
+             array_column(rsFixedIps($tplNet('lan-mv', '192.168.7.5'), 'template', 'x'), 'ip'),
+             array_column(rsFixedIps($tplNet('br0', '192.168.7.5 fd00::5'), 'template', 'x'), 'ip')]);
 
         // «Restore…» of a package's template: another server's (a new server) - said; this server's own - not; the same file here - not
         @mkdir("$tmp/place/apps/web", 0700, true);
