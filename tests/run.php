@@ -32363,6 +32363,193 @@ function testWatchmanUsbWake(): void
 }
 
 /**
+ * A USB disk reset by the kernel is no failing disk either (2026-12-21; nostromo 20:13: «usb 2-1.4: reset SuperSpeed USB
+ * device number 6 using xhci_hcd», the same second «I/O error, dev sdy, sector 0 op 0x0:(READ)», «online» only of another
+ * disk, SMART clean — told as «read or write errors»): one read error at sector 0 of a USB disk at most WATCH_SIGN_RESET s
+ * after the kernel reset, lost or found its own port or a hub above it — a plain line done by himself (`by` usb_reset),
+ * never told. Another sector, two errors, a write, a disk not on USB, a neighbour's port, a reset too old or after the
+ * error, another host's line, a port he can't read: told as ever.
+ */
+function testWatchmanUsbReset(): void
+{
+    $tmp = hardeningTmp('watch-usbreset');
+    $now = strtotime('2026-12-21 20:15:00');
+    $t = strtotime('2026-12-21 20:13:33');
+    $line = fn (int $t, string $msg, string $host = 'Nostromo') => date('M ', $t) . str_pad(date('j', $t), 2, ' ', STR_PAD_LEFT) . date(' H:i:s', $t) . " $host $msg\n";
+    $err = fn (int $t, string $dev = 'sdy', int $sector = 0, string $op = '0x0:(READ)') => $line($t, "kernel: I/O error, dev $dev, sector $sector op $op flags 0x80700 phys_seg 4 prio class 2");
+    $reset = fn (int $t, string $port = '2-1.4', string $host = 'Nostromo') => $line($t, "kernel: usb $port: reset SuperSpeed USB device number 6 using xhci_hcd", $host);
+    // nostromo's own lines (2026-12-21), word for word
+    $real = <<<'LOG'
+        Dec 21 20:13:00 Nostromo kernel: usb 2-1.3: USB disconnect, device number 8
+        Dec 21 20:13:33 Nostromo kernel: usb 2-1.4: reset SuperSpeed USB device number 6 using xhci_hcd
+        Dec 21 20:13:33 Nostromo kernel: sd 109:0:0:0: [sdy] tag#0 UNKNOWN(0x2003) Result: hostbyte=0x03 driverbyte=DRIVER_OK cmd_age=30s
+        Dec 21 20:13:33 Nostromo kernel: sd 109:0:0:0: [sdy] tag#0 CDB: opcode=0x88 88 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00
+        Dec 21 20:13:33 Nostromo kernel: I/O error, dev sdy, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
+        Dec 21 20:13:33 Nostromo emhttpd: offline: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdz) 512 5860533164
+        Dec 21 20:13:34 Nostromo emhttpd: online: WDC_WD5000BMVV-11GNWS0_WD-WXH1A7066063 (sdt) 512 976717824 => data partition: sdt1 type: gpt start: 2048 size: 976715776 code: 0xee (5)
+        Dec 21 20:13:34 Nostromo emhttpd: read SMART /dev/sdt
+
+        LOG;
+
+    // read with the logins: the USB core's lines for a port, their times
+    $log = "$tmp/syslog";
+    file_put_contents($log, '');
+    [, $pos] = watchmanReadLogins($log, null, false, [], $now);
+    file_put_contents($log, $real, FILE_APPEND);
+    [, , $info] = watchmanReadLogins($log, $pos, false, [], $now);
+    same('usb reset read: nostromo\'s own lines — one hw_io sign (sdy), «online» only of sdt, the two ports\' lines with their times',
+        [[['hw_io', 'sdy']], [['dev' => 'sdt', 'time' => $t + 1, 'host' => 'nostromo']],
+         [['port' => '2-1.3', 'time' => $t - 33, 'host' => 'nostromo'], ['port' => '2-1.4', 'time' => $t, 'host' => 'nostromo']]],
+        [array_map(fn ($s) => [$s['kind'], $s['thing']], $info['signs']), $info['online'], $info['usb']]);
+    same('usb reset read: reset, disconnect and new device in the kernel\'s words; a root hub\'s, another program\'s, a product line, a tail after it — none',
+        [1, 1, 1, 1, 0, 0, 0, 0],
+        array_map(fn ($l) => preg_match(WATCH_SIGN_USB_EVENT, $l), ['Dec 21 20:13:33 Nostromo kernel: usb 2-1.4: reset SuperSpeed USB device number 6 using xhci_hcd',
+         'Dec 21 20:13:00 Nostromo kernel: usb 2-1.3: USB disconnect, device number 8', 'Dec 21 20:13:00 Nostromo kernel: usb 2-1: new SuperSpeed Plus Gen 2x1 USB device number 3 using xhci_hcd',
+         '2026-12-21T20:13:00+01:00 Nostromo kernel: usb 1-4: new high-speed USB device number 12 using xhci_hcd', 'Dec 21 20:13:00 Nostromo kernel: usb usb2: reset SuperSpeed USB device number 1 using xhci_hcd',
+         'Dec 21 20:13:33 Nostromo root: kernel: usb 2-1.4: reset SuperSpeed USB device number 6 using xhci_hcd', 'Dec 21 20:13:33 Nostromo kernel: usb 2-1.4: Product: External USB 3.0',
+         "Dec 21 20:13:00 Nostromo kernel: usb 2-1.3: USB disconnect, device number 8\x1b[0m"]));
+
+    // the ports a disk hangs on: its own and the hubs above it, from /sys/block
+    $usbAt = "$tmp/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1.4/2-1.4:1.0/host109/target109:0:0/109:0:0:0/block/sdy";
+    $ataAt = "$tmp/devices/pci0000:00/0000:00:1f.2/ata1/host0/target0:0:0/0:0:0:0/block/sdb";
+    @mkdir($usbAt, 0700, true);
+    @mkdir($ataAt, 0700, true);
+    @mkdir("$tmp/block", 0700, true);
+    symlink($usbAt, "$tmp/block/sdy");
+    symlink($ataAt, "$tmp/block/sdb");
+    same('usb ports: a disk behind a hub — the hub\'s and its own; an ATA disk, an unknown one, no /sys/block, a path as a name — none',
+        [['2-1', '2-1.4'], [], [], [], []],
+        [watchmanSignUsbPorts('sdy', "$tmp/block"), watchmanSignUsbPorts('sdb', "$tmp/block"), watchmanSignUsbPorts('sdq', "$tmp/block"),
+         watchmanSignUsbPorts('sdy', null), watchmanSignUsbPorts('../block/sdy', "$tmp/block")]);
+
+    // decided: the cases
+    $read = function (string $text) use ($now): array {
+        $out = ['signs' => [], 'online' => [], 'usb' => []];
+        foreach (explode("\n", trim($text)) as $l) {
+            $m = logsignsMatch($l);
+            if ($m !== null) {
+                $out['signs'][] = $m + ['time' => watchmanLineTime($l, $now), 'host' => logsignsHost($l)];
+            } elseif (preg_match(WATCH_SIGN_ONLINE, $l, $o)) {
+                $out['online'][] = ['dev' => $o['dev'], 'time' => watchmanLineTime($l, $now), 'host' => logsignsHost($l)];
+            } elseif (preg_match(WATCH_SIGN_USB_EVENT, $l, $o)) {
+                $out['usb'][] = ['port' => $o['port'], 'time' => watchmanLineTime($l, $now), 'host' => logsignsHost($l)];
+            }
+        }
+        return $out;
+    };
+    $usbDevs = ['sdy' => ['2-1', '2-1.4']];
+    $case = function (string $text, int $at = 0, ?array &$st = null, ?array &$book = null) use ($read, $now, &$usbDevs): array {
+        $book ??= [];
+        $st ??= [];
+        $s = $read($text);
+        $added = watchmanSignsCompare($book, $st, $s['signs'], 'nostromo', [], $at ?: $now, WATCH_SIGN_CRASHES, [], $s['online'],
+            fn (string $d): bool => isset($usbDevs[$d]), $s['usb'], fn (string $d): array => $usbDevs[$d] ?? []);
+        return [$added, array_map(fn ($e) => [$e['key'], !empty($e['noted']), $e['by'] ?? null, watchmanImportant($e) && watchmanOpen($e)], $book)];
+    };
+    $day = date('Y-m-d', $t);
+    $hint = [[], [["hw_io:sdy:$day:wake", true, 'usb_reset', false]]];
+    $told = [['hw_io'], [["hw_io:sdy:$day", false, null, true]]];
+    same('usb reset: nostromo\'s own lines — a plain line done by himself, nothing to tell, not important', $hint, $case($real));
+    same('usb reset: the hub above it reset 40 s before; the disk\'s port lost, then found again — the same',
+        [$hint, $hint], [$case($reset($t - 40, '2-1') . $err($t)),
+         $case($line($t - 9, 'kernel: usb 2-1.4: USB disconnect, device number 6') . $line($t - 8, 'kernel: usb 2-1.4: new SuperSpeed USB device number 9 using xhci_hcd') . $err($t))]);
+    same('usb reset: exactly WATCH_SIGN_RESET s before — still; one second more — told', [$hint, $told],
+        [$case($reset($t - WATCH_SIGN_RESET) . $err($t)), $case($reset($t - WATCH_SIGN_RESET - 1) . $err($t))]);
+    same('usb reset: only a neighbour\'s port, a reset after the error, another host\'s line, no reset at all — told', array_fill(0, 4, $told),
+        [$case($line($t - 33, 'kernel: usb 2-1.3: USB disconnect, device number 8') . $err($t)), $case($err($t) . $reset($t + 1)), $case($reset($t, '2-1.4', 'Othernas') . $err($t)), $case($err($t))]);
+    same('usb reset: another sector — told', $told, $case($reset($t) . $err($t, 'sdy', 2048)));
+    same('usb reset: two read errors at sector 0 — told', $told, $case($reset($t) . $err($t) . $err($t + 2)));
+    same('usb reset: a write at sector 0 — told', $told, $case($reset($t) . $err($t, 'sdy', 0, '0x1:(WRITE)')));
+    same('usb reset: a second error elsewhere on the disk within the window — told', $told, $case($reset($t) . $err($t) . $err($t + 20, 'sdy', 64)));
+    $usbDevs = [];
+    same('usb reset: the same lines for a disk not on USB (SATA) — told', $told, $case($real));
+    $usbDevs = ['sdy' => []];
+    same('usb reset: a USB disk whose port he can\'t read — told (no reset known to be its own)', $told, $case($real));
+    $usbDevs = ['sdy' => ['2-1', '2-1.4']];
+    same('usb reset: «online» for the disk too — the wake\'s words win', [[], [["hw_io:sdy:$day:wake", true, 'usb_wake', false]]],
+        $case($reset($t) . $err($t) . $line($t + 5, 'emhttpd: online: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdy) 512 5860533164')));
+
+    // the reset at the end of one round's lines, the error at the start of the next
+    $st = [];
+    $book = [];
+    $first = $case($reset($now - 5), $now, $st, $book);
+    same('usb reset kept: a reset 5 s before the round ends — nothing booked, kept for the next round', [[[], []], [['port' => '2-1.4', 'time' => $now - 5, 'host' => 'nostromo']]],
+        [$first, $st['signs']['usb'] ?? null]);
+    $next = $case($err($now + 10), $now + 300, $st, $book);
+    same('usb reset kept: the next round reads the error 15 s after it — done by himself; the old reset is let go',
+        [[[], [['hw_io:sdy:' . date('Y-m-d', $now) . ':wake', true, 'usb_reset', false]]], false], [$next, isset($st['signs']['usb'])]);
+    $st = ['signs' => ['usb' => [['port' => '2-1.4', 'time' => 'x'], 'junk', ['port' => 7, 'time' => $now - 5]]]];
+    $book = [];
+    same('usb reset kept: entries not in their shape count for nothing', ['hw_io'], $case($err($now - 2), $now + 300, $st, $book)[0]);
+
+    // again and again the same day: counted with the wakes, told from the WATCH_SIGN_WAKE_DAY-th on
+    $st = [];
+    $book = [];
+    $tellings = [];
+    for ($i = 0; $i < WATCH_SIGN_WAKE_DAY; $i++) {
+        $at = $t - 6 * 3600 + 1800 * $i;
+        $tellings[] = $case($reset($at) . $err($at), $at + 300, $st, $book)[0];
+    }
+    $byKey = array_column($book, null, 'key');
+    same('usb reset: WATCH_SIGN_WAKE_DAY times in a day — the last one told as read errors', [array_merge(array_fill(0, WATCH_SIGN_WAKE_DAY - 1, []), [['hw_io']]), WATCH_SIGN_WAKE_DAY, true],
+        [$tellings, $byKey["hw_io:sdy:$day"]['count'] ?? null, watchmanImportant($byKey["hw_io:sdy:$day"] ?? []) && watchmanOpen($byKey["hw_io:sdy:$day"] ?? [])]);
+
+    // words
+    $book = [];
+    $st = [];
+    $case($real, 0, $st, $book);
+    same('usb reset: words — the entry\'s own', ['entry.hw_io_reset', 'sdy: one read error at its first sector right after a USB reset — looks like waking up or reconnecting, not like damage — 1× that day'],
+        [watchmanEntryKey($book[0]), officeNotifyText('watchman', 'entry.hw_io_reset', watchmanText($book[0], 'en') + ['n' => 1], 'en')]);
+    $langs = [];
+    foreach (['de', 'en', 'es', 'fr', 'it'] as $l) {
+        $j = readJson(OFFICE_DIR . "/public/desks/watchman/lang/$l.json");
+        $langs[$l] = [str_contains((string) ($j['entry.hw_io_reset'] ?? ''), '{disk}') && str_contains((string) ($j['entry.hw_io_reset'] ?? ''), '{n}'),
+                      str_contains((string) ($j['noted.usb_reset'] ?? ''), '{when}'), str_contains(($j['entry.hw_io_reset'] ?? '') . ($j['noted.usb_reset'] ?? ''), 'ß')];
+    }
+    same('usb reset: both texts in all five languages, with their places; no ß', array_fill_keys(['de', 'en', 'es', 'fr', 'it'], [true, true, false]), $langs);
+    $src = (string) file_get_contents(OFFICE_DIR . '/public/desks/watchman/desk.js');
+    check('usb reset: the page knows who noted it (NOTED_BY usb_reset)', (bool) preg_match("/const NOTED_BY = \\[[^\\]]*'usb_reset'/", $src));
+
+    // a whole round over nostromo's lines: done by himself, no notification; the SATA disk's error beside it told
+    $data = "$tmp/data";
+    $src = "$tmp/src";
+    foreach (['plugins', 'extra', 'ssh'] as $d) {
+        @mkdir("$src/$d", 0700, true);
+    }
+    $paths = ['syslog' => "$src/syslog", 'plugins' => "$src/plugins", 'go' => "$src/go", 'extra' => "$src/extra", 'passwd' => "$src/passwd",
+              'shadow' => "$src/shadow", 'ssh' => "$src/ssh", 'etc_passwd' => "$src/passwd", 'host_name' => 'Nostromo', 'disks_ini' => "$tmp/disks.ini",
+              'devs_ini' => "$tmp/devs.ini", 'sys_block' => "$tmp/block"];
+    file_put_contents("$tmp/disks.ini", "[\"disk1\"]\nname=\"disk1\"\ndevice=\"sdb\"\ntransport=\"ata\"\n");
+    file_put_contents("$tmp/devs.ini", '');
+    file_put_contents($paths['syslog'], $line($t - 3600, 'kernel: usb 2-1: new SuperSpeed USB device number 3 using xhci_hcd'));
+    file_put_contents($paths['go'], "#!/bin/bash\n");
+    file_put_contents($paths['passwd'], "root:x:0:0::/root:/bin/bash\n");
+    file_put_contents($paths['shadow'], "root:*:20000:0:99999:7:::\n");
+    $notified = "$tmp/notified";
+    file_put_contents("$tmp/notify", "#!/bin/bash\nfor a in \"\$@\"; do printf '%s\\x1f' \"\$a\"; done >> " . escapeshellarg($notified) . "\necho >> " . escapeshellarg($notified) . "\n");
+    chmod("$tmp/notify", 0755);
+    $envBefore = getenv('OFFICE_NOTIFY_BIN');
+    putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
+    $docker = fn () => [];
+    watchmanRound($paths, $data, 1000, $t - 300, $docker, true, "$tmp/acks.json");
+    file_put_contents($paths['syslog'], $real, FILE_APPEND);
+    watchmanRound($paths, $data, 1000, $now, $docker, true, "$tmp/acks.json");
+    $io = array_column(array_values(array_filter(watchmanLoad($data)['book'], fn ($e) => $e['kind'] === 'hw_io')), null, 'key');
+    $calls = array_values(array_filter(explode("\n", (string) @file_get_contents($notified))));
+    same('usb reset round: nostromo\'s lines — one entry, done by himself, not told, no notification',
+        [["hw_io:sdy:$day:wake"], true, 'usb_reset', false, 0],
+        [array_keys($io), !empty($io["hw_io:sdy:$day:wake"]['noted']), $io["hw_io:sdy:$day:wake"]['by'] ?? null, !empty($io["hw_io:sdy:$day:wake"]['told']), count($calls)]);
+    file_put_contents($paths['syslog'], $reset($now + 100) . $err($now + 100, 'sdb'), FILE_APPEND);
+    watchmanRound($paths, $data, 1000, $now + 300, $docker, true, "$tmp/acks.json");
+    $io = array_column(array_values(array_filter(watchmanLoad($data)['book'], fn ($e) => $e['kind'] === 'hw_io')), null, 'key');
+    $calls = array_values(array_filter(explode("\n", (string) @file_get_contents($notified))));
+    putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
+    same('usb reset round: the SATA disk\'s read error at sector 0 after the same reset — told, one notification naming disk1',
+        [true, 1, true], [!empty($io["hw_io:sdb:$day"]['told']), count($calls), str_contains($calls[0] ?? '', 'disk1 (sdb)')]);
+    hardeningRm($tmp);
+}
+
+/**
  * 1.96 step 7 — his history: lines he (or an exception) noted leave the book after a quiet week, or earlier while the book is
  * over its bound, into data/watchman/journal/YYYY-MM.jsonl; a person's answers and open lines stay; a full month is counted;
  * 13 months kept; never through a link; the page reads a month a hundred lines at a time.
@@ -88859,7 +89046,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanUsbReset', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk', 'testLetGoOnlyHere',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testBackupPartnerTotal', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],

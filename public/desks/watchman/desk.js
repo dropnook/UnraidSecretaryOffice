@@ -1853,7 +1853,7 @@ function quietBook() {
  */
 const journal = { open: false, data: null, loading: false };
 const NOTED_BY = ['teamlead', 'baseline', 'auto', 'office', 'office_partner', 'office_drill', 'office_cron', 'schedule', 'array', 'unraid', 'plugin', 'back',
-  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake'];
+  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake', 'usb_reset'];
 function journalBox() {
   const j = state.journal || {};
   if (!j.has && !Number(j.cut)) return null;
