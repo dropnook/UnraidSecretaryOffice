@@ -32482,6 +32482,29 @@ function testWatchmanUsbReset(): void
     $book = [];
     same('usb reset kept: entries not in their shape count for nothing', ['hw_io'], $case($err($now - 2), $now + 300, $st, $book)[0]);
 
+    // the error at the end of a round's lines waits till its WATCH_SIGN_WAKE s are read (review 2026-12-21: a second error
+    // read in the next round must count as in one round)
+    $st = [];
+    $book = [];
+    $first = $case($reset($now - 3) . $err($now - 2), $now, $st, $book);
+    same('usb reset held: reset and error 2 s before the round ends — nothing booked, the error held, the reset kept', [[[], []], 1, 1],
+        [$first, count($st['signs']['held'] ?? []), count($st['signs']['usb'] ?? [])]);
+    $next = $case($err($now + 6), $now + 300, $st, $book);
+    same('usb reset held: a second read error at sector 0 8 s later, read in the next round — told, both counted, as in one round',
+        [[['hw_io'], [['hw_io:sdy:' . date('Y-m-d', $now), false, null, true]]], 2, false], [$next, $book[0]['count'] ?? null, isset($st['signs']['held'])]);
+    same('usb reset held: the same four lines in one round — the same', [$next[0], $next[1]], $case($reset($now - 3) . $err($now - 2) . $err($now + 6), $now + 300));
+    $st = [];
+    $book = [];
+    $case($reset($now - 3) . $err($now - 2), $now, $st, $book);
+    same('usb reset held: nothing more of the disk in the next round — done by himself, at the error\'s time',
+        [[[], [['hw_io:sdy:' . date('Y-m-d', $now) . ':wake', true, 'usb_reset', false]]], $now - 2, false], [$case('', $now + 300, $st, $book), $book[0]['time'] ?? null, isset($st['signs']['held'])]);
+    $st = [];
+    $book = [];
+    $case($reset($now - 50, '2-1'), $now - 40, $st, $book);
+    $mid = $case($err($now - 2), $now, $st, $book);
+    same('usb reset held: the hub\'s reset read a round before the held error — still kept for it, then done by himself',
+        [[[], []], [[], [['hw_io:sdy:' . date('Y-m-d', $now) . ':wake', true, 'usb_reset', false]]]], [$mid, $case('', $now + 300, $st, $book)]);
+
     // again and again the same day: counted with the wakes, told from the WATCH_SIGN_WAKE_DAY-th on
     $st = [];
     $book = [];
