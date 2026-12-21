@@ -1979,6 +1979,8 @@
   "note.usb_start_template_there": "A template of that name is here already ({names}) — it stays as it is; the copy's waits in the package.",
   "note.usb_start_no_manager": "Stack {name}: there is no Compose Manager here — its fitted files wait in the package. Once it is installed: «Create the stack now» under «Restored».",
   "note.usb_start_stack_there": "Stack {name}: a project of that name is here — it stays as it is; the copy's files wait in the package.",
+  "note.start_fixed_ip": "{name} keeps its fixed address {ip} in the network {net}. If the old server {server} still runs, change it before the start — or the address is on the network twice.",
+  "note.start_fixed_ip_unnamed": "{name} keeps its fixed address {ip} in the network {net}. If the old server still runs, change it before the start — or the address is on the network twice.",
   "after.usb_start_package": "The package lies in {path}. Remove that folder once the app or VM runs as it should.",
   "after.usb_start_vm": "VM {name} is defined, not started: look at it under ⟦VMs⟧, then start it.",
   "after.usb_start_vm_by_hand": "VM {name}: its disks are in place, its configuration lies in {path} — set the VM up under ⟦VMs⟧ yourself.",

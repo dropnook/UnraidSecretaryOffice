@@ -1907,7 +1907,10 @@ function rsfPlanStart(array $r, string $stamp): array
     }
     // 3./4. what it is set up from
     $start = ['do' => 'files_start', 'kind' => $kind, 'name' => $name, 'to' => $folder, 'libvirt' => rspLibvirt(), 'templates' => rspTemplates()];
-    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states, $ctx) : rsfStartAppPlan($plan, $start, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx);
+    // the server the disk's backups come from, when it is known here (another server's disk, connected for restore)
+    $server = $k['ro'] ? (string) (rsfConnections()[$k['tid']]['server_name'] ?? '') : '';
+    $kind === 'vm' ? rsfStartVmPlan($plan, $start, $read, $rec, $parts, $user, $states, $ctx)
+        : rsfStartAppPlan($plan, $start, $read, array_map(fn ($d) => '/mnt/user' . substr($d, strlen($user)), $dests), $ctx, $server);
     $steps[] = $start;
     $plan['steps'] = $steps;
     $plan['target']['one'] = ['kind' => $kind, 'name' => $name, 'to' => $dests[0] ?? $folder];
@@ -2159,14 +2162,14 @@ function rsfIsoHere(string $path, array $ctx): ?bool
  *
  * @param list<string> $dests where its folders go, as /mnt/user/<share>/… (what a template or compose file names)
  */
-function rsfStartAppPlan(array &$plan, array &$start, array $read, array $dests, array $ctx): void
+function rsfStartAppPlan(array &$plan, array &$start, array $read, array $dests, array $ctx, string $server = ''): void
 {
     $pk = $read['package'];
     $name = (string) $plan['target']['name'];
     [$poolHere, $shareHere, $onPool] = rsfHere($ctx['shares_ini'] ?? null, $ctx['mnt'] ?? null);
     $pathHere = fn (string $x): bool => file_exists($x) || (bool) array_filter($dests, fn ($d) => under($x, $d) || $x === $d);
     $tpl = rspTemplates();
-    $mapped = $missing = $there = [];
+    $mapped = $missing = $there = $fixed = $fixedStack = [];
     foreach ($pk['templates'] as $f => $text) {
         [, $mp, $ms] = rsfFitText((string) $text, $poolHere, $shareHere, $onPool);
         clearstatcache(true, "$tpl/$f");
@@ -2176,9 +2179,14 @@ function rsfStartAppPlan(array &$plan, array &$start, array $read, array $dests,
         array_push($missing, ...$ms);
         if ($here) {
             $there[] = (string) $f;
+        } else {
+            array_push($fixed, ...rsFixedIps((string) $text, 'template', $name));       // the one put in place: its fixed address said
         }
     }
-    foreach ($pk['compose'] as $text) {
+    foreach ($pk['compose'] as $f => $text) {
+        if (preg_match('/\.ya?ml$/', (string) $f)) {
+            array_push($fixedStack, ...rsFixedIps((string) $text, 'compose', $name));
+        }
         [$out, $mp, $ms] = rsfFitPool((string) $text, $poolHere, $shareHere, $onPool);
         [, $mp2, $ms2] = rspFitCompose($out, $poolHere, $shareHere, $pathHere);
         array_push($mapped, ...array_map(fn ($x) => "{$x[0]} → {$x[1]}", [...$mp, ...$mp2]));
@@ -2204,8 +2212,11 @@ function rsfStartAppPlan(array &$plan, array &$start, array $read, array $dests,
             $plan['notes'][] = ['key' => 'note.usb_start_no_manager', 'params' => ['name' => $project], 'warn' => true];
         } elseif (file_exists("$root/$project") || is_link("$root/$project")) {
             $plan['notes'][] = ['key' => 'note.usb_start_stack_there', 'params' => ['name' => $project], 'warn' => true];
+            $fixedStack = [];           // the project here stays: nothing of the copy's comes into use
         }
+        array_push($fixed, ...$fixedStack);
     }
+    array_push($plan['notes'], ...rsFixedIpNotes($fixed, $server));
     if ($pk['dumps']) {
         $start['dumps_spare'] = $pk['spare'];
         $plan['after'][] = ['key' => $start['dumps_spare'] ? 'after.usb_start_dumps_spare' : 'after.usb_start_dumps', 'params' => ['n' => count($pk['dumps']), 'names' => rsNamesSome($pk['dumps'])]];
