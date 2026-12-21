@@ -2192,6 +2192,95 @@ function testUsbFilesStartIso(): void
 }
 
 /**
+ * 2026-12-21 (an app set up from a USB disk on another server: its template with <Network>br0</Network> and <MyIP>, put in place
+ * unchanged, not a word): a fixed address in what is put in place - a template's MyIP on a network of its own, a compose file's
+ * ipv4_address/ipv6_address - is said in the plan as a warning (the old server named when known), the file never changed.
+ * None for a template without one, on bridge, one that stays (a template or project of that name here), or this server's own
+ * package in «Restore…»; another server's package there (a new server) says it too.
+ */
+function testUsbFilesStartFixedIp(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-uffixip-' . getmypid();
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $saved = $GLOBALS['rs'];
+    try {
+        @mkdir("$tmp/templates", 0755, true);
+        @mkdir("$tmp/projects/here-stack", 0755, true);
+        $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['pool_here' => fn (string $p): bool => false, 'shares_ini' => ['appdata' => []], 'templates' => "$tmp/templates",
+            'compose_here' => true, 'compose_cli' => false, 'compose_root' => "$tmp/projects"]);
+        $tpl = fn (string $net, string $ip): string => '<?xml version="1.0"?><Container version="2"><Name>CKW-Webseite</Name><Repository>x/web</Repository>'
+            . "<Network>$net</Network><MyIP>$ip</MyIP><Shell>sh</Shell>"
+            . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/appdata/ckw</Config></Container>';
+        $fixed = fn (array $p): array => array_values(array_filter($p['notes'], fn ($n) => str_starts_with($n['key'], 'note.start_fixed_ip')));
+        $app = function (array $templates, array $compose = [], string $server = '', string $type = 'template', string $project = 'web') use ($tmp): array {
+            $plan = ['notes' => [], 'blockers' => [], 'after' => [], 'options' => ['templates' => []], 'target' => ['name' => 'web']];
+            $start = ['do' => 'files_start', 'kind' => 'app', 'name' => 'web', 'to' => "$tmp/restore/web", 'templates' => "$tmp/templates"];
+            $read = ['package' => ['manifest' => ['interface' => 1, 'kind' => 'app', 'name' => 'web', 'type' => $type, 'compose' => ['project' => $project, 'manager_dir' => $project]],
+                'templates' => $templates, 'compose' => $compose, 'dumps' => [], 'spare' => false]];
+            rsfStartAppPlan($plan, $start, $read, [], [], $server);
+            return $plan;
+        };
+
+        // a template from the old server: br0 and its address - said, the server named when known; its file as it came
+        $p = $app(['my-CKW-Webseite.xml' => $tpl('br0', '192.168.7.63')], [], 'Tower-alt');
+        same('usb files start fixed ip: a template with br0 and MyIP - one warning in the plan, with its name, address, network and the old server; nothing blocks',
+            [[['key' => 'note.start_fixed_ip', 'params' => ['name' => 'CKW-Webseite', 'ip' => '192.168.7.63', 'net' => 'br0', 'server' => 'Tower-alt'], 'warn' => true]], []],
+            [$fixed($p), $p['blockers']], json_encode($p['notes']));
+        $p = $app(['my-CKW-Webseite.xml' => $tpl('br0.7', '192.168.7.63')]);
+        same('usb files start fixed ip: … the old server not known (this server\'s own disk), a VLAN network: the same warning without a name', [['note.start_fixed_ip_unnamed', 'br0.7', false]],
+            array_map(fn ($n) => [$n['key'], $n['params']['net'], isset($n['params']['server'])], $fixed($p)));
+        $p = $app(['my-CKW-Webseite.xml' => $tpl('bond0', '192.168.7.63')], [], hostname());
+        same('usb files start fixed ip: … a server called as this one is not told apart by its name: unnamed', ['note.start_fixed_ip_unnamed'], array_column($fixed($p), 'key'));
+        [$fit] = rsfFitText($tpl('br0', '192.168.7.63'), fn (string $x): bool => false, fn (string $x): bool => true);
+        check('usb files start fixed ip: … the template as the job fits it keeps its network and address (never changed)',
+            str_contains($fit, '<Network>br0</Network>') && str_contains($fit, '<MyIP>192.168.7.63</MyIP>'), $fit);
+
+        // no warning: no address, bridge, host, an empty MyIP, a template of that name here (it stays)
+        $none = [];
+        foreach ([['br0', ''], ['bridge', '172.17.0.9'], ['host', '192.168.7.63'], ['container:db', '192.168.7.63']] as [$net, $ip]) {
+            $none[] = $fixed($app(['my-web.xml' => $tpl($net, $ip)]));
+        }
+        $none[] = $fixed($app(['my-plain.xml' => '<?xml version="1.0"?><Container version="2"><Name>plain</Name><Repository>x/plain</Repository><Network>bridge</Network></Container>']));
+        file_put_contents("$tmp/templates/my-there.xml", 'kept');
+        $p = $app(['my-there.xml' => $tpl('br0', '192.168.7.63')]);
+        $none[] = $fixed($p);
+        same('usb files start fixed ip: no warning - no address on br0, bridge, host, another container\'s network, a template without one, one that stays here (that one said)',
+            [[], [], [], [], [], [], true], [...$none, in_array('note.usb_start_template_there', array_column($p['notes'], 'key'), true)]);
+
+        // a compose stack: ipv4_address/ipv6_address under a network - per service; none in a .env, none without; a project here stays
+        $yaml = "services:\n  web:\n    image: x/web\n    networks:\n      br0:\n        ipv4_address: \"192.168.7.64\"   # the old one\n        ipv6_address: fd00::64\n"
+            . "  db:\n    image: x/db\n    networks:\n      - default\nnetworks:\n  br0:\n    external: true\n    ipam:\n      config:\n        - subnet: 192.168.7.0/24\n";
+        $p = $app([], ['compose.yaml' => $yaml, '.env' => "ipv4_address: 10.0.0.1\n"], 'Tower-alt', 'compose', 'ckw');
+        same('usb files start fixed ip: a stack - each fixed address of a service with its network, the old server named; a .env and a subnet are none',
+            [['web', '192.168.7.64', 'br0', 'Tower-alt'], ['web', 'fd00::64', 'br0', 'Tower-alt']],
+            array_map(fn ($n) => [$n['params']['name'], $n['params']['ip'], $n['params']['net'], $n['params']['server']], $fixed($p)), json_encode($p['notes']));
+        same('usb files start fixed ip: … a stack without a fixed address - none; a project of that name here (it stays) - none',
+            [[], []], [$fixed($app([], ['compose.yaml' => "services:\n  web:\n    image: x/web\n    ports:\n      - 8080:80\n"], '', 'compose', 'ckw')),
+                        $fixed($app([], ['compose.yaml' => $yaml], '', 'compose', 'here-stack'))]);
+        same('usb files start fixed ip: rsFixedIps - a list item\'s network, quotes, a template\'s escaped name',
+            [[['name' => 'app', 'ip' => '10.1.2.3', 'net' => 'lan']], [['name' => 'A&B', 'ip' => '192.168.1.5', 'net' => 'eth0']]],
+            [rsFixedIps("services:\n  app:\n    networks:\n      lan:\n        - ipv4_address: '10.1.2.3'\n", 'compose', 'x'),
+             rsFixedIps('<Container><Name>A&amp;B</Name><Network>eth0</Network><MyIP> 192.168.1.5 </MyIP></Container>', 'template', 'x')]);
+
+        // «Restore…» of a package's template: another server's (a new server) - said; this server's own - not; the same file here - not
+        @mkdir("$tmp/place/apps/web", 0700, true);
+        file_put_contents("$tmp/place/apps/web/my-CKW-Webseite.xml", $tpl('br0', '192.168.7.63'));
+        $pkg = ['path' => "$tmp/place/apps/web", 'compose' => null, 'containers' => [['name' => 'CKW-Webseite', 'template' => 'my-CKW-Webseite.xml']]];
+        $items = [['from' => "$tmp/place/apps/web/my-CKW-Webseite.xml", 'to' => "$tmp/templates/my-CKW-Webseite.xml", 'what' => 'template', 'now' => 'missing']];
+        $cfg = fn (?string $other, array $items): array => $fixed(rsPlanConfigFor(['id' => 'web', 'name' => 'web'], $pkg, null, $items, '20261221-120000', "$tmp/flash", other: $other));
+        same('usb files start fixed ip: «Restore…» of another server\'s package - the warning, named or not; this server\'s own - none; nothing to put (the same) - none',
+            [['note.start_fixed_ip'], ['note.start_fixed_ip_unnamed'], [], []],
+            [array_column($cfg('Tower-alt', $items), 'key'), array_column($cfg('', $items), 'key'), $cfg(null, $items), $cfg('Tower-alt', [['now' => 'same'] + $items[0]])]);
+        same('usb files start fixed ip: the words in all five languages, with name, address, network (and the server)', [true, true],
+            array_map(fn ($k) => !array_filter(['de', 'en', 'es', 'fr', 'it'], fn ($l) => !str_contains((string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$l.json"), true)[$k] ?? ''), '{ip}')),
+                ['note.start_fixed_ip', 'note.start_fixed_ip_unnamed']));
+    } finally {
+        $GLOBALS['rs'] = $saved;
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}
+
+/**
  * Review W1: this server's own USB target in Kopia mode whose marker names another server (a new USB stick here) - «Take over as this
  * server's»: only with the tick, only its marker written anew (this server's id, its repository id and its date kept), nothing else on
  * the disk, targets.ini as it was; both desks know it at once. Refused for a disk whose marker is this server's, for an unknown target.

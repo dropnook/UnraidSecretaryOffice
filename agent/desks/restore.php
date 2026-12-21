@@ -4429,6 +4429,70 @@ function rsConfigItems(array $pkg, string $composeRoot, string $templates): arra
 }
 
 /**
+ * The fixed addresses an app's file carries (2026-12-21, an app set up from a USB disk: its template from the old server with
+ * <Network>br0</Network> and <MyIP>, put in place unchanged - right on a server that replaces the old one, an address twice on
+ * the LAN while the old one still runs). A template ($kind 'template'): its <MyIP> on a network of its own (anything but
+ * bridge, host, none, container:…); a compose file ('compose'): each ipv4_address/ipv6_address with the network it stands
+ * under and its service. Never changed - only said. [{name, ip, net}]
+ *
+ * @return list<array{name: string, ip: string, net: string}>
+ */
+function rsFixedIps(string $text, string $kind, string $name): array
+{
+    $clean = fn (string $x): string => trim((string) preg_replace('/\s+/', ' ', html_entity_decode($x, ENT_QUOTES | ENT_XML1)), " \t\"'");
+    $ok = fn (string $x, int $max): bool => $x !== '' && strlen($x) <= $max && !preg_match('/[\x00-\x1f\x7f<>]/', $x);
+    if ($kind === 'template') {
+        $tag = fn (string $t): string => preg_match("#<$t>([^<]*)</$t>#", $text, $m) ? $clean($m[1]) : '';
+        [$ip, $net] = [$tag('MyIP'), $tag('Network')];
+        $own = $tag('Name');
+        if (!$ok($ip, 200) || !$ok($net, 64) || in_array(strtolower($net), ['bridge', 'host', 'none'], true) || str_starts_with(strtolower($net), 'container:')) {
+            return [];
+        }
+        return [['name' => $ok($own, 128) ? $own : $name, 'ip' => $ip, 'net' => $net]];
+    }
+    // compose: a line scan by indentation (no YAML reader here) - the keys above each address: services → <service> → networks → <net>
+    $out = [];
+    $keys = [];          // indent => key, the way down to the line
+    foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
+        if (!preg_match('/^(\s*)(-\s+)?(["\']?)([A-Za-z0-9_.-]+)\3\s*:\s*(.*?)\s*$/', preg_replace('/\s+#.*$/', '', $line) ?? '', $m)) {
+            continue;
+        }
+        $at = strlen($m[1]) + strlen($m[2]);
+        $keys = array_filter($keys, fn ($k) => $k < $at, ARRAY_FILTER_USE_KEY);
+        $keys[$at] = $m[4];
+        if (!in_array($m[4], ['ipv4_address', 'ipv6_address'], true)) {
+            continue;
+        }
+        ksort($keys);
+        $path = array_values($keys);
+        $ip = $clean($m[5]);
+        $net = $path[count($path) - 2] ?? '';
+        $svc = ($i = array_search('services', $path, true)) !== false ? (string) ($path[$i + 1] ?? '') : '';
+        if ($ok($ip, 200) && $ok($net, 64) && $net !== 'networks') {
+            $out[] = ['name' => $ok($svc, 128) && $svc !== $net ? $svc : $name, 'ip' => $ip, 'net' => $net];
+        }
+    }
+    return $out;
+}
+
+/**
+ * The plan's warning for each fixed address (rsFixedIps()): it stays as it is; the old server - named when known, $server '' not
+ * known - must not still run with it. One line per address, in the warnings' style
+ *
+ * @param list<array{name: string, ip: string, net: string}> $found
+ */
+function rsFixedIpNotes(array $found, string $server): array
+{
+    $server = $server === hostname() ? '' : $server;       // a server called as this one: the old one is not told apart by its name
+    $out = [];
+    foreach (array_unique($found, SORT_REGULAR) as $f) {
+        $out[] = $server !== '' ? ['key' => 'note.start_fixed_ip', 'params' => $f + ['server' => $server], 'warn' => true]
+            : ['key' => 'note.start_fixed_ip_unnamed', 'params' => $f, 'warn' => true];
+    }
+    return $out;
+}
+
+/**
  * Step 3 — templates and compose files back into place: only what is missing or differs; what is there
  * goes aside first (on the flash into RS_FLASH_ASIDE/<time>/, elsewhere next to it as
  * <file>.restored-aside-<time>). He never starts or recreates a container — the preview says what to click.
@@ -4438,14 +4502,19 @@ function rsPlanConfig(array $r, string $stamp): array
     [, $ctx, $place, $app, $pkg, $version] = rsPlanApp($r);
     $ctx['old_bases'] = ($place['from'] ?? '') === 'packages';
     $missing = array_column(array_filter(array_merge(...rsAppFolders($app, $ctx)), fn ($f) => !$f['exists'] && !$f['asleep']), 'path');
-    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp, missing: $missing);
+    // another server's packages (a new server: pulled from a partner, fetched from a backup target, or put here by hand): the
+    // server they come from, named when the place says it
+    $other = $ctx['old_bases'] || isset($place['target']) || isset($place['partner']) ? (string) ($place['target']['server'] ?? '') : null;
+    return rsPlanConfigFor($app, $pkg, $version, rsConfigItems($pkg, rsComposeRoot(), RS_TEMPLATES), $stamp, missing: $missing, other: $other);
 }
 
 /**
  * The plan for the files of a package (rsConfigItems()); on the flash what he replaces goes to $flashRoot. $missing: the app's
- * folders that aren't here - said before the first start of an app that is gone, or it would begin empty
+ * folders that aren't here - said before the first start of an app that is gone, or it would begin empty. $other: the package
+ * is another server's - its name ('' not known); null this server's own (a package on a USB disk or pulled: another's anyway).
+ * Another server's fixed addresses (rsFixedIps()) are said, never changed
  */
-function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE, array $missing = []): array
+function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, string $stamp, string $flashRoot = RS_FLASH_ASIDE, array $missing = [], ?string $other = null): array
 {
     $plan = rsPlanBase('config', $app['name'], ['app' => $app['id'], 'version' => $version['snap'] ?? null]);
     if (!$items) {          // nothing of the kind in this package (a renamed container's has no template): never «the same»
@@ -4457,10 +4526,11 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
         return $plan;
     }
     $steps = [];
-    $same = [];
+    $same = $fixed = [];
     // a package Kopia brought back (its folder: the Kopia container's restore folder) or pulled from a partner is another
     // place's word: a compose file it names goes back only into a share, by a compose file's name (review 1.72.0, H3)
     $foreign = !empty($version['kopia']) || rsForeignPath((string) $pkg['path']);
+    $other ??= rsForeignPath((string) $pkg['path']) ? '' : null;
     foreach ($items as $it) {
         if ($it['now'] === 'same') {
             $same[] = $it['to'];
@@ -4480,6 +4550,10 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
             $plan['aside'][] = ['what' => 'file', 'from' => $it['to'], 'to' => $aside];
         }
         $steps[] = ['do' => 'put', 'from' => $it['from'], 'to' => $it['to'], 'mode' => 0600, 'putback_to' => rsAsideFor($it['to'], '{T}', 'putback', $flashRoot)];
+        $kind = $it['what'] === 'template' ? 'template' : (preg_match('/\.ya?ml$/', $it['to']) ? 'compose' : null);
+        if ($kind !== null && $other !== null) {
+            array_push($fixed, ...rsFixedIps((string) @file_get_contents($it['from'], false, null, 0, RSF_RECORD_MAX), $kind, (string) $app['name']));
+        }
     }
     $plan['steps'] = $steps;
     $plan['options'] = ['same' => $same, 'items' => array_map(fn ($it) => ['to' => $it['to'], 'what' => $it['what'], 'now' => $it['now']], $items)];
@@ -4502,6 +4576,7 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
     if ($version) {
         $plan['notes'][] = ['key' => 'note.earlier', 'params' => ['when' => $version['run_time'] ?? $version['time']]];
     }
+    array_push($plan['notes'], ...rsFixedIpNotes($fixed, (string) $other));
     $plan['notes'][] = ['key' => 'note.config', 'params' => []];
     return $plan;
 }
