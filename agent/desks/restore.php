@@ -4429,11 +4429,13 @@ function rsConfigItems(array $pkg, string $composeRoot, string $templates): arra
 }
 
 /**
- * The fixed addresses an app's file carries (2026-12-21, an app set up from a USB disk: its template from the old server with
- * <Network>br0</Network> and <MyIP>, put in place unchanged - right on a server that replaces the old one, an address twice on
- * the LAN while the old one still runs). A template ($kind 'template'): its <MyIP> on a network of its own (anything but
- * bridge, host, none, container:…); a compose file ('compose'): each ipv4_address/ipv6_address with the network it stands
- * under and its service. Never changed - only said. [{name, ip, net}]
+ * The fixed addresses on the LAN an app's file carries (2026-12-21, an app set up from a USB disk: its template from the old
+ * server with <Network>br0</Network> and <MyIP>, put in place unchanged - right on a server that replaces the old one, an
+ * address twice on the LAN while the old one still runs). Only a network on the LAN counts (rsLanNet()): an address in a
+ * network of Docker's own (a bridge, pihole's dns_net) is on no LAN. A template ($kind 'template'): its <MyIP>; a compose
+ * file ('compose'): each ipv4_address/ipv6_address with the network it stands under and its service, when that network is
+ * declared at the top as external (by its name) or with the driver macvlan/ipvlan. Only literal addresses (a ${VAR} is
+ * not one). Never changed - only said. [{name, ip, net}]
  *
  * @return list<array{name: string, ip: string, net: string}>
  */
@@ -4441,17 +4443,19 @@ function rsFixedIps(string $text, string $kind, string $name): array
 {
     $clean = fn (string $x): string => trim((string) preg_replace('/\s+/', ' ', html_entity_decode($x, ENT_QUOTES | ENT_XML1)), " \t\"'");
     $ok = fn (string $x, int $max): bool => $x !== '' && strlen($x) <= $max && !preg_match('/[\x00-\x1f\x7f<>]/', $x);
+    // one address or a few (MyIP may hold an IPv4 and an IPv6), each a literal one - else none
+    $ips = function (string $x) use ($clean): string {
+        $all = preg_split('/[\s,;]+/', $clean($x), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        return $all && count($all) <= 4 && !array_filter($all, fn ($a) => filter_var($a, FILTER_VALIDATE_IP) === false) ? implode(', ', $all) : '';
+    };
     if ($kind === 'template') {
         $tag = fn (string $t): string => preg_match("#<$t>([^<]*)</$t>#", $text, $m) ? $clean($m[1]) : '';
-        [$ip, $net] = [$tag('MyIP'), $tag('Network')];
-        $own = $tag('Name');
-        if (!$ok($ip, 200) || !$ok($net, 64) || in_array(strtolower($net), ['bridge', 'host', 'none'], true) || str_starts_with(strtolower($net), 'container:')) {
-            return [];
-        }
-        return [['name' => $ok($own, 128) ? $own : $name, 'ip' => $ip, 'net' => $net]];
+        [$ip, $net, $own] = [$ips($tag('MyIP')), $tag('Network'), $tag('Name')];
+        return $ip !== '' && $ok($net, 64) && rsLanNet($net) ? [['name' => $ok($own, 128) ? $own : $name, 'ip' => $ip, 'net' => $net]] : [];
     }
-    // compose: a line scan by indentation (no YAML reader here) - the keys above each address: services → <service> → networks → <net>
-    $out = [];
+    // compose: a line scan by indentation (no YAML reader here) - the keys above each address: services → <service> → networks → <net>;
+    // a flow mapping on one line (br0: { ipv4_address: … }) too. The top's networks: each one's external, driver and name
+    $found = $decl = [];
     $keys = [];          // indent => key, the way down to the line
     foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
         if (!preg_match('/^(\s*)(-\s+)?(["\']?)([A-Za-z0-9_.-]+)\3\s*:\s*(.*?)\s*$/', preg_replace('/\s+#.*$/', '', $line) ?? '', $m)) {
@@ -4460,19 +4464,58 @@ function rsFixedIps(string $text, string $kind, string $name): array
         $at = strlen($m[1]) + strlen($m[2]);
         $keys = array_filter($keys, fn ($k) => $k < $at, ARRAY_FILTER_USE_KEY);
         $keys[$at] = $m[4];
-        if (!in_array($m[4], ['ipv4_address', 'ipv6_address'], true)) {
-            continue;
-        }
         ksort($keys);
         $path = array_values($keys);
-        $ip = $clean($m[5]);
-        $net = $path[count($path) - 2] ?? '';
+        $value = $m[5];
+        if (($path[0] ?? '') === 'networks' && count($path) === 3) {
+            $decl[$path[1]][$path[2]] = $clean($value);
+        }
+        $pairs = in_array($m[4], ['ipv4_address', 'ipv6_address'], true) ? [[$value, $path[count($path) - 2] ?? '']] : [];
+        if (preg_match('/^\{(.*)\}$/', $value, $f) && preg_match_all('/\bipv[46]_address\s*:\s*([^,}]+)/', $f[1], $fm)) {
+            $pairs = array_map(fn ($v) => [$v, $m[4]], $fm[1]);
+        }
         $svc = ($i = array_search('services', $path, true)) !== false ? (string) ($path[$i + 1] ?? '') : '';
-        if ($ok($ip, 200) && $ok($net, 64) && $net !== 'networks') {
-            $out[] = ['name' => $ok($svc, 128) && $svc !== $net ? $svc : $name, 'ip' => $ip, 'net' => $net];
+        foreach ($pairs as [$v, $net]) {
+            if (($ip = $ips($v)) !== '' && $ok($net, 64) && $net !== 'networks') {
+                $found[] = ['name' => $ok($svc, 128) && $svc !== $net ? $svc : $name, 'ip' => $ip, 'net' => $net];
+            }
         }
     }
-    return $out;
+    // only a network on the LAN: external - the network of that name here (rsLanNet()) -, or one this stack makes with macvlan/ipvlan
+    return array_values(array_filter($found, function (array $f) use ($decl): bool {
+        $d = $decl[$f['net']] ?? null;
+        if ($d === null) {
+            return false;
+        }
+        if (in_array(strtolower($d['driver'] ?? ''), ['macvlan', 'ipvlan'], true)) {
+            return true;
+        }
+        $ext = strtolower($d['external'] ?? '');
+        return ($ext === 'true' || $ext === 'yes') && rsLanNet(($d['name'] ?? '') !== '' ? $d['name'] : $f['net']);
+    }));
+}
+
+/**
+ * Is a Docker network on the LAN? Unraid's own (br0, br0.7, bond0, eth0, vhost0 - custom networks on an interface), or one
+ * Docker here has with the driver macvlan or ipvlan. Anything else - bridge, host, a network of Docker's own, one this server
+ * doesn't have, Docker off - not (no warning that might not be true). $GLOBALS['rs']['docker_nets'] for the tests
+ */
+function rsLanNet(string $net): bool
+{
+    if (preg_match('/^(br|eth|bond|vhost)\d+(\.\d+)?$/D', $net)) {
+        return true;
+    }
+    if (in_array(strtolower($net), ['bridge', 'host', 'none'], true) || str_contains($net, ':')) {
+        return false;
+    }
+    // asked anew each time (only for a name of that kind, a few per plan): what Docker has now, never a list kept from before
+    if (array_key_exists('docker_nets', $GLOBALS['rs'] ?? [])) {
+        $nets = $GLOBALS['rs']['docker_nets'];
+    } else {
+        [$exit, $out] = houseDocker(['network', 'ls', '--format', '{{.Name}}\t{{.Driver}}']);
+        $nets = $exit === 0 ? array_column(array_filter(rows($out), fn ($r) => count($r) >= 2), 1, 0) : null;
+    }
+    return in_array($nets[$net] ?? null, ['macvlan', 'ipvlan'], true);
 }
 
 /**
