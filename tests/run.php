@@ -80748,6 +80748,7 @@ function testRestoreGapsPage(): void
     same('2.0.1 by hand: an app without template and compose file — a step with what the package knows, never a value', [[], ['1. first.again']],
         [$has('hand', 'again.text {"n":1}', 'again.image', 'again.folders', 'again.ports', 'again.networks', 'again.vars', 'again.values {"file":"/b/apps/zz/manifest.json"}'), array_values(preg_grep('/^\\d\\. /', $w['hand'] ?? []))], json_encode($w['hand'] ?? null));
     same('2.0.1 network: «Onto a new server» — on the new one those not here, on the old one all its own (never Unraid\'s)', [['docker network create zz-net'], ['move.s5_nets {"n":1}', 'docker network create zz-net', 'common.copy']], [$w['back'] ?? null, $w['old'] ?? null]);
+    same('2.0.1 its own backups: not counted while their folder isn\'t back', [['own.not_here {"path":"/mnt/user/appdata/zz"}'], ['own.files {"n":14,"when":"R5"}']], $o['t37'] ?? null);
     $w = $o['t44'] ?? [];
     same('2.0.1 only the partner left: the shares that were never there, where each lay last, the app that misses one', [[['photos', 2], ['scratch', 0]], [['Album', ['photos']]]],
         [array_map(fn ($x) => [$x['name'], count($x['where'])], $w['list']['shares'] ?? []), array_map(fn ($x) => [$x['name'], $x['shares']], $w['list']['apps'] ?? [])], json_encode($w));

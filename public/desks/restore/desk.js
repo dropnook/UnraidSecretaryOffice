@@ -5227,7 +5227,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

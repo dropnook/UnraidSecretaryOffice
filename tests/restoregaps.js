@@ -157,4 +157,9 @@ out.t44.early = [r.notAtTicket(), move(tk())];
 r.setState({ ...base, server: { set: set44 }, partners: [] });
 out.t44.none = r.notAtTicket();
 
+// 2.0.1, F37: what an app keeps itself, by the old server's word, while its folder isn't back yet
+const ownApp = (exists) => appOf({ folders: [{ path: '/mnt/user/appdata/zz', exists }], own_backups: [{ kind: 'immich', path: '/mnt/user/appdata/zz/backups', files: 14, newest: 5 }] });
+r.setState(base);
+out.t37 = [texts(r.ownBlock(ownApp(false))).filter((t) => /^own\.(not|files)/.test(t)), texts(r.ownBlock(ownApp(true))).filter((t) => /^own\.(not|files)/.test(t))];
+
 console.log(JSON.stringify(out));
