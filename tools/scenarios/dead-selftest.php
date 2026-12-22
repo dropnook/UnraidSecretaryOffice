@@ -780,6 +780,9 @@ if ($want('set')) {
         foreach (glob("$R/boot/config/plugins/dockerMan/templates-user/*.xml") as $f) { [$e, $out] = run_real(['xmllint', '--noout', $f]); ok($e === 0, basename($f) . ' is XML', $out); }
         [$e, $out] = $sh($o, ['self', (string) $shape, 'expect']); $put("$c/expect.json", $out); $x = json_decode($out, true); ok($e === 0 && is_array($x) && count($x['units']) === ($vm ? 6 : 5) + $xs && count($x['units']['share:uso-dead-share']['files'] ?? []) === 5 * $xs && ($x['units']['app:uso-dead-db']['bases'] ?? null) === ['dead' => 1000, 'more' => 200], 'what is expected is written down', $out);
         ok(strlen($x['units']['app:uso-dead-web']['page'] ?? '') === 32 && strlen($x['units']['app:uso-dead-stack']['page'] ?? '') === 65 && count($x['units']['app:uso-dead-stack']['config'] ?? []) === 2 && count($x['units']['app:uso-dead-web']['files'] ?? []) === 5, 'with each word, the compose file, the .env and the files', $out);
+        // what its run warned of: the rule with the pool's name (shape 3) keeps nothing at home
+        $put("$c/status.json", json_encode(['warning_items' => $shape === 3 ? [['code' => 'rule_names_base', 'params' => ['name' => 'uso-dead-nodump', 'rule' => (string) ($x['rule'] ?? ''), 'base' => 'cache']]] : []]));
+        ok(count($x['said'] ?? []) === ($shape === 3 ? 1 : 0) && count(preg_grep('/dumps the user keeps at home/', array_column($x['away'] ?? [], 'what'))) === ($shape === 3 ? 0 : 1), 'the dumps are to stay at home, or the run is to have warned', $out);
         // what the setup is told
         $plan = ['containers' => array_map(static fn(string $n): array => ['name' => $n], [...array_keys($d['cts']), 'uso-dead-kopia', 'plex', 'immich_postgres']), 'vms' => [['name' => 'uso-vm-plain'], ['name' => 'uso-vm-agent'], ...($vm ? [['name' => 'uso-dead-vm']] : [])],
             'P' => ['share|appdata|mode' => 'kopia', 'share|appdata|kopia_ignore' => ['/x/'], 'share|media|mode' => 'kopia', 'app|plex|kopia' => 'yes', 'dump|immich_postgres|type' => 'postgres', 'general|server' => 'Old']];
@@ -807,7 +810,7 @@ if ($want('set')) {
         foreach (['uso-dead-pg', 'uso-dead-stack'] as $n) { $cp("$A/$n", "$R/repo/k-appdata/$n"); } $src['/uso/appdata'] = 'k-appdata';
         $cp("$R/place/backup", "$R/repo/k-place/backup"); $src['/uso/UnraidSecretaryOffice'] = 'k-place'; $cp("$R/mnt/cache/domains/uso-vm-plain", "$R/repo/k-vm/domains/uso-vm-plain"); $src['/uso/.vms/uso-vm-plain'] = 'k-vm';
         run_real(['rm', '-rf', "$R/repo/k-uso-dead-db/appdata/uso-dead-db/cache"]);                                                         // the user's own rules
-        $nd = $shape === 4 ? '' : '/db'; run_real(['rm', '-rf', "$R/repo/k-place/backup/apps/uso-dead-nodump$nd", "$R/repo/k-uso-dead-nodump/UnraidSecretaryOffice/backup/apps/uso-dead-nodump$nd"]); if ($shape === 1) { run_real(['rm', '-rf', "$R/repo/k-uso-dead-nodump/appdata/uso-dead-nodump/.uso-backup/db"]); }
+        $nd = $shape === 4 ? '' : '/db'; if ($shape !== 3) { run_real(['rm', '-rf', "$R/repo/k-place/backup/apps/uso-dead-nodump$nd", "$R/repo/k-uso-dead-nodump/UnraidSecretaryOffice/backup/apps/uso-dead-nodump$nd"]); } if ($shape === 1) { run_real(['rm', '-rf', "$R/repo/k-uso-dead-nodump/appdata/uso-dead-nodump/.uso-backup/db"]); }
         if ($usb) { $put("$R/disk.pw", $secrets[0]); $put("$R/disk/.uso-target.json", json_encode(['id' => '0a1b2c3d', 'fs_uuid' => '0d15c000-0000-4000-8000-000000000001', 'mode' => $files ? 'files' : 'kopia'])); }
         if ($usb && !$files) { foreach (['p0', 'p1', 'q0'] as $n) { $put("$R/disk/kopia/$n/blob.f", random_bytes(3000)); } }
         if ($files) {           // the same copies, as plain files: <server>/<kind>/<unit>/<state>/
@@ -943,6 +946,7 @@ if ($want('set')) {
         foreach ([1 => false, 3 => true, 4 => true] as $shape => $second) {
             run_real(['rm', '-rf', $R, "$base/set.old"]); $old($shape, false); rename($R, "$base/set.old"); [$c, $o, $l] = $new([], $shape);
             ok($c === 0 && str_contains($o, 'GREEN, VM OFFER ONLY') && str_contains($o, "rule $shape: ") && str_contains($o, 'another copy of those dumps') === $second && str_contains($o, "left out by the user's own rule") === ($shape === 4), "the user's rule written in the way $shape (exit $c)", "$o\n$l");
+            if ($shape === 3) { $put("$base/claim/status.json", '{"warning_items":[]}'); [$c, $o, $l] = $new([], 3); ok($c === 1 && str_contains($o, 'the run said nothing (no warning rule_names_base)'), "… and a run that did not warn of it is red (exit $c)", "$o\n$l"); }
         }
         [$c, $o, $l] = $new(['repo' => $add("$pl/uso-dead-nodump/my-uso-dead-nodump.xml")], 4); ok($c === 1 && str_contains($o, 'the user left its whole package out, offered'), "a package the user left out is offered (exit $c)", "$o\n$l");
         // the small set of «hold»
