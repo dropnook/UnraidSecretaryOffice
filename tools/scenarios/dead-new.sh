@@ -104,6 +104,16 @@ wall() {            # <address> [<port that stays open>]: nothing of the old ser
     timeout 8 bash -c "exec 3<>/dev/tcp/$1/22" 2>/dev/null && { say "the old server can still be reached on port 22: the wall is not up"; return 2; }
     [[ -z ${2:-} ]] || timeout 8 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null || { say "the backup target does not answer"; return 2; }
 }
+# holes_ok <share>: may Kopia leave a VM disk's empty parts out? As the page decides (desk.js keepsHoles): only where all the share's
+# folders lie on XFS or Btrfs. On ZFS Kopia 0.23.1 panics with --write-sparse-files and leaves an empty disk behind
+holes_ok() {
+    local d n=0
+    for d in /mnt/*/"$1"; do
+        [[ $d == /mnt/user/* || $d == /mnt/user0/* || ! -d $d ]] && continue
+        case $(stat -f -c %T "$d") in xfs|btrfs) n=$((n + 1)) ;; *) return 1 ;; esac
+    done
+    ((n > 0))
+}
 # kopia_to <snapshot> <path in it> <share/folder> [sparse]: the printed command of the guide and of an app's row, its flags included
 kopia_to() {
     timeout 900 docker exec kopia kopia --no-progress restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks ${4:+--write-sparse-files} \
@@ -413,7 +423,7 @@ vm() {
     hand "$([[ $r == *restore_vm_service_off* ]] && echo errors.restore_vm_service_off || echo -)" "Settings → VM Manager → Enable VMs: Yes"
     say "$VMX: its disk, «Restore…», then started"
     case $LEG in
-        s3) r=$(kopia_to "$id" "domains/$VMX" "domains/$VMX" sparse); fact "vm:$VMX" data "$r"; hand ob.where "the disk of $VMX fetched with the command in its row" ;;
+        s3) r=$(kopia_to "$id" "domains/$VMX" "domains/$VMX" "$(holes_ok domains && echo sparse)"); fact "vm:$VMX" data "$r"; hand ob.where "the disk of $VMX fetched with the command in its row" ;;
         usb-kopia) fact "vm:$VMX" data "$(done_is "$(from_repository "$o" "domains/$VMX")")" ;;
     esac
     : > "$HERE/after.txt"; r=$(vm_back); fact "vm:$VMX" config "$r"
