@@ -1680,7 +1680,7 @@
   "j.place_go": "Now to its place…",
   "from_partner": "From a partner",
   "pa.text": "A partner office keeps copies of it. The partner sends whole units only: the one its folders lie in comes over beside this server's, read-only — then its folders go to their place from there.",
-  "pa.text_vm": "A partner has copies of its disks. It sends the whole unit, read-only beside; from there the disks go to their place. The VM's configuration comes with the backup place.",
+  "pa.text_vm": "A partner has copies of its disks. It sends the whole unit, read-only beside; from there the disks go to their place. The VM's configuration lies in the package in its folder there, else in the backup place.",
   "pa.line": {"one": "{name} keeps {unit}: 1 moment, from {when}", "other": "{name} keeps {unit}: {n} moments, the newest from {when}"},
   "pa.fetch": "Bring back from {name}…",
   "pa.pulled": "here since {when}",

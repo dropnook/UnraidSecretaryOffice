@@ -299,8 +299,9 @@ Two Unraid servers with the office â€” yours and a friend's or family member's â
 - The level **local + partner** per share and VM in Mr. Backupsy's setup says what goes.
 - **The backup place goes along:** with the first share or VM for a partner, the setup sets the backup place to *local + partner*
   too, and says so there and before *Apply*. It holds the packages, dumps and server settings, and the flash archive when you
-  keep one there (the licence key, password hashes). Set it back to *local* if you don't want that: he keeps to it.
-- Settings saved earlier stay as they are. When shares go to a partner and the backup place doesn't, his page says so.
+  keep one there (the licence key, password hashes). Set it back to *local* if you don't want that: with *Apply* he keeps to it,
+  per partner. The whole share goes. If it holds other things than the backup place, he asks and sends nothing by himself.
+- Settings saved earlier stay as they are. When shares go to a partner and the backup place doesn't, or can't, his page says so.
 - A database has its package only in the backup place. Without it the partner has that database's data, but no dump or template.
 - With every backup, their ZFS snapshots go to the partner through SSH. After the first time, only what changed.
 - Over a slow path several shares go at once, but only while that makes the copy faster.

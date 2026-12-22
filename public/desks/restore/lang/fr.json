@@ -1680,7 +1680,7 @@
   "j.place_go": "Maintenant à sa place…",
   "from_partner": "Depuis un partenaire",
   "pa.text": "Un secrétariat partenaire en garde des copies. Le partenaire n'envoie que des unités entières : celle où sont ses dossiers arrive à côté, en lecture seule — de là, ses dossiers vont ensuite à leur place.",
-  "pa.text_vm": "Un partenaire a des copies de ses disques. Il envoie l'unité entière, en lecture seule à côté ; de là, les disques vont à leur place. La configuration de la VM vient avec l'emplacement des sauvegardes.",
+  "pa.text_vm": "Un partenaire a des copies de ses disques. Il envoie l'unité entière, en lecture seule à côté ; de là, les disques vont à leur place. La configuration de la VM est dans le paquet de son dossier là-bas, sinon dans l'emplacement des sauvegardes.",
   "pa.line": {"one": "{name} garde {unit} : {n} moment, du {when}", "other": "{name} garde {unit} : {n} moments, le plus récent du {when}"},
   "pa.fetch": "Rapatrier de {name}…",
   "pa.pulled": "ici depuis le {when}",

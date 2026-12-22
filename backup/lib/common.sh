@@ -2366,12 +2366,14 @@ kopia_count_save() {
 }
 # --- Offsite unreachable since (2.66, B16): state/kopia-reach.json {v: 1, since, run, last, last_run} - the first real run
 # whose Kopia check couldn't reach the repository (connected, but Kopia can't open it: the way there, the storage down) and
-# the last one; kept from run to run, removed by the first real run that reaches it. Only a real backup writes it (never a
-# tour, a dry run or the setup); Kopia's own words go to the log, never into the file.
+# the last one; kept from run to run, removed by the first real run that reaches it, or a tour that does (2.99.9: its look is
+# the same, and the page went on saying «not reached since»). Only a real backup writes it (never a tour, a dry run or the
+# setup); Kopia's own words go to the log, never into the file.
 KR_FILE="$UB_STATE/kopia-reach.json"
 # 2.99.9: also a run whose upload found the storage gone (kopia_gone_look) - since the last sign of it
 kopia_reach_save() { # kopia_reach_save unreachable|ok [since]
-    [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" && "${TS:-}" =~ ^[0-9]{8}-[0-9]{4}$ ]] || return 0
+    [[ "${DRY:-0}" != "1" && "${TS:-}" =~ ^[0-9]{8}-[0-9]{4}$ ]] || return 0
+    [[ "${UB_MODE:-}" == "backup" || ( "${UB_MODE:-}" == "check" && "$1" != "unreachable" ) ]] || return 0
     if [[ "$1" != "unreachable" ]]; then
         if [[ -e "$KR_FILE" || -L "$KR_FILE" ]]; then rm -f "$KR_FILE"; log "  Kopia reaches its repository again - no longer «offsite unreachable»"; fi
         return 0

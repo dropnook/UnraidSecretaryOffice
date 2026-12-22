@@ -62491,8 +62491,16 @@ function testOffsiteReach(): void
     file_put_contents("$tmp/bad.json", json_encode(['v' => 1, 'since' => '1792000000', 'run' => '20261019-1955', 'last' => 1, 'last_run' => '20261019-1955']));
     same('offsite reach 2.66: not exactly its shape — nothing', [null, null], [backupOffsiteReach($on, "$tmp/bad.json"), backupOffsiteReach($on, "$tmp/none.json")]);
 
+    $keep = (string) file_get_contents($file);
+    $run('20261020-0900', 'ok', 'check', '1');
+    $still = is_file($file);
+    $run('20261020-0900', 'ok', 'check');
+    same('offsite reach 2.99.9: a tour that reaches it ends it too (not a dry run) - no «not reached since» under a tour that did', [true, false], [$still, is_file($file)]);
+    file_put_contents($file, $keep);
     $sh('UB_MODE=backup DRY=0 TS=20261021-0430; kopia_reach_save ok');
     same('offsite reach 2.66: the first run that reaches it again ends it', false, is_file($file));
+    check('offsite reach 2.99.9: the storage gone in the middle of an upload - the Team Lead goes by kopia-reach.json, not by the run\'s own check before it',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php'), "\$away = backupOffsiteReach(\$settings) !== null || (\$state === 'no' && "));
     $eng = (string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh');
     check('offsite reach 2.66: the run\'s Kopia check says kopia_unreachable and keeps the file; reached or switched off ends it',
         str_contains($eng, 'drift_add error "Kopia cannot reach its repository (offsite)" kopia_unreachable "" name="$KOPIA_CONTAINER"' . "\n" . '            kopia_reach_save unreachable')
@@ -79757,7 +79765,7 @@ const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
 const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null ? '' : String(t), children: [], dataset: {}, style: {}, title: '', disabled: false,
   appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {}, addEventListener() {} });
 const sent = [];
-globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
+globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B`, date: (t) => `d${t}` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
   has: () => false, store: () => null, storeJson: () => null, agent: { running: true }, place: (k, n) => n, keepInPlace: () => {},
   api: { post: (k, b) => { sent.push([k.replace('backup.', ''), b.key, b.value]); return Promise.resolve({ ok: true }); } } };
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
@@ -79775,11 +79783,13 @@ const unit = () => b.setupChangeItems().items.filter((x) => x.id === K).map((x) 
 const pick = () => b.placeLevelPick(S.plan);
 const press = (i) => pick().children[1].children[i].onclick();
 const out = {};
+const word = () => b.setupChangeItems().items.filter((x) => x.kind === 'place').map((x) => x.yours);
+const say = (ns) => ns.filter((c) => c.tag === 'p').map((n) => [n.className, text(n).split(' ')[0]]);
 // settings of 2.0.0: proposed as mine, in the review a line of its own that can stay out; nothing sent before Apply
 load(make(bare));
 out.old = [place(), unit(), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0], n.children.some((c) => c.textContent === 'setup.decline')]), sent.length];
 b.setupDecline(K);
-out.oldNo = [place(), unit(), sent.pop(), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0]])];
+out.oldNo = [place(), unit(), word(), b.placeLocal(), sent.length, b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0]])];
 // a new draft: nothing at the partner - the first unit takes the place along, the last one gone takes it out again
 load(make(noUnits));
 const first = place();
@@ -79793,22 +79803,78 @@ b.setupDraftKeep();
 const kept = place();
 b.partnerListSet('share|appdata|partner', false); b.setupDerive();
 out.keep = [kept, place()];
-// «local» by the user: remembered at once, kept with one more unit, with a default for all, in the next plan whatever is proposed there
+// «local» by the user: kept in the draft (Apply stores it), kept with one more unit, with a default for all, in the next plan whatever is proposed there
 load(make(noUnits));
 b.partnerListSet('share|appdata|partner', true); b.setupDerive();
 press(0);
-const said = sent.splice(0);
+const said = [sent.length, b.placeLocal()];
 b.partnerListSet('share|Dokumente|partner', true); b.setupDerive();
 const more = place();
 b.presetPartners(true, () => true); b.setupDerive();
 out.local = [said, more, place(), pick().children.filter((c) => c.tag === 'p').map((n) => [n.className, text(n).split(' ')[0]])];
 load(make((p) => { bare(p); p.declined = { [K]: { value: ['aaaaaaaa'], time: 1 } }; }));
-out.localNext = [place(), unit()];
+out.localNext = [place(), unit()];                                      // (a list of 2.0.0 that names another partner: no word on this one)
+load(make((p) => { bare(p); p.declined = { [K]: { value: [ID], time: 1 } }; }));
+out.localFile = [place(), unit(), word(), b.placeLocal()];
 press(1);                                                                // and back: the user's word again
-out.back = [place(), sent.splice(0), b.placeDecided()];
+out.back = [place(), word(), b.placeLocal(), sent.length];
+// two partners (the review of 2.0.1, W1 W2 W6 W7 W8): units at A and B
+const B2 = 'bbbbbbbb', C = 'cccccccc', A2 = 'aaaaaaa2';
+const list = (p, ids) => [p.P, p.O].forEach((o) => { o['share|appdata|partner'] = [...ids]; });
+const more1 = (p, id, name) => p.partners.push({ ...p.partners[0], id, name });
+const two = (f) => make((p) => { bare(p); more1(p, B2, 'Vault'); list(p, [ID, B2]); if (f) f(p); });
+const chipOff = (n) => pick().children[2].children[n].onclick();
+const sends = () => b.setupDecisions()[K];
+load(two());
+chipOff(1);                                                              // «not to B» - and a new plan before Apply
+const six = [place(), b.placeLocal()];
+b.setupDraftKeep();
+out.w6 = [six, [place(), b.placeLocal()], sends(), word()];
+load(two((p) => { p.P[K] = [ID]; p.O[K] = [ID]; p.declined = { [K]: { value: [ID, B2], time: 1 } }; p.partners.shift(); list(p, [B2]); p.P[K] = []; }));
+out.w1 = [place(), sends(), b.placeLocal(), pick().children[1].children.map((x) => x.className)];
+press(1);
+out.w1b = [place(), sends()];
+load(two((p) => { p.O[K] = [ID]; p.P[K] = [A2]; p.partners[0].id = A2; p.P['share|appdata|partner'] = [A2, B2]; p.partner_now = { [ID]: A2 }; p.declined = { [K]: { value: [B2], time: 1 } }; }));
+out.w2 = [place(), sends(), b.placeLocal(), b.placeApplyLines().map((n) => text(n)).filter((t) => t.startsWith('partner.place_stays'))];
+load(two((p) => { p.partners[0].id = A2; p.P['share|appdata|partner'] = [A2, B2]; p.partner_now = { [ID]: A2 }; p.declined = { [K]: { value: [ID], time: 1 } }; }));
+out.w2kept = [place(), b.placeLocal()];                                  // kept from the old pair: kept from the one it became
+load(make((p) => { bare(p); more1(p, C, 'New'); list(p, [ID, C]); p.declined = { [K]: { value: [ID], time: 1 } }; }));
+out.w8 = [place(), b.placeLocal()];                                      // a new partner is a new question
+load(make((p) => { bare(p); p.declined = { [K]: { value: [ID], time: 1 } }; }));
+press(1); load(S.plan);                                                  // tried and discarded
+out.w7 = [place(), b.placeLocal(), sent.length];
+// a share that holds other things: asked, not ticked; the answer counts
+const row = (p) => p.shares.find((x) => x.name === p.P['general|dumps_share']);
+load(make((p) => { bare(p); row(p).place_other = ['fotos', 'alt']; row(p).bytes = 5e9; }));
+const ask = [place(), say(pick().children), text(b.placeApplyLines()[0])];
+b.presetPartners(true, () => true); b.setupDerive();
+const asked = pick().children.filter((c) => c.tag === 'p')[0].children.filter((c) => c.tag === 'button');
+const preset = place();
+asked[0].onclick();
+const yes = [place(), say(pick().children), text(pick().children.filter((c) => c.tag === 'p')[0])];
+load(S.plan); press(0);
+out.w4 = [ask, preset, yes, [place(), b.placeLocal(), word(), say(pick().children)]];
+load(make((p) => { bare(p); row(p).place_other = null; }));
+out.w4asleep = [place(), text(b.placeApplyLines()[0]).split(' ')[0]];
+load(make((p) => { bare(p); row(p).bytes = 5e9; row(p).place_left = 2e9; p.partners[0].room = { free: 1e9, time: 7 }; }));
+out.w4size = b.placeApplyLines().map((n) => [n.className, text(n)]);
+load(make((p) => { bare(p); row(p).bytes = 5e9; row(p).place_left = 5e8; p.partners[0].room = { free: 9e9, time: 7 }; }));
+out.w4room = b.placeApplyLines().map((n) => [n.className, text(n)]);
+// the flash archive by its file, not by the mode
+const flash = (mode, at) => { load(make((p) => { bare(p); p.P['flash|mode'] = mode; row(p).place_flash = at; })); return text(b.placeApplyLines()[0]).split(' ')[0]; };
+const toasts = [];
+Office.toast = (t) => toasts.push(t.split(' ')[0]);
+load(make((p) => { bare(p); p.P['share|UnraidSecretaryOffice|retention'] = '0 0 0'; }));
+b.setupApply();
+press(0); press(1); b.setupApply();                                      // sent by the user's own click: the plain sentence
+out.w12 = toasts;
+out.w5 = [flash('snapshot', 1000), flash('snapshot', null), flash('off', 1000), flash('tar', null)];
 // can't travel: said where the units are set and in the review, with the reason; never put into the draft
-load(make((p) => { bare(p); const r = p.shares.find((x) => x.name === p.P['general|dumps_share']); r.partner_ok = false; r.partner_why = 'split'; }));
+const no = (p) => { bare(p); const r = p.shares.find((x) => x.name === p.P['general|dumps_share']); r.partner_ok = false; r.partner_why = 'split'; };
+load(make(no));
 out.cannot = [place(), text(b.placeCannotLine('share')), b.placeCannotLine('app'), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0]])];
+load(make((p) => { no(p); p.declined = { 'notice|place_cannot': { value: [ID], time: 1 } }; }));
+out.cannotKnown = say(b.placeApplyLines());
 // backed up at all? a place at «off» sends nothing
 // an app whose folder is a database's data folder (engine 2.99.9 says it): only its data go with appdata - while the place stays
 const dbdir = (p) => { p.containers.find((c) => c.name === 'mariadb-nextcloud').db_dir = 'appdata/mariadb-nextcloud'; };
@@ -79833,14 +79899,40 @@ JS);
     $k = 'general|partner_place';
     same('place follows: settings of 2.0.0 with units at the partner and the place at home - proposed (mine, not the user\'s), a line of its own in the review that can stay out, nothing sent',
         [[$id], [false], [['callout bk-place-go', 'partner.place_takes_flash', true]], 0], $r['old'] ?? $raw);
-    same('place follows: … left out - as saved, remembered, the review says that it stays here', [[], [], ['setup_decline', $k, [$id]], [['role', 'partner.place_stays']]], $r['oldNo'] ?? null);
+    same('place follows: … left out - as saved, a change of its own for Apply to store, nothing sent by the click, the review says that it stays here',
+        [[], [], [true], [$id], 0, [['role', 'partner.place_stays']]], $r['oldNo'] ?? null);
     same('place follows: the first unit takes it along, lit at «local + partner», what goes along said beside it; the last unit gone, it stays here again',
-        [[], [[$id], ['', 'on'], ['partner.place_takes_flash {"partners":"PartnerNAS"}']], []], $r['follows'] ?? null);
+        [[], [[$id], ['', 'on'], ['partner.place_takes_flash {"partners":"PartnerNAS","when":""} partner.place_whole {"share":"UnraidSecretaryOffice","size":""}']], []], $r['follows'] ?? null);
     same('place follows: … a new plan in between doesn\'t make it the user\'s choice', [[$id], []], $r['keep'] ?? null);
-    same('place follows: «local» picked - remembered at once, kept with one more unit and with a default for all, said without alarm',
-        [[['setup_decline', $k, [$id]]], [], [], [['role bk-place-say', 'partner.place_stays']]], $r['local'] ?? null);
-    same('place follows: … in the next plan too, whatever would be proposed there', [[], []], $r['localNext'] ?? null);
-    same('place follows: … and «local + partner» picked again forgets it', [[$id], [['setup_decline_undo', $k]], false], array_map(fn ($x) => is_array($x) && is_array($x[0] ?? null) ? [array_slice($x[0], 0, 2)] : $x, $r['back'] ?? []));
+    same('place follows: «local» picked - nothing stored by the click, kept with one more unit and with a default for all, said without alarm',
+        [[0, [$id]], [], [], [['role bk-place-say', 'partner.place_stays']]], $r['local'] ?? null);
+    same('place follows: … a file of 2.0.0 that names another partner is no word on this one', [[$id], [false]], $r['localNext'] ?? null);
+    same('place follows: … one that names this partner holds, and is no change', [[], [], [], [$id]], $r['localFile'] ?? null);
+    same('place follows: … and «local + partner» picked again takes it back, for Apply', [[$id], [], [], 0], $r['back'] ?? null);
+    [$b2, $a2] = ['bbbbbbbb', 'aaaaaaa2'];
+    same('place per partner W6: «not to B» picked, a new plan before Apply - A still gets it, B not, sent so', [[[$id], [$b2]], [[$id], [$b2]], [$id], []], $r['w6'] ?? null);
+    same('place per partner W1: A gone from the plan, B kept away - never A sent again, «local» lit', [[], [], [$b2], ['on', '']], $r['w1'] ?? null);
+    same('place per partner W1: … and «local + partner» works', [[$b2], [$b2]], $r['w1b'] ?? null);
+    same('place per partner W2: A paired anew - what the engine proposes is what is sent, the review doesn\'t say it stays (only for B)',
+        [[$a2], [$a2], [$b2], ['partner.place_stays {"partners":"Vault","why":""}']], $r['w2'] ?? null);
+    same('place per partner W2: kept from the old pair - kept from the one it became', [[$b2], [$a2]], $r['w2kept'] ?? null);
+    same('place per partner W8: a new partner is a new question', [['cccccccc'], [$id]], $r['w8'] ?? null);
+    same('place per partner W7: «local + partner» tried and discarded - the kept «local» still holds, nothing sent', [[], [$id], 0], $r['w7'] ?? null);
+    $w4 = $r['w4'] ?? [];
+    same('place whole share W4: other things in it - proposed, not ticked, in the setup and the review', [[], [['callout warn bk-place-say', 'partner.place_other']], true],
+        [$w4[0][0] ?? null, $w4[0][1] ?? null, str_contains($w4[0][2] ?? '', '"list":"fotos, alt"') && str_contains($w4[0][2] ?? '', 'partner.place_send')], $raw);
+    same('place whole share W4: … a default for everything doesn\'t tick it either; «send» does, said with the share, its size and what else is in it',
+        [[], [$id], true], [$w4[1] ?? null, $w4[2][0] ?? null, str_contains($w4[2][2] ?? '', 'partner.place_whole_size {"share":"UnraidSecretaryOffice","size":"5000000000 B"}') && str_contains($w4[2][2] ?? '', 'partner.place_other')]);
+    same('place whole share W4: … a click on the lit «local» is the answer «stays here»', [[], [$id], [true], [['role bk-place-say', 'partner.place_stays']]], $w4[3] ?? null);
+    same('place whole share W4: its pool asleep - not known, so asked', [[], 'partner.place_other_unknown'], $r['w4asleep'] ?? null);
+    same('place whole share W4: the size against the room there, and what was brought back when it is much', ['callout warn', true, true],
+        [$r['w4size'][1][0] ?? null, str_starts_with($r['w4size'][1][1] ?? '', 'partner.place_room_less'), str_contains($r['w4size'][0][1] ?? '', 'partner.place_left')]);
+    same('place whole share W4: … enough room: said without alarm; little brought back: nothing', ['role', true, false],
+        [$r['w4room'][1][0] ?? null, str_starts_with($r['w4room'][1][1] ?? '', 'partner.place_room '), str_contains($r['w4room'][0][1] ?? '', 'partner.place_left')]);
+    same('place flash W5: the archive said by its file, an old one with its date, whatever the mode is now',
+        ['partner.place_takes_flash_old', 'partner.place_takes', 'partner.place_takes_flash_old', 'partner.place_takes_flash'], $r['w5'] ?? null);
+    same('place zero W12: «0 0 0» at a place that was added by itself - said that it goes along; the user\'s own choice: as before', ['partner.place_zero', 'errors.setup_zero_partner'], $r['w12'] ?? null);
+    same('place cannot W3: put to rest on the overview - said quietly in the setup from then on', [['role', 'partner.place_cannot']], $r['cannotKnown'] ?? null);
     same('place follows: a place that can\'t travel - never in the draft, said with the reason at the shares that go and in the review, nothing where no unit goes',
         [[], 'partner.place_cannot {"partners":"PartnerNAS","why":"partner.why_short.split"}', null, [['callout warn', 'partner.place_cannot']]], $r['cannot'] ?? null);
     same('data only: the place goes along - nothing missing, nothing said', [[], []], $r['dbWith'] ?? null);
@@ -79860,10 +79952,53 @@ JS);
     };
     $s = fn (string $more, string $general = '') => $read("[general]\ndumps_share = backups\n{$general}[partner \"$id\"]\nname = vault\naddress = 10.0.0.9\n[share \"backups\"]\nmode = snapshot\n$more");
     $unit = "[share \"docs\"]\nmode = snapshot\npartner = $id\n";
+    $home = fn (array $s, array $dec = [], array $plan = [], array $ended = []) => backupPlaceHome($s, $dec, $plan, $ended)['partners'] ?? null;
     same('place home: units go, the place not - the partner\'s name; the place too, no unit, or a share at «off»: nothing; once decided: nothing',
-        [['vault'], [], [], [], []],
-        [backupPlaceHome($s($unit), []), backupPlaceHome($s($unit, "partner_place = $id\n"), []), backupPlaceHome($s(''), []),
-         backupPlaceHome($s(str_replace('snapshot', 'off', $unit)), []), backupPlaceHome($s($unit), [$k => ['value' => [$id], 'time' => 1]])]);
+        [['vault'], null, null, null, null],
+        [$home($s($unit)), $home($s($unit, "partner_place = $id\n")), $home($s('')), $home($s(str_replace('snapshot', 'off', $unit))), $home($s($unit), [$k => ['value' => [$id], 'time' => 1]])]);
+    same('place home W8: decided for another partner - still said for this one', ['vault'], $home($s($unit), [$k => ['value' => ['bbbbbbbb'], 'time' => 1]]));
+    same('place home W13: a partner let go, or only a VM at «off» - no data go there, nothing said', [null, null, ['vault']],
+        [$home($s($unit), [], [], [$id]), $home($s("[vm \"win\"]\nmode = off\npartner = $id\n")), $home($s("[vm \"win\"]\nmode = snapshot\npartner = $id\n"))]);
+    $cant = ['shares' => [['name' => 'backups', 'partner_ok' => false, 'partner_why' => 'split']]];
+    $rest = ['notice|place_cannot' => ['value' => [$id], 'time' => 1]];
+    same('place home W3: it can\'t travel - with the reason; «Weiss ich, danke» puts it to rest, for these partners and as long as it can\'t',
+        [['partners' => ['vault'], 'ids' => [$id], 'why' => 'split'], null, ['vault'], ['vault']],
+        [backupPlaceHome($s($unit), [], $cant, []), $home($s($unit), $rest, $cant), $home($s($unit), ['notice|place_cannot' => ['value' => ['bbbbbbbb'], 'time' => 1]], $cant), $home($s($unit), $rest)]);
+
+    // what is stored: with Apply, per partner, in the shape 2.0.0 reads; what the page posts about others falls out
+    $was = $GLOBALS['backupDeclineDir'] ?? null;
+    $GLOBALS['backupDeclineDir'] = $dir = hardeningTmp('place-local');
+    backupDecline('share|docs|mode', 'kopia');
+    backupPlaceLocalSave([3 => $id]);
+    $one = array_map(fn ($d) => $d['value'], backupDeclined());
+    backupPlaceLocalSave([]);
+    $none = array_keys(backupDeclined());
+    backupPlaceLocalSave([$id]);
+    backupDeclineKeepPlace();
+    same('place kept W7 W9: stored as a list of ids beside the other declines, gone when nobody is kept away; let go keeps it with settings.ini, the other declines go',
+        [[$k => [$id], 'share|docs|mode' => 'kopia'], ['share|docs|mode'], [$k]], [$one, $none, array_keys(backupDeclined())]);
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
+    check('place kept W1 W7 W9: Apply stores only partners the plan knows, never one it sends to; «Start anew» puts the declines aside',
+        str_contains($src, "backupPlaceLocalSave(array_diff(array_intersect(\$partners, \$placeLocal), (array) (\$clean['general|partner_place'] ?? [])))")
+        && str_contains($src, "@rename(backupDeclineFile(), dirname(backupDeclineFile()) . '/declined-reset.json')"));
+
+    // what lies in the place's share, read where it lies
+    foreach (['pool/backups/unraid-backup/flash', 'pool/backups/fotos', 'pool/backups/.x', 'pool/' . BACKUP_OFFICE_SHARE . '/restore', 'pool/' . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR . '/found-20261201'] as $d) {
+        mkdir("$dir/$d", 0755, true);
+    }
+    touch("$dir/pool/backups/unraid-backup/flash/flash.tar.gz", 1700000000);
+    file_put_contents("$dir/pool/" . BACKUP_OFFICE_SHARE . '/restore/a', random_bytes(300000));
+    file_put_contents("$dir/pool/" . BACKUP_OFFICE_SHARE . '/' . BACKUP_DESK_DIR . '/found-20261201/b', random_bytes(300000));
+    $own = backupPlaceHolds(['name' => BACKUP_OFFICE_SHARE, 'locations' => 'pool'], [], $dir);
+    same('place whole share W4 W5: what lies beside the place, the flash archive by its file; asleep: not known; the office\'s own share: only what was brought back',
+        [['place_other' => ['fotos'], 'place_flash' => 1700000000], ['place_other' => null, 'place_flash' => null], [], true],
+        [backupPlaceHolds(['name' => 'backups', 'locations' => 'pool'], [], $dir), backupPlaceHolds(['name' => 'backups', 'locations' => 'pool'], ['pool' => true], $dir),
+         $own['place_other'], $own['place_left'] >= 600000]);
+    hardeningRm($dir);
+    $GLOBALS['backupDeclineDir'] = $was;
+    $st = ['status_time' => 9, 'status' => ['quota' => ['bytes' => 100, 'used_bytes' => 30], 'pool' => ['free_bytes' => 50]]];
+    same('place room W4: the quota\'s rest, never more than the pool\'s; no quota: the pool\'s; not known: nothing',
+        [['free' => 50, 'time' => 9], ['free' => 50, 'time' => 9], null], [backupPartnerRoom($st), backupPartnerRoom(array_replace_recursive($st, ['status' => ['quota' => ['bytes' => 0]]])), backupPartnerRoom(null)]);
 }
 
 /**

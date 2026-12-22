@@ -1680,7 +1680,7 @@
   "j.place_go": "Jetzt an ihren Platz…",
   "from_partner": "Vom Partner",
   "pa.text": "Ein Partner-Sekretariat bewahrt Kopien davon auf. Der Partner schickt nur ganze Einheiten: Die, in der ihre Ordner liegen, kommt daneben, nur lesbar — von dort gehen ihre Ordner dann an ihren Platz.",
-  "pa.text_vm": "Ein Partner hat Kopien ihrer Disks. Er schickt die ganze Einheit, nur lesbar daneben; von dort kommen die Disks an ihren Platz. Die Konfiguration der VM kommt mit der Backup-Ablage.",
+  "pa.text_vm": "Ein Partner hat Kopien ihrer Disks. Er schickt die ganze Einheit, nur lesbar daneben; von dort kommen die Disks an ihren Platz. Die Konfiguration der VM liegt im Paket in ihrem Ordner dort, sonst in der Backup-Ablage.",
   "pa.line": {"one": "{name} bewahrt {unit} auf: 1 Stand, vom {when}", "other": "{name} bewahrt {unit} auf: {n} Stände, der neueste vom {when}"},
   "pa.fetch": "Von {name} zurückholen…",
   "pa.pulled": "hier seit {when}",

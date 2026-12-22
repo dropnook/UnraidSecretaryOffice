@@ -1680,7 +1680,7 @@
   "j.place_go": "Ora al suo posto…",
   "from_partner": "Dal partner",
   "pa.text": "Una segreteria partner ne conserva delle copie. Il partner invia solo unità intere: quella in cui stanno le sue cartelle arriva accanto, in sola lettura — da lì le sue cartelle vanno poi al loro posto.",
-  "pa.text_vm": "Un partner ha copie dei suoi dischi. Invia l'unità intera, in sola lettura accanto; da lì i dischi vanno al loro posto. La configurazione della VM arriva con il deposito dei backup.",
+  "pa.text_vm": "Un partner ha copie dei suoi dischi. Invia l'unità intera, in sola lettura accanto; da lì i dischi vanno al loro posto. La configurazione della VM è nel pacchetto nella sua cartella lì, altrimenti nel deposito dei backup.",
   "pa.line": {"one": "{name} conserva {unit}: 1 momento, del {when}", "other": "{name} conserva {unit}: {n} momenti, il più recente del {when}"},
   "pa.fetch": "Recupera da {name}…",
   "pa.pulled": "qui dal {when}",

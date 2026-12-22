@@ -83,7 +83,7 @@ desk('backup', [
         'log'     => fn (array $r) => backupLog(textField($r, 'log')),
         'setup_plan'  => fn (array $r) => backupSetupPlan(optBool($r, 'measure')),
         'setup_get'   => fn (array $r) => backupSetupGet(),
-        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null),
+        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null),
         'setup_forget' => fn (array $r) => backupSetupForget(),
         'place_make'  => fn (array $r) => backupPlaceMake(optText($r, 'pool')),       // 2026-10-21: the setup's first step - '' the array
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
@@ -144,12 +144,13 @@ desk('backup', [
     'checks' => fn () => backupChecks(),
     'metrics' => fn (): array => backupMetrics(),
     // let go (agent/lib/letgo.php): his schedule's line, a start queued for the next minute, his marks in RAM and his
-    // declined proposals go. The engine's folder stays as it is (settings.ini and its records are what Mr. Restori finds
+    // declined proposals go - but for whom the backup place stays away from: that belongs to settings.ini, which stays. The engine's folder stays as it is (settings.ini and its records are what Mr. Restori finds
     // and restores the kept backups by — the owner decides what of it goes), his let-go journals stay (Ms. Dustdevil finds
     // her storerooms by them), every backup copy stays: the packages, Kopia's offsite copies, the partners'
     'letgo'   => [
         'busy'  => fn (): ?string => backupLetGoBusy() ?? (backupLetGoRunning() ? 'backup_letgo_running' : null),
         'clear' => function (): array {
+            backupDeclineKeepPlace();
             if (backupQueued() === null) {
                 return [];
             }
@@ -157,7 +158,7 @@ desk('backup', [
             @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
             return ['the start queued for the next minute'];
         },
-        'files' => fn (): array => [DATA_DIR . '/backup/declined.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
+        'files' => fn (): array => [DATA_DIR . '/backup/declined-reset.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
                                     RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
     ],
 ]);
@@ -481,6 +482,7 @@ function backupScan(): array
         'containers' => backupContainers($settings),
         'partners'   => backupPartners($settings, $history, $running ? $status : null),   // engine 2.27: the last transfer per partner
         'place_home' => backupPlaceHome($settings),      // 2.0.1: units go to these partners, the backup place doesn't
+        'place_why'  => backupPlaceWhy($settings),       // ... why it can't go to any (null: it can)
         'dumps'      => backupDumps(),           // run folders of engines before 2.18, until the first 2.18 run cleared them
         'packages'   => $pk = backupPackages($settings),
         // 2026-10-17: packages whose app or VM is gone (agent/desks/backup-gone.php) — set aside only by the settings' place
@@ -672,24 +674,98 @@ const BACKUP_DECLINE_KEY = '/^(?!partner\|)[a-z_]+(?:\|[^|\x00-\x1f]{1,128})?\|[
 const BACKUP_DECLINE_MAX = 500;
 
 /**
- * 2.0.1: the partners (names) settings.ini sends units to but not the backup place - then the apps' dumps and templates lie
- * only here. Nothing is changed by itself: the overview says it once, the setup proposes it. [] once the user decided that the
- * place stays here («local» in the setup, a «Leave out»: a decline, whatever it was proposed with)
+ * 2.0.1: the partners settings.ini sends units to but not the backup place - then the apps' dumps and templates lie only
+ * here. Nothing is changed by itself: the overview says it once, the setup proposes it. {partners: names, ids, why: the
+ * plan's reason why the place can't travel, null when it can}, or null: nothing to say - no such partner, or each of them
+ * decided («stays here», kept per partner; can't travel: «Weiss ich, danke» for these partners). Only what really goes counts:
+ * not a share or VM at «off», not a partner let go at the Team Lead ($ended: their ids; the run skips them)
  *
- * @return list<string>
+ * @param array<string, array{value:mixed, time:int}>|null $declined
+ * @param array<string, mixed>|null $plan the last look's
+ * @param list<string>|null $ended
+ * @return array{partners:list<string>, ids:list<string>, why:?string}|null
  */
-function backupPlaceHome(array $settings, ?array $declined = null): array
+function backupPlaceHome(array $settings, ?array $declined = null, ?array $plan = null, ?array $ended = null): ?array
 {
-    $out = [];
+    $home = [];
     foreach (backupPartnersFromSettings($settings) as $p) {
-        // a share at «off» sends nothing, whatever its list says
-        $units = array_values(array_filter(array_map('strval', (array) ($p['units'] ?? [])),
-            fn ($u) => !str_starts_with($u, 'share:') || backupSetting($settings, 'share|' . substr($u, 6), 'mode', 'off') !== 'off'));
+        $units = array_filter(array_map('strval', (array) ($p['units'] ?? [])), fn ($u) => !preg_match('/^(share|vm):(.+)$/D', $u, $m)
+            || backupSetting($settings, "$m[1]|$m[2]", 'mode', $m[1] === 'vm' ? 'snapshot' : 'off') !== 'off');
         if ($units && !in_array('place', $units, true)) {
-            $out[] = (string) $p['name'];
+            $home[(string) $p['id']] = (string) $p['name'];
         }
     }
-    return $out && !array_key_exists('general|partner_place', $declined ?? backupDeclined()) ? $out : [];
+    if (!$home) {
+        return null;
+    }
+    $declined ??= backupDeclined();
+    $list = fn (string $key): array => is_array($declined[$key]['value'] ?? null) ? $declined[$key]['value'] : [];
+    $ended ??= function_exists('partnerApplyPending') ? array_column(partnerApplyPending($settings)['ended'], 'id') : [];
+    $home = array_diff_key($home, array_flip([...array_filter($list('general|partner_place'), 'is_string'), ...$ended]));
+    $why = $home ? backupPlaceWhy($settings, $plan) : null;
+    if (!$home || ($why !== null && !array_diff(array_map('strval', array_keys($home)), $list('notice|place_cannot')))) {
+        return null;
+    }
+    return ['partners' => array_values($home), 'ids' => array_map('strval', array_keys($home)), 'why' => $why];
+}
+
+/** Why the backup place can't go to a partner, as the last look at the server says (setup-plan.json) - null: it can, or not known */
+function backupPlaceWhy(array $settings, ?array $plan = null): ?string
+{
+    $plan ??= metricsCached(BACKUP_DATA_DIR . '/state/setup-plan.json', fn (string $f) => ['shares' => readJson($f)['shares'] ?? null]) ?? [];
+    $row = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name')[(string) backupSetting($settings, 'general', 'dumps_share')] ?? null;
+    if (!is_array($row) || ($row['partner_ok'] ?? null) !== false) {
+        return null;
+    }
+    return is_string($row['partner_why'] ?? null) && preg_match('/^[a-z_]{1,40}$/D', $row['partner_why']) ? $row['partner_why'] : 'no_dataset';
+}
+
+/**
+ * What the page needs to say what goes to a partner with the backup place - the whole share does (engine: the unit `place` is
+ * its dataset): `place_other` what lies in the share beside the place ([] nothing, null not known: its pool sleeps; in the
+ * office's own share nothing counts), `place_flash` when the flash archive in it was written (null: none - it stays there when
+ * the flash is saved another way later), `place_left` (the office's share only) the bytes of restore/ and the found packages
+ *
+ * @param array<string, bool> $asleep sleepingDisks()
+ * @return array{place_other:?list<string>, place_flash:?int, place_left?:int}
+ */
+function backupPlaceHolds(array $share, array $asleep, string $mnt = '/mnt'): array
+{
+    $name = (string) ($share['name'] ?? '');
+    $own = $name === BACKUP_OFFICE_SHARE;
+    $dir = $own ? BACKUP_DESK_DIR : 'unraid-backup';
+    $out = ['place_other' => [], 'place_flash' => null];
+    $other = [];
+    foreach (array_filter(array_map('trim', explode(',', (string) ($share['locations'] ?? '')))) as $base) {
+        if (!preg_match('/^[A-Za-z0-9_.-]+$/D', $base)) {
+            continue;
+        }
+        if (baseAsleep($base, $asleep)) {
+            $out['place_other'] = null;
+            continue;
+        }
+        $t = @filemtime("$mnt/$base/$name/$dir/flash/flash.tar.gz");
+        $out['place_flash'] = $t ? max($t, (int) $out['place_flash']) : $out['place_flash'];
+        if ($own) {
+            $paths = array_filter(["$mnt/$base/$name/restore", ...(glob("$mnt/$base/$name/$dir/found-*", GLOB_ONLYDIR) ?: [])], 'is_dir');
+            [$exit, $text] = $paths ? run(['timeout', '3', 'du', '-s', '-B1', '-x', ...array_values($paths)], 5) : [1, ''];
+            $out['place_left'] = ($out['place_left'] ?? 0) + ($exit === 0 && preg_match_all('/^(\d+)\t/m', $text, $m) ? array_sum(array_map('intval', $m[1])) : 0);
+            continue;
+        }
+        foreach (@scandir("$mnt/$base/$name") ?: [] as $n) {
+            if ($n[0] !== '.' && $n !== $dir && !storeroomName($n)) {
+                $other[$n] = true;
+            }
+        }
+    }
+    $other = array_map('strval', array_keys($other));
+    natcasesort($other);
+    if (!$own && ($other || $out['place_other'] !== null)) {
+        $out['place_other'] = array_slice(array_values($other), 0, 200);
+    } elseif ($own) {
+        $out['place_other'] = [];
+    }
+    return $out;
 }
 
 /** Where the declines lie: his folder in the data folder (root only; tests point it elsewhere) */
@@ -741,6 +817,36 @@ function backupDecline(string $key, mixed $value): array
     uasort($all, fn ($a, $b) => $b['time'] <=> $a['time']);
     backupDeclineWrite(array_slice($all, 0, BACKUP_DECLINE_MAX, true));
     return ['ok' => true, 'declined' => (object) backupDeclined()];
+}
+
+/**
+ * 2.0.1: the partners the backup place stays away from by the user's word, as this Apply has them - ids the plan doesn't know
+ * any more fall out. Kept under the place's key, the list of ids: 2.0.0 reads it as its own «Leave out»
+ *
+ * @param array<string> $ids
+ */
+function backupPlaceLocalSave(array $ids): void
+{
+    $key = 'general|partner_place';
+    $ids = array_values($ids);
+    $all = backupDeclined();
+    if (($all[$key]['value'] ?? []) === $ids) {
+        return;
+    }
+    unset($all[$key]);
+    backupDeclineWrite($ids ? [$key => ['value' => $ids, 'time' => time()]] + $all : $all);
+}
+
+/** Let go: of the declined proposals only the backup place's stay (2.0.1) - they go with settings.ini, which stays */
+function backupDeclineKeepPlace(): void
+{
+    $all = backupDeclined();
+    $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1]);
+    if ($keep && $keep !== $all) {
+        backupDeclineWrite($keep);
+    } elseif (!$keep) {
+        @unlink(backupDeclineFile());
+    }
 }
 
 /** «Propose again»: the decline forgotten */
@@ -3327,7 +3433,9 @@ function backupChecks(): array
                 $state = backupKopiaLastWord("$data/state/history.jsonl");
             }
             // 2.0.1: known, but its storage doesn't answer - never «connect the repository» (a new one over a good one)
-            $away = $state === 'no' && (backupOffsiteReach($settings) !== null || backupDriftUnreachable(backupDrift()['items']));
+            // (kopia-reach.json stands while the last run couldn't reach it, also when it went in the middle of its upload:
+            // then the run's own check before had said «yes»)
+            $away = backupOffsiteReach($settings) !== null || ($state === 'no' && backupDriftUnreachable(backupDrift()['items']));
             $out[] = $away ? finding('kopia_reach', 'required', false, ['name' => $name], '#/backup')
                 : finding('kopia_repo', 'required', in_array($state, ['yes', 'no'], true) ? $state === 'yes' : null, ['name' => $name]);
             // engine 2.56: a repository suddenly empty holds the Kopia step until the user decides; Object Lock still extended
@@ -4060,6 +4168,9 @@ function backupSetupGet(): array
             $share += backupShareTop($share, $asleep);
             $share['filling'] = isset($half[(string) ($share['name'] ?? '')]);
             $share['place'] = $place[(string) ($share['name'] ?? '')] ?? [];
+            if (!empty($share['partner_ok']) && !in_array(strtolower((string) ($share['name'] ?? '')), ['', 'appdata', 'system', 'domains'], true)) {
+                $share += backupPlaceHolds($share, $asleep);       // 2.0.1: what a partner gets with the place
+            }
         }
         unset($share);
     }
@@ -4084,6 +4195,16 @@ function backupSetupGet(): array
     ];
 }
 
+/** The room a partner has left for this office, as it said last: its quota's rest, never more than its pool's; null: not known */
+function backupPartnerRoom(mixed $entry): ?array
+{
+    $st = is_array($entry) && is_array($entry['status'] ?? null) ? $entry['status'] : [];
+    $q = $st['quota'] ?? [];
+    $rest = array_filter([is_int($q['bytes'] ?? null) && $q['bytes'] > 0 && is_int($q['used_bytes'] ?? null) ? max(0, $q['bytes'] - $q['used_bytes']) : null,
+                          $st['pool']['free_bytes'] ?? null], 'is_int');
+    return $rest && is_int($entry['status_time'] ?? null) ? ['free' => min($rest), 'time' => $entry['status_time']] : null;
+}
+
 /**
  * 2026-10-29 (test4: five pairs called «Tower»): a gone partner's units and the pairs of its name. The engine names a
  * partner by its id (settings.ini [share|vm|app] partner = <id>, [general] partner_place) and hands a gone pair's units
@@ -4095,23 +4216,27 @@ function backupSetupGet(): array
  * Apply sends as decisions (the engine keeps an id that is paired). The plan's partners get `paired` and `last_heard`
  * too (what tells namesakes apart on the page). Pure but for the Team Lead's files.
  */
-function backupPlanPartnerChoice(array $plan, ?array $wait = null, ?array $pairs = null): array
+function backupPlanPartnerChoice(array $plan, ?array $wait = null, ?array $pairs = null, ?array $seen = null): array
 {
     if (!function_exists('partnerApplyPending') || !is_array($plan['partners'] ?? null)) {
         return $plan;
     }
     $pairs ??= @lstat(partnerDir() . '/pairs.json') !== false ? partnerPairs() : [];
     $byId = array_column($pairs, null, 'id');
+    $seen ??= $byId && function_exists('partnerStateRead') ? partnerStateRead()['pairs'] : [];
     foreach ($plan['partners'] as &$p) {
         if (is_array($p) && is_string($p['id'] ?? null) && isset($byId[$p['id']])) {
             $p['paired'] = $byId[$p['id']]['paired'];
             $p['last_heard'] = $byId[$p['id']]['last_heard'];
+            $p['room'] = backupPartnerRoom($seen[$p['id']] ?? null);
         }
     }
     unset($p);
     $wait ??= partnerApplyPending(null, $pairs ?: null);
     $plan['partner_choose'] = array_values(array_map(fn ($e) => ['id' => $e['id'], 'name' => $e['name'], 'address' => $e['address'] ?? '', 'units' => $e['units'],
         'candidates' => $e['choose']], array_filter($wait['ended'] ?? [], fn ($e) => !empty($e['choose']) && !empty($e['units']))));
+    // 2.0.1: gone id => the pair it became, for what is kept per partner (the backup place's «stays here»)
+    $plan['partner_now'] = (object) array_filter(array_map(fn ($e) => $e['anew']['id'] ?? null, array_column($wait['ended'] ?? [], null, 'id')));
     return $plan;
 }
 
@@ -4620,7 +4745,7 @@ function backupShareTop(array $share, array $asleep): array
  * keys the plan knows (or per-share/-database keys of things it listed) get
  * through; setup.sh validates the values again before it writes.
  */
-function backupSetupApply(mixed $decisions, mixed $planTime = null): array
+function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null): array
 {
     $dir = backupCheckReady();
     $data = BACKUP_DATA_DIR;
@@ -4676,6 +4801,9 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null): array
     $file = "$data/state/setup-decisions.json";
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
     backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
+    if (is_array($placeLocal)) {
+        backupPlaceLocalSave(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
+    }
     logLine('Backup: setup.sh --apply started via at (' . count($clean) . ' decisions)');
     return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
 }
@@ -4743,6 +4871,10 @@ function backupSetupForget(): array
 {
     $dir = backupCheckReady();
     backupLaunch(["$dir/setup.sh", '--forget', '--yes']);
+    // the declined proposals are decisions of this assistant too: put aside as well, else they'd go on holding (one kept back)
+    if (is_file(backupDeclineFile())) {
+        @rename(backupDeclineFile(), dirname(backupDeclineFile()) . '/declined-reset.json');
+    }
     logLine('Backup: setup.sh --forget started via at');
     return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
 }

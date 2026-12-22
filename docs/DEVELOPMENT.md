@@ -521,8 +521,11 @@ pairs**: the receiver's consent is the pairing — its rules (pool, quota, reten
 partner…*, its door takes any unit of the pair up to the quota, at any time; what a server sends is the level
 *local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). **The backup place goes along**
 (2.0.1, `placeFollow()` in his desk.js): the first unit for a partner sets `partner_place` in the draft when the place can travel,
-seen in the setup and in the review; «local» picked by the user is kept in `declined.json` like any declined proposal and never
-overruled. Saved settings are never changed: `place_home` (`backupPlaceHome()`) is the overview's line. An app is «at the
+seen in the setup and in the review. «Stays here» is kept per partner (`declined.json`, the place's key: a list of ids, the shape
+2.0.0 wrote) and stored with Apply (`place_local`, `backupPlaceLocalSave()`), never by the click (`setup.placeWords` until then): one more
+unit is no new question, a new partner is one, a pair made anew carries it over (`plan.partner_now`). The whole share goes, so a
+share that holds other things (`place_other`) is only proposed. Saved settings are never changed: `place_home`
+(`backupPlaceHome()`) is the overview's line, with the reason when the place can't travel (put to rest per partner: `notice|place_cannot`). An app is «at the
 partner» only where its package is (its `inside` folders of a unit there, or the place): else `partners_data`. The receiver's
 Mr. Restori reads the newest moment of a kept place (`rspPeekPlace()`) and names per database folder without a package what the
 place holds of it (`units[].bare`). A unit the receiver never

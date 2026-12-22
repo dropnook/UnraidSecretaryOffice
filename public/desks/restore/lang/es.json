@@ -1680,7 +1680,7 @@
   "j.place_go": "Ahora a su sitio…",
   "from_partner": "Del socio",
   "pa.text": "Una secretaría asociada guarda copias. El socio solo envía unidades enteras: la que contiene sus carpetas llega al lado, solo lectura — desde ahí sus carpetas van luego a su sitio.",
-  "pa.text_vm": "Un socio tiene copias de sus discos. Envía la unidad entera, de solo lectura al lado; desde ahí los discos van a su sitio. La configuración de la VM llega con el lugar de las copias.",
+  "pa.text_vm": "Un socio tiene copias de sus discos. Envía la unidad entera, de solo lectura al lado; desde ahí los discos van a su sitio. La configuración de la VM está en el paquete de su carpeta allí, si no en el lugar de las copias.",
   "pa.line": {"one": "{name} guarda {unit}: 1 momento, del {when}", "other": "{name} guarda {unit}: {n} momentos, el más reciente del {when}"},
   "pa.fetch": "Traer de {name}…",
   "pa.pulled": "aquí desde el {when}",
