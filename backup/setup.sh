@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.8 - 2026-12-22
+# unraid-backup - setup.sh                        Version 2.99.9 - 2026-12-22
+#   2.99.9 No change here (the offsite storage dies under an upload: backup.sh, lib/common.sh)
 #   2.99.8 No change here (a rule with a pool's name is warned of for apps and VMs too: lib/common.sh, lib/files.sh)
 #   2.99.7 No change here (the room kept free on a USB disk in Kopia mode: backup.sh, lib/common.sh)
 #   2.99.6 No change here (unencrypted copies: lib/files.sh, lib/common.sh)

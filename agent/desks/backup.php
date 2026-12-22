@@ -1506,6 +1506,8 @@ function backupRunFromStatus(array $j): array
         // engine 2.28: those skipped because their pool slept (kopia.skipped_why) are apart - kopia_asleep
         'kopia_skipped' => backupKopiaSkipped($j['kopia'] ?? null, false),
         'kopia_asleep' => backupKopiaSkipped($j['kopia'] ?? null, true),
+        // a run stopped by hand (or killed) in the middle of its uploads: how many sources of its plan it never got to - 0: a whole one
+        'kopia_open' => backupKopiaOpen($j),
         // engine 2.28: what the run left out because it slept (asleep_pools = skip; null: not chosen, or an older engine)
         'asleep'     => backupAsleepRun($j['asleep'] ?? null),
         'kopia_interrupted' => is_string($j['kopia']['interrupted'] ?? null) && $j['kopia']['interrupted'] !== '' ? $j['kopia']['interrupted'] : null,
@@ -1544,6 +1546,20 @@ function backupWarningItems(mixed $items): array
         $out[] = ['code' => $w['code'], 'params' => $params];
     }
     return $out;
+}
+
+/**
+ * How many Kopia sources a run planned and neither did nor left out on purpose: it was stopped by hand, or failed, before
+ * them (an array stop names them itself, kopia_skipped). Only of a run that began to upload - one that ended before Kopia says nothing of it
+ */
+function backupKopiaOpen(array $j): int
+{
+    $k = $j['kopia'] ?? null;
+    if (!is_array($k) || !in_array($j['result'] ?? null, ['aborted', 'failed'], true) || !is_array($k['done'] ?? null) || $k['done'] === []) {
+        return 0;
+    }
+    $names = fn (mixed $l): array => array_filter((array) $l, 'is_string');
+    return count(array_diff($names($k['planned'] ?? []), array_column(array_filter($k['done'], 'is_array'), 'name'), $names($k['skipped'] ?? [])));
 }
 
 /**

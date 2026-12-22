@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.8"
+UB_VERSION="2.99.9"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -2369,7 +2369,8 @@ kopia_count_save() {
 # the last one; kept from run to run, removed by the first real run that reaches it. Only a real backup writes it (never a
 # tour, a dry run or the setup); Kopia's own words go to the log, never into the file.
 KR_FILE="$UB_STATE/kopia-reach.json"
-kopia_reach_save() { # kopia_reach_save unreachable|ok
+# 2.99.9: also a run whose upload found the storage gone (kopia_gone_look) - since the last sign of it
+kopia_reach_save() { # kopia_reach_save unreachable|ok [since]
     [[ "${UB_MODE:-}" == "backup" && "${DRY:-0}" != "1" && "${TS:-}" =~ ^[0-9]{8}-[0-9]{4}$ ]] || return 0
     if [[ "$1" != "unreachable" ]]; then
         if [[ -e "$KR_FILE" || -L "$KR_FILE" ]]; then rm -f "$KR_FILE"; log "  Kopia reaches its repository again - no longer «offsite unreachable»"; fi
@@ -2381,7 +2382,7 @@ kopia_reach_save() { # kopia_reach_save unreachable|ok
         old="$(jq -r 'select(.v == 1 and (.since | type == "number") and (.run | type == "string")) | "\(.since)\u001f\(.run)"' "$KR_FILE" 2>/dev/null)"
         IFS=$'\x1f' read -r since run <<<"$old"
     fi
-    is_uint "$since" && [[ "$run" =~ ^[0-9]{8}-[0-9]{4}$ ]] || { since="$STARTED_AT"; run="$TS"; }
+    is_uint "$since" && [[ "$run" =~ ^[0-9]{8}-[0-9]{4}$ ]] || { since="${2:-$STARTED_AT}"; run="$TS"; }
     is_uint "$since" || since="$now"
     if jq -nc --argjson since "$since" --arg run "$run" --argjson last "$now" --arg last_run "$TS" \
             '{v: 1, since: $since, run: $run, last: $last, last_run: $last_run}' >"$tmp" 2>/dev/null; then
@@ -2908,6 +2909,124 @@ kopia_stall_end() {
     for (( i = 0; i < 20; i++ )); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.5; done
     kill -TERM "$1" 2>/dev/null; sleep 1; kill -KILL "$1" 2>/dev/null
     return 0
+}
+
+# --- The offsite storage dies under an upload (2.99.9) -------------------------------------------------------------
+# Seen 2026-12-22: an S3 store went away 4 s into an upload. Kopia (0.23.1) does not end: it reads on and fails every pack
+# after 10 tries of its own (~50 s), about 8 MB a minute - a run hung for hours at «99 %» and the watchdog above never
+# fired, the reading goes on. Measured (a lab store refused, silent, behind a proxy's 502, slowed to 60 KB/s):
+#  * --no-progress gives no progress line, and the first word on its output comes after ~50 s
+#  * the bytes it writes stand still when the storage refuses or is silent, but run on (MB/s) behind a proxy that answers
+#    502 - and a slow line moves bytes for minutes without one pack done, with Kopia's own retries in between. So neither
+#    the bytes nor the retries alone say that nothing arrives
+#  * its own log (cli-logs, one per process) names every pack that arrived: «PutBlob ... "error":null»
+#  * a second Kopia through the same config (blob list of one name) answers in a second while the storage is there, also
+#    beside a slow upload, and fails at once - or never answers - while it isn't
+# So an upload is ended only when BOTH hold for UB_KOPIA_GONE seconds without a break: at no look anything arrived (a pack
+# done; bytes moving without a failed try) and every probe failed for the way there (at least UB_KOPIA_GONE_PROBES).
+# No limit on time or speed: one pack, one clean stretch of bytes or one answer begins the count anew, so a line that
+# drops for 2-3 minutes is survived. What can't be measured (no process found, docker silent, words of Kopia's that name
+# no unreachable storage, a storage that answers «denied») counts as moving. Not for a USB disk (target_gone_look).
+UB_KOPIA_GONE="${UB_KOPIA_GONE:-300}"                # nothing arrives and no probe answers for so long: the storage is gone
+UB_KOPIA_GONE_LOOK="${UB_KOPIA_GONE_LOOK:-20}"       # looked at every so many seconds
+UB_KOPIA_GONE_PROBES="${UB_KOPIA_GONE_PROBES:-3}"    # ... and at least so many probes failed, one after the other
+UB_KOPIA_GONE_BYTES="${UB_KOPIA_GONE_BYTES:-262144}" # bytes written between two looks that count as moving
+UB_KOPIA_PROBE="${UB_KOPIA_PROBE:-45}"               # seconds a probe may take
+UB_KOPIA_PROBE_OK="${UB_KOPIA_PROBE_OK:-120}"        # after an answer the next probe waits so long (a source being read, nothing new)
+KG_AT=0; KG_AT_T=0; KG_LOOKED=0; KG_PID=""; KG_W=""; KG_LOG=""; KG_POS=0; KG_BAD=0; KG_NEXT=0; KG_PROBE=""; KG_FILE=""; KG_SILENT=0; KG_AWAY=""
+KG_MISSED=0                # probes of this upload that failed; KG_AGAIN: this is its second try, begun then (kopia_one)
+KG_AGAIN=0
+kopia_gone_begin() {
+    kopia_gone_end
+    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_LOOKED="$SECONDS"; KG_PID=""; KG_W=""; KG_LOG=""; KG_POS=0; KG_BAD=0; KG_NEXT=0; KG_MISSED=0
+    KG_FILE="${KOPIA_STATE:-$UB_STATE}/.kopia-probe.$$"
+}
+# the probe going on ended, its file gone, nothing said as silent any more
+kopia_gone_end() {
+    local p
+    if [[ -n "$KG_PROBE" ]]; then
+        for p in $(pgrep -P "$KG_PROBE" 2>/dev/null); do kill -TERM "$p" 2>/dev/null; done
+        kill -TERM "$KG_PROBE" 2>/dev/null; wait "$KG_PROBE" 2>/dev/null
+    fi
+    [[ -n "$KG_FILE" ]] && rm -f "$KG_FILE" "$KG_FILE.new"
+    KG_PROBE=""; KG_SILENT=0
+}
+# something arrived, or the storage answered: the count begins anew
+kopia_gone_alive() {
+    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_BAD=0
+    (( KG_SILENT )) || return 0
+    KG_SILENT=0; log "  $KOPIA_LABEL: the offsite storage answers again - the upload goes on"; kopia_silent_since 0; status_write
+}
+# kopia_gone_words <Kopia's words>  -> 0 when they say that the storage can't be reached (the network, the name, a server
+# or proxy down); never for a storage that answers (denied, too fast) nor for a docker or Kopia of ours that failed
+kopia_gone_words() {
+    local re_not='access ?denied|forbidden|(^|[^0-9])40[13]([^0-9]|$)|invalidaccesskey|signaturedoesnotmatch|slow ?down|daemon|no such container|is not running|not connected'
+    local re='dial tcp|connection refused|connection reset|broken pipe|no such host|i/o timeout|deadline exceeded|network is unreachable|no route to host|host is down|handshake timeout|server misbehaving|unexpected eof|: eof|input/output error|stale file handle|transport endpoint|bad gateway|service unavailable|gateway time-?out|(^|[^0-9])50[234]([^0-9]|$)'
+    local w="${1,,}"
+    [[ "$w" =~ $re_not ]] && return 1
+    [[ "$w" =~ $re ]]
+}
+# kopia_probe - in the background: is the storage there? Kopia itself, through the same config - for every kind of storage. Its
+# answer into KG_FILE: ok | gone | unknown. An answer that doesn't come marks nothing for this run's other calls (kopia_silent)
+kopia_probe() {
+    (
+        kopia_silent() { return 1; }; kopia_silent_mark() { :; }
+        UB_KOPIA_TIMEOUT="$UB_KOPIA_PROBE"; UB_DOCKER_LONG=0
+        out="$(kopia_x blob list --prefix=kopia.repository 2>&1)"; rc=$?
+        if (( rc == 0 )); then a="ok"
+        elif (( rc == 124 || rc == 137 )); then a="gone"; out="no answer within $UB_KOPIA_PROBE s"
+        elif kopia_gone_words "$out"; then a="gone"
+        else a="unknown"; fi
+        # -c300 in one word: tail of coreutils 9.12 (Unraid 7.4.0) takes «-c 300» on a pipe for a file name
+        [[ "$a" == "ok" ]] || log_file "  Kopia asked whether the storage is there: $a - $(printf '%s' "$out" | tr -s '\n\t' '  ' | tail -c300)"
+        printf '%s\n' "$a" >"$KG_FILE.new" && mv -f "$KG_FILE.new" "$KG_FILE"
+    ) 9>&- &
+    KG_PROBE=$!
+}
+# kopia_gone_moves - since the last look: did anything arrive? 0 also when it can't be told
+kopia_gone_moves() {
+    local w l f sz oks=0 bad=0 d
+    [[ -n "$KG_PID" && -e "/proc/$KG_PID" ]] || { KG_PID="$(kopia_upload_pid "$1")" || KG_PID=""; KG_W=""; KG_LOG=""; }
+    [[ -n "$KG_PID" ]] || return 0
+    w="$(awk '$1 == "wchar:" {printf "%d", $2}' "/proc/$KG_PID/io" 2>/dev/null)"
+    is_uint "$w" || return 0
+    # Kopia's own log of this process, as the process sees it (its container's files); a new part of it: much was written
+    l="$(find "/proc/$KG_PID/fd" -maxdepth 1 -lname '*/cli-logs/*' -printf '%l\n' 2>/dev/null | head -n 1)"
+    f="/proc/$KG_PID/root$l"
+    [[ -n "$l" ]] && sz="$(stat -c %s "$f" 2>/dev/null)" && is_uint "$sz" || { l=""; sz=0; }
+    if [[ -z "$KG_W" || "$l" != "$KG_LOG" ]] || (( sz < KG_POS || sz - KG_POS > 8388608 )); then
+        KG_W="$w"; KG_LOG="$l"; KG_POS="$sz"; return 0
+    fi
+    if [[ -n "$l" ]] && (( sz > KG_POS )); then
+        read -r oks bad < <(tail -c "+$(( KG_POS + 1 ))" "$f" 2>/dev/null | head -c "$(( sz - KG_POS ))" \
+            | awk '/PutBlob/ && /"error":null/ {o++; next} /PutBlob/ && (/got error/ || /"error":"/) {b++} END {print o + 0, b + 0}')
+        KG_POS="$sz"
+    fi
+    d=$(( w - KG_W )); KG_W="$w"
+    (( ${oks:-0} > 0 || d < 0 || ( d >= UB_KOPIA_GONE_BYTES && ${bad:-0} == 0 ) ))
+}
+# kopia_gone_look <container path> - called while an upload runs: 0 once the storage is gone (KG_AT_T: the last sign of it)
+kopia_gone_look() {
+    local a=""
+    (( SECONDS - KG_LOOKED >= UB_KOPIA_GONE_LOOK )) || return 1
+    KG_LOOKED="$SECONDS"
+    if [[ -n "$KG_PROBE" ]] && ! kill -0 "$KG_PROBE" 2>/dev/null; then
+        wait "$KG_PROBE" 2>/dev/null; KG_PROBE=""
+        a="$(cat "$KG_FILE" 2>/dev/null)"; rm -f "$KG_FILE"
+        [[ "$a" == "gone" ]] || { a="ok"; KG_NEXT=$(( SECONDS + UB_KOPIA_PROBE_OK )); }
+    fi
+    if kopia_gone_moves "$1" || [[ "$a" == "ok" ]]; then kopia_gone_alive; return 1; fi
+    if [[ "$a" == "gone" ]]; then
+        KG_BAD=$((KG_BAD+1)); KG_MISSED=$((KG_MISSED+1))
+        # said on the page from the second one on - a single lost answer is no news
+        if (( KG_BAD >= 2 && ! KG_SILENT )); then
+            KG_SILENT="$KG_AT_T"; kopia_silent_since "$KG_AT_T"; status_write
+            log "  $KOPIA_LABEL: the offsite storage does not answer since $(date -d "@$KG_AT_T" '+%H:%M') - waiting whether it comes back"
+        fi
+        (( KG_BAD >= UB_KOPIA_GONE_PROBES && SECONDS - KG_AT >= UB_KOPIA_GONE )) && return 0
+    fi
+    [[ -z "$KG_PROBE" ]] && (( SECONDS >= KG_NEXT )) && kopia_probe
+    return 1
 }
 
 # Host path under which Kopia reads a share - always <mount_root>/<share>,
@@ -4807,7 +4926,7 @@ status_json() {
         --argjson dump_bytes "${ST_DUMP_BYTES:-0}" --arg log "$(basename "${LOG_FILE:-}")" \
         --argjson drift "$drift" --argjson planned "$plan" --argjson done "$done_" \
         --arg kopia_enabled "${KOPIA_ENABLED:-}" --arg kopia_ok "${KOPIA_OK:-}" \
-        --arg current "$ST_KOPIA_CUR" --argjson current_since "$ST_KOPIA_CUR_T" --argjson vms "${vms:-[]}" \
+        --arg current "$ST_KOPIA_CUR" --argjson current_since "$ST_KOPIA_CUR_T" --argjson silent "${ST_KOPIA_SILENT:-0}" --argjson vms "${vms:-[]}" \
         --argjson skipped "${skipped:-[]}" --arg interrupted "$ST_KOPIA_INTERRUPTED" \
         --argjson packages "${ST_PACKAGES:-null}" --argjson new_local "${ST_NEW_LOCAL:-null}" \
         --argjson partner "${partner:-null}" --argjson p_ok "${#ST_PARTNER_DONE[@]}" --argjson p_failed "${#ST_PARTNER_FAILED[@]}" \
@@ -4823,7 +4942,8 @@ status_json() {
           order: (if $order == "" then null else {code: $order, seconds: $order_s} end),
           kopia: {enabled: ($kopia_enabled | ascii_downcase | test("^(yes|ja|1|true)$")), state: $kopia_ok,
                   planned: $planned, current: (if $current == "" then null else $current end),
-                  current_since: (if $current == "" then null else $current_since end), done: $done,
+                  current_since: (if $current == "" then null else $current_since end),
+                  silent_since: (if $current == "" or $silent == 0 then null else $silent end), done: $done,
                   skipped: $skipped, skipped_why: $skipped_why,
                   interrupted: (if $interrupted == "" then null else $interrupted end)}}
          + (if $targets == null then {} else {targets: $targets} end)'
@@ -8462,9 +8582,13 @@ targets_order() {
 # Where an upload's progress goes: «main»'s keeps the kopia block of status.json as ever (older offices read it), an
 # extra target's its entry in targets
 kopia_cur_set() { # kopia_cur_set <name|""> <since>
+    kopia_silent_since 0
     if [[ "${KOPIA_TGT:-main}" == "main" ]]; then ST_KOPIA_CUR="$1"; ST_KOPIA_CUR_T="$2"
     else ST_TGT_ID="$KOPIA_TGT"; ST_TGT_CUR="$1"; ST_TGT_CUR_T="$2"; fi
 }
+# 2.99.9: the storage does not answer since <unix> (0: it does) - beside the upload going on, for the running card
+ST_KOPIA_SILENT=0; ST_TGT_SILENT=0
+kopia_silent_since() { if [[ "${KOPIA_TGT:-main}" == "main" ]]; then ST_KOPIA_SILENT="$1"; else ST_TGT_SILENT="$1"; fi; }
 kopia_done_add() { # kopia_done_add "<name>|<ok 1/0>|<seconds>|<end>"
     if [[ "${KOPIA_TGT:-main}" == "main" ]]; then ST_KOPIA_DONE+=( "$1" )
     else TGT_DONE_L[$KOPIA_TGT]+="$1"$'\n'; fi
@@ -8661,13 +8785,14 @@ targets_status_json() {
             --arg id "$id" --arg kind "${TGT[$id|kind]:-}" --arg mode "${TGT[$id|mode]:-}" --arg name "${TGT[$id|name]:-$id}" \
             --arg state "${TGT_OK[$id]:-}" --arg result "${TGT_RESULT[$id]:-}" \
             --argjson started "${TGT_STARTED[$id]:-0}" --argjson finished "${TGT_FINISHED[$id]:-0}" \
-            --arg first "${TGT_FIRST[$id]:-}" --arg cur "$cur" --argjson since "${ST_TGT_CUR_T:-0}" --arg maint "${TGT_MAINT[$id]:-}" \
+            --arg first "${TGT_FIRST[$id]:-}" --arg cur "$cur" --argjson since "${ST_TGT_CUR_T:-0}" --argjson silent "${ST_TGT_SILENT:-0}" --arg maint "${TGT_MAINT[$id]:-}" \
             '{id: $id, kind: $kind, mode: $mode, name: $name, state: $state, result: (if $result == "" then null else $result end),
               why: (if $state == "yes" or $state == "" then null else $state end), done: ., skipped: [], bytes: null,
               maintenance: (if $maint == "" then null else $maint end),
               started: (if $started > 0 then $started else null end), finished: (if $finished > 0 then $finished else null end),
               first_copy: ($first == "1"), current: (if $cur == "" then null else $cur end),
-              current_since: (if $cur == "" then null else $since end)}'
+              current_since: (if $cur == "" then null else $since end),
+              silent_since: (if $cur == "" or $silent == 0 then null else $silent end)}'
     done | jq -sc . 2>/dev/null || printf 'null'
 }
 

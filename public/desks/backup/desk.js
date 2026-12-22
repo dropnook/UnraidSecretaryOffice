@@ -497,8 +497,10 @@ function progress() {
     } else known = false;
   }
   const elapsed = now - s.started;
-  const whole = known && !partnerUnknown;
+  const silent = storageSilent(s);
+  const whole = known && !partnerUnknown && !silent;
   return {
+    silent,
     targetFirst,
     step,
     planned,
@@ -506,13 +508,26 @@ function progress() {
     eta: whole ? now + remaining : null,
     percent: whole && elapsed + remaining > 0 ? Math.min(99, Math.round(elapsed / (elapsed + remaining) * 100)) : null,
     // the rest known, the partner step not (a unit never sent): the rest's end — «plus the partner step»
-    restEta: known && partnerUnknown ? now + remaining : null,
+    restEta: known && partnerUnknown && !silent ? now + remaining : null,
     overdue,
     first,
     rough: firstRun && known,
     firstRun,
   };
 }
+
+/**
+ * The storage the run going on writes to does not answer (engine 2.99.9, status.json silent_since beside the upload going on):
+ * {since, name: '' for «main», else the target's} - or null. While it lasts no time left is told: nothing arrives
+ */
+function storageSilent(s) {
+  const at = (x) => (x && x.current && typeof x.silent_since === 'number' && x.silent_since > 0 ? x.silent_since : 0);
+  if (!s) return null;
+  if (at(s.kopia)) return { since: at(s.kopia), name: '' };
+  const t = (Array.isArray(s.targets) ? s.targets : []).find((x) => x && x.result === 'running' && at(x));
+  return t ? { since: at(t), name: t.name || t.id } : null;
+}
+const storageSilentText = (q) => T(q.name ? 'silent.now_target' : 'silent.now', { when: fmt.time(q.since), name: q.name });
 
 /** This run's extra targets still to come or being written (status.json targets: result planned | running) */
 const pendingTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && ['planned', 'running'].includes(t.result));
@@ -542,6 +557,7 @@ function targetRunLine(t) {
   if (t.result === 'running') {
     cls = 'current';
     mark = '';
+    if (t.current && typeof t.silent_since === 'number' && t.silent_since > 0) info.push(T('silent.short', { when: fmt.time(t.silent_since) }));
     if (t.current) info.push(T('run_target.now', { what: srcLabel(String(t.current)), d: dur(now - (t.current_since || now)) }));
     if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
     if (look && look.size > 0) info.push(T('run_target.used', { used: fmt.size(look.used), size: fmt.size(look.size) }));
@@ -580,7 +596,8 @@ function bubbleText(pg) {
     }
     else if (s) out.push(T('bubble.running_phase', { step: stepWord(s, STEPS[p ? p.step : 0][0]) }));
     else out.push(T('bubble.running_old', { step: state.step || '…' }));
-    if (p && p.eta) out.push(T(p.overdue ? 'bubble.eta_late' : p.rough ? 'bubble.eta_rough' : 'bubble.eta', { time: fmt.time(p.eta) }));
+    if (p && p.silent) out.push(storageSilentText(p.silent));
+    else if (p && p.eta) out.push(T(p.overdue ? 'bubble.eta_late' : p.rough ? 'bubble.eta_rough' : 'bubble.eta', { time: fmt.time(p.eta) }));
     else if (p && p.restEta) out.push(T('bubble.eta_partner_unknown', { time: fmt.time(p.restEta) }));
     if (newSkip()) out.push(T('bubble.skipped', { when: fmt.relative(newSkip().time) }));
     return out;
@@ -983,7 +1000,8 @@ function runningCard() {
     card.appendChild(bar);
   }
   const line = el('div', 'card-line');
-  if (p.eta) line.append(T(p.overdue ? 'eta_late' : p.rough ? 'eta_rough' : 'eta_at', { time: fmt.time(p.eta) }));
+  if (p.silent) { line.classList.add('bk-silent'); line.append(storageSilentText(p.silent)); }
+  else if (p.eta) line.append(T(p.overdue ? 'eta_late' : p.rough ? 'eta_rough' : 'eta_at', { time: fmt.time(p.eta) }));
   else if (p.restEta) line.append(T('eta_partner_unknown', { time: fmt.time(p.restEta) }));
   // the very first backup before its upload: a rough estimate comes once that is measured (2026-10-15)
   else line.append(p.targetFirst ? T('eta_target_first', { name: p.targetFirst.name || p.targetFirst.id })
@@ -1029,6 +1047,7 @@ function runningCard() {
       const first = current && p.first;
       let info = '';
       if (d) info = d.ok ? dur(d.seconds) : T('failed');
+      else if (current && p.silent && !p.silent.name) info = T('silent.short', { when: fmt.time(p.silent.since) });
       else if (first) info = dur(Date.now() / 1000 - s.kopia.current_since) + ' · ' + T('src_first');
       else if (current) info = dur(Date.now() / 1000 - s.kopia.current_since) + (est[name] ? ' · ' + T('src_last', { d: dur(est[name]) }) : '');
       else if (est[name]) info = T('src_last', { d: dur(est[name]) });
@@ -1274,10 +1293,12 @@ function overviewTiles() {
     const stuck = kopiaStuck();
     if (stuck) sub.unshift(T('stat.kopia_stuck', { when: fmt.date(stuck.since) }));
     if (held) sub.unshift(T('stat.kopia_held'));
-    const trouble = held || !!stuck || (kc && (!kc.exists || !kc.running)) || !!(c && c.silent) || repoNo || !!away || bad > 0 || (k.length && okCount !== k.length);
+    const open = (withKopia && withKopia.kopia_open) || 0;      // stopped by hand in the middle: not this run's copy
+    const trouble = held || !!stuck || open > 0 || (kc && (!kc.exists || !kc.running)) || !!(c && c.silent) || repoNo || !!away || bad > 0 || (k.length && okCount !== k.length);
     if (k.length && okCount !== k.length) sub.splice(held || stuck ? 1 : 0, 0, T('stat.kopia_missing', { n: k.length - okCount }));
     else if (withKopia) sub.splice((held ? 1 : 0) + (stuck ? 1 : 0), 0, T('stat.kopia_when', { when: fmt.relative(withKopia.started) }));
     if (skipped) sub.unshift(T('stat.kopia_skipped', { n: skipped }));
+    if (open) sub.unshift(T('stat.kopia_open', { n: open }));
     const slept = ((withKopia && withKopia.kopia_asleep) || []).length;     // engine 2.28: their pool slept - left out by choice
     if (slept) sub.push(T('stat.kopia_asleep', { n: slept }));
     mainK = { what: sub.join(' · '), trouble: !!trouble, sources: k.length ? `${okCount} / ${k.length + skipped}` : '' };
@@ -2905,6 +2926,8 @@ async function unheldSend(action, list, said) {
 }
 
 /** Engine 2.68: the offsite storage takes nothing since … (agent backupKopiaWrites()) - else null (also an older agent) */
+/** Since when «main»'s storage is out of reach (unix), 0: it answered in the last run */
+const kopiaAway = () => (state && state.offsite && typeof state.offsite.unreachable_since === 'number' ? state.offsite.unreachable_since : 0);
 const kopiaStuck = () => (state && state.kopia_writes && state.kopia_writes.state === 'stuck' && typeof state.kopia_writes.since === 'number' ? state.kopia_writes : null);
 
 /** «Restart Kopia…» (engine 2.68): asked once more, the safe default «Cancel»; only while the page still says it takes nothing */
@@ -8367,6 +8390,8 @@ function mainLast() {
   const r = mainRunDone() || ((state && state.history) || []).find((x) => (x.kopia || []).length);
   if (!r) return null;
   const ok = r.kopia.filter((x) => x.ok).length;
+  // stopped in the middle (kopia_open: planned, never reached): what went before it is no copy of this run - never «up to date»
+  if (r.kopia_open) return { finished: r.finished || r.started, result: 'aborted' };
   return { finished: r.finished || r.started, result: ok === r.kopia.length ? 'ok' : ok ? 'warnings' : 'failed' };
 }
 
@@ -8374,7 +8399,7 @@ function mainLast() {
  * Every target as a row, pure (no DOM), worst first: {id ('main' or the 8 hex), name, kind (targets.kind.<kind>), level
  * (usb | offsite | local), last {finished, result, first_done} | null, now: reading | writing | first | plugged |
  * unplugged | '' (what is going on with it), problem: no_repo | invalid | files_later (this office writes no
- * unencrypted copies yet) | held | stuck | '' , current (its last copy is
+ * unencrypted copies yet) | held | stuck | away (its storage did not answer in the last run) | '' , current (its last copy is
  * from the newest backup run and went), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
  */
 function targetRows() {
@@ -8388,9 +8413,11 @@ function targetRows() {
   if (state && state.settings && state.settings.kopia_enabled) {
     const last = mainLast();
     const stuck = kopiaStuck();
-    const r = { id: 'main', name: T('targets.main'), kind: 'main', level: mainLevel() || 'unknown', last, current: isCurrent(last),
-      now: running && running.kopia && running.kopia.current ? 'writing' : '', problem: state.kopia_held ? 'held' : stuck ? 'stuck' : '',
-      since: stuck ? stuck.since : null, t: null };
+    // the storage did not answer in the last run (state/kopia-reach.json): the sources done before it went don't make it up to date
+    const away = kopiaAway();
+    const r = { id: 'main', name: T('targets.main'), kind: 'main', level: mainLevel() || 'unknown', last, current: isCurrent(last) && !away,
+      now: running && running.kopia && running.kopia.current ? 'writing' : '', problem: state.kopia_held ? 'held' : stuck ? 'stuck' : away ? 'away' : '',
+      since: stuck ? stuck.since : away || null, t: null };
     rows.push({ ...r, rank: rank(r) });
   }
   extraTargets().forEach((t) => {
@@ -8400,7 +8427,8 @@ function targetRows() {
     const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (rt.first_copy ? 'first' : 'writing')
       : usb && t.present === true ? 'plugged' : usb && t.present === false ? 'unplugged' : '';
     const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
-      current: isCurrent(last), now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid') : '',
+      current: isCurrent(last), now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid')
+        : last && last.why === 'unreachable' && !rt ? 'away' : '',
       since: now === 'unplugged' && t.disk && t.disk.absent_since ? t.disk.absent_since : null, t };
     rows.push({ ...r, rank: rank(r) });
   });
@@ -8422,6 +8450,7 @@ function targetProblemText(r) {
   if (!r.problem) return '';
   if (r.problem === 'stuck') return T('stat.kopia_stuck', { when: fmt.date(r.since) });
   if (r.problem === 'held') return T('stat.kopia_held');
+  if (r.problem === 'away') return r.since ? T('stat.offsite_unreachable_since', { when: fmt.date(r.since) }) : T('targets.problem.away');
   if (r.problem === 'files_later') return T('targets.problem.files_later');
   return T('targets.problem.' + r.problem);
 }
@@ -9456,7 +9485,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,
-    warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
+    targetProblemText, warnLines, unheldNames, unheldAccept, unheldUndo, protectionDetail, notices, bubbleText, setupBarSpec, setupNoPlace, setupPlaceStart, bubblePlace, placeFirst, placeFirstNeeded, setupSearchItems, brakeLine, brakeGaps, snapSeconds,
     oldSourceWords, oldUnit, orphansPick, goneCallout, unknownKey, droppedKey, engineKnows, goneShares, goneShareKey,
     targetRows, targetsTile, targetRunLine, pendingTargets, startHint, abortNowText, targetKind, targetNowText, targetLastText, kopiaTargets, copyTargets, kopiaCopies, kopiaRepos, mainLevel, twFormattable, twVerdictKey, twFound, twDiskName, LEVEL_RANK,
     oldSources, sourceTakenOver, fromOldServer, oldServerBox, oldRaiseAll, oldRaiseApps, oldState, oldPlan, oldAsk, oldSizes, safeName, setupTrial, oldApplyLines, ownSourceEmpty, pageNotes, setupSources, setupApply, appliedCard, shareBytes, shareHere, scheduleDialog, itemChip, orphansOffered, depsHold, oldSourceOf, oldLine, oldRaise, appCfgFolders, kopiaOldRoot, kopiaProblemText, kopiaRootMismatch,

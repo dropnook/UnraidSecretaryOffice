@@ -12423,7 +12423,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.8'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.9'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -13104,6 +13104,11 @@ function testBackupVmWarn(): void
     $run = backupRunFromStatus(['run' => '20261011-0300', 'started' => 1000, 'finished' => 2000, 'result' => 'warnings', 'warnings' => 2,
         'warning_items' => [['code' => 'vm_not_shut_down', 'params' => ['name' => 'Windows11', 'seconds' => '300', 'Bad' => 'x', 'n' => ['x']]],
             ['code' => 'Not a code'], 'junk', ['code' => 'vm_not_frozen', 'params' => ['name' => "a\nb"]]]]);
+    // 2.0.1: a run stopped by hand in the middle of its uploads - how many sources it never got to (an array stop names its own)
+    $open = fn (string $result, array $done, array $skipped = []): int => backupRunFromStatus(['run' => '20261011-0300', 'result' => $result,
+        'kopia' => ['planned' => ['a', 'b', 'c'], 'skipped' => $skipped, 'done' => array_map(fn ($n) => ['name' => $n, 'ok' => true, 'seconds' => 1, 'finished' => 9], $done)]])['kopia_open'];
+    same('kopia open: stopped by hand after one of three - 2; ended whole, before its first upload, or stopped by the array: 0',
+        [2, 1, 0, 0, 0], [$open('aborted', ['a']), $open('failed', ['a', 'b']), $open('ok', ['a', 'b', 'c']), $open('aborted', []), $open('aborted', ['a'], ['b', 'c'])]);
     same('vm warn: the agent passes the coded warnings through, only in the engine\'s shape',
         [['code' => 'vm_not_shut_down', 'params' => ['name' => 'Windows11', 'seconds' => '300']], ['code' => 'vm_not_frozen', 'params' => []]],
         $run['warning_items']);
@@ -13563,6 +13568,8 @@ case "\$1" in
           "repository status") cat "\$FAKE/repo.json" ;;
           "policy list") echo '[]'; flip policy ;;
           "snapshot list") cat "\$FAKE/snaplist.json" 2>/dev/null || echo '[]' ;;
+          # 2.99.9: is the storage there? \$FAKE/kopia.gone: Kopia's words when it isn't
+          "blob list") [[ -s "\$FAKE/kopia.gone" ]] && { cat "\$FAKE/kopia.gone" >&2; exit 1; }; echo "kopia.repository 1075" ;;
           "snapshot create")
             cp="\$3"; n=\$(( \$(cat "\$FAKE/kopia.n" 2>/dev/null || echo 0) + 1 )); echo "\$n" >"\$FAKE/kopia.n"
             ev "kopia start \$cp"
@@ -13572,6 +13579,14 @@ case "\$1" in
             exec perl -e '\$cp = shift; \$f = shift; \$long = shift;
               sub ev { my \$t = qx(date +%s); chomp \$t; open(my \$h, ">>", "\$f/events"); print \$h "\$t \$_[0]\\n"; close(\$h); }
               \$SIG{INT} = sub { ev("kopia interrupted \$cp"); unlink("\$f/kopia.top"); exit 0; };
+              # 2.99.9: \$FAKE/kopia.away "<ends by itself after s, 0: never> <bytes per 0.2 s> <a failed try each time> <the storage back after s>"
+              if (open(my \$a, "<", "\$f/kopia.away")) { my (\$end, \$by, \$try, \$back) = split(" ", <\$a>); close(\$a);
+                ev("kopia away \$cp"); \$SIG{INT} = "IGNORE"; mkdir("\$f/cli-logs");
+                open(my \$l, ">>", "\$f/cli-logs/\$\$-snapshot-create.0.log"); open(my \$n, ">", "/dev/null");
+                for my \$i (1 .. 600) { syswrite(\$n, "x" x \$by) if \$by; syswrite(\$l, "DEBUG [STORAGE] PutBlob {\"blobID\":\"p\$i\",\"error\":\"connection refused\"}\n") if \$try;
+                  select(undef, undef, undef, 0.2); unlink("\$f/kopia.gone") if \$back && \$i >= \$back * 5; last if \$end && \$i >= \$end * 5; }
+                # \$FAKE/kopia.gives-up: what it ends with; one such upload only, the next goes through
+                unlink("\$f/kopia.away"); if (open(my \$x, "<", "\$f/kopia.gives-up")) { my \$c = int(<\$x>); close(\$x); unlink("\$f/kopia.gives-up", "\$f/kopia.top"); ev("kopia gave up \$cp"); exit \$c; } }
               # \$FAKE/kopia.stall: the storage takes no writes - Kopia neither reads nor writes, never ends, INT does not help
               # (a few bytes now and then all the same, as a real Kopia moves them while it waits)
               if (shift) { ev("kopia stalled \$cp"); \$SIG{INT} = "IGNORE"; open(my \$n, ">", "/dev/null"); for (1 .. 1500) { syswrite(\$n, "12345678"); select(undef, undef, undef, 0.2); } }
@@ -13808,6 +13823,85 @@ SH);
     [$code, , $out] = $run();
     $kw = json_decode((string) @file_get_contents("$data/state/kopia-watch.json"), true) ?: [];
     same('stall 2.68: the next run\'s upload went through - ok again (uploaded)', [0, 'ok', 'uploaded'], [$code, $kw['state'] ?? null, $kw['why'] ?? null], $out);
+
+    // --- engine 2.99.9: the storage dies under an upload - Kopia reads on and never ends. Ended only when nothing arrives AND
+    // Kopia can't reach the storage, both without a break; everything that moves, or can't be measured, goes on
+    $gone = 'ERROR error listing blobs: Get "https://s3.example.com/": dial tcp 192.0.2.7:443: connect: connection refused';
+    $knobs = ['UB_KOPIA_GONE=4', 'UB_KOPIA_GONE_LOOK=1', 'UB_KOPIA_GONE_PROBES=2', 'UB_KOPIA_GONE_BYTES=1000', 'UB_KOPIA_PROBE_OK=1', 'UB_KOPIA_STALL_END=1'];
+    $awayRun = function (string $away, string $said, string $before = '') use ($night, $run, $fake, $knobs, $data): array {
+        $night();
+        @unlink("$data/state/kopia-reach.json");
+        file_put_contents("$fake/kopia.away", $away);
+        $said === '' ? @unlink("$fake/kopia.gone") : file_put_contents("$fake/kopia.gone", "$said\n");
+        foreach ($knobs as $kv) {
+            putenv($kv);
+        }
+        if ($before !== '') {
+            exec('bash -c ' . escapeshellarg($before) . ' >/dev/null 2>&1 &');
+        }
+        $r = $run();
+        foreach ($knobs as $kv) {
+            putenv(explode('=', $kv)[0]);
+        }
+        @unlink("$fake/kopia.away");
+        @unlink("$fake/kopia.gone");
+        exec('rm -rf ' . escapeshellarg("$fake/cli-logs"));
+        return $r;
+    };
+    $awayItems = fn (array $s) => array_values(array_filter($s['warning_items'] ?? [], fn ($i) => str_starts_with((string) ($i['code'] ?? ''), 'kopia_away')));
+    $oks = fn (array $s) => array_map(fn ($d) => $d['ok'], $s['kopia']['done'] ?? []);
+    foreach (['silent' => '0 0 0 0', 'bytes running into a proxy that answers 502, every try failed' => '0 50000 1 0'] as $how => $away) {
+        [$code, $secs, $out] = $awayRun($away, $how === 'silent' ? $gone : 'ERROR error listing blobs: 502 Bad Gateway');
+        $s = $status();
+        $n = $names();
+        $it = $awayItems($s);
+        same("away 2.99.9 ($how): the run ends in seconds, a warning with the source and since when, no error of this server",
+            [0, 'warnings', 0, 1, 'kopia_away', $s['kopia']['planned'][0] ?? '?', 1, true],
+            [$code, $s['result'] ?? null, $s['errors'] ?? null, count($it), $it[0]['code'] ?? null, $it[0]['params']['name'] ?? null,
+             preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d$/', (string) ($it[0]['params']['since'] ?? '')), $secs < 60], $out . $log());
+        $pid = (int) @file_get_contents("$fake/kopia.top");
+        same("away 2.99.9 ($how): that upload ended inside the container, the later ones never started, none counted done, no warning of a storage that takes nothing",
+            [1, false, [false, false, false], 2, 0], [count(preg_grep('/^kopia start /', $n)), $pid > 0 && posix_kill($pid, 0), $oks($s),
+             substr_count($log(), 'skipped - the offsite storage took nothing since'), count(preg_grep('/kopia_stalled/', array_column($s['warning_items'] ?? [], 'code')))], $log());
+        $kr = json_decode((string) @file_get_contents("$data/state/kopia-reach.json"), true) ?: [];
+        same("away 2.99.9 ($how): … kept as «offsite unreachable since», the run finished its end (mounts released, retention done, lock free, no probe left over)",
+            [true, [], true, true, []], [($kr['since'] ?? 0) > 0, $ours(), in_array('zfs destroy maple/appdata@uso-backup-20200101-0100', $n, true), $lockFree(), glob("$data/state/.kopia-probe.*") ?: []], $log());
+    }
+    // never ended: slow but moving; a storage that answers; one that denies (it is there); one whose words say nothing; back again in time
+    foreach (['bytes move, no answer to the probes' => ['8 50000 0 0', $gone], 'nothing moves, the storage answers' => ['8 0 0 0', ''], 'it answers «access denied»' => ['8 0 1 0', 'ERROR unable to get repository storage: Access Denied.'],
+              'the probe itself could not be asked' => ['8 0 1 0', 'Error response from daemon: dial unix /var/run/docker.sock: connect: connection refused'], 'gone for a moment, then back' => ['9 0 1 5', $gone]] as $how => [$away, $said]) {
+        $knobs[0] = $how === 'gone for a moment, then back' ? 'UB_KOPIA_GONE=20' : 'UB_KOPIA_GONE=4';
+        [$code, , $out] = $awayRun($away, $said);
+        $s = $status();
+        same("away 2.99.9: never ended - $how: every upload went through, no warning, nothing noted", [0, [true, true, true], [], false],
+            [$code, $oks($s), $awayItems($s), is_file("$data/state/kopia-reach.json")], $out . $log());
+        if ($how === 'gone for a moment, then back') {
+            check('away 2.99.9: … said while it did not answer, and that it answers again', str_contains($log(), 'the offsite storage does not answer since') && str_contains($log(), 'the offsite storage answers again'), $log());
+        }
+    }
+    // Kopia gave the upload up over it: the storage back - once more, whole; still gone - the cause named, the later ones skipped
+    foreach (['back' => ['7 0 1 5', 0, [true, true, true], [], 4], 'still gone' => ['7 0 1 0', 0, [false, false, false], ['kopia_away'], 1]] as $how => [$away, $wantCode, $wantOk, $wantItems, $wantStarts]) {
+        file_put_contents("$fake/kopia.gives-up", '1');
+        [$code, , $out] = $awayRun($away, $gone);
+        @unlink("$fake/kopia.gives-up");
+        $s = $status();
+        same("away 2.99.9: Kopia gives the upload up by itself, the storage $how", [$wantCode, $wantOk, $wantItems, 0, $wantStarts],
+            [$code, $oks($s), array_column($awayItems($s), 'code'), $s['errors'] ?? null, count(preg_grep('/^kopia start /', $names()))], $out . $log());
+    }
+    // ended by hand while it does not answer: status.json said since when; the cause named, the upload going on not taken for done
+    $by = "for i in {1..150}; do s=\$(jq -r '.kopia.silent_since // empty' $data/state/status.json 2>/dev/null); "
+        . "[[ -n \$s ]] && { echo \$s >$fake/silent.seen; kill -TERM \$(jq -r .pid $data/state/lock-holder.json); exit; }; sleep 0.2; done";
+    $knobs[0] = 'UB_KOPIA_GONE=60';
+    [$code, , $out] = $awayRun('0 0 0 0', $gone, $by);
+    $s = $status();
+    same('away 2.99.9: ended by hand while the storage does not answer - aborted, the running run said since when, the cause named, that upload failed',
+        [true, 'aborted', ['kopia_away'], [false], null], [(int) @file_get_contents("$fake/silent.seen") > 1000000000, $s['result'] ?? null, array_column($awayItems($s), 'code'), $oks($s), $s['kopia']['silent_since'] ?? null], $out . $log());
+    @unlink("$fake/silent.seen");
+    // and the next run heals it
+    $night();
+    file_put_contents("$data/state/kopia-reach.json", json_encode(['v' => 1, 'since' => 1000, 'run' => '20260101-0200', 'last' => 1000, 'last_run' => '20260101-0200']));
+    [$code, , $out] = $run();
+    same('away 2.99.9: the next run uploads everything again - «unreachable since» gone', [0, [true, true, true], false], [$code, $oks($status()), is_file("$data/state/kopia-reach.json")], $out . $log());
 
     $prunedRuns = fn () => count(json_decode((string) @file_get_contents("$data/state/pruned.json"), true)['runs'] ?? []);
     $pruned0 = $prunedRuns();
@@ -14690,9 +14784,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.99.8 everywhere it is named', ['2.99.8', '2.99.8', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.8"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.8** –')]);
+    same('data trust: the engine\'s version 2.99.9 everywhere it is named', ['2.99.9', '2.99.9', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.9"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.9** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16996,7 +17090,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.99.8', [1, '2.99.8'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17936,7 +18030,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.99.8', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.99.9', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -18013,7 +18107,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.99.8', [1, '2.99.8'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -79573,7 +79667,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.8', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.9', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -85682,8 +85776,14 @@ case "$1" in
           "policy list") cat "$FAKE/policies-$ctx.json" 2>/dev/null || echo '[]' ;;
           "policy set") grep -qxF -- "$3" "$FAKE/fail-policy-$ctx" 2>/dev/null && exit 1 ;;
           "snapshot list") cat "$FAKE/snaps-$ctx.json" 2>/dev/null || echo '[]' ;;
+          "blob list") [[ -e "$FAKE/away-$ctx" ]] && { echo 'ERROR dial tcp: lookup s3.example.com: no such host' >&2; exit 1; } ;;
           "snapshot create")
             grep -qxF -- "$3" "$FAKE/fail-create-$ctx" 2>/dev/null && { ev "kopia failed $ctx $3"; [[ -x "$FAKE/on-fail" ]] && "$FAKE/on-fail"; exit 1; }
+            # 2.99.9: this target's storage died under the upload - it never ends by itself, INT does not help
+            if [[ -e "$FAKE/away-$ctx" ]]; then
+              echo "$$ kopia --no-progress --config-file=/config/$ctx.config snapshot create $3 --description x" >"$FAKE/kopia.top"; ev "kopia start $ctx $3"
+              exec perl -e '$SIG{INT} = "IGNORE"; select(undef, undef, undef, 0.2) for 1 .. 600;'
+            fi
             if [[ -e "$FAKE/slow-$ctx" ]]; then
               # an upload that takes its time: until SIGINT (kopia_stop), until the file it names is there, or 30 s;
               # "array": Unraid begins to stop the array once it has started
@@ -85886,6 +85986,26 @@ SH);
     same('targets: the next night its first copy is done', [false, 'ok'], [$tgt($status())['first_copy'] ?? null, $tgt($status())['result'] ?? null], $out);
     same('targets maintenance: the next run - a quick one (the full one was a moment ago), the owner not set again',
         ['uso-1a2b3c4d maintenance run'], array_values(preg_grep('/ maintenance (set|run)/', $calls('uso-1a2b3c4d'))));
+
+    // --- 2.99.9: its storage dies under its upload - ended, said for this target, «main» whole; the next run heals it
+    touch("$fake/away-uso-$tid");
+    foreach (['UB_KOPIA_GONE=3', 'UB_KOPIA_GONE_LOOK=1', 'UB_KOPIA_GONE_PROBES=2', 'UB_KOPIA_STALL_END=1'] as $kv) {
+        putenv($kv);
+    }
+    [$code, $out] = $run();
+    foreach (['UB_KOPIA_GONE', 'UB_KOPIA_GONE_LOOK', 'UB_KOPIA_GONE_PROBES', 'UB_KOPIA_STALL_END'] as $k) {
+        putenv($k);
+    }
+    @unlink("$fake/away-uso-$tid");
+    $s = $status();
+    $t = $tgt($s);
+    $it = array_values(array_filter($s['warning_items'] ?? [], fn ($i) => str_starts_with((string) ($i['code'] ?? ''), 'kopia_away')));
+    same('targets (2.99.9): the storage of an extra target dies under its upload - ended, one upload only, the target failed and unreachable, the warning names it; «main» went through, no «unreachable» for «main»',
+        [0, 1, 'failed', 'unreachable', [['kopia_away_target', 'Cloud B']], [true], 'yes', false],
+        [$code, count(preg_grep("/ kopia start uso-$tid /", @file("$fake/events", FILE_IGNORE_NEW_LINES) ?: [])), $t['result'] ?? null, $t['state'] ?? null,
+         array_map(fn ($i) => [$i['code'], $i['params']['target'] ?? null], $it), array_map(fn ($d) => $d['ok'], $s['kopia']['done'] ?? []), $s['kopia']['state'] ?? null, is_file("$data/state/kopia-reach.json")], $out . $log());
+    [$code, $out] = $run();
+    same('targets (2.99.9): … the next run uploads all of it again', ['ok', 'yes', 2], [$tgt($status())['result'] ?? null, $tgt($status())['state'] ?? null, count($tgt($status())['done'] ?? [])], $out . $log());
 
     // --- the uniqueIDHex guard: its config file opens another repository - nothing written there, «main» as ever
     $repos('aaaa000011112222', 'cccc000011112222');

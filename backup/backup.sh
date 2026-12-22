@@ -1,6 +1,13 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.8 - 2026-12-22
+# unraid-backup - backup.sh                       Version 2.99.9 - 2026-12-22
+#   2.99.9 The offsite storage dies under an upload: Kopia does not end by itself then, it reads on and fails every pack after 10
+#        tries - the run hung for hours. Now (lib/common.sh kopia_gone_look) an upload with nothing arriving AND a storage Kopia
+#        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
+#        other targets and partners go on. Never a limit on time or speed. Warning kopia_away {name, since} (an extra target:
+#        kopia_away_target {name, since, target}), state/kopia-reach.json; status.json kopia.silent_since and
+#        targets[].silent_since while it does not answer. An upload Kopia gave up over an outage that is over is tried once more. Ended by hand meanwhile: said the same way. A target whose storage went
+#        away or took nothing (2.68) is failed, no longer «warnings» for what went before
 #   2.99.8 A rule with a pool's or disk's name in it leaves nothing of that pool out (since 2.87.2) - now said once for an app's and a
 #        VM's rules and a share in one piece too, not only for a split share (lib/common.sh layout_base_rules_say). What is copied: as before.
 #   2.99.7 A USB disk in Kopia mode is never filled to the last byte: the line kept free there (5 %, at most 50 GB, or min_free_gb) is
@@ -3702,7 +3709,7 @@ partner_rest_skipped() { # partner_rest_skipped <why>
 }
 
 cleanup() {
-    local rc=$? ar_pruned
+    local rc=$? ar_pruned ar_away
     [[ "$CLEANUP_DONE" == "yes" ]] && exit "$rc"
     CLEANUP_DONE="yes"
     # ending for another reason (a signal, a failure) while the array is being stopped: then that is the stop
@@ -3719,6 +3726,13 @@ cleanup() {
         partner_interrupted_all
         status_phase "aborting"
     fi
+    # 2.99.9: ended by hand while the storage did not answer - said as the cause, the upload going on not taken for done
+    if [[ -n "$KOPIA_PID" && "$ARRAY_STOP" != "yes" ]] && (( KG_SILENT )); then
+        ar_away="$ST_KOPIA_CUR"; [[ "$KOPIA_TGT" == "main" ]] || ar_away="$ST_TGT_CUR"
+        kopia_away_say "$ar_away" "$(( $(date +%s) - KG_AT_T ))"; kopia_done_add "$ar_away|0|$(( $(date +%s) - KG_AT_T ))|$(date +%s)"
+        [[ "$KOPIA_TGT" == "main" ]] || TGT_OK[$KOPIA_TGT]="unreachable"
+    fi
+    kopia_gone_end
     kopia_stop
     if declare -F files_stop >/dev/null; then files_stop; fi     # 2.93: a copy to an unencrypted USB disk ended, its disk let go
     target_maint_stop                  # 2.87: an extra target's maintenance going on
@@ -5402,10 +5416,10 @@ kopia_partial() {
     [[ "$said" == "Created partial "* ]]
 }
 kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --tags k:v ...>]
-    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 full=0 at why say cap i
+    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 full=0 away=0 at why say cap i
     local -a tags=( "${@:3}" )
     KOPIA_LAST_OK=0
-    t0="$(date +%s)"
+    t0="$(date +%s)"; (( KG_AGAIN )) && t0="$KG_AGAIN"
     if [[ -n "$KOPIA_STALLED" ]]; then           # 2.68: the storage takes nothing - each upload would only wait as long
         log "$KOPIA_LABEL: $name skipped - the offsite storage took nothing since $(date -d "@$KOPIA_STALL_AT" '+%H:%M')"
         kopia_skip "$name"; return 0
@@ -5431,6 +5445,9 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     # 2.68: no time limit, but a stall watchdog - the kopia process neither reading nor writing for UB_KOPIA_STALL seconds
     # (a storage that takes no writes: Kopia waits for ever) ends it (lib/common.sh kopia_stall_look/_end)
     kopia_stall_begin
+    # 2.99.9: and whether the storage is still there while nothing arrives (lib/common.sh kopia_gone_look) - not for a USB
+    # disk, which has its own looks below
+    kopia_gone_begin
     # 2.91: and, an extra target on a USB disk, a look at its disk each time (lib/common.sh target_gone_look - links and the
     # mounts file only, never a read of the disk): gone for UB_TGT_GONE_CONFIRM seconds ends the upload. Kopia does
     # not end by itself on a dead disk - it reads the whole source and fails every pack (seen: 334 s for 8 GB; with
@@ -5457,6 +5474,15 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
             wait "$KOPIA_PID" 2>/dev/null; rc=125
             break
         fi
+        if ! { [[ "$KOPIA_TGT" != "main" ]] && target_usb "$KOPIA_TGT"; } && kopia_gone_look "$cp"; then
+            # Kopia may have ended by itself during the look: then its upload is taken as it ended
+            if ! kill -0 "$KOPIA_PID" 2>/dev/null; then wait "$KOPIA_PID"; rc=$?; break; fi
+            away=1
+            log "  Nothing arrived offsite for $(dur_h $(( SECONDS - KG_AT ))) and Kopia did not reach the storage $KG_BAD times in a row - the upload is ended"
+            KS_PID="$KG_PID"; kopia_stall_end "$KOPIA_PID"
+            wait "$KOPIA_PID" 2>/dev/null; rc=125
+            break
+        fi
         if [[ "$KOPIA_TGT" != "main" ]] && target_gone_look "$KOPIA_TGT"; then
             gone=1
             log "  The disk of '${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}' is gone since $(dur_h $(( SECONDS - TG_SINCE ))) (unplugged, or it lost its connection) - the upload is ended"
@@ -5479,6 +5505,7 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     done
     kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
     KOPIA_PID=""; KOPIA_CP=""
+    kopia_gone_end
     why="exit code $rc"
     (( rc == 0 )) && for (( i = 0; i < 100; i++ )); do kill -0 "$cap" 2>/dev/null || break; sleep 0.05; done       # the filter writes its last line
     if (( rc == 0 )) && kopia_partial "${at:-0}"; then       # 2.87.6: never «ok, offsite» for a half one
@@ -5489,6 +5516,18 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         [[ "$KOPIA_TGT" == "main" ]] && ST_KOPIA_INTERRUPTED="$name"
         array_stop_check "Kopia ended: $why"
     fi
+    # 2.99.9: Kopia ended it by itself and the storage did not answer meanwhile (seen: after ~50 s of 10 tries it gives a file up,
+    # and the whole upload ends with 1 even with the storage back). Still gone: said as the cause, as if ended here. Back:
+    # once more - Kopia takes what is there and reads only the files it gave up -, so an outage of minutes costs nothing
+    if (( rc != 0 && ! stalled && ! gone && ! full && ! away )); then
+        if (( KG_BAD >= UB_KOPIA_GONE_PROBES )); then
+            away=1; log "  Kopia gave the upload up ($why) - it did not reach the storage $KG_BAD times in a row"
+        elif (( KG_MISSED && ! KG_AGAIN )); then
+            log "  The upload of '$name' ended with $why, the storage had not answered for a while - once more, from what is there"
+            KG_AGAIN="$t0"; kopia_one "$@"; KG_AGAIN=0
+            return 0
+        fi
+    fi
     secs=$(( $(date +%s) - t0 ))
     if (( stalled )); then
         # 2.68: not an error of this server - a warning in the office's words; the later uploads and Kopia steps don't wait
@@ -5497,6 +5536,8 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         kopia_watch_run stuck "$KS_AT"
         warn_code kopia_stalled "Kopia took nothing for $(( UB_KOPIA_STALL / 60 )) min - the upload of '$name' was ended; nothing more goes offsite in this run (the offsite storage takes no writes since $(date -d "@$KS_AT" '+%Y-%m-%d %H:%M'))" \
             name="$name" minutes="$(( UB_KOPIA_STALL / 60 ))" since="$(date -d "@$KS_AT" '+%Y-%m-%d %H:%M')"
+    elif (( away )); then
+        kopia_away_say "$name" "$secs"
     elif (( gone )); then
         # 2.91: the disk went away under the upload - the step ends here (target_kopia_phase), said once in the office's
         # words when the disk is let go (target_storage_close: target_yanked)
@@ -5510,6 +5551,22 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     else KOPIA_FAILED=$((KOPIA_FAILED+1)); err "$KOPIA_LABEL snapshot of '$name' failed ($why)"; fi
     kopia_done_add "$name|$([[ $rc -eq 0 ]] && echo 1 || echo 0)|$secs|$(date +%s)"
     kopia_cur_set "" 0; status_write
+}
+
+# kopia_away_say <source> <seconds> - 2.99.9: the storage went away under this upload. As kopia_stalled: a warning in the
+# office's words, no error of this server; the later uploads and Kopia steps to this target don't wait. The record is «offsite
+# unreachable since» (state/kopia-reach.json) - the next run that reaches it removes it and goes on from there -, never
+# kopia-watch.json's «stuck», which asks for the provider's limits and a restart of Kopia
+kopia_away_say() {
+    KG_AWAY="$KOPIA_TGT"
+    KOPIA_STALLED="$1"; KOPIA_STALL_AT="$KG_AT_T"; KOPIA_FAILED=$((KOPIA_FAILED+1))
+    kopia_silent_mark "$2" snapshot
+    kopia_reach_save unreachable "$KG_AT_T"
+    local code="kopia_away"
+    local -a to=()
+    [[ "$KOPIA_TGT" == "main" ]] || { code="kopia_away_target"; to=( target="${TGT[$KOPIA_TGT|name]:-$KOPIA_TGT}" ); }
+    warn_code "$code" "$KOPIA_LABEL: the offsite storage does not answer since $(date -d "@$KG_AT_T" '+%Y-%m-%d %H:%M') - the upload of '$1' was ended; nothing more goes there in this run, the next one goes on from what is there" \
+        name="$1" since="$(date -d "@$KG_AT_T" '+%Y-%m-%d %H:%M')" "${to[@]}"
 }
 
 kopia_skip() { # source not backed up, without Kopia having run
@@ -5780,7 +5837,9 @@ target_kopia_phase() {
                     TGT_DISK[$id|last_ok]="$(date +%s)"        # the disk proved fine until now (target_expected_write)
                 fi
             done
-            if (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
+            if [[ -n "$KOPIA_STALLED" ]]; then      # 2.99.9: its storage went away (or took nothing) in the middle - not this run's copy
+                TGT_RESULT[$id]="failed"; [[ "$KG_AWAY" == "$id" ]] && TGT_OK[$id]="unreachable"
+            elif (( KOPIA_FAILED == 0 )); then TGT_RESULT[$id]="ok"
             elif (( KOPIA_DONE > 0 )); then TGT_RESULT[$id]="warnings"
             else TGT_RESULT[$id]="failed"; fi
             case "$gave_up" in
