@@ -299,6 +299,18 @@ same('fold text (D): the containers named — one twice, two, three and more; on
     fold(flowRow('plex', 'jellyfin', 'sonarr', 'radarr', 'plex')), fold(flowRow('plex', ''))],
   ['plex sent 2 × more than usual', 'plex and jellyfin sent more than usual', 'plex and jellyfin sent more than usual',
     'plex, jellyfin and 1 other container sent more than usual', 'plex, jellyfin and 2 other containers sent more than usual', '2 × a container sent more than usual']);
+// (H) a USB disk's quiet read errors (woke up, its port reset: p.wake) and real ones on one day: two rows, the real ones never in the quiet one
+const io = (dev, mm, p, extra) => entry('hw_io', at(5, 12, mm), { group: 'hw', p: { dev, disk: null, ...p }, t: { disk: dev }, ...(p.wake ? { open: false } : {}), ...extra });
+const ioRows = (...es) => view(es).rows.map((x) => [x.kind, x.members.map((e) => e.p.dev), x.open, x.members.length > 1 ? fold(x) : W.entryName(x.members[0]).split(' — ')[0]]);
+const [woke, reset] = [{ wake: true }, { wake: true, reset: true }];
+same('fold (H): two quiet ones — the quiet row', ioRows(io('sdy', 9, reset), io('sdx', 8, woke)),
+  [['hw_io_quiet', ['sdy', 'sdx'], 0, '2 USB disks with a read error while waking up or reconnecting']]);
+same('fold (H): quiet and real ones of one day — two rows, the same disk\'s too; the real ones open', ioRows(io('sdy', 9, reset), io('sdy', 8, {}), io('sdx', 7, woke), io('sdb', 6, {})),
+  [['hw_io_quiet', ['sdy', 'sdx'], 0, '2 USB disks with a read error while waking up or reconnecting'],
+    ['hw_io', ['sdy', 'sdb'], 2, '2 disks with read or write errors in the log']]);
+same('fold (H): one quiet, one real — each its own row, the real one in its own words', ioRows(io('sdy', 9, woke, { v: 'hw_io_wake' }), io('sdb', 8, {})).map((x) => [x[0], x[3]]),
+  [['hw_io_quiet', 'sdy woke up: one read error at its first sector, then Unraid saw the USB disk online'], ['hw_io', 'Read or write errors on sdb in the log']]);
+same('fold (H): only p.wake === true is quiet', [{ wake: 1 }, { wake: 'true' }, {}, undefined].map((p) => W.foldKind({ kind: 'hw_io', p })), ['hw_io', 'hw_io', 'hw_io', 'hw_io']);
 dict = null;
 
 console.log(JSON.stringify(out));

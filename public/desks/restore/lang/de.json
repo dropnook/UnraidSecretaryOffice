@@ -1980,7 +1980,7 @@
   "note.usb_start_no_manager": "Stack {name}: Hier fehlt der Compose Manager — seine angepassten Dateien warten im Paket. Sobald er installiert ist: «Stack jetzt anlegen» unter «Zurückgeholt».",
   "note.usb_start_stack_there": "Stack {name}: Ein Projekt mit diesem Namen ist hier — es bleibt, wie es ist; die Dateien der Kopie warten im Paket.",
   "note.start_fixed_ip": "{name} behält die feste Adresse {ip} im Netzwerk {net}. Läuft der alte Server {server} noch, ändere sie vor dem Start — sonst ist sie zweimal im Netz.",
-  "note.start_fixed_ip_unnamed": "{name} behält die feste Adresse {ip} im Netzwerk {net}. Läuft der alte Server noch, ändere sie vor dem Start — sonst ist sie zweimal im Netz.",
+  "note.start_fixed_ip_unnamed": "{name} behält die feste Adresse {ip} im Netzwerk {net}. Läuft die App noch auf einem anderen Server, ändere die Adresse vor dem Start — sonst ist sie zweimal im Netz.",
   "after.usb_start_package": "Das Paket liegt in {path}. Entferne den Ordner, sobald die App oder VM richtig läuft.",
   "after.usb_start_vm": "Die VM {name} ist definiert, nicht gestartet: prüf sie unter ⟦VMs⟧, dann starte sie.",
   "after.usb_start_vm_by_hand": "VM {name}: ihre Disks sind an ihrem Platz, ihre Konfiguration liegt in {path} — richte die VM unter ⟦VMs⟧ selbst ein.",
