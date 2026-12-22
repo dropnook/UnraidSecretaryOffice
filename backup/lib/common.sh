@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.7"
+UB_VERSION="2.99.8"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -3368,7 +3368,7 @@ drift_check_rule_readings() {
 # «main»'s alone (2.89 merge): an extra target (targets.ini) is written by engines that set the rules right before every
 # upload - none was ever uploaded to with rules that matched nothing, so there is nothing to mark there and no file.
 # (2.87.2, review C5) "base_named": [{share, rule, time, run}] - a share's own rule that starts with one of its bases' names,
-# said once (layout_base_rules_say).
+# said once (layout_base_rules_say). Since 2.99.8 an app's or VM's too: {share, rule, kind, name, time, run}.
 declare -gA LAYOUT_SEEN=() LAYOUT_BASE=()
 LAYOUT_SEEN_LOADED=""
 layout_state_load() {
@@ -3380,42 +3380,61 @@ layout_state_load() {
         < <(jq -r '.seen[]? | select(type == "string") | select(test("[\u0000-\u001f]") | not)' "$UB_STATE/layout-rules.json" 2>/dev/null)
     while IFS= read -r k; do [[ -n "$k" ]] && LAYOUT_BASE[$k]=1; done \
         < <(jq -r '.base_named[]? | objects | select((.share | type) == "string" and (.rule | type) == "string")
-                   | select((.share + .rule) | test("[\u0000-\u001f]") | not) | "\(.share)\u001f\(.rule)"' "$UB_STATE/layout-rules.json" 2>/dev/null)
+                   | (if (.kind == "app" or .kind == "vm") and (.name | type) == "string" then "\(.kind):\(.name)" else "share:\(.share)" end) as $of
+                   | select(($of + .rule) | test("[\u0000-\u001f]") | not) | "\($of)\u001f\(.rule)"' "$UB_STATE/layout-rules.json" 2>/dev/null)
     return 0
 }
-# layout_base_note <share> <rule>  -> 0 when the file holds it now
+# layout_base_note <share> <rule> <kind> <name>  -> 0 when the file holds it now
 layout_base_note() {
     local tmp="$UB_STATE/.layout-rules.json.$$" old='{}' rc=1
     [[ -s "$UB_STATE/layout-rules.json" ]] && jq -e 'type == "object"' "$UB_STATE/layout-rules.json" >/dev/null 2>&1 && old="$UB_STATE/layout-rules.json"
-    if jq -n --arg share "$1" --arg rule "$2" --arg run "${TS:-}" --argjson time "$(date +%s)" \
+    if jq -n --arg share "$1" --arg rule "$2" --arg kind "$3" --arg name "$4" --arg run "${TS:-}" --argjson time "$(date +%s)" \
             --slurpfile old <([[ "$old" == '{}' ]] && echo '{}' || cat "$old") \
-            '($old[0] // {}) | .base_named = (((.base_named // []) | map(objects)) + [{share: $share, rule: $rule, time: $time, run: $run}])' \
+            '($old[0] // {}) | .base_named = (((.base_named // []) | map(objects)) + [{share: $share, rule: $rule} + (if $kind == "share" then {} else {kind: $kind, name: $name} end) + {time: $time, run: $run}])' \
             >"$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
         mv -f "$tmp" "$UB_STATE/layout-rules.json" 2>/dev/null && rc=0
     fi
     rm -f "$tmp"
     return "$rc"
 }
-# layout_base_rules_say <share>  - (2.87.2, review C5) up to 2.87.1 a rule written per base by hand (/cache/movies/ in a share split
-# over cache and disk1) left out that base's folder; since 2.87.2 a rule is read from the share's top: it leaves out a folder
-# cache/movies, nothing of the pool - what lies there goes offsite from now on, maybe a lot. Said once per share and rule
-# (a warning, noted in layout-rules.json); only while the share is split, only its own rules
+# layout_base_rules_say <kind: share|app|vm> <name>  - (2.87.2, review C5) up to 2.87.1 a rule written with a pool's or disk's
+# name (/cache/movies/ in a share split over cache and disk1; an app's or VM's: /<share>/cache/…) left out that base's folder;
+# since 2.87.2 a rule is read from the share's top: it leaves out a folder cache/movies, nothing of the pool - what lies there is
+# copied, maybe a lot. Said once per source and rule (a warning, noted in layout-rules.json), only for the source's own rules.
+# Up to 2.99.7 only for a split share's; since 2.99.8 also for a share in one piece, an app and a VM - there only when the share
+# has no folder of that name (then the rule means it, and there is nothing to say; a sleeping base is not looked at: another run)
 layout_base_rules_say() {
-    local n="$1" r body first ex
-    local -a bases=()
-    [[ "$(share_layout "$n")" == "split" ]] || return 0
+    local kind="$1" n="$2" r body sh first ex pre key
     layout_state_load
-    mapfile -t bases < <(share_bases "$n")
     while IFS= read -r r; do
-        [[ -n "$r" && "$r" != '!'* ]] && rule_anchored "$r" || continue
-        body="${r#/}"; first="${body%%/*}"
-        [[ -n "$first" ]] && in_list "$first" "${bases[@]}" || continue
-        [[ -z "${LAYOUT_BASE[$n$'\x1f'$r]:-}" ]] || continue
-        layout_base_note "$n" "$r" && LAYOUT_BASE[$n$'\x1f'$r]=1
-        ex="/folder/"; [[ "$body" == */?* ]] && ex="/${body#*/}"
-        warn_code rule_names_base "Kopia: the rule $r of '$n' starts with the name of the pool or disk $first. Since 2.87.2 a rule is read from the share's top: it leaves out a folder of that path in the share, nothing of $first - what lies there of '$n' goes offsite from this run on. If only a folder on $first was meant, write the rule from the share's top, for example $ex (said once)" \
+        [[ -n "$r" && "$r" != '!'* ]] || continue
+        body="${r#/}"; sh="$n"; pre=""
+        if [[ "$kind" != "share" ]]; then
+            sh="${body%%/*}"; [[ "$body" == */?* && -n "$sh" && -n "${INV_LOCS[$sh]:-}" ]] || continue
+            pre="/$sh"; body="${body#*/}"
+        fi
+        rule_anchored "/$body" || continue
+        first="${body%%/*}"
+        [[ -n "$first" ]] && grep -Fxq -- "$first" <<<"$(share_bases "$sh")" || continue
+        key="$kind:$n"$'\x1f'"$r"
+        [[ -z "${LAYOUT_BASE[$key]:-}" ]] || continue
+        if [[ "$kind" != "share" || "$(share_layout "$sh")" != "split" ]]; then layout_no_folder "$sh" "$first" || continue; fi
+        layout_base_note "$sh" "$r" "$kind" "$n" && LAYOUT_BASE[$key]=1
+        ex="$pre/folder/"; [[ "$body" == */?* ]] && ex="$pre/${body#*/}"
+        warn_code rule_names_base "Kopia: the rule $r of '$n' names the pool or disk $first. A rule is read from the share's top: it leaves out a folder of that path in the share, nothing of $first - what lies there of '$n' is copied, offsite and to USB disks. If only a folder on $first was meant, write the rule from the share's top, for example $ex (said once)" \
             name="$n" rule="$r" base="$first" example="$ex"
-    done < <(cfg_list "share|$n|kopia_ignore")
+    done < <(cfg_list "$kind|$n|kopia_ignore")
+    return 0
+}
+# layout_no_folder <share> <folder>  -> 0: no pool or disk of the share has it at the share's top; 1: one has, or one sleeps or is
+# not known (nothing is woken for a hint)
+layout_no_folder() {
+    local b
+    while IFS= read -r b; do
+        [[ -n "$b" ]] || continue
+        [[ -n "${INV_BASE_PATH[$b]:-}" ]] && ! ub_base_asleep "$b" || return 1
+        [[ ! -e "${INV_BASE_PATH[$b]}/$1/$2" ]] || return 1
+    done < <(share_bases "$1")
     return 0
 }
 # layout_state_note <kind> <name> [the rules not in force, one per line]  -> 0 when the file holds it now
@@ -3467,7 +3486,7 @@ layout_policy_align() {
     what="$([[ "$kind" == "share" ]] && printf "'%s'" "$n" || printf "%s '%s'" "$kind" "$n")"
     [[ "${KOPIA_TGT:-main}" == "main" ]] && main=1
     layout_state_load
-    [[ "$kind" == "share" ]] && layout_base_rules_say "$n"
+    layout_base_rules_say "$kind" "$n"
     new_policy_listed "$cpath" && listed=1
     cur="$(kopia_policy_ignores "$cpath")"
     want="$(kopia_want_ignores "$kind" "$n")"

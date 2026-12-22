@@ -11091,33 +11091,57 @@ function testBackupPlaceArchives(): void
     hardeningRm($tmp);
 }
 
-/** Review C5 (1.99.6, engine 2.87.2): a rule written per base by hand (/cache/movies/) in a split share is read from the share's top
- *  now - it leaves out a folder of that path, nothing on the pool. A run says it once per share and rule (state/layout-rules.json) */
+/** Review C5 (1.99.6, engine 2.87.2): a rule with a pool's name (/cache/movies/) is read from the share's top - it leaves out a folder
+ *  of that path, nothing on the pool. A run says it once per source and rule (state/layout-rules.json); since engine 2.99.8 also for a
+ *  share in one piece, an app and a VM, there only while the share has no folder of that name and no disk of it sleeps */
 function testBackupBaseNamedRules(): void
 {
     $tmp = hardeningTmp('base-named');
     @mkdir("$tmp/data/state", 0700, true);
     $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
     file_put_contents("$tmp/s.ini", "[general]\ndumps_share = UnraidSecretaryOffice\n[kopia]\nenabled = yes\n[share \"Media\"]\nmode = kopia\n"
-        . "kopia_ignore = /cache/movies/\nkopia_ignore = /disk1/\nkopia_ignore = /docs/\nkopia_ignore = *.tmp\nkopia_ignore = !/cache/keep/\n");
-    $say = function (string $layout = 'split') use ($tmp, $lib): string {
+        . "kopia_ignore = /cache/movies/\nkopia_ignore = /disk1/\nkopia_ignore = /docs/\nkopia_ignore = *.tmp\nkopia_ignore = !/cache/keep/\n"
+        . "[app \"web\"]\nkopia = yes\nkopia_ignore = /Media/cache/web/db/\nkopia_ignore = /Media/web/\nkopia_ignore = **/cache/\nkopia_ignore = /Media/\nkopia_ignore = /Other/cache/x/\n"
+        . "[vm \"win\"]\nkopia = yes\nkopia_ignore = /Media/disk1/win/\n");
+    @mkdir("$tmp/cache/Media/web", 0700, true);
+    @mkdir("$tmp/disk1/Media/docs", 0700, true);
+    $say = function (string $layout = 'split', string $of = 'share Media', string $more = '') use ($tmp, $lib): string {
         $o = (string) shell_exec('bash -c ' . escapeshellarg("UB_DATA=$tmp/data; source $lib >/dev/null 2>&1; cfg_load $tmp/s.ini; cfg_validate >/dev/null; apply_settings;"
             . ' INV_LOCS[Media]="cache|zfs|cache/Media|"$\'\n\'"disk1|zfs|disk1/Media|"$\'\n\'; INV_LAYOUT[Media]=' . $layout . '; INV_METHOD[Media]=snap;'
-            . ' WARN_ITEMS=(); layout_base_rules_say Media; printf "%s\n" "${WARN_ITEMS[@]//$\'\x1f\'/ }"; exit 0') . ' 2>&1');
+            . " INV_BASE_PATH[cache]=$tmp/cache; INV_BASE_PATH[disk1]=$tmp/disk1; UB_DISKS_INI=$tmp/none.ini; $more"
+            . " WARN_ITEMS=(); layout_base_rules_say $of;" . ' printf "%s\n" "${WARN_ITEMS[@]//$\'\x1f\'/ }"; exit 0') . ' 2>&1');
         return trim($o);
     };
     $o = $say();
     check('base-named rules: split - each own rule that starts with a base\'s name said once, with the base and an example from the share\'s top; others not',
         str_contains($o, 'rule_names_base name=Media rule=/cache/movies/ base=cache example=/movies/')
         && str_contains($o, 'rule_names_base name=Media rule=/disk1/ base=disk1 example=/folder/') && substr_count($o, 'rule_names_base ') === 2
-        && str_contains($o, "WARNING: Kopia: the rule /cache/movies/ of 'Media' starts with the name of the pool or disk cache"), $o);
+        && str_contains($o, "WARNING: Kopia: the rule /cache/movies/ of 'Media' names the pool or disk cache"), $o);
     $j = json_decode((string) @file_get_contents("$tmp/data/state/layout-rules.json"), true) ?: [];
     same('base-named rules: noted in layout-rules.json', [['Media', '/cache/movies/'], ['Media', '/disk1/']], array_map(fn ($x) => [$x['share'] ?? null, $x['rule'] ?? null], $j['base_named'] ?? []));
     same('base-named rules: the next run - nothing', '', preg_replace('/^(?!.*rule_names_base).*$\n?/m', '', $say()));
     @unlink("$tmp/data/state/layout-rules.json");
-    same('base-named rules: in one piece - nothing (a share on one base has no other reading)', 0, substr_count($say('single'), 'rule_names_base'));
-    check('base-named rules: the run says it right before a share\'s upload (layout_policy_align)',
-        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), "    layout_state_load\n    [[ \"\$kind\" == \"share\" ]] && layout_base_rules_say \"\$n\""));
+    $n = fn (string $o): array => preg_match_all('/^rule_names_base name=(\S+) rule=(\S+) base=(\S+) example=(\S+)$/m', $o, $m, PREG_SET_ORDER) ? array_map(fn ($x) => implode(' ', array_slice($x, 1)), $m) : [];
+    $both = ['Media /cache/movies/ cache /movies/', 'Media /disk1/ disk1 /folder/'];
+    @mkdir("$tmp/cache/Media/cache", 0700, true);
+    same('base-named rules: in one piece, the share has a folder «cache» - the rule means it, only the other is said', [$both[1]], $n($say('single')));
+    same('base-named rules: split, a folder of that name or not - said, as before', [$both[0]], $n($say()));
+    @unlink("$tmp/data/state/layout-rules.json");
+    same('base-named rules: an app\'s, the share has a folder «cache» - nothing', [], $n($say('single', 'app web')));
+    rmdir("$tmp/cache/Media/cache");
+    file_put_contents("$tmp/asleep.ini", "[\"disk1\"]\nname=\"disk1\"\nspundown=\"1\"\n");
+    same('base-named rules: a disk of the share asleep - not looked at, not said, not noted', [[], [], false],
+        [$n($say('single', 'share Media', "UB_DISKS_INI=$tmp/asleep.ini;")), $n($say('single', 'app web', "UB_DISKS_INI=$tmp/asleep.ini;")), is_file("$tmp/data/state/layout-rules.json")]);
+    same('base-named rules: in one piece, no such folder - said', $both, $n($say('single')));
+    same('base-named rules: an app\'s rule below its share - said with the example in the app\'s shape; a rule without the pool, at any depth, of a whole or an unknown share not',
+        ['web /Media/cache/web/db/ cache /Media/web/db/'], $n($say('single', 'app web')));
+    same('base-named rules: a VM\'s, its share split', ['win /Media/disk1/win/ disk1 /Media/win/'], $n($say('split', 'vm win')));
+    $j = json_decode((string) @file_get_contents("$tmp/data/state/layout-rules.json"), true) ?: [];
+    same('base-named rules: an app\'s and a VM\'s noted with their own name', [[null, null], [null, null], ['app', 'web'], ['vm', 'win']], array_map(fn ($x) => [$x['kind'] ?? null, $x['name'] ?? null], $j['base_named'] ?? []));
+    same('base-named rules: … each said once', [[], [], []], [$n($say('single')), $n($say('single', 'app web')), $n($say('split', 'vm win'))]);
+    check('base-named rules: a copy as plain files says it too, before its rules are read', (bool) preg_match('/layout_base_rules_say "\$FU_KIND" "\$FU_NAME".*\n\s+files_rules "\$FU_KIND" "\$FU_NAME"/', (string) file_get_contents(OFFICE_DIR . '/backup/lib/files.sh')));
+    check('base-named rules: the run says it right before a source\'s upload (layout_policy_align)',
+        str_contains((string) file_get_contents(OFFICE_DIR . '/backup/lib/common.sh'), "    layout_state_load\n    layout_base_rules_say \"\$kind\" \"\$n\"\n"));
     hardeningRm($tmp);
 }
 

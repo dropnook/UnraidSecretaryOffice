@@ -325,7 +325,8 @@ test's own folder on both servers. It goes with that folder, and so do its setti
 **What must stay at home.** Every name in the repository is listed and searched for: the app that is switched off (`uso-dead-off`), a folder in
 a share that is only backed up locally, the cache the user leaves out, the Kopia that backs up with its keys, the dumps of
 `uso-dead-nodump`. The rule for those dumps is written in one of four ways, another one each day (the number in the report):
-`**/db/` · `/UnraidSecretaryOffice/backup/apps/uso-dead-nodump/db/` · the same with the pool's name in it · `/UnraidSecretaryOffice/**/apps/`,
+`**/db/` · `/UnraidSecretaryOffice/backup/apps/uso-dead-nodump/db/` · the same with the pool's name in it (since engine 2.87.2 a folder of that name, never the pool: it keeps nothing at home, so here the run must have
+warned of it, `rule_names_base`; no warning = red) · `/UnraidSecretaryOffice/**/apps/`,
 which leaves out its whole package: then only its data may be offsite, and the office offers nothing of it. The repository password and the storage's secret are looked for in
 everything that came back, packed files included. Six names and two words that are there for sure are searched for in the same way: not
 found, or a source without a single name = the search is blind = no verdict.

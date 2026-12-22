@@ -2610,6 +2610,7 @@ files_unit_copy() {
     # what the unit before left mounted there would be read as a part of this one (a share and the flash are read where they are)
     files_unbind || [[ "$FU_KIND" =~ ^(share|flash)$ ]] || { files_hold stage "" "something of the unit before is still mounted in $UB_STAGE/files"; return 1; }
     files_part || return 1
+    [[ "$FU_KIND" == "flash" ]] || layout_base_rules_say "$FU_KIND" "$FU_NAME"      # a rule with a pool's name leaves nothing out here either
     files_rules "$FU_KIND" "$FU_NAME" || { files_hold rule "$FU_RULE" "its ignore rule '$FU_RULE' can't be followed for certain on this disk"; return 1; }
     files_source || return 1
     files_hidden || return 1

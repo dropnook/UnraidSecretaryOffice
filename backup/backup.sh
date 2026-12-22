@@ -1,6 +1,8 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.7 - 2026-12-20
+# unraid-backup - backup.sh                       Version 2.99.8 - 2026-12-22
+#   2.99.8 A rule with a pool's or disk's name in it leaves nothing of that pool out (since 2.87.2) - now said once for an app's and a
+#        VM's rules and a share in one piece too, not only for a split share (lib/common.sh layout_base_rules_say). What is copied: as before.
 #   2.99.7 A USB disk in Kopia mode is never filled to the last byte: the line kept free there (5 %, at most 50 GB, or min_free_gb) is
 #        looked at before each source and every few seconds while Kopia uploads (kopia_one: target_room_look, one df on the monotonic
 #        clock); below it the upload ends (SIGINT to this target's Kopia, kopia_stop), the target is full, the rest not begun - and

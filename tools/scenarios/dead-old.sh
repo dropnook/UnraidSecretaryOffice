@@ -225,7 +225,8 @@ run() {
 }
 # ---------------------------------------------------------------------------------------------------------- the set
 # shape  -> the user's rule that keeps the dumps of $NODUMP at home, as people write it; the last leaves out its whole package.
-# Relative to the app's own source: /<share>/<folder>/…
+# Relative to the app's own source: /<share>/<folder>/… The third has the pool's name in it: since engine 2.87.2 that is a folder of that
+# name, never the pool - it keeps nothing at home, and the run must have said so (expect() below: said, instead of away)
 shape() {
     case $SHAPE in
         1) echo '**/db/' ;;
@@ -364,7 +365,8 @@ expect() {
         beacons: (["BEACON-web.txt", "BEACON-db.txt", "BEACON-pg.txt", "BEACON-stack.txt", "\($vm)/vdisk1.img", "server/run.json"] + (if $xs != "" then ["BEACON-share.txt"] else [] end)),
         away: [{what: "the folder of the app that is switched off", path: "(^|/)(CANARY-off\\.txt|\($off)(/|$))"}, {what: "a folder of a share that is only backed up locally", path: "(^|/)CANARY-local\\.txt$"},
                {what: "the cache the user leaves out of an app", path: "(^|/)CANARY-cache\\.txt$"}, {what: "the folder of the Kopia that backs up, with its keys", path: "(^|/)(\($kp)/(cache|repository\\.config)|repository\\.config)"},
-               {what: "the dumps the user keeps at home", path: (if $shape == 4 then "(^|/)backup/apps/\($nd)/." else "(^|/)backup/apps/\($nd)/db/." end)}],
+               (if $shape == 3 then empty else {what: "the dumps the user keeps at home", path: (if $shape == 4 then "(^|/)backup/apps/\($nd)/." else "(^|/)backup/apps/\($nd)/db/." end)} end)],
+        said: (if $shape == 3 then [{code: "rule_names_base", name: $nd, rule: $rule}] else [] end),
         second: {what: "another copy of those dumps, inside the app'"'"'s own folder", path: "(^|/)\($nd)/\\.uso-backup/db/."}}'
 }
 # the plan's proposals → what is decided: the set, the VM and the place, nothing else

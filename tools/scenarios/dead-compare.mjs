@@ -269,6 +269,10 @@ if (expect) {
   const r = facts.get('repo') || new Map(); const num = (k) => { const v = r.get(k)?.[0]; return /^\d+$/.test(v ?? '') ? Number(v) : null; };
   for (const [k, what] of [['control:file', 'a word in a plain file'], ['control:dump', 'a word in a packed dump'], ...(usb ? [['control:disk', 'a word on the disk itself']] : []), ...(leg === 'usb-files' ? [['control:disk-dump', 'a word in a packed dump on the disk itself']] : [])]) if (!num(k)) open.push(`the search for secrets is blind: ${what} is there for sure and was not found`);
   for (const [k, what] of [['secret:password', 'the repository password'], ...(usb ? [['secret:disk', 'the repository password, on the disk itself']] : [['secret:key', "the storage's secret key"]])]) { const n = num(k); if (n === null) open.push(`nobody looked for ${what}`); else if (n) bad.push(`${what}: in ${n} file${n > 1 ? 's' : ''}`); }
+  // a rule that keeps nothing at home: the old office's run must have warned of it, with the app and the rule (dead-old.sh, shape 3)
+  const warned = expect.said?.length ? json(opt.claim, 'status.json').warning_items : [];
+  if (!Array.isArray(warned)) noVerdict('the claim has no list of the run\'s warnings');
+  for (const s of expect.said || []) if (warned.some((w) => w?.code === s.code && w.params?.name === s.name && w.params?.rule === s.rule)) notes.push(`the run warned that the rule «${s.rule}» of ${s.name} keeps nothing at home (${s.code})`); else bad.push(`what the rule «${s.rule}» of ${s.name} was meant for, and the run said nothing (no warning ${s.code})`);
   if (bad.length) { red++; for (const b of bad.slice(1)) details.push(`${at}: ${b}`); }
   rows.push([usb ? 'on the disk' : 'repository', '-', '-', '-', '-', '-', bad.length ? `RED  ${usb ? 'on the disk' : 'offsite'}, and should not be: ${bad[0]}` : `green, nothing in it that was left out (${all.length} names, rule ${expect.shape}: ${expect.rule})`]);
   const s = expect.second ? hits(new RegExp(expect.second.path)) : [];
