@@ -8,6 +8,8 @@
 #        kopia_away_target {name, since, target}), state/kopia-reach.json; status.json kopia.silent_since and
 #        targets[].silent_since while it does not answer. An upload Kopia gave up over an outage that is over is tried once more. Ended by hand meanwhile: said the same way. A target whose storage went
 #        away or took nothing (2.68) is failed, no longer «warnings» for what went before
+#        And an app's package names the folders it also lies in (manifest.json inside: [<share>/<folder>], none: []) - a partner
+#        that gets only the app's share has its dump and template from there or not at all
 #   2.99.8 A rule with a pool's or disk's name in it leaves nothing of that pool out (since 2.87.2) - now said once for an app's and a
 #        VM's rules and a share in one piece too, not only for a split share (lib/common.sh layout_base_rules_say). What is copied: as before.
 #   2.99.7 A USB disk in Kopia mode is never filled to the last byte: the line kept free there (5 %, at most 50 GB, or min_free_gb) is
@@ -2637,7 +2639,7 @@ pkg_inside() {
     parts_below "$mp" && { log "  $kind '$n': $mp belongs to the dataset $PART_BELOW, which is not mounted - $UB_INSIDE_DIR inside not written"; return 0; }   # 2.87
     ds="$(path_dataset "$mp")"
     if [[ -z "$ds" ]]; then log "  $kind '$n': $mp lies in no dataset of this run - $UB_INSIDE_DIR inside not written"; return 0; fi
-    if [[ -n "${ASLEEP_DS[$ds]:-}" ]]; then log "  $kind '$n': its dataset $ds sleeps this run - $UB_INSIDE_DIR inside not written"; return 0; fi
+    if [[ -n "${ASLEEP_DS[$ds]:-}" ]]; then PKG_INSIDE_ASLEEP+=( "$mp" ); log "  $kind '$n': its dataset $ds sleeps this run - $UB_INSIDE_DIR inside not written"; return 0; fi
     if [[ "$mp" != /* || ! -d "$mp" || -L "$mp" ]]; then log "  $kind '$n': $mp isn't there - $UB_INSIDE_DIR inside not written"; return 0; fi
     d="$mp/$UB_INSIDE_DIR"; tmp="$d.new-$$"
     rm -rf -- "$tmp"
@@ -2659,6 +2661,7 @@ pkg_inside() {
     printf '%s\n' "Written by the Unraid Secretary Office's backup engine: $what, so that every snapshot of this folder and every partner office's copy of it carries the configuration - Mr. Restori's «Start here...» reads it." \
         "Overwritten by every backup run - nothing of yours belongs in here." >"$tmp/README.txt"
     if rm -rf -- "$d" 2>>"$LOG_FILE" && mv -f -- "$tmp" "$d" 2>>"$LOG_FILE"; then
+        PKG_INSIDE_AT+=( "$mp" )
         log "  $kind '$n': its package also inside its folder ($d, $(human "$(du -sb "$d" 2>/dev/null | cut -f1)"))"
     else
         warn "$kind '$n': $d could not be written"; rm -rf -- "$tmp"
@@ -2844,9 +2847,12 @@ app_db_datadir() {
 }
 
 # pkg_inside_app <folder> <stage dir>  - an app: its folders (app_own_dirs) inside the app configurations' place, never
-# a database's data folder (2.61)
+# a database's data folder (2.61). 2.99.9: which of them carry it goes into the package's manifest (inside: [<share>/<folder>],
+# as dirs) - a share at a partner carries an app's dump and template only there, the page said «at the partner» for all
+PKG_INSIDE_AT=(); PKG_INSIDE_ASLEEP=()
 pkg_inside_app() {
     local f="$1" src="$2" dir n="${PKG_APP_NAME[$1]}" why
+    PKG_INSIDE_AT=(); PKG_INSIDE_ASLEEP=()
     while IFS= read -r dir; do
         [[ -n "$dir" ]] || continue
         if app_cfg_place "$dir" && why="$(app_db_datadir "$f" "$dir")"; then
@@ -2859,6 +2865,16 @@ pkg_inside_app() {
             inside_leftover "app '$n'" "$dir"
         fi
     done < <(app_own_dirs "$f")
+    # a folder asleep this run: what the last package said of it stays true
+    if (( ${#PKG_INSIDE_ASLEEP[@]} )); then
+        while IFS= read -r why; do
+            [[ -n "$why" ]] || continue
+            for dir in "${PKG_INSIDE_ASLEEP[@]}"; do [[ "$dir" == */"$why" ]] && PKG_INSIDE_AT+=( "$dir" ); done
+        done < <(jq -r '.inside[]? | strings' "$UB_DUMPS/apps/$f/manifest.json" 2>/dev/null)
+    fi
+    if jq --argjson at "$(printf '%s\n' "${PKG_INSIDE_AT[@]}" | sed -E 's#^/mnt/[^/]+/##' | jq -R 'select(length > 0)' | jq -sc 'unique')" '. + {inside: $at}' \
+            "$src/manifest.json" >"$src/.manifest.new" 2>>"$LOG_FILE"; then mv -f "$src/.manifest.new" "$src/manifest.json"
+    else rm -f "$src/.manifest.new"; fi
     return 0
 }
 

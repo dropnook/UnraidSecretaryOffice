@@ -1340,6 +1340,7 @@ function rspKept(): array
             $snaps = $asleep ? [] : rspSnapsOf($ds);
             foreach ($snaps as $i => $sn) {
                 $snaps[$i]['inside'] = $u['unit'] === 'place' ? null : rspInside($cache, $ds, $sn['name'], $sn['creation']);
+                $snaps[$i]['bare'] = $u['unit'] === 'place' ? null : rspBare($cache, $ds, $sn['name'], $sn['creation']);
                 $snaps[$i]['unread'] = $u['unit'] !== 'place' && rspPeekFailed($cache, $ds, $sn['name'], (int) $sn['creation']);
             }
             // the apps and VMs inside its newest moment (asleep: what was read of the moment the door noted last)
@@ -1383,11 +1384,13 @@ function rspFolderState(string $path): string
  * packages read — its own .uso-backup and those of its folders one level down — and unmounted again. Per folder
  * (''= the copy's top): {kind app|vm, name, dirs}. $GLOBALS['rs']['peek'] for the tests. Nothing found: [].
  */
-function rspPeek(string $snapshot, ?bool &$read = null): array
+function rspPeek(string $snapshot, ?bool &$read = null, ?array &$bare = null): array
 {
     $read = false;
+    $bare = [];
     if (isset($GLOBALS['rs']['peek'])) {
         $read = true;
+        $bare = isset($GLOBALS['rs']['peek_bare']) ? ($GLOBALS['rs']['peek_bare'])($snapshot) : [];
         return ($GLOBALS['rs']['peek'])($snapshot);
     }
     $dir = rsPeekDir('k' . bin2hex(random_bytes(4)));      // in RAM (RUN_DIR), as the file browser's peek (review 1.81.0)
@@ -1398,6 +1401,7 @@ function rspPeek(string $snapshot, ?bool &$read = null): array
     try {
         if (run([partnerBin('mount') ?? 'mount', '-t', 'zfs', '-o', RSP_MOUNT_OPTIONS, $snapshot, $dir], 60)[0] === 0) {
             $mounted = $read = true;
+            $bare = rspBareDir($dir);
             return rspPeekDir($dir);
         }
         return [];
@@ -1460,6 +1464,24 @@ function rspPeekDir(string $dir): array
                 'dirs' => array_values(array_filter((array) ($m['dirs'] ?? []), fn ($d) => is_string($d) && preg_match('#^[^/]+/[^/]+$#D', $d))),
                 'needs' => rspNeeds("$dir/$inside", $dir)]
                 + ($m['kind'] === 'vm' ? ['disks' => rspPeekDisks($dir, $sub, $inside, rsStr($m['xml'] ?? ''))] : []);
+        }
+    }
+    return $out;
+}
+
+/**
+ * 2.0.1: the databases a mounted copy holds as bare data - a folder with a database's marks at its top (the engine's own,
+ * backup.sh app_db_datadir: it writes no package in there) and no .uso-backup: dump and template didn't come with it.
+ * Known only from what lies there: folder names ('' = the copy itself), at most 64. Any other folder without a package may be anything - not named.
+ */
+function rspBareDir(string $dir): array
+{
+    $out = [];
+    foreach (array_merge([''], array_map('basename', glob("$dir/*", GLOB_ONLYDIR) ?: [])) as $sub) {
+        $pre = $sub === '' ? '' : "$sub/";
+        if (count($out) < 64 && !rspPlainFile($dir, $pre . RSP_INSIDE . '/manifest.json')
+            && array_filter(['ibdata1', 'aria_log_control', 'mysql.ibd', 'PG_VERSION'], fn ($f) => rspPlainFile($dir, $pre . $f))) {
+            $out[] = $sub;
         }
     }
     return $out;
@@ -1530,9 +1552,16 @@ function rspPeekCache(): array
                 $found[] = ['folder' => $f['folder'], 'kind' => $f['kind'], 'name' => $f['name']];
             }
         }
-        $out[$k] = ['creation' => $v['creation'], 'found' => $found, 'failed' => is_int($v['failed'] ?? null) ? $v['failed'] : null];
+        $out[$k] = ['creation' => $v['creation'], 'found' => $found, 'failed' => is_int($v['failed'] ?? null) ? $v['failed'] : null]
+            + (is_array($v['bare'] ?? null) ? ['bare' => array_values(array_filter($v['bare'], 'is_string'))] : []);       // 2.0.1; read before: not known
     }
     return $out;
+}
+
+/** The bare databases of a kept moment (rspBareDir()), as the look job read them - null: not known */
+function rspBare(array $cache, string $ds, string $snap, ?int $creation): ?array
+{
+    return rspInside($cache, $ds, $snap, $creation) !== null ? ($cache["$ds@$snap"]['bare'] ?? null) : null;
 }
 
 /** The apps and VMs inside a kept moment, as the look job read them — null: not read (yet, or it couldn't be: rspPeekFailed()) */
@@ -1588,10 +1617,11 @@ function rspKeptPeek(): int
                 $n++;
                 $found = [];
                 $read = false;
-                foreach (rspPeek($key, $read) as $folder => $p) {
+                $bare = [];
+                foreach (rspPeek($key, $read, $bare) as $folder => $p) {
                     $found[] = ['folder' => (string) $folder, 'kind' => (string) $p['kind'], 'name' => (string) $p['name']];
                 }
-                $keep[$key] = ['creation' => (int) $sn['creation'], 'found' => $found, 'failed' => $read ? null : time()];
+                $keep[$key] = ['creation' => (int) $sn['creation'], 'found' => $found, 'failed' => $read ? null : time(), 'bare' => $bare];
             }
         }
     }
@@ -1645,7 +1675,8 @@ function rsPlanPartnerStart(array $r, string $stamp): array
     }
     $bytes = (int) ($moment['referenced'] ?? 0);
     $plan['source'] = ['path' => "$name: $unit@$snap", 'time' => $moment['creation'], 'bytes' => $bytes];
-    $peek = in_array($kind, ['share', 'app'], true) ? rspPeek("{$u['dataset']}@$snap") : [];
+    $bare = [];
+    $peek = in_array($kind, ['share', 'app'], true) ? rspPeek("{$u['dataset']}@$snap", bare: $bare) : [];
     // 1.60.1 (a user): an app whose shares aren't here would not run - refused before anything is copied (the office never
     // creates a share: the user does, then «Look again»), or only its own folder on an explicit tick (`only_folder`); a
     // needed share whose copy this office keeps too comes along on a tick (`with`), once the share exists
@@ -1705,6 +1736,11 @@ function rsPlanPartnerStart(array $r, string $stamp): array
         ['do' => 'mount', 'dataset' => $ds, 'path' => $mnt],
     ];
     $plan['aside'][] = ['what' => 'pulled', 'from' => "$name: $unit@$snap", 'to' => $ds];
+    // 2.0.1: a database in it whose dump and template didn't come along - said before he starts (its backup place kept here too: where they are)
+    if ($bare && ($one ?? null) === null) {
+        $plan['notes'][] = ['key' => isset($keptUnits['place']) ? 'note.partner_start_bare_place' : 'note.partner_start_bare', 'warn' => !isset($keptUnits['place']),
+            'params' => ['n' => count($bare), 'name' => $name, 'list' => implode(', ', array_map(fn ($b) => $b === '' ? $label : $b, $bare))]];
+    }
     $plan['notes'][] = ['key' => 'note.partner_start_copy', 'params' => ['pool' => $pool, 'dataset' => $ds, 'name' => $name, 'bytes' => $bytes]];
     $need = $bytes;
     // 2. where it goes

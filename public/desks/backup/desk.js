@@ -877,6 +877,12 @@ function notices() {
   }
   const skip = newSkip();
   if (skip) callout(skipText(skip) + ' ' + T('skipped.next'), true);
+  // 2.0.1: units go to a partner, the backup place stays here and nobody said it should - with the way to its switch
+  const home = Array.isArray(state.place_home) ? state.place_home : [];
+  if (home.length) {
+    callout(T('notice.place_home', { partners: home.join(', ') }), true,
+      button(T('notice.place_home_go'), 'small', () => { setup.focus = 'place'; Office.go(`#/${ID}/setup`); }));
+  }
   if (waitingCount() && state.settings_found) {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
     go.disabled = !canAct() || live() || restoring();
@@ -1459,7 +1465,8 @@ function rowProt(key, set) {
   const p = state && state.protection && typeof state.protection === 'object' ? state.protection[key] : null;
   if (p && typeof p === 'object' && 'level' in p) {
     return { level: p.level || null, set: p.set || null, why: Array.isArray(p.why) ? p.why : [], since: p.since || null,
-      partners: Array.isArray(p.partners) ? p.partners : [], missed: Array.isArray(p.missed) ? p.missed : [] };
+      partners: Array.isArray(p.partners) ? p.partners : [], missed: Array.isArray(p.missed) ? p.missed : [],
+      ...(Array.isArray(p.partners_data) && p.partners_data.length ? { data: p.partners_data } : {}) };       // 2.0.1: there only with its data
   }
   return { level: set || null, set: set || null, why: [], since: null, partners: [], missed: [] };
 }
@@ -1752,6 +1759,7 @@ function protection() {
       // a partner the group's head (the backup place) doesn't name already: its own unit, or its folder in a share that goes
       const more = r.partners.filter((n) => !placeRow.partners.includes(n));
       if (more.length) st.append(' ', chip(T('prot.at_partner', { partners: more.join(', ') }), 'ok', T('prot.partner_hint', { partners: more.join(', ') })));
+      if ((r.data || []).length) st.append(' ', chip(T('prot.data_at_partner', { partners: r.data.join(', ') }), 'warn', T('partner.data_only_hint', { partners: r.data.join(', ') })));
       const ga = goneOf('app', a.folder);
       if (ga && ga.moved_to) st.append(' ', chip(T('pk.moved'), 'warn', T('pk.moved_hint', { other: ga.moved_to })));
       else if (ga) st.append(' ', chip(T('pk.gone'), 'warn', T('pk.gone_hint.app', { name: a.name })));
@@ -3085,6 +3093,7 @@ const shareLocal = (name) => (shareNoSnap(((setup.plan && setup.plan.shares) || 
 function setupDraftFromPlan() {
   setup.draft = clone(setup.plan.P);
   setup.itemKeep = {};
+  setup.placeAuto = new Set();
   if (!setup.plan.have_settings) {
     // a new setup sends nothing to Kopia unasked: every share starts local, the user picks what goes to Kopia
     Object.keys(setup.draft).forEach((k) => { if (/^share\|.+\|mode$/.test(k) && setup.draft[k] === 'kopia') setup.draft[k] = shareLocal(k.slice(6, -5)); });
@@ -3115,6 +3124,7 @@ function setupDraftFromPlan() {
   presetApplyNew(presetNow(), new Set([...setup.newItems].filter((k) => !covered(k))));
   setupMigrated();
   setupDeclinedApply();                    // 1.60.1: what the user declined stays declined (the same value)
+  placeFollow();                           // 2.0.1: units saved for a partner, the backup place not - proposed, never saved unasked
   setup.base = clone(setup.draft);         // what the assistant proposes (with the default), before the user clicks
   setup.baseLevels = { ...setup.levels };
   setup.baseHeld = { ...setup.held };
@@ -3156,7 +3166,7 @@ function setupMigrated() {
 function setupDraftKeep() {
   const old = setup.draft && setup.base ? { draft: setup.draft, base: setup.base, levels: setup.levels, held: setup.held,
     baseLevels: setup.baseLevels || {}, baseHeld: setup.baseHeld || {}, deps: setup.deps, depsOff: setup.depsOff, depNote: setup.depNote,
-    viaShare: setup.viaShare, baseViaShare: setup.baseViaShare || new Set(), ownCfg: setup.ownCfg, baseOwnCfg: setup.baseOwnCfg || new Set() } : null;
+    placeAuto: setup.placeAuto || new Set(), viaShare: setup.viaShare, baseViaShare: setup.baseViaShare || new Set(), ownCfg: setup.ownCfg, baseOwnCfg: setup.baseOwnCfg || new Set() } : null;
   setupDraftFromPlan();
   if (!old) return;
   const keys = new Set([...Object.keys(old.base), ...Object.keys(old.draft)]);
@@ -3167,6 +3177,7 @@ function setupDraftKeep() {
     else setup.draft[k] = old.draft[k];
     kept++;
   });
+  old.placeAuto.forEach((id) => { if ((setup.draft[PLACE_KEY] || []).includes(id)) setup.placeAuto.add(id); });
   Object.keys(old.levels).forEach((k) => {
     if (old.levels[k] !== old.baseLevels[k] && k in setup.levels) { setup.levels[k] = old.levels[k]; kept++; }
   });
@@ -3385,15 +3396,100 @@ function setupDecline(k) {
   const proposed = setup.draft[k];
   const saved = setupSaved();
   if (saved[k] === undefined) delete setup.draft[k]; else setup.draft[k] = Array.isArray(saved[k]) ? [...saved[k]] : saved[k];
-  // 1.60.1 (a user: declined proposals came back at every plan): remembered with the value proposed - the same proposal
-  // isn't made again; another value, or a re-proposal asked for («Propose again»), shows it once more
-  setup.plan.declined = { ...(setup.plan.declined || {}), [k]: { value: proposed === undefined ? null : proposed, time: Math.floor(Date.now() / 1000) } };
   if (setup.base) setup.base[k] = setup.draft[k];
-  if (Office.api) {                         // (the tests run the page without the messenger)
-    Office.api.post(`${ID}.setup_decline`, { key: k, value: proposed === undefined ? null : proposed }).then((j) => {
-      if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
-    });
-  }
+  if (k === PLACE_KEY) setup.placeAuto = new Set();
+  declineKeep(k, proposed === undefined ? null : proposed);
+}
+/** 1.60.1 (a user: declined proposals came back at every plan): remembered with the value proposed - the same proposal
+ *  isn't made again; another value, or a re-proposal asked for («Propose again»), shows it once more */
+function declineKeep(k, value) {
+  setup.plan.declined = { ...(setup.plan.declined || {}), [k]: { value, time: Math.floor(Date.now() / 1000) } };
+  if (!Office.api) return;                  // (the tests run the page without the messenger)
+  Office.api.post(`${ID}.setup_decline`, { key: k, value }).then((j) => { if (!j.ok) Office.toast(Office.errorText(j.error, ID), true); });
+}
+function declineForget(k) {
+  const next = { ...(setup.plan.declined || {}) };
+  delete next[k];
+  setup.plan.declined = next;
+  if (!Office.api) return;
+  Office.api.post(`${ID}.setup_decline_undo`, { key: k }).then((j) => { if (!j.ok) Office.toast(Office.errorText(j.error, ID), true); });
+}
+
+// ---- the backup place and the partners (2.0.1) ------------------------------------------------------------------------
+// Found by a user playing it through: a partner as the only target, every app «local + partner» - and the place on «local»,
+// one switch among the basics that nothing spoke of: at the partner no dump, no template, no server settings, while the
+// pages said «at the partner». So the place goes where the first unit goes, seen in the draft and in the review. The user's
+// «local» is a decline of this key like any other («Leave out», under «Declined proposals» with «Propose again») - but it holds
+// whatever the list proposed would be: one more partner or unit is no new question. Settings of 2.0.0 have no such word
+// (nobody was asked there): they get the proposal, and nothing changes before Apply.
+const PLACE_KEY = 'general|partner_place';
+const placeDecided = () => !!(setup.plan && setup.plan.declined && setup.plan.declined[PLACE_KEY]);
+/** The partners that get a unit as the draft says - the place itself not counted */
+const unitPartners = () => setupPartners().filter((p) => partnerUnits(setup.draft, p.id).some((u) => u !== 'place'));
+/**
+ * The place follows the units: a partner that gets one gets the place too (setup.placeAuto: the ones added here, taken out
+ * again with the last unit), while it can travel, is backed up and the user didn't say otherwise
+ */
+function placeFollow() {
+  if (!setup.plan || !setup.model || !setupPartners().length) return;
+  const auto = setup.placeAuto || (setup.placeAuto = new Set());
+  const row = placeRow();
+  const can = !!(row && row.partner_ok) && dget(`share|${row.name}|mode`, 'off') !== 'off';
+  const go = can && !placeDecided() ? unitPartners().map((p) => p.id) : [];
+  const now = dget(PLACE_KEY, []) || [];
+  const next = [...now.filter((id) => !auto.has(id) || go.includes(id)), ...go.filter((id) => !now.includes(id))];
+  go.filter((id) => !now.includes(id)).forEach((id) => auto.add(id));
+  [...auto].forEach((id) => { if (!next.includes(id)) auto.delete(id); });
+  if (!same(now, next)) dset(PLACE_KEY, next);
+}
+/** A click on the place's own switch or partner chip: the user's word from here on - «local» (or a partner less) is kept */
+function placeWord() {
+  setup.placeAuto = new Set();
+  const now = partnerListOf(PLACE_KEY);
+  const want = unitPartners().map((p) => p.id);
+  if (!now.length || want.some((id) => !now.includes(id))) {
+    if (!placeDecided()) declineKeep(PLACE_KEY, want.length ? want : setupPartners().map((p) => p.id));
+  } else if (placeDecided()) declineForget(PLACE_KEY);
+}
+/** The partners that get units but not the place, as the draft says: {names, why: null (it could go) | the engine's reason} - or null */
+function placeHome() {
+  const row = placeRow();
+  if (!row) return null;
+  const got = placeGoesTo(setup.plan).map((p) => p.id);
+  const list = unitPartners().filter((p) => !got.includes(p.id));
+  return list.length ? { names: list.map((p) => p.name).join(', '), why: row.partner_ok ? null : row.partner_why || 'no_dataset' } : null;
+}
+/** … in words: it stays by the user's word, or it can't go (with the reason) - and what is missing there then */
+const placeHomeText = (h) => T(h.why ? 'partner.place_cannot' : 'partner.place_stays', { partners: h.names, why: h.why ? T('partner.why_short.' + h.why) : '' });
+/** What goes along with it, in one sentence (backup.sh pkg_server, flash_tar: the archive is the whole flash - licence, password hashes) */
+const placeTakesText = (names) => T(dget('flash|mode', 'off') === 'tar' ? 'partner.place_takes_flash' : 'partner.place_takes', { partners: names });
+/** Where the units are set (steps VMs, apps, shares): the place can't go to the partner they go to - said there, with the reason */
+function placeCannotLine(kind) {
+  const h = setupPartners().length ? placeHome() : null;
+  if (!h || !h.why || !setupPartners().some((p) => partnerUnits(setup.draft, p.id).some((u) => u.startsWith(kind + ':')))) return null;
+  return el('p', 'callout warn', placeHomeText(h));
+}
+/**
+ * An app whose folder carries no package (its folder is a database's data folder: the engine writes nothing in there): a
+ * partner that gets only the folder gets its data, neither dump nor template. By the last package (engine 2.99.9, `inside`),
+ * before one by the plan (containers[].db_dir); an older engine says neither - then nothing is claimed
+ */
+function appPkgStays(a) {
+  const own = ((a.ownFolders && a.ownFolders.length ? a.ownFolders : a.folders) || []).map((f) => `${f.share}/${f.dir}`);
+  if (!own.length) return false;
+  const pk = packages();
+  const mine = pk ? (pk.apps || []).find((x) => x.name === a.name) : null;
+  if (mine && Array.isArray(mine.inside)) return !own.some((d) => mine.inside.includes(d));
+  const db = new Set((setup.plan.containers || []).filter((c) => a.members.includes(c.name) && c.db_dir).map((c) => c.db_dir));
+  return own.every((d) => db.has(d));
+}
+/** The partners that get only an app's data by the draft: its folder goes there (with its share or alone), its package doesn't */
+function appDataOnly(a, plan) {
+  if (levelOf('app:' + a.id) === 0 || !setupPartners().length || !appPkgStays(a)) return [];
+  const ap = appPartner(a, plan);
+  const got = placeGoesTo(plan).map((p) => p.id);
+  const ids = ap.own ? partnerListOf(ap.key) : ap.withShare.map((p) => p.id);
+  return setupPartners().filter((p) => ids.includes(p.id) && !got.includes(p.id));
 }
 
 /** The declines (plan.declined: key → {value, time}) laid over a fresh draft: a key whose proposal is still the value
@@ -3402,7 +3498,8 @@ function setupDeclinedApply() {
   const dec = (setup.plan && setup.plan.declined) || {};
   const saved = setupSaved();
   Object.entries(dec).forEach(([k, d]) => {
-    if (k.startsWith('partner|') || !d || !same(setup.draft[k] === undefined ? null : setup.draft[k], d.value)) return;
+    // the backup place's «local» holds whatever would be proposed (placeFollow())
+    if (k.startsWith('partner|') || !d || (k !== PLACE_KEY && !same(setup.draft[k] === undefined ? null : setup.draft[k], d.value))) return;
     if (saved[k] === undefined) delete setup.draft[k]; else setup.draft[k] = Array.isArray(saved[k]) ? [...saved[k]] : saved[k];
   });
 }
@@ -3694,6 +3791,8 @@ function setupApply() {
     });
     box.appendChild(ul);
     partnerShareLines().forEach((t) => box.appendChild(el('p', 'role', t)));     // engine 2.45: what a share carries along
+    partnerBareLines().forEach((t) => box.appendChild(el('p', 'callout warn', t)));
+    placeApplyLines().forEach((n) => box.appendChild(n));
   }
   // the backup place in one word (placeVerdict()): yellow while its packages stay only here, grey when a copy goes off-site
   placeLines(placeRow()).forEach((l) => box.appendChild(el('p', l.warn ? 'callout warn' : 'role', l.text)));
@@ -4006,7 +4105,7 @@ function presetPartners(on, has) {
   const place = dget('general|dumps_share', '');
   plan.shares.forEach((sh) => {
     if (!sh.exists || !has('share:' + sh.name)) return;
-    if (sh.name === place) set('general|partner_place', !!sh.partner_ok);
+    if (sh.name === place) set(PLACE_KEY, !!sh.partner_ok && !placeDecided());      // kept «local»: a default for the units is no word on it
     else set(`share|${sh.name}|partner`, !!sh.partner_ok);
   });
   (plan.vms || []).forEach((v) => { if (has('vm:' + v.name)) set(`vm|${v.name}|partner`, !!v.partner_ok); });
@@ -4684,6 +4783,7 @@ function setupFocus() {
   setupFilterReset();
   if (!f) return null;
   if (f !== 'waiting') {
+    if (f === 'place') return { anchor: 'partner.place', part: 'setup.kopia', name: T('partner.unit_place') };
     if (f.startsWith('vm:')) return { anchor: 'setup:' + f, part: 'setup.vms', name: f.slice(3) };
     if (f.startsWith('app:name:')) {      // «Retention at a glance»: settings.ini knows an app by its name, the setup's row by its id
       const a = ((setup.model && setup.model.apps) || []).find((x) => x.name === f.slice(9));
@@ -5595,6 +5695,8 @@ function partnerChips(key, ok, why, off) {
     b.onclick = () => {
       const now = dget(key, []) || [];
       dset(key, now.includes(p.id) ? now.filter((x) => x !== p.id) : [...now, p.id]);
+      if (key === PLACE_KEY) placeWord();
+      setupDerive();
       Office.keepInPlace(b, () => renderSetup());
     };
     wrap.appendChild(b);
@@ -5683,6 +5785,40 @@ function partnerShareLines() {
         + (is ? '' : ' ' + T('partner.apply_keeps', { partner: p.name, share: sh.name })));
     });
   });
+  return out;
+}
+
+/** 2.0.1: «With appdata go 6 apps» - the ones among them (or going alone) whose dump and template don't: a line per partner */
+function partnerBareLines() {
+  const m = setup.model;
+  if (!m) return [];
+  return setupPartners().map((p) => {
+    const apps = m.apps.filter((a) => appDataOnly(a, setup.plan).some((x) => x.id === p.id)).map((a) => a.name);
+    const list = apps.length > 8 ? `${apps.slice(0, 8).join(', ')} … (+${apps.length - 8})` : apps.join(', ');
+    return apps.length ? T('partner.apply_data_only', { n: apps.length, partner: p.name, list }) : '';
+  }).filter(Boolean);
+}
+
+/**
+ * 2.0.1: the backup place in the apply dialog, a line of its own: new to a partner with what goes along and that the copy there
+ * isn't encrypted - a proposal of mine says so and can stay out -, or that it stays here while units go
+ */
+function placeApplyLines() {
+  const out = [];
+  const saved = setup.plan.have_settings ? setupSaved()[PLACE_KEY] || [] : [];
+  const fresh = placeGoesTo(setup.plan).filter((p) => !saved.includes(p.id));
+  if (fresh.length) {
+    const p = el('p', 'callout bk-place-go', placeTakesText(fresh.map((x) => x.name).join(', ')));
+    if (fresh.some((x) => (setup.placeAuto || new Set()).has(x.id))) {
+      const no = el('button', 'btn small plain', T('setup.decline'));
+      no.type = 'button';
+      no.onclick = () => { setupDecline(PLACE_KEY); renderSetup(); setupApply(); };
+      p.append(' ', chip(T('setup.proposal'), 'quiet', T('setup.proposal_tip')), ' ', no);
+    }
+    out.push(p);
+  }
+  const home = placeHome();
+  if (home) out.push(el('p', home.why || !placeDecided() ? 'callout warn' : 'role', placeHomeText(home)));
   return out;
 }
 
@@ -5948,6 +6084,8 @@ function modeSelect(sh, modes, pKey) {
 
 function setupShares(plan) {
   const s = Office.place('setup.shares', setupSection(T('setup.shares'), T('setup.shares_sub')));
+  const cannot = placeCannotLine('share');
+  if (cannot) s.appendChild(cannot);
   const kopiaOn = kopiaCopies();
   const waits = waitingFolders();
   const wrap = el('div', 'box table-wrap');
@@ -6450,6 +6588,7 @@ function setupDerive() {
     });
   }
   setupDeriveItems();
+  placeFollow();
 }
 
 /**
@@ -6989,6 +7128,11 @@ function partnerListSet(key, on) {
  * to `partners` (names), offsite in the share's Kopia source (`offsite`), or both
  */
 function viaText(key, share, partners, offsite) {
+  // a database's folder: the engine writes no package in there - its data alone travel (2.0.1)
+  const app = partners && key.startsWith('app:') && setup.model ? setup.model.apps.find((a) => 'app:' + a.id === key) : null;
+  if (app && appDataOnly(app, setup.plan).length) {
+    return [T('partner.via_app_data', { share, partners }), T('partner.via_decides'), offsite ? T('partner.via_own_source') : ''].filter(Boolean).join(' ');
+  }
   const where = T(partners && offsite ? 'partner.where_both' : partners ? 'partner.where_partner' : 'partner.where_offsite', { partners });
   return [T('partner.via_' + (key.startsWith('vm:') ? 'vm' : 'app'), { share, where }), partners ? T('partner.via_decides') : '',
     offsite ? T('partner.via_own_source') : ''].filter(Boolean).join(' ');
@@ -7075,7 +7219,7 @@ function placeLevelPick(plan) {
   const ds = dget('general|dumps_share', '');
   const row = plan.shares.find((x) => x.name === ds);
   if (!row || !setupPartners().length) return null;
-  const key = 'general|partner_place';
+  const key = PLACE_KEY;
   const on = partnerListOf(key).length > 0;
   const off = dget(`share|${ds}|mode`, 'off') === 'off';
   const wrap = el('div', 'bk-place-level');
@@ -7093,6 +7237,7 @@ function placeLevelPick(plan) {
     b.onclick = () => {
       if (now) return;
       partnerListSet(key, f.partner);
+      placeWord();
       setupDerive();
       Office.keepInPlace(g, () => renderSetup());
     };
@@ -7101,6 +7246,11 @@ function placeLevelPick(plan) {
   wrap.append(el('span', 'role', T('partner.place')), g);
   const chips = partnerChoice(key, !!row.partner_ok, row.partner_why, off);
   if (chips) wrap.appendChild(chips);
+  // 2.0.1: what goes along - or that it stays while units go, or can't go
+  const to = placeGoesTo(plan);
+  const home = placeHome();
+  if (to.length) wrap.appendChild(el('p', 'role bk-place-say', placeTakesText(to.map((p) => p.name).join(', '))));
+  if (home) wrap.appendChild(el('p', home.why || !placeDecided() ? 'callout warn bk-place-say' : 'role bk-place-say', placeHomeText(home)));
   return wrap;
 }
 
@@ -7110,6 +7260,8 @@ function setupVms(plan) {
   if (!plan.vm_service) { s.appendChild(el('p', 'empty', T('setup.vm_service_off'))); return s; }
   const vms = setup.model.vms;
   if (!vms.length) { s.appendChild(el('p', 'empty', T('setup.vm_none'))); return s; }
+  const cannot = placeCannotLine('vm');
+  if (cannot) s.appendChild(cannot);
   const list = el('div', 'box');
   vms.forEach((x) => {
     const v = x.v;
@@ -7207,6 +7359,8 @@ function setupApps(plan) {
   const gone = goneApps(plan);
   if (!m.apps.length && !m.skipped.length && !gone.length) { s.appendChild(el('p', 'empty', T(plan.docker_service === false ? 'setup.apps_docker_off' : 'setup.apps_none'))); return s; }
   const shareOf = (n) => plan.shares.find((x) => x.name === n);
+  const cannot = placeCannotLine('app');
+  if (cannot) s.appendChild(cannot);
   const list = el('div', 'box');
   let head = null;
   m.apps.forEach((a) => {
@@ -7275,6 +7429,8 @@ function setupApps(plan) {
           .forEach((f) => main.appendChild(ownFold(`app:${a.id}:${f.share}/${f.dir}`, T('dfw.app', { share: f.share, dir: f.dir }),
             { kind: 'app', name: a.name, share: f.share, dir: f.dir, stack: a.stack ? a.name : '', members: a.members, key: 'app:' + a.id })));
       }
+      const bare = appDataOnly(a, plan).map((p) => p.name).join(', ');
+      if (bare) main.appendChild(el('div', 'row-meta')).appendChild(chip(T('partner.data_only', { partners: bare }), 'warn', T('partner.data_only_hint', { partners: bare })));
       // no folder of its own (2026-10-23): its template travels only in its package in the backup place
       if (!ap.f && l > 0) {
         const pl = placeGoesTo(plan);
@@ -7475,12 +7631,14 @@ function placeVerdict(sh, offsite) {
       out.unshift({ warn: false, text: `${head} ${T('setup.place_info_reasons', { reasons: reasons.join(', ') })}` });
     }
   } else if (reasons.length) {
-    out.unshift({ warn: true, text: [T('setup.place_only_here', { reasons: reasons.join(', ') }), risk ? T('setup.place_risk.' + risk) : '', T('setup.place_help')].filter(Boolean).join(' ') });
+    out.unshift({ warn: true, text: [T('setup.place_only_here', { reasons: reasons.join(', ') }), risk ? T('setup.place_risk.' + risk) : '', T(placeHelpKey(sh))].filter(Boolean).join(' ') });
   } else {
     out.unshift({ warn: true, text: T('setup.place_local_only') });
   }
   return out;
 }
+/** What helps a place that lies only here: a partner that is there already is no «connect a partner» - its switch, or not at all when it can't go */
+const placeHelpKey = (sh) => (!setupPartners().length ? 'setup.place_help' : sh.partner_ok ? 'setup.place_help_send' : 'setup.place_help_other');
 /** The chosen backup place's lines as the draft has it now */
 const placeLines = (sh) => placeVerdict(sh, placeOffsite(sh));
 /** The plan's row of the backup place the draft chose (or null) */
@@ -9481,7 +9639,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, placeFollow, placeWord, placeHome, placeDecided, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

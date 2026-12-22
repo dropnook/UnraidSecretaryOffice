@@ -480,6 +480,7 @@ function backupScan(): array
         'waiting'    => backupWaiting($settings, $vms, ($dk = backupDockerLook()) === 'up' ? null : [], docker: $dk),
         'containers' => backupContainers($settings),
         'partners'   => backupPartners($settings, $history, $running ? $status : null),   // engine 2.27: the last transfer per partner
+        'place_home' => backupPlaceHome($settings),      // 2.0.1: units go to these partners, the backup place doesn't
         'dumps'      => backupDumps(),           // run folders of engines before 2.18, until the first 2.18 run cleared them
         'packages'   => $pk = backupPackages($settings),
         // 2026-10-17: packages whose app or VM is gone (agent/desks/backup-gone.php) — set aside only by the settings' place
@@ -669,6 +670,27 @@ function backupPartners(array $settings, array $history, ?array $status = null, 
 // ---- declined proposals (1.60.1, a user: a «Leave out» came back at every plan) -----------------------------------------
 const BACKUP_DECLINE_KEY = '/^(?!partner\|)[a-z_]+(?:\|[^|\x00-\x1f]{1,128})?\|[a-z_]+$/D';     // a settings.ini key as the plan names it, never a [partner] one
 const BACKUP_DECLINE_MAX = 500;
+
+/**
+ * 2.0.1: the partners (names) settings.ini sends units to but not the backup place - then the apps' dumps and templates lie
+ * only here. Nothing is changed by itself: the overview says it once, the setup proposes it. [] once the user decided that the
+ * place stays here («local» in the setup, a «Leave out»: a decline, whatever it was proposed with)
+ *
+ * @return list<string>
+ */
+function backupPlaceHome(array $settings, ?array $declined = null): array
+{
+    $out = [];
+    foreach (backupPartnersFromSettings($settings) as $p) {
+        // a share at «off» sends nothing, whatever its list says
+        $units = array_values(array_filter(array_map('strval', (array) ($p['units'] ?? [])),
+            fn ($u) => !str_starts_with($u, 'share:') || backupSetting($settings, 'share|' . substr($u, 6), 'mode', 'off') !== 'off'));
+        if ($units && !in_array('place', $units, true)) {
+            $out[] = (string) $p['name'];
+        }
+    }
+    return $out && !array_key_exists('general|partner_place', $declined ?? backupDeclined()) ? $out : [];
+}
 
 /** Where the declines lie: his folder in the data folder (root only; tests point it elsewhere) */
 function backupDeclineFile(): string
@@ -2508,6 +2530,8 @@ function backupPackagesRead(string $base): array
                     'compose_dir' => $str($m['compose']['manager_dir'] ?? ''),
                     // the folders it binds (<share>/<folder>, or a whole <share>) as the engine named them - who it is (backupGonePackages())
                     'dirs'       => array_values(array_filter(array_map($str, (array) ($m['dirs'] ?? [])), fn ($d) => $d !== '' && !preg_match('/[\x00-\x1f]/', $d))),
+                    // engine 2.99.9: those of them that carry this package too (their .uso-backup) - null: an older engine didn't say
+                    'inside'     => is_array($m['inside'] ?? null) ? array_values(array_filter(array_map($str, $m['inside']), fn ($d) => $d !== '' && !preg_match('/[\x00-\x1f]/', $d))) : null,
                     // engine 2.19: consistent copies of the media servers' databases, the apps' own backups
                     'sqlite'     => array_values(array_map(fn ($q) => ['container' => $str($q['container'] ?? ''), 'file' => $str($q['file'] ?? ''),
                                         'source' => $str($q['source'] ?? ''), 'path' => $str($q['path'] ?? ''), 'state' => $str($q['state'] ?? ''),

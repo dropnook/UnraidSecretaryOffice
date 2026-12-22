@@ -2919,6 +2919,16 @@ function insideText(p, x, unread) {
   return p.asleep ? T('kept.inside_asleep', { pool: p.pool }) : unread ? T('kept.inside_failed') : T('kept.inside_unread');
 }
 
+/**
+ * 2.0.1: the databases a moment holds as bare data (rspBareDir(): their marks, no package beside them) - said while the
+ * partner's backup place, where dump and template lie, isn't kept here; null: none, or not known
+ */
+function bareChip(p, s, unit) {
+  const bare = s && Array.isArray(s.bare) ? s.bare : [];
+  if (!bare.length || p.units.some((u) => u.unit === 'place' && u.n)) return null;
+  return chip(T('kept.bare', { n: bare.length, list: andList(bare.map((b) => b || unit.replace(/^[a-z]+:/, ''))) }), 'warn', T('kept.bare_hint', { name: p.name }));
+}
+
 /** The moments of one unit kept here for a partner, newest first, each with «Start here…» (kind partner_start) */
 function keptMoments(p, u) {
   const box = el('div', 'box');
@@ -2935,6 +2945,8 @@ function keptMoments(p, u) {
     meta.appendChild(el('span', 'mono', s.name));
     if (s.referenced !== null && s.referenced !== undefined) meta.appendChild(el('span', '', T('pt.size', { size: fmt.size(s.referenced) })));
     if (u.unit !== 'place') meta.appendChild(el('span', 'rs-kept-inside', insideText(p, s.inside, s.unread)));
+    const bare = bareChip(p, s, u.unit);
+    if (bare) meta.appendChild(bare);
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
@@ -3130,6 +3142,8 @@ function keptSection(p) {
     if (u.new) meta.appendChild(chip(T('kept.new'), 'accent'));
     if (u.stale) meta.appendChild(chip(T('kept.stale'), 'warn', T('kept.stale_hint', { when: date(u.time) })));
     if (u.unit !== 'place' && u.n) meta.appendChild(el('span', 'rs-kept-inside', insideText(p, u.inside, (u.snaps[0] || {}).unread)));
+    const bare = bareChip(p, u.snaps[0], u.unit);
+    if (bare) meta.appendChild(bare);
     box.appendChild(unfoldingRow(`kept:${p.id}:${u.unit}`, unitLabel(u.unit), meta, () => keptMoments(p, u)));
     // what a share's copy carries, each app and VM a row of its own under it, «Start here…» on its newest moment
     const newest = u.snaps[0];

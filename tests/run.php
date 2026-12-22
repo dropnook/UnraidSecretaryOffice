@@ -15928,6 +15928,8 @@ SH);
         [is_file("$pool/domains/vm3/.uso-backup/vm3.xml"), is_file("$pool/domains/vm3/.uso-backup/manifest.json")], $out);
     same('inside 2.44: an app whose folder lies in appdata\'s dataset gets its package into appdata/<app>; never the share\'s root', [true, true, false],
         [is_file("$pool/appdata/c2/.uso-backup/manifest.json"), is_file("$pool/appdata/c3/.uso-backup/manifest.json"), file_exists("$pool/appdata/.uso-backup")]);
+    $insideOf = fn (string $f) => json_decode((string) @file_get_contents("$mnt/user/UnraidSecretaryOffice/backup/apps/$f/manifest.json"), true)['inside'] ?? null;
+    same('inside 2.99.9: the package says which of its folders carry it too', [["$pool/appdata/c1"], ["$pool/appdata/c2"]], [$insideOf('c1'), $insideOf('c2')], $out);
     $readme = (string) @file_get_contents("$vm/README.txt");
     same('inside: README.txt — two lines, says what it is and that every run overwrites it', [2, true, true],
         [count(array_filter(explode("\n", $readme))), str_contains($readme, 'Overwritten by every backup run'), str_contains($readme, 'Mr. Restori')]);
@@ -16019,6 +16021,7 @@ SH);
     [$rc, $out] = $run();
     same('inside 2.61: a MariaDB data folder (ibdata1 at its top) - the run goes through, no .uso-backup there, the earlier one moved aside once',
         [0, false, $n0 + 1], [$rc, file_exists($app), $asides()], $out);
+    same('inside 2.99.9: … its package says that none of its folders carries it, c2\'s that its own does', [[], ["$pool/appdata/c2"]], [$insideOf('c1'), $insideOf('c2')], $out);
     check('inside 2.61: … said in the log, no warning', str_contains($out, "app 'c1': $pool/appdata/c1 is a database's data folder (it holds ibdata1) - .uso-backup not written there")
         && str_contains($out, "app 'c1': the package an earlier run wrote into $app moved away to $data/state/inside-aside/") && !preg_match('/WARN.*c1/', $out), $out);
     same('inside 2.61: the dump leaves the engine\'s own folder out (said, no error), the real database dumped', [false, true, true, false],
@@ -79621,6 +79624,130 @@ JS);
 }
 
 /**
+ * 2.0.1 (found by a user playing it through: a partner as the only target, every app «local + partner» - the backup place stood
+ * on «local» and nothing said so, at the partner lay no dump, no template, no server settings): the place goes where the first
+ * unit goes, in the draft, seen; «local» picked by the user is kept whatever is proposed later; settings of 2.0.0 get a
+ * proposal, never a change; a place that can't travel is said with the reason; an app whose folder carries no package (a
+ * database's data folder) is never «at the partner» for more than its data. The page's own functions under node.
+ */
+function testSetupPlaceFollows(): void
+{
+    $node = testsNode();
+    if ($node === '') {
+        check('place follows: node is there', false, 'no node');
+        return;
+    }
+    $tmp = hardeningTmp('place-follows');
+    file_put_contents("$tmp/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null ? '' : String(t), children: [], dataset: {}, style: {}, title: '', disabled: false,
+  appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); }, setAttribute() {}, addEventListener() {} });
+const sent = [];
+globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
+  has: () => false, store: () => null, storeJson: () => null, agent: { running: true }, place: (k, n) => n, keepInPlace: () => {},
+  api: { post: (k, b) => { sent.push([k.replace('backup.', ''), b.key, b.value]); return Promise.resolve({ ok: true }); } } };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const b = OFFICE_DESK_TESTS.backup;
+const S = b.setup;
+const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
+const K = 'general|partner_place', ID = '2ec7accd';
+const make = (f) => { const p = JSON.parse(JSON.stringify(plan)); delete p.declined; if (f) f(p); return p; };
+const load = (p) => { S.plan = p; S.draft = null; S.choice = null; b.setupDraftFromPlan(); };
+const place = () => [...(S.draft[K] || [])];
+const bare = (p) => { delete p.P[K]; delete p.O[K]; };                  // settings.ini of 2.0.0: units at the partner, the place never asked about
+const noUnits = (p) => { [p.P, p.O].forEach((o) => Object.keys(o).forEach((k) => { if (/\|partner(_place)?$/.test(k)) delete o[k]; })); };
+const text = (n) => [n.textContent, ...(n.children || []).map((c) => (typeof c === 'string' ? c : c.textContent))].join('');
+const unit = () => b.setupChangeItems().items.filter((x) => x.id === K).map((x) => x.yours);
+const pick = () => b.placeLevelPick(S.plan);
+const press = (i) => pick().children[1].children[i].onclick();
+const out = {};
+// settings of 2.0.0: proposed as mine, in the review a line of its own that can stay out; nothing sent before Apply
+load(make(bare));
+out.old = [place(), unit(), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0], n.children.some((c) => c.textContent === 'setup.decline')]), sent.length];
+b.setupDecline(K);
+out.oldNo = [place(), unit(), sent.pop(), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0]])];
+// a new draft: nothing at the partner - the first unit takes the place along, the last one gone takes it out again
+load(make(noUnits));
+const first = place();
+b.partnerListSet('share|appdata|partner', true); b.setupDerive();
+const with1 = [place(), pick().children[1].children.map((x) => x.className), pick().children.filter((c) => c.tag === 'p').map(text)];
+b.partnerListSet('share|appdata|partner', false); b.setupDerive();
+out.follows = [first, with1, place()];
+// a new plan comes in while it waits for Apply: still the one that follows, not the user's
+b.partnerListSet('share|appdata|partner', true); b.setupDerive();
+b.setupDraftKeep();
+const kept = place();
+b.partnerListSet('share|appdata|partner', false); b.setupDerive();
+out.keep = [kept, place()];
+// «local» by the user: remembered at once, kept with one more unit, with a default for all, in the next plan whatever is proposed there
+load(make(noUnits));
+b.partnerListSet('share|appdata|partner', true); b.setupDerive();
+press(0);
+const said = sent.splice(0);
+b.partnerListSet('share|Dokumente|partner', true); b.setupDerive();
+const more = place();
+b.presetPartners(true, () => true); b.setupDerive();
+out.local = [said, more, place(), pick().children.filter((c) => c.tag === 'p').map((n) => [n.className, text(n).split(' ')[0]])];
+load(make((p) => { bare(p); p.declined = { [K]: { value: ['aaaaaaaa'], time: 1 } }; }));
+out.localNext = [place(), unit()];
+press(1);                                                                // and back: the user's word again
+out.back = [place(), sent.splice(0), b.placeDecided()];
+// can't travel: said where the units are set and in the review, with the reason; never put into the draft
+load(make((p) => { bare(p); const r = p.shares.find((x) => x.name === p.P['general|dumps_share']); r.partner_ok = false; r.partner_why = 'split'; }));
+out.cannot = [place(), text(b.placeCannotLine('share')), b.placeCannotLine('app'), b.placeApplyLines().map((n) => [n.className, text(n).split(' ')[0]])];
+// backed up at all? a place at «off» sends nothing
+// an app whose folder is a database's data folder (engine 2.99.9 says it): only its data go with appdata - while the place stays
+const dbdir = (p) => { p.containers.find((c) => c.name === 'mariadb-nextcloud').db_dir = 'appdata/mariadb-nextcloud'; };
+const who = () => S.model.apps.filter((a) => b.appDataOnly(a, S.plan).length).map((a) => a.name);
+load(make(dbdir));
+out.dbWith = [who(), b.partnerBareLines()];
+b.setState({ packages: null });
+press(0);
+const dbApp = S.model.apps.find((a) => a.members.includes('mariadb-nextcloud'));
+out.db = [who().includes(dbApp.name) || dbApp.folders.length > 1, b.partnerBareLines().length, dbApp.name, dbApp.folders.length];
+out.older = (() => { load(make()); press(0); return who(); })();          // an older engine's plan: nothing claimed
+b.setState({ packages: { found: true, from: 'settings', apps: [{ name: 'Grafana', folder: 'Grafana', inside: [], files: [] }, { name: 'emby', folder: 'emby', inside: ['appdata/emby'], files: [] }] } });
+out.inside = who();
+const g = S.model.apps.find((a) => a.name === 'Grafana');
+out.tip = b.viaChip('app:' + g.id, 'appdata', 'PartnerNAS', false).title;
+console.log(JSON.stringify(out));
+JS);
+    $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/backup/desk.js') . ' '
+        . escapeshellarg(OFFICE_DIR . '/tests/ui/states/post/backup.setup_get.json') . ' 2>&1');
+    $r = json_decode($raw, true) ?: [];
+    $id = '2ec7accd';
+    $k = 'general|partner_place';
+    same('place follows: settings of 2.0.0 with units at the partner and the place at home - proposed (mine, not the user\'s), a line of its own in the review that can stay out, nothing sent',
+        [[$id], [false], [['callout bk-place-go', 'partner.place_takes_flash', true]], 0], $r['old'] ?? $raw);
+    same('place follows: … left out - as saved, remembered, the review says that it stays here', [[], [], ['setup_decline', $k, [$id]], [['role', 'partner.place_stays']]], $r['oldNo'] ?? null);
+    same('place follows: the first unit takes it along, lit at «local + partner», what goes along said beside it; the last unit gone, it stays here again',
+        [[], [[$id], ['', 'on'], ['partner.place_takes_flash {"partners":"PartnerNAS"}']], []], $r['follows'] ?? null);
+    same('place follows: … a new plan in between doesn\'t make it the user\'s choice', [[$id], []], $r['keep'] ?? null);
+    same('place follows: «local» picked - remembered at once, kept with one more unit and with a default for all, said without alarm',
+        [[['setup_decline', $k, [$id]]], [], [], [['role bk-place-say', 'partner.place_stays']]], $r['local'] ?? null);
+    same('place follows: … in the next plan too, whatever would be proposed there', [[], []], $r['localNext'] ?? null);
+    same('place follows: … and «local + partner» picked again forgets it', [[$id], [['setup_decline_undo', $k]], false], array_map(fn ($x) => is_array($x) && is_array($x[0] ?? null) ? [array_slice($x[0], 0, 2)] : $x, $r['back'] ?? []));
+    same('place follows: a place that can\'t travel - never in the draft, said with the reason at the shares that go and in the review, nothing where no unit goes',
+        [[], 'partner.place_cannot {"partners":"PartnerNAS","why":"partner.why_short.split"}', null, [['callout warn', 'partner.place_cannot']]], $r['cannot'] ?? null);
+    same('data only: the place goes along - nothing missing, nothing said', [[], []], $r['dbWith'] ?? null);
+    same('data only: the place stays - the app whose folder is the database\'s own is named', true, $r['db'][0] ?? $r);
+    same('data only: an older engine\'s plan says nothing of it - nothing claimed', [], $r['older'] ?? null);
+    same('data only: the last package says where it lies (inside) - none: named; in its folder: not', [['Grafana'], true],
+        [$r['inside'] ?? null, str_starts_with((string) ($r['tip'] ?? ''), 'partner.via_app_data')]);
+    hardeningRm($tmp);
+
+    // the agent: whom the overview names - by settings.ini alone, silent once the user decided
+    $s = fn (string $more, string $general = '') => backupReadSettingsText("[general]\ndumps_share = backups\n{$general}[partner \"$id\"]\nname = vault\naddress = 10.0.0.9\n[share \"backups\"]\nmode = snapshot\n$more");
+    $unit = "[share \"docs\"]\nmode = snapshot\npartner = $id\n";
+    same('place home: units go, the place not - the partner\'s name; the place too, no unit, or a share at «off»: nothing; once decided: nothing',
+        [['vault'], [], [], [], []],
+        [backupPlaceHome($s($unit), []), backupPlaceHome($s($unit, "partner_place = $id\n"), []), backupPlaceHome($s(''), []),
+         backupPlaceHome($s(str_replace('snapshot', 'off', $unit)), []), backupPlaceHome($s($unit), [$k => ['value' => [$id], 'time' => 1]])]);
+}
+
+/**
  * The truth review 2026-10, P1: backupProtection() says what is really there — settings.ini's level lowered to what the
  * engine's results show (backupProtectionInfo(), backupTruth()): no «local» where no snapshot is possible (T08) or before
  * the first run, «offsite» only once Kopia made a copy and its repository isn't held (T02, T09), a partner only for the
@@ -80172,6 +80299,16 @@ function testBackupProtectionRows(): void
     $none['runs'] = 0;
     same('rows: before the first backup run nothing is protected, each says why', [['none', ['no_run']], ['none', ['no_run']], ['none', ['no_run']]],
         array_map(fn ($k) => $lw(backupProtectionRows($s, $shares, $vms, $apps, $none, [])[$k] ?? null), ['share:appdata', 'vm:in', 'app:grafana']));
+    // 2.0.1: an app at a partner only with its package - inside a folder that went there, or with the backup place
+    $ini = "[general]\ndumps_share = UnraidSecretaryOffice\n%s[partner \"2ec7accd\"]\nname = vault\naddress = 10.0.0.9\n[share \"appdata\"]\nmode = snapshot\npartner = 2ec7accd\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n";
+    $went = fn (array $units) => array_merge($truth, ['parts' => [], 'unheld' => [], 'partner' => ['2ec7accd' => array_fill_keys($units, ['ok' => true, 'why' => '', 'code' => '', 'time' => 5])]]);
+    $who = function (?array $inside, bool $place) use ($ini, $went): array {
+        $r = backupProtectionRows(backupReadSettingsText(sprintf($ini, $place ? "partner_place = 2ec7accd\n" : '')), [], [],
+            [['name' => 'db', 'folder' => 'db', 'dirs' => ['appdata/db'], 'inside' => $inside]], $went($place ? ['share:appdata', 'place'] : ['share:appdata']), [])['app:db'];
+        return [$r['partners'], $r['partners_data'] ?? null];
+    };
+    same('rows: an app at the partner - its folder went and carries its package; carries none: its data only; none, but the backup place went too; an older engine\'s package says nothing: as before',
+        [[['vault'], null], [[], ['vault']], [['vault'], null], [['vault'], null]], [$who(['appdata/db'], false), $who([], false), $who([], true), $who(null, false)]);
     same('rows: no settings — no rows (nothing is judged; the page goes by what is set)', [], backupProtectionRows([], $shares, $vms, $apps, $truth, []));
     // the scan carries them (backupScan's state), JSON as an object keyed by row
     check('rows: Mr. Backupsy\'s state carries them', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php'), "'protection' => backupProtectionRows(\$settings, \$shares, \$vms, \$pk['apps'])"));
