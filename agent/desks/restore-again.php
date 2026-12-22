@@ -78,14 +78,13 @@ function rsaNetworks(array $apps): array
                 if ($own !== '' && str_starts_with($n['name'], "{$own}_")) {
                     continue;
                 }
-                $x = &$list[$n['name']];
-                $x ??= ['name' => $n['name'], 'here' => null, 'unraid' => rsaUnraidNet($n['name']), 'subnet' => null, 'gateway' => null, 'fixed' => false, 'apps' => [], 'containers' => []];
+                $x = $list[$n['name']] ?? ['name' => $n['name'], 'here' => null, 'unraid' => rsaUnraidNet($n['name']), 'subnet' => null, 'gateway' => null, 'fixed' => false, 'apps' => [], 'containers' => []];
                 $x['subnet'] ??= $n['subnet'];
                 $x['gateway'] ??= $n['gateway'];
                 $x['fixed'] = $x['fixed'] || $n['fixed'] !== null;
                 $x['apps'][$a['id']] = $a['id'];
                 $x['containers'][$c['name']] = $c['name'];
-                unset($x);
+                $list[$n['name']] = $x;
             }
         }
     }

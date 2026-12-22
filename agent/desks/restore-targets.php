@@ -702,6 +702,17 @@ function rstPlanTarget(array $k): array
     return isset($k['target']) ? ['target' => (string) $k['target'], 'target_name' => (string) $k['name'], 'from' => (string) ($k['ident'] ?? ''), 'origin' => (string) ($k['origin'] ?? '')] : [];
 }
 
+/** A step that failed while it read from a USB disk that isn't there any more: a note for its entry (2.0.1, F27, F28) */
+function rstGoneNote(array $s): ?array
+{
+    if (!is_string($s['target'] ?? null) || !preg_match('/^(ro-)?([0-9a-f]{8})$/D', $s['target'], $m)) {
+        return null;
+    }
+    $t = $m[1] !== '' ? rstRead()['connections'][$m[2]] ?? rsfConnections()[$m[2]] ?? null : rsfOwn()[$m[2]] ?? backupReadTargets($GLOBALS['rs']['targets_file'] ?? null)[$m[2]] ?? null;
+    $uuid = is_string($t['fs_uuid'] ?? null) ? $t['fs_uuid'] : '';
+    return $uuid === '' || targetPartition($uuid, $GLOBALS['rs']['target_ctx'] ?? []) !== null ? null : ['note' => 'target_gone', 'params' => ['name' => (string) ($s['target_name'] ?? $s['target'])]];
+}
+
 /** ... and what its Kopia step carries: only the target's key — the job asks who that is again (rsDoKopia()) */
 function rstStepTarget(array $k): array
 {

@@ -457,3 +457,82 @@ function testRestoreNextcloudLater(): void
         $GLOBALS['rsNc'] = $savedNc;
     }
 }
+
+/** A share name ZFS refuses, said in the preview with the way out (F8); a share not on Unraid's list yet is there (F13) */
+function testRestoreOddShares(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsodd');
+    @mkdir("$tmp/mnt/hazel", 0755, true);
+    @mkdir("$tmp/mnt/disk1", 0755, true);
+    $ctx = ['mnt' => "$tmp/mnt", 'fs' => ['hazel' => 'zfs', 'disk1' => 'xfs'], 'asleep' => [], 'settings' => [], 'cfg' => []];
+    $key = fn (string $share, string $primary): ?array => rsZfsName($share, ['primary' => $primary], $ctx);
+    same('restore odd share: an umlaut and a ZFS pool first — blocked, with the command that makes its folder once', ['restore_share_zfs_name', "mkdir -m 777 '/mnt/hazel/Zz Ärger' && chown nobody:users '/mnt/hazel/Zz Ärger'"],
+        [$key('Zz Ärger', 'hazel')['key'] ?? null, $key('Zz Ärger', 'hazel')['params']['command'] ?? null]);
+    same('restore odd share: a name ZFS takes (a blank too), a pool of another kind, the array — nothing', [null, null, null], [$key('Zz photos', 'hazel'), $key('Zz Ärger', 'disk1'), $key('Zz Ärger', 'array')]);
+    @mkdir("$tmp/mnt/hazel/Zz Ärger");
+    same('restore odd share: its folder made — nothing blocks any more', null, $key('Zz Ärger', 'hazel'));
+    // in a plan
+    $w = fillServer("$tmp/w", fn (string $s) => file_put_contents("$s/a", 'a'));
+    $c = $w['ctx'];
+    $c['cfg']['zzfüll'] = $c['cfg']['zzfill'];
+    $p = rsFillRoom(['blockers' => [], 'notes' => []], 'zzfüll', ['need' => 1, 'measuring' => false], $c);
+    same('restore odd share: said in the preview of the whole share', ['restore_share_zfs_name'], array_column($p['blockers'], 'key'));
+    ($w['stop'])();
+    // F13
+    @mkdir("$tmp/cfg", 0755, true);
+    $GLOBALS['rs']['shares_cfg'] = "$tmp/cfg";
+    file_put_contents("$tmp/cfg/zznew.cfg", "shareUseCache=\"only\"\n");
+    file_put_contents("$tmp/cfg/zzgone.cfg", "shareUseCache=\"only\"\n");
+    @mkdir("$tmp/mnt/hazel/zznew/x", 0755, true);
+    @mkdir("$tmp/mnt/hazel/zzplain", 0755, true);
+    $c = ['shares_ini' => ['other' => []], 'old_shares' => null, 'now' => [], 'cfg' => ['zznew' => ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']]] + $ctx;
+    same('restore odd share: just swapped in, Unraid\'s list not renewed yet — there; settings without a folder, or a folder without settings — missing', ['data', 'missing', 'missing'],
+        array_map(fn ($n) => rsShareNow($n, $c)['state'], ['zznew', 'zzgone', 'zzplain']));
+    $GLOBALS['rs'] = $saved;
+}
+
+/** Kopia broken off: the half folder is named and can be put away (F27); the USB disk gone is said (F27, F28) */
+function testRestoreHalfKopia(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rshalf');
+    rsPrivateDir("$tmp/data");
+    @mkdir("$tmp/restore", 0755, true);
+    @mkdir("$tmp/uuid", 0755, true);
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'] ?? [], ['data' => "$tmp/data", 'job_file' => "$tmp/job.json", 'docker' => "$tmp/docker", 'target_ctx' => ['uuid_dir' => "$tmp/uuid"], 'targets_file' => "$tmp/targets.ini"]);
+    $id = '20261222-213300-ef01';
+    $host = "$tmp/restore/zzdocs-20261222-213300";
+    // the stand-in writes half of it, then fails — or ends well
+    $docker = fn (int $exit) => file_put_contents("$tmp/docker", "#!/bin/bash\nmkdir -p " . escapeshellarg($host) . "\necho half > " . escapeshellarg("$host/a") . "\nexit $exit\n") && chmod("$tmp/docker", 0755);
+    $run = function () use ($id, $host): array {
+        rsPrivateDir(rsDir($id));
+        $j = rsJournalNew($id, ['kind' => 'kopia', 'what' => 'zzdocs', 'target' => ['source' => 'zzdocs', 'snapshot' => str_repeat('ab', 8)], 'method' => null, 'sizes' => null, 'downtime' => null, 'stops' => [], 'after' => [],
+            'steps' => [['do' => 'kopia', 'container' => 'zz-kopia', 'uid' => 0, 'snapshot' => str_repeat('ab', 8), 'dest' => '/restore/x', 'host' => $host, 'source' => '/s/zzdocs']]]);
+        $j['steps'][0]['state'] = 'running';
+        $res = rsStep($j, 0);                         // as the job does: the step's own notes first, then its result
+        $j['steps'][0] = array_merge($j['steps'][0], $res);
+        $j['result'] = $j['steps'][0]['state'] === 'failed' ? 'failed' : 'ok';
+        rsJournalWrite($j);
+        return $j;
+    };
+    try {
+        $docker(1);
+        $row = rsJournalRow($run());
+        same('restore half kopia: broken off — the half folder is named, «Remove the unfinished copy…» offered', ['failed', [$host], true], [$row['result'], $row['unfinished'], $row['can_putback']]);
+        same('restore half kopia: … that only puts it away', [['unfinished', $host]], array_map(fn ($u) => [$u['do'], $u['path']], rsUndoSteps((array) rsJournal($id))));
+        exec('rm -rf ' . escapeshellarg($host));
+        $docker(0);
+        $row = rsJournalRow($run());
+        same('restore half kopia: a whole one — nothing unfinished, nothing to put back', ['ok', [], false], [$row['result'], $row['unfinished'], $row['can_putback']]);
+        // the disk it read from
+        file_put_contents("$tmp/targets.ini", "[target \"0a1b2c3d\"]\nname = Blue disk\nkind = usb\nmode = kopia\nfs_uuid = 1234-ABCD\n");
+        $s = ['do' => 'copy', 'target' => '0a1b2c3d', 'target_name' => 'Blue disk'];
+        $gone = rstGoneNote($s);
+        touch("$tmp/uuid/1234-ABCD");
+        same('restore half kopia: the USB disk unplugged — said by name; there — not said; no disk in it — nothing', [['note' => 'target_gone', 'params' => ['name' => 'Blue disk']], null, null],
+            [$gone, rstGoneNote($s), rstGoneNote(['do' => 'copy'])]);
+    } finally {
+        $GLOBALS['rs'] = $saved;
+    }
+}

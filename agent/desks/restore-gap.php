@@ -123,10 +123,11 @@ function rsHistoryLines(string $pool): Generator
     while (hrtime(true) < $end) {
         $r = [$pipes[1]];
         $w = $e = null;
-        if (@stream_select($r, $w, $e, 1) === false) {
+        $got = @stream_select($r, $w, $e, 1);
+        if ($got === false) {
             break;
         }
-        $chunk = $r ? (string) fread($pipes[1], 1 << 20) : '';
+        $chunk = $got > 0 ? (string) fread($pipes[1], 1 << 20) : '';
         if ($chunk === '') {
             if (feof($pipes[1])) {
                 $all = true;

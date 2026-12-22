@@ -1770,8 +1770,10 @@ function placesFor(r, kind, id) {
 /** What the apps keep themselves (Emby's plugin, Jellyfin, Plex, Immich) - a second way back */
 function ownBlock(a) {
   const b = block(T('own.title'), T('own.text'));
+  // the package's word is from the old server: its folder may not be back yet (2.0.1, F37)
+  const gone = (p) => [...(a.folders || []), ...(a.shares || [])].find((f) => !f.exists && !f.asleep && (p === f.path || String(p).startsWith(f.path + '/')));
   const items = a.own_backups.map((o) => [T('own.kind.' + o.kind), copyCode(o.path), ' ',
-    el('span', 'role', o.asleep ? T('own.asleep') : o.files ? T('own.files', { n: o.files, when: fmt.relative(o.newest) }) : T('own.empty')),
+    el('span', 'role', o.asleep ? T('own.asleep') : gone(o.path) ? T('own.not_here', { path: gone(o.path).path }) : o.files ? T('own.files', { n: o.files, when: fmt.relative(o.newest) }) : T('own.empty')),
     el('div', 'role', T('own.how.' + o.kind))]);
   b.appendChild(dl(items));
   return b;
@@ -3475,9 +3477,8 @@ function moveSection() {
   // (Kopia: a similar name does, its path is the user's; from a disk of plain files he looks for the share by its own name)
   const odd = (names) => {
     const n = names.filter((x) => !unraidTakes(x));
-    if (!byDisk) return n.length ? role('move.odd_name', { names: n.join(', ') }) : null;
-    const takes = n.filter(restoriTakes);
-    return takes.length ? [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })] : null;
+    const takes = n.filter(restoriTakes), other = byDisk ? [] : n.filter((x) => !restoriTakes(x));
+    return n.length ? [other.length ? role('move.odd_name', { names: other.join(', ') }) : null, ...(!takes.length ? [] : [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })])] : null;
   };
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';

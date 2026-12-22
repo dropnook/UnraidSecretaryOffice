@@ -383,6 +383,9 @@ function rsFillRoom(array $plan, string $share, array $need, array &$ctx): array
 {
     $space = rsShareSpace($share, $ctx);
     $plan['sizes'] = $need + ['free' => $space['free'], 'what' => 'files'];
+    if (($odd = rsZfsName($share, $space, $ctx)) !== null) {
+        $plan['blockers'][] = $odd;
+    }
     $n = (int) $need['need'];
     if (!$need['measuring'] && $space['free'] !== null && $n > $space['free'] * 0.95) {
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $n, 'free' => $space['free']]];

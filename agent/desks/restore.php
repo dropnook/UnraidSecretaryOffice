@@ -451,6 +451,22 @@ function rsDirHasEntries(string $dir, ?callable $skip = null): bool
 }
 
 /**
+ * A share whose name ZFS refuses (an umlaut, a slash …), its first storage a ZFS pool, no folder there yet (F8): Unraid makes
+ * a dataset at the first write, ZFS says no, and every write into the share fails. The blocker with the way out: a plain
+ * folder of that name, made once by hand - Unraid writes into it from then on. Null: no such case.
+ */
+function rsZfsName(string $share, ?array $space, array $ctx): ?array
+{
+    $pool = (string) ($space['primary'] ?? '');
+    $path = ($ctx['mnt'] ?? '/mnt') . "/$pool/$share";
+    if ($pool === '' || ($ctx['fs'][$pool] ?? '') !== 'zfs' || preg_match('/^[A-Za-z0-9_.: -]+$/D', $share) || file_exists($path) || is_link($path)) {
+        return null;
+    }
+    $q = escapeshellarg("/mnt/$pool/$share");
+    return ['key' => 'restore_share_zfs_name', 'params' => ['share' => $share, 'pool' => $pool, 'command' => "mkdir -m 777 $q && chown nobody:users $q"]];
+}
+
+/**
  * Is a share there, and does it hold anything — from emhttp's list of shares and a look at the top folder on
  * each of its awake pools and disks (never through /mnt/user, never on a sleeping disk):
  *   data | empty | missing | unknown (nothing on the awake parts, but some sleep).
@@ -465,6 +481,12 @@ function rsShareNow(string $share, array &$ctx): array
     $ini = $ctx['shares_ini'] ?? null;
     if (is_array($ini)) {
         $exists = isset($ini[$share]);
+        // not on Unraid's list yet (up to five minutes, a share just swapped in: F13): its settings and its folder are there
+        if (!$exists && preg_match(RS_SHARE_NAME, $share) && is_file(rspSharesCfgDir() . "/$share.cfg")) {
+            foreach (array_keys($ctx['fs']) as $base) {
+                $exists = $exists || (!baseAsleep((string) $base, $ctx['asleep'] ?? []) && is_dir("$mnt/$base/$share"));
+            }
+        }
     } else {
         $exists = is_file("/boot/config/shares/$share.cfg");
         foreach (array_keys($ctx['fs']) as $base) {
@@ -1091,7 +1113,11 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = [], ?c
                 $left[rsNameShown($n)] = true;
                 continue;
             }
-            if (rsSubvolGap("$real/$n") || ($gap && $gap($n, "$real/$n", $part) && ($ds[$n] = true))) {
+            $isDs = $gap !== null && $gap($n, "$real/$n", $part);
+            if ($isDs) {
+                $ds[$n] = true;
+            }
+            if ($isDs || rsSubvolGap("$real/$n")) {
                 $gaps[$n][] = (string) $base;
                 continue;
             }
@@ -2991,7 +3017,7 @@ function rsCanPutback(array $j): bool
 {
     // a Kopia restore replaces nothing — except one path of it swapped in (1.72): that one goes back like step 4's
     $kopiaAll = ($j['kind'] ?? '') === 'kopia' && (($j['target']['path'] ?? '') === '' || ($j['target']['mode'] ?? '') === 'stage');
-    if (($j['kind'] ?? '') === 'putback' || $kopiaAll || !in_array($j['result'] ?? '', ['ok', 'warnings', 'failed', 'interrupted'], true)) {
+    if (($j['kind'] ?? '') === 'putback' || ($kopiaAll && !rsUnfinishedOf((array) ($j['steps'] ?? []))) || !in_array($j['result'] ?? '', ['ok', 'warnings', 'failed', 'interrupted'], true)) {
         return false;
     }
     if (is_array($j['continued'] ?? null) && ($j['continued']['result'] ?? '') !== 'refused') {
@@ -4069,6 +4095,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $need, 'free' => $free]];
     }
     if ($space !== null) {
+        if (($odd = rsZfsName($share, $space, $ctx)) !== null) {
+            $plan['blockers'][] = $odd;
+        }
         $plan['notes'][] = ['key' => $space['secondary'] !== null ? 'note.files_place2' : 'note.files_place',
                             'params' => ['path' => "/mnt/user/$share", 'primary' => $space['primary'], 'secondary' => (string) $space['secondary']]];
         if (!$measuring && $space['secondary'] !== null && $space['primary_free'] !== null && $need > $space['primary_free']) {
@@ -5081,7 +5110,7 @@ function rsUndoSteps(array $j): array
 /**
  * The copies of his these steps started and never finished (scenario batch D, F5: an array stop or a power cut left a half
  * «<folder>.restored-<stamp>» that looked like a finished restore): a copy step failed, running or interrupted with its
- * note `unfinished` — only paths of his own shape (<name>.restored-<stamp>).
+ * note `unfinished` — only paths of his own shape (<name>.restored-<stamp>; Kopia's folder: <name>-<stamp>).
  *
  * @return list<array{path: string, dataset: ?string}>
  */
@@ -5089,9 +5118,10 @@ function rsUnfinishedOf(array $steps): array
 {
     $out = [];
     foreach ($steps as $s) {
-        $left = is_array($s) && ($s['do'] ?? '') === 'copy' && in_array($s['state'] ?? '', ['failed', 'running', 'interrupted'], true) ? ($s['unfinished'] ?? null) : null;
+        $kopia = is_array($s) && ($s['do'] ?? '') === 'kopia';
+        $left = is_array($s) && ($kopia || ($s['do'] ?? '') === 'copy') && in_array($s['state'] ?? '', ['failed', 'running', 'interrupted'], true) ? ($s['unfinished'] ?? null) : null;
         $path = is_array($left) && is_string($left['path'] ?? null) ? $left['path'] : '';
-        if (str_starts_with($path, '/') && preg_match('/\.restored-\d{8}-\d{6}$/D', $path) && rsCleanPath(dirname($path))) {
+        if (str_starts_with($path, '/') && preg_match($kopia ? '#/[A-Za-z0-9_.-]+-\d{8}-\d{6}$#D' : '/\.restored-\d{8}-\d{6}$/D', $path) && rsCleanPath(dirname($path))) {
             $ds = $left['dataset'] ?? null;
             $out[] = ['path' => $path, 'dataset' => is_string($ds) && preg_match('/^[A-Za-z0-9_.:\/ -]+$/D', $ds) ? $ds : null];
         }
@@ -5353,6 +5383,9 @@ function rsJob(array $args): int
                 $res = rsStep($j, $i);
             } catch (Throwable $e) {
                 $res = ['state' => 'failed', 'detail' => $e->getMessage()];
+            }
+            if ($res['state'] === 'failed' && ($gone = rstGoneNote($j['steps'][$i])) !== null) {
+                $res['more'] = array_merge((array) ($res['more'] ?? []), [$gone]);         // the disk it read from isn't there any more: said (F27, F28)
             }
             $j['steps'][$i] = array_merge($j['steps'][$i], $res, ['finished' => time()]);
             rsLog($id, "  -> {$res['state']}" . (($res['detail'] ?? '') !== '' ? ': ' . mb_substr((string) $res['detail'], 0, 600) : ''));
@@ -6909,6 +6942,9 @@ function rsDoKopia(array &$j, int $i): array
         }
     }
     $out = null;
+    // until it ended well this folder holds only a part: cut or failed, «Remove the unfinished copy…» puts it away (F27)
+    $j['steps'][$i]['unfinished'] = ['path' => ($s['make'] ?? '') !== '' ? $s['make'] : $s['host'], 'dataset' => null];
+    rsJournalWrite($j);
     try {
         // the container the plan showed is the one asked now (another Kopia container since: said, nothing restored)
         if ($k !== null && (string) $s['container'] !== (string) $k['container']) {
@@ -6922,6 +6958,10 @@ function rsDoKopia(array &$j, int $i): array
             @chown($s['make'], (int) ($s['uid'] ?? 0));
         }
         $out = rsDoKopiaRun($j, $i, $s, $log, $k);
+        clearstatcache();
+        if (($out['state'] ?? '') === 'ok' || !is_dir($j['steps'][$i]['unfinished']['path'])) {
+            unset($j['steps'][$i]['unfinished']);
+        }
         // a target's backup place fetched: noted in his own state - from then on it is his backup place (rsTargetPlaces())
         if ($k !== null && ($out['state'] ?? '') === 'ok' && ($j['target']['place'] ?? null) === true) {
             rstPlaceNote($j, $s);

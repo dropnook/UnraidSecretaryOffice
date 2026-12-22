@@ -483,6 +483,9 @@ function rsPlanKopiaPath(array $r, string $stamp, array $state, string $source, 
     $steps[] = ['do' => 'copy', 'from' => $host, 'sources' => [$host], 'to' => $to, 'within' => $within] + ($file ? ['file' => true] : []);
     // the room where Unraid puts it — and it lands twice: in the restore folder, then on the share
     $space = rsShareSpace($share, $ctx);
+    if (($odd = rsZfsName($share, $space, $ctx)) !== null) {
+        $plan['blockers'][] = $odd;
+    }
     $plan['sizes']['free'] = $space['free'];
     $plan['sizes']['stage_free'] = $stageFree;
     if ($bytes && $space['free'] !== null && $bytes > $space['free'] * 0.95) {

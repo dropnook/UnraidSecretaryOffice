@@ -926,6 +926,9 @@ function rsPlanPickFor(string $root, array $owner, string $snap, array $items, s
             }
         }
         $space = rsShareSpace($share, $ctx);
+        if (($odd = rsZfsName($share, $space, $ctx)) !== null) {
+            $plan['blockers'][] = $odd;
+        }
         $free = $space['free'];
         $plan['notes'][] = ['key' => $space['secondary'] !== null ? 'note.files_place2' : 'note.files_place',
                             'params' => ['path' => "/mnt/user/$share", 'primary' => $space['primary'], 'secondary' => (string) $space['secondary']]];
