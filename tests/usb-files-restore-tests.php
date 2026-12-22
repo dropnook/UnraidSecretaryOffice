@@ -2229,6 +2229,12 @@ function testUsbFilesStartFixedIp(): void
         $p = $app(['my-CKW-Webseite.xml' => $tpl('br0.7', '192.168.7.63')]);
         same('usb files start fixed ip: … the old server not known (this server\'s own disk), a VLAN network: the same warning without a name', [['note.start_fixed_ip_unnamed', 'br0.7', false]],
             array_map(fn ($n) => [$n['key'], $n['params']['net'], isset($n['params']['server'])], $fixed($p)));
+        // its words are true for this server's own disk too: they say «another server», never «the old server» (there may be none)
+        $own = $fixed($p)[0] ?? ['key' => '?', 'params' => []];
+        $words = array_combine($ls = ['de', 'en', 'es', 'fr', 'it'], array_map(fn ($l) => officeNotifyText('restore', $own['key'], $own['params'], $l), $ls));
+        same('usb files start fixed ip: … its words, de', 'CKW-Webseite behält die feste Adresse 192.168.7.63 im Netzwerk br0.7. Läuft die App noch auf einem anderen Server, ändere die Adresse vor dem Start — sonst ist sie zweimal im Netz.', $words['de']);
+        same('usb files start fixed ip: … its words speak of another server, never of an old one, in all five languages', array_fill_keys($ls, [true, false]),
+            array_map(fn ($t) => [(bool) preg_match('/anderen Server|another server|otro servidor|autre serveur|altro server/', $t), (bool) preg_match('/\b(alte|old|antiguo|ancien|vecchio)\b/u', $t)], $words));
         $p = $app(['my-CKW-Webseite.xml' => $tpl('bond0', '192.168.7.63')], [], hostname());
         same('usb files start fixed ip: … a server called as this one is not told apart by its name: unnamed', ['note.start_fixed_ip_unnamed'], array_column($fixed($p), 'key'));
         [$fit] = rsfFitText($tpl('br0', '192.168.7.63'), fn (string $x): bool => false, fn (string $x): bool => true);

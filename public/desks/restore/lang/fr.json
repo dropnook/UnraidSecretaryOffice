@@ -1980,7 +1980,7 @@
   "note.usb_start_no_manager": "Stack {name} : pas de Compose Manager ici — ses fichiers adaptés attendent dans le paquet. Une fois installé : «Créer le stack maintenant» sous «Restaurés».",
   "note.usb_start_stack_there": "Stack {name} : un projet de ce nom est ici — il reste tel quel ; les fichiers de la copie attendent dans le paquet.",
   "note.start_fixed_ip": "{name} garde son adresse fixe {ip} dans le réseau {net}. Si l'ancien serveur {server} tourne encore, change-la avant le démarrage — sinon l'adresse est deux fois sur le réseau.",
-  "note.start_fixed_ip_unnamed": "{name} garde son adresse fixe {ip} dans le réseau {net}. Si l'ancien serveur tourne encore, change-la avant le démarrage — sinon l'adresse est deux fois sur le réseau.",
+  "note.start_fixed_ip_unnamed": "{name} garde son adresse fixe {ip} dans le réseau {net}. Si l'appli tourne encore sur un autre serveur, change l'adresse avant le démarrage — sinon l'adresse est deux fois sur le réseau.",
   "after.usb_start_package": "Le paquet se trouve dans {path}. Supprimez ce dossier une fois que l'appli ou la VM tourne comme il faut.",
   "after.usb_start_vm": "La VM {name} est définie, pas démarrée : vérifiez-la sous ⟦VMs⟧, puis démarrez-la.",
   "after.usb_start_vm_by_hand": "VM {name} : ses disques sont en place, sa configuration est dans {path} — configurez la VM vous-même sous ⟦VMs⟧.",

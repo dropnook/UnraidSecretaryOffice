@@ -32530,6 +32530,10 @@ function testWatchmanUsbReset(): void
                       str_contains((string) ($j['noted.usb_reset'] ?? ''), '{when}'), str_contains(($j['entry.hw_io_reset'] ?? '') . ($j['noted.usb_reset'] ?? ''), 'ß')];
     }
     same('usb reset: both texts in all five languages, with their places; no ß', array_fill_keys(['de', 'en', 'es', 'fr', 'it'], [true, true, false]), $langs);
+    // the watch book's line begins as a wake's does («a plain line …») — never with the word for his advice (de «Hinweis»)
+    $begin = fn (string $l, string $k): string => explode('{when}', (string) (readJson(OFFICE_DIR . "/public/desks/watchman/lang/$l.json")[$k] ?? "$l $k"))[0];
+    same('usb reset: noted.usb_reset begins like noted.usb_wake in every language', array_map(fn ($l) => $begin($l, 'noted.usb_wake'), ['de', 'en', 'es', 'fr', 'it']),
+        array_map(fn ($l) => $begin($l, 'noted.usb_reset'), ['de', 'en', 'es', 'fr', 'it']));
     $src = (string) file_get_contents(OFFICE_DIR . '/public/desks/watchman/desk.js');
     check('usb reset: the page knows who noted it (NOTED_BY usb_reset)', (bool) preg_match("/const NOTED_BY = \\[[^\\]]*'usb_reset'/", $src));
 
@@ -65566,7 +65570,7 @@ JS);
 function testWatchBookView(): void
 {
     $en = langFile(OFFICE_WEB . '/desks/watchman/lang/en.json');
-    $missing = array_values(array_filter(array_merge(array_keys(WATCH_KINDS), ['watch', 'net_too_much', 'any']), fn ($k) => !isset($en["fold.$k"])));
+    $missing = array_values(array_filter(array_merge(array_keys(WATCH_KINDS), ['watch', 'net_too_much', 'hw_io_quiet', 'any']), fn ($k) => !isset($en["fold.$k"])));
     same('watch book: a folded row\'s text for every kind (fold.<kind>), the take-over line, a router\'s long log and the fallback', [], $missing);
     same('watch book: folded rows are counts of two or more — plain texts with {n} (fold.any also names the area)', [],
         array_keys(array_filter($en, fn ($v, $k) => str_starts_with($k, 'fold.') && (!is_string($v) || !str_contains($v, '{n}')), ARRAY_FILTER_USE_BOTH)));

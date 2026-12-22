@@ -1606,8 +1606,11 @@ async function postureAck(x, on, b) {
 // ------------------------------------------------------------------ the watch book
 /** The area an entry is filtered by: its group; a router's log too long for a round counts to the network */
 const entryArea = (e) => (e.kind === 'watch' && e.p && e.p.too_much ? 'net' : e.group || 'watch');
-/** What folds with what (beside the area and the day): the same kind — a router's log too long is a kind of its own */
-const foldKind = (e) => (e.kind === 'watch' && e.p && e.p.too_much ? 'net_too_much' : e.kind);
+/**
+ * What folds with what (beside the area and the day): the same kind — a router's log too long is a kind of its own, and so
+ * is a USB disk's quiet read error (it woke up or its port was reset, `p.wake`): never one row with real read or write errors
+ */
+const foldKind = (e) => (e.kind === 'watch' && e.p && e.p.too_much ? 'net_too_much' : e.kind === 'hw_io' && e.p && e.p.wake === true ? 'hw_io_quiet' : e.kind);
 /** Words as the filter compares them: lower case, without accents, ß as ss — core's Office.fold, as the bar's own */
 const plainWords = (s) => Office.fold(s);
 
