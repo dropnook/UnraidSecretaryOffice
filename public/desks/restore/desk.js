@@ -1455,6 +1455,12 @@ function unitPart(f, owner) {
       part.appendChild(look);
     }
   });
+  // snapshots of the share around it where it is only an empty place (2.0.1): not counted above, said why
+  if (f.gaps) {
+    const line = el('div', 'rs-place');
+    line.appendChild(chip(T('snaps.gaps', { n: f.gaps }), 'warn', T(f.gaps_why === 'vm' ? 'snaps.gaps_hint_vm' : 'snaps.gaps_hint')));
+    part.appendChild(line);
+  }
   if (f.usb) part.appendChild(usbLine(f.usb));
   return part;
 }
@@ -3989,7 +3995,7 @@ function usbStateWords(u) {
 
 /** A moment in the list: when, its name, whose, which parts of the share it covers, whether it holds anything of it */
 function momentLabel(m, o) {
-  if (m.partner) return `${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`;
+  if (m.partner) return [`${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`, m.holds && !m.holds.length ? T('rd.m_empty') : m.empty ? T('rd.m_folder_empty') : ''].filter(Boolean).join(' · ');
   if (m.usb) return [`${date(m.time)} — ${T('rd.snap_usb', { name: m.usb.name })}`, ...usbStateWords(m.usb)].join(' · ');
   if (m.kopia) return `${date(m.time)} — ${T('rd.snap_kopia', { name: m.name })}`;
   const bits = [`${date(m.time)} — ${m.name}`];
@@ -3997,6 +4003,7 @@ function momentLabel(m, o) {
   if (m.ours) bits.push(T('rd.snap_ours'));
   if ((o.parts || []).length > 1) bits.push(m.bases.length >= o.parts.length ? T('rd.m_all') : T('rd.m_some', { bases: m.bases.join(' + ') }));
   if (m.holds && !m.holds.length) bits.push(T('rd.m_empty'));
+  else if (m.empty) bits.push(T('rd.m_folder_empty'));
   return bits.join(' · ');
 }
 

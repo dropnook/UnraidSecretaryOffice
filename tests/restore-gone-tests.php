@@ -1,0 +1,200 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Mr. Restori when the server is gone (2.0.1, brief restori-201): what a state doesn't really hold, what a new server lacks, a
+ * share's own top folder. Pools are folders, zfs's words are the tests' own; rsync is the real one.
+ */
+
+/** A pool's history as `zpool history -i` prints it (seen on 7.4.1): VMs' folders made, put aside, destroyed, their parent renamed */
+function goneHistory(): array
+{
+    return explode("\n", <<<'T'
+History for 'hazel':
+2026-12-01.10:00:00 [txg:100] create hazel/domains (27)
+2026-12-01.10:00:00 zfs create hazel/domains
+2026-12-01.10:01:00 [txg:110] create hazel/domains/vmone (155)
+2026-12-01.10:01:30 [txg:112] create hazel/docker/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef (156)
+2026-12-01.11:00:00 [txg:200] snapshot hazel/domains@uso-backup-20261201-1100 (300)
+2026-12-01.12:00:00 [txg:250] create hazel/domains/vmone.restored-20261201-120000 (170)
+2026-12-01.12:00:01 [txg:252] rename hazel/domains/vmone (155) -> hazel/domains/vmone.aside-20261201-120000
+2026-12-01.12:00:01 [txg:253] rename hazel/domains/vmone.restored-20261201-120000 (170) -> hazel/domains/vmone
+2026-12-01.12:30:00 [txg:270] receive hazel/domains/%recv (171)
+2026-12-01.12:30:01 [txg:271] clone swap hazel/domains/%recv (171) parent=domains
+2026-12-02.09:00:00 [txg:400] destroy hazel/domains/vmone (170) (bptree, mintxg=1)
+2026-12-02.09:00:01 [txg:401] destroy hazel/domains/vmone (170) (bptree, mintxg=1)
+2026-12-02.09:10:00 [txg:410] destroy hazel/domains/oldvm (12) (bptree, mintxg=1)
+2026-12-03.09:00:00 [txg:500] rename hazel/domains (27) -> hazel/.UnraidSecretaryOffice-restore-20261203-090000-domains
+2026-12-03.09:00:01 [txg:501] create hazel/domains (30)
+2026-12-03.10:00:00 [txg:510] create hazel/My Share (31)
+2026-12-03.10:00:01 [txg:511] create hazel/My Share/one two (32)
+T);
+}
+
+function testRestoreGapHistory(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $txg = 0;
+    $GLOBALS['rs']['history_lines'] = fn (string $pool): array => $pool === 'hazel' ? goneHistory() : [];
+    $GLOBALS['rs']['snap_txg'] = function () use (&$txg): string { return (string) $txg; };
+    unset($GLOBALS['rs']['history']);
+    $was = function (string $ds, string $name, int ...$at) use (&$txg): array {
+        return array_map(function ($t) use (&$txg, $ds, $name) { $txg = $t; return rsWasDataset($ds, 's', $name); }, $at);
+    };
+    $aside = 'hazel/.UnraidSecretaryOffice-restore-20261203-090000-domains';
+    same('restore gap history: a dataset stood there from its making to its end — also after its parent went aside, also one that was put in its place',
+        [false, true, true, true, false], $was($aside, 'vmone', 105, 200, 252, 390, 405));
+    same('restore gap history: … the parent\'s new namesake never had it', [false, false], $was('hazel/domains', 'vmone', 200, 505));
+    same('restore gap history: one whose making the history no longer has was there from the beginning', [true, false], $was($aside, 'oldvm', 50, 411));
+    same('restore gap history: names with blanks, still there', [false, true], $was('hazel/My Share', 'one two', 510, 900));
+    same('restore gap history: Docker\'s layers and what a receive makes for itself are left out', [],
+        array_values(array_filter(array_keys(rsHistoryRead(goneHistory())['was']), fn ($k) => str_contains($k, '0123456789abcdef') || str_contains($k, 'swap') || str_contains($k, 'recv'))));
+    $txg = 0;
+    same('restore gap history: no transaction group, no answer', null, rsWasDataset('hazel/domains', 's', 'vmone'));
+    unset($GLOBALS['rs']['history'], $GLOBALS['rs']['history_lines']);
+    $GLOBALS['rs']['zpool_bin'] = '/bin/false';
+    $txg = 200;
+    same('restore gap history: a history that can\'t be read proves nothing', null, rsWasDataset('hazel/domains', 's', 'vmone'));
+    $GLOBALS['rs'] = $saved;
+}
+
+/**
+ * Pool hazel, share zzdom: «vmone» (its own dataset, destroyed with its snapshots), «app» (a dataset once, the same), «plain»
+ * (an ordinary empty folder), «full» (files). Two snapshots of the share are left; in both, the folders of the datasets are empty.
+ */
+function goneServer(string $tmp): array
+{
+    exec('rm -rf ' . escapeshellarg($tmp));
+    $mnt = "$tmp/mnt";
+    @mkdir("$tmp/data/unraid-backup/state", 0700, true);
+    $names = ['uso-backup-20261201-1100', 'uso-backup-20261202-1100'];
+    foreach ($names as $n) {
+        foreach (['vmone', 'app', 'plain', 'full'] as $d) {
+            @mkdir("$mnt/hazel/zzdom/.zfs/snapshot/$n/$d", 0755, true);
+        }
+        file_put_contents("$mnt/hazel/zzdom/.zfs/snapshot/$n/full/a.txt", 'a');
+    }
+    @mkdir("$mnt/user", 0755, true);
+    symlink("$mnt/hazel/zzdom", "$mnt/user/zzdom");
+    $ctx = [
+        'fs' => ['hazel' => 'zfs'], 'zfs' => ["$mnt/hazel/zzdom" => 'hazel/zzdom'],
+        'snaps' => ['hazel/zzdom' => array_map(fn ($n) => ['name' => $n, 'time' => (int) strtotime(substr($n, 11, 8) . ' ' . substr($n, 20, 2) . ':00')], $names)],
+        'asleep' => [], 'prefixes' => ['uso-backup-'], 'btrfs_dir' => '.btrfs-snap', 'settings' => [],
+        'cfg' => ['zzdom' => ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']],
+        'mnt' => $mnt, 'user' => "$mnt/user", 'disks' => ['hazel' => ['name' => 'hazel', 'fsFree' => '100000000']],
+        'shares_ini' => ['zzdom' => ['exclusive' => 'yes']], 'old_shares' => "$tmp/place/server/shares", 'now' => [],
+    ];
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['data' => "$tmp/data/restore", 'job_file' => "$tmp/data/restore-job.json", 'ub_data' => "$tmp/data/unraid-backup",
+        'sizes_file' => "$tmp/data/restore-sizes.json", 'users' => fn (array $paths, array $roots): array => [[], []], 'ratios' => fn (array $s): array => [],
+        'compresses' => fn (string $ds): bool => false, 'vm_disks' => fn (): array => [],
+        'history_lines' => fn (string $pool): array => ["2026-12-01.10:01:00 [txg:110] create hazel/zzdom/app (155)", '2026-12-03.10:01:00 [txg:900] destroy hazel/zzdom/app (155) (bptree, mintxg=1)'],
+        'snap_txg' => fn (string $s): string => str_contains($s, '1201-') ? '200' : '300']);
+    unset($GLOBALS['rs']['history']);
+    $memo = &rsHoldsMemo();
+    $memo = ['holds' => [], 'dirty' => false];
+    return $ctx;
+}
+
+function testRestoreGapFolder(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgone');
+    $ctx = goneServer($tmp);
+    $owner = ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null];
+    $plan = function (string $name, string $snap = '', array $more = [], string $mode = '') use ($ctx, $owner): array {
+        $c = $more + $ctx;
+        return rsPlanFilesFor("/mnt/user/zzdom/$name", $snap, $mode, false, $owner, '20261204-100000', $c);
+    };
+    $say = fn (array $p): array => [$p['target']['snap'] ?? '', array_column($p['blockers'], 'key'), array_values(array_filter(array_column($p['notes'], 'key'), fn ($k) => preg_match('/gap|empty_(state|only)/', $k)))];
+    $c = $ctx;
+    $f = rsFolder('/mnt/user/zzdom/app', [], $c);
+    same('restore gap: a folder that was a dataset of its own (the pool\'s history) — its share\'s snapshots don\'t count for it, said how many', [0, 2, 'dataset', null],
+        [$f['snaps'], $f['gaps'], $f['gaps_why'], $f['newest']]);
+    same('restore gap: … nothing is preselected, nothing planned, said why', ['', ['restore_no_snapshot'], ['note.files_gap_snaps']], $say($plan('app')));
+    same('restore gap: … asked for by name it is refused too', [['restore_not_in_snapshot'], []], [array_column($plan('app', 'run:20261202-1100')['blockers'], 'key'), $plan('app', 'run:20261202-1100')['steps']]);
+    $c = ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]] + $ctx;
+    $f = rsFolder('/mnt/user/zzdom/vmone', [], $c);
+    same('restore gap: a VM\'s folder without its disk is never a state of the VM (its package names the disk)', [0, 2, 'vm'], [$f['snaps'], $f['gaps'], $f['gaps_why']]);
+    same('restore gap: … said as that', ['', ['restore_no_snapshot'], ['note.files_gap_snaps_vm']], $say($plan('vmone', '', ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]])));
+    $c = $ctx;
+    same('restore gap: an ordinary empty folder stays restorable, said that it is empty', [2, ['run:20261202-1100', [], ['note.files_empty_only']], false],
+        [rsFolder('/mnt/user/zzdom/plain', [], $c)['snaps'], $say($p = $plan('plain')), $p['steps'][0]['holds'] ?? null]);
+    same('restore gap: a folder with files as ever', [['run:20261202-1100', [], []], true], [$say($p = $plan('full')), $p['steps'][0]['holds'] ?? null]);
+    // the list of datasets the last run wrote: no history of the pool here (a new server, the share from a partner)
+    unset($GLOBALS['rs']['history']);
+    $GLOBALS['rs']['history_lines'] = fn (string $pool): array => [];
+    $memo = &rsHoldsMemo();
+    $memo = ['holds' => [], 'dirty' => false];
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/app 17G 96K /mnt/old/zzdom/app\nold/zzdom 17G 96K /mnt/old/zzdom\nold/x 1G 1G none\n");
+    touch("$tmp/place/server/zfs-list.txt", (int) strtotime('2026-12-01 11:05'));
+    $c = $ctx;
+    $f = rsFolder('/mnt/user/zzdom/app', [], $c);
+    same('restore gap: the last run\'s own list of datasets says it too, only for snapshots no newer than that list', [1, 1], [$f['snaps'], $f['gaps']]);
+    // an empty state and one that holds something: the older one with files is preselected
+    file_put_contents("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261201-1100/plain/old.txt", 'old');
+    $memo = ['holds' => [], 'dirty' => false];
+    same('restore gap: the state that holds something is chosen before a newer empty one', ['run:20261201-1100', [], []], $say($plan('plain')));
+    same('restore gap: … the empty one, picked: said, and when there is more', ['run:20261202-1100', [], ['note.files_empty_state']], $say($plan('plain', 'run:20261202-1100')));
+    // remembered by an older version (no word about empty): the newest is looked at again
+    $memo = ['holds' => ['hazel/zzdom@uso-backup-20261202-1100|' . "$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/vmone" => true], 'dirty' => false];
+    $c = ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]] + $ctx;
+    same('restore gap: an answer remembered by an older version doesn\'t hide it', 2, rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps']);
+    $memo = ['holds' => [], 'dirty' => false];
+    $GLOBALS['rs'] = $saved;
+}
+
+function testRestoreGapShare(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgoneshare');
+    $ctx = ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]] + goneServer($tmp);
+    $owner = ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null];
+    $plan = function (string $mode, array $more = []) use ($ctx, $owner): array {
+        $c = $more + $ctx;
+        return rsPlanFilesFor('/mnt/user/zzdom', '', $mode, false, $owner, '20261204-100000', $c);
+    };
+    $note = fn (array $p, string $k): ?string => array_column($p['notes'], 'params', 'key')[$k]['names'] ?? null;
+    $p = $plan('swap');
+    same('restore gap share: a whole share — the folders that were datasets of their own are named, not brought back empty; an ordinary empty one comes back',
+        ['app, vmone', null, ['full', 'plain'], ['app', 'vmone']],
+        [$note($p, 'note.files_ds_gaps'), $note($p, 'note.files_gaps'), array_column($p['options']['entries'], 'name'), array_values(array_intersect($p['steps'][0]['exclude'] ?? [], ['app', 'vmone', 'plain']))]);
+    $p = $plan('copy');
+    same('restore gap share: … beside it the same', ['app, vmone', ['full', 'plain']], [$note($p, 'note.files_ds_gaps'), array_column($p['options']['entries'], 'name')]);
+    // one that is a dataset now is looked for in its own snapshots, as before: never named as missing
+    @mkdir("$tmp/mnt/hazel/zzdom/app");
+    $p = $plan('copy', ['zfs' => ["$tmp/mnt/hazel/zzdom" => 'hazel/zzdom', "$tmp/mnt/hazel/zzdom/app" => 'hazel/zzdom/app']]);
+    same('restore gap share: … a dataset that is there is no such folder', 'vmone', $note($p, 'note.files_ds_gaps'));
+    // nothing but such places in the newest state: the next one with something in it is chosen
+    exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzdom/app") . ' ' . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/full") . ' '
+        . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/plain"));
+    same('restore gap share: a state holding nothing but such places isn\'t the one preselected', 'run:20261201-1100', $plan('swap')['target']['snap']);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** No «done» for a restore that brought nothing */
+function testRestoreGapCopy(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonecopy');
+    @mkdir("$tmp/data", 0700, true);
+    $GLOBALS['rs'] = ['data' => "$tmp/data/restore", 'job_file' => "$tmp/data/restore-job.json"] + $saved;
+    rsPrivateDir(rsData());
+    $id = '20261204-100000-9a92';
+    rsPrivateDir(rsDir($id));
+    @mkdir("$tmp/src/none", 0755, true);
+    @mkdir("$tmp/src/some", 0755, true);
+    file_put_contents("$tmp/src/some/a", 'a');
+    $copy = function (string $from, string $to, array $more) use ($id, $tmp): array {
+        $plan = rsPlanBase('files', 'zz', ['path' => "$tmp/$to"]);
+        $plan['stamp'] = '20261204-100000';
+        $plan['steps'] = [['do' => 'copy', 'from' => "$tmp/src/$from", 'sources' => ["$tmp/src/$from"], 'to' => "$tmp/$to", 'dataset' => null] + $more];
+        $j = rsJournalNew($id, $plan);
+        $r = rsStep($j, 0);
+        return [$r['state'], $r['note'] ?? null, is_dir("$tmp/$to")];
+    };
+    same('restore gap copy: the plan saw something there and nothing is left — failed, nothing made', ['failed', 'copy_nothing', false], $copy('none', 'one', ['holds' => true]));
+    same('restore gap copy: known to be empty — back, but never plainly «done»', ['warning', 'copy_empty', true], $copy('none', 'two', ['holds' => false]));
+    same('restore gap copy: with something in it as ever', ['ok', null, true], $copy('some', 'three', ['holds' => true]));
+    $GLOBALS['rs'] = $saved;
+}
