@@ -6,9 +6,12 @@
 #        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
 #        other targets and partners go on. Never a limit on time or speed. Warning kopia_away {name, since} (an extra target:
 #        kopia_away_target {name, since, target}), state/kopia-reach.json; status.json kopia.silent_since and
-#        targets[].silent_since while it does not answer. An upload Kopia gave up over an outage that is over is tried once more. Ended by hand meanwhile: said the same way. A target whose storage went
-#        away or took nothing (2.68) is failed, no longer «warnings» for what went before
-#        --kopia-watch: an upload that went through is remembered (kopia-watch.json `uploaded`), the server's quiet from before it no «stuck»
+#        targets[].silent_since while it does not answer. An upload Kopia gave up over an outage that is over is tried once more.
+#        Gone before the upload began: asked twice, a minute apart, then the same (kopia_still_gone). Only refusals (404, denied)
+#        and nothing arriving for 15 minutes: ended as that source's failure. Ended by hand meanwhile: said the same way.
+#        A target whose storage went away or took nothing (2.68) is failed, no longer «warnings» for what went before
+#        --kopia-watch: an upload that went through is remembered (kopia-watch.json `uploaded`), the server's quiet from before it no «stuck»;
+#        the server itself silent for 24 h while the uploads work: `silent` there, warning kopia_server_silent {name, since}
 #        The storage already gone at the start: a notification of its own (offsite_away), no longer «setup out of date»
 #        And an app's package names the folders it also lies in (manifest.json inside: [<share>/<folder>], none: []) - a partner
 #        that gets only the app's share has its dump and template from there or not at all
