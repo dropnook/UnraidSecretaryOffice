@@ -2739,9 +2739,12 @@ kopia_lock_save() {
 #    isn't the owner (state/kopia-lock.json says another user@host) logs nothing for days: never judged so.
 #  * a run's upload (kopia_one in backup.sh) has no time limit, but a stall watchdog: the kopia process's own reads and
 #    writes (/proc/<pid>/io rchar + wchar: the files it reads, the network) not moving for UB_KOPIA_STALL seconds ends it.
-# state/kopia-watch.json {v: 1, time, state: ok|stuck|unknown, why, since, by: server|run, told, storage, last_write}:
+# state/kopia-watch.json {v: 1, time, state: ok|stuck|unknown, why, since, by: server|run, told, storage, last_write, uploaded}:
 # «stuck» is kept from look to look until a write newer than its `since` shows in the server's log (or an upload of a run
 # went through); `told` - its notification went (once until resolved). The office's check and page read it.
+# `uploaded` (2.99.9): when an upload of a run last went through - Kopia writes with each one, so the storage took writes then.
+# Only what the server logged after that can say that it takes nothing: up to 2.99.8 a server quiet since an outage (it may
+# pause for hours after one) turned the state to stuck although several runs had uploaded everything in between.
 KW_FILE="$UB_STATE/kopia-watch.json"
 UB_KOPIA_WATCH_QUIET="${UB_KOPIA_WATCH_QUIET:-5400}"
 UB_KOPIA_STALL="${UB_KOPIA_STALL:-900}"            # an upload whose process neither reads nor writes so long is ended
@@ -2768,11 +2771,11 @@ kopia_watch_logs() {
         exit 0' 2>/dev/null
 }
 
-# kopia_watch_parse <now> - the logs (kopia_watch_logs) on stdin -> one line of JSON: {files, last, last_write, maint, since,
+# kopia_watch_parse <now> [uploaded] - the logs (kopia_watch_logs) on stdin -> one line of JSON: {files, last, last_write, maint, since,
 # storage}: the newest line's time, the last storage write that went through (PutBlob/DeleteBlob, error null), whether one of
-# them wrote kopia.maintenance, the first line after that write (where it began to take nothing), "<type> · <address>"
+# them wrote kopia.maintenance, the first line after that write and after <uploaded> (where it began to take nothing), "<type> · <address>"
 kopia_watch_parse() {
-    jq -R -s -c --argjson now "$1" '
+    jq -R -s -c --argjson now "$1" --argjson up "${2:-0}" '
         def secs: if type == "string" then (sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) else null end;
         def plain: gsub("[[:cntrl:]]"; "") | .[0:80];
         (split("\n") | reduce .[] as $l ({files: 0, mode: "log", ev: [], st: {}};
@@ -2789,7 +2792,7 @@ kopia_watch_parse() {
         | ($w | map(.t) | max) as $lw
         | {files: $r.files, last: ($r.ev | map(.t) | max), last_write: $lw,
            maint: ($w | any(.m == "PutBlob" and .b == "kopia.maintenance")),
-           since: (if $lw == null then null else ($r.ev | map(select(.t > $lw)) | map(.t) | min) end),
+           since: (if $lw == null then null else ($r.ev | map(select(.t > $lw and .t > $up)) | map(.t) | min) end),
            storage: ([($r.st.type // ""), (($r.st.endpoint // $r.st.host // "") | sub("^[a-z]+://"; "") | sub("^[^@/]*@"; "") | sub("/.*$"; ""))]
                      | map(select(. != "") | plain) | join(" · "))}'
 }
@@ -2815,26 +2818,30 @@ kopia_watch_prev() {
 
 # kopia_watch - one look (--kopia-watch): the record written and printed; a turn to «stuck» told once (a warning)
 kopia_watch() {
-    local now logs rc p prev rec kw_why="" since_h
+    local now logs rc p prev rec kw_why="" since_h up
     now="$(date +%s)"
-    prev="$(kopia_watch_prev)"
     if [[ "$(docker inspect -f '{{.State.Running}}' "$KOPIA_CONTAINER" 2>/dev/null)" != "true" ]]; then kw_why="not_running"
     else
         logs="$(kopia_watch_logs)"; rc=$?
         if (( rc == 3 )); then kw_why="no_log"; elif (( rc != 0 )); then kw_why="no_answer"; fi
     fi
-    if [[ -n "$kw_why" ]]; then p='{}'; else p="$(kopia_watch_parse "$now" <<<"$logs")" || p='{}'; fi
+    prev="$(kopia_watch_prev)"                           # after the log: a run going on may have written `uploaded` meanwhile
+    up="$(jq -r '.uploaded | if type == "number" then floor else 0 end' <<<"$prev")"; is_uint "$up" || up=0
+    if [[ -n "$kw_why" ]]; then p='{}'; else p="$(kopia_watch_parse "$now" "$up" <<<"$logs")" || p='{}'; fi
     [[ -n "$kw_why" || "$(jq -r '.files // 0' <<<"$p")" != "0" ]] || kw_why="no_log"
     local other=false; kopia_watch_owner_other && other=true
     rec="$(jq -c -n --argjson p "$p" --argjson prev "$prev" --argjson now "$now" --argjson quiet "$UB_KOPIA_WATCH_QUIET" \
-              --arg why "$kw_why" --argjson other "$other" '
+              --arg why "$kw_why" --argjson other "$other" --argjson up "$up" '
         ($prev.state == "stuck" and ($prev.since | type) == "number") as $was
         | {v: 1, time: $now, storage: (($p.storage // "") | if . == "" then ($prev.storage // "") else . end),
-           last_write: ($p.last_write // $prev.last_write // null)} as $base
+           last_write: ($p.last_write // $prev.last_write // null)} + (if $up > 0 then {uploaded: $up} else {} end) as $base
         | if $was and ($p.last_write // 0) > $prev.since then $base + {state: "ok", why: "wrote", since: null, by: null, told: false}
+          elif $was and $up > $prev.since then $base + {state: "ok", why: "uploaded", since: null, by: null, told: false}
           elif $was then $base + {state: "stuck", why: ($prev.why // "quiet"), since: $prev.since, by: ($prev.by // "server"), told: ($prev.told == true)}
           elif $why != "" then $base + {state: "unknown", why: $why, since: null, by: null, told: false}
           elif $other then $base + {state: "unknown", why: "not_owner", since: null, by: null, told: false}
+          elif ($p.maint == true) and ($p.last | type) == "number" and $now - $p.last > $quiet and $up >= $p.last
+          then $base + {state: "ok", why: "uploaded", since: null, by: null, told: false}
           elif ($p.maint == true) and ($p.last | type) == "number" and $now - $p.last > $quiet
           then $base + {state: "stuck", why: "quiet", since: ($p.since // $p.last), by: "server", told: false}
           elif ($p.maint == true) then $base + {state: "ok", why: "", since: null, by: null, told: false}
@@ -2852,7 +2859,8 @@ kopia_watch() {
 }
 
 # kopia_watch_run <stuck|ok> [since] - a run's word (2.68): its upload took nothing since <since> (the stall watchdog - the
-# run says it in its own warnings and notification: told) or an upload went through (whatever the record said is over)
+# run says it in its own warnings and notification: told) or an upload went through (whatever the record said is over; when
+# is kept in any case: `uploaded`, for the looks to come)
 kopia_watch_run() {
     local prev rec
     [[ "${KOPIA_TGT:-main}" == "main" ]] || return 0     # 2.87: the watch is «main»'s Kopia server's (an extra target: the stall watchdog only)
@@ -2860,10 +2868,13 @@ kopia_watch_run() {
     if [[ "$1" == "stuck" ]]; then
         [[ "$(jq -r '.state // ""' <<<"$prev")" == "stuck" ]] && return 0
         rec="$(jq -c --argjson now "$(date +%s)" --argjson since "$2" \
-            '{v: 1, time: $now, state: "stuck", why: "stalled", since: $since, by: "run", told: true, storage: (.storage // ""), last_write: (.last_write // null)}' <<<"$prev")"
+            '{v: 1, time: $now, state: "stuck", why: "stalled", since: $since, by: "run", told: true, storage: (.storage // ""), last_write: (.last_write // null)}
+             + (if (.uploaded | type) == "number" then {uploaded: .uploaded} else {} end)' <<<"$prev")"
     else
-        [[ "$(jq -r '.state // ""' <<<"$prev")" == "stuck" ]] || return 0
-        rec="$(jq -c --argjson now "$(date +%s)" '. + {time: $now, state: "ok", why: "uploaded", since: null, by: null, told: false}' <<<"$prev")"
+        rec="$(jq -c --argjson now "$(date +%s)" '
+            if .state == "stuck" then . + {time: $now, state: "ok", why: "uploaded", since: null, by: null, told: false}
+            elif .v == 1 then . else {v: 1, time: $now, state: "unknown", why: "not_looked", since: null, by: null, told: false, storage: "", last_write: null} end
+            | .uploaded = $now' <<<"$prev")"
     fi
     kopia_watch_write "$rec"
 }

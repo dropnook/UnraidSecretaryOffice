@@ -9746,6 +9746,46 @@ SH);
     $j = $watch();
     same('kopia watch: stuck once more - told once more', ['stuck', 2], [$j['state'] ?? null, count($notes())]);
 
+    // 2.99.9 (a play-through: the storage off for an hour, then five runs brought all 22 sources offsite - and an hour later «takes
+    // nothing since», at the moment it had been off, for 70 minutes): the server pauses after an outage, its log stays quiet
+    $upload = function (int $at, string $what = 'ok') use ($env, $clock, $now): void {
+        testsClockSet($clock, $at);
+        shell_exec('bash -c ' . escapeshellarg("$env; source " . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1; KOPIA_TGT=main; kopia_watch_run $what") . ' 2>&1');
+        testsClockSet($clock, $now);
+    };
+    $quiet = [...$cycle($now - 4 * 3600, true), ...$cycle($now - 3 * 3600, false), ...$cycle($now - 10000, false)];
+    $told = count($notes());
+    foreach (['no look before' => null, 'looked at before' => ['v' => 1, 'time' => $now - 9000, 'state' => 'ok', 'why' => '', 'since' => null, 'by' => null, 'told' => false, 'storage' => '', 'last_write' => $now - 14398]] as $how => $rec) {
+        @unlink("$data/state/kopia-watch.json");
+        if ($rec !== null) {
+            file_put_contents("$data/state/kopia-watch.json", json_encode($rec));
+        }
+        $log('kopia-20261021-120000-190-server-start.0.log', $quiet);
+        $upload($now - 6000);
+        $j = $watch();
+        same("kopia watch 2.99.9: runs uploaded after the server went quiet, the look only later ($how) - not «takes nothing», nothing told, at the next look too",
+            ['ok', 'uploaded', null, 'ok', $told], [$j['state'] ?? null, $j['why'] ?? null, $j['since'] ?? null, $watch()['state'] ?? null, count($notes())], json_encode($j));
+    }
+    same('kopia watch 2.99.9: … the record keeps when', true, abs(($file()['uploaded'] ?? 0) - ($now - 6000)) <= 5);
+    // a real one after such an upload: the server read on after it and its write never came back - told, since that moment
+    $log('kopia-20261021-120000-190-server-start.0.log', [...$cycle($now - 4 * 3600, true), ...$cycle($now - 3 * 3600, false), ...$cycle($now - 5800, false)]);
+    $j = $watch();
+    same('kopia watch 2.99.9: a real stall after the last upload - still told, since the server\'s first step after it', ['stuck', 'quiet', $now - 5800, $told + 1],
+        [$j['state'] ?? null, $j['why'] ?? null, $j['since'] ?? null, count($notes())], json_encode($j));
+    // an upload before the storage went: no word about what came later
+    @unlink("$data/state/kopia-watch.json");
+    $log('kopia-20261021-120000-190-server-start.0.log', $quiet);
+    $upload($now - 5 * 3600);
+    $j = $watch();
+    same('kopia watch 2.99.9: an upload before it went quiet rules nothing out - told', ['stuck', $now - 3 * 3600], [$j['state'] ?? null, $j['since'] ?? null], json_encode($j));
+    // a record of an older engine at «stuck»: an upload ends it, and the server\'s old quiet doesn\'t bring it back
+    $upload($now - 60);
+    same('kopia watch 2.99.9: an upload ends it, and the next look at the same quiet log doesn\'t bring it back', ['ok', 'uploaded', 'ok'],
+        [$file()['state'] ?? null, $file()['why'] ?? null, $watch()['state'] ?? null]);
+    $upload($now - 30, 'stuck ' . ($now - 40));
+    same('kopia watch 2.99.9: … a run\'s own stall after it is told all the same, kept at the next look', ['stuck', 'run', 'stuck'],
+        [$file()['state'] ?? null, $file()['by'] ?? null, $watch()['state'] ?? null]);
+
     // a server that never wrote its maintenance (not the owner, or none due): days of quiet mean nothing
     @unlink("$data/state/kopia-watch.json");
     array_map('unlink', glob("$fake/log/content-logs/*") ?: []);
