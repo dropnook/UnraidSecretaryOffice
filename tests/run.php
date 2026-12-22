@@ -32221,7 +32221,7 @@ function testWatchmanUsbWake(): void
         Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 ASC=0x0 ASCQ=0x0 
         Dec 19 18:40:08 Nostromo kernel: sd 106:0:0:0: [sdn] tag#0 CDB: opcode=0x88 88 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00
         Dec 19 18:40:08 Nostromo kernel: I/O error, dev sdn, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
-        Dec 19 18:40:13 Nostromo emhttpd: online: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdn) 512 5860533164 => data partition: sdn1 type: gpt start: 2048 size: 2930265540 code: 0xee (5)
+        Dec 19 18:40:13 Nostromo emhttpd: online: TOSHIBA_External_USB_3.0_20190301012345F-0:0 (sdn) 512 5860533164 => data partition: sdn1 type: gpt start: 2048 size: 2930265540 code: 0xee (5)
         Dec 19 18:40:14 Nostromo emhttpd: read SMART /dev/sdn
 
         LOG;
@@ -32409,8 +32409,8 @@ function testWatchmanUsbReset(): void
         Dec 21 20:13:33 Nostromo kernel: sd 109:0:0:0: [sdy] tag#0 UNKNOWN(0x2003) Result: hostbyte=0x03 driverbyte=DRIVER_OK cmd_age=30s
         Dec 21 20:13:33 Nostromo kernel: sd 109:0:0:0: [sdy] tag#0 CDB: opcode=0x88 88 00 00 00 00 00 00 00 00 00 00 00 00 20 00 00
         Dec 21 20:13:33 Nostromo kernel: I/O error, dev sdy, sector 0 op 0x0:(READ) flags 0x80700 phys_seg 4 prio class 2
-        Dec 21 20:13:33 Nostromo emhttpd: offline: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdz) 512 5860533164
-        Dec 21 20:13:34 Nostromo emhttpd: online: WDC_WD5000BMVV-11GNWS0_WD-WXH1A7066063 (sdt) 512 976717824 => data partition: sdt1 type: gpt start: 2048 size: 976715776 code: 0xee (5)
+        Dec 21 20:13:33 Nostromo emhttpd: offline: TOSHIBA_External_USB_3.0_20190301012345F-0:0 (sdz) 512 5860533164
+        Dec 21 20:13:34 Nostromo emhttpd: online: WDC_WD5000BMVV-11GNWS0_WD-WXA1B2345678 (sdt) 512 976717824 => data partition: sdt1 type: gpt start: 2048 size: 976715776 code: 0xee (5)
         Dec 21 20:13:34 Nostromo emhttpd: read SMART /dev/sdt
 
         LOG;
@@ -32491,7 +32491,7 @@ function testWatchmanUsbReset(): void
     same('usb reset: a USB disk whose port he can\'t read — told (no reset known to be its own)', $told, $case($real));
     $usbDevs = ['sdy' => ['2-1', '2-1.4']];
     same('usb reset: «online» for the disk too — the wake\'s words win', [[], [["hw_io:sdy:$day:wake", true, 'usb_wake', false]]],
-        $case($reset($t) . $err($t) . $line($t + 5, 'emhttpd: online: TOSHIBA_External_USB_3.0_20160119008833F-0:0 (sdy) 512 5860533164')));
+        $case($reset($t) . $err($t) . $line($t + 5, 'emhttpd: online: TOSHIBA_External_USB_3.0_20190301012345F-0:0 (sdy) 512 5860533164')));
 
     // the reset at the end of one round's lines, the error at the start of the next
     $st = [];
@@ -76018,8 +76018,8 @@ const run = (waiting, streams, more) => ({ partners: [{ id: 'p1', name: 'Nostrom
   done: [u('place', { bytes: 1000 }), u('share:a', { bytes: 2000 })], skipped: [u('share:x', { why: 'asleep' })], failed: [],
   current: streams[0], streams, ...more });
 const going = [u('share:Backups', { since: now - 60, bytes: 500, estimate: 1280 }), u('share:innendienst', { since: now - 50, bytes: 300, estimate: 2320 })];
-const waitNew = [u('share:stedynas', { estimate: 7050 }), u('place:pool', { estimate: 13000 })];
-const waitOld = [u('share:stedynas'), u('place:pool')];
+const waitNew = [u('share:partnernas', { estimate: 7050 }), u('place:pool', { estimate: 13000 })];
+const waitOld = [u('share:partnernas'), u('place:pool')];
 const agentRate = (rate, eta) => ({ partners: [{ id: 'p1', current: { unit: 'share:Backups', rate, eta, estimate: 3600 } }] });
 const st = (partner, more) => ({ found: true, compatible: true, running: true, estimates: est, holder: { holder: 'backup' }, partners: [],
   status: { mode: 'backup', started: now - 100, phase: 'partner', result: 'running', kopia: { planned: ['appdata'], done: [], current: '' }, partner }, ...more });

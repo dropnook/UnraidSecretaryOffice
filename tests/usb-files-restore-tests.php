@@ -2208,9 +2208,9 @@ function testUsbFilesStartFixedIp(): void
         @mkdir("$tmp/projects/here-stack", 0755, true);
         $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['pool_here' => fn (string $p): bool => false, 'shares_ini' => ['appdata' => []], 'templates' => "$tmp/templates",
             'compose_here' => true, 'compose_cli' => false, 'compose_root' => "$tmp/projects", 'docker_nets' => ['proxynet' => 'bridge', 'lan-mv' => 'macvlan', 'br0' => 'ipvlan']]);
-        $tpl = fn (string $net, string $ip): string => '<?xml version="1.0"?><Container version="2"><Name>CKW-Webseite</Name><Repository>x/web</Repository>'
+        $tpl = fn (string $net, string $ip): string => '<?xml version="1.0"?><Container version="2"><Name>Web-Shop</Name><Repository>x/web</Repository>'
             . "<Network>$net</Network><MyIP>$ip</MyIP><Shell>sh</Shell>"
-            . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/appdata/ckw</Config></Container>';
+            . '<Config Name="data" Target="/data" Default="" Mode="rw" Type="Path" Display="always">/mnt/user/appdata/shop</Config></Container>';
         $fixed = fn (array $p): array => array_values(array_filter($p['notes'], fn ($n) => str_starts_with($n['key'], 'note.start_fixed_ip')));
         $app = function (array $templates, array $compose = [], string $server = '', string $type = 'template', string $project = 'web') use ($tmp): array {
             $plan = ['notes' => [], 'blockers' => [], 'after' => [], 'options' => ['templates' => []], 'target' => ['name' => 'web']];
@@ -2222,46 +2222,46 @@ function testUsbFilesStartFixedIp(): void
         };
 
         // a template from the old server: br0 and its address - said, the server named when known; its file as it came
-        $p = $app(['my-CKW-Webseite.xml' => $tpl('br0', '192.168.7.63')], [], 'Tower-alt');
+        $p = $app(['my-Web-Shop.xml' => $tpl('br0', '192.168.50.63')], [], 'Tower-alt');
         same('usb files start fixed ip: a template with br0 and MyIP - one warning in the plan, with its name, address, network and the old server; nothing blocks',
-            [[['key' => 'note.start_fixed_ip', 'params' => ['name' => 'CKW-Webseite', 'ip' => '192.168.7.63', 'net' => 'br0', 'server' => 'Tower-alt'], 'warn' => true]], []],
+            [[['key' => 'note.start_fixed_ip', 'params' => ['name' => 'Web-Shop', 'ip' => '192.168.50.63', 'net' => 'br0', 'server' => 'Tower-alt'], 'warn' => true]], []],
             [$fixed($p), $p['blockers']], json_encode($p['notes']));
-        $p = $app(['my-CKW-Webseite.xml' => $tpl('br0.7', '192.168.7.63')]);
+        $p = $app(['my-Web-Shop.xml' => $tpl('br0.7', '192.168.50.63')]);
         same('usb files start fixed ip: … the old server not known (this server\'s own disk), a VLAN network: the same warning without a name', [['note.start_fixed_ip_unnamed', 'br0.7', false]],
             array_map(fn ($n) => [$n['key'], $n['params']['net'], isset($n['params']['server'])], $fixed($p)));
         // its words are true for this server's own disk too: they say «another server», never «the old server» (there may be none)
         $own = $fixed($p)[0] ?? ['key' => '?', 'params' => []];
         $words = array_combine($ls = ['de', 'en', 'es', 'fr', 'it'], array_map(fn ($l) => officeNotifyText('restore', $own['key'], $own['params'], $l), $ls));
-        same('usb files start fixed ip: … its words, de', 'CKW-Webseite behält die feste Adresse 192.168.7.63 im Netzwerk br0.7. Läuft die App noch auf einem anderen Server, ändere die Adresse vor dem Start — sonst ist sie zweimal im Netz.', $words['de']);
+        same('usb files start fixed ip: … its words, de', 'Web-Shop behält die feste Adresse 192.168.50.63 im Netzwerk br0.7. Läuft die App noch auf einem anderen Server, ändere die Adresse vor dem Start — sonst ist sie zweimal im Netz.', $words['de']);
         same('usb files start fixed ip: … its words speak of another server, never of an old one, in all five languages', array_fill_keys($ls, [true, false]),
             array_map(fn ($t) => [(bool) preg_match('/anderen Server|another server|otro servidor|autre serveur|altro server/', $t), (bool) preg_match('/\b(alte|old|antiguo|ancien|vecchio)\b/u', $t)], $words));
-        $p = $app(['my-CKW-Webseite.xml' => $tpl('bond0', '192.168.7.63')], [], hostname());
+        $p = $app(['my-Web-Shop.xml' => $tpl('bond0', '192.168.50.63')], [], hostname());
         same('usb files start fixed ip: … a server called as this one is not told apart by its name: unnamed', ['note.start_fixed_ip_unnamed'], array_column($fixed($p), 'key'));
-        [$fit] = rsfFitText($tpl('br0', '192.168.7.63'), fn (string $x): bool => false, fn (string $x): bool => true);
+        [$fit] = rsfFitText($tpl('br0', '192.168.50.63'), fn (string $x): bool => false, fn (string $x): bool => true);
         check('usb files start fixed ip: … the template as the job fits it keeps its network and address (never changed)',
-            str_contains($fit, '<Network>br0</Network>') && str_contains($fit, '<MyIP>192.168.7.63</MyIP>'), $fit);
+            str_contains($fit, '<Network>br0</Network>') && str_contains($fit, '<MyIP>192.168.50.63</MyIP>'), $fit);
 
         // no warning: no address, bridge, host, an empty MyIP, a template of that name here (it stays)
         $none = [];
-        foreach ([['br0', ''], ['bridge', '172.17.0.9'], ['host', '192.168.7.63'], ['container:db', '192.168.7.63']] as [$net, $ip]) {
+        foreach ([['br0', ''], ['bridge', '172.17.0.9'], ['host', '192.168.50.63'], ['container:db', '192.168.50.63']] as [$net, $ip]) {
             $none[] = $fixed($app(['my-web.xml' => $tpl($net, $ip)]));
         }
         $none[] = $fixed($app(['my-plain.xml' => '<?xml version="1.0"?><Container version="2"><Name>plain</Name><Repository>x/plain</Repository><Network>bridge</Network></Container>']));
         file_put_contents("$tmp/templates/my-there.xml", 'kept');
-        $p = $app(['my-there.xml' => $tpl('br0', '192.168.7.63')]);
+        $p = $app(['my-there.xml' => $tpl('br0', '192.168.50.63')]);
         $none[] = $fixed($p);
         same('usb files start fixed ip: no warning - no address on br0, bridge, host, another container\'s network, a template without one, one that stays here (that one said)',
             [[], [], [], [], [], [], true], [...$none, in_array('note.usb_start_template_there', array_column($p['notes'], 'key'), true)]);
 
         // a compose stack: ipv4_address/ipv6_address under a network - per service; none in a .env, none without; a project here stays
-        $yaml = "services:\n  web:\n    image: x/web\n    networks:\n      br0:\n        ipv4_address: \"192.168.7.64\"   # the old one\n        ipv6_address: fd00::64\n"
-            . "  db:\n    image: x/db\n    networks:\n      - default\nnetworks:\n  br0:\n    external: true\n    ipam:\n      config:\n        - subnet: 192.168.7.0/24\n";
-        $p = $app([], ['compose.yaml' => $yaml, '.env' => "ipv4_address: 10.0.0.1\n"], 'Tower-alt', 'compose', 'ckw');
+        $yaml = "services:\n  web:\n    image: x/web\n    networks:\n      br0:\n        ipv4_address: \"192.168.50.64\"   # the old one\n        ipv6_address: fd00::64\n"
+            . "  db:\n    image: x/db\n    networks:\n      - default\nnetworks:\n  br0:\n    external: true\n    ipam:\n      config:\n        - subnet: 192.168.50.0/24\n";
+        $p = $app([], ['compose.yaml' => $yaml, '.env' => "ipv4_address: 10.0.0.1\n"], 'Tower-alt', 'compose', 'shop');
         same('usb files start fixed ip: a stack - each fixed address of a service with its network, the old server named; a .env and a subnet are none',
-            [['web', '192.168.7.64', 'br0', 'Tower-alt'], ['web', 'fd00::64', 'br0', 'Tower-alt']],
+            [['web', '192.168.50.64', 'br0', 'Tower-alt'], ['web', 'fd00::64', 'br0', 'Tower-alt']],
             array_map(fn ($n) => [$n['params']['name'], $n['params']['ip'], $n['params']['net'], $n['params']['server']], $fixed($p)), json_encode($p['notes']));
         same('usb files start fixed ip: … a stack without a fixed address - none; a project of that name here (it stays) - none',
-            [[], []], [$fixed($app([], ['compose.yaml' => "services:\n  web:\n    image: x/web\n    ports:\n      - 8080:80\n"], '', 'compose', 'ckw')),
+            [[], []], [$fixed($app([], ['compose.yaml' => "services:\n  web:\n    image: x/web\n    ports:\n      - 8080:80\n"], '', 'compose', 'shop')),
                         $fixed($app([], ['compose.yaml' => $yaml], '', 'compose', 'here-stack'))]);
         same('usb files start fixed ip: rsFixedIps - a list item\'s network, quotes, a template\'s escaped name',
             [[['name' => 'app', 'ip' => '10.1.2.3', 'net' => 'lan']], [['name' => 'A&B', 'ip' => '192.168.1.5', 'net' => 'eth0']]],
@@ -2278,31 +2278,31 @@ function testUsbFilesStartFixedIp(): void
             [rsFixedIps($svcNet('dns_net', '172.30.0.2', "    driver: bridge\n    ipam:\n      config:\n        - subnet: 172.30.0.0/24\n"), 'compose', 'x'),
              rsFixedIps($svcNet('dns_net', '172.30.0.2', "    ipam:\n      config:\n        - subnet: 172.30.0.0/24\n"), 'compose', 'x'),
              rsFixedIps($svcNet('proxynet', '172.18.0.5', "    external: true\n"), 'compose', 'x'),
-             rsFixedIps("services:\n  web:\n    networks:\n      br0:\n        ipv4_address: 192.168.7.9\n", 'compose', 'x'),
+             rsFixedIps("services:\n  web:\n    networks:\n      br0:\n        ipv4_address: 192.168.50.9\n", 'compose', 'x'),
              rsFixedIps($tplNet('proxynet', '172.18.0.5'), 'template', 'x'),
-             rsFixedIps($tplNet('oldlan', '192.168.7.5'), 'template', 'x'),
+             rsFixedIps($tplNet('oldlan', '192.168.50.5'), 'template', 'x'),
              (function () use ($tplNet): array {
                  $GLOBALS['rs']['docker_nets'] = null;          // Docker off: nothing known of its networks
-                 $r = rsFixedIps($tplNet('lan-mv', '192.168.7.5'), 'template', 'x');
+                 $r = rsFixedIps($tplNet('lan-mv', '192.168.50.5'), 'template', 'x');
                  $GLOBALS['rs']['docker_nets'] = ['proxynet' => 'bridge', 'lan-mv' => 'macvlan', 'br0' => 'ipvlan'];
                  return $r;
              })(),
              rsFixedIps($svcNet('br0', '${WEB_IP}', "    external: true\n"), 'compose', 'x') === [['name' => 'unbound', 'ip' => '172.30.0.3', 'net' => 'br0']] ? [] : ['${VAR} taken'],
              rsFixedIps($tplNet('br0', 'auto'), 'template', 'x')]);
         same('usb files start fixed ip: … said on the LAN - a stack\'s macvlan or ipvlan network, an external br0 (each service), one-line flow style; a template on br0 or on a macvlan network here',
-            [['pihole', 'unbound'], ['pihole', 'unbound'], ['pihole', 'unbound'], [['name' => 'web', 'ip' => '192.168.1.5', 'net' => 'br0']], ['192.168.7.5'], ['192.168.7.5, fd00::5']],
-            [array_column(rsFixedIps($svcNet('lan', '192.168.7.2', "    driver: macvlan\n    driver_opts:\n      parent: br0\n"), 'compose', 'x'), 'name'),
-             array_column(rsFixedIps($svcNet('lan', '192.168.7.2', "    driver: ipvlan\n"), 'compose', 'x'), 'name'),
-             array_column(rsFixedIps($svcNet('br0', '192.168.7.2', "    external: true\n"), 'compose', 'x'), 'name'),
+            [['pihole', 'unbound'], ['pihole', 'unbound'], ['pihole', 'unbound'], [['name' => 'web', 'ip' => '192.168.1.5', 'net' => 'br0']], ['192.168.50.5'], ['192.168.50.5, fd00::5']],
+            [array_column(rsFixedIps($svcNet('lan', '192.168.50.2', "    driver: macvlan\n    driver_opts:\n      parent: br0\n"), 'compose', 'x'), 'name'),
+             array_column(rsFixedIps($svcNet('lan', '192.168.50.2', "    driver: ipvlan\n"), 'compose', 'x'), 'name'),
+             array_column(rsFixedIps($svcNet('br0', '192.168.50.2', "    external: true\n"), 'compose', 'x'), 'name'),
              rsFixedIps("services:\n  web:\n    networks:\n      br0: { ipv4_address: 192.168.1.5 }\nnetworks:\n  br0:\n    external: true\n", 'compose', 'x'),
-             array_column(rsFixedIps($tplNet('lan-mv', '192.168.7.5'), 'template', 'x'), 'ip'),
-             array_column(rsFixedIps($tplNet('br0', '192.168.7.5 fd00::5'), 'template', 'x'), 'ip')]);
+             array_column(rsFixedIps($tplNet('lan-mv', '192.168.50.5'), 'template', 'x'), 'ip'),
+             array_column(rsFixedIps($tplNet('br0', '192.168.50.5 fd00::5'), 'template', 'x'), 'ip')]);
 
         // «Restore…» of a package's template: another server's (a new server) - said; this server's own - not; the same file here - not
         @mkdir("$tmp/place/apps/web", 0700, true);
-        file_put_contents("$tmp/place/apps/web/my-CKW-Webseite.xml", $tpl('br0', '192.168.7.63'));
-        $pkg = ['path' => "$tmp/place/apps/web", 'compose' => null, 'containers' => [['name' => 'CKW-Webseite', 'template' => 'my-CKW-Webseite.xml']]];
-        $items = [['from' => "$tmp/place/apps/web/my-CKW-Webseite.xml", 'to' => "$tmp/templates/my-CKW-Webseite.xml", 'what' => 'template', 'now' => 'missing']];
+        file_put_contents("$tmp/place/apps/web/my-Web-Shop.xml", $tpl('br0', '192.168.50.63'));
+        $pkg = ['path' => "$tmp/place/apps/web", 'compose' => null, 'containers' => [['name' => 'Web-Shop', 'template' => 'my-Web-Shop.xml']]];
+        $items = [['from' => "$tmp/place/apps/web/my-Web-Shop.xml", 'to' => "$tmp/templates/my-Web-Shop.xml", 'what' => 'template', 'now' => 'missing']];
         $cfg = fn (?string $other, array $items): array => $fixed(rsPlanConfigFor(['id' => 'web', 'name' => 'web'], $pkg, null, $items, '20261221-120000', "$tmp/flash", other: $other));
         same('usb files start fixed ip: «Restore…» of another server\'s package - the warning, named or not; this server\'s own - none; nothing to put (the same) - none',
             [['note.start_fixed_ip'], ['note.start_fixed_ip_unnamed'], [], []],
