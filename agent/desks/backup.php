@@ -2298,6 +2298,12 @@ function backupDrift(): array
     return ['time' => (int) @filemtime("$data/state/drift.txt"), 'items' => $items, 'policies' => null];
 }
 
+/** 2.0.1: does a drift say that Kopia knows its repository and can't reach it (engine 2.66)? */
+function backupDriftUnreachable(array $items): bool
+{
+    return in_array('kopia_unreachable', array_column($items, 'code'), true);
+}
+
 /**
  * Per Kopia target whether its policy matches settings.ini (drift.json, engine
  * 2.14+): kind root|share|flash (app|vm since 2.19), the share, the name (the
@@ -3320,7 +3326,10 @@ function backupChecks(): array
                 // night that uploaded 32 sources is not «couldn't check» because a check or a --no-kopia run came since
                 $state = backupKopiaLastWord("$data/state/history.jsonl");
             }
-            $out[] = finding('kopia_repo', 'required', in_array($state, ['yes', 'no'], true) ? $state === 'yes' : null, ['name' => $name]);
+            // 2.0.1: known, but its storage doesn't answer - never «connect the repository» (a new one over a good one)
+            $away = $state === 'no' && (backupOffsiteReach($settings) !== null || backupDriftUnreachable(backupDrift()['items']));
+            $out[] = $away ? finding('kopia_reach', 'required', false, ['name' => $name], '#/backup')
+                : finding('kopia_repo', 'required', in_array($state, ['yes', 'no'], true) ? $state === 'yes' : null, ['name' => $name]);
             // engine 2.56: a repository suddenly empty holds the Kopia step until the user decides; Object Lock still extended
             $held = backupKopiaHeld();
             $out[] = finding('kopia_emptied', 'required', $held === null, $held === null ? [] : backupHeldParams($held), '#/backup');
@@ -3343,7 +3352,8 @@ function backupChecks(): array
         // one the user said is intended
         $unheld = array_values(array_filter(backupTruth()['unheld'], fn ($u) => !$u['accepted']));
         $out[] = finding('not_held', 'recommended', !$unheld, $unheld ? ['names' => backupUnheldNames($unheld)] : [], '#/backup');
-        $drift = array_filter(backupDrift()['items'], fn ($d) => in_array($d['level'] ?? '', ['warn', 'error'], true));
+        // (a repository that can't be reached is no setting to take over: kopia_reach above)
+        $drift = array_filter(backupDrift()['items'], fn ($d) => in_array($d['level'] ?? '', ['warn', 'error'], true) && !backupDriftUnreachable([$d]));
         $out[] = finding('drift', 'recommended', !$drift, ['n' => count($drift)], '#/backup/setup');
 
         // 2026-10-17: a package whose app or VM is gone (the last look's, backupGoneList()) - a hint, «Into the storeroom» there

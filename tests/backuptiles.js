@@ -445,6 +445,20 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, B.protChip(rowOf(rows, 'share', 'appdata')).note.since,
       byKeyOf(tiles, 'targets').alert, byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
     ['offsite', ['kopia_stuck'], NOW - 7200, NOW - 7200, true, true, false]);
+  // 2.0.1, M14: the storage gone at the start of a run — said as that, never «an error in the settings»; a real one beside it still is
+  const said = () => B.notices().map((n) => n.textContent || n.text || '').filter((x) => /offsite_away|drift_errors/.test(x)).map((x) => x.split(' ')[0]);
+  s = base();
+  s.drift = { time: NOW, items: [{ level: 'error', code: 'kopia_unreachable', params: { name: 'kopia' }, text: 'x' }] };
+  B.setState(s);
+  const m14 = [said()];
+  s.offsite = { unreachable_since: NOW - 7200, run: '20260101-0100', last: NOW, last_run: '20260101-0100' };
+  B.setState(s);
+  m14.push(said());
+  s.drift = { ...s.drift, items: s.drift.items.concat({ level: 'error', code: 'share_gone', params: {}, text: 'y' }) };
+  B.setState(s);
+  m14.push(said());
+  same('M14: the storage gone at the start - a callout of its own (with «since» once a run said it), no error in the settings; another error is still counted',
+    m14, [['notice.offsite_away_now'], ['notice.offsite_away'], ['notice.offsite_away', 'notice.drift_errors']]);
   // T09: set offsite, Kopia never made a copy — only local, «no copy yet»
   s = base();
   s.protection = { ...s.protection, 'share:appdata': P('local', { set: 'offsite', why: ['kopia_never'] }) };

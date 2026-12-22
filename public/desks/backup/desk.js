@@ -858,7 +858,10 @@ function notices() {
     b.disabled = !Office.agent.running;  // the messenger away: nobody would take the request
     callout(T('notice.schedule_off'), true, b);
   }
-  const errors = (state.drift && state.drift.items || []).filter((d) => d.level === 'error').length;
+  // 2.0.1: a repository that can't be reached is no error in the settings - nothing to take over, nothing to set up anew
+  const errorItems = (state.drift && state.drift.items || []).filter((d) => d.level === 'error');
+  const errors = errorItems.filter((d) => d.code !== 'kopia_unreachable').length;
+  if (errorItems.length > errors || kopiaAway()) callout(kopiaAway() ? T('notice.offsite_away', { when: fmt.date(kopiaAway()) }) : T('notice.offsite_away_now'), true);
   if (errors) callout(T('notice.drift_errors', { n: errors }), true);
   const last = lastRun();
   if (!live() && last && last.result === 'failed' && last.message === 'interrupted') callout(T('notice.interrupted'), true);

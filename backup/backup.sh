@@ -8,6 +8,7 @@
 #        kopia_away_target {name, since, target}), state/kopia-reach.json; status.json kopia.silent_since and
 #        targets[].silent_since while it does not answer. An upload Kopia gave up over an outage that is over is tried once more. Ended by hand meanwhile: said the same way. A target whose storage went
 #        away or took nothing (2.68) is failed, no longer «warnings» for what went before
+#        The storage already gone at the start: a notification of its own (offsite_away), no longer «setup out of date»
 #        And an app's package names the folders it also lies in (manifest.json inside: [<share>/<folder>], none: []) - a partner
 #        that gets only the app's share has its dump and template from there or not at all
 #   2.99.8 A rule with a pool's or disk's name in it leaves nothing of that pool out (since 2.87.2) - now said once for an app's and a
@@ -3506,8 +3507,15 @@ report_drift() {
     [[ -f "$UB_STATE/drift.ts" ]] && last_t="$(cat "$UB_STATE/drift.ts")"
     now="$(date +%s)"
     if [[ "$fp" != "$last_fp" || "$UB_MODE" == "check" ]] || (( now - last_t >= DRIFT_REMIND_DAYS * 86400 )); then
+        # 2.99.9: a repository that is known and only can't be reached is no outdated setup - up to 2.99.8 told as one, with
+        # «Apply» as the way out: whoever sets Kopia up anew then makes a new repository over a good one
+        if drift_unreachable; then
+            ub_tell offsite_away warning "" "Offsite not reachable" \
+                "Kopia knows its repository but can't reach it: nothing goes offsite, the rest of the backup goes on. Don't set anything up anew - once the storage answers again, the next backup goes on from what is there."
+            ne=$((ne-1))
+        fi
         lvl="warning"; (( ne > 0 )) && lvl="alert"
-        ub_tell drift "$lvl" "$(drift_report)" "Backup setup out of date — the server changed" \
+        (( nw + ne == 0 )) || ub_tell drift "$lvl" "$(drift_report)" "Backup setup out of date — the server changed" \
             "Something on the server changed since the backup was set up (${ne} errors, ${nw} warnings). Open Mr. Backupsy's setup to see what, and Apply to bring the backup up to date. Details: $UB_STATE/drift.txt" \
             "counts=$(ub_counts "$ne" "$nw")"
         echo "$fp" >"$UB_STATE/drift.fp"; echo "$now" >"$UB_STATE/drift.ts"

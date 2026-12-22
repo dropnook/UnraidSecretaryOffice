@@ -4789,6 +4789,8 @@ drift_text() { # all messages readable, the most serious first
 }
 
 drift_count() { local lvl="$1" n=0 l; for l in "${DRIFT[@]}"; do [[ "${l%%|*}" == "$lvl" ]] && n=$((n+1)); done; echo "$n"; }
+# 2.99.9: 0 when Kopia knows its repository but can't reach it (drift kopia_unreachable) - nothing about the settings
+drift_unreachable() { local c; for c in "${DRIFT_CODE[@]}"; do [[ "${c%%$'\x1f'*}" == "kopia_unreachable" ]] && return 0; done; return 1; }
 
 ##############################################################################
 # 7. Status for other programs (e.g. the Unraid Secretary Office)

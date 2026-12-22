@@ -1,7 +1,9 @@
 #!/bin/bash
 ###############################################################################
 # unraid-backup - setup.sh                        Version 2.99.9 - 2026-12-22
-#   2.99.9 No change here (the offsite storage dies under an upload: backup.sh, lib/common.sh)
+#   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
+#        kopia_unreachable) - up to 2.99.8 «not connected, connect in the KopiaUI». The plan's containers[].db_dir: the app folder
+#        that is a database's data folder, where backup.sh writes no package
 #   2.99.8 No change here (a rule with a pool's name is warned of for apps and VMs too: lib/common.sh, lib/files.sh)
 #   2.99.7 No change here (the room kept free on a USB disk in Kopia mode: backup.sh, lib/common.sh)
 #   2.99.6 No change here (unencrypted copies: lib/files.sh, lib/common.sh)
@@ -2452,6 +2454,13 @@ TXT
     # --- Repository
     sub "Repository"
     if ! kopia_status_load; then
+        # 2.99.9: connected, but its storage doesn't answer (up to 2.99.8 «not connected - connect in the KopiaUI»: a new
+        # repository over a good one). Its own words name addresses: only in the log
+        if [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then
+            KOPIA_FAIL="unreachable"; bad_as kopia_unreachable "Kopia knows its repository but can't reach it - storage, network, address or key"
+            hint_as kopia_unreachable_wait "Don't connect anew: once the storage answers again, everything goes on as before."
+            return 1
+        fi
         KOPIA_FAIL="no_repo"; bad_as kopia_no_repo "Kopia is not connected to a repository (or 'kopia' does not answer inside the container)"
         hint_as kopia_connect "Connect in the KopiaUI, then 'setup.sh --kopia'. setup.sh deliberately creates no connection."
         return 1
@@ -3605,7 +3614,8 @@ orphans_scan() {
     is_yes "$KOPIA_ENABLED" || { ORPH_CODE="kopia_off"; bad "Kopia is switched off in settings.ini"; return 1; }
     kopia_mounts_load
     if ! kopia_status_load; then
-        if [[ "$KOPIA_RUNNING" == "yes" ]]; then ORPH_CODE="kopia_not_connected"; bad "Kopia is not connected to its repository"
+        if [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then ORPH_CODE="kopia_unreachable"; bad "Kopia can't reach its repository"
+        elif [[ "$KOPIA_RUNNING" == "yes" ]]; then ORPH_CODE="kopia_not_connected"; bad "Kopia is not connected to its repository"
         else ORPH_CODE="kopia_not_running"; bad "The Kopia container${KOPIA_CONTAINER:+ '$KOPIA_CONTAINER'} is not running"; fi
         return 1
     fi
