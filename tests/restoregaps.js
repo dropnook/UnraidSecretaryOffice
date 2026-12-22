@@ -125,4 +125,21 @@ out.t7.onButtons = buttons(onFold);
 // ---- review M4: the «Put back» hint of a libvirt restore whose build failed (nothing swapped) vs one that swapped
 out.m4 = [r.putbackHint({ kind: 'libvirt', aside: [] }), r.putbackHint({ kind: 'libvirt', aside: [{ from: 'a', to: 'b' }] }), r.putbackHint({ kind: 'partner_swap', aside: [] })];
 
+// ---- 2.0.1, F35 and F39: a Docker network Unraid would silently miss, and a container without template or compose file
+const ct = (name, o = {}) => ({ name, image: 'img/' + name, digest: '', template: '', service: '', now: 'missing', nets: [], ...o });
+const again = { folders: [{ from: '/mnt/user/appdata/zz', to: '/data', ro: false, volume: false }], ports: ['8080 → 80/tcp'], vars: ['DB_PASSWORD'], devices: [], networks: ['zz-net'], restart: 'always', privileged: false };
+const appOf = (o) => ({ id: 'zz', name: 'zz', path: '/b/apps/zz', folders: [], shares: [], templates: [], compose: null, dumps: [], sqlite: [], nextcloud: [], containers: [ct('zz')], present: false, ...o });
+const net = (o = {}) => ({ name: 'zz-net', here: false, unraid: false, subnet: '172.18.0.0/16', fixed: false, apps: ['zz'], containers: ['zz'], command: 'docker network create zz-net', ...o });
+const only = (e, re) => texts(e).filter((t) => re.test(t));
+const steps = (nets, app) => { r.setState({ ...base, networks: nets }); return only({ children: r.appFirst(app) }, /^\d\. |^net\.|^again\.|^docker /); };
+const tplApp = appOf({ templates: [{ file: 'my-zz.xml', now: 'missing' }], containers: [ct('zz', { template: 'my-zz.xml' })] });
+out.t201 = {
+  net: steps({ known: true, keep: false, list: [net()] }, tplApp),
+  here: steps({ known: true, keep: false, list: [net({ here: true })] }, tplApp),
+  silent: steps({ known: false, keep: true, list: [net({ here: null })] }, tplApp),
+  hand: steps({ known: true, keep: true, list: [] }, appOf({ containers: [ct('zz', { again })] })),
+  back: (r.setState({ ...base, networks: { known: true, keep: true, list: [net(), net({ name: 'b', here: true })] } }), only(r.moveNets(true), /^docker |^b$/)),
+  old: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true }), net({ name: 'br0', unraid: true, here: true, command: null })] } }), only(r.moveNets(false), /./)),
+};
+
 console.log(JSON.stringify(out));

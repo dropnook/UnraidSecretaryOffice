@@ -96,6 +96,7 @@ require_once __DIR__ . '/restore-mounts.php';       // a ZFS snapshot read throu
 require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets read from themselves, connect for restore only, take over
 require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
 require_once __DIR__ . '/restore-gap.php';          // 2.0.1: an empty folder in a state that is only the place of what isn't in it (a dataset of its own)
+require_once __DIR__ . '/restore-again.php';        // 2.0.1: an app's own Docker networks, and the facts to make a container again that has no template
 require_once __DIR__ . '/restore-files.php';        // 2.0.0, USB piece F4: a USB disk of plain files read - no Kopia, no password; its states as moments
 
 function rsSizesFile(): string
@@ -1705,7 +1706,15 @@ function rsAppPackage(array $m, string $folder, string $path): array
             'service'  => rsStr($c['service'] ?? ''),
             'db'       => rsDbType($c),
             'binds'    => $binds,
+            'nets'     => rsaNets((array) ($c['inspect'] ?? [])),
         ];
+    }
+    // no template and no compose file in the package: what it knows to make them again (2.0.1, F39)
+    if (!array_filter($files, fn ($f) => ($f['what'] === 'template' && !str_contains($f['path'], '/')) || str_starts_with($f['path'], 'compose/'))) {
+        $raw = array_values(array_filter((array) ($m['containers'] ?? []), fn ($c) => is_array($c) && rsStr($c['name'] ?? '') !== ''));
+        foreach ($containers as $k => $c) {
+            $containers[$k]['again'] = rsaFacts($raw[$k]);
+        }
     }
     $byPath = [];
     foreach ($files as $f) {
@@ -2000,6 +2009,7 @@ function rsScan(): array
         'unseen'   => !$engine['settings'] && in_array($place['from'] ?? 'settings', ['settings', 'packages'], true)     // never set up here: the
                       ? backupPlaceSpots()['asleep'] : [],                                                                  // disks he didn't look into
         'kopia'    => rsKopia($engine, $settings),
+        'networks' => null,                    // Docker networks of their own the apps need (rsaNetworks())
         'compose_root' => rsComposeRoot(),
         'templates_dir' => RS_TEMPLATES,
         'libvirt_img' => readCfg('/boot/config/domain.cfg')['IMAGE_FILE'] ?? '/mnt/user/system/libvirt/libvirt.img',
@@ -2026,7 +2036,7 @@ function rsScan(): array
     $state['targets'] = rstState($state['kopia'], $engine, $settings);     // the backup targets, each from its own files (2.0.0)
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
-        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite'] as $k) {
+        foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite', 'networks'] as $k) {
             $state[$k] = $old[$k] ?? $state[$k];
         }
         return rsWrite($state);
@@ -2164,6 +2174,7 @@ function rsScan(): array
         $state = rsOffsiteMark($state, $oldSet, $pk);
     }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
+    $state['networks'] = rsaNetworks($pk['apps'] ?? []);
     $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
     return rsWrite(rsfMark($state));
 }
@@ -3657,7 +3668,19 @@ function rsPlanFiles(array $r, string $stamp): array
     }
     $mode = in_array($r['mode'] ?? '', ['copy', 'swap'], true) ? (string) $r['mode'] : '';
     $wake = array_key_exists('wake', $r) && boolField($r, 'wake');        // read, never cast: "false" never wakes a disk
-    return rsPlanFilesFor($path, is_string($r['snap'] ?? null) ? $r['snap'] : '', $mode, $wake, $owner, $stamp, $ctx, $items);
+    $plan = rsPlanFilesFor($path, is_string($r['snap'] ?? null) ? $r['snap'] : '', $mode, $wake, $owner, $stamp, $ctx, $items);
+    return ($owner['kind'] ?? '') === 'app' ? rsPlanByHand($plan, $state, (string) $owner['id']) : $plan;
+}
+
+/** An app's data comes back, a container of it that came from no template and no compose file doesn't: said in the plan (F39) */
+function rsPlanByHand(array $plan, array $state, string $id): array
+{
+    $app = array_values(array_filter((array) ($state['apps'] ?? []), fn ($a) => $a['id'] === $id))[0] ?? null;
+    $note = $app && rsaByHand($app) ? rsaByHandNote($app, rsContainersNow()) : null;
+    if ($note !== null) {
+        $plan['notes'][] = $note;
+    }
+    return $plan;
 }
 
 /**
@@ -4694,6 +4717,7 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
         }
         return $plan;
     }
+    array_push($plan['notes'], ...rsaNetNotes($pkg));           // first: without it Unraid starts the container on «None»
     $steps = [];
     $same = $fixed = [];
     // a package Kopia brought back (its folder: the Kopia container's restore folder) or pulled from a partner is another
@@ -7185,7 +7209,7 @@ function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $
     $plan['notes'][] = $of ? ['key' => 'note.kopia_target', 'params' => ['name' => $of['target_name'], 'from' => $of['from']]] : ['key' => 'note.kopia', 'params' => []];
     // a place share put together from several parts lies there part by part: taken only when one part holds the packages - said
     $plan['after'][] = ['key' => $place ? ($splitPlace ? 'after.kopia_place_split' : 'after.kopia_place') : 'after.kopia', 'params' => ['path' => $host]];
-    return $plan;
+    return preg_match('#^\.apps/([^/]+)$#D', $source, $m) ? rsPlanByHand($plan, $state, $m[1]) : $plan;
 }
 
 // ===================================================================== restoring: sizes in the background

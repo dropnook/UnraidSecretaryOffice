@@ -317,3 +317,65 @@ function testRestoreKopiaHolds(): void
         [$of(['target' => ['source' => 'zzapps', 'snapshot' => 'ab']]), $of(['result' => 'failed']), $of(['putback' => ['id' => 'x', 'result' => 'ok']])]);
     $GLOBALS['rs'] = $saved;
 }
+
+/** One container as the engine's package has it (docker inspect) */
+function goneContainer(string $name, array $nets = [], array $more = []): array
+{
+    return $more + ['name' => $name, 'image' => "img/$name:1", 'digests' => [], 'template' => '', 'service' => '', 'inspect' => [
+        'Config' => ['Env' => ['PATH=/bin', 'TZ=UTC', 'DB_PASSWORD=zz-secret-value', "bad name=x"]],
+        'HostConfig' => ['NetworkMode' => (string) (array_key_first($nets) ?? 'bridge'), 'PortBindings' => ['80/tcp' => [['HostIp' => '', 'HostPort' => '8080']], '53/udp' => [['HostIp' => '192.0.2.7', 'HostPort' => '53']]],
+                         'RestartPolicy' => ['Name' => 'unless-stopped'], 'Devices' => [['PathOnHost' => '/dev/dri']], 'Privileged' => false],
+        'Mounts' => [['Type' => 'bind', 'Source' => '/mnt/user/zzapps/a', 'Destination' => '/data', 'RW' => true], ['Type' => 'volume', 'Name' => 'zzvol', 'Source' => '/var/lib/docker/volumes/zzvol/_data', 'Destination' => '/v', 'RW' => false]],
+        'NetworkSettings' => ['Networks' => $nets]]];
+}
+
+/** The Docker networks of their own the apps need (F35): once each, who needs them, the command — before Unraid sets «None» */
+function testRestoreAppNetworks(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsnets');
+    $ep = fn (string $gw = '172.18.0.1', ?string $fixed = null): array => ['Gateway' => $gw, 'IPPrefixLen' => 16, 'IPAMConfig' => $fixed === null ? null : ['IPv4Address' => $fixed]];
+    $pkg = fn (string $id, array $containers, array $files = [], array $more = []): array => rsAppPackage($more + ['name' => $id, 'containers' => $containers, 'files' => $files], $id, "$tmp/$id");
+    $tpl = [['path' => 'my-zz.xml', 'what' => 'template']];
+    $apps = [$pkg('cloud', [goneContainer('cloud', ['zz-apps' => $ep()], ['template' => 'my-zz.xml'])], $tpl), $pkg('db', [goneContainer('db', ['zz-apps' => $ep()], ['template' => 'my-zz.xml'])], $tpl),
+        $pkg('fix', [goneContainer('fix', ['zz-fix' => $ep('10.9.0.1', '10.9.0.5')], ['template' => 'my-zz.xml'])], $tpl), $pkg('lan', [goneContainer('lan', ['br0.5' => $ep('192.0.2.1')], ['template' => 'my-zz.xml'])], $tpl),
+        $pkg('plain', [goneContainer('plain')], $tpl), $pkg('odd', [goneContainer('odd', ['zz;reboot' => $ep()])], $tpl),
+        $pkg('stack', [goneContainer('stack', ['stack_default' => $ep(), 'zz-shared' => $ep()])], [['path' => 'compose/docker-compose.yml', 'what' => 'compose']], ['compose' => ['project' => 'stack', 'manager_dir' => 'stack']])];
+    file_put_contents("$tmp/docker.cfg", "DOCKER_USER_NETWORKS=\"remove\"\n");
+    $GLOBALS['rs']['docker_cfg'] = "$tmp/docker.cfg";
+    $GLOBALS['rs']['nets_here'] = ['bridge', 'host', 'none', 'zz-shared'];
+    $n = rsaNetworks($apps);
+    same('restore networks: each once with everyone who needs it; Unraid\'s own told apart; one a stack makes itself, bridge and a name no network has left out',
+        [['br0.5', true, false, null, ['lan']], ['zz-apps', false, false, 'docker network create zz-apps', ['cloud', 'db']], ['zz-fix', false, false, 'docker network create --subnet 10.9.0.0/16 --gateway 10.9.0.1 zz-fix', ['fix']],
+         ['zz-shared', false, true, 'docker network create zz-shared', ['stack']]],
+        array_map(fn ($x) => [$x['name'], $x['unraid'], $x['here'], $x['command'], $x['containers']], $n['list']));
+    same('restore networks: the old address range is named, in the command only where a container has a fixed address in it; Unraid doesn\'t keep them here', ['172.18.0.0/16', false, true], [$n['list'][1]['subnet'], $n['keep'], $n['known']]);
+    file_put_contents("$tmp/docker.cfg", "DOCKER_USER_NETWORKS=\"preserve\"\n");
+    $GLOBALS['rs']['nets_here'] = null;
+    $n = rsaNetworks($apps);
+    same('restore networks: Docker silent — not known, never «missing»; kept by Unraid\'s setting', [false, null, true, []], [$n['known'], $n['list'][1]['here'], $n['keep'], rsaNetNotes($apps[0])]);
+    // the plan of the template: said before the user presses «Apply»
+    $GLOBALS['rs']['nets_here'] = ['bridge'];
+    @mkdir("$tmp/cloud", 0755, true);
+    file_put_contents("$tmp/cloud/my-zz.xml", '<Container></Container>');
+    $p = rsPlanConfigFor($apps[0], $apps[0], null, [['what' => 'template', 'from' => "$tmp/cloud/my-zz.xml", 'to' => "$tmp/flash/my-zz.xml", 'now' => 'missing']], '20261222-200000', "$tmp/aside");
+    same('restore networks: the preview of its template says it first, with the command', ['note.net_missing', 'zz-apps', 'cloud', 'docker network create zz-apps', ['put']],
+        [$p['notes'][0]['key'], ...array_values($p['notes'][0]['params']), array_column($p['steps'], 'do')]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A container that came from no template and no compose file (F39): the facts to make it again — never a variable's value */
+function testRestoreByHand(): void
+{
+    $pkg = fn (array $files, array $more = []): array => rsAppPackage($more + ['name' => 'zz', 'containers' => [goneContainer('zz', ['zz-apps' => []])], 'files' => $files], 'zz', '/nowhere/zz');
+    $p = $pkg([]);
+    same('restore by hand: image, folders, ports, network, restart, devices and the names of the variables',
+        ['img/zz:1', [['from' => '/mnt/user/zzapps/a', 'to' => '/data', 'ro' => false, 'volume' => false], ['from' => 'zzvol', 'to' => '/v', 'ro' => true, 'volume' => true]], ['8080 → 80/tcp', '192.0.2.7:53 → 53/udp'],
+         ['TZ', 'DB_PASSWORD'], ['/dev/dri'], ['zz-apps'], 'unless-stopped'],
+        [$p['containers'][0]['image'], ...array_values(array_intersect_key($p['containers'][0]['again'], array_flip(['folders', 'ports', 'vars', 'devices', 'networks', 'restart'])))]);
+    check('restore by hand: no value of a variable leaves the package', !str_contains(json_encode($p), 'zz-secret-value'));
+    same('restore by hand: with a template or a compose file — nothing of it', [[], []],
+        [rsaByHand($pkg([['path' => 'my-zz.xml', 'what' => 'template']])), rsaByHand($pkg([['path' => 'compose/compose.yaml', 'what' => 'compose']], ['compose' => ['project' => 'zz']]))]);
+    same('restore by hand: said when its data is chosen — not while the container is here', [['note.by_hand', ['n' => 1, 'names' => 'zz', 'app' => 'zz']], null],
+        [array_values(array_intersect_key(rsaByHandNote($p, []), ['key' => 1, 'params' => 1])), rsaByHandNote($p, ['zz' => false])]);
+}

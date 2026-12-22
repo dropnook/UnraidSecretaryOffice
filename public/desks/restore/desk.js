@@ -885,6 +885,9 @@ function appMeta(a) {
   if (a.present === false) meta.appendChild(chip(T('chip.gone'), 'danger', T('chip.gone_hint')));
   const first = a.present === true ? null : firstChip(a);
   if (first) meta.appendChild(first);
+  const hand = byHand(a).filter((c) => c.now !== 'running' && c.now !== 'stopped');
+  if (hand.length) meta.appendChild(chip(T('chip.by_hand'), 'warn', T('chip.by_hand_hint', { n: hand.length, names: hand.map((c) => c.name).join(', ') })));
+  if (netsFor(a).length) meta.appendChild(chip(T('chip.net'), 'warn', T('chip.net_hint', { n: netsFor(a).length, names: netsFor(a).map((x) => x.name).join(', ') })));
   rowChips(meta, a, a.dumps.length ? [chip(T('chip.dumps', { n: a.dumps.length }), '', T('chip.dumps_hint'))] : [], []);
   const drilled = Office.restoreDrill && Office.restoreDrill.appChip('app', a.id);
   if (drilled) meta.appendChild(drilled);
@@ -927,6 +930,63 @@ function appDetail(a) {
   return box;
 }
 
+/** An app's containers that came from no template and no compose file (2.0.1): the package's facts to make them again */
+const byHand = (a) => (a.compose && a.compose.files.length ? [] : a.containers.filter((c) => c.again));
+
+/** The Docker networks of their own an app needs that aren't here (2.0.1); without an answer from Docker: only for one that isn't here */
+const netsFor = (a) => ((state.networks || {}).list || []).filter((n) => n.apps.includes(a.id) && (n.here === false || (n.here === null && a.present === false)));
+
+/**
+ * Networks Unraid would silently miss: once each, who needs it, first the setting that keeps it, then the one command.
+ * Nothing is made by him: the user copies it.
+ */
+function netsBlock(list, title = 'net.title') {
+  if (!list.length) return null;
+  const st = state.networks || {};
+  const b = title ? block(T(title)) : el('div');
+  b.appendChild(el('p', 'callout warn', T(st.known ? 'net.text' : 'net.text_unknown', { n: list.length })));
+  const own = list.filter((n) => !n.unraid);
+  if (own.length && !st.keep) b.appendChild(el('p', 'role', T('net.keep')));
+  list.forEach((n) => {
+    const part = el('div', 'rs-part');
+    const t = el('div', 'rs-part-title');
+    t.appendChild(copyCode(n.name));
+    part.appendChild(t);
+    part.appendChild(el('p', 'role', T('net.for', { names: n.containers.join(', ') })));
+    if (n.unraid) part.appendChild(el('p', 'role', T('net.unraid')));
+    else {
+      part.appendChild(codeBlock(n.command));
+      part.appendChild(el('p', 'role', [n.subnet && !n.fixed ? T('net.subnet', { subnet: n.subnet }) : '', T('net.driver')].filter(Boolean).join(' ')));
+    }
+    b.appendChild(part);
+  });
+  return b;
+}
+
+/** What the package knows of a container that has to be made by hand: image, folders, ports, network - of the variables only the names */
+function againBlock(a) {
+  const list = byHand(a);
+  if (!list.length) return null;
+  const b = block(T('again.title'));
+  b.appendChild(el('p', 'callout warn', T('again.text', { n: list.length })));
+  list.forEach((c) => {
+    const x = c.again;
+    const lines = (items) => { const s = el('span', 'rs-lines'); items.forEach((i) => s.appendChild(el('div', '', i))); return s; };
+    b.appendChild(fold(`again:${a.id}:${c.name}`, c.name, dl([
+      [T('again.image'), copyCode(c.image)],
+      x.folders.length ? [T('again.folders'), lines(x.folders.map((f) => `${f.from} → ${f.to}${f.ro ? ' · ' + T('again.ro') : ''}${f.volume ? ' · ' + T('again.volume') : ''}`))] : null,
+      x.ports.length ? [T('again.ports'), lines(x.ports)] : null,
+      [T('again.networks'), x.networks.join(', ')],
+      x.restart && x.restart !== 'no' ? [T('again.restart'), x.restart] : null,
+      x.devices.length ? [T('again.devices'), lines(x.devices)] : null,
+      x.privileged ? [T('again.privileged'), T('again.yes')] : null,
+      x.vars.length ? [T('again.vars'), x.vars.join(', ')] : null,
+    ])));
+  });
+  b.appendChild(el('p', 'role', T('again.values', { file: `${a.path}/manifest.json` })));
+  return b;
+}
+
 /** Another server's packages, found here without Mr. Backupsy ever set up: an app or VM that isn't here comes back data first */
 const firstBack = () => neverSet() && (state.place || {}).from === 'packages';
 
@@ -944,6 +1004,10 @@ function appFirst(a) {
   const tpl = a.templates.length > 0;
   const cmp = !!a.compose && a.compose.files.length > 0;
   if (a.folders.length || a.shares.length) step('first.data', dataBlock(null, a, false));
+  const nets = netsBlock(netsFor(a), null);
+  if (nets) step('first.net', nets);
+  const again = againBlock(a);
+  if (again) step('first.again', again);
   if (tpl || cmp) {
     const p = el('div', 'rs-part rs-act');
     p.append(restoreButton(T('cfg.button'), { kind: 'config', app: a.id }, T('rd.title.config', { what: a.name })), ' ', el('span', 'role', T('cfg.button_hint')));
@@ -999,6 +1063,10 @@ function packageBlock(a) {
   const b = block(T('from_package', { when: date(a.time) }), a.stale ? T('chip.stale_hint', { when: date(a.time) }) : null);
   if (a.dumps.length) b.appendChild(dumpsPart(a));
   if ((a.sqlite || []).length) b.appendChild(sqlitePart(a));
+  const nets = netsBlock(netsFor(a));
+  if (nets) b.appendChild(nets);
+  const again = againBlock(a);
+  if (again) b.appendChild(again);
   if (a.templates.length) b.appendChild(templatesPart(a));
   if (a.compose && a.compose.files.length) b.appendChild(composePart(a));
   if (a.templates.length || (a.compose && a.compose.files.length)) {
@@ -1006,7 +1074,7 @@ function packageBlock(a) {
     p.append(restoreButton(T('cfg.button'), { kind: 'config', app: a.id }, T('rd.title.config', { what: a.name })), ' ', el('span', 'role', T('cfg.button_hint')));
     b.appendChild(p);
   }
-  if (!a.dumps.length && !(a.sqlite || []).length && !a.templates.length && !(a.compose && a.compose.files.length)) {
+  if (!a.dumps.length && !(a.sqlite || []).length && !a.templates.length && !(a.compose && a.compose.files.length) && !again) {
     b.appendChild(el('p', 'role', T('pk_nothing')));
   }
   b.appendChild(earlierPart('app', a));
@@ -3429,7 +3497,7 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), moveNets(isBack), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
 
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
@@ -3447,6 +3515,17 @@ function moveSection() {
     filesMoveLines('s7'));
   s.appendChild(box);
   return s;
+}
+
+/** Step 5, before the templates: the Docker networks the apps need — those not here; printed on the old server: all it has */
+function moveNets(isBack) {
+  const all = (state.networks || {}).list || [];
+  if (isBack) return netsBlock(all.filter((n) => n.here !== true), null);
+  const own = all.filter((n) => !n.unraid);
+  if (!own.length) return null;
+  const box = el('div', 'role', T('move.s5_nets', { n: own.length }));
+  own.forEach((n) => box.appendChild(codeBlock(n.command)));
+  return box;
 }
 
 /**
@@ -5092,7 +5171,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();
