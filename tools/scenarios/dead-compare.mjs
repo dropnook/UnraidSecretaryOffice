@@ -178,7 +178,7 @@ function judge(unit) {
   if (!x.config?.length) open.push(`${unit}: the claim does not say which files make it an app`);
   if (m.has('config')) list(x.config || [], m.get('config-file') || [], 'template or compose files', 'file');            // else nobody looked: said above, and no fault of the office
   if (m.has('config') && x.files?.length) list(x.files, m.get('file') || [], 'its files', 'entry');
-  for (const way of Object.keys(x.bases || {}).length ? ['folder', ...(x.dump === 'away' ? [] : ['dump'])] : []) {
+  for (const way of Object.keys(x.bases || {}).length ? ['folder', ...(['away', 'free'].includes(x.dump) ? [] : ['dump'])] : []) {
     for (const [b, n] of Object.entries(x.bases)) {
       if (way === 'dump') {
         if (m.has('dump')) { back.push(`database ${b} from the dump: ${m.get('dump')[0]}`); continue; }
@@ -198,7 +198,9 @@ function judge(unit) {
   if (x.kind === 'stack' && m.get('up') && m.get('up')[0] !== 'docker compose') runs.push(`docker compose up: ${m.get('up')[0]}`);
   for (const [k, r] of m) if (k.startsWith('offers:')) {
     const f = k.slice(7);
-    if (r[0] === 'open') back.push(`the dump ${f}, which the user keeps at home, can be brought back here`);
+    // free: the rule keeps nothing at home (its warning is asked for below) - the place's copy may lack the dump all the same, the engine follows a rule there in both readings
+    if (x.dump === 'free') notes.push(`${unit}: the dump ${f}, which no rule keeps at home: its dialog says «${r[0]}»`);
+    else if (r[0] === 'open') back.push(`the dump ${f}, which the user keeps at home, can be brought back here`);
     else notes.push(`${unit}: the dump ${f}, which the user keeps at home, is listed; its dialog says «${r[0]}»`);
   }
   const good = open.length > before ? '?' : 'yes';
