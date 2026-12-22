@@ -519,7 +519,13 @@ The way is always SSH; the copies at the partner are plain (for a friend, Kopia 
 Units are datasets only: a share that is a dataset of its own, a VM with one, the backup place. **The Team Lead only
 pairs**: the receiver's consent is the pairing — its rules (pool, quota, retention, wake) at *Accept a
 partner…*, its door takes any unit of the pair up to the quota, at any time; what a server sends is the level
-*local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). A unit the receiver never
+*local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). **The backup place goes along**
+(2.0.1, `placeFollow()` in his desk.js): the first unit for a partner sets `partner_place` in the draft when the place can travel,
+seen in the setup and in the review; «local» picked by the user is kept in `declined.json` like any declined proposal and never
+overruled. Saved settings are never changed: `place_home` (`backupPlaceHome()`) is the overview's line. An app is «at the
+partner» only where its package is (its `inside` folders of a unit there, or the place): else `partners_data`. The receiver's
+Mr. Restori reads the newest moment of a kept place (`rspPeekPlace()`) and names per database folder without a package what the
+place holds of it (`units[].bare`). A unit the receiver never
 saw before is chipped «new» on its card; one nothing came of for 30 days «no longer comes» (Ms. Dustdevil offers to put
 it away — never one on its way: the door receiving it, or never received yet and its dataset younger than 30 days,
 `clPartnerUnitUnderway()`; a first transfer that never finished for longer is listed). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its

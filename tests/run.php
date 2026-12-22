@@ -51992,13 +51992,62 @@ function testPartnerStart(): void
         . ' : (str_contains($s, "vm-Debian_VM") ? ["" => ["kind" => "vm", "name" => "Debian_VM", "dirs" => [], "needs" => []]] : []); };';
     $peeked = $as($peekStub . ' @unlink(sys_get_temp_dir() . "/uso-peek-calls"); $n = rspKeptPeek(); $again = rspKeptPeek();'
         . ' $calls = (string) @file_get_contents(sys_get_temp_dir() . "/uso-peek-calls"); @unlink(sys_get_temp_dir() . "/uso-peek-calls"); return [$n, $again, rspKept()[0]["units"], $calls];');
-    same('kept inside: the look job reads every moment of the shares and VMs once (the place is read as a pulled place), a second look reads none',
-        [3, 0, 3], [$peeked[0] ?? null, $peeked[1] ?? null, substr_count((string) ($peeked[3] ?? ''), "\n")]);
+    same('kept inside: the look job reads every moment of the shares and VMs and the newest of the place once, a second look reads none',
+        [4, 0, 3], [$peeked[0] ?? null, $peeked[1] ?? null, substr_count((string) ($peeked[3] ?? ''), "\n")]);
     same('kept inside: per unit what its newest moment carries — the place none, appdata\'s app by its folder, the VM\'s own unit',
         [null, [['folder' => 'nextcloud', 'kind' => 'app', 'name' => 'nextcloud']], [['folder' => '', 'kind' => 'vm', 'name' => 'Debian_VM']]],
         array_column((array) ($peeked[2] ?? []), 'inside'));
     same('kept inside: … and each moment, none unread', [[true, true], [true]],
         array_map(fn ($u) => array_map(fn ($sn) => is_array($sn['inside']) && !$sn['unread'], $u['snaps']), array_slice((array) ($peeked[2] ?? []), 1)));
+    // 2.0.1 (a play-through: mariadb-nextcloud lay at the partner, its package in the backup place - the list named it nowhere): per
+    // database without a package its app, from the place's newest moment
+    $db = ['kind' => 'app', 'name' => 'mariadb-nextcloud', 'dirs' => ['appdata/mariadb-nc'], 'path' => 'backup/apps/mariadb-nextcloud', 'dumps' => 1, 'template' => true];
+    $bareStub = $peekStub . ' $GLOBALS["rs"]["peek_bare"] = fn ($s) => str_contains($s, "share-appdata") ? ["mariadb-nc", "alone"] : [];'
+        . ' $GLOBALS["rs"]["peek_place"] = fn ($s) => [' . var_export($db, true) . ']; $of = function ($unit) { foreach (rspKept()[0]["units"] as $u) { if ($u["unit"] === $unit) { return $u["bare"]; } } return null; };';
+    $two = $as($bareStub . ' @unlink(rspPeekFile()); $w = fn () => array_map(fn ($b) => [$b["folder"], $b["place"], $b["package"]["name"] ?? null], $of("share:appdata"));'
+        . ' $n = rspKeptPeek(); $c = readJson(rspPeekFile()); $all = $c; foreach ($c["snaps"] as $k => $v) { if (isset($v["packages"])) { unset($c["snaps"][$k]); } } partnerWritePrivate(rspPeekFile(), $c); $before = $w();'
+        . ' partnerWritePrivate(rspPeekFile(), $all); $after = $w(); $again = rspKeptPeek(); @unlink(sys_get_temp_dir() . "/uso-peek-calls"); return [$before, $after, $n, $again];');
+    same('kept databases: not read yet - said so, no claim; read: each with what the place holds of it - its package by the app folder, none: said; read once', [
+        [['mariadb-nc', 'unread', null], ['alone', 'unread', null]], [['mariadb-nc', 'yes', 'mariadb-nextcloud'], ['alone', 'yes', null]], 4, 0], $two);
+    same('kept databases: no backup place kept here - said', [['mariadb-nc', 'no', null], ['alone', 'no', null]],
+        $as($bareStub . ' $f = partnerDir() . "/received/' . $id . '.json"; $j = readJson($f); $k = $j; unset($k["units"]["place"]); partnerWritePrivate($f, $k);'
+            . ' $r = array_map(fn ($b) => [$b["folder"], $b["place"], $b["package"]["name"] ?? null], $of("share:appdata")); partnerWritePrivate($f, $j); return $r;'));
+    // the dialog: what comes along as data only, and where its package is
+    $dlg = fn (string $more = '', string $pkg = '') => array_values(array_map(fn ($n) => [substr($n['key'], 19), $n['params']['list'] ?? null], array_filter($as($bareStub . $more
+        . ' return rsPlan(["kind" => "partner_start", "pair" => "' . $id . '", "unit" => "share:appdata", "snap" => "uso-backup-20261007-0200"' . ($pkg !== '' ? ', "pkg" => "' . $pkg . '"' : '') . ']);')['notes'] ?? [],
+        fn ($n) => str_contains($n['key'], '_bare') || str_contains($n['key'], '_one_db'))));
+    same('kept databases: the dialog of the share - the one without any package, the one whose package lies in the kept place; the place not read: that',
+        [[['bare', 'alone'], ['bare_place', 'mariadb-nc']], [['bare_unread', 'mariadb-nc, alone']]], [$dlg(), $dlg(' @unlink(rspPeekFile());')]);
+    same('kept databases: the dialog of one app (Nextcloud) - the database it may use doesn\'t come along; an app that names none: nothing said',
+        [[['one_db', 'mariadb-nc']], []], [$dlg(' $GLOBALS["rs"]["peek"] = fn ($s) => ["nextcloud" => ["kind" => "app", "name" => "nextcloud", "dirs" => [], "needs" => [], "bare" => ["mariadb-nc"]]];', 'nextcloud'), $dlg('', 'nextcloud')]);
+    same('kept databases: the package of a folder - by share and folder; an app\'s own unit by its folder\'s name; another share\'s: none', ['mariadb-nextcloud', 'mariadb-nextcloud', null, null],
+        array_map(fn ($x) => $x['name'] ?? null, $as('$p = [' . var_export($db, true) . ']; return [rspBarePackage($p, "share:appdata", "mariadb-nc"), rspBarePackage($p, "app:mariadb-nc", ""), rspBarePackage($p, "share:docs", "mariadb-nc"), rspBarePackage([], "share:appdata", "mariadb-nc")];')));
+    same('kept databases: a moment read before 2.0.1 is read once more - only the newest, never a VM\'s', [true, false, false, false],
+        $as('$c = ["creation" => 5, "found" => [], "failed" => null]; $s = ["creation" => 5]; return [rspPeekOld("share:a", 0, $s, $c), rspPeekOld("share:a", 1, $s, $c), rspPeekOld("vm:a", 0, $s, $c), rspPeekOld("share:a", 0, $s, $c + ["bare" => []])];'));
+    // a real folder tree: the place's packages and an app that names a database of the same copy
+    $tree = sys_get_temp_dir() . '/uso-place-tree-' . getmypid();
+    foreach (['place/backup/apps/db/db', 'place/backup/apps/web/compose', 'copy/web/.uso-backup', 'copy/cloud/.uso-backup', 'copy/mysql', 'own/.uso-backup', 'own/data'] as $d) {
+        @mkdir("$tree/$d", 0700, true);
+    }
+    file_put_contents("$tree/place/backup/apps/db/manifest.json", json_encode(['kind' => 'app', 'name' => 'db', 'dirs' => [], 'containers' => [['inspect' => ['Mounts' => [['Source' => '/mnt/user/appdata/mysql/data']]]]]]));
+    file_put_contents("$tree/place/backup/apps/db/db/db.sql.zst", 'x');
+    file_put_contents("$tree/place/backup/apps/db/my-db.xml", '<x/>');
+    file_put_contents("$tree/place/backup/apps/web/manifest.json", json_encode(['kind' => 'app', 'name' => 'web', 'dirs' => ['appdata/web']]));
+    symlink('/etc/passwd', "$tree/place/backup/apps/web/compose/compose.yml");
+    file_put_contents("$tree/copy/web/.uso-backup/manifest.json", json_encode(['kind' => 'app', 'name' => 'web', 'containers' => [['inspect' => ['Config' => ['Env' => ['DB_HOST=192.0.2.9']]]]]]));
+    file_put_contents("$tree/copy/cloud/.uso-backup/manifest.json", json_encode(['kind' => 'app', 'name' => 'cloud', 'nextcloud' => [['container' => 'cloud']]]));
+    foreach (['copy/mysql/ibdata1', 'own/data/ibdata1'] as $f) {
+        file_put_contents("$tree/$f", 'x');
+    }
+    file_put_contents("$tree/own/.uso-backup/manifest.json", json_encode(['kind' => 'app', 'name' => 'own']));
+    same('kept databases: the place read - app folder (also from what its container binds), dumps counted, a template only as a plain file',
+        [['db', ['appdata/mysql'], 'backup/apps/db', 1, true], ['web', ['appdata/web'], 'backup/apps/web', 0, false]],
+        array_map(fn ($p) => [$p['name'], $p['dirs'], $p['path'], $p['dumps'], $p['template']], rspPlacePackages("$tree/place")));
+    $bare = rspBareDir("$tree/copy");
+    same('kept databases: a copy\'s folder with a database\'s files and no package; an app that brings its package holds its own database - not named', [['mysql'], []], [$bare, rspBareDir("$tree/own")]);
+    same('kept databases: an app\'s own start says the database beside it - a Nextcloud\'s always, else only where its package names it', [['mysql'], []],
+        [rspPeekDir("$tree/copy", $bare)['cloud']['bare'] ?? null, rspPeekDir("$tree/copy", $bare)['web']['bare'] ?? null]);
+    exec('rm -rf ' . escapeshellarg($tree));
     same('kept inside: a moment made anew under the same name (another creation) is not taken for the old one', [null, [], null],
         $as('return [rspInside(["d@s" => ["creation" => 5, "found" => [], "failed" => null]], "d", "s", 6), rspInside(["d@s" => ["creation" => 5, "found" => [], "failed" => null]], "d", "s", 5),'
             . ' rspInside(["d@s" => ["creation" => 5, "found" => [], "failed" => 7]], "d", "s", 5)];'));
@@ -52399,7 +52448,7 @@ function testPartnerStart(): void
 
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/restore/lang/en.json'), true);
     foreach (['tile.kept', 'kept.title', 'kept.way', 'kept.start', 'rd.title.partner_start', 'rd.start_cancel', 'rd.start_beside', 'rd.start_copy_only', 'step.pull_local', 'step.start_from_vm', 'step.start_from_share', 'step.start_from_look',
-              'note.partner_start_copy', 'note.partner_start_package', 'note.partner_start_foreign', 'note.partner_start_vm_exists', 'note.partner_start_vm_service_off', 'note.partner_start_empty', 'note.partner_start_beside', 'note.partner_start_copy_only',
+              'note.partner_start_copy', 'note.partner_start_bare', 'note.partner_start_bare_place', 'note.partner_start_bare_unread', 'note.partner_start_one_db', 'note.partner_start_package', 'note.partner_start_foreign', 'note.partner_start_vm_exists', 'note.partner_start_vm_service_off', 'note.partner_start_empty', 'note.partner_start_beside', 'note.partner_start_copy_only',
               'after.partner_start_vm', 'after.partner_start_vm_by_hand', 'after.partner_start_share', 'after.partner_start_copy_only', 'after.partner_start_keep',
               'errors.restore_partner_share_needed', 'errors.restore_partner_start_exists', 'sn.start_no_package', 'sn.start_vm', 'sn.start_vm_exists', 'sn.start_vm_service_off', 'sn.start_vm_in_copy', 'sn.start_app', 'sn.start_app_none',
               'jk.partner_start', 'j.start_putback_hint', 'rd.found_into', 'rd.found_here.comes', 'rd.found_here.exists', 'rd.found_here.vm_defined', 'rd.found_here.odd',
@@ -62353,8 +62402,26 @@ function testOffsiteReach(): void
     touch("$tmp/away");
     same('offsite reach 2.66: connected, the storage away — unreachable (never «not connected»), Kopia\'s words for the log', ['c=no u=yes', true],
         [$sh($look), str_contains($sh('kopia_status_load >/dev/null 2>&1; echo "$KOPIA_REACH_WHY"'), 'connection refused')]);
+    // 2.99.9 (a play-through: the storage gone before the run - «not connected to a repository, connect in the KopiaUI»): the
+    // setup, the leftovers' look and the notification each say what it is
+    $piece = fn (string $file, string $from, string $to) => preg_match('/^' . $from . '.*?^' . $to . '/ms', (string) file_get_contents(OFFICE_DIR . "/backup/$file"), $m) ? $m[0] : 'false';
+    $setup = $piece('setup.sh', '    if ! kopia_status_load; then', '    fi$');
+    $setup = substr($setup, 0, strrpos($setup, "\n    fi") + 7);
+    $scan = $piece('setup.sh', 'orphans_scan\(\) \{', '\}');
+    $say = 'say() { :; }; bad() { :; }; sub() { :; }; bad_as() { echo "bad $1"; }; hint_as() { echo "hint $1"; }; load_settings() { return 0; }; is_yes() { return 0; }; kopia_mounts_load() { :; };';
+    $told = fn (): array => explode("\n", $sh("$say r() {\n$setup\n}; r; echo \"fail \$KOPIA_FAIL\"; $scan\n orphans_scan; echo \"orphans \$ORPH_CODE\""));
+    same('offsite reach 2.99.9: the setup and the leftovers\' look - can\'t be reached, nothing to connect anew',
+        ['bad kopia_unreachable', 'hint kopia_unreachable_wait', 'fail unreachable', 'orphans kopia_unreachable'], $told());
+    $drift = $piece('backup.sh', 'drift_report\(\) \{', '\}') . "\n" . $piece('backup.sh', 'report_drift\(\) \{', '\}');
+    $tell = fn (string $adds): array => array_values(array_filter(explode("\n", $sh("$drift\n drift_text() { :; }; drift_json_write() { :; }; status_write() { :; }; log() { :; }; drift_fingerprint() { echo x; };"
+        . " ub_counts() { echo \"\$1-\$2\"; }; ub_tell() { echo \"\$1 \$2 \${6:-}\"; }; UB_STATE=$tmp; UB_MODE=check; DRIFT_REMIND_DAYS=7; DRIFT=(); DRIFT_CODE=(); $adds report_drift"))));
+    $away = 'drift_add error "x" kopia_unreachable "" name=kopia;';
+    same('offsite reach 2.99.9: the notification - its own, never «setup out of date»; another error beside it: both, counted without it; without it: as before',
+        [['offsite_away warning '], ['offsite_away warning ', 'drift alert counts=1-0'], ['offsite_away warning ', 'drift warning counts=0-1'], ['drift alert counts=1-0']],
+        [$tell($away), $tell("$away drift_add error y share_gone '' name=x;"), $tell("$away drift_add warn y share_gone '' name=x;"), $tell("drift_add error y share_gone '' name=x;")]);
     unlink("$tmp/away");
     touch("$tmp/notconn");
+    same('offsite reach 2.99.9: really not connected - said as before', ['bad kopia_no_repo', 'hint kopia_connect', 'fail no_repo', 'orphans kopia_not_connected'], $told());
     same('offsite reach 2.66: Kopia says «not connected» — not connected, not unreachable', 'c=no u=no', $sh($look));
     unlink("$tmp/notconn");
     same('offsite reach 2.66: reachable', 'c=yes u=no', $sh($look));
@@ -62390,11 +62457,16 @@ function testOffsiteReach(): void
     check('offsite reach 2.66: the run\'s Kopia check says kopia_unreachable and keeps the file; reached or switched off ends it',
         str_contains($eng, 'drift_add error "Kopia cannot reach its repository (offsite)" kopia_unreachable "" name="$KOPIA_CONTAINER"' . "\n" . '            kopia_reach_save unreachable')
         && str_contains($eng, "        return 1\n    fi\n    kopia_reach_save ok\n") && str_contains($eng, '{ KOPIA_OK="off"; kopia_reach_save ok; return 0; }'));
+    same('offsite reach 2.99.9: the Team Lead\'s list - a drift that only says so is no setting to take over', [true, false, false],
+        [backupDriftUnreachable([['level' => 'error', 'code' => 'kopia_unreachable']]), backupDriftUnreachable([['level' => 'error', 'code' => 'share_gone'], ['text' => 'x']]), backupDriftUnreachable([])]);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('offsite reach 2.66: the page\'s Kopia tile says since when (a trouble)', str_contains($js, "T('stat.offsite_unreachable_since', { when: fmt.date(away.unreachable_since) })")
         && str_contains($js, '|| !!away ||'));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
         $l = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$lang.json"), true) ?: [];
+        same("offsite reach 2.99.9: the words ($lang) - none says «connect»; the page and the Team Lead's list have theirs", [],
+            array_values(array_filter(['notice.offsite_away', 'notice.offsite_away_now', 'notify.offsite_away', 'notify.offsite_away.subject', 'setup.k_problem.unreachable',
+                'setup.msg.kopia_unreachable', 'setup.msg.kopia_unreachable_wait', 'setup.orphans.code.kopia_unreachable', 'check.kopia_reach', 'check.kopia_reach_how'], fn ($k) => !isset($l[$k]))));
         same("offsite reach 2.66: the words ($lang)", [true, true], [str_contains($l['stat.offsite_unreachable_since'] ?? '', '{when}'), isset($l['drift_code.kopia_unreachable'])]);
     }
     exec('rm -rf ' . escapeshellarg($tmp));
@@ -79739,7 +79811,14 @@ JS);
     hardeningRm($tmp);
 
     // the agent: whom the overview names - by settings.ini alone, silent once the user decided
-    $s = fn (string $more, string $general = '') => backupReadSettingsText("[general]\ndumps_share = backups\n{$general}[partner \"$id\"]\nname = vault\naddress = 10.0.0.9\n[share \"backups\"]\nmode = snapshot\n$more");
+    $read = function (string $ini) use ($id): array {
+        $f = sys_get_temp_dir() . '/office-place-home-' . getmypid() . '.ini';
+        file_put_contents($f, $ini);
+        $r = backupReadSettings($f);
+        unlink($f);
+        return $r;
+    };
+    $s = fn (string $more, string $general = '') => $read("[general]\ndumps_share = backups\n{$general}[partner \"$id\"]\nname = vault\naddress = 10.0.0.9\n[share \"backups\"]\nmode = snapshot\n$more");
     $unit = "[share \"docs\"]\nmode = snapshot\npartner = $id\n";
     same('place home: units go, the place not - the partner\'s name; the place too, no unit, or a share at «off»: nothing; once decided: nothing',
         [['vault'], [], [], [], []],
@@ -80302,8 +80381,9 @@ function testBackupProtectionRows(): void
     // 2.0.1: an app at a partner only with its package - inside a folder that went there, or with the backup place
     $ini = "[general]\ndumps_share = UnraidSecretaryOffice\n%s[partner \"2ec7accd\"]\nname = vault\naddress = 10.0.0.9\n[share \"appdata\"]\nmode = snapshot\npartner = 2ec7accd\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n";
     $went = fn (array $units) => array_merge($truth, ['parts' => [], 'unheld' => [], 'partner' => ['2ec7accd' => array_fill_keys($units, ['ok' => true, 'why' => '', 'code' => '', 'time' => 5])]]);
-    $who = function (?array $inside, bool $place) use ($ini, $went): array {
-        $r = backupProtectionRows(backupReadSettingsText(sprintf($ini, $place ? "partner_place = 2ec7accd\n" : '')), [], [],
+    $who = function (?array $inside, bool $place) use ($ini, $went, $tmp): array {
+        file_put_contents("$tmp/partner.ini", sprintf($ini, $place ? "partner_place = 2ec7accd\n" : ''));
+        $r = backupProtectionRows(backupReadSettings("$tmp/partner.ini"), [], [],
             [['name' => 'db', 'folder' => 'db', 'dirs' => ['appdata/db'], 'inside' => $inside]], $went($place ? ['share:appdata', 'place'] : ['share:appdata']), [])['app:db'];
         return [$r['partners'], $r['partners_data'] ?? null];
     };

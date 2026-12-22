@@ -64,6 +64,9 @@ The steps, as Mr. Backupsy's page shows them:
 4. **Partners:** the snapshots of what you chose go to your **partner office**. After the first time, only what changed.
 5. **Offsite:** Kopia uploads from the snapshots, encrypted, to your storage (S3, Backblaze B2, SFTP, WebDAV, a NAS …).
    The flash first, then the apps, then the shares and VMs, the smallest first.
+   A slow upload is never ended. When the storage has not answered for some minutes and nothing arrives any more, Mr. Backupsy
+   ends that upload, skips the later ones to that target, finishes the rest and tells you. The next run goes on from there.
+   Is it gone before the run already, his page says so: Kopia still knows its repository. Never set up a new one then.
 6. **Tidy up:** old snapshots go by your retention. A failed run, or one with warnings, lands in Unraid's notifications.
 
 **Who goes first.** The engine does one run at a time:
@@ -200,6 +203,8 @@ content (then *Set it up beside* as `<folder>.from-<partner>` is offered) or a V
 VM outside its folder doesn't come and is named; an ISO is taken from here when it is here.
 On a share's row it brings back the share: into an empty share all of it; into a share that already holds data only the ticked
 apps and VMs, each into its own folder where there is none yet, and nothing else of the share.
+A database has a row of its own there: its data lies in the share's copy, its dump and template in the partner's backup place.
+The row says what is there and what is missing. He does not start it from both at once; *Files in it…* gets the files.
 
 <a name="restore-shares"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-shares-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-shares-light.png" alt="Mr. Restori&#x27;s tiles — apps, VMs, shares, databases, the partner offices, the flash, offsite, the drill — and his shares: each with its local snapshots, its copy at a partner and the app that uses it"></picture></a>
 
@@ -292,11 +297,17 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 **Sending:**
 
 - The level **local + partner** per share and VM in Mr. Backupsy's setup says what goes.
+- **The backup place goes along:** with the first share or VM for a partner, the setup sets the backup place to *local + partner*
+  too, and says so there and before *Apply*. It holds the packages, dumps and server settings, and the flash archive when you
+  keep one there (the licence key, password hashes). Set it back to *local* if you don't want that: he keeps to it.
+- Settings saved earlier stay as they are. When shares go to a partner and the backup place doesn't, his page says so.
+- A database has its package only in the backup place. Without it the partner has that database's data, but no dump or template.
 - With every backup, their ZFS snapshots go to the partner through SSH. After the first time, only what changed.
 - Over a slow path several shares go at once, but only while that makes the copy faster.
 - The partner's door takes them up to the quota and keeps them by its own retention. You can't delete them there;
   the partner can, one at a time on Ms. Snapshotini's page.
-- What really arrived shows as «+ partner» on Mr. Backupsy's page.
+- What really arrived shows as «+ partner» on Mr. Backupsy's page. An app counts as there only with its package; else it says
+  «data only».
 - Only ZFS datasets of their own travel. ZFS only, on both sides.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way.
 

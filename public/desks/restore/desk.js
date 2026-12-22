@@ -2925,11 +2925,40 @@ function insideText(p, x, unread) {
  */
 function bareChip(p, s, unit) {
   const bare = s && Array.isArray(s.bare) ? s.bare : [];
-  if (!bare.length || p.units.some((u) => u.unit === 'place' && u.n)) return null;
+  if (!bare.length || p.units.some((u) => u.unit === 'place' && u.snaps.length)) return null;      // with the place here: a row of its own (keptBareRow)
   return chip(T('kept.bare', { n: bare.length, list: andList(bare.map((b) => b || unit.replace(/^[a-z]+:/, ''))) }), 'warn', T('kept.bare_hint', { name: p.name }));
 }
 
 /** The moments of one unit kept here for a partner, newest first, each with «Start here…» (kind partner_start) */
+// 2.0.1: a database whose folder is in this copy without a package — by its app's name when the backup place kept here has the
+// package: what lies here, what lies there, and the way to the files (its place's browser); no «Start here…», he can't start from two copies at once
+function keptBareRow(p, u, x) {
+  const word = x.folder || u.unit.replace(/^[a-z]+:/, '');
+  const pk = x.package;
+  const r = Office.place(`kept:${p.id}:${u.unit}:bare:${x.folder}`, el('div', 'row nocheck rs-kept-pkg'));
+  const main = el('div', 'row-main');
+  main.appendChild(el('div', 'row-name text', T('kept.bare_name', { name: pk ? pk.name : word })));
+  const meta = el('div', 'row-meta');
+  meta.appendChild(el('span', '', T('kept.bare_here', { unit: unitLabel(u.unit) })));
+  if (pk) {
+    const parts = [pk.dumps ? T('kept.bare_part.dump') : '', pk.template ? T('kept.bare_part.template') : ''].filter(Boolean);
+    meta.appendChild(parts.length ? el('span', '', T('kept.bare_there', { n: parts.length, list: andList(parts), path: pk.path })) : el('span', '', T('kept.bare_there_none')));
+    if (!pk.dumps) meta.appendChild(chip(T('kept.bare_no_dump'), 'warn'));
+    if (!pk.template) meta.appendChild(chip(T('kept.bare_no_template'), 'warn'));
+  } else {
+    meta.appendChild(x.place === 'unread' ? el('span', '', T('kept.bare_unread')) : chip(T('kept.bare_nowhere'), 'warn', T(x.place === 'no' ? 'kept.bare_hint' : 'kept.bare_hint_place', { name: p.name })));
+  }
+  main.appendChild(meta);
+  r.appendChild(main);
+  const place = p.units.find((y) => y.unit === 'place' && y.snaps.length);
+  if (pk && place) {
+    const right = el('div', 'rs-right');
+    right.appendChild(browseButton({ kept: p.id, unit: 'place', ksnap: place.snaps[0].name }, T('fb.title_kept', { what: unitLabel('place'), name: p.name, when: date(place.snaps[0].creation) })));
+    r.appendChild(right);
+  }
+  return r;
+}
+
 function keptMoments(p, u) {
   const box = el('div', 'box');
   if (!u.snaps.length) {
@@ -3103,15 +3132,18 @@ function keptBarRows(s, p) {
   b.options(kinds);
   const f = b.read();
   if (p.units.length) s.appendChild(b.el);
-  const carries = (u) => keptKind(u) === 'vm' || keptKind(u) === 'app' || (Array.isArray(u.inside) && u.inside.length > 0);
+  const carries = (u) => keptKind(u) === 'vm' || keptKind(u) === 'app' || (Array.isArray(u.inside) && u.inside.length > 0) || (u.bare || []).length > 0;
+  const bareWords = (x) => [x.folder, x.package ? x.package.name : ''];
   const out = [];
   p.units.forEach((u) => {
     if ((f.pick && keptKind(u) !== f.pick) || (f.only && !carries(u))) return;
     const pkgs = keptPkgs(u);
     const own = [unitLabel(u.unit), u.unit, u.new ? T('kept.new') : '', u.stale ? T('kept.stale') : '', u.newest ? date(u.newest) : ''];
-    if (Office.fits(f.words, own.concat(Array.isArray(u.inside) ? u.inside.map(insideName) : []))) {
+    const bares = u.bare || [];
+    if (Office.fits(f.words, own.concat(Array.isArray(u.inside) ? u.inside.map(insideName) : [], ...bares.map(bareWords)))) {
       // by its own words: all of it; else by what it carries: only those
-      out.push({ u, pkgs: Office.fits(f.words, own) ? pkgs : pkgs.filter((x) => Office.fits(f.words, [insideName(x), x.folder])) });
+      const all = Office.fits(f.words, own);
+      out.push({ u, pkgs: all ? pkgs : pkgs.filter((x) => Office.fits(f.words, [insideName(x), x.folder])), bares: all ? bares : bares.filter((x) => Office.fits(f.words, bareWords(x))) });
     }
   });
   b.done(out.length, p.units.length, { onlyAvail: p.units.some(carries) });
@@ -3134,7 +3166,7 @@ function keptSection(p) {
   if (!p.units.length) box.appendChild(el('p', 'empty', T('kept.none', { name: p.name })));
   const fits = keptBarRows(s, p);
   if (p.units.length && !fits.length) box.appendChild(noFit());
-  fits.forEach(({ u, pkgs }) => {
+  fits.forEach(({ u, pkgs, bares }) => {
     const meta = el('div', 'row-meta');
     meta.appendChild(u.n ? chip(T('pt.moments', { n: u.n }), '', T('kept.moments_hint', { name: p.name })) : chip(T('kept.none_short'), 'quiet'));
     if (u.newest) meta.appendChild(el('span', '', T('pt.newest_at', { when: date(u.newest) })));
@@ -3142,12 +3174,11 @@ function keptSection(p) {
     if (u.new) meta.appendChild(chip(T('kept.new'), 'accent'));
     if (u.stale) meta.appendChild(chip(T('kept.stale'), 'warn', T('kept.stale_hint', { when: date(u.time) })));
     if (u.unit !== 'place' && u.n) meta.appendChild(el('span', 'rs-kept-inside', insideText(p, u.inside, (u.snaps[0] || {}).unread)));
-    const bare = bareChip(p, u.snaps[0], u.unit);
-    if (bare) meta.appendChild(bare);
     box.appendChild(unfoldingRow(`kept:${p.id}:${u.unit}`, unitLabel(u.unit), meta, () => keptMoments(p, u)));
     // what a share's copy carries, each app and VM a row of its own under it, «Start here…» on its newest moment
     const newest = u.snaps[0];
     if (newest) pkgs.forEach((x) => box.appendChild(keptPackageRow(p, u, x, newest)));
+    if (newest) bares.forEach((x) => box.appendChild(keptBareRow(p, u, x)));
   });
   s.appendChild(box);
   return s;
