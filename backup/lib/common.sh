@@ -2746,9 +2746,14 @@ kopia_lock_save() {
 # went through); `told` - its notification went (once until resolved). The office's check and page read it.
 # `uploaded` (2.99.9): when an upload of a run last went through - Kopia writes with each one, so the storage took writes then.
 # Only what the server logged after that can say that it takes nothing: up to 2.99.8 a server quiet since an outage (it may
-# pause for hours after one) turned the state to stuck although several runs had uploaded everything in between.
+# pause for hours after one) turned the state to stuck although several runs had uploaded everything in between. One in the
+# future (a clock put right since) counts as none.
+# `silent` {since, told} (2.99.9): the uploads go through, but the server itself, which wrote its maintenance before, has logged
+# nothing for UB_KOPIA_WATCH_MUTE seconds (24 h) - it hangs, and its maintenance with it. Told once (kopia_server_silent): never
+# as a storage that takes nothing.
 KW_FILE="$UB_STATE/kopia-watch.json"
 UB_KOPIA_WATCH_QUIET="${UB_KOPIA_WATCH_QUIET:-5400}"
+UB_KOPIA_WATCH_MUTE="${UB_KOPIA_WATCH_MUTE:-86400}"
 UB_KOPIA_STALL="${UB_KOPIA_STALL:-900}"            # an upload whose process neither reads nor writes so long is ended
 UB_KOPIA_LOOK="${UB_KOPIA_LOOK:-60}"               # its reads and writes looked at every so many seconds
 UB_KOPIA_STALL_BYTES="${UB_KOPIA_STALL_BYTES:-1048576}"   # what counts as moving: so many bytes more read + written
@@ -2821,19 +2826,19 @@ kopia_watch_prev() {
 # kopia_watch - one look (--kopia-watch): the record written and printed; a turn to «stuck» told once (a warning)
 kopia_watch() {
     local now logs rc p prev rec kw_why="" since_h up
-    now="$(date +%s)"
     if [[ "$(docker inspect -f '{{.State.Running}}' "$KOPIA_CONTAINER" 2>/dev/null)" != "true" ]]; then kw_why="not_running"
     else
         logs="$(kopia_watch_logs)"; rc=$?
         if (( rc == 3 )); then kw_why="no_log"; elif (( rc != 0 )); then kw_why="no_answer"; fi
     fi
     prev="$(kopia_watch_prev)"                           # after the log: a run going on may have written `uploaded` meanwhile
-    up="$(jq -r '.uploaded | if type == "number" then floor else 0 end' <<<"$prev")"; is_uint "$up" || up=0
+    now="$(date +%s)"
+    up="$(jq -r '.uploaded | if type == "number" then floor else 0 end' <<<"$prev")"; is_uint "$up" && (( up <= now )) || up=0
     if [[ -n "$kw_why" ]]; then p='{}'; else p="$(kopia_watch_parse "$now" "$up" <<<"$logs")" || p='{}'; fi
     [[ -n "$kw_why" || "$(jq -r '.files // 0' <<<"$p")" != "0" ]] || kw_why="no_log"
     local other=false; kopia_watch_owner_other && other=true
     rec="$(jq -c -n --argjson p "$p" --argjson prev "$prev" --argjson now "$now" --argjson quiet "$UB_KOPIA_WATCH_QUIET" \
-              --arg why "$kw_why" --argjson other "$other" --argjson up "$up" '
+              --arg why "$kw_why" --argjson other "$other" --argjson up "$up" --argjson mute "$UB_KOPIA_WATCH_MUTE" '
         ($prev.state == "stuck" and ($prev.since | type) == "number") as $was
         | {v: 1, time: $now, storage: (($p.storage // "") | if . == "" then ($prev.storage // "") else . end),
            last_write: ($p.last_write // $prev.last_write // null)} + (if $up > 0 then {uploaded: $up} else {} end) as $base
@@ -2847,7 +2852,10 @@ kopia_watch() {
           elif ($p.maint == true) and ($p.last | type) == "number" and $now - $p.last > $quiet
           then $base + {state: "stuck", why: "quiet", since: ($p.since // $p.last), by: "server", told: false}
           elif ($p.maint == true) then $base + {state: "ok", why: "", since: null, by: null, told: false}
-          else $base + {state: "unknown", why: "no_maintenance", since: null, by: null, told: false} end')" || return 1
+          else $base + {state: "unknown", why: "no_maintenance", since: null, by: null, told: false} end
+        | if .state == "ok" and ($other | not) and $p.maint == true and ($p.last | type) == "number" and $now - $p.last > $mute
+          then .silent = {since: $p.last, told: ($prev.silent.since? == $p.last and $prev.silent.told? == true)}
+          elif $why != "" and ($prev.silent | type) == "object" then .silent = $prev.silent else . end')" || return 1
     if [[ "$(jq -r '"\(.state) \(.told)"' <<<"$rec")" == "stuck false" ]]; then
         since_h="$(date -d "@$(jq -r '.since' <<<"$rec")" '+%Y-%m-%d %H:%M')"
         p="$(jq -r '.storage' <<<"$rec")"
@@ -2855,6 +2863,13 @@ kopia_watch() {
             "Offsite takes nothing" "Since $since_h the offsite storage${p:+ ($p)} has taken nothing from Kopia. Check the provider's status and the key's rights, then restart the Kopia container." \
             "since=$since_h" "storage=${p:--}" "name=$KOPIA_CONTAINER"
         rec="$(jq -c '.told = true' <<<"$rec")"
+    fi
+    if [[ "$(jq -r '.silent.told' <<<"$rec")" == "false" ]]; then
+        since_h="$(date -d "@$(jq -r '.silent.since' <<<"$rec")" '+%Y-%m-%d %H:%M')"
+        ub_tell kopia_server_silent warning "Kopia's server ($KOPIA_CONTAINER) has logged nothing since $since_h, though its maintenance writes every hour: it hangs, and its maintenance doesn't run. The backup's own uploads go through. Restart the Kopia container." \
+            "Kopia's server is silent" "Kopia's server ($KOPIA_CONTAINER) has logged nothing since $since_h, its hourly maintenance doesn't run. The backup's uploads go through. Restart the Kopia container." \
+            "since=$since_h" "name=$KOPIA_CONTAINER"
+        rec="$(jq -c '.silent.told = true' <<<"$rec")"
     fi
     kopia_watch_write "$rec"
     printf '%s\n' "$rec"
@@ -2938,58 +2953,83 @@ kopia_stall_end() {
 # So an upload is ended only when BOTH hold for UB_KOPIA_GONE seconds without a break: at no look anything arrived (a pack
 # done; bytes moving without a failed try) and every probe failed for the way there (at least UB_KOPIA_GONE_PROBES).
 # No limit on time or speed: one pack, one clean stretch of bytes or one answer begins the count anew, so a line that
-# drops for 2-3 minutes is survived. What can't be measured (no process found, docker silent, words of Kopia's that name
-# no unreachable storage, a storage that answers «denied») counts as moving. Not for a USB disk (target_gone_look).
+# drops for 2-3 minutes is survived. What can't be measured (no process found, docker silent, a probe that never got into
+# the container) counts as moving. Not for a USB disk (target_gone_look).
+# A storage that answers but refuses (denied, 404, an expired certificate) is there: no «not reached». But Kopia would read on
+# for ever there too - with no answer but that and nothing arriving for UB_KOPIA_REFUSED seconds the upload is ended, as a
+# failure of this source; the next one fails by itself at once.
+# And an upload that failed by itself (kopia_still_gone): a storage gone before it began makes Kopia end after ~30 s, too soon
+# for the count - asked right then and once more UB_KOPIA_GONE_AGAIN seconds later, so the later sources don't each fail alone.
 UB_KOPIA_GONE="${UB_KOPIA_GONE:-300}"                # nothing arrives and no probe answers for so long: the storage is gone
 UB_KOPIA_GONE_LOOK="${UB_KOPIA_GONE_LOOK:-20}"       # looked at every so many seconds
 UB_KOPIA_GONE_PROBES="${UB_KOPIA_GONE_PROBES:-3}"    # ... and at least so many probes failed, one after the other
 UB_KOPIA_GONE_BYTES="${UB_KOPIA_GONE_BYTES:-262144}" # bytes written between two looks that count as moving
-UB_KOPIA_PROBE="${UB_KOPIA_PROBE:-45}"               # seconds a probe may take
+UB_KOPIA_PROBE="${UB_KOPIA_PROBE:-45}"               # seconds a probe may take; each one after a failed one that much longer (a Kopia slow to open its repository)
+UB_KOPIA_REFUSED="${UB_KOPIA_REFUSED:-900}"          # nothing arrives and the storage only refuses for so long: this upload is ended
+UB_KOPIA_GONE_AGAIN="${UB_KOPIA_GONE_AGAIN:-60}"     # an upload failed and the storage is gone: asked once more after so long
 UB_KOPIA_PROBE_OK="${UB_KOPIA_PROBE_OK:-120}"        # after an answer the next probe waits so long (a source being read, nothing new)
 KG_AT=0; KG_AT_T=0; KG_LOOKED=0; KG_PID=""; KG_W=""; KG_LOG=""; KG_POS=0; KG_BAD=0; KG_NEXT=0; KG_PROBE=""; KG_FILE=""; KG_SILENT=0; KG_AWAY=""
 KG_MISSED=0                # probes of this upload that failed; KG_AGAIN: this is its second try, begun then (kopia_one)
 KG_AGAIN=0
+KG_NO=0; KG_REFUSED=0      # probes the storage answered with a refusal since anything arrived; 1: ended for that
 kopia_gone_begin() {
     kopia_gone_end
-    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_LOOKED="$SECONDS"; KG_PID=""; KG_W=""; KG_LOG=""; KG_POS=0; KG_BAD=0; KG_NEXT=0; KG_MISSED=0
+    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_LOOKED="$SECONDS"; KG_PID=""; KG_W=""; KG_LOG=""; KG_POS=0; KG_BAD=0; KG_NEXT=0; KG_MISSED=0; KG_NO=0; KG_REFUSED=0
     KG_FILE="${KOPIA_STATE:-$UB_STATE}/.kopia-probe.$$"
 }
-# the probe going on ended, its file gone, nothing said as silent any more
+# pid_tree <pid> - it and everything it started, the youngest first
+pid_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do pid_tree "$c"; done; printf '%s\n' "$1"; }
+# the probe going on ended with all it started (its docker exec, and the kopia inside the container: that one is no child of
+# ours), its file gone, nothing said as silent any more
 kopia_gone_end() {
     local p
     if [[ -n "$KG_PROBE" ]]; then
-        for p in $(pgrep -P "$KG_PROBE" 2>/dev/null); do kill -TERM "$p" 2>/dev/null; done
-        kill -TERM "$KG_PROBE" 2>/dev/null; wait "$KG_PROBE" 2>/dev/null
+        # shellcheck disable=SC2046  # a list of pids
+        kill -TERM $(pid_tree "$KG_PROBE") 2>/dev/null; wait "$KG_PROBE" 2>/dev/null
+        for p in $(pgrep -x kopia 2>/dev/null); do
+            [[ "$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null)" == *" blob list --prefix=kopia.repository "* ]] && kill -TERM "$p" 2>/dev/null
+        done
     fi
     [[ -n "$KG_FILE" ]] && rm -f "$KG_FILE" "$KG_FILE.new"
     KG_PROBE=""; KG_SILENT=0
 }
 # something arrived, or the storage answered: the count begins anew
 kopia_gone_alive() {
-    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_BAD=0
+    KG_AT="$SECONDS"; KG_AT_T="$(date +%s)"; KG_BAD=0; KG_NO=0
     (( KG_SILENT )) || return 0
     KG_SILENT=0; log "  $KOPIA_LABEL: the offsite storage answers again - the upload goes on"; kopia_silent_since 0; status_write
 }
 # kopia_gone_words <Kopia's words>  -> 0 when they say that the storage can't be reached (the network, the name, a server
-# or proxy down); never for a storage that answers (denied, too fast) nor for a docker or Kopia of ours that failed
+# or proxy down, any 50x and 52x: whoever stands before it can't get there); never for a storage that answers (denied, too
+# fast) nor for a docker or Kopia of ours that failed. A port is no answer (…:403)
+KG_RE_OURS='daemon|no such container|is not running|not connected|slow ?down'
 kopia_gone_words() {
-    local re_not='access ?denied|forbidden|(^|[^0-9])40[13]([^0-9]|$)|invalidaccesskey|signaturedoesnotmatch|slow ?down|daemon|no such container|is not running|not connected'
-    local re='dial tcp|connection refused|connection reset|broken pipe|no such host|i/o timeout|deadline exceeded|network is unreachable|no route to host|host is down|handshake timeout|server misbehaving|unexpected eof|: eof|input/output error|stale file handle|transport endpoint|bad gateway|service unavailable|gateway time-?out|(^|[^0-9])50[234]([^0-9]|$)'
-    local w="${1,,}"
-    [[ "$w" =~ $re_not ]] && return 1
+    local re_not='access ?denied|forbidden|(^|[^0-9])40[134]([^0-9]|$)|invalidaccesskey|signaturedoesnotmatch|certificate has expired|'"$KG_RE_OURS"
+    local re='dial tcp|connection refused|connection reset|broken pipe|no such host|i/o timeout|deadline exceeded|network is unreachable|no route to host|host is down|handshake timeout|server misbehaving|unexpected eof|: eof|input/output error|stale file handle|transport endpoint|bad gateway|service unavailable|gateway time-?out|internal server error|internalerror|web server is down|connection timed out|origin is unreachable|(^|[^0-9.])5[02][0-9]([^0-9a-z.]|$)'
+    local w="${1,,}" no_port
+    no_port="$(sed -E 's/([a-z0-9]|\]):[0-9]{1,5}/\1/g; s/transport endpoint is not connected//g' <<<"$w")"
+    [[ "$no_port" =~ $re_not ]] && return 1
     [[ "$w" =~ $re ]]
 }
 # kopia_probe - in the background: is the storage there? Kopia itself, through the same config - for every kind of storage. Its
-# answer into KG_FILE: ok | gone | unknown. An answer that doesn't come marks nothing for this run's other calls (kopia_silent)
+# answer into KG_FILE: ok | gone | refused (it answers, with anything else) | unknown (docker's or our own trouble). No answer
+# in time is the storage's silence only when docker gets into that container at that moment: a dockerd that hangs says nothing
+# about the storage. An answer that doesn't come marks nothing for this run's other calls (kopia_silent)
 kopia_probe() {
     (
         kopia_silent() { return 1; }; kopia_silent_mark() { :; }
-        UB_KOPIA_TIMEOUT="$UB_KOPIA_PROBE"; UB_DOCKER_LONG=0
+        UB_KOPIA_TIMEOUT=$(( UB_KOPIA_PROBE * (KG_BAD + 1) )); UB_DOCKER_LONG=0; t0="$SECONDS"
         out="$(kopia_x blob list --prefix=kopia.repository 2>&1)"; rc=$?
         if (( rc == 0 )); then a="ok"
-        elif (( rc == 124 || rc == 137 )); then a="gone"; out="no answer within $UB_KOPIA_PROBE s"
+        elif (( rc == 124 || rc == 137 )); then
+            a="unknown"
+            if (( SECONDS - t0 >= UB_KOPIA_TIMEOUT )); then
+                out="no answer within $UB_KOPIA_TIMEOUT s"
+                if timeout -k 2 10 docker exec -u 0 "$KOPIA_CONTAINER" sh -c : >/dev/null 2>&1; then a="gone"; else out+=", docker doesn't answer either"; fi
+            fi
         elif kopia_gone_words "$out"; then a="gone"
-        else a="unknown"; fi
+        elif [[ -z "$out" || "${out,,}" =~ $KG_RE_OURS ]]; then a="unknown"
+        else a="refused"; fi
         # -c300 in one word: tail of coreutils 9.12 (Unraid 7.4.0) takes «-c 300» on a pipe for a file name
         [[ "$a" == "ok" ]] || log_file "  Kopia asked whether the storage is there: $a - $(printf '%s' "$out" | tr -s '\n\t' '  ' | tail -c300)"
         printf '%s\n' "$a" >"$KG_FILE.new" && mv -f "$KG_FILE.new" "$KG_FILE"
@@ -3026,7 +3066,8 @@ kopia_gone_look() {
     if [[ -n "$KG_PROBE" ]] && ! kill -0 "$KG_PROBE" 2>/dev/null; then
         wait "$KG_PROBE" 2>/dev/null; KG_PROBE=""
         a="$(cat "$KG_FILE" 2>/dev/null)"; rm -f "$KG_FILE"
-        [[ "$a" == "gone" ]] || { a="ok"; KG_NEXT=$(( SECONDS + UB_KOPIA_PROBE_OK )); }
+        [[ "$a" == "gone" ]] || KG_NEXT=$(( SECONDS + UB_KOPIA_PROBE_OK ))
+        [[ "$a" == "gone" || "$a" == "refused" ]] || a="ok"
     fi
     if kopia_gone_moves "$1" || [[ "$a" == "ok" ]]; then kopia_gone_alive; return 1; fi
     if [[ "$a" == "gone" ]]; then
@@ -3037,9 +3078,47 @@ kopia_gone_look() {
             log "  $KOPIA_LABEL: the offsite storage does not answer since $(date -d "@$KG_AT_T" '+%H:%M') - waiting whether it comes back"
         fi
         (( KG_BAD >= UB_KOPIA_GONE_PROBES && SECONDS - KG_AT >= UB_KOPIA_GONE )) && return 0
+    elif [[ "$a" == "refused" ]]; then
+        KG_BAD=0; KG_NO=$((KG_NO+1))
+        (( KG_SILENT )) && { KG_SILENT=0; log "  $KOPIA_LABEL: the offsite storage answers again, but refuses (see $LOG_FILE)"; kopia_silent_since 0; status_write; }
+        (( KG_NO >= UB_KOPIA_GONE_PROBES && SECONDS - KG_AT >= UB_KOPIA_REFUSED )) && { KG_REFUSED=1; return 0; }
     fi
     [[ -z "$KG_PROBE" ]] && (( SECONDS >= KG_NEXT )) && kopia_probe
     return 1
+}
+
+# kopia_probe_now - one probe, waited for (an array stop ends it as ever): KG_SAID ok | gone | refused | unknown
+KG_SAID=""
+kopia_probe_now() {
+    kopia_probe
+    while kill -0 "$KG_PROBE" 2>/dev/null; do
+        declare -F array_stop_check >/dev/null && array_stop_check "asking whether the offsite storage is there"
+        sleep 0.5 9>&-
+    done
+    wait "$KG_PROBE" 2>/dev/null; KG_PROBE=""
+    KG_SAID="$(cat "$KG_FILE" 2>/dev/null)"; rm -f "$KG_FILE"
+}
+# kopia_still_gone <the log's size before the upload>  - an upload ended by itself, badly: 0 when the storage can't be reached,
+# now and UB_KOPIA_GONE_AGAIN seconds later. Back by then, or there although Kopia's last words say it was not: KG_MISSED - the
+# upload is worth another try (kopia_one). Any other reason: this source's own failure
+kopia_still_gone() {
+    local t words
+    words="$(tail -c "+$(( $1 + 1 ))" "$LOG_FILE" 2>/dev/null | grep -avE '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' | tail -n 5)"
+    kopia_probe_now
+    if [[ "$KG_SAID" != "gone" ]]; then
+        [[ "$KG_SAID" == "ok" ]] && kopia_gone_words "$words" && KG_MISSED=$((KG_MISSED+1))
+        return 1
+    fi
+    KG_BAD=1; KG_MISSED=$((KG_MISSED+1)); KG_SILENT="$KG_AT_T"; kopia_silent_since "$KG_AT_T"; status_write
+    log "  $KOPIA_LABEL: the offsite storage does not answer - asked once more in $UB_KOPIA_GONE_AGAIN s"
+    t="$SECONDS"
+    while (( SECONDS - t < UB_KOPIA_GONE_AGAIN )); do
+        declare -F array_stop_check >/dev/null && array_stop_check "waiting for the offsite storage"
+        sleep 1 9>&-
+    done
+    kopia_probe_now
+    KG_SILENT=0; kopia_silent_since 0
+    [[ "$KG_SAID" == "gone" ]]
 }
 
 # Host path under which Kopia reads a share - always <mount_root>/<share>,

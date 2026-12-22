@@ -2460,6 +2460,8 @@
   "notify.data_part_missing": "Die Einstellungen des Backups liegen auf dem Dataset {part}, das gesperrt oder nicht eingehängt ist. Nichts wurde gesichert. Häng es ein, dann geht es beim nächsten Backup von selbst weiter.",
   "notify.kopia_writes.subject": "Der Speicher ausser Haus nimmt nichts mehr an",
   "notify.kopia_writes": "Seit {since} nimmt der Speicher ausser Haus ({storage}) nichts an. 1. Statusseite des Anbieters prüfen. 2. Schreibrecht des Schlüssels prüfen. 3. Kopia ({name}) neu starten.",
+  "notify.kopia_server_silent.subject": "Kopias Server antwortet nicht mehr",
+  "notify.kopia_server_silent": "Kopias Server ({name}) hat seit {since} nichts mehr protokolliert, seine stündliche Wartung läuft also nicht. Die Uploads des Backups gehen durch. Hilft: den Container {name} neu starten.",
   "held.callout": "Die Kopie ausser Haus ist plötzlich leer ({before} Snapshots am {when}, jetzt {now}). Seit {since} geht nichts ausser Haus. Warst du es nicht: Lösche nichts – Object Lock hält die Daten womöglich noch.",
   "held.guide": "So holst du sie zurück",
   "held.accept": "Das Repository ist neu…",

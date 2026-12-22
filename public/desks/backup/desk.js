@@ -836,6 +836,10 @@ function notices() {
     b.disabled = !canAct() || live() || restoring();
     callout(T('writes.callout', { since: fmt.date(stuck.since), storage: stuck.storage || '–' }), true, b);
   }
+  // engine 2.99.9: the uploads go through, but Kopia's server itself hangs - in the words of its notification
+  if (state.kopia_writes && state.kopia_writes.silent > 0) {
+    callout(T('notify.kopia_server_silent', { since: fmt.date(state.kopia_writes.silent), name: (state.settings && state.settings.kopia_container) || 'kopia' }), true);
+  }
   // engine 2.62 (nc_datadir_readable): Nextcloud's data folder readable by others, still so now (agent backupNcOpen()) -
   // one click closes it after a dialog that shows what changes (2026-10-19: instead of a command to type)
   ncOpen().forEach((o) => {

@@ -2481,6 +2481,8 @@
   "notify.data_part_missing": "Les réglages de la sauvegarde se trouvent sur le dataset {part}, qui est verrouillé ou n'est pas monté. Rien n'a été sauvegardé. Monte-le, et la prochaine sauvegarde reprend d'elle-même.",
   "notify.kopia_writes.subject": "Le stockage hors site n'accepte plus rien",
   "notify.kopia_writes": "Depuis le {since}, le stockage hors site ({storage}) n'accepte rien. 1. Vérifie la page d'état du fournisseur. 2. Vérifie que la clé peut encore écrire. 3. Redémarre Kopia ({name}).",
+  "notify.kopia_server_silent.subject": "Le serveur de Kopia ne dit plus rien",
+  "notify.kopia_server_silent": "Le serveur de Kopia ({name}) n'a plus rien journalisé depuis {since}, sa maintenance horaire ne tourne donc pas. Les envois de la sauvegarde passent. Ce qui aide : redémarrer le conteneur {name}.",
   "held.callout": "La copie hors site est soudain vide ({before} snapshots le {when}, maintenant {now}). Depuis le {since}, rien ne part hors site. Si ce n'était pas toi : ne supprime rien – Object Lock garde peut-être encore les données.",
   "held.guide": "Comment les récupérer",
   "held.accept": "Le dépôt est nouveau…",

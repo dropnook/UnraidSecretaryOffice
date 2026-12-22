@@ -1499,20 +1499,52 @@ function rspPeekDisks(string $dir, string $sub, string $inside, string $xml): ar
 function rspPeekDir(string $dir, array $bare = []): array
 {
     $out = [];
-    foreach (array_merge([''], array_map('basename', glob("$dir/*", GLOB_ONLYDIR) ?: [])) as $sub) {
+    foreach (array_merge([''], rspPlainList($dir, '', '*', true, 2000)) as $sub) {
         $inside = ($sub === '' ? '' : "$sub/") . RSP_INSIDE;
         $m = rspPlainFile($dir, "$inside/manifest.json") && (int) @filesize("$dir/$inside/manifest.json") < (1 << 22)
             ? json_decode((string) @file_get_contents("$dir/$inside/manifest.json", false, null, 0, 1 << 22), true) : null;
         if (is_array($m) && in_array($m['kind'] ?? '', ['app', 'vm'], true)) {
-            $out[$sub] = ['kind' => $m['kind'], 'name' => rsStr($m['name'] ?? '') ?: ($sub === '' ? basename($dir) : $sub),
-                'dirs' => array_values(array_filter((array) ($m['dirs'] ?? []), fn ($d) => is_string($d) && preg_match('#^[^/]+/[^/]+$#D', $d))),
+            $out[$sub] = ['kind' => $m['kind'], 'name' => rspShort(rsStr($m['name'] ?? '')) ?: ($sub === '' ? basename($dir) : $sub),
+                'dirs' => array_slice(array_values(array_filter((array) ($m['dirs'] ?? []), fn ($d) => is_string($d) && strlen($d) <= 512 && preg_match('#^[^/]+/[^/]+$#D', $d))), 0, 64),
                 'needs' => rspNeeds("$dir/$inside", $dir)]
                 + ($m['kind'] === 'vm' ? ['disks' => rspPeekDisks($dir, $sub, $inside, rsStr($m['xml'] ?? ''))]
-                    : ['bare' => array_values(array_filter($bare, fn ($b) => $b !== '' && (!empty($m['nextcloud'])
-                        || str_contains((string) json_encode($m['containers'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $b))))]);
+                    : ['bare' => array_values(array_filter($bare, fn ($b) => $b !== '' && (!empty($m['nextcloud']) || rspNamesDatabase($m, $b))))]);
         }
     }
     return $out;
+}
+
+/**
+ * Does an app's package name the database whose folder is $db? Its containers' settings, as Docker had them: a variable whose
+ * value is it or has it as a host (DB_HOST=db, mysql://user@db:3306/x), a link or the network of a container of that name, or
+ * its folder bound (/mnt/<x>/<share>/<db>). Never a part of another word or path: «db» and «data» stand in every app's settings.
+ */
+function rspNamesDatabase(array $m, string $db): bool
+{
+    $q = preg_quote($db, '#');
+    foreach (array_filter((array) ($m['containers'] ?? []), 'is_array') as $c) {
+        $i = is_array($c['inspect'] ?? null) ? $c['inspect'] : [];
+        foreach (array_filter((array) ($i['Config']['Env'] ?? []), 'is_string') as $e) {
+            $v = (string) (explode('=', $e, 2)[1] ?? '');
+            if ($v !== '' && $v[0] !== '/' && preg_match('#(?:^|@|//|[,;\s])' . $q . '(?::\d+)?(?:$|[/,;\s?])#', $v)) {
+                return true;
+            }
+        }
+        foreach (array_filter((array) ($i['HostConfig']['Links'] ?? []), 'is_string') as $l) {
+            if (basename(explode(':', $l, 2)[0]) === $db) {
+                return true;
+            }
+        }
+        if (rsStr($i['HostConfig']['NetworkMode'] ?? '') === "container:$db") {
+            return true;
+        }
+        foreach (array_filter((array) ($i['Mounts'] ?? []), 'is_array') as $b) {
+            if (preg_match("#^/mnt/[^/]+/[^/]+/$q(?:/|$)#D", rsStr($b['Source'] ?? ''))) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /**
@@ -1526,7 +1558,7 @@ function rspBareDir(string $dir): array
     if (rspPlainFile($dir, RSP_INSIDE . '/manifest.json')) {
         return [];                 // an app's own copy with its package: what lies below is that app's
     }
-    foreach (array_merge([''], array_map('basename', glob("$dir/*", GLOB_ONLYDIR) ?: [])) as $sub) {
+    foreach (array_merge([''], rspPlainList($dir, '', '*', true, 2000)) as $sub) {
         $pre = $sub === '' ? '' : "$sub/";
         if (count($out) < 64 && !rspPlainFile($dir, $pre . RSP_INSIDE . '/manifest.json')
             && array_filter(['ibdata1', 'aria_log_control', 'mysql.ibd', 'PG_VERSION'], fn ($f) => rspPlainFile($dir, $pre . $f))) {
@@ -1546,15 +1578,16 @@ function rspPlacePackages(string $dir): array
 {
     $out = [];
     foreach ([BACKUP_DESK_DIR, 'unraid-backup'] as $sub) {
-        foreach (array_slice(glob("$dir/$sub/{apps,vms}/*/manifest.json", GLOB_BRACE) ?: [], 0, 400 - count($out)) as $f) {
-            $path = substr(dirname($f), strlen($dir) + 1);
+        $paths = array_merge(...array_map(fn ($k) => array_map(fn ($n) => "$sub/$k/$n", rspPlainList($dir, "$sub/$k", '*', true, 400)), ['apps', 'vms']));
+        foreach (array_slice($paths, 0, 400 - count($out)) as $path) {
+            $f = "$dir/$path/manifest.json";
             $m = rspPlainFile($dir, "$path/manifest.json") && (int) @filesize($f) < (1 << 22) ? json_decode((string) @file_get_contents($f, false, null, 0, 1 << 22), true) : null;
             if (!is_array($m) || !in_array($m['kind'] ?? '', ['app', 'vm'], true)) {
                 continue;
             }
-            $plain = fn (string $glob): int => count(array_filter(glob("$dir/$path/$glob") ?: [], fn ($x) => rspPlainFile($dir, substr($x, strlen($dir) + 1))));
-            $out[] = ['kind' => $m['kind'], 'name' => rsStr($m['name'] ?? '') ?: basename($path),
-                'dirs' => rspPackageFolders($m), 'path' => $path, 'dumps' => $plain('db/*'), 'template' => $plain('my-*.xml') + $plain('compose/*.y*ml') > 0];
+            $out[] = ['kind' => $m['kind'], 'name' => rspShort(rsStr($m['name'] ?? '')) ?: basename($path),
+                'dirs' => rspPackageFolders($m), 'path' => $path, 'dumps' => count(rspPlainList($dir, "$path/db", '*', false, 1000)),
+                'template' => rspPlainList($dir, $path, 'my-*.xml', false, 1) || rspPlainList($dir, "$path/compose", '*.y*ml', false, 1)];
         }
     }
     return $out;
@@ -1572,7 +1605,7 @@ function rspPackageFolders(array $m): array
             $dirs[] = preg_match('#^/mnt/[^/]+/(.+)$#D', rsStr($b['Source'] ?? ''), $x) ? $x[1] : '';
         }
     }
-    return array_values(array_unique(array_filter(array_map(fn ($d) => preg_match('#^([^/]+/[^/]+)(?:/|$)#', $d, $x) ? $x[1] : '', $dirs))));
+    return array_slice(array_values(array_unique(array_filter(array_map(fn ($d) => preg_match('#^([^/]+/[^/]+)(?:/|$)#', $d, $x) && strlen($x[1]) <= 512 ? $x[1] : '', $dirs)))), 0, 64);
 }
 
 /**
@@ -1589,6 +1622,47 @@ function rspBarePackage(array $packages, string $unit, string $folder): ?array
         }
     }
     return null;
+}
+
+/** A name out of a partner's file, for the cache and the page: at most 128 characters */
+function rspShort(string $name): string
+{
+    return mb_substr($name, 0, 128);
+}
+
+/**
+ * The names in the folder $rel ('' = itself) of a mounted copy that fit $pattern: real folders ($dirs) or regular files, sorted,
+ * at most $cap. No link followed, neither on the way nor in it (each part lstat'ed before anything is listed): one in a partner's
+ * copy could lead to a sleeping disk here, or to a network mount that never answers.
+ *
+ * @return list<string>
+ */
+function rspPlainList(string $base, string $rel, string $pattern, bool $dirs, int $cap): array
+{
+    $cur = rtrim($base, '/');
+    foreach (array_filter(explode('/', $rel), fn ($p) => $p !== '') as $p) {
+        $cur .= "/$p";
+        $st = $p === '.' || $p === '..' ? false : @lstat($cur);
+        if ($st === false || ($st['mode'] & 0170000) !== 0040000) {
+            return [];
+        }
+    }
+    $h = @opendir($cur);
+    $out = [];
+    for ($i = 0; $h && $i < 20000 && count($out) < $cap && ($n = readdir($h)) !== false; $i++) {
+        if ($n[0] === '.' || !fnmatch($pattern, $n)) {
+            continue;
+        }
+        $st = @lstat("$cur/$n");
+        if ($st !== false && ($st['mode'] & 0170000) === ($dirs ? 0040000 : 0100000)) {
+            $out[] = $n;
+        }
+    }
+    if ($h) {
+        closedir($h);
+    }
+    sort($out, SORT_STRING);
+    return $out;
 }
 
 /** $rel inside $base is a regular file, and no part of the way to it is a link (each part lstat'ed) */
@@ -1620,11 +1694,14 @@ function rspNeeds(string $inside, ?string $base = null): array
     $needs = [];
     // read only what is a regular file reached without a link from $base (the mounted copy: rspPlainFile())
     $plain = fn (string $f): bool => $base === null || (str_starts_with($f, rtrim($base, '/') . '/') && rspPlainFile($base, substr($f, strlen(rtrim($base, '/')) + 1)));
-    foreach (array_filter(array_merge(glob("$inside/compose/*.y*ml") ?: [], glob("$inside/compose/.env") ?: []), $plain) as $f) {
+    $in = $base === null ? null : ltrim(substr($inside, strlen(rtrim($base, '/'))), '/');
+    $list = fn (string $sub, string $pattern): array => $in === null ? (glob("$inside/$sub$pattern") ?: [])
+        : array_map(fn ($n) => "$inside/$sub$n", rspPlainList($base, "$in/$sub", $pattern, false, 64));
+    foreach (array_filter(array_merge($list('compose/', '*.y*ml'), ["$inside/compose/.env"]), $in === null ? 'is_file' : $plain) as $f) {
         [, , $miss] = rspFitCompose((string) @file_get_contents($f, false, null, 0, 1 << 20), fn () => true, fn () => false, fn () => true);
         array_push($needs, ...rspSharesMissing($miss));
     }
-    foreach (array_filter(glob("$inside/my-*.xml") ?: [], $plain) as $f) {
+    foreach (array_filter($list('', 'my-*.xml'), $plain) as $f) {
         preg_match_all('#>/mnt/(?:user|[A-Za-z0-9_.-]+)/([A-Za-z0-9_.@ -]+?)(?:/|<)#', (string) @file_get_contents($f, false, null, 0, 1 << 20), $m);
         array_push($needs, ...$m[1]);
     }

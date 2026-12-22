@@ -2874,6 +2874,8 @@ pkg_inside_app() {
             for dir in "${PKG_INSIDE_ASLEEP[@]}"; do [[ "$dir" == */"$why" ]] && PKG_INSIDE_AT+=( "$dir" ); done
         done < <(jq -r '.inside[]? | strings' "$UB_DUMPS/apps/$f/manifest.json" 2>/dev/null)
     fi
+    # ... a package from before 2.99.9 says nothing of it: then this one doesn't either (none named would read as «no folder has it»)
+    if (( ${#PKG_INSIDE_ASLEEP[@]} )) && ! jq -e 'has("inside")' "$UB_DUMPS/apps/$f/manifest.json" >/dev/null 2>&1; then return 0; fi
     if jq --argjson at "$(printf '%s\n' "${PKG_INSIDE_AT[@]}" | sed -E 's#^/mnt/[^/]+/##' | jq -R 'select(length > 0)' | jq -sc 'unique')" '. + {inside: $at}' \
             "$src/manifest.json" >"$src/.manifest.new" 2>>"$LOG_FILE"; then mv -f "$src/.manifest.new" "$src/manifest.json"
     else rm -f "$src/.manifest.new"; fi
@@ -3702,7 +3704,7 @@ kopia_stop_mine() {
 # pv and the ssh client; the partner's door sees the stream end, and its zfs recv -s keeps what came as a resume token
 # (the next run continues with zfs send -t). Every subshell and every process below them, children first found, all
 # signalled at once.
-partner_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do partner_tree "$c"; done; printf '%s\n' "$1"; }
+partner_tree() { pid_tree "$1"; }
 partner_stop() {
     (( ${#SL_PID[@]} )) || return 0
     local pids k t left
@@ -5441,7 +5443,7 @@ kopia_partial() {
     [[ "$said" == "Created partial "* ]]
 }
 kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --tags k:v ...>]
-    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 full=0 away=0 at why say cap i
+    local name="$1" cp="$2" t0 rc secs stalled=0 gone=0 full=0 away=0 refused=0 at why say cap i
     local -a tags=( "${@:3}" )
     KOPIA_LAST_OK=0
     t0="$(date +%s)"; (( KG_AGAIN )) && t0="$KG_AGAIN"
@@ -5502,8 +5504,10 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
         if ! { [[ "$KOPIA_TGT" != "main" ]] && target_usb "$KOPIA_TGT"; } && kopia_gone_look "$cp"; then
             # Kopia may have ended by itself during the look: then its upload is taken as it ended
             if ! kill -0 "$KOPIA_PID" 2>/dev/null; then wait "$KOPIA_PID"; rc=$?; break; fi
-            away=1
-            log "  Nothing arrived offsite for $(dur_h $(( SECONDS - KG_AT ))) and Kopia did not reach the storage $KG_BAD times in a row - the upload is ended"
+            if (( KG_REFUSED )); then
+                refused=1
+                log "  Nothing arrived offsite for $(dur_h $(( SECONDS - KG_AT ))) and the storage answered Kopia only with refusals - the upload is ended"
+            else away=1; log "  Nothing arrived offsite for $(dur_h $(( SECONDS - KG_AT ))) and Kopia did not reach the storage $KG_BAD times in a row - the upload is ended"; fi
             KS_PID="$KG_PID"; kopia_stall_end "$KOPIA_PID"
             wait "$KOPIA_PID" 2>/dev/null; rc=125
             break
@@ -5532,6 +5536,7 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     KOPIA_PID=""; KOPIA_CP=""
     kopia_gone_end
     why="exit code $rc"
+    (( refused )) && why="the offsite storage answers, but refuses: Kopia's words are in $LOG_FILE"
     (( rc == 0 )) && for (( i = 0; i < 100; i++ )); do kill -0 "$cap" 2>/dev/null || break; sleep 0.05; done       # the filter writes its last line
     if (( rc == 0 )) && kopia_partial "${at:-0}"; then       # 2.87.6: never «ok, offsite» for a half one
         rc=1; why="the upload broke off - only a part of it is offsite, the next run goes on from there"
@@ -5544,9 +5549,11 @@ kopia_one() { # kopia_one <name> <container path> [<snapshot create's tags: --ta
     # 2.99.9: Kopia ended it by itself and the storage did not answer meanwhile (seen: after ~50 s of 10 tries it gives a file up,
     # and the whole upload ends with 1 even with the storage back). Still gone: said as the cause, as if ended here. Back:
     # once more - Kopia takes what is there and reads only the files it gave up -, so an outage of minutes costs nothing
-    if (( rc != 0 && ! stalled && ! gone && ! full && ! away )); then
+    if (( rc != 0 && ! stalled && ! gone && ! full && ! away && ! refused )); then
         if (( KG_BAD >= UB_KOPIA_GONE_PROBES )); then
             away=1; log "  Kopia gave the upload up ($why) - it did not reach the storage $KG_BAD times in a row"
+        elif ! { [[ "$KOPIA_TGT" != "main" ]] && target_usb "$KOPIA_TGT"; } && kopia_still_gone "${at:-0}"; then
+            away=1; log "  Kopia ended the upload ($why), and the storage can't be reached"
         elif (( KG_MISSED && ! KG_AGAIN )); then
             log "  The upload of '$name' ended with $why, the storage had not answered for a while - once more, from what is there"
             KG_AGAIN="$t0"; kopia_one "$@"; KG_AGAIN=0

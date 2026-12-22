@@ -2481,6 +2481,8 @@
   "notify.data_part_missing": "Los ajustes de la copia están en el dataset {part}, que está bloqueado o no está montado. No se copió nada. Móntalo, y la próxima copia sigue sola.",
   "notify.kopia_writes.subject": "El almacenamiento fuera de casa no acepta nada",
   "notify.kopia_writes": "Desde el {since} el almacenamiento fuera de casa ({storage}) no acepta nada. 1. Mira la página de estado del proveedor. 2. Comprueba que la clave aún puede escribir. 3. Reinicia Kopia ({name}).",
+  "notify.kopia_server_silent.subject": "El servidor de Kopia ha enmudecido",
+  "notify.kopia_server_silent": "El servidor de Kopia ({name}) no registra nada desde {since}, así que su mantenimiento horario no funciona. Las subidas de la copia sí pasan. Ayuda: reiniciar el contenedor {name}.",
   "held.callout": "La copia fuera de casa está de repente vacía ({before} instantáneas el {when}, ahora {now}). Desde el {since} nada sale fuera de casa. Si no fuiste tú: no borres nada – Object Lock quizá aún guarda los datos.",
   "held.guide": "Cómo recuperarlos",
   "held.accept": "El repositorio es nuevo…",

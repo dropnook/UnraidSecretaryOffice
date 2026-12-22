@@ -9786,6 +9786,44 @@ SH);
     same('kopia watch 2.99.9: … a run\'s own stall after it is told all the same, kept at the next look', ['stuck', 'run', 'stuck'],
         [$file()['state'] ?? null, $file()['by'] ?? null, $watch()['state'] ?? null]);
 
+    // the code review: an `uploaded` in the future (a clock put right since) rules nothing out
+    $byRun = ['v' => 1, 'time' => $now - 3600, 'state' => 'stuck', 'why' => 'stalled', 'since' => $now - 3600, 'by' => 'run', 'told' => true, 'storage' => '', 'last_write' => null, 'uploaded' => $now + 80000];
+    file_put_contents("$data/state/kopia-watch.json", json_encode($byRun));
+    $j = $watch();
+    same('kopia watch 2.99.9 (review 4): an upload noted in the future counts as none - a real stall stays', ['stuck', $now - 3600, false], [$j['state'] ?? null, $j['since'] ?? null, isset($j['uploaded'])], json_encode($j));
+    // the server hangs for good while each night's own uploads go through: no storage that takes nothing - its silence, once
+    @unlink("$data/state/kopia-watch.json");
+    $day = 86400;
+    $log('kopia-20261021-120000-190-server-start.0.log', [...$cycle($now - 3 * $day - 3600, true), ...$cycle($now - 3 * $day, false)]);
+    @unlink("$fake/log/content-logs/kopia-20261021-100000-180-server-start.0.log");
+    $was = glob("$fake/log/content-logs/*") ?: [];
+    foreach ($was as $f) {
+        if (!str_contains($f, '120000-190')) {
+            rename($f, "$fake/log/" . basename($f));
+        }
+    }
+    $upload($now - 5 * 3600);
+    $told = count($notes());
+    $j = $watch();
+    $first = array_slice($notes(), $told);
+    $again = $watch();
+    same('kopia watch 2.99.9 (review 3): the server silent for days, the nightly uploads fine - «ok», its silence kept and told once as what it is',
+        ['ok', 'uploaded', $now - 3 * $day + 1, 1, true, true, 1], [$j['state'] ?? null, $j['why'] ?? null, $j['silent']['since'] ?? null, count($first), str_contains($first[0] ?? '', 'has gone silent') || str_contains($first[0] ?? '', 'is silent'),
+         $again['silent']['told'] ?? null, count($notes()) - $told], json_encode([$j, $first]));
+    same('kopia watch 2.99.9 (review 3): the page reads since when; a storage that takes nothing has no such word', [$now - 3 * $day + 1, null],
+        [backupKopiaWrites(['kopia' => ['enabled' => ['yes']]], "$data/state/kopia-watch.json")['silent'] ?? null, (function () use ($data, $byRun) {
+            file_put_contents("$data/state/x.json", json_encode($byRun));
+            return backupKopiaWrites(['kopia' => ['enabled' => ['yes']]], "$data/state/x.json")['silent'] ?? null; })()]);
+    $log('kopia-20261021-120000-190-server-start.0.log', [...$cycle($now - 5 * 3600, true), ...$cycle($now - 4 * 3600, false)]);
+    $upload($now - 3600);
+    same('kopia watch 2.99.9 (review 3): … quiet for hours only - nothing said', false, isset($watch()['silent']));
+    foreach ($was as $f) {
+        if (!str_contains($f, '120000-190')) {
+            rename("$fake/log/" . basename($f), $f);
+        }
+    }
+    @unlink("$data/state/x.json");
+
     // a server that never wrote its maintenance (not the owner, or none due): days of quiet mean nothing
     @unlink("$data/state/kopia-watch.json");
     array_map('unlink', glob("$fake/log/content-logs/*") ?: []);
@@ -13600,6 +13638,7 @@ case "\$1" in
     fi
     [[ "\$c" == kopia ]] || exit 1
     case "\$1" in
+      sh) [[ "\$2 \$3" == "-c :" ]] || exit 1; [[ -e "\$FAKE/docker.hang" ]] && exec sleep 48; exit 0 ;;
       cat) [[ "\$2" == /proc/self/mountinfo ]] || exit 1
            while read -r s t f o r; do [[ "\$t" == "\$FAKE_ROOT"/* ]] && echo "36 25 0:50 / /uso\${t#"\$FAKE_ROOT"} ro,relatime - \$f \$s ro"; done <"\$FAKE/mounts"; exit 0 ;;
       kopia)
@@ -13609,12 +13648,17 @@ case "\$1" in
           "policy list") echo '[]'; flip policy ;;
           "snapshot list") cat "\$FAKE/snaplist.json" 2>/dev/null || echo '[]' ;;
           # 2.99.9: is the storage there? \$FAKE/kopia.gone: Kopia's words when it isn't
-          "blob list") [[ -s "\$FAKE/kopia.gone" ]] && { cat "\$FAKE/kopia.gone" >&2; exit 1; }; echo "kopia.repository 1075" ;;
+          # \$FAKE/kopia.heal <n>: back at the n-th question; \$FAKE/kopia.mute: no answer at all
+          "blob list") [[ -e "\$FAKE/kopia.mute" ]] && exec sleep 47
+            if [[ -e "\$FAKE/kopia.heal" ]]; then h="\$(cat "\$FAKE/kopia.heal")"
+              if (( h <= 1 )); then rm -f "\$FAKE"/kopia.{heal,gone,dead}; else echo \$(( h - 1 )) >"\$FAKE/kopia.heal"; fi; fi
+            [[ -s "\$FAKE/kopia.gone" ]] && { cat "\$FAKE/kopia.gone" >&2; exit 1; }; echo "kopia.repository 1075" ;;
           "snapshot create")
             cp="\$3"; n=\$(( \$(cat "\$FAKE/kopia.n" 2>/dev/null || echo 0) + 1 )); echo "\$n" >"\$FAKE/kopia.n"
             ev "kopia start \$cp"
             echo "\$\$ kopia --no-progress snapshot create \$cp --description x" >"\$FAKE/kopia.top"
             flip "kopia:\$n"
+            [[ -s "\$FAKE/kopia.dead" ]] && { cat "\$FAKE/kopia.dead" >&2; [[ -e "\$FAKE/kopia.dead1" ]] && rm -f "\$FAKE"/kopia.dead*; rm -f "\$FAKE/kopia.top"; exit 1; }
             # an upload: a moment - or, once the array is being stopped, until SIGINT (Kopia saves a checkpoint and ends)
             exec perl -e '\$cp = shift; \$f = shift; \$long = shift;
               sub ev { my \$t = qx(date +%s); chomp \$t; open(my \$h, ">>", "\$f/events"); print \$h "\$t \$_[0]\\n"; close(\$h); }
@@ -13871,7 +13915,7 @@ SH);
     $awayRun = function (string $away, string $said, string $before = '') use ($night, $run, $fake, &$knobs, $data): array {
         $night();
         @unlink("$data/state/kopia-reach.json");
-        file_put_contents("$fake/kopia.away", $away);
+        $away === '' ? @unlink("$fake/kopia.away") : file_put_contents("$fake/kopia.away", $away);
         $said === '' ? @unlink("$fake/kopia.gone") : file_put_contents("$fake/kopia.gone", "$said\n");
         foreach ($knobs as $kv) {
             putenv($kv);
@@ -13928,6 +13972,56 @@ SH);
         same("away 2.99.9: Kopia gives the upload up by itself, the storage $how", [$wantCode, $wantOk, $wantItems, 0, $wantStarts],
             [$code, $oks($s), array_column($awayItems($s), 'code'), $s['errors'] ?? null, count(preg_grep('/^kopia start /', $names()))], $out . $log());
     }
+    // the code review of 2.99.9: the storage gone before an upload begins (Kopia ends by itself, too soon for the count)
+    $dead = function (array $files, string $away = '', array $more = []) use (&$knobs, $awayRun, $fake): array {
+        foreach ($files as $f => $text) {
+            file_put_contents("$fake/$f", "$text\n");
+        }
+        $was = $knobs;
+        $knobs = [...array_diff($knobs, ['UB_KOPIA_GONE=20']), 'UB_KOPIA_GONE=4', 'UB_KOPIA_GONE_AGAIN=1', ...$more];
+        $r = $awayRun($away, $files['kopia.gone'] ?? '');
+        $knobs = $was;
+        foreach (['kopia.dead', 'kopia.dead1', 'kopia.heal', 'kopia.mute', 'docker.hang'] as $f) {
+            @unlink("$fake/$f");
+        }
+        return $r;
+    };
+    $starts = fn () => count(preg_grep('/^kopia start /', $names()));
+    [$code, , $out] = $dead(['kopia.dead' => $gone, 'kopia.gone' => $gone]);
+    $s = $status();
+    same('gone 2.99.9 (review 1): gone before the upload begins - asked twice, then the cause named, the later ones skipped, kept as unreachable, no error of this server',
+        [0, 'warnings', 0, ['kopia_away'], [false, false, false], 1, true], [$code, $s['result'] ?? null, $s['errors'] ?? null, array_column($awayItems($s), 'code'), $oks($s), $starts(), is_file("$data/state/kopia-reach.json")], $out . $log());
+    foreach (['back when asked again' => 2, 'back at once' => 1] as $how => $heal) {
+        [$code, , $out] = $dead(['kopia.dead' => $gone, 'kopia.gone' => $gone, 'kopia.heal' => (string) $heal]);
+        $s = $status();
+        same("gone 2.99.9 (review 1): … $how - once more, everything offsite", [0, [true, true, true], [], 4, 0], [$code, $oks($s), $awayItems($s), $starts(), $s['errors'] ?? null], $out . $log());
+    }
+    [, , $out] = $dead(['kopia.dead' => 'ERROR unable to read source: permission denied by policy', 'kopia.dead1' => '1']);
+    $s = $status();
+    same('gone 2.99.9 (review 1): a source that fails for another reason, the storage there - its own failure, the others upload', [[false, true, true], [], 1, 3],
+        [$oks($s), $awayItems($s), $s['errors'] ?? null, $starts()], $out . $log());
+    // no answer in time: the storage's silence only while docker itself gets into the container
+    [, , $out] = $dead(['kopia.mute' => '1'], '0 0 1 0', ['UB_KOPIA_PROBE=1']);
+    $s = $status();
+    same('gone 2.99.9 (review 2): no answer to the probes, docker well - the storage is gone', [['kopia_away'], 1], [array_column($awayItems($s), 'code'), $starts()], $out . $log());
+    [, , $out] = $dead(['kopia.mute' => '1', 'docker.hang' => '1'], '14 0 1 0', ['UB_KOPIA_PROBE=1', 'UB_KOPIA_GONE_PROBES=1']);
+    $s = $status();
+    same('gone 2.99.9 (review 2): docker hangs - nothing said about the storage, the upload not ended', [[true, true, true], []], [$oks($s), $awayItems($s)], $out . $log());
+    $left = fn () => trim((string) shell_exec("pgrep -fx 'sleep 47'"));
+    [, , $out] = $dead(['kopia.mute' => '1'], '3 0 1 0', ['UB_KOPIA_PROBE=40']);
+    same('gone 2.99.9 (review 9): the upload over in the middle of a probe - nothing of the probe left running', ['', [true, true, true]], [$left(), $oks($status())], $out . $log());
+    // it answers, but only refuses: not «gone», and no upload that never ends either
+    [, $secs, $out] = $dead(['kopia.gone' => 'ERROR error listing blobs: 404 Not Found'], '0 0 1 0', ['UB_KOPIA_REFUSED=5']);
+    $s = $status();
+    same('gone 2.99.9 (review 5): only refusals (404) and nothing arriving - ended as this source\'s failure, never «not reached»', [[false, false, false], [], 3, false, true],
+        [$oks($s), $awayItems($s), $s['errors'] ?? null, is_file("$data/state/kopia-reach.json"), $secs < 90 && str_contains($log(), 'answers, but refuses')], $out . $log());
+    $words = fn (string $w) => trim((string) shell_exec('UB_DATA=' . escapeshellarg($data) . ' bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; kopia_gone_words "$1" && echo gone || echo no') . ' _ ' . escapeshellarg($w)));
+    same('gone 2.99.9 (review 5): Kopia\'s words - the way there or whoever stands before it down: gone', array_fill(0, 8, 'gone'), array_map($words, [
+        'stat /mnt/remotes/nas: transport endpoint is not connected', 'dial tcp 192.0.2.7:403: connect: connection refused', 'unexpected status 522', '521 Web server is down',
+        'error listing blobs: 500 Internal Server Error', '502 Bad Gateway', 'dial tcp [2001:db8::1]:401: i/o timeout', 'HTTP 503']));
+    same('gone 2.99.9 (review 5): … an answer, or our own trouble: not', array_fill(0, 8, 'no'), array_map($words, [
+        '404 Not Found', 'x509: certificate has expired or is not yet valid', '403 Forbidden', '503 Slow Down', 'repository is not connected', 'Error response from daemon: connection refused', 'took 502ms', 'Access Denied']));
+
     // ended by hand while it does not answer: status.json said since when; the cause named, the upload going on not taken for done
     $by = "for i in {1..150}; do s=\$(jq -r '.kopia.silent_since // empty' $data/state/status.json 2>/dev/null); "
         . "[[ -n \$s ]] && { echo \$s >$fake/silent.seen; kill -TERM \$(jq -r .pid $data/state/lock-holder.json); exit; }; sleep 0.2; done";
@@ -16062,6 +16156,22 @@ SH);
     same('inside 2.61: a MariaDB data folder (ibdata1 at its top) - the run goes through, no .uso-backup there, the earlier one moved aside once',
         [0, false, $n0 + 1], [$rc, file_exists($app), $asides()], $out);
     same('inside 2.99.9: … its package says that none of its folders carries it, c2\'s that its own does', [[], ["$pool/appdata/c2"]], [$insideOf('c1'), $insideOf('c2')], $out);
+    // the code review (6): the function alone, a folder asleep this run and the last package there from before 2.99.9
+    $alone = function (?string $last, string $asleep, string $at = '') use ($tmp): array {
+        @mkdir("$tmp/in/apps/x", 0700, true);
+        @mkdir("$tmp/in/src", 0700, true);
+        file_put_contents("$tmp/in/apps/x/manifest.json", $last ?? '{"kind":"app"}');
+        file_put_contents("$tmp/in/src/manifest.json", '{"kind":"app","dirs":["appdata/x"]}');
+        $fn = 'eval "$(sed -n "/^pkg_inside_app()/,/^}/p" ' . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ')"; declare -A PKG_APP_NAME=([x]=x); LOG_FILE=/dev/stderr; UB_DUMPS=' . escapeshellarg("$tmp/in")
+            . '; app_own_dirs() { echo d; }; app_cfg_place() { return 0; }; app_db_datadir() { return 1; }; pkg_inside() { ' . ($asleep !== '' ? "PKG_INSIDE_ASLEEP+=( $asleep ); " : '') . ($at !== '' ? "PKG_INSIDE_AT+=( $at ); " : '') . ':; }; '
+            . 'pkg_inside_app x ' . escapeshellarg("$tmp/in/src");
+        shell_exec('bash -c ' . escapeshellarg($fn) . ' 2>&1');
+        return json_decode((string) file_get_contents("$tmp/in/src/manifest.json"), true) ?: [];
+    };
+    $m = $alone(null, '/mnt/cache/appdata/x');
+    same('inside 2.99.9 (review 6): asleep and the last package says nothing of it - this one doesn\'t either, the rest of it whole', [false, ['appdata/x']], [array_key_exists('inside', $m), $m['dirs'] ?? null], json_encode($m));
+    same('inside 2.99.9: … the last one said it: kept; written now: as <share>/<folder>; a database\'s folder: none', [['appdata/x'], ['appdata/x'], []],
+        [$alone('{"inside":["appdata/x"]}', '/mnt/cache/appdata/x')['inside'] ?? null, $alone(null, '', '/mnt/cache/appdata/x')['inside'] ?? null, $alone(null, '')['inside'] ?? null]);
     check('inside 2.61: … said in the log, no warning', str_contains($out, "app 'c1': $pool/appdata/c1 is a database's data folder (it holds ibdata1) - .uso-backup not written there")
         && str_contains($out, "app 'c1': the package an earlier run wrote into $app moved away to $data/state/inside-aside/") && !preg_match('/WARN.*c1/', $out), $out);
     same('inside 2.61: the dump leaves the engine\'s own folder out (said, no error), the real database dumped', [false, true, true, false],
@@ -52087,6 +52197,26 @@ function testPartnerStart(): void
     same('kept databases: a copy\'s folder with a database\'s files and no package; an app that brings its package holds its own database - not named', [['mysql'], []], [$bare, rspBareDir("$tree/own")]);
     same('kept databases: an app\'s own start says the database beside it - a Nextcloud\'s always, else only where its package names it', [['mysql'], []],
         [rspPeekDir("$tree/copy", $bare)['cloud']['bare'] ?? null, rspPeekDir("$tree/copy", $bare)['web']['bare'] ?? null]);
+    // the code review: no link of the partner's followed when listing either, the lists capped, a database named only where it is
+    symlink("$tree/place/backup/apps", "$tree/copy/linked");
+    symlink("$tree/place/backup/apps/db/db", "$tree/place/backup/apps/web/db");
+    file_put_contents("$tree/place/backup/apps/web/manifest.json", json_encode(['kind' => 'app', 'name' => str_repeat('ü', 500), 'dirs' => [...array_map(fn ($i) => "appdata/x$i", range(1, 300)), 'appdata/' . str_repeat('y', 5000)]]));
+    $web = array_values(array_filter(rspPlacePackages("$tree/place"), fn ($p) => str_ends_with($p['path'], '/web')))[0] ?? [];
+    same('kept databases (review 7): a link is never listed through, on the way or in it; real folders and files are, up to the cap',
+        [[], [], ['cloud', 'mysql', 'web'], ['cloud'], ['ibdata1']], [rspPlainList("$tree/copy", 'linked', '*', true, 9), rspPlainList("$tree/copy", 'linked/web', '*', true, 9),
+         rspPlainList("$tree/copy", '', '*', true, 9), array_slice(rspPlainList("$tree/copy", '', 'c*', true, 1), 0, 9), rspPlainList("$tree/copy", 'mysql', '*', false, 9)]);
+    same('kept databases (review 7): a package\'s name and folders cut to a size the cache can hold, dumps behind a link not counted', [128, 64, 0],
+        [mb_strlen($web['name'] ?? ''), count($web['dirs'] ?? []), $web['dumps'] ?? null]);
+    $rsp = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-partner.php');
+    same('kept databases (review 7): the looks into a mounted copy list only that way', [], array_values(array_filter(['rspPeekDir', 'rspBareDir', 'rspPlacePackages'],
+        fn ($f) => str_contains(explode("\n}\n", substr($rsp, (int) strpos($rsp, "function $f(")), 2)[0], 'glob('))));
+    $pk = fn (array $inspect) => ['containers' => [['inspect' => $inspect]]];
+    $env = fn (string ...$e) => $pk(['Config' => ['Env' => $e]]);
+    same('kept databases (review 8): a package names a database by host, link, network or folder', array_fill(0, 7, true), [rspNamesDatabase($env('DB_HOST=db'), 'db'), rspNamesDatabase($env('URL=mysql://u:p@db:3306/x'), 'db'),
+        rspNamesDatabase($env('HOSTS=a, db'), 'db'), rspNamesDatabase($pk(['HostConfig' => ['Links' => ['/db:/app/mysql']]]), 'db'), rspNamesDatabase($pk(['HostConfig' => ['NetworkMode' => 'container:db']]), 'db'),
+        rspNamesDatabase($pk(['Mounts' => [['Source' => '/mnt/user/appdata/db']]]), 'db'), rspNamesDatabase($env('X=pg://immich_postgres/i'), 'immich_postgres')]);
+    same('kept databases (review 8): … not as a part of a word or path', array_fill(0, 5, false), [rspNamesDatabase($env('DB_HOST=192.0.2.9', 'DB_NAME=dbx'), 'db'), rspNamesDatabase($env('DATA=/data/db'), 'data'),
+        rspNamesDatabase($pk(['Mounts' => [['Source' => '/mnt/user/appdata/web/data', 'Destination' => '/data']]]), 'data'), rspNamesDatabase($env('URL=mysql://u@h/db'), 'db'), rspNamesDatabase([], 'db')]);
     exec('rm -rf ' . escapeshellarg($tree));
     same('kept inside: a moment made anew under the same name (another creation) is not taken for the old one', [null, [], null],
         $as('return [rspInside(["d@s" => ["creation" => 5, "found" => [], "failed" => null]], "d", "s", 6), rspInside(["d@s" => ["creation" => 5, "found" => [], "failed" => null]], "d", "s", 5),'

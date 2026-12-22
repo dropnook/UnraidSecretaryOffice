@@ -2466,6 +2466,8 @@
   "notify.data_part_missing": "Le impostazioni del backup stanno sul dataset {part}, che è bloccato o non montato. Niente è stato salvato. Montalo, e il prossimo backup riprende da solo.",
   "notify.kopia_writes.subject": "Lo spazio fuori sede non accetta più niente",
   "notify.kopia_writes": "Dal {since} lo spazio fuori sede ({storage}) non accetta niente. 1. Controlla la pagina di stato del fornitore. 2. Controlla che la chiave possa ancora scrivere. 3. Riavvia Kopia ({name}).",
+  "notify.kopia_server_silent.subject": "Il server di Kopia tace",
+  "notify.kopia_server_silent": "Il server di Kopia ({name}) non registra più nulla dal {since}, quindi la sua manutenzione oraria non gira. I caricamenti del backup riescono. Aiuta: riavviare il container {name}.",
   "held.callout": "La copia fuori sede è improvvisamente vuota ({before} snapshot il {when}, ora {now}). Dal {since} niente va fuori sede. Se non sei stato tu: non eliminare niente – Object Lock potrebbe ancora conservare i dati.",
   "held.guide": "Come recuperarli",
   "held.accept": "Il repository è nuovo…",

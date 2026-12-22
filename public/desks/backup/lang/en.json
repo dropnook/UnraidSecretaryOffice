@@ -2460,6 +2460,8 @@
   "notify.data_part_missing": "The backup's settings lie on the dataset {part}, which is locked or not mounted. Nothing was backed up. Mount it, and the next backup goes on by itself.",
   "notify.kopia_writes.subject": "The offsite storage takes nothing",
   "notify.kopia_writes": "Since {since} the offsite storage ({storage}) takes nothing. 1. Check the provider's status page. 2. Check that the key may still write. 3. Restart Kopia ({name}).",
+  "notify.kopia_server_silent.subject": "Kopia's server has gone silent",
+  "notify.kopia_server_silent": "Kopia's server ({name}) has logged nothing since {since}, so its hourly maintenance doesn't run. The backup's uploads go through. What helps: restart the container {name}.",
   "held.callout": "The offsite copy is suddenly empty ({before} snapshots on {when}, now {now}). Nothing has gone offsite since {since}. If that wasn't you: delete nothing – Object Lock may still hold the data.",
   "held.guide": "How to get it back",
   "held.accept": "The repository is new…",

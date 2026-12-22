@@ -3655,6 +3655,8 @@ function backupKopiaWrites(array $settings, ?string $file = null): ?array
     $storage = is_string($j['storage'] ?? null) && preg_match('/^[^\x00-\x1f<>]{0,120}$/uD', $j['storage']) ? $j['storage'] : '';
     return ['state' => $j['state'], 'since' => $stuck ? $j['since'] : null, 'by' => $stuck && ($j['by'] ?? '') === 'run' ? 'run' : ($stuck ? 'server' : null),
             'storage' => $storage, 'time' => $j['time'],
+            // engine 2.99.9: the uploads go through, but Kopia's server itself has been silent for over a day - since when
+            'silent' => $j['state'] === 'ok' && is_int($j['silent']['since'] ?? null) && $j['silent']['since'] > 0 ? $j['silent']['since'] : null,
             'why' => is_string($j['why'] ?? null) && preg_match('/^[a-z_]{0,20}$/D', $j['why']) ? $j['why'] : ''];
 }
 
