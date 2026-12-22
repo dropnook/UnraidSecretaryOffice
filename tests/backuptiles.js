@@ -451,6 +451,8 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   s.drift = { time: NOW, items: [{ level: 'error', code: 'kopia_unreachable', params: { name: 'kopia' }, text: 'x' }] };
   B.setState(s);
   const m14 = [said()];
+  same('M14: ... and no «something changed on the server»: neither in the bubble nor as a tile',
+    [B.bubbleText().some((x) => x.startsWith('bubble.drift')), !!byKeyOf(B.overviewTiles(), 'drift')], [false, false]);
   s.offsite = { unreachable_since: NOW - 7200, run: '20260101-0100', last: NOW, last_run: '20260101-0100' };
   B.setState(s);
   m14.push(said());

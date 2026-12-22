@@ -642,7 +642,7 @@ function bubbleText(pg) {
   if (newSkip()) out.push(T('bubble.skipped', { when: fmt.relative(newSkip().time) }));
   if (waitingCount()) out.push(T(waitingUnsure() ? 'bubble.waiting_unsure' : 'bubble.waiting', { n: waitingCount() }));
   if (state.schedule && state.schedule.script && !state.schedule.enabled) out.push(T('bubble.no_schedule'));
-  const drift = (state.drift && state.drift.items || []).filter((d) => d.level !== 'info').length;
+  const drift = driftItems().filter((d) => d.level !== 'info').length;
   if (drift) out.push(T('bubble.drift', { n: drift }));
   return out;
 }
@@ -859,9 +859,8 @@ function notices() {
     callout(T('notice.schedule_off'), true, b);
   }
   // 2.0.1: a repository that can't be reached is no error in the settings - nothing to take over, nothing to set up anew
-  const errorItems = (state.drift && state.drift.items || []).filter((d) => d.level === 'error');
-  const errors = errorItems.filter((d) => d.code !== 'kopia_unreachable').length;
-  if (errorItems.length > errors || kopiaAway()) callout(kopiaAway() ? T('notice.offsite_away', { when: fmt.date(kopiaAway()) }) : T('notice.offsite_away_now'), true);
+  const errors = driftItems().filter((d) => d.level === 'error').length;
+  if (driftAway() || kopiaAway()) callout(kopiaAway() ? T('notice.offsite_away', { when: fmt.date(kopiaAway()) }) : T('notice.offsite_away_now'), true);
   if (errors) callout(T('notice.drift_errors', { n: errors }), true);
   const last = lastRun();
   if (!live() && last && last.result === 'failed' && last.message === 'interrupted') callout(T('notice.interrupted'), true);
@@ -1400,7 +1399,7 @@ function overviewTiles() {
       sub: partners.map(partnerShort), tip: partners.map(partnerLong).join('\n'), alert: partners.some(partnerTrouble) });
   }
   // what changed on the server since the setup (the engine's drift) — only while something did
-  const drift = (state.drift && state.drift.items) || [];
+  const drift = driftItems();
   if (drift.length) {
     add({ key: 'drift', label: T('tile.drift'), value: T('stat.drift_n', { n: drift.length }),
       sub: state.drift.time ? [T('drift_checked', { when: fmt.relative(state.drift.time) })] : [], alert: drift.some((d) => d.level !== 'info') });
@@ -2382,7 +2381,7 @@ function brakeGaps() {
 }
 
 function driftSection() {
-  const items = state.drift.items;
+  const items = driftItems();
   const box = section(T('drift'), T('drift_sub'), el('span', 'hint', state.drift.time ? T('drift_checked', { when: fmt.relative(state.drift.time) }) : ''),
     { place: 'drift' });
   const list = el('div', 'box');
@@ -2938,6 +2937,9 @@ async function unheldSend(action, list, said) {
 
 /** Engine 2.68: the offsite storage takes nothing since … (agent backupKopiaWrites()) - else null (also an older agent) */
 /** Since when «main»'s storage is out of reach (unix), 0: it answered in the last run */
+/** 2.0.1: what changed on the server since the setup - a repository that can't be reached (engine 2.66) is no change to take over: said by itself */
+const driftItems = () => ((state && state.drift && state.drift.items) || []).filter((d) => d.code !== 'kopia_unreachable');
+const driftAway = () => ((state && state.drift && state.drift.items) || []).some((d) => d.code === 'kopia_unreachable');
 const kopiaAway = () => (state && state.offsite && typeof state.offsite.unreachable_since === 'number' ? state.offsite.unreachable_since : 0);
 const kopiaStuck = () => (state && state.kopia_writes && state.kopia_writes.state === 'stuck' && typeof state.kopia_writes.since === 'number' ? state.kopia_writes : null);
 
@@ -9538,7 +9540,7 @@ const placeStands = () => !setup.plan || !setup.draft || !setup.model || !setupN
 const hasFs = (fs) => (p) => (p.bases || []).some((b) => b.fs === fs);
 const SHOWN = {
   now: mainShown(() => live()), overview: mainShown(() => !live()), protection: mainShown(() => true), history: mainShown(() => true),
-  drift: mainShown(() => ((state.drift && state.drift.items) || []).length > 0), restore: mainShown(() => true),
+  drift: mainShown(() => driftItems().length > 0), restore: mainShown(() => true),
   'schedule.title': mainShown(() => true), 'ret.title': mainShown(() => !!state.retention), 'partner.section': mainShown(() => (state.partners || []).length > 0),
   'setup.preset.title': planShown((p) => !p.have_settings),
   'setup.sources': planShown((p) => ((p.kopia && p.kopia.sources) || []).some((x) => x.state === 'orphan' || x.state === 'gone')),
