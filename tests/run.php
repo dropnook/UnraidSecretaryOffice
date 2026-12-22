@@ -9777,7 +9777,7 @@ SH);
     $log('kopia-20261021-120000-190-server-start.0.log', $quiet);
     $upload($now - 5 * 3600);
     $j = $watch();
-    same('kopia watch 2.99.9: an upload before it went quiet rules nothing out - told', ['stuck', $now - 3 * 3600], [$j['state'] ?? null, $j['since'] ?? null], json_encode($j));
+    same('kopia watch 2.99.9: an upload before it went quiet rules nothing out - told, since the first step after the last write', ['stuck', $now - 10000], [$j['state'] ?? null, $j['since'] ?? null], json_encode($j));
     // a record of an older engine at «stuck»: an upload ends it, and the server\'s old quiet doesn\'t bring it back
     $upload($now - 60);
     same('kopia watch 2.99.9: an upload ends it, and the next look at the same quiet log doesn\'t bring it back', ['ok', 'uploaded', 'ok'],
