@@ -1415,6 +1415,8 @@ function rspPeek(string $snapshot, ?bool &$read = null, ?array &$bare = null): a
 /**
  * 2.0.1: the packages a kept moment of a partner's backup place holds (rspPlacePackages()) - where the dump and the template of
  * a database lie whose own folder carries none. $GLOBALS['rs']['peek_place'] for the tests.
+ *
+ * @param-out bool $read
  */
 function rspPeekPlace(string $snapshot, ?bool &$read = null): array
 {
@@ -1426,7 +1428,11 @@ function rspPeekPlace(string $snapshot, ?bool &$read = null): array
     return rspPeekMounted($snapshot, $read, 'rspPlacePackages');
 }
 
-/** A kept snapshot mounted read-only for a moment, looked at, and unmounted again whatever happened */
+/**
+ * A kept snapshot mounted read-only for a moment, looked at, and unmounted again whatever happened
+ *
+ * @param-out bool $read
+ */
 function rspPeekMounted(string $snapshot, ?bool &$read, callable $look): array
 {
     $read = false;
