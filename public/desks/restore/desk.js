@@ -883,6 +883,8 @@ function appMeta(a) {
   const meta = el('div', 'row-meta');
   meta.appendChild(el('span', '', T('type.' + (a.type || 'container'))));
   if (a.present === false) meta.appendChild(chip(T('chip.gone'), 'danger', T('chip.gone_hint')));
+  const nc = a.nextcloud.find((n) => n.open && a.present);
+  if (nc) meta.appendChild(chip(T(nc.open === 'nc_upgrade' ? 'chip.nc_upgrade' : 'chip.nc_maintenance'), 'warn', T('nc.open_' + nc.open, { container: nc.container })));
   const first = a.present === true ? null : firstChip(a);
   if (first) meta.appendChild(first);
   const hand = byHand(a).filter((c) => c.now !== 'running' && c.now !== 'stopped');
@@ -915,6 +917,11 @@ function appDetail(a) {
   ]));
   const needs = needsBlock(a);
   if (needs) box.appendChild(needs);
+  a.nextcloud.filter((n) => n.open).forEach((n) => {
+    const b = el('div', 'callout warn', T('nc.open_' + n.open, { container: n.container }));
+    b.appendChild(codeBlock(`docker exec -u ${n.user} ${n.container} php ${n.occ} ${n.open === 'nc_upgrade' ? 'upgrade' : 'maintenance:mode --off'}`));
+    box.appendChild(b);
+  });
   const first = firstBack() && a.present !== true && !a.offsite_kopia;
   if (first) box.append(...appFirst(a));
   else {

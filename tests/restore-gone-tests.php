@@ -379,3 +379,81 @@ function testRestoreByHand(): void
     same('restore by hand: said when its data is chosen — not while the container is here', [['note.by_hand', ['n' => 1, 'names' => 'zz', 'app' => 'zz']], null],
         [array_values(array_intersect_key(rsaByHandNote($p, []), ['key' => 1, 'params' => 1])), rsaByHandNote($p, ['zz' => false])]);
 }
+
+/** A Nextcloud brought back in maintenance mode whose container came only later: the promise is kept (F17); a newer image says «upgrade» (F36) */
+function testRestoreNextcloudLater(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $savedNc = $GLOBALS['rsNc'] ?? null;
+    $tmp = hardeningTmp('rsnc');
+    @mkdir("$tmp/ub/state", 0755, true);
+    rsPrivateDir("$tmp/data");
+    // docker as a file of facts: is it running, since when, what runs in it, what occ says; «--off» changes it
+    file_put_contents("$tmp/docker", "#!/bin/bash\ncd " . escapeshellarg($tmp) . "\necho \"\$*\" >> log\ncase \"\$1\" in\n inspect) cat running 2>/dev/null || exit 1;;\n top) cat top;;\n exec) case \"\$*\" in\n"
+        . "  *'maintenance:mode --off') [ -f stuck ] && { echo no >&2; exit 1; }; sed -i 's/\"maintenance\":true/\"maintenance\":false/' status;;\n  *status*) cat status; [ -f dbdown ] && exit 1; exit 0;;\n esac;;\nesac\n");
+    chmod("$tmp/docker", 0755);
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'] ?? [], ['data' => "$tmp/data", 'job_file' => "$tmp/job.json", 'ub_data' => "$tmp/ub", 'docker' => "$tmp/docker"]);
+    $now = time();
+    $set = function (array $f) use ($tmp): void {
+        foreach (['running', 'top', 'status', 'stuck', 'dbdown'] as $k) {
+            @unlink("$tmp/$k");
+        }
+        foreach ($f as $k => $v) {
+            file_put_contents("$tmp/$k", $v);
+        }
+    };
+    $up = fn (int $ago): string => 'true ' . gmdate('Y-m-d\TH:i:s\Z', $now - $ago) . "\n";
+    $st = fn (bool $m, bool $u = false): string => "a warning of php\n" . json_encode(['installed' => true, 'version' => '1', 'maintenance' => $m, 'needsDbUpgrade' => $u]) . "\n";
+    $web = "UID PID CMD\nroot 1 apache2 -DFOREGROUND\n";
+    $id = '20261222-202900-cd01';
+    $journal = function (array $step = [], array $more = []) use ($id, $now, $tmp): void {
+        rsPrivateDir("$tmp/data/$id");
+        file_put_contents("$tmp/data/$id/journal.json", json_encode($more + ['id' => $id, 'kind' => 'files', 'what' => 'x', 'target' => [], 'created' => $now - 900, 'finished' => $now - 800, 'result' => 'warnings',
+            'steps' => [['do' => 'copy', 'state' => 'ok'], $step + ['do' => 'maintenance_off', 'container' => 'zz-cloud', 'occ' => '/var/www/html/occ', 'user' => 'www-data', 'state' => 'warning', 'note' => 'nc_not_running', 'params' => ['x' => 1]]]]));
+    };
+    $word = fn (): array => (fn (array $j): array => [$j['result'], $j['steps'][1]['state'], $j['steps'][1]['note'] ?? null])((array) rsJournal($id));
+    try {
+        $journal();
+        same('restore nextcloud later: the step stays open while the container is not there', [['zz-cloud', 'nc_not_running', 1]], array_map(fn ($o) => [$o['container'], $o['note'], $o['step']], rsnOpen()));
+        $look = function (array $f) use ($set, $word): array {
+            $set($f);
+            return [rsnJob(), $word()];
+        };
+        $wait = [0, ['warnings', 'warning', 'nc_not_running']];
+        same('restore nextcloud later: no container, its start script at work, an upgrade going on, a database that doesn\'t answer — nothing is touched', [$wait, $wait, $wait, $wait],
+            [$look([]), $look(['running' => $up(30), 'top' => "x\nroot 1 /bin/sh /entrypoint.sh apache2-foreground\nroot 9 rsync -rlDog /usr/src\n", 'status' => $st(true)]),
+             $look(['running' => $up(4000), 'top' => $web . "www-data 7 php /var/www/html/occ upgrade\n", 'status' => $st(true)]), $look(['running' => $up(4000), 'top' => $web, 'status' => "An unhandled exception\n", 'dbdown' => ''])]);
+        touch("$tmp/ub/state/maintenance");
+        same('restore nextcloud later: a backup run has the mode on — its business', $wait, $look(['running' => $up(4000), 'top' => $web, 'status' => $st(true)]));
+        unlink("$tmp/ub/state/maintenance");
+        check('restore nextcloud later: … until then no switch was asked for', !str_contains((string) file_get_contents("$tmp/log"), 'maintenance:mode'));
+        same('restore nextcloud later: the image is newer than the data — said, with the command, never done for the user', [RSN_CHANGED, ['warnings', 'warning', 'nc_upgrade'], 'docker exec -u www-data zz-cloud php /var/www/html/occ upgrade'],
+            [...$look(['running' => $up(4000), 'top' => $web, 'status' => $st(true, true)]), rsJournal($id)['steps'][1]['params']['command'] ?? null]);
+        same('restore nextcloud later: a switch that fails is said, and stays open', [RSN_CHANGED, ['warnings', 'warning', 'nc_maintenance_failed'], 1], [...$look(['running' => $up(4000), 'top' => $web, 'status' => $st(true), 'stuck' => '']), count(rsnOpen())]);
+        same('restore nextcloud later: running and answering — off, said in the restore\'s entry, which is done now; nothing open any more', [RSN_CHANGED, ['ok', 'ok', 'nc_off_later'], []],
+            [...$look(['running' => $up(700), 'top' => $web, 'status' => $st(true)]), rsnOpen()]);
+        $journal();
+        same('restore nextcloud later: off already (the user did it) — said so, no switch', [RSN_CHANGED, ['ok', 'ok', 'nc_off_seen']], $look(['running' => $up(700), 'top' => $web, 'status' => $st(false)]));
+        $journal([], ['finished' => $now - RSN_FOR - 1]);
+        $old = count(rsnOpen());
+        $journal([], ['putback' => ['id' => '20261222-210000-cd02', 'result' => 'ok']]);
+        $back = count(rsnOpen());
+        $journal(['container' => 'zz; reboot']);
+        same('restore nextcloud later: over after seven days, put back, or a name no container has', [0, 0, 0], [$old, $back, count(rsnOpen())]);
+        // the tick: nothing open — no job, and the journals aren't read again until a restore ends
+        unset($GLOBALS['rsNc']);
+        $GLOBALS['rs']['nc_hired'] = fn (): bool => true;
+        rsnTick();
+        $journal();
+        $GLOBALS['rsNc']['next'] = 0.0;
+        rsnTick();
+        $kept = $GLOBALS['rsNc']['open'];
+        file_put_contents("$tmp/job.json", json_encode(['id' => $id, 'result' => 'warnings']));
+        $GLOBALS['rsNc']['next'] = 0.0;
+        rsnTick();
+        same('restore nextcloud later: the tick reads them at the start and when a restore ended; no job without the container running', [[], 1, null], [$kept, count($GLOBALS['rsNc']['open']), $GLOBALS['rsNc']['process']]);
+    } finally {
+        $GLOBALS['rs'] = $saved;
+        $GLOBALS['rsNc'] = $savedNc;
+    }
+}

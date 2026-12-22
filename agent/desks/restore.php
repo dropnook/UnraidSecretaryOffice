@@ -97,6 +97,7 @@ require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets
 require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
 require_once __DIR__ . '/restore-gap.php';          // 2.0.1: an empty folder in a state that is only the place of what isn't in it (a dataset of its own)
 require_once __DIR__ . '/restore-again.php';        // 2.0.1: an app's own Docker networks, and the facts to make a container again that has no template
+require_once __DIR__ . '/restore-nextcloud.php';    // 2.0.1: a Nextcloud brought back in maintenance mode, switched off once its container runs
 require_once __DIR__ . '/restore-files.php';        // 2.0.0, USB piece F4: a USB disk of plain files read - no Kopia, no password; its states as moments
 
 function rsSizesFile(): string
@@ -165,6 +166,7 @@ desk('restore', [
         rsSnapReadTick();       // snapshot mounts a killed job left: taken down (once a minute, a look at a RAM folder)
         rsSnapReadRelease();    // a look's mounts never kept between rounds
         rstIdleTick();          // a backup target kept open for the next click: let go once nobody asked for RST_KEEP seconds
+        rsnTick();              // a Nextcloud brought back in maintenance mode: off once its container runs (nothing open: nothing done)
         rstPlugTick();          // a USB disk of his plugged in or out, mounted or let go: his state looked at anew (review K8)
     },
     'checks'  => fn (): array => array_merge(drillChecks(), rsStaleChecks()),
@@ -201,7 +203,7 @@ desk('restore', [
         'share_folder' => fn (array $r) => rspShareFolder($r) + ['state' => rsScan()],   // a share off Unraid's list after a put back: its empty folder
     ],
     'jobs'    => ['restore' => fn (array $args) => rsJob($args), 'restore-drill' => fn (array $args) => drillJob($args),
-                  'restore-partner-look' => fn (array $args) => rspLookJob($args), 'letgo-asides' => fn (array $args) => officeLetGoAsidesJob(['quiet' => in_array('--quiet', $args, true),
+                  'restore-partner-look' => fn (array $args) => rspLookJob($args), 'restore-nextcloud' => fn (array $args) => rsnJob(), 'letgo-asides' => fn (array $args) => officeLetGoAsidesJob(['quiet' => in_array('--quiet', $args, true),
                                                                                        'retry' => in_array('--retry', $args, true)])],
     // let go (agent/lib/letgo.php): everything of his goes (1.99.7, the owner) — his drill's settings (the only schedule he
     // has), his caches and the partners' «look again» mark at once; his set-aside places for good (folders, datasets with
@@ -2089,11 +2091,14 @@ function rsScan(): array
             }
         }
     }
+    $ncOpen = array_filter($pk['apps'] ?? [], fn ($a) => $a['nextcloud']) ? array_column(rsnOpen(), null, 'container') : [];
     foreach ($pk['apps'] ?? [] as $a) {
         [$folders, $whole] = rsAppFolders($a, $ctx);
         foreach ($a['nextcloud'] as $k => $nc) {
             $binds = array_values(array_filter($a['containers'], fn ($x) => $x['name'] === $nc['container']))[0]['binds'] ?? [];
             $a['nextcloud'][$k]['config'] = rsNcConfigDir($nc['occ'], $binds, $ctx);
+            // brought back in maintenance mode and not off yet: said where the app is, with the command (rsnOpen())
+            $a['nextcloud'][$k]['open'] = $ncOpen[$nc['container']]['note'] ?? null;
         }
         foreach ($a['containers'] as &$c) {
             $c['now'] = $known === null ? 'unknown' : (isset($containers[$c['name']]) ? ($containers[$c['name']]['running'] ? 'running' : 'stopped') : 'missing');
@@ -4761,6 +4766,11 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
         if ($c['template'] !== '' && array_filter($items, fn ($it) => $it['what'] === 'template' && basename($it['to']) === $c['template'] && $it['now'] !== 'same')) {
             $plan['after'][] = isset($now[$c['name']]) ? ['key' => 'after.tpl_apply', 'params' => ['container' => $c['name']]]
                 : ['key' => 'after.tpl_add', 'params' => ['container' => $c['name'], 'template' => $c['template']]];
+            // a tag that moves (latest, apache, 33): the image can be newer than the data (F36)
+            $nc = array_values(array_filter($pkg['nextcloud'] ?? [], fn ($n) => $n['container'] === $c['name']))[0] ?? null;
+            if ($nc !== null && rsnFacts($nc) !== null && !preg_match('/:v?\d+\.\d+\.\d+/', $c['image'])) {
+                $plan['after'][] = ['key' => 'after.nextcloud_image', 'params' => ['container' => $c['name'], 'image' => $c['image'], 'command' => rsnCommand(rsnFacts($nc), 'upgrade')]];
+            }
         }
     }
     if ($pkg['compose'] && array_filter($items, fn ($it) => $it['what'] !== 'template' && $it['now'] !== 'same')) {
@@ -5809,12 +5819,9 @@ function rsDoStart(array &$j, array $s): array
  */
 function rsDoMaintenanceOff(array &$j, array $s): array
 {
-    $c = (string) ($s['container'] ?? '');
-    $occ = (string) ($s['occ'] ?? '');
-    $user = (string) ($s['user'] ?? '');
-    $words = ['container' => $c, 'command' => "docker exec -u $user $c php $occ maintenance:mode --off"];
-    if (!preg_match(RS_NAME_PATTERN, $c) || !preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}$/D', $user)
-        || !preg_match('#^(/[A-Za-z0-9_.-]+)+/occ$#D', $occ) || str_contains($occ, '/..') || str_contains($occ, '/./')) {
+    ['container' => $c, 'occ' => $occ, 'user' => $user] = $f = ['container' => (string) ($s['container'] ?? ''), 'occ' => (string) ($s['occ'] ?? ''), 'user' => (string) ($s['user'] ?? '')];
+    $words = ['container' => $c, 'command' => rsnCommand($f, 'maintenance:mode --off')];
+    if (rsnFacts($s) === null) {
         return ['state' => 'warning', 'note' => 'nc_maintenance_failed', 'params' => $words];
     }
     $docker = (string) ($GLOBALS['rs']['docker'] ?? 'docker');      // tests: a stand-in
