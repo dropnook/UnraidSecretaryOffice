@@ -11379,7 +11379,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.8'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.9'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12573,7 +12573,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.8', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.9', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -15063,7 +15063,7 @@ function testRetentionPartner(): void
     $src = fn (string $f) => (string) file_get_contents(OFFICE_DIR . "/$f");
     check('retention 0 0 0 + partner: Apply refuses before the engine is started, the page says it before Apply',
         (bool) preg_match("/backupZeroPartner\\(\\\$clean\\)\\) !== null\\) \\{\\s*throw new Problem\\('setup_zero_partner'.*?backupLaunch\\(/s", $src('agent/desks/backup.php'))
-        && str_contains($src('public/desks/backup/desk.js'), "if (zero !== null) { Office.toast(T('errors.setup_zero_partner', { name: zero }), true); return; }"));
+        && str_contains($src('public/desks/backup/desk.js'), "if (zero !== null) { Office.toast(T(added ? 'partner.place_zero' : 'errors.setup_zero_partner', { name: zero }), true); return; }"));
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $t = (json_decode($src("public/desks/backup/lang/$l.json"), true) ?: [])['errors.setup_zero_partner'] ?? '';
         check("retention 0 0 0 + partner: $l - the error with the unit's name and «0 0 0»", str_contains($t, '{name}') && str_contains($t, '0 0 0'), $t);
@@ -20376,11 +20376,11 @@ function testSetupAsleepKept(): void
          backupSetupPlanOld(1005, "$tmp/settings.ini"), backupSetupPlanOld(10, "$tmp/none.ini")]);
     $agent = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('plan old: setup_apply passes the page\'s plan time and refuses before anything is written',
-        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null)")
+        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null)")
         && strpos($agent, "throw new Problem('setup_plan_old')") < strpos($agent, '$file = "$data/state/setup-decisions.json";'));
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('plan old: the page sends its plan\'s time and looks again when refused',
-        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
+        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
     // every general key setup.sh knows has words in the apply dialog (the partner list has its own group)
     preg_match_all('/pinit "general\|([a-z_]+)"/', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
@@ -23278,7 +23278,7 @@ function testRestoreReviewPeek(): void
         same('review H5: … a FIFO named like a compose file is never opened', ['zzneeded'], rspNeeds("$d/app1/$in", $d));
     }
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-partner.php');
-    $peek = substr($src, (int) strpos($src, 'function rspPeek('), 1400);
+    $peek = explode("\n}\n", substr($src, (int) strpos($src, 'function rspPeekMounted(')), 2)[0];
     check('review H5: the look\'s mount goes again whatever happens (finally), lazily when it must',
         str_contains($peek, '} finally {') && str_contains($peek, "run([partnerBin('umount') ?? 'umount', '-l', \$dir], 60);"));
     hardeningRm($tmp);
@@ -51164,8 +51164,8 @@ JS);
         same('own folders 1.60.1: … without NPM on the server - still not dropnook\'s (it only reads it), owner unknown', [['dropnook', ['drop'], [['Nginx-Proxy-Manager-Official', null]]]], $r['ownAlone'] ?? null);
         same('apps and partners 1.60.1: dropnook goes to Tower without its share drop - said (row and dialog); once drop goes too, nothing',
             [[['drop', ['Tower'], true]], ['partner.dep_gap {"app":"dropnook","partners":"Tower","share":"drop"}'], 0], [$r['gaps'] ?? null, $r['gapLine'] ?? null, $r['noGap'] ?? null]);
-        same('dropnook end to end 1.60.1: «local + partner», then «drop auch schicken» - the bar and the dialog count both units, «To Tower» lists them, Apply sends them',
-            [['drop'], [['app|dropnook|folder', 'app|dropnook|partner', 'share|drop|partner'], [['partner.apply_to {"name":"Tower"}', 'drop (partner.apply_new), partner.unit_app {"name":"dropnook"} (partner.apply_new)']],
+        same('dropnook end to end 1.60.1: «local + partner», then «drop auch schicken» - the bar and the dialog count both units and (2.0.1) the backup place that goes along, «To Tower» lists them, Apply sends them',
+            [['drop'], [['app|dropnook|folder', 'app|dropnook|partner', 'general|partner_place', 'share|drop|partner'], [['partner.apply_to {"name":"Tower"}', 'partner.unit_place (partner.apply_new), drop (partner.apply_new), partner.unit_app {"name":"dropnook"} (partner.apply_new)']],
               ['5e6f7a8b'], ['appdata/drop'], 0]], [$r['e2eGap'] ?? null, $r['e2e'] ?? null]);
         same('declines 1.60.1: the same proposal declined stays declined (settings.ini\'s value), another value is proposed again', ['10', '30'],
             [$r['declSame'] ?? null, $r['declOther'] ?? null]);
@@ -79920,7 +79920,7 @@ JS);
     same('place per partner W7: «local + partner» tried and discarded - the kept «local» still holds, nothing sent', [[], [$id], 0], $r['w7'] ?? null);
     $w4 = $r['w4'] ?? [];
     same('place whole share W4: other things in it - proposed, not ticked, in the setup and the review', [[], [['callout warn bk-place-say', 'partner.place_other']], true],
-        [$w4[0][0] ?? null, $w4[0][1] ?? null, str_contains($w4[0][2] ?? '', '"list":"fotos, alt"') && str_contains($w4[0][2] ?? '', 'partner.place_send')], $raw);
+        [$w4[0][0] ?? null, $w4[0][1] ?? null, str_contains($w4[0][2] ?? '', '"list":"fotos, alt"') && str_contains($w4[0][2] ?? '', 'partner.place_send') && str_contains($w4[0][2] ?? '', 'partner.place_ask_size {"partners":"PartnerNAS","size":"5000000000 B"}')], $raw);
     same('place whole share W4: … a default for everything doesn\'t tick it either; «send» does, said with the share, its size and what else is in it',
         [[], [$id], true], [$w4[1] ?? null, $w4[2][0] ?? null, str_contains($w4[2][2] ?? '', 'partner.place_whole_size {"share":"UnraidSecretaryOffice","size":"5000000000 B"}') && str_contains($w4[2][2] ?? '', 'partner.place_other')]);
     same('place whole share W4: … a click on the lit «local» is the answer «stays here»', [[], [$id], [true], [['role bk-place-say', 'partner.place_stays']]], $w4[3] ?? null);
@@ -81843,7 +81843,7 @@ JS;
     same('place verdict: a USB disk or another extra target that takes copies - the place goes to it, whatever its share\'s mode; not to one with a problem',
         [null, ['target' => 'WD'], [['warn' => false, 'text' => "setup.place_info_target(WD) setup.place_info_reasons($reasons)"]]], [$r['draftTargetBroken'], $r['draftTarget'], $r['targetSome']]);
     same('place verdict: the setup\'s messages - the engine\'s two place words give way to the verdict, where the first stood; without them nothing changes',
-        [[['ok', 'backup_place', ''], ['warn', 'place_verdict', "setup.place_only_here($reasons) setup.place_risk.same_pool setup.place_help"], ['hint', 'kopia_config', '']], 1],
+        [[['ok', 'backup_place', ''], ['warn', 'place_verdict', "setup.place_only_here($reasons) setup.place_risk.same_pool setup.place_help_send"], ['hint', 'kopia_config', '']], 1],
         [$r['notes'], $r['notesNone']]);
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('place verdict: on the place card (yellow or grey, never red), in the apply dialog, in the messages and their count, after an apply',

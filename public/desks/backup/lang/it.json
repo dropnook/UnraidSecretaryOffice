@@ -1796,6 +1796,7 @@
   "partner.place_other": "Nella condivisione {share}, oltre al deposito, c'è altro: {list}.",
   "partner.place_other_unknown": "Se nella condivisione {share}, oltre al deposito, c'è altro non lo so: il suo pool dorme.",
   "partner.place_ask": "Da {partners} andrebbe sempre tutta la condivisione, non cifrata. Perciò non mando il deposito dei backup di mia iniziativa.",
+  "partner.place_ask_size": "Da {partners} andrebbe sempre tutta la condivisione, circa {size}, non cifrata. Perciò non mando il deposito dei backup di mia iniziativa.",
   "partner.place_without": "Senza, lì mancano le impostazioni del server, e dump e template di ogni app senza un pacchetto nella sua cartella.",
   "partner.place_send": "Manda tutta la condivisione",
   "partner.place_keep": "Resta qui",

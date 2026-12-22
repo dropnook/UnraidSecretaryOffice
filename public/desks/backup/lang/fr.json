@@ -1811,6 +1811,7 @@
   "partner.place_other": "Le partage {share} contient autre chose que l'emplacement : {list}.",
   "partner.place_other_unknown": "Je ne sais pas si le partage {share} contient autre chose que l'emplacement : son pool dort.",
   "partner.place_ask": "C'est toujours tout le partage qui irait chez {partners}, sans chiffrement. Je n'y envoie donc pas l'emplacement des sauvegardes de moi-même.",
+  "partner.place_ask_size": "C'est toujours tout le partage, environ {size}, qui irait chez {partners}, sans chiffrement. Je n'y envoie donc pas l'emplacement des sauvegardes de moi-même.",
   "partner.place_without": "Sans lui, il y manque les réglages du serveur, ainsi que le dump et le modèle de chaque appli sans paquet dans son dossier.",
   "partner.place_send": "Envoyer tout le partage",
   "partner.place_keep": "Il reste ici",

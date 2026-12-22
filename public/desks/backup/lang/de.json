@@ -1790,6 +1790,7 @@
   "partner.place_other": "Im Share {share} liegt neben der Ablage noch anderes: {list}.",
   "partner.place_other_unknown": "Ob im Share {share} neben der Ablage noch anderes liegt, weiss ich nicht: Sein Pool schläft.",
   "partner.place_ask": "Zu {partners} ginge immer der ganze Share, unverschlüsselt. Darum schicke ich die Backup-Ablage nicht von selbst mit.",
+  "partner.place_ask_size": "Zu {partners} ginge immer der ganze Share, rund {size}, unverschlüsselt. Darum schicke ich die Backup-Ablage nicht von selbst mit.",
   "partner.place_without": "Ohne sie fehlen dort die Server-Einstellungen sowie Dump und Template jeder App, in deren Ordner kein Paket liegt.",
   "partner.place_send": "Ganzen Share mitschicken",
   "partner.place_keep": "Bleibt hier",

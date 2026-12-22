@@ -3513,7 +3513,7 @@ function placeHomes() {
     .map((g) => ({ how: g.how, names: g.of.map((p) => p.name).join(', '), ids: g.of.map((p) => p.id), why: g.how === 'cannot' ? row.partner_why || 'no_dataset' : null }));
 }
 /** … in words */
-const placeHomeText = (h) => (h.how === 'ask' ? [placeOtherText(), T('partner.place_ask', { partners: h.names, share: dget('general|dumps_share', '') }), T('partner.place_without')].join(' ')
+const placeHomeText = (h) => (h.how === 'ask' ? [placeOtherText(), T(shareBytes(placeRow()) > 0 ? 'partner.place_ask_size' : 'partner.place_ask', { partners: h.names, size: shareSize(placeRow()) }), T('partner.place_without')].join(' ')
   : T(h.how === 'cannot' ? 'partner.place_cannot' : 'partner.place_stays', { partners: h.names, why: h.why ? T('partner.why_short.' + h.why) : '' }));
 /** … as paragraphs, the open question with its two answers (`again` draws the page or the dialog anew) */
 function placeHomeNodes(cls, again) {

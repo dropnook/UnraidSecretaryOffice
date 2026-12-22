@@ -1790,6 +1790,7 @@
   "partner.place_other": "The share {share} holds other things beside the backup place: {list}.",
   "partner.place_other_unknown": "Whether the share {share} holds other things beside the backup place I don't know: its pool is asleep.",
   "partner.place_ask": "The whole share would always go to {partners}, unencrypted. So I don't send the backup place along by myself.",
+  "partner.place_ask_size": "The whole share, about {size}, would always go to {partners}, unencrypted. So I don't send the backup place along by myself.",
   "partner.place_without": "Without it, the server settings are missing there, and the dump and template of every app without a package in its folder.",
   "partner.place_send": "Send the whole share",
   "partner.place_keep": "It stays here",

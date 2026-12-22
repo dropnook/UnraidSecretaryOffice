@@ -1811,6 +1811,7 @@
   "partner.place_other": "En el recurso {share} hay más cosas además del lugar de las copias: {list}.",
   "partner.place_other_unknown": "No sé si en el recurso {share} hay más cosas además del lugar de las copias: su pool duerme.",
   "partner.place_ask": "A {partners} iría siempre todo el recurso, sin cifrar. Por eso no envío el lugar de las copias por mi cuenta.",
+  "partner.place_ask_size": "A {partners} iría siempre todo el recurso, unos {size}, sin cifrar. Por eso no envío el lugar de las copias por mi cuenta.",
   "partner.place_without": "Sin él faltan allí los ajustes del servidor, y el volcado y la plantilla de cada app sin paquete en su carpeta.",
   "partner.place_send": "Enviar todo el recurso",
   "partner.place_keep": "Se queda aquí",
