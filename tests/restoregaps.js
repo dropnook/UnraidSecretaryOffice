@@ -142,4 +142,19 @@ out.t201 = {
   old: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true }), net({ name: 'br0', unraid: true, here: true, command: null })] } }), only(r.moveNets(false), /./)),
 };
 
+// 2.0.1, F44 and F45: only the partner is left — what was never there, by name, and where it lay last; the first look from here
+const set44 = { host: 'Tower', place: 'UnraidSecretaryOffice', kopia: true, targets: [{ id: 'u1', name: 'Blue disk', level: 'usb', mode: 'files' }], vm_partner: [], vm_kopia: [],
+  shares: [{ name: 'UnraidSecretaryOffice', mode: 'kopia', partner: true }, { name: 'appdata', mode: 'kopia', partner: true }, { name: 'photos', mode: 'kopia', partner: false }, { name: 'scratch', mode: 'off', partner: false }] };
+const tk = (o = {}) => ({ ...ticket, reachable: true, units: [{ unit: 'place', known: true, snaps: [{ name: 's', creation: 5 }] }, { unit: 'share:appdata', known: true, snaps: [{ name: 's', creation: 5 }] }], ...o });
+const album = appOf({ id: 'Album', name: 'Album', folders: [{ share: 'appdata', path: '/mnt/user/appdata/album' }], shares: [{ share: 'photos', path: '/mnt/user/photos' }] });
+const move = (p) => { const b = mk('div'); r.ticketBlock(b, p); return only(b, /^move\.t_(unknown|not|lay)|^move\.s7_part_row|^pt\.look$/); };
+r.setState({ ...base, server: { set: set44 }, partners: [tk()], apps: [album] });
+out.t44 = { list: r.notAtTicket(), page: move(tk()) };
+r.setState({ ...base, server: { set: set44 }, partners: [tk({ looked: null })], apps: [album] });
+out.t44.unasked = [r.notAtTicket(), move(tk({ looked: null, units: [] }))];
+r.setState({ ...base, partners: [tk()] });
+out.t44.early = [r.notAtTicket(), move(tk())];
+r.setState({ ...base, server: { set: set44 }, partners: [] });
+out.t44.none = r.notAtTicket();
+
 console.log(JSON.stringify(out));

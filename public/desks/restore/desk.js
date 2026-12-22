@@ -1948,6 +1948,8 @@ function shareMeta(x) {
   if (kc) meta.appendChild(kc);
   (x.at_partner || []).forEach((c) => meta.appendChild(atPartnerChip(c)));
   if (x.usb) meta.appendChild(chip(T('sh.usb_chip', { when: fmt.relative(x.usb.newest) }), 'ok', T('uf.has', { name: andList(x.usb.disks), n: x.usb.n, when: date(x.usb.newest) })));
+  const not = notAtTicket(), lay = not && not.shares.find((s) => s.name === x.name);
+  if (lay) meta.appendChild(chip(T('sh.not_at', { name: not.names }), 'warn', T('move.t_lay', { share: x.name, where: lay.where.length ? andList(lay.where) : T('lay.nowhere', { of: not.of }) })));
   if (x.pulled) meta.appendChild(chip(T('sh.pulled_chip', { n: x.pulled }), 'quiet', T('sh.pulled_hint')));
   const pc = protChip(x);
   if (pc) meta.appendChild(pc);
@@ -3280,9 +3282,51 @@ function keptSection(p) {
  * On a new server with a restore ticket: the gone server's copies at its partner, unit by unit — the backup place first
  * (its packages make the rest of this guide work with what is at hand), then the shares and VMs.
  */
+/**
+ * What the gone server had that isn't at the partner whose ticket is here (2.0.1, F44): its shares by the settings it left in
+ * the backup place, the apps and VMs with a folder in them, and where each lay last by those settings: offsite, on a USB disk,
+ * with another partner, or nowhere else. Null: no ticket that was answered, or the backup place isn't back yet (nothing known).
+ */
+function notAtTicket() {
+  const set = (state.server && state.server.set) || null;
+  const tickets = partners().filter((p) => p.kind === 'ticket');
+  if (!set || !(set.shares || []).length || !tickets.length || tickets.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
+  const there = new Set(tickets.flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
+  const own = ['UnraidSecretaryOffice', set.place];
+  const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
+  const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
+  const shares = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x) }));
+  const gone = new Set(shares.map((x) => x.name));
+  const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
+  return { names: andList(tickets.map((p) => p.name)), of: tickets[0].of || set.host || '?', shares, apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+}
+
+/** ... as a list: per share where it lay last, then the apps and VMs that miss a folder because of it */
+function notAtBlock() {
+  const n = notAtTicket();
+  if (!n || !n.shares.length) return null;
+  const part = el('div', 'rs-not-at');
+  part.appendChild(el('p', 'callout warn', T('move.t_not_there', { n: n.shares.length, name: n.names })));
+  const ul = el('ul', 'kback-list');
+  n.shares.forEach((x) => ul.appendChild(el('li', '', T('move.t_lay', { share: x.name, where: x.where.length ? andList(x.where) : T('lay.nowhere', { of: n.of }) }))));
+  part.appendChild(ul);
+  const miss = [...n.apps, ...n.vms];
+  if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
+  part.appendChild(el('p', 'role', T('move.t_lay_set')));
+  return part;
+}
+
 function ticketBlock(box, p) {
   const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T('move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
-  if (p.looked === null) st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
+  if (p.looked === null) {
+    st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
+    // asked from here, never by way of another page (2.0.1, F45)
+    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
+    ask.disabled = !Office.agent.running || p.looking;
+    const act = el('div', 'rs-act');
+    act.appendChild(ask);
+    st.appendChild(act);
+  }
   else if (p.reachable === false) st.appendChild(el('div', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   const list = el('div', 'box');
   p.units.forEach((u) => {
@@ -3310,6 +3354,9 @@ function ticketBlock(box, p) {
   line.appendChild(more);
   st.appendChild(line);
   st.appendChild(el('div', 'role', T('move.t_shares')));
+  const not = notAtBlock();
+  if (not) st.appendChild(not);
+  else if (p.looked !== null && !(state.server && state.server.set)) st.appendChild(el('div', 'role', T('move.t_not_later', { of: p.of, name: p.name })));
   box.appendChild(st);
 }
 
@@ -3511,8 +3558,9 @@ function moveSection() {
   const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
-    !lost ? role('move.s7_none', { name: old }) : null,
+    !lost && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
+    notAtBlock(),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
@@ -5178,7 +5226,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();
