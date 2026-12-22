@@ -1249,7 +1249,8 @@ function placesBack(r) {
   if (r.kind === 'kopia') {
     snap = 'kopia:' + r.id;
     const src = String(t.source || '');
-    if (t.path) fits = t.mode === 'stage' && t.live ? (u) => inside(u.path, t.live) : null;
+    if (!t.path && Array.isArray(r.holds)) fits = (u) => r.holds.includes(u.path);   // what lies there, looked at by the agent (2.0.1)
+    else if (t.path) fits = t.mode === 'stage' && t.live ? (u) => inside(u.path, t.live) : null;
     else if (src.startsWith('.')) fits = (u) => u.own.includes(src);       // an app's or VM's own source: all its folders
     else fits = (u) => shareOf(u.path) === src;
   } else if (r.kind === 'partner' && t.unit && t.unit !== 'place' && t.path) {
@@ -1286,8 +1287,12 @@ function swapPart(r) {
 
 /** «Now to their place…»: each folder or share a restore brought back, with step 4's dialog on that moment */
 function placesPart(r, list = placesBack(r)) {
-  if (!list.length) return null;
+  // a share the app uses that is no part of this copy (2.0.1): fetched on its own
+  const lacks = r && ['ok', 'warnings'].includes(r.result) && !r.putback ? r.lacks || [] : [];
+  if (!list.length && !lacks.length) return null;
   const part = el('div', 'rs-pv-part rs-places-back');
+  const lack = lacks.length ? el('p', 'role', T('j.place_lacks', { n: lacks.length, paths: lacks.join(', ') })) : null;
+  if (!list.length) { part.appendChild(lack); return part; }
   part.appendChild(el('div', 'rs-part-title', T('j.place_title')));
   part.appendChild(el('div', 'role', T(r.kind === 'partner' ? 'j.place_text_partner' : 'j.place_text', { n: list.length })));
   const box = el('div', 'box');
@@ -1306,6 +1311,7 @@ function placesPart(r, list = placesBack(r)) {
     box.appendChild(row);
   });
   part.appendChild(box);
+  if (lack) part.appendChild(lack);
   return part;
 }
 
@@ -1672,7 +1678,12 @@ function ownerPlaces(r, kind, id) {
 function placesFor(r, kind, id) {
   const list = ownerPlaces(r, kind, id);
   const o = (kind === 'vm' ? vms() : apps()).find((y) => y.id === id);
-  if (!list.length || !o) return;
+  if (!list.length || !o) {
+    // never a click without an answer (2.0.1, F19): which folder isn't told, so the copy itself is shown
+    Office.toast(T('pa.then_none', { what: o ? o.name : id }), true);
+    if (r) openJournal(r.id);
+    return;
+  }
   if (list.length === 1) {
     const u = list[0];
     restoreDialog({ kind: 'files', path: u.path, snap: u.snap }, u.whole ? T('rd.title.share', { share: u.path.split('/')[3] }) : T('rd.title.files', { what: u.path }));
@@ -5081,7 +5092,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

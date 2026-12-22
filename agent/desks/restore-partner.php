@@ -495,6 +495,61 @@ function rspUserPath(?string $mountpoint): ?string
 }
 
 /**
+ * Where a unit's data lives on this server (/mnt/user/…), by its dataset — also one that is gone (2.0.1, F19: a VM's dataset
+ * destroyed, its copy pulled from the partner had no place to go to): the nearest dataset above it that is here says where.
+ * Never the backup place; null: can't be told.
+ */
+function rspPlacePath(string $orig, string $unit): ?string
+{
+    if ($unit === 'place') {
+        return null;
+    }
+    for ($ds = $orig, $below = ''; $ds !== ''; $below = substr($ds, (int) strrpos($ds, '/')) . $below, $ds = substr($ds, 0, (int) strrpos($ds, '/'))) {
+        $mnt = rspDsGet($ds, 'mountpoint');
+        if ($mnt !== null) {
+            $path = rspUserPath(rtrim($mnt, '/') . $below);
+            if ($path !== null) {
+                return $path;
+            }
+            break;
+        }
+        if (!str_contains($ds, '/')) {
+            break;
+        }
+    }
+    return str_starts_with($unit, 'share:') ? '/mnt/user/' . substr($unit, 6) : null;
+}
+
+/** The place of a pull whose journal has none (a VM or app whose folder was gone at the pull, before 2.0.1) — asked once per pull */
+function rspPulledPath(string $dataset, string $unit): ?string
+{
+    if (isset($GLOBALS['rs']['pulled_paths'][$dataset])) {
+        return $GLOBALS['rs']['pulled_paths'][$dataset];
+    }
+    $path = null;
+    if (basename(dirname($dataset)) !== RSP_PARENT) {
+        $path = preg_match('#^(.+/.+)\.restored-\d{8}-\d{6}$#D', $dataset, $m) ? rspPlacePath($m[1], $unit) : null;
+    } elseif (str_starts_with($unit, 'vm:')) {
+        $path = rspVmFolder(substr($unit, 3));
+    }
+    if ($path !== null) {
+        $GLOBALS['rs']['pulled_paths'][$dataset] = $path;
+    }
+    return $path;
+}
+
+/** The folder of a VM as its package names it (the state's) */
+function rspVmFolder(string $name): ?string
+{
+    foreach ((array) ($GLOBALS['rs']['state']['vms'] ?? []) as $v) {
+        if (($v['name'] ?? null) === $name && is_string($v['folders'][0]['path'] ?? null)) {
+            return $v['folders'][0]['path'];
+        }
+    }
+    return null;
+}
+
+/**
  * Where a pull lands: always a NEW dataset, never over anything.
  *   a pair (my own copies come back): <the unit's dataset here>.restored-<time> beside it — the dataset from the
  *     engine's record of what it sent (state/partner-sent.json), else from its plan (partnerUnits())
@@ -527,7 +582,7 @@ function rspTarget(array $src, string $unit, ?string $pool, string $stamp, array
         $out['pool'] = explode('/', $orig)[0];
         $out['dataset'] = "$orig.restored-$stamp";
         $out['parent'] = substr($orig, 0, (int) strrpos($orig, '/'));
-        $out['path'] = $unit === 'place' ? null : (rspUserPath(rspDsGet($orig, 'mountpoint')) ?? ($unit !== '' && str_starts_with($unit, 'share:') ? '/mnt/user/' . substr($unit, 6) : null));
+        $out['path'] = rspPlacePath($orig, $unit);
         $out['orig'] = $orig;
         return $out;
     }
@@ -568,12 +623,7 @@ function rspTarget(array $src, string $unit, ?string $pool, string $stamp, array
             default   => ['key' => 'note.partner_share_elsewhere', 'params' => ['share' => $share]],
         };
     } elseif (str_starts_with($unit, 'vm:')) {
-        $name = substr($unit, 3);
-        foreach ((array) ($GLOBALS['rs']['state']['vms'] ?? []) as $v) {
-            if (($v['name'] ?? null) === $name && is_string($v['folders'][0]['path'] ?? null)) {
-                $out['path'] = $v['folders'][0]['path'];
-            }
-        }
+        $out['path'] = rspVmFolder(substr($unit, 3));
     }
     $parent = "$pool/" . RSP_PARENT;
     $ds = "$parent/$dashed";
@@ -1177,7 +1227,7 @@ function rspPulled(): array
             }
             $mnt = is_string($p['mount'] ?? null) && dirname($p['mount']) === rspMountRoot() ? $p['mount'] : null;
             $out[] = ['journal' => $row['id'], 'dataset' => $p['dataset'], 'pair' => (string) ($p['pair'] ?? ''), 'partner' => (string) ($p['partner'] ?? ''), 'unit' => $p['unit'], 'snap' => (string) ($p['snap'] ?? ''),
-                      'time' => is_int($p['time'] ?? null) ? $p['time'] : null, 'path' => is_string($p['path'] ?? null) && rsCleanPath($p['path']) ? $p['path'] : null,
+                      'time' => is_int($p['time'] ?? null) ? $p['time'] : null, 'path' => is_string($p['path'] ?? null) && rsCleanPath($p['path']) ? $p['path'] : rspPulledPath($p['dataset'], $p['unit']),
                       'mount' => $mnt, 'mounted' => $mnt !== null && in_array($mnt, $mounts[$p['dataset']] ?? [], true)];
         }
     }

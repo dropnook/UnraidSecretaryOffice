@@ -60,6 +60,9 @@ out.t9 = {
   partnerPlace: pl(jr('partner', { pair: 'p1', unit: 'place', path: null })),
   putBack: pl(jr('partner', { pair: 'p1', unit: 'share:appdata', path: '/mnt/user/appdata' }, { putback: { id: 'x', result: 'ok' } })),
   failed: pl(jr('kopia', { source: 'appdata', snapshot: 'ab' }, { result: 'failed' })),
+  // 2.0.1 (F32, F16): the agent looked at what lies there — also on a server without settings (no «own» source known)
+  held: pl(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] })),
+  lackText: texts(r.placesPart(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] }))).filter((t) => t.startsWith('j.place_lacks')),
   labels: r.placesBack(jr('kopia', { source: 'appdata', snapshot: 'ab' })).map((u) => u.label),
 };
 // the app row's «From offsite»: the source's own «Restore…», the guide named as the way by hand
@@ -88,6 +91,12 @@ r.setState({ ...st8, restores: [{ ...pulled, putback: { id: 'x', result: 'ok' } 
 out.t8.dropped = texts(r.partnerPart(nc, 'app')).filter((t) => t.startsWith('pa.'));
 r.setState({ ...st8, restores: [{ ...pulled, swapped_by: 'J9' }] });
 out.t8.swapped = texts(r.partnerPart(nc, 'app')).filter((t) => t.startsWith('pa.'));
+
+// 2.0.1 (F19): a pull that has no folder of it — never a click without an answer
+const toasts = [];
+Office.toast = (t) => toasts.push(t);
+r.placesFor(null, 'app', 'Nextcloud');
+out.t8.none_said = toasts;
 
 // ---- #6: a pull of a whole share — «Swap it in…» from its entry; swapped: the way to the swap's entry
 r.setState(st8);

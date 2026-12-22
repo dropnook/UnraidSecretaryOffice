@@ -198,3 +198,122 @@ function testRestoreGapCopy(): void
     same('restore gap copy: with something in it as ever', ['ok', null, true], $copy('some', 'three', ['holds' => true]));
     $GLOBALS['rs'] = $saved;
 }
+
+/** The share's own top folder: owner and rights of the state (F34) — on an empty share given back, on one with content only said */
+function testRestoreShareRoot(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsroot');
+    $w = fillServer($tmp, function (string $snap): void {
+        file_put_contents("$snap/a.txt", 'a');
+        @mkdir("$snap/b");
+        chown($snap, 33);
+        chgrp($snap, 100);
+        chmod($snap, 0770);
+    });
+    chown($w['live'], 99);
+    chgrp($w['live'], 100);
+    $root = function () use ($w): array {
+        clearstatcache();
+        $s = stat($w['live']);
+        return [decoct($s['mode'] & 07777), $s['uid'], $s['gid']];
+    };
+    $p = fillPlan($w, '20261214-100000');
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore share root: an empty share — said in the preview, a step of its own right after the copy, before anything starts again',
+        [['33:100, 0770', '99:100, 0777'], ['stop', 'copy', 'share_root', 'start'], []],
+        [[$n['note.share_root']['then'] ?? null, $n['note.share_root']['now'] ?? null], array_column($p['steps'], 'do'), array_column($p['blockers'], 'key')]);
+    $GLOBALS['rs']['docker'] = '/bin/true';
+    $id = '20261214-100000-9a92';
+    rsPrivateDir(rsData());
+    rsPrivateDir(rsDir($id));
+    $j = rsJournalNew($id, $p);
+    $got = [];
+    foreach ($j['steps'] as $i => $s) {
+        if (in_array($s['do'], ['copy', 'share_root'], true)) {
+            $j['steps'][$i] = array_merge($j['steps'][$i], $r = rsStep($j, $i));
+            $got[] = [$s['do'], $r['state'], $root()];
+        }
+    }
+    same('restore share root: the copy leaves it, the step gives it back', [['copy', 'ok', ['777', 99, 100]], ['share_root', 'ok', ['770', 33, 100]]], $got);
+    $undo = array_values(array_filter(rsUndoSteps($j), fn ($u) => $u['do'] === 'share_root'));
+    same('restore share root: «Put back» gives it the owner and rights from before', [1, 'ok', ['777', 99, 100]], [count($undo), rsDoShareRoot($j, $undo[0])['state'], $root()]);
+    // with something in it: left as it is, said with the command
+    file_put_contents("{$w['live']}/mine.txt", 'mine');
+    $p = fillPlan($w, '20261214-110000', 'swap');
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore share root: a share with content keeps its own; the difference is said with the command', [false, "chown 33:100 '/mnt/user/zzfill' && chmod 0770 '/mnt/user/zzfill'"],
+        [in_array('share_root', array_column($p['steps'], 'do'), true), $n['note.share_root_differs']['command'] ?? null]);
+    unlink("{$w['live']}/mine.txt");
+    // the same already: no step, no word
+    chown($w['live'], 33);
+    chmod($w['live'], 0770);
+    $p = fillPlan($w, '20261214-120000');
+    same('restore share root: the same as here — nothing to do or say', [false, false], [in_array('share_root', array_column($p['steps'], 'do'), true), isset(array_column($p['notes'], 'params', 'key')['note.share_root'])]);
+    // Kopia's word for «I know nothing of it»: root, r-xr-xr-x, 1970
+    chown($w['snap'], 0);
+    chgrp($w['snap'], 0);
+    chmod($w['snap'], 0555);
+    touch($w['snap'], 0);
+    $p = fillPlan($w, '20261214-130000');
+    same('restore share root: an owner the copy doesn\'t know is never taken over', false, in_array('share_root', array_column($p['steps'], 'do'), true));
+    ($w['stop'])();
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A copy pulled from a partner whose dataset here is gone still has a place to go to (F19) */
+function testRestorePulledPlace(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $savedBin = getenv('OFFICE_PARTNER_BIN');
+    $tmp = hardeningTmp('rspulled');
+    @mkdir("$tmp/bin", 0755, true);
+    // zz-pool and zz-pool/domains are here, the VM's own dataset is gone; zz-alt lies elsewhere
+    file_put_contents("$tmp/bin/zfs", "#!/bin/bash\nds=\"\${@: -1}\"\ncase \"\$ds\" in\n zz-pool) echo /mnt/zz-pool;;\n zz-pool/domains) echo /mnt/zz-pool/domains;;\n zz-alt) echo /somewhere;;\n"
+        . " *) echo \"cannot open '\$ds': dataset does not exist\" >&2; exit 1;;\nesac\n");
+    chmod("$tmp/bin/zfs", 0755);
+    putenv("OFFICE_PARTNER_BIN=$tmp/bin");
+    try {
+        same('restore pulled place: by the nearest dataset above it that is here; a share by its name; never the backup place, nor one that lies outside the shares',
+            ['/mnt/user/domains/VM one', '/mnt/user/media', '/mnt/user/media', null, null],
+            [rspPlacePath('zz-pool/domains/VM one', 'vm:VM one'), rspPlacePath('zz-pool/media', 'share:media'), rspPlacePath('zz-alt/x', 'share:media'), rspPlacePath('zz-pool/office', 'place'),
+             rspPlacePath('zz-alt/vm', 'vm:vm')]);
+        // a pull from before 2.0.1: its journal has no place
+        $GLOBALS['rs']['data'] = "$tmp/data";
+        $GLOBALS['rs']['job_file'] = "$tmp/job.json";
+        rsPrivateDir("$tmp/data");
+        foreach (['20261222-205000-aa01' => ['vm:VM_one', 'zz-pool/domains/VM_one.restored-20261222-205000'], '20261222-205100-aa02' => ['place', 'zz-pool/office.restored-20261222-205100']] as $id => [$unit, $ds]) {
+            rsPrivateDir("$tmp/data/$id");
+            $j = ['id' => $id, 'kind' => 'partner', 'what' => $unit, 'target' => ['pair' => 'aabbccdd', 'unit' => $unit, 'dataset' => $ds, 'path' => null], 'result' => 'ok', 'steps' => [], 'created' => 1, 'finished' => 2,
+                  'pulled' => [['dataset' => $ds, 'pair' => 'aabbccdd', 'partner' => 'OldNAS', 'unit' => $unit, 'snap' => 'uso-backup-20261222-0300', 'time' => 1, 'mount' => null, 'path' => null]]];
+            file_put_contents("$tmp/data/$id/journal.json", json_encode($j));
+        }
+        $rows = array_column(rsJournals(), null, 'id');
+        same('restore pulled place: … an earlier pull gets it too — on its row (the page) and as a state to restore from', ['/mnt/user/domains/VM_one', null, ['place' => null, 'vm:VM_one' => '/mnt/user/domains/VM_one']],
+            [$rows['20261222-205000-aa01']['target']['path'], $rows['20261222-205100-aa02']['target']['path'], (function ($p) { ksort($p); return $p; })(array_column(rspPulled(), 'path', 'unit'))]);
+    } finally {
+        putenv($savedBin === false ? 'OFFICE_PARTNER_BIN' : "OFFICE_PARTNER_BIN=$savedBin");
+        $GLOBALS['rs'] = $saved;
+    }
+}
+
+/** What a Kopia restore of an app's own source holds of it — looked at, never taken from settings a new server hasn't (F32, F16) */
+function testRestoreKopiaHolds(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsholds');
+    $GLOBALS['rs']['data'] = "$tmp/data";
+    $GLOBALS['rs']['job_file'] = "$tmp/job.json";
+    rsPrivateDir("$tmp/data");
+    @mkdir("$tmp/got/zzapps/cloud", 0755, true);
+    $id = '20261222-201900-ab01';
+    rsPrivateDir("$tmp/data/$id");
+    $row = ['id' => $id, 'kind' => 'kopia', 'what' => 'apps/zz-cloud', 'target' => ['source' => '.apps/zz-cloud', 'snapshot' => 'ab'], 'result' => 'ok'];
+    file_put_contents("$tmp/data/$id/journal.json", json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => "$tmp/got"]], 'created' => 1, 'finished' => 2]));
+    $apps = [['id' => 'zz-cloud', 'folders' => [['path' => '/mnt/user/zzapps/cloud']], 'shares' => [['path' => '/mnt/user/zzcloud']]], ['id' => 'zz-other', 'folders' => [['path' => '/mnt/user/zzapps/other']], 'shares' => []]];
+    $of = fn (array $more = []): array => (fn (array $r): array => isset($r['holds']) ? [$r['holds'], $r['lacks']] : [])(rsKopiaHolds([array_replace($row, $more)], $apps, [], ['fs' => []])[0]);
+    same('restore kopia holds: the app\'s folder is in it, the share it uses is not', [['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], $of());
+    same('restore kopia holds: nothing said of a share\'s source, one that failed or was put back', [[], [], []],
+        [$of(['target' => ['source' => 'zzapps', 'snapshot' => 'ab']]), $of(['result' => 'failed']), $of(['putback' => ['id' => 'x', 'result' => 'ok']])]);
+    $GLOBALS['rs'] = $saved;
+}

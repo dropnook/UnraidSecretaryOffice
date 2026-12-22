@@ -2164,6 +2164,7 @@ function rsScan(): array
         $state = rsOffsiteMark($state, $oldSet, $pk);
     }
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
+    $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
     return rsWrite(rsfMark($state));
 }
 
@@ -2866,6 +2867,9 @@ function rsJournals(): array
     foreach ($out as &$row) {
         if ($row['kind'] === 'partner') {
             $row['swapped_by'] = rspSwappedBy($row['id'], $out);
+            if (in_array($row['result'], ['ok', 'warnings'], true) && ($row['target']['path'] ?? null) === null && is_string($row['target']['dataset'] ?? null) && ($row['target']['unit'] ?? 'place') !== 'place') {
+                $row['target']['path'] = rspPulledPath($row['target']['dataset'], (string) $row['target']['unit']);
+            }
         }
         // a swap put back that left its share no folder: Unraid lists it again only once one is there (2026-10-29)
         if ($row['kind'] === 'partner_swap') {
@@ -4089,6 +4093,13 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             $steps[] = ['do' => 'stop', 'containers' => $users];
         }
         $steps = array_merge($steps, $swaps);
+        // a whole share: its own top folder too - given back on an empty one, only said on one with something in it (F34)
+        if ($whole) {
+            $root = rsShareRoot($plan, $moment, "$user/$share", $now['state'] === 'empty' ? 'note.share_root' : 'note.share_root_differs');
+            if ($root !== null && $now['state'] === 'empty') {
+                $steps[] = rsShareRootStep("$user/$share", $root, true);
+            }
+        }
         if ($users) {
             $steps[] = ['do' => 'start', 'containers' => $users, 'only_stopped' => true];
             $plan['putback_pre'] = [['do' => 'stop', 'containers' => $users]];
@@ -4286,34 +4297,71 @@ function rsKopiaRestored(string $path, array $ctx): array
     if (!$sp) {
         return [];
     }
-    [$share, $rel] = $sp;
-    $sub = $rel !== '' ? "/$rel" : '';
     $out = [];
     foreach (rsJournals() as $r) {
-        if ($r['kind'] !== 'kopia' || !in_array($r['result'], ['ok', 'warnings'], true)) {
-            continue;
-        }
-        $j = rsJournal($r['id']);
-        $host = (string) ($j['steps'][0]['host'] ?? '');
-        $source = (string) ($r['target']['source'] ?? '');
-        if ($host === '' || !rsCleanPath($host)) {
-            continue;
-        }
-        $live = (string) ($r['target']['live'] ?? '');
-        if (($r['target']['path'] ?? '') !== '') {
-            // one path of a snapshot (1.72): a moment of that path and of what lies inside it
-            $want = "/mnt/user/$share$sub";
-            $cand = $live !== '' && under($want, $live) ? $host . substr($want, strlen($live)) : null;
-        } else {
-            $cand = str_starts_with($source, '.') ? "$host/$share$sub" : ($source === $share ? "$host$sub" : null);
-        }
-        // the folder there, no link on the way to it from Kopia's folder (S1: the Kopia container writes that folder)
-        if ($cand !== null && is_dir($cand) && !rsLinkBelow($host, $cand)) {
+        [$host, $cand] = rsKopiaCand($r, $sp[0], $sp[1]);
+        if ($cand !== null) {
             $time = (int) (readJson(rsDir($r['id']) . '/plan.json')['source']['time'] ?? 0) ?: (int) $r['finished'];
             $out[] = ['id' => 'kopia:' . $r['id'], 'name' => 'Kopia ' . basename($host), 'time' => $time, 'path' => $cand, 'ours' => false, 'kopia' => true, 'top' => $host];
         }
     }
     return $out;
+}
+
+/**
+ * Where a finished Kopia restore holds this path of a share: [its folder, the path in it] — the second null: it doesn't.
+ *
+ * @return array{0:string, 1:?string}
+ */
+function rsKopiaCand(array $r, string $share, string $rel): array
+{
+    $sub = $rel !== '' ? "/$rel" : '';
+    if ($r['kind'] !== 'kopia' || !in_array($r['result'], ['ok', 'warnings'], true)) {
+        return ['', null];
+    }
+    $host = (string) (rsJournal($r['id'])['steps'][0]['host'] ?? '');
+    $source = (string) ($r['target']['source'] ?? '');
+    if ($host === '' || !rsCleanPath($host)) {
+        return ['', null];
+    }
+    $live = (string) ($r['target']['live'] ?? '');
+    if (($r['target']['path'] ?? '') !== '') {
+        // one path of a snapshot (1.72): a moment of that path and of what lies inside it
+        $want = "/mnt/user/$share$sub";
+        $cand = $live !== '' && under($want, $live) ? $host . substr($want, strlen($live)) : null;
+    } else {
+        $cand = str_starts_with($source, '.') ? "$host/$share$sub" : ($source === $share ? "$host$sub" : null);
+    }
+    // the folder there, no link on the way to it from Kopia's folder (S1: the Kopia container writes that folder)
+    return [$host, $cand !== null && is_dir($cand) && !rsLinkBelow($host, $cand) ? $cand : null];
+}
+
+/**
+ * What a finished restore of an app's or VM's own Kopia source holds of its folders and shares (2.0.1): `holds` — with the
+ * way «to their place» also on a server that has no settings yet (F32) —, `lacks` — a share the app uses that travels on
+ * its own (F16: it was offered from a copy that hasn't it). By what lies there, never by the settings.
+ */
+function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
+{
+    foreach ($rows as &$r) {
+        $source = (string) ($r['target']['source'] ?? '');
+        if ($r['kind'] !== 'kopia' || is_array($r['putback'] ?? null) || !in_array($r['result'], ['ok', 'warnings'], true) || ($r['target']['path'] ?? '') !== ''
+            || !preg_match('#^\.(app|vm)s/([^/]+)$#D', $source, $m)) {
+            continue;
+        }
+        $r['holds'] = $r['lacks'] = [];
+        foreach ($m[1] === 'app' ? $apps : $vms as $x) {
+            if (($x['id'] ?? null) !== $m[2]) {
+                continue;
+            }
+            foreach (array_unique(array_column(array_merge($x['folders'] ?? [], $x['shares'] ?? []), 'path')) as $path) {
+                $sp = rsSharePath($path, $ctx) ?? rsOldSharePath($path, $ctx);
+                $r[$sp && rsKopiaCand($r, $sp[0], $sp[1])[1] !== null ? 'holds' : 'lacks'][] = $path;
+            }
+        }
+    }
+    unset($r);
+    return $rows;
 }
 
 /**
@@ -5418,6 +5466,7 @@ function rsStepDo(array &$j, int $i): array
         'unfinished' => rsDoUnfinished($j, $s),
         'not_open'  => rsDoNotOpen($s),
         'maintenance_off' => rsDoMaintenanceOff($j, $s),
+        'share_root' => rsDoShareRoot($j, $s),
         'pull'      => rsDoPull($j, $i),
         'mount'     => rsDoMount($j, $s),
         'drop'      => rsDoDrop($j, $s),

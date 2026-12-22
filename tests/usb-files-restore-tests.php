@@ -478,6 +478,7 @@ function testUsbFilesRestorePlan(): void
         $top = "$disk/Tower/Shares/zzfill/$state";
         chmod("$top/suid", 04755);
         chmod("$top/sgid", 02755);
+        chmod($top, 0777);                            // the share's own top folder as here
         chmod("$top/d", 02775);                       // a share's folder with set-gid on purpose
         symlink('/etc/passwd', "$top/passwd");
         posix_mkfifo("$top/fifo", 0600);
@@ -1595,6 +1596,7 @@ function testUsbFilesRestoreBadSector(): void
             $files["f$i"] = "$i\n";
         }
         ufState("$tmp/usb/mp/Tower", 'Shares/zzfill', $state, 5, $me, $files, ['files' => 102, 'bytes' => 490300]);
+        chmod("$tmp/usb/mp/Tower/Shares/zzfill/$state", 0777);       // the share's own top folder as here
         file_put_contents("$tmp/usb/mp/" . TARGET_MARKER, (string) json_encode(['v' => 1, 'id' => UF_ID, 'mode' => 'files', 'server_id' => $me, 'server_name' => 'Tower', 'created' => '2026-11-30T10:00',
             'folder' => 'Tower', 'disk_id' => str_repeat('a1', 8)]));
         $sh('sync -f usb/mp');
