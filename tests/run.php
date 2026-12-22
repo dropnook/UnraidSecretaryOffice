@@ -13828,7 +13828,7 @@ SH);
     // Kopia can't reach the storage, both without a break; everything that moves, or can't be measured, goes on
     $gone = 'ERROR error listing blobs: Get "https://s3.example.com/": dial tcp 192.0.2.7:443: connect: connection refused';
     $knobs = ['UB_KOPIA_GONE=4', 'UB_KOPIA_GONE_LOOK=1', 'UB_KOPIA_GONE_PROBES=2', 'UB_KOPIA_GONE_BYTES=1000', 'UB_KOPIA_PROBE_OK=1', 'UB_KOPIA_STALL_END=1'];
-    $awayRun = function (string $away, string $said, string $before = '') use ($night, $run, $fake, $knobs, $data): array {
+    $awayRun = function (string $away, string $said, string $before = '') use ($night, $run, $fake, &$knobs, $data): array {
         $night();
         @unlink("$data/state/kopia-reach.json");
         file_put_contents("$fake/kopia.away", $away);
