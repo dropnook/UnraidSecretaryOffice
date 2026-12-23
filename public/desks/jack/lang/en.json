@@ -84,6 +84,7 @@
   "count.kept": {"one": "{n} kept as a signpost", "other": "{n} kept as signposts"},
   "count.not_moved": {"one": "{n} not moved", "other": "{n} not moved"},
   "incomplete": "A media server didn't answer completely (for Plex also: plex.tv for the people it is shared with) — nothing went back to the array this time, what lies on the pool stays protected.",
+  "playing_unnamed": "Something played that Plex converts without naming its file — nothing went back to the array this time, so it stays where it plays.",
   "not_scheduled": "none",
   "show_log": "Log",
   "show_output": "Output ({mode})",

@@ -130,10 +130,8 @@ function jackLiveText(mixed $v, int $max = 80): string
  * through ffmpeg is that too), else direct; Plex transcode while a TranscodeSession is there or the part's decision is
  * «transcode», else direct. $raw: Jellyfin/Emby /Sessions (a list), Plex /status/sessions' MediaContainer.
  *
- * Plex names NO file while it converts — also when it only repacks (video and audio «copy»): the Part describes the stream
- * it makes (measured on Plex 2026-12-23; direct play has `file`). Such a session of a library title carries `lookup`
- * {media, part} — the ids of the version played, the same as in /library/metadata/<ratingKey> (jackLivePlexPaths()); live TV
- * and a session without a Part carry none.
+ * A Plex conversion names no file: such a session of a library title carries `lookup` (jackPlanPlexPlayed()), its file comes
+ * from jackLivePlexPaths().
  *
  * @return list<array<string, mixed>>
  */
@@ -145,14 +143,7 @@ function jackLiveSessions(string $type, mixed $raw): array
             if (!is_array($m)) {
                 continue;
             }
-            // several versions or parts: the one marked «selected»
-            $chosen = fn (mixed $list): array => (array) (array_values(array_filter((array) $list, fn ($x) => is_array($x) && !empty($x['selected'])))[0] ?? ((array) $list)[0] ?? []);
-            $media = $chosen($m['Media'] ?? []);
-            $part = $chosen($media['Part'] ?? []);
-            $path = is_string($part['file'] ?? null) ? $part['file'] : '';
-            $converts = isset($m['TranscodeSession']) || ($part['decision'] ?? '') === 'transcode';
-            $lookup = $path === '' && $part && $converts && empty($m['live']) && preg_match('/^\d{1,18}$/D', jackLiveText($m['ratingKey'] ?? ''))
-                && str_starts_with(jackLiveText($m['key'] ?? '', 200), '/library/metadata/');
+            ['path' => $path, 'converts' => $converts, 'lookup' => $lookup] = jackPlanPlexPlayed($m);
             $player = (array) ($m['Player'] ?? []);
             $show = jackLiveText($m['grandparentTitle'] ?? '', 120);
             $out[] = ['id' => jackLiveText($m['Session']['id'] ?? ($m['sessionKey'] ?? ''), 64), 'user_id' => jackLiveText($m['User']['id'] ?? ($player['userID'] ?? ''), 64),      // a server not signed in at plex.tv: `User` is empty
@@ -164,7 +155,7 @@ function jackLiveSessions(string $type, mixed $raw): array
                 'kind' => jackLiveKind($m['type'] ?? ''), 'name' => jackLiveText($m['title'] ?? '', 120), 'series' => $show,
                 'series_id' => jackLiveText($m['grandparentRatingKey'] ?? '', 64), 'season' => jackLiveIndex($m['parentIndex'] ?? null),
                 'episode' => jackLiveIndex($m['index'] ?? null)]
-                + ($lookup ? ['lookup' => ['media' => jackLiveText($media['id'] ?? '', 20), 'part' => jackLiveText($part['id'] ?? '', 20)]] : []);
+                + ($lookup !== null ? ['lookup' => $lookup] : []);
         }
         return $out;
     }
@@ -237,8 +228,7 @@ function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host, string $runDir
 }
 
 /**
- * The file of a Plex conversion (jackLiveSessions(): `lookup`), from the title itself: /library/metadata/<ratingKey>, the
- * Media and Part with the ids of the session. Asked once per playback and version ($said: `path`, `of`, `asks`); a server
+ * The file of a Plex conversion (jackLiveSessions(): `lookup`), from the title itself (JackPlanPlex::playedFile()). Asked once per playback and version ($said: `path`, `of`, `asks`); a server
  * that doesn't answer that is asked at JACK_LIVE_PATH_ASKS looks at most. Not to be had: `path` stays '' and `no_path` says so.
  */
 function jackLivePlexPaths(array $sessions, JackPlanPlex $api, int $n, array &$said): array
@@ -256,7 +246,7 @@ function jackLivePlexPaths(array $sessions, JackPlanPlex $api, int $n, array &$s
         if (!is_string($was['path'] ?? null) && (int) ($was['asks'] ?? 0) < JACK_LIVE_PATH_ASKS) {
             $was['asks'] = (int) ($was['asks'] ?? 0) + 1;
             try {
-                $was['path'] = jackLivePlexFile(json_decode((string) json_encode($api->get("/library/metadata/{$s['item']}")), true), $s['item'], $s['lookup']);
+                $was['path'] = $api->playedFile($s['lookup']);
             } catch (JackPlanApiError | JackPlanCrash) {
                 // no answer: the next look asks again
             }
@@ -266,33 +256,6 @@ function jackLivePlexPaths(array $sessions, JackPlanPlex $api, int $n, array &$s
         $sessions[$i]['no_path'] = $sessions[$i]['path'] === '' && (is_string($was['path'] ?? null) || $was['asks'] >= JACK_LIVE_PATH_ASKS);
     }
     return $sessions;
-}
-
-/** The file in a title's own answer: the Part with the session's ids — never a guess between several; a session without ids: only when the title has one file */
-function jackLivePlexFile(mixed $raw, string $item, array $lookup): string
-{
-    $files = [];
-    foreach ((array) (is_array($raw) ? ($raw['Metadata'] ?? []) : []) as $m) {
-        if (!is_array($m) || jackLiveText($m['ratingKey'] ?? '', 64) !== $item) {
-            continue;
-        }
-        foreach ((array) ($m['Media'] ?? []) as $media) {
-            foreach ((array) (is_array($media) ? ($media['Part'] ?? []) : []) as $part) {
-                if (is_array($part) && is_string($part['file'] ?? null) && $part['file'] !== '') {
-                    $files[] = [jackLiveText($media['id'] ?? '', 20), jackLiveText($part['id'] ?? '', 20), $part['file']];
-                }
-            }
-        }
-    }
-    if ($lookup['media'] === '' || $lookup['part'] === '') {
-        return count($files) === 1 ? $files[0][2] : '';
-    }
-    foreach ($files as [$media, $part, $file]) {
-        if ($media === $lookup['media'] && $part === $lookup['part']) {
-            return $file;
-        }
-    }
-    return '';
 }
 
 /** The owner's plex.tv id, asked at plex.tv once a day per server (kept in RAM under the hash of address and key); not to be had: the last one known, else «admin», as his setup stores them then */

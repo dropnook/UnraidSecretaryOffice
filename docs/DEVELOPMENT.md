@@ -1003,6 +1003,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   The same «not fetched» in another playback: one entry, `times` and the last `time`. **Plex names no file while it converts**, also
   with video and audio «copy» (measured on Tower, 2026-12-23; direct play has `Part.file`): `/library/metadata/<ratingKey>` is asked
   once per playback, the Part with the session's Media and Part ids taken, never a guess; else `no_path` is said. Live TV: nothing.
+  The runs ask the same way (`JackPlanPlex::playedFile()`, `sessions()`): a converted title counts as playing, never goes back
+  while it plays; its file not to be had: nothing goes back in that run (`playing_unnamed` in the result, said on his page).
   Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
   fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
   **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the

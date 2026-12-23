@@ -50,7 +50,8 @@ const SECOND_TIME = [
     'agent/desks/fanboy-control.php:refused'           => ['holds' => '', 'ends' => 'a write that went through', 'why' => 'counts refused writes; the fan goes to the BIOS and it is said (testFanboyR5Refused)'],
     'agent/desks/fanboy-watch.php:*' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
     // Ms. Logs, Ms. Dustdevil
-    'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold', 'why' => 'read 2026-12-23; also kept when Unraid didn\'t take it — not changed here'],
+    'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],
+    'agent/desks/logs-flood.php:tries'                 => ['holds' => '', 'ends' => 'with the case', 'why' => 'counts the tries of `told`'],
     'agent/desks/logs.php:skip'                        => ['holds' => '', 'ends' => 'with the answer', 'why' => 'folds a repeated line on the page'],
     'agent/desks/cleanup*.php:*'                       => ['holds' => '', 'ends' => 'with its job or look', 'why' => 'what a look found; hidden advice hangs on its content (befund 2026-12-23)'],
     // shared
@@ -505,4 +506,94 @@ function testSecondTimeDeclined(): void
             $GLOBALS['backupDeclineDir'] = $keep;
         }
     }
+}
+
+/** Ms. Protocolli's warning about a full /var/log: Unraid didn't take it — again at the next look, three times in all */
+function testSecondTimeLogs(): void
+{
+    $tmp = hardeningTmp('second-logs');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    @mkdir("$tmp/log", 0755, true);
+    @mkdir("$tmp/proc/net", 0755, true);
+    file_put_contents("$tmp/log/big", str_repeat("a line\n", 4000));
+    file_put_contents("$tmp/notify", "#!/bin/bash\necho call >>" . escapeshellarg("$tmp/calls") . "\nexit \$(cat " . escapeshellarg("$tmp/exit") . ")\n");
+    chmod("$tmp/notify", 0755);
+    $env = [getenv('OFFICE_NOTIFY_BIN'), getenv('OFFICE_NOTIFY_STAMP')];
+    putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
+    putenv("OFFICE_NOTIFY_STAMP=$tmp/second");
+    $keep = array_intersect_key($GLOBALS, array_flip(['logsFlood', 'logsFloodFile', 'logsFloodCatchFile', 'logsFloodRoot', 'logsFloodProc']));
+    unset($GLOBALS['logsFlood']);
+    [$GLOBALS['logsFloodFile'], $GLOBALS['logsFloodCatchFile'], $GLOBALS['logsFloodRoot'], $GLOBALS['logsFloodProc']] = ["$tmp/flood.json", "$tmp/catch.json", "$tmp/log", "$tmp/proc"];
+    $t = 1_800_000_000;
+    $look = function (int $pct, int $s) use ($t, $tmp): array {
+        logsFloodLook(['ok' => true, 'own' => true, 'pct' => $pct, 'used' => $pct * 1000, 'total' => 100000], $t + $s);
+        return [count(@file("$tmp/calls") ?: []), ($GLOBALS['logsFlood']['told'] ?? null) !== null];
+    };
+    try {
+        file_put_contents("$tmp/exit", '1');
+        same('second time, full log: Unraid\'s script fails — not told, again at the next look', [[1, false], [2, false]], [$look(95, 0), $look(95, 60)]);
+        unset($GLOBALS['logsFlood']);                   // the agent restarted: the tries lie in RAM
+        file_put_contents("$tmp/exit", '0');
+        same('second time, full log: … it works again (after a restart of the agent): told, then quiet', [[3, true], [3, true]], [$look(95, 120), $look(95, 180)]);
+        file_put_contents("$tmp/exit", '1');
+        $look(50, 240);
+        $got = [$look(95, 300), $look(95, 360), $look(95, 420), $look(95, 480), $look(95, 540)];
+        same('second time, full log: emptied and full again — never taken: three tries, then it rests', [4, 5, 6, 6, 6], array_column($got, 0));
+    } finally {
+        foreach (['logsFlood', 'logsFloodFile', 'logsFloodCatchFile', 'logsFloodRoot', 'logsFloodProc'] as $k) {
+            unset($GLOBALS[$k]);
+        }
+        foreach ($keep as $k => $v) {
+            $GLOBALS[$k] = $v;
+        }
+        putenv($env[0] === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$env[0]");
+        putenv($env[1] === false ? 'OFFICE_NOTIFY_STAMP' : "OFFICE_NOTIFY_STAMP=$env[1]");
+    }
+}
+
+/**
+ * A title Plex converts counts as playing in Jack Streamer's own run, the joint run's part of it and his let-go too (2.0.3): Plex
+ * names no file then, so until now it went back to the array while it played. Nobody names the file: nothing goes back at all, said.
+ */
+function testSecondTimeJackRunConverted(): void
+{
+    $w = hardeningTmp('second-jack-run');
+    $session = ['ratingKey' => '17', 'key' => '/library/metadata/17', 'type' => 'movie', 'title' => 'Alt', 'Session' => ['id' => 'ps1'], 'User' => ['id' => '1', 'title' => 'anna'],
+        'Player' => ['state' => 'playing'], 'TranscodeSession' => ['videoDecision' => 'copy', 'audioDecision' => 'copy'],
+        'Media' => [['id' => '41', 'selected' => true, 'Part' => [['id' => '52', 'decision' => 'transcode', 'selected' => true]]]]];
+    $title = ['MediaContainer' => ['size' => 1, 'Metadata' => [['ratingKey' => '17', 'type' => 'movie', 'Media' => [['id' => 41, 'Part' => [['id' => 52, 'file' => '/data/Filme/Alt/alt.mkv', 'size' => 500]]]]]]]];
+    $world = function (?array $meta, string $mode) use ($w, $session, $title): array {
+        exec('rm -rf ' . escapeshellarg($w) . '/*');
+        foreach (['pool/Filme/Alt', 'pool/Filme/Weg', 'user0/Filme', 'user', 'data', 'disk2/Filme'] as $d) {
+            @mkdir("$w/$d", 0777, true);
+        }
+        file_put_contents("$w/pool/Filme/Alt/alt.mkv", str_repeat('x', 500));
+        file_put_contents("$w/pool/Filme/Weg/weg.mkv", str_repeat('x', 300));
+        file_put_contents("$w/data/mediacache_exclude.txt", "$w/pool/Filme/Alt/alt.mkv\n$w/pool/Filme/Weg/weg.mkv\n");
+        file_put_contents("$w/data/mediacache_settings.json", json_encode(['cache_path' => "$w/pool", 'array_path' => "$w/user0", 'user_path' => "$w/user", 'array_disks_glob' => "$w/disk[0-9]*",
+            'cleanup_tool' => 'rsync', 'min_free_percent' => 1, 'shares_cfg_dir' => "$w/none",
+            'instances' => [['servername' => 'Plex', 'type' => 'plex', 'url' => 'http://plex', 'api_key' => 'pk', 'path_mappings' => ['/data' => "$w/user"]]]], JSON_UNESCAPED_SLASHES));
+        $answers = [['http://plex/status/sessions', 'pk', ['MediaContainer' => ['size' => 1, 'Metadata' => [$session]]]], ['https://plex.tv/api/v2/user', 'pk', ['id' => 111, 'title' => 'Chef']],
+            ['http://plex/', 'pk', ['MediaContainer' => ['machineIdentifier' => 'mid']]], ['https://plex.tv/api/servers/mid/shared_servers', 'pk', '<MediaContainer/>'],
+            ...array_fill(0, 2, ['http://plex/library/onDeck', 'pk', ['MediaContainer' => ['size' => 0, 'Metadata' => []]]])];
+        if ($meta !== null) {
+            $answers[] = ['http://plex/library/metadata/17', 'pk', $meta];
+        }
+        $env = ['MEDIACACHE_DIR' => "$w/data"];
+        $cfg = jackPlanConfig("$w/data/mediacache_settings.json", $env);
+        $host = jackPlanTestTape("$w/t.jsonl", $answers, ["$w/pool" => [1000000, 900000]]);
+        $said = [];
+        $say = function (string $level, string $line) use (&$said): void { $said[] = $line; };
+        $d = $mode === 'run' ? jackPlanDecide($cfg, $env, $host, JACK_PLAN_PLEX_TV, $say) : jackPlanReleaseDecide($cfg, $env, $host, JACK_PLAN_PLEX_TV, $say);
+        return [array_map(fn (string $p): string => basename($p), $d['cleanup']), array_map(fn (string $p): string => basename($p), array_values($d['protected'])),
+                (bool) array_filter($said, fn (string $l): bool => str_contains($l, 'ohne dass Plex die Datei nennt')), $d['silent'] ?? !$d['sessions_ok']];
+    };
+    foreach (['run', 'release'] as $mode) {
+        same("second time, $mode: a film being converted stays on the pool, only the other goes back", [['weg.mkv'], ['alt.mkv'], false, false], $world($title, $mode));
+        same("second time, $mode: its file not to be had — nothing goes back, said; no server is called silent", [[], ['alt.mkv', 'weg.mkv'], true, false], $world(null, $mode));
+        $other = $title;
+        $other['MediaContainer']['Metadata'][0]['Media'][0]['Part'][0]['id'] = 53;
+        same("second time, $mode: the title names another version only — no guess, nothing goes back", [[], ['alt.mkv', 'weg.mkv'], true, false], $world($other, $mode));
+    }
+    exec('rm -rf ' . escapeshellarg($w) . '/*');
 }

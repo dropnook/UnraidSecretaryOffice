@@ -1120,6 +1120,33 @@ class JackPlanServer
  * PlexApi: the same face, items in Emby's shape. Users: the admin plus everyone the server is shared with (plex.tv); plex.tv not
  * answering for a claimed server is an incomplete plan, never «the others watch nothing».
  */
+/**
+ * What a session of Plex's /status/sessions plays: {path ('' when it names none), converts, lookup}. Several versions or parts:
+ * the one marked «selected», else the first. **Plex names NO file while it converts** — also when it only repacks (video and
+ * audio «copy»): the Part describes the stream it makes (measured on Plex 2026-12-23; direct play has `file`). Such a session of
+ * a library title gets `lookup` {item, media, part}, the ids JackPlanPlex::playedFile() finds the file by; live TV and a
+ * session without a Part: null.
+ *
+ * @return array{path: string, converts: bool, lookup: ?array{item: string, media: string, part: string}}
+ */
+function jackPlanPlexPlayed(array $m): array
+{
+    $chosen = function (mixed $list): array {
+        $list = array_values(array_filter(is_array($list) ? $list : [], 'is_array'));
+        return array_values(array_filter($list, fn (array $x): bool => !empty($x['selected'])))[0] ?? $list[0] ?? [];
+    };
+    $id = fn (mixed $v): string => (is_int($v) || is_string($v)) && preg_match('/^\d{1,18}$/D', (string) $v) ? (string) $v : '';
+    $media = $chosen($m['Media'] ?? null);
+    $part = $chosen($media['Part'] ?? null);
+    $path = is_string($part['file'] ?? null) ? $part['file'] : '';
+    $converts = isset($m['TranscodeSession']) || ($part['decision'] ?? '') === 'transcode';
+    $item = $id($m['ratingKey'] ?? null);
+    $library = is_string($m['key'] ?? null) && str_starts_with($m['key'], '/library/metadata/');
+    return ['path' => $path, 'converts' => $converts,
+            'lookup' => $path === '' && $part && $converts && $item !== '' && $library && empty($m['live'])
+                ? ['item' => $item, 'media' => $id($media['id'] ?? null), 'part' => $id($part['id'] ?? null)] : null];
+}
+
 final class JackPlanPlex extends JackPlanServer
 {
     private ?array $tokens = null;
@@ -1327,6 +1354,39 @@ final class JackPlanPlex extends JackPlanServer
         return [];
     }
 
+    /**
+     * The file a converting session plays (jackPlanPlexPlayed(): `lookup`), from the title's own answer: the Part with the
+     * session's Media and Part ids — never a guess between several; a session without ids: only when the title has one file.
+     * '' when the title doesn't name it; no answer: JackPlanApiError. The live fetch and the runs both ask here.
+     */
+    public function playedFile(array $lookup): string
+    {
+        $files = [];
+        $raw = json_decode((string) json_encode($this->get("/library/metadata/{$lookup['item']}")), true);
+        foreach (is_array($raw['Metadata'] ?? null) ? $raw['Metadata'] : [] as $m) {
+            if (!is_array($m) || (string) (is_scalar($m['ratingKey'] ?? null) ? $m['ratingKey'] : '') !== $lookup['item']) {
+                continue;
+            }
+            foreach (is_array($m['Media'] ?? null) ? $m['Media'] : [] as $media) {
+                foreach (is_array($media['Part'] ?? null) ? $media['Part'] : [] as $part) {
+                    if (is_string($part['file'] ?? null) && $part['file'] !== '') {
+                        $files[] = [(string) ($media['id'] ?? ''), (string) ($part['id'] ?? ''), $part['file']];
+                    }
+                }
+            }
+        }
+        if ($lookup['media'] === '' || $lookup['part'] === '') {
+            return count($files) === 1 ? $files[0][2] : '';
+        }
+        foreach ($files as [$media, $part, $file]) {
+            if ($media === $lookup['media'] && $part === $lookup['part']) {
+                return $file;
+            }
+        }
+        return '';
+    }
+
+    /** USO (2.0.3): a title being converted by its file too (playedFile()); not to be had: `Unnamed`, its title — jackPlanSessions() */
     public function sessions(): array
     {
         $out = [];
@@ -1336,7 +1396,19 @@ final class JackPlanPlex extends JackPlanServer
             }
             $o = new stdClass();
             $o->NowPlayingItem = new stdClass();
-            $o->NowPlayingItem->Path = self::path($m);
+            $played = jackPlanPlexPlayed((array) json_decode((string) json_encode($m), true));
+            $o->NowPlayingItem->Path = $played['path'] !== '' ? $played['path'] : self::path($m);
+            if ($played['lookup'] !== null && $o->NowPlayingItem->Path === '') {
+                try {
+                    $o->NowPlayingItem->Path = $this->playedFile($played['lookup']);
+                } catch (JackPlanApiError) {
+                    // not known: said below, and nothing goes back in this run
+                }
+                if ($o->NowPlayingItem->Path === '') {
+                    $title = jpGet($m, 'title');
+                    $o->Unnamed = is_string($title) && $title !== '' ? $title : '?';
+                }
+            }
             jpGet(jpOr(jpGet($m, 'User'), new stdClass()), 'title', '?');
             $out[] = $o;
         }
@@ -2999,14 +3071,16 @@ function jackPlanReadList(string $file): array
 }
 
 /**
- * collect_sessions(): what plays right now — [rels «r<rel>» => rel, names (basename => n), ok]; a server that doesn't answer: not ok.
+ * collect_sessions(): what plays right now — [rels «r<rel>» => rel, names (basename => n), ok, unnamed]; a server that doesn't
+ * answer: not ok. unnamed (USO, 2.0.3): titles that play and whose file nobody names (a Plex conversion) — which entry of his
+ * list that is can't be known, so nothing goes back while one plays (the callers).
  * $say: Python's log lines (the real run in PHP, jack-run.php), null silent.
  *
- * @return array{array<string, string>, array<int|string, int>, bool}
+ * @return array{array<string, string>, array<int|string, int>, bool, list<string>}
  */
 function jackPlanSessions(array $cfg, JackPlanHost $host, string $plexTv, ?Closure $say = null): array
 {
-    $rels = $names = [];
+    $rels = $names = $unnamed = [];
     $sessionsOk = true;
     foreach ($cfg['instances'] as $inst) {
         $api = JackPlanServer::forInstance($inst, $cfg['api_timeout'], $host, $plexTv);
@@ -3019,6 +3093,10 @@ function jackPlanSessions(array $cfg, JackPlanHost $host, string $plexTv, ?Closu
             continue;
         }
         foreach ($sessions as $s) {
+            if ($s instanceof stdClass && is_string($s->Unnamed ?? null) && $api instanceof JackPlanPlex) {
+                $unnamed[] = $s->Unnamed;
+                $say && $say('WARNING', '[' . jpStr($inst['servername']) . "] Läuft gerade, umgewandelt, ohne dass Plex die Datei nennt: {$s->Unnamed} – in diesem Lauf geht nichts zurück aufs Array");
+            }
             $p = jpGet(jpOr(jpGet($s, 'NowPlayingItem'), new stdClass()), 'Path');
             if (!jpTrue($p)) {
                 continue;
@@ -3035,7 +3113,7 @@ function jackPlanSessions(array $cfg, JackPlanHost $host, string $plexTv, ?Closu
             }
         }
     }
-    return [$rels, array_flip(array_map('strval', array_values($names))), $sessionsOk];
+    return [$rels, array_flip(array_map('strval', array_values($names))), $sessionsOk, $unnamed];
 }
 
 /**
@@ -3142,7 +3220,7 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
     clearstatcache(true);
     $listFile = jpJoin(($env['MEDIACACHE_DIR'] ?? '') ?: '.', 'mediacache_exclude.txt');
     // collect_sessions(): what plays right now is never touched
-    [$rels, $names, $sessionsOk] = jackPlanSessions($cfg, $host, $plexTv, $say);
+    [$rels, $names, $sessionsOk, $unnamed] = jackPlanSessions($cfg, $host, $plexTv, $say);
     $playing = fn (string $rel): bool => isset($rels["r$rel"]) || isset($names[jpName($rel)]);
 
     $planner = new JackPlanner($cfg, $host, $plexTv);
@@ -3159,7 +3237,8 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
             . ' (davon ' . count(array_filter($files, fn (JackPlanFile $f): bool => $f->onCache)) . ' bereits auf dem Cache)');
     }
     $loc = new JackPlanLocations($cfg, $cfg['instances'][0]['_mappings']);
-    $incomplete = $planner->errors > 0 || !$sessionsOk;
+    $silent = $planner->errors > 0 || !$sessionsOk;
+    $incomplete = $silent || $unnamed;             // a title plays and nobody names its file: nothing goes back either
     if (!$selection) {          // the report: only the plan
         return ['planner' => $planner, 'files' => $files, 'not_in_budget' => $notInBudget, 'loc' => $loc, 'incomplete' => $incomplete];
     }
@@ -3258,7 +3337,7 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
     $toArray = 0;
     $list = jackPlanReadList($listFile);
     if ($incomplete) {
-        $say && $say('WARNING', 'Planung unvollständig (Medienserver nicht vollständig erreichbar) – Cleanup wird übersprungen, bisherige Exclude-Liste bleibt geschützt');
+        $say && $silent && $say('WARNING', 'Planung unvollständig (Medienserver nicht vollständig erreichbar) – Cleanup wird übersprungen, bisherige Exclude-Liste bleibt geschützt');
         foreach ($list as $p) {
             if (file_exists(jpNorm($p))) {
                 $protected["p$p"] = $p;
@@ -3271,7 +3350,8 @@ function jackPlanDecide(array $cfg, array $env, JackPlanHost $host, string $plex
             'files' => $files, 'not_in_budget' => $notInBudget, 'loc' => $loc, 'current' => $current, 'incomplete' => $incomplete, 'themes' => $themes,
             'min_free' => $minFree, 'give_back_free' => $giveBackFree, 'watched_only' => $watchedOnly, 'keep' => $keep, 'held' => $held,
             'given_back' => $givenBack, 'given_back_bytes' => $givenBackBytes, 'back_rank' => $backRank, 'back_why' => $backWhy, 'given_list' => $givenList,
-            'list' => $list, 'protected' => $protected, 'cleanup' => $cleanup, 'cleanup_sizes' => $sizes, 'to_array' => $toArray];
+            'list' => $list, 'protected' => $protected, 'cleanup' => $cleanup, 'cleanup_sizes' => $sizes, 'to_array' => $toArray,
+            'unnamed' => $unnamed, 'silent' => $silent];
 }
 
 /**
@@ -3497,7 +3577,8 @@ function jackPlanDry(array $cfg, array $env, JackPlanHost $host, string $plexTv 
 
 /**
  * --release's decisions (Runner.release()): what plays stays, everything else on his list goes back the cleanup's way; nothing is
- * planned. With `themes` the theme.mp3 stay unless MEDIACACHE_RELEASE_THEMES=1. [sessions, ok, the cleanup's selection …]
+ * planned. With `themes` the theme.mp3 stay unless MEDIACACHE_RELEASE_THEMES=1. A title plays and nobody names its file: the whole
+ * list stays. [sessions, ok, the cleanup's selection …]
  *
  * @param array<string, string> $env
  */
@@ -3505,8 +3586,8 @@ function jackPlanReleaseDecide(array $cfg, array $env, JackPlanHost $host, strin
 {
     clearstatcache(true);
     $listFile = jpJoin(($env['MEDIACACHE_DIR'] ?? '') ?: '.', 'mediacache_exclude.txt');
-    [$rels, $names, $sessionsOk] = jackPlanSessions($cfg, $host, $plexTv, $say);
-    $playing = fn (string $rel): bool => isset($rels["r$rel"]) || isset($names[jpName($rel)]);
+    [$rels, $names, $sessionsOk, $unnamed] = jackPlanSessions($cfg, $host, $plexTv, $say);
+    $playing = fn (string $rel): bool => $unnamed || isset($rels["r$rel"]) || isset($names[jpName($rel)]);
     if (!$sessionsOk && $say) {
         $say('WARNING', 'Nicht alle Emby-Instanzen haben geantwortet – was dort gerade läuft, kann nicht geschützt werden (das Office fragt vorher, ob jemand schaut)');
     }
@@ -3516,7 +3597,7 @@ function jackPlanReleaseDecide(array $cfg, array $env, JackPlanHost $host, strin
     [$cleanup, $toArray, $protected, $sizes] = jackPlanCleanup($cfg, $loc, $list, [], [], $playing, $keepThemes, $say);
     return ['cfg' => $cfg, 'env' => $env, 'rels' => $rels, 'names' => $names, 'sessions_ok' => $sessionsOk, 'playing' => $playing, 'loc' => $loc,
             'keep_themes' => $keepThemes, 'list' => $list, 'cleanup' => $cleanup, 'to_array' => $toArray, 'protected' => $protected, 'cleanup_sizes' => $sizes,
-            'back_why' => [], 'back_rank' => []];
+            'back_why' => [], 'back_rank' => [], 'unnamed' => $unnamed];
 }
 
 /** --release's decisions in the plan's shape */

@@ -3611,11 +3611,11 @@ final class JackRunner
         if (!$this->host->plan instanceof JackPlanTape) {
             return [$planned, null];
         }
-        [$rels, $names, $ok] = jackPlanSessions($this->cfg, $this->liveHost(), $this->plexTv);
+        [$rels, $names, $ok, $unnamed] = jackPlanSessions($this->cfg, $this->liveHost(), $this->plexTv);
         if (!$ok && $plannedOk) {          // a server the plan already saw silent was said then (and its plan is incomplete)
             $this->log->warning('Was gerade läuft, jetzt nicht von jedem Medienserver erfahren – es gilt zusätzlich, was die aufgezeichneten Antworten sahen');
         }
-        $live = fn (string $rel): bool => isset($rels["r$rel"]) || isset($names[jpName($rel)]);
+        $live = fn (string $rel): bool => $unnamed || isset($rels["r$rel"]) || isset($names[jpName($rel)]);
         return [fn (string $rel): bool => $planned($rel) || $live($rel), jpSorted(array_map('strval', array_values($rels)))];
     }
 
@@ -3696,6 +3696,7 @@ final class JackRunner
         $this->givenList = $d['given_list'];
         $this->host->live = true;            // the plan stands: from here on the pool's numbers are measured for real
         $incomplete = $d['incomplete'];
+        $this->unnamedResult($d, $d['silent']);
         $fill = ['rels' => [], 'dropped' => []];
         $simDelta = $d['cleanup'] ? $d['to_array'] : 0;
         if (!$this->runMode) {
@@ -3961,6 +3962,15 @@ final class JackRunner
         return ['disks' => array_values(array_map('strval', $disks)), 'changed' => $this->arrayChanged, 'unknown' => $this->arrayUnknown];
     }
 
+    /** USO (2.0.3): how many titles played whose file nobody named (nothing went back), and whether a server was silent besides */
+    private function unnamedResult(array $d, bool $silent): void
+    {
+        if ($d['unnamed']) {
+            $this->result['playing_unnamed'] = count($d['unnamed']);
+            $this->result['server_silent'] = $silent;
+        }
+    }
+
     private function resultEnd(array $protected, bool $incomplete): void
     {
         $this->result['cleanup'] = ['planned' => $this->cleanupPlanned, 'done' => $this->movedBack, 'bytes_planned' => $this->toArray, 'bytes_done' => $this->movedBackBytes];
@@ -4015,6 +4025,7 @@ final class JackRunner
         $this->result['fill'] = ['planned' => 0, 'done' => 0, 'bytes_planned' => 0, 'bytes_done' => 0];
         $this->result['protected'] = count($left);
         $this->result['incomplete'] = !$d['sessions_ok'];
+        $this->unnamedResult($d, !$d['sessions_ok']);
         $this->result['failed'] = $this->failedFiles + ['files' => $this->failedList, 'retried' => $this->retried];
         $this->result['themes'] = $this->themes->result + ['kept' => $this->keepThemes];
         return $this->stopped ? 3 : 0;
