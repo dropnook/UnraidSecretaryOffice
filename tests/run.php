@@ -24600,6 +24600,7 @@ function testRestoreBrowse(): void
         array_column($p['blockers'], 'key'));
     $c = $ctx;
     $c['shares_ini'] = array_diff_key($ctx['shares_ini'], ['UnraidSecretaryOffice' => 1]);
+    $GLOBALS['rs']['shares_cfg'] = "$tmp/none";              // never the settings of the server the tests run on
     $p = rsPlanPickFor('/mnt/user/zzdocs', $own, 'name:manual-1', ['Fotos'], 'folder', false, '20261025-115000', $c);
     same('restore browse: the restore folder needs the office\'s share — never made here', ['restore_pick_no_folder'], array_column($p['blockers'], 'key'));
     // ---- review 1.81.0, M1: a link on the way into the restore folder (restore/files made a link by whoever writes the office's

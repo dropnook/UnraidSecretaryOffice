@@ -1172,8 +1172,11 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = [], ?c
     $office = array_filter($office, 'is_string');
     ksort($office, SORT_STRING);
     // (a VM's empty folder here, its disk in the other part: nothing of it is missing — the review, R11)
-    $part = array_filter(array_map(fn ($n, $bases) => array_values(array_filter($bases, fn ($b) => ($ds[$n][$b] ?? null) !== 'vm')), array_combine(array_keys($gaps), array_keys($gaps)), $gaps));
-    $part = array_intersect_key($part, $names);
+    $part = [];
+    foreach (array_intersect_key($gaps, $names) as $n => $bases) {
+        $part[$n] = array_values(array_filter($bases, fn ($b) => ($ds[$n][$b] ?? null) !== 'vm'));
+    }
+    $part = array_filter($part);
     ksort($part, SORT_STRING);
     $gaps = array_map('strval', array_keys(array_diff_key($gaps, $names)));
     sort($gaps, SORT_STRING);

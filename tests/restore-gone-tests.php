@@ -304,7 +304,7 @@ function testRestoreGapFill(): void
     $w['ctx']['old_shares'] = "$tmp/place/server/shares";
     $p = fillPlan($w, '20261214-150000');
     $names = fn (array $l): ?string => array_column($l, 'params', 'key')['note.files_empty_listed']['names'] ?? null;
-    same('restore gap fill: the database\'s dataset in the app\'s folder, named in the preview and in the result', [true, 'app/pg', 'app/pg'], [$p['steps'][0]['fill'] ?? null, $names($p['notes']), $names($p['after'])]);
+    same('restore gap fill: the database\'s dataset in the app\'s folder, named in the preview and in the result', [true, 'app/pg', 'app/pg'], [array_column($p['steps'], 'fill', 'do')['copy'] ?? null, $names($p['notes']), $names($p['after'])]);
     ($w['stop'])();
     $GLOBALS['rs'] = $saved;
 }
@@ -443,6 +443,8 @@ function testRestoreGapTwin(): void
     same('restore gap twin: a live dataset on one pool, an empty folder of its name on the other — all its snapshots, no warning', [true, 0], [$f['snaps'] >= 2, $f['gaps']]);
     $c = $ctx;
     check('restore gap twin: … the dataset gone — said', rsFolder('/mnt/user/zzdom/app', [], $c)['gaps'] > 0);
+    $memo = ['holds' => [], 'dirty' => false];
+    @unlink(rsHoldsFile());                                   // (what was remembered before the disk went)
     $c = $ctx;
     check('restore gap twin: … without its disk in any part it is said as before', rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps'] > 0);
     $GLOBALS['rs'] = $saved;
