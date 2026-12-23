@@ -2351,12 +2351,15 @@ function filesItem(w) {
   const p = {};
   Object.entries(raw).forEach(([k, v]) => { if (typeof v === 'string') p[k] = v; });
   if (p.n !== undefined) p.n = Number(p.n) || 0;
-  const list = (k) => {
+  const list = (k, most = 3) => {
     const all = (p[k] || '').split(/, (?=(?:Shares|Apps|VMs)\/|Flash)/).filter(Boolean).map(filesUnit);
-    return all.slice(0, 3).join(', ') + (all.length > 3 ? ' …' : '');
+    return all.slice(0, most).join(', ') + (all.length > most ? ' …' : '');
   };
   if (['target_full', 'target_files_no_room', 'target_files_low'].includes(code)) {
     p.way = p.gone ? T('files_way_gone', { gone: list('gone') }) : p.frozen ? T('files_way_frozen', { frozen: list('frozen') }) : T('files_way');
+    // (engine 2.99.12) what always stays free, and what a full disk did not get in that run
+    if (code !== 'target_files_low' && Number(p.room) > 0) p.way = `${T('files_room_kept', { room: fmt.size(Number(p.room)) })} ${p.way}`;
+    if (p.missed) p.way = `${T('files_missed', { missed: list('missed', 8) })} ${p.way}`;
   }
   if (p.unit) p.unit = filesUnit(p.unit);
   const m = /^(\d{4})-(\d\d)-(\d\d)_(\d\d)(\d\d)$/.exec(p.last || '');
@@ -3960,6 +3963,69 @@ function setupZeroPartner() {
   return null;
 }
 
+/**
+ * The ignore rules this Apply brings (2.0.4: «*.txt» took 2010 of 2013 files of a share, and nobody said so): per unit that goes
+ * to a target its new rules, for the agent to count (backup.ignore_look). Not among them: the rule of a folder an app, a VM or
+ * a waiting folder stands for - its own row says it. A new global rule holds for every share going there (`all`)
+ */
+function newIgnores(saved, view) {
+  const units = [];
+  const rows = new Map(setup.plan.shares.map((sh) => [sh.name, sh]));
+  const own = (share) => new Set([...setup.model.apps.flatMap((a) => appFoldersAll(a)), ...setup.model.vms.flatMap((x) => x.folders)].filter((f) => f.share === share)
+    .map((f) => f.dir).concat(((rows.get(share) || {}).waiting || []).map((w) => w.dir)).flatMap((d) => [`/${d}/`, `/${ruleName(d)}/`]));
+  const fresh = (k) => (view[k] || []).filter((r) => !(saved[k] || []).includes(r));
+  const globals = view['kopia|ignore'] || [];
+  Object.keys(view).forEach((k) => {
+    const m = /^(share|app|vm)\|(.+)\|kopia_ignore$/.exec(k);
+    if (!m || !Array.isArray(view[k])) return;
+    if (m[1] === 'share' ? view[`share|${m[2]}|mode`] !== 'kopia' || !rows.has(m[2]) || rows.get(m[2]).exists === false : view[`${m[1]}|${m[2]}|kopia`] !== 'yes') return;
+    const mine = m[1] === 'share' ? own(m[2]) : new Set();
+    const add = fresh(k).filter((r) => !mine.has(r));
+    if (add.length) units.push({ kind: m[1], name: m[2], add, keep: view[k].filter((r) => !add.includes(r)), ...(m[1] === 'share' ? {} : { folder: view[`${m[1]}|${m[2]}|folder`] || [] }) });
+  });
+  const add = fresh('kopia|ignore');
+  if (add.length) {
+    setup.plan.shares.filter((sh) => sh.exists && view[`share|${sh.name}|mode`] === 'kopia').forEach((sh) => {
+      const its = view[`share|${sh.name}|kopia_ignore`] || [];
+      units.push({ kind: 'share', name: sh.name, add, keep: [...its, ...globals].filter((r) => !add.includes(r)), all: true });
+    });
+  }
+  return units.filter((u) => u.kind === 'share' || u.folder.length).slice(0, 60);
+}
+const IGNORE_MOST = 0.9;          // from here on a rule «takes (nearly) everything»: of the files, or of their bytes
+/** … counted by the agent, in words: every unit with rules of its own, of a global rule only where it takes (nearly) everything */
+function ignoreLines(units, answer) {
+  const out = [];
+  units.forEach((u, i) => {
+    const r = (answer || [])[i];
+    if (!r) return;
+    const name = T('setup.new_' + u.kind, { name: u.name });
+    const rules = u.add.slice(0, 4).join(', ') + (u.add.length > 4 ? ' …' : '');
+    const most = r.files > 0 && (r.hit_files >= IGNORE_MOST * r.files || (r.bytes > 0 && r.hit_bytes >= IGNORE_MOST * r.bytes));
+    if (u.all && !most) return;
+    const p = { name, rules, hit: fmt.number(r.hit_files), n: r.files, all: fmt.number(r.files), size: fmt.size(r.hit_bytes), total: fmt.size(r.bytes) };
+    const text = [r.files ? T(most ? (r.hit_files === r.files ? 'setup.ignore.all' : 'setup.ignore.most') : 'setup.ignore.some', p) : r.asleep.length ? '' : T('setup.ignore.empty', p),
+      r.part ? T('setup.ignore.part', p) : '', r.asleep.length ? T('setup.ignore.asleep', { ...p, disks: r.asleep.join(', ') }) : '',
+      r.unread.length ? T('setup.ignore.unread', { ...p, rules: r.unread.join(', ') }) : ''].filter(Boolean).join(' ');
+    if (text) out.push({ text, warn: most });
+  });
+  return out;
+}
+/** The dialog's part: «counting …» with the wave, then the lines; `ready` once it is said (or can't be told) - Apply waits for it */
+function ignoreBox(units, ready) {
+  const box = el('div', 'bk-ignores');
+  const wait = el('p', 'callout running');
+  wait.append(el('span', 'spin'), ' ', T('setup.ignore.looking'));
+  box.appendChild(wait);
+  Office.api.post(`${ID}.ignore_look`, { units: units.map(({ all, ...u }) => u) }).then((j) => {
+    box.innerHTML = '';
+    const lines = j.ok ? ignoreLines(units, j.units) : [{ text: T('setup.ignore.failed'), warn: true }];
+    lines.forEach((l) => box.appendChild(el('p', l.warn ? 'callout warn' : 'role', l.text)));
+    ready();
+  });
+  return box;
+}
+
 function setupApply() {
   const ds = dget('general|dumps_share', '');
   if (!ds) { Office.toast(T('setup.ds_missing'), true); return; }
@@ -3971,6 +4037,20 @@ function setupApply() {
   const open = anewOpen();
   if (open.length) { Office.toast(T('partner.choose_first', { name: open[0].name, id: open[0].id }), true); return; }
   const box = el('div');
+  // before anything leaves the house for the first time: what, how much, in all - above everything else (2.0.4)
+  let dlg = null;
+  const first = firstOutBox(() => { if (dlg) dlg.close(); });
+  if (first) box.appendChild(first);
+  // new ignore rules: how much of its share each takes, counted before Apply can be clicked
+  let counting = false;
+  if (setup.plan.have_settings && Office.api) {
+    const was = setupSaved();
+    const units = newIgnores(was, setupApplyChanges(was).view);
+    if (units.length) {
+      counting = true;
+      box.appendChild(ignoreBox(units, () => { counting = false; if (dlg) { dlg.buttons[1].disabled = false; dlg.fit(); } }));
+    }
+  }
   if (!setup.plan.have_settings) {
     // nothing saved yet: no list of differences, but what will be backed up how
     box.appendChild(el('p', '', T('setup.apply_new')));
@@ -4137,7 +4217,7 @@ function setupApply() {
   }
   box.appendChild(el('p', 'role', T(!setup.plan.have_settings ? 'setup.apply_hint_new' : 'setup.apply_hint')));
   box.appendChild(el('p', 'role', T('setup.apply_responsibility')));
-  Office.dialog({
+  dlg = Office.dialog({
     title: T('setup.apply_title'),
     body: box,
     wide: true,
@@ -4162,6 +4242,7 @@ function setupApply() {
       } },
     ],
   });
+  if (counting && dlg && dlg.buttons) dlg.buttons[1].disabled = true;
 }
 
 /** A share's record of the folders that go to Kopia (engine 2.21): the first one counted, later what comes and goes */
@@ -4600,6 +4681,78 @@ function presetNewMode(sh) {
   return (n.has('share:' + sh.name) && !presetKeep(sh, setup.plan) && !presetNewAsk(sh, 'kopia')) || pulled.includes(sh.name) ? 'kopia' : draftMode(sh);
 }
 const presetNewVm = (x) => (setup.newItems.has('vm:' + x.name) && !presetVmKeep(x) ? 2 : draftVm(x));
+
+/**
+ * What goes to Kopia's own repository («main») with this Apply and doesn't go there today, each with its size (2.0.4: with a USB
+ * disk as the only target every share stands at «here and on all targets» - one tick, «Back up to USB, NAS or cloud», sent
+ * them all off the premises, and the dialog said «Offsite (Kopia): no → yes»). Rows {name, bytes: null not measured, with: the VMs whose
+ * disks lie in it}, the biggest first, not measured on top; `bytes` their sum as firstUpload() reckons it (what Kopia really
+ * reads), `unknown` how many have no size, `measure`: shares «Measure sizes» can size. null: nothing new goes there
+ */
+function firstOut() {
+  if (!setup.draft || !setup.model || dget('kopia|enabled') !== 'yes') return null;
+  const plan = setup.plan;
+  const O = plan.have_settings && (plan.O || {})['kopia|enabled'] === 'yes' ? plan.O : {};
+  const up = firstUpload(draftMode, draftVm);
+  const rows = up.shares.map((name) => {
+    const b = shareBytes(plan.shares.find((sh) => sh.name === name));
+    return { name, bytes: b === null || b < 0 ? null : b, with: [] };
+  });
+  setup.model.vms.filter((x) => up.vms.includes(x.name)).forEach((x) => {
+    const home = rows.find((r) => x.shares.includes(r.name));
+    if (!home) { rows.push({ name: T('setup.new_vm', { name: x.name }), bytes: x.v.apparent, with: [] }); return; }
+    home.with.push(x.name);
+    if (home.bytes !== null) home.bytes += Math.max(0, x.v.apparent - (x.v.bytes || 0));
+  });
+  // an app or VM at this level whose share goes there already (or stays local): its own folder is new there, its size only
+  // known while the folder waits as a new one
+  const dirBytes = (f) => { const w = ((plan.shares.find((sh) => sh.name === f.share) || {}).waiting || []).find((y) => y.dir === f.dir); return w && Number.isInteger(w.bytes) ? w.bytes : null; };
+  setup.model.apps.forEach((a) => {
+    if (dget(`app|${a.name}|kopia`) !== 'yes' || O[`app|${a.name}|kopia`] === 'yes') return;
+    const folders = appFoldersAll(a);
+    // in a share that is a row above, or one that went there with it so far
+    if (folders.length && folders.every((f) => up.shares.includes(f.share) || (O[`share|${f.share}|mode`] === 'kopia' && !(O[`share|${f.share}|kopia_ignore`] || []).includes(`/${f.dir}/`) && dirBytes(f) === null))) return;
+    const sizes = folders.map(dirBytes);
+    rows.push({ name: T('setup.new_app', { name: a.name }), bytes: sizes.length && !sizes.includes(null) ? sizes.reduce((x, y) => x + y, 0) : null, with: [] });
+  });
+  setup.model.vms.forEach((x) => {
+    if (dget(`vm|${x.name}|kopia`) !== 'yes' || O[`vm|${x.name}|kopia`] === 'yes' || up.vms.includes(x.name) || x.shares.some((n) => up.shares.includes(n) || O[`share|${n}|mode`] === 'kopia')) return;
+    rows.push({ name: T('setup.new_vm', { name: x.name }), bytes: null, with: [] });
+  });
+  if (dget('flash|mode') === 'snapshot' && O['flash|mode'] !== 'snapshot') rows.push({ name: flashLabel(plan), bytes: null, with: [] });
+  if (!rows.length) return null;
+  rows.sort((x, y) => (x.bytes === null ? 0 : 1) - (y.bytes === null ? 0 : 1) || (y.bytes || 0) - (x.bytes || 0) || x.name.localeCompare(y.name));
+  return { rows, bytes: rows.reduce((n, r) => n + (r.bytes || 0), 0), unknown: rows.filter((r) => r.bytes === null).length, measure: up.unknown.length > 0, up };
+}
+/** … on the page (under the tick) and in the dialog before Apply: the list, its sum, how long, what it costs, and how something stays here */
+function firstOutBox(onMeasure) {
+  const out = firstOut();
+  if (!out) return null;
+  const box = el('div', 'callout warn bk-firstout');
+  // a repository on a USB disk or on this server's own disks is no place off the premises
+  box.appendChild(el('p', '', T(['usb', 'local'].includes(mainLevel()) ? 'setup.out.title_here' : 'setup.out.title', { n: out.rows.length })));
+  const ul = el('ul', 'shortlist');
+  out.rows.forEach((r) => {
+    const li = el('li', '', r.name + (r.with.length ? ` (${T('setup.out.with_vm', { list: r.with.join(', ') })})` : ''));
+    li.appendChild(el('span', '', r.bytes === null ? T('setup.out.unmeasured') : fmt.size(r.bytes)));
+    ul.appendChild(li);
+  });
+  box.appendChild(ul);
+  const sum = el('p', 'bk-upload-size', out.unknown === out.rows.length ? T('setup.out.sum_unknown')
+    : T(out.unknown ? 'setup.out.sum_least' : 'setup.out.sum', { size: fmt.size(out.bytes), n: out.unknown }));
+  if (out.measure && canPlan() && !(setup.status && setup.status.running)) {
+    const b = button(T('setup.measure'), 'small plain', () => { if (onMeasure) onMeasure(); setupPlan(true); });
+    b.title = T('setup.measure_hint');
+    sum.append(' ', b);
+  }
+  box.appendChild(sum);
+  if (out.bytes > 0 && !['usb', 'local'].includes(mainLevel())) {
+    box.appendChild(el('p', '', T(out.unknown ? 'setup.preset.kopia_time_least' : 'setup.preset.kopia_time', { time: fmt.duration(out.bytes * 8 / (UPLOAD_MBIT * 1e6)), speed: `${UPLOAD_MBIT} Mbit/s` })));
+    box.appendChild(el('p', '', T('setup.preset.kopia_cost')));
+  }
+  box.appendChild(el('p', '', T(copyTargets().length ? 'setup.out.keep_all' : 'setup.out.keep')));
+  return box;
+}
 
 /** The first upload in words: how much, what isn't measured, how long at 100 Mbit/s, what it costs */
 function uploadLines(up, measure) {
@@ -6245,6 +6398,8 @@ function setupKopiaMain(plan) {
   }
   if (!on || dockerOff) return out;
   if (!plan.P['kopia|enabled'] || plan.P['kopia|enabled'] !== 'yes') {
+    const first = firstOutBox();
+    if (first) out.push(first);
     out.push(el('p', 'callout', T('setup.kopia_recheck')));
     return out;
   }
@@ -9611,12 +9766,55 @@ function twDisks(look) {
     { text: T('tw.next'), kind: '', act: () => {
       const x = disks.find((y) => y.key === tw.pick);
       if (!x || !twFormattable(x, look)) return false;
-      setTimeout(() => twConfirm(x), 0);
+      setTimeout(() => (twFormattable(x, look) === 'uso' ? twOffice(x) : twConfirm(x)), 0);
       return true;
     } },
   ]);
   next = dlg.buttons[2];
   next.disabled = full || !tw.pick;
+}
+
+/**
+ * Step 1b, a backup disk of the office's (2.0.4: taken out of the targets and plugged in again, the only way on offered here was
+ * to erase it): first and chosen, taking it up again with all that is on it - Mr. Restori's «Take over this disk…», opened there
+ * for this very disk; erasing it behind that, with what goes
+ */
+function twOffice(x) {
+  const look = tw.look || {};
+  const u = (x.verdict || {}).uso || {};
+  const mine = ['mine', 'other_target'].includes(u.whose);
+  const body = el('div', 'bk-tw');
+  body.appendChild(el('p', '', T(mine ? 'tw.uso_mine' : 'tw.uso_other', { disk: twDiskName(x), label: u.label || '', server: u.server_name || '?', when: u.last_write ? fmt.date(u.last_write) : T('tw.f.never') })));
+  let how = 'keep';
+  const group = el('fieldset', 'bk-tw-group');
+  group.appendChild(el('legend', 'field-title', T('tw.uso_what')));
+  [['keep', mine ? 'tw.uso_keep' : 'tw.uso_take', u.mode === 'files' ? 'tw.uso_keep_text' : 'tw.uso_keep_text_kopia'], ['wipe', 'tw.uso_wipe', 'tw.uso_wipe_text']].forEach(([id, title, text]) => {
+    const label = el('label', 'check');
+    const r = el('input');
+    r.type = 'radio';
+    r.name = 'bk-tw-uso';
+    r.checked = id === how;
+    r.onchange = () => { how = id; };
+    const span = el('span', '', T(title));
+    span.appendChild(el('small', '', T(text)));
+    label.append(r, span);
+    group.appendChild(label);
+  });
+  body.appendChild(group);
+  const restori = Office.desks.get('restore');
+  const no = el('p', 'callout warn', T('tw.uso_no_restori'));
+  no.hidden = true;
+  body.appendChild(no);
+  twDialog(body, [
+    { text: T('tw.back'), act: () => { setTimeout(() => twDisks(look), 0); return true; } },
+    { text: T('tw.next'), kind: '', act: () => {
+      if (how === 'wipe') { setTimeout(() => twConfirm(x), 0); return true; }
+      if (!restori || !restori.hired) { no.hidden = false; return false; }
+      tw = null;
+      Office.go(`#/restore/adopt?disk=${encodeURIComponent(u.fs_uuid || '')}`);
+      return true;
+    } },
+  ]);
 }
 
 /**
@@ -9719,7 +9917,7 @@ function twConfirm(x) {
   msg.hidden = true;
   body.appendChild(msg);
   const dlg = twDialog(body, [
-    { text: T('tw.back'), act: () => { setTimeout(() => twDisks(look), 0); return true; } },
+    { text: T('tw.back'), act: () => { setTimeout(() => (how === 'uso' ? twOffice(x) : twDisks(look)), 0); return true; } },
     { text: T('tw.format'), kind: 'danger', act: async () => {
       if (!ready()) return false;
       const j = await Office.api.post(`${ID}.target_format`, { disk: x.key, hint: x.hint || '', mode: tw.mode, name: tw.name.trim(),
@@ -10040,7 +10238,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, setupDecisions, setupDropped, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, setupDecisions, setupDropped, firstOut, firstOutBox, newIgnores, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

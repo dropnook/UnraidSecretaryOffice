@@ -518,21 +518,24 @@ ub_files_unit() {
 # the way out of a full disk - and the code of its own words where one code says two things (target_full_files, target_yanked_files,
 # target_files_held_writer, target_files_suspect_part, target_files_no_room_unknown)
 ub_files_item() {
-    local kv k v s l w i
+    local kv k v s l w i most
     local -A p=()
     for kv in "${args[@]}"; do p[${kv%%=*}]="${kv#*=}"; done
-    for k in gone frozen; do
+    for k in gone frozen missed; do
         [[ -n "${p[$k]:-}" && "$c" != target_files_suspect ]] || continue
-        v="${p[$k]}"; l=""; i=0
+        v="${p[$k]}"; l=""; i=0; most=3; [[ "$k" != missed ]] || most=8
         for s in Shares/ Apps/ VMs/ Flash; do v="${v//, $s/$'\n'$s}"; done
-        while IFS= read -r w; do i=$((i+1)); (( i <= 3 )) && l+="${l:+, }$(ub_files_unit "$w")"; done <<<"$v"
-        (( i <= 3 )) || l+=" …"
+        while IFS= read -r w; do i=$((i+1)); (( i <= most )) && l+="${l:+, }$(ub_files_unit "$w")"; done <<<"$v"
+        (( i <= most )) || l+=" …"
         p[$k]="$l"
     done
     case "$c" in target_full|target_files_no_room|target_files_low)
         if [[ -n "${p[gone]:-}" ]]; then p[way]="$(ub_say files_way_gone "gone=${p[gone]}")"
         elif [[ -n "${p[frozen]:-}" ]]; then p[way]="$(ub_say files_way_frozen "frozen=${p[frozen]}")"
-        else p[way]="$(ub_say files_way)"; fi ;;
+        else p[way]="$(ub_say files_way)"; fi
+        # (2.99.12) what always stays free - «it needs 4.7 GB, 5.1 GB are free» explains nothing without it -, and what a full disk did not get
+        if [[ "$c" != target_files_low ]] && is_uint "${p[room]:-}" && (( p[room] > 0 )) && s="$(ub_say files_room_kept "room=$(human_sp "${p[room]}")")"; then p[way]="$s ${p[way]}"; fi
+        if [[ -n "${p[missed]:-}" ]] && s="$(ub_say files_missed "missed=${p[missed]}")"; then p[way]="$s ${p[way]}"; fi ;;
     esac
     [[ -z "${p[unit]:-}" ]] || p[unit]="$(ub_files_unit "${p[unit]}")"
     if [[ -n "${p[last]+x}" ]]; then

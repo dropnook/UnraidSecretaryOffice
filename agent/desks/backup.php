@@ -85,6 +85,7 @@ desk('backup', [
         'setup_get'   => fn (array $r) => backupSetupGet(),
         'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null, $r['dropped'] ?? null),
         'setup_forget' => fn (array $r) => backupSetupForget(),
+        'ignore_look' => fn (array $r) => backupIgnoreLook($r['units'] ?? null),      // 2.0.4: what new ignore rules take, before Apply (agent/desks/backup-ignore.php)
         'place_make'  => fn (array $r) => backupPlaceMake(optText($r, 'pool')),       // 2026-10-21: the setup's first step - '' the array
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
         'orphans_get'    => fn (array $r) => ['ok' => true, 'orphans' => backupOrphans()],

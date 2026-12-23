@@ -2624,13 +2624,15 @@ function filesAdoptDialog(f) {
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
   // round 5 (N8): the disk named in its text as in the title
   const shown = f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label;
-  body.appendChild(el('p', '', T(f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: shown, name: f.server_name || '?' })));
+  // 2.0.4: this server's own disk, taken out of its targets and back again - no other server to speak of, its folder goes on
+  const back = !f.own && f.whose === 'mine';
+  body.appendChild(el('p', '', T(back ? 'uf.adopt_back_text' : f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: shown, name: f.server_name || '?' })));
   // review K3: what the server that wrote it called the disk, when its mark says so
-  if (!f.own && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
-  if (!f.own || f.server_name) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
-  let how = f.own ? 'replace' : '';
+  if (!f.own && !back && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
+  if (!back && (!f.own || f.server_name)) body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+  let how = f.own || back ? 'replace' : '';
   const ways = el('div', 'field rs-way');
-  (f.own ? [] : ['replace', 'beside']).forEach((m) => {
+  (f.own || back ? [] : ['replace', 'beside']).forEach((m) => {
     const l = el('label', 'check');
     const r = el('input');
     r.type = 'radio';
@@ -2641,7 +2643,7 @@ function filesAdoptDialog(f) {
     l.append(r, text);
     ways.appendChild(l);
   });
-  if (!f.own) body.appendChild(ways);
+  if (!f.own && !back) body.appendChild(ways);
   const lab = el('label', 'rs-ok');
   const ok = el('input');
   ok.type = 'checkbox';
@@ -2655,7 +2657,7 @@ function filesAdoptDialog(f) {
       { text: T('tg.adopt_go'), kind: 'danger', act: async () => {
         if (!how) { ways.querySelector('input').focus(); return false; }
         if (!ok.checked) { ok.focus(); return false; }
-        const j = await Office.api.post(`${ID}.files_adopt`, { disk: f.fs_uuid, confirm: true, how });
+        const j = await Office.api.post(`${ID}.files_adopt`, { disk: f.fs_uuid, confirm: true, how, ...(back && f.target_name ? { name: f.target_name } : {}) });
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
         Office.toast(T(f.own ? 'tg.adopted_own' : 'tg.adopted', { name: j.name }));
         await load(true);
@@ -2786,10 +2788,13 @@ function connectDialog(f) {
 /** «Take over…»: this server writes to the disk from now on — only with the tick and the password */
 function adoptDialog(f) {
   const body = el('div');
-  body.appendChild(el('p', '', T('tg.adopt_text', { label: f.label, name: f.server_name || '?' })));
-  if (f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
-  body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
-  body.appendChild(el('p', 'role', T('tg.adopt_retention')));
+  const back = f.whose === 'mine';             // this server's own, taken out of its targets (filesAdoptDialog())
+  body.appendChild(el('p', '', T(back ? 'tg.adopt_back_text' : 'tg.adopt_text', { label: f.label, name: f.server_name || '?' })));
+  if (!back) {
+    if (f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));
+    body.appendChild(el('p', 'callout warn', T('tg.adopt_warn', { name: f.server_name || '?' })));
+    body.appendChild(el('p', 'role', T('tg.adopt_retention')));
+  }
   const [field, pw] = passwordField(T('tg.password'), T('tg.password_hint'));
   body.appendChild(field);
   const lab = el('label', 'rs-ok');
@@ -2805,7 +2810,7 @@ function adoptDialog(f) {
       { text: T('tg.adopt_go'), kind: 'danger', act: async () => {
         if (!ok.checked) { ok.focus(); return false; }
         if (!pw.value) { pw.focus(); return false; }
-        const j = await Office.api.post(`${ID}.target_adopt`, { disk: f.fs_uuid, confirm: true, secret: { password: pw.value } });
+        const j = await Office.api.post(`${ID}.target_adopt`, { disk: f.fs_uuid, confirm: true, ...(back && f.target_name ? { name: f.target_name } : {}), secret: { password: pw.value } });
         pw.value = '';
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
         // taken over, but the repository's maintenance stayed with the old server: said, with the way out (no passing toast)
@@ -5392,6 +5397,9 @@ Office.desk({
     const asked = /^browse\?/.test(sub || '') ? new URLSearchParams(sub.slice(7)) : null;
     const browse = asked && asked.get('zsnap');
     if (asked) { sub = ''; Office.subroute(''); }
+    // #/restore/adopt?disk=<filesystem's uuid>: Mr. Backupsy's «Add target…» found a backup disk of the office's (2.0.4)
+    const adopt = /^adopt\?/.test(sub || '') ? new URLSearchParams(sub.slice(6)).get('disk') : null;
+    if (adopt !== null) { sub = 'usb'; Office.subroute('usb'); }
     sw.mount(sub);
     render();
     if (sw.active() === 'drill' && Office.restoreDrill) Office.restoreDrill.refresh();
@@ -5401,6 +5409,11 @@ Office.desk({
     if (browse && view === root) {
       const more = Object.fromEntries(['share', 'guid'].map((k) => [k, asked.get(k)]).filter(([, v]) => v));
       browseDialog({ zsnap: browse, ...more, ask: true }, T('fb.title', { what: more.share || browse }));
+    }
+    if (adopt && view === root) {
+      await lookForDisks();
+      const f = targets().found.find((x) => x.fs_uuid === adopt);
+      if (view === root && f) (f.mode === 'files' ? filesAdoptDialog : adoptDialog)(f);
     }
   },
   unmount() { view = null; clearTimeout(jobTimer); jobTimer = null; clearTimeout(firstTimer); firstTimer = null; if (Office.restoreDrill) Office.restoreDrill.stop(); },

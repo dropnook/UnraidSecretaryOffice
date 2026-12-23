@@ -67,6 +67,7 @@ UB_FILES_DO="${UB_FILES_DO:-120}"                          # a short thing on th
 UB_FILES_READ="${UB_FILES_READ:-1800}"                     # reading all its records and folders (writing out: UB_TGT_STILL)
 UB_FILES_STALL="${UB_FILES_STALL:-1800}"                   # nothing read, written or computed for so long: ended
 UB_FILES_ROOM="${UB_FILES_ROOM:-2147483648}"               # less free while a copy runs: ended - never to the last block
+UB_FILES_CLONE=2048                                        # what the clone of a state takes for each of its files, at most (its inode, its names, its place in XFS's indexes)
 UB_FILES_TRIES="${UB_FILES_TRIES:-3}"                      # an unfinished copy with an older state: so many runs, then anew
 UB_FILES_MISSED="${UB_FILES_MISSED:-100}"                  # more names not read than this: the copy failed
 UB_FILES_LOST="${UB_FILES_LOST:-104857600}"                # less than this gone is no suspicious loss, however little there was before (bytes)
@@ -2643,6 +2644,7 @@ files_unit_copy() {
         fi
     fi
     files_room_again || return 1
+    [[ -n "$ph" ]] || files_tight_fits || return 1
     if [[ -n "$ph" ]]; then files_continue || return 1; else files_clone || return 1; fi
     FU_RULES_SUM="$(sha256sum <"$FL_TMP/rules")"; FU_RULES_SUM="${FU_RULES_SUM%% *}"
     if [[ -z "$ph$FU_COMPARE$FU_DOUBT" ]]; then files_clamped_keep || return 1; fi
@@ -2680,11 +2682,30 @@ files_unit_copy() {
 }
 
 # --- Room ------------------------------------------------------------------------------------------------------------------
-# THREE LINES. A copy going on ends below UB_FILES_ROOM. Below twice that the disk is FULL: nothing new is begun - what starts there would
-# run into the limit at once. Below 5 % of its size (at most 50 GB: target_free_low's numbers) it is LOW: said once, the copies go on.
-# [general] min_free_gb is the backup place's, not this disk's
+# FOUR LINES. A copy going on ends below UB_FILES_ROOM. Hardly above that (a sixteenth) the disk is FULL: nothing new is begun. Below twice
+# UB_FILES_ROOM it is TIGHT: a unit is begun only when what it needs is known to fit - up to 2.99.11 that was «full» too, and small changes
+# of twenty units stayed away for want of room that was there. Below 5 % of its size (at most 50 GB: target_free_low's numbers) it is LOW:
+# said once, the copies go on. [general] min_free_gb is the backup place's, not this disk's
 # files_full - so little room that nothing new is begun; not to be had: never «full»
-files_full() { files_free && (( FL_SIZE > 0 && FL_AVAIL < 2 * UB_FILES_ROOM )); }
+files_full_line() { printf '%s' "$(( UB_FILES_ROOM + UB_FILES_ROOM / 16 ))"; }
+files_full() { files_free && (( FL_SIZE > 0 && FL_AVAIL < UB_FILES_ROOM + UB_FILES_ROOM / 16 )); }
+files_tight() { files_free && (( FL_SIZE > 0 && FL_AVAIL < 2 * UB_FILES_ROOM )); }
+# files_tight_fits - on a tight disk, before anything of a unit is written: does what changed since its newest state fit, and the clone of that
+# state? The clone is made before files_fits looks, and nobody looks at the room meanwhile. 1: it does not (FU_FAIL no_room; never begun,
+# nothing to put away). A first copy and a VM begin with an empty folder: files_fits is early enough for them
+files_tight_fits() {
+    local n
+    [[ -n "$FU_N" ]] && ! files_vm_full && files_tight || return 0
+    n="$(jq -r '.states[0].files // 0 | floor' <<<"$FU_U" 2>/dev/null)"; is_uint "$n" || n=0
+    if files_need_from "$FU_N"; then
+        FU_NEED="$FU_BYTES_FROM"
+        if (( FU_BYTES_FROM + n * UB_FILES_CLONE + UB_FILES_ROOM <= FL_AVAIL )); then FU_NEED=""; return 0; fi
+        (( FU_BYTES_FROM + UB_FILES_ROOM > FL_AVAIL )) || FU_NEED=$(( FU_BYTES_FROM + n * UB_FILES_CLONE ))      # only the clone's room is missing: that counts too
+    else [[ -z "$FL_GIVE" ]] || { files_failed; return 1; }; fi
+    log "  (it needs $([[ -n "$FU_NEED" ]] && human "$FU_NEED" || echo "room nobody can tell"), $(human "$FL_AVAIL") are free - not begun)"
+    files_why no_room "$FU_NEED" "it does not fit on the disk"
+    return 1
+}
 # files_low - FL_LOW: the line
 FL_LOW=0
 files_low() {
@@ -2718,10 +2739,10 @@ files_low_say() {
         gone="$(files_old_units)"; frozen="$(files_frozen_units)"
         [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
         [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
-        t2="The copies go on; below $(human "$(( 2 * UB_FILES_ROOM ))") nothing new is begun."
-        (( FL_AVAIL >= 2 * UB_FILES_ROOM )) || t2="This run's copies are on it; the next run begins nothing new unless the states that go by then free room."
+        t2="The copies go on; below $(human "$(( 2 * UB_FILES_ROOM ))") only what is known to fit is begun, below $(human "$(files_full_line)") nothing."
+        (( FL_AVAIL >= 2 * UB_FILES_ROOM )) || t2="This run's copies are on it; the next run copies only what still fits, unless the states that go by then free room."
         warn_code target_files_low "The USB disk '$name' is getting full: $(human "$FL_AVAIL") of $(human "$FL_SIZE") are free. $t2$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk (said once)" \
-            id="$FL_ID" name="$name" free="$FL_AVAIL" size="$FL_SIZE" full="$(( 2 * UB_FILES_ROOM ))" gone="$gone" frozen="$frozen"
+            id="$FL_ID" name="$name" free="$FL_AVAIL" size="$FL_SIZE" full="$(files_full_line)" gone="$gone" frozen="$frozen"
     elif (( FL_LOW > 0 && FL_AVAIL > FL_LOW + FL_LOW / 10 )); then
         new="$(jq -c --arg d "$FL_DISK" 'if (.low | type) == "object" then del(.low[$d]) | if .low == {} then del(.low) else . end else . end' <<<"$old")"
     fi
@@ -2807,16 +2828,17 @@ files_unfinished_drop() {
 }
 # files_full_say - the disk is full, with what can go: what is no longer backed up, then the frozen states. The office never
 # shortens the retention on its own
-files_full_say() {
-    local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t=""
+files_full_say() { # [<units that got no copy in this run>]
+    local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t="" missed="${1:-}"
     [[ -z "${TGT_DISK[$id|full_said]:-}" ]] || return 0
     TGT_DISK[$id|full_said]=1
     gone="$(files_old_units)"
     frozen="$(files_frozen_units)"
     [[ -z "$gone" ]] || t+=". No longer backed up and still on it: $gone"
     [[ -z "$frozen" ]] || t+=". Kept because of a loss nobody confirmed: the older states of $frozen"
-    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t. Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
-        id="$id" name="$name" free="$TGT_FREE_GB" mode=files gone="$gone" frozen="$frozen"
+    [[ -z "$missed" ]] || t=". Not copied in this run: $missed$t"
+    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free, $(human "$UB_FILES_ROOM") always stay free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t. Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
+        id="$id" name="$name" free="$TGT_FREE_GB" mode=files gone="$gone" frozen="$frozen" missed="$missed" room="$UB_FILES_ROOM"
 }
 # files_configured -> the units (their folders on the disk) settings.ini wants copied, whether there tonight or not: a share whose
 # pool sleeps or did not come up is still backed up
@@ -3417,6 +3439,16 @@ files_open() {
     esac
     return 0
 }
+# files_not_copied <line of files_order ...> -> «Shares/Fotos, VMs/win»: the units of this run without a new state (nor left out by the user)
+files_not_copied() {
+    local l kind n f d out=""
+    for l in "$@"; do
+        IFS=$'\t' read -r kind n f <<<"$l"
+        d="$(files_unit_dir "$kind" "$n" "$f")"
+        case "$(jq -r '.result // ""' <<<"${FL_SAID[$d]:-null}" 2>/dev/null)" in ok|left_out) ;; *) out+="${out:+, }$d" ;; esac
+    done
+    printf '%s' "$out"
+}
 files_open_failed() {
     [[ -n "$FL_GIVE" ]] || files_gone || FL_GIVE="changed"
     TGT_OK[$FL_ID]="disk_error"; [[ "$FL_GIVE" != "yanked" ]] || { TGT_OK[$FL_ID]="yanked"; return 0; }
@@ -3445,7 +3477,7 @@ target_files_phase() {
         # what earlier runs left, then the retention, and only then the room: fewer states must free room on a full disk too
         files_prune; [[ -n "$FL_GIVE" ]] || files_look || files_open_failed
         mapfile -t order < <(files_order); FL_UNITS="$(files_order_plan | LC_ALL=C sort -u | grep -c .)"
-        if [[ -z "$FL_GIVE" ]] && files_still files_full; then
+        if [[ -z "$FL_GIVE" ]] && files_still files_tight; then
             files_unfinished_drop && files_look
             [[ -n "$FL_GIVE" ]] || ! files_still files_full || full=1
         fi
@@ -3459,6 +3491,9 @@ target_files_phase() {
             [[ -n "$FL_GIVE" ]] || files_write _fl_reserve "$FL_MP/$UB_FILES_RESERVE" || log "  (no reserve for deleting on the disk: $(head -n 1 "$FL_TMP/do"))"
             for l in "${order[@]}"; do
                 [[ -z "$FL_GIVE" ]] || break
+                # full by what this run copied: the rest is not tried one by one
+                if files_full && files_still files_full; then FL_GIVE="full"; break; fi
+                [[ -z "$FL_GIVE" ]] || break
                 IFS=$'\t' read -r kind n f <<<"$l"
                 files_unit "$kind" "$n" "$f"
                 case $? in 0) nd=$((nd+1)) ;; 2) ;; *) nf=$((nf+1)) ;; esac
@@ -3470,7 +3505,7 @@ target_files_phase() {
         else TGT_RESULT[$id]="failed"; fi
         case "$FL_GIVE" in
             "")     ;;
-            full)   TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; files_free; files_full_say ;;
+            full)   TGT_OK[$id]="full"; TGT_RESULT[$id]="failed"; files_free; files_full_say "$(files_not_copied "${order[@]}")" ;;
             yanked) TGT_OK[$id]="yanked"; TGT_RESULT[$id]="failed" ;;         # said by target_storage_close
             sync)   TGT_OK[$id]="disk_error"; TGT_RESULT[$id]="failed"
                     err_code target_files_sync "Target '$name': the disk did not keep something that was written to it - the rest was not tried. What this run copied is compared again in the next one. Check the disk and its cable" id="$id" name="$name" ;;
