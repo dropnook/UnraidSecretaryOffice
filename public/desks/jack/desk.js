@@ -691,7 +691,7 @@ function resultBox() {
   box.appendChild(el('div', '', runSummary({ tool: 'embycache', mode: st.mode, status: st, result: st.result, why: same ? h.why : null,
     sleep: same && h.mode === st.mode ? h.sleep : null })));
   // a title played whose file nobody named (2.0.3, a Plex conversion) — or a server that didn't answer: nothing went back
-  if (Number(st.playing_unnamed) > 0) box.appendChild(el('div', 'warn-text', T('playing_unnamed')));
+  if (Number(st.playing_unnamed) > 0) box.appendChild(el('div', 'warn-text', T('playing_unnamed', { titles: (Array.isArray(st.playing_unnamed_titles) ? st.playing_unnamed_titles : []).join(', ') })));
   if (st.incomplete && (!(Number(st.playing_unnamed) > 0) || st.server_silent)) box.appendChild(el('div', 'warn-text', T('incomplete')));
   // a trial (What's next, a dry run) writes nothing, his list neither — it comes from a real run (2026-10-29)
   if (['report', 'dry'].includes(st.mode)) box.appendChild(el('div', 'role', T('trial_no_list')));

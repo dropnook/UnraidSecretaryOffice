@@ -84,7 +84,7 @@
   "count.kept": {"one": "{n} als Wegweiser behalten", "other": "{n} als Wegweiser behalten"},
   "count.not_moved": {"one": "{n} nicht verschoben", "other": "{n} nicht verschoben"},
   "incomplete": "Ein Medienserver hat nicht vollständig geantwortet (bei Plex auch: plex.tv für die Benutzer, mit denen er geteilt ist) — diesmal ging nichts zurück aufs Array, was auf dem Pool liegt, bleibt geschützt.",
-  "playing_unnamed": "Es lief etwas, das Plex umwandelt, ohne die Datei zu nennen — diesmal ging nichts zurück aufs Array, damit es bleibt, wo es spielt.",
+  "playing_unnamed": "Lief während meiner Arbeit, von Plex umgewandelt: {titles}. Plex sagte nicht, welche Datei das ist — darum ging diesmal nichts zurück aufs Array.",
   "not_scheduled": "keiner",
   "show_log": "Protokoll",
   "show_output": "Ausgabe ({mode})",

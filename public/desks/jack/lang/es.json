@@ -84,7 +84,7 @@
   "count.kept": {"one": "{n} conservada como señal", "other": "{n} conservadas como señales"},
   "count.not_moved": {"one": "{n} sin mover", "other": "{n} sin mover"},
   "incomplete": "Un servidor multimedia no respondió del todo (en Plex también: plex.tv para las personas con quienes se comparte) — esta vez nada volvió al array, lo que está en el pool sigue protegido.",
-  "playing_unnamed": "Se reproducía algo que Plex convierte sin indicar el archivo — esta vez nada volvió al array, para que siga donde está.",
+  "playing_unnamed": "Se reproducía mientras yo trabajaba, convertido por Plex: {titles}. Plex no dijo qué archivo es — por eso esta vez nada volvió al array.",
   "not_scheduled": "ninguna",
   "show_log": "Registro",
   "show_output": "Salida ({mode})",

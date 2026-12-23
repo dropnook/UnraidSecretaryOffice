@@ -34,6 +34,7 @@ _tl_mac() {         # the Mac's lock: taken (0) or held by a live process (1)
     fi
     pid=$(_tl_pid)
     [[ -n $pid ]] && _tl_ours "$pid" && return 0
+    if [[ -z $pid ]]; then sleep 3; pid=$(_tl_pid); fi          # just being taken: its folder first, then its owner's note
     # a lock whose owner is gone (killed, the Mac rebooted): taken over
     if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
         rm -rf "$TOWER_LOCK"

@@ -3724,7 +3724,7 @@ function jackNotify(string $tool, string $mode, string $result, array $status, i
         // a server (or plex.tv for Plex's people) didn't answer fully: said plainly — nothing went back, the pool stays protected
         // (or a title played whose file Plex didn't name: jackPlanSessions())
         $unnamed = (int) ($status['playing_unnamed'] ?? 0) > 0 && empty($status['server_silent']);
-        $detail = trim(officeNotifyText('jack', $unnamed ? 'playing_unnamed' : 'incomplete', [], $lang) . ' ' . $detail);
+        $detail = trim(officeNotifyText('jack', $unnamed ? 'playing_unnamed' : 'incomplete', ['titles' => implode(', ', array_filter((array) ($status['playing_unnamed_titles'] ?? []), 'is_string'))], $lang) . ' ' . $detail);
     }
     $release = $mode === 'release';
     $sent = officeNotify(

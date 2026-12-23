@@ -1361,20 +1361,7 @@ final class JackPlanPlex extends JackPlanServer
      */
     public function playedFile(array $lookup): string
     {
-        $files = [];
-        $raw = json_decode((string) json_encode($this->get("/library/metadata/{$lookup['item']}")), true);
-        foreach (is_array($raw['Metadata'] ?? null) ? $raw['Metadata'] : [] as $m) {
-            if (!is_array($m) || (string) (is_scalar($m['ratingKey'] ?? null) ? $m['ratingKey'] : '') !== $lookup['item']) {
-                continue;
-            }
-            foreach (is_array($m['Media'] ?? null) ? $m['Media'] : [] as $media) {
-                foreach (is_array($media['Part'] ?? null) ? $media['Part'] : [] as $part) {
-                    if (is_string($part['file'] ?? null) && $part['file'] !== '') {
-                        $files[] = [(string) ($media['id'] ?? ''), (string) ($part['id'] ?? ''), $part['file']];
-                    }
-                }
-            }
-        }
+        $files = $this->titleFiles($lookup['item']);
         if ($lookup['media'] === '' || $lookup['part'] === '') {
             return count($files) === 1 ? $files[0][2] : '';
         }
@@ -1386,7 +1373,31 @@ final class JackPlanPlex extends JackPlanServer
         return '';
     }
 
-    /** USO (2.0.3): a title being converted by its file too (playedFile()); not to be had: `Unnamed`, its title — jackPlanSessions() */
+    /** Every file of a title, all versions and parts: [Media id, Part id, file] @return list<array{string, string, string}> */
+    private function titleFiles(string $item): array
+    {
+        $files = [];
+        $raw = json_decode((string) json_encode($this->get("/library/metadata/$item")), true);
+        foreach (is_array($raw['Metadata'] ?? null) ? $raw['Metadata'] : [] as $m) {
+            if (!is_array($m) || (string) (is_scalar($m['ratingKey'] ?? null) ? $m['ratingKey'] : '') !== $item) {
+                continue;
+            }
+            foreach (is_array($m['Media'] ?? null) ? $m['Media'] : [] as $media) {
+                foreach (is_array($media['Part'] ?? null) ? $media['Part'] : [] as $part) {
+                    if (is_string($part['file'] ?? null) && $part['file'] !== '') {
+                        $files[] = [(string) ($media['id'] ?? ''), (string) ($part['id'] ?? ''), $part['file']];
+                    }
+                }
+            }
+        }
+        return $files;
+    }
+
+    /**
+     * USO (2.0.3): what plays, to be left where it lies — one object per file. Several versions of a title: every one of them, never
+     * a guess which (a session may name the version that does NOT play). A title being converted names none: every file of the
+     * title's own answer. That not to be had: `Unnamed`, its title — jackPlanSessions()
+     */
     public function sessions(): array
     {
         $out = [];
@@ -1394,23 +1405,38 @@ final class JackPlanPlex extends JackPlanServer
             if (!$m instanceof stdClass) {
                 jpCrash('no dict');
             }
-            $o = new stdClass();
-            $o->NowPlayingItem = new stdClass();
-            $played = jackPlanPlexPlayed((array) json_decode((string) json_encode($m), true));
-            $o->NowPlayingItem->Path = $played['path'] !== '' ? $played['path'] : self::path($m);
-            if ($played['lookup'] !== null && $o->NowPlayingItem->Path === '') {
-                try {
-                    $o->NowPlayingItem->Path = $this->playedFile($played['lookup']);
-                } catch (JackPlanApiError) {
-                    // not known: said below, and nothing goes back in this run
-                }
-                if ($o->NowPlayingItem->Path === '') {
-                    $title = jpGet($m, 'title');
-                    $o->Unnamed = is_string($title) && $title !== '' ? $title : '?';
+            $raw = (array) json_decode((string) json_encode($m), true);
+            $files = [];
+            foreach (is_array($raw['Media'] ?? null) ? $raw['Media'] : [] as $media) {
+                foreach (is_array($media['Part'] ?? null) ? $media['Part'] : [] as $part) {
+                    $files[] = is_string($part['file'] ?? null) ? $part['file'] : '';
                 }
             }
+            $lookup = jackPlanPlexPlayed($raw)['lookup'];
+            $unnamed = null;
+            if ($lookup !== null) {
+                try {
+                    $all = array_column($this->titleFiles($lookup['item']), 2);
+                } catch (JackPlanApiError | JackPlanCrash) {
+                    $all = [];                     // not known: said below, and nothing goes back in this run
+                }
+                if (!$all) {
+                    $title = jpGet($m, 'title');
+                    $unnamed = is_string($title) && $title !== '' ? $title : '?';
+                }
+                $files = array_merge($files, $all);
+            }
+            $files = array_values(array_unique(array_filter($files, fn (string $f): bool => $f !== '')));
             jpGet(jpOr(jpGet($m, 'User'), new stdClass()), 'title', '?');
-            $out[] = $o;
+            foreach ($files ?: [''] as $i => $file) {
+                $o = new stdClass();
+                $o->NowPlayingItem = new stdClass();
+                $o->NowPlayingItem->Path = $file;
+                if ($unnamed !== null && $i === 0) {
+                    $o->Unnamed = $unnamed;
+                }
+                $out[] = $o;
+            }
         }
         return $out;
     }

@@ -353,7 +353,8 @@ function rspLookStart(bool $any, bool $due, bool $want, int $now, int $launched,
 function rspTick(): void
 {
     $now = time();
-    if ($now < ($GLOBALS['rspNext'] ?? 0)) {
+    $next = (int) ($GLOBALS['rspNext'] ?? 0);
+    if ($now < $next && $next - $now <= 60) {               // further off: the clock was set back
         return;
     }
     $GLOBALS['rspNext'] = $now + 60;
@@ -368,8 +369,9 @@ function rspTick(): void
         clearstatcache(true, rspHeldFile($src['id']));
         $sig[] = $src['id'] . ':' . (int) @filemtime(rspHeldFile($src['id']));
         $h = rspHeld($src['id']);
-        $age = $now - (int) ($h['tried'] ?? 0);
-        $asked = $src['kind'] === 'pair' ? min($asked, (int) ($h['tried'] ?? 0)) : $asked;
+        $tried = clockPast((int) ($h['tried'] ?? 0), $now);       // asked «in the future» (the clock was ahead): due, never at rest until then
+        $age = $now - $tried;
+        $asked = $src['kind'] === 'pair' ? min($asked, $tried) : $asked;
         $due = $due || $h === null || $age >= (($h['reachable'] ?? false) ? RSP_LOOK_EVERY : RSP_RETRY_EVERY);
     }
     // a backup run that just sent to a partner: look at once (the partner's list is what «At <partner>» shows — until

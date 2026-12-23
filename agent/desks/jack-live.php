@@ -286,8 +286,8 @@ function jackLiveKey(int $inst, array $s): string
 
 /**
  * What is remembered of playbacks ($marks: jackLiveKey() => fields), reduced to those still going on — pure. $looked as
- * jackLiveCandidates() gets it. Gone: the title is no longer in that session in the server's valid answer (issue 28), the
- * server is no longer in his settings, or he hasn't looked for JACK_LIVE_GAP s (`seen`: the last look that didn't say
+ * jackLiveCandidates() gets it. Gone: the title is no longer in that session in two valid answers of the server in a row
+ * (issue 28; one alone may be a server that just started, `gone`), the server is no longer in his settings, or he hasn't looked for JACK_LIVE_GAP s (`seen`: the last look that didn't say
  * otherwise). Kept: a paused one, and everything of a server that didn't answer.
  */
 function jackLivePlaying(array $marks, array $looked, int $now): array
@@ -300,10 +300,13 @@ function jackLivePlaying(array $marks, array $looked, int $now): array
     foreach ($marks as $key => $m) {
         $inst = (int) strstr((string) $key, '|', true);
         $quiet = $now - (int) ($m['seen'] ?? $now);
-        if (!array_key_exists($inst, $there) || ($there[$inst] !== null && !isset($there[$inst][$key])) || $quiet < 0 || $quiet > JACK_LIVE_GAP) {
+        $here = $there[$inst] ?? null;
+        $gone = (int) ($m['gone'] ?? 0);
+        $gone = $here === null ? $gone : (isset($here[$key]) ? 0 : $gone + 1);
+        if (!array_key_exists($inst, $there) || $gone >= 2 || $quiet < 0 || $quiet > JACK_LIVE_GAP) {
             continue;
         }
-        $out[$key] = ['seen' => $now] + $m;
+        $out[$key] = ['seen' => $now] + ($gone ? ['gone' => $gone] : []) + array_diff_key($m, ['gone' => 1]);
     }
     return $out;
 }
@@ -575,7 +578,8 @@ function jackLiveTried(string $runDir = RUN_DIR): array
     foreach (readJson("$runDir/" . JACK_LIVE_TRIED) ?? [] as $key => $t) {
         $t = is_int($t) ? ['at' => $t, 'ok' => false, 'seen' => $t] : $t;
         if (is_array($t) && is_int($t['at'] ?? null)) {
-            $out[$key] = ['at' => $t['at'], 'ok' => ($t['ok'] ?? null) === true, 'seen' => is_int($t['seen'] ?? null) ? $t['seen'] : $t['at']];
+            $out[$key] = ['at' => $t['at'], 'ok' => ($t['ok'] ?? null) === true, 'seen' => is_int($t['seen'] ?? null) ? $t['seen'] : $t['at']]
+                + (is_int($t['gone'] ?? null) ? ['gone' => $t['gone']] : []);
         }
     }
     return $out;
@@ -874,17 +878,17 @@ function jackLiveEntries(string $dir = JACK_DATA): array
 }
 
 /**
- * One more entry, newest first — said before (the same file, reason, person and server): one entry, counted (`times`, `first`,
+ * One more entry, newest first — said before (the same title, file, reason, person and server): one entry, counted (`times`, `first`,
  * `time` the last). A refusal of the same playback at every look while the mover works: when it is the newest entry. «Not
  * fetched» (`skipped`, `not_fetched`): wherever it stands in the list (2.0.3 — until then a second playback passed over for
- * the same reason said nothing at all); the look says a reason once per playback, so this counts playbacks, never minutes.
+ * the same reason said nothing at all) — one passed over once per playback, a failed attempt every time, never every minute.
  */
 function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
 {
     jackDataDir($dir);
     $old = jackLiveEntries($dir);
     $result = $entry['result'] ?? '';
-    $same = array_flip(['rel', 'why', 'user', 'server', 'play']);
+    $same = array_flip(['title', 'rel', 'why', 'user', 'server']);        // never `play`: Plex may give every playback a number of its own
     foreach (in_array($result, ['refused', 'skipped', 'not_fetched'], true) ? $old : [] as $i => $e) {
         if ($e['result'] === $result && array_intersect_key($e, $same) == array_intersect_key($entry, $same)) {
             $entry += ['first' => (int) ($e['first'] ?? $e['time']), 'times' => (int) ($e['times'] ?? 1) + 1];
@@ -1232,6 +1236,10 @@ function jackLiveSleepPlays(?array $settings, string $dir): ?array
         }
         $loc = new JackPlanLocations($cfg, $inst['_mappings'], $inst['_skip']);
         foreach ($sessions as $s) {
+            if ($s['path'] === '' && isset($s['lookup'])) {
+                $all = false;                    // a conversion whose file nobody names: any disk may be the one it reads
+                continue;
+            }
             $rel = $s['path'] === '' ? null : $loc->relFromDocker($s['path']);
             if ($rel === null || $rel === '' || !mb_check_encoding($rel, 'UTF-8') || in_array('..', explode('/', $rel), true)) {
                 continue;

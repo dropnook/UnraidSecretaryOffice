@@ -3967,6 +3967,7 @@ final class JackRunner
     {
         if ($d['unnamed']) {
             $this->result['playing_unnamed'] = count($d['unnamed']);
+            $this->result['playing_unnamed_titles'] = array_map(fn (string $t): string => mb_substr($t, 0, 120), array_slice(array_values(array_unique($d['unnamed'])), 0, 3));
             $this->result['server_silent'] = $silent;
         }
     }

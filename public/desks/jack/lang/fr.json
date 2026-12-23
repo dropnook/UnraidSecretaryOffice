@@ -84,7 +84,7 @@
   "count.kept": {"one": "{n} gardé comme repère", "other": "{n} gardés comme repères"},
   "count.not_moved": {"one": "{n} pas déplacé", "other": "{n} pas déplacés"},
   "incomplete": "Un serveur multimédia n'a pas répondu complètement (pour Plex aussi : plex.tv pour les personnes avec qui il est partagé) — rien n'est retourné sur l'array cette fois, ce qui est sur le pool reste protégé.",
-  "playing_unnamed": "Un titre était lu que Plex convertit sans indiquer le fichier — rien n'est retourné sur l'array cette fois, pour qu'il reste où il est lu.",
+  "playing_unnamed": "En lecture pendant mon travail, converti par Plex : {titles}. Plex n'a pas dit de quel fichier il s'agit — rien n'est donc retourné sur l'array cette fois.",
   "not_scheduled": "aucune",
   "show_log": "Journal",
   "show_output": "Sortie ({mode})",

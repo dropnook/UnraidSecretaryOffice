@@ -985,14 +985,14 @@ function backupDeclineFile(): string
     return ($GLOBALS['backupDeclineDir'] ?? DATA_DIR . '/backup') . '/declined.json';
 }
 
-/** key => {value, time}: only entries in exactly that shape */
+/** key => {value, time[, missing: the plan that first didn't find it any more (backupDeclineForget())]}: only entries in exactly that shape */
 function backupDeclined(): array
 {
     $j = readJson(backupDeclineFile());
     $out = [];
     foreach (is_array($j['keys'] ?? null) ? $j['keys'] : [] as $k => $d) {
         if (is_string($k) && preg_match(BACKUP_DECLINE_KEY, $k) && is_array($d) && array_key_exists('value', $d) && backupDeclineValueOk($d['value']) && is_int($d['time'] ?? null)) {
-            $out[$k] = ['value' => $d['value'], 'time' => $d['time']];
+            $out[$k] = ['value' => $d['value'], 'time' => $d['time']] + (is_int($d['missing'] ?? null) ? ['missing' => $d['missing']] : []);
         }
     }
     return $out;
@@ -1040,6 +1040,8 @@ function backupDecline(string $key, mixed $value): array
  *                Compose project of that name; a stack brought down still has its project on the flash, its containers' names
  *                begin with it or stand in its compose files
  *   a VM         the VM service answered and doesn't list it
+ * An app or a VM only at the second plan in a row without it (`missing`) — one being made anew just then, a docker.img made
+ * anew, is no end; and Docker without a single container says nothing about any of them.
  * Nothing declined after that plan was made. $h (the tests): shares_ini, shares_dir, array, stacks.
  *
  * @return list<string> the keys forgotten
@@ -1057,7 +1059,8 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
         return [];
     }
     $names = fn (string $list, string $field = 'name'): array => array_flip(array_filter(array_column(is_array($plan[$list] ?? null) ? $plan[$list] : [], $field), fn ($n) => is_string($n) && $n !== ''));
-    $gone = [];
+    $gone = $away = [];
+    $looked = [];
     $dir = $h['shares_dir'] ?? OFFICE_SHARES_CFG_DIR;
     $ini = readCfg($h['shares_ini'] ?? OFFICE_SHARES_INI, true);
     if ($ini && is_dir($dir) && ($h['array'] ?? fn (): bool => arrayRunning())()) {
@@ -1069,7 +1072,7 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
         }
         $gone += array_filter($of['share'] ?? [], fn (string $n): bool => !isset($there[$n]) && !is_file("$dir/$n.cfg"));
     }
-    if (($plan['docker_service'] ?? null) === true && is_array($plan['containers'] ?? null)) {
+    if (($plan['docker_service'] ?? null) === true && is_array($plan['containers'] ?? null) && $plan['containers']) {
         $plain = fn (string $n): string => (string) preg_replace('/[^a-z0-9]/', '', strtolower($n));       // Compose shortens a stack's name its own way
         $there = [];
         foreach (array_keys($names('containers') + $names('containers', 'project')) as $n) {
@@ -1081,7 +1084,8 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
                 $down[] = [$plain($p['project']), $plain($p['name']), implode("\n", array_map(fn (string $f): string => (string) @file_get_contents($f), $p['files']))];
             }
         }
-        $gone += array_filter(($of['app'] ?? []) + ($of['dump'] ?? []) + ($of['nextcloud'] ?? []), function (string $n) use ($there, $down, $plain): bool {
+        $looked = ($of['app'] ?? []) + ($of['dump'] ?? []) + ($of['nextcloud'] ?? []);
+        $away = array_filter($looked, function (string $n) use ($there, $down, $plain): bool {
             foreach ($down as [$project, $name, $files]) {
                 if (($project !== '' && str_starts_with($plain($n), $project)) || $plain($n) === $name || str_contains($files, $n)) {
                     return false;
@@ -1092,10 +1096,24 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
     }
     if (($plan['vm_service'] ?? null) === true && is_array($plan['vms'] ?? null)) {
         $there = $names('vms');
-        $gone += array_filter($of['vm'] ?? [], fn (string $n): bool => !isset($there[$n]));
+        $looked += $of['vm'] ?? [];
+        $away += array_filter($of['vm'] ?? [], fn (string $n): bool => !isset($there[$n]));
+    }
+    $was = $all;
+    foreach (array_keys($looked) as $key) {
+        $first = $all[$key]['missing'] ?? null;
+        if (!isset($away[$key])) {
+            unset($all[$key]['missing']);
+        } elseif ($first === null || $first > (int) $plan['time']) {
+            $all[$key]['missing'] = (int) $plan['time'];
+        } elseif ($first < (int) $plan['time']) {
+            $gone[$key] = $away[$key];
+        }
+    }
+    if ($gone || $all !== $was) {
+        backupDeclineWrite(array_diff_key($all, $gone));
     }
     if ($gone) {
-        backupDeclineWrite(array_diff_key($all, $gone));
         logLine('Backup: declined proposals forgotten, what they were about is gone: ' . implode(', ', array_keys($gone)));
     }
     return array_map('strval', array_keys($gone));

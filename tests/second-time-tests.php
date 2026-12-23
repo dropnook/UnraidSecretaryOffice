@@ -6,6 +6,9 @@ declare(strict_types=1);
  * something back needs a test «second time»** — the same key, but the world has changed (the file is back, the name was
  * given anew, the clock was set right). Expected: it is done again, or the reason is said.
  *
+ * The search goes by names (SECOND_TIME_WORDS): a memory called otherwise it doesn't see, nor a second one of the same name in
+ * the same file. A line names its keys, never «everything in this file».
+ *
  * SECOND_TIME lists what the code remembers, testSecondTimeAudit fails for a new one without its line (as testRunDirAudit
  * does for the RAM folder). A line: what it holds back ('' = nothing: shown, counted or set by the user), how it ends, and
  * the name of its test — or, in `why`, the reason there is none.
@@ -21,6 +24,9 @@ const SECOND_TIME = [
     'agent/desks/jack-live.php:jack-playing-seen.json' => ['holds' => '', 'ends' => 'rewritten at every look', 'why' => 'the wait counts from it; missing or paused starts anew (testJackLive)'],
     'agent/desks/jack-live.php:told'                   => ['holds' => '', 'ends' => 'with its entry', 'why' => 'shown on his page: whether the alarm went out'],
     'agent/desks/jack.php:themes-floor.json'           => ['holds' => 'the warning about waiting theme.mp3', 'ends' => 'a run that collected and has none waiting; only kept once sent', 'why' => 'read to its end 2026-12-23 (jackThemesFloorTell()); its cases are in the theme tests'],
+    'agent/desks/jack.php:told'                        => ['holds' => 'as themes-floor.json: its content', 'ends' => 'as there', 'why' => 'the time in that file'],
+    'agent/desks/jack-live.php:seen|asked'             => ['holds' => 'a second fetch handed on while one waits for its job (`asked`)', 'ends' => 'its job takes it, or JACK_LIVE_ASK_FRESH s (monotonic)', 'why' => '`seen` is the time inside tried and said (testSecondTimeJack)'],
+    'agent/desks/jack-structure.php:asked'             => ['holds' => 'a second structure check at once', 'ends' => 'the check ends', 'why' => 'in the agent\'s memory only'],
     // Ms. Snapshotini
     'agent/lib/snapshotplans.php:last_run'             => ['holds' => 'a plan\'s run', 'ends' => 'the next time of its schedule; a time in the future counts as none', 'test' => 'testSecondTimePlans'],
     'agent/desks/snapshot-lanes.php:seen'              => ['holds' => '', 'ends' => 'with its job', 'why' => 'what a running job of hers has looked at'],
@@ -28,6 +34,8 @@ const SECOND_TIME = [
     'agent/desks/restore-drill.php:last_passed'        => ['holds' => 'the advice to run a drill', 'ends' => '60 days; a time in the future counts as never', 'test' => 'testSecondTimeDrill'],
     'agent/desks/restore-drill.php:refused' => ['holds' => 'a second try after the same backup run', 'ends' => 'the next backup run (auto.json, `run`)', 'why' => 'bound to one run\'s name; the drillDue() cases in run.php have «never twice after the same run» and the next one'],
     'agent/desks/restore-nextcloud.php:tries'          => ['holds' => 'more tries at one step', 'ends' => 'with its restore', 'why' => 'counts within one restore'],
+    'agent/desks/restore-partner.php:tried'            => ['holds' => 'his own look at a partner\'s copies', 'ends' => 'RSP_LOOK_EVERY, after a silence RSP_RETRY_EVERY; a time in the future counts as never', 'test' => 'testSecondTimePartnerLook'],
+    'agent/desks/restore-partner.php:later'            => ['holds' => 'making a stack a second time', 'ends' => 'with its restore\'s journal', 'why' => 'the user\'s click, once per restore'],
     // Mr. Backupsy
     'agent/desks/backup.php:declined.json'             => ['holds' => 'a proposal the user left out', 'ends' => 'another value proposed; «Propose again»; the share, app or VM is gone', 'test' => 'testSecondTimeDeclined'],
     'agent/desks/backup.php:declined-reset.json'       => ['holds' => '', 'ends' => 'the next reset replaces it', 'why' => 'the declined ones put aside at a reset, read by nothing'],
@@ -44,16 +52,18 @@ const SECOND_TIME = [
     'agent/lib/migrate.php:acks'                       => ['holds' => '', 'ends' => 'one step at an update', 'why' => 'carries the notes over'],
     'agent/desks/caretaker-autoupdate.php:tried'       => ['holds' => 'a second automatic update on the same day', 'ends' => 'the next day (the date, compared for equality)', 'why' => 'a clock set back makes it another day: due'],
     'agent/desks/caretaker-autoupdate.php:told' => ['holds' => 'telling one finished update twice', 'ends' => 'the next update writes a new result', 'why' => 'belongs to one result file'],
+    'agent/desks/caretaker-autoupdate.php:skipped'     => ['holds' => '', 'ends' => 'the next try', 'why' => 'why today\'s update didn\'t go, shown'],
+    'agent/desks/advisor.php:seen'                     => ['holds' => '', 'ends' => 'the next visit', 'why' => 'when his guide was read last'],
     // Fanboy
     'agent/desks/fanboy-control.php:told'              => ['holds' => 'the same alarm told again', 'ends' => 'the alarm is over (fanboyUntell()); not taken by Unraid: the agent tries again, 3 times in all', 'test' => 'testSecondTimeFanboy'],
     'agent/desks/fanboy.php:told.json'                 => ['holds' => 'as above, from the agent\'s side', 'ends' => 'fanboyUntellOnce(); a restart of the server', 'test' => 'testSecondTimeFanboy'],
     'agent/desks/fanboy-control.php:refused'           => ['holds' => '', 'ends' => 'a write that went through', 'why' => 'counts refused writes; the fan goes to the BIOS and it is said (testFanboyR5Refused)'],
-    'agent/desks/fanboy-watch.php:*' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
+    'agent/desks/fanboy-watch.php:seen|told' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
     // Ms. Logs, Ms. Dustdevil
     'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],
     'agent/desks/logs-flood.php:tries'                 => ['holds' => '', 'ends' => 'with the case', 'why' => 'counts the tries of `told`'],
     'agent/desks/logs.php:skip'                        => ['holds' => '', 'ends' => 'with the answer', 'why' => 'folds a repeated line on the page'],
-    'agent/desks/cleanup*.php:*'                       => ['holds' => '', 'ends' => 'with its job or look', 'why' => 'what a look found; hidden advice hangs on its content (befund 2026-12-23)'],
+    'agent/desks/cleanup*.php:noted|seen|skipped'                       => ['holds' => '', 'ends' => 'with its job or look', 'why' => 'what a look found; hidden advice hangs on its content (befund 2026-12-23)'],
     // shared
     'agent/lib/leftovers.php:letgo-tries.json'         => ['holds' => 'more tries at clearing what a let-go left', 'ends' => 'LEFTOVER_LETGO_TRIES or LEFTOVER_LETGO_DAYS; the next click', 'why' => 'not followed to its end'],
     'src/staff.php:letgo-tries.json'                   => ['holds' => '', 'ends' => 'as above', 'why' => 'a new let-go starts it anew'],
@@ -61,15 +71,15 @@ const SECOND_TIME = [
     'agent/lib/snapshotplans.php:skipped'              => ['holds' => '', 'ends' => 'with the look', 'why' => 'the targets asleep in this run'],
     'agent/lib/wheremap.php:floor'                     => ['holds' => '', 'ends' => 'with the look', 'why' => 'a number of the map'],
     'agent/lib/house.php:told'                         => ['holds' => 'a second line about one job lost in atd', 'ends' => 'with the job', 'why' => 'one entry per job'],
-    'agent/lib/paritywhy.php:*' => ['holds' => 'telling one finding about a parity check twice', 'ends' => 'the next check', 'why' => 'belongs to one check; not followed to its end'],
-    'agent/lib/partner.php:*' => ['holds' => 'telling again that a partner is silent', 'ends' => 'it is heard; another silence (`since`); a reminder after PARTNER_NOTIFY_AGAIN', 'why' => 'the time of the reminder alone could lie in the future (a clock that was ahead): then only the reminder is late, the first word never'],
+    'agent/lib/paritywhy.php:noted|told' => ['holds' => 'telling one finding about a parity check twice', 'ends' => 'the next check', 'why' => 'belongs to one check; not followed to its end'],
+    'agent/lib/partner.php:last_run|told' => ['holds' => 'telling again that a partner is silent', 'ends' => 'it is heard; another silence (`since`); a reminder after PARTNER_NOTIFY_AGAIN', 'why' => 'the time of the reminder alone could lie in the future (a clock that was ahead): then only the reminder is late, the first word never'],
     'agent/lib/poollevel.php:asked'                    => ['holds' => '', 'ends' => 'the next question', 'why' => 'when a pool was measured'],
     'agent/lib/report.php:told' => ['holds' => 'the same news about a report told twice', 'ends' => 'another kind of news (first answer, public, done)', 'why' => 'each kind comes once in a report\'s life; a later answer is left out on purpose (the inbox\'s time moves with every label)'],
     'agent/lib/usonet.php:ips'                         => ['holds' => '', 'ends' => 'the next status', 'why' => 'the node\'s addresses, shown'],
-    'src/supporter.php:*' => ['holds' => 'the question for support', 'ends' => 'asked again after a while, a few times; «never» for good', 'why' => 'the user decides'],
+    'src/supporter.php:asked|later|never' => ['holds' => 'the question for support', 'ends' => 'asked again after a while, a few times; «never» for good', 'why' => 'the user decides'],
     // the Night Watchman (2.0.3: his memories are worked on in a task of their own)
-    'agent/desks/watchman*.php:*'                      => ['holds' => 'entries and notifications about what is known, noted or told', 'ends' => 'a fingerprint, 30 days without it, or the cap', 'why' => 'findings 4, 5 and 7 of 2026-12-23 — his tests come with that task'],
-    'agent/lib/watchnet.php:*'                         => ['holds' => 'as his', 'ends' => 'as his', 'why' => 'the reader of the same book'],
+    'agent/desks/watchman*.php:acks|asked|cve-tried.json|fail_ips|ips|known|muted|no-acks.json|noted|notified|seen|seen.json|told'                      => ['holds' => 'entries and notifications about what is known, noted or told', 'ends' => 'a fingerprint, 30 days without it, or the cap', 'why' => 'findings 4, 5 and 7 of 2026-12-23 — his tests come with that task'],
+    'agent/lib/watchnet.php:fail_ips|ips|noted|seen|skipped'                         => ['holds' => 'as his', 'ends' => 'as his', 'why' => 'the reader of the same book'],
     // the browser
     'public/assets/core.js:tip.never'                  => ['holds' => 'the tips', 'ends' => 'the user switches them on again', 'why' => 'the user\'s choice'],
     'public/assets/core.js:update.later'               => ['holds' => 'the hint about a new version', 'ends' => 'the next version', 'why' => 'keyed by the version'],
@@ -89,7 +99,8 @@ function secondTimeFound(string $dir = OFFICE_DIR): array
         $src = (string) preg_replace(['#/\*.*?\*/#s', '#^\s*//.*$#m'], ' ', (string) file_get_contents($f));        // without comments (Unraid's PHP has no tokenizer)
         preg_match_all('/\[[\'"](' . $w . ')[\'"]\](?:\[[^\]\n]*\])*\s*(?:\?\?)?=(?![=>])/', $src, $m);          // written: $x['told'] = …
         preg_match_all('/[\'"\/]((?:[a-z0-9]+-)*(?:' . $w . ')(?:-[a-z0-9]+)*\.json)[\'"]/', $src, $n);            // a file of its own
-        foreach (array_unique([...$m[1], ...$n[1]]) as $k) {
+        preg_match_all('/[\'"](' . $w . ')[\'"]\s*=>\s*[^,\]\n]*(?:\$now|\btime\(\)|\$wall)/', $src, $o);                 // a time kept under it: ['told' => $now]
+        foreach (array_unique([...$m[1], ...$n[1], ...$o[1]]) as $k) {
             $out["$rel:$k"] = true;
         }
     }
@@ -132,7 +143,7 @@ function testSecondTimeAudit(): void
         'agent/desks/caretaker.php:told', 'agent/desks/backup.php:declined.json', 'public/assets/core.js:update.later', 'backup:kept-local.json'])) === 6, implode("\n", $found));
     same('second time: everything remembered has its line in SECOND_TIME (what it holds back, how it ends, its test «second time»)', [],
         array_values(array_filter($found, fn (string $f): bool => secondTimeLine($f) === null)));
-    same('second time: … a new one without a line is found', null, secondTimeLine('agent/desks/jack.php:told'));
+    same('second time: … a new one without a line is found', null, secondTimeLine('agent/desks/logs.php:told'));
     $bad = $stale = [];
     foreach (SECOND_TIME as $line => $r) {
         if (trim($r['ends']) === '' || (isset($r['test']) ? !function_exists($r['test']) : trim($r['why'] ?? '') === '')) {
@@ -185,6 +196,7 @@ function testSecondTimeJack(): void
             'fetch' => fn (array $a): array => $fails === null ? [0, ['live' => ['done' => true]]] : [1, ['live' => ['done' => false, 'why' => $fails]]],
             'switch' => fn (array $a): array => ['result' => 'off', 'plays' => 'array'], 'sleep' => fn (): array => ['result' => 'off']]);
     };
+    $over = fn (): int => $look($idle) + $look($idle);          // the playback is over: gone from the session at two looks in a row
     $entries = fn (?string $why = null): array => array_values(array_filter(jackLiveEntries("$t/data"), fn (array $e): bool => $why === null || ($e['why'] ?? null) === $why));
     $onPool = fn (bool $there) => $there ? file_put_contents("$t/pool/Filme/A/a.mkv", str_repeat('x', 3000)) : @unlink("$t/pool/Filme/A/a.mkv");
 
@@ -208,18 +220,24 @@ function testSecondTimeJack(): void
         $n += $look($jf($i === 1));
     }
     same('second time, film: a server that didn\'t answer forgets nothing, nor does a pause — still the same playback', [0, 1], [$n, count($entries('tried'))]);
+    // the server just started: one valid answer without anybody, then everyone is back (review K1)
+    $n = $look([]);
+    for ($i = 0; $i < 4; $i++) {
+        $n += $look($jf());
+    }
+    same('second time, film: one empty answer (a server that just started) is no end of the playback', [0, 1], [$n, count($entries('tried'))]);
     // the playback ends (the session stays: Jellyfin gives a device the same number every time); days later the same film again
-    $look($idle);
+    $over();
     $n = $look($jf()) + $look($jf());
     same('second time, film: the same film, device and session number in a new playback — waits, as the first time', 0, $n);
     same('second time, film: … and is fetched again (issue 28)', 1, $look($jf()));
     $job();
     $onPool(true);
-    $look($idle);
+    $over();
     $n = $look($jf()) + $look($jf()) + $look($jf()) + $look($jf());
     same('second time, film: still on the pool in the next playback — nothing to fetch, said once', [0, 1], [$n, count($entries('on_pool'))]);
     $onPool(false);
-    $look($idle);
+    $over();
 
     // a failed attempt runs out, also in the same playback
     $look($jf());
@@ -234,7 +252,7 @@ function testSecondTimeJack(): void
     $job('copy');
     $e = $entries('copy');
     same('second time, film: … the same failure again: one entry, counted, with both times', [1, 2, true], [count($e), $e[0]['times'] ?? null, ($e[0]['first'] ?? 0) > 0 && $e[0]['first'] < $e[0]['time']]);
-    $look($idle);
+    $over();
 
     // the budget's «not fetched» in two playbacks: one entry, counted — never still, never a minute's entry
     $room = [1000000, 100];
@@ -242,14 +260,14 @@ function testSecondTimeJack(): void
         $look($jf(), null, [], $room);
     }
     $one = $entries('room');
-    $look($idle);
+    $over();
     for ($i = 0; $i < 6; $i++) {
         $look($jf(), null, [], $room);
     }
     $two = $entries('room');
     same('second time, reason: no room on Monday, no room on Thursday — one entry, twice, the last time', [1, null, 1, 2, true],
         [count($one), $one[0]['times'] ?? null, count($two), $two[0]['times'] ?? null, ($two[0]['time'] ?? 0) > ($one[0]['time'] ?? 0) && ($two[0]['first'] ?? null) === ($one[0]['time'] ?? 0)]);
-    $look($idle);
+    $over();
 
     // he didn't look for hours (switched off, the array stopped): what he remembers is of another playback
     $look($jf());
@@ -259,13 +277,13 @@ function testSecondTimeJack(): void
     $n2 = $look($jf(), null, [], [1000000, 500000], 7 * 3600) + $look($jf()) + $look($jf()) + $look($jf());
     same('second time, film: seven hours without a look — not taken for the same playback', [1, true], [$n, $n2 >= 1]);
     // an agent before 2.0.3 left its note (a number): it runs out
-    $look($idle);
+    $over();
     $look($jf());
     file_put_contents("$t/ram/" . JACK_LIVE_TRIED, json_encode(['0|dev1|i1' => $now]));
     $n = $look($jf()) + $look($jf());
     $n2 = $look($jf(), null, [], [1000000, 500000], 1800);
     same('second time, film: an older agent\'s note (the RAM folder outlives an update) — holds half an hour at most', [0, 1], [$n, $n2]);
-    $look($idle);
+    $over();
 
     // Plex converting names no file (measured 2026-12-23: also with video and audio «copy»): asked from the title, once per playback
     $plex = fn (array $m = []): array => ['MediaContainer' => ['size' => 1, 'Metadata' => [$m + ['ratingKey' => '17', 'key' => '/library/metadata/17', 'type' => 'movie', 'title' => 'B', 'Session' => ['id' => 'ps1'],
@@ -279,6 +297,7 @@ function testSecondTimeJack(): void
     same('second time, Plex converting: the file from the title — the version played, not the first one; asked once', [1, 'Filme/B/b.mkv', '/data/Filme/B/b.mkv', 'transcode'],
         [$n, $ask['rel'] ?? null, $ask['session']['path'] ?? null, $ask['session']['method'] ?? null]);
     $look([]);
+    $look([]);
     $before = count($entries());
     $n = $look([], $plex(['Media' => [['id' => '99', 'selected' => true, 'Part' => [['id' => '98', 'decision' => 'transcode', 'selected' => true]]]]]), $title);
     for ($i = 0; $i < 5; $i++) {
@@ -286,11 +305,13 @@ function testSecondTimeJack(): void
     }
     same('second time, Plex converting: a version the title doesn\'t name — never a guess; said once, with why', [0, 1, $before + 1], [$n, count($entries('no_path')), count($entries())]);
     $look([]);
+    $look([]);
     $n = 0;
     for ($i = 0; $i < 6; $i++) {
         $n += $look([], $plex());                          // the title never answered
     }
     same('second time, Plex converting: the title not answered — asked again at three looks, then said (counted)', [0, 1, 2], [$n, count($entries('no_path')), $entries('no_path')[0]['times'] ?? null]);
+    $look([]);
     $look([]);
     $before = count($entries());
     $live = $plex(['live' => '1', 'key' => '/livetv/sessions/x', 'ratingKey' => '99']);
@@ -300,6 +321,17 @@ function testSecondTimeJack(): void
         $n += $look($idle, $p);
     }
     same('second time, Plex: live TV and a session that plays nothing — no candidate, not a word', [0, $before], [$n, count($entries())]);
+    // Plex may give every playback a number of its own: the same reason is still one entry, counted (review K3)
+    foreach (['px1', 'px2'] as $id) {
+        for ($i = 0; $i < 4; $i++) {
+            $look([], $plex(['Session' => ['id' => $id], 'ratingKey' => '30', 'key' => '/library/metadata/30', 'title' => 'C',
+                'Media' => [['id' => '1', 'Part' => [['id' => '1', 'file' => '/data/Filme/B/b.mkv']]]], 'TranscodeSession' => null]), [], [1000000, 100]);
+        }
+        $look([]);
+        $look([]);
+    }
+    $c = array_values(array_filter($entries('room'), fn (array $e): bool => $e['title'] === 'C'));
+    same('second time, reason: another session number for each playback — one entry, twice', [1, 2], [count($c), $c[0]['times'] ?? null]);
     exec('rm -rf ' . escapeshellarg($t) . '/*');
 }
 
@@ -329,6 +361,41 @@ function testSecondTimePlans(): void
         file_put_contents("$tmp/state.json", json_encode(['hourly' => ['last_run' => $now + 60]]));
         snapPlansRunDue(true, $now, $run);
         same('second time, plan: a minute ahead (a small step of the clock) — not twice for that', [], $ran);
+        // the clock an hour ahead (a hardware clock on local time): the daily run of 02:00 went at 01:00 — not again at 01:05, nor at 02:00
+        $daily = ['id' => 'daily', 'cron' => '0 2 * * *'] + $plan;
+        file_put_contents("$tmp/plans.json", json_encode(['plans' => [$daily]]));
+        $at = fn (int $h, int $m, int $day = 23): int => (int) mktime($h, $m, 5, 12, $day, 2026);
+        $ran = [];
+        file_put_contents("$tmp/state.json", json_encode(['daily' => ['last_run' => $at(2, 0)]]));
+        foreach ([$at(1, 5), $at(1, 30), $at(2, 0), $at(2, 5)] as $t) {
+            snapPlansRunDue(true, $t, $run);
+        }
+        $n = count($ran);
+        snapPlansRunDue(true, $at(2, 0, 24), $run);
+        same('second time, plan: an hour ahead, daily — no second run that day, the next day as ever', [0, ['daily']], [$n, $ran]);
+        // three hours ahead, every hour: runs would be missed until then — due
+        file_put_contents("$tmp/plans.json", json_encode(['plans' => [$plan]]));
+        $ran = [];
+        file_put_contents("$tmp/state.json", json_encode(['hourly' => ['last_run' => $at(15, 0)]]));
+        snapPlansRunDue(true, $at(12, 5), $run);
+        snapPlansRunDue(true, $at(12, 10), $run);
+        snapPlansRunDue(true, $at(13, 0), $run);
+        same('second time, plan: three hours ahead, hourly — due now, then every hour', ['hourly', 'hourly'], $ran);
+        // … and at 15:00 its name is there from before: that place has its one, no «plan failed»
+        $asked = [];
+        $r = snapPlanRun(['targets' => ['zfs:tank/a', 'zfs:tank/b']] + $plan, $at(15, 0), ['asleep' => fn (): array => [],
+            'scan' => fn (array $b = []): array => ['zfs' => ['pools' => [['name' => 'tank']], 'volumes' => [['id' => 'zfs:tank/a', 'pool' => 'tank'], ['id' => 'zfs:tank/b', 'pool' => 'tank']],
+                'snapshots' => [['id' => 'zfs:tank/a@' . snapPlanName('hourly', $at(15, 0)), 'fs' => 'zfs', 'ds' => 'tank/a', 'vol' => 'zfs:tank/a', 'name' => snapPlanName('hourly', $at(15, 0)), 't' => 1]]]],
+            'create' => function (array $q) use (&$asked): array { $asked[] = $q['targets']; return ['created' => $q['targets'], 'failures' => []]; },
+            'delete' => fn (array $ids): array => ['deleted' => [], 'failures' => []]]);
+        same('second time, plan: this minute\'s name there from the time the clock was ahead — only the other place is taken, no failure', [[['zfs:tank/b']], 'ok', 1], [$asked, $r['result'] ?? null, $r['created'] ?? null]);
+        // made while the clock was ahead: «born» in the future — its snapshots count as its own again
+        file_put_contents("$tmp/plans.json", json_encode(['plans' => [['born' => $at(12, 0) + 400 * 86400] + $plan]]));
+        file_put_contents("$tmp/state.json", json_encode(['hourly' => ['last_run' => $at(12, 0) + 400 * 86400]]));
+        snapPlansRunDue(true, $at(12, 5), $run);
+        $p = snapPlans()[0];
+        same('second time, plan: born in the future — its birth put to now: what it takes is its own, what another plan of the name left long ago isn\'t', [$at(12, 5), true, false],
+            [$p['born'] ?? null, snapPlanOwns($p, snapPlanName('hourly', $at(13, 0))), snapPlanOwns($p, snapPlanName('hourly', $at(12, 0) - 30 * 86400))]);
     } finally {
         [$GLOBALS['snapPlanFile'], $GLOBALS['snapPlanStateFile']] = $keep;
     }
@@ -336,6 +403,21 @@ function testSecondTimePlans(): void
     $ahead = [$snap($now + 400 * 86400), $snap($now + 400 * 86400 + 3600), $snap($now + 400 * 86400 + 7200)];
     $doomed = snapPlanDoomed($plan, ['zfs:tank/a'], [...$ahead, $snap($now), $snap($now - 3600), $snap($now - 7200)], $now, ['uso-backup-']);
     same('second time, plan: snapshots named in the future take no place — the one just taken and the one before stay (keep 2), the third goes', ['zfs:tank/a@' . snapPlanName('hourly', $now - 7200)], $doomed);
+    // `max_days` and a clock that is ahead now: the series is not «too old» all at once (review M4)
+    $aged = ['keep' => 24, 'max_days' => 30] + $plan;
+    $series = array_map(fn (int $i): array => $snap($now - $i * 3600), range(0, 9));
+    $far = $now + 2 * 365 * 86400;
+    same('second time, max_days: the clock two years ahead — nothing of the series goes by its age, at the first run nor at the next', [[], []],
+        [snapPlanDoomed($aged, ['zfs:tank/a'], [$snap($far), ...$series], $far, ['uso-backup-']),
+         snapPlanDoomed($aged, ['zfs:tank/a'], [$snap($far + 3600), $snap($far), ...$series], $far + 3600, ['uso-backup-'])]);
+    $near = $now + 29 * 86400 + 80000;
+    same('second time, max_days: ahead by a little less than max_days — neither', [], snapPlanDoomed($aged, ['zfs:tank/a'], [$snap($near), ...$series], $near, ['uso-backup-']));
+    $short = ['max_days' => 1] + $aged;
+    $day = array_map(fn (int $i): array => $snap($now - $i * 3600), range(0, 23));
+    same('second time, max_days: one day kept, the clock two years ahead — the newer half stays', [true, 'zfs:tank/a@' . snapPlanName('hourly', $now - 23 * 3600)],
+        [count($d = snapPlanDoomed($short, ['zfs:tank/a'], [$snap($far), ...$day], $far, ['uso-backup-'])) < 13, end($d)]);
+    $plain = array_map(fn (int $i): array => $snap($now - $i * 86400), range(0, 40));
+    same('second time, max_days: a clock that is right — older than 30 days goes, as before', 10, count(snapPlanDoomed(['cron' => '0 12 * * *', 'keep' => 99, 'max_days' => 30] + $plan, ['zfs:tank/a'], $plain, $now, ['uso-backup-'])));
     same('second time, plan: … nothing of the future ones deleted either', [], snapPlanDoomed($plan, ['zfs:tank/a'], [...$ahead, $snap($now)], $now, ['uso-backup-']));
 }
 
@@ -370,6 +452,8 @@ function testSecondTimeTeamLead(): void
     $env = [getenv('OFFICE_NOTIFY_BIN'), getenv('OFFICE_NOTIFY_STAMP')];
     putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
     putenv("OFFICE_NOTIFY_STAMP=$tmp/second");
+    @mkdir("$tmp/centre", 0700, true);              // the notification centre with its guard, as on a server
+    putenv("OFFICE_NOTIFY_HOME=$tmp/centre");
     $checks = ['backup' => [finding('schedule', 'required', false)]];
     $calls = fn (): int => count(@file("$tmp/calls") ?: []);
     $at = function (int $s) use ($checks, $tmp, $t0, $calls): array {
@@ -381,12 +465,24 @@ function testSecondTimeTeamLead(): void
         same('second time, notification: Unraid\'s script fails — not told, tried again at the next tour', [[0, false, null], [1, false, false], [2, false, false]], [$at(0), $at(1800), $at(3600)]);
         file_put_contents("$tmp/exit", '0');
         same('second time, notification: … it works again: told, and then quiet', [[3, true, true], [3, true, true]], [$at(5400), $at(7200)]);
-        @unlink("$tmp/n.json");
-        @unlink("$tmp/calls");
+        foreach (["$tmp/n.json", "$tmp/calls", "$tmp/centre/notify-guard"] as $f) {
+            @unlink($f);
+        }
         file_put_contents("$tmp/exit", '1');
         $got = [$at(0), $at(1800), $at(3600), $at(5400), $at(7200), $at(9000)];
         same('second time, notification: never works — three tries, then it rests', [0, 1, 2, 3, 3, 3], array_column($got, 0));
+        // it hangs or fails after Unraid has the file: told — never twice
+        foreach (["$tmp/n.json", "$tmp/calls", "$tmp/centre/notify-guard"] as $f) {
+            @unlink($f);
+        }
+        @mkdir("$tmp/unraid/unread", 0700, true);
+        file_put_contents("$tmp/notify", "#!/bin/bash\necho call >>" . escapeshellarg("$tmp/calls") . "\nprintf 'subject=\"%s\"\\n' \"\$4\" >" . escapeshellarg("$tmp/unraid/unread") . "/Unraid_Secretary_Office_\$(date +%s).notify\nexit 1\n");
+        putenv("OFFICE_NOTIFY_DIR=$tmp/unraid");
+        same('second time, notification: the script fails, but Unraid has it — told, not once more', [[0, false, null], [1, true, true], [1, true, true]], [$at(0), $at(1800), $at(3600)]);
+        putenv('OFFICE_NOTIFY_DIR');
     } finally {
+        putenv('OFFICE_NOTIFY_DIR');
+        putenv('OFFICE_NOTIFY_HOME');
         putenv($env[0] === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$env[0]");
         putenv($env[1] === false ? 'OFFICE_NOTIFY_STAMP' : "OFFICE_NOTIFY_STAMP=$env[1]");
     }
@@ -400,6 +496,8 @@ function testSecondTimeFanboy(): void
         file_put_contents("{$t['tmp']}/notify", "#!/bin/bash\nprintf '%s\\n' \"\$*\" >>" . escapeshellarg("{$t['tmp']}/notify.log") . "\nexit \$(cat " . escapeshellarg("{$t['tmp']}/exit") . ")\n");
         $calls = fn (): int => count(@file("{$t['tmp']}/notify.log") ?: []);
         $exit = fn (int $n) => file_put_contents("{$t['tmp']}/exit", (string) $n);
+        @mkdir("{$t['tmp']}/centre", 0700, true);
+        putenv("OFFICE_NOTIFY_HOME={$t['tmp']}/centre");
         $c = ['told' => []];
         $tell = function () use (&$c): void { fanboyTell($c, 'alarm:stands:Front', 'alarm_stands', ['fan' => 'Front', 'zone' => 'Case', 'min' => 5], 'alert'); };
         $exit(1);
@@ -418,7 +516,7 @@ function testSecondTimeFanboy(): void
         same('second time, fan alarm: the control tries once; the agent again a minute later until it went, then quiet', [1, 1, 2, 3], $n);
         $exit(1);
         fanboyUntell($c, 'alarm:');
-        $tell();
+        fanboyTell($c, 'alarm:stands:Rear', 'alarm_stands', ['fan' => 'Rear', 'zone' => 'Case', 'min' => 5], 'alert');
         fanboyUntell($c, 'alarm:');
         fanboyTellAgain($m + 5000);
         same('second time, fan alarm: over before Unraid took it — not told afterwards', 4, $calls());
@@ -428,7 +526,12 @@ function testSecondTimeFanboy(): void
             fanboyTellAgain($m + $i * 100);
         }
         same('second time, fan notice from the agent: never taken — three tries in all, then given up', [7, []], [$calls(), glob(fanboyRunDir() . '/again/*.json') ?: []]);
+        fanboyTellOnce('holds', 'holds', [], 'warning');
+        $exit(0);
+        fanboyTellAgain(fanboyMono() + 70);
+        same('second time, fan warning: failed once — a minute later it goes (the guard\'s 20 hours count only what went)', [9, []], [$calls(), glob(fanboyRunDir() . '/again/*.json') ?: []]);
     } finally {
+        putenv('OFFICE_NOTIFY_HOME');
         fanboyTEnd();
     }
 }
@@ -455,9 +558,12 @@ function testSecondTimeDeclined(): void
           'stacks' => fn (): array => [['name' => 'My Stack', 'project' => 'my_stack', 'files' => ["$tmp/compose.yaml"]]]];
     $plan = ['time' => time() + 60, 'docker_service' => true, 'vm_service' => true, 'shares' => [['name' => 'media', 'exists' => true], ['name' => 'Filme', 'exists' => false]],
              'containers' => [['name' => 'web', 'project' => '']], 'vms' => [['name' => 'win']]];
-    $lost = function (?array $p) use ($fill, $h): array {
+    $lost = function (?array $p, int $plans = 2) use ($fill, $h): array {
         $fill();
-        $g = backupDeclineForget($p, $h);
+        $g = [];
+        for ($i = 0; $i < $plans; $i++) {
+            $g = [...$g, ...backupDeclineForget($p === null ? null : ['time' => $p['time'] + $i * 60] + $p, $h)];
+        }
         sort($g);
         $left = array_keys(backupDeclined());
         return [$g, count($left)];
@@ -466,6 +572,14 @@ function testSecondTimeDeclined(): void
         $ini(['media', 'appdata']);
         same('second time, declined: share, app and VM gone — forgotten; those there, a stack brought down and the general settings stay',
             [['app|gone|kopia', 'share|Filme|mode', 'vm|old|mode'], 6], $lost($plan));
+        same('second time, declined: one plan without them is no end of an app or a VM (being made anew just then) — only the share\'s goes', [['share|Filme|mode'], 8], $lost($plan, 1));
+        $fill();
+        backupDeclineForget($plan, $h);
+        backupDeclineForget($plan, $h);                                                       // the same plan looked at again
+        backupDeclineForget(['time' => $plan['time'] + 60, 'containers' => [...$plan['containers'], ['name' => 'gone', 'project' => '']]] + $plan, $h);
+        $g = backupDeclineForget(['time' => $plan['time'] + 120] + $plan, $h);
+        same('second time, declined: … nor the same plan twice; back in between — it starts anew', [false, true], [in_array('app|gone|kopia', $g, true), isset(backupDeclined()['app|gone|kopia'])]);
+        same('second time, declined: Docker answers with not one container (its image made anew) — nothing of the apps', [['share|Filme|mode', 'vm|old|mode'], 7], $lost(['containers' => []] + $plan));
         same('second time, declined: Docker and the VM service switched off say nothing about apps and VMs', [['share|Filme|mode'], 8],
             $lost(['docker_service' => false, 'vm_service' => false, 'containers' => [], 'vms' => []] + $plan));
         same('second time, declined: an older engine\'s plan (no word about the services) — nothing of theirs', [['share|Filme|mode'], 8], $lost(array_diff_key($plan, ['docker_service' => 1, 'vm_service' => 1])));
@@ -521,6 +635,8 @@ function testSecondTimeLogs(): void
     $env = [getenv('OFFICE_NOTIFY_BIN'), getenv('OFFICE_NOTIFY_STAMP')];
     putenv("OFFICE_NOTIFY_BIN=$tmp/notify");
     putenv("OFFICE_NOTIFY_STAMP=$tmp/second");
+    @mkdir("$tmp/centre", 0700, true);
+    putenv("OFFICE_NOTIFY_HOME=$tmp/centre");
     $keep = array_intersect_key($GLOBALS, array_flip(['logsFlood', 'logsFloodFile', 'logsFloodCatchFile', 'logsFloodRoot', 'logsFloodProc']));
     unset($GLOBALS['logsFlood']);
     [$GLOBALS['logsFloodFile'], $GLOBALS['logsFloodCatchFile'], $GLOBALS['logsFloodRoot'], $GLOBALS['logsFloodProc']] = ["$tmp/flood.json", "$tmp/catch.json", "$tmp/log", "$tmp/proc"];
@@ -537,6 +653,7 @@ function testSecondTimeLogs(): void
         same('second time, full log: … it works again (after a restart of the agent): told, then quiet', [[3, true], [3, true]], [$look(95, 120), $look(95, 180)]);
         file_put_contents("$tmp/exit", '1');
         $look(50, 240);
+        @unlink("$tmp/centre/notify-guard");            // (the same words within 20 h are counted, not sent: the centre's own rule)
         $got = [$look(95, 300), $look(95, 360), $look(95, 420), $look(95, 480), $look(95, 540)];
         same('second time, full log: emptied and full again — never taken: three tries, then it rests', [4, 5, 6, 6, 6], array_column($got, 0));
     } finally {
@@ -546,6 +663,7 @@ function testSecondTimeLogs(): void
         foreach ($keep as $k => $v) {
             $GLOBALS[$k] = $v;
         }
+        putenv('OFFICE_NOTIFY_HOME');
         putenv($env[0] === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$env[0]");
         putenv($env[1] === false ? 'OFFICE_NOTIFY_STAMP' : "OFFICE_NOTIFY_STAMP=$env[1]");
     }
@@ -562,7 +680,8 @@ function testSecondTimeJackRunConverted(): void
         'Player' => ['state' => 'playing'], 'TranscodeSession' => ['videoDecision' => 'copy', 'audioDecision' => 'copy'],
         'Media' => [['id' => '41', 'selected' => true, 'Part' => [['id' => '52', 'decision' => 'transcode', 'selected' => true]]]]];
     $title = ['MediaContainer' => ['size' => 1, 'Metadata' => [['ratingKey' => '17', 'type' => 'movie', 'Media' => [['id' => 41, 'Part' => [['id' => 52, 'file' => '/data/Filme/Alt/alt.mkv', 'size' => 500]]]]]]]];
-    $world = function (?array $meta, string $mode) use ($w, $session, $title): array {
+    $world = function (?array $meta, string $mode, ?array $playing = null) use ($w, $session, $title): array {
+        $session = $playing ?? $session;
         exec('rm -rf ' . escapeshellarg($w) . '/*');
         foreach (['pool/Filme/Alt', 'pool/Filme/Weg', 'user0/Filme', 'user', 'data', 'disk2/Filme'] as $d) {
             @mkdir("$w/$d", 0777, true);
@@ -576,6 +695,9 @@ function testSecondTimeJackRunConverted(): void
         $answers = [['http://plex/status/sessions', 'pk', ['MediaContainer' => ['size' => 1, 'Metadata' => [$session]]]], ['https://plex.tv/api/v2/user', 'pk', ['id' => 111, 'title' => 'Chef']],
             ['http://plex/', 'pk', ['MediaContainer' => ['machineIdentifier' => 'mid']]], ['https://plex.tv/api/servers/mid/shared_servers', 'pk', '<MediaContainer/>'],
             ...array_fill(0, 2, ['http://plex/library/onDeck', 'pk', ['MediaContainer' => ['size' => 0, 'Metadata' => []]]])];
+        if (is_string($meta['raw'] ?? null)) {
+            $meta = $meta['raw'];
+        }
         if ($meta !== null) {
             $answers[] = ['http://plex/library/metadata/17', 'pk', $meta];
         }
@@ -593,7 +715,26 @@ function testSecondTimeJackRunConverted(): void
         same("second time, $mode: its file not to be had — nothing goes back, said; no server is called silent", [[], ['alt.mkv', 'weg.mkv'], true, false], $world(null, $mode));
         $other = $title;
         $other['MediaContainer']['Metadata'][0]['Media'][0]['Part'][0]['id'] = 53;
-        same("second time, $mode: the title names another version only — no guess, nothing goes back", [[], ['alt.mkv', 'weg.mkv'], true, false], $world($other, $mode));
+        same("second time, $mode: the title answers, none of its versions is the session's — all of the title's files stay, the rest goes back", [['weg.mkv'], ['alt.mkv'], false, false], $world($other, $mode));
+        // two versions, the session names the one that does NOT play: both stay
+        $two = $title;
+        $two['MediaContainer']['Metadata'][0]['Media'] = [['id' => 40, 'Part' => [['id' => 51, 'file' => '/data/Filme/Alt/alt 4K.mkv']]], ['id' => 41, 'Part' => [['id' => 52, 'file' => '/data/Filme/Alt/alt.mkv']]]];
+        $both = ['Media' => [['id' => '40', 'Part' => [['id' => '51', 'file' => '/data/Filme/Alt/alt 4K.mkv']]], $session['Media'][0]]] + $session;
+        same("second time, $mode: two versions, the session names the file of the other one — the one being converted stays", [['weg.mkv'], ['alt.mkv'], false, false], $world($two, $mode, $both));
+        same("second time, $mode: the title's answer unreadable — no crash, nothing goes back", [[], ['alt.mkv', 'weg.mkv'], true, false], $world(['raw' => '<html>'], $mode));
+        same("second time, $mode: the next run without that playback — free again", [['alt.mkv', 'weg.mkv'], [], false, false], $world(null, $mode, ['TranscodeSession' => null, 'Media' => []] + $session));
     }
     exec('rm -rf ' . escapeshellarg($w) . '/*');
+}
+
+/** Mr. Restori's own look at a partner's copies: asked «in the future» (the clock was ahead) — due, never at rest until then */
+function testSecondTimePartnerLook(): void
+{
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-partner.php');
+    preg_match('/^function rspTick\(.*?^\}/ms', $src, $m);
+    $tick = $m[0] ?? '';
+    check('second time, partner copies: the time of the last question goes through clockPast(), for «due» and for «a run sent since»',
+        substr_count($tick, "\$h['tried']") === 1 && str_contains($tick, "\$tried = clockPast((int) (\$h['tried'] ?? 0), \$now);") && str_contains($tick, '$age = $now - $tried;') && str_contains($tick, 'min($asked, $tried)'), $tick);
+    $now = 1_800_000_000;
+    same('second time, partner copies: a year ahead — never asked; an hour ago — an hour', [0, $now - 3600], [clockPast($now + 365 * 86400, $now), clockPast($now - 3600, $now)]);
 }

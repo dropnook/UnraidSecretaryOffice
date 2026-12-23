@@ -377,7 +377,12 @@ for spec in $names; do
         # the boot put the released plugin back (dev-sync lives in RAM): the code under test again before the post half
         if ((devsync)); then
             say "dev-sync on $host again (the boot put the released plugin back)"
-            dev_sync || say "dev-sync after the reboot failed"
+            if ! dev_sync; then             # the second half would test the released plugin and call it this code's
+                say "$n: dev-sync after the reboot failed - its second half isn't run, stopping here"
+                printf 'verdict=error\nwhy=the code under test could not be installed again after the reboot\n' >> "$local_dir/$n.result"
+                reds=$((reds + 1))
+                break
+            fi
         fi
         vm "mkdir -p $OUT" && rsync -a -e "$SSH" "$local_dir/" "$alias:$OUT/"
         vm "bash $TREE/tools/scenarios/run-local.sh --one '$spec' --half post $opts"
