@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /*
- * What the gone server had that didn't come back (2.0.4, N5) — functions only, loaded by restore.php.
+ * What the gone server had that didn't come back (2.0.4, N5) — functions only, loaded by restore.php. At the end: the folders in
+ * a fetched copy of appdata that belong to no app (N4, rsoNoApp()).
  *
  * «Onto a new server» names the shares, VMs and folders that lie in no copy, or not at the partner whose ticket is here. It
  * knows them from the old server's settings in the backup place. With this server's own set-up and first run those settings
@@ -133,4 +134,59 @@ function rsoDone(array $r): array
     writeAtomic(rsoFile(), jsonEncode($j), 0600, 0, 0);
     $state = $GLOBALS['rs']['state'] ?? null;
     return ['ok' => true, 'state' => is_array($state) ? rsWrite(['old_server' => rsoState(!empty($state['engine']['settings']))] + $state) : rsScan()];
+}
+
+/**
+ * 2.0.4 (N4): the folders at the top of a fetched copy of appdata that belong to no app of the packages (an app that was gone at the last
+ * backup has none there, its data still lies in the copy): no list named them. Beside such a finished fetch - from a partner, or a
+ * whole share out of Kopia - `no_app`: list of {name, here: something lies there on this server}. By what lies in the copy, folders with something in
+ * them only; without a package at hand nobody knows whose a folder is: nothing. A pool or disk asleep: as seen last.
+ *
+ * @param array $rows rsJournals()' @param array<string, list<string>>|null $appShares backupAppShares(), for the tests
+ */
+function rsoNoApp(array $rows, array $apps, array $vms, array $ctx, ?array $appShares = null): array
+{
+    $configs = array_merge(['appdata'], array_map('strval', array_keys(array_filter($appShares ?? backupAppShares(), fn ($kinds) => in_array('docker', $kinds, true)))));
+    $old = array_column(array_filter((array) (($GLOBALS['rs']['state'] ?? null)['restores'] ?? []), 'is_array'), 'no_app', 'id');
+    $pulled = $apps ? array_column(array_filter(rspPulled(), fn ($p) => $p['mounted'] && str_starts_with($p['unit'], 'share:')), null, 'journal') : [];
+    $of = [];                                       // <share>/<folder> with something of an app or a VM in it
+    foreach ([...$apps, ...$vms] as $x) {
+        foreach ($x['folders'] ?? [] as $f) {
+            $of[implode('/', array_slice(explode('/', (string) $f['path']), 3, 2))] = true;
+        }
+    }
+    foreach ($rows as &$r) {
+        $t = (array) ($r['target'] ?? []);
+        $share = $r['kind'] === 'partner' && str_starts_with((string) ($t['unit'] ?? ''), 'share:') ? substr((string) $t['unit'], 6)
+            : ($r['kind'] === 'kopia' && ($t['path'] ?? '') === '' ? (string) ($t['source'] ?? '') : '');
+        if (!$apps || !in_array($share, $configs, true) || !in_array($r['result'], ['ok', 'warnings'], true) || is_array($r['putback'] ?? null) || !empty($r['swapped_by'])) {
+            continue;
+        }
+        if ($r['kind'] === 'partner') {
+            $dir = isset($pulled[$r['id']]) ? (string) $pulled[$r['id']]['mount'] : null;
+            $asleep = $dir !== null && baseAsleep(explode('/', $pulled[$r['id']]['dataset'])[0], $ctx['asleep'] ?? []);
+        } else {
+            $at = rsSharePath((string) (rsJournal($r['id'])['steps'][0]['host'] ?? ''), $ctx);
+            $asleep = $at && array_filter($at[2] !== null ? [$at[2]] : rsShareBases($at[0], $ctx), fn ($b) => baseAsleep((string) $b, $ctx['asleep'] ?? []));
+            $dir = $asleep ? '' : rsKopiaCand($r, $share, '')[1];
+        }
+        if ($asleep) {
+            $r += isset($old[$r['id']]) ? ['no_app' => $old[$r['id']]] : [];
+            continue;
+        }
+        $names = array_filter($dir === null ? [] : array_slice(@scandir($dir) ?: [], 0, 2000), fn ($n) => $n[0] !== '.' && !preg_match(RS_OWN_LEFTOVER, $n) && !storeroomName($n)
+            && !preg_match('/[\x00-\x1f\x7f]/', $n) && !is_link("$dir/$n") && is_dir("$dir/$n"));
+        // a share that lay on several pools can come out of Kopia as <pool>/<folder>: whose those are, their names don't say
+        if ($r['kind'] === 'kopia' && array_filter($names, fn ($n) => isset($ctx['fs'][$n]) || preg_match('/^disk\d{1,3}$/D', $n))) {
+            continue;
+        }
+        $live = array_filter(rsShareBases($share, $ctx), fn ($b) => !baseAsleep((string) $b, $ctx['asleep'] ?? []));
+        foreach ($names as $n) {
+            if (!isset($of["$share/$n"]) && rsDirHasEntries("$dir/$n")) {
+                $r['no_app'][] = ['name' => $n, 'here' => (bool) array_filter($live, fn ($b) => rsDirHasEntries(($ctx['mnt'] ?? '/mnt') . "/$b/$share/$n"))];
+            }
+        }
+    }
+    unset($r);
+    return $rows;
 }

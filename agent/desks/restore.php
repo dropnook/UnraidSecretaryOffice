@@ -2262,7 +2262,7 @@ function rsScan(): array
     $state = rspChipsAnew(rspUnitMark($state, $oldSet ?: rsOldSettings($place['base'] ?? null), $ctx, $oldSet ? null : readJson(rsUbData() . '/state/partner-sent.json')));
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     $state['networks'] = rsaNetworks($pk['apps'] ?? []);
-    $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
+    $state['restores'] = rsoNoApp(rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx), $state['apps'], $state['vms'], $ctx);
     $state = rsfMark($state);
     rsoKeep($state);
     return rsWrite($state);

@@ -844,6 +844,7 @@ function appsSection() {
   fits.forEach((a) => box.appendChild(appRow(a, metas.get(a))));
   if (!fits.length) box.appendChild(noFit());
   s.appendChild(box);
+  s.append(...noAppParts());
   const files = el('p', 'role rs-foot');
   files.append(T('apps_files'), ' ');
   if (Office.desks.has('snapshot') && Office.desks.get('snapshot').hired) files.appendChild(snapshotLink(T('snapshot_link')));
@@ -1401,6 +1402,42 @@ function placesPart(r, list = placesBack(r)) {
   part.appendChild(box);
   if (lack) part.appendChild(lack);
   return part;
+}
+
+/**
+ * 2.0.4 (N4): what lies in a fetched copy of appdata and belongs to no app of the last package (agent: rsoNoApp()) - no other list
+ * names it. In the entry of that fetch all of them; under the apps and in step 5 (`open`) only those that aren't here yet
+ */
+function noAppPart(r, open = false) {
+  const list = ((r && r.no_app) || []).filter((x) => !open || !x.here);
+  const t = (r && r.target) || {};
+  if (!list.length || r.putback || r.swapped_by) return null;
+  const share = r.kind === 'partner' ? String(t.unit).slice(6) : String(t.source);
+  const snap = r.kind === 'partner' ? `partner:${r.id}:${t.unit}` : `kopia:${r.id}`;
+  const part = el('div', 'rs-pv-part');
+  part.append(el('div', 'rs-part-title', T('noapp.title', { n: list.length, share })), el('div', 'role', T('noapp.text', { share, when: date(r.finished || r.created) })));
+  const box = el('div', 'box');
+  list.forEach((x) => {
+    const row = el('div', 'row nocheck');
+    const main = el('div', 'row-main');
+    main.appendChild(el('div', 'row-name text', x.name));
+    const meta = el('div', 'row-meta');
+    meta.appendChild(copyCode(`/mnt/user/${share}/${x.name}`));
+    if (x.here) meta.appendChild(chip(T('old.here'), 'quiet', T('noapp.here_hint')));
+    main.appendChild(meta);
+    row.appendChild(main);
+    const right = el('div', 'rs-right');
+    right.appendChild(restoreButton(T('j.place_go'), { kind: 'files', path: `/mnt/user/${share}`, items: [x.name], snap }, T('rd.title.files', { what: `/mnt/user/${share}/${x.name}` })));
+    row.appendChild(right);
+    box.appendChild(row);
+  });
+  part.appendChild(box);
+  return part;
+}
+/** ... of every fetch still there, each folder once: from the newest that has it */
+function noAppParts() {
+  const seen = new Set();
+  return (state.restores || []).map((r) => noAppPart({ ...r, no_app: (r.no_app || []).filter((x) => { const k = `${(r.target || {}).unit || (r.target || {}).source}/${x.name}`.replace(/^share:/, ''); return !seen.has(k) && seen.add(k); }) }, true)).filter(Boolean);
 }
 
 /** Earlier nights' packages, from the snapshots of the backup place's share - read when opened; and what Kopia keeps (1.72) */
@@ -3812,7 +3849,7 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), moveNets(isBack), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), noAppParts(), moveNets(isBack), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
 
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
@@ -5312,6 +5349,8 @@ function journalDetail(r) {
     // staged in Kopia's restore folder, or pulled beside: each folder it holds to its place, from here (gaps 9 and 8)
     const places = !live && !pb ? placesPart(r) : null;
     if (places) box.appendChild(places);
+    const lone = !live && !pb ? noAppPart(r) : null;
+    if (lone) box.appendChild(lone);
     if (log && log.length) {
       const part = el('div');
       if (log.length >= 300 && file) part.appendChild(el('p', 'role', T('j.log_end', { n: log.length, file })));
@@ -5558,7 +5597,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, oldLeft, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, oldLeft, noAppPart, noAppParts, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

@@ -121,3 +121,78 @@ function testRestoreOldList(): void
         hardeningRm($tmp);
     }
 }
+
+/** N4: a folder in the fetched appdata that belongs to no app of the last package is named, with the way to its place */
+function testRestoreNoApp(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('restore-noapp');
+    try {
+        $mnt = "$tmp/restored/Vault-share-appdata";
+        foreach (['immich/library', 'jellyfin/config', 'leer', '.UnraidSecretaryOffice-restore-20261223-085301', 'old.aside-20261223-085301', 'half/data'] as $d) {
+            @mkdir("$mnt/$d", 0755, true);
+        }
+        foreach (['immich/library/a', 'jellyfin/config/b', '.UnraidSecretaryOffice-restore-20261223-085301/c', 'old.aside-20261223-085301/c', 'half/data/d', 'loose.txt'] as $x) {
+            file_put_contents("$mnt/$x", 'x');
+        }
+        symlink('/etc', "$mnt/link");
+        @mkdir("$tmp/mnt/hazel/appdata/half", 0755, true);
+        file_put_contents("$tmp/mnt/hazel/appdata/half/e", 'x');
+        $ds = 'hazel/UnraidSecretaryOffice-restored/share-appdata';
+        file_put_contents("$tmp/mounts", "$ds $mnt zfs ro 0 0\n");
+        $GLOBALS['rs'] = ['data' => "$tmp/data", 'job_file' => "$tmp/job.json", 'restored_root' => "$tmp/restored", 'mounts_file' => "$tmp/mounts", 'state' => null];
+        rsPrivateDir("$tmp/data");
+        $id = '20261223-085301-aa01';
+        rsPrivateDir("$tmp/data/$id");
+        $j = ['id' => $id, 'kind' => 'partner', 'what' => 'appdata', 'target' => ['pair' => 'a1b2c3d4', 'unit' => 'share:appdata', 'dataset' => $ds, 'path' => '/mnt/user/appdata', 'snap' => 'uso-backup-20261223-0440'], 'result' => 'ok', 'steps' => [], 'created' => 1, 'finished' => 2,
+            'pulled' => [['dataset' => $ds, 'pair' => 'a1b2c3d4', 'partner' => 'Vault', 'unit' => 'share:appdata', 'snap' => 'uso-backup-20261223-0440', 'time' => 1, 'mount' => $mnt, 'path' => '/mnt/user/appdata']]];
+        file_put_contents("$tmp/data/$id/journal.json", json_encode($j));
+        $apps = [['id' => 'Jellyfin', 'name' => 'Jellyfin', 'folders' => [['path' => '/mnt/user/appdata/jellyfin']], 'shares' => [['path' => '/mnt/user/media']]]];
+        $ctx = ['mnt' => "$tmp/mnt", 'fs' => ['hazel' => 'zfs'], 'asleep' => [], 'settings' => [], 'cfg' => ['appdata' => ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']], 'shares_ini' => null];
+        $of = fn (array $r, ?array $a = null, ?array $c = null): ?array => rsoNoApp([$r], $a ?? $apps, [], $c ?? $ctx, [])[0]['no_app'] ?? null;
+        $row = rsJournals()[0];
+        $want = [['name' => 'half', 'here' => true], ['name' => 'immich', 'here' => false]];
+        same('no app: immich lies in the fetched appdata and belongs to no app; what is here already is said; never an empty place, a link, a file or his own leftovers', $want, $of($row));
+        same('no app: no package at hand - nobody knows whose a folder is: nothing said', null, $of($row, []));
+        same('no app: put back, failed or swapped in: nothing', [null, null, null], [$of(['putback' => ['result' => 'ok']] + $row), $of(['result' => 'failed'] + $row), $of(['swapped_by' => 'x'] + $row)]);
+        same('no app: another share than the apps\' is no matter of apps', null, $of(['target' => ['unit' => 'share:docs'] + $row['target']] + $row));
+        $asleep = ['asleep' => ['hazel' => true]] + $ctx;
+        $GLOBALS['rs']['state'] = ['restores' => [['no_app' => [['name' => 'immich', 'here' => false]]] + $row]];
+        $kept = $of($row, null, $asleep);
+        $GLOBALS['rs']['state'] = null;
+        same('no app: its pool asleep - as seen last, else nothing; never woken', [[['name' => 'immich', 'here' => false]], null], [$kept, $of($row, null, $asleep)]);
+        // a whole share out of Kopia, in his restore folder
+        @mkdir("$tmp/got/immich", 0755, true);
+        @mkdir("$tmp/split/hazel/immich", 0755, true);
+        file_put_contents("$tmp/got/immich/a", 'x');
+        $kid = '20261223-095301-aa02';
+        rsPrivateDir("$tmp/data/$kid");
+        $kopia = function (string $host, array $target = []) use ($tmp, $kid): array {
+            file_put_contents("$tmp/data/$kid/journal.json", json_encode(['id' => $kid, 'kind' => 'kopia', 'what' => 'appdata', 'target' => $target + ['source' => 'appdata', 'snapshot' => 'ab'], 'result' => 'ok', 'steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => $host]], 'created' => 3, 'finished' => 4]));
+            return rsJournals()[0];
+        };
+        same('no app: … the same for appdata out of Kopia; one that lies there per pool, or only one path of it: nothing guessed', [[['name' => 'immich', 'here' => false]], null, null],
+            [$of($kopia("$tmp/got")), $of($kopia("$tmp/split")), $of($kopia("$tmp/got", ['path' => 'immich', 'live' => '/mnt/user/appdata/immich']))]);
+        @unlink("$tmp/data/$kid/journal.json");
+
+        $world = restoreOldWorld();
+        $world['restores'] = [['no_app' => $want, 'finished' => 7] + $row, ['id' => '20261222-085301-aa00', 'no_app' => [['name' => 'immich', 'here' => false]]] + $row];
+        foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+            $r = newServerNode($tmp, ['states' => ['x' => $world]], $lang);
+            if ($r === null) {
+                return;
+            }
+            same("no app page ($lang): every word is there", [], $r['missing']);
+            if ($lang !== 'en') {
+                continue;
+            }
+            $x = $r['states']['x'];
+            same('no app page: under the apps - only what isn\'t here yet, once, with its path and the way', ['This folder lies in appdata, but belongs to no app', 'immich', true], [$x['noApp']['open'][0] ?? null, $x['noApp']['open'][2] ?? null, in_array('[Now to its place…]', $x['noApp']['open'], true) && count(array_keys($x['noApp']['open'], 'immich', true)) === 1]);
+            check('no app page: in the entry of the fetch all of them', in_array('half', $x['noApp']['each'][0], true) && in_array('immich', $x['noApp']['each'][0], true), jsonEncode($x['noApp']['each']));
+            check('no app page: on the way onto a new server in step 5, after the apps', ($at = array_search('immich', $x['move'], true)) !== false && $at > array_search('5. Bring everything else back', $x['move'], true) && $at < array_search('6. Only now: the backup', $x['move'], true), jsonEncode($x['move']));
+        }
+    } finally {
+        $GLOBALS['rs'] = $saved;
+        hardeningRm($tmp);
+    }
+}
