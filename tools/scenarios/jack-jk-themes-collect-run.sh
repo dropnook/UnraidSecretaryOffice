@@ -49,7 +49,8 @@
 #   sz-joint            the same in the joint run
 #   sz-keep-counts      mp3 and theme.mp3 in «Always leave on the pool»: his bytes are his as before, only our own mp3 counts as
 #                       kept — nothing twice; size, used and the sum of the parts the same
-#   themes-off          his switch off, the field still naming theme.mp3: he gives every one back; our own mp3 stays
+#   themes-off          his switch off, the field still naming theme.mp3: he gives them back as ever (the one beside the film he
+#                       keeps on the pool stays with its film, on his list as one of its files); our own mp3 stays
 #   letgo-back          his let-go with «bring the films back»: every theme and the film back on the array, the section gone
 #   not-disk34          nothing of the share ever on disk3/disk4 (the share's ⟦Included disk(s)⟧ disk1,disk2)
 # Everything made here goes at the end (the shares, their files, the filler first, the stand-in, his hire — the let-go's
@@ -74,6 +75,8 @@ jt_drop() {
     local r s=${1:-$S}
     for r in /mnt/*/"$s"; do [[ -d $r && ! -L $r && $r != /mnt/user*/* ]] && find "$r" -mindepth 1 -delete; done
     share_exists "$s" && { share_remove "$s" || { sleep 3; share_remove "$s"; }; }
+    # (a ZFS pool: the share's own dataset, empty by now — exactly it, never anything below it)
+    [[ $s == uso-wip-jt-* ]] && zfs list -H -o name "cache/$s" >/dev/null 2>&1 && zfs destroy "cache/$s"
     rm -f "/boot/config/shares/$s.cfg"
     ! ls -d /mnt/*/"$s" >/dev/null 2>&1 || { say "jt_drop: left: $(ls -d /mnt/*/"$s" | tr '\n' ' ')"; return 1; }
 }
@@ -106,6 +109,8 @@ put disk1 "$FM/$F1/$F1.mkv" 2048 && put disk1 "$FM/$F1/theme.mp3" 96 \
     || { _row state files red "the share's files could not be written"; scenario_end; }
 THEMES=("$FM/$F1/theme.mp3" "$FM/$F2/theme.mp3" "$FM/$F3/theme.mp3" "$SR/$SE/theme.mp3")
 # the share's root on the pool there (empty) from the start: Unraid and her run leave it when everything moved off
+# (on a ZFS pool a dataset of its own, as Unraid makes it: her page counts a plain folder as never moving)
+if [[ $(stat -f -c %T /mnt/cache 2>/dev/null) == zfs && ! -d /mnt/cache/$S ]]; then zfs create "cache/$S" && chmod 777 "/mnt/cache/$S" || ok=0; fi
 mkdir -p "/mnt/cache/$S" && chown nobody:users "/mnt/cache/$S" || ok=0
 
 # ------------------------------------------------------------------------------------------- the stand-in media server
@@ -330,7 +335,7 @@ sz_ours() { # <n> — five large files and a small one of ours, made after the t
     local i; mkdir -p "/mnt/cache/$S/$C" || return 1
     for i in 1 2 3 4 5; do head -c 1G /dev/urandom >"/mnt/cache/$S/$C/large-$1-$i.bin" || return 1; done
     head -c 20K /dev/urandom >"/mnt/cache/$S/$C/small-$1.txt"; chown -R nobody:users "/mnt/cache/$S/$C"; sync; sleep 6; }
-sz_x() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u - 1200000000) * 100 / a + 1 )); }
+sz_x() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u - 1200000000) * 100 / a + 1 )); }     # (her own run: to below X)
 sz_pct() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u * 100 + a - 1) / a )); }
 sz_look() { # <cell> <n> <x>
     local l; l=$(find "/mnt/cache/$S/$C" -name "large-$2-*" 2>/dev/null | wc -l)
@@ -345,7 +350,8 @@ if sz_ours a && x=$(sz_x) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
     evidence "$D/moverelli/status.json" status-sz-her-part.json >/dev/null
     sz_look sz-her-part a "$x" "$p0"
 else cell sz-her-part 0 "our files or her settings not there: $(ask_last '.error')"; fi
-if sz_ours b && x=$(sz_x) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
+# (the joint run: to X, not below it)
+if sz_ours b && x=$(( $(sz_x) - 1 )) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
     p0=$(sz_pct)
     real_run SZ
     evidence "$D/moverelli/status.json" status-sz-joint.json >/dev/null
@@ -496,8 +502,9 @@ themes_switch() { local r; r=$(_st_ask_secret jack.save <<<"$(jq -c --argjson t 
     || { say "themes_switch: his save was refused: $(jq -c '.error' <<<"$r")"; return 1; }; [[ $(jq -r '.themes' "$JS") == "$1" ]]; }
 if mv_settings_save "$(jq -c '.global.keep_ext = ["mp3"] | .global.keep_names = ["theme.mp3"]' <<<"$mset")" && themes_switch false; then
     real_run OFF
-    [[ $(onarray) == "${#THEMES[@]}" && $(onpool) == 0 && -z $(section) && -f /mnt/cache/$S/$C/ours.mp3 ]] \
-        && cell themes-off 1 "every theme.mp3 (${#THEMES[@]}) back on the array, the section gone; our own mp3 stays on the pool" \
+    [[ $(onarray) == $((${#THEMES[@]} - 1)) && $(onpool) == 1 && -f /mnt/cache/$S/$FM/$F1/theme.mp3 && -z $(section) && -f /mnt/cache/$S/$C/ours.mp3 ]] \
+        && films | grep -qxF "/mnt/cache/$S/$FM/$F1/theme.mp3" \
+        && cell themes-off 1 "$(onarray) theme.mp3 back on the array, the section gone; the one of the film on deck stays with it, on his list; our own mp3 stays on the pool" \
         || cell themes-off 0 "themes on the array $(onarray)/${#THEMES[@]}, on the pool $(onpool); section $(section | grep -c .); our mp3 on the pool $([[ -f /mnt/cache/$S/$C/ours.mp3 ]] && echo yes || echo NO)"
 else cell themes-off 0 "her field or his switch not saved"; fi
 mv_x_back || ok=0
