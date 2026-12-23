@@ -367,7 +367,7 @@ plain_int() {
 }
 
 # USO «plain numbers»: the same for the ini's older numbers; one too big to calculate with (min_age=9999999999999999, by hand for «never»)
-# stays very big, never what an overflow makes of it (nothing: everything moved) -> NUM, at most 999999
+# stays very big, never what an overflow makes of it -> NUM, at most 999999
 big_int() {
     NUM=""
     [[ "$1" =~ ^0*(0|[1-9][0-9]*)$ ]] || return 1

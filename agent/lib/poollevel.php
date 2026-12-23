@@ -166,7 +166,7 @@ function poolLevelKeep(?string $ini): array
             }
             $re = poolLevelKeepRegex($one);
             $plain = !str_contains($one, '?') && !preg_match('/[^\x20-\x7e]/', $one);
-            $out[] = ['test' => $plain ? ['-iname', addcslashes($one, '\\[]')] : ['-regextype', 'posix-extended', '-regex', ".*/$re"], 're' => "\x01^$re\$\x01D"];
+            $out[] = ['test' => $plain ? ['-iname', addcslashes($one, '\\[]')] : ['-regextype', 'posix-extended', '-regex', ".*/$re"], 're' => "\x02^$re\$\x02D"];        // (\x02: in no name of an ini, nor in POOL_ANY)
         }
     }
     return $out;

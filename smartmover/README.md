@@ -97,7 +97,7 @@
 >   and `?` are wildcards, files only, only `yes` shares. Matched in bytes (`LC_ALL=C`), so the same whatever language the run has. An entry that can be no ending or name ends the run.
 > * **Plain numbers** (2026-12-23, marked «USO «plain numbers»», worth taking upstream): a number with a zero in front (`min_age=08`)
 >   is that number; bash took it for an octal one, failed on it and moved everything. A huge one (`min_age=9999999999999999`) stays
->   huge (999999) instead of overflowing to «no age».
+>   huge (999999) instead of overflowing.
 >   `max_list` that is no number: 50, with a WARN.
 > * **Why** (2026-12-23, marked «USO «why»»): the live status names for the file at work (`why`), and `recent` for each file, why it
 >   goes: `age:N`, `small:N`, `large:N` (days) or `room` (the fill). Absent where nothing applies (a prefer share without an age).

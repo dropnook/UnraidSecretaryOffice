@@ -296,7 +296,7 @@ function testMoverelliPlainNumbers(): void
         hardeningRm($t);
     }
     same('plain numbers: the limit 090 is ninety, 08 eight', ['090' => [2, '90'], '08' => [0, '8']], $r);
-    // «never» by hand, a number bash can't calculate with: very old, not «no age» (red before: 16 digits overflowed, everything moved)
+    // «never» by hand, a number bash can't calculate with: very old, and the run goes on (before: 16 digits overflowed, 20 ended the run)
     foreach (['9999999999999999', '99999999999999999999', '6500000000000000'] as $big) {
         foreach (["min_age=$big", "min_age=0\n[Docs]\nmin_age=$big"] as $ini) {
             [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 900]], $ini);
