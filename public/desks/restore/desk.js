@@ -642,10 +642,10 @@ function tileLine(sec) {
   if (sec.startsWith('partner:')) {
     const p = partnerOf(sec.slice(8));
     if (!p) return ['', ''];
-    const held = p.units.filter((u) => u.snaps.length);
-    const newest = Math.max(0, ...held.map((u) => u.newest || 0));
-    const line = p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never')
-      : held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' }) : T('tile.partner_none');
+    const held = p.units.filter((u) => u.snaps.length || u.sent);
+    const newest = Math.max(0, ...held.map((u) => u.newest || u.sent || 0));
+    const line = held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' })
+      : p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never') : T('tile.partner_none');
     if (p.ended) return [T('tile.partner_ended'), ''];
     if (p.why === 'no_pair') return [T('tile.partner_no_pair'), ''];      // it no longer knows this pair: what it keeps is unknown now
     return [p.reachable === false ? T('tile.partner_as_of', { when: date(p.looked) }) : line, newest ? fmt.relative(newest) : ''];
@@ -2967,6 +2967,9 @@ function momentRows(box, p, u, snaps, old) {
   });
 }
 
+/** A unit without a moment: sent since the last look (2.0.2, the engine's record), nothing there, or not asked yet */
+const noMoment = (u) => (u.sent ? T('pt.sent', { when: date(u.sent) }) : u.known ? T('pt.none') : T('pt.unknown'));
+
 /** The bar over «At <partner>» (one per partner, like «Kept for <partner>»): the words (the unit, its chips), its kind as the pick */
 function partnerBarRows(s, p, noPair) {
   const key = 'pt:' + p.id;
@@ -2979,7 +2982,7 @@ function partnerBarRows(s, p, noPair) {
   const f = b.read();
   if (p.units.length) s.appendChild(b.el);
   const out = p.units.filter((u) => (!f.pick || keptKind(u) === f.pick) && Office.fits(f.words, [unitLabel(u.unit), u.unit, u.newest ? date(u.newest) : '',
-    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown'),
+    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : noMoment(u),
     (u.lacks || []).length ? T('pt.lacks', { list: Office.namesSome(u.lacks) }) : '', (u.old || []).length ? T('pt.old_n', { n: u.old.length }) : '']));
   b.done(out.length, p.units.length);
   return out;
@@ -3026,7 +3029,7 @@ function partnerSection(p) {
   fits.forEach((u) => {
     const meta = el('div', 'row-meta');
     meta.appendChild(u.snaps.length ? chip(T('pt.moments', { n: u.snaps.length }), '', T('pt.moments_hint', { name: p.name }))
-      : chip(noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown'), 'quiet', noPair ? T('pt.why.no_pair') : u.why ? T('pt.why.' + u.why) : ''));
+      : chip(noPair ? T('pt.unknown_now') : noMoment(u), 'quiet', noPair ? T('pt.why.no_pair') : u.why ? T('pt.why.' + u.why) : ''));
     if (u.newest) meta.appendChild(el('span', '', T('pt.newest_at', { when: date(u.newest) })));
     if (u.snaps[0] && u.snaps[0].referenced) meta.appendChild(el('span', '', fmt.size(u.snaps[0].referenced)));
     if ((u.lacks || []).length) meta.appendChild(chip(T('pt.lacks', { list: Office.namesSome(u.lacks) }), 'warn', Office.t('protect.why_text.partner_lacks')));
@@ -3452,7 +3455,7 @@ function ticketBlock(box, p) {
     // the place pulled already (its packages are what the page shows): no «first» any more
     if (u.unit === 'place') meta.appendChild(state.place.partner ? chip(T('move.t_done'), 'ok', T('move.t_done_hint')) : chip(T('move.t_first'), 'accent', T('move.t_first_hint')));
     if (u.snaps[0]) meta.append(el('span', '', date(u.snaps[0].creation)), el('span', '', fmt.size(u.snaps[0].referenced || 0)));
-    else meta.appendChild(chip(u.known ? T('pt.none') : T('pt.unknown'), 'quiet'));
+    else meta.appendChild(chip(noMoment(u), 'quiet'));
     if ((u.old || []).length) meta.appendChild(chip(T('pt.old_n', { n: u.old.length }), 'warn', T('sh.partner_old', { name: p.name, when: date((u.old[0].snaps[0] || {}).creation) })));
     main.appendChild(meta);
     r.appendChild(main);
@@ -3612,7 +3615,7 @@ function moveSection() {
   const old = f.asSet ? f.asSet.name : state.host || '?';
   const isBack = !!f.asSet;                                   // the gone server's backup place is here already
   // the partner offices that keep the backup place (a pair's or a ticket's unit with a moment)
-  const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && (u.snaps || []).length)).map((p) => p.name))];
+  const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && ((u.snaps || []).length || u.sent))).map((p) => p.name))];
 
   // a partner that wasn't asked yet, or whose answer says nothing of the backup place: nothing is claimed lost
   const placeMaybe = partners().filter((p) => p.kind === 'pair' && !placeAt.includes(p.name) && (p.looked === null || p.why === 'no_pair' || (p.units || []).some((u) => u.unit === 'place' && !u.known))).map((p) => p.name);

@@ -1305,6 +1305,7 @@
   "pt.moments": {"one": "1 Stand", "other": "{n} Stände"},
   "pt.moments_hint": "Die Snapshots des Partners {name} davon — mit seiner eigenen Aufbewahrung.",
   "pt.none": "noch nichts dort",
+  "pt.sent": "am {when} gesendet, seither nicht nachgesehen",
   "pt.unknown": "noch nicht gefragt",
   "pt.unknown_now": "jetzt unbekannt",
   "pt.newest_at": "neuester {when}",

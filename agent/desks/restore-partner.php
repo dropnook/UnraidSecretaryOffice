@@ -353,21 +353,24 @@ function rspTick(): void
     $sources = rspSources();
     $sig = [];
     $due = false;
+    $asked = PHP_INT_MAX;                    // when the pair asked longest ago was asked
     foreach ($sources as $src) {
         clearstatcache(true, rspHeldFile($src['id']));
         $sig[] = $src['id'] . ':' . (int) @filemtime(rspHeldFile($src['id']));
         $h = rspHeld($src['id']);
         $age = $now - (int) ($h['tried'] ?? 0);
+        $asked = $src['kind'] === 'pair' ? min($asked, (int) ($h['tried'] ?? 0)) : $asked;
         $due = $due || $h === null || $age >= (($h['reachable'] ?? false) ? RSP_LOOK_EVERY : RSP_RETRY_EVERY);
     }
     // a backup run that just sent to a partner: look at once (the partner's list is what «At <partner>» shows — until
-    // now it waited up to RSP_LOOK_EVERY after a transfer, 2026-10-12)
+    // now it waited up to RSP_LOOK_EVERY after a transfer, 2026-10-12). 2.0.2 (F10): held against the last look, not against a run seen
+    // before - the very first run, and one that ended while the agent was away, were never asked about
     if (defined('BACKUP_DATA_DIR')) {
         $lr = BACKUP_DATA_DIR . '/state/last-run.json';
         clearstatcache(true, $lr);
         $lrAt = (int) @filemtime($lr);
         if ($lrAt && $lrAt !== ($GLOBALS['rspLastRun'] ?? null)) {
-            $sentNow = isset($GLOBALS['rspLastRun']) && (int) ((readJson($lr) ?? [])['partner_ok'] ?? 0) > 0;
+            $sentNow = $lrAt >= $asked && (int) ((readJson($lr) ?? [])['partner_ok'] ?? 0) > 0;
             $GLOBALS['rspLastRun'] = $lrAt;
             if ($sentNow) {
                 @touch(rspWantFile());
@@ -459,7 +462,8 @@ function rspLivingPair(array $ticket, array $sources): ?string
  * but no longer knows the pair (`no_pair`: set up anew, the Team Lead's partner_no_pair): what it said it keeps is from
  * then — its units unknown now, no moment offered (its door refuses every pull until the two are paired again). 2.0.2: per unit
  * `lacks` (the folders the newest copy is without, by the run that sent it) and `old` (the partner's earlier copies of it, newest
- * first, each {stamp, time, bytes, snaps}); `old_known` false: its door doesn't name them, `old_bytes` what they take there then.
+ * first, each {stamp, time, bytes, snaps}); `old_known` false: its door doesn't name them, `old_bytes` what they take there then. `sent`: no moment known, but a run
+ * brought the unit there after the last look (its time) - never «nothing there yet».
  */
 function rspState(): array
 {
@@ -480,6 +484,8 @@ function rspState(): array
             $units[] = ['unit' => $u, 'snaps' => $snaps, 'newest' => $snaps[0]['creation'] ?? null, 'why' => $h['unit_why'][$u] ?? null,
                         'known' => !$gone && isset($h['units'][$u])]
                 + ($lacks ? ['lacks' => $lacks] : [])
+                // 2.0.2 (F10): the engine brought it there after the last look: there by its record, only not looked at yet
+                + (!$snaps && !$gone && $src['kind'] === 'pair' && !empty($sent[$src['id']][$u]['ok']) && (int) $sent[$src['id']][$u]['time'] > (int) ($h['looked'] ?? 0) ? ['sent' => (int) $sent[$src['id']][$u]['time']] : [])
                 + ($earlier ? ['old' => array_map(fn ($o) => ['stamp' => $o['stamp'], 'time' => $o['time'], 'bytes' => $o['bytes'], 'snaps' => array_reverse($o['snaps'] ?? [])], $earlier)] : []);
         }
         usort($units, fn ($a, $b) => [$a['unit'] !== 'place', $a['unit']] <=> [$b['unit'] !== 'place', $b['unit']]);

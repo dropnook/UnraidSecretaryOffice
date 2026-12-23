@@ -543,3 +543,59 @@ JS);
         [array_column($o[1] ?? [], 0), in_array('/mnt/user/appdata/jellyfin', array_column($o[2] ?? [], 0), true)]);
     hardeningRm($tmp);
 }
+
+/** F10: after the first run that sent something the partners are asked by themselves, and until then the engine's record says what lies there */
+function testPartnerSentUnseen(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('partner sent: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-sent-unseen');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [$A, , $id] = restorePartnerTestPair($tmp);
+    $as = fn (string $code) => partnerTestAs($A, $A['pre'] . $code);
+    $now = time();
+    // asked $asked seconds ago with nothing there; a run ended $ran seconds ago; a fresh process of the agent ticks: is «ask again» wished for?
+    $tick = fn (int $asked, ?int $ran, int $ok): mixed => $as('$id = "' . $id . '"; $now = ' . $now . '; @unlink(rspWantFile()); $lr = BACKUP_DATA_DIR . "/state/last-run.json"; @mkdir(dirname($lr), 0700, true); @unlink($lr);'
+        . 'partnerDirReady(dirname(rspHeldFile($id))); partnerWritePrivate(rspHeldFile($id), ["v" => 1, "looked" => $now - ' . $asked . ', "tried" => $now - ' . $asked . ', "reachable" => true, "why" => null, "units" => ["place" => []], "unit_why" => []]);'
+        . ($ran === null ? '' : 'file_put_contents($lr, json_encode(["run" => "x", "partner_ok" => ' . $ok . '])); touch($lr, $now - ' . $ran . ');')
+        . '$GLOBALS["rspLaunched"] = time(); $GLOBALS["rspNext"] = 0; rspTick(); $w = is_file(rspWantFile()); @unlink(rspWantFile()); $GLOBALS["rspNext"] = 0; rspTick(); $again = is_file(rspWantFile()); @unlink(rspWantFile()); return [$w, $again];');
+    same('partner sent: the first run the agent sees, ended after the last look - asked at once, and only once for it', [true, false], $tick(300, 60, 3));
+    same('partner sent: … looked at since, nothing sent, or no run yet - not asked', [[false, false], [false, false], [false, false]], [$tick(60, 300, 3), $tick(300, 60, 0), $tick(300, null, 0)]);
+    // the state meanwhile: by the engine's record, as long as the look is older
+    $units = function (int $looked, bool $ok = true) use ($as, $id, $now): array {
+        $run = ['partners' => [['id' => $id, 'name' => 'Vault']], 'done' => $ok ? [['id' => $id, 'unit' => 'place', 'snap' => 'uso-backup-20261223-0916', 'from' => null, 'bytes' => 1, 'seconds' => 1]] : [], 'skipped' => [], 'failed' => $ok ? [] : [['id' => $id, 'unit' => 'place', 'why' => 'recv_failed']]];
+        $line = json_encode(['run' => '20261223-0916', 'started' => $now - 120, 'finished' => $now - 60, 'result' => 'ok', 'kopia' => ['done' => []], 'partner' => $run]) . "\n";
+        $st = $as('$id = "' . $id . '"; @mkdir(rsUbData() . "/state", 0700, true); file_put_contents(rsUbData() . "/state/history.jsonl", ' . var_export($line, true) . ');'
+            . 'partnerWritePrivate(rspHeldFile($id), ["v" => 1, "looked" => ' . $looked . ', "tried" => ' . $looked . ', "reachable" => true, "why" => null, "units" => ["place" => [], "share:appdata" => []], "unit_why" => []]); return rspState();');
+        return array_column($st[0]['units'] ?? [], null, 'unit');
+    };
+    $u = $units($now - 300);
+    same('partner sent: a unit a run brought there after the last look carries its time; one it did not send doesn\'t', [$now - 60, false], [$u['place']['sent'] ?? null, isset($u['share:appdata']['sent'])]);
+    same('partner sent: … looked at since and nothing found, or the transfer failed - nothing claimed', [false, false], [isset($units($now - 10)['place']['sent']), isset($units($now - 300, false)['place']['sent'])]);
+
+    // the page
+    $base = json_decode((string) file_get_contents(__DIR__ . '/ui/states/restore.json'), true);
+    $page = function (array $more) use ($base, $id): array {
+        return ['partner_rows' => true, 'engine' => ['kopia' => false] + $base['engine'], 'kopia' => ['enabled' => false] + $base['kopia'], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'plugged' => [], 'looked' => 1, 'kopia' => null],
+            'offsite' => array_replace($base['offsite'] ?? newServerState()['offsite'], ['from' => 'settings', 'enabled' => false, 'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'off', 'last' => null, 'split' => false, 'parts' => []]]),
+            'partners' => [['id' => $id, 'name' => 'Vault', 'kind' => 'pair', 'of' => null, 'expires' => null, 'looked' => 100, 'tried' => 100, 'reachable' => true, 'why' => null, 'looking' => false, 'pools' => null, 'old_known' => true, 'old_bytes' => null,
+                'units' => [['unit' => 'place', 'snaps' => [], 'newest' => null, 'why' => null, 'known' => true] + $more]]]] + $base;
+    };
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['none' => $page([]), 'sent' => $page(['sent' => 200])]], $lang);
+        if ($r === null) {
+            return;
+        }
+        $w = langFile(OFFICE_WEB . "/desks/restore/lang/$lang.json");
+        $has = fn (string $c, string $text): bool => in_array($text, $r['states'][$c]['move'], true);
+        same("partner sent ($lang): «Onto a new server» - no copy known: said; sent since the last look: the partner's way, never «no copy outside»", [[true, false], [false, true], []],
+            [[$has('none', $w['move.s3_only_here']), $has('none', str_replace('{names}', 'Vault', $w['move.s3_partner']))], [$has('sent', $w['move.s3_only_here']), $has('sent', str_replace('{names}', 'Vault', $w['move.s3_partner']))], $r['missing']]);
+        $rows = fn (string $c): string => implode("\n", $r['states'][$c]['partners'][0][1]);
+        $sent = str_replace('{when}', 'D200', $w['pt.sent'] ?? '?');
+        same("partner sent ($lang): «At the partner» - its row and the tile say it too", [[true, false], [false, true], [$w['tile.partner_none'], str_replace('{n}', '1', $w['tile.partner_line']['one'])]],
+            [[str_contains($rows('none'), $w['pt.none']), str_contains($rows('none'), $sent)], [str_contains($rows('sent'), $w['pt.none']), str_contains($rows('sent'), $sent)], [$r['states']['none']['partners'][0][0], $r['states']['sent']['partners'][0][0]]]);
+    }
+    hardeningRm($tmp);
+}

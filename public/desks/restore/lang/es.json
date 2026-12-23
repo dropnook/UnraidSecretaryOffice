@@ -1305,6 +1305,7 @@
   "pt.moments": {"one": "1 momento", "other": "{n} momentos"},
   "pt.moments_hint": "Las instantáneas de {name} de esta unidad — con su propia retención.",
   "pt.none": "todavía nada allí",
+  "pt.sent": "enviado el {when}, sin comprobar desde entonces",
   "pt.unknown": "todavía sin preguntar",
   "pt.unknown_now": "desconocido ahora",
   "pt.newest_at": "el más reciente {when}",

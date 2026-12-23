@@ -1305,6 +1305,7 @@
   "pt.moments": {"one": "1 momento", "other": "{n} momenti"},
   "pt.moments_hint": "Gli snapshot di {name} di questa unità — con la sua conservazione.",
   "pt.none": "ancora niente lì",
+  "pt.sent": "inviato il {when}, da allora non controllato",
   "pt.unknown": "non ancora chiesto",
   "pt.unknown_now": "ora sconosciuto",
   "pt.newest_at": "il più recente {when}",

@@ -1305,6 +1305,7 @@
   "pt.moments": {"one": "1 moment", "other": "{n} moments"},
   "pt.moments_hint": "{name}'s snapshots of it — kept with its own retention.",
   "pt.none": "nothing there yet",
+  "pt.sent": "sent {when}, not looked at since",
   "pt.unknown": "not asked yet",
   "pt.unknown_now": "unknown now",
   "pt.newest_at": "newest {when}",

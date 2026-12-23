@@ -1386,6 +1386,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `shares` as carried by its unit. Kopia and a USB disk are asked per folder (`offsite`, `taken`, the disk's own list).
   `unit_ds` is also the place of a fetched app or VM (`rspUnitFolder()`, «Now to its place…»); a share's copy of the run `ds_run` doesn't offer
   a folder that was a dataset of its own then: only its empty place is in it.
+  **Sent, not looked at yet** (2.0.2, F10): his tick asks the partners when a run that sent something ended after the last look (also the very first
+  one, or one while the agent was away); until the answer `partners[].units[].sent` is the engine's record - never «nothing there yet».
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
