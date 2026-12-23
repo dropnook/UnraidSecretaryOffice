@@ -3620,7 +3620,9 @@ function rsPlanDbFor(array &$ctx, array $place, array $app, array $pkg, ?array $
     }
     if ($app['nextcloud']) {
         $n = array_values(array_filter($app['nextcloud'], fn ($x) => $x['same_as'] === ''))[0] ?? $app['nextcloud'][0];
-        $plan['after'][] = ['key' => 'after.nextcloud', 'params' => ['container' => $n['container'], 'occ' => $n['occ'], 'user' => $n['user']]];
+        if (($f = rsnFacts($n)) !== null) {                    // the text names a command: only with facts in their shape
+            $plan['after'][] = ['key' => 'after.nextcloud', 'params' => $f];
+        }
     }
     return $plan;
 }
@@ -4292,8 +4294,8 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         if ($emptyAsides) {
             $plan['after'][] = ['key' => 'after.files_empty_aside', 'params' => ['aside' => implode(', ', $emptyAsides)]];
         }
-        foreach ($ncOff as $n) {
-            $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => ['container' => (string) $n['container'], 'occ' => (string) $n['occ'], 'user' => (string) $n['user']]];
+        foreach (array_filter(array_map('rsnFacts', $ncOff)) as $f) {
+            $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => $f];
         }
     } else {
         $plan['after'][] = ['key' => 'after.files_copy', 'params' => ['path' => implode(', ', $restored)]];
@@ -5998,7 +6000,7 @@ function rsDoMaintenanceOff(array &$j, array $s): array
     ['container' => $c, 'occ' => $occ, 'user' => $user] = $f = ['container' => (string) ($s['container'] ?? ''), 'occ' => (string) ($s['occ'] ?? ''), 'user' => (string) ($s['user'] ?? '')];
     $words = ['container' => $c, 'command' => rsnCommand($f, 'maintenance:mode --off')];
     if (rsnFacts($s) === null) {
-        return ['state' => 'warning', 'note' => 'nc_maintenance_failed', 'params' => $words];
+        return ['state' => 'warning', 'note' => 'nc_maintenance_failed', 'params' => ['command' => 'php occ maintenance:mode --off'] + $words];
     }
     $docker = (string) ($GLOBALS['rs']['docker'] ?? 'docker');      // tests: a stand-in
     [$exit, $out] = run([$docker, 'inspect', '-f', '{{.State.Running}}', $c], 20);

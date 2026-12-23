@@ -3383,7 +3383,9 @@ btrfs_brake_save() {
 prune_btrfs() {
     local b base sdir s name cutoff free_gb oldest floor released none last held kept first
     local -a ours
-    cutoff="$(date -d "-${BTRFS_KEEP_DAYS} days" +%Y%m%d)"
+    # a day of 8 digits, or nothing goes for its age; compared as numbers, so that the language of the run doesn't matter (2.99.11)
+    cutoff="$(date -d "-${BTRFS_KEEP_DAYS} days" +%Y%m%d 2>/dev/null)"
+    [[ "$cutoff" =~ ^[0-9]{8}$ ]] || { log "  btrfs: no date $BTRFS_KEEP_DAYS days back - no snapshot is removed for its age"; cutoff=0; }
     btrfs_brake_load
     ST_BTRFS=(); ST_BTRFS_LOOKED=1
     for b in "${INV_BASES[@]}"; do
@@ -3396,7 +3398,7 @@ prune_btrfs() {
             [[ -d "$s" && -z "${PK_BASE[$b]:-}" ]] || continue
             name="$(basename "$s")"
             [[ "$name" =~ ^[0-9]{8}-[0-9]{4}$ && "$name" != "$TS" ]] || continue
-            if [[ "${name%%-*}" < "$cutoff" ]]; then
+            if (( 10#${name%%-*} < 10#$cutoff )); then
                 btrfs subvolume delete "${s%/}" >/dev/null 2>>"$LOG_FILE" && { log "  removed: ${s%/}"; PRUNED_BTRFS+=( "${s%/}" ); }
             fi
         done
@@ -3428,7 +3430,7 @@ prune_btrfs() {
         mapfile -t ours < <(find "$sdir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{4}$' | sort)
         kept=${#ours[@]}; first="${ours[0]:-}"
         last="${BTRFS_BRAKE_LAST[$b]:-}"; held=1
-        [[ -n "$last" && ! "${last%%-*}" < "$cutoff" ]] && held=0
+        [[ -n "$last" ]] && (( 10#${last%%-*} >= 10#$cutoff )) && held=0
         ST_BTRFS+=( "$b|ok|$BTRFS_KEEP_DAYS|$floor|$free_gb|$kept|$first|$released|$none|$last|$held" )
     done
     btrfs_brake_save

@@ -62,13 +62,15 @@ function testEngineNumbers(): void
 {
     $tmp = usbFilesTmp('numbers');
     same('engine numbers: num_of - whole numbers as bash calculates with them, anything else the other value',
-        '5 5 5 8 0 0 0 7 7 7 7 0 123456789012345678 7',
+        '5 5 5 8 0 0 0 7 7 7 7 0 123456789012345678 999999999999999999 999999999999999999 7',
         usbFilesSh($tmp, 'o=(); for v in 5 5.0 005 08 0 00 0.0; do o+=( "$(num_of "$v" 7)" ); done; for v in "" x 5.5 -1; do o+=( "$(num_of "$v" 7)" ); done;'
-            . ' o+=( "$(num_of "a b")" "$(num_of 123456789012345678 7)" "$(num_of 1234567890123456789 7)" ); echo "${o[*]}"'));
+            . ' o+=( "$(num_of "a b")" "$(num_of 123456789012345678 7)" "$(num_of 1234567890123456789 7)" "$(num_of 99999999999999999999.0 7)" "$(num_of 00000000000000000007 1)" ); echo "${o[*]}"'));
     same('engine numbers: is_uint - only what can be calculated with as it stands', 'yyynnnnnn',
         usbFilesSh($tmp, 'for v in 0 7 123456789012345678 08 "" x 5.0 "1 2" 12345678901234567890; do is_uint "$v" && printf y || printf n; done'));
     $odd = 'UID[$(touch hit)]';
-    foreach (['no number' => [$odd, '60 8 7 150 7 60'], 'with a leading zero' => ['08', '8 8 8 8 8 8'], 'a number' => ['12', '12 12 12 12 12 12']] as $how => [$v, $want]) {
+    foreach (['no number' => [$odd, '60 8 7 150 7 60'], 'with a leading zero' => ['08', '8 8 8 8 8 8'], 'a number' => ['12', '12 12 12 12 12 12'],
+              'six digits' => ['999999', '999999 999999 36500 999999 999999 999999'], '19 digits' => ['9999999999999999999', '999999999 999999999 36500 999999999 999999999 999999999'],
+              '20 digits' => ['99999999999999999999', '999999999 999999999 36500 999999999 999999999 999999999']] as $how => [$v, $want]) {
         file_put_contents("$tmp/settings.ini", "[general]\nkeep_logs = $v\nmin_free_gb = $v\n[btrfs]\nkeep_days = $v\nmin_free_gb = $v\n[drift]\nremind_days = $v\n[docker]\nstop_timeout = $v\n"
             . "[partner \"a1b2c3d4\"]\nname = vault\naddress = 192.0.2.1\nrate_mbit = $v\n");
         same("engine numbers: settings.ini, $how - what a run calculates with, and what is wrong is still said", [$want, $how === 'no number' ? '7 errors' : '0 errors'],
@@ -94,6 +96,40 @@ function testEngineNumbers(): void
             usbFilesSh($tmp, "cd $tmp; last_t=0; now=1700000001; $drift; (( now - last_t >= 0 )) && echo \"\$last_t ok\""));
     }
     check('engine numbers: … nothing of it was run', !file_exists("$tmp/hit"));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * prune_btrfs as it stands in backup.sh, with stand-ins for btrfs and df, in both languages a run may start with: seven days go as ever, and
+ * whoever writes «very many» keeps every snapshot - also when no proper date comes out of it
+ */
+function testEngineBtrfsKeep(): void
+{
+    $tmp = usbFilesTmp('btrfs');
+    preg_match('/^prune_btrfs\(\) \{\n.*?^\}/ms', (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh'), $m);
+    check('btrfs keep: the function is there', isset($m[0]));
+    file_put_contents("$tmp/prune.sh", ($m[0] ?? 'prune_btrfs() { :; }') . "\n");
+    $ages = [1, 6, 8, 30, 90, 4000];
+    $day = fn (int $d) => date('Ymd', strtotime("-$d days 12:00")) . '-0300';
+    $prune = function (string $keep, string $lang, string $more = '') use ($tmp, $ages, $day): array {
+        exec('rm -rf ' . escapeshellarg("$tmp/pool"));
+        foreach ($ages as $d) {
+            @mkdir("$tmp/pool/.btrfs-snap/" . $day($d), 0700, true);
+        }
+        file_put_contents("$tmp/settings.ini", "[btrfs]\nkeep_days = $keep\nmin_free_gb = 0\n");
+        $out = usbFilesSh($tmp, "cd $tmp; load_settings; echo \"\${#CFG_ERRORS[@]} errors\"; source $tmp/prune.sh; TS=20990101-0100; INV_BASES=( tank ); declare -A INV_BASE_FS=( [tank]=btrfs ) INV_BASE_PATH=( [tank]=$tmp/pool ) NOT_LOOKED=() PK_BASE=();"
+            . ' btrfs() { [[ "$1 $2" == "subvolume delete" ]] && rmdir -- "$3"; }; df() { printf "head\n/dev/x 1000000 1 999999 1%% /x\n"; }; ' . "$more prune_btrfs", "LC_ALL=$lang");
+        return [array_values(array_filter($ages, fn ($d) => is_dir("$tmp/pool/.btrfs-snap/" . $day($d)))), str_contains($out, 'no snapshot is removed for its age'), str_contains($out, '0 errors')];
+    };
+    foreach (['C', 'en_US.UTF-8'] as $lang) {
+        same("btrfs keep ($lang): 7 days, and written 007 - what is older goes, as ever", [[[1, 6], false, true], [[1, 6], false, true]], [$prune('7', $lang), $prune('007', $lang)]);
+        foreach (['36500', '999999', '9999999999999999999', '99999999999999999999'] as $keep) {
+            same("btrfs keep ($lang): $keep days - nothing goes", [$ages, false, true], $prune($keep, $lang));
+        }
+        foreach (['no date' => '', 'a year before 1' => '-7110126', 'too many digits' => '100000101'] as $how => $said) {
+            same("btrfs keep ($lang): $how comes out of it - nothing goes for its age, and the log says so", [$ages, true, true], $prune('7', $lang, 'date() { [[ "$*" == *%Y%m%d* ]] && echo "' . $said . '" || command date "$@"; };'));
+        }
+    }
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
@@ -206,6 +242,20 @@ function testRestoreVmName(): void
             [$define("Ben's VM [1]", "Ben's VM [1]", false), $define("Ben's VM [1]", "Ben's VM [1]", true), $define('a`b', 'a`b', false)]);
         same('vm name: … one that is none, or an odd one from outside: refused, virsh never asked', array_fill(0, 3, ['failed', 'start_vm_odd_name', false]),
             [$define('x$(touch hit)', 'x$(touch hit)', true), $define('-all', '-all', false), $define('W', '-all', false)]);
+        // the whole libvirt archive of a partner's place: such a definition stays out of the image, with its autostart link, and is named
+        @mkdir("$tmp/image/qemu/autostart", 0755, true);
+        foreach (['Büro 1', 'x$(touch hit)', '-all'] as $n) {
+            file_put_contents("$tmp/image/qemu/$n.xml", "<domain type='kvm'><name>" . htmlspecialchars($n, ENT_XML1) . '</name><devices/></domain>');
+            symlink("../$n.xml", "$tmp/image/qemu/autostart/$n.xml");
+        }
+        $j = ['id' => $id, 'aside' => [], 'stopped' => []];
+        $r = rsLvForeign($j, "$tmp/image", []);
+        same('vm name: a partner\'s libvirt archive - an ordinary name stays, the two others left out and named', [['-all', 'x$(touch hit)'], ['Büro 1.xml'], ['Büro 1.xml']],
+            [$r['left'] ?? null, array_map('basename', glob("$tmp/image/qemu/*.xml") ?: []), array_values(array_diff(scandir("$tmp/image/qemu/autostart") ?: [], ['.', '..']))]);
+        // a command in a text or a step only from facts in their shape
+        $nc = ['container' => 'nc; x', 'occ' => '/var/www/html/occ', 'user' => 'www-data'];
+        $r = rsDoMaintenanceOff($j, $nc);
+        same('nextcloud: facts not in their shape - the step names a command without them', ['warning', 'php occ maintenance:mode --off'], [$r['state'], $r['params']['command'] ?? null]);
     } finally {
         $GLOBALS['rs'] = $saved;
         putenv($oldBin === false ? 'OFFICE_PARTNER_BIN' : "OFFICE_PARTNER_BIN=$oldBin");
@@ -214,6 +264,11 @@ function testRestoreVmName(): void
     $rs = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php');
     $plan = substr($rs, (int) strpos($rs, 'function rsPlanVm('), 4000);
     check('vm name: the plan refuses it first - before libvirt is asked for the VMs, with no step', ($at = strpos($plan, "'restore_vm_name'")) !== false && $at < strpos($plan, 'rsVmStates()'));
+    $fill = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-fill.php');
+    same('nextcloud: every «Afterwards» that names a command goes through rsnFacts()', [1, 1, 1],
+        [preg_match('/rsnFacts\(\$n\)\) !== null\) \{[^\n]*\n\s*\$plan\[.after.\]\[\] = \[.key. => .after\.nextcloud., .params. => \$f\]/', $rs),
+         preg_match('/array_map\(.rsnFacts., \$ncOff\)\) as \$f\) \{\n\s*\$plan\[.after.\]\[\] = \[.key. => .after\.nextcloud_maintenance., .params. => \$f\]/', $rs),
+         preg_match('/rsnFacts\(\$who\) !== null\) \{[^\n]*\n\s*\$plan\[.after.\]\[\] = \[.key. => .after\.nextcloud_maintenance./', $fill)]);
     $texts = array_map(fn ($l) => langFile(OFFICE_WEB . "/desks/restore/lang/$l.json"), ['en', 'de', 'it', 'fr', 'es']);
     same('vm name: said in five languages, with the name', 5, count(array_filter($texts, fn ($t) => str_contains($t['errors.restore_vm_name'] ?? '', '{name}') && isset($t['sn.start_vm_odd_name']))));
 }

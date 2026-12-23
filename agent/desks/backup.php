@@ -1253,7 +1253,7 @@ function backupRetention(array $s, array $shares, array $vms, ?array $pstate = n
     };
     $zfsSet = $dwm(backupSetting($s, 'zfs', 'retention'));
     $global = $zfsSet ?? ['d' => 7, 'w' => 4, 'm' => 6];
-    $days = preg_match('/^\d+$/D', (string) backupSetting($s, 'btrfs', 'keep_days', '')) ? (int) backupSetting($s, 'btrfs', 'keep_days') : 7;
+    $days = preg_match('/^\d+$/D', (string) backupSetting($s, 'btrfs', 'keep_days', '')) ? min(36500, (int) backupSetting($s, 'btrfs', 'keep_days')) : 7;     // at most what the engine holds
     $kopiaOn = in_array(strtolower((string) backupSetting($s, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
     $keep = [];
     $keepSet = false;
