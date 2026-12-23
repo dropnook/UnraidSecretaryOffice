@@ -620,7 +620,7 @@
   "setup.keep_ext": "Extensiones de archivo",
   "setup.keep_ext_hint": "Separadas por comas. Mayúsculas o minúsculas, un punto o un asterisco delante dan igual.",
   "setup.keep_names": "Nombres de archivo",
-  "setup.keep_names_hint": "Separados por comas. * vale por cualquier cosa, ? por un carácter (también por una coma en el nombre). Solo archivos, no carpetas.",
+  "setup.keep_names_hint": "Separados por comas, * vale por cualquier cosa. Solo archivos, no carpetas.",
   "setup.tile.by_size": "por tamaño",
   "setup.tile.keep": {"one": "{n} extensión o nombre se queda siempre", "other": "{n} extensiones o nombres se quedan siempre"},
   "setup.level_kept": "{size} de ellos los dejas siempre en el pool.",

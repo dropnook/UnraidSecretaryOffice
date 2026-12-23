@@ -620,7 +620,7 @@
   "setup.keep_ext": "File endings",
   "setup.keep_ext_hint": "Separated by commas. Upper or lower case, a dot or a star in front make no difference.",
   "setup.keep_names": "File names",
-  "setup.keep_names_hint": "Separated by commas, * stands for anything, ? for one character (for a comma in a name, too). Files only, no folders.",
+  "setup.keep_names_hint": "Separated by commas, * stands for anything. Files only, no folders.",
   "setup.tile.by_size": "by size",
   "setup.tile.keep": {"one": "{n} ending or name always stays", "other": "{n} endings or names always stay"},
   "setup.level_kept": "{size} of it you always leave on the pool.",

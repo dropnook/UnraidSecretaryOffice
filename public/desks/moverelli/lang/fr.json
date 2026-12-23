@@ -620,7 +620,7 @@
   "setup.keep_ext": "Extensions de fichier",
   "setup.keep_ext_hint": "Séparées par des virgules. Majuscules ou minuscules, un point ou une étoile devant : peu importe.",
   "setup.keep_names": "Noms de fichier",
-  "setup.keep_names_hint": "Séparés par des virgules. * remplace n'importe quoi, ? un caractère (aussi une virgule dans le nom). Fichiers seulement, pas de dossiers.",
+  "setup.keep_names_hint": "Séparés par des virgules, * remplace n'importe quoi. Fichiers seulement, pas de dossiers.",
   "setup.tile.by_size": "selon la taille",
   "setup.tile.keep": {"one": "{n} extension ou nom reste toujours", "other": "{n} extensions ou noms restent toujours"},
   "setup.level_kept": "{size} en restent toujours sur le pool, à ta demande.",

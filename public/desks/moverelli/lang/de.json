@@ -620,7 +620,7 @@
   "setup.keep_ext": "Dateiendungen",
   "setup.keep_ext_hint": "Mit Komma getrennt. Gross oder klein, Punkt oder Stern davor: egal.",
   "setup.keep_names": "Dateinamen",
-  "setup.keep_names_hint": "Mit Komma getrennt. * steht für Beliebiges, ? für ein Zeichen (auch für ein Komma im Namen). Nur Dateien, keine Ordner.",
+  "setup.keep_names_hint": "Mit Komma getrennt, * steht für Beliebiges. Nur Dateien, keine Ordner.",
   "setup.tile.by_size": "nach Grösse",
   "setup.tile.keep": {"one": "{n} Endung oder Name bleibt immer", "other": "{n} Endungen oder Namen bleiben immer"},
   "setup.level_kept": "{size} davon lässt du immer auf dem Pool.",
