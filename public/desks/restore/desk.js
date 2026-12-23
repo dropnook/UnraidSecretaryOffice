@@ -3861,7 +3861,7 @@ function previewView(p, sizes) {
   const box = el('div', 'rs-preview');
   // one app's or VM's own conflict is said above, with its ways out right under it (oneOptions)
   (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn rs-blocker', problemText(b))));
-  if ((p.blockers || []).some((b) => b.key === 'restore_vm_service_off')) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
+  if ((p.blockers || []).some((b) => ['restore_vm_service_off', 'restore_vm_name'].includes(b.key))) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
   if (p.share_now && p.share_now.state === 'missing') oldSettingsLines(p.share_now).forEach((x) => box.appendChild(x));
   if (p.moment) box.appendChild(momentView(p.moment));
   if (p.source) {

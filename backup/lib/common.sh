@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.10"
+UB_VERSION="2.99.11"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -543,7 +543,7 @@ ub_files_item() {
         target_full|target_yanked) c+="_files" ;;
         target_files_held) [[ "${p[why]:-}" != writer ]] || c+="_writer" ;;
         target_files_no_room) [[ -n "${p[need]:-}" ]] || c+="_unknown" ;;
-        target_files_suspect) (( ${p[files]:-0} * 2 < ${p[files_before]:-0} || ${p[bytes]:-0} * 2 < ${p[bytes_before]:-0} )) || c+="_part" ;;
+        target_files_suspect) (( $(num_of "${p[files]:-}") * 2 < $(num_of "${p[files_before]:-}") || $(num_of "${p[bytes]:-}") * 2 < $(num_of "${p[bytes_before]:-}") )) || c+="_part" ;;
     esac
     if [[ -n "${p[why]:-}" ]]; then
         v="${p[value]:-}"; [[ "${p[why]}" != disk_missing ]] || v="${v//,/, }"
@@ -628,8 +628,13 @@ ub_counts() {
 
 is_yes() { [[ "${1,,}" == "yes" || "${1,,}" == "ja" || "$1" == "1" || "${1,,}" == "true" ]]; }
 
-# Integer check without surprises on empty values
-is_uint() { [[ "$1" =~ ^[0-9]+$ ]]; }
+# Integer check without surprises on empty values. Only what bash calculates with as it stands: no leading zero («08» is an
+# octal number to it and ends the command), at most 18 digits (2.99.11)
+is_uint() { [[ "$1" =~ ^(0|[1-9][0-9]{0,17})$ ]]; }
+# num_of <value> [<else>] -> the whole number the value is, as bash can calculate with it («08» is 8, «5.0» is 5 - jq prints a
+# number as it was written); anything else: <else> (0). For every number from settings.ini, a note or a record that goes into
+# (( )), $(( )) or [[ -gt ]] (2.99.11): bash evaluates a text there, it never takes it for 0. What jq reads is best made plain there: floor
+num_of() { if [[ "$1" =~ ^([0-9]{1,18})(\.0*)?$ ]]; then printf '%s' "$(( 10#${BASH_REMATCH[1]} ))"; else printf '%s' "${2:-0}"; fi; }
 
 # bytes -> GB (rounded down)
 to_gb() { local b="${1:-0}"; is_uint "$b" || b=0; echo $(( b / 1073741824 )); }
@@ -776,6 +781,9 @@ cfg() {
     if [[ -n "${CFG[$k]+x}" && -n "${CFG[$k]}" ]]; then printf '%s' "${CFG[$k]##*$'\n'}"
     else printf '%s' "${2-}"; fi
 }
+# cfg_num <key> <default>  -> a number of settings.ini, checked: calculated with; no number: the default (cfg_validate says what
+# is wrong with it - a run stops there, the setup goes on)
+cfg_num() { num_of "$(cfg "$1")" "$2"; }
 # cfg_list <key>  -> all values, one per line, empty ones left out
 cfg_list() {
     local k="$1" v
@@ -952,8 +960,8 @@ apply_settings() {
     SNAP_PREFIX_SET="$(cfg "general|snap_prefix")"        # as settings.ini says it (empty: not at all)
     snap_prefix_resolve "$SNAP_PREFIX_SET"               # -> SNAP_PREFIX, SNAP_PREFIXES (section 10)
     BTRFS_SNAP_DIR="$(cfg "general|btrfs_snap_dir" ".btrfs-snap")"
-    KEEP_LOGS="$(cfg "general|keep_logs" 60)"
-    MIN_FREE_GB="$(cfg "general|min_free_gb" 8)"
+    KEEP_LOGS="$(cfg_num "general|keep_logs" 60)"
+    MIN_FREE_GB="$(cfg_num "general|min_free_gb" 8)"
     KEEP_MOUNTS="$(cfg "general|keep_mounts" no)"
     NOTIFY_SUCCESS="$(cfg "general|notify_success" yes)"
     # since 2.28 (section 13): wake = sleeping pools are woken for the snapshot (as before), skip = left out that night
@@ -966,15 +974,15 @@ apply_settings() {
     UB_DUMPS="$(dumps_path "$DUMPS_SHARE")"
 
     ZFS_RETENTION="$(cfg "zfs|retention" "7 4 6")"
-    BTRFS_KEEP_DAYS="$(cfg "btrfs|keep_days" 7)"
-    BTRFS_MIN_FREE_GB="$(cfg "btrfs|min_free_gb" 150)"
+    BTRFS_KEEP_DAYS="$(cfg_num "btrfs|keep_days" 7)"
+    BTRFS_MIN_FREE_GB="$(cfg_num "btrfs|min_free_gb" 150)"
     BTRFS_SNAPSHOT_ALL="$(cfg "btrfs|snapshot_all" no)"
 
-    DRIFT_REMIND_DAYS="$(cfg "drift|remind_days" 7)"
+    DRIFT_REMIND_DAYS="$(cfg_num "drift|remind_days" 7)"
     mapfile -t DRIFT_IGNORE < <(cfg_list "drift|ignore")
 
     DOCKER_STOP="$(cfg "docker|stop" all)"
-    DOCKER_STOP_TIMEOUT="$(cfg "docker|stop_timeout" 60)"
+    DOCKER_STOP_TIMEOUT="$(cfg_num "docker|stop_timeout" 60)"
     mapfile -t DOCKER_NO_STOP < <(cfg_list "docker|no_stop")
     # apps the user chose not to back up: they keep running like no_stop (no dump, Kopia leaves them out)
     mapfile -t DOCKER_SKIP    < <(cfg_list "docker|skip")
@@ -1872,8 +1880,12 @@ declare -gA PLAN_ZFS_RET=() PLAN_EXCL=()
 PLAN_FLASH="off"
 
 _ret_max() { # _ret_max "a b c" "x y z"
-    local a1 a2 a3 b1 b2 b3
+    local a1 a2 a3 b1 b2 b3 re='^[0-9]{1,18} [0-9]{1,18} [0-9]{1,18}$'
+    # one that isn't three numbers lets nothing go (zfs_prune_select): it stays the word for both
+    [[ "$1" =~ $re ]] || { echo "$1"; return; }
+    [[ "$2" =~ $re ]] || { echo "$2"; return; }
     read -r a1 a2 a3 <<<"$1"; read -r b1 b2 b3 <<<"$2"
+    a1=$(( 10#$a1 )); a2=$(( 10#$a2 )); a3=$(( 10#$a3 )); b1=$(( 10#$b1 )); b2=$(( 10#$b2 )); b3=$(( 10#$b3 ))
     echo "$(( a1 > b1 ? a1 : b1 )) $(( a2 > b2 ? a2 : b2 )) $(( a3 > b3 ? a3 : b3 ))"
 }
 
@@ -5967,7 +5979,8 @@ snap_prefix_ok() {
 zfs_prune_select() {
     local keep_d keep_w keep_m s i n stamp day week month
     read -r keep_d keep_w keep_m _ <<<"$1"
-    is_uint "$keep_d" && is_uint "$keep_w" && is_uint "$keep_m" || { cat >/dev/null; return 0; }
+    [[ "$keep_d $keep_w $keep_m" =~ ^[0-9]{1,18}\ [0-9]{1,18}\ [0-9]{1,18}$ ]] || { cat >/dev/null; return 0; }
+    keep_d=$(( 10#$keep_d )); keep_w=$(( 10#$keep_w )); keep_m=$(( 10#$keep_m ))       # «08 4 6» is valid in settings.ini, no octal number
     local -a snaps=()
     while IFS= read -r s; do snap_is_ours "$s" && snaps+=( "$s" ); done
     [[ ${#snaps[@]} -eq 0 ]] && return 0

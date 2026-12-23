@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                       Version 2.99.10 - 2026-12-23
+# unraid-backup - setup.sh                        Version 2.99.11 - 2026-12-23
+#   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
 #        kopia_unreachable) - up to 2.99.8 «not connected, connect in the KopiaUI». The plan's containers[].db_dir: the app folder
@@ -597,7 +598,7 @@ gb_fmt() { local g="$1"; [[ -z "$g" ]] && { printf '?'; return; }; [[ "$g" == "-
            if (( g >= 1024 )); then printf '%d.%d TB' $((g/1024)) $(( (g%1024)*10/1024 )); else printf '%d GB' "$g"; fi; }
 
 # Number list "1 3 5-7" -> numbers
-expand_nums() { local t a b; local -a toks; read -r -a toks <<<"$*"; for t in "${toks[@]}"; do if [[ "$t" =~ ^([0-9]+)-([0-9]+)$ ]]; then a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; seq "$a" "$b"; elif is_uint "$t"; then echo "$t"; fi; done; }
+expand_nums() { local t a b; local -a toks; read -r -a toks <<<"$*"; for t in "${toks[@]}"; do if [[ "$t" =~ ^([0-9]+)-([0-9]+)$ ]]; then a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; seq "$a" "$b"; elif [[ "$t" =~ ^[0-9]{1,18}$ ]]; then num_of "$t"; echo; fi; done; }
 
 ##############################################################################
 # Step 1: environment
@@ -689,7 +690,7 @@ TXT
         # the partner offices --forget kept (2.27): only their [partner] sections
         if [[ -f "$UB_STATE/partners-kept.ini" && ! -L "$UB_STATE/partners-kept.ini" ]] && cfg_load "$UB_STATE/partners-kept.ini"; then
             local pk
-            for pk in "${!CFG[@]}"; do [[ "$pk" == partner\|* ]] || unset "CFG[$pk]"; done
+            for pk in "${!CFG[@]}"; do [[ "$pk" == partner\|* ]] || unset 'CFG[$pk]'; done
             local -a psecs=(); for pk in "${CFG_SECTIONS[@]}"; do [[ "$pk" == partner\|* ]] && psecs+=( "$pk" ); done
             CFG_SECTIONS=( "${psecs[@]}" ); CFG_ERRORS=()
         fi
@@ -821,7 +822,7 @@ apps_gone_drop() {
         if [[ -n "${DOWN_PROJ[$n]:-}" || -n "${DOWN_PROJ[${n,,}]:-}" ]]; then down_say "${DOWN_PROJ[$n]:-${DOWN_PROJ[${n,,}]}}"; continue; fi
         APPS_GONE+=( "$n" )
         for k in "${!P[@]}"; do
-            if [[ "$k" == "app|$n|"* ]]; then unset "P[$k]"; fi
+            if [[ "$k" == "app|$n|"* ]]; then unset 'P[$k]'; fi
         done
         hint_as app_gone "App '$n' is in settings.ini, it no longer exists (no container, no Compose project) - its entry is removed" name "$n"
     done <<<"$(old_names app)"
@@ -1084,7 +1085,7 @@ share_details() { # editing one share in detail
             r) ask "  Retention (d w m)" "$(pget "share|$s|retention" "$(pget "zfs|retention")")"
                [[ "$REPLY" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] && pset "share|$s|retention" "$REPLY" || say "  invalid" ;;
             k) ask "  Kopia: latest hourly daily weekly monthly annual (empty = like all shares)" "$(pget "share|$s|kopia_retention")"
-               if [[ -z "$REPLY" ]]; then unset "P[share|$s|kopia_retention]"
+               if [[ -z "$REPLY" ]]; then unset 'P[share|$s|kopia_retention]'
                elif [[ "$REPLY" =~ ^([0-9]+|inherit)(\ ([0-9]+|inherit)){5}$ ]]; then pset "share|$s|kopia_retention" "$REPLY"
                else say "  invalid - six numbers or inherit"; fi ;;
             i) ask "  Rule (e.g. /cache/ - relative to the share)" ""
@@ -1276,9 +1277,9 @@ TXT
             [[ "${WHY[$s]:-}" == "no longer exists"* ]] || why "$s" gone "" "no longer exists - the entry is removed"
         fi
         [[ -n "${P[share|$s|retention]+x}" ]] || pinit "share|$s|retention" ""
-        [[ -z "$(pget "share|$s|retention")" ]] && unset "P[share|$s|retention]"
+        [[ -z "$(pget "share|$s|retention")" ]] && unset 'P[share|$s|retention]'
         [[ -n "${P[share|$s|kopia_retention]+x}" ]] || pinit "share|$s|kopia_retention" ""
-        [[ -z "$(pget "share|$s|kopia_retention")" ]] && unset "P[share|$s|kopia_retention]"
+        [[ -z "$(pget "share|$s|kopia_retention")" ]] && unset 'P[share|$s|kopia_retention]'
         [[ -n "${P[share|$s|method]+x}" ]]          || pinit "share|$s|method"          "auto"
         [[ -n "${P[share|$s|kopia_ignore]+x}" ]]    || pinit "share|$s|kopia_ignore"    ""
         [[ -n "${P[share|$s|exclude_dataset]+x}" ]] || pinit "share|$s|exclude_dataset" ""
@@ -1409,7 +1410,7 @@ share_known_all() {
         k="share|$s|kopia_known"
         if [[ "$(pget "share|$s|mode")" != "kopia" ]] || ! kopia_copies || ! inv_has_share "$s" \
            || [[ "${WHY[$s]:-}" == "no longer exists"* ]]; then
-            unset "P[$k]"; continue
+            unset 'P[$k]'; continue
         fi
         # a data share: what settings.ini has stays as it is (taken over above; read, never acted on)
         share_app "$s" || continue
@@ -1423,7 +1424,7 @@ share_known_all() {
                 [[ "$SK_ASLEEP" == "yes" ]] || parts_share_away "$s" || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
-            unset "P[$k]"
+            unset 'P[$k]'
             hint_as share_asleep "Share '$s': a disk of it sleeps - which of its folders go to Kopia is recorded at a setup when it is awake (until then every folder goes there, new ones too)" share "$s"
         elif (( ${#SK_DIRS[@]} > UB_KNOWN_MAX )); then
             # very many folders at its top: a collection (films, photos) - a new folder there is the collection growing
@@ -1724,7 +1725,7 @@ TXT
         esac
         pinit "vm|$n|prepare" "$prep"
         pinit "vm|$n|retention" ""
-        [[ -z "$(pget "vm|$n|retention")" || -z "${VM_OWN_DS[$n]}" ]] && unset "P[vm|$n|retention]"
+        [[ -z "$(pget "vm|$n|retention")" || -z "${VM_OWN_DS[$n]}" ]] && unset 'P[vm|$n|retention]'
     done
     _apply_P
     while :; do
@@ -1890,7 +1891,7 @@ TXT
                 hint_as stopped_kept "$n: not running right now - checked when it runs; its settings stay as they are" name "$n"
             fi
         else
-            unset "P[dump|$n|type]"
+            unset 'P[dump|$n|type]'
         fi
     done
 
@@ -1950,7 +1951,7 @@ TXT
             done
             ok_as nc_maintenance "$names: maintenance mode during the backup (occ ${occ_of[${m[0]}]})" names "$names"
         else
-            for n in "${m[@]}"; do unset "P[nextcloud|$n|preexisting_maintenance]" "NC_GROUP[$n]"; done
+            for n in "${m[@]}"; do unset 'P[nextcloud|$n|preexisting_maintenance]' 'NC_GROUP[$n]'; done
         fi
     done
     # 2.60: the Nextclouds of a stack brought down (no container at all) stay as stored too
@@ -2062,8 +2063,8 @@ TXT
         snap_prefix_ok "$REPLY" && pset "general|snap_prefix" "$REPLY"
     fi
     if (( haveb )); then
-        ask "  Keep btrfs snapshots (days)" "$(pget "btrfs|keep_days")"; is_uint "$REPLY" && pset "btrfs|keep_days" "$REPLY"
-        ask "  btrfs: delete the oldest snapshots early below (GB free)" "$(pget "btrfs|min_free_gb")"; is_uint "$REPLY" && pset "btrfs|min_free_gb" "$REPLY"
+        ask "  Keep btrfs snapshots (days)" "$(pget "btrfs|keep_days")"; [[ "$REPLY" =~ ^[0-9]+$ ]] && pset "btrfs|keep_days" "$REPLY"
+        ask "  btrfs: delete the oldest snapshots early below (GB free)" "$(pget "btrfs|min_free_gb")"; [[ "$REPLY" =~ ^[0-9]+$ ]] && pset "btrfs|min_free_gb" "$REPLY"
         if ask_yn "  Snapshot all btrfs array disks (for browsing), even without backed-up shares?" \
                   "$([[ $(pget "btrfs|snapshot_all") == yes ]] && echo y || echo n)"; then
             pset "btrfs|snapshot_all" yes
@@ -2197,7 +2198,7 @@ step_partners() {
     ANEW=(); ANEW_N=()
     PARTNER_OKU=(); PARTNER_WHYU=(); PARTNER_LEFTU=()
     local -A left_told=()
-    for k in "${!P[@]}"; do [[ "$k" == partner\|* ]] && unset "P[$k]"; done
+    for k in "${!P[@]}"; do [[ "$k" == partner\|* ]] && unset 'P[$k]'; done
     if partner_pairs_load; then
         PARTNER_SOURCE="pairs"
         for line in "${PAIRS[@]}"; do
@@ -2275,7 +2276,7 @@ step_partners() {
             [[ "$was" != "$v" ]] && ANEW_N[$was]=$(( ${ANEW_N[$was]:-0} + 1 ))
             grep -Fxq -- "$v" <<<"$out" || out+="$v"$'\n'
         done < <(if [[ -n "${OLD[$key]+x}" ]]; then printf '%s\n' "${OLD[$key]}"; else printf '%s\n' "${P[$key]}"; fi)
-        if [[ -n "$out" ]]; then P[$key]="${out%$'\n'}"; else unset "P[$key]"; fi
+        if [[ -n "$out" ]]; then P[$key]="${out%$'\n'}"; else unset 'P[$key]'; fi
     }
     for s in "${SH[@]}"; do
         unit_ok "share:$s"
@@ -2317,7 +2318,7 @@ step_partners() {
     for id in "${!pair[@]}"; do
         local units
         units="$(partner_units "$id" | paste -sd' ')"
-        say "  $(pget "partner|$id|name" "$id") ($id, $(pget "partner|$id|address"):$(pget "partner|$id|port" 22)$( (( $(pget "partner|$id|rate_mbit" 0) > 0 )) && echo ", at most $(pget "partner|$id|rate_mbit") Mbit/s")): ${units:-nothing yet}"
+        say "  $(pget "partner|$id|name" "$id") ($id, $(pget "partner|$id|address"):$(pget "partner|$id|port" 22)$( (( $(num_of "$(pget "partner|$id|rate_mbit")") > 0 )) && echo ", at most $(pget "partner|$id|rate_mbit") Mbit/s")): ${units:-nothing yet}"
         [[ -f "$UB_PARTNER_DIR/$id.key" ]] || wrn_as partner_no_key "Partner $(pget "partner|$id|name" "$id"): its key is missing ($UB_PARTNER_DIR/$id.key) - pair anew at the Team Lead" partner "$(pget "partner|$id|name" "$id")"
     done
     hint_as partner_how "What goes to a partner is the level «local + partner» per share and VM in Mr. Backupsy's setup; only ZFS datasets of their own travel, the partner's door takes any of them up to its quota"
@@ -3214,7 +3215,7 @@ decisions_load() {
     jq -e 'type == "object"' "$f" >/dev/null 2>&1 || { bad_as decisions_bad "The decisions are not a JSON object: $f" file "$f"; exit 1; }
     # dumps, Nextclouds, apps and the VMs' own Kopia sources count only when they are in the decisions
     for k in "${!OLD[@]}"; do
-        [[ "$k" == dump\|* || "$k" == nextcloud\|* || "$k" == app\|* || "$k" =~ ^vm\|.+\|(kopia|folder|kopia_retention|kopia_ignore)$ ]] && unset "OLD[$k]"
+        [[ "$k" == dump\|* || "$k" == nextcloud\|* || "$k" == app\|* || "$k" =~ ^vm\|.+\|(kopia|folder|kopia_retention|kopia_ignore)$ ]] && unset 'OLD[$k]'
     done
     local -a keep=(); for sec in "${OLD_SECTIONS[@]}"; do [[ "$sec" == dump\|* || "$sec" == nextcloud\|* || "$sec" == app\|* ]] || keep+=( "$sec" ); done
     OLD_SECTIONS=( "${keep[@]}" )

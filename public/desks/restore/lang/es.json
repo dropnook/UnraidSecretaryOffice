@@ -908,6 +908,7 @@
   "errors.restore_continue_gone": "El origen de esa copia ya no está: {path}. Seguir desde otro estado mezclaría dos estados.",
   "errors.restore_continue_writer": "La copia interrumpida todavía escribe en {path} — vuelve a intentarlo cuando haya terminado.",
   "errors.restore_nothing_chosen": "No hay nada marcado — elige qué vuelve.",
+  "errors.restore_vm_name": "En el paquete, esta VM se llama {name} — un nombre que no le paso a libvirt. No se ha cambiado nada. Sus archivos siguen en el paquete; configura tú la VM si sabes de dónde viene.",
   "errors.restore_vm_running": "{name} no está apagada ({state}) — apágala primero; nunca apago nada a la fuerza.",
   "errors.restore_vm_uses": "La VM {name} está en marcha ({state}) y tiene aquí su disco: {path} — apágala primero (Unraid → ⟦VMs⟧); nunca detengo una VM yo mismo.",
   "errors.restore_in_use": "Un programa tiene abierto un archivo en {path}: {names}. Cómo arreglarlo: 1. Ciérralo o termínalo – nunca termino un programa yo mismo. 2. Vuelve a mirar.",
