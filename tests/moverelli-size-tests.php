@@ -125,6 +125,11 @@ function testMoverelliSizeAges(): void
         array_map(fn ($n) => array_column($st['recent'] ?? [], 'why', 'name')[$n] ?? null, ['Age/s', 'Docs/l', 'Back/s']));
     check('size ages: … the list of shares names both ages', preg_match('/Docs\s+yes .*age below 2000 bytes never, from there 0 days/', $run(['--list-shares'])[2]) === 1);
     hardeningRm($t);
+    // a link longer than the limit is still small: its own length is no file's size
+    [$t, $run, $on] = moSizeTree(['Docs/k' => ['->', '/nowhere-far-away'], 'Docs/l' => [10, 0]], "age_by_size=yes\nsize_limit_bytes=5\nmin_age_small=never\nmin_age_large=0");
+    $run(['--run']);
+    same('size ages: a link is small, however long', [['Docs/l'], ['Docs/k']], [$on('disk1'), $on('cache')]);
+    hardeningRm($t);
     // newest: a file made just now is young, whatever its date
     [$t, $run, $on] = moSizeTree(['Docs/l' => [2000, 90], 'Docs/s' => [10, 90]], "age_by_size=yes\nsize_limit_bytes=2000\nmin_age_small=0\nmin_age_large=7");
     file_put_contents("$t/ini", str_replace('age_stat=mtime', 'age_stat=newest', (string) file_get_contents("$t/ini")));
