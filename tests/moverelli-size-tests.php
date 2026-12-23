@@ -190,22 +190,22 @@ function testMoverelliSizeFill(): void
 /** What always stays: endings and names, any case, files only, never as code or option; the age rule, the fill and the agent's count see the same files */
 function testMoverelliKeep(): void
 {
-    $stay = ['a.srt', 'B.SRT', 'c.tar.gz', 'cover.jpg', 'COVER.JPG', 'My Trailer 2.mkv', 'Über.txt', 'ÜBER.TXT', 'über.txt', 'x [1].bin', "it's.dat", '-delete', '$(touch hit)', '; touch hit'];
-    $go = ['srt', 'a.srtx', 'cover.jpg.bak', 'x 1.bin', 'its.dat', 'delete', 'uber.txt', 'trailers/film.mkv', 'info/film.nf0'];
+    $stay = ['a.srt', 'B.SRT', 'c.tar.gz', 'cover.jpg', 'COVER.JPG', 'My Trailer 2.mkv', 'Über.txt', 'ÜBER.TXT', 'über.txt', "u\u{308}ber.txt", "U\u{308}BER.TXT", 'Café.md', "CAFE\u{301}.MD", 'x [1].bin', "it's.dat", '-delete', '$(touch hit)', '; touch hit'];
+    $go = ['srt', 'a.srtx', 'cover.jpg.bak', 'x 1.bin', 'its.dat', 'delete', 'uber.txt', 'cafe.md', 'trailers/film.mkv', 'info/film.nf0'];
     $files = [];
     foreach ([...$stay, ...$go] as $n) {
         $files["Docs/d/$n"] = [10, 90];
         $files["Back/d/$n"] = [10, 90];
     }
-    $ini = "min_age=30\nmove_when_used_above=1\nkeep_ext=srt, *.TAR.GZ,.nfo\nkeep_names=cover.jpg,*trailer*,Über.txt,x [1].bin,it's.dat,-delete,\$(touch hit),; touch hit";
+    $ini = "min_age=30\nmove_when_used_above=1\nkeep_ext=srt, *.TAR.GZ,.nfo\nkeep_names=cover.jpg,*trailer*,Über.txt,Cafe\u{301}.md,x [1].bin,it's.dat,-delete,\$(touch hit),; touch hit";
     [$t, $run, $on] = moSizeTree($files, $ini, 100, ['Back' => 'prefer']);
     [$exit] = $run(['--run'], ['CUSTOMMOVER_STOP' => "$t/stop"]);
     $s = fn (array $a, string $pre) => (function () use ($a, $pre) { $a = array_map(fn ($n) => "$pre/d/$n", $a); sort($a, SORT_STRING); return $a; })();
     $cache = array_values(array_filter($on('cache'), fn ($f) => str_starts_with($f, 'Docs/')));
-    same('keep: endings and names stay - however full the pool is, any case, Ü and ü; a like name, a folder of that name goes', [0, $s($stay, 'Docs'), $s($go, 'Docs')], [$exit, $cache, $on('disk1')]);
+    same('keep: endings and names stay - however full the pool is, any case, Ü and ü, the mark in the letter or beside it (a Mac); a like name, a folder of that name goes', [0, $s($stay, 'Docs'), $s($go, 'Docs')], [$exit, $cache, $on('disk1')]);
     same('keep: … a prefer share\'s files come to the pool all the same', $s([...$stay, ...$go], 'Back'), array_values(array_filter($on('cache'), fn ($f) => str_starts_with($f, 'Back/'))));
     check('keep: … nothing of them ever ran', !file_exists("$t/cwd/hit") && !str_contains((string) file_get_contents("$t/log"), 'find:'), (string) file_get_contents("$t/log"));
-    // the agent counts the same files: 14 × 10 bytes on the pool, none in its other shares
+    // the agent counts the same files: 18 × 10 bytes on the pool, none in its other shares
     $tests = poolLevelKeepTests("$t/ini");
     [, $out] = run(['/usr/bin/find', "$t/mnt/cache/Docs", '-type', 'f', '(', ...$tests, ')', '-printf', '%P\\0'], 20);
     $seen = array_map(fn ($n) => "Docs/$n", array_filter(explode("\0", (string) $out)));
@@ -227,6 +227,35 @@ function testMoverelliKeep(): void
     [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 9], 'Docs/b' => [10, 7]], "age_by_size=yes\nsize_limit_bytes=0005\nmin_age_small=1\nmin_age_large=08");
     $run(['--run']);
     same('size values: «08» is eight days, never octal', [['Docs/a'], ['Docs/b']], [$on('disk1'), $on('cache')]);
+    hardeningRm($t);
+}
+
+/** A number with a zero in front, typed by hand into the ini, is that number: 08 days are eight, never none (red on 2.0.2: everything moved) */
+function testMoverelliPlainNumbers(): void
+{
+    [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 9], 'Docs/b' => [10, 7], 'Own/a' => [10, 10], 'Own/b' => [10, 8]], "min_age=08\nmover_debug=00\nmax_list=01\nmove_when_used_above=000\n[Own]\nmin_age=09");
+    [$exit, $st] = $run(['--run']);
+    same('plain numbers: min_age 08 and 09 - the files older than eight and nine days go, the younger stay', [0, ['Docs/a', 'Own/a'], ['Docs/b', 'Own/b'], ['8', '9']],
+        [$exit, $on('disk1'), $on('cache'), array_column($st['shares'] ?? [], 'min_age')]);
+    hardeningRm($t);
+    // the limit: 090 is ninety - the pool at 80 % is below it, nothing goes for room; 08 in a share's own limit: eight, the oldest go
+    $r = [];
+    foreach (['090' => "move_when_used_above=090", '08' => "move_when_used_above=0\n[Docs]\nmove_when_used_above=08"] as $k => $ini) {
+        [$t, $run, $on] = moSizeTree(['Docs/a' => [400, 1], 'Docs/b' => [400, 1]], "min_age=030\n$ini", 1000);
+        [, $st] = $run(['--run']);
+        $r[$k] = [count($on('cache')), $st['shares'][0]['threshold'] ?? null];
+        hardeningRm($t);
+    }
+    same('plain numbers: the limit 090 is ninety, 08 eight', ['090' => [2, '90'], '08' => [0, '8']], $r);
+    foreach (['min_age=99999999999999999999' => 'min_age is too big', 'move_when_used_above=99999999999999999999' => 'must be a percentage'] as $bad => $say) {
+        [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 90]], $bad);
+        [$exit, $st] = $run(['--run']);
+        check("plain numbers: $bad ends the run, nothing moved", $exit === 1 && $on('disk1') === [] && str_contains((string) ($st['message'] ?? ''), $say), json_encode([$exit, $st]));
+        hardeningRm($t);
+    }
+    [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 90], 'Docs/b' => [10, 90]], 'max_list=a[$(touch hit)]');
+    $run();
+    check('plain numbers: max_list is read, never calculated with unread', !file_exists("$t/cwd/hit") && count(moSizeDry($t)) === 2);
     hardeningRm($t);
 }
 

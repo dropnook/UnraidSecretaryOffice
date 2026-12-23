@@ -170,9 +170,31 @@ function poolLevelKeepTests(?string $ini): array
     return $tests;
 }
 
-/** A name pattern once per spelling of its letters beyond a–z (more than 5 of them: as typed, all small, all capitals) */
+/** Letters with a mark, as one sign and without it, and the mark's bytes (Smart Mover's KEEP_MARKS) */
+const POOL_MARKS = [['àèìòùÀÈÌÒÙ', 'aeiouAEIOU', "\xcc\x80"],
+                    ['áéíóúýćńśźÁÉÍÓÚÝĆŃŚŹ', 'aeiouycnszAEIOUYCNSZ', "\xcc\x81"],
+                    ['âêîôûÂÊÎÔÛ', 'aeiouAEIOU', "\xcc\x82"],
+                    ['ãñõÃÑÕ', 'anoANO', "\xcc\x83"],
+                    ['äëïöüÿÄËÏÖÜŸ', 'aeiouyAEIOUY', "\xcc\x88"],
+                    ['åůÅŮ', 'auAU', "\xcc\x8a"],
+                    ['čďěňřšťžČĎĚŇŘŠŤŽ', 'cdenrstzCDENRSTZ', "\xcc\x8c"],
+                    ['çşţÇŞŢ', 'cstCST', "\xcc\xa7"]];
+
+/** The marked letters of a text all as one sign (ü), or ($two) all as the letter and its mark — names from a Mac */
+function poolLevelMarks(string $s, bool $two): string
+{
+    foreach (POOL_MARKS as [$pre, $plain, $mark]) {
+        $one = mb_str_split($pre, 1, 'UTF-8');
+        $apart = array_map(fn (string $c): string => $c . $mark, str_split($plain));
+        $s = $two ? str_replace($one, $apart, $s) : str_replace($apart, $one, $s);
+    }
+    return $s;
+}
+
+/** A name pattern once per spelling of its letters beyond a–z: small and capital (more than 5 of them: as typed, all small, all capitals), a mark as part of its letter or beside it */
 function poolLevelSpellings(string $p): array
 {
+    $p = mb_check_encoding($p, 'UTF-8') ? poolLevelMarks($p, false) : $p;
     $two = fn (string $c): bool => strlen($c) > 1 && mb_strtolower($c, 'UTF-8') !== mb_strtoupper($c, 'UTF-8');
     $chars = mb_check_encoding($p, 'UTF-8') ? mb_str_split($p, 1, 'UTF-8') : [];
     $n = count(array_filter($chars, $two));
@@ -180,17 +202,18 @@ function poolLevelSpellings(string $p): array
         return [$p];
     }
     if ($n > 5) {
-        return array_values(array_unique([$p, mb_strtolower($p, 'UTF-8'), mb_strtoupper($p, 'UTF-8')]));
+        $out = [$p, mb_strtolower($p, 'UTF-8'), mb_strtoupper($p, 'UTF-8')];
+    } else {
+        $out = [''];
     }
-    $out = [''];
-    foreach ($chars as $c) {
+    foreach ($n > 5 ? [] : $chars as $c) {
         $next = [];
         foreach ($out as $o) {
             array_push($next, ...($two($c) ? [$o . mb_strtolower($c, 'UTF-8'), $o . mb_strtoupper($c, 'UTF-8')] : [$o . $c]));
         }
         $out = $next;
     }
-    return $out;
+    return array_values(array_unique([...$out, ...array_map(fn (string $v): string => poolLevelMarks($v, true), $out)]));
 }
 
 /**

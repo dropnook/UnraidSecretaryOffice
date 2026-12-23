@@ -445,6 +445,13 @@ is_int "$GLOBAL_MIN_AGE" || die "GLOBAL min_age must be a whole number of days (
 is_int "$GLOBAL_THRESHOLD" || die "GLOBAL move_when_used_above must be a percentage 0-100 (got '$GLOBAL_THRESHOLD')"
 is_int "$GLOBAL_UNTIL" || die "GLOBAL move_until_used_below must be a percentage 0-100 (got '$GLOBAL_UNTIL')"
 is_int "$MOVER_DEBUG" || die "mover_debug must be 0-3"
+# USO «plain numbers» (2.0.3): a number with a zero in front («08», typed by hand) is that number — bash took it for an octal one,
+# failed on it, and min_age=08 was no age at all: everything moved. More than 16 digits: refused like any other bad value
+plain_int "$GLOBAL_MIN_AGE" || die "GLOBAL min_age is too big (got '$GLOBAL_MIN_AGE')"; GLOBAL_MIN_AGE=$NUM
+plain_int "$GLOBAL_THRESHOLD" || die "GLOBAL move_when_used_above must be a percentage 0-100 (got '$GLOBAL_THRESHOLD')"; GLOBAL_THRESHOLD=$NUM
+plain_int "$GLOBAL_UNTIL" || die "GLOBAL move_until_used_below must be a percentage 0-100 (got '$GLOBAL_UNTIL')"; GLOBAL_UNTIL=$NUM
+plain_int "$MOVER_DEBUG" || die "mover_debug must be 0-3"; MOVER_DEBUG=$NUM
+if plain_int "$MAX_LIST"; then MAX_LIST=$NUM; else log WARN "max_list must be a whole number (got '$MAX_LIST') – 50 taken"; MAX_LIST=50; fi
 size_rule GLOBAL || die "GLOBAL $SZ_BAD"                                    # USO «by size»
 G_SZ_ON=$SZ_ON; G_SZ_LIMIT=$SZ_LIMIT; G_SZ_SMALL=$SZ_SMALL; G_SZ_LARGE=$SZ_LARGE
 [[ "$GLOBAL_AGE_STAT" =~ ^(ctime|mtime|newest)$ ]] || die "age_stat must be ctime, mtime or newest"
@@ -497,9 +504,30 @@ find_literal() {  # path -> FIND_LITERAL (no subshell: an EmbyCache list has man
 # the argument of an -iname of its own: never an option, never code. The runs have no language set (LANG is empty under atd and
 # cron) — there -iname folds only a–z: an entry with other letters stands there once per spelling (Ü, ü; more than 5 such
 # letters: as typed, all small, all capitals).
+# A letter with a mark is written in two ways: as one sign (ü), or as the letter and its mark (u and ¨ — names from a Mac):
+# both are matched, for the marks of KEEP_MARKS (the mark's bytes, the letters as one sign, the same letters without it).
 KEEP_ARGS=(); KEEP_COUNT=0
+KEEP_MARKS=($'\xcc\x80' àèìòùÀÈÌÒÙ aeiouAEIOU
+            $'\xcc\x81' áéíóúýćńśźÁÉÍÓÚÝĆŃŚŹ aeiouycnszAEIOUYCNSZ
+            $'\xcc\x82' âêîôûÂÊÎÔÛ aeiouAEIOU
+            $'\xcc\x83' ãñõÃÑÕ anoANO
+            $'\xcc\x88' äëïöüÿÄËÏÖÜŸ aeiouyAEIOUY
+            $'\xcc\x8a' åůÅŮ auAU
+            $'\xcc\x8c' čďěňřšťžČĎĚŇŘŠŤŽ cdenrstzCDENRSTZ
+            $'\xcc\xa7' çşţÇŞŢ cstCST)
+keep_form() {  # one|two text -> FORM: its marked letters all as one sign, or all as letter and mark (keep_variants' locale)
+    local i j pre plain
+    FORM="$2"
+    for (( i = 0; i < ${#KEEP_MARKS[@]}; i += 3 )); do
+        pre=${KEEP_MARKS[i+1]}; plain=${KEEP_MARKS[i+2]}
+        for (( j = 0; j < ${#pre}; j++ )); do
+            if [[ "$1" == one ]]; then FORM=${FORM//"${plain:j:1}${KEEP_MARKS[i]}"/"${pre:j:1}"}
+            else FORM=${FORM//"${pre:j:1}"/"${plain:j:1}${KEEP_MARKS[i]}"}; fi
+        done
+    done
+}
 keep_variants() {  # pattern -> VARIANTS
-    local p="$1" loc c lo up v i n=0
+    local p="$1" loc c lo up v i n=0 FORM
     local -a out=("") next=()
     VARIANTS=("$p")
     [[ "$p" == *[!\ -~]* ]] || return 0
@@ -509,9 +537,10 @@ keep_variants() {  # pattern -> VARIANTS
         c=ü; (( ${#c} == 1 )) && break
     done
     (( ${#c} == 1 )) || { log WARN "keep: no UTF-8 here – «$p» only as it is written"; return 0; }
+    keep_form one "$p"; p=$FORM
     for (( i = 0; i < ${#p}; i++ )); do c=${p:i:1}; [[ "$c" != [\ -~] && "${c,,}" != "${c^^}" ]] && (( n++ )); done
-    if (( n > 5 )); then VARIANTS=("$p" "${p,,}" "${p^^}"); return 0; fi
-    for (( i = 0; i < ${#p}; i++ )); do
+    (( n > 5 )) && out=("$p" "${p,,}" "${p^^}")
+    for (( i = 0; n <= 5 && i < ${#p}; i++ )); do
         c=${p:i:1}; lo=${c,,}; up=${c^^}; next=()
         for v in "${out[@]}"; do
             if [[ "$c" != [\ -~] && "$lo" != "$up" ]]; then next+=("$v$lo" "$v$up"); else next+=("$v$c"); fi
@@ -519,6 +548,8 @@ keep_variants() {  # pattern -> VARIANTS
         out=("${next[@]}")
     done
     VARIANTS=("${out[@]}")
+    for v in "${out[@]}"; do keep_form two "$v"; [[ "$FORM" != "$v" ]] && VARIANTS+=("$FORM"); done
+    return 0
 }
 keep_add() {  # ini-key
     local key="$1" list one v bs='\'
@@ -1638,12 +1669,19 @@ process_share() {  # name mode pool pool2
     is_int "$age_days" || { log ERROR "[$name] min_age '$age_days' is not a number – share skipped"; return 1; }
     is_int "$threshold" || { log ERROR "[$name] move_when_used_above '$threshold' is not a number – share skipped"; return 1; }
     is_int "$until" || { log ERROR "[$name] move_until_used_below '$until' is not a number – share skipped"; return 1; }
+    # USO «plain numbers»: «08» is 8 here too
+    plain_int "$age_days" || { log ERROR "[$name] min_age '$age_days' is too big – share skipped"; return 1; }
+    age_days=$NUM; SH_AGE=$NUM
+    plain_int "$threshold" || { log ERROR "[$name] move_when_used_above '$threshold' is too big – share skipped"; return 1; }
+    threshold=$NUM; SH_THRESHOLD=$NUM
+    plain_int "$until" || { log ERROR "[$name] move_until_used_below '$until' is too big – share skipped"; return 1; }
+    until=$NUM
     if [[ "$mode" == "yes" ]] && (( threshold > 0 && until >= threshold )); then
         log ERROR "[$name] move_until_used_below ${until}% must be below move_when_used_above ${threshold}% – share skipped"; return 1
     fi
     if [[ "$mode" == "yes" ]] && (( threshold > 0 )); then SH_POOL="$pool"; SH_UNTIL=$(( until > 0 ? until : threshold )); fi
     # USO «by size»: the share's own rule, else — without an age of its own — the one for all; never a prefer share
-    local by_size=false size_limit=0 age_small=$(( 10#$age_days )) age_large=$(( 10#$age_days ))
+    local by_size=false size_limit=0 age_small=$age_days age_large=$age_days
     if [[ "$mode" == "yes" ]]; then
         size_rule "$name" || { log ERROR "[$name] $SZ_BAD – share skipped"; return 1; }
         if [[ "$SZ_ON" == true ]]; then by_size=true; size_limit=$SZ_LIMIT; age_small=$SZ_SMALL; age_large=$SZ_LARGE
@@ -1691,7 +1729,7 @@ process_share() {  # name mode pool pool2
     local -a AGE_ARGS=() SIZE_ARGS=() SIZE_AHEAD=()
     SIZE_WHY=(); WHY_RULE=""
     [[ "$FORCE_AGE" == true ]] && by_size=false
-    [[ "$FORCE_AGE" == false && ( "$mode" == "yes" || $(( 10#$age_days )) -gt 0 ) ]] && WHY_RULE="age:$(( 10#$age_days ))"
+    [[ "$FORCE_AGE" == false && ( "$mode" == "yes" || "$age_days" -gt 0 ) ]] && WHY_RULE="age:$age_days"
     if [[ "$FORCE_AGE" == true ]]; then
         log WARN "  FORCE: age filter ignored (configured: $age_days days)"
     elif [[ "$by_size" == true ]]; then

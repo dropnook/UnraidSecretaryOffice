@@ -430,7 +430,7 @@ She completes Unraid's mover with helmi1987's Smart Mover around **one limit X**
   age. Shares whose files come back to the pool have no ages by size.
 - **Always leave on the pool:** file endings (`srt, nfo`) and names (`cover.jpg`, `*trailer*`) that stay even when the pool
   is too full. Upper and lower case are alike; `*` stands for anything, `?` for one character (for a comma in a name,
-  too). Files only: for a folder use *My own lines*. She counts what stays this way and says so when she can't get
+  too). Accents are matched however a Mac or a PC wrote them. Files only: for a folder use *My own lines*. She counts what stays this way and says so when she can't get
   below X because of it. What Jack Streamer fetched himself he still gives back.
 - She leaves out what exclude lists name. Unraid's own move program moves the files; she copies nothing herself.
 - Beside the file on its way and the last one moved she says why: large or small and after how many days, older than the

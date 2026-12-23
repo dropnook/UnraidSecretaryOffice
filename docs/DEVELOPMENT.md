@@ -1080,7 +1080,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   one age's own checks): `size_tests`/`size_sift`. The fill goes by date + own days (`FILL_DUE`) only while a share there has two
   different ages or a «never»; its texts then end in `_turn`. **What always stays** (`keep_ext`, `keep_names`, GLOBAL only, never
   a prefer share): find tests behind the excludes, each entry one `-iname` argument; letters beyond a–z once per spelling, since
-  the runs have no language set. `poolLevelKeepTests()` builds the same tests for `kept` — its bytes count as never moving
+  the runs have no language set, and marks both within and beside their letter (`KEEP_MARKS` = `POOL_MARKS`; NFC and NFD of the
+  Latin letters, a letter with two marks only as typed). Numbers of the ini go through `plain_int` («08» is 8). `poolLevelKeepTests()` builds the same tests for `kept` — its bytes count as never moving
   (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and in the joint run). **Why** each file goes: Smart
   Mover's `why` (`age:N`, `small:N`, `large:N`, `room`) → `nightFiles()` → desk.js `whyText()`. A page from before 2.0.3 sends none
   of the keys: `moverelliCheck()` then keeps what is saved.
