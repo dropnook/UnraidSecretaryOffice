@@ -488,8 +488,12 @@ When you hire him he learns what is normal. Then he walks his round every five m
 
 **What he notes:**
 
-- A login from a new address, a burst of failed logins.
-- A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests.
+- A login from a new address, a burst of failed logins. An address you answered for is only counted — until its failures
+  are clearly more (over four times as many in a day); after 30 quiet days he forgets it.
+- A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests
+  (*Private* over NFS too, when its rule lets everyone in).
+- A program listening on a new port. Unraid's own services he calls by their name, one entry each: NFS, SMB, Telnet, FTP.
+  Only when Unraid's setting, the program and the port agree. SSH is a way in from outside, told once.
 - Far more pulled or written than usual, many files deleted at once, snapshots gone that the office didn't remove.
 - A job queued for atd that he doesn't know: one line for its lifetime.
   It goes to the notifications once, when it appears. The line says who queued it, and once the job has left the queue

@@ -441,12 +441,12 @@ function watchmanListenUnadopt(array &$b, array $p): void
 /** A service's name in words of $lang ('' without one: the page writes it itself, svc.<service>) */
 function watchmanSvcName(array $p, ?string $lang): string
 {
-    return $lang === null ? '' : officeNotifyText('watchman', 'svc.' . $p['svc'], [], $lang);
+    return $lang === null ? '' : officeNotifyText('watchman', "svc.{$p['svc']}", [], $lang);
 }
 
 /** What to do about a service, in words of $lang: in order — or where Unraid switches it off (adopt.listen_svc, the web UI: listen_web) */
 function watchmanSvcHow(array $p, string $lang): string
 {
     return officeNotifyText('watchman', $p['svc'] === 'web' ? 'adopt.listen_web' : 'adopt.listen_svc',
-        ['where' => officeNotifyText('watchman', 'svc_where.' . $p['svc'], [], $lang)], $lang);
+        ['where' => officeNotifyText('watchman', "svc_where.{$p['svc']}", [], $lang)], $lang);
 }

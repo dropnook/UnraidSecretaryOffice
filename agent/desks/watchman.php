@@ -4501,7 +4501,7 @@ function watchmanHostCompare(?array &$known, ?array $seen, ?array $prev, array $
                 if ($opened || ($k !== null && $newPeers && ($d['up'] ?? true))) {
                     $added[] = watchmanSet($book, 'door_new', "door_new:$key", $now, ['key' => (string) $key, 'door' => $d['what'], 'name' => $d['name'],
                         'port' => $d['port'] ?? null, 'issuer' => $d['issuer'] ?? null, 'peers' => count((array) ($d['peers'] ?? [])),
-                        'new_peers' => $k === null ? count((array) ($d['peers'] ?? [])) : count($newPeers),
+                        'new_peers' => $k === null || ($opened && isset($d['up'])) ? count((array) ($d['peers'] ?? [])) : count($newPeers),
                         '_opened' => $opened]);         // false: only new peers of a known way in (a tunnel's exception covers that, 1.96)
                 } else {
                     $known['doors'][$key] = $d;     // the same, or closed: normal

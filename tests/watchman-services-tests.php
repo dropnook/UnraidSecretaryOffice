@@ -341,7 +341,7 @@ function testWatchmanServicesRound(): void
         [$page['book'][0]['v'], $page['book'][0]['p']['svc'] ?? null, array_column($page['watch']['host']['services'], 'svc')]);
     watchmanAck($page['book'][0]['id'], $day, $now + 400, false);
     same('svc round: noted — known', [[], []], [$round('nfs', ['nfs' => 'yes'], $now + 600)['added'], $openKeys($day)]);
-    $undo = watchmanAckUndo($page['book'][0]['id'], $day, false);
+    $undo = watchmanAckUndo($page['book'][0]['id'], $day, $now + 610, false);
     same('svc round: undone at once — open again, nothing told twice', [true, [], ['listen_new:svc:nfs'], 1],
         [$undo['ok'] ?? null, $round('nfs', ['nfs' => 'yes'], $now + 900)['added'], $openKeys($day), count($calls())]);
 
@@ -538,7 +538,10 @@ function testSecondTimeWatchman(): void
     $chain = [watchmanEntry('login_new_ip', 'login_new_ip:203.0.113.7', $now, ['ip' => '203.0.113.7']), watchmanEntry('cron_new', 'cron_new', $now + 60, ['jobs' => ['x'], 'lines' => 1])];
     $st = ['notified' => ['chain' => $now + 90 * 86400]];
     $n0 = $calls();
-    $told = array_map(fn (int $i): int => count(watchmanChainsDue($chain, $st, $now + $i * 300, true, 'en')), range(1, 5));
+    $told = [];
+    foreach (range(1, 5) as $i) {
+        $told[] = count(watchmanChainsDue($chain, $st, $now + $i * 300, true, 'en'));
+    }
     same('told: a chain — clock ahead: due; not taken: three tries, then done', [[0, 0, 1, 0, 0], OFFICE_NOTIFY_TRIES, false], [$told, $calls() - $n0, isset($st['chain_tries'])]);
     putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
     hardeningRm($tmp);

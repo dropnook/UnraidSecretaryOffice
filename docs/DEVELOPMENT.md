@@ -496,7 +496,7 @@ and the plugin's look at the agent write English.
   was solved and came back. He looks every 30 minutes, also with the office closed.
   A partner office silent for 6 hours (warning), once per silence and again every 24 hours.
 * **The Night Watchman:** every new entry of his watch book that matters (warning), per kind at most once an hour —
-  also from the night shift (the watch book keeps them).
+  also from the night shift (the watch book keeps them). One Unraid didn't take is tried at the next rounds, three times in all.
 * **The plugin:** the agent hasn't checked in for 10 minutes while the array runs (alert), and once it is back
   (normal).
 
@@ -1118,7 +1118,16 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   never a command that changes anything.** Snapshot automounts he counts per place (`uso_watchman_snapshot_automounts{where}`
   host/container/process, «What holds the array?»: `arrayholdSnaps()`, /proc only, `snapshotMountsEverywhere()`). Posture tips (never in the book or notified) and the watch book (what differs from
   normal; the office's own installs/drills adopted, never told). API keys: id, name, roles, a fingerprint — **never the key**;
-  night mirror without passwords or key values. **Privacy rule:** another client's address/MAC/name only in
+  night mirror without passwords or key values. **Unraid's own services by name** (2.0.3, watchman-services.php; measured:
+  `tests/fixtures/watchman-services/`): `svc:<nfs|smb|telnet|ftp|web>` is one entry (kind `listen_new`, `p.svc`) — only when
+  the switch, the program (`/usr/sbin/<name>` in process 1's mount namespace; the kernel's ports by nfsd's portlist and
+  `rpcinfo` without `-p`) and the port agree, helpers only beside their main port; else program and port as before, after one
+  round's grace. SSH only as `door_new`, the VMs' network a quiet line. The baseline keeps the ports' own keys for 2.0.2;
+  `host.listen_by` marks those known only through their service (never a word about another kernel port). NFS switched off
+  leaves rpcbind and rpc.statd running. The night shift reads the same settings (`svc_share_cfg` …), so a key never changes.
+  A WireGuard tunnel is open only while up (`up`); a known one going down and up is no news. **Failed logins from an address
+  you answered** are told again over `WATCH_FAIL_MORE` × as many in a day, the answer goes after 30 quiet days
+  (`watchmanFailMore()`, `watchmanFailForget()`; the router's likewise). **Privacy rule:** another client's address/MAC/name only in
   `net_new_device`/`net_spoof`. Every kind has a MITRE technique. **Data flow** (`watchmanFlowAdd()`): a round's bytes
   go into the hours they came in — spread from when those counters were taken (a part not looked at meanwhile keeps its
   counters and their time, `at` in the RAM counters; a container counted anew from Docker's StartedAt) — and a pull ends
