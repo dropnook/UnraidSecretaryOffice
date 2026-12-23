@@ -2698,8 +2698,8 @@ without a line. Three helpers of the same kind:
 * `clockPast()` (house.php): a remembered wall-clock time in the future counts as none — the clock was ahead. Drill, Team Lead,
   Mr. Restori's look at the partners. A plan goes by its schedule (`snapPlanRan()`): due only when runs would be missed; this
   minute's name there already is no failure; a birth in the future is put to now (`snapPlansBornKeep()`).
-* `max_days` never ends a whole series because the clock jumped: of a gap longer than the schedule makes, at most a day counts as
-  age (`snapPlanGaps()`; the panel's «goes» counts the same).
+* `max_days` never ends a whole series because the clock jumped: of the longest gap the schedule didn't make, at most a day counts
+  as age, every other one in full (`snapPlanGaps()`; the panel's «goes» counts the same).
 * A notification counts as told only once Unraid took it (or has its file though the script failed), for the guard's 20 hours too, after `OFFICE_NOTIFY_TRIES` tries at most. Fanboy's control tries once and
   leaves it to the agent (`fanboyTellAgain()`): a notify script that hangs in its loop would cost it the fans.
 * `backupDeclineForget()`: a «Leave out» ends with its share, app or VM (an app or VM: at the second plan without it). A sleeping or missing pool, Docker, the VM service or the

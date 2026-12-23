@@ -389,6 +389,11 @@ function testSecondTimePlans(): void
             'create' => function (array $q) use (&$asked): array { $asked[] = $q['targets']; return ['created' => $q['targets'], 'failures' => []]; },
             'delete' => fn (array $ids): array => ['deleted' => [], 'failures' => []]]);
         same('second time, plan: this minute\'s name there from the time the clock was ahead — only the other place is taken, no failure', [[['zfs:tank/b']], 'ok', 1], [$asked, $r['result'] ?? null, $r['created'] ?? null]);
+        // the clock years BEHIND (an empty battery): a true birth lies in its future and stays as it is (N3)
+        $born = $at(12, 0) - 86400;
+        file_put_contents("$tmp/plans.json", json_encode(['plans' => [['born' => $born] + $plan]]));
+        snapPlansRunDue(true, (int) mktime(12, 5, 0, 1, 1, 2020), $run);
+        same('second time, plan: the clock in 2020 — a plan\'s true birth isn\'t put back', $born, snapPlans()[0]['born'] ?? null);
         // made while the clock was ahead: «born» in the future — its snapshots count as its own again
         file_put_contents("$tmp/plans.json", json_encode(['plans' => [['born' => $at(12, 0) + 400 * 86400] + $plan]]));
         file_put_contents("$tmp/state.json", json_encode(['hourly' => ['last_run' => $at(12, 0) + 400 * 86400]]));
@@ -416,6 +421,16 @@ function testSecondTimePlans(): void
     $day = array_map(fn (int $i): array => $snap($now - $i * 3600), range(0, 23));
     same('second time, max_days: one day kept, the clock two years ahead — the newer half stays', [true, 'zfs:tank/a@' . snapPlanName('hourly', $now - 23 * 3600)],
         [count($d = snapPlanDoomed($short, ['zfs:tank/a'], [$snap($far), ...$day], $far, ['uso-backup-'])) < 13, end($d)]);
+    // only the longest gap is cut: a disk awake once a week, three snapshots each time (N2)
+    $weekly = array_merge(...array_map(fn (int $w): array => array_map(fn (int $h): array => $snap($now - $w * 7 * 86400 - $h * 3600), range(0, 2)), range(0, 11)));
+    $left = array_diff(array_column($weekly, 'id'), snapPlanDoomed(['keep' => 1000] + $aged, ['zfs:tank/a'], $weekly, $now, ['uso-backup-']));
+    same('second time, max_days: an hourly plan on a disk awake once a week — 30 days stay about 30 days (one gap cut), not months', 18, count($left));
+    // a monthly plan with only one time in the next 40 days: the jump is cut too (N4)
+    $first = fn (int $back): int => (int) mktime(3, 0, 0, 12 - $back, 1, 2026);
+    $months = array_map(fn (int $i): array => $snap($first($i)), range(0, 5));
+    $ahead2 = (int) mktime(3, 0, 5, 12, 2, 2028);
+    same('second time, max_days: a monthly plan, the clock two years ahead — the newest of the series stay', [],
+        array_intersect(array_column(array_slice($months, 0, 2), 'id'), snapPlanDoomed(['cron' => '0 3 1 * *', 'keep' => 12, 'max_days' => 90] + $plan, ['zfs:tank/a'], [$snap($ahead2), ...$months], $ahead2, ['uso-backup-'])));
     $plain = array_map(fn (int $i): array => $snap($now - $i * 86400), range(0, 40));
     same('second time, max_days: a clock that is right — older than 30 days goes, as before', 10, count(snapPlanDoomed(['cron' => '0 12 * * *', 'keep' => 99, 'max_days' => 30] + $plan, ['zfs:tank/a'], $plain, $now, ['uso-backup-'])));
     same('second time, plan: … nothing of the future ones deleted either', [], snapPlanDoomed($plan, ['zfs:tank/a'], [...$ahead, $snap($now)], $now, ['uso-backup-']));

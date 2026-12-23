@@ -130,7 +130,7 @@ for kind in emby direct repack; do
     # Emby names no person for a playback reported with an API key: everyone counts then (only for the look, no run goes)
     [[ $kind == emby ]] && his_setup '[]'
     playback "$kind" 1
-    stop_all; sleep 1; look                # the playback is over: the title is gone from the session
+    stop_all; sleep 1; look; look          # the playback is over: the title is gone from the session at two looks in a row
     film_back
     playback "$kind" 2 || { stop_all; film_back; [[ $kind == emby ]] && his_setup "$FEW"; continue; }
     if [[ $kind == repack ]]; then
@@ -140,7 +140,7 @@ for kind in emby direct repack; do
             && h_cell run-keeps-converted 1 "the joint run while Plex converts it: the film stays on the pool and on his list" \
             || h_cell run-keeps-converted 0 "the joint run took the film back while Plex converts it (on the array: $([[ -e $DISK/$REL ]] && echo yes || echo no))"
     fi
-    stop_all; sleep 1; look
+    stop_all; sleep 1; look; look
     film_back
     [[ $kind == emby ]] && his_setup "$FEW"
 done

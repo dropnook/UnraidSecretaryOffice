@@ -190,6 +190,8 @@ function snapPlanPattern(string $id): string
  *  follows a zone change at runtime, the autumn hour comes twice — 14 h covers any zone move; the older series T03 is
  *  about lies days back */
 const SNAP_PLAN_BORN_SLACK = 14 * 3600;
+/** 2026-12-01 UTC, the month this rule came: a clock before it is wrong by itself (snapPlansBornKeep()) */
+const SNAP_CLOCK_FLOOR = 1796083200;
 
 /**
  * A snapshot is the plan's: its name, and not older than the plan (`born`, set on new plans since T03; less
@@ -305,9 +307,10 @@ function snapPlanRan(string $cron, int $ran, int $now): int
 /**
  * How much of the time between a series' snapshots does NOT count as their age (`max_days`): per snapshot, newest first, the
  * seconds summed up. A gap longer than the schedule makes it is the server's: it was off, or its clock jumped — at the first
- * run after a clock that went ahead by years every earlier snapshot would be «too old» at once (review of 2.0.3, M4). Of such
- * a gap at most $most counts: a day (or two of the schedule's own gaps), for short `max_days` half of it. So a jump never takes
- * the whole series; what lies before it goes later, by its age from there on or by `keep`.
+ * run after a clock that went ahead by years every earlier snapshot would be «too old» at once (review of 2.0.3, M4). Of the
+ * LONGEST such gap (of equal ones the newest) at most $most counts: a day (or two of the schedule's own gaps), for short
+ * `max_days` half of it. So a jump never takes the whole series; what lies before it goes later, by its age from there on or by
+ * `keep`. Every other gap counts in full: a disk awake once a week keeps nothing for months (N2).
  *
  * @param list<int> $times  newest first
  * @param int       $now    the run's time: the gap before the newest counts the same way
@@ -316,15 +319,15 @@ function snapPlanRan(string $cron, int $ran, int $now): int
 function snapPlanGaps(array $times, int $now, string $cron, int $maxDays): array
 {
     $most = snapPlanGapMost($cron, $maxDays, $now);
-    $out = [];
-    $sum = 0;
+    $long = $at = 0;
     $prev = $now;
-    foreach ($times as $t) {
-        $sum += max(0, $prev - $t - $most);
-        $out[] = $sum;
+    foreach ($times as $i => $t) {
+        if ($prev - $t > $long) {
+            [$long, $at] = [$prev - $t, $i];
+        }
         $prev = $t;
     }
-    return $out;
+    return array_map(fn (int $i): int => $i >= $at ? max(0, $long - $most) : 0, array_keys($times));
 }
 
 /** The longest gap between two snapshots that counts as age (snapPlanGaps()): never less than the schedule's own longest one */
@@ -342,7 +345,8 @@ function snapPlanGapMost(string $cron, int $maxDays, int $now): int
                 $prev = $t;
             }
         }
-        $known = ["$cron|$day" => $gap ?: 400 * 86400] + array_slice($known, 0, 50, true);       // rarer than that: nothing is said by a gap
+        $gap = $gap ?: ($prev !== null ? 31 : 400) * 86400;          // one time in 40 days: monthly (N4); none: rarer, a gap says nothing
+        $known = ["$cron|$day" => $gap] + array_slice($known, 0, 50, true);
     }
     $own = $known["$cron|$day"];
     return max($own + 3601, min(max(2 * $own + 3600, 86400), $maxDays * 43200));
@@ -614,10 +618,14 @@ function snapPlansRunDue(?bool $hired = null, ?int $now = null, ?callable $run =
 /**
  * A plan made while the server's clock was ahead was «born» in the future: nothing it takes since would count as its own
  * (snapPlanOwns()), so nothing of it would ever go. Its birth is put to now, the first true time known — not taken away: what
- * another plan of that name left on a sleeping pool still never counts as its own (T03).
+ * another plan of that name left on a sleeping pool still never counts as its own (T03). Never by a clock that is behind itself (an
+ * empty battery: before SNAP_CLOCK_FLOOR): every true birth would lie in its future (N3).
  */
 function snapPlansBornKeep(int $now): void
 {
+    if ($now < SNAP_CLOCK_FLOOR) {
+        return;
+    }
     $plans = snapPlans();
     $changed = [];
     foreach ($plans as $i => $p) {
