@@ -541,6 +541,17 @@ function houseGuiUrl(): ?string
     return ($ssl ? 'https://' : 'http://') . $ip . ($port !== $default ? ":$port" : '');
 }
 
+/**
+ * A remembered time (wall clock) that may hold something back — «ran at», «red since»: 0 when it lies in the future by more
+ * than $slack s. The clock was ahead then (a start before NTP set it) and has been set right; taken at its word, the thing
+ * would rest until the clock gets there again (2.0.3: a snapshot plan for years, without a word). $slack: a small step is
+ * no reason to do a thing twice, it heals by itself.
+ */
+function clockPast(int $t, int $now, int $slack = 600): int
+{
+    return $t > $now + $slack ? 0 : $t;
+}
+
 // ===================================================================== Unraid's shares changed
 
 const OFFICE_SHARES_CFG_DIR = '/boot/config/shares';     // a share's cfg each (a cfg alone is no share — shares.ini says which exist)
@@ -825,6 +836,9 @@ const OFFICE_NOTIFY_CFG  = '/boot/config/plugins/dynamix/dynamix.cfg';     // Se
 // the language the office was last used in (written by the page, src/desks.php) — and its copy in RAM for the night shift
 define('OFFICE_LANG_FILE', OFFICE_PRIVATE . '/lang.json');
 const OFFICE_NOTIFY_LANG_RAM = RUN_DIR . '/notify.lang';
+
+/** How often a notification is tried that Unraid didn't take (its script failed or hung): after that it counts as told */
+const OFFICE_NOTIFY_TRIES = 3;
 
 /**
  * Sends one notification. $level normal|warning|alert; $message the long

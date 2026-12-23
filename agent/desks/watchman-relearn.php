@@ -83,7 +83,7 @@ function watchmanRelearnParts(string $cat): array
         'share'     => ['shares'],
         'sched'     => ['sched'],
         'snap'      => ['snaps.series'],
-        'host'      => ['host.listen', 'host.procs'],
+        'host'      => ['host.listen', 'host.listen_by', 'host.procs'],
         'door'      => ['host.doors', 'host.api'],
         'partner'   => ['partner'],
         'router'    => ['net.admins', 'net.vpn', 'net.fail_ips'],
@@ -383,7 +383,7 @@ function watchmanRelearnApply(array &$b, array &$st, array $seen, array $events,
         $host = null;
         watchmanHostCompare($host, $seen['host'] ?? null, null, (array) ($seen['flash']['users'] ?? []), $none, $now);
         if (is_array($host)) {
-            $parts = array_merge(isset($pending['flash']) ? ['users'] : [], isset($pending['host']) ? ['listen', 'procs'] : [],
+            $parts = array_merge(isset($pending['flash']) ? ['users'] : [], isset($pending['host']) ? ['listen', 'listen_by', 'procs'] : [],
                 isset($pending['door']) ? ['doors', 'api'] : []);
             foreach ($parts as $k) {
                 if (array_key_exists($k, $host)) {

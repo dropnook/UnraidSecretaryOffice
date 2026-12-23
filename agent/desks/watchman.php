@@ -134,6 +134,7 @@ require_once __DIR__ . '/watchman-hw.php';           // the hardware (1.96): mac
 require_once __DIR__ . '/watchman-boot.php';         // what runs at the start (1.96): plugin files on the flash, stop, modprobe.d, the start line, ld.so.preload
 require_once __DIR__ . '/watchman-rules.php';        // the user's exceptions and areas switched off (1.96, data/watchman/rules.json)
 require_once __DIR__ . '/watchman-journal.php';      // his history (1.96): what he notes himself, by month (data/watchman/journal/)
+require_once __DIR__ . '/watchman-services.php';     // Unraid's own services by name (2.0.3): NFS, SMB, SSH, Telnet, FTP, the web UI, the VMs' network
 require_once __DIR__ . '/watchman-relearn.php';      // «Re-learn this area…», «Re-learn everything…» (1.96 step 17), «Bring back…»
 
 const WATCH_EVERY        = 300;              // a round every 5 minutes
@@ -141,6 +142,14 @@ const WATCH_LOOK         = 20;               // the tick looks whether one is du
 const WATCH_MAX_RUN      = 240;              // a round that takes longer is stopped
 const WATCH_FAIL_BURST   = 5;                // failed logins from one address …
 const WATCH_FAIL_WINDOW  = 600;              // … within 10 minutes: a burst
+// an address known for failing («I know, thanks», or a burst before he came) is counted, not told — until a day brings clearly
+// more than its usual day (2.0.3; before, for ever): over this many times as many. The factor is the data flow's
+// (WATCH_FLOW_FACTOR), a usual day at least one burst (five): never under twenty. What is usual (`rate`, a day's failures): those
+// of the day that begins with its first failure after your answer, measured then — a computer with an old password trying day and
+// night stays quiet, a sudden multiple from the same (DHCP) address doesn't. No burst for WATCH_FORGET: forgotten, once that held for a day of rounds
+const WATCH_FAIL_MORE    = 4;
+const WATCH_FAIL_DAY     = 86400;
+const WATCH_FAIL_IDLE    = 10;               // … rounds at least in that day (a clock far ahead for a round or two forgets nothing)
 const WATCH_NOTIFY_QUIET = 3600;             // per kind at most one notification an hour
 // a serious incident: the same kind from the same source is louder for as long as it is on his list (2026-11-20, the owner:
 // no end — until «Not serious after all…»). `until` is still written for an office of 1.94 or older, which reads the list
@@ -351,6 +360,7 @@ const WATCH_ATTACK = [
 const WATCH_POSTURE = [
     'flash'           => 'advice',
     'public'          => 'advice',
+    'nfs_any'         => 'advice',     // a share ⟦Private⟧ over NFS whose rule lets every address in (2.0.3)
     'telnet'          => 'advice',
     'upnp'            => 'advice',
     'ftp'             => 'advice',
@@ -589,7 +599,8 @@ function watchmanPaths(): array
         // the server's own router and DNS (watchnetGateway()): RAM, the night shift too
         'route'         => '/proc/net/route',
         'resolv'        => '/etc/resolv.conf',
-    ] + watchmanBootPaths();        // what runs at the start (watchman-boot.php)
+    ] + watchmanBootPaths()         // what runs at the start (watchman-boot.php)
+      + watchmanSvcPaths();         // Unraid's services by name (watchman-services.php)
 }
 
 function watchmanDir(): string
@@ -1097,7 +1108,9 @@ function watchmanMirror(array $d, string $boot, int $now, bool $flash): array
         $mb['ips'] = array_map(fn ($k) => ['first' => 0, 'last' => 0, 'users' => (array) ($k['users'] ?? []), 'services' => (array) ($k['services'] ?? [])], $mb['ips']);
     }
     if (is_array($mb['fail_ips'])) {
-        $mb['fail_ips'] = array_map(fn () => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0], $mb['fail_ips']);
+        // with its usual day (2.0.3: far more is told, watchmanFailMore()) — still being measured: the day begins anew there
+        $mb['fail_ips'] = array_map(fn ($k) => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0] 
+            + array_intersect_key((array) $k, ['rate' => 1, 'pace' => 1]) + (isset($k['from']) ? ['from' => 0] : []), $mb['fail_ips']);
     }
     if (is_array($mb['plugins'])) {
         $mb['plugins'] = array_map(fn ($p) => array_diff_key((array) $p, ['seen' => 1]), $mb['plugins']);
@@ -1222,6 +1235,9 @@ function watchmanNightBegin(array $paths, string $night, int $now, string $ram =
             if (is_array($b['host'][$k] ?? null)) {
                 $b['host'][$k] = array_map(fn () => $now, $b['host'][$k]);
             }
+        }
+        if (is_array($b['fail_ips'] ?? null)) {
+            $b['fail_ips'] = array_map(fn ($k) => ['last' => $now] + (array) $k, $b['fail_ips']);       // its times weren't in the mirror
         }
     }
     $book = [];
@@ -1732,6 +1748,10 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             // a part missing from his baseline (a file by hand, an older one): what he sees now is normal there
             $b['ips'] = (array) ($b['ips'] ?? []);
             $b['fail_ips'] = (array) ($b['fail_ips'] ?? []);
+            watchmanFailUsual($b['fail_ips'], (int) ($b['time'] ?? 0), $now);
+            if (is_array($b['net']['fail_ips'] ?? null)) {
+                watchmanFailUsual($b['net']['fail_ips'], (int) ($b['time'] ?? 0), $now);
+            }
             $b['plugins'] = is_array($b['plugins'] ?? null) ? $b['plugins'] : array_map(fn ($p) => $p + ['seen' => $now], $seen['plugins']);
             $b['flash'] = is_array($b['flash'] ?? null) ? $b['flash'] + ['go' => null, 'extra' => [], 'users' => [], 'pw' => [], 'keys' => []] : $seen['flash'];
             $b['containers'] = is_array($b['containers'] ?? null) ? $b['containers'] : null;
@@ -1910,7 +1930,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             // the user's exceptions and areas switched off (watchman-rules.php): after the incidents, before anything is told
             watchmanRulesApply($book, $before, $b, $observed, watchmanRules(watchmanRulesRaw($dir)), array_column($incidents, 'at', 'id'), $st, $now);
         }
-        watchmanTidy($b, $st, $now, $set['login']['window']);
+        watchmanKnownForget($dir, watchmanTidy($b, $st, $now, $set['login']['window']));
         $book = watchmanPrune($book, $now);
         if (!$fresh) {
             // the areas switched off tell nothing — also an entry open from before they went off (concept 12.1, gap 5)
@@ -2028,9 +2048,21 @@ function watchmanCountWords(array $c, string $lang): array
             'plugins' => $w('plugins', 'plugins'), 'shares' => $w('shares', 'shares'), 'open' => (int) ($c['open'] ?? 0)];
 }
 
-/** Keeps his memory small: old failure trackers, too many addresses, what is gone for long */
-function watchmanTidy(array &$b, array &$st, int $now, int $window = WATCH_FAIL_WINDOW): void
+/**
+ * Keeps his memory small: old failure trackers, too many addresses, what is gone for long. Returns the addresses he no
+ * longer knows for failing (30 days without a burst) by the kind of their entry — your answers about them go too
+ *
+ * @return array<string, list<string>>
+ */
+function watchmanTidy(array &$b, array &$st, int $now, int $window = WATCH_FAIL_WINDOW): array
 {
+    $gone = [];
+    if (is_array($b['fail_ips'] ?? null)) {
+        $gone['login_failures'] = watchmanFailForget($b['fail_ips'], $now);
+    }
+    if (is_array($b['net']['fail_ips'] ?? null)) {
+        $gone['net_router_login_failures'] = watchmanFailForget($b['net']['fail_ips'], $now);
+    }
     $fails = (array) ($st['fails'] ?? []);
     foreach ($fails as $ip => $tr) {
         if (!is_array($tr) || !$tr['t'] || max($tr['t']) < $now - max($window, WATCH_FAIL_WINDOW)) {
@@ -2050,6 +2082,104 @@ function watchmanTidy(array &$b, array &$st, int $now, int $window = WATCH_FAIL_
         uasort($b['fail_ips'], fn ($x, $y) => ($y['last'] ?? 0) <=> ($x['last'] ?? 0));
         $b['fail_ips'] = array_slice($b['fail_ips'], 0, WATCH_IPS_MAX, true);
     }
+    return array_filter($gone);
+}
+
+/**
+ * The addresses known for failing that have been quiet for WATCH_FORGET go: whoever has the address by then is told anew.
+ * Only once that has held over a day and WATCH_FAIL_IDLE rounds (`idle`: since when, how many) — one round with the clock far
+ * ahead would else forget them all. A last time in the future stays as it is, never set back: the clock is mostly behind now (a
+ * start before NTP set it), and set right it would look like years of quiet.
+ *
+ * @return list<string>  those that went
+ */
+function watchmanFailForget(array &$list, int $now): array
+{
+    $gone = [];
+    foreach ($list as $ip => $k) {
+        $last = clockPast((int) ($k['last'] ?? 0), $now);
+        if ($last === 0 || $now - $last <= WATCH_FORGET) {
+            unset($list[$ip]['idle']);
+            continue;
+        }
+        $idle = is_array($k['idle'] ?? null) && clockPast((int) ($k['idle']['t'] ?? 0), $now) > 0 ? $k['idle'] : ['t' => $now, 'n' => 0];
+        $idle['n'] = (int) ($idle['n'] ?? 0) + 1;
+        $list[$ip]['idle'] = $idle;
+        if ($now - (int) $idle['t'] >= WATCH_FAIL_DAY && $idle['n'] >= WATCH_FAIL_IDLE) {
+            unset($list[$ip]);
+            $gone[] = (string) $ip;
+        }
+    }
+    return $gone;
+}
+
+/**
+ * «I know, thanks» on an entry of failed logins: the address's line. The day that begins with its next failure is measured
+ * (`from`, 0: not begun); what the entry had a day is the least of it (`rate`). `pace`: how fast the entry's failures came, for a
+ * whole day (over at least WATCH_FAIL_WINDOW) — far more than that is told on the measured day too.
+ */
+function watchmanFailAnswer(array $e, int $now): array
+{
+    $span = max(0, (int) $e['last'] - (int) $e['time']);
+    $n = (int) $e['count'];
+    return ['since' => $now, 'last' => (int) $e['last'], 'n' => $n, 'quiet' => 0, 'rate' => (int) ceil($n / max(1, (int) ceil($span / WATCH_FAIL_DAY))),
+            'pace' => (int) ceil($n * WATCH_FAIL_DAY / max($span, WATCH_FAIL_WINDOW)), 'from' => 0];
+}
+
+/**
+ * Lines without a usual day (from 2.0.2, or learned from the log: `learned`, or older than the take-over at $took): known for a
+ * day or more, what was counted since, a day — learned ones with the log's; one you answered in 2.0.2 at least the number you saw
+ * then (over how many days isn't known). All of them get a measured day too: a computer that isn't always on has more on a day it
+ * is than on average. Its bound (`pace`) is what came since, at least a burst going on. A line without its time (a mirror of 2.0.2
+ * from the flash): left, only counted.
+ */
+function watchmanFailUsual(array &$list, int $took, int $now): void
+{
+    foreach ($list as $ip => $k) {
+        $since = is_array($k) ? clockPast((int) ($k['since'] ?? 0), $now) : 0;
+        if ($since <= 0 || isset($k['rate']) || isset($k['from'])) {
+            continue;
+        }
+        [$n, $quiet] = [(int) ($k['n'] ?? 0), (int) ($k['quiet'] ?? 0)];
+        $days = max(1, ($now - $since) / WATCH_FAIL_DAY);
+        $learned = !empty($k['learned']) || $since < $took;
+        $list[$ip]['rate'] = $learned ? (int) ceil(($n + $quiet) / $days) : max($n, (int) ceil($quiet / $days));
+        $list[$ip]['pace'] = (int) ceil(WATCH_FAIL_DAY * max(($n + $quiet) / max($now - $since, WATCH_FAIL_WINDOW), WATCH_FAIL_BURST / WATCH_FAIL_WINDOW));
+        $list[$ip]['from'] = 0;
+    }
+}
+
+/**
+ * $add more failures at $t from an address known for failing ($k: its line): 0 — counted, within what is usual for it; else how
+ * many it has made since its day began: clearly more (WATCH_FAIL_MORE times `rate`; on the measured day times `pace` — such a day
+ * is told and never kept as usual: the line goes, `rate` says what it was held against).
+ */
+function watchmanFailMore(array &$k, int $add, int $t): int
+{
+    $day = is_array($k['day'] ?? null) ? $k['day'] : [];
+    if (isset($k['from'])) {
+        $from = clockPast((int) $k['from'], $t);
+        if ($from === 0 || $t - $from < WATCH_FAIL_DAY) {
+            $k['from'] = $from ?: $t;           // the first failure since the answer begins the day
+            $k['day'] = ['t' => $k['from'], 'n' => ($from === 0 ? 0 : (int) ($day['n'] ?? 0)) + $add];
+            $pace = max((int) ($k['pace'] ?? $k['rate'] ?? 0), WATCH_FAIL_BURST);
+            if ($k['day']['n'] <= WATCH_FAIL_MORE * $pace) {
+                return 0;
+            }
+            $k['rate'] = $pace;
+            return $k['day']['n'];
+        }
+        $k['rate'] = max((int) ($k['rate'] ?? 0), (int) ($day['n'] ?? 0));
+        $day = [];
+        unset($k['from'], $k['pace']);
+    }
+    $from = clockPast((int) ($day['t'] ?? 0), $t);
+    if ($from === 0 || $t - $from >= WATCH_FAIL_DAY) {
+        $day = ['t' => $t, 'n' => 0];
+    }
+    $day['n'] = (int) $day['n'] + $add;
+    $k['day'] = $day;
+    return isset($k['rate']) && $day['n'] > WATCH_FAIL_MORE * max((int) $k['rate'], WATCH_FAIL_BURST) ? $day['n'] : 0;
 }
 
 // ===================================================================== the watch book
@@ -2058,6 +2188,17 @@ function watchmanEntry(string $kind, string $key, int $time, array $p, int $coun
 {
     return ['id' => 'w' . bin2hex(random_bytes(5)), 'kind' => $kind, 'key' => $key, 'time' => $time, 'last' => $time,
             'count' => $count, 'p' => $p, 'noted' => null, 'by' => null, 'told' => null];
+}
+
+/** Is an entry with this key open? */
+function watchmanOpenKey(array $book, string $key): bool
+{
+    foreach ($book as $e) {
+        if (($e['key'] ?? '') === $key && watchmanOpen($e)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** Not noted yet (the "took over" lines never are open) */
@@ -2407,7 +2548,9 @@ function watchmanFailStep(array &$fails, array $ev, int $burst = WATCH_FAIL_BURS
 /**
  * The login events of a round. $learn (taking over): every address is
  * normal, so is one that had a burst. Otherwise: a login from an address he
- * doesn't know, a burst from one that isn't known for failing.
+ * doesn't know, a burst from one that isn't known for failing — or far more
+ * from one that is (watchmanFailMore(): `known_n`, how many a day are usual; it
+ * is no longer known then, until you answer again).
  * @return list<string>  the kinds of new entries
  */
 function watchmanLogins(array &$b, array &$book, array &$st, array $events, bool $learn, array $doors = [], int $burst = WATCH_FAIL_BURST,
@@ -2463,21 +2606,30 @@ function watchmanLogins(array &$b, array &$book, array &$st, array $events, bool
         if (!$add) {
             continue;
         }
-        if ($learn || isset($b['fail_ips'][$ip])) {
+        $more = [];
+        if ($learn || (isset($b['fail_ips'][$ip]) && !watchmanOpenKey($book, "login_failures:$ip"))) {
             $k = $b['fail_ips'][$ip] ?? ['since' => $time, 'last' => $time, 'n' => 0, 'quiet' => 0];
             $k['last'] = max((int) $k['last'], $time);
             if ($learn) {
                 $k['n'] += $add;
+                $k['learned'] = true;       // its number is the log's, over the days since `since` (watchmanFailUsual())
             } else {
                 $k['quiet'] = (int) ($k['quiet'] ?? 0) + $add;      // known for failing: counted, not reported
+                $day = watchmanFailMore($k, $add, $time);
+                if ($day > 0) {
+                    [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['rate']]];
+                }
             }
             $b['fail_ips'][$ip] = $k;
-            continue;
+            if (!$more) {
+                continue;
+            }
+            unset($b['fail_ips'][$ip]);
         }
         $tr = $st['fails'][$ip];
         $p = $was ? ['ip' => $ip, 'users' => array_values(array_filter([$ev['user']])), 'services' => [$ev['service']], 'unknown' => $ev['user'] === null ? 1 : 0]
                   : ['ip' => $ip, 'users' => $tr['users'], 'services' => $tr['services'], 'unknown' => (int) $tr['unknown']];
-        $added[] = watchmanBump($book, 'login_failures', "login_failures:$ip", $time, $add, $p);
+        $added[] = watchmanBump($book, 'login_failures', "login_failures:$ip", $time, $add, $p + $more);
     }
     return array_values(array_filter($added));
 }
@@ -3650,8 +3802,10 @@ function watchmanFlashCompare(array &$known, array $seen, array &$book, int $now
 /**
  * How open every share is to guests, as Unraid applies it (emhttp's sec.ini
  * and sec_nfs.ini, RAM): 0 not, 1 they read (secure), 2 they read and write
- * (public) — only when exported and SMB/NFS is switched on. Null when emhttp
- * has no list (it always has one while it runs).
+ * (public) — only when exported and SMB/NFS is switched on. ⟦Private⟧ over NFS
+ * goes by its rule: one for every address (`*`) lets every guest in, reading or
+ * also writing (`nfs_rule`, watchmanNfsRule(); up to 2.0.2 it counted as closed).
+ * Null when emhttp has no list (it always has one while it runs).
  */
 function watchmanShares(array $paths): ?array
 {
@@ -3673,14 +3827,35 @@ function watchmanShares(array $paths): ?array
             continue;
         }
         $n = is_array($nfs[$name] ?? null) ? $nfs[$name] : [];
+        $exported = $nfsOn && ($n['export'] ?? '-') === 'e';
+        $rule = $exported && ($n['security'] ?? '') === 'private' ? watchmanNfsRule((string) ($n['hostList'] ?? '')) : 0;
         $out[$name] = ['smb' => $smbOn && str_starts_with((string) ($s['export'] ?? '-'), 'e') ? $level($s) : 0,
-                       'nfs' => $nfsOn && ($n['export'] ?? '-') === 'e' ? $level($n) : 0];
+                       'nfs' => $exported ? max($level($n), $rule) : 0, 'nfs_rule' => $rule];
     }
     ksort($out);
     return $out;
 }
 
-/** Shares against what is normal: more open to guests than before is an entry; less open is the new normal */
+/**
+ * A ⟦Private⟧ share's NFS rule (sec_nfs.ini `hostList`: «192.168.1.0/24(rw,sec=sys) *(ro)», the page's own example is a `*`):
+ * what every address gets — 0 nothing, 1 reading, 2 also writing. Without options exports(5) means reading.
+ */
+function watchmanNfsRule(string $hosts): int
+{
+    $level = 0;
+    foreach (preg_split('/\s+/', trim($hosts)) ?: [] as $rule) {
+        if (preg_match('#^(?:\*|0\.0\.0\.0/0(?:\.0\.0\.0)?|::/0)(?:\((.*)\))?$#D', $rule, $m)) {
+            $level = max($level, in_array('rw', array_map('trim', explode(',', $m[1] ?? '')), true) ? 2 : 1);
+        }
+    }
+    return $level;
+}
+
+/**
+ * Shares against what is normal: more open to guests than before is an entry; less open is the new normal. What an NFS rule
+ * opens is kept apart (`nfs_rule`): a baseline without it (of before 2.0.3) learns it as it is, and an older version, which
+ * takes such a share for closed, doesn't lose it.
+ */
 function watchmanSharesCompare(?array &$known, ?array $seen, array &$book, int $now, bool $secureOk = false): array
 {
     if ($seen === null) {
@@ -3693,8 +3868,12 @@ function watchmanSharesCompare(?array &$known, ?array $seen, array &$book, int $
     $added = [];
     foreach ($seen as $share => $s) {
         $k = $known[$share] ?? null;
+        $rule = (int) ($s['nfs_rule'] ?? 0);
+        if ($k !== null && !array_key_exists('nfs_rule', $k)) {
+            $known[$share]['nfs_rule'] = $k['nfs_rule'] = $rule;
+        }
         foreach (['smb', 'nfs'] as $proto) {
-            $was = (int) ($k[$proto] ?? 0);
+            $was = max((int) ($k[$proto] ?? 0), $proto === 'nfs' ? (int) ($k['nfs_rule'] ?? 0) : 0);
             $is = (int) $s[$proto];
             if ($is > $was && $is === 1 && $secureOk && (string) $share !== 'flash') {
                 // his setting (1.96): guests may read (⟦Secure⟧) — normal; only ⟦Public⟧ told (the flash: always)
@@ -3702,9 +3881,13 @@ function watchmanSharesCompare(?array &$known, ?array $seen, array &$book, int $
                 $known[$share][$proto] = 1;
             } elseif ($is > $was) {
                 $added[] = watchmanSet($book, 'share_public', "share_public:$share:$proto", $now,
-                    ['share' => (string) $share, 'proto' => $proto, 'level' => $is === 2 ? 'public' : 'secure']);
+                    ['share' => (string) $share, 'proto' => $proto, 'level' => $is === 2 ? 'public' : 'secure'] + ($proto === 'nfs' && $rule === $is ? ['rule' => true] : []));
+                continue;
             } elseif ($k !== null && $is < $was) {
                 $known[$share][$proto] = $is;
+            }
+            if ($proto === 'nfs' && isset($known[$share])) {
+                $known[$share]['nfs_rule'] = $rule;
             }
         }
         if ($k !== null) {
@@ -3726,6 +3909,7 @@ function watchmanSharesCompare(?array &$known, ?array $seen, array &$book, int $
 /*
  * What a security operations centre watches on a Linux server beyond logins and schedules — only what says
  * something on Unraid and costs little each round (RAM and /proc, no disk woken, nothing switched on):
+ * (Unraid's own services among the programs that listen are told by name: watchman-services.php)
  * logs emptied or replaced outside their rotation (T1070.002), accounts that exist only in RAM or got a
  * login (T1136.001), a program that newly listens on a network port (T1133), programs running from a scratch
  * folder or from memory (T1105). Like everything else: what is there at his first round is normal; later a
@@ -3751,11 +3935,13 @@ function watchmanHost(array $paths, ?array $containers, ?array $prev = null): ?a
     }
     $boot = isset($paths['boot_id']) ? trim((string) @file_get_contents($paths['boot_id'], false, null, 0, 64)) : '';
     $api = watchmanApiKeys($paths, is_array($prev['api_files'] ?? null) ? $prev['api_files'] : []);
+    $listen = watchmanHostListen($paths);
     return [
         'boot'   => $boot !== '' ? $boot : null,
         'logs'   => isset($paths['logs']) ? watchmanHostLogs((array) $paths['logs'], $paths['logrotate'] ?? null) : null,
         'users'  => watchmanHostUsers($paths),
-        'listen' => watchmanHostListen($paths),
+        'listen' => $listen['listen'] ?? null,
+        'svc'    => $listen['svc'] ?? null,         // Unraid's services among them (watchman-services.php)
         'procs'  => watchmanHostProcs((string) $paths['proc'], $containers),
         'doors'  => watchmanHostDoors($paths),
         'api'    => $api['keys'] ?? null,
@@ -3769,7 +3955,7 @@ function watchmanHostObserved(?array $seen, ?array $old): ?array
     if ($seen === null) {
         return $old;
     }
-    foreach (['logs', 'users', 'listen', 'procs', 'doors', 'api', 'api_files'] as $k) {
+    foreach (['logs', 'users', 'listen', 'svc', 'procs', 'doors', 'api', 'api_files'] as $k) {
         if (($seen[$k] ?? null) === null && is_array($old[$k] ?? null) && ($k !== 'logs' || ($old['boot'] ?? null) === $seen['boot'])) {
             $seen[$k] = $old[$k];
         }
@@ -3847,7 +4033,12 @@ function watchmanHostUsers(array $paths): ?array
     return $out;
 }
 
-/** The TCP ports programs of the server listen on (ss, the host's network) — not loopback, not Docker's or the VMs' */
+/**
+ * The TCP ports programs of the server listen on (ss, the host's network) — not loopback, not Docker's or the VMs'; Unraid's own
+ * services by name (`svc`, watchmanSvcLook()) where he may look at its settings
+ *
+ * @return array{listen: array<string, array>, svc: ?array<string, array>}|null
+ */
 function watchmanHostListen(array $paths): ?array
 {
     if (!isset($paths['ss']) || ($paths['ss'] === 'ss' && bin('ss') === null)) {
@@ -3858,7 +4049,8 @@ function watchmanHostListen(array $paths): ?array
         return null;
     }
     $low = (int) (preg_split('/\s+/', trim((string) @file_get_contents($paths['port_range'] ?? '', false, null, 0, 64)))[0] ?? 0);
-    return watchmanListenParse($out, $low > 1024 ? $low : 32768);
+    $rows = watchmanListenRows($out, $low > 1024 ? $low : 32768);
+    return isset($paths['svc_share_cfg']) ? watchmanSvcLook($rows, $paths) : ['listen' => watchmanListenItems($rows), 'svc' => null];
 }
 
 /**
@@ -3870,6 +4062,17 @@ function watchmanHostListen(array $paths): ?array
  * @return array<string, array{prog: string, port: ?int, addr: list<string>}>
  */
 function watchmanListenParse(string $text, int $low): array
+{
+    return watchmanListenItems(watchmanListenRows($text, $low));
+}
+
+/**
+ * The same, row by row: program, port, whether it is from the dynamic range, the address («*» for all), the processes holding it
+ * (none: the kernel's own)
+ *
+ * @return list<array{prog: string, port: int, dynamic: bool, addr: string, pids: list<int>}>
+ */
+function watchmanListenRows(string $text, int $low): array
 {
     $out = [];
     foreach (explode("\n", $text) as $line) {
@@ -3886,17 +4089,40 @@ function watchmanListenParse(string $text, int $low): array
             continue;
         }
         $port = (int) $m[2];
-        $dynamic = $port >= $low;
-        $key = $dynamic ? "$prog:*" : "tcp:$port";
+        $out[] = ['prog' => $prog, 'port' => $port, 'dynamic' => $port >= $low, 'addr' => in_array($addr, ['*', '0.0.0.0', '::'], true) ? '*' : $addr,
+                  'pids' => preg_match_all('/,pid=(\d{1,10}),/', $line, $q) ? array_values(array_unique(array_map('intval', $q[1]))) : []];
+    }
+    return $out;
+}
+
+/** What a row is known by: its port, or — a port picked anew at every start — its program */
+function watchmanListenKey(array $row): string
+{
+    return $row['dynamic'] ? "{$row['prog']}:*" : "tcp:{$row['port']}";
+}
+
+/** Rows by their key (watchmanListenParse()); `is` of a row (watchmanSvcLook()): which service it looks like, the least sure wins */
+function watchmanListenItems(array $rows): array
+{
+    $out = [];
+    $rank = ['left' => 0, 'maybe' => 1, 'no' => 2];
+    foreach ($rows as $r) {
+        $key = watchmanListenKey($r);
+        [$like, $sure] = $r['is'] ?? [null, null];
         if (!isset($out[$key])) {
             if (count($out) >= WATCH_HOST_MAX) {
                 break;
             }
-            $out[$key] = ['prog' => $prog, 'port' => $dynamic ? null : $port, 'addr' => []];
+            $out[$key] = ['prog' => $r['prog'], 'port' => $r['dynamic'] ? null : $r['port'], 'addr' => []] + ($like !== null ? ['like' => $like, 'sure' => $sure] : []);
+        } elseif (isset($out[$key]['like'])) {
+            if ($like === null) {
+                unset($out[$key]['like'], $out[$key]['sure']);
+            } elseif ($rank[$sure] > $rank[$out[$key]['sure']]) {
+                [$out[$key]['like'], $out[$key]['sure']] = [$like, $sure];
+            }
         }
-        $where = in_array($addr, ['*', '0.0.0.0', '::'], true) ? '*' : $addr;
-        if (!in_array($where, $out[$key]['addr'], true) && count($out[$key]['addr']) < WATCH_LIST_MAX) {
-            $out[$key]['addr'][] = $where;
+        if (!in_array($r['addr'], $out[$key]['addr'], true) && count($out[$key]['addr']) < WATCH_LIST_MAX) {
+            $out[$key]['addr'][] = $r['addr'];
         }
     }
     ksort($out);
@@ -3974,10 +4200,11 @@ function watchmanOddPath(string $path): string
  * The ways into the server from outside that Unraid's settings open — read from the flash only (ident.cfg, Unraid
  * Connect's connect.json and oidc.json, the WireGuard tunnels): SSH and its port, UPnP (the server opens ports on
  * the router by itself), Connect's remote access (its type and port), the WebGUI's single sign-ons (provider and
- * issuer), per WireGuard tunnel a fingerprint of each peer's public key. Never a private key, a token or a client
+ * issuer), per WireGuard tunnel a fingerprint of each peer's public key — open only while its interface is up
+ * (/sys/class/net/<tunnel>): one only set up lets nobody in. Never a private key, a token or a client
  * secret — those lines aren't even kept.
  *
- * @return array<string, array{what: string, name: string, on: bool, port?: ?int, peers?: list<string>, issuer?: string}>|null
+ * @return array<string, array{what: string, name: string, on: bool, port?: ?int, peers?: list<string>, up?: bool, issuer?: string}>|null
  */
 function watchmanHostDoors(array $paths): ?array
 {
@@ -4018,9 +4245,16 @@ function watchmanHostDoors(array $paths): ?array
             }
         }
         sort($peers);
-        $out["wg:$tunnel"] = ['what' => 'wg', 'name' => $tunnel, 'on' => true, 'peers' => array_values(array_unique($peers))];
+        $out["wg:$tunnel"] = ['what' => 'wg', 'name' => $tunnel, 'on' => true, 'peers' => array_values(array_unique($peers)),
+                              'up' => !isset($paths['net_class']) || file_exists($paths['net_class'] . "/$tunnel")];
     }
     return $out + (isset($paths['api_cfg']) ? watchmanApiDoors((string) $paths['api_cfg']) : []);
+}
+
+/** A way in that is open: switched on — a tunnel (`on` as an older version writes it) also up; without `up` (its baseline): yes */
+function watchmanDoorOpen(array $d): bool
+{
+    return !empty($d['on']) && ($d['up'] ?? true);
 }
 
 // ===================================================================== Unraid's API as a door
@@ -4323,13 +4557,18 @@ function watchmanHostCompare(?array &$known, ?array $seen, ?array $prev, array $
             }
             foreach ($seen['doors'] as $key => $d) {
                 $k = $known['doors'][$key] ?? null;
-                $opened = $d['on'] && ($k === null || !$k['on'] || ($d['port'] ?? null) !== ($k['port'] ?? null)
+                if ($d['on'] && !watchmanDoorOpen($d) && $k !== null && watchmanDoorOpen($k)) {
+                    // a tunnel he knows open, down now: it stays known (up again is no news) — only what is gone of its peers goes
+                    $known['doors'][$key]['peers'] = array_values(array_intersect((array) ($k['peers'] ?? []), (array) ($d['peers'] ?? [])));
+                    continue;
+                }
+                $opened = watchmanDoorOpen($d) && ($k === null || !watchmanDoorOpen($k) || ($d['port'] ?? null) !== ($k['port'] ?? null)
                     || ($d['what'] === 'connect' && $d['name'] !== ($k['name'] ?? null)) || ($d['issuer'] ?? null) !== ($k['issuer'] ?? null));
                 $newPeers = array_values(array_diff((array) ($d['peers'] ?? []), (array) ($k['peers'] ?? [])));
-                if ($opened || ($k !== null && $newPeers)) {
+                if ($opened || ($k !== null && $newPeers && ($d['up'] ?? true))) {
                     $added[] = watchmanSet($book, 'door_new', "door_new:$key", $now, ['key' => (string) $key, 'door' => $d['what'], 'name' => $d['name'],
                         'port' => $d['port'] ?? null, 'issuer' => $d['issuer'] ?? null, 'peers' => count((array) ($d['peers'] ?? [])),
-                        'new_peers' => $k === null ? count((array) ($d['peers'] ?? [])) : count($newPeers),
+                        'new_peers' => $k === null || ($opened && isset($d['up'])) ? count((array) ($d['peers'] ?? [])) : count($newPeers),
                         '_opened' => $opened]);         // false: only new peers of a known way in (a tunnel's exception covers that, 1.96)
                 } else {
                     $known['doors'][$key] = $d;     // the same, or closed: normal
@@ -4366,6 +4605,10 @@ function watchmanHostCompare(?array &$known, ?array $seen, ?array $prev, array $
         if (!is_array($seen[$part])) {
             continue;
         }
+        if ($part === 'listen') {
+            array_push($added, ...watchmanListenCompare($known, $seen, $prev, $book, $now, $first));       // Unraid's services by name
+            continue;
+        }
         if ($first || !is_array($known[$part] ?? null)) {
             $known[$part] = array_map(fn () => $now, $seen[$part]);
             continue;
@@ -4377,7 +4620,7 @@ function watchmanHostCompare(?array &$known, ?array $seen, ?array $prev, array $
             }
             // a program from an odd place counts once the round before saw it too: a container restarted between his
             // look at Docker and at /proc (the backup does that) would show for one round as no container's (ct:?)
-            if ($part === 'procs' && !isset($prev['procs'][$key])) {
+            if (!isset($prev['procs'][$key])) {
                 continue;
             }
             $added[] = watchmanSet($book, $kind, "$kind:$key", $now, $x + ['key' => (string) $key]);
@@ -4538,8 +4781,14 @@ function watchmanPosture(array $f, array $seen, array $prev = [], array $intende
             implode(',', array_map(fn ($k, $v) => "$k:$v", array_keys($flash), $flash)), ['to' => 'flash', 'path' => watchmanShareLink('flash', [])]);
     }
     // shares guests may read, write and delete (security «Public», exported) — user shares, disks, pools (the flash: above)
-    $open = $meant = [];
+    $open = $meant = $any = [];
     foreach ((array) ($seen['shares'] ?? []) as $name => $s) {
+        if ((int) ($s['nfs_rule'] ?? 0) > 0 && (string) $name !== 'flash') {
+            if (!$mine('public', "$name:NFS")) {
+                $any[] = (string) $name;            // ⟦Private⟧ over NFS, but the rule lets everyone in: a tip of its own
+            }
+            $s['nfs'] = 0;
+        }
         foreach (['smb' => 'SMB', 'nfs' => 'NFS'] as $proto => $label) {
             if ((int) ($s[$proto] ?? 0) >= 2 && (string) $name !== 'flash') {
                 if ($mine('public', "$name:$label")) {
@@ -4556,6 +4805,10 @@ function watchmanPosture(array $f, array $seen, array $prev = [], array $intende
             + ($meant ? ['intended' => watchmanNames($meant)] : []),
             implode(',', array_map(fn ($x) => "{$x[0]}:{$x[1]}", $open)),
             ['to' => 'share', 'name' => $first, 'path' => watchmanShareLink($first, (array) ($f['disks'] ?? []))]);
+    }
+    if ($any) {
+        $add('nfs_any', ['names' => watchmanNames($any), 'n' => count($any)], implode(',', $any),
+            ['to' => 'share', 'name' => $any[0], 'path' => watchmanShareLink($any[0], (array) ($f['disks'] ?? []))]);
     }
     if (!empty($f['telnet'])) {
         $add('telnet', [], '', ['to' => 'access', 'path' => '/Settings/ManagementAccess']);
@@ -10131,7 +10384,7 @@ function watchmanAdopt(array &$b, array $e, array $seen, int $now): void
             $b['ips'][$p['ip']] = $k;
             break;
         case 'login_failures':
-            $b['fail_ips'][$p['ip']] = ['since' => $now, 'last' => (int) $e['last'], 'n' => (int) $e['count'], 'quiet' => 0];
+            $b['fail_ips'][$p['ip']] = watchmanFailAnswer($e, $now);
             break;
         case 'container_new':
         case 'container_plain':
@@ -10197,6 +10450,9 @@ function watchmanAdopt(array &$b, array $e, array $seen, int $now): void
             $b['shares'] ??= [];
             $b['shares'][$share] ??= ['smb' => 0, 'nfs' => 0, 'seen' => $now];
             $b['shares'][$share][$proto] = (int) ($seen['shares'][$share][$proto] ?? 0);
+            if ($proto === 'nfs') {
+                $b['shares'][$share]['nfs_rule'] = (int) ($seen['shares'][$share]['nfs_rule'] ?? 0);
+            }
             break;
         case 'flow_client':
         case 'flow_container':
@@ -10230,7 +10486,8 @@ function watchmanAdopt(array &$b, array $e, array $seen, int $now): void
         case 'door_new':
             $d = $seen['host']['doors'][$p['key'] ?? ''] ?? null;
             if (is_array($d) && is_array($b['host']['doors'] ?? null)) {
-                $b['host']['doors'][(string) $p['key']] = $d;
+                // a tunnel that was up and is down now: its opening is what you answered
+                $b['host']['doors'][(string) $p['key']] = isset($d['up']) && ($p['_opened'] ?? true) ? ['up' => true] + $d : $d;
             }
             break;
         case 'api_key_new':
@@ -10262,10 +10519,11 @@ function watchmanAdopt(array &$b, array $e, array $seen, int $now): void
             }
             break;
         case 'listen_new':
+            watchmanListenAdopt($b, $p, $now);
+            break;
         case 'proc_odd':
-            $part = $kind === 'listen_new' ? 'listen' : 'procs';
-            if (is_string($p['key'] ?? null) && is_array($b['host'][$part] ?? null)) {
-                $b['host'][$part][$p['key']] = $now;
+            if (is_string($p['key'] ?? null) && is_array($b['host']['procs'] ?? null)) {
+                $b['host']['procs'][$p['key']] = $now;
             }
             break;
         default:
@@ -10531,6 +10789,9 @@ function watchmanSeriousAgain(array &$book, array $before, array $incidents, int
     $n = 0;
     foreach ($book as $i => $e) {
         $k = $e['kind'] . "\0" . (string) ($e['key'] ?? '');
+        foreach (watchmanSvcOf($e) === null || isset($hot[$k]) ? [] : $incidents as $x) {       // one about its port, of before he knew services
+            $k = $x['kind'] === $e['kind'] && watchmanSvcSameKey($e, (string) $x['key']) ? $x['kind'] . "\0" . $x['key'] : $k;
+        }
         if (isset($before[$e['id']]) || !isset($hot[$k]) || isset($e['again']) || ($e['by'] ?? null) === 'page') {
             continue;
         }
@@ -10593,7 +10854,7 @@ function watchmanText(array $e, ?string $lang = null): array
     $jobs = implode(' · ', $few) . ((int) ($p['lines'] ?? 0) > count($few) ? ' · …' : '');
     return match ((string) $e['kind']) {
         'login_new_ip'   => ['ip' => (string) ($p['ip'] ?? ''), 'user' => $list('users') ?: '?', 'service' => $services],
-        'login_failures' => ['ip' => (string) ($p['ip'] ?? ''), 'service' => $services],
+        'login_failures' => ['ip' => (string) ($p['ip'] ?? ''), 'service' => $services] + (isset($p['known_n']) ? ['known' => (int) $p['known_n']] : []),
         'container_new', 'container_privileged', 'container_host', 'container_ports', 'container_rights', 'container_plain'
                          => ['name' => (string) ($p['name'] ?? ''), 'rights' => implode(' ', (array) ($p['tokens'] ?? []))],
         'drill_throwaway' => ['names' => $list('names'), 'id' => (string) ($p['id'] ?? '')],
@@ -10639,7 +10900,8 @@ function watchmanText(array $e, ?string $lang = null): array
                              'when' => date('Y-m-d H:i', (int) ($p['when'] ?? 0))],
         'log_cleared'    => ['log' => (string) ($p['log'] ?? '')],
         'user_ram'       => ['user' => (string) ($p['user'] ?? ''), 'uid' => (int) ($p['uid'] ?? 0)],
-        'listen_new'     => ['prog' => (string) ($p['prog'] ?? ''), 'port' => isset($p['port']) ? (string) (int) $p['port'] : '*'],
+        'listen_new'     => (watchmanSvcOf($e) === null ? [] : ['svc' => watchmanSvcName($p, $lang)] + ($lang === null ? [] : ['prog' => watchmanSvcName($p, $lang)]))
+                            + ['prog' => (string) ($p['prog'] ?? ''), 'port' => isset($p['port']) ? (string) (int) $p['port'] : '*'],
         'proc_odd'       => ['prog' => (string) ($p['prog'] ?? '') ?: '?', 'exe' => (string) ($p['exe'] ?? ''),
                              'where' => ($p['where'] ?? null) === null
                                  ? ($lang === null ? '' : officeNotifyText('watchman', 'where.host', [], $lang)) : (string) $p['where']],
@@ -10678,6 +10940,15 @@ function watchmanEntryVariant(array $e): ?string
     }
     if (($e['kind'] ?? '') === 'login_new_ip' && !empty($e['p']['new_user'])) {
         return 'login_new_user';        // a user never seen from a known address (his setting, 1.96)
+    }
+    if (in_array($e['kind'] ?? '', ['login_failures', 'net_router_login_failures'], true) && isset($e['p']['known_n'])) {
+        return $e['kind'] . '_more';    // far more than you answered (watchmanFailMore(), 2.0.3)
+    }
+    if (($svc = watchmanSvcOf($e)) !== null) {
+        return $svc === 'vmnet' ? 'listen_vmnet' : 'listen_svc';       // a service of Unraid's (watchman-services.php)
+    }
+    if (($e['kind'] ?? '') === 'share_public' && !empty($e['p']['rule'])) {
+        return 'share_rule';            // ⟦Private⟧ over NFS, the rule open to everyone (watchmanNfsRule())
     }
     $shape = watchmanFlowShape($e);
     // watchmanHwVariant(): memory or PCIe errors not corrected, the kernel's worst flag, a disk's thing (watchman-hw.php; null for the others)
@@ -10860,7 +11131,10 @@ function watchmanParityFinding(?string $dir = null): ?array
 /**
  * The important kinds go to Unraid's notifications right away — per kind
  * one message for what is new, then quiet for WATCH_NOTIFY_QUIET (what comes
- * meanwhile is told together after it). Noted entries are never told.
+ * meanwhile is told together after it). Noted entries are never told. An entry
+ * is told once Unraid took it: its script failed or hung, the next round tries
+ * again, OFFICE_NOTIFY_TRIES times in all (`tries`). A last time in the future
+ * (the clock was ahead then) holds nothing back.
  * @return list<array{kind: string, n: int, sent: bool}>
  */
 function watchmanNotifyDue(array &$book, array &$st, int $now, bool $send, ?string $lang = null, array $off = []): array
@@ -10888,12 +11162,23 @@ function watchmanNotifyDue(array &$book, array &$st, int $now, bool $send, ?stri
             continue;
         }
         $again = (bool) array_filter($new, fn ($i) => isset($book[$i]['again']));     // the same as a serious incident: never held back an hour
-        if (!$new || (!$again && $now - (int) ($st['notified'][$kind] ?? 0) < WATCH_NOTIFY_QUIET)) {
+        if (!$new || (!$again && $now - clockPast((int) ($st['notified'][$kind] ?? 0), $now) < WATCH_NOTIFY_QUIET)) {
             continue;
         }
         $sent = $send && watchmanNotifySend($kind, array_map(fn ($i) => $book[$i], $new), $lang ?? officeNotifyLang());
+        if ($send && !$sent) {
+            $again = array_filter($new, function (int $i) use (&$book): bool {
+                $book[$i]['tries'] = (int) ($book[$i]['tries'] ?? 0) + 1;
+                return $book[$i]['tries'] < OFFICE_NOTIFY_TRIES;
+            });
+            $new = array_values(array_diff($new, $again));
+            if (!$new) {
+                continue;                       // not told: tried again at the next round
+            }
+        }
         foreach ($new as $i) {
             $book[$i]['told'] = $now;
+            unset($book[$i]['tries']);
         }
         $st['notified'][$kind] = $now;
         $told[] = ['kind' => $kind, 'n' => count($new), 'sent' => $sent];
@@ -11088,20 +11373,29 @@ function watchmanChainsDue(array $book, array &$st, int $now, bool $send, ?strin
     $known = (array) ($st['chains'] ?? []);
     $keep = [];
     $told = [];
+    $tries = [];
     $on = ($st['notify'] ?? true) !== false;
     $byId = array_column($book, null, 'id');
     foreach ($chains as $c) {
         $was = (int) ($known[$c['key']] ?? 0);
         $keep[$c['key']] = max($was, $on ? 0 : count($c['ids']));      // switched off: never told later
-        if (!$on || count($c['ids']) <= $was || $now - (int) ($st['notified']['chain'] ?? 0) < WATCH_NOTIFY_QUIET) {
+        if (!$on || count($c['ids']) <= $was || $now - clockPast((int) ($st['notified']['chain'] ?? 0), $now) < WATCH_NOTIFY_QUIET) {
             continue;
         }
         $sent = $send && watchmanChainSend(array_map(fn ($id) => $byId[$id], $c['ids']), $c, $lang ?? officeNotifyLang());
+        if ($send && !$sent && ($n = (int) ($st['chain_tries'][$c['key']] ?? 0) + 1) < OFFICE_NOTIFY_TRIES) {
+            $tries[$c['key']] = $n;             // Unraid didn't take it: tried again at the next round
+            continue;
+        }
         $keep[$c['key']] = count($c['ids']);
         $st['notified']['chain'] = $now;
         $told[] = ['kind' => 'chain', 'n' => 1, 'sent' => $sent, 'ids' => $c['ids'], 'groups' => $c['groups']];     // one chain (of count($c['ids']) entries)
     }
     $st['chains'] = $keep;
+    unset($st['chain_tries']);
+    if ($tries) {
+        $st['chain_tries'] = $tries;
+    }
     return $told;
 }
 
@@ -11143,6 +11437,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
                 $lines[] = '    – ' . watchmanFlowSourceLine((array) $x, $lang);
             }
         }
+        if (watchmanSvcOf($e) !== null) {
+            $lines[] = '  ' . watchmanSvcHow($e['p'], $lang);        // where Unraid switches it off
+        }
     }
     if ($n > 10) {
         $lines[] = officeNotifyText('watchman', 'notify.more', ['n' => $n - 10], $lang);
@@ -11152,6 +11449,7 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
     $emptied = $kind === 'kopia_emptied';
     // all of them a new user from a known address (1.96): their own words
     $words = $kind === 'login_new_ip' && !array_filter($entries, fn ($e) => empty($e['p']['new_user'])) ? 'login_new_user' : $kind;
+    $words = $kind === 'listen_new' && !array_filter($entries, fn ($e) => watchmanSvcOf($e) === null) ? 'listen_svc' : $words;      // only services of Unraid's
     return officeNotify(
         officeNotifyText('watchman', "notify.$words", $params, $lang),
         officeNotifyText('watchman', "check.$words", $params, $lang),
@@ -11449,14 +11747,20 @@ function watchmanHostSummary(?array $h, ?array $seen): ?array
     foreach (array_intersect_key((array) ($seen['listen'] ?? []), (array) ($h['listen'] ?? [])) as $key => $l) {
         $listen[] = ['key' => (string) $key, 'prog' => (string) ($l['prog'] ?? ''), 'port' => $l['port'] ?? null, 'addr' => (array) ($l['addr'] ?? [])];
     }
+    $services = [];             // Unraid's own by name, each with its ports (watchman-services.php)
+    foreach ((array) ($seen['svc'] ?? []) as $s => $x) {
+        if (isset($h['listen']["svc:$s"], WATCH_SVC_NAMES[$s])) {
+            $services[] = ['svc' => (string) $s, 'port' => $x['port'] ?? null, 'ports' => (array) ($x['ports'] ?? []), 'addr' => (array) ($x['addr'] ?? [])];
+        }
+    }
     usort($listen, fn ($a, $b) => [$a['port'] === null, $a['port'], $a['key']] <=> [$b['port'] === null, $b['port'], $b['key']]);     // by port, the dynamic ones last
     $procs = [];
     foreach (array_intersect_key((array) ($seen['procs'] ?? []), (array) ($h['procs'] ?? [])) as $x) {
         $procs[] = ['prog' => (string) ($x['prog'] ?? ''), 'exe' => (string) ($x['exe'] ?? ''), 'where' => $x['where'] ?? null];
     }
     $doors = [];
-    foreach ((array) ($h['doors'] ?? []) as $d) {
-        if (!empty($d['on'])) {
+    foreach ((array) ($h['doors'] ?? []) as $key => $d) {
+        if (watchmanDoorOpen($d) && ($seen['doors'][$key]['up'] ?? true)) {        // (a tunnel he knows, down now: no way in)
             $doors[] = ['what' => (string) $d['what'], 'name' => (string) $d['name'], 'port' => $d['port'] ?? null, 'issuer' => $d['issuer'] ?? null,
                         'peers' => count((array) ($d['peers'] ?? []))];
         }
@@ -11473,7 +11777,7 @@ function watchmanHostSummary(?array $h, ?array $seen): ?array
         }
         usort($api, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
     }
-    return ['listen' => $listen, 'procs' => $procs, 'doors' => $doors, 'users' => count((array) ($h['users'] ?? [])), 'api' => $api];
+    return ['listen' => $listen, 'services' => $services, 'procs' => $procs, 'doors' => $doors, 'users' => count((array) ($h['users'] ?? [])), 'api' => $api];
 }
 
 /** "What I keep an eye on" of what starts on its own: root's crontab lines, the .cron files, User Scripts, at, agents */

@@ -1,0 +1,12 @@
+init mnt:[4026531832]
+smbd 241642 /usr/sbin/smbd mnt:[4026531832] ppid=1
+wsdd2 241656 /usr/sbin/wsdd2 mnt:[4026531832] ppid=1
+sshd 3828018 /usr/sbin/sshd mnt:[4026531832] ppid=1
+inetd 1861 /usr/sbin/inetd mnt:[4026531832] ppid=1
+nginx 3827977 /usr/sbin/nginx mnt:[4026531832] ppid=1
+nginx 3827978 /usr/sbin/nginx mnt:[4026531832] ppid=3827977
+rpcbind 642390 /sbin/rpcbind mnt:[4026531832] ppid=1
+rpc.statd 642403 /sbin/rpc.statd mnt:[4026531832] ppid=1
+dnsmasq 244916 /usr/sbin/dnsmasq mnt:[4026531832] ppid=1
+dnsmasq 244917 /usr/sbin/dnsmasq mnt:[4026531832] ppid=244916
+node_exporter 532339 /usr/bin/node_exporter mnt:[4026533091] ppid=532315
