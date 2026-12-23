@@ -1683,6 +1683,8 @@ process_share() {  # name mode pool pool2
     excludes=$(get_ini_val "$name" excludes)
     if [[ "$mode" == "prefer" ]]; then
         age_days="${min_age_override:-0}"   # bringing files back to the pool: no age filter unless set per share
+        # USO «by size»: a share with two ages carries min_age only for a version without them — never a prefer share's age
+        [[ "$(get_ini_val "$name" age_by_size)" == yes ]] && age_days=0
     else
         age_days="${min_age_override:-$GLOBAL_MIN_AGE}"
     fi

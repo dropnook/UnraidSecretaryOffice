@@ -1272,7 +1272,8 @@ function moverelliShares(array $set, string $sharesDir, ?array $h = null): array
             $use === 'prefer' && !$g['move_prefer_shares']    => 'prefer_off',
             default                                           => 'moves',
         };
-        $row['min_age'] = $own['min_age'] ?? ($use === 'prefer' ? 0 : $g['min_age']);
+        // (a share with two ages of its own that is a prefer share now: its min_age only goes along with them — no age of its own)
+        $row['min_age'] = $use === 'prefer' && ($own['age_by_size'] ?? false) ? 0 : $own['min_age'] ?? ($use === 'prefer' ? 0 : $g['min_age']);
         // the two ages that hold for it: its own, else (without an age of its own) those for all; never a prefer share
         $by = $use !== 'yes' ? null : (($own['age_by_size'] ?? false) ? $own : (($own['min_age'] ?? null) === null && ($g['age_by_size'] ?? false) ? $g : null));
         $row['by_size'] = $by === null ? null : ['limit' => $by['size_limit'], 'small' => $by['min_age_small'], 'large' => $by['min_age_large']];

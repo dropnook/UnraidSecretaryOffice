@@ -2699,7 +2699,15 @@ function ageFields(scope, obj, hint, withSize) {
   const draw = () => {
     box.innerHTML = '';
     errLines.delete(`size|${scope}`);
-    if (!(withSize && obj.age_by_size)) box.appendChild(field(T('setup.min_age'), number(obj, 'min_age', 0, 3650, optional), hint));
+    if (!withSize && obj.age_by_size) {
+      // a prefer share that still has two ages from before: they don't hold here, nor the age that goes along with them —
+      // an age typed now is its own and takes their place
+      const own = { min_age: null };
+      const i = number(own, 'min_age', 0, 3650, optional);
+      const took = i.oninput;
+      i.oninput = () => { took(); Object.assign(obj, SIZE_OFF, { min_age: own.min_age }); };
+      box.appendChild(field(T('setup.min_age'), i, hint));
+    } else if (!(withSize && obj.age_by_size)) box.appendChild(field(T('setup.min_age'), number(obj, 'min_age', 0, 3650, optional), hint));
     if (!withSize || !knowsSize()) return;
     // a share: what holds for it now, always in sight — as for all, an age or a rule of its own (the owner, 2026-12-23)
     if (optional) {

@@ -117,7 +117,7 @@ function testMoverelliSizeAges(): void
     hardeningRm($t);
     // «never» for the small ones, 0 days for the large; the links stay with the small; a share's own rule, one with an age of its own, a prefer share
     [$t, $run, $on] = moSizeTree(['Docs/s' => [10, 900], 'Docs/l' => [2000, 0], 'Docs/k' => ['->', 'x'], 'Own/s' => [10, 9], 'Own/l' => [2000, 9], 'Age/s' => [10, 9], 'Age/l' => [2000, 3], 'Back/s' => [10, 0], 'Back/l' => [2000, 0]],
-        "min_age=99\nage_by_size=yes\nsize_limit_bytes=2000\nmin_age_small=never\nmin_age_large=0\n[Own]\nage_by_size=yes\nsize_limit_bytes=5\nmin_age_small=never\nmin_age_large=5\n[Age]\nmin_age=5\n[Back]\nage_by_size=yes\nsize_limit_bytes=5\nmin_age_small=never\nmin_age_large=never", 1 << 40, ['Back' => 'prefer']);
+        "min_age=99\nage_by_size=yes\nsize_limit_bytes=2000\nmin_age_small=never\nmin_age_large=0\n[Own]\nage_by_size=yes\nsize_limit_bytes=5\nmin_age_small=never\nmin_age_large=5\n[Age]\nmin_age=5\n[Back]\nmin_age=3650\nage_by_size=yes\nsize_limit_bytes=5\nmin_age_small=never\nmin_age_large=never", 1 << 40, ['Back' => 'prefer']);
     [, $st] = $run(['--run']);
     same('size ages: «never» stays, 0 days go at once; the share\'s own rule, its own one age before the rule for all, never a prefer share',
         [['Age/s', 'Docs/l', 'Own/l', 'Own/s'], ['Age/l', 'Back/l', 'Back/s', 'Docs/k', 'Docs/s']], [$on('disk1'), $on('cache')]);
@@ -433,6 +433,9 @@ function testMoverelliSizeSettings(): void
     check('size settings: … as Smart Mover reads them', str_contains($full, "\nage_by_size=yes\nsize_limit_bytes=1000000000\nmin_age_small=30\nmin_age_large=never\nkeep_ext=srt,nfo\nkeep_names=cover.jpg,*trailer*,a [1].x\n"), $full);
     $rows = array_column(moverelliShares($s, $h['shares_dir'], $h), 'by_size', 'share');
     same('size settings: what holds per share - its own, its own one age, never a prefer share', ['Back' => null, 'Docs' => ['limit' => 5000, 'small' => 'never', 'large' => 0], 'Filme' => null], array_intersect_key($rows, ['Back' => 1, 'Docs' => 1, 'Filme' => 1]));
+    $back = $s;
+    $back['shares']['Back'] = ['min_age' => 3650] + $s['shares']['Docs'];
+    same('size settings: … a prefer share that still has two ages: no age, not the one that goes along with them', 0, array_column(moverelliShares($back, $h['shares_dir'], $h), 'min_age', 'share')['Back'] ?? null);
     moverelliSave($s, $h);
     same('size settings: … saved again unchanged - the same bytes', $full, $ini());
 
@@ -626,6 +629,12 @@ sv.min_age = null;
 tick(sb, 'setup.by_size_own', true);
 out.share = [sv.size_limit, sv.min_age_small, sv.min_age_large, Object.keys(m.formSettings(m.getForm()).shares)];
 out.prefer = !!find(m.ageFields('Filme', sv, '', false), 'setup.by_size');
+// a prefer share with two ages from before: an empty field; an age typed takes their place
+const pv = { ...sv, age_by_size: true, size_limit: 5e6, min_age_small: 'never', min_age_large: 7, min_age: 3650 };
+const pf = m.ageFields('Filme', pv, '', false).all().find((c) => c.tag === 'input');
+out.preferOld = [pf.value, pv.age_by_size];
+pf.value = '4'; pf.oninput();
+out.preferOld.push(pv.age_by_size, pv.min_age);
 // the words of the rules
 const by = { limit: 1e9, small: 30, large: 7 };
 m.setState(st({}, { by_size: by }));
@@ -655,6 +664,7 @@ JS);
     same('size page: a share always says what holds for it - as for all, an age of its own whatever the size, a rule of its own', [
         'setup.now_as_all {"rule":"' . $q($all) . '"}', 'setup.now_own_age {"rule":"' . $q('size.all {"after":"' . $q('size.after {"n":90}') . '"}') . '"}',
         'setup.now_own_age {"rule":"' . $q('size.all {"after":"' . $q('size.after {"n":90}') . '"}') . '"}', 'setup.now_own_rule {"rule":"' . $q($all) . '"}'], $o['now'] ?? null);
+    same('size page: a prefer share with two ages from before - no age shown, one typed is its own', ['', true, false, 4], $o['preferOld'] ?? null);
     same('size page: … not over the rule for all, nor for a prefer share', [0, 0], $o['nowNone'] ?? null);
     same('size page: the share\'s own rule on and off again - no age left behind; changed meanwhile - the older of the two', [[false, null], 3650], [$o['shareBack'] ?? null, $o['shareOlder'] ?? null]);
     same('size page: what always stays not measured yet, not measurable - each said; and in the next run\'s line', [[['setup.level_kept_wait'], ['setup.level_kept_unknown']], [true, false]],
