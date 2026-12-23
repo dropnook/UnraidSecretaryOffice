@@ -806,7 +806,7 @@ function fanboyTellFile(string $once): string
 function fanboyTellLater(string $once, string $key, array $params, string $level, int $tries = 1, ?float $now = null): void
 {
     @mkdir(dirname(fanboyTellFile($once)), 0700, true);
-    writeAtomic(fanboyTellFile($once), jsonEncode(['v' => 1, 'once' => $once, 'key' => $key, 'params' => $params, 'level' => $level,
+    writeAtomic(fanboyRunDir() . '/again/' . basename(fanboyTellFile($once)), jsonEncode(['v' => 1, 'once' => $once, 'key' => $key, 'params' => $params, 'level' => $level,
         'tries' => $tries, 'at' => ($now ?? fanboyMono())]), 0600, 0, 0);
 }
 
