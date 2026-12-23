@@ -73,8 +73,10 @@
 # INI (smart_mover.ini):
 #   [GLOBAL]  mover_bin, log_file, min_age (days), age_stat (ctime|mtime; USO: newest), global_excludes (comma list),
 #             move_when_used_above (percent, 0 = off; USO: the fill's trigger), move_until_used_below (percent, its target),
-#             move_prefer_shares (yes|no), mover_debug (0-3), max_list (dry-run lines shown on console)
-#   [<Share>] min_age, age_stat, excludes, move_when_used_above, move_until_used_below, skip=yes
+#             move_prefer_shares (yes|no), mover_debug (0-3), max_list (dry-run lines shown on console),
+#             USO: age_by_size (yes|no), size_limit_bytes, min_age_small, min_age_large (days or never); keep_ext, keep_names
+#   [<Share>] min_age, age_stat, excludes, move_when_used_above, move_until_used_below, skip=yes,
+#             USO: age_by_size, size_limit_bytes, min_age_small, min_age_large
 #
 # USO «fill» (2026-10-12, the office's change of meaning — upstream move_when_used_above is a gate):
 #   1. the age rule always: every run moves what is older than min_age, however full the pool is;
@@ -109,6 +111,21 @@
 #   counted as something to move and holds its folder (as an excluded file does) — with --force-all too. Jack Streamer's
 #   copy under its temporary name (.uso-jack-copy-<hex>) and rsync's own temporary file of one (..uso-jack-copy-<hex>.XXXXXX):
 #   only he knows whether it is whole; his runs remove it where its real name lies beside it.
+# USO «by size» (2026-12-23, wish 24; without age_by_size=yes nothing of it happens): the age rule with two ages. A file of
+#   size_limit_bytes and more is large and goes after min_age_large days, a smaller one (every symlink too) is small and
+#   goes after min_age_small; «never»: the age rule leaves that kind alone, only the fill takes it. Only pool -> array (or
+#   second pool), never a prefer share. A share's own age_by_size=yes counts for it; a share with a min_age of its own
+#   and no age_by_size keeps that one age. --force ignores it with the age. A value that is none: GLOBAL ends the run, a
+#   share's skips the share (never a guess that would move files). Compared in bytes (find -size with c; with M find rounds up).
+#   The fill then takes first whose turn comes first — the file's date plus its own days — and those with «never» last,
+#   among them the oldest first; only while a share on the pool really has two different ages, else oldest first as ever.
+# USO «keep» (2026-12-23): keep_ext (srt,nfo — a leading «*.» or «.» doesn't matter) and keep_names (cover.jpg,*trailer*),
+#   comma lists: files with that ending or name always stay on their pool, for the age rule and the fill, upper and lower
+#   case alike. Only * and ? are wildcards, [ ] and \ mean themselves. Files only (never a folder's name), only pool ->
+#   array (or second pool): a prefer share's come to the pool as ever. --force-all ignores them like the exclude lists.
+#   An entry that can be no ending or name ends the run (what should stay never moves for a typing mistake).
+# USO «why» (2026-12-23): the status names for the file at work (`why`) and each of `recent` why it goes: age:N, small:N,
+#   large:N (after N days) or room (the fill).
 #
 # Exclude files: one entry per line, comments (#) and blank lines ignored, CRLF tolerated.
 #   /abs/path/dir          protects the directory and everything below it
@@ -202,9 +219,18 @@ SH_LC_WS=0; SH_LC_COPY=0; SH_LC_SAID=0; SH_LC_BUSY=0; SH_LC_STOP=0; SH_FUTURE=0
 FUTURE_SLACK=86400     # a client's clock a little ahead is no news; a day ahead is
 RECENT=()      # USO: the last 50 files done (JSON objects)
 KEPT=()        # USO «kept»: the share folders' datasets the binary left because they have snapshots (JSON strings)
-recent_add() {  # name bytes from to
-    RECENT+=("{\"name\":$(json_str "$1"),\"bytes\":$(json_num "$2"),\"from\":$(json_str "$3"),\"to\":$(json_str "$4")}")
+recent_add() {  # name bytes from to why
+    RECENT+=("{\"name\":$(json_str "$1"),\"bytes\":$(json_num "$2"),\"from\":$(json_str "$3"),\"to\":$(json_str "$4")${5:+,\"why\":\"$5\"}}")
     (( ${#RECENT[@]} > 50 )) && RECENT=("${RECENT[@]: -50}")
+    return 0
+}
+# USO «why»: why a file goes -> WHY_IS (empty: nothing to say). WHY_RULE is the share's rule at work: age:N, by_size (then
+# the file's own, noted in SIZE_WHY by the age step), room (the fill) or empty (a prefer share without an age, --force)
+WHY_RULE=""; WHY_IS=""
+declare -A SIZE_WHY=()
+why_of() {  # file
+    WHY_IS=$WHY_RULE
+    [[ "$WHY_RULE" == by_size ]] && WHY_IS=${SIZE_WHY[$1]:-}
     return 0
 }
 recent_json() { local IFS=,; printf '"recent":[%s]' "${RECENT[*]}"; }
@@ -303,10 +329,11 @@ office_progress() {
     [[ -n "$STATUS_FILE" && "$DRY_RUN" == false && "$LIST_ONLY" == false ]] || return 0
     local plan joined p
     PROGRESS_FILE=$CUR_FILE               # USO «progress»: the file the card names now
+    WHY_IS=""; [[ -n "$CUR_FILE" ]] && why_of "$CUR_FILE"
     plan=""; for p in "${PLAN[@]}"; do plan+="${plan:+,}$(json_str "$p")"; done
     joined=$(IFS=,; printf '%s' "${SHARE_JSON[*]}")
-    printf '{"mode":"run","result":"running","errors":%s,"warnings":%s,"started":%s,"time":%s,"plan":[%s],"phase":"%s","share":%s,"file":%s,"share_files":%s,"share_bytes":%s,"share_done_files":%s,"share_done_bytes":%s,"done_files":%s,"done_bytes":%s,"files":%s,"bytes":%s%s,"shares":[%s],%s}\n' \
-        "$(json_num "$ERRORS")" "$(json_num "$WARNINGS")" "$STARTED" "$(date +%s)" "$plan" "$PHASE" "$(json_str "$CUR_SHARE")" "$(json_str "$CUR_FILE")" "$(json_num "$SH_FILES")" "$(json_num "$SH_BYTES")" \
+    printf '{"mode":"run","result":"running","errors":%s,"warnings":%s,"started":%s,"time":%s,"plan":[%s],"phase":"%s","share":%s,"file":%s,"why":"%s","share_files":%s,"share_bytes":%s,"share_done_files":%s,"share_done_bytes":%s,"done_files":%s,"done_bytes":%s,"files":%s,"bytes":%s%s,"shares":[%s],%s}\n' \
+        "$(json_num "$ERRORS")" "$(json_num "$WARNINGS")" "$STARTED" "$(date +%s)" "$plan" "$PHASE" "$(json_str "$CUR_SHARE")" "$(json_str "$CUR_FILE")" "$WHY_IS" "$(json_num "$SH_FILES")" "$(json_num "$SH_BYTES")" \
         "$(json_num "$SH_DONE_FILES")" "$(json_num "$SH_DONE_BYTES")" "$(json_num "$RUN_DONE_FILES")" "$(json_num "$RUN_DONE_BYTES")" \
         "$(json_num "${TOTAL_FILES:-0}")" "$(json_num "${TOTAL_BYTES:-0}")" "$(fill_json)" "$joined" "$(recent_json)" \
         > "$STATUS_FILE.$$.tmp" 2>/dev/null && mv -f "$STATUS_FILE.$$.tmp" "$STATUS_FILE" 2>/dev/null
@@ -331,6 +358,34 @@ get_ini_val() {  # section key
 }
 
 is_int() { [[ "$1" =~ ^[0-9]+$ ]]; }
+
+# USO «by size»: a number of the ini as bash may calculate with it («08» is 8, never octal; at most 16 digits) -> NUM; 1: none
+plain_int() {
+    NUM=""
+    [[ "$1" =~ ^0*(0|[1-9][0-9]{0,15})$ ]] || return 1
+    NUM=${BASH_REMATCH[1]}
+}
+
+# USO «by size»: a section's rule -> SZ_ON (true|false), SZ_LIMIT (bytes), SZ_SMALL, SZ_LARGE (days or never); 1: a value that
+# is none, SZ_BAD says which
+size_rule() {  # section
+    local k v
+    SZ_ON=false; SZ_LIMIT=0; SZ_SMALL=0; SZ_LARGE=0; SZ_BAD=""
+    v=$(get_ini_val "$1" age_by_size)
+    case "$v" in ''|no) return 0 ;; yes) ;; *) SZ_BAD="age_by_size must be yes or no (got '$v')"; return 1 ;; esac
+    v=$(get_ini_val "$1" size_limit_bytes)
+    plain_int "$v" && (( NUM > 0 )) || { SZ_BAD="size_limit_bytes must be a whole number of bytes above 0 (got '$v')"; return 1; }
+    SZ_LIMIT=$NUM
+    for k in small large; do
+        v=$(get_ini_val "$1" "min_age_$k")
+        if [[ "$v" == never ]]; then NUM=never
+        elif ! plain_int "$v" || (( NUM > 99999 )); then SZ_BAD="min_age_$k must be a whole number of days or never (got '$v')"; return 1; fi
+        if [[ "$k" == small ]]; then SZ_SMALL=$NUM; else SZ_LARGE=$NUM; fi
+    done
+    SZ_ON=true
+    return 0
+}
+size_words() { local s="$2 days" l="$3 days"; [[ "$2" == never ]] && s=never; [[ "$3" == never ]] && l=never; printf 'below %s bytes %s, from there %s' "$1" "$s" "$l"; }
 
 MOVER_BIN="${CUSTOMMOVER_MOVER_BIN:-$(get_ini_val GLOBAL mover_bin)}"
 SYNC_BIN="${CUSTOMMOVER_SYNC_BIN:-sync}"
@@ -390,6 +445,8 @@ is_int "$GLOBAL_MIN_AGE" || die "GLOBAL min_age must be a whole number of days (
 is_int "$GLOBAL_THRESHOLD" || die "GLOBAL move_when_used_above must be a percentage 0-100 (got '$GLOBAL_THRESHOLD')"
 is_int "$GLOBAL_UNTIL" || die "GLOBAL move_until_used_below must be a percentage 0-100 (got '$GLOBAL_UNTIL')"
 is_int "$MOVER_DEBUG" || die "mover_debug must be 0-3"
+size_rule GLOBAL || die "GLOBAL $SZ_BAD"                                    # USO «by size»
+G_SZ_ON=$SZ_ON; G_SZ_LIMIT=$SZ_LIMIT; G_SZ_SMALL=$SZ_SMALL; G_SZ_LARGE=$SZ_LARGE
 [[ "$GLOBAL_AGE_STAT" =~ ^(ctime|mtime|newest)$ ]] || die "age_stat must be ctime, mtime or newest"
 [[ -d "$SHARES_DIR" ]] || die "Share config directory not found: $SHARES_DIR"
 
@@ -434,6 +491,57 @@ find_literal() {  # path -> FIND_LITERAL (no subshell: an EmbyCache list has man
     local s="$1" bs='\'
     s="${s//"$bs"/"$bs$bs"}"; s="${s//"["/"$bs["}"; s="${s//"]"/"$bs]"}"; s="${s//"*"/"$bs*"}"; s="${s//"?"/"$bs?"}"
     FIND_LITERAL="$s"
+}
+
+# USO «keep»: keep_ext and keep_names as find tests -> KEEP_ARGS, to stand behind EXCL_ARGS (KEEP_COUNT entries). Each entry is
+# the argument of an -iname of its own: never an option, never code. The runs have no language set (LANG is empty under atd and
+# cron) — there -iname folds only a–z: an entry with other letters stands there once per spelling (Ü, ü; more than 5 such
+# letters: as typed, all small, all capitals).
+KEEP_ARGS=(); KEEP_COUNT=0
+keep_variants() {  # pattern -> VARIANTS
+    local p="$1" loc c lo up v i n=0
+    local -a out=("") next=()
+    VARIANTS=("$p")
+    [[ "$p" == *[!\ -~]* ]] || return 0
+    local LC_ALL
+    for loc in C.UTF-8 en_US.UTF-8; do
+        { LC_ALL=$loc; } 2>/dev/null
+        c=ü; (( ${#c} == 1 )) && break
+    done
+    (( ${#c} == 1 )) || { log WARN "keep: no UTF-8 here – «$p» only as it is written"; return 0; }
+    for (( i = 0; i < ${#p}; i++ )); do c=${p:i:1}; [[ "$c" != [\ -~] && "${c,,}" != "${c^^}" ]] && (( n++ )); done
+    if (( n > 5 )); then VARIANTS=("$p" "${p,,}" "${p^^}"); return 0; fi
+    for (( i = 0; i < ${#p}; i++ )); do
+        c=${p:i:1}; lo=${c,,}; up=${c^^}; next=()
+        for v in "${out[@]}"; do
+            if [[ "$c" != [\ -~] && "$lo" != "$up" ]]; then next+=("$v$lo" "$v$up"); else next+=("$v$c"); fi
+        done
+        out=("${next[@]}")
+    done
+    VARIANTS=("${out[@]}")
+}
+keep_add() {  # ini-key
+    local key="$1" list one v bs='\'
+    local -a parts=()
+    list=$(get_ini_val GLOBAL "$key")
+    [[ -n "$list" ]] || return 0
+    IFS=',' read -ra parts <<< "$list"
+    for one in "${parts[@]}"; do
+        one="${one#"${one%%[![:space:]]*}"}"; one="${one%"${one##*[![:space:]]}"}"
+        if [[ "$key" == keep_ext ]]; then
+            v=$one
+            while [[ "$one" == [.*]* ]]; do one=${one:1}; done
+            [[ -n "$v" && -z "$one" ]] && die "GLOBAL $key: «$v» is no ending"
+            [[ -n "$one" ]] && one="*.$one"
+        fi
+        [[ -z "$one" ]] && continue
+        [[ "$one" == */* ]] && die "GLOBAL $key: «$one» is no file name (a folder or path belongs into an exclude list)"
+        one="${one//"$bs"/"$bs$bs"}"; one="${one//"["/"$bs["}"; one="${one//"]"/"$bs]"}"
+        keep_variants "$one"
+        for v in "${VARIANTS[@]}"; do KEEP_ARGS+=(-o \( ! -type d -iname "$v" \)); done
+        (( KEEP_COUNT++ )) || true
+    done
+    return 0
 }
 
 # Builds EXCL_ARGS (find expression fragments) for one share. Patterns pointing into
@@ -1184,7 +1292,7 @@ move_batch() {  # share src dest
         done
     fi
     rm -f "$mover_out"
-    for f in "${MOVED[@]:$(( ${#MOVED[@]} > 50 ? ${#MOVED[@]} - 50 : 0 ))}"; do rel_of "$f" "$src"; recent_add "$name/$REL" "${SIZE_OF[$f]:-0}" "$CUR_FROM" "$dest"; done
+    for f in "${MOVED[@]:$(( ${#MOVED[@]} > 50 ? ${#MOVED[@]} - 50 : 0 ))}"; do rel_of "$f" "$src"; why_of "$f"; recent_add "$name/$REL" "${SIZE_OF[$f]:-0}" "$CUR_FROM" "$dest" "$WHY_IS"; done
     if [[ -n "$MOVED_FILE" ]]; then for f in "${MOVED[@]}"; do rel_of "$f" "$src"; moved_add "$name/$REL" "$dest" "$f"; done; fi
     # USO «per disk», «empty folders»: the source's empty folders as Unraid's mover leaves them (its second pass, one
     # move binary for all); after a stop only the empty parents of what moved, at once
@@ -1206,9 +1314,11 @@ fill_capped() {  # pool
 # USO «oldest first across the pool»: process_share registers a share with a trigger here; the fill runs after every
 # share's age step, one pool at a time (fill_pool)
 declare -A FS_SRC=() FS_DEST=() FS_POOL=() FS_THR=() FS_TGT=() FS_EXC=() AGED_ALL=() POOL_AGED_B=() POOL_AGE_MOVED=()
+declare -A FS_LIMIT=() FS_SMALL=() FS_LARGE=()     # USO «by size»: a share's limit (0: one age for all) and its two ages (days or never)
 FILL_SHARES=(); FILL_POOLS=()
-fill_register() {  # name src dest pool threshold target excludes(comma list)
+fill_register() {  # name src dest pool threshold target excludes(comma list) size-limit age-small age-large
     FILL_SHARES+=("$1"); FS_SRC[$1]="$2"; FS_DEST[$1]="$3"; FS_POOL[$1]="$4"; FS_THR[$1]="$5"; FS_TGT[$1]="$6"; FS_EXC[$1]="$7"
+    FS_LIMIT[$1]="$8"; FS_SMALL[$1]="$9"; FS_LARGE[$1]="${10}"
     [[ " ${FILL_POOLS[*]} " == *" $4 "* ]] || FILL_POOLS+=("$4")
     return 0
 }
@@ -1217,19 +1327,36 @@ fill_register() {  # name src dest pool threshold target excludes(comma list)
 # ties by name -> FILL_FILES, FILL_SIZES, FILL_PHYS, FILL_OWNER (the share); never an excluded file, never one of the age step.
 # USO «pool bytes» (2026-10-15): FILL_PHYS = what the file takes on the pool — its allocated bytes (st_blocks; ZFS counts
 # them after compression), never more than its size (a small file's block, a file not yet synced)
+# USO «by size»: FILL_DUE (fill_pool's) — a share here has two different ages: whose turn comes first goes first (the date
+# plus the file's own days), «never» after all others, oldest first among them; the list then has two sort keys
 fill_pool_candidates() {  # share...
-    local name f rec key sz rest b c m nb bs ph
+    local name f rec key sz rest b c m nb bs ph t days grp
     local list
     list=$(mktemp)
     for name in "$@"; do
         local -a EXCL_FILES=()
         IFS=',' read -ra EXCL_FILES <<< "${FS_EXC[$name]}"
         build_excludes "$name" "${FS_SRC[$name]}" "${EXCL_FILES[@]}"
+        EXCL_ARGS+=("${KEEP_ARGS[@]}")                    # USO «keep» (the fill is only ever off the pool)
         [[ -n "${EXCL_MISSING:-}" ]] && continue          # a real run refused this share already
         find_candidates "${FS_SRC[$name]}"
         local -a mine=()
         for f in "${FOUND_FILES[@]}"; do [[ -z "${AGED_ALL[$f]:-}" ]] && mine+=("$f"); done
         (( ${#mine[@]} > 0 )) || continue
+        if [[ "$FILL_DUE" == true ]]; then
+            while IFS= read -r -d '' rec; do
+                IFS=$'\t' read -r t b c m sz nb bs _ <<< "${rec%%/*}"           # the name is absolute: the first / begins it
+                f="/${rec#*/}"
+                is_int "$b" && (( b > 0 )) || b=$c
+                key=$b; is_int "$m" && (( m > key )) && key=$m
+                ph=$sz; is_int "$nb" && is_int "$bs" && (( nb * bs < sz )) && ph=$(( nb * bs ))
+                if [[ "$t" != a??? ]] && (( sz >= FS_LIMIT[$name] )); then days=${FS_LARGE[$name]}; else days=${FS_SMALL[$name]}; fi
+                grp=0
+                if [[ "$days" == never ]]; then grp=1; else key=$(( key + days * 86400 )); fi
+                printf '%s\t%s\t%s\t%s\t%s\t%s\0' "$grp" "$key" "$sz" "$ph" "$name" "$f" >> "$list"
+            done < <(printf '%s\0' "${mine[@]}" | xargs -0 -r stat --printf '%f\t%W\t%Z\t%Y\t%s\t%b\t%B\t%n\0' 2>/dev/null)
+            continue
+        fi
         while IFS= read -r -d '' rec; do
             b=${rec%%$'\t'*}; rest=${rec#*$'\t'}; c=${rest%%$'\t'*}; rest=${rest#*$'\t'}; m=${rest%%$'\t'*}; rest=${rest#*$'\t'}
             sz=${rest%%$'\t'*}; rest=${rest#*$'\t'}; nb=${rest%%$'\t'*}; rest=${rest#*$'\t'}; bs=${rest%%$'\t'*}; f=${rest#*$'\t'}
@@ -1240,10 +1367,13 @@ fill_pool_candidates() {  # share...
         done < <(printf '%s\0' "${mine[@]}" | xargs -0 -r stat --printf '%W\t%Z\t%Y\t%s\t%b\t%B\t%n\0' 2>/dev/null)
     done
     FILL_FILES=(); FILL_SIZES=(); FILL_PHYS=(); FILL_OWNER=()
+    local -a by=(-k1,1n -k5)
+    [[ "$FILL_DUE" == true ]] && by=(-k1,1n -k2,2n -k6)
     while IFS= read -r -d '' rec; do
+        [[ "$FILL_DUE" == true ]] && rec=${rec#*$'\t'}
         rec=${rec#*$'\t'}; FILL_SIZES+=("${rec%%$'\t'*}"); rec=${rec#*$'\t'}; FILL_PHYS+=("${rec%%$'\t'*}"); rec=${rec#*$'\t'}
         FILL_OWNER+=("${rec%%$'\t'*}"); FILL_FILES+=("${rec#*$'\t'}")
-    done < <(sort -z -t $'\t' -k1,1n -k5 "$list")
+    done < <(sort -z -t $'\t' "${by[@]}" "$list")
     rm -f "$list"
 }
 
@@ -1305,10 +1435,15 @@ fill_pool() {  # pool
     if [[ -z "$used" ]]; then log WARN "pool $pool: usage unknown – no fill"; return 0; fi
     if (( ${#go[@]} == 0 )); then log INFO "pool $pool at ${used}% ($POOL_USED_SRC) – below the limit of ${mine[*]}: no fill"; return 0; fi
     if [[ "$cap" == true ]] && (( FILL_LEFT_B <= 0 )); then log INFO "pool $pool: no fill in this run (its cap: $(human "$FILL_MAX_B"))"; return 0; fi
+    # USO «by size»: two different ages on a share of this pool — whose turn comes first, instead of the oldest
+    local FILL_DUE=false order="the oldest first" ordered="oldest first"
+    for name in "${go[@]}"; do [[ "${FS_SMALL[$name]}" != "${FS_LARGE[$name]}" || "${FS_LARGE[$name]}" == never ]] && FILL_DUE=true; done
+    [[ "$FILL_DUE" == true ]] && { order="whose turn comes first"; ordered="whose turn came first"; }
+    WHY_RULE=room
     if [[ "$room" == true ]]; then
-        log INFO "[fill] pool $pool $(human "$used_b") used ($POOL_USED_SRC) – the oldest first across ${go[*]} (the younger of created and modified) until at most $(human "$ub") (room for Jack Streamer)"
+        log INFO "[fill] pool $pool $(human "$used_b") used ($POOL_USED_SRC) – $order across ${go[*]} (the younger of created and modified) until at most $(human "$ub") (room for Jack Streamer)"
     else
-        log INFO "[fill] pool $pool ${used}% ($POOL_USED_SRC) – the oldest first across ${go[*]} (the younger of created and modified) until below ${min}%"
+        log INFO "[fill] pool $pool ${used}% ($POOL_USED_SRC) – $order across ${go[*]} (the younger of created and modified) until below ${min}%"
     fi
     # USO «moved enough» (2026-10-15): a real fill never moves more than the pool was over at its start — ZFS (and btrfs)
     # report freed space only seconds later (a txg; a large file freed in the background), and a snapshot keeps what was
@@ -1367,7 +1502,7 @@ fill_pool() {  # pool
                 (( F_MOVED[$own]++, RUN_DONE_FILES++, RUN_DONE_BYTES += sz, freed += ph )) || true
                 F_GONE[$own]+="$f"$'\n'
                 ends_ws "$f" || office_sync_moved "$f" "$own" "${FS_SRC[$own]}" "${FS_DEST[$own]}"
-                recent_add "$own/${f#"${FS_SRC[$own]}/"}" "$sz" "$pool" "${FS_DEST[$own]}"
+                recent_add "$own/${f#"${FS_SRC[$own]}/"}" "$sz" "$pool" "${FS_DEST[$own]}" room
                 moved_add "$own/${f#"${FS_SRC[$own]}/"}" "${FS_DEST[$own]}" "$f"
             fi
             pool_used_pct "$pool"
@@ -1409,14 +1544,61 @@ fill_pool() {  # pool
     done
     local tag=""; [[ "$DRY_RUN" == true ]] && tag="[DRY-RUN] "
     if [[ "$room" == true ]] && (( used_b <= ub )); then
-        log INFO "  ${tag}fill: $n files ($(human "$b2")) oldest first – room reached: pool $pool uses $(human "$used_b") (at most $(human "$ub")), the rest stays"
+        log INFO "  ${tag}fill: $n files ($(human "$b2")) $ordered – room reached: pool $pool uses $(human "$used_b") (at most $(human "$ub")), the rest stays"
     elif [[ "$room" == false ]] && (( pct < min )); then
-        log INFO "  ${tag}fill: $n files ($(human "$b2")) oldest first – target reached: pool $pool at about ${pct}% (< ${min}%), the rest stays"
+        log INFO "  ${tag}fill: $n files ($(human "$b2")) $ordered – target reached: pool $pool at about ${pct}% (< ${min}%), the rest stays"
     elif [[ "$FILL_CAPPED" == true || "$FILL_ENOUGH" == true ]]; then
         [[ "$FILL_CAPPED" == true ]] && log INFO "  ${tag}fill: its cap reached (at most $(human "$FILL_MAX_B") in this run) – pool $pool at ${pct}%, the rest stays"
     elif [[ "$STOPPED" == false ]]; then
         log WARN "  ${tag}target not reached: pool $pool at ${pct}% after all $n further files"
     fi
+    return 0
+}
+
+# USO «by size»: the find tests of the two ages (process_share's locals) -> SIZE_ARGS (what may go: find's -mmin/-cmin, the
+# birth looked at in size_sift) and SIZE_AHEAD (the kinds that have an age, for the count of files ahead of their time)
+size_tests() {
+    local flag="-cmin" kind days
+    local -a test=() age=() go=() ahead=()
+    [[ "$age_stat" == "mtime" || "$age_stat" == "newest" ]] && flag="-mmin"
+    for kind in large small; do
+        # a file of the limit and more: more than limit-1 bytes («c»: bytes, nothing rounded up); all else, links too: small
+        test=(\( -type f -size "+$(( size_limit - 1 ))c" \)); days=$age_large
+        [[ "$kind" == small ]] && { test=(! "${test[@]}"); days=$age_small; }
+        [[ "$days" == never ]] && continue
+        age=(); (( days > 0 )) && age=("$flag" "+$(( days * 1440 ))")
+        go+=(${go[@]:+-o} \( "${test[@]}" "${age[@]}" \))
+        (( days > 0 )) && ahead+=(${ahead[@]:+-o} \( "${test[@]}" \))
+    done
+    if (( ${#go[@]} > 0 )); then SIZE_ARGS=(\( "${go[@]}" \)); else SIZE_ARGS=(-false); fi
+    (( ${#ahead[@]} > 0 )) && SIZE_AHEAD=(\( "${ahead[@]}" \))
+    return 0
+}
+
+# USO «by size»: of FILES those whose kind's age they really have (process_share's locals; newest: the birth, else ctime, too — and a
+# file that grew over the limit since find looked is judged as what it is now), each with its reason (SIZE_WHY)
+size_sift() {
+    (( ${#FILES[@]} > 0 )) || return 0
+    local now rec t b c m sz f key days kind n_small=0 n_large=0
+    local -a old=()
+    now=$(date +%s)
+    while IFS= read -r -d '' rec; do
+        IFS=$'\t' read -r t b c m sz _ <<< "${rec%%/*}"                          # the name is absolute: the first / begins it
+        f="/${rec#*/}"
+        kind=small; days=$age_small
+        if [[ "$t" != a??? ]] && (( sz >= size_limit )); then kind=large; days=$age_large; fi
+        [[ "$days" == never ]] && continue
+        if (( days > 0 )); then
+            is_int "$b" && (( b > 0 )) || b=$c
+            case "$age_stat" in ctime) key=$c ;; mtime) key=$m ;; *) key=$b; (( m > key )) && key=$m ;; esac
+            [[ "$age_stat" == newest ]] && (( b > now + FUTURE_SLACK && m <= now + FUTURE_SLACK )) && { (( SH_FUTURE++ )) || true; }     # USO «future»: born ahead
+            (( key < now - days * 86400 )) || continue
+        fi
+        SIZE_WHY[$f]="$kind:$days"; old+=("$f")
+        if [[ "$kind" == large ]]; then (( n_large++ )) || true; else (( n_small++ )) || true; fi
+    done < <(printf '%s\0' "${FILES[@]}" | xargs -0 -r stat --printf '%f\t%W\t%Z\t%Y\t%s\t%n\0' 2>/dev/null)
+    FILES=("${old[@]}")
+    log INFO "  due by size: $n_large large, $n_small small"
     return 0
 }
 
@@ -1460,8 +1642,21 @@ process_share() {  # name mode pool pool2
         log ERROR "[$name] move_until_used_below ${until}% must be below move_when_used_above ${threshold}% – share skipped"; return 1
     fi
     if [[ "$mode" == "yes" ]] && (( threshold > 0 )); then SH_POOL="$pool"; SH_UNTIL=$(( until > 0 ? until : threshold )); fi
+    # USO «by size»: the share's own rule, else — without an age of its own — the one for all; never a prefer share
+    local by_size=false size_limit=0 age_small=$(( 10#$age_days )) age_large=$(( 10#$age_days ))
+    if [[ "$mode" == "yes" ]]; then
+        size_rule "$name" || { log ERROR "[$name] $SZ_BAD – share skipped"; return 1; }
+        if [[ "$SZ_ON" == true ]]; then by_size=true; size_limit=$SZ_LIMIT; age_small=$SZ_SMALL; age_large=$SZ_LARGE
+        elif [[ -z "$min_age_override" && "$G_SZ_ON" == true ]]; then by_size=true; size_limit=$G_SZ_LIMIT; age_small=$G_SZ_SMALL; age_large=$G_SZ_LARGE; fi
+    fi
     [[ "$age_stat" =~ ^(ctime|mtime|newest)$ ]] || { log ERROR "[$name] age_stat must be ctime|mtime|newest – share skipped"; return 1; }
 
+    if [[ "$LIST_ONLY" == true && "$by_size" == true ]]; then
+        printf '  %-24s %-7s %-24s age %s (%s)  threshold %s%%%s  excludes: %s\n' "$name" "$mode" "$direction" "$(size_words "$size_limit" "$age_small" "$age_large")" "$age_stat" "$threshold" \
+            "$( (( until > 0 )) && printf ' until %s%%' "$until")" "${excludes:-${GLOBAL_EXC:-none}}"
+        SH_STATE=list
+        return 0
+    fi
     if [[ "$LIST_ONLY" == true ]]; then
         printf '  %-24s %-7s %-24s age>%s d (%s)  threshold %s%%%s  excludes: %s\n' "$name" "$mode" "$direction" "$age_days" "$age_stat" "$threshold" \
             "$( (( until > 0 )) && printf ' until %s%%' "$until")" "${excludes:-${GLOBAL_EXC:-none}}"
@@ -1492,9 +1687,17 @@ process_share() {  # name mode pool pool2
     fi
     # USO «oldest first across the pool»: the fill comes after every share's age step (fill_pool)
     # Age filter (always: the fill comes on top)
-    local -a AGE_ARGS=()
+    # USO «by size»: with two ages the tests are SIZE_ARGS, never AGE_ARGS (whose length switches the one age's own checks below)
+    local -a AGE_ARGS=() SIZE_ARGS=() SIZE_AHEAD=()
+    SIZE_WHY=(); WHY_RULE=""
+    [[ "$FORCE_AGE" == true ]] && by_size=false
+    [[ "$FORCE_AGE" == false && ( "$mode" == "yes" || $(( 10#$age_days )) -gt 0 ) ]] && WHY_RULE="age:$(( 10#$age_days ))"
     if [[ "$FORCE_AGE" == true ]]; then
         log WARN "  FORCE: age filter ignored (configured: $age_days days)"
+    elif [[ "$by_size" == true ]]; then
+        WHY_RULE=by_size
+        size_tests
+        log INFO "  age filter by size: $(size_words "$size_limit" "$age_small" "$age_large") ($age_stat)"
     elif (( age_days > 0 )); then
         local mins=$(( age_days * 1440 )) flag="-cmin"
         [[ "$age_stat" == "mtime" || "$age_stat" == "newest" ]] && flag="-mmin"
@@ -1514,12 +1717,18 @@ process_share() {  # name mode pool pool2
         build_excludes "$name" "$src" "${EXCL_FILES[@]}"
         if [[ -n "${EXCL_MISSING:-}" ]]; then log ERROR "  [$name] an exclude file is missing – share skipped (nothing moved)"; return 1; fi
         (( EXCL_COUNT > 0 )) && log INFO "  excludes: $EXCL_COUNT patterns"
+        # USO «keep»: what always stays on its pool — never for a prefer share (it would keep it on the array)
+        if [[ "$mode" == "yes" ]] && (( KEEP_COUNT > 0 )); then
+            EXCL_ARGS+=("${KEEP_ARGS[@]}")
+            log INFO "  always on the pool: $KEEP_COUNT endings or names"
+        fi
     fi
 
     # Find candidates (files and symlinks; excluded dirs are pruned, excluded files dropped)
     local -a FILES=()
-    find_candidates "$src" "${AGE_ARGS[@]}"
+    find_candidates "$src" "${AGE_ARGS[@]}" "${SIZE_ARGS[@]}"
     FILES=("${FOUND_FILES[@]}")
+    [[ "$by_size" == true ]] && size_sift
     # USO «newest»: find took those modified before the age (-mmin); of them only those also created (birth, else ctime) before it
     if [[ "$age_stat" == "newest" && ${#AGE_ARGS[@]} -gt 0 && ${#FILES[@]} -gt 0 ]]; then
         local cut=$(( $(date +%s) - age_days * 86400 )) rec b c
@@ -1543,6 +1752,16 @@ process_share() {  # name mode pool pool2
         (( SH_FUTURE > 0 )) && log INFO "  $SH_FUTURE files left out of the age rule: their time ($age_stat) lies in the future (the clock ran ahead?) – they move once it has passed"
     fi
 
+    # USO «by size»: the same count — only the kinds that have an age (with 0 days they go whatever their time, with never not at all)
+    if (( ${#SIZE_AHEAD[@]} > 0 )); then
+        local -a zroots=()
+        local ztest=-newermt
+        [[ "$age_stat" == ctime ]] && ztest=-newerct
+        mapfile -t zroots <<< "$src"
+        (( SH_FUTURE += $(find "${zroots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "${SIZE_AHEAD[@]}" "$ztest" "@$(( $(date +%s) + FUTURE_SLACK ))" -printf . 2>/dev/null | wc -c) )) || true
+        (( SH_FUTURE > 0 )) && log INFO "  $SH_FUTURE files left out of the age rule: their time ($age_stat) lies in the future (the clock ran ahead?) – they move once it has passed"
+    fi
+
     local count=${#FILES[@]} bytes=0
     (( count > 0 )) && bytes=$(printf '%s\0' "${FILES[@]}" | xargs -0 stat -c %s 2>/dev/null | awk '{s+=$1} END {print s+0}')
     (( TOTAL_FILES += count, TOTAL_BYTES += bytes )) || true
@@ -1563,7 +1782,7 @@ process_share() {  # name mode pool pool2
     for f in "${FILES[@]}"; do AGED_ALL[$f]=1; done
     local fdest
     if [[ "$mode" == "yes" ]]; then fdest="${pool2:-array}"; else fdest="$pool"; fi
-    [[ "$fill" == true ]] && fill_register "$name" "$src" "$fdest" "$pool" "$threshold" "$target" "$GLOBAL_EXC,$excludes"
+    [[ "$fill" == true ]] && fill_register "$name" "$src" "$fdest" "$pool" "$threshold" "$target" "$GLOBAL_EXC,$excludes" "$size_limit" "$age_small" "$age_large"
 
     if [[ "$DRY_RUN" == true ]]; then
         SH_STATE=dry
@@ -1618,6 +1837,8 @@ else
     echo "Shares discovered in $SHARES_DIR (mode yes/prefer only):"
 fi
 
+keep_add keep_ext; keep_add keep_names        # USO «keep»
+[[ "$LIST_ONLY" == true && "$KEEP_COUNT" -gt 0 ]] && echo "  always on the pool (not for prefer shares): keep_ext=$(get_ini_val GLOBAL keep_ext)  keep_names=$(get_ini_val GLOBAL keep_names)"
 shopt -s nullglob
 # office: the shares this run will look at, in its order (the progress' steps)
 for cfg in "$SHARES_DIR"/*.cfg; do
