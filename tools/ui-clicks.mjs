@@ -3134,6 +3134,103 @@ async function staleJob(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// What the restore tester found (2.0.1): a whole share's dialog - a folder the state has nothing of is not ticked and never waited for,
+// why it can't start stands above the entries, a size nobody measures is given up and said, a partner's newer state with its way; an
+// ended handover offers nothing to fetch; «remove what came back» says that it deletes. USO_GONE_SHOTS=<folder>: pictures (de).
+async function goneShare(browser) {
+  const res = { route: 'restore', theme: 'gone share', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  const L = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'restore', 'lang', 'de.json'), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const share = (base.shares_back || []).find((x) => x.exists && x.snaps);
+  const pair = (base.partners || []).find((p) => p.kind === 'pair');
+  const src = (n) => `/mnt/cache/${share.name}/.zfs/snapshot/uso-backup-20261212-0300/${n}`;
+  const m = { id: 'run:20261212-0300', name: 'uso-backup-20261212-0300', time: now - 86400, ours: true, kopia: false, aside: null, partner: null, usb: null };
+  const entry = (name, more = {}) => ({ name, kind: 'dir', bases: ['cache'], live: true, empty: false, bytes: 5e6, paths: [src(name)], ...more });
+  const plan = (o = {}) => ({ stamp: 'x', token: 't', kind: 'files', what: share.name, method: 'swap', target: { path: share.path, snap: m.id, mode: 'swap', wake: false, owner: 'share', id: share.name, items: ['Alben'] },
+    blockers: [], aside: [], stops: [], downtime: 0, fill_open: null, woke: null, sizes: { need: null, logical: null, apparent: null, measuring: true, compresses: true, scale: {}, paths: [src('Alben')], free: 2e12, what: 'files' },
+    steps: [{ do: 'copy', from: src('Alben'), sources: [src('Alben')], to: `${share.path}/Alben.restored-x` }], notes: [{ key: 'note.files_ds_gaps', warn: true, params: { names: 'Fotos' } }], after: [],
+    share_now: { share: share.name, state: 'data', exclusive: true, asleep: [], old: null, old_known: false }, moment: { ...m, parts: [] },
+    options: { whole: true, nothing_live: false, entries: [entry('Fotos', { bases: [], bytes: null, paths: [], none: true }), entry('Alben', { bytes: null }), entry('Briefe')], asleep: [], woken: [], parts: ['cache'], share: share.name, moments: [{ ...m, bases: ['cache'], holds: ['cache'] }] }, ...o });
+  const newer = { pair: pair.id, name: pair.name, unit: `share:${share.name}`, snap: 'uso-backup-20261213-0300', time: now - 3600, here: now - 86400, sure: true, share: share.name };
+  const ended = { id: 'aabb0011', name: pair.name, kind: 'ticket', of: 'AltesNAS', expires: now + 86400, looked: now - 86400, tried: now, reachable: false, why: 'denied', looking: false, units: [], pools: [], ended: true, living: pair.id };
+  try {
+    for (const width of [1440, 375]) {
+      const at = `${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`${at}: page error: ${String(e.message).slice(0, 160)}`));
+      const shot = async (name) => { if (process.env.USO_GONE_SHOTS) await page.screenshot({ path: path.join(process.env.USO_GONE_SHOTS, `${name}-de-${width}.png`) }); };
+      const text = () => page.evaluate(() => (document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || '');
+      const waitText = (t, ms = 8000) => page.waitForFunction((x) => ((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || '').includes(x), t, { timeout: ms }).then(() => true, () => false);
+      const open = async (p, sizes) => {
+        h.setState('restore', base);
+        h.setState('restore-sizes', sizes);
+        h.setPost('restore.preview', () => ({ ok: true, preview: p }));
+        await page.goto(`${h.url}#/restore/shares`, { waitUntil: 'load' });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForFunction((n) => [...document.querySelectorAll('#sso-desk .row .row-name')].some((x) => x.textContent === n), share.name, { timeout: 8000 });
+        await page.evaluate((n) => { const r = [...document.querySelectorAll('#sso-desk .row')].find((x) => (x.querySelector('.row-name') || {}).textContent === n); if (![...r.querySelectorAll('button')].length) (r.querySelector('.row-head, .row-main') || r).click(); }, share.name);
+        await page.waitForFunction((t) => [...document.querySelectorAll('#sso-desk button')].some((b) => b.textContent === t), L['sh.whole'], { timeout: 8000 });
+        await page.evaluate((t) => [...document.querySelectorAll('#sso-desk button')].find((b) => b.textContent === t).click(), L['sh.whole']);
+        if (!(await waitText(L['rd.items']))) fail(`${at}: the share's dialog didn't open`);
+        res.tested++;
+      };
+      const boxes = () => page.evaluate(() => [...document.querySelectorAll('#sso-dialog .rs-entry')].map((l) => { const c = l.querySelector('input'); return [l.innerText.split('\n')[0], c.checked, c.disabled]; }));
+      // 1. measured by and by: what the state doesn't have is not ticked, said, and nothing goes on measuring
+      const sizes = { sizes: {}, queue: [src('Alben')], running: [] };
+      await open(plan(), sizes);
+      if (JSON.stringify(await boxes()) !== JSON.stringify([['Fotos/', false, true], ['Alben/', true, false], ['Briefe/', false, false]])) fail(`${at}: the entries' ticks: ${JSON.stringify(await boxes())}`);
+      if (!(await text()).includes(L['rd.item_none'])) fail(`${at}: an entry the state doesn't have - its reason isn't there`);
+      h.setState('restore-sizes', { sizes: { [src('Alben')]: { bytes: 5e6, apparent: 5e6, at: now } }, queue: [], running: [] });
+      await page.waitForFunction((t) => !(document.querySelector('#sso-dialog') || {}).innerText.includes(t), L['rd.item_measuring'], { timeout: 8000 }).catch(() => fail(`${at}: «measuring …» stays`));
+      await shot('05-restore-share-not-in-state');
+      await page.click('#sso-dialog .rs-confirm input');
+      if (await page.evaluate((t) => [...document.querySelectorAll('#sso-dialog button')].find((b) => b.textContent === t).disabled, L['rd.go'])) fail(`${at}: everything known and confirmed - it can't be started`);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+      if (wide) fail(`${at}: scrolls sideways`);
+      // 2. nobody measures it (the agent started anew): asked for once more, then said, never waited for ever
+      const before = h.posts.filter((x) => x.action === 'restore.preview').length;
+      await open(plan(), { sizes: {}, queue: [], running: [] });
+      if (!(await waitText(L['rd.measure_again'], 30000))) fail(`${at}: a size nobody measures is waited for`);
+      if ((await text()).includes(L['rd.item_measuring'])) fail(`${at}: given up, and still «measuring …»`);
+      const asked = h.posts.filter((x) => x.action === 'restore.preview').length - before;
+      if (asked !== 2) fail(`${at}: asked for ${asked} times, not once more`);
+      // 3. blocked: the reason stands above the entries; a partner's newer state with its way
+      await open(plan({ blockers: [{ key: 'restore_nothing_chosen', params: {} }], sizes: null, newer_at: newer }), { sizes: {}, queue: [], running: [] });
+      const y = await page.evaluate(() => { const b = document.querySelector('#sso-dialog .rs-blocker'), e = document.querySelector('#sso-dialog .rs-entries'); return b && e ? b.getBoundingClientRect().top < e.getBoundingClientRect().top : null; });
+      if (y !== true) fail(`${at}: why it can't start doesn't stand above the entries`);
+      const fetch = L['pa.fetch'].replace('{name}', pair.name);
+      if (!(await text()).includes(fetch)) fail(`${at}: the partner's newer state has no way to fetch it`);
+      await shot('06-restore-share-newer-at-partner');
+      h.setPost('restore.preview', () => ({ ok: true, preview: { ...plan(), kind: 'partner', what: 'x', target: { pair: pair.id, unit: newer.unit, snap: newer.snap }, options: {}, moment: null, notes: [], sizes: null } }));
+      await page.evaluate((t) => [...document.querySelectorAll('#sso-dialog button')].find((b) => b.textContent === t).click(), fetch);
+      await page.waitForTimeout(400);
+      const last = (h.posts.filter((x) => x.action === 'restore.preview').pop() || {}).data || {};
+      if (last.kind !== 'partner' || last.snap !== newer.snap) fail(`${at}: «${fetch}» asked for ${JSON.stringify(last).slice(0, 120)}`);
+      await page.keyboard.press('Escape');
+      // 4. a handover that has ended
+      h.setState('restore', { ...base, partners: [ended, ...base.partners] });
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      const said = L['pt.ended'].replace('{name}', pair.name);
+      if (!(await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), said, { timeout: 8000 }).then(() => true, () => false))) fail(`${at}: the ended handover isn't said`);
+      const step = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); return c ? c.parentElement.querySelectorAll('button').length : -1; }, said);
+      if (step !== 0) fail(`${at}: the ended handover still has ${step} button(s)`);
+      await shot('07-restore-ticket-ended');
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // The setup's step «Targets» with an unencrypted disk (F6): its retention saved, a loss confirmed (exactly the state shown), the
 // states of a unit nobody backs up any more deleted after a question; Cancel has the focus and sends nothing. Both widths.
 async function usbFilesSetup(browser) {
@@ -4238,6 +4335,7 @@ if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(awai
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPartner(browser));
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await goneShare(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));

@@ -1342,7 +1342,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   A step whose source held something at the plan (`holds`) and brings nothing is `copy_nothing`, failed. Answers are remembered in
   holds.json (`|gap`, `|empty`). «Swap it in…» names them too (`rsGapSwapNotes()`), a whole share's result repeats them (`rsGapAfter()`); an entry of a share that is
   empty in the state while something is here isn't ticked, and named (`note.files_empty_kept`); datasets deeper in a folder (`rsGapInside()`, from history, list and the live ones)
-  are named in the plan and by the copy (`ds_gaps`). An empty folder left on one pool while its dataset lives on
+  are named in the plan and by the copy (`ds_gaps`). An entry that is a dataset here now and has no snapshot of that moment is listed with `none`: never to be
+  ticked. The dialog waits only for sizes the agent has in `queue` or `running` (`sizesWanted()`, `sizesLost()`): one nobody measures is asked for once more, then said.
+  Gone here, and a partner keeps a newer state than any offered: `newer_at` (`rspNewerThan()`, from the last look, nobody asked); what a partner's copy lacks by the last
+  run's list is said before it is fetched (`rspUnitGaps()`, `note.partner_gaps`). A **ticket whose door lets this server in no more** is over (`rspTicketEnded()`: `ended`,
+  `living` in his state's partners, no units): a partner that merely doesn't answer keeps its «as of». An empty folder left on one pool while its dataset lives on
   another is no gap. An app's or VM's own Kopia source has a share split over pools only where its snapshot's `uso-split` names it (kept in the restore's `target.split`,
   `rsKopiaCand()`): never guessed from the folders there. A history that can't be read in 5 s isn't asked again for an hour. **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
   (Kopia's «I don't know it», root 0555 of 1970, never, nor any root:root out of Kopia or a USB disk: the engine's `mkdir`; «Put back» does it as its very

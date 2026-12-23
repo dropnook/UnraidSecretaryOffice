@@ -330,6 +330,7 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 
 **When a server is gone:** the new one asks at its Team Lead (*Start from a partner's copy…*).
 The partner answers with a **restore ticket**: a door for seven days that only hands over those copies.
+When that door closes earlier (the two were paired anew, say), Mr. Restori says that the handover has ended and points to the living pairing.
 
 **At the receiver:**
 

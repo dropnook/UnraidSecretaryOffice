@@ -1015,6 +1015,7 @@ function testRestoreSizesWait(): void
     // a snapshot that is gone: not measured, and out of the queue
     rsDuQueue("$tmp/mnt/hazel/zz/.zfs/snapshot/gone/x");
     $GLOBALS['rs']['mounts_file'] = "$tmp/none";
+    $GLOBALS['rs']['snapread_mnt'] = "$tmp/mnt";
     $before = $on();
     rsDuTick();
     for ($i = 0; $i < 100 && $GLOBALS['rs']['du']['running']; $i++) {
