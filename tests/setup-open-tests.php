@@ -99,6 +99,8 @@ function testSetupIncomplete(): void
 /** K2: what is new can be left open on its own row - nothing of it is sent, and it stays so until it is decided */
 function testSetupDecideLater(): void
 {
+    // the engine: --apply writes decisions, no proposals
+    setupOpenEngineCheck();
     $r = setupOpenPage();
     if ($r) {
         $new = ['setup.new_vm vmnew', 'setup.new_app stack', 'setup.new_share Filme', 'setup.new_share Musik', 'appdata/newapp', 'appdata/newdb', 'appdata/loose'];
@@ -137,9 +139,6 @@ function testSetupDecideLater(): void
         ['share|Musik|decide_later', 'app|a|decide_later', 'share|appdata|folders_later', 'share|asleep|folders_later', 'share|fresh|decide_later', 'general|keep_logs'], array_keys($left));
     same('later (agent): … of a share\'s folders only the ones still waiting stay', ['y'], $left['share|appdata|folders_later']['value'] ?? null);
     check('later (agent): its keys go through «Leave out»\'s own checks', !array_filter(array_keys($all), fn ($k) => !preg_match(BACKUP_DECLINE_KEY, $k)));
-
-    // the engine: --apply writes decisions, no proposals
-    setupOpenEngineCheck();
 }
 
 /** … and the engine leaves it new: a share and a VM no decision names get no section, the next plan calls them new again */
