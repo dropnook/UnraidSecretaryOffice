@@ -489,8 +489,8 @@ When you hire him he learns what is normal. Then he walks his round every five m
 **What he notes:**
 
 - A login from a new address, a burst of failed logins. An address you answered for is only counted — until its failures
-  are clearly more than on its usual day: over four times as many, and at least 21 in a day. What is usual he measures in the
-  first day after your answer. After 30 quiet days he forgets it.
+  are clearly more than on its usual day: over four times as many, and at least 21 in a day. What is usual he measures
+  after your answer, over the day that begins with the next failure; far more than what you answered is told then too. After 30 quiet days he forgets it.
 - A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests
   (*Private* over NFS too, when its rule lets everyone in).
 - A program listening on a new port. Unraid's own services he calls by their name, one entry each: NFS, SMB, Telnet, FTP.

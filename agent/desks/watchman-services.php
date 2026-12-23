@@ -266,6 +266,9 @@ function watchmanSvcLook(array $rows, array $paths): array
         $put('progs', $row['pids'] ? (string) $row['prog'] : ($port === 2049 ? 'nfsd' : 'lockd'), WATCH_LIST_MAX);
         $put('addr', $row['addr'], WATCH_LIST_MAX);
         $put('keys', watchmanListenKey($row), WATCH_SVC_MAX);
+        if (!isset(WATCH_SVC_MAIN[$s])) {
+            $put('keys', "tcp:$port", WATCH_SVC_MAX);       // a port Unraid's settings choose counts by its number, from the changing range too
+        }
         $svc[$s] = $x;
     }
     foreach ($svc as $s => $x) {
@@ -281,7 +284,13 @@ function watchmanSvcLook(array $rows, array $paths): array
 function watchmanSvcMainKeys(string $svc, array $keys): array
 {
     $main = array_map(fn (int $p): string => "tcp:$p", WATCH_SVC_MAIN[$svc] ?? []);
-    return $main ?: array_values(array_filter($keys, 'is_string'));
+    return $main ?: array_values(array_filter($keys, fn ($k) => is_string($k) && str_starts_with($k, 'tcp:')));
+}
+
+/** … and the others of a service without helpers: «nginx:*», what an older version knows its port by when it is from the changing range */
+function watchmanSvcOldKeys(string $svc, array $keys): array
+{
+    return isset(WATCH_SVC_MAIN[$svc]) ? [] : array_values(array_filter($keys, fn ($k) => is_string($k) && !str_starts_with($k, 'tcp:')));
 }
 
 /** Does an exception for a program («smbd may listen on changing ports») mean this service? By its main program only */
@@ -321,7 +330,7 @@ function watchmanSvcSameKey(array $e, string $key): bool
         return true;
     }
     $s = watchmanSvcOf($e);
-    $main = $s === null ? [] : (watchmanSvcMoves($e) ? ['tcp:' . (int) ($e['p']['port'] ?? 0)] : watchmanSvcMainKeys($s, (array) ($e['p']['keys'] ?? [])));
+    $main = $s === null ? [] : (watchmanSvcMoves($e) ? ['tcp:' . (int) ($e['p']['port'] ?? 0), ...watchmanSvcOldKeys($s, (array) ($e['p']['keys'] ?? []))] : watchmanSvcMainKeys($s, (array) ($e['p']['keys'] ?? [])));
     return str_starts_with($key, 'listen_new:') && in_array(substr($key, 11), $main, true);
 }
 
@@ -352,7 +361,9 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
                 }
             }
         }
-        $ok = $first || isset($listen["svc:$s"]) || (isset(WATCH_SVC_MAIN[$s]) ? (bool) $mine : count($mine) === count($main));
+        $older = watchmanSvcOldKeys($s, $x['keys']);
+        $ok = $first || isset($listen["svc:$s"]) || (isset(WATCH_SVC_MAIN[$s]) ? (bool) $mine : count($mine) === count($main))
+            || (bool) array_filter($older, fn ($k) => isset($listen[$k]) && !isset($by[$k]));       // known to 2.0.2 by its program
         $door = $known['doors']['ssh'] ?? null;
         $sure = $ok || ($s === 'ssh' ? !empty($door['on']) && ($door['port'] ?? null) === $x['port'] : $s === 'vmnet');
         $old = [];                  // open entries of before 2.0.3 about its ports, and its own (that one first)
@@ -380,7 +391,7 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
             if ($sure) {
                 $listen["svc:$s"] = $now;
                 // you know it: its main port by itself too (an older version may forget the service) — never the quiet network's
-                $by = $s === 'vmnet' ? $by : array_diff_key($by, array_flip($main));
+                $by = $s === 'vmnet' ? $by : array_fill_keys($older, $s) + array_diff_key($by, array_flip($main));
             }
             continue;
         }

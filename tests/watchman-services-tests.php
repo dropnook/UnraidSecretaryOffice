@@ -488,7 +488,7 @@ function testSecondTimeWatchman(): void
     same('second time: … then a burst is told again', ['login_failures'], watchmanLogins($b, $book, $st, $fail($last + WATCH_FORGET + 90000, 5), false));
     $b = ['fail_ips' => [$ip => ['since' => 1, 'last' => $now + 90 * 86400, 'n' => 6, 'quiet' => 0, 'rate' => 6]]];
     watchmanTidy($b, $st, $now);
-    same('second time: last seen in the future (the clock was ahead) — its 30 days count from now', $now, $b['fail_ips'][$ip]['last'] ?? null);
+    same('second time: last seen in the future (the clock was ahead, or is behind now) — never set back', $now + 90 * 86400, $b['fail_ips'][$ip]['last'] ?? null);
     // the flash's mirror keeps the number (no times): the night shift tells «clearly more» too, and forgets nothing at once
     $m = watchmanMirror(['baseline' => ['hired' => 5, 'time' => 5] + $b, 'state' => [], 'book' => []], 'boot-1', $now, true);
     same('second time: the night\'s mirror on the flash knows its usual day', [6, 0], [$m['baseline']['fail_ips'][$ip]['rate'] ?? null, $m['baseline']['fail_ips'][$ip]['last'] ?? null]);
@@ -598,7 +598,7 @@ function testSecondTimeWatchmanFails(): void
     // answered in 2.0.2, counted there for 20 days: from the update on a try a minute is its usual
     [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 20 * 86400, 'n' => 9, 'quiet' => 28800]]], []];
     same('fails: the update — 28 800 counted quietly in 20 days are 1440 a day: nothing told in five days', 0, $run($b, $book, $t0 + 20 * 86400, 5 * 86400, 60));
-    same('fails: … its usual day', 1440, $b['fail_ips'][$ip]['rate'] ?? null);
+    same('fails: … its usual day (measured or counted)', true, abs(($b['fail_ips'][$ip]['rate'] ?? 0) - 1440) <= 5);
     same('fails: … a sudden multiple is told', 1, $run($b, $book, $t0 + 25 * 86400, 86400, 10));
     // answered in 2.0.2 an hour before the update: a day measured first
     [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 3000, 'n' => 9, 'quiet' => 50]]], []];
@@ -616,10 +616,30 @@ function testSecondTimeWatchmanFails(): void
         [watchmanLogins($b, $book, $st, $burst($t0 + 24 * 86400, 40), false), watchmanLogins($b, $book, $st, $burst($t0 + 27 * 86400, 200), false), $book[0]['p']['known_n'] ?? null]);
     // the night after your answer, begun from the flash: still measuring — only counted
     $b = ['hired' => 5, 'time' => 5, 'ips' => [], 'fail_ips' => []];
-    watchmanAdopt($b, $e, [], $t0 + 21 * 86400);
+    $quick = ['time' => $t0, 'last' => $t0 + 540] + watchmanEntry('login_failures', "login_failures:$ip", $t0, ['ip' => $ip, 'users' => [], 'services' => ['ssh']], 10);
+    watchmanAdopt($b, $quick, [], $t0 + 600);
     $m = watchmanMirror(['baseline' => $b, 'state' => [], 'book' => []], 'boot-1', $t0, true)['baseline'];
     [$book, $st] = [[], []];
-    same('fails: the night from the flash while the first day is still measured — counted only', [], watchmanLogins($m, $book, $st, $burst($t0 + 21 * 86400 + 60, 2000), false));
+    same('fails: the night from the flash while the day is still measured — within its pace counted only, far over it told', [[], ['login_failures']],
+        [watchmanLogins($m, $book, $st, $burst($t0 + 700, 2000), false), watchmanLogins($m, $book, $st, $burst($t0 + 3000, 5000), false)]);
+
+    // the measured day has a bound: an attack on it is told, and never becomes what is usual
+    [$b, $book, $st] = [['time' => 1000, 'ips' => [], 'fail_ips' => []], [], []];
+    watchmanAdopt($b, $quick, [], $t0 + 600);
+    $r = watchmanLogins($b, $book, $st, $burst($t0 + 900, 20000), false);
+    same('fails: 10 in ten minutes answered, 20 000 the same day — told (over 4 × 1440), nothing kept as usual', [['login_failures'], 1440, false],
+        [$r, $book[0]['p']['known_n'] ?? null, isset($b['fail_ips'][$ip])]);
+    // the computer off for five days after your answer: the day begins with its first failure
+    [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => []], []];
+    watchmanAdopt($b, $quick, [], $t0 + 600);
+    same('fails: answered, off for five days, then a try a minute — nothing told', 0, $run($b, $book, $t0 + 5 * 86400, 4 * 86400, 60));
+    same('fails: … its usual day', true, abs(($b['fail_ips'][$ip]['rate'] ?? 0) - 1440) <= 5);
+    // 2.0.2: a computer on one day a week — 206 a day on average, 1440 on a day it is on
+    [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 27 * 86400, 'n' => 9, 'quiet' => 4 * 1440]]], []];
+    same('fails: the update — on one day a week only: measured too, nothing told', [0, 0], [$run($b, $book, $t0 + 28 * 86400, 86400, 60), $run($b, $book, $t0 + 35 * 86400, 86400, 60)]);
+    [$b, $book, $st] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 27 * 86400, 'n' => 9, 'quiet' => 0]]], [], []];
+    watchmanFailUsual($b['fail_ips'], 1000, $t0 + 28 * 86400);
+    same('fails: … an attack right after the update is told', ['login_failures'], watchmanLogins($b, $book, $st, $burst($t0 + 28 * 86400, 5000), false));
 
     // the clock once 400 days ahead: nobody forgotten, no answer gone
     $line = fn (int $last): array => ['since' => $t0, 'last' => $last, 'n' => 6, 'quiet' => 0, 'rate' => 6];
@@ -627,6 +647,15 @@ function testSecondTimeWatchmanFails(): void
     $st = [];
     $far = [watchmanTidy($b, $st, $t0 + 400 * 86400), watchmanTidy($b, $st, $t0 + 402 * 86400), watchmanTidy($b, $st, $t0 + 600)];
     same('fails: two rounds with the clock 400 days ahead forget nobody', [[[], [], []], 40, 0], [$far, count($b['fail_ips']), count(array_filter($b['fail_ips'], fn ($k) => isset($k['idle'])))]);
+    // started with the clock years behind, NTP sets it right: nothing looks like years of quiet
+    foreach (range(0, 11) as $i) {
+        watchmanTidy($b, $st, $t0 - 2000 * 86400 + $i * 300);
+    }
+    $right = [];
+    foreach (range(0, 30) as $h) {
+        $right = array_merge($right, watchmanTidy($b, $st, $t0 + 86400 + $h * 3600));
+    }
+    same('fails: an hour with the clock years behind, then right — nobody forgotten', [[], 40, $t0], [$right, count($b['fail_ips']), $b['fail_ips']['10.0.0.1']['last'] ?? null]);
     $many = [];
     foreach (range(0, 11) as $i) {
         $many[] = watchmanTidy($b, $st, $t0 + 400 * 86400 + $i * 300);
@@ -691,6 +720,20 @@ function testWatchmanServicesMoved(): void
     same('moved: … a third port is news again', ['Unraids Weboberfläche, Port 8443 nimmt neu Verbindungen an'], $round('base', ['port' => '8443'], '', [], $web('8443')));
     $round('base');
     same('moved: … never answered, gone, there again — its entry still stands, nothing known quietly', 1, count(array_filter([...$round('base', ['port' => '8443'], '', [], $web('8443')), ...array_filter($book, 'watchmanOpen')], 'is_array')));
+
+    // a port from the changing range (2.0.2 knows it as «nginx:*»): named by its number, each one its own
+    [$known, $prev, $book] = [null, null, []];
+    $round('base');
+    same('moved: to a port from the changing range — its number, never 0', ['Unraids Weboberfläche, Port 40080 nimmt neu Verbindungen an'], $round('base', ['port' => '40080'], '', [], $web('40080')));
+    $ack();
+    same('moved: … answered, then to another of them — news again', [[], ['Unraids Weboberfläche, Port 40081 nimmt neu Verbindungen an']],
+        [$round('base', ['port' => '40080'], '', [], $web('40080')), $round('base', ['port' => '40081'], '', [], $web('40081'))]);
+    [$known, $prev, $book] = [null, null, []];
+    $round('base');
+    unset($known['listen']['svc:web'], $known['listen']['tcp:80'], $known['listen_by']);
+    $known['listen']['nginx:*'] = $now;
+    same('moved: … 2.0.2 knows it as nginx:* — nothing told after the update; another one later is', [[], [], 1],
+        [$round('base', ['port' => '40080'], '', [], $web('40080')), $round('base', ['port' => '40080'], '', [], $web('40080')), count($round('base', ['port' => '40081'], '', [], $web('40081')))]);
 
     // Telnet: on, answered, moved to 2323 — your answer was for 23
     [$known, $prev, $book] = [null, null, []];

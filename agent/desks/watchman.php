@@ -145,8 +145,8 @@ const WATCH_FAIL_WINDOW  = 600;              // … within 10 minutes: a burst
 // an address known for failing («I know, thanks», or a burst before he came) is counted, not told — until a day brings clearly
 // more than its usual day (2.0.3; before, for ever): over this many times as many. The factor is the data flow's
 // (WATCH_FLOW_FACTOR), a usual day at least one burst (five): never under twenty. What is usual (`rate`, a day's failures): those
-// of the first day after your answer, only measured then — a computer with an old password trying day and night stays quiet, a
-// sudden multiple from the same (DHCP) address doesn't. No burst for WATCH_FORGET: forgotten, once that held for a day of rounds
+// of the day that begins with its first failure after your answer, measured then — a computer with an old password trying day and
+// night stays quiet, a sudden multiple from the same (DHCP) address doesn't. No burst for WATCH_FORGET: forgotten, once that held for a day of rounds
 const WATCH_FAIL_MORE    = 4;
 const WATCH_FAIL_DAY     = 86400;
 const WATCH_FAIL_IDLE    = 10;               // … rounds at least in that day (a clock far ahead for a round or two forgets nothing)
@@ -1108,8 +1108,9 @@ function watchmanMirror(array $d, string $boot, int $now, bool $flash): array
         $mb['ips'] = array_map(fn ($k) => ['first' => 0, 'last' => 0, 'users' => (array) ($k['users'] ?? []), 'services' => (array) ($k['services'] ?? [])], $mb['ips']);
     }
     if (is_array($mb['fail_ips'])) {
-        // with its usual day (2.0.3: far more is told, watchmanFailMore()) — still being measured: only counted there
-        $mb['fail_ips'] = array_map(fn ($k) => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0] + (isset($k['rate']) && !isset($k['from']) ? ['rate' => (int) $k['rate']] : []), $mb['fail_ips']);
+        // with its usual day (2.0.3: far more is told, watchmanFailMore()) — still being measured: the day begins anew there
+        $mb['fail_ips'] = array_map(fn ($k) => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0] 
+            + array_intersect_key((array) $k, ['rate' => 1, 'pace' => 1]) + (isset($k['from']) ? ['from' => 0] : []), $mb['fail_ips']);
     }
     if (is_array($mb['plugins'])) {
         $mb['plugins'] = array_map(fn ($p) => array_diff_key((array) $p, ['seen' => 1]), $mb['plugins']);
@@ -2087,7 +2088,8 @@ function watchmanTidy(array &$b, array &$st, int $now, int $window = WATCH_FAIL_
 /**
  * The addresses known for failing that have been quiet for WATCH_FORGET go: whoever has the address by then is told anew.
  * Only once that has held over a day and WATCH_FAIL_IDLE rounds (`idle`: since when, how many) — one round with the clock far
- * ahead would else forget them all. A last time in the future (the clock was ahead then) counts from now.
+ * ahead would else forget them all. A last time in the future stays as it is, never set back: the clock is mostly behind now (a
+ * start before NTP set it), and set right it would look like years of quiet.
  *
  * @return list<string>  those that went
  */
@@ -2096,9 +2098,6 @@ function watchmanFailForget(array &$list, int $now): array
     $gone = [];
     foreach ($list as $ip => $k) {
         $last = clockPast((int) ($k['last'] ?? 0), $now);
-        if ($last === 0) {
-            $list[$ip]['last'] = $now;
-        }
         if ($last === 0 || $now - $last <= WATCH_FORGET) {
             unset($list[$ip]['idle']);
             continue;
@@ -2114,18 +2113,25 @@ function watchmanFailForget(array &$list, int $now): array
     return $gone;
 }
 
-/** «I know, thanks» on an entry of failed logins: the address's line — its first day is measured (`from`), at least what the entry had a day */
+/**
+ * «I know, thanks» on an entry of failed logins: the address's line. The day that begins with its next failure is measured
+ * (`from`, 0: not begun); what the entry had a day is the least of it (`rate`). `pace`: how fast the entry's failures came, for a
+ * whole day (over at least WATCH_FAIL_WINDOW) — far more than that is told on the measured day too.
+ */
 function watchmanFailAnswer(array $e, int $now): array
 {
-    $days = max(1, (int) ceil(((int) $e['last'] - (int) $e['time']) / WATCH_FAIL_DAY));
-    return ['since' => $now, 'last' => (int) $e['last'], 'n' => (int) $e['count'], 'quiet' => 0, 'rate' => (int) ceil((int) $e['count'] / $days), 'from' => $now];
+    $span = max(0, (int) $e['last'] - (int) $e['time']);
+    $n = (int) $e['count'];
+    return ['since' => $now, 'last' => (int) $e['last'], 'n' => $n, 'quiet' => 0, 'rate' => (int) ceil($n / max(1, (int) ceil($span / WATCH_FAIL_DAY))),
+            'pace' => (int) ceil($n * WATCH_FAIL_DAY / max($span, WATCH_FAIL_WINDOW)), 'from' => 0];
 }
 
 /**
  * Lines without a usual day (from 2.0.2, or learned from the log: `learned`, or older than the take-over at $took): known for a
  * day or more, what was counted since, a day — learned ones with the log's; one you answered in 2.0.2 at least the number you saw
- * then (over how many days isn't known). Known for less: the next day is measured. A line without its time (a mirror from the
- * flash): left, only counted.
+ * then (over how many days isn't known). All of them get a measured day too: a computer that isn't always on has more on a day it
+ * is than on average. Its bound (`pace`) is what came since, at least a burst going on. A line without its time (a mirror of 2.0.2
+ * from the flash): left, only counted.
  */
 function watchmanFailUsual(array &$list, int $took, int $now): void
 {
@@ -2135,32 +2141,37 @@ function watchmanFailUsual(array &$list, int $took, int $now): void
             continue;
         }
         [$n, $quiet] = [(int) ($k['n'] ?? 0), (int) ($k['quiet'] ?? 0)];
-        $days = ($now - $since) / WATCH_FAIL_DAY;
-        if ($days < 1) {
-            $list[$ip]['from'] = $now;
-        } else {
-            $list[$ip]['rate'] = !empty($k['learned']) || $since < $took ? (int) ceil(($n + $quiet) / $days) : max($n, (int) ceil($quiet / $days));
-        }
+        $days = max(1, ($now - $since) / WATCH_FAIL_DAY);
+        $learned = !empty($k['learned']) || $since < $took;
+        $list[$ip]['rate'] = $learned ? (int) ceil(($n + $quiet) / $days) : max($n, (int) ceil($quiet / $days));
+        $list[$ip]['pace'] = (int) ceil(WATCH_FAIL_DAY * max(($n + $quiet) / max($now - $since, WATCH_FAIL_WINDOW), WATCH_FAIL_BURST / WATCH_FAIL_WINDOW));
+        $list[$ip]['from'] = 0;
     }
 }
 
 /**
- * $add more failures at $t from an address known for failing ($k: its line): 0 — counted, its first day (measured) or within what
- * is usual for it; else how many it has made since its day began: clearly more (WATCH_FAIL_MORE times `rate`).
+ * $add more failures at $t from an address known for failing ($k: its line): 0 — counted, within what is usual for it; else how
+ * many it has made since its day began: clearly more (WATCH_FAIL_MORE times `rate`; on the measured day times `pace` — such a day
+ * is told and never kept as usual: the line goes, `rate` says what it was held against).
  */
 function watchmanFailMore(array &$k, int $add, int $t): int
 {
     $day = is_array($k['day'] ?? null) ? $k['day'] : [];
     if (isset($k['from'])) {
-        $from = clockPast((int) $k['from'], $t) ?: $t;
-        if ($t - $from < WATCH_FAIL_DAY) {
-            $k['from'] = $from;
-            $k['day'] = ['t' => $from, 'n' => (int) ($day['n'] ?? 0) + $add];
-            return 0;
+        $from = clockPast((int) $k['from'], $t);
+        if ($from === 0 || $t - $from < WATCH_FAIL_DAY) {
+            $k['from'] = $from ?: $t;           // the first failure since the answer begins the day
+            $k['day'] = ['t' => $k['from'], 'n' => ($from === 0 ? 0 : (int) ($day['n'] ?? 0)) + $add];
+            $pace = max((int) ($k['pace'] ?? $k['rate'] ?? 0), WATCH_FAIL_BURST);
+            if ($k['day']['n'] <= WATCH_FAIL_MORE * $pace) {
+                return 0;
+            }
+            $k['rate'] = $pace;
+            return $k['day']['n'];
         }
         $k['rate'] = max((int) ($k['rate'] ?? 0), (int) ($day['n'] ?? 0));
         $day = [];
-        unset($k['from']);
+        unset($k['from'], $k['pace']);
     }
     $from = clockPast((int) ($day['t'] ?? 0), $t);
     if ($from === 0 || $t - $from >= WATCH_FAIL_DAY) {
