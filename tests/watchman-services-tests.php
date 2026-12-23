@@ -677,8 +677,8 @@ function testWatchmanServicesMoved(): void
     $moved = ['port' => '8080'];
     same('moved: the web UI on another port is told, by its name and port', ['Unraids Weboberfläche, Port 8080 nimmt neu Verbindungen an'], $round('base', $moved, '', [], $web('8080')));
     same('moved: … once', [[], 1], [$round('base', $moved, '', [], $web('8080')), count(array_filter($book, 'watchmanOpen'))]);
-    $e = array_values(array_filter($book, 'watchmanOpen'))[0];
-    check('moved: … with where Unraid sets it back', str_contains(watchmanSvcHow($e['p'], 'de'), 'Port'), watchmanSvcHow($e['p'], 'de'));
+    $e = array_values(array_filter($book, 'watchmanOpen'))[0] ?? null;
+    check('moved: … with where Unraid sets it back', $e !== null && str_contains(watchmanSvcHow($e['p'], 'de'), 'stell ihn unter'), $e === null ? 'no entry' : watchmanSvcHow($e['p'], 'de'));
     // 2.0.2 meanwhile answers it: known when this version is back
     $k = $known;
     $k['listen']['svc:web'] = $now;
@@ -706,7 +706,7 @@ function testWatchmanServicesMoved(): void
     $b = ['host' => $known];
     $bk = $book;
     same('moved: … your lasting answer for port 23 doesn\'t note it; one for this port does', [false, true],
-        [watchmanKnownMeet($bk, $i, $b, [], $answer, $now), watchmanKnownMeet($bk, $i, $b, [], [['key' => 'listen_new:tcp:2323', 'sig' => ''] + $answer[0]], $now)]);
+        ($bk[$i]['p']['port'] ?? null) !== 2323 ? null : [watchmanKnownMeet($bk, $i, $b, [], $answer, $now), watchmanKnownMeet($bk, $i, $b, [], [['key' => 'listen_new:tcp:2323', 'sig' => ''] + $answer[0]], $now)]);
 
     // surely foreign: told at once, also when it is there only every second round
     [$known, $prev, $book] = [null, null, []];
