@@ -1609,6 +1609,7 @@ function rsPackagesRead(string $base): array
     $server = readJson("$base/server/run.json");
     $last = is_string($server['run'] ?? null) ? $server['run'] : '';
     $out = ['run' => $last ?: null, 'time' => rsRunTime($last), 'apps' => [], 'vms' => [], 'server' => null, 'flash' => null];
+    $raw = [];
     foreach (['apps', 'vms'] as $sub) {
         foreach (@scandir("$base/$sub") ?: [] as $folder) {
             if ($folder[0] === '.' || !is_dir("$base/$sub/$folder")) {
@@ -1621,6 +1622,15 @@ function rsPackagesRead(string $base): array
             $p = $sub === 'apps' ? rsAppPackage($m, $folder, "$base/$sub/$folder") : rsVmPackage($m, $folder, "$base/$sub/$folder");
             $p['stale'] = $last !== '' && $p['run'] !== '' && strcmp($p['run'], $last) < 0;
             $out[$sub][] = $p;
+            $raw += $sub === 'apps' ? [$p['id'] => $m] : [];
+        }
+    }
+    // 2.0.4: an app whose database is another app (Nextcloud and its MariaDB): its row names whose dump brings that back
+    foreach ($out['apps'] as $i => $a) {
+        foreach ($a['dumps'] ? [] : $out['apps'] as $b) {
+            if ($b['id'] !== $a['id'] && array_filter(array_unique(array_column($b['dumps'], 'container')), fn ($c) => $c !== '' && rspNamesDatabase($raw[$a['id']], $c))) {
+                $out['apps'][$i]['db_in'][] = ['id' => $b['id'], 'name' => $b['name']];
+            }
         }
     }
     if ($server) {
@@ -2561,7 +2571,8 @@ function rsRunMark(?array $h, string $why): bool
 function rsVmsStamp(): string
 {
     clearstatcache(true, RS_LIBVIRT_SOCK);
-    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
+    // … and which VMs run (2.0.4: a VM stopped and removed stood there as «running» for minutes): libvirt's own notes in RAM
+    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms:' . implode(',', array_map('basename', glob(dirname(RS_LIBVIRT_SOCK) . '/qemu/*.xml') ?: [])) : '-');
 }
 
 /** Which containers there are, as a stamp: their folders' names (the ids), read again only when the folder's time changed */
@@ -3767,7 +3778,24 @@ function rsPlanFiles(array $r, string $stamp): array
     $mode = in_array($r['mode'] ?? '', ['copy', 'swap'], true) ? (string) $r['mode'] : '';
     $wake = array_key_exists('wake', $r) && boolField($r, 'wake');        // read, never cast: "false" never wakes a disk
     $plan = rsPlanFilesFor($path, is_string($r['snap'] ?? null) ? $r['snap'] : '', $mode, $wake, $owner, $stamp, $ctx, $items);
+    rsPlanWasDataset($plan, $state, $path);
     return ($owner['kind'] ?? '') === 'app' ? rsPlanByHand($plan, $state, (string) $owner['id']) : $plan;
+}
+
+/**
+ * 2.0.4 (the restore tester, 14): the folder was a dataset of its own at the last backup and isn't one here: what goes to its place is an
+ * ordinary folder - said, as from then on it travels with its share and no longer as a unit of its own
+ */
+function rsPlanWasDataset(array &$plan, array $state, string $path): void
+{
+    foreach ([...($state['apps'] ?? []), ...($state['vms'] ?? [])] as $x) {
+        foreach ($x['folders'] ?? [] as $f) {
+            if ($f['path'] === $path && !empty($f['own_ds']) && !rsOwnDataset($f) && $plan['method'] === 'swap' && $plan['steps']) {
+                $plan['notes'][] = ['key' => 'note.files_was_dataset', 'params' => ['path' => $path, 'share' => explode('/', $path)[3]]];
+                return;
+            }
+        }
+    }
 }
 
 /** An app's data comes back, a container of it that came from no template and no compose file doesn't: said in the plan (F39) */

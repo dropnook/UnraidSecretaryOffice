@@ -254,6 +254,7 @@ function headline() {
   if (cert.last_passed && r !== 'passed') facts.push(T('drill.last_passed', { when: x.date(cert.last_passed) }));
   facts.push(schedText(sched));
   box.appendChild(el('p', 'role', facts.join(' ')));
+  if (x.untried && x.untried()) box.appendChild(el('p', 'role', x.untried()));
   return box;
 }
 
@@ -478,6 +479,7 @@ function previewView(p) {
   if ((p.too_big || []).length) box.appendChild(el('p', 'callout', T('drill.pv_too_big', { names: p.too_big.map((t) => t.name).join(', ') })));
   if (p.kopia) box.appendChild(el('p', 'role', p.kopia.running ? T('drill.pv_kopia', { size: x.fmt.size((p.kopia_mb || 0) * 1048576), name: p.kopia.container || 'kopia' })
     : T('drill.pv_kopia_off', { name: p.kopia.container || 'kopia' })));
+  if (x.untried && x.untried()) box.appendChild(el('p', 'role', x.untried()));
   if ((p.asleep || []).length) box.appendChild(el('p', 'callout', T('drill.pv_asleep', { names: p.asleep.join(', ') })));
   if ((p.live || []).length) {
     box.appendChild(x.listBlock(T('drill.pv_live'), p.live.map((l) => T('drill.pv_live_' + l.what, { name: l.name }))));

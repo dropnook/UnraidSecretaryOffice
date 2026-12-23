@@ -635,6 +635,8 @@ function bubbleText(pg) {
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
     // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
     if (last.result === 'warnings' && !lines.length && !filesItems(last).length && !gap && !(last.warning_items || []).some((w) => w && ['nc_datadir_readable', 'partner_left'].includes(w.code))) out.push(T('bubble.warn_in_log'));
+    // 2.0.4: «I know, thanks» took the callout away - then nothing else says why the last backup ended with a warning
+    else if (last.result === 'warnings' && !lines.length && !leftNew() && 'partner_left' in state && leftLines(last).length) out.push(T('bubble.left_known', { what: leftLines(last).join(' · ') }));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -2842,6 +2844,7 @@ function runHintBase(m, kopia) {
     const now = takingNow();
     if (now.length) return stops(T('mode_hint.backup_targets', { names: now.join(', ') }));
     const away = extraTargets().filter((t) => t.ok !== false).map((t) => t.name || t.id);
+    if (to.length && !away.length) return stops(T('mode_hint.backup_local_partners', { partners: to.join(', ') }));       // 2.0.4: the partners get theirs all the same
     return stops(away.length ? T('mode_hint.targets_away', { names: away.join(', ') }) : T('mode_hint.backup_local'));
   }
   if (state.kopia_held) return also(T('mode_hint.backup_held'), takingNow());
@@ -3427,11 +3430,12 @@ function setupSummary() {
     groups[Math.max(0, LV.indexOf(dget(`share|${x.name}|mode`, 'off')))].shares.push(x.name);
   });
   const ul = el('ul', 'shortlist');
+  const away = setupPartners().some((p) => partnerUnits(setup.draft, p.id).length);        // 2.0.4: «To <partner>» stands below - then these aren't «local only»
   [2, 1, 0].forEach((l) => {
     if (l === 2 && !kopiaCopies()) return;
     ['vms', 'apps', 'shares'].forEach((kind) => {
       if (!groups[l][kind].length) return;
-      const li = el('li', '', `${T('setup.sum_level.' + l)} · ${T('setup.sum_' + kind)}`);
+      const li = el('li', '', `${T('setup.sum_level.' + (l === 1 && away ? '1_partner' : l))} · ${T('setup.sum_' + kind)}`);
       li.appendChild(el('span', '', groups[l][kind].join(', ')));
       ul.appendChild(li);
     });
@@ -7204,6 +7208,8 @@ async function setupMakeDataset(target) {
   }
   if (j.downtime) box.appendChild(el('p', '', T('dsw.downtime', { duration: fmt.duration(j.downtime), size: fmt.size(j.bytes || 0) })));
   box.appendChild(el('p', 'role', T('dsw.how', { dataset: j.target.dataset })));
+  // 2.0.4: Ms. Dustdevil not hired - nobody's page shows her storeroom then: where it is
+  if (!(Office.desks.get('cleanup') || {}).hired) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
   let ok = fresh && !stackRunning;
   const tick = el('label', 'check');
   const cb = el('input');
@@ -9745,7 +9751,10 @@ Office.desk({
       if (last) facts.push(T('fact.last', { when: fmt.date(last.started, true), result: T('result.' + last.result) }));
       const shares = state.shares || [];
       const off = shares.filter((s) => s.mode === 'off').length;
-      facts.push(T('fact.shares', { kopia: nOf('shares', shares.filter((s) => s.mode === 'kopia').length), local: shares.filter((s) => s.mode === 'snapshot').length, off }));
+      const local = shares.filter((s) => s.mode === 'snapshot');
+      const there = local.filter((s) => (rowProt(s.flash ? 'flash' : 'share:' + s.name, 'local').partners || []).length).length;       // 2.0.4: a copy at a partner is never «only local»
+      const kopiaN = nOf('shares', shares.filter((s) => s.mode === 'kopia').length);
+      facts.push(there ? T('fact.shares_partner', { kopia: kopiaN, partner: there, local: local.length - there, off }) : T('fact.shares', { kopia: kopiaN, local: local.length, off }));
       if (state.version) facts.push(T('fact.version', { version: state.version }));
     }
     return { bubble: bubbleText().join(' '), facts };

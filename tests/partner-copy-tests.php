@@ -996,7 +996,7 @@ function testPartnerFetchMark(): void
     $z['send_fail'] = true;
     $z['send_sleep'] = 3;
     file_put_contents("$B[bin]/zfs.json", json_encode($z));
-    $mark = "$B[run]/partner/$id.fetch-share-appdata.old-20261005-0331";
+    $mark = "$B[data]/partner/$id.fetch-share-appdata.old-20261005-0331";
     $t = time();
     $r = partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
     clearstatcache();

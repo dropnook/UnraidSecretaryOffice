@@ -927,6 +927,11 @@ function appDetail(a) {
   ]));
   const needs = needsBlock(a);
   if (needs) box.appendChild(needs);
+  (a.db_in || []).forEach((d) => {
+    const p = el('p', 'role', T('d.db_in', { name: d.name }));
+    p.append(' ', button(T('d.db_in_go', { name: d.name }), 'small plain', () => openApp(d.id)));
+    box.appendChild(p);
+  });
   a.nextcloud.filter((n) => n.open).forEach((n) => {
     const b = el('div', 'callout warn', T('nc.open_' + n.open, { container: n.container }));
     b.appendChild(codeBlock(`docker exec -u ${n.user} ${n.container} php ${n.occ} ${n.open === 'nc_upgrade' ? 'upgrade' : 'maintenance:mode --off'}`));
@@ -2407,7 +2412,7 @@ function targetsSection() {
   const box = el('div', 'box rs-sources');
   const k = tg.kopia;
   const all = [...tg.rows, ...tg.found];
-  if (k && !(all.length && all.every((x) => x.mode === 'files'))) {          // what Kopia needs, only where a disk needs Kopia
+  if (k && all.some((x) => x.mode !== 'files')) {          // what Kopia needs, only where a disk needs it (2.0.4: not for one nobody has looked at yet)
     if (!k.container) box.appendChild(el('p', 'callout warn', T(k.docker === 'off' || k.docker === 'silent' ? 'tg.docker_down' : 'tg.no_container')));
     else if (!k.running) box.appendChild(el('p', 'callout warn', T('tg.container_stopped', { name: k.container })));
     else if (!k.mapping || !k.mapping.slave) box.appendChild(el('p', 'callout warn', T('tg.mapping', { name: k.container, host: k.want.host, target: k.want.target })));
@@ -2989,7 +2994,20 @@ async function partnerLook(p, btn) {
   const j = await Office.api.post(`${ID}.partner_look`, {});
   if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); if (btn) btn.disabled = false; return; }
   Office.toast(T('pt.asking', { name: p.name }));
-  [5, 15, 35, 70].forEach((sec) => setTimeout(() => { if (view) load(false); }, sec * 1000));
+  followAsk();
+}
+/** … and the page takes the answer as soon as it is in (2.0.4: the button stood grey for more than a minute): his kept state every 3 s, two minutes at most */
+let askTimer = null;
+function followAsk(left = 40) {
+  clearTimeout(askTimer);
+  askTimer = setTimeout(async () => {
+    if (!view) return;
+    await Office.loadState(ID, { stored: true }, (j) => {
+      if (view && j.ok && j.state && JSON.stringify(j.state.partners) !== JSON.stringify(state.partners)) Office.keepInPlace(null, () => took(j));
+    });
+    // (the first rounds: the agent has the wish, his state doesn't say it yet)
+    if (left > 1 && (left > 37 || partners().some((x) => x.looking))) followAsk(left - 1);
+  }, 3000);
 }
 
 /** A partner's earlier copy as its stamp says it, when its door gives no time («20261223-0331») */
@@ -3750,7 +3768,17 @@ function moveFacts() {
  * server's own values in every command, never a password or key. The same steps are in docs/GUIDE.md «Onto a new server».
  */
 function moveSection() {
-  const print = button(T('move.print'), 'small plain', () => { openSection('move'); setTimeout(() => window.print(), 100); });
+  // 2.0.4 (N3): paper is for the day this server is gone - never printed from an older look (a page open since before the last backup)
+  const print = button(looking ? T('move.print_look') : T('move.print'), 'small plain', async () => {
+    looking = true;
+    openSection('move');
+    render();
+    await load(true);
+    if (!view) return;
+    openSection('move');
+    setTimeout(() => window.print(), 100);
+  });
+  print.disabled = looking;
   const s = sectionBox(T('move.title'), T(engine().settings === false ? 'move.sub_new' : 'move.sub'), print, { place: 'move.title' });
   const o = offsite();
   const f = moveFacts();
@@ -4489,7 +4517,11 @@ function usbStateWords(u) {
 /** A moment in the list: when, its name, whose, which parts of the share it covers, whether it holds anything of it */
 function momentLabel(m, o) {
   if (m.partner) return [`${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`, m.holds && !m.holds.length ? T('rd.m_empty') : m.empty ? T('rd.m_folder_empty') : ''].filter(Boolean).join(' · ');
-  if (m.usb) return [`${date(m.time)} — ${T('rd.snap_usb', { name: m.usb.name })}`, ...usbStateWords(m.usb)].join(' · ');
+  if (m.usb) {
+    // the share's own copy and the app's of the same run: the same disk, the same time - then whose (2.0.4); an empty one says so like any other
+    const twin = (o.moments || []).some((x) => x.usb && x.id !== m.id && x.usb.name === m.usb.name && date(x.time) === date(m.time));
+    return [`${date(m.time)} — ${T('rd.snap_usb', { name: m.usb.name })}`, twin ? usbUnitLabel(m.usb.unit) : '', ...usbStateWords(m.usb), m.holds && !m.holds.length ? T('rd.m_empty') : m.empty ? T('rd.m_folder_empty') : ''].filter(Boolean).join(' · ');
+  }
   if (m.kopia) return `${date(m.time)} — ${T('rd.snap_kopia', { name: m.name })}`;
   const bits = [`${date(m.time)} — ${m.name}`];
   if (m.aside) bits.push(T('rd.m_aside', { name: m.aside.split('/').pop() }));
@@ -5272,7 +5304,7 @@ function journalRow(r) {
     : chip(T('jr.' + r.result), resultClass(r.result), r.reason ? problemText({ key: r.reason, params: r.reason_params }) : null);
   meta.appendChild(r.result === 'running' ? waving(head) : head);
   meta.appendChild(el('span', '', date(r.started || r.created)));
-  if (r.finished && r.started) meta.appendChild(el('span', '', fmt.duration(Math.max(60, r.finished - r.started))));
+  if (r.finished && r.started) meta.appendChild(el('span', '', fmt.duration(Math.max(1, r.finished - r.started))));
   if (r.putback && !r.fill) meta.appendChild(chip(T('j.put_back', { result: T('jr.' + r.putback.result) }), 'quiet', T('j.put_back_hint')));
   if (r.fill) meta.appendChild(chip(T('sh.fill_chip'), 'danger', T('j.fill_open', { path: r.fill.path })));
   if (r.continued && r.continued.result !== 'refused') meta.appendChild(chip(T('j.continued_chip'), 'quiet', T('j.continued')));
@@ -5489,7 +5521,14 @@ function openJournal(id) {
 /** drill.js gets the helpers it shares with this page; it says when it has something new to show */
 function drillHelpers() {
   const redraw = () => { if (view && view.notes) sw.render(); };       // the drill's tile, and its section where it stands
-  return { T, fmt, date, chip, button, sectionBox, unfoldingRow, fold, listBlock, redraw, tiles: redraw, shown: () => !!view,
+  // 2.0.4: what no drill tries - it knows this server's own copies and «main»'s in Kopia, no other target and no partner
+  const untried = () => {
+    const at = partners().filter((p) => p.kind === 'pair' && (p.units || []).some((u) => u.snaps.length || u.sent)).map((p) => p.name);
+    const on = targets().rows.filter((r) => r.own).map((r) => r.name || r.id);
+    const what = [at.length ? T('drill.untried_partner', { names: andList([...new Set(at)]) }) : null, on.length ? T('drill.untried_target', { names: andList(on) }) : null].filter(Boolean);
+    return what.length ? T('drill.untried', { what: andList(what) }) : '';
+  };
+  return { T, fmt, date, chip, button, sectionBox, unfoldingRow, fold, listBlock, redraw, untried, tiles: redraw, shown: () => !!view,
     drillSilent: (j) => silentMinutes(state && state.drill_running, j, Date.now() / 1000) };
 }
 function loadDrill() {
