@@ -818,6 +818,10 @@ function rsLocateIn(array $sp, array &$ctx, bool $snaps): array
                 }
             }
         }
+        // … nor is an empty folder left on one pool while the dataset itself lives on another: its snapshots are all there (second look, B)
+        if (array_filter($places, fn ($o) => $o['own_dataset'] || isset($ctx['zfs_kept'][$o['base']]['mounts'][$o['live']]))) {
+            $places[$i]['gaps'] = array_filter($places[$i]['gaps'], fn ($why) => $why !== 'dataset');
+        }
     }
     return $places;
 }
@@ -3951,8 +3955,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             'live' => (bool) $infos[$n]['content'], 'empty' => $infos[$n]['live'] && !$infos[$n]['content'], 'bytes' => $infos[$n]['bytes'],
             'paths' => array_column($infos[$n]['sources'], 'path')], $names);
         // empty in this state while something is here: never taken unless the user ticks it (the code review, 2)
-        $kept = $items === null ? array_values(array_filter($names, fn ($n) => $infos[$n]['empty'] && $infos[$n]['content'])) : [];
+        $kept = array_values(array_filter($names, fn ($n) => $infos[$n]['empty'] && $infos[$n]['content']));
         $chosen = array_values($items === null ? array_diff($names, $kept) : array_intersect($names, $items));
+        $kept = array_values(array_diff($kept, $chosen));
         $plan['target']['items'] = $chosen;
         if ($kept) {
             $plan['notes'][] = ['key' => 'note.files_empty_kept', 'warn' => true, 'params' => ['names' => implode(', ', $kept)]];
@@ -4113,7 +4118,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     if ($innerMaybe) {
         $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
-        if (!$whole || $items !== null) {
+        if (!$whole) {
             $plan['after'][] = ['key' => $inner['key'], 'params' => $inner['params']];         // (all of a share: rsGapAfter())
         }
     }
@@ -4258,7 +4263,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         rsfUnitsNote($plan, $moment['usb'], count($chosen) === count($names) && $whole ? [$share] : array_map(fn ($n) => "$share/$n", $chosen), $user, $away);
     }
     $plan['steps'] = $steps;
-    if ($whole && $items === null) {
+    if ($whole) {
         rsGapAfter($plan);
     }
     return $plan;
@@ -4457,11 +4462,12 @@ function rsKopiaCand(array $r, string $share, string $rel): array
         $cand = $live !== '' && under($want, $live) ? $host . substr($want, strlen($live)) : null;
     } else {
         $cand = str_starts_with($source, '.') ? "$host/$share$sub" : ($source === $share ? "$host$sub" : null);
-        // an own source whose share was mounted split (engine: `uso-split`) has <share>/<pool or disk>/<folder> (the code review, 7):
-        // the folder in the one part that has it; in several, or the whole share: no single place to bring back from
-        if ($source !== '' && $source[0] === '.' && !is_dir((string) $cand)) {
+        // a share the snapshot's own tag names as split (`uso-split`, kept by the plan) has <share>/<pool or disk>/<folder> there (the
+        // code review, 7): the folder in the one part that has it; in several, or the whole share: no single place to bring back
+        // from. Without the tag never guessed: <share>/<any>/<folder> may be another app's own folder (its second look, A)
+        if (str_starts_with($source, '.') && in_array($share, (array) ($r['target']['split'] ?? []), true)) {
             $in = array_values(array_filter($rel === '' ? [] : (@scandir("$host/$share") ?: []), fn ($p) => $p[0] !== '.' && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $p) && is_dir("$host/$share/$p$sub")));
-            $cand = count($in) === 1 ? "$host/$share/{$in[0]}$sub" : $cand;
+            $cand = count($in) === 1 ? "$host/$share/{$in[0]}$sub" : null;
         }
     }
     // the folder there, no link on the way to it from Kopia's folder (S1: the Kopia container writes that folder)
@@ -4487,6 +4493,8 @@ function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
         if ($at && array_filter($at[2] !== null ? [$at[2]] : rsShareBases($at[0], $ctx), fn ($b) => baseAsleep((string) $b, $ctx['asleep'] ?? []))) {
             if (is_array($old[$r['id']]['holds'] ?? null)) {
                 [$r['holds'], $r['lacks']] = [$old[$r['id']]['holds'], (array) ($old[$r['id']]['lacks'] ?? [])];
+            } else {
+                $r['holds_asleep'] = true;            // the page says that he looks once it is awake
             }
             continue;
         }
@@ -4500,8 +4508,8 @@ function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
                 [$host, $cand] = $sp ? rsKopiaCand($r, $sp[0], $sp[1]) : ['', null];
                 if ($cand !== null) {
                     $r['holds'][] = $path;
-                } elseif (!$sp || !is_dir("$host/{$sp[0]}")) {
-                    $r['lacks'][] = $path;          // its share isn't in it at all; with the share there, but not this folder: nothing claimed
+                } elseif (!$sp || !in_array($sp[0], (array) ($r['target']['split'] ?? []), true)) {
+                    $r['lacks'][] = $path;          // (a share that lies there split: in several parts perhaps - nothing claimed)
                 }
             }
         }
@@ -7320,6 +7328,9 @@ function rsPlanKopiaIn(array $r, string $stamp, array $state, array $k, string $
     $dest = rtrim($k['restore']['dest'], '/') . "/$name-$stamp";
     if (!rsCleanPath($host) || !rsCleanPath($dest)) {
         throw new Problem('unknown_target', ['target' => $host]);
+    }
+    if ($source[0] === '.' && ($split = rsKopiaLayout((array) ($snap['tags'] ?? []), $source)['shares'] ?? [])) {
+        $plan['target']['split'] = $split;            // which shares lie in it as <share>/<pool or disk>/…: rsKopiaCand()
     }
     $splitPlace = false;
     if ($place) {

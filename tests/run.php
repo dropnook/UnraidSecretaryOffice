@@ -24291,6 +24291,9 @@ function testRestorePaths(): void
     same('restore paths: … an own source naming the share in uso-split — under the part found there; one not naming it as before',
         [['6', 'UnraidSecretaryOffice/rowan/backup/apps/nc'], ['7', 'UnraidSecretaryOffice/backup/apps/nc']],
         array_map(fn ($x) => [$x['snapshot'][0], $x['path']], rsVersionsKopia('app', 'nc')['versions']));
+    // … the whole source brought back: which shares lie split in it stays with the restore (rsKopiaCand() reads it, never guesses)
+    same('restore paths: … the plan keeps the shares uso-split names; without the tag none', [['UnraidSecretaryOffice'], null],
+        array_map(fn ($n) => rsPlanKopiaIn([], '20261025-140000', $kstate, $kstate['kopia'], '.apps/nc', str_repeat($n, 32), '')['target']['split'] ?? null, ['6', '7']));
     // what Kopia brought back of a split one is an earlier version too: the part named in its path
     $put("$K/data/{$pk(1)}_disk1_backup_apps_nc/manifest.json", $man);
     file_put_contents("$K/{$pk(1)}_disk1_backup_apps", $dir([$dent('nc', 5, 1)]));
@@ -80786,6 +80789,7 @@ function testRestoreGapsPage(): void
     same('gap 9: … an app\'s own source — its folders and the shares it binds whole', [['/mnt/user/appdata/nextcloud', 'kopia:J1'], ['/mnt/user/nextcloud', 'kopia:J1']], $n['own'] ?? null);
     same('gap 9: … what the agent found in it goes before the settings: on a new server too, and never a share that isn\'t in the copy',
         [[['/mnt/user/appdata/nextcloud', 'kopia:J1']], ['j.place_lacks {"n":1,"paths":"/mnt/user/nextcloud"}']], [$n['held'] ?? null, $n['lackText'] ?? null]);
+    same('gap 9: … not looked at because its disk sleeps - said, not left out without a word', [['j.place_asleep'], null], $n['asleepText'] ?? null);
     same('gap 8: a copy without a folder of it — said, never a click that does nothing', ['pa.then_none {"what":"Nextcloud"}'], $o['t8']['none_said'] ?? null);
     same('gap 9: … a VM\'s own source — its disks\' folder', [['/mnt/user/domains/Win', 'kopia:J1']], $n['vm'] ?? null);
     same('gap 9: … one path of a source, staged — what lies inside it; swapped or copied beside already — nothing more to place',

@@ -210,7 +210,7 @@ function rsListedDatasets(array &$ctx): array
         $run = rsStr($own ?? $j['run'] ?? '');
         $out['run'] = rsRunTime($run) !== null ? $run : '';
         $out['time'] = (int) (rsRunTime($run) ?? 0);
-        $out['prefix'] = is_link("$dir/settings.ini") || !is_file("$dir/settings.ini") ? '' : rsStr(backupReadSettings("$dir/settings.ini")['snap_prefix'] ?? '');
+        $out['prefix'] = is_link("$dir/settings.ini") || !is_file("$dir/settings.ini") ? '' : rsStr(backupSetting(backupReadSettings("$dir/settings.ini"), 'general', 'snap_prefix'));
     }
     return $ctx['listed_ds'] = $out;
 }
@@ -433,6 +433,8 @@ function rsGapAfter(array &$plan): void
     foreach ($plan['notes'] as $n) {
         if (in_array($n['key'], ['note.files_ds_gaps', 'note.files_ds_gaps_part', 'note.files_empty_listed', 'note.swap_ds_gaps'], true)) {
             $plan['after'][] = ['key' => $n['key'], 'params' => $n['params']];
+        } elseif ($n['key'] === 'note.files_empty_kept') {
+            $plan['after'][] = ['key' => 'after.files_empty_kept', 'params' => $n['params']];
         }
     }
 }

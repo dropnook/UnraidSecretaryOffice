@@ -63,6 +63,7 @@ out.t9 = {
   // 2.0.1 (F32, F16): the agent looked at what lies there — also on a server without settings (no «own» source known)
   held: pl(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] })),
   lackText: texts(r.placesPart(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] }))).filter((t) => t.startsWith('j.place_lacks')),
+  asleepText: [r.placesPart(jr('kopia', { source: '.apps/Gone', snapshot: 'ab' }, { holds_asleep: true })), r.placesPart(jr('kopia', { source: '.apps/Gone', snapshot: 'ab' }))].map((n) => (n ? texts(n) : null)),
   labels: r.placesBack(jr('kopia', { source: 'appdata', snapshot: 'ab' })).map((u) => u.label),
 };
 // the app row's «From offsite»: the source's own «Restore…», the guide named as the way by hand

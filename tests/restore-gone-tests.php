@@ -156,7 +156,7 @@ function testRestoreGapFolder(): void
     $run('20261202-1100');
     $c = ['prefixes' => ['other-']] + $ctx;
     same('restore gap: … nor of a snapshot nobody\'s run took', 0, rsFolder('/mnt/user/zzdom/app', [], $c)['gaps']);
-    file_put_contents("$tmp/place/server/settings.ini", "[backup]\nsnap_prefix = uso-backup-\n");
+    file_put_contents("$tmp/place/server/settings.ini", "[general]\nserver = OldNAS\nsnap_prefix = uso-backup-\n");
     $c = ['prefixes' => ['other-']] + $ctx;
     same('restore gap: … the old server\'s own prefix for them counts too (its share swapped in, its snapshots came along)', 1, rsFolder('/mnt/user/zzdom/app', [], $c)['gaps']);
     $memo = ['holds' => [], 'dirty' => false];
@@ -270,9 +270,13 @@ function testRestoreGapLive(): void
     $p = $plan('/mnt/user/zzdom', null);
     same('restore gap live: empty in the partner\'s copy, full here — not ticked, named; nothing that is here goes aside', [['full'], 'app, plain', [], null],
         [$p['target']['items'], $names($p, 'note.files_empty_kept'), $from($p), $names($p, 'note.files_ds_gaps')]);
+    $said = fn (array $p, string $k): ?string => array_column($p['after'], 'params', 'key')[$k]['names'] ?? null;
+    same('restore gap live: … and in the result', 'app, plain', $said($p, 'after.files_empty_kept'));
+    $p = $plan('/mnt/user/zzdom', ['full']);
+    same('restore gap live: … also with the entries ticked by hand', ['app, plain', 'app, plain'], [$names($p, 'note.files_empty_kept'), $said($p, 'after.files_empty_kept')]);
     $p = $plan('/mnt/user/zzdom', ['full', 'plain']);
-    same('restore gap live: … ticked by the user himself — said what happens', [['full', 'plain'], 'plain', ['plain'], null], [$p['target']['items'], $names($p, 'note.files_empty_over'), $from($p), $names($p, 'note.files_empty_kept')]);
-    $p = $plan('/mnt/user/zzdom/app', null, '');
+    same('restore gap live: … ticked by the user himself — said what happens', [['full', 'plain'], 'plain', ['plain'], 'app'], [$p['target']['items'], $names($p, 'note.files_empty_over'), $from($p), $names($p, 'note.files_empty_kept')]);
+    $p = $plan('/mnt/user/zzdom/app', null, '');       // (one folder: no entries to tick)
     same('restore gap live: … from the app\'s own row beside it, never over it by itself, and said to be empty', ['copy', false, true],
         [$p['method'], $p['steps'][0]['holds'] ?? null, (bool) preg_grep('/^note\.files_empty_/', array_column($p['notes'], 'key'))]);
     @mkdir("$tmp/place/server/shares", 0755, true);
@@ -281,6 +285,7 @@ function testRestoreGapLive(): void
     $p = $plan('/mnt/user/zzdom', null);
     same('restore gap live: … the list of the copy\'s run says it was a dataset — not in it, though it is one here now', ['app', 'plain', ['full', 'plain']],
         [$names($p, 'note.files_ds_gaps'), $names($p, 'note.files_empty_kept'), array_column($p['options']['entries'], 'name')]);
+    same('restore gap live: … the result says it too, ticked by hand or not', ['app', 'app'], [$said($p, 'note.files_ds_gaps'), $said($plan('/mnt/user/zzdom', ['full']), 'note.files_ds_gaps')]);
     $GLOBALS['rs'] = $saved;
 }
 
@@ -421,6 +426,23 @@ function testRestoreGapTwin(): void
     unlink("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/vmone/vdisk1.img");
     $memo = &rsHoldsMemo();
     $memo = ['holds' => [], 'dirty' => false];
+    $c = $ctx;
+    // the same for an app's dataset on one pool, with an empty folder of its name left on another (second look, B)
+    $live = "$tmp/mnt/hazel/zzdom/app";
+    foreach (['uso-backup-20261201-1100', 'uso-backup-20261202-1100'] as $n) {
+        @mkdir("$live/.zfs/snapshot/$n", 0755, true);
+        file_put_contents("$live/.zfs/snapshot/$n/a", 'a');
+        @mkdir("$tmp/mnt/birch/zzdom/.zfs/snapshot/$n/app", 0755, true);
+    }
+    @mkdir("$tmp/mnt/birch/zzdom/app", 0755, true);
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nhazel/zzdom/app 1G 96K /mnt/hazel/zzdom/app\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261202-1100']));
+    $c = array_replace_recursive($ctx, ['zfs' => [$live => 'hazel/zzdom/app'], 'snaps' => ['hazel/zzdom/app' => $ctx['snaps']['hazel/zzdom']]]);
+    $f = rsFolder('/mnt/user/zzdom/app', [], $c);
+    same('restore gap twin: a live dataset on one pool, an empty folder of its name on the other — all its snapshots, no warning', [true, 0], [$f['snaps'] >= 2, $f['gaps']]);
+    $c = $ctx;
+    check('restore gap twin: … the dataset gone — said', rsFolder('/mnt/user/zzdom/app', [], $c)['gaps'] > 0);
     $c = $ctx;
     check('restore gap twin: … without its disk in any part it is said as before', rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps'] > 0);
     $GLOBALS['rs'] = $saved;
@@ -613,13 +635,24 @@ function testRestoreKopiaHolds(): void
     $apps = [['id' => 'zz-cloud', 'folders' => [['path' => '/mnt/user/zzapps/cloud']], 'shares' => [['path' => '/mnt/user/zzcloud']]], ['id' => 'zz-other', 'folders' => [['path' => '/mnt/user/zzapps/other']], 'shares' => []]];
     $of = fn (array $more = []): array => (fn (array $r): array => isset($r['holds']) ? [$r['holds'], $r['lacks']] : [])(rsKopiaHolds([array_replace($row, $more)], $apps, [], ['fs' => []])[0]);
     same('restore kopia holds: the app\'s folder is in it, the share it uses is not', [['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], $of());
-    // a share mounted split over its pools: <share>/<pool>/<folder> (the code review, 7)
+    // a share mounted split over its pools: <share>/<pool>/<folder> (the code review, 7) - only by the snapshot's own tag (second look, A)
+    $split = fn (array $target): array => array_replace($row, ['target' => $target + $row['target']]);
+    $put = fn (array $r, string $host) => file_put_contents("$tmp/data/$id/journal.json", json_encode($r + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => $host]], 'created' => 1, 'finished' => 2]));
+    $cand = fn (string $folder): ?string => rsKopiaCand(rsJournalRow((array) rsJournal($id)), 'zzapps', $folder)[1];
     @mkdir("$tmp/got2/zzapps/hazel/cloud", 0755, true);
-    file_put_contents("$tmp/data/$id/journal.json", json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => "$tmp/got2"]], 'created' => 1, 'finished' => 2]));
-    $cand = rsKopiaCand(rsJournalRow((array) rsJournal($id)), 'zzapps', 'cloud')[1];
-    same('restore kopia holds: a split share — found in its part, brought back from there', [[['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], "$tmp/got2/zzapps/hazel/cloud"], [$of(), $cand]);
+    $put($tagged = $split(['split' => ['zzapps']]), "$tmp/got2");
+    same('restore kopia holds: a split share — found in its part, brought back from there; its parts are never the share itself',
+        [[['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], "$tmp/got2/zzapps/hazel/cloud", null, null], [$of($tagged), $cand('cloud'), $cand('hazel'), $cand('')]);
     @mkdir("$tmp/got2/zzapps/birch/cloud", 0755, true);
-    same('restore kopia holds: … in two parts — nothing claimed, never «not in this copy»', [[], ['/mnt/user/zzcloud']], $of());
+    same('restore kopia holds: … in two parts — nothing claimed, never «not in this copy»', [[], ['/mnt/user/zzcloud']], $of($tagged));
+    @mkdir("$tmp/got3/zzapps/cloud/nginx", 0755, true);
+    $put($row, "$tmp/got3");
+    $ngx = [['id' => 'zz-cloud', 'folders' => [['path' => '/mnt/user/zzapps/cloud'], ['path' => '/mnt/user/zzapps/nginx']], 'shares' => []]];
+    $c = ['cfg' => [], 'fs' => [], 'zfs' => [], 'snaps' => [], 'asleep' => [], 'settings' => []];
+    same('restore kopia holds: no such tag — the folder «nginx» inside the cloud\'s own is never the app nginx\'s, nor a state of it',
+        [["$tmp/got3/zzapps/cloud", null], [['/mnt/user/zzapps/cloud'], ['/mnt/user/zzapps/nginx']], [1, 0]],
+        [[$cand('cloud'), $cand('nginx')], (fn (array $r): array => [$r['holds'], $r['lacks']])(rsKopiaHolds([$row], $ngx, [], ['fs' => []])[0]),
+         [count(rsKopiaRestored('/mnt/user/zzapps/cloud', $c)), count(rsKopiaRestored('/mnt/user/zzapps/nginx', $c))]]);
     // his look never wakes a disk (R10): the restore folder's share asleep — what he saw last, else nothing said
     $far = json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => '/mnt/user/zzrestore/got']], 'created' => 1, 'finished' => 2]);
     file_put_contents("$tmp/data/$id/journal.json", $far);
@@ -629,6 +662,7 @@ function testRestoreKopiaHolds(): void
     $GLOBALS['rs']['state'] = ['restores' => [$row + ['holds' => ['/a'], 'lacks' => ['/b']]]];
     $kept = rsKopiaHolds([$row], $apps, [], $ctx)[0];
     same('restore kopia holds: on a sleeping disk — never looked at: nothing said, or what he saw last', [false, ['/a'], ['/b']], [isset($blind['holds']), $kept['holds'] ?? null, $kept['lacks'] ?? null]);
+    same('restore kopia holds: … the page is told that he hasn\'t looked yet', [true, false], [$blind['holds_asleep'] ?? false, $kept['holds_asleep'] ?? false]);
     file_put_contents("$tmp/data/$id/journal.json", json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => "$tmp/got"]], 'created' => 1, 'finished' => 2]));
     same('restore kopia holds: nothing said of a share\'s source, one that failed or was put back', [[], [], []],
         [$of(['target' => ['source' => 'zzapps', 'snapshot' => 'ab']]), $of(['result' => 'failed']), $of(['putback' => ['id' => 'x', 'result' => 'ok']])]);

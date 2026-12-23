@@ -1365,6 +1365,7 @@ function swapPart(r) {
 function placesPart(r, list = placesBack(r)) {
   // a share the app uses that is no part of this copy (2.0.1): fetched on its own
   const lacks = r && ['ok', 'warnings'].includes(r.result) && !r.putback ? r.lacks || [] : [];
+  if (!list.length && r && r.holds_asleep) return el('p', 'role', T('j.place_asleep'));      // his look wakes no disk
   if (!list.length && !lacks.length) return null;
   const part = el('div', 'rs-pv-part rs-places-back');
   const lack = lacks.length ? el('p', 'role', T('j.place_lacks', { n: lacks.length, paths: lacks.join(', ') })) : null;
