@@ -80,6 +80,7 @@ const SECOND_TIME = [
     // the Night Watchman (2.0.3: his memories are worked on in a task of their own)
     'agent/desks/watchman*.php:fail_ips'               => ['holds' => 'entries about failed logins from an address you answered for', 'ends' => 'far more than its usual day (told); 30 quiet days', 'test' => 'testSecondTimeWatchmanFails'],
     'agent/desks/watchman*.php:notified|told'          => ['holds' => 'the same notification again', 'ends' => 'only kept once sent; a time ahead counts as due', 'test' => 'testSecondTimeWatchman'],
+    'agent/desks/watchman*.php:tries'                  => ['holds' => '', 'ends' => 'with its entry; dropped once told or after OFFICE_NOTIFY_TRIES', 'why' => 'counts the tries of `told`'],
     'agent/desks/watchman*.php:ips'                    => ['holds' => 'the entry «login from a new address»', 'ends' => 'the cap of the list', 'why' => 'finding 5 of 2026-12-23: whether it ends after quiet days is the owner\'s decision, not made yet'],
     'agent/desks/watchman*.php:acks|asked|cve-tried.json|known|muted|no-acks.json|noted|seen|seen.json' => ['holds' => 'entries about what is known, noted or answered', 'ends' => 'a fingerprint, 30 days without it, or the cap', 'why' => 'read to their ends 2026-12-23 (befund: in order)'],
     'agent/lib/watchnet.php:fail_ips|ips|noted|seen|skipped'                         => ['holds' => 'as his', 'ends' => 'as his', 'why' => 'the reader of the same book'],
