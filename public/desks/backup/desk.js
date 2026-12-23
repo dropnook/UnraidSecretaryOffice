@@ -3417,6 +3417,18 @@ function setupChanges(saved, draft) {
 const flashLabel = (plan) => (plan.flash && plan.flash.dataset
   ? T('setup.g_flash_pool', { pool: plan.flash.dataset.split('/')[0] }) : T('setup.g_flash'));
 
+/** How many shares go where, for the reception; one with a copy at a partner is never «only local» (2.0.4) */
+function sharesFact() {
+  const shares = state.shares || [];
+  const off = shares.filter((s) => s.mode === 'off').length;
+  const local = shares.filter((s) => s.mode === 'snapshot');
+  const there = local.filter((s) => rowProt(s.flash ? 'flash' : 'share:' + s.name, 'local').partners.length).length;
+  const kopia = nOf('shares', shares.filter((s) => s.mode === 'kopia').length);
+  return there ? T('fact.shares_partner', { kopia, partner: there, local: local.length - there, off }) : T('fact.shares', { kopia, local: local.length, off });
+}
+/** The summary's word for a level: «local only» not while «To <partner>» stands below it (2.0.4) */
+const sumLevel = (l) => T('setup.sum_level.' + (l === 1 && setupPartners().some((p) => partnerUnits(setup.draft, p.id).length) ? '1_partner' : l));
+
 /** In words: what is backed up how (for a new setup instead of a list of differences) */
 function setupSummary() {
   const m = setup.model;
@@ -3430,12 +3442,11 @@ function setupSummary() {
     groups[Math.max(0, LV.indexOf(dget(`share|${x.name}|mode`, 'off')))].shares.push(x.name);
   });
   const ul = el('ul', 'shortlist');
-  const away = setupPartners().some((p) => partnerUnits(setup.draft, p.id).length);        // 2.0.4: «To <partner>» stands below - then these aren't «local only»
   [2, 1, 0].forEach((l) => {
     if (l === 2 && !kopiaCopies()) return;
     ['vms', 'apps', 'shares'].forEach((kind) => {
       if (!groups[l][kind].length) return;
-      const li = el('li', '', `${T('setup.sum_level.' + (l === 1 && away ? '1_partner' : l))} · ${T('setup.sum_' + kind)}`);
+      const li = el('li', '', `${sumLevel(l)} · ${T('setup.sum_' + kind)}`);
       li.appendChild(el('span', '', groups[l][kind].join(', ')));
       ul.appendChild(li);
     });
@@ -9749,12 +9760,7 @@ Office.desk({
     if (state && state.found) {
       const last = lastRun();
       if (last) facts.push(T('fact.last', { when: fmt.date(last.started, true), result: T('result.' + last.result) }));
-      const shares = state.shares || [];
-      const off = shares.filter((s) => s.mode === 'off').length;
-      const local = shares.filter((s) => s.mode === 'snapshot');
-      const there = local.filter((s) => (rowProt(s.flash ? 'flash' : 'share:' + s.name, 'local').partners || []).length).length;       // 2.0.4: a copy at a partner is never «only local»
-      const kopiaN = nOf('shares', shares.filter((s) => s.mode === 'kopia').length);
-      facts.push(there ? T('fact.shares_partner', { kopia: kopiaN, partner: there, local: local.length - there, off }) : T('fact.shares', { kopia: kopiaN, local: local.length, off }));
+      facts.push(sharesFact());
       if (state.version) facts.push(T('fact.version', { version: state.version }));
     }
     return { bubble: bubbleText().join(' '), facts };
@@ -9874,7 +9880,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     lastRun, filesSaid, mainRunDone, mainLast, silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
     overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, lessThanSet, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
-    truth, rowProt, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
+    truth, rowProt, sharesFact, sumLevel, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,

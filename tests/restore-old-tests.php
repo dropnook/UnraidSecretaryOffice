@@ -196,3 +196,197 @@ function testRestoreNoApp(): void
         hardeningRm($tmp);
     }
 }
+
+/** The leftovers of 2.0.2 on the partner's way: what a state lacks, a second partner at a swap, a look's end, a ticket after pairing anew */
+function testRestorePartnerLeftovers(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('partner-leftovers');
+    foreach (["$tmp/place/server/shares", "$tmp/ub/state"] as $d) {
+        @mkdir($d, 0755, true);
+    }
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\ncache/domains/V 1G 1G /mnt/cache/domains/V\ncache/domains/V/data 1G 1G /mnt/cache/domains/V/data\ncache/appdata/jellyfin 1G 1G /mnt/cache/appdata/jellyfin\ncache/appdata/jellyfin/data 1G 1G /mnt/cache/appdata/jellyfin/data\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261223-0440', 'files' => [['path' => 'zfs-list.txt', 'run' => '20261223-0440']]]));
+    $pid = 'aabbccdd';
+    $line = fn (string $run, array $left): string => json_encode(['run' => $run, 'started' => 1, 'finished' => 2, 'result' => 'ok', 'kopia' => ['done' => []], 'partner' => ['partners' => [['id' => $pid, 'name' => 'Vault']],
+        'done' => array_map(fn ($u) => ['id' => $pid, 'unit' => $u, 'snap' => "uso-backup-$run", 'from' => null, 'bytes' => 1, 'seconds' => 1], ['place', 'vm:V', 'app:J']), 'skipped' => [], 'failed' => [], 'left_out' => $left]]) . "\n";
+    file_put_contents("$tmp/ub/state/history.jsonl", $line('20261222-0440', [['id' => $pid, 'unit' => 'place', 'dataset' => 'cache/UnraidSecretaryOffice/x', 'folder' => 'x'],
+        ['id' => $pid, 'unit' => 'app:J', 'dataset' => 'cache/appdata/jellyfin/cache', 'folder' => 'cache']]));
+    $GLOBALS['rs'] = ['ub_data' => "$tmp/ub"] + $saved;
+    $state = ['apps' => [['name' => 'J', 'folders' => [], 'unit_holds' => ['/mnt/user/appdata/jellyfin'], 'unit_ds' => '/mnt/user/appdata/jellyfin']], 'vms' => []];
+    $c = ['old_shares' => "$tmp/place/server/shares"];
+    same('partner leftovers R2: the backup place\'s states name what they lack, as the dialog does', [['lacks' => ['UnraidSecretaryOffice/x']], []],
+        [rspSnapLacks($c, $state, $pid, 'place', 'uso-backup-20261222-0440'), rspSnapLacks($c, $state, $pid, 'place', 'uso-backup-20261101-0440')]);
+    $g = rspUnitGaps($c, 'app:J', 'uso-backup-20261222-0440', $state, $pid);
+    same('partner leftovers R3: one lacks for sure, another perhaps - when that one was a dataset, by its path, not by the unit\'s name', [['cache'], ['data'], (int) rsRunTime('20261223-0440')], [$g['names'], $g['maybe'], $g['maybe_when'] ?? 0]);
+    check('partner leftovers R3: … the plan takes that time', str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-partner.php'), "'when' => \$gaps['maybe_when']"));
+    $GLOBALS['rs'] = $saved;
+    foreach (['en' => 'no record', 'de' => 'keine Aufzeichnung', 'it' => 'annotazioni', 'fr' => 'plus de trace', 'es' => 'registro'] as $l => $not) {
+        $t = langFile(OFFICE_WEB . "/desks/restore/lang/$l.json")['pt.lacks_maybe_hint'];
+        check("partner leftovers R1 ($l): «perhaps» claims no missing record - it comes with one, too", !str_contains($t, $not), $t);
+    }
+    if (posix_geteuid() !== 0) {
+        check('partner leftovers: the rest as root only - not run here', true);
+        hardeningRm($tmp);
+        return;
+    }
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [$A, $B, $id] = restorePartnerTestPair($tmp);
+    $as = fn (string $code) => partnerTestAs($A, $A['pre'] . $code);
+    // a share swapped in: the partner its copy came from has its own word; every other one it goes to is named, unless it goes on from the very same run
+    same('partner leftovers, swap: the other partner the share goes to - its newest is of another run; of the same one, the one it came from, a share it never gets', [['homeserver'], [], [], []],
+        $as('return [rspSwapOthers("ffffffff", "share:appdata", "uso-backup-20261006-0200"), rspSwapOthers("ffffffff", "share:appdata", "uso-backup-20261007-0200"), rspSwapOthers("' . $id . '", "share:appdata", "uso-backup-20261006-0200"), rspSwapOthers("ffffffff", "share:other", "uso-backup-20261006-0200")];'));
+    // a look asked for or going on: its end is looked for within seconds; at rest once a minute
+    $next = fn (string $before) => $as('$now = time(); partnerDirReady(dirname(rspHeldFile("' . $id . '"))); partnerWritePrivate(rspHeldFile("' . $id . '"), ["v" => 1, "looked" => $now, "tried" => $now, "reachable" => true, "why" => null, "units" => [], "unit_why" => []]); @unlink(rspWantFile());'
+        . '$GLOBALS["rspLaunched"] = $now; ' . $before . ' $GLOBALS["rspNext"] = 0; rspTick(); @unlink(rspWantFile()); return $GLOBALS["rspNext"] - $now <= 5;');
+    same('partner leftovers: «Look again» - its end is seen within seconds, not a minute later; nothing asked: once a minute', [true, false], [$next('rspWantLook();'), $next('')]);
+    // paired with the ticket's partner since it was asked last
+    same('partner leftovers F9: paired anew with the ticket\'s partner since its last answer - asked again (by the name or a host key); paired before, or with another: not', [true, true, false, false],
+        $as('$p = partnerPairs()[0]; $t = ["kind" => "ticket", "name" => strtoupper($p["name"]), "pair" => ["host_keys" => []]]; $k = ["name" => "other", "pair" => ["host_keys" => $p["host_keys"]]] + $t; $o = ["name" => "other"] + $t;'
+            . 'return [rspPairedSince($t, $p["paired"] - 5), rspPairedSince($k, $p["paired"] - 5), rspPairedSince($t, $p["paired"] + 5), rspPairedSince($o, $p["paired"] - 5)];'));
+    // «Let go…» keeps for a day what a broken-off fetch goes on from - also after this server restarted (RAM empty); no longer than that, whatever a clock said
+    $unit = 'share:appdata.old-20261005-0331';
+    $open = fn (string $before = '') => partnerTestAs($B, $before . 'return partnerFetchOpen("' . $id . '", "' . $unit . '");');
+    $first = $open('partnerDirReady(partnerDir()); touch(partnerFetchMark("' . $id . '", "' . $unit . '"));');
+    exec('rm -rf ' . escapeshellarg("$B[run]/partner"));
+    same('partner leftovers: the day for a fetch that broke off - it begins, a restart doesn\'t end it, the day does, and a mark from a clock that was ahead is none', [true, true, false, false],
+        [$first, $open(), $open('touch(partnerFetchMark("' . $id . '", "' . $unit . '"), time() - 90000);'), $open('touch(partnerFetchMark("' . $id . '", "' . $unit . '"), time() + 900000);')]);
+    same('partner leftovers: … the mark of a door before this version (in RAM) still counts', true, $open('@unlink(partnerFetchMark("' . $id . '", "' . $unit . '")); partnerDirReady(partnerRunDir()); touch(partnerRunDir() . "/" . basename(partnerFetchMark("' . $id . '", "' . $unit . '")));'));
+    same('partner leftovers: … one nobody came back for goes after a week, nothing else does', [false, true, true], partnerTestAs($B, '$a = partnerFetchMark("' . $id . '", "' . $unit . '"); $b = partnerFetchMark("' . $id . '", "place.old-20261006-0331-2"); $c = partnerDir() . "/notes.fetch-mine";'
+        . 'touch($a, time() - 8 * 86400); touch($b); touch($c, 5); partnerFetchSweep(); clearstatcache(); return [is_file($a), is_file($b), is_file($c)];'));
+    hardeningRm($tmp);
+}
+
+/** The small things of the restore testers in the agent: a database that is another app, a folder that was a dataset, a VM that went */
+function testRestoreTesterSmall(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('restore-small');
+    $pkg = function (string $id, array $m) use ($tmp): void {
+        @mkdir("$tmp/apps/$id", 0755, true);
+        file_put_contents("$tmp/apps/$id/manifest.json", json_encode($m + ['name' => $id, 'run' => '20261223-0440', 'result' => 'ok', 'type' => 'template', 'files' => []]));
+    };
+    $c = fn (string $name, string $image, array $env = []): array => ['name' => $name, 'image' => $image, 'inspect' => ['Config' => ['Env' => $env], 'Mounts' => []]];
+    $pkg('mariadb-nextcloud', ['containers' => [$c('mariadb-nextcloud', 'mariadb:11')], 'dumps' => [['container' => 'mariadb-nextcloud', 'type' => 'mariadb', 'state' => 'ok']], 'files' => [['path' => 'db/mariadb_mariadb-nextcloud_nextcloud.sql.gz', 'bytes' => 5, 'run' => '20261223-0440', 'what' => 'dump', 'container' => 'mariadb-nextcloud']]]);
+    $pkg('Nextcloud', ['containers' => [$c('Nextcloud', 'nextcloud', ['MYSQL_HOST=mariadb-nextcloud:3306', 'MYSQL_PASSWORD=zz-secret'])]]);
+    $pkg('Files', ['containers' => [$c('Files', 'filebrowser', ['NOTE=not the mariadb-nextcloud-2'])]]);
+    $apps = array_column(rsPackagesRead($tmp)['apps'], null, 'id');
+    same('restore small: Nextcloud\'s row names the app whose dump brings its database back; an app that names no other has none', [[['id' => 'mariadb-nextcloud', 'name' => 'mariadb-nextcloud']], null, null, 1],
+        [$apps['Nextcloud']['db_in'] ?? null, $apps['Files']['db_in'] ?? null, $apps['mariadb-nextcloud']['db_in'] ?? null, count($apps['mariadb-nextcloud']['dumps'])]);
+    check('restore small: … and never a value of a variable', !str_contains(jsonEncode($apps['Nextcloud']), 'zz-secret'));
+    // it was a dataset of its own and comes back as a folder
+    $f = fn (array $more): array => ['apps' => [['folders' => [['path' => '/mnt/user/appdata/jellyfin', 'whole' => false] + $more]]], 'vms' => []];
+    $notes = function (array $state, string $method, array $steps = [1]): array { $plan = ['method' => $method, 'steps' => $steps, 'notes' => []]; rsPlanWasDataset($plan, $state, '/mnt/user/appdata/jellyfin'); return array_column($plan['notes'], 'key'); };
+    $gone = $f(['own_ds' => true, 'places' => []]);
+    $here = $f(['own_ds' => true, 'places' => [['exists' => true, 'own_dataset' => true]]]);
+    same('restore small: to its place as an ordinary folder - said; beside, blocked, still a dataset here, or never one: nothing to say', [['note.files_was_dataset'], [], [], [], []],
+        [$notes($gone, 'swap'), $notes($gone, 'copy'), $notes($gone, 'swap', []), $notes($here, 'swap'), $notes($f(['places' => []]), 'swap')]);
+    // which VMs run, by libvirt's own notes in RAM: one stopped and removed changes the stamp his look goes by
+    @mkdir("$tmp/libvirt/qemu", 0755, true);
+    touch("$tmp/libvirt/libvirt-sock");
+    touch("$tmp/libvirt/qemu/Testlinux.xml");
+    $on = rsVmsStamp("$tmp/libvirt/libvirt-sock");
+    unlink("$tmp/libvirt/qemu/Testlinux.xml");
+    $off = rsVmsStamp("$tmp/libvirt/libvirt-sock");
+    unlink("$tmp/libvirt/libvirt-sock");
+    same('restore small: a VM that stopped changes what his look goes by; the service off is something else again', [true, true, true, false],
+        [str_contains($on, 'Testlinux'), $on !== $off, $off !== rsVmsStamp("$tmp/libvirt/libvirt-sock"), str_contains($off, 'Testlinux')]);
+    $GLOBALS['rs'] = $saved;
+    hardeningRm($tmp);
+}
+
+/** … and on the pages (under node): the words that were not true, or not there */
+function testRestoreTesterPages(): void
+{
+    $node = testsNode();
+    if ($node === '') {
+        check('tester pages: node is missing here - skipped', true);
+        return;
+    }
+    $tmp = hardeningTmp('restore-pages');
+    file_put_contents("$tmp/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+globalThis.document = { hidden: false };
+const T = (k, p) => k + (p && Object.keys(p).length ? ' ' + JSON.stringify(p) : '');
+const mk = (tag, cls, text) => ({ tag, cls, text, textContent: text || '', dataset: {}, style: {}, kids: [], append(...c) { this.kids.push(...c); }, appendChild(c) { this.kids.push(c); return c; }, insertBefore(c) { this.kids.push(c); return c; }, setAttribute() {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] });
+const texts = (e) => (e == null ? [] : typeof e === 'string' ? [e] : [e.textContent, ...(e.kids || []).flatMap(texts)].filter(Boolean));
+const calls = [];
+let next = null, timers = [];
+globalThis.setTimeout = (f, ms) => { timers.push([f, ms]); return timers.length; };
+globalThis.clearTimeout = () => {};
+globalThis.window = { print: () => calls.push('print') };
+globalThis.Office = { scope: () => T, t: T, el: mk, store: () => null, storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, has: () => false, selbar: () => {}, locale: 'en', agent: { running: true }, desks: new Map(),
+  place: (a, n) => n, namesSome: (l) => l.join(', '), keepInPlace: (r, f) => f(), sectionHead: (t, s, ...x) => { const h = mk('div'); h.append(t, ...x.filter((e) => e && e.tag)); return h; }, kopiaBack: { need: () => null, parts: () => [] }, safeHref: (h) => h, backupChip: () => null, toast: () => {}, stat: (o) => ({ o, dataset: {} }),
+  sections: () => ({ el: {}, body: { querySelector: () => null, querySelectorAll: () => [] }, active: () => '', places: () => [], mount: () => false, render() {}, clear() {}, pick: (s) => calls.push('open ' + s), note: () => ({ tile: '' }) }),
+  loadState: async (id, o, took) => { calls.push(o.stored ? 'kept' : o.fresh ? 'fresh' : 'look'); took({ ok: true, state: next }); return { ok: true }; },
+  fmt: { size: (b) => b + ' B', relative: (t) => 'rel ' + t, date: (t) => 'date ' + Math.floor(t / 60), time: (t) => 'time ' + t, number: String, duration: (s) => s + ' s', cron: String } };
+(0, eval)(fs.readFileSync(process.argv[2] + '/desks/restore/desk.js', 'utf8'));
+(0, eval)(fs.readFileSync(process.argv[2] + '/desks/backup/desk.js', 'utf8'));
+const R = OFFICE_DESK_TESTS.restore, B = OFFICE_DESK_TESTS.backup, out = {};
+const base = { engine: { found: true, settings: true, kopia: false }, kopia: {}, place: { share: 'UnraidSecretaryOffice', found: true, base: '/b' }, shares: [], shares_back: [], apps: [], vms: [], restores: [], partners: [], kept: [], server: null, offsite: { from: 'here', place: { how: 'off' }, shares: [], maps: {} }, networks: { list: [] }, targets: { rows: [], found: [], unknown: 0, kopia: null } };
+const usb = (id, unit, more) => ({ id, time: 600, usb: { name: 'USO-1', unit }, ...more });
+R.setState(base);
+// the drill says what it doesn't try, only what there is
+out.untried = [R.drillHelpers().untried()];
+R.setState({ ...base, partners: [{ id: 'a', name: 'Tower', kind: 'pair', units: [{ unit: 'place', snaps: [{ name: 'x' }] }] }, { id: 't', name: 'Old', kind: 'ticket', units: [{ unit: 'place', snaps: [{ name: 'x' }] }] }, { id: 'b', name: 'Never', kind: 'pair', units: [{ unit: 'place', snaps: [] }] }], targets: { ...base.targets, rows: [{ own: true, name: 'USO-1' }, { own: false, name: 'theirs' }] } });
+out.untried.push(R.drillHelpers().untried());
+// two states of one disk and one time: whose; an empty one says so
+const two = { moments: [usb('1', 'Shares/drop'), usb('2', 'Apps/Drop')] };
+out.moments = [R.momentLabel(two.moments[0], two), R.momentLabel(two.moments[1], two), R.momentLabel(two.moments[0], { moments: [two.moments[0]] }), R.momentLabel(usb('1', 'Shares/drop', { holds: [] }), {}), R.momentLabel(usb('1', 'Shares/drop', { holds: null }), {})];
+// a disk nobody looked at yet needs no Kopia; one in Kopia mode does
+const kop = { container: null, docker: 'up' };
+const sec = (tg) => { R.setState({ ...base, targets: { ...base.targets, kopia: kop, ...tg } }); return texts(R.targetsSection()).some((x) => x.startsWith('tg.no_container')); };
+out.usb = [sec({ unknown: 1 }), sec({ found: [{ mode: 'files', label: 'x', whose: 'other_server' }] }), sec({ found: [{ mode: 'kopia', label: 'x', whose: 'other_server' }] })];
+(async () => {
+  // printing: a fresh look first, then the page as it is now
+  next = { ...base, time: 2 };
+  R.setState({ ...base, time: 1 });
+  const find = (e, t) => (e && e.kids ? (e.textContent === t ? e : e.kids.map((k) => find(k, t)).find(Boolean)) : null);
+  const b = find(R.moveSection(), 'move.print');
+  calls.length = 0; timers = [];
+  await (b && b.onclick ? b.onclick({}) : null);
+  timers.forEach(([f]) => f());
+  out.print = calls.slice();
+  // Mr. Backupsy: the reception, the run's word, the summary, the bubble after «I know, thanks»
+  const sh = (name, partners) => [name, partners];
+  const st = { found: true, shares: [{ name: 'a', mode: 'snapshot' }, { name: 'b', mode: 'snapshot' }, { name: 'c', mode: 'off' }], protection: { 'share:a': { level: 'local', partners: ['Tower'] }, 'share:b': { level: 'local', partners: [] } }, partners: [], history: [], containers: {}, targets: [] };
+  B.setState(st);
+  out.fact = [B.sharesFact()];
+  B.setState({ ...st, protection: {} });
+  out.fact.push(B.sharesFact());
+  out.hint = [B.runHint('backup', false)];
+  B.setState({ ...st, partners: [{ id: 'aabbccdd', name: 'Tower', units: ['share:a'] }] });
+  out.hint.push(B.runHint('backup', false));
+  B.setup.plan = { partners: [{ id: 'aabbccdd', name: 'Tower' }], shares: [{ name: 'a', partner_ok: true, exists: true }], vms: [], apps: [] };
+  B.setup.model = { vms: [], apps: [] };
+  B.setup.draft = { 'share|a|mode': 'snapshot' };
+  out.sum = [B.sumLevel(1)];
+  B.setup.draft = { 'share|a|mode': 'snapshot', 'share|a|partner': ['aabbccdd'] };
+  out.sum.push(B.sumLevel(1), B.sumLevel(0));
+  const run = { run: 'r', started: 5, finished: Date.now() / 1000, result: 'warnings', warnings: 1, kopia: [], warning_items: [{ code: 'partner_left', params: {} }], partner: [{ id: 'aabbccdd', name: 'Tower', left: [{ path: 'docs/Fotos' }] }] };
+  const bubble = (left) => { B.setState({ ...st, history: [run], partner_left: left, schedule: null }); return B.bubbleText('').filter((x) => x.startsWith('bubble.left_known')); };
+  out.bubble = [bubble(null), bubble({ known: [], partners: [{ id: 'aabbccdd', name: 'Tower', list: ['docs/Fotos'] }] })];
+  console.log(JSON.stringify(out));
+})().catch((e) => console.log(JSON.stringify({ error: String(e && e.stack) })));
+JS);
+    $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB) . ' 2>&1');
+    $lines = array_values(array_filter(explode("\n", trim($raw))));
+    $o = json_decode((string) end($lines), true);
+    if (!is_array($o) || isset($o['error'])) {
+        check('tester pages: ran under node', false, $raw);
+        hardeningRm($tmp);
+        return;
+    }
+    same('tester pages: the drill names what it doesn\'t check - the partners that have something and this server\'s own disks; with neither, nothing', ['', true, true, false, false],
+        [$o['untried'][0], str_contains($o['untried'][1], 'Tower'), str_contains($o['untried'][1], 'USO-1'), str_contains($o['untried'][1], 'Never') || str_contains($o['untried'][1], 'Old'), str_contains($o['untried'][1], 'theirs')]);
+    same('tester pages: two states of one run on one disk are told apart, one alone isn\'t; an empty one says so, one not looked into doesn\'t', [true, true, false, true, false],
+        [$o['moments'][0] !== $o['moments'][1], str_contains($o['moments'][0], 'tg.kind.share drop'), str_contains($o['moments'][2], 'tg.kind'), str_contains($o['moments'][3], 'rd.m_empty'), str_contains($o['moments'][4], 'rd.m_empty')]);
+    same('tester pages: «no Kopia container» only where a disk needs one', [false, false, true], $o['usb']);
+    same('tester pages: «Print» looks anew first - never paper from before the last backup (N3)', ['open move', 'fresh', 'open move', 'print'], $o['print']);
+    same('tester pages: the reception - a share with a copy at a partner isn\'t «only local»', [true, true, true], [str_starts_with($o['fact'][0], 'fact.shares_partner '), str_contains($o['fact'][0], '"partner":1,"local":1'), str_starts_with($o['fact'][1], 'fact.shares {')]);
+    same('tester pages: «Start backup» - «nothing goes offsite» not while partners get their copies', [true, true], [str_starts_with($o['hint'][0], 'mode_hint.backup_local') && !str_contains($o['hint'][0], 'partners'), str_starts_with($o['hint'][1], 'mode_hint.backup_local_partners') && str_contains($o['hint'][1], 'Tower')]);
+    same('tester pages: the setup\'s summary - «local only» not while a unit goes to a partner', ['setup.sum_level.1', 'setup.sum_level.1_partner', 'setup.sum_level.0'], $o['sum']);
+    same('tester pages: after «I know, thanks» the bubble still says why the last backup had a warning; before it the callout does', [true, []], [str_contains($o['bubble'][0][0] ?? '', 'docs/Fotos'), $o['bubble'][1]]);
+    hardeningRm($tmp);
+}

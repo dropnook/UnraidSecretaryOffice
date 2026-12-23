@@ -2568,11 +2568,11 @@ function rsRunMark(?array $h, string $why): bool
 }
 
 /** Whether the VM service runs, and which Docker (its pid and socket), as a stamp: RAM only */
-function rsVmsStamp(): string
+function rsVmsStamp(string $sock = RS_LIBVIRT_SOCK): string
 {
-    clearstatcache(true, RS_LIBVIRT_SOCK);
+    clearstatcache(true, $sock);
     // … and which VMs run (2.0.4: a VM stopped and removed stood there as «running» for minutes): libvirt's own notes in RAM
-    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms:' . implode(',', array_map('basename', glob(dirname(RS_LIBVIRT_SOCK) . '/qemu/*.xml') ?: [])) : '-');
+    return houseDockerGeneration() . '|' . (file_exists($sock) ? 'vms:' . implode(',', array_map('basename', glob(dirname($sock) . '/qemu/*.xml') ?: [])) : '-');
 }
 
 /** Which containers there are, as a stamp: their folders' names (the ids), read again only when the folder's time changed */
