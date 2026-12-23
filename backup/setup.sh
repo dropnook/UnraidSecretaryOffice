@@ -688,7 +688,7 @@ TXT
         # the partner offices --forget kept (2.27): only their [partner] sections
         if [[ -f "$UB_STATE/partners-kept.ini" && ! -L "$UB_STATE/partners-kept.ini" ]] && cfg_load "$UB_STATE/partners-kept.ini"; then
             local pk
-            for pk in "${!CFG[@]}"; do [[ "$pk" == partner\|* ]] || unset "CFG[$pk]"; done
+            for pk in "${!CFG[@]}"; do [[ "$pk" == partner\|* ]] || unset 'CFG[$pk]'; done
             local -a psecs=(); for pk in "${CFG_SECTIONS[@]}"; do [[ "$pk" == partner\|* ]] && psecs+=( "$pk" ); done
             CFG_SECTIONS=( "${psecs[@]}" ); CFG_ERRORS=()
         fi
@@ -820,7 +820,7 @@ apps_gone_drop() {
         if [[ -n "${DOWN_PROJ[$n]:-}" || -n "${DOWN_PROJ[${n,,}]:-}" ]]; then down_say "${DOWN_PROJ[$n]:-${DOWN_PROJ[${n,,}]}}"; continue; fi
         APPS_GONE+=( "$n" )
         for k in "${!P[@]}"; do
-            if [[ "$k" == "app|$n|"* ]]; then unset "P[$k]"; fi
+            if [[ "$k" == "app|$n|"* ]]; then unset 'P[$k]'; fi
         done
         hint_as app_gone "App '$n' is in settings.ini, it no longer exists (no container, no Compose project) - its entry is removed" name "$n"
     done <<<"$(old_names app)"
@@ -1083,7 +1083,7 @@ share_details() { # editing one share in detail
             r) ask "  Retention (d w m)" "$(pget "share|$s|retention" "$(pget "zfs|retention")")"
                [[ "$REPLY" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] && pset "share|$s|retention" "$REPLY" || say "  invalid" ;;
             k) ask "  Kopia: latest hourly daily weekly monthly annual (empty = like all shares)" "$(pget "share|$s|kopia_retention")"
-               if [[ -z "$REPLY" ]]; then unset "P[share|$s|kopia_retention]"
+               if [[ -z "$REPLY" ]]; then unset 'P[share|$s|kopia_retention]'
                elif [[ "$REPLY" =~ ^([0-9]+|inherit)(\ ([0-9]+|inherit)){5}$ ]]; then pset "share|$s|kopia_retention" "$REPLY"
                else say "  invalid - six numbers or inherit"; fi ;;
             i) ask "  Rule (e.g. /cache/ - relative to the share)" ""
@@ -1275,9 +1275,9 @@ TXT
             [[ "${WHY[$s]:-}" == "no longer exists"* ]] || why "$s" gone "" "no longer exists - the entry is removed"
         fi
         [[ -n "${P[share|$s|retention]+x}" ]] || pinit "share|$s|retention" ""
-        [[ -z "$(pget "share|$s|retention")" ]] && unset "P[share|$s|retention]"
+        [[ -z "$(pget "share|$s|retention")" ]] && unset 'P[share|$s|retention]'
         [[ -n "${P[share|$s|kopia_retention]+x}" ]] || pinit "share|$s|kopia_retention" ""
-        [[ -z "$(pget "share|$s|kopia_retention")" ]] && unset "P[share|$s|kopia_retention]"
+        [[ -z "$(pget "share|$s|kopia_retention")" ]] && unset 'P[share|$s|kopia_retention]'
         [[ -n "${P[share|$s|method]+x}" ]]          || pinit "share|$s|method"          "auto"
         [[ -n "${P[share|$s|kopia_ignore]+x}" ]]    || pinit "share|$s|kopia_ignore"    ""
         [[ -n "${P[share|$s|exclude_dataset]+x}" ]] || pinit "share|$s|exclude_dataset" ""
@@ -1408,7 +1408,7 @@ share_known_all() {
         k="share|$s|kopia_known"
         if [[ "$(pget "share|$s|mode")" != "kopia" ]] || ! kopia_copies || ! inv_has_share "$s" \
            || [[ "${WHY[$s]:-}" == "no longer exists"* ]]; then
-            unset "P[$k]"; continue
+            unset 'P[$k]'; continue
         fi
         # a data share: what settings.ini has stays as it is (taken over above; read, never acted on)
         share_app "$s" || continue
@@ -1422,7 +1422,7 @@ share_known_all() {
                 [[ "$SK_ASLEEP" == "yes" ]] || parts_share_away "$s" || in_list "${x:1:${#x}-2}" "${SK_DIRS[@]}" && printf '%s\n' "$x"
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
-            unset "P[$k]"
+            unset 'P[$k]'
             hint_as share_asleep "Share '$s': a disk of it sleeps - which of its folders go to Kopia is recorded at a setup when it is awake (until then every folder goes there, new ones too)" share "$s"
         elif (( ${#SK_DIRS[@]} > UB_KNOWN_MAX )); then
             # very many folders at its top: a collection (films, photos) - a new folder there is the collection growing
@@ -1723,7 +1723,7 @@ TXT
         esac
         pinit "vm|$n|prepare" "$prep"
         pinit "vm|$n|retention" ""
-        [[ -z "$(pget "vm|$n|retention")" || -z "${VM_OWN_DS[$n]}" ]] && unset "P[vm|$n|retention]"
+        [[ -z "$(pget "vm|$n|retention")" || -z "${VM_OWN_DS[$n]}" ]] && unset 'P[vm|$n|retention]'
     done
     _apply_P
     while :; do
@@ -1889,7 +1889,7 @@ TXT
                 hint_as stopped_kept "$n: not running right now - checked when it runs; its settings stay as they are" name "$n"
             fi
         else
-            unset "P[dump|$n|type]"
+            unset 'P[dump|$n|type]'
         fi
     done
 
@@ -1949,7 +1949,7 @@ TXT
             done
             ok_as nc_maintenance "$names: maintenance mode during the backup (occ ${occ_of[${m[0]}]})" names "$names"
         else
-            for n in "${m[@]}"; do unset "P[nextcloud|$n|preexisting_maintenance]" "NC_GROUP[$n]"; done
+            for n in "${m[@]}"; do unset 'P[nextcloud|$n|preexisting_maintenance]' 'NC_GROUP[$n]'; done
         fi
     done
     # 2.60: the Nextclouds of a stack brought down (no container at all) stay as stored too
@@ -2196,7 +2196,7 @@ step_partners() {
     ANEW=(); ANEW_N=()
     PARTNER_OKU=(); PARTNER_WHYU=(); PARTNER_LEFTU=()
     local -A left_told=()
-    for k in "${!P[@]}"; do [[ "$k" == partner\|* ]] && unset "P[$k]"; done
+    for k in "${!P[@]}"; do [[ "$k" == partner\|* ]] && unset 'P[$k]'; done
     if partner_pairs_load; then
         PARTNER_SOURCE="pairs"
         for line in "${PAIRS[@]}"; do
@@ -2272,7 +2272,7 @@ step_partners() {
             [[ "$was" != "$v" ]] && ANEW_N[$was]=$(( ${ANEW_N[$was]:-0} + 1 ))
             grep -Fxq -- "$v" <<<"$out" || out+="$v"$'\n'
         done < <(if [[ -n "${OLD[$key]+x}" ]]; then printf '%s\n' "${OLD[$key]}"; else printf '%s\n' "${P[$key]}"; fi)
-        if [[ -n "$out" ]]; then P[$key]="${out%$'\n'}"; else unset "P[$key]"; fi
+        if [[ -n "$out" ]]; then P[$key]="${out%$'\n'}"; else unset 'P[$key]'; fi
     }
     for s in "${SH[@]}"; do
         unit_ok "share:$s"
@@ -3211,7 +3211,7 @@ decisions_load() {
     jq -e 'type == "object"' "$f" >/dev/null 2>&1 || { bad_as decisions_bad "The decisions are not a JSON object: $f" file "$f"; exit 1; }
     # dumps, Nextclouds, apps and the VMs' own Kopia sources count only when they are in the decisions
     for k in "${!OLD[@]}"; do
-        [[ "$k" == dump\|* || "$k" == nextcloud\|* || "$k" == app\|* || "$k" =~ ^vm\|.+\|(kopia|folder|kopia_retention|kopia_ignore)$ ]] && unset "OLD[$k]"
+        [[ "$k" == dump\|* || "$k" == nextcloud\|* || "$k" == app\|* || "$k" =~ ^vm\|.+\|(kopia|folder|kopia_retention|kopia_ignore)$ ]] && unset 'OLD[$k]'
     done
     local -a keep=(); for sec in "${OLD_SECTIONS[@]}"; do [[ "$sec" == dump\|* || "$sec" == nextcloud\|* || "$sec" == app\|* ]] || keep+=( "$sec" ); done
     OLD_SECTIONS=( "${keep[@]}" )

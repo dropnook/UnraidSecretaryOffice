@@ -1080,7 +1080,7 @@ vm_hold_begin() { # the shutdown requests, all together
         VM_SHUT_ASKED[$n]=1
         if timeout 30 virsh shutdown "$n" >/dev/null 2>>"$LOG_FILE"; then log "  VM '$n': shutting down"
         else
-            unset "VM_SHUT_ASKED[$n]"
+            unset 'VM_SHUT_ASKED[$n]'
             warn_code vm_shutdown_refused "VM '$n' did not take the shutdown request - it keeps running and is paused for the snapshot instead" name="$n"
         fi
     done
@@ -1150,7 +1150,7 @@ vm_hold() { # right before the snapshots: freeze, pause - also a VM that wasn't 
             # until now - held from the pause on. A VM that didn't take the request was warned about then
             [[ -n "${VM_SHUT_ASKED[$n]:-}" ]] && warn_code vm_not_shut_down \
                 "VM '$n' did not shut down within ${VM_SHUTDOWN_TIMEOUT} s of the request - paused for the snapshot instead" name="$n" seconds="$VM_SHUTDOWN_TIMEOUT"
-            unset "VM_HELD_AT[$n]"; p="pause"
+            unset 'VM_HELD_AT[$n]'; p="pause"
         fi
         if [[ "$p" == "freeze" ]]; then
             VM_HELD[$n]="frozen"; VM_HELD_AT[$n]="$(date +%s)"; save_restore_state
@@ -1158,14 +1158,14 @@ vm_hold() { # right before the snapshots: freeze, pause - also a VM that wasn't 
             warn_code vm_not_frozen "VM '$n': the guest agent did not freeze its file systems - paused instead" name="$n"
             # 2.48: a freeze that ran into its time may have frozen some of them after all - thawed before the pause
             timeout 30 virsh domfsthaw "$n" >/dev/null 2>&1
-            unset "VM_HELD[$n]"; p="pause"
+            unset 'VM_HELD[$n]'; p="pause"
         fi
         if [[ "$p" == "pause" ]]; then
             VM_HELD[$n]="paused"; VM_HELD_AT[$n]="${VM_HELD_AT[$n]:-$(date +%s)}"; save_restore_state
             if timeout 30 virsh suspend "$n" >/dev/null 2>>"$LOG_FILE"; then log "  VM '$n': paused"
             else
                 warn_code vm_not_paused "VM '$n' could not be paused - it keeps running (crash-consistent)" name="$n"
-                unset "VM_HELD[$n]" "VM_HELD_AT[$n]"; save_restore_state
+                unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'; save_restore_state
                 vm_note "$n" "$(vm_prepare "$n")" "failed" 0
             fi
         fi
@@ -1189,7 +1189,7 @@ vm_release() { # vm_release [btrfs]  - without an argument the VMs on ZFS only
                       if [[ "$st" != "shut off" ]]; then
                           # only when a run stops before vm_hold: it never went down (or not by its deadline)
                           log "  VM '$n': not shut down (${st:-state unknown}) - nothing to start"
-                          unset "VM_HELD[$n]" "VM_HELD_AT[$n]"; continue
+                          unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'; continue
                       fi
                       timeout 60 virsh start "$n" >/dev/null 2>>"$LOG_FILE" \
                           || { warn "VM '$n' could NOT be started"; ub_tell vm_not_started alert "" "VM not running after the backup" "'$n' could not be started again after the snapshot. Start it on the VMs page." "vm=$n"; } ;;
@@ -1197,7 +1197,7 @@ vm_release() { # vm_release [btrfs]  - without an argument the VMs on ZFS only
         secs=$(( $(date +%s) - ${VM_HELD_AT[$n]:-$(date +%s)} ))
         log "  VM '$n': released ($how, ${secs} s)"
         vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"
-        unset "VM_HELD[$n]" "VM_HELD_AT[$n]"
+        unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'
     done
     save_restore_state
 }
@@ -1337,7 +1337,7 @@ restore_service() {
         fi
         if (( rc == 0 )); then
             log "  Nextcloud '$c': maintenance mode off"
-            unset "NC_ON[$c]"
+            unset 'NC_ON[$c]'
             save_restore_state
         elif array_stopping; then
             ARRAY_STOP="yes"
@@ -1704,7 +1704,7 @@ nc_data_host() {
 #   while closed (occ works then) and a real folder with a plain name - what nc_reclose may put back after an array start
 nc_dir_look() {
     local c="$1" hp where u g m
-    unset "NC_DIR[$c]"
+    unset 'NC_DIR[$c]'
     hp="$(nc_data_host "$c")" && [[ "$hp" == "$UB_MNT"/* ]] || return 0
     where="$(ub_path_where "$hp" 2>/dev/null)" && [[ -d "$where" && ! -L "$where" && "$where" != *[[:cntrl:]]* ]] || return 0
     read -r u g m <<<"$(stat -c '%u %g %a' -- "$where" 2>/dev/null)"
@@ -1826,13 +1826,13 @@ nextcloud_maintenance_on() {
             # 2.64: no database - occ answers nothing, config.php says whether the mode is on (then it stays noted: switched
             # off at the end or by --recover once occ answers); the run goes on without it (nc_db_down)
             if grep -q "Failed to connect to the database" <<<"$out"; then
-                [[ "$(nc_maint_config "$c")" == "true" ]] || { unset "NC_ON[$c]"; save_restore_state; }
+                [[ "$(nc_maint_config "$c")" == "true" ]] || { unset 'NC_ON[$c]'; save_restore_state; }
                 nc_db_down "$c" "$(nc_db_container "$c")"; continue
             fi
             # Keep noted only what is really on - otherwise the abort
             # reports a stuck maintenance mode that does not exist.
             [[ "$(nc_occ "$c" config:system:get maintenance 2>/dev/null | tr -d '\r')" == "true" ]] \
-                || { unset "NC_ON[$c]"; save_restore_state; }
+                || { unset 'NC_ON[$c]'; save_restore_state; }
             # 2.62: the data folder readable by others - the run goes on without the maintenance mode (nc_datadir_open)
             if grep -q "readable by other people" <<<"$out"; then nc_datadir_open "$c"; continue; fi
             # 2.64: coded - the office says it in its own words (up to 2.63 the page showed this English sentence)
@@ -3598,7 +3598,7 @@ array_stop_release() {
                           vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"; continue ;;
             esac
             vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"
-            unset "VM_HELD[$n]" "VM_HELD_AT[$n]"
+            unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'
         done
     fi
     (( ${#STOPPED[@]} )) && log "  Stay stopped (Docker is being stopped): ${STOPPED[*]} - noted (state/stopped): started right after the array start, those Unraid's autostart didn't"
@@ -3606,7 +3606,7 @@ array_stop_release() {
         out=""
         if [[ -n "${NC_OCC[$c]:-}" && "$(timeout 20 docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" == "true" ]] \
            && out="$(timeout 60 docker exec -u "${NC_USER[$c]}" "$c" php "${NC_OCC[$c]}" maintenance:mode --off 2>&1)"; then
-            log "  Nextcloud '$c': maintenance mode off"; unset "NC_ON[$c]"
+            log "  Nextcloud '$c': maintenance mode off"; unset 'NC_ON[$c]'
         else
             [[ -n "$out" ]] && nc_log_output "$out"
             log "  Nextcloud '$c': stays in maintenance mode (its container is stopped) - noted (state/maintenance): switched off right after the array start"
@@ -4346,7 +4346,7 @@ ps_end() {
 # slot_clear <slot>: the slot free again
 slot_clear() {
     local k="$1"
-    unset "SL_PID[$k]" "SL_ID[$k]" "SL_U[$k]" "SL_DS[$k]" "SL_SNAP[$k]" "SL_FROM[$k]" "SL_TOKEN[$k]" "SL_T0[$k]" "SL_EST[$k]" "SL_BYTES[$k]" "SL_STAGE[$k]" "SL_ADM[$k]" "SL_TRY[$k]"
+    unset 'SL_PID[$k]' 'SL_ID[$k]' 'SL_U[$k]' 'SL_DS[$k]' 'SL_SNAP[$k]' 'SL_FROM[$k]' 'SL_TOKEN[$k]' 'SL_T0[$k]' 'SL_EST[$k]' 'SL_BYTES[$k]' 'SL_STAGE[$k]' 'SL_ADM[$k]' 'SL_TRY[$k]'
     partner_cur_set
 }
 
@@ -4531,7 +4531,7 @@ pu_after() {
     local k="$1" r="$2" id u ds snap from stage name
     id="${SL_ID[$k]}"; u="${SL_U[$k]}"; ds="${SL_DS[$k]}"; snap="${SL_SNAP[$k]}"; from="${SL_FROM[$k]}"; stage="${SL_STAGE[$k]}"
     name="$(partner_name "$id")"
-    unset "SL_PID[$k]"
+    unset 'SL_PID[$k]'
     PS_UNIT="$u"
     if [[ "$stage" == "resume" ]]; then
         case "$r" in

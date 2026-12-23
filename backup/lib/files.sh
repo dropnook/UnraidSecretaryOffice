@@ -2460,7 +2460,7 @@ files_holes() {
     # which of them the unit has: a share all of its own, an app or a VM what lies in (or around) one of its folders
     rm -rf -- "$FL_TMP/holes"; mkdir -p "$FL_TMP/holes" "$FL_TMP/empty" || return 1
     for x in "${!got[@]}"; do
-        [[ "$docker" == */* && ( "$x" == "$docker" || "$x" == "$docker/"* ) ]] && { unset "got[\$x]"; continue; }
+        [[ "$docker" == */* && ( "$x" == "$docker" || "$x" == "$docker/"* ) ]] && { unset 'got[$x]'; continue; }
         if [[ "$FU_KIND" == "share" ]]; then
             if [[ "$x" == "$FU_NAME" ]]; then FU_HOLES=( [.]="${got[$x]}" ); return 0; fi
             mkdir -p -- "$FL_TMP/holes/${x#*/}" || return 1
