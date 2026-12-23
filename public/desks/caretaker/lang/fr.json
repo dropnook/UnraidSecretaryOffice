@@ -376,6 +376,9 @@
   "partner.wakes": "Réveille le pool quand il dort.",
   "partner.they_keep": "Il garde {list}.",
   "partner.they_keep_none": "Il ne garde encore rien de moi.",
+  "partner.they_keep_aside": "Il ne garde de moi que des copies précédentes, mises de côté ({size}). Monsieur Restori les montre.",
+  "partner.they_keep_old": "De ceux-ci, il n'y a là-bas qu'une copie précédente : {list}.",
+  "partner.old_of": "{unit} (du {when})",
   "partner.snaps_of": {
     "one": "{n} snapshot de {unit}",
     "other": "{n} snapshots de {unit}"

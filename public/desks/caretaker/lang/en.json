@@ -376,6 +376,9 @@
   "partner.wakes": "Wakes the pool when it sleeps.",
   "partner.they_keep": "They keep {list}.",
   "partner.they_keep_none": "They keep nothing of mine yet.",
+  "partner.they_keep_aside": "They keep only earlier copies of mine, kept aside ({size}). Mr. Restori shows them.",
+  "partner.they_keep_old": "Of these only an earlier copy is there: {list}.",
+  "partner.old_of": "{unit} (from {when})",
   "partner.snaps_of": {
     "one": "1 snapshot of {unit}",
     "other": "{n} snapshots of {unit}"

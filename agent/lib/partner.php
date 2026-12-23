@@ -1943,6 +1943,7 @@ function partnerPublic(): array
             'receive'    => $p['receive'],
             'door'       => $door,
             'they_keep'  => $status,
+            'they_keep_old' => $p['my_key'] !== null ? partnerOldKept($p['id']) : [],        // 2.0.2: its earlier copies of my units, by Mr. Restori's last look
             'i_keep'     => $got,
             'i_keep_units' => partnerReceivedUnits($got, $now),  // each with new/stale
             'aside'      => $aside,                              // {used_bytes, bytes, list}: looked at now; null: not looked at (asleep, nothing there)
@@ -2979,6 +2980,22 @@ function partner_quota(array $r): array
     return ['ok' => true, 'quota_gb' => $gb, 'set' => $there ? 'now' : 'later', 'below' => $below, 'partners' => partnerPublic()];
 }
 
+/**
+ * The units a partner has an earlier copy of (2.0.2), each with the newest moment in it: its status counts only their bytes, their names stand
+ * in what Mr. Restori's look was told last (held.json). For the card: a unit of which nothing else is left there is still there.
+ *
+ * @return list<array{unit: string, when: ?int}>
+ */
+function partnerOldKept(string $id): array
+{
+    $out = [];
+    foreach (function_exists('rspHeld') ? (array) (rspHeld($id)['old'] ?? []) : [] as $o) {
+        $when = max([0, ...array_map(fn ($s) => (int) ($s['creation'] ?? 0), (array) ($o['snaps'] ?? []))]) ?: null;
+        $out[$o['unit']] = ['unit' => $o['unit'], 'when' => max($when, $out[$o['unit']]['when'] ?? null)];
+    }
+    return array_values($out);
+}
+
 /** RAM: the pair began to fetch this earlier copy and hasn't got it whole yet (the door touches it, and takes it away at the end) */
 function partnerFetchMark(string $id, string $unit): string
 {
@@ -3582,7 +3599,7 @@ function partnerTicketCode(string $newPub, array $holderHostKeys): string
 function partnerTicketSsh(array $tp, string $verb, array $args = [], int $timeout = PARTNER_SSH_TIMEOUT): array
 {
     foreach (array_merge([$verb], $args) as $w) {
-        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/D', $w)) {
+        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/D', $w)) {
             return [2, '', 'bad word'];
         }
     }

@@ -966,6 +966,9 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     if ($code !== 0 || $mcode !== 0 || $stopped) {
         $detail = substr(trim((string) preg_replace('/[^\x20-\x7e\n]/', '?', $errText)), 0, 400);
         doorLog($callerId, "send-back $unit $snap failed" . ($stopped ? ' (stopped)' : '') . ': ' . str_replace("\n", ' | ', $detail));
+        if ($mark !== null) {
+            @touch($mark);              // the day for the next try begins now, however long this one took
+        }
         doorSay(['ok' => false, 'why' => $stopped ? 'stopped' : 'send_failed', 'detail' => $detail], true);
         return 1;
     }

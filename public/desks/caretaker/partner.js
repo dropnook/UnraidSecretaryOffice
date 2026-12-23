@@ -22,6 +22,15 @@ let ready = null;       // what each side of a pairing needs here (the agent's `
 const unitText = (u) => (u === 'place' ? T('partner.unit_place')
   : u.startsWith('share:') ? T('partner.unit_share', { name: u.slice(6) })
   : u.startsWith('vm:') ? T('partner.unit_vm', { name: u.slice(3) }) : u.startsWith('app:') ? T('partner.unit_app', { name: u.slice(4) }) : u);
+/** No unit of mine with a copy there: nothing yet, or - after a loss, the whole transfer not through - only earlier copies (2.0.2) */
+const keepsNone = (tk) => (tk.quota && tk.quota.aside_bytes ? T('partner.they_keep_aside', { size: fmt.size(tk.quota.aside_bytes) }) : T('partner.they_keep_none'));
+/** What a partner keeps of mine: its units with their snapshots - and by name, with its date, each of which only an earlier copy is left (2.0.2) */
+function theyKeep(tk, old) {
+  const only = old.filter((o) => !((tk.units || {})[o.unit] || {}).snaps);
+  const units = Object.entries(tk.units || {}).filter(([u]) => !only.some((o) => o.unit === u));
+  return [units.length ? T('partner.they_keep', { list: units.map(([u, v]) => T('partner.snaps_of', { n: v.snaps, unit: unitText(u) })).join(', ') }) : only.length ? '' : keepsNone(tk),
+    only.length ? T('partner.they_keep_old', { list: only.map((o) => (o.when ? T('partner.old_of', { unit: unitText(o.unit), when: fmt.date(o.when) }) : unitText(o.unit))).join(', ') }) : ''].filter(Boolean).join(' ');
+}
 const unitsText = (list) => (list && list.length ? list.map(unitText).join(', ') : T('partner.nothing'));
 const retentionText = (r) => {
   const [d, w, m] = String(r || DEFAULT_RETENTION).split(' ').map(Number);
@@ -554,8 +563,7 @@ function card(x, twins = 1) {
   if (x.no_pair) main.appendChild(el('div', 'row-detail', T('partner.no_pair_detail', { name: x.name })));
   if (x.sends && tk) {
     const d = el('div', 'row-detail');
-    const units = Object.entries(tk.units || {});
-    d.append(units.length ? T('partner.they_keep', { list: units.map(([u, v]) => T('partner.snaps_of', { n: v.snaps, unit: unitText(u) })).join(', ') }) : T('partner.they_keep_none'));
+    d.append(theyKeep(tk, x.they_keep_old || []));
     main.appendChild(d);
     if (tk.quota && (tk.quota.bytes || tk.quota.used_bytes)) main.appendChild(quotaBar(tk.quota.used_bytes || 0, tk.quota.bytes, x.status_time));
     // its space for me full: its door refuses every new copy (refused_quota) — and what of it its earlier copies hold (a door of 2026-10-28 says)

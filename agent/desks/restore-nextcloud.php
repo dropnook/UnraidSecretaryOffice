@@ -59,7 +59,7 @@ function rsnOpen(?int $now = null): array
     return $out;
 }
 
-/** What a look found goes into the restore's journal: the step's word, and its result once no step warns any more */
+/** What a look found goes into the restore's journal: the step's word, and its result once no step warns any more (a gap it knows of stays one) */
 function rsnWrite(string $id, int $step, array $word): void
 {
     $j = rsJournal($id);
@@ -68,7 +68,7 @@ function rsnWrite(string $id, int $step, array $word): void
     }
     unset($j['steps'][$step]['note'], $j['steps'][$step]['params'], $j['steps'][$step]['detail']);
     $j['steps'][$step] = $word + $j['steps'][$step];
-    if ($j['result'] === 'warnings' && !array_filter($j['steps'], fn ($s) => in_array($s['state'] ?? '', ['warning', 'failed'], true))) {
+    if ($j['result'] === 'warnings' && !array_filter($j['steps'], fn ($s) => in_array($s['state'] ?? '', ['warning', 'failed'], true)) && !rsGapKnown($j)) {
         $j['result'] = 'ok';
     }
     rsJournalWrite($j, (readJson(rsJobFile())['id'] ?? null) === $id);

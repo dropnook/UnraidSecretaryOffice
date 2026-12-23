@@ -757,15 +757,82 @@ function backupKopiaCacheSize(string $dir): ?int
     return is_int($mine['bytes'] ?? null) ? $mine['bytes'] : null;
 }
 
-/** The job: `du` on that one folder, quietly and with an end (half an hour) - what it took goes into RAM */
+/**
+ * `du` on that one folder, quietly and with an end (half an hour). It holds folders open on a pool, so the array stop has to be able to end
+ * it: RUN_DIR/cache.open names this job (agent.sh drill_release, as for the drill), its TERM ends `du` before the job goes - and
+ * once the array is being stopped it neither begins nor goes on ($ended). Null: not measured. $cmd, $stopping: the tests'.
+ */
+function backupKopiaCacheDu(string $dir, ?array $cmd = null, ?callable $stopping = null, bool &$ended = false): ?int
+{
+    $stopping ??= fn (): bool => !officeSharesKnown();
+    $mark = ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . '/cache.open';
+    $ended = false;
+    $was = [];
+    foreach (function_exists('pcntl_signal') ? [SIGTERM, SIGINT, SIGHUP] : [] as $sig) {
+        $was[$sig] = pcntl_signal_get_handler($sig);
+        pcntl_signal($sig, function () use (&$ended): void { $ended = true; });
+    }
+    $async = $was ? pcntl_async_signals(true) : false;
+    $out = '';
+    $code = -1;
+    $p = null;
+    $pipes = [];
+    try {
+        @mkdir(dirname($mark), 0700, true);
+        writeAtomic($mark, getmypid() . "\n", 0600, 0, 0);          // before it begins: from here on a stop finds it
+        $ended = $ended || $stopping();
+        $p = $ended ? false : proc_open($cmd ?? ['nice', '-n', '19', 'du', '-s', '-B1', '--', $dir], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/',
+            ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C']);
+        $until = hrtime(true) + 1800 * 1e9;
+        $look = 0;
+        while (is_resource($p)) {
+            $st = proc_get_status($p);
+            if (!$st['running']) {
+                $code = $st['exitcode'];
+                $out = (string) stream_get_contents($pipes[1], 4096);
+                break;
+            }
+            $ended = $ended || (++$look % 10 === 0 && $stopping());
+            if ($ended || hrtime(true) > $until) {
+                break;
+            }
+            usleep(100000);
+        }
+    } catch (Throwable $e) {
+        logLine('Mr. Backupsy: Kopia\'s cache not measured: ' . $e->getMessage());
+    } finally {
+        if (is_resource($p)) {
+            if (proc_get_status($p)['running']) {
+                proc_terminate($p, SIGTERM);
+                runDied($p) || proc_terminate($p, SIGKILL);
+            }
+            if (runDied($p)) {                  // (one that waits in the kernel for a dead disk is never waited for)
+                proc_close($p);
+            }
+        }
+        @unlink($mark);
+        foreach ($was as $sig => $h) {
+            pcntl_signal($sig, $h);
+        }
+        if ($was) {
+            pcntl_async_signals($async);
+        }
+    }
+    return $code === 0 && preg_match('/^(\d+)\s/', $out, $m) ? (int) $m[1] : null;
+}
+
+/** The job: what the folder takes goes into RAM */
 function backupKopiaCacheJob(array $args): int
 {
     $dir = (string) ($args[0] ?? '');
     if (!preg_match('#^/mnt/(?!addons/|disks/|remotes/)[^/]+/[^/]+/.+$#D', $dir) || str_contains("$dir/", '/../') || !is_dir($dir) || is_link($dir)) {
         return 1;
     }
-    [$exit, $out] = run(['nice', '-n', '19', 'du', '-s', '-B1', '--', $dir], 1800);
-    $bytes = $exit === 0 && preg_match('/^(\d+)\s/', $out, $m) ? (int) $m[1] : null;
+    $ended = false;
+    $bytes = backupKopiaCacheDu($dir, null, null, $ended);
+    if ($ended) {
+        return 1;                               // the array stops: nothing said, asked again once it runs
+    }
     writeAtomic(backupKopiaCacheFile(), jsonEncode(['path' => $dir, 'bytes' => $bytes, 'time' => time()]), 0600, 0, 0);
     return $bytes === null ? 1 : 0;
 }

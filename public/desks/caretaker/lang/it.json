@@ -376,6 +376,9 @@
   "partner.wakes": "Sveglia il pool quando dorme.",
   "partner.they_keep": "Conserva {list}.",
   "partner.they_keep_none": "Non conserva ancora niente di mio.",
+  "partner.they_keep_aside": "Conserva di mio solo copie precedenti, messe da parte ({size}). Il signor Restori le mostra.",
+  "partner.they_keep_old": "Di questi c'è lì solo una copia precedente: {list}.",
+  "partner.old_of": "{unit} (del {when})",
   "partner.snaps_of": {
     "one": "1 snapshot di {unit}",
     "other": "{n} snapshot di {unit}"
