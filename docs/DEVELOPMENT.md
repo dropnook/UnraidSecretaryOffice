@@ -1395,6 +1395,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   allowed: nothing in common with the partner's present copy, so the next run sends whole (`pu_send`) or, without room, nothing
   (`pu_whole_room`). **What the ticket's partner answered beats the old settings** (`bySettings()`; `set.partners`, by name). **A look**
   that gets no answer to any question ends there and leaves `held.json` as it was but for `reachable`, `why`, `tried`.
+  **What each state lacks** (2.0.2): a snapshot is named after its run, so `backupPartnerLeftRuns()` (history.jsonl, `left_out` per run) says it for
+  every state, an earlier copy's too (`rspUnitGaps()`, `rspSnapLacks()`); no record of that run: what other runs knew, as «perhaps», or that it
+  isn't known. `rsKnownDatasets()` joins it with the last run's list for every empty folder on its way back (after a loss the last run knows
+  nothing of what was lost). A restore with such a gap ends `warnings` (`RS_GAP_NOTES`).
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own

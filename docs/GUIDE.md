@@ -338,8 +338,9 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.
 After a loss here the next backup may send a share whole again. What the partner had before then lies there as an **earlier copy**:
 he lists it under the newer one, with its date, and brings it back like any other. *Swap it in…* makes it the share again; the next
-backup then sends the share whole once more. Is it all the partner has, he says «only an earlier copy», with its date. It stays until
-somebody at the partner lets it go, and it counts towards the quota. The office at the partner must be 2.0.2 or newer to name them.
+backup then sends the share whole once more. Is it all the partner has, he says «only an earlier copy», with its date. It stays
+until somebody at the partner lets it go, and it counts towards the quota. The office at the partner must be 2.0.2 or newer to name them.
+Every state says what it lacks: a folder that was a dataset of its own then never went to the partner.
 
 **When a server is gone:** the new one asks at its Team Lead (*Start from a partner's copy…*).
 The partner answers with a **restore ticket**: a door for seven days that only hands over those copies.
