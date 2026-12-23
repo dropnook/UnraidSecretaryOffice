@@ -1334,20 +1334,27 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>` (as `kept-`, `kept_dirs-`, `unsure-`); a VM whose disk is among them is not
   defined. Tests: tests/restore-fill-tests.php. **An empty folder in a state is not always a state** (2.0.1, F18; agent/desks/restore-gap.php): a parent's
   snapshot holds only the empty mountpoint of a dataset below it. `rsGapWhy()` says so by facts: the pool's history (`zpool history -i`:
-  a dataset of that name lived at the snapshot's txg), the last run's `server/zfs-list.txt`, or a VM's folder without its disk; such a
+  a dataset of that name lived at the snapshot's txg), the last run's `server/zfs-list.txt` — for the state of that very run, told by its name (`server/run.json`, the snapshot's name),
+  never by the clock: the engine writes the list before it takes its snapshots; for another run's state it is only a hint
+  (`rsGapHint()`, `note.files_empty_listed`) —, or a VM's folder without its disk; such a
   moment is no source (`gaps`, `gaps_why` on the folder; `ds` in a share's plan), a folder that really was empty stays one («empty here»).
   A step whose source held something at the plan (`holds`) and brings nothing is `copy_nothing`, failed. Answers are remembered in
-  holds.json (`|gap`, `|empty`). **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
-  (Kopia's «I don't know it», root 0555 of 1970, never), only said with the command on one with content; a foreign copy never brings set-uid.
+  holds.json (`|gap`, `|empty`). «Swap it in…» names them too (`rsGapSwapNotes()`), a whole share's result repeats them (`rsGapAfter()`); a partner's copy
+  has only the empty place of what is a dataset here, so that one is never swapped for it; datasets inside an app's own (`rsGapInside()`)
+  are named in the plan and by the copy (`ds_gaps`). A history that can't be read in 5 s isn't asked again for an hour. **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
+  (Kopia's «I don't know it», root 0555 of 1970, never, nor any root:root out of Kopia or a USB disk: the engine's `mkdir`; «Put back» does it as its very
+  last step, so 2.0.0 has done the rest before it stops there), only said with the command on one with content; a foreign copy never brings set-uid.
   **What an app needs besides its data** (restore-again.php): its own Docker networks (F35; from the package's inspect; one a stack makes
-  itself left out; the address range in the command only with a fixed address in it: the old range could be this LAN's), and for containers without
+  itself left out, by its own compose files: `rsaStackNets()`; the address range in the command only with a fixed address in it, and no command at all when that range
+  is in use here (`rsaTaken()`, the kernel's routes): a macvlan network made again as a bridge takes the router's address), and for containers without
   template and compose file the facts to make them again (F39) — variables by name only, never a value. State key `networks`.
   **A Nextcloud brought back in maintenance mode** (F17; restore-nextcloud.php): the step `maintenance_off` stays open in its journal
   (`RSN_OPEN` notes) for 7 days; `rsnTick()` reads the journals only at the start and when a restore ended, and starts the job
   `restore-nextcloud` only while the container runs; it never touches one whose start script, `occ upgrade` or a backup run is at work, and
   only says `occ upgrade` when the image is newer. **A pull's place** (`rspPlacePath()`, F19) comes from the nearest dataset above that is
   here, so a copy whose dataset is gone can go home; **a Kopia restore's** `holds`/`lacks` (`rsKopiaHolds()`, F32, F16) from what lies there, never
-  from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't.
+  from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't; a share only its VMs or apps of which are there comes back in
+  part (`unitsByShare()`, the same as step 7's `moveFacts()`); nothing once the settings in the place are this server's own.
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own

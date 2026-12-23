@@ -185,7 +185,8 @@ How he works:
 
 - He starts only when you confirm. One restore at a time, never during a backup.
 - A state in which a folder is empty only because its data lay in a ZFS dataset of its own is no source: he says how many
-  there are and takes the next one that really holds something. A folder that really was empty stays restorable.
+  there are and takes the next one that really holds something. A folder that really was empty stays restorable. In a whole share, and
+  when a partner's copy is swapped in, he names such folders before the start and in the result.
 - A share's own top folder gets its owner and rights back too, when the share is empty. In one with content he only says the
   difference, with the command.
 - A Nextcloud's copy is made in maintenance mode. He switches it off once its container runs and answers, up to seven days after
@@ -279,7 +280,8 @@ on it, they belong in your password manager. This is the same way with example v
    separate step for when this server shall write to the disk from now on.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
 5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then its own
-   Docker network if it had one (without it Unraid puts the container on *None*, without a word), then the template, then the
+   Docker network if it had one (without it Unraid puts the container on *None*, without a word; he gives the command, except for
+   one whose addresses are your LAN's: that was probably macvlan or ipvlan, make it as that again), then the template, then the
    first start. Then the VMs: switch the VM service on (*Settings → VM Manager*), then the disks, then the definition.
    Mr. Restori's rows have the commands.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
