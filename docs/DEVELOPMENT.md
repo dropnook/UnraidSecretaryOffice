@@ -1379,6 +1379,13 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   here, so a copy whose dataset is gone can go home; **a Kopia restore's** `holds`/`lacks` (`rsKopiaHolds()`, F32, F16) from what lies there, never
   from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't; a share only its VMs or apps of which are there comes back in
   part (`unitsByShare()`, the same as step 7's `moveFacts()`); nothing once the settings in the place are this server's own.
+  **What a unit's copy holds** (2.0.2): one source, `rspUnitMark()` (restore-partner.php) → `copiesHold()` (desk.js), for steps 2, 3 and 7, the
+  share row's label and `rspUnitGaps()`. An app's or VM's unit is one dataset, as the engine sends it (`app_own_ds`, `partner_unit_dataset`):
+  `unit_holds` (its folders in the copy; null: not known, the page says so) and `unit_ds` beside each app and VM; `own_ds` and `ds_in` beside each
+  folder and old share, by the last run's `server/zfs-list.txt`: datasets of their own, in no copy around them. Never count an app's `folders` or
+  `shares` as carried by its unit. Kopia and a USB disk are asked per folder (`offsite`, `taken`, the disk's own list).
+  `unit_ds` is also the place of a fetched app or VM (`rspUnitFolder()`, «Now to its place…»); a share's copy of the run `ds_run` doesn't offer
+  a folder that was a dataset of its own then: only its empty place is in it.
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own

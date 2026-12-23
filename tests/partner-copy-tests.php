@@ -342,3 +342,204 @@ function testPartnerOldDoor(): void
     same('door old names: … nothing written with it', 'ticket_verb', $why($tick("recv share:appdata.old-$old uso-backup-20261009-0200")));
     hardeningRm($tmp);
 }
+
+/** The gone server of the two tests below: its settings, its last run's list of datasets, its apps and VMs as his state has them */
+function partnerHoldsServer(string $tmp): array
+{
+    @mkdir("$tmp/server/shares", 0700, true);
+    file_put_contents("$tmp/server/settings.ini", "[share \"media\"]\nmode = off\n[app \"Jellyfin\"]\nfolder = appdata/jellyfin\n[app \"Two\"]\nfolder = appdata/two\nfolder = photos/two\n[app \"Deep\"]\nfolder = appdata/deep/data\n");
+    $ds = ['appdata', 'appdata/jellyfin', 'appdata/jellyfin/cache', 'appdata/jellyfin/cache/x', 'appdata/jellyfin/old.aside-20261201-100000', 'appdata/two', 'photos/two', 'photos/two/raw', 'appdata/lone', 'appdata/a', 'appdata/b',
+        'domains/One', 'domains/sub/Below', 'domains/Far', 'vms2/Far', 'domains/Half', 'docs/Fotos'];
+    file_put_contents("$tmp/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\n" . implode('', array_map(fn ($d) => "cache/$d 1G 1G /mnt/cache/$d\n", $ds)));
+    file_put_contents("$tmp/server/run.json", json_encode(['run' => '20261223-0440', 'files' => [['path' => 'zfs-list.txt', 'run' => '20261223-0440']]]));
+    $f = fn (string $p): array => ['share' => explode('/', $p)[0], 'path' => "/mnt/user/$p", 'places' => [], 'whole' => !str_contains($p, '/')];
+    $app = fn (string $n, array $dirs, array $shares = []): array => ['id' => $n, 'name' => $n, 'folders' => array_map($f, $dirs), 'shares' => array_map($f, $shares)];
+    $vm = fn (string $n, array $dirs, array $disks): array => ['id' => $n, 'name' => $n, 'folders' => array_map($f, $dirs), 'disks' => array_map(fn ($d) => ['target' => 'vda', 'source' => $d], $disks)];
+    return ['partners' => [], 'shares_back' => [], 'server' => ['set' => ['shares' => [['name' => 'docs', 'mode' => 'snapshot', 'partner' => true], ['name' => 'media', 'mode' => 'off', 'partner' => false]]]],
+        'apps' => [$app('Jellyfin', ['appdata/jellyfin'], ['media']), $app('Two', ['appdata/two', 'photos/two']), $app('Deep', ['appdata/deep']), $app('Lone', ['appdata/lone', 'media/lone']), $app('Which', ['appdata/a', 'appdata/b']), $app('Plain', ['appdata/plain', 'media/x'])],
+        'vms' => [$vm('One', ['domains/One'], ['/mnt/user/domains/One/a.img', '/mnt/cache/domains/One/b.img']), $vm('Below', ['domains/sub'], ['/mnt/user/domains/sub/Below/a.img']),
+            $vm('Far', ['domains/Far', 'vms2/Far'], ['/mnt/user/domains/Far/a.img', '/mnt/user/vms2/Far/b.img']), $vm('Half', ['domains/Half', 'vms2/Half'], ['/mnt/user/domains/Half/a.img', '/mnt/user/vms2/Half/b.img'])]];
+}
+
+/** The copy of an app's or a VM's own unit at a partner is one dataset: which folders it holds, or that nobody knows */
+function testPartnerUnitHolds(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('partner-holds');
+    $state = partnerHoldsServer($tmp);
+    $set = backupReadSettings("$tmp/server/settings.ini");
+    $mark = function (?array $sent = null, string $dir = 'server', ?array $s = null) use ($tmp, $state, $set): array {
+        $ctx = ['old_shares' => "$tmp/$dir/shares", 'old_bases' => true, 'fs' => ['cache' => 'zfs'], 'settings' => []];
+        return rspUnitMark($state, $s ?? $set, $ctx, $sent);
+    };
+    $m = $mark();
+    $holds = fn (array $m, string $k): array => array_map(fn ($h) => $h === null ? null : array_map(fn ($p) => substr($p, 10), $h), array_column($m[$k], 'unit_holds', 'name'));
+    same('partner unit: an app\'s - its first [app] folder down to <share>/<folder>, never a second one nor a share it only has mounted; no such line: the one dataset only it has a folder in; two of them, or none: not known',
+        ['Jellyfin' => ['appdata/jellyfin'], 'Two' => ['appdata/two'], 'Deep' => ['appdata/deep'], 'Lone' => ['appdata/lone'], 'Which' => null, 'Plain' => null], $holds($m, 'apps'));
+    same('partner unit: a VM\'s - the one dataset its disks lie in, a deeper one too; disks in two datasets: not known; a second disk in an ordinary folder isn\'t in it',
+        ['One' => ['domains/One'], 'Below' => ['domains/sub'], 'Far' => null, 'Half' => ['domains/Half']], $holds($m, 'vms'));
+    same('partner unit: … and that dataset itself: a VM\'s can lie deeper than its folder', ['/mnt/user/appdata/jellyfin', '/mnt/user/domains/sub/Below', null], [$m['apps'][0]['unit_ds'], $m['vms'][1]['unit_ds'], $m['vms'][2]['unit_ds']]);
+    $x = $mark(['p1' => ['app:Which' => ['dataset' => 'cache/appdata/b'], 'app:Two' => ['dataset' => 'cache/photos/two'], 'vm:Far' => ['dataset' => 'cache/vms2/Far']]]);
+    same('partner unit: on the server itself what the engine sent goes before', [['appdata/b'], ['photos/two'], ['vms2/Far'], ['appdata/jellyfin']], [$holds($x, 'apps')['Which'], $holds($x, 'apps')['Two'], $holds($x, 'vms')['Far'], $holds($x, 'apps')['Jellyfin']]);
+    $x = $mark(null, 'none', []);
+    same('partner unit: no settings and no list - only what has a single folder and nothing else is known', [null, null, ['appdata/deep'], null, ['domains/One'], null],
+        [$holds($x, 'apps')['Jellyfin'], $holds($x, 'apps')['Two'], $holds($x, 'apps')['Deep'], $holds($x, 'apps')['Lone'], $holds($x, 'vms')['One'], $holds($x, 'vms')['Half']]);
+    same('partner unit: a folder that was a dataset of its own, and the topmost inside it - nothing he put aside; the old server\'s shares too',
+        [[true, ['appdata/jellyfin/cache']], [false, null], ['docs/Fotos'], null],
+        [[$m['apps'][0]['folders'][0]['own_ds'] ?? false, $m['apps'][0]['folders'][0]['ds_in'] ?? null], [$m['apps'][5]['folders'][0]['own_ds'] ?? false, $m['apps'][5]['folders'][0]['ds_in'] ?? null], $m['server']['set']['shares'][0]['ds_in'] ?? null, $m['server']['set']['shares'][1]['ds_in'] ?? null]);
+    $ctx = ['old_shares' => "$tmp/server/shares"];
+    same('partner unit: the dialog before it is fetched - what is missing in the one dataset it is, not in the app\'s second folder', [['cache'], []],
+        [rspUnitGaps($ctx, 'app:Jellyfin', 'uso-backup-20261223-0440', $m)['names'], rspUnitGaps($ctx, 'app:Two', 'uso-backup-20261223-0440', $m)['names']]);
+    $m['partners'] = [['id' => 't1', 'name' => 'Vault', 'units' => [['unit' => 'share:appdata', 'snaps' => [['name' => 's']], 'newest' => 5]]]];
+    $m = rspChipsAnew($m);
+    same('partner unit: the chip «at <partner>» on a new server - the share\'s copy is without a folder that was a dataset of its own', [[], ['share:appdata']],
+        [array_column($m['apps'][0]['at_partner'], 'unit'), array_column($m['apps'][5]['at_partner'], 'unit')]);
+    $GLOBALS['rs'] = $saved;
+    hardeningRm($tmp);
+}
+
+/** «Onto a new server», steps 2, 3 and 7: only what the copies really hold is said to lie there (the finding on uso-test4: «media: Jellyfin») */
+function testPartnerUnitPage(): void
+{
+    $tmp = hardeningTmp('partner-holds-page');
+    $f = fn (string $p, array $more = []): array => $more + ['share' => explode('/', $p)[0], 'path' => "/mnt/user/$p", 'whole' => !str_contains($p, '/'), 'places' => [], 'containers' => [], 'offsite' => [], 'taken' => false, 'protection' => null, 'protection_note' => null, 'snaps' => 0, 'exists' => false, 'asleep' => false];
+    $own = ['own_ds' => true];
+    $app = fn (string $n, array $folders, array $shares, ?array $holds): array => ['id' => $n, 'name' => $n, 'path' => "/b/apps/$n", 'folders' => $folders, 'shares' => $shares, 'unit_holds' => $holds, 'at_partner' => [], 'templates' => [], 'compose' => null,
+        'dumps' => [], 'sqlite' => [], 'nextcloud' => [], 'own_backups' => [], 'containers' => [], 'present' => false, 'needs' => [], 'stale' => false, 'immich' => false, 'db_only' => false, 'kopia' => [], 'time' => 5, 'result' => 'ok', 'type' => 'template'];
+    $vm = fn (string $n, array $folders, ?array $holds): array => ['id' => $n, 'name' => $n, 'path' => "/b/vms/$n", 'folders' => $folders, 'unit_holds' => $holds, 'at_partner' => [], 'disks' => [], 'disks_else' => false, 'kopia' => [], 'needs' => [], 'state' => 'missing', 'time' => 5,
+        'xml' => "$n.xml", 'uuid' => 'u', 'nvram' => [], 'tpm' => false, 'snapshotdb' => false, 'autostart' => false, 'hostdev' => 0, 'stale' => false];
+    $u = '/mnt/user/';
+    $apps = [
+        $app('Jellyfin', [$f('appdata/jellyfin', $own + ['ds_in' => ['appdata/jellyfin/cache']])], [$f('media')], ["{$u}appdata/jellyfin"]),       // its own dataset, a big share only mounted
+        $app('Two', [$f('stuff/two', $own), $f('photos/two', $own)], [], ["{$u}stuff/two"]),                                                        // a second folder in another share
+        $app('Which', [$f('odd/a', $own), $f('odd/b', $own)], [], null),                                                                             // nobody knows which one went
+        $app('Bare', [$f('appdata/bare', $own)], [$f('media')], null),                                                                               // no unit of its own there; its folder isn't in appdata's copy either
+        $app('Fine', [$f('appdata/fine')], [], null)];
+    $vms = [$vm('Half', [$f('domains/Half', $own), $f('vms2/Half')], ["{$u}domains/Half"]), $vm('One', [$f('domains/One', $own)], ["{$u}domains/One"])];
+    $shares = [];
+    foreach (['appdata' => true, 'docs' => true, 'domains' => false, 'media' => false, 'odd' => false, 'photos' => false, 'stuff' => false, 'vms2' => false] as $n => $p) {
+        $shares[] = ['name' => $n, 'mode' => $n === 'media' ? 'off' : 'snapshot', 'partner' => $p] + ($n === 'docs' ? ['ds_in' => ['docs/Fotos']] : ($n === 'appdata' ? ['ds_in' => ['appdata/bare', 'appdata/jellyfin']] : []));
+    }
+    $unit = fn (string $n): array => ['unit' => $n, 'known' => true, 'why' => null, 'newest' => 5, 'snaps' => [['name' => 'uso-backup-20261223-0440', 'creation' => 5, 'referenced' => 9]]];
+    $ticket = ['id' => 't1', 'name' => 'Vault', 'kind' => 'ticket', 'of' => 'OldBox', 'expires' => 99, 'looked' => 5, 'tried' => 5, 'reachable' => true, 'why' => null, 'looking' => false, 'pools' => [],
+        'units' => array_map($unit, ['place', 'share:appdata', 'share:docs', 'app:Jellyfin', 'app:Two', 'app:Which', 'vm:Half', 'vm:One'])];
+    $state = fn (array $set = [], array $more = []): array => newServerState($more + ['apps' => $apps, 'vms' => $vms, 'partners' => [$ticket], 'run_time' => 5, 'offsite' => array_replace(newServerState()['offsite'], ['from' => 'packages']),
+        'server' => ['set' => $set + ['host' => 'OldBox', 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'targets' => [], 'shares' => $shares]]]);
+    // the same with «main» on: a folder with a Kopia source of its own holds what the partner's copy is without
+    $off = $state(['kopia' => true]);
+    $off['apps'][3]['folders'][0]['taken'] = true;
+    $off['apps'][1]['folders'][1]['taken'] = true;
+    $off['vms'][0]['folders'][1]['taken'] = true;
+    // … and a USB target instead
+    $usb = $off;
+    $usb['server']['set']['kopia'] = false;
+    $usb['server']['set']['targets'] = [['id' => UF_ID, 'name' => 'USO-7e57', 'level' => 'usb', 'mode' => 'files']];
+    // no ticket: by the settings alone (vm_partner); an answered unit without a moment is no copy; an agent that doesn't say what a unit holds
+    $noTicket = $state(['vm_partner' => ['Half']], ['partners' => []]);
+    $empty = $state([], ['partners' => [['units' => [$unit('place'), $unit('share:appdata'), $unit('share:docs'), ['snaps' => [], 'newest' => null] + $unit('share:media'), ['snaps' => [], 'newest' => null] + $unit('vm:One')]] + $ticket]]);
+    $older = $state();
+    foreach (['apps', 'vms'] as $k) {
+        $older[$k] = array_map(fn ($x) => array_diff_key($x, ['unit_holds' => 1]), $older[$k]);
+    }
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['ticket' => $state(), 'offsite' => $off, 'usb' => $usb, 'settings' => $noTicket, 'empty' => $empty, 'older' => $older]], $lang);
+        if ($r === null) {
+            return;
+        }
+        same("partner copy page ($lang): every word is there", [], $r['missing']);
+        if ($lang !== 'en') {
+            continue;
+        }
+        $facts = function (string $c) use ($r): array {
+            $x = $r['states'][$c]['facts'];
+            return [$x['lostShares'], array_column($x['partShares'], 'units', 'name'), array_column($x['unsure'] ?? [], 'units', 'name'), $x['inside'] ?? null, $x['lostVms']];
+        };
+        same('partner copy page: step 7 - a share an app only has mounted, its second folder and a VM\'s second disk have no copy outside; what nobody knows is neither lost nor kept; a dataset in a share there is named',
+            [['media', 'photos', 'vms2'], ['domains' => ['Half', 'One'], 'stuff' => ['Two']], ['odd' => ['Which']], ['appdata/bare', 'appdata/jellyfin/cache', 'docs/Fotos'], ['Half']], $facts('ticket'));
+        same('partner copy page: step 2 - created first are the shares something comes back into, not «media»', ['UnraidSecretaryOffice', 'appdata', 'domains', 'stuff'], $r['states']['ticket']['facts']['first']);
+        $block = function (string $c, string $from, string $to) use ($r): array {
+            $m = $r['states'][$c]['move'];
+            $a = array_search($from, $m, true);
+            $b = array_search($to, $m, true);
+            return $a === false ? ["«$from» isn't there"] : array_values(array_filter(array_slice($m, $a, ($b === false ? count($m) : $b) - $a), fn ($l) => $l !== ''));
+        };
+        same('partner copy page: step 3, word for word', ['These 3 shares are not at Vault. After everything from there is back, they are still empty here:', '- media: no copy outside OldBox', '- photos: no copy outside OldBox', '- vms2: no copy outside OldBox',
+            'Of these shares only the following apps and VMs are at Vault, nothing else in them is:', '- domains: Half, One', '- stuff: Two', 'Of these shares I don\'t know what is in the partner\'s copy of these apps and VMs:', '- odd: Which',
+            'These folders were ZFS datasets of their own and aren\'t at Vault:', '- appdata/bare', '- appdata/jellyfin/cache', '- docs/Fotos', 'Even with everything back from Vault, these apps and VMs miss data:', '- Jellyfin: appdata/jellyfin/cache, media', '- Two: photos', '- Bare: appdata/bare, media', '- Half: vms2'],
+            $block('ticket', 'These 3 shares are not at Vault. After everything from there is back, they are still empty here:', 'As the old server had it set at its last backup; what really arrived there isn\'t known here.'));
+        $s7 = implode("\n", array_slice($r['states']['ticket']['move'], (int) array_search('7. What does not come back', $r['states']['ticket']['move'], true)));
+        check('partner copy page: … step 7 never says that media has a copy outside through Jellyfin', !str_contains($s7, 'media: Jellyfin') && str_contains($s7, '- media') && str_contains($s7, '- odd: Which') && str_contains($s7, '- docs/Fotos'), $s7);
+        same('partner copy page: Kopia is asked folder by folder - what has a source of its own there is kept, media is not', [['media'], ['domains' => ['Half', 'One'], 'photos' => ['Two'], 'stuff' => ['Two'], 'vms2' => ['Half']], ['odd' => ['Which']], ['appdata/jellyfin/cache', 'docs/Fotos'], []], $facts('offsite'));
+        $x = $r['states']['usb']['facts'];
+        same('partner copy page: … a USB disk too, and what is only there is said apart', [['media'], ['appdata/jellyfin/cache', 'docs/Fotos'], [], ['Two', 'Bare'], ['Half']], [$x['lostShares'], $x['inside'], $x['lostVms'], $x['usbApps'], $x['usbVms']]);
+        same('partner copy page: no ticket, by the settings alone - the VM\'s one dataset, not its second disk', [['media', 'odd', 'photos', 'stuff', 'vms2'], ['domains' => ['Half']], [], ['appdata/bare', 'appdata/jellyfin', 'docs/Fotos'], ['Half', 'One']], $facts('settings'));
+        same('partner copy page: a unit the partner answered to have nothing of is no copy', [true, true], [in_array('media', $r['states']['empty']['facts']['lostShares'], true), in_array('One', $r['states']['empty']['facts']['lostVms'], true)]);
+        same('partner copy page: a state of an older agent - known only where there is a single folder, the rest not known, never claimed', [[], ['domains' => ['One']], true, false],
+            [$facts('older')[0] === [] ? [] : array_values(array_intersect($facts('older')[0], ['stuff', 'odd', 'domains'])), array_diff_key($facts('older')[1], []) ?: ['domains' => array_values(array_intersect($facts('older')[2]['domains'] ?? [], ['One']))],
+             isset($facts('older')[2]['media'], $facts('older')[2]['photos'], $facts('older')[2]['vms2']), isset($facts('older')[1]['media'])]);
+    }
+    hardeningRm($tmp);
+}
+
+/** F6: an app that travels as its own unit has a way to its place on a new server, as a VM has; its share's copy doesn't offer the empty place */
+function testPartnerAppPlace(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $savedBin = getenv('OFFICE_PARTNER_BIN');
+    $tmp = hardeningTmp('partner-app-place');
+    @mkdir("$tmp/bin", 0755, true);
+    file_put_contents("$tmp/bin/zfs", "#!/bin/bash\necho 'dataset does not exist' >&2; exit 1\n");
+    file_put_contents("$tmp/bin/zpool", "#!/bin/bash\n[ \"\$1\" = list ] && echo zz-pool\nexit 0\n");
+    chmod("$tmp/bin/zfs", 0755);
+    chmod("$tmp/bin/zpool", 0755);
+    putenv("OFFICE_PARTNER_BIN=$tmp/bin");
+    $f = fn (string $p, array $more = []): array => $more + ['share' => explode('/', $p)[0], 'path' => "/mnt/user/$p", 'whole' => !str_contains($p, '/')];
+    $state = ['ds_run' => '20261223-0440', 'apps' => [
+            ['id' => 'Jellyfin', 'name' => 'Jellyfin', 'folders' => [$f('appdata/jellyfin', ['own_ds' => true])], 'shares' => [$f('media')], 'unit_ds' => '/mnt/user/appdata/jellyfin'],
+            ['id' => 'Which', 'name' => 'Which', 'folders' => [$f('appdata/a'), $f('appdata/b')], 'shares' => [], 'unit_ds' => null]],
+        'vms' => [['id' => 'Below', 'name' => 'Below', 'folders' => [$f('domains/sub')], 'unit_ds' => '/mnt/user/domains/sub/Below'], ['id' => 'Old', 'name' => 'Old', 'folders' => [$f('domains/Old')]]]];
+    try {
+        $GLOBALS['rs'] = ['state' => $state, 'data' => "$tmp/data", 'job_file' => "$tmp/job.json"] + $saved;
+        unset($GLOBALS['rs']['pulled_paths']);
+        $to = fn (string $u): mixed => rspTarget(['kind' => 'ticket', 'id' => 'x', 'units' => [$u], 'pair' => []], $u, 'zz-pool', '20261223-085301', ['shares_ini' => []])['path'];
+        same('partner app place: a fetch by a ticket - the app\'s dataset by its package, as a VM\'s; not known which one: none; a VM of an older state its folder', ['/mnt/user/appdata/jellyfin', null, null, '/mnt/user/domains/sub/Below', '/mnt/user/domains/Old'],
+            [$to('app:Jellyfin'), $to('app:Which'), $to('app:Nobody'), $to('vm:Below'), $to('vm:Old')]);
+        // fetched before 2.0.2: its journal has no place
+        rsPrivateDir("$tmp/data");
+        $id = '20261223-085301-aa01';
+        rsPrivateDir("$tmp/data/$id");
+        $ds = 'zz-pool/UnraidSecretaryOffice-restored/app-Jellyfin.restored-20261223-085301';
+        file_put_contents("$tmp/data/$id/journal.json", json_encode(['id' => $id, 'kind' => 'partner', 'what' => 'Jellyfin', 'target' => ['pair' => 't1', 'unit' => 'app:Jellyfin', 'dataset' => $ds, 'path' => null], 'result' => 'ok', 'steps' => [], 'created' => 1, 'finished' => 2,
+            'pulled' => [['dataset' => $ds, 'pair' => 't1', 'partner' => 'Vault', 'unit' => 'app:Jellyfin', 'snap' => 'uso-backup-20261223-0440', 'time' => 1, 'mount' => null, 'path' => null]]]));
+        $row = rsJournals()[0] ?? [];
+        same('partner app place: … one fetched earlier gets it too - on its row and as a state to restore from', ['/mnt/user/appdata/jellyfin', '/mnt/user/appdata/jellyfin'], [$row['target']['path'] ?? null, rspPulled()[0]['path'] ?? null]);
+    } finally {
+        putenv($savedBin === false ? 'OFFICE_PARTNER_BIN' : "OFFICE_PARTNER_BIN=$savedBin");
+        $GLOBALS['rs'] = $saved;
+    }
+    $node = testsNode();
+    if ($node === '') {
+        check('partner app place: node is missing here - skipped', true);
+        hardeningRm($tmp);
+        return;
+    }
+    $pull = fn (string $id, string $unit, ?string $path, string $snap): array => ['id' => $id, 'kind' => 'partner', 'result' => 'ok', 'target' => ['pair' => 't1', 'unit' => $unit, 'path' => $path, 'snap' => $snap]];
+    file_put_contents("$tmp/in.json", json_encode(['state' => $state + ['shares_back' => [$f('appdata') + ['name' => 'appdata']], 'restores' => [], 'partners' => [], 'kept' => []], 'pulls' => [
+        $pull('J1', 'app:Jellyfin', $row['target']['path'] ?? null, 'uso-backup-20261223-0440'), $pull('J2', 'share:appdata', '/mnt/user/appdata', 'uso-backup-20261223-0440'), $pull('J3', 'share:appdata', '/mnt/user/appdata', 'uso-backup-20261101-0440')]]));
+    file_put_contents("$tmp/t.js", <<<'JS'
+const fs = require('fs');
+globalThis.OFFICE_DESK_TESTS = {};
+const T = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
+globalThis.Office = { scope: () => T, t: T, el: () => ({}), store: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, sections: () => ({ places: () => [] }), has: () => false,
+  fmt: { size: (b) => b + ' B', relative: (t) => 'rel ' + t, date: (t) => 'date ' + t } };
+(0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
+const r = OFFICE_DESK_TESTS.restore, x = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+r.setState(x.state);
+console.log(JSON.stringify(x.pulls.map((p) => r.placesBack(p).map((u) => [u.path, u.snap]))));
+JS);
+    $o = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/restore/desk.js') . ' ' . escapeshellarg("$tmp/in.json") . ' 2>&1'), true);
+    same('partner app place: the page - «Now to its place» for the app\'s own copy', [['/mnt/user/appdata/jellyfin', 'partner:J1:app:Jellyfin']], $o[0] ?? null);
+    same('partner app place: … its share\'s copy of the run in which it was a dataset doesn\'t offer the empty place; an older copy may hold it', [['/mnt/user/appdata/a', '/mnt/user/appdata/b', '/mnt/user/appdata'], true],
+        [array_column($o[1] ?? [], 0), in_array('/mnt/user/appdata/jellyfin', array_column($o[2] ?? [], 0), true)]);
+    hardeningRm($tmp);
+}

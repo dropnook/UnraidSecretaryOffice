@@ -1317,8 +1317,8 @@ function placesBack(r) {
   if (!r || !['ok', 'warnings'].includes(r.result) || r.putback || r.swapped_by) return [];
   const units = [];
   const own = (x) => (x.kopia || []).filter((k) => k.own).map((k) => k.source);
-  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].forEach((f) => units.push({ path: f.path, label: a.name, whole: !!f.whole, own: own(a) })));
-  vms().forEach((v) => (v.folders || []).forEach((f) => units.push({ path: f.path, label: v.name, whole: false, own: own(v) })));
+  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].forEach((f) => units.push({ path: f.path, label: a.name, whole: !!f.whole, own: own(a), ds: f.own_ds === true })));
+  vms().forEach((v) => (v.folders || []).forEach((f) => units.push({ path: f.path, label: v.name, whole: false, own: own(v), ds: f.own_ds === true })));
   sharesBack().forEach((x) => units.push({ path: x.path, label: T('pt.unit_share', { name: x.name }), whole: true, own: [] }));
   const inside = (p, root) => p === root || p.startsWith(String(root).replace(/\/+$/, '') + '/');
   const shareOf = (p) => String(p).split('/')[3] || '';
@@ -1333,7 +1333,9 @@ function placesBack(r) {
     else fits = (u) => shareOf(u.path) === src;
   } else if (r.kind === 'partner' && t.unit && t.unit !== 'place' && t.path) {
     snap = `partner:${r.id}:${t.unit}`;
-    fits = (u) => inside(u.path, t.path);
+    // 2.0.2: a folder that was a dataset of its own in that very run is only an empty place in its share's copy - it comes with its own unit
+    const empty = (u) => u.ds && u.path !== t.path && t.unit.startsWith('share:') && !!state.ds_run && String(t.snap || '').endsWith(state.ds_run);
+    fits = (u) => inside(u.path, t.path) && !empty(u);
   }
   if (!fits) return [];
   const seen = new Set();
@@ -3343,19 +3345,52 @@ function notAtTicket() {
   const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
   const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
   // a share only its apps and VMs of which lie there as units of their own isn't empty afterwards: only what else was in it is missing (R5)
-  const parts = unitsByShare([...apps().filter((a) => there.has(`app:${a.name}`)), ...vms().filter((v) => there.has(`vm:${v.name}`))]);
-  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: parts.get(x.name) || [] }));
-  const shares = away.filter((x) => !x.units.length);
-  const gone = new Set(away.map((x) => x.name));
-  const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
-  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+  const copy = copiesHold(there);
+  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: copy.units.get(x.name) || [] }));
+  const known = new Set(set.shares.map((x) => x.name).filter((n) => !own.includes(n)));
+  const units = (list, kind) => list.map((x) => ({ name: x.name, shares: [...new Set(dirsOf(x).filter((f) => known.has(f.share) && !(copy.unsure(kind, x) && !copy.has(f))).flatMap(copy.lacks))] })).filter((x) => x.shares.length);
+  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares: away.filter((x) => !x.units.length && !copy.open.has(x.name)), part: away.filter((x) => x.units.length && !copy.open.has(x.name)),
+    unsure: away.filter((x) => copy.open.has(x.name)).map((x) => ({ name: x.name, units: [...new Set([...x.units, ...copy.open.get(x.name)])] })),
+    inside: copy.gaps(set.shares.filter((x) => known.has(x.name))), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
 }
 
-/** Per share the names of the apps and VMs with a folder in it — the one source for what comes back of a share only in part */
-function unitsByShare(list, test = () => true) {
+/** Per share the names of the apps and VMs with a folder in it that passes the test - what comes back of a share only in part */
+function unitsByShare(list, test) {
   const m = new Map();
-  list.forEach((u) => [...(u.folders || []), ...(u.shares || [])].filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
+  list.forEach((u) => dirsOf(u).filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
   return m;
+}
+/** The folders of an app or VM, and the shares an app has as a whole */
+const dirsOf = (u) => [...(u.folders || []), ...(u.shares || [])];
+
+/**
+ * 2.0.2: what the copies at a partner really hold ($there: its units, «share:<s>», «app:<a>», «vm:<v>»), folder by folder - the one
+ * source for every «lies there» and «has a copy outside». A unit of an app or a VM is one dataset (`unit_holds`, the agent's
+ * rspUnitMark()), never its other folders nor the shares it only has mounted; a share's copy is without the datasets of their own
+ * in it (`own_ds`, `ds_in`). Kopia and a USB disk are asked per folder instead (`offsite`, `taken`, a disk's own list).
+ *   has(f)     the folder is in one of them · lacks(f) what of it isn't: [] | the share | <share>/<folder> …
+ *   inside(f)  the datasets inside a folder or share that is there, and no unit brings them; gaps(shares): all of them
+ *   units      share => the apps and VMs whose own unit holds a folder in it
+ *   unsure(kind, u)  its unit is there, and what is in it isn't known; open: share => their names, never said to be lost or kept
+ */
+function copiesHold(there) {
+  // (an agent before 2.0.2 doesn't say what a unit holds: with one folder and no share there is only that one)
+  const holds = (u) => (u.unit_holds !== undefined ? u.unit_holds : dirsOf(u).length === 1 && (u.folders || []).length === 1 ? [u.folders[0].path] : null);
+  const all = [['app', apps()], ['vm', vms()]].flatMap(([kind, list]) => list.filter((u) => there.has(`${kind}:${u.name}`)).map((u) => ({ id: `${kind}:${u.name}`, u, holds: holds(u) })));
+  const tops = all.flatMap((x) => x.holds || []);
+  const below = (path, list) => list.some((t) => path === t || String(path).startsWith(`${t}/`));
+  const has = (f) => below(f.path, tops) || (there.has(`share:${f.share}`) && f.own_ds !== true);
+  const sent = all.flatMap((x) => (x.u.unit_ds ? [x.u.unit_ds] : x.holds || []));
+  const inside = (f) => (f.ds_in || []).filter((d) => !sent.includes(`/mnt/user/${d}`));
+  const blank = all.filter((x) => !x.holds);
+  return {
+    has, inside,
+    gaps: (shares) => [...new Set([...shares.filter((x) => there.has(`share:${x.name}`)), ...all.flatMap((x) => dirsOf(x.u).filter((f) => below(f.path, x.holds || [])))].flatMap(inside))].sort(),
+    lacks: (f) => (has(f) ? inside(f) : [there.has(`share:${f.share}`) ? String(f.path).slice('/mnt/user/'.length) : f.share]),
+    units: unitsByShare(all.map((x) => x.u), (f, u) => below(f.path, all.find((x) => x.u === u).holds || [])),
+    unsure: (kind, u) => blank.some((x) => x.id === `${kind}:${u.name}`),
+    open: unitsByShare(blank.map((x) => x.u), (f) => !has(f)),
+  };
 }
 
 const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
@@ -3367,7 +3402,8 @@ const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, wh
 function notAtBlock(short = false) {
   const n = notAtTicket();
   if (n && short) n.shares = n.shares.filter((x) => x.where.length);
-  if (!n || !(n.shares.length || (!short && n.part.length))) return null;
+  const miss = n ? [...n.apps, ...n.vms] : [];
+  if (!n || !(n.shares.length || (!short && [n.part, n.unsure, n.inside, miss].some((x) => x.length)))) return null;
   const part = el('div', 'rs-not-at');
   const rows = (items) => { const ul = el('ul', 'kback-list'); items.forEach((x) => ul.appendChild(el('li', '', x))); part.appendChild(ul); };
   if (n.shares.length) {
@@ -3379,8 +3415,10 @@ function notAtBlock(short = false) {
     part.appendChild(el('p', 'role', T('move.t_part', { name: n.names })));
     rows(n.part.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
   }
-  const miss = [...n.apps, ...n.vms];
-  if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
+  const say = (text, items) => { if (items.length) { part.appendChild(el('p', 'role', text)); rows(items); } };
+  say(T('move.unsure'), n.unsure.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
+  say(T('move.t_inside', { name: n.names }), n.inside);
+  say(T('move.t_not_units', { name: n.names }), miss.map((x) => T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })));
   part.appendChild(el('p', 'role', T('move.t_lay_set')));
   return part;
 }
@@ -3458,6 +3496,8 @@ const kopiaBackFacts = () => {
  *   shares     every share, with its storage as it was · first: the ones step 2 creates, the office's own and those an app
  *              or VM gets data back into (and appdata: Kopia lives there) · paths: those of them Kopia writes into
  *   lostShares no copy outside at all · partShares: only what some apps and VMs have in it ({name, units}) · lostVms
+ *   unsure     shares with a folder of an app or VM whose copy at the partner is there and nobody knows what is in it ({name, units}):
+ *              neither lost nor kept · inside: datasets of their own in a share at the partner - its copy is without them (2.0.2, copiesHold())
  *   usbShares, usbVms, usbApps (2.0.0): their only copy outside the server's own pools is on a USB disk (here: the level «USB
  *              disk» a run made; on a new server: what went offsite there while only a USB disk took copies) — never «lost»,
  *              and never called safe: the disk stood beside the server. usbApps: only those whose share isn't there as a whole
@@ -3471,7 +3511,6 @@ function moveFacts() {
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
   const useHere = here.length > 0 || !set || !(set.shares || []).length;
-  const ticket = new Set(tickets().flatMap((p) => (p.units || []).map((u) => u.unit)));
   const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
   const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
   const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
@@ -3484,29 +3523,43 @@ function moveFacts() {
   const onUsb = (went, has) => (blind && went) || lists.some((r) => ((has || {}).disks || []).includes(r.name));
   // did a folder go offsite there? (`taken`; an agent before it: «main»'s parts - never enough for a VM, whose disks only `vm_kopia` looked at -, or its share as a whole)
   const went = (f, vm) => (f.taken === undefined ? (!vm && (f.offsite || []).length > 0) || (byName.get(f.share) || {}).mode === 'kopia' : f.taken === true);
-  const atPartner = (x) => !!x && (!!x.partner || ticket.has(`share:${x.name}`));
+  // the units a partner has: a ticket's (not one it was asked for and has nothing of) and what the settings sent; here: what the partners named
+  const there = new Set(useHere ? [...apps(), ...vms(), ...sharesBack()].flatMap((x) => (x.at_partner || []).map((c) => c.unit))
+    : [...tickets().flatMap((p) => (p.units || []).filter((u) => u.known !== true || (u.snaps || []).length).map((u) => u.unit)), ...set.shares.filter((x) => x.partner).map((x) => `share:${x.name}`), ...(set.vm_partner || []).map((n) => `vm:${n}`)]);
+  const copy = copiesHold(there);
+  const atPartner = (x) => !!x && there.has(`share:${x.name}`);
   const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x)) : (x) => !!x && ((x.mode === 'kopia' && offSet) || atPartner(x));
   const shareUsb = useHere ? (x) => !!x && x.protection === 'usb' : (x) => !!x && onUsb(x.mode === 'kopia', x.usb);
-  const folderKept = (f, vm = false) => (useHere ? byKopia(f) || noted(f) : (offSet && went(f, vm)) || atPartner(byName.get(f.share)));
+  const folderKept = (f, vm = false) => (useHere ? byKopia(f) || noted(f) : offSet && went(f, vm)) || copy.has(f);
   // (null: a rule could have left a disk of the VM out - then no state of the folder says that the disk is in it)
   const folderUsb = (f, vm = false) => (useHere ? f.protection === 'usb' : f.taken !== null && onUsb(went(f, vm), f.usb));
   const whole = (v, test) => (v.folders || []).length > 0 && !v.disks_else && v.folders.every((f) => test(f, true));
-  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 || whole(v, folderKept)
-    : (set.vm_partner || []).includes(v.name) || ticket.has(`vm:${v.name}`) || (offSet && (set.vm_kopia || []).includes(v.name)) || whole(v, folderKept));
+  const vmGone = (v) => !useHere && offSet && (set.vm_kopia || []).includes(v.name);        // (all its disks went offsite)
+  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 : there.has(`vm:${v.name}`)) || vmGone(v) || whole(v, folderKept);
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
   const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
   const kopiaShares = new Set();
   const keeps = (f) => { if (byKopia(f)) kopiaShares.add(f.share); return true; };
-  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true }));
-  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.vm || folderKept(f) || (!useHere && ticket.has(`app:${u.name}`))) && !places.includes(f.share) && keeps(f));
+  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true, gone: vmGone(v) }));
+  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.gone || folderKept(f, !!u.vm)) && !places.includes(f.share) && keeps(f));
   const out = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
   const lost = out.filter((n) => !shareUsb(byName.get(n)));
-  const vmUsb = (v) => !vmKept(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
+  // 2.0.2: a VM of which the copy outside has only some of the disks isn't kept - what is missing can be on a USB disk
+  const vmAll = (v) => vmGone(v) || (vmKept(v) && !v.disks_else && (copy.unsure('vm', v) || (v.folders || []).every((f) => folderKept(f, true))));
+  const vmUsb = (v) => !vmAll(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
   const appUsb = (a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => !folderKept(f) && folderUsb(f));
   // … and what comes back only from a USB disk
   const usbUnits = unitsByShare([...apps().map((a) => ({ name: a.name, folders: appUsb(a) })), ...vms().filter(vmUsb).map((v) => ({ name: v.name, folders: v.folders }))], (f) => !places.includes(f.share));
   const inShare = (n) => [...new Set([...(units.get(n) || []), ...(usbUnits.get(n) || [])])];
+  // 2.0.2: what a partner's copy is without, and nothing else outside has it either
+  const other = (path) => [...apps().map((a) => [a, false]), ...vms().map((v) => [v, true])].some(([u, vm]) => dirsOf(u).some((f) => `/mnt/user/${path}/`.startsWith(`${f.path}/`) && (useHere ? byKopia(f) || f.protection === 'usb' : (offSet && went(f, vm)) || folderUsb(f, vm))));
+  const keptWhole = new Set(names.filter((n) => byName.has(n) && (shareUsb(byName.get(n)) || (useHere ? byKopia(byName.get(n)) : byName.get(n).mode === 'kopia' && offSet))));        // Kopia and a USB disk take the datasets in a share along
+  const lie = names.map((n) => byName.get(n)).filter((x) => x && !places.includes(x.name) && atPartner(x));
+  // (here the runs say it: what every partner that has the share is without)
+  const ran = (x) => { const n = x.protection_note || {}, l = n.lacks || []; return l.length && l.length >= (n.partners || []).length ? l[0].list.filter((d) => l.every((y) => y.list.includes(d))).map((d) => `${x.name}/${d}`) : []; };
+  const inside = (useHere ? lie.flatMap(ran) : copy.gaps(lie)).filter((d) => !other(d) && !keptWhole.has(d.split('/')[0]));
+  const open = new Map([...copy.open].filter(([n]) => lost.includes(n)));
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
   return {
@@ -3517,10 +3570,11 @@ function moveFacts() {
     asSet: useHere ? null : { name: set.host || '?', when: state.run_time },
     flash: (useHere ? !!engine().kopia || (state.flash_backup || {}).protection === 'offsite' : offSet) ? 'offsite'
       : (useHere ? (state.flash_backup || {}).protection === 'usb' : old.some((t) => t.level === 'usb')) ? 'usb' : null,
-    lostShares: lost.filter((n) => !inShare(n).length), partShares: lost.filter((n) => inShare(n).length).map((n) => ({ name: n, units: inShare(n) })),
-    lostVms: vms().filter((v) => !vmKept(v) && !vmUsb(v)).map((v) => v.name),
+    lostShares: lost.filter((n) => !inShare(n).length && !open.has(n)), partShares: lost.filter((n) => inShare(n).length && !open.has(n)).map((n) => ({ name: n, units: inShare(n) })),
+    unsure: [...open].map(([n, list]) => ({ name: n, units: [...new Set([...inShare(n), ...list])] })), inside,
+    lostVms: vms().filter((v) => !vmAll(v) && !vmUsb(v)).map((v) => v.name),
     usbShares: out.filter((n) => shareUsb(byName.get(n))), usbVms: vms().filter(vmUsb).map((v) => v.name),
-    usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share))).map((a) => a.name),
+    usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share) || f.own_ds === true)).map((a) => a.name),
   };
 }
 
@@ -3631,12 +3685,14 @@ function moveSection() {
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
-  const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
+  const lost = f.lostShares.length + f.partShares.length + f.unsure.length + f.inside.length + f.lostVms.length + usbOnly.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
     !lost && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
     notAtBlock(true),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
+    f.unsure.length ? [role('move.unsure'), list(f.unsure.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
+    f.inside.length ? [role('move.s7_inside', { name: old }), list(f.inside)] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
     (guide || others.length || disks.length) && !byDisk ? role('move.s7_acl') : null,
@@ -5369,7 +5425,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

@@ -530,17 +530,18 @@ function rspChips(array $partners, array $shares, ?string $vm = null, ?string $a
     return $out;
 }
 
-/** ... of an app's row: a folder in a dataset of its own travels only as the app's own unit, never in its share's (the truth review T06) */
+/** ... of an app's row: a folder in a dataset of its own travels only as the app's own unit, never in its share's (the truth review
+ * T06) - by what lies here, and by the last run's list where it isn't here yet (`own_ds`, rspUnitMark()) */
 function rspAppChips(array $partners, array $a): array
 {
-    return rspChips($partners, array_merge(array_map(fn ($f) => rsOwnDataset($f) ? '' : (explode('/', (string) $f['path'])[3] ?? ''), $a['folders']),
+    return rspChips($partners, array_merge(array_map(fn ($f) => rsOwnDataset($f) || !empty($f['own_ds']) ? '' : (explode('/', (string) $f['path'])[3] ?? ''), $a['folders']),
         array_column($a['shares'], 'share')), null, $a['name']);
 }
 
 /** ... of a VM's row */
 function rspVmChips(array $partners, array $v): array
 {
-    return rspChips($partners, array_map(fn ($f) => rsOwnDataset($f) ? '' : $f['share'], $v['folders']), $v['name']);
+    return rspChips($partners, array_map(fn ($f) => rsOwnDataset($f) || !empty($f['own_ds']) ? '' : $f['share'], $v['folders']), $v['name']);
 }
 
 /** After a look at the partners: the rows' own word of what is there with it, else a row names an older state than its dialog fetches (8) */
@@ -604,6 +605,98 @@ function rspNewerThan(array &$ctx, string $path, array $owner, ?array $here, arr
 }
 
 /**
+ * The datasets of their own inside a folder (<share>[/<folder>]) by a run's list, only the topmost of each, as <share>/<folder>.
+ * What he put aside himself, or brought back beside, and the storeroom are nobody's gap (2.0.2).
+ *
+ * @param array<string, true> $ds rsListedDatasets()'s
+ * @return list<string>
+ */
+function rspDatasetsIn(array $ds, string $top): array
+{
+    $in = [];
+    foreach (array_keys($ds) as $d) {
+        if (str_starts_with((string) $d, "$top/") && !array_filter(explode('/', (string) $d), fn ($x) => preg_match(RS_OWN_LEFTOVER, $x) || storeroomName($x))) {
+            $in[substr((string) $d, strlen($top) + 1)] = true;
+        }
+    }
+    $out = array_map(fn ($x) => "$top/$x", array_filter(array_map('strval', array_keys($in)), fn ($x) => !rsBelowAny(dirname($x), $in)));
+    sort($out, SORT_STRING);
+    return $out;
+}
+
+/**
+ * 2.0.2: which folders the copy of an app's or a VM's own unit at a partner really holds - the one source for every place that says
+ * what lies there. Such a unit is one dataset, never all the app's folders and shares (engine: partner_unit_dataset()):
+ *   an app   the dataset the engine sent ($sent: state/partner-sent.json, only on the server that sent it), else its first [app]
+ *            folder down to <share>/<folder> (app_own_ds()), else - no such line - the one dataset only it has a folder in
+ *   a VM     the one dataset its disks lie in
+ * Beside each app and VM `unit_holds`: list of /mnt/user/<share>/<folder>, or null: not known, then the page says so; `unit_ds`
+ * that dataset's own path (a VM's can lie deeper than its folder): a dataset inside it is not in the copy. Beside
+ * each folder and share, only when there is something, by the last run's list: `own_ds` it was a dataset of its own (its
+ * share's copy is without it; for sure the copy of that very run, `ds_run`), `ds_in` the datasets of their own inside it (<share>/<folder>; no copy of the folder has them).
+ *
+ * @param array $set the settings.ini of the server the packages are of @param array<string, array>|null $sent
+ */
+function rspUnitMark(array $state, array $set, array &$ctx, ?array $sent = null): array
+{
+    ['ds' => $ds, 'run' => $state['ds_run']] = rsListedDatasets($ctx);
+    $rel = fn (array $f): string => substr((string) $f['path'], strlen('/mnt/user/'));
+    $users = [];                                                    // folder => the apps with something in it
+    foreach ($state['apps'] ?? [] as $a) {
+        foreach ($a['folders'] ?? [] as $f) {
+            $users[$rel($f)][$a['name']] = true;
+        }
+    }
+    foreach (['apps' => 'app', 'vms' => 'vm'] as $list => $kind) {
+        foreach ($state[$list] ?? [] as $i => $x) {
+            foreach (['folders', 'shares'] as $k) {
+                foreach ($x[$k] ?? [] as $j => $f) {
+                    $state[$list][$i][$k][$j] += ($k === 'folders' && isset($ds[$rel($f)]) ? ['own_ds' => true] : [])
+                        + (($in = rspDatasetsIn($ds, $rel($f))) ? ['ds_in' => $in] : []);
+                }
+            }
+            $dirs = array_values(array_unique(array_map($rel, $x['folders'] ?? [])));
+            $went = array_values(array_unique(array_filter(array_map(fn ($units) => is_array($units) ? ($units["$kind:{$x['name']}"]['dataset'] ?? null) : null, $sent ?? []), 'is_string')));
+            $holds = $one = null;
+            if ($kind === 'vm') {
+                // every disk's dataset: the deepest above it - the unit holds a folder with all the disks the VM has in it
+                $on = [];
+                foreach ($x['disks'] ?? [] as $d) {
+                    $sp = rsOldSharePath((string) ($d['source'] ?? ''), $ctx);
+                    if ($sp && $sp[1] !== '') {
+                        $at = dirname("{$sp[0]}/{$sp[1]}");
+                        while (str_contains($at, '/') && !isset($ds[$at])) {
+                            $at = dirname($at);
+                        }
+                        $on["{$sp[0]}/" . explode('/', $sp[1])[0]][str_contains($at, '/') ? $at : ''] = true;
+                    }
+                }
+                $all = array_values(array_unique(array_merge(...array_map(fn ($o) => array_filter(array_map('strval', array_keys($o))), array_values($on)))));
+                $one = count($went) === 1 ? (explode('/', $went[0], 2)[1] ?? '') : (count($all) === 1 ? $all[0] : null);
+                $holds = $one === null ? (!$ds && count($dirs) === 1 ? $dirs : null)
+                    : (array_values(array_filter($dirs, fn ($d) => under($d, $one) || array_keys($on[$d] ?? []) === [$one])) ?: null);
+            } elseif (count($went) === 1 && str_contains(explode('/', $went[0], 2)[1] ?? '', '/')) {
+                $holds = [explode('/', $went[0], 2)[1]];
+            } elseif (preg_match('#^([^/]+/[^/]+)(/|$)#D', (string) ($set["app|{$x['name']}"]['folder'][0] ?? ''), $m)) {
+                $holds = [$m[1]];
+            } else {
+                $can = array_values(array_filter($dirs, fn ($d) => isset($ds[$d]) && count($users[$d]) === 1));
+                $deep = array_filter($dirs, fn ($d) => !isset($ds[$d]) && rspDatasetsIn($ds, $d));
+                $holds = count($can) === 1 && !$deep ? $can : (!$ds && count($dirs) === 1 && empty($x['shares']) ? $dirs : null);
+            }
+            $state[$list][$i]['unit_holds'] = $holds === null ? null : array_map(fn ($d) => "/mnt/user/$d", $holds);
+            $state[$list][$i]['unit_ds'] = $holds === null ? null : '/mnt/user/' . ($one ?? $holds[0]);
+        }
+    }
+    foreach ($state['server']['set']['shares'] ?? [] as $i => $x) {
+        if ($in = rspDatasetsIn($ds, (string) $x['name'])) {
+            $state['server']['set']['shares'][$i]['ds_in'] = $in;
+        }
+    }
+    return $state;
+}
+
+/**
  * What a copy at a partner doesn't have, as far as it is known before it is fetched (the restore tester, 6): the datasets of their own
  * inside the unit's folder, by the last backup run's list - a partner gets a unit without them. Only the topmost of each.
  *
@@ -615,8 +708,8 @@ function rspUnitGaps(array $ctx, string $unit, string $snap, array $state): arra
     [$kind, $name] = explode(':', $unit, 2) + [1 => ''];
     $tops = $kind === 'share' ? [$name] : [];
     foreach ($kind === 'app' || $kind === 'vm' ? (array) ($state[$kind . 's'] ?? []) : [] as $x) {
-        foreach ($x['name'] === $name ? $x['folders'] : [] as $f) {
-            $rel = substr((string) $f['path'], strlen('/mnt/user/'));
+        foreach ($x['name'] === $name ? (is_array($x['unit_holds'] ?? null) ? $x['unit_holds'] : array_column($x['folders'], 'path')) : [] as $path) {
+            $rel = substr((string) $path, strlen('/mnt/user/'));
             if (isset($l['ds'][$rel])) {                    // the unit is the dataset its folder was
                 $tops[] = $rel;
             }
@@ -624,14 +717,7 @@ function rspUnitGaps(array $ctx, string $unit, string $snap, array $state): arra
     }
     $names = [];
     foreach ($tops as $top) {
-        $in = [];
-        foreach (array_keys($l['ds']) as $ds) {
-            // (what he put aside himself, or brought back beside, is nobody's gap: 2.0.2)
-            if (str_starts_with((string) $ds, "$top/") && !array_filter(explode('/', (string) $ds), fn ($x) => preg_match(RS_OWN_LEFTOVER, $x) || storeroomName($x))) {
-                $in[substr((string) $ds, strlen($top) + 1)] = true;
-            }
-        }
-        array_push($names, ...array_map('strval', array_filter(array_keys($in), fn ($x) => !rsBelowAny(dirname((string) $x), $in))));
+        array_push($names, ...array_map(fn ($x) => substr($x, strlen($top) + 1), rspDatasetsIn($l['ds'], $top)));
     }
     $names = array_values(array_unique($names));
     sort($names, SORT_STRING);
@@ -718,8 +804,8 @@ function rspPulledPath(string $dataset, string $unit): ?string
     $path = null;
     if (basename(dirname($dataset)) !== RSP_PARENT) {
         $path = preg_match('#^(.+/.+)\.restored-\d{8}-\d{6}$#D', $dataset, $m) ? rspPlacePath($m[1], $unit) : null;
-    } elseif (str_starts_with($unit, 'vm:')) {
-        $path = rspVmFolder(substr($unit, 3));
+    } else {
+        $path = rspUnitFolder($unit);
     }
     if ($path !== null) {
         $GLOBALS['rs']['pulled_paths'][$dataset] = $path;
@@ -727,12 +813,17 @@ function rspPulledPath(string $dataset, string $unit): ?string
     return $path;
 }
 
-/** The folder of a VM as its package names it (the state's) */
-function rspVmFolder(string $name): ?string
+/**
+ * The place of a VM's or an app's own unit by its package (the state's): the dataset its copy is (rspUnitMark() `unit_ds`), for a VM
+ * where that isn't known its first folder. 2.0.2 (F6): an app's too - up to 2.0.1 a fetched app had no way to its place on a new server.
+ */
+function rspUnitFolder(string $unit): ?string
 {
-    foreach ((array) ($GLOBALS['rs']['state']['vms'] ?? []) as $v) {
-        if (($v['name'] ?? null) === $name && is_string($v['folders'][0]['path'] ?? null)) {
-            return $v['folders'][0]['path'];
+    [$kind, $name] = explode(':', $unit, 2) + [1 => ''];
+    foreach ($kind === 'vm' || $kind === 'app' ? (array) ($GLOBALS['rs']['state'][$kind . 's'] ?? []) : [] as $x) {
+        if (($x['name'] ?? null) === $name) {
+            $path = $x['unit_ds'] ?? ($kind === 'vm' ? ($x['folders'][0]['path'] ?? null) : null);
+            return is_string($path) ? $path : null;
         }
     }
     return null;
@@ -811,8 +902,8 @@ function rspTarget(array $src, string $unit, ?string $pool, string $stamp, array
             'folder'  => ['key' => 'note.partner_share_folder', 'params' => ['share' => $share, 'pool' => $pool]],
             default   => ['key' => 'note.partner_share_elsewhere', 'params' => ['share' => $share]],
         };
-    } elseif (str_starts_with($unit, 'vm:')) {
-        $out['path'] = rspVmFolder(substr($unit, 3));
+    } else {
+        $out['path'] = rspUnitFolder($unit);
     }
     $parent = "$pool/" . RSP_PARENT;
     $ds = "$parent/$dashed";

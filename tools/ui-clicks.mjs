@@ -3349,6 +3349,113 @@ async function partnerCopy(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// 2.0.2: «Onto a new server» with a restore ticket, the backup place back - steps 3 and 7 say of each share only what the partner's copies
+// hold: an app's unit is its own dataset, never the big share it only has mounted, its second folder, or a VM's second disk.
+// USO_MOVE_SHOTS=<folder>: pictures (de) of both steps.
+async function newServerCopies(browser) {
+  const res = { route: 'restore', theme: 'new server copies', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const folder = (p, more = {}) => ({ path: `/mnt/user/${p}`, share: p.split('/')[0], whole: !p.includes('/'), containers: [], exists: false, asleep: false, protection: null, protection_note: null, places: [], snaps: 0, offsite: [], taken: false, ...more });
+  const own = { own_ds: true };
+  const like = (x, name, folders, shares, holds) => ({ ...x, id: name, name, folders, shares, needs: [], kopia: [], at_partner: [], unit_holds: holds, unit_ds: holds && holds[0], present: false });
+  const app = (...x) => like(base.apps[0], ...x), vm = (...x) => like(base.vms[0], ...x);
+  const u = '/mnt/user/';
+  const unit = (n) => ({ unit: n, known: true, why: null, newest: now - 15000, snaps: [{ name: 'uso-backup-20261223-0440', used: 0, referenced: 1.2e9, creation: now - 15000 }] });
+  const shares = [['appdata', 'snapshot', true], ['archiv', 'snapshot', false], ['docs', 'snapshot', true], ['domains', 'snapshot', false], ['media', 'off', false], ['nextcloud', 'snapshot', true], ['photos', 'snapshot', false], ['spiele', 'snapshot', false], ['vms2', 'snapshot', false]]
+    .map(([name, mode, partner]) => ({ name, mode, partner, ...(name === 'docs' ? { ds_in: ['docs/Fotos'] } : {}) }));
+  const state = { ...base, engine: { ...base.engine, settings: false, kopia: false }, shares: [], shares_back: [], kept: [], restores: [], run_time: now - 15000, networks: { known: true, keep: true, list: [] },
+    offsite: { ...(base.offsite || {}), from: 'packages', shares: [], place: { share: 'UnraidSecretaryOffice', dir: 'backup', how: null, last: null, split: false, parts: [] } },
+    server: { ...base.server, set: { host: 'AltesNAS', place: 'UnraidSecretaryOffice', kopia: false, vm_kopia: [], vm_partner: [], targets: [], shares: [{ name: 'UnraidSecretaryOffice', mode: 'snapshot', partner: true }, ...shares] } },
+    partners: [{ id: 'aabb0011', name: 'Tower', kind: 'ticket', of: 'AltesNAS', expires: now + 86400 * 7, looked: now - 60, tried: now - 60, reachable: true, why: null, looking: false, pools: [{ name: 'cache', free: 9e11 }],
+      units: ['place', 'app:Immich', 'app:Jellyfin', 'app:Paperless', 'share:appdata', 'share:docs', 'share:nextcloud', 'vm:Testlinux', 'vm:Windows'].map(unit) }],
+    apps: [app('EmbyServer', [folder('appdata/emby')], [folder('media')], null), app('Immich', [folder('spiele/immich', own), folder('photos/immich')], [], [`${u}spiele/immich`]), app('Jellyfin', [folder('appdata/jellyfin', own)], [folder('media')], [`${u}appdata/jellyfin`]),
+      app('Paperless', [folder('archiv/a', own), folder('archiv/b', own)], [], null)],
+    vms: [vm('Testlinux', [folder('domains/Testlinux', own)], [], [`${u}domains/Testlinux`]), vm('Windows', [folder('domains/Windows', own), folder('vms2/Windows')], [], [`${u}domains/Windows`])] };
+  // per step the list items under each paragraph, as the page has them
+  const read = () => {
+    const out = {};
+    document.querySelectorAll('#sso-desk ul.kback-list').forEach((ul) => { let p = ul.previousElementSibling; const step = ul.closest('.rs-step') || ul.parentElement; out[`${(step.innerText || '').slice(0, 2)}|${(p || {}).innerText || ''}`] = [...ul.children].map((x) => x.innerText); });
+    return out;
+  };
+  const L = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'restore', 'lang', 'de.json'), 'utf8'));
+  const say = (t, o) => Object.entries(o).reduce((x, [k, v]) => x.split(`{${k}}`).join(String(v)), typeof t === 'string' ? t : (t || {})[o.n === 1 ? 'one' : 'other'] || '?');
+  try {
+    for (const width of [1440, 375]) {
+      const at = `${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`${at}: page error: ${String(e.message).slice(0, 160)}`));
+      h.setState('restore', state);
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), L['move.s7'], { timeout: 8000 });
+      const lists = await page.evaluate(read);
+      const under = (t) => Object.entries(lists).filter(([k]) => k.endsWith(`|${t}`)).map(([, v]) => v.join(' · ')).join(' // ') || 'not there';
+      const want = [
+        [say(L['move.t_not_there'], { n: 3, name: 'Tower' }), 'media: keine Kopie ausserhalb von AltesNAS · photos: keine Kopie ausserhalb von AltesNAS · vms2: keine Kopie ausserhalb von AltesNAS'],
+        [say(L['move.t_part'], { name: 'Tower' }), 'domains: Testlinux, Windows · spiele: Immich'],
+        [say(L['move.unsure'], {}), 'archiv: Paperless // archiv: Paperless'],
+        [say(L['move.t_inside'], { name: 'Tower' }), 'docs/Fotos'],
+        [say(L['move.t_not_units'], { name: 'Tower' }), 'EmbyServer: media · Immich: photos · Jellyfin: media · Windows: vms2'],
+        [say(L['move.s7_shares'], { name: 'AltesNAS' }), 'media · photos · vms2'],
+        [say(L['move.s7_part'], {}), 'domains: Testlinux, Windows · spiele: Immich'],
+        [say(L['move.s7_inside'], { name: 'AltesNAS' }), 'docs/Fotos'],
+        [say(L['move.s7_vms'], { name: 'AltesNAS' }), 'Windows']];
+      want.forEach(([t, w]) => { if (under(t) !== w) fail(`${at}: «${t}» - ${under(t)}, not ${w}`); });
+      if ((await page.evaluate(() => document.querySelector('#sso-desk').innerText)).includes('media: Jellyfin')) fail(`${at}: «media: Jellyfin» - the app only has it mounted`);
+      if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) fail(`${at}: scrolls sideways`);
+      if (process.env.USO_MOVE_SHOTS) {
+        for (const [n, key] of [['step3', 'move.s3'], ['step7', 'move.s7']]) {
+          const box = await page.evaluateHandle((t) => { const steps = [...document.querySelectorAll('#sso-desk .rs-guide > *')], i = steps.findIndex((x) => x.innerText.startsWith(t)); return steps[t.startsWith('3') ? i + 1 : i]; }, L[key]);
+          await box.asElement().screenshot({ path: path.join(process.env.USO_MOVE_SHOTS, `${n}-de-${width}.png`) });
+        }
+      }
+      res.tested++;
+      // F6: fetched - the app's own copy goes to its place from its entry and from its row; its share's copy never offers the empty place
+      const pull = (id, u, p) => ({ ...(base.restores || [])[0], id, kind: 'partner', what: u.split(':')[1], result: 'ok', putback: null, swapped_by: null, after: [], steps: [], created: now - 600, started: now - 600, finished: now - 500,
+        target: { pair: 'aabb0011', unit: u, snap: 'uso-backup-20261223-0440', partner: 'Tower', path: p, dataset: `cache/UnraidSecretaryOffice-restored/${u.replace(':', '-')}` } });
+      const chip = { id: 'aabb0011', name: 'Tower', unit: 'app:Jellyfin', newest: now - 15000, n: 1 };
+      h.setState('restore', { ...state, ds_run: '20261223-0440', apps: state.apps.map((x) => (x.name === 'Jellyfin' ? { ...x, at_partner: [chip] } : x)), restores: [pull('20261223-085301-aa01', 'app:Jellyfin', `${u}appdata/jellyfin`), pull('20261223-084950-aa02', 'share:appdata', `${u}appdata`)] });
+      h.setPost('restore.preview', () => ({ ok: true, preview: { stamp: 'x', token: 't', kind: 'files', what: 'jellyfin', method: 'swap', target: {}, blockers: [], aside: [], stops: [], downtime: 0, steps: [], notes: [], after: [], sizes: null, options: {} } }));
+      h.setPost('restore.journal', (j) => ({ ok: true, journal: { id: j.id, kind: 'partner', result: 'ok', steps: [], after: [] }, log: [], names: {}, file: null }));
+      const places = async (id, name) => {
+        await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForSelector(`#sso-desk [data-key="j:${id}"]`, { timeout: 8000 });
+        await page.evaluate((k) => { const x = document.querySelector(`#sso-desk [data-key="${k}"]`); (x.querySelector('.row-head, .row-main') || x).click(); }, `j:${id}`);
+        await page.waitForFunction((n) => [...document.querySelectorAll('#sso-desk .rs-places-back .row-name')].some((x) => x.textContent === n), name, { timeout: 4000 }).catch(() => {});
+        return page.evaluate(() => [...document.querySelectorAll('#sso-desk .rs-places-back')].map((x) => [...x.querySelectorAll('.row')].map((c) => (c.querySelector('code, .copy-code, .mono') || c.querySelector('.row-meta')).textContent.trim())));
+      };
+      const mine = await places('20261223-085301-aa01', 'Jellyfin');
+      if (!mine.some((l) => l.length === 1 && l[0] === `${u}appdata/jellyfin`)) fail(`${at}: the fetched app has no «${L['j.place_go']}»: ${JSON.stringify(mine)}`);
+      const its = await places('20261223-084950-aa02', 'EmbyServer');
+      const appdata = its.find((l) => l.includes(`${u}appdata/emby`));
+      if (!appdata || appdata.includes(`${u}appdata/jellyfin`)) fail(`${at}: appdata's copy - Jellyfin's empty place offered, or no list: ${JSON.stringify(its)}`);
+      if (process.env.USO_MOVE_SHOTS) { await page.evaluate(() => { const x = document.querySelector('#sso-desk .rs-places-back'); if (x) x.scrollIntoView({ block: 'center' }); }); await page.screenshot({ path: path.join(process.env.USO_MOVE_SHOTS, `fetched-de-${width}.png`) }); }
+      await page.goto(`${h.url}#/restore/apps`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row .row-name')].some((x) => x.textContent === 'Jellyfin'), null, { timeout: 8000 });
+      await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === 'Jellyfin'); (x.querySelector('.row-head, .row-main') || x).click(); });
+      await page.waitForFunction((t) => document.querySelector('#sso-desk .rs-place') && [...document.querySelectorAll('#sso-desk .rs-place button')].some((b) => b.textContent === t), L['files.button'], { timeout: 8000 });
+      await page.evaluate((t) => [...document.querySelectorAll('#sso-desk .rs-place button')].find((b) => b.textContent === t).click(), L['files.button']);
+      await page.waitForTimeout(400);
+      const last = (h.posts.filter((x) => x.action === 'restore.preview').pop() || {}).data || {};
+      if (last.kind !== 'files' || last.path !== `${u}appdata/jellyfin` || last.snap !== 'partner:20261223-085301-aa01:app:Jellyfin') fail(`${at}: the app's row opened ${JSON.stringify(last).slice(0, 160)}`);
+      res.tested++;
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // The setup's step «Targets» with an unencrypted disk (F6): its retention saved, a loss confirmed (exactly the state shown), the
 // states of a unit nobody backs up any more deleted after a question; Cancel has the focus and sends nothing. Both widths.
 async function usbFilesSetup(browser) {
@@ -4455,6 +4562,7 @@ if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await 
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await goneShare(browser));
 if (!opt.states && (!opt.only || routes.includes('backup') || routes.includes('restore'))) results.push(await partnerCopy(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await newServerCopies(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));

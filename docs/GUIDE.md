@@ -296,6 +296,8 @@ on it, they belong in your password manager. This is the same way with example v
    first run replaces the ones of the same apps and VMs.
 7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
    With only a partner left it also names the shares that never were at the partner, and where they lay last.
+   An app or VM at a partner is only its own dataset: a second folder, a share it only uses (your media) and datasets
+   inside it aren't in that copy. The section names them too, and says so where it can't know.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
