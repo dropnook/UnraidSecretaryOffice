@@ -438,14 +438,18 @@ function rsFillSteps(array $plan, array $step, array $places, array $owner, arra
     }
     $steps[] = $step;
     if (is_array($step['root_set'] ?? null)) {
-        $steps[] = rsShareRootStep($step['to'], $step['root_set'], isset($step['names']));
+        $steps[] = $rootStep = rsShareRootStep($step['to'], $step['root_set'], isset($step['names']));
     }
     if ($all) {
         $steps[] = ['do' => 'start', 'containers' => $all, 'only_stopped' => true] + ($left ? ['also' => $left] : []);
         $plan['putback_pre'] = [['do' => 'stop', 'containers' => $all]];
         $plan['putback_post'] = [['do' => 'start', 'containers' => $all, 'only_stopped' => true]];
     }
+    if (isset($rootStep) && empty($rootStep['no_undo'])) {
+        $plan['putback_post'][] = rsShareRootBack($rootStep);
+    }
     $plan['after'][] = ['key' => 'after.files_place', 'params' => ['path' => $step['to']]];
+    rsGapAfter($plan);
     $config = fn (array $n): bool => rsFillHolds($step['sources'], (string) ($n['config'] ?? ''), $share);
     foreach (!empty($plan['moment']['ours']) || !empty($plan['moment']['kopia']) ? rsNcBack((array) ($owner['nextcloud'] ?? []), ["/mnt/user/$share"]) : [] as $n) {
         if ($config($n)) {
@@ -501,6 +505,28 @@ function rsShareRootStep(string $to, array $root, bool $undo): array
     return ['do' => 'share_root', 'path' => $to, 'root' => $root, 'then' => rsOwnerMode($root), 'within' => $to] + ($undo ? [] : ['no_undo' => true]);
 }
 
+/**
+ * ... and its way back: the very last step of «Put back», after everything is started again (`putback_post`). A way back to
+ * 2.0.0, which doesn't know this step, has then put back all the rest before it stops there (the review, R7).
+ */
+function rsShareRootBack(array $step): array
+{
+    clearstatcache(true, $step['path']);
+    $st = @stat($step['path']);
+    $was = $st ? [$st['mode'] & 07777, $st['uid'], $st['gid']] : $step['root'];
+    return ['do' => 'share_root', 'path' => $step['path'], 'root' => $was, 'then' => rsOwnerMode($was), 'within' => $step['path'], 'no_undo' => true];
+}
+
+/** ... only where the restore came to its step and changed something, back to what it found then */
+function rsShareRootPost(array $post, array $j): array
+{
+    $was = null;
+    foreach ((array) ($j['steps'] ?? []) as $s) {
+        $was = ($s['do'] ?? '') === 'share_root' && in_array($s['state'] ?? '', ['ok', 'warning'], true) && is_array($s['was'] ?? null) && $s['was'] !== $s['root'] ? $s['was'] : $was;
+    }
+    return array_values(array_filter(array_map(fn ($s) => ($s['do'] ?? '') !== 'share_root' ? $s : ($was === null ? null : ['root' => $was, 'then' => rsOwnerMode($was)] + $s), $post)));
+}
+
 /** ... done: through /mnt/user, where Unraid gives it to every disk and pool the share lies on. Not taken: said, with the command */
 function rsDoShareRoot(array &$j, array $s): array
 {
@@ -516,12 +542,11 @@ function rsDoShareRoot(array &$j, array $s): array
     rsFillRoot($dest, $root);
     clearstatcache();
     $st = @stat($dest);
-    $undo = empty($s['no_undo']) && $was !== $root ? [['do' => 'share_root', 'path' => $path, 'root' => $was, 'then' => rsOwnerMode($was), 'within' => $s['within'] ?? $path]] : [];
     if (!$st || [$st['mode'] & 07777, $st['uid'], $st['gid']] !== $root) {
-        return ['state' => 'warning', 'note' => 'share_root_failed', 'undo' => $undo,
+        return ['state' => 'warning', 'note' => 'share_root_failed', 'was' => $was,
                 'params' => ['path' => $path, 'command' => sprintf('chown %d:%d %s && chmod %04o %s', $root[1], $root[2], escapeshellarg($path), $root[0], escapeshellarg($path))]];
     }
-    return ['state' => 'ok', 'undo' => $undo];
+    return ['state' => 'ok', 'was' => $was];
 }
 
 /** Does the moment hold this folder of the share (a Nextcloud's config), in any of its parts? */

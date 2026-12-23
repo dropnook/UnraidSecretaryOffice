@@ -961,6 +961,7 @@ function netsBlock(list, title = 'net.title') {
     part.appendChild(t);
     part.appendChild(el('p', 'role', T('net.for', { names: n.containers.join(', ') })));
     if (n.unraid) part.appendChild(el('p', 'role', T('net.unraid')));
+    else if (n.taken) part.appendChild(el('p', 'role', T('net.' + n.taken, { subnet: n.subnet })));
     else {
       part.appendChild(codeBlock(n.command));
       part.appendChild(el('p', 'role', [n.subnet && !n.fixed ? T('net.subnet', { subnet: n.subnet }) : '', T('net.driver')].filter(Boolean).join(' ')));
@@ -3292,15 +3293,28 @@ function keptSection(p) {
 function notAtTicket() {
   const set = (state.server && state.server.set) || null;
   const tickets = partners().filter((p) => p.kind === 'ticket');
-  if (!set || !(set.shares || []).length || !tickets.length || tickets.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
+  // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  if (!set || (set.host && tickets.some((p) => p.of && !same(p.of, set.host)))) return null;
+  if (!(set.shares || []).length || !tickets.length || tickets.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
   const there = new Set(tickets.flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
   const own = ['UnraidSecretaryOffice', set.place];
   const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
   const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
-  const shares = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x) }));
-  const gone = new Set(shares.map((x) => x.name));
+  // a share only its apps and VMs of which lie there as units of their own isn't empty afterwards: only what else was in it is missing (R5)
+  const parts = unitsByShare([...apps().filter((a) => there.has(`app:${a.name}`)), ...vms().filter((v) => there.has(`vm:${v.name}`))]);
+  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: parts.get(x.name) || [] }));
+  const shares = away.filter((x) => !x.units.length);
+  const gone = new Set(away.map((x) => x.name));
   const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
-  return { names: andList(tickets.map((p) => p.name)), of: tickets[0].of || set.host || '?', shares, apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+  return { names: andList(tickets.map((p) => p.name)), of: tickets[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+}
+
+/** Per share the names of the apps and VMs with a folder in it — the one source for what comes back of a share only in part */
+function unitsByShare(list, test = () => true) {
+  const m = new Map();
+  list.forEach((u) => [...(u.folders || []), ...(u.shares || [])].filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
+  return m;
 }
 
 const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
@@ -3312,13 +3326,18 @@ const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, wh
 function notAtBlock(short = false) {
   const n = notAtTicket();
   if (n && short) n.shares = n.shares.filter((x) => x.where.length);
-  if (!n || !n.shares.length) return null;
+  if (!n || !(n.shares.length || (!short && n.part.length))) return null;
   const part = el('div', 'rs-not-at');
-  part.appendChild(el('p', 'callout warn', T('move.t_not_there', { n: n.shares.length, name: n.names })));
-  const ul = el('ul', 'kback-list');
-  n.shares.forEach((x) => ul.appendChild(el('li', '', layText(x, n.of))));
-  part.appendChild(ul);
+  const rows = (items) => { const ul = el('ul', 'kback-list'); items.forEach((x) => ul.appendChild(el('li', '', x))); part.appendChild(ul); };
+  if (n.shares.length) {
+    part.appendChild(el('p', 'callout warn', T('move.t_not_there', { n: n.shares.length, name: n.names })));
+    rows(n.shares.map((x) => layText(x, n.of)));
+  }
   if (short) return part;
+  if (n.part.length) {
+    part.appendChild(el('p', 'role', T('move.t_part', { name: n.names })));
+    rows(n.part.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
+  }
   const miss = [...n.apps, ...n.vms];
   if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
   part.appendChild(el('p', 'role', T('move.t_lay_set')));
@@ -3427,18 +3446,16 @@ function moveFacts() {
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
   const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
-  const units = new Map();
   const kopiaShares = new Set();
-  const usbUnits = new Map();                              // … and what comes back only from a USB disk
-  const note = (share, name, map = units) => { if (share && !places.includes(share)) map.set(share, [...new Set([...(map.get(share) || []), name])]); };
-  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => folderKept(f)).forEach((f) => { note(f.share, a.name); if (byKopia(f)) kopiaShares.add(f.share); }));
-  vms().filter(vmKept).forEach((v) => (v.folders || []).forEach((f) => { note(f.share, v.name); if (byKopia(f)) kopiaShares.add(f.share); }));
+  const keeps = (f) => { if (byKopia(f)) kopiaShares.add(f.share); return true; };
+  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true }));
+  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.vm || folderKept(f) || (!useHere && ticket.has(`app:${u.name}`))) && !places.includes(f.share) && keeps(f));
   const out = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
   const lost = out.filter((n) => !shareUsb(byName.get(n)));
   const vmUsb = (v) => !vmKept(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
   const appUsb = (a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => !folderKept(f) && folderUsb(f));
-  apps().forEach((a) => appUsb(a).forEach((f) => note(f.share, a.name, usbUnits)));
-  vms().filter(vmUsb).forEach((v) => v.folders.forEach((f) => note(f.share, v.name, usbUnits)));
+  // … and what comes back only from a USB disk
+  const usbUnits = unitsByShare([...apps().map((a) => ({ name: a.name, folders: appUsb(a) })), ...vms().filter(vmUsb).map((v) => ({ name: v.name, folders: v.folders }))], (f) => !places.includes(f.share));
   const inShare = (n) => [...new Set([...(units.get(n) || []), ...(usbUnits.get(n) || [])])];
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
@@ -3587,7 +3604,7 @@ function moveNets(isBack) {
   const own = all.filter((n) => !n.unraid);
   if (!own.length) return null;
   const box = el('div', 'role', T('move.s5_nets', { n: own.length }));
-  own.forEach((n) => box.appendChild(codeBlock(n.command)));
+  own.forEach((n) => box.appendChild(n.taken ? el('div', '', `${n.name}: ${T('net.' + n.taken, { subnet: n.subnet })}`) : codeBlock(n.command)));
   return box;
 }
 

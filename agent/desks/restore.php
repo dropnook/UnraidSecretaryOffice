@@ -748,9 +748,10 @@ function rsLocateIn(array $sp, array &$ctx, bool $snaps): array
                         continue;
                     }
                     $ask = $inside !== '' && rsHeldEmpty("$ds@{$s['name']}|$in", $top, $in, $ask || isset($ctx['vm_dirs'][$path]));
-                    $why = $ask ? rsGapWhy($ctx, $path, ['ds' => $ds, 'name' => (string) $s['name'], 'inside' => $inside], (int) $s['time']) : null;
+                    $why = $ask ? rsGapWhy($ctx, $path, ['ds' => $ds, 'name' => (string) $s['name'], 'inside' => $inside],
+                        rsGapRun($ctx, ['snap' => "$ds@{$s['name']}", 'name' => $s['name'], 'path' => $in, 'top' => $top])) : null;
                     if ($why !== null) {
-                        $p['gaps'][] = $why;
+                        $p['gaps'][rsMomentKey(['name' => $s['name'], 'ours' => backupIsEngineSnap($s['name'], $ctx['prefixes'])])] = $why;
                         continue;
                     }
                     $p['snaps'][] = ['id' => "$ds@{$s['name']}", 'name' => $s['name'], 'time' => $s['time'],
@@ -807,6 +808,16 @@ function rsLocateIn(array $sp, array &$ctx, bool $snaps): array
             $ctx['zfs_kept'][$base]['held'][$live] = [count($p['snaps']), $p['snaps'] ? max(array_column($p['snaps'], 'time')) : null];
         }
         $places[] = $p;
+    }
+    // a VM's empty folder on one pool or disk while the same moment has its disk on another: nothing is missing (the review, R11)
+    foreach ($places as $i => $p) {
+        foreach (array_keys($p['gaps'], 'vm', true) as $key) {
+            foreach ($places as $o) {
+                if (in_array((string) $key, array_map('rsMomentKey', $o['snaps']), true)) {
+                    unset($places[$i]['gaps'][$key]);
+                }
+            }
+        }
     }
     return $places;
 }
@@ -1067,7 +1078,7 @@ function rsMomentHolds(array &$moments, bool $whole, ?callable $gap = null): voi
                 continue;
             }
             clearstatcache(true, $real);
-            if ($whole ? rsDirHasEntries($real, $gap ? fn (string $n, string $at): bool => $gap($n, $at, $part) : null) : rsThere($real)) {
+            if ($whole ? rsDirHasEntries($real, $gap ? fn (string $n, string $at): bool => (bool) $gap($n, $at, $part) : null) : rsThere($real)) {
                 if (!$whole && rsEmptyPlace($real)) {
                     if ($gap && $gap('', $real, $part)) {
                         $mo['gap'] = true;
@@ -1113,9 +1124,9 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = [], ?c
                 $left[rsNameShown($n)] = true;
                 continue;
             }
-            $isDs = $gap !== null && $gap($n, "$real/$n", $part);
+            $isDs = $gap !== null ? $gap($n, "$real/$n", $part) : null;
             if ($isDs) {
-                $ds[$n] = true;
+                $ds[$n][(string) $base] = $isDs;
             }
             if ($isDs || rsSubvolGap("$real/$n")) {
                 $gaps[$n][] = (string) $base;
@@ -1149,7 +1160,9 @@ function rsMomentEntries(array $moment, array $roots = [], array $guard = [], ?c
     sort($left, SORT_STRING);
     $office = array_filter($office, 'is_string');
     ksort($office, SORT_STRING);
-    $part = array_intersect_key($gaps, $names);
+    // (a VM's empty folder here, its disk in the other part: nothing of it is missing — the review, R11)
+    $part = array_filter(array_map(fn ($n, $bases) => array_values(array_filter($bases, fn ($b) => ($ds[$n][$b] ?? null) !== 'vm')), array_combine(array_keys($gaps), array_keys($gaps)), $gaps));
+    $part = array_intersect_key($part, $names);
     ksort($part, SORT_STRING);
     $gaps = array_map('strval', array_keys(array_diff_key($gaps, $names)));
     sort($gaps, SORT_STRING);
@@ -1744,6 +1757,7 @@ function rsAppPackage(array $m, string $folder, string $path): array
             $containers[$k]['again'] = rsaFacts($raw[$k]);
         }
     }
+    $containers = is_array($m['compose'] ?? null) ? rsaOwnNets($containers, $path, array_column($files, 'path')) : $containers;
     $byPath = [];
     foreach ($files as $f) {
         $byPath[$f['path']] = $f;
@@ -2008,7 +2022,7 @@ function rsFolder(string $path, array $containers, array &$ctx): array
         'asleep'     => (bool) array_filter($places, fn ($p) => $p['asleep']),
         'places'     => array_map(fn ($p) => array_diff_key($p, ['snaps' => 0, 'gaps' => 0]) + ['count' => count($p['snaps']), 'latest' => $p['snaps'][0] ?? null], $places),
         'snaps'      => count($snaps),
-        'gaps'       => count($gaps = array_merge(...array_column($places, 'gaps') ?: [[]])),      // snapshots where it is only an empty place (rsGapWhy())
+        'gaps'       => count($gaps = array_merge(...array_map('array_values', array_column($places, 'gaps')) ?: [[]])),      // snapshots where it is only an empty place (rsGapWhy())
         'gaps_why'   => $gaps ? (in_array('dataset', $gaps, true) ? 'dataset' : 'vm') : null,
         'newest'     => $snaps ? max(array_column($snaps, 'time')) : null,
         'oldest'     => $snaps ? min(array_column($snaps, 'time')) : null,
@@ -3755,9 +3769,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     $moments = rsMoments($places, array_merge(rsKopiaRestored($path, $ctx), rspRestored($path), rsFilesStates($path, $owner, $ctx)));
     $gapEntry = $whole ? rsGapEntry($ctx, $share, $places) : null;
     // (its own ZFS snapshots: rsLocate() left those out already)
-    $gap = $gapEntry ?? fn (string $n, string $at, array $part): bool => rsGapWhy($ctx, $path, null, rsGapTime($part)) !== null;
+    $gap = $gapEntry ?? function (string $n, string $at, array $part) use (&$ctx, $path): ?string { return rsGapWhy($ctx, $path, null, rsGapRun($ctx, $part)); };
     rsMomentHolds($moments, $whole, $gap);
-    if (!$whole && ($gaps = array_merge(...array_column($places, 'gaps')))) {
+    if (!$whole && ($gaps = array_merge(...array_map('array_values', array_column($places, 'gaps'))))) {
         $plan['notes'][] = ['key' => in_array('dataset', $gaps, true) ? 'note.files_gap_snaps' : 'note.files_gap_snaps_vm', 'warn' => true, 'params' => ['n' => count($gaps), 'path' => $path]];
     }
     $plan['options'] = [
@@ -3779,12 +3793,13 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
 
     // the moment: the one asked for, else the newest that holds something of it — never one whose parts hold nothing, and one
-    // where the folder is there but empty only when no other holds anything (F18)
+    // where the folder is there but empty only when no other he looked into holds anything (F18). One nobody looked into (older
+    // than those) comes last: never chosen unasked before the newest one looked at (the review, R8)
     $moment = null;
     foreach ($momentId !== '' ? $moments : [] as $m) {
         $moment ??= $m['id'] === $momentId ? $m : null;
     }
-    foreach ($momentId === '' ? ['full', 'unknown', 'empty'] : [] as $pass) {
+    foreach ($momentId === '' ? ['full', 'empty', 'unknown'] : [] as $pass) {
         foreach ($moments as $m) {
             $is = $m['holds'] === null ? 'unknown' : ($m['holds'] === [] ? 'nothing' : (!empty($m['empty']) ? 'empty' : 'full'));
             $moment ??= $is === $pass ? $m : null;
@@ -3831,8 +3846,11 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     }
     if (!empty($moment['empty'])) {
         $other = array_values(array_filter($moments, fn ($m) => $m['id'] !== $moment['id'] && $m['holds'] && empty($m['empty'])))[0] ?? null;
+        // «none holds more» only of those he looked into; the others are there to be picked
+        $looked = count(array_filter($moments, fn ($m) => $m['holds'] !== null || $m['id'] === $moment['id']));
         $plan['notes'][] = $other !== null ? ['key' => 'note.files_empty_state', 'warn' => true, 'params' => ['path' => $path, 'when' => $other['time']]]
-            : ['key' => 'note.files_empty_only', 'warn' => true, 'params' => ['path' => $path]];
+            : ($looked < count($moments) ? ['key' => 'note.files_empty_looked', 'warn' => true, 'params' => ['path' => $path, 'n' => $looked]]
+                : ['key' => 'note.files_empty_only', 'warn' => true, 'params' => ['path' => $path]]);
     }
     $plan['moment'] = ['id' => $moment['id'], 'name' => $moment['name'], 'time' => $moment['time'], 'ours' => $moment['ours'], 'kopia' => $moment['kopia'],
                        'aside' => $moment['aside'] ?? null, 'partner' => $moment['partner'] ?? null, 'usb' => $moment['usb'] ?? null, 'parts' => []];
@@ -3869,6 +3887,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
                 }
             }
         }
+        rsGapHintNote($plan, $moment, $share, $names, $places, $ctx);
         if ($many) {
             return rsPlanFill($plan, $moment, $places, $e, $owner, $ctx);
         }
@@ -3878,6 +3897,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     } else {
         $names = [$rel];
         $fill = false;
+        if (!empty($moment['empty'])) {
+            rsGapHintNote($plan, $moment, $share, $names, $places, $ctx, false);
+        }
     }
     $sizes = rsSizes();
     $infos = [];
@@ -4005,7 +4027,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             $userItems = true;
         }
         $src = array_column($it['sources'], 'path');
-        $copies[] = ['do' => 'copy', 'from' => implode(' + ', $src), 'sources' => $src, 'to' => $to, 'dataset' => $rds] + ($it['kind'] === 'file' ? ['file' => true] : ($it['empty'] !== null ? ['holds' => !$it['empty']] : [])) + $within;
+        $copies[] = ['do' => 'copy', 'from' => implode(' + ', $src), 'sources' => $src, 'to' => $to, 'dataset' => $rds] + ($it['kind'] === 'file' ? ['file' => true] : ($it['empty'] === null || ($whole && $it['empty']) ? [] : ['holds' => !$it['empty']])) + $within;      // (an ordinary empty folder of a whole share is no warning: R6)
         $restored[] = $to;
         $targets[] = $T;
         array_push($paths, ...$src);
@@ -4154,13 +4176,16 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         if ($whole) {
             $root = rsShareRoot($plan, $moment, "$user/$share", $now['state'] === 'empty' ? 'note.share_root' : 'note.share_root_differs');
             if ($root !== null && $now['state'] === 'empty') {
-                $steps[] = rsShareRootStep("$user/$share", $root, true);
+                $steps[] = $rootStep = rsShareRootStep("$user/$share", $root, true);
             }
         }
         if ($users) {
             $steps[] = ['do' => 'start', 'containers' => $users, 'only_stopped' => true];
             $plan['putback_pre'] = [['do' => 'stop', 'containers' => $users]];
             $plan['putback_post'] = [['do' => 'start', 'containers' => $users, 'only_stopped' => true]];
+        }
+        if (isset($rootStep)) {
+            $plan['putback_post'][] = rsShareRootBack($rootStep);
         }
         // a Nextcloud's config folder from the engine's snapshot (or what Kopia or a partner kept of one): the engine
         // switched the maintenance mode on before the snapshots, so config.php comes back with it on — switched off
@@ -4192,6 +4217,9 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         rsfUnitsNote($plan, $moment['usb'], count($chosen) === count($names) && $whole ? [$share] : array_map(fn ($n) => "$share/$n", $chosen), $user, $away);
     }
     $plan['steps'] = $steps;
+    if ($whole && $items === null) {
+        rsGapAfter($plan);
+    }
     return $plan;
 }
 
@@ -4400,10 +4428,19 @@ function rsKopiaCand(array $r, string $share, string $rel): array
  */
 function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
 {
+    $old = array_column(array_filter((array) (($GLOBALS['rs']['state'] ?? null)['restores'] ?? []), 'is_array'), null, 'id');
     foreach ($rows as &$r) {
         $source = (string) ($r['target']['source'] ?? '');
         if ($r['kind'] !== 'kopia' || is_array($r['putback'] ?? null) || !in_array($r['result'], ['ok', 'warnings'], true) || ($r['target']['path'] ?? '') !== ''
             || !preg_match('#^\.(app|vm)s/([^/]+)$#D', $source, $m)) {
+            continue;
+        }
+        // his look never wakes a disk: with one of the restore folder's share asleep, what he saw last, else nothing (the review, R10)
+        $at = rsSharePath((string) (rsJournal($r['id'])['steps'][0]['host'] ?? ''), $ctx);
+        if ($at && array_filter($at[2] !== null ? [$at[2]] : rsShareBases($at[0], $ctx), fn ($b) => baseAsleep((string) $b, $ctx['asleep'] ?? []))) {
+            if (is_array($old[$r['id']]['holds'] ?? null)) {
+                [$r['holds'], $r['lacks']] = [$old[$r['id']]['holds'], (array) ($old[$r['id']]['lacks'] ?? [])];
+            }
             continue;
         }
         $r['holds'] = $r['lacks'] = [];
@@ -4942,7 +4979,7 @@ function rsPlanPutback(array $r, string $stamp): array
     $also = rsLeftStopped($j);
     $withAlso = fn (array $s): array => $s['do'] === 'start' && !empty($s['only_stopped']) ? $s + ['also' => $also] : $s;
     $pre = $fill((array) ($orig['putback_pre'] ?? []));
-    $post = $fill((array) ($orig['putback_post'] ?? []));
+    $post = rsShareRootPost($fill((array) ($orig['putback_post'] ?? [])), $j);
     if (($j['kind'] ?? '') === 'db') {
         [$pre, $post] = rsPutbackDbSteps($pre, $post, (string) ($orig['target']['container'] ?? ''), $also);
     }

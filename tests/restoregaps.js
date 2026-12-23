@@ -139,6 +139,8 @@ out.t201 = {
   silent: steps({ known: false, keep: true, list: [net({ here: null })] }, tplApp),
   hand: steps({ known: true, keep: true, list: [] }, appOf({ containers: [ct('zz', { again })] })),
   back: (r.setState({ ...base, networks: { known: true, keep: true, list: [net(), net({ name: 'b', here: true })] } }), only(r.moveNets(true), /^docker |^b$/)),
+  lan: steps({ known: true, keep: true, list: [net({ taken: 'lan', fixed: true, command: null })] }, tplApp),
+  oldLan: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true, taken: 'lan', command: null })] } }), only(r.moveNets(false), /./)),
   old: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true }), net({ name: 'br0', unraid: true, here: true, command: null })] } }), only(r.moveNets(false), /./)),
 };
 
@@ -147,7 +149,7 @@ const set44 = { host: 'Tower', place: 'UnraidSecretaryOffice', kopia: true, targ
   shares: [{ name: 'UnraidSecretaryOffice', mode: 'kopia', partner: true }, { name: 'appdata', mode: 'kopia', partner: true }, { name: 'photos', mode: 'kopia', partner: false }, { name: 'scratch', mode: 'off', partner: false }] };
 const tk = (o = {}) => ({ ...ticket, reachable: true, units: [{ unit: 'place', known: true, snaps: [{ name: 's', creation: 5 }] }, { unit: 'share:appdata', known: true, snaps: [{ name: 's', creation: 5 }] }], ...o });
 const album = appOf({ id: 'Album', name: 'Album', folders: [{ share: 'appdata', path: '/mnt/user/appdata/album' }], shares: [{ share: 'photos', path: '/mnt/user/photos' }] });
-const move = (p) => { const b = mk('div'); r.ticketBlock(b, p); return only(b, /^move\.t_(unknown|not|lay)|^move\.s7_part_row|^pt\.look$/); };
+const move = (p) => { const b = mk('div'); r.ticketBlock(b, p); return only(b, /^move\.t_(unknown|not|lay|part)|^move\.s7_part_row|^pt\.look$/); };
 r.setState({ ...base, server: { set: set44 }, partners: [tk()], apps: [album] });
 out.t44 = { list: r.notAtTicket(), page: move(tk()) };
 r.setState({ ...base, server: { set: set44 }, partners: [tk({ looked: null })], apps: [album] });
@@ -156,6 +158,16 @@ r.setState({ ...base, partners: [tk()] });
 out.t44.early = [r.notAtTicket(), move(tk())];
 r.setState({ ...base, server: { set: set44 }, partners: [] });
 out.t44.none = r.notAtTicket();
+// the review of 2.0.1: a VM and an app sent as units of their own come back into their share (R5) - one rule with step 7's list
+const setR5 = { ...set44, kopia: false, targets: [], shares: [...set44.shares.map((x) => ({ ...x, mode: 'snapshot' })), { name: 'domains', mode: 'snapshot', partner: false }, { name: 'photos2', mode: 'snapshot', partner: false }] };
+const unit = (u) => ({ unit: u, known: true, snaps: [{ name: 's', creation: 5 }] });
+const tkR5 = tk({ units: [unit('place'), unit('share:appdata'), unit('vm:Win'), unit('app:Album2')] });
+r.setState({ ...base, shares: [], shares_back: [], server: { set: setR5 }, partners: [tkR5], apps: [appOf({ id: 'Album2', name: 'Album2', folders: [{ share: 'photos2', path: '/mnt/user/photos2/a' }] })], vms: [{ id: 'Win', name: 'Win', folders: [{ share: 'domains', path: '/mnt/user/domains/Win' }] }] });
+const r5 = r.notAtTicket(), f5 = r.moveFacts();
+out.t44.units = [r5.shares.map((x) => x.name), r5.part.map((x) => [x.name, x.units]), f5.lostShares, f5.partShares.map((x) => [x.name, x.units]), move(tkR5)];
+// … after this server's own first backup the settings in the place are its own (R9)
+r.setState({ ...base, server: { set: { ...set44, host: 'NewBox' } }, partners: [tk()], apps: [album] });
+out.t44.ownset = r.notAtTicket();
 
 // 2.0.1, F37: what an app keeps itself, by the old server's word, while its folder isn't back yet
 const ownApp = (exists) => appOf({ folders: [{ path: '/mnt/user/appdata/zz', exists }], own_backups: [{ kind: 'immich', path: '/mnt/user/appdata/zz/backups', files: 14, newest: 5 }] });

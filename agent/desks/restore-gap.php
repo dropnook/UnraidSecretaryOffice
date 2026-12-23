@@ -12,12 +12,13 @@ declare(strict_types=1);
  *   vm       its package says a disk of the VM lies in it, and no disk is there
  *   dataset  the pool's own history (`zpool history -i`: created, renamed, destroyed, each with its transaction group) says a
  *            dataset stood there when the snapshot was taken - or the datasets the last backup run listed say so
- *            (<backup place>/server/zfs-list.txt), for a snapshot no newer than that list
+ *            (<backup place>/server/zfs-list.txt), for the state of that very run: it writes the list, then takes its snapshots
  * An empty folder without such a fact stays restorable; another state that holds something is chosen before it, and he says
- * that it is empty.
+ * that it is empty. For a state of another run the list proves nothing, but it is a hint: said as one (rsGapHint()).
  */
 
-const RS_HISTORY_WAIT = 20.0;       // s: a pool's history is read no longer (then nothing is claimed)
+const RS_HISTORY_WAIT = 5.0;        // s: a pool's history is read no longer (then nothing is claimed): the agent waits meanwhile
+const RS_HISTORY_AGAIN = 3600;      // s: … and one that couldn't be read in that time isn't tried again before
 
 /** A folder with nothing at all in it (no link, readable) */
 function rsEmptyPlace(string $real): bool
@@ -156,7 +157,7 @@ function rsHistory(string $pool): ?array
 {
     $kept = &$GLOBALS['rs']['history'][$pool];
     $now = hrtime(true) / 1e9;
-    if (!is_array($kept) || $now - $kept['at'] > 60) {
+    if (!is_array($kept) || $now - $kept['at'] > ($kept['says'] === null ? RS_HISTORY_AGAIN : 60)) {
         $lines = isset($GLOBALS['rs']['history_lines']) ? ($GLOBALS['rs']['history_lines'])($pool) : rsHistoryLines($pool);       // tests: their own
         $read = rsHistoryRead($lines);
         $kept = ['at' => $now, 'says' => $lines instanceof Generator && $lines->getReturn() === false ? null : $read];
@@ -183,34 +184,77 @@ function rsWasDataset(string $ds, string $snap, string $name): ?bool
     return false;
 }
 
-/** The folders that were datasets of their own at the last backup run, by its own list: «<share>/<folder>» => that list's time */
+/**
+ * The folders that were datasets of their own at the last backup run, by its own list (server/zfs-list.txt) — and which run that
+ * was: server/run.json names it, so do the snapshots it takes right after. Never compared by the clock: the list is always a
+ * little older than the snapshots of its own run (the review of 2.0.1, R1). No run named: `run` '' — then it proves nothing.
+ *
+ * @return array{run: string, time: int, prefix: string, ds: array<string, true>}  ds: «<share>/<folder>»
+ */
 function rsListedDatasets(array &$ctx): array
 {
     if (isset($ctx['listed_ds'])) {
         return $ctx['listed_ds'];
     }
-    $out = [];
-    $file = is_string($ctx['old_shares'] ?? null) ? dirname($ctx['old_shares']) . '/zfs-list.txt' : '';
-    if ($file !== '' && is_file($file) && !is_link($file)) {
-        $time = (int) @filemtime($file);
+    $out = ['run' => '', 'time' => 0, 'prefix' => '', 'ds' => []];
+    $dir = is_string($ctx['old_shares'] ?? null) ? dirname($ctx['old_shares']) : '';
+    $file = "$dir/zfs-list.txt";
+    if ($dir !== '' && is_file($file) && !is_link($file)) {
         foreach (explode("\n", (string) @file_get_contents($file, false, null, 0, 1 << 22)) as $l) {
             if (preg_match('#^\S.*\s/mnt/[A-Za-z][\w.-]*/([^/]+/[^/]+)$#D', rtrim($l), $m)) {
-                $out[$m[1]] = $time;
+                $out['ds'][$m[1]] = true;
             }
         }
+        $j = is_link("$dir/run.json") ? [] : (readJson("$dir/run.json") ?? []);
+        $own = array_values(array_filter((array) ($j['files'] ?? []), fn ($f) => is_array($f) && ($f['path'] ?? null) === 'zfs-list.txt'))[0]['run'] ?? null;
+        $run = rsStr($own ?? $j['run'] ?? '');
+        $out['run'] = rsRunTime($run) !== null ? $run : '';
+        $out['time'] = (int) (rsRunTime($run) ?? 0);
+        $out['prefix'] = is_link("$dir/settings.ini") || !is_file("$dir/settings.ini") ? '' : rsStr(backupReadSettings("$dir/settings.ini")['snap_prefix'] ?? '');
     }
     return $ctx['listed_ds'] = $out;
 }
 
 /**
- * Why a folder found empty in a state isn't what was there (`vm`, `dataset`), null: no fact says so. $path: /mnt/user/<share>/…;
- * $snap: the ZFS snapshot it was found in ({ds, name, inside: its path in it}), null for a copy from elsewhere; $time: the state's.
+ * The run a moment's part is the state of, as its snapshot's name says it: '' — none (a snapshot of nobody's run), or a copy the
+ * list says nothing about: a partner sends a share without the datasets inside it, Kopia and a USB disk take them along (what is
+ * empty there was empty), and a unit's own top is no place in another.
  */
-function rsGapWhy(array &$ctx, string $path, ?array $snap, int $time): ?string
+function rsGapRun(array &$ctx, array $part): string
+{
+    $id = (string) ($part['snap'] ?? '');
+    $name = (string) ($part['name'] ?? '');
+    if (rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/') || !preg_match('/(\d{8}-\d{4})$/D', $name, $m)) {
+        return '';
+    }
+    return str_starts_with($id, 'partner:') || (str_contains($id, '@') && backupIsEngineSnap($name, array_merge($ctx['prefixes'] ?? [], [rsListedDatasets($ctx)['prefix']]))) ? $m[1] : '';
+}
+
+/**
+ * No proof, but a word before an empty folder comes back: it was a dataset of its own at the last backup run (that one's time,
+ * else 0), and this state of a share — a ZFS snapshot or a partner's copy — is of another run. Never of one that is a dataset now.
+ */
+function rsGapHint(array &$ctx, string $path, array $part, array $lives = []): int
+{
+    $id = (string) ($part['snap'] ?? '');
+    $l = rsListedDatasets($ctx);
+    if (!isset($l['ds'][(string) preg_replace('#^/mnt/user/#', '', $path)]) || (!str_starts_with($id, 'partner:') && !str_contains($id, '@'))
+        || rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/')) {
+        return 0;
+    }
+    return array_filter($lives, fn ($at) => isset($ctx['zfs'][$at])) ? 0 : $l['time'];
+}
+
+/**
+ * Why a folder found empty in a state isn't what was there (`vm`, `dataset`), null: no fact says so. $path: /mnt/user/<share>/…;
+ * $snap: the ZFS snapshot it was found in ({ds, name, inside: its path in it}), null for a copy from elsewhere; $run: the run
+ * whose state it is (rsGapRun()), '' for none.
+ */
+function rsGapWhy(array &$ctx, string $path, ?array $snap, string $run): ?string
 {
     $vm = isset($ctx['vm_dirs'][$path]) ? 'vm' : null;
     $rel = (string) preg_replace('#^/mnt/user/#', '', $path);
-    if ($time > 0 && $time <= (rsListedDatasets($ctx)[$rel] ?? 0)) {
+    if ($run !== '' && $run === ($listed = rsListedDatasets($ctx))['run'] && isset($listed['ds'][$rel])) {
         return 'dataset';
     }
     if ($snap === null || !preg_match('#^/([^/]+)$#D', $snap['inside'], $m)) {
@@ -230,16 +274,6 @@ function rsGapWhy(array &$ctx, string $path, ?array $snap, int $time): ?string
     return $holds['holds'][$key] ? 'dataset' : $vm;
 }
 
-/**
- * The time a moment's part is measured by against the last run's list of datasets — 0, never: a partner sends a share without the
- * datasets inside it, Kopia and a USB disk take them along (what is empty there was empty), and a unit's own top is no place in another
- */
-function rsGapTime(array $part): int
-{
-    $own = rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/');
-    return !$own && preg_match('/^partner:|@/', (string) ($part['snap'] ?? '')) ? (int) ($part['time'] ?? 0) : 0;
-}
-
 /** The folders holding VM disks, by the packages: an empty one is never the state of a VM ($vms: his state's, or a scan's own) */
 function rsVmDirs(array $vms): array
 {
@@ -257,23 +291,81 @@ function rsVmDirs(array $vms): array
  * For a whole share: is the entry $n, found empty in a part of a moment, only the place of what isn't in it? Never one that is a
  * dataset now (that one is looked for in its own snapshots: rsItemPlaces()). As rsMomentEntries() and rsMomentHolds() ask it.
  *
- * @return callable(string, string, array): bool  the name, where it is read, the moment's part
+ * @return callable(string, string, array): ?string  the name, where it is read, the moment's part; why (rsGapWhy()), null: it is not
  */
 function rsGapEntry(array &$ctx, string $share, array $places): callable
 {
-    return function (string $n, string $real, array $part) use (&$ctx, $share, $places): bool {
+    return function (string $n, string $real, array $part) use (&$ctx, $share, $places): ?string {
         if (!rsEmptyPlace($real)) {
-            return false;
+            return null;
         }
         foreach ($places as $p) {
             if (isset($ctx['zfs']["{$p['live']}/$n"])) {
-                return false;
+                return null;
             }
         }
         $id = explode('@', (string) ($part['snap'] ?? ''), 2);
         $top = (string) ($part['top'] ?? '');
         $snap = count($id) === 2 && $top !== '' && under((string) $part['path'], $top)
             ? ['ds' => $id[0], 'name' => $id[1], 'inside' => substr((string) $part['path'], strlen($top)) . "/$n"] : null;
-        return rsGapWhy($ctx, "/mnt/user/$share/$n", $snap, rsGapTime(['path' => "{$part['path']}/$n"] + $part)) !== null;
+        return rsGapWhy($ctx, "/mnt/user/$share/$n", $snap, rsGapRun($ctx, ['path' => "{$part['path']}/$n"] + $part));
     };
+}
+
+/**
+ * Folders that come back empty and were datasets of their own at another run's list: named with that run's day (rsGapHint()).
+ * $names: a whole share's entries, or ($whole false) the one folder the moment's parts are.
+ */
+function rsGapHintNote(array &$plan, array $moment, string $share, array $names, array $places, array &$ctx, bool $whole = true): void
+{
+    $list = [];
+    $when = 0;
+    foreach (array_filter($names, fn ($n) => isset(rsListedDatasets($ctx)['ds']["$share/$n"])) as $n) {
+        $sub = $whole ? "/$n" : '';
+        $at = 0;
+        foreach ($moment['parts'] as $part) {
+            $real = rsSnapReal($part['path'] . $sub);
+            if ($real === null || !file_exists($real)) {
+                continue;
+            }
+            if (!rsEmptyPlace($real)) {
+                $at = 0;
+                break;
+            }
+            $at = max($at, rsGapHint($ctx, "/mnt/user/$share/$n", ['path' => $part['path'] . $sub] + $part, array_map(fn ($p) => $p['live'] . $sub, $places)));
+        }
+        rsSnapReadRelease();
+        if ($at) {
+            $list[] = $n;
+            $when = $at;
+        }
+    }
+    if ($list) {
+        $plan['notes'][] = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $list), 'when' => $when]];
+    }
+}
+
+/** What a whole share didn't bring is said in the result too, in the same words as before the start */
+function rsGapAfter(array &$plan): void
+{
+    foreach ($plan['notes'] as $n) {
+        if (in_array($n['key'], ['note.files_ds_gaps', 'note.files_ds_gaps_part', 'note.files_empty_listed', 'note.swap_ds_gaps'], true)) {
+            $plan['after'][] = ['key' => $n['key'], 'params' => $n['params']];
+        }
+    }
+}
+
+/**
+ * «Swap it in…» makes the partner's copy of a share the share itself: the folders in it that are only the place of what isn't in
+ * it are named (the review, R2) - as copying does, only that they come along as empty folders. $dir: the copy, readable.
+ */
+function rsGapSwapNotes(array &$plan, string $dir, string $share, string $snap, array &$ctx): void
+{
+    $part = ['path' => $dir, 'snap' => 'partner:', 'name' => $snap, 'time' => 0, 'top' => $dir];
+    $moment = ['parts' => ['kopia' => $part]];
+    $e = rsMomentEntries($moment, [], [], rsGapEntry($ctx, $share, []));
+    if ($e['ds']) {
+        $plan['notes'][] = ['key' => 'note.swap_ds_gaps', 'warn' => true, 'params' => ['names' => implode(', ', $e['ds'])]];
+    }
+    rsGapHintNote($plan, $moment, $share, array_map('strval', array_keys($e['names'])), [], $ctx);
 }

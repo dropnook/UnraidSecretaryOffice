@@ -3521,6 +3521,20 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     if (!$fresh && (rspDsExists($da) || file_exists($asideP))) {
         $plan['blockers'][] = ['key' => 'restore_exists', 'params' => ['path' => $asideP]];
     }
+    // folders that were datasets of their own on the partner's sender aren't in the copy (2.0.1, R2): read where it is mounted, else a
+    // moment's look at its snapshot
+    $state = (array) (($GLOBALS['rs']['state'] ?? null) ?: (readJson(deskFile('restore')) ?? []));
+    $ctx['old_shares'] = $state['server']['shares'] ?? null;
+    $ctx['vm_dirs'] = rsVmDirs((array) ($state['vms'] ?? []));
+    $look = function (string $dir) use (&$plan, $share, $snap, &$ctx): array { rsGapSwapNotes($plan, $dir, $share, $snap, $ctx); return []; };
+    if ($mount !== '' && in_array($mount, rspMounts()[$dn] ?? [], true)) {
+        $look($mount);
+    } else {
+        rspPeekMounted("$dn@$snap", $seen, $look);
+        if (!$seen) {
+            $plan['notes'][] = ['key' => 'note.swap_unread', 'warn' => true, 'params' => ['partner' => $partner]];
+        }
+    }
     // the share's other parts (another pool, the array) stay as they are: the pull is this pool's dataset alone
     $others = [];
     foreach (rsLocate("/mnt/user/$share", $ctx) as $p) {
@@ -3581,6 +3595,7 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     array_unshift($plan['notes'], ['key' => $fresh ? 'note.swap_fresh' : 'note.swap', 'params' => ['share' => $share, 'pool' => $pool, 'partner' => $partner, 'when' => $pull['time'] ?? null]]);   // what happens first
     $plan['after'][] = $fresh ? ['key' => 'after.swap_fresh_done', 'params' => ['share' => $share, 'pool' => $pool]]
         : ['key' => 'after.swap_done', 'params' => ['share' => $share, 'aside' => $asideP, 'dataset' => $da]];
+    rsGapAfter($plan);
     $plan['stops'] = $users;
     $plan['downtime'] = $users ? 20 : 0;
     return $plan;

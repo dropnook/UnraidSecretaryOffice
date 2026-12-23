@@ -55,6 +55,20 @@ function testRestoreGapHistory(): void
     $GLOBALS['rs']['zpool_bin'] = '/bin/false';
     $txg = 200;
     same('restore gap history: a history that can\'t be read proves nothing', null, rsWasDataset('hazel/domains', 's', 'vmone'));
+    // … and isn't tried again at every look (R12)
+    $tmp = hardeningTmp('rshistory');
+    file_put_contents("$tmp/zpool", "#!/bin/bash\necho x >> " . escapeshellarg("$tmp/asked") . "\nexit 1\n");
+    chmod("$tmp/zpool", 0755);
+    $GLOBALS['rs']['zpool_bin'] = "$tmp/zpool";
+    unset($GLOBALS['rs']['history']);
+    $asked = function (int $ago) use ($tmp): int {
+        if ($ago) {
+            $GLOBALS['rs']['history']['hazel']['at'] -= $ago;
+        }
+        rsWasDataset('hazel/domains', 's', 'vmone');
+        return count(file("$tmp/asked"));
+    };
+    same('restore gap history: … «can\'t say» holds much longer than a minute; the agent never waits more than 5 s for it', [1, 1, 2, true], [$asked(0), $asked(120), $asked(RS_HISTORY_AGAIN), RS_HISTORY_WAIT <= 5]);
     $GLOBALS['rs'] = $saved;
 }
 
@@ -127,10 +141,25 @@ function testRestoreGapFolder(): void
     $memo = ['holds' => [], 'dirty' => false];
     @mkdir("$tmp/place/server/shares", 0755, true);
     file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/app 17G 96K /mnt/old/zzdom/app\nold/zzdom 17G 96K /mnt/old/zzdom\nold/x 1G 1G none\n");
-    touch("$tmp/place/server/zfs-list.txt", (int) strtotime('2026-12-01 11:05'));
-    $c = $ctx;
-    $f = rsFolder('/mnt/user/zzdom/app', [], $c);
-    same('restore gap: the last run\'s own list of datasets says it too, only for snapshots no newer than that list', [1, 1], [$f['snaps'], $f['gaps']]);
+    // the engine's own order: the list a minute before the snapshots of its run (its run.json names that run)
+    touch("$tmp/place/server/zfs-list.txt", (int) strtotime('2026-12-02 10:59'));
+    $run = fn (string $id) => file_put_contents("$tmp/place/server/run.json", json_encode(['run' => $id, 'files' => [['path' => 'zfs-list.txt', 'run' => $id]]]));
+    $gaps = function () use ($ctx): array { $c = $ctx; $f = rsFolder('/mnt/user/zzdom/app', [], $c); return [$f['snaps'], $f['gaps']]; };
+    same('restore gap: without the run\'s name the list proves nothing', [2, 0], $gaps());
+    $run('20261202-1100');
+    same('restore gap: the last run\'s own list of datasets says it for the snapshot of that very run, not for an older one', [1, 1], $gaps());
+    $p = $plan('app');
+    same('restore gap: … the older one stays, empty as it is — said that at the last backup it was a dataset of its own, never as a fact of that state',
+        ['run:20261201-1100', 'app', (int) strtotime('2026-12-02 11:00')], [$p['target']['snap'], ...array_values(array_column($p['notes'], 'params', 'key')['note.files_empty_listed'] ?? [])]);
+    $run('20261203-1100');
+    same('restore gap: … a later run\'s list claims nothing of the earlier snapshots', [2, 0], $gaps());
+    $run('20261202-1100');
+    $c = ['prefixes' => ['other-']] + $ctx;
+    same('restore gap: … nor of a snapshot nobody\'s run took', 0, rsFolder('/mnt/user/zzdom/app', [], $c)['gaps']);
+    file_put_contents("$tmp/place/server/settings.ini", "[backup]\nsnap_prefix = uso-backup-\n");
+    $c = ['prefixes' => ['other-']] + $ctx;
+    same('restore gap: … the old server\'s own prefix for them counts too (its share swapped in, its snapshots came along)', 1, rsFolder('/mnt/user/zzdom/app', [], $c)['gaps']);
+    $memo = ['holds' => [], 'dirty' => false];
     // an empty state and one that holds something: the older one with files is preselected
     file_put_contents("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261201-1100/plain/old.txt", 'old');
     $memo = ['holds' => [], 'dirty' => false];
@@ -141,6 +170,98 @@ function testRestoreGapFolder(): void
     $c = ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]] + $ctx;
     same('restore gap: an answer remembered by an older version doesn\'t hide it', 2, rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps']);
     $memo = ['holds' => [], 'dirty' => false];
+    $GLOBALS['rs'] = $saved;
+}
+
+/** Hourly snapshots, the folder empty in all he looks into: never one nobody looked at in its place, and «none holds more» only of those (R8) */
+function testRestoreGapUnlooked(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonemany');
+    $ctx = goneServer($tmp);
+    $names = [];
+    for ($i = 0; $i < RS_HOLDS_CHECK + 2; $i++) {
+        $names[] = sprintf('uso-backup-202611%02d-%02d00', 1 + intdiv($i, 24), $i % 24);
+    }
+    foreach ($names as $i => $n) {
+        @mkdir("$tmp/mnt/hazel/zzdom/.zfs/snapshot/$n/plain", 0755, true);
+        $i < 2 && file_put_contents("$tmp/mnt/hazel/zzdom/.zfs/snapshot/$n/plain/long-deleted", 'x');
+    }
+    $ctx['snaps'] = ['hazel/zzdom' => array_map(fn ($n) => ['name' => $n, 'time' => (int) strtotime(substr($n, 11, 8) . ' ' . substr($n, 20, 2) . ':00')], $names)];
+    $p = rsPlanFilesFor('/mnt/user/zzdom/plain', '', '', false, ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $ctx);
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore gap unlooked: the newest one looked at is chosen, not an older one nobody looked into; what is said is only of those looked at',
+        ['run:' . substr(end($names), 11), RS_HOLDS_CHECK, false], [$p['target']['snap'], $n['note.files_empty_looked']['n'] ?? null, isset($n['note.files_empty_only'])]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** Only the partner left (R1): the newest state there, the run's list written before its snapshot — a whole share into an empty one, the folder alone, an older state */
+function testRestoreGapPartner(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonepartner');
+    $ctx = goneServer($tmp);
+    exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs"));
+    $ctx['snaps'] = [];
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/app 17G 96K /mnt/old/zzdom/app\n");
+    touch("$tmp/place/server/zfs-list.txt", (int) strtotime('2026-12-02 10:59'));
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261202-1100', 'files' => [['path' => 'zfs-list.txt', 'run' => '20261202-1100']]]));
+    $id = '20261204-090000-aa01';
+    $ds = 'hazel/UnraidSecretaryOffice-restored/share-zzdom';
+    $mnt = "$tmp/restored/OldNAS-share-zzdom";
+    foreach (['app', 'plain', 'full'] as $d) {
+        @mkdir("$mnt/$d", 0755, true);
+    }
+    file_put_contents("$mnt/full/a.txt", 'a');
+    file_put_contents("$tmp/mounts", "$ds $mnt zfs ro 0 0\n");
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['restored_root' => "$tmp/restored", 'mounts_file' => "$tmp/mounts"]);
+    rsPrivateDir(rsData());
+    rsPrivateDir(rsDir($id));
+    $pull = fn (string $run) => file_put_contents(rsDir($id) . '/journal.json', json_encode(['id' => $id, 'kind' => 'partner', 'what' => 'zzdom', 'target' => ['pair' => 'aabbccdd', 'unit' => 'share:zzdom', 'dataset' => $ds, 'path' => '/mnt/user/zzdom'],
+        'result' => 'ok', 'steps' => [], 'created' => 1, 'finished' => 2, 'pulled' => [['dataset' => $ds, 'pair' => 'aabbccdd', 'partner' => 'OldNAS', 'unit' => 'share:zzdom', 'snap' => "uso-backup-$run",
+        'time' => (int) rsRunTime($run), 'mount' => $mnt, 'path' => '/mnt/user/zzdom']]]));
+    $plan = function (string $path, array $owner) use ($ctx): array { $c = $ctx; return rsPlanFilesFor($path, '', '', false, $owner + ['id' => 'zz', 'name' => 'zz', 'vm_state' => null], '20261204-100000', $c); };
+    $names = fn (array $list, string $k): ?string => array_column($list, 'params', 'key')[$k]['names'] ?? null;
+    $pull('20261202-1100');
+    $p = $plan('/mnt/user/zzdom', ['kind' => 'share']);
+    same('restore gap partner: the newest state into the empty share — the folder that was a dataset of its own is named before and in the result, an ordinary empty one is not',
+        [['copy'], 'app', 'app', true, null], [array_values(array_intersect(array_column($p['steps'], 'do'), ['copy'])), $names($p['notes'], 'note.files_ds_gaps'), $names($p['after'], 'note.files_ds_gaps'),
+         in_array('app', $p['steps'][array_search('copy', array_column($p['steps'], 'do'), true)]['exclude'] ?? [], true), $names($p['notes'], 'note.files_empty_listed')]);
+    $p = $plan('/mnt/user/zzdom/app', ['kind' => 'app']);
+    same('restore gap partner: … the folder alone — it isn\'t in this copy, never «empty»', [['restore_not_in_snapshot'], []], [array_column($p['blockers'], 'key'), $p['steps']]);
+    $pull('20261201-1100');
+    $p = $plan('/mnt/user/zzdom', ['kind' => 'share']);
+    same('restore gap partner: an older state — nothing claimed as a fact, but named that it was a dataset at the last backup, in the result too', [null, 'app', 'app'],
+        [$names($p['notes'], 'note.files_ds_gaps'), $names($p['notes'], 'note.files_empty_listed'), $names($p['after'], 'note.files_empty_listed')]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A VM's empty folder on one disk while the other part of the same moment has its disk: nothing is missing (R11) */
+function testRestoreGapTwin(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonetwin');
+    $ctx = ['vm_dirs' => ['/mnt/user/zzdom/vmone' => true]] + goneServer($tmp);
+    foreach (['uso-backup-20261201-1100', 'uso-backup-20261202-1100'] as $n) {
+        file_put_contents("$tmp/mnt/hazel/zzdom/.zfs/snapshot/$n/vmone/vdisk1.img", 'x');
+        @mkdir("$tmp/mnt/birch/zzdom/.zfs/snapshot/$n/vmone", 0755, true);
+    }
+    $ctx['fs']['birch'] = 'zfs';
+    $ctx['zfs']["$tmp/mnt/birch/zzdom"] = 'birch/zzdom';
+    $ctx['snaps']['birch/zzdom'] = $ctx['snaps']['hazel/zzdom'];
+    $ctx['cfg'] = ['zzdom' => ['shareUseCache' => 'yes', 'shareCachePool' => 'hazel', 'shareCachePool2' => 'birch']];
+    $ctx['disks']['birch'] = ['name' => 'birch', 'fsFree' => '100000000'];
+    $c = $ctx;
+    same('restore gap twin: the VM\'s row has no warning', 0, rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps']);
+    $c = $ctx;
+    $p = rsPlanFilesFor('/mnt/user/zzdom', '', 'copy', false, ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null], '20261204-100000', $c);
+    same('restore gap twin: … nor has the whole share', [true, false], [in_array('vmone', array_column($p['options']['entries'], 'name'), true), isset(array_column($p['notes'], 'params', 'key')['note.files_ds_gaps_part'])]);
+    unlink("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/vmone/vdisk1.img");
+    $memo = &rsHoldsMemo();
+    $memo = ['holds' => [], 'dirty' => false];
+    $c = $ctx;
+    check('restore gap twin: … without its disk in any part it is said as before', rsFolder('/mnt/user/zzdom/vmone', [], $c)['gaps'] > 0);
     $GLOBALS['rs'] = $saved;
 }
 
@@ -161,6 +282,8 @@ function testRestoreGapShare(): void
         [$note($p, 'note.files_ds_gaps'), $note($p, 'note.files_gaps'), array_column($p['options']['entries'], 'name'), array_values(array_intersect($p['steps'][0]['exclude'] ?? [], ['app', 'vmone', 'plain']))]);
     $p = $plan('copy');
     same('restore gap share: … beside it the same', ['app, vmone', ['full', 'plain']], [$note($p, 'note.files_ds_gaps'), array_column($p['options']['entries'], 'name')]);
+    same('restore gap share: … only what held something must bring something; an ordinary empty folder is no warning in a whole share (R6)', [['full', true], ['plain', null]],
+        array_map(fn ($s) => [basename($s['sources'][0]), $s['holds'] ?? null], array_values(array_filter($p['steps'], fn ($s) => $s['do'] === 'copy'))));
     // one that is a dataset now is looked for in its own snapshots, as before: never named as missing
     @mkdir("$tmp/mnt/hazel/zzdom/app");
     $p = $plan('copy', ['zfs' => ["$tmp/mnt/hazel/zzdom" => 'hazel/zzdom', "$tmp/mnt/hazel/zzdom/app" => 'hazel/zzdom/app']]);
@@ -236,8 +359,13 @@ function testRestoreShareRoot(): void
         }
     }
     same('restore share root: the copy leaves it, the step gives it back', [['copy', 'ok', ['777', 99, 100]], ['share_root', 'ok', ['770', 33, 100]]], $got);
-    $undo = array_values(array_filter(rsUndoSteps($j), fn ($u) => $u['do'] === 'share_root'));
-    same('restore share root: «Put back» gives it the owner and rights from before', [1, 'ok', ['777', 99, 100]], [count($undo), rsDoShareRoot($j, $undo[0])['state'], $root()]);
+    // the way back is the very last step, after everything is started again: 2.0.0, which doesn't know it, has done all the rest then (R7)
+    $post = rsShareRootPost($p['putback_post'], $j);
+    same('restore share root: «Put back» gives it the owner and rights from before, as its last step — none of it among the others', [['start', 'share_root'], false, 'ok', ['777', 99, 100]],
+        [array_column($post, 'do'), in_array('share_root', array_column(rsUndoSteps($j), 'do'), true), rsDoShareRoot($j, $post[1])['state'], $root()]);
+    $never = $j;
+    $never['steps'] = array_map(fn ($s) => $s['do'] === 'share_root' ? ['state' => 'pending'] + array_diff_key($s, ['was' => 1]) : $s, $j['steps']);
+    same('restore share root: … a restore that never came to it leaves it alone', ['start'], array_column(rsShareRootPost($p['putback_post'], $never), 'do'));
     // with something in it: left as it is, said with the command
     file_put_contents("{$w['live']}/mine.txt", 'mine');
     $p = fillPlan($w, '20261214-110000', 'swap');
@@ -313,6 +441,16 @@ function testRestoreKopiaHolds(): void
     $apps = [['id' => 'zz-cloud', 'folders' => [['path' => '/mnt/user/zzapps/cloud']], 'shares' => [['path' => '/mnt/user/zzcloud']]], ['id' => 'zz-other', 'folders' => [['path' => '/mnt/user/zzapps/other']], 'shares' => []]];
     $of = fn (array $more = []): array => (fn (array $r): array => isset($r['holds']) ? [$r['holds'], $r['lacks']] : [])(rsKopiaHolds([array_replace($row, $more)], $apps, [], ['fs' => []])[0]);
     same('restore kopia holds: the app\'s folder is in it, the share it uses is not', [['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], $of());
+    // his look never wakes a disk (R10): the restore folder's share asleep — what he saw last, else nothing said
+    $far = json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => '/mnt/user/zzrestore/got']], 'created' => 1, 'finished' => 2]);
+    file_put_contents("$tmp/data/$id/journal.json", $far);
+    $ctx = ['fs' => ['disk1' => 'xfs'], 'asleep' => ['disk1' => true], 'settings' => [], 'cfg' => ['zzrestore' => ['shareUseCache' => 'no']]];
+    $GLOBALS['rs']['state'] = ['restores' => []];
+    $blind = rsKopiaHolds([$row], $apps, [], $ctx)[0];
+    $GLOBALS['rs']['state'] = ['restores' => [$row + ['holds' => ['/a'], 'lacks' => ['/b']]]];
+    $kept = rsKopiaHolds([$row], $apps, [], $ctx)[0];
+    same('restore kopia holds: on a sleeping disk — never looked at: nothing said, or what he saw last', [false, ['/a'], ['/b']], [isset($blind['holds']), $kept['holds'] ?? null, $kept['lacks'] ?? null]);
+    file_put_contents("$tmp/data/$id/journal.json", json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => "$tmp/got"]], 'created' => 1, 'finished' => 2]));
     same('restore kopia holds: nothing said of a share\'s source, one that failed or was put back', [[], [], []],
         [$of(['target' => ['source' => 'zzapps', 'snapshot' => 'ab']]), $of(['result' => 'failed']), $of(['putback' => ['id' => 'x', 'result' => 'ok']])]);
     $GLOBALS['rs'] = $saved;
@@ -337,10 +475,15 @@ function testRestoreAppNetworks(): void
     $ep = fn (string $gw = '172.18.0.1', ?string $fixed = null): array => ['Gateway' => $gw, 'IPPrefixLen' => 16, 'IPAMConfig' => $fixed === null ? null : ['IPv4Address' => $fixed]];
     $pkg = fn (string $id, array $containers, array $files = [], array $more = []): array => rsAppPackage($more + ['name' => $id, 'containers' => $containers, 'files' => $files], $id, "$tmp/$id");
     $tpl = [['path' => 'my-zz.xml', 'what' => 'template']];
+    @mkdir("$tmp/stack/compose", 0755, true);
+    file_put_contents("$tmp/stack/compose/docker-compose.yml", "services:\n  a:\n    image: x\n    networks: [zz-shared, front]\nnetworks:\n  zz-shared:\n    external: true\n  front:\n    name: zz-front\n");
     $apps = [$pkg('cloud', [goneContainer('cloud', ['zz-apps' => $ep()], ['template' => 'my-zz.xml'])], $tpl), $pkg('db', [goneContainer('db', ['zz-apps' => $ep()], ['template' => 'my-zz.xml'])], $tpl),
         $pkg('fix', [goneContainer('fix', ['zz-fix' => $ep('10.9.0.1', '10.9.0.5')], ['template' => 'my-zz.xml'])], $tpl), $pkg('lan', [goneContainer('lan', ['br0.5' => $ep('192.0.2.1')], ['template' => 'my-zz.xml'])], $tpl),
         $pkg('plain', [goneContainer('plain')], $tpl), $pkg('odd', [goneContainer('odd', ['zz;reboot' => $ep()])], $tpl),
-        $pkg('stack', [goneContainer('stack', ['stack_default' => $ep(), 'zz-shared' => $ep()])], [['path' => 'compose/docker-compose.yml', 'what' => 'compose']], ['compose' => ['project' => 'stack', 'manager_dir' => 'stack']])];
+        $pkg('stack', [goneContainer('stack', ['stack_default' => $ep(), 'zz-shared' => $ep(), 'zz-front' => $ep()])], [['path' => 'compose/docker-compose.yml', 'what' => 'compose']], ['compose' => ['project' => 'stack', 'manager_dir' => 'stack']])];
+    file_put_contents("$tmp/routes", "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\nbr0\t00000000\t010200C0\t0003\t0\t0\t1\t00000000\t0\t0\t0\n"
+        . "br0\t000200C0\t00000000\t0001\t0\t0\t1\t00FFFFFF\t0\t0\t0\nbr-0123456789ab\t0000140A\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n");       // br0 192.0.2.0/24, a Docker network 10.20.0.0/16
+    $GLOBALS['rs']['routes_file'] = "$tmp/routes";
     file_put_contents("$tmp/docker.cfg", "DOCKER_USER_NETWORKS=\"remove\"\n");
     $GLOBALS['rs']['docker_cfg'] = "$tmp/docker.cfg";
     $GLOBALS['rs']['nets_here'] = ['bridge', 'host', 'none', 'zz-shared'];
@@ -362,6 +505,57 @@ function testRestoreAppNetworks(): void
     same('restore networks: the preview of its template says it first, with the command', ['note.net_missing', 'zz-apps', 'cloud', 'docker network create zz-apps', ['put']],
         [$p['notes'][0]['key'], ...array_values($p['notes'][0]['params']), array_column($p['steps'], 'do')]);
     $GLOBALS['rs'] = $saved;
+}
+
+/** A fixed address in a range this server's own network uses (R3): never a command that would make it an ordinary network */
+function testRestoreNetTaken(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rstaken');
+    file_put_contents("$tmp/routes", "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\nbr0\t00000000\t010200C0\t0003\t0\t0\t1\t00000000\t0\t0\t0\n"
+        . "br0\t000200C0\t00000000\t0001\t0\t0\t1\t00FFFFFF\t0\t0\t0\nbr-0123456789ab\t0000140A\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n");
+    $GLOBALS['rs']['routes_file'] = "$tmp/routes";
+    same('restore net taken: the LAN\'s range, one around it, one inside it; another Docker network\'s; free ones', ['lan', 'lan', 'lan', 'docker', null, null],
+        array_map('rsaTaken', ['192.0.2.0/24', '192.0.0.0/16', '192.0.2.64/26', '10.20.0.0/16', '192.0.3.0/24', '172.18.0.0/16']));
+    $GLOBALS['rs']['docker_cfg'] = "$tmp/none";
+    $of = function (string $gw, int $len, array $here) use ($tmp): array {
+        $GLOBALS['rs']['nets_here'] = $here;
+        $a = rsAppPackage(['name' => 'zz', 'containers' => [goneContainer('zz', ['zz-net' => ['Gateway' => $gw, 'IPPrefixLen' => $len, 'IPAMConfig' => ['IPv4Address' => $gw . '9']]], ['template' => 'my-zz.xml'])], 'files' => [['path' => 'my-zz.xml', 'what' => 'template']]], 'zz', "$tmp/zz");
+        return [rsaNetworks([$a])['list'][0]['command'], rsaNetNotes($a)[0]['key'] ?? null, isset(rsaNetNotes($a)[0]['params']['command'])];
+    };
+    same('restore net taken: in this LAN — no command, said why, in the preview too', [null, 'note.net_lan', false], $of('192.0.2.1', 24, ['bridge']));
+    same('restore net taken: … used by another Docker network here', [null, 'note.net_docker', false], $of('10.20.0.1', 16, ['bridge']));
+    same('restore net taken: … by itself, as it is here (the printed guide keeps its command)', ['docker network create --subnet 10.20.0.0/16 --gateway 10.20.0.1 zz-net', null, false], $of('10.20.0.1', 16, ['bridge', 'zz-net']));
+    same('restore net taken: … on the old server in its LAN: none there either', [null, null, false], $of('192.0.2.1', 24, ['bridge', 'zz-net']));
+    same('restore net taken: a free range — the command as before', ['docker network create --subnet 10.9.0.0/16 --gateway 10.9.0.1 zz-net', 'note.net_missing', true], $of('10.9.0.1', 16, ['bridge']));
+    $GLOBALS['rs'] = $saved;
+}
+
+/** Which networks a compose stack only uses, by its own files (R4): one it makes itself is never missing */
+function testRestoreStackNets(): void
+{
+    $tmp = hardeningTmp('rsstacknets');
+    $of = function (string $yml, string $more = '') use ($tmp): array {
+        file_put_contents("$tmp/a.yml", $yml);
+        file_put_contents("$tmp/b.yaml", $more);
+        $s = rsaStackNets(["$tmp/a.yml", "$tmp/b.yaml", "$tmp/none.yml"]);
+        $n = array_map('strval', array_keys($s['names']));
+        sort($n);
+        return [$n, $s['open']];
+    };
+    same('restore stack nets: external ones, by their key, their name, the old way, on one line, quoted, with a note behind', [['a', 'b-real', 'c-real', 'd-real', 'e'], false],
+        $of("services:\n  x:\n    networks:\n      - own\n      - a\nnetworks:\n  # theirs\n  a:\n    external: true   # made by hand\n  b:\n    name: b-real\n    external: true\n  c:\n    external:\n      name: c-real\n"
+            . "  d: { name: d-real, external: true }\n  \"e\":\n    external: \"true\"\n  own:\n    name: proxy\n  def:\n  f:\n    external: false\n    driver_opts:\n      name: z\nvolumes:\n  v:\n    external: true\n"));
+    same('restore stack nets: nothing of the networks\' part — none; a service that lives in a network by network_mode', [['lan'], false], $of("services:\n  x:\n    network_mode: lan\n"));
+    same('restore stack nets: made external by a second file; a name out of a variable', [['${NET:-proxy}', 'a'], true], $of("networks:\n  a:\n    driver: bridge\n", "networks:\n  a:\n    external: true\n  p:\n    name: \${NET:-proxy}\n    external: true\n"));
+    @mkdir("$tmp/zz/compose", 0755, true);
+    $nets = function (string $yml) use ($tmp): array {
+        file_put_contents("$tmp/zz/compose/compose.yaml", $yml);
+        $a = rsAppPackage(['name' => 'zz', 'compose' => ['project' => 'zz'], 'containers' => [goneContainer('zz', ['proxy' => [], 'zz_default' => []])], 'files' => [['path' => 'compose/compose.yaml', 'what' => 'compose']]], 'zz', "$tmp/zz");
+        return array_column($a['containers'][0]['nets'], 'name');
+    };
+    same('restore stack nets: a network of its own with a name of its own isn\'t missing; an external one is; one behind a variable too', [[], ['proxy'], ['proxy']],
+        [$nets("networks:\n  proxy:\n    name: proxy\n"), $nets("networks:\n  proxy:\n    external: true\n"), $nets("networks:\n  default:\n    name: zz_default\n  p:\n    name: \${NET}\n    external: true\n")]);
 }
 
 /** A container that came from no template and no compose file (F39): the facts to make it again — never a variable's value */
