@@ -567,6 +567,13 @@ function notices() {
   if (e.found && state.place.base && state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: placeFrom(state.place.target), when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
+  // 2.0.4 (N5): set up here, and something of the old server never came back - until it is ticked off
+  const left = oldLeft();
+  if (left && left.open.length) {
+    const p = el('p', 'callout', T('notice.old_left', { name: left.host, n: left.open.length }));
+    p.append(' ', button(T('move.title'), 'small', () => openSection('move')));
+    out.push(p);
+  }
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
   return out;
@@ -3360,6 +3367,9 @@ function keptSection(p) {
  * with another partner, or nowhere else. Null: no ticket that was answered, or the backup place isn't back yet (nothing known).
  */
 function notAtTicket() {
+  // set up here: the old server's list has its own place then (oldLeft()) - whose settings lie in the place says no name for sure,
+  // the new server mostly has the old one's
+  if (state.old_server) return null;
   const set = (state.server && state.server.set) || null;
   const given = tickets();
   // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
@@ -3431,6 +3441,81 @@ function copiesHold(there) {
     unsure: (kind, u) => blank.some((x) => x.id === `${kind}:${u.name}`),
     open: unitsByShare(blank.map((x) => x.u), (f) => !has(f)),
   };
+}
+
+/**
+ * 2.0.4 (N5): what the gone server had that didn't come back, after this server's own set-up. The agent kept what steps 3 and 7 were
+ * made of (state.old_server, restore-old.php); the same code makes the same list of it here, whatever lies in the backup place now.
+ */
+function withOld(fn) {
+  const o = state.old_server, now = state;
+  if (!o || !o.view) return null;
+  const set = o.view.server.set, same = (p) => String(p.of || '').toLowerCase() === String(set.host || '').toLowerCase();
+  // a ticket that still lets this server in: what it answered since counts too
+  const live = tickets().filter((p) => p.looked !== null && same(p));
+  const kept = (o.view.partners || []).map((p) => live.find((q) => q.id === p.id) || p);
+  state = { ...o.view, partners: [...kept, ...live.filter((q) => !kept.some((p) => p.id === q.id))], engine: { ...engine(), settings: false, kopia: false }, shares: [], shares_back: [],
+    offsite: { from: 'packages', place: {}, shares: [], maps: {} } };
+  try { return fn(); } finally { state = now; }
+}
+/** Its lines, each once: {id (agent: RSO_ID_RE), text, share, done}; null: this server never was a new one, or isn't set up yet */
+function oldLeft() {
+  const o = state.old_server;
+  const rows = withOld(() => {
+    const f = moveFacts(), n = notAtTicket(), of = o.host || '?', out = new Map();
+    const add = (id, text, share) => { if (!out.has(id)) out.set(id, { id, text, share: share || null, done: (o.done || []).includes(id) }); };
+    const names = (list) => list.map((x) => x.units.join(', '));
+    if (n) n.shares.forEach((x) => add(`share:${x.name}`, layText(x, n.of), x.name));
+    f.lostShares.forEach((x) => add(`share:${x}`, T('move.t_lay_none', { share: x, of }), x));
+    const part = [...(n ? n.part : []), ...f.partShares], open = [...(n ? n.unsure : []), ...f.unsure];
+    names(part).forEach((list, i) => add(`share:${part[i].name}`, T('old.part', { share: part[i].name, names: list }), part[i].name));
+    names(open).forEach((list, i) => add(`share:${open[i].name}`, T('old.unsure', { share: open[i].name, names: list }), open[i].name));
+    [...(n ? n.inside : []), ...f.inside].forEach((x) => add(`inside:${x}`, T('old.inside', { path: x })));
+    f.lostVms.forEach((x) => add(`vm:${x}`, T('old.vm', { name: x })));
+    [...f.usbShares, ...f.usbApps, ...f.usbVms].forEach((x) => { if (!out.has(`share:${x}`)) add(`usb:${x}`, T('old.usb', { name: x }), f.usbShares.includes(x) ? x : null); });
+    return [...out.values()];
+  });
+  return rows && { host: o.host || '?', when: o.when, rows, open: rows.filter((x) => !x.done) };
+}
+async function oldTick(ids, on) {
+  const j = await Office.api.post(`${ID}.old_done`, { ids, on });
+  if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
+  else if (j.state) state = j.state;
+  render();
+}
+/** The list on «Onto a new server», above the steps: a tick per line, the ticked ones folded away and open again with a click */
+function oldBlock() {
+  const l = oldLeft();
+  if (!l || !l.rows.length) return null;
+  const part = el('div', 'rs-old');
+  part.appendChild(el('div', 'rs-part-title', T('old.title', { name: l.host })));
+  const lines = (list) => {
+    const box = el('div');
+    list.forEach((x) => {
+      const row = el('label', 'check');
+      const tick = el('input');
+      tick.type = 'checkbox';
+      tick.checked = x.done;
+      tick.disabled = !Office.agent.running;
+      tick.onchange = () => { tick.disabled = true; oldTick([x.id], tick.checked); };
+      row.append(tick, el('span', '', x.text));
+      const here = x.share && sharesBack().find((s) => s.name === x.share);
+      if (here && here.state === 'data') row.append(' ', chip(T('old.here'), 'quiet', T('old.here_hint', { share: x.share })));
+      box.appendChild(row);
+    });
+    return box;
+  };
+  if (l.open.length) {
+    part.append(el('p', 'callout', T('old.text', { name: l.host, when: date(l.when) })), lines(l.open));
+    const all = button(T('old.all'), 'small plain', () => oldTick(l.open.map((x) => x.id), true));
+    all.disabled = !Office.agent.running;
+    const act = el('div', 'rs-act');
+    act.appendChild(all);
+    part.appendChild(act);
+  } else part.appendChild(el('p', 'role', T('old.none')));
+  const done = l.rows.filter((x) => x.done);
+  if (done.length) part.appendChild(fold('move:old_done', T('old.done', { n: done.length }), lines(done)));
+  return part;
 }
 
 const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
@@ -3678,6 +3763,8 @@ function moveSection() {
   const kopiaWay = diskWay && (!filesWay || kdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode !== 'files'));
   const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length && !disks.length;       // no copy of the backup place outside
 
+  const oldOnes = oldBlock();
+  if (oldOnes) box.appendChild(oldOnes);
   if (!f.known && !byDisk) box.appendChild(el('p', 'callout', T('move.unknown')));
   else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia && !byDisk ? 'move.back' : 'move.back_no_kopia', { name: old })));
 
@@ -5471,7 +5558,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, oldLeft, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

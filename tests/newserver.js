@@ -53,6 +53,7 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   r.setLooking(!!st.looking);
   const x = (out.states[name] = {});
   x.facts = r.moveFacts();
+  x.old = r.oldLeft ? r.oldLeft() : null;
   x.move = lines(r.moveSection());
   x.bubble = r.bubbleText();
   x.notices = r.notices().flatMap((n) => lines(n));

@@ -99,6 +99,7 @@ require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets
 require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
 require_once __DIR__ . '/restore-gap.php';          // 2.0.1: an empty folder in a state that is only the place of what isn't in it (a dataset of its own)
 require_once __DIR__ . '/restore-again.php';        // 2.0.1: an app's own Docker networks, and the facts to make a container again that has no template
+require_once __DIR__ . '/restore-old.php';          // 2.0.4: what the gone server had that didn't come back, kept beyond this one's own set-up
 require_once __DIR__ . '/restore-nextcloud.php';    // 2.0.1: a Nextcloud brought back in maintenance mode, switched off once its container runs
 require_once __DIR__ . '/restore-files.php';        // 2.0.0, USB piece F4: a USB disk of plain files read - no Kopia, no password; its states as moments
 
@@ -201,6 +202,7 @@ desk('restore', [
         'drill_start' => fn (array $r) => drillStart($r),
         'drill_set'   => fn (array $r) => drillSet($r),
         'partner_look' => fn (array $r) => rspWantLook(),
+        'old_done'     => fn (array $r) => rsoDone($r),         // a line of the old server's list ticked off, or open again
         'stack_create' => fn (array $r) => rspStackLater(textField($r, 'id'), textField($r, 'name')),   // 1.60.1: «Create the stack now»
         'share_folder' => fn (array $r) => rspShareFolder($r) + ['state' => rsScan()],   // a share off Unraid's list after a put back: its empty folder
     ],
@@ -2115,6 +2117,7 @@ function rsScan(): array
         'flash_backup' => rsFlashBackup($engine),  // how the flash is kept (2026-10-25: its tile, a user couldn't find the archive)
     ];
     $state['targets'] = rstState($state['kopia'], $engine, $settings);     // the backup targets, each from its own files (2.0.0)
+    $state['old_server'] = rsoState($engine['settings']);                   // set up here: what the gone server had that didn't come back (restore-old.php)
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
         foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite', 'networks'] as $k) {
@@ -2260,7 +2263,9 @@ function rsScan(): array
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     $state['networks'] = rsaNetworks($pk['apps'] ?? []);
     $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
-    return rsWrite(rsfMark($state));
+    $state = rsfMark($state);
+    rsoKeep($state);
+    return rsWrite($state);
 }
 
 /**
