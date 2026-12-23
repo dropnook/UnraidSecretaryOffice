@@ -341,6 +341,7 @@
   "errors.setup_running": "La configuration est occupée en ce moment — réessaie dans un instant.",
   "errors.setup_bad_decisions": "Ces réglages ne peuvent pas être appliqués ({detail}). Relis le serveur et réessaie.",
   "errors.setup_plan_old": "Les réglages ont été écrits après la dernière fois que j'ai regardé le serveur — je regarde à nouveau. Vérifie ensuite la liste et applique encore une fois.",
+  "errors.setup_incomplete": "Rien n'a été appliqué : aucune décision n'est venue pour {names}. C'est configuré et toujours là, et cela serait sorti de la sauvegarde. Je regarde à nouveau le serveur — vérifie ensuite la liste et applique encore une fois.",
   "errors.engine_untrusted": "Pas démarré : {path} n'appartient pas à root seul, et le moteur de sauvegarde refuse d'y travailler. Dans un terminal sur le serveur : {cmd} — puis réessaie.",
   "errors.orphans_stale": "La liste a changé entre-temps — je regarde à nouveau.",
   "errors.kopia_held_stale": "L'état de la copie hors site a changé entre-temps — je regarde à nouveau.",

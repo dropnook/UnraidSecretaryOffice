@@ -338,6 +338,7 @@
   "errors.setup_running": "The setup is busy right now — try again in a moment.",
   "errors.setup_bad_decisions": "These settings can't be applied ({detail}). Read the server again and retry.",
   "errors.setup_plan_old": "The settings were written after I last looked at the server — I'm looking again. Check the list then and apply once more.",
+  "errors.setup_incomplete": "Nothing was applied: no decision came along for {names}. They're set up and still there, and would have dropped out of the backup. I'm looking at the server again — check the list then and apply once more.",
   "errors.engine_untrusted": "Not started: {path} isn't root's alone, and the backup engine refuses to work there. In a terminal on the server: {cmd} — then try again.",
   "errors.orphans_stale": "The list has changed since — I'm looking again.",
   "errors.kopia_held_stale": "The offsite copy's state has changed since — I'm looking again.",

@@ -341,6 +341,7 @@
   "errors.setup_running": "La configurazione è occupata in questo momento — riprova tra un attimo.",
   "errors.setup_bad_decisions": "Queste impostazioni non si possono applicare ({detail}). Rileggi il server e riprova.",
   "errors.setup_plan_old": "Le impostazioni sono state scritte dopo l'ultima volta che ho guardato il server — guardo di nuovo. Poi controlla l'elenco e applica ancora una volta.",
+  "errors.setup_incomplete": "Non è stato applicato nulla: per {names} non è arrivata nessuna decisione. È configurato e c'è ancora, e sarebbe uscito dal backup. Guardo di nuovo il server — poi controlla l'elenco e applica ancora una volta.",
   "errors.engine_untrusted": "Non avviato: {path} non è solo di root, e il motore di backup lì non lavora. In un terminale sul server: {cmd} — poi riprova.",
   "errors.orphans_stale": "La lista è cambiata nel frattempo — guardo di nuovo.",
   "errors.kopia_held_stale": "Lo stato della copia fuori sede è cambiato nel frattempo — guardo di nuovo.",

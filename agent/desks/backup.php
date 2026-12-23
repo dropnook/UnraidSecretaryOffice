@@ -83,7 +83,7 @@ desk('backup', [
         'log'     => fn (array $r) => backupLog(textField($r, 'log')),
         'setup_plan'  => fn (array $r) => backupSetupPlan(optBool($r, 'measure')),
         'setup_get'   => fn (array $r) => backupSetupGet(),
-        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null),
+        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null, $r['dropped'] ?? null),
         'setup_forget' => fn (array $r) => backupSetupForget(),
         'place_make'  => fn (array $r) => backupPlaceMake(optText($r, 'pool')),       // 2026-10-21: the setup's first step - '' the array
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
@@ -5094,7 +5094,7 @@ function backupShareTop(array $share, array $asleep): array
  * keys the plan knows (or per-share/-database keys of things it listed) get
  * through; setup.sh validates the values again before it writes.
  */
-function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null): array
+function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null, mixed $dropped = null): array
 {
     $dir = backupCheckReady();
     $data = BACKUP_DATA_DIR;
@@ -5147,6 +5147,11 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     if (($unit = backupZeroPartner($clean)) !== null) {
         throw new Problem('setup_zero_partner', ['name' => $unit]);
     }
+    // 2.0.4: setup.sh writes the apps, dumps, Nextclouds and the VMs' own Kopia sources from the decisions alone - what is set
+    // up, still there and not among them would leave settings.ini without a word (2026-12-23: 31 sources gone at one decision)
+    if ($left = backupSetupMissing(backupReadSettings("$data/settings.ini"), (array) ($plan['P'] ?? []), $clean, $dropped)) {
+        throw new Problem('setup_incomplete', ['names' => implode(', ', array_slice($left, 0, 12)) . (count($left) > 12 ? ' … (+' . (count($left) - 12) . ')' : '')]);
+    }
     $file = "$data/state/setup-decisions.json";
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
     @unlink(backupPlaceLocalFile());
@@ -5156,6 +5161,36 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
     logLine('Backup: setup.sh --apply started via at (' . count($clean) . ' decisions)');
     return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
+}
+
+/** What setup.sh --apply takes from the decisions alone (decisions_load()): settings.ini's lines of these keys are dropped first */
+const BACKUP_SETUP_WHOLE = '/^(?:(?:dump|nextcloud|app)\|.+\|[a-z_]+|vm\|.+\|(?:kopia|folder|kopia_retention|kopia_ignore))$/D';
+
+/**
+ * The units settings.ini has lines for that these decisions would take out unsaid: a line of BACKUP_SETUP_WHOLE, its unit
+ * still there (the last look, `P`, carries the line on - a gone app's or container's it doesn't), neither among the decisions
+ * nor among `dropped`, the lines whoever sends them takes out on purpose (the page: an app set lower, its dialog lists them).
+ * Everything else of settings.ini stays as it is when no decision names it.
+ *
+ * @param array<string, array<string, list<string>>> $settings backupReadSettings()
+ * @param array<string, mixed> $p the last look's proposals
+ * @param array<string, mixed> $decisions
+ * @return list<string> the units' names, each once
+ */
+function backupSetupMissing(array $settings, array $p, array $decisions, mixed $dropped = null): array
+{
+    $meant = is_array($dropped) ? array_flip(array_filter($dropped, 'is_string')) : [];
+    $left = [];
+    foreach ($settings as $section => $lines) {
+        foreach ($lines as $key => $values) {
+            $k = "$section|$key";
+            if (preg_match(BACKUP_SETUP_WHOLE, $k) && array_filter($values, fn ($v) => trim((string) $v) !== '')
+                && array_key_exists($k, $p) && !array_key_exists($k, $decisions) && !isset($meant[$k])) {
+                $left[explode('|', (string) $section, 2)[1]] = true;
+            }
+        }
+    }
+    return array_map('strval', array_keys($left));
 }
 
 /**

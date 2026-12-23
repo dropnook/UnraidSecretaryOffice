@@ -3338,7 +3338,9 @@ const ENGINE_DEFAULTS = { 'general|asleep_pools': 'wake', 'general|preset_new': 
  * before went back to «wake» at an Apply that never listed it). The draft carries every key of the plan it was made
  * from; a page whose plan is older than settings.ini - a second tab, the same tab left open - would otherwise send the
  * old plan's value back, and the dialog, comparing with that plan's settings, could not see it. Left out, setup.sh
- * keeps what settings.ini says now (decisions_load() lays only what is sent over it).
+ * keeps what settings.ini says now. That holds for the general keys and the shares' only: of the apps ([app]), the dumps,
+ * the Nextclouds and the VMs' own Kopia sources setup.sh writes what is sent and nothing else (decisions_load() drops their
+ * lines first) - never leave one of those out here; what Apply takes out on purpose is named (setupDropped()).
  */
 const ONLY_CHOSEN = ['general|asleep_pools'];
 
@@ -3361,6 +3363,17 @@ function setupDecisions() {
   Object.keys(out).forEach((k) => { if (goneAppKey(k, setup.plan)) delete out[k]; });
   if (PLACE_KEY in out) out[PLACE_KEY] = placeGoesTo(setup.plan).map((p) => p.id);      // the list the review names, nothing else
   return out;
+}
+
+/**
+ * The saved lines Apply takes out on purpose (2.0.4: an app or VM set lower, its dump no longer wanted - the dialog lists each
+ * as «→ removed»): the agent refuses decisions that lack such a line unsaid (backupSetupMissing()). Never a line the plan no
+ * longer carries (a gone app's, a gone container's): should it be back since, the agent says so
+ */
+function setupDropped(sent = setupDecisions()) {
+  const O = setup.plan.O || {};
+  const P = setup.plan.P || {};
+  return Object.keys(O).filter((k) => /^(dump|nextcloud|app|vm)\|/.test(k) && k in P && !(k in sent)).sort();
 }
 
 /**
@@ -4005,12 +4018,13 @@ function setupApply() {
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('setup.apply_go'), kind: '', act: async () => {
-        const j = await Office.api.post(`${ID}.setup_apply`, { decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal() });
+        const j = await Office.api.post(`${ID}.setup_apply`, { decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped() });
         if (!j.ok) {
           Office.toast(Office.errorText(j.error, ID), true);
           // settings.ini changed after this plan was made (another tab, a terminal): look again - what the user
           // chose here stays (setupDraftKeep()), the list is made anew against what is saved now
           if (j.error && j.error.key === 'setup_plan_old') { setupPlan(false, true); return true; }
+          if (j.error && j.error.key === 'setup_incomplete') { setupPlan(false, true); return true; }      // a unit is back since that plan
           return false;
         }
         setup.applied = null;
@@ -9870,7 +9884,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, setupDecisions, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, setupDecisions, setupDropped, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

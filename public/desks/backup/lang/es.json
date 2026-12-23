@@ -341,6 +341,7 @@
   "errors.setup_running": "La configuración está ocupada ahora mismo — inténtalo de nuevo en un momento.",
   "errors.setup_bad_decisions": "Estos ajustes no se pueden aplicar ({detail}). Vuelve a leer el servidor e inténtalo de nuevo.",
   "errors.setup_plan_old": "Los ajustes se escribieron después de la última vez que miré el servidor — vuelvo a mirar. Revisa luego la lista y aplica otra vez.",
+  "errors.setup_incomplete": "No se aplicó nada: para {names} no llegó ninguna decisión. Está configurado y sigue ahí, y habría salido de la copia. Vuelvo a mirar el servidor — revisa luego la lista y aplica otra vez.",
   "errors.engine_untrusted": "No iniciado: {path} no es solo de root, y el motor de copias no trabaja ahí. En un terminal del servidor: {cmd} — luego inténtalo de nuevo.",
   "errors.orphans_stale": "La lista ha cambiado mientras tanto — miro otra vez.",
   "errors.kopia_held_stale": "El estado de la copia fuera de casa ha cambiado entretanto — miro de nuevo.",
