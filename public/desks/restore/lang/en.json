@@ -1392,7 +1392,7 @@
   "old.text": "This wasn't at the partner, or there is no complete copy of it outside {name}. I go by how {name} was set at its last backup ({when}). There may still be older copies on a USB disk or offsite. The list stays until you have ticked everything.",
   "old.part": "{share}: only this had a copy: {names}",
   "old.unsure": "{share}: whether the copy of {names} has everything of it, I don't know",
-  "old.inside": "{path}: was a ZFS dataset of its own and in no copy",
+  "old.inside": "{path}: was a ZFS dataset of its own, and in no copy I know of",
   "old.vm": "VM {name}: no complete copy",
   "old.usb": "{name}: only on a USB disk",
   "old.here": "not empty here",

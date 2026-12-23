@@ -1392,7 +1392,7 @@
   "old.text": "Das lag nicht beim Partner, oder es gibt davon keine vollständige Kopie ausserhalb von {name}. Ich gehe davon aus, wie {name} beim letzten Backup ({when}) eingestellt war. Ältere Kopien auf einer USB-Disk oder ausser Haus kann es trotzdem geben. Die Liste bleibt stehen, bis du alles abgehakt hast.",
   "old.part": "{share}: nur davon gab es eine Kopie: {names}",
   "old.unsure": "{share}: ob die Kopie von {names} alles daraus hat, weiss ich nicht",
-  "old.inside": "{path}: war ein eigenes ZFS-Dataset und in keiner Kopie",
+  "old.inside": "{path}: war ein eigenes ZFS-Dataset und liegt in keiner Kopie, von der ich weiss",
   "old.vm": "VM {name}: keine vollständige Kopie",
   "old.usb": "{name}: nur auf einer USB-Disk",
   "old.here": "hier nicht leer",

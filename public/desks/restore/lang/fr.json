@@ -1392,7 +1392,7 @@
   "old.text": "Cela n'était pas chez le partenaire, ou il n'en existe pas de copie complète hors de {name}. Je me fie à la façon dont {name} était réglé à sa dernière sauvegarde ({when}). Il peut quand même exister des copies plus anciennes sur un disque USB ou hors site. La liste reste jusqu'à ce que tu aies tout coché.",
   "old.part": "{share} : seul ceci avait une copie : {names}",
   "old.unsure": "{share} : si la copie de {names} en contient tout, je ne le sais pas",
-  "old.inside": "{path} : était un dataset ZFS à part et n'est dans aucune copie",
+  "old.inside": "{path} : était un dataset ZFS à part et n'est dans aucune copie que je connaisse",
   "old.vm": "VM {name} : pas de copie complète",
   "old.usb": "{name} : seulement sur un disque USB",
   "old.here": "pas vide ici",

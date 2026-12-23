@@ -1392,7 +1392,7 @@
   "old.text": "Esto no estaba en la secretaría asociada, o no hay una copia completa fuera de {name}. Me baso en cómo estaba ajustado {name} en su última copia ({when}). Aun así puede haber copias más antiguas en un disco USB o fuera de casa. La lista se queda hasta que lo hayas marcado todo.",
   "old.part": "{share}: solo de esto había copia: {names}",
   "old.unsure": "{share}: no sé si la copia de {names} lo tiene todo",
-  "old.inside": "{path}: era un dataset ZFS propio y no está en ninguna copia",
+  "old.inside": "{path}: era un dataset ZFS propio y no está en ninguna copia que yo conozca",
   "old.vm": "VM {name}: ninguna copia completa",
   "old.usb": "{name}: solo en un disco USB",
   "old.here": "aquí no está vacío",

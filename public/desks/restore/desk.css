@@ -54,6 +54,7 @@
 .rs-guide{padding:4px 14px 10px}
 .rs-guide .callout{margin:10px 0 4px}
 .rs-old{padding-bottom:10px; margin-bottom:6px; border-bottom:1px solid var(--line)}   /* the old server's list, above the steps */
+.rs-old .callout{margin-bottom:12px}
 .rs-rules code{display:inline-block; margin:0 0 3px}
 .rs-subhead{padding:7px 12px; background:var(--surface2); color:var(--ink); font-weight:650; font-size:13px; border-top:1px solid var(--line)}
 .rs-subhead:first-child{border-top:0}
