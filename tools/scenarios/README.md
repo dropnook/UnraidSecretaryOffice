@@ -629,6 +629,7 @@ reason (R4's pre halves back up through the cron's job, not «Back up now»).
 | M6 | `moverelli-rn-array-stop-midrun-mv-run`; `moverelli-rn-hard-reset-midrun-run` (halves) | **red** F8; power cut **red** F11 | 2.5 min; ~5 min (a reboot) | pre-release; nightly |
 | M8 | `moverelli-dk-pool-full-run-sched` | cells green (INV-PAGE F7 when a run moved nothing) | 20 s | pre-release |
 | M11 | `moverelli-rn-unraid-mover-running-run` | green | 40 s | pre-release |
+| wish 24 | `moverelli-sz-two-ages-run`, `moverelli-sz-never-limit-run`, `moverelli-sz-jack-run` | not run yet | ~3, 4, 5 min | pre-release |
 | M27 | `moverelli-rn-two-runs-run` (a), `moverelli-rn-two-runs-sched` (b) | green | 30 s, 2 min | pre-release |
 | O3 | `office-of-reboot-all-hired` (halves) | green | ~4 min (a reboot) | nightly |
 

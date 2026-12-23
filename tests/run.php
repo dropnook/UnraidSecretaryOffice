@@ -71727,7 +71727,7 @@ function testMoverelliIdleRules(): void
     $names = moverelliShareNames($h['shares_dir'], $h);
     $set = moverelliSettings($dir);
     $kept = moverelliCheck(['global' => $set['global'], 'shares' => $set['shares']], $names, $dir);
-    same('idle rules: another save keeps the gone share\'s rules exactly as they are', [$alt, $arr], [$kept['shares']['Alt'] ?? null, $kept['shares']['Arr'] ?? null]);
+    same('idle rules: another save keeps the gone share\'s rules exactly as they are', [$alt + MOVERELLI_SIZE_OFF, $arr + MOVERELLI_SIZE_OFF], [$kept['shares']['Alt'] ?? null, $kept['shares']['Arr'] ?? null]);
     $changed = $set['shares'];
     $changed['Alt']['min_age'] = 5;
     try {

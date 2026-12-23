@@ -1073,6 +1073,17 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   or unwatched over X: told. **Every file left says why** (Smart Mover's `left_codes`: a name ending in whitespace, its copy,
   the binary's words, a stop, else «in use or already there» — her share lines and run summary); files whose time lies more
   than a day ahead (a clock put right) are counted (`future`) and said once under her last run — never notified.
+  **Two ages by size** (2.0.3, wish 24; `testMoverelliSize*`): ini keys `age_by_size=yes`, `size_limit_bytes`, `min_age_small`,
+  `min_age_large` (days or `never`), GLOBAL and per share, never applied to a prefer share; off = none of the keys (her ini and
+  Smart Mover's find and sort calls are those of 2.0.2). `min_age` stays beside them (switching off, an older version). A share:
+  its own rule, else its own `min_age`, else the rule for all. The size tests never go into `AGE_ARGS` (its length switches the
+  one age's own checks): `size_tests`/`size_sift`. The fill goes by date + own days (`FILL_DUE`) only while a share there has two
+  different ages or a «never»; its texts then end in `_turn`. **What always stays** (`keep_ext`, `keep_names`, GLOBAL only, never
+  a prefer share): find tests behind the excludes, each entry one `-iname` argument; letters beyond a–z once per spelling, since
+  the runs have no language set. `poolLevelKeepTests()` builds the same tests for `kept` — its bytes count as never moving
+  (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and in the joint run). **Why** each file goes: Smart
+  Mover's `why` (`age:N`, `small:N`, `large:N`, `room`) → `nightFiles()` → desk.js `whyText()`. A page from before 2.0.3 sends none
+  of the keys: `moverelliCheck()` then keeps what is saved.
   **Unraid 7.4's own mover** (⟦Mover Progress⟧ on): its mover.ini only read, trusted only while MoverPid is the live
   mover's pid (`moverelliUnraidProgress()`, moverelli-unraid.php — the format in its comment, real files in
   tests/fixtures/unraid-mover/); her run card shows it named as Unraid's mover, never her stop or log; off on 7.4: one sentence

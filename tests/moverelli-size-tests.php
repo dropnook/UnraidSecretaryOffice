@@ -79,16 +79,16 @@ function testMoverelliSizeOff(): void
     $files = ['Docs/a' => [100, 50], 'Docs/b' => [300, 40], 'Docs/c' => [100, 3], 'Docs/d' => [300, 2]];
     $calls = [];
     foreach (['none' => '', 'no' => "\nage_by_size=no\nsize_limit_bytes=200\nmin_age_small=1\nmin_age_large=1", 'empty' => "\nkeep_ext=\nkeep_names="] as $k => $more) {
-        [$t, $run, $on] = moSizeTree($files, "min_age=30\nmove_when_used_above=50$more", 1000);
+        [$t, $run, $on] = moSizeTree($files, "min_age=30\nmove_when_used_above=10$more", 1000);
         $run();
-        $calls[$k] = [preg_replace('/(@|\/tmp\/tmp\.|find-err)\S+/', '$1N', str_replace($t, 'T', (string) file_get_contents("$t/calls"))), moSizeDry($t), str_replace($t, 'T', $run(['--list-shares'])[2])];
+        $calls[$k] = [preg_replace('/(@|\/tmp\.)\w+/', '$1N', str_replace($t, 'T', (string) file_get_contents("$t/calls"))), moSizeDry($t), str_replace($t, 'T', $run(['--list-shares'])[2])];
         hardeningRm($t);
     }
     $never = "-false -o -name .uso-jack-copy-\\* -o -name ..uso-jack-copy-\\*";
     check('size off: find is called exactly as 2.0.2 called it - the age, the excludes, nothing of sizes or names', str_contains($calls['none'][0],
         "find T/mnt/cache/Docs \\( $never \\) -prune -o \\( -type f -o -type l \\) -mmin +43200 -print0")
         && !str_contains($calls['none'][0], '-size') && !str_contains($calls['none'][0], '-iname'), $calls['none'][0]);
-    check('size off: … and the fill sorts as 2.0.2 did', preg_match("/^sort -z -t \\\$'\\\\t' -k1,1n -k5 T?\\S+/m", $calls['none'][0]) === 1, $calls['none'][0]);
+    check('size off: … and the fill sorts as 2.0.2 did', str_contains($calls['none'][0], "\nsort -z -t $'\\t' -k1\\,1n -k5 "), json_encode($calls['none'][0]));
     same('size off: … age_by_size=no with the other keys there, and empty keep keys: every call, the order and the list the same', [$calls['none'], $calls['none']], [$calls['no'], $calls['empty']]);
 }
 
@@ -158,7 +158,7 @@ function testMoverelliSizeFill(): void
         $run();
         $r[$k] = moSizeDry($t);
         if ($k === 'the same') {
-            check('size fill: two ages that are the same - sorted by the very call of before', preg_match('/^sort .* -k1,1n -k5 /m', (string) file_get_contents("$t/calls")) === 1);
+            check('size fill: two ages that are the same - sorted by the very call of before', str_contains((string) file_get_contents("$t/calls"), ' -k1\\,1n -k5 '), json_encode((string) file_get_contents("$t/calls")));
         }
         if ($k === 'small never') {
             [, $st] = $run(['--run']);
@@ -298,12 +298,15 @@ function testMoverelliSizeSettings(): void
     same('size settings: … nothing written', $before, $ini());
 
     // the import: another office's ini - taken whole, or blocked, never half
-    $from = "$tmp/old";
-    @mkdir($from, 0700, true);
-    $ctx = moverelliImportContext($h);
-    $plan = function (string $text) use ($from, $ctx): array {
-        file_put_contents("$from/smart_mover.ini", "[GLOBAL]\nmin_age=5\n$text");
-        return moverelliImportPlan($from, ['dir' => $ctx['dir'], 'fs' => $ctx['fs'] ?? ''] + $ctx);
+    $fs = "$tmp/fs";
+    $from = '/mnt/user/system/old';
+    @mkdir("$fs$from", 0700, true);
+    file_put_contents("$tmp/shares/system.cfg", "shareUseCache=\"only\"\nshareCachePool=\"cache\"\n");
+    $GLOBALS['moverelliHost']['import'] = ['fs' => $fs, 'pools' => ['/mnt/cache'], 'asleep' => ['cache' => false], 'own_below' => [$dir], 'jack_dirs' => []];
+    $ctx = moverelliImportContext(moverelliHost());
+    $plan = function (string $text) use ($fs, $from, $ctx): array {
+        file_put_contents("$fs$from/smart_mover.ini", "[GLOBAL]\nmin_age=5\n$text");
+        return moverelliImportPlan($from, $ctx);
     };
     try {
         $p = $plan("age_by_size=yes\nsize_limit_bytes=5000\nmin_age_small=9\nmin_age_large=never\nkeep_ext=srt\n[Docs]\nage_by_size=yes\nsize_limit_bytes=7000\nmin_age_small=1\nmin_age_large=2\n");

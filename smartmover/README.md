@@ -85,6 +85,18 @@
 >   estimate. When the pool got freer by at least a quarter of what moved but is still above (compression the sizes don't
 >   show, a btrfs commit later), a new stretch starts for what is still over; only a pool that doesn't get freer is «held».
 >   On a lz4 work share (≈2×) the fill reaches X in one run (Tower: 6 of 10 files, 46 % → 19 %; before: 3, «held» at 32 %).
+> * **By size** (2026-12-23, marked «USO «by size»»): `age_by_size=yes` (GLOBAL or a share) gives the age rule two ages. A file
+>   of `size_limit_bytes` and more is large and goes after `min_age_large` days, a smaller one (every symlink too) is small and
+>   goes after `min_age_small`; `never`: the age rule leaves that kind alone, only the fill takes it. Only `yes` shares; a share's
+>   own rule before its own `min_age` before the rule for all. Compared in bytes (`find -size …c`). The fill then takes first
+>   whose turn comes first (the file's date plus its own days), `never` last, among them the oldest first — only while a share
+>   on that pool really has two different ages or a `never`; else oldest first as before. A bad value ends the run (GLOBAL) or
+>   skips the share. Without `age_by_size=yes`: the same `find` and `sort` calls as before.
+> * **Keep** (2026-12-23, marked «USO «keep»»): `keep_ext` (`srt,nfo`) and `keep_names` (`cover.jpg,*trailer*`) in GLOBAL, comma
+>   lists: files with that ending or name never leave their pool, not by the fill either; upper and lower case alike, only `*`
+>   and `?` are wildcards, files only, only `yes` shares. An entry that can be no ending or name ends the run.
+> * **Why** (2026-12-23, marked «USO «why»»): the live status names for the file at work (`why`), and `recent` for each file, why it
+>   goes: `age:N`, `small:N`, `large:N` (days) or `room` (the fill). Absent where nothing applies (a prefer share without an age).
 > * Leftovers and counts (2026-10-12/13, seen live): Unraid's move writes `<dest>/<share>/<rel>.partial` and renames it
 >   at the end. Before a real run moves a share's files, a leftover `.partial` (a power cut, a crash) on the share's awake
 >   destinations is removed — only while its source `<src>/<rel>` still exists, only that exact name, never a file under
