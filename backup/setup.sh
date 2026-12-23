@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.9 - 2026-12-22
+# unraid-backup - setup.sh                        Version 2.99.11 - 2026-12-23
+#   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
 #        kopia_unreachable) - up to 2.99.8 «not connected, connect in the KopiaUI». The plan's containers[].db_dir: the app folder
 #        that is a database's data folder, where backup.sh writes no package

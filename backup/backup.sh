@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.9 - 2026-12-22
+# unraid-backup - backup.sh                       Version 2.99.11 - 2026-12-23
+#   2.99.11 Names, numbers and an unencrypted disk's marker are checked when they are read (lib/common.sh num_of, cfg_num; lib/files.sh)
 #   2.99.9 The offsite storage dies under an upload: Kopia does not end by itself then, it reads on and fails every pack after 10
 #        tries - the run hung for hours. Now (lib/common.sh kopia_gone_look) an upload with nothing arriving AND a storage Kopia
 #        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
