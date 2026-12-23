@@ -13649,7 +13649,7 @@ case "\$1" in
           "snapshot list") cat "\$FAKE/snaplist.json" 2>/dev/null || echo '[]' ;;
           # 2.99.9: is the storage there? \$FAKE/kopia.gone: Kopia's words when it isn't
           # \$FAKE/kopia.heal <n>: back at the n-th question; \$FAKE/kopia.mute: no answer at all
-          "blob list") [[ -e "\$FAKE/kopia.mute" ]] && exec sleep 47
+          "blob list") [[ -e "\$FAKE/kopia.mute" ]] && { [[ -s "\$FAKE/kopia.mute" ]] && cat "\$FAKE/kopia.mute" >&2; exec sleep 47; }
             if [[ -e "\$FAKE/kopia.heal" ]]; then h="\$(cat "\$FAKE/kopia.heal")"
               if (( h <= 1 )); then rm -f "\$FAKE"/kopia.{heal,gone,dead}; else echo \$(( h - 1 )) >"\$FAKE/kopia.heal"; fi; fi
             [[ -s "\$FAKE/kopia.gone" ]] && { cat "\$FAKE/kopia.gone" >&2; exit 1; }; echo "kopia.repository 1075" ;;
@@ -14015,6 +14015,14 @@ SH);
     $s = $status();
     same('gone 2.99.9 (review 5): only refusals (404) and nothing arriving - ended as this source\'s failure, never «not reached»', [[false, false, false], [], 3, false, true],
         [$oks($s), $awayItems($s), $s['errors'] ?? null, is_file("$data/state/kopia-reach.json"), $secs < 90 && str_contains($log(), 'answers, but refuses')], $out . $log());
+    // the real Kopia repeats a 404 for ever without a word: only its debug lines name it
+    $line = fn (string $w) => "[STORAGE] ListBlobs\t{\"prefix\":\"xw\",\"resultCount\":0,\"error\":\"$w\",\"duration\":\"502µs\"}";
+    [, , $out] = $dead(['kopia.mute' => $line('The specified bucket does not exist.') . "\n" . $line('context canceled')], '0 0 1 0', ['UB_KOPIA_REFUSED=5', 'UB_KOPIA_PROBE=1']);
+    $s = $status();
+    same('gone 2.99.9 (review 5): a probe that ends in no answer, the storage having refused meanwhile - its refusal counts, never «not reached»', [[], 3, false],
+        [$awayItems($s), $s['errors'] ?? null, is_file("$data/state/kopia-reach.json")], $out . $log());
+    [, , $out] = $dead(['kopia.mute' => $line('Get \\"https://s3.example.net/b/?location=\\": dial tcp 192.0.2.7:443: i/o timeout') . "\n" . $line('Get \\"https://s3.example.net/b/\\": context canceled')], '0 0 1 0', ['UB_KOPIA_PROBE=1']);
+    same('gone 2.99.9 (review 5): … having named the way there: gone', ['kopia_away'], array_column($awayItems($status()), 'code'), $out . $log());
     $words = fn (string $w) => trim((string) shell_exec('UB_DATA=' . escapeshellarg($data) . ' bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . ' >/dev/null 2>&1; kopia_gone_words "$1" && echo gone || echo no') . ' _ ' . escapeshellarg($w)));
     same('gone 2.99.9 (review 5): Kopia\'s words - the way there or whoever stands before it down: gone', array_fill(0, 8, 'gone'), array_map($words, [
         'stat /mnt/remotes/nas: transport endpoint is not connected', 'dial tcp 192.0.2.7:403: connect: connection refused', 'unexpected status 522', '521 Web server is down',

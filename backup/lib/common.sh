@@ -3014,18 +3014,24 @@ kopia_gone_words() {
 # kopia_probe - in the background: is the storage there? Kopia itself, through the same config - for every kind of storage. Its
 # answer into KG_FILE: ok | gone | refused (it answers, with anything else) | unknown (docker's or our own trouble). No answer
 # in time is the storage's silence only when docker gets into that container at that moment: a dockerd that hangs says nothing
-# about the storage. An answer that doesn't come marks nothing for this run's other calls (kopia_silent)
+# about the storage. And Kopia repeats some refusals for ever without a word (a 404 on everything, 0.23.1): its debug lines name
+# them («[STORAGE] ListBlobs {... "error":"The specified bucket does not exist."}»), a storage that is silent has none.
+# An answer that doesn't come marks nothing for this run's other calls (kopia_silent)
 kopia_probe() {
     (
         kopia_silent() { return 1; }; kopia_silent_mark() { :; }
         UB_KOPIA_TIMEOUT=$(( UB_KOPIA_PROBE * (KG_BAD + 1) )); UB_DOCKER_LONG=0; t0="$SECONDS"
-        out="$(kopia_x blob list --prefix=kopia.repository 2>&1)"; rc=$?
+        out="$(set -o pipefail; kopia_x blob list --prefix=kopia.repository --log-level=debug 2>&1 | tail -c65536)"; rc=$?
+        # what the storage said last, out of the debug lines; then Kopia's own words without them (their numbers are no answers)
+        said="$(grep -aoE '"error":"([^"\\]|\\.)+"' <<<"$out" | sed -E 's/^"error":"//; s/"$//; s/\\(.)/\1/g' | grep -aviE 'context canceled$' | tail -n 1)"
+        out="$(grep -av $'\t{' <<<"$out")"
         if (( rc == 0 )); then a="ok"
         elif (( rc == 124 || rc == 137 )); then
             a="unknown"
             if (( SECONDS - t0 >= UB_KOPIA_TIMEOUT )); then
                 out="no answer within $UB_KOPIA_TIMEOUT s"
-                if timeout -k 2 10 docker exec -u 0 "$KOPIA_CONTAINER" sh -c : >/dev/null 2>&1; then a="gone"; else out+=", docker doesn't answer either"; fi
+                if [[ -n "$said" ]]; then out+=", the storage's last: $said"; if kopia_gone_words "$said"; then a="gone"; elif [[ ! "${said,,}" =~ $KG_RE_OURS ]]; then a="refused"; fi
+                elif timeout -k 2 10 docker exec -u 0 "$KOPIA_CONTAINER" sh -c : >/dev/null 2>&1; then a="gone"; else out+=", docker doesn't answer either"; fi
             fi
         elif kopia_gone_words "$out"; then a="gone"
         elif [[ -z "$out" || "${out,,}" =~ $KG_RE_OURS ]]; then a="unknown"
