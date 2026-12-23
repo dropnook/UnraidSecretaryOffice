@@ -133,6 +133,7 @@ desk('backup', [
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
                   'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
+        backupPlaceLocalSettle();     // «stays here» of an Apply: kept once the engine wrote its settings
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
@@ -150,6 +151,7 @@ desk('backup', [
     'letgo'   => [
         'busy'  => fn (): ?string => backupLetGoBusy() ?? (backupLetGoRunning() ? 'backup_letgo_running' : null),
         'clear' => function (): array {
+            backupPlaceLocalSettle();
             backupDeclineKeepPlace();
             if (backupQueued() === null) {
                 return [];
@@ -158,7 +160,7 @@ desk('backup', [
             @unlink(RUN_DIR . '/' . BACKUP_QUEUE_FILE);
             return ['the start queued for the next minute'];
         },
-        'files' => fn (): array => [DATA_DIR . '/backup/declined-reset.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
+        'files' => fn (): array => [DATA_DIR . '/backup/declined-reset.json', DATA_DIR . '/backup/place-local.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
                                     RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
     ],
 ]);
@@ -835,6 +837,47 @@ function backupPlaceLocalSave(array $ids): void
     }
     unset($all[$key]);
     backupDeclineWrite($ids ? [$key => ['value' => $ids, 'time' => time()]] + $all : $all);
+}
+
+/** … as an Apply sent it, waiting for the engine's word on that Apply (backupPlaceLocalSettle()) */
+function backupPlaceLocalFile(): string
+{
+    return dirname(backupDeclineFile()) . '/place-local.json';
+}
+
+/** @param array<string> $ids */
+function backupPlaceLocalAsk(array $ids): void
+{
+    $dir = dirname(backupPlaceLocalFile());
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
+        throw new Problem('setup_bad_decisions', ['detail' => $dir]);
+    }
+    writeAtomic(backupPlaceLocalFile(), jsonEncode(['v' => 1, 'ids' => array_values($ids), 'time' => time()]) . "\n", 0600, 0, 0);
+}
+
+/**
+ * «Stays here» is stored only once the engine wrote the settings of the Apply that carried it (state/setup-status.json,
+ * `written`): refused or broken off before that, nothing was applied and nothing is remembered. $status: backupSetupStatus()
+ */
+function backupPlaceLocalSettle(?array $status = null): void
+{
+    clearstatcache(true, backupPlaceLocalFile());
+    if (!is_file(backupPlaceLocalFile())) {
+        return;
+    }
+    $ask = readJson(backupPlaceLocalFile());
+    $status ??= backupSetupStatus();
+    $since = is_int($ask['time'] ?? null) ? $ask['time'] : 0;
+    if ($status['running'] || (int) ($status['started'] ?? 0) < $since) {
+        if (abs(time() - $since) > 3600 && !$status['running']) {
+            @unlink(backupPlaceLocalFile());               // that Apply never began
+        }
+        return;
+    }
+    if ($status['mode'] === 'apply' && $status['written'] === true && is_array($ask['ids'] ?? null)) {
+        backupPlaceLocalSave(array_filter($ask['ids'], fn ($id) => is_string($id) && preg_match('/^[0-9a-f]{8}$/D', $id)));
+    }
+    @unlink(backupPlaceLocalFile());
 }
 
 /** Let go: of the declined proposals only the backup place's stay (2.0.1) - they go with settings.ini, which stays */
@@ -4183,6 +4226,7 @@ function backupSetupGet(): array
         $plan = backupPlanVolumeCaches($plan);
         // the units the pairs sent up to 1.59 (the step partner-simple): proposed at «local + partner» until applied
         $plan['migrated'] = function_exists('partnerMigratedPending') ? (object) partnerMigratedPending() : (object) [];
+        backupPlaceLocalSettle();
         $plan['declined'] = (object) backupDeclined();     // 1.60.1: the proposals the user declined, with the value proposed
         $plan = backupPlanPartnerChoice($plan);
     }
@@ -4802,10 +4846,11 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     }
     $file = "$data/state/setup-decisions.json";
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
-    backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
+    @unlink(backupPlaceLocalFile());
     if (is_array($placeLocal)) {
-        backupPlaceLocalSave(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
+        backupPlaceLocalAsk(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
     }
+    backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
     logLine('Backup: setup.sh --apply started via at (' . count($clean) . ' decisions)');
     return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
 }
