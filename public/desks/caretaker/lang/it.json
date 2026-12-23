@@ -388,6 +388,7 @@
   "partner.mbit": "Ultimo trasferimento a {rate}",
   "partner.quota_used": "{used} di {total} ({pct} %)",
   "partner.quota_none": "{used}, senza limite",
+  "partner.quota_as_of": "dato del {when}",
   "partner.space_change": "Cambia il limite…",
   "partner.space_title": "Spazio per {name}",
   "partner.space_text": "Quanto possono occupare al massimo le copie di {name} sul pool {pool}. {name} vede il nuovo limite alla prossima occhiata.",

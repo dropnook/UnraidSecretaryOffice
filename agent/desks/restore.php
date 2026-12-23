@@ -2020,6 +2020,7 @@ function rsVmNoSnap(array $folders, ?string $snap): array
         $note = is_array($f['protection_note'] ?? null) ? $f['protection_note'] : ['set' => $f['protection'], 'why' => [], 'since' => null, 'partners' => [], 'missed' => []];
         $note['why'][] = 'vm_no_snap';
         $note['partners'] = [];
+        unset($note['lacks']);
         $f['protection'] = 'none';
         $f['protection_note'] = $note;
     }
@@ -4506,6 +4507,21 @@ function rsKopiaCand(array $r, string $share, string $rel): array
 }
 
 /**
+ * 2.0.2: does the folder lie there below a pool's or disk's name (<share>/<pool>/<folder>), and nothing says that the share was
+ * split - a restore from before 2.0.1, a snapshot of an engine before 2.80? Then it isn't «not in this copy»; nor is it a state
+ * of the folder (rsKopiaCand(): without the tag never guessed). $bases: this server's pools and disks.
+ */
+function rsKopiaPerhaps(string $host, string $share, string $rel, array $bases): bool
+{
+    foreach ($host !== '' && $rel !== '' ? (@scandir("$host/$share") ?: []) : [] as $p) {
+        if ((in_array($p, $bases, true) || preg_match('/^disk\d{1,3}$/D', $p)) && is_dir("$host/$share/$p/$rel")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * What a finished restore of an app's or VM's own Kopia source holds of its folders and shares (2.0.1): `holds` — with the
  * way «to their place» also on a server that has no settings yet (F32) —, `lacks` — a share the app uses that travels on
  * its own (F16: it was offered from a copy that hasn't it). By what lies there, never by the settings.
@@ -4539,7 +4555,7 @@ function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
                 [$host, $cand] = $sp ? rsKopiaCand($r, $sp[0], $sp[1]) : ['', null];
                 if ($cand !== null) {
                     $r['holds'][] = $path;
-                } elseif (!$sp || !in_array($sp[0], (array) ($r['target']['split'] ?? []), true)) {
+                } elseif (!$sp || (!in_array($sp[0], (array) ($r['target']['split'] ?? []), true) && !rsKopiaPerhaps($host, $sp[0], $sp[1], array_keys($ctx['fs'] ?? [])))) {
                     $r['lacks'][] = $path;          // (a share that lies there split: in several parts perhaps - nothing claimed)
                 }
             }

@@ -485,6 +485,8 @@ function backupScan(): array
         'partners'   => backupPartners($settings, $history, $running ? $status : null),   // engine 2.27: the last transfer per partner
         'place_home' => backupPlaceHome($settings),      // 2.0.1: units go to these partners, the backup place doesn't
         'place_why'  => backupPlaceWhy($settings),       // ... why it can't go to any (null: it can)
+        'kopia_cache' => backupKopiaCacheKept($settings),       // 2.0.2: Kopia's own cache travels to a partner (null: it doesn't, or is small)
+        'partner_left' => backupPartnerLeftSay($settings),      // 2.0.2: what the partners' copies are without (null: nothing, or known)
         'dumps'      => backupDumps(),           // run folders of engines before 2.18, until the first 2.18 run cleared them
         'packages'   => $pk = backupPackages($settings),
         // 2026-10-17: packages whose app or VM is gone (agent/desks/backup-gone.php) — set aside only by the settings' place
@@ -618,11 +620,13 @@ function backupTruthSummary(array $t, array $settings): array
  * Engine 2.27: the partner offices settings.ini sends to, each with its units and the last run that had it (from the
  * history, newest first: what went, how much, how fast, what was skipped or failed and why) - and, while a run sends
  * to it, what it sends now (status.json partner.current: the unit, since, bytes so far). 1.60.1: `ended`, `anew`, `apply`
- * (and `from`) - what waits for «Apply» (partnerApplyPending(); $wait for the tests), a pair with nothing yet as a row too
+ * (and `from`) - what waits for «Apply» (partnerApplyPending(); $wait for the tests), a pair with nothing yet as a row too.
+ * 2.0.2: `space` - what its copies take there, as it said last (backupPartnerSpace(); $pstate for the tests)
  */
-function backupPartners(array $settings, array $history, ?array $status = null, ?array $wait = null, ?array $unitLast = null): array
+function backupPartners(array $settings, array $history, ?array $status = null, ?array $wait = null, ?array $unitLast = null, ?array $pstate = null): array
 {
     $out = [];
+    $pstate ??= function_exists('partnerStateRead') ? partnerStateRead() : [];
     $unitLast ??= backupTruth()['partner'];
     $cur = is_array($status['partner']['current'] ?? null) ? $status['partner']['current'] : null;
     foreach (backupPartnersFromSettings($settings) as $p) {
@@ -638,6 +642,7 @@ function backupPartners(array $settings, array $history, ?array $status = null, 
         $p['last'] = $last;
         // per unit its newest try over the whole history (the last run may not have tried a unit): {ok, why, code, time}
         $p['unit_last'] = (object) ($unitLast[$p['id']] ?? []);
+        $p['space'] = backupPartnerSpace($pstate['pairs'][$p['id']] ?? null);
         $p['current'] = $cur && ($cur['id'] ?? '') === $p['id'] ? backupPartnerCurrent($status, $p['id']) : null;
         $p['ended'] = false;
         $p['anew'] = null;
@@ -669,6 +674,77 @@ function backupPartners(array $settings, array $history, ?array $status = null, 
         }
     }
     return $out;
+}
+
+/**
+ * 2.0.2 (M11): what this server's copies take at a partner, by its last answer (the mutual watch's state.json, numbers only):
+ * used, of quota (null: no limit), aside (its earlier copies, null from an older door), free (its pool), time (when it said so).
+ * Null: it never said. The partner's numbers, never reckoned here.
+ */
+function backupPartnerSpace(mixed $entry): ?array
+{
+    $st = is_array($entry) && is_array($entry['status'] ?? null) ? $entry['status'] : [];
+    $int = fn (mixed $v): ?int => is_int($v) && $v >= 0 ? $v : null;
+    $used = $int($st['quota']['used_bytes'] ?? null);
+    if ($used === null || !is_int($entry['status_time'] ?? null)) {
+        return null;
+    }
+    return ['used' => $used, 'quota' => $int($st['quota']['bytes'] ?? null) ?: null, 'aside' => $int($st['quota']['aside_bytes'] ?? null),
+            'free' => $int($st['pool']['free_bytes'] ?? null), 'time' => $entry['status_time']];
+}
+
+const BACKUP_KOPIA_CACHE_SAY  = 1 << 30;        // Kopia's own cache on its way to a partner: said from this size on
+const BACKUP_KOPIA_CACHE_KEEP = 1800;           // seconds one look at it is kept (or until a run ended or the settings changed)
+
+/**
+ * 2.0.2 (F26): Kopia's cache lies in a share that goes to a partner (appdata/kopia/cache) and travels along - it fills itself
+ * again, nobody ever needs it back, and after a restore out of Kopia it is gigabytes. {path: <share>/<folder>, bytes, container,
+ * target: the path in the container, partners: their names}; null: no such container, no such folder, small, asleep, or it goes
+ * nowhere. Read only: `du` on an awake place. $look (name -> docker inspect), $measure (path -> bytes) for the tests.
+ */
+function backupKopiaCache(array $settings, array $truth, ?callable $look = null, ?callable $measure = null, ?array $asleep = null): ?array
+{
+    $name = (string) backupSetting($settings, 'kopia', 'container', '');
+    if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', $name) || !array_filter(array_column(backupPartnersFromSettings($settings), 'units'))) {
+        return null;
+    }
+    $i = ($look ?? fn (string $n): ?array => backupDockerSilent() ? null : houseInspect($n))($name);
+    if (!$i) {
+        return null;
+    }
+    $target = '/app/cache';                     // the official image's; the others say it in KOPIA_CACHE_DIRECTORY
+    foreach ((array) ($i['Config']['Env'] ?? []) as $e) {
+        if (is_string($e) && preg_match('#^KOPIA_CACHE_DIRECTORY=(/[^\x00-\x1f]+)$#D', $e, $m)) {
+            $target = rtrim($m[1], '/');
+        }
+    }
+    $host = backupContainerHostPath((array) ($i['Mounts'] ?? []), $target);
+    if ($host === null || !preg_match('#^/mnt/(?!addons/|disks/|remotes/)[^/]+/([^/]+)/(.+)$#D', $host, $m) || backupPathAsleep($host, $settings, $asleep ?? sleepingDisks())) {
+        return null;
+    }
+    $names = array_values(array_unique(array_column(array_filter(backupProtectionPartners($settings, ['share' => $m[1], 'rel' => $m[2]], $truth), fn ($p) => $p['ok']), 'name')));
+    if (!$names) {
+        return null;
+    }
+    $bytes = ($measure ?? function (string $dir): ?int {
+        [$exit, $out] = is_dir($dir) && !is_link($dir) ? run(['du', '-s', '-B1', '--', $dir], 20) : [1, ''];
+        return $exit === 0 && preg_match('/^(\d+)\s/', $out, $m) ? (int) $m[1] : null;
+    })($host);
+    return $bytes !== null && $bytes >= BACKUP_KOPIA_CACHE_SAY
+        ? ['path' => "$m[1]/$m[2]", 'bytes' => $bytes, 'container' => $name, 'target' => $target, 'partners' => $names] : null;
+}
+
+/** backupKopiaCache(), looked at once per run, change of the settings, or BACKUP_KOPIA_CACHE_KEEP */
+function backupKopiaCacheKept(array $settings): ?array
+{
+    clearstatcache();
+    $stamp = (int) @filemtime(BACKUP_DATA_DIR . '/state/last-run.json') . ':' . (int) @filemtime(BACKUP_DATA_DIR . '/settings.ini');
+    $memo = $GLOBALS['backupKopiaCacheMemo'] ?? null;
+    $now = hrtime(true) / 1e9;
+    if ($memo === null || $memo['stamp'] !== $stamp || $now - $memo['at'] > BACKUP_KOPIA_CACHE_KEEP) {
+        $memo = $GLOBALS['backupKopiaCacheMemo'] = ['stamp' => $stamp, 'at' => $now, 'cache' => backupKopiaCache($settings, backupTruth())];
+    }
+    return $memo['cache'];
 }
 
 // ---- declined proposals (1.60.1, a user: a «Leave out» came back at every plan) -----------------------------------------
@@ -709,6 +785,14 @@ function backupPlaceHome(array $settings, ?array $declined = null, ?array $plan 
         return null;
     }
     return ['partners' => array_values($home), 'ids' => array_map('strval', array_keys($home)), 'why' => $why];
+}
+
+/** 2.0.2: backupPartnerLeft() with what «I know, thanks» was said to (its key among the declined proposals, a list of keys) */
+function backupPartnerLeftSay(array $settings): ?array
+{
+    $known = backupDeclined()['notice|partner_left']['value'] ?? [];
+    $ended = function_exists('partnerApplyPending') ? array_column(partnerApplyPending($settings)['ended'], 'id') : [];
+    return backupPartnerLeft($settings, backupTruth(), is_array($known) ? array_values(array_filter($known, 'is_string')) : [], array_map('strval', $ended));
 }
 
 /** Why the backup place can't go to a partner, as the last look at the server says (setup-plan.json) - null: it can, or not known */

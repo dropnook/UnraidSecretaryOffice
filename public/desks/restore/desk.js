@@ -1711,7 +1711,7 @@ function partnerPart(x, kind) {
     const all = el('a', '', T('sh.partner_all'));
     all.href = `#/${ID}/partner:${c.id}`;
     all.onclick = (e) => { e.preventDefault(); openSection('partner:' + c.id); };
-    line.append(' ', all);
+    line.append(' ', oldAt(c), ' ', all);
     b.appendChild(line);
   });
   places.forEach((p) => {
@@ -1728,6 +1728,8 @@ function partnerPart(x, kind) {
   return b;
 }
 
+/** 2.0.2: earlier copies of a unit at its partner, said in the row that offers the newest one (the way there: the link after it) */
+const oldAt = (c) => (c.old ? chip(T('pt.old_n', { n: c.old.n }), 'warn', T('sh.partner_old', { name: c.name, when: date(c.old.newest) })) : '');
 /** What a pull brings, said before it starts (gap 8): the partner sends whole units — a share with every folder in it */
 function fetchLead(x, c) {
   const snap = (c.snap && ((((partnerOf(c.id) || {}).units || []).find((u) => u.unit === c.unit) || {}).snaps || []).find((x) => x.name === c.snap)) || partnerNewest(c.id, c.unit) || {};
@@ -2055,7 +2057,7 @@ function sharePartnerBlock(x) {
     const all = el('a', '', T('sh.partner_all'));
     all.href = `#/${ID}/partner:${c.id}`;
     all.onclick = (e) => { e.preventDefault(); openSection('partner:' + c.id); };
-    line.append(' ', all);
+    line.append(' ', oldAt(c), ' ', all);
     b.appendChild(line);
     // pulled beside it already: it can become the share (gap 6) — the old dataset aside, put back possible
     const pulled = (state.restores || []).find((r) => swappable(r) && r.target.pair === c.id && r.target.unit === c.unit);
@@ -2921,32 +2923,46 @@ async function partnerLook(p, btn) {
   [5, 15, 35, 70].forEach((sec) => setTimeout(() => { if (view) load(false); }, sec * 1000));
 }
 
-/** The moments of one unit at a partner, newest first, each with «Bring back…» */
+/** A partner's earlier copy as its stamp says it, when its door gives no time («20261223-0331») */
+const oldWhen = (o) => (o.time ? date(o.time) : o.stamp);
+/**
+ * The moments of one unit at a partner, newest first, each with «Bring back…» - and below them those of the partner's earlier
+ * copies of it (2.0.2, RT12: after a loss here the next backup sent all of it anew; what the partner had before lies beside it)
+ */
 function partnerMoments(p, u) {
   const box = el('div', 'box');
   if (!u.snaps.length) {
     box.appendChild(el('p', 'empty', p.why === 'no_pair' ? T('pt.no_pair_unit', { name: p.name })
       : u.why ? T('pt.unit_why', { why: T('pt.why.' + u.why) }) : T('pt.unit_empty')));
-    return box;
   }
-  u.snaps.forEach((s, i) => {
+  momentRows(box, p, u, u.snaps, null);
+  (u.old || []).forEach((o) => {
+    const h = el('div', 'rs-pt-old');
+    h.append(el('strong', '', T('pt.old_head', { when: oldWhen(o) })), o.bytes ? ' ' + T('pt.old_size', { size: fmt.size(o.bytes) }) : '');
+    h.appendChild(el('p', 'role', T('pt.old_text', { name: p.name, host: Office.config.host })));
+    box.appendChild(h);
+    momentRows(box, p, u, o.snaps || [], o);
+  });
+  return box;
+}
+function momentRows(box, p, u, snaps, old) {
+  snaps.forEach((s, i) => {
     const r = el('div', 'row nocheck');
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-name text', date(s.creation)));
     const meta = el('div', 'row-meta');
-    if (i === 0) meta.appendChild(chip(T('pt.newest'), 'ok'));
+    if (i === 0) meta.appendChild(chip(T(old ? 'pt.old_newest' : 'pt.newest'), old ? '' : 'ok'));
     meta.appendChild(el('span', 'mono', s.name));
     if (s.referenced !== null && s.referenced !== undefined) meta.appendChild(el('span', '', T('pt.size', { size: fmt.size(s.referenced) })));
     if (s.used) meta.appendChild(el('span', '', T('pt.own', { size: fmt.size(s.used) })));
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
-    right.appendChild(restoreButton(T('pt.bring'), { kind: 'partner', pair: p.id, unit: u.unit, snap: s.name },
+    right.appendChild(restoreButton(T('pt.bring'), { kind: 'partner', pair: p.id, unit: u.unit, snap: s.name, ...(old ? { old: old.stamp } : {}) },
       T('rd.title.partner', { what: unitLabel(u.unit), name: p.name, when: date(s.creation) })));
     r.appendChild(right);
     box.appendChild(r);
   });
-  return box;
 }
 
 /** The bar over «At <partner>» (one per partner, like «Kept for <partner>»): the words (the unit, its chips), its kind as the pick */
@@ -2961,7 +2977,8 @@ function partnerBarRows(s, p, noPair) {
   const f = b.read();
   if (p.units.length) s.appendChild(b.el);
   const out = p.units.filter((u) => (!f.pick || keptKind(u) === f.pick) && Office.fits(f.words, [unitLabel(u.unit), u.unit, u.newest ? date(u.newest) : '',
-    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown')]));
+    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown'),
+    (u.lacks || []).length ? T('pt.lacks', { list: Office.namesSome(u.lacks) }) : '', (u.old || []).length ? T('pt.old_n', { n: u.old.length }) : '']));
   b.done(out.length, p.units.length);
   return out;
 }
@@ -2999,6 +3016,8 @@ function partnerSection(p) {
   else s.appendChild(el('p', 'role', T('pt.looked', { when: date(p.looked) })));
   if (p.ended) return s;
   s.appendChild(el('p', 'role', T('pt.beside')));
+  // an older office there says how much its earlier copies take, not which they are: said so, nothing promised (2.0.2)
+  if (!p.old_known && p.old_bytes) s.appendChild(el('p', 'callout', T('pt.old_unknown', { name: p.name, size: fmt.size(p.old_bytes) })));
   const box = el('div', 'box');
   const fits = partnerBarRows(s, p, noPair);
   if (p.units.length && !fits.length) box.appendChild(noFit());
@@ -3008,6 +3027,8 @@ function partnerSection(p) {
       : chip(noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown'), 'quiet', noPair ? T('pt.why.no_pair') : u.why ? T('pt.why.' + u.why) : ''));
     if (u.newest) meta.appendChild(el('span', '', T('pt.newest_at', { when: date(u.newest) })));
     if (u.snaps[0] && u.snaps[0].referenced) meta.appendChild(el('span', '', fmt.size(u.snaps[0].referenced)));
+    if ((u.lacks || []).length) meta.appendChild(chip(T('pt.lacks', { list: Office.namesSome(u.lacks) }), 'warn', Office.t('protect.why_text.partner_lacks')));
+    if ((u.old || []).length) meta.appendChild(chip(T('pt.old_n', { n: u.old.length }), 'warn', T('pt.old_text', { name: p.name, host: Office.config.host })));
     box.appendChild(unfoldingRow(`pt:${p.id}:${u.unit}`, unitLabel(u.unit), meta, () => partnerMoments(p, u)));
   });
   s.appendChild(box);
@@ -3366,19 +3387,22 @@ function notAtBlock(short = false) {
 
 function ticketBlock(box, p) {
   const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T(p.ended ? 'pt.sub_ended' : 'move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
+  // asked from here, never by way of another page (2.0.1, F45); also a handover that ended (2.0.2: it may be let in again)
+  const askHere = () => {
+    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
+    ask.disabled = !Office.agent.running || p.looking;
+    const act = el('div', 'rs-act');
+    act.appendChild(ask);
+    return act;
+  };
   if (p.ended) {
-    st.appendChild(endedNote(p));
+    st.append(endedNote(p), askHere());
     box.appendChild(st);
     return;
   }
   if (p.looked === null) {
     st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
-    // asked from here, never by way of another page (2.0.1, F45)
-    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
-    ask.disabled = !Office.agent.running || p.looking;
-    const act = el('div', 'rs-act');
-    act.appendChild(ask);
-    st.appendChild(act);
+    st.appendChild(askHere());
   }
   else if (p.reachable === false) st.appendChild(el('div', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   const list = el('div', 'box');
@@ -3391,6 +3415,7 @@ function ticketBlock(box, p) {
     if (u.unit === 'place') meta.appendChild(state.place.partner ? chip(T('move.t_done'), 'ok', T('move.t_done_hint')) : chip(T('move.t_first'), 'accent', T('move.t_first_hint')));
     if (u.snaps[0]) meta.append(el('span', '', date(u.snaps[0].creation)), el('span', '', fmt.size(u.snaps[0].referenced || 0)));
     else meta.appendChild(chip(u.known ? T('pt.none') : T('pt.unknown'), 'quiet'));
+    if ((u.old || []).length) meta.appendChild(chip(T('pt.old_n', { n: u.old.length }), 'warn', T('sh.partner_old', { name: p.name, when: date((u.old[0].snaps[0] || {}).creation) })));
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
@@ -5344,7 +5369,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

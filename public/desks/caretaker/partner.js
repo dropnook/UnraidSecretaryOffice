@@ -386,7 +386,7 @@ function stateChip(x) {
   return chip('quiet', T('partner.not_yet_heard'), T('partner.not_yet_heard_tip'));
 }
 
-function quotaBar(used, total) {
+function quotaBar(used, total, at) {
   const wrap = el('div', 'ct-pq');
   const bar = el('div', 'ct-pq-bar');
   const fill = el('div', 'ct-pq-fill');
@@ -395,6 +395,7 @@ function quotaBar(used, total) {
   if (pct >= 90) fill.classList.add('full');
   bar.appendChild(fill);
   wrap.append(bar, el('span', '', total ? T('partner.quota_used', { used: fmt.size(used), total: fmt.size(total), pct }) : T('partner.quota_none', { used: fmt.size(used || 0) })));
+  if (at) wrap.append(' ', el('span', 'role', T('partner.quota_as_of', { when: fmt.date(at) })));       // the partner's word from then, not now (2.0.2)
   return wrap;
 }
 
@@ -556,7 +557,7 @@ function card(x, twins = 1) {
     const units = Object.entries(tk.units || {});
     d.append(units.length ? T('partner.they_keep', { list: units.map(([u, v]) => T('partner.snaps_of', { n: v.snaps, unit: unitText(u) })).join(', ') }) : T('partner.they_keep_none'));
     main.appendChild(d);
-    if (tk.quota && (tk.quota.bytes || tk.quota.used_bytes)) main.appendChild(quotaBar(tk.quota.used_bytes || 0, tk.quota.bytes));
+    if (tk.quota && (tk.quota.bytes || tk.quota.used_bytes)) main.appendChild(quotaBar(tk.quota.used_bytes || 0, tk.quota.bytes, x.status_time));
     // its space for me full: its door refuses every new copy (refused_quota) — and what of it its earlier copies hold (a door of 2026-10-28 says)
     if (tk.quota && tk.quota.bytes && (tk.quota.used_bytes || 0) >= tk.quota.bytes) main.appendChild(el('p', 'callout warn', T('partner.their_full', { name: x.name, host: Office.config.host })
       + (tk.quota.aside_bytes ? ' ' + T('partner.their_full_aside', { name: x.name, host: Office.config.host, size: fmt.size(tk.quota.aside_bytes) }) : '')));

@@ -388,6 +388,7 @@
   "partner.mbit": "Dernier transfert à {rate}",
   "partner.quota_used": "{used} sur {total} ({pct} %)",
   "partner.quota_none": "{used}, sans limite",
+  "partner.quota_as_of": "état du {when}",
   "partner.space_change": "Changer le quota…",
   "partner.space_title": "Place pour {name}",
   "partner.space_text": "Combien les copies de {name} peuvent occuper au plus sur le pool {pool}. {name} voit le nouveau quota à sa prochaine question.",

@@ -388,6 +388,7 @@
   "partner.mbit": "Last transfer at {rate}",
   "partner.quota_used": "{used} of {total} ({pct} %)",
   "partner.quota_none": "{used}, no quota",
+  "partner.quota_as_of": "as of {when}",
   "partner.space_change": "Change the quota…",
   "partner.space_title": "Space for {name}",
   "partner.space_text": "How much the copies of {name} may take on pool {pool} at most. {name} sees the new quota at its next look.",

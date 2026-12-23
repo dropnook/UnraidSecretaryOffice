@@ -111,7 +111,7 @@ function rspSources(): array
  * What a pair's partner may hold of mine: what I send (the levels in Mr. Backupsy's setup, partnerSendUnits()), what it
  * received or agreed to keep (its status' `agreed`, kept by the mutual watch — a unit I no longer send stays there and
  * its door still sends it back), and what its `list` actually
- * found at the last look (held.json: a unit with moments there is shown whatever the lists say). In that order, each once,
+ * found at the last look (held.json: a unit with moments there - or an earlier copy, 2.0.2 - is shown whatever the lists say). In that order, each once,
  * only in the unit's exact shape.
  *
  * @param list<string> $send
@@ -131,6 +131,9 @@ function rspPairUnits(array $send, mixed $agreed, ?array $held): array
         if (is_string($u) && preg_match(PARTNER_UNIT_RE, $u) && is_array($snaps) && $snaps) {
             $units[$u] = true;
         }
+    }
+    foreach ((array) ($held['old'] ?? []) as $o) {
+        $units[$o['unit']] = true;
     }
     return array_slice(array_keys($units), 0, PARTNER_UNITS_MAX);
 }
@@ -167,10 +170,14 @@ function rspHeld(string $id): ?array
         if (!is_string($u) || !preg_match(PARTNER_UNIT_RE, $u) || !is_array($list)) {
             continue;
         }
-        $units[$u] = [];
-        foreach ($list as $s) {
-            if (is_array($s) && is_string($s['name'] ?? null) && preg_match(PARTNER_SNAP_RE, $s['name'])) {
-                $units[$u][] = ['name' => $s['name'], 'used' => $int($s['used'] ?? null), 'referenced' => $int($s['referenced'] ?? null), 'creation' => $int($s['creation'] ?? null)];
+        $units[$u] = rspSnapList($list);
+    }
+    // 2.0.2: the partner's earlier copies (null: its door doesn't say)
+    $old = partnerOldList($j['old'] ?? null);
+    foreach ($old ?? [] as $i => $o) {
+        foreach ($j['old'] as $x) {
+            if (is_array($x) && ($x['unit'] ?? null) === $o['unit'] && ($x['stamp'] ?? null) === $o['stamp']) {
+                $old[$i]['snaps'] = rspSnapList($x['snaps'] ?? null);
             }
         }
     }
@@ -181,7 +188,26 @@ function rspHeld(string $id): ?array
         }
     }
     return ['looked' => $int($j['looked'] ?? null), 'tried' => $int($j['tried'] ?? null), 'reachable' => is_bool($j['reachable'] ?? null) ? $j['reachable'] : null,
-            'why' => is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,32}$/D', $j['why']) ? $j['why'] : null, 'units' => $units, 'unit_why' => $why];
+            'why' => is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,32}$/D', $j['why']) ? $j['why'] : null, 'units' => $units, 'unit_why' => $why, 'old' => $old];
+}
+
+/** The snapshots of a door's `list` answer (or of held.json), each in exactly its shape */
+function rspSnapList(mixed $list): array
+{
+    $int = fn ($v) => is_int($v) && $v >= 0 ? $v : null;
+    $out = [];
+    foreach (is_array($list) ? $list : [] as $s) {
+        if (is_array($s) && is_string($s['name'] ?? null) && preg_match(PARTNER_SNAP_RE, $s['name'])) {
+            $out[] = ['name' => $s['name'], 'used' => $int($s['used'] ?? null), 'referenced' => $int($s['referenced'] ?? null), 'creation' => $int($s['creation'] ?? null)];
+        }
+    }
+    return $out;
+}
+
+/** An earlier copy as the door's word for it: <unit>.old-<stamp> (2.0.2) */
+function rspDoorUnit(string $unit, ?string $old): string
+{
+    return $old === null ? $unit : "$unit.old-$old";
 }
 
 /** The look job running now? (its pid in RAM, living as agent.php) */
@@ -236,7 +262,8 @@ function rspLookJob(array $args = []): int
 /**
  * One source asked; its held.json written. A ticket's door is asked first which units there are now (`list` alone, a
  * door since 2026-10-28: what its pair holds, a unit sent after the ticket was written too); an older door refuses
- * that (malformed) — then the ticket's own units, as before.
+ * that (malformed) — then the ticket's own units, as before. 2.0.2: that answer also names the partner's earlier copies
+ * (`old` in held.json, each with its moments) - so a pair's door is asked it too, one of 1.75 or newer by its last ping.
  */
 function rspLookOne(array $src): array
 {
@@ -247,9 +274,14 @@ function rspLookOne(array $src): array
     $reachable = true;
     $fail = null;
     $ask = $src['units'];
-    if ($src['kind'] === 'ticket') {
+    $earlier = null;
+    $door = $src['kind'] === 'ticket' ? null : (partnerStateRead()['pairs'][$src['id']]['answer']['v'] ?? null);
+    if ($src['kind'] === 'ticket' || (is_string($door) && version_compare($door, '1.75.0', '>='))) {
         [$exit, $out] = rspSsh($src, 'list', [], 60);
         $j = partnerJsonLine($out);
+        $earlier = is_array($j) && ($j['ok'] ?? null) === true ? partnerOldList($j['aside'] ?? null) : null;
+    }
+    if ($src['kind'] === 'ticket') {
         $listed = is_array($j) && ($j['ok'] ?? null) === true ? partnerUnitList($j['units'] ?? null) : null;
         $ask = $listed !== null ? array_slice(array_values(array_unique(array_merge($src['pair']['units'], $listed))), 0, PARTNER_UNITS_MAX) : $ask;
     }
@@ -273,17 +305,18 @@ function rspLookOne(array $src): array
             $why[$u] = $w;
             continue;
         }
-        $units[$u] = [];
-        foreach ((array) ($j['snaps'] ?? []) as $s) {
-            if (is_array($s) && is_string($s['name'] ?? null) && preg_match(PARTNER_SNAP_RE, $s['name'])) {
-                $units[$u][] = ['name' => $s['name'], 'used' => is_int($s['used'] ?? null) ? $s['used'] : null,
-                                'referenced' => is_int($s['referenced'] ?? null) ? $s['referenced'] : null, 'creation' => is_int($s['creation'] ?? null) ? $s['creation'] : null];
-            }
-        }
+        $units[$u] = rspSnapList($j['snaps'] ?? null);
     }
+    // the earlier copies' moments; one that can't be read (let go meanwhile) is left out, never a reason to call the partner silent
+    foreach ($reachable && $earlier !== null ? $earlier : [] as $i => $o) {
+        [$exit, $out] = rspSsh($src, 'list', [rspDoorUnit($o['unit'], $o['stamp'])], 60);
+        $j = partnerJsonLine($out);
+        $earlier[$i]['snaps'] = $exit === 0 && ($j['ok'] ?? null) === true ? rspSnapList($j['snaps'] ?? null) : [];
+    }
+    $earlier = $earlier === null ? null : array_values(array_filter($earlier, fn ($o) => !empty($o['snaps'])));
     $held = $reachable
-        ? ['v' => 1, 'looked' => $now, 'tried' => $now, 'reachable' => true, 'why' => null, 'units' => $units, 'unit_why' => $why]
-        : ['v' => 1, 'looked' => $old['looked'], 'tried' => $now, 'reachable' => false, 'why' => $fail, 'units' => $old['units'], 'unit_why' => $old['unit_why']];
+        ? ['v' => 1, 'looked' => $now, 'tried' => $now, 'reachable' => true, 'why' => null, 'units' => $units, 'unit_why' => $why, 'old' => $earlier]
+        : ['v' => 1, 'looked' => $old['looked'], 'tried' => $now, 'reachable' => false, 'why' => $fail, 'units' => $old['units'], 'unit_why' => $old['unit_why'], 'old' => $old['old'] ?? null];
     try {
         partnerWritePrivate(rspHeldFile($src['id']), $held);
     } catch (Throwable $e) {
@@ -424,13 +457,17 @@ function rspLivingPair(array $ticket, array $sources): ?string
 /**
  * His state's `partners`: per source what it holds of mine, newest moment first — never a key. A partner that answers
  * but no longer knows the pair (`no_pair`: set up anew, the Team Lead's partner_no_pair): what it said it keeps is from
- * then — its units unknown now, no moment offered (its door refuses every pull until the two are paired again).
+ * then — its units unknown now, no moment offered (its door refuses every pull until the two are paired again). 2.0.2: per unit
+ * `lacks` (the folders the newest copy is without, by the run that sent it) and `old` (the partner's earlier copies of it, newest
+ * first, each {stamp, time, bytes, snaps}); `old_known` false: its door doesn't name them, `old_bytes` what they take there then.
  */
 function rspState(): array
 {
     $out = [];
     $looking = rspLooking() || is_file(rspWantFile());
     $sources = rspSources();
+    $sent = $sources ? backupTruth(rsUbData())['partner'] : [];
+    $state = $sources ? partnerStateRead()['pairs'] : [];
     foreach ($sources as $src) {
         $h = rspHeld($src['id']);
         $gone = ($h['why'] ?? null) === 'no_pair';
@@ -438,16 +475,29 @@ function rspState(): array
         $units = [];
         foreach ($ended ? [] : $src['units'] as $u) {
             $snaps = $gone ? [] : array_reverse((array) ($h['units'][$u] ?? []));
+            $earlier = $gone ? [] : array_values(array_filter((array) ($h['old'] ?? []), fn ($o) => $o['unit'] === $u));
+            $lacks = $snaps && $src['kind'] === 'pair' ? rspLacks($u, (array) ($sent[$src['id']][$u]['left'] ?? [])) : [];
             $units[] = ['unit' => $u, 'snaps' => $snaps, 'newest' => $snaps[0]['creation'] ?? null, 'why' => $h['unit_why'][$u] ?? null,
-                        'known' => !$gone && isset($h['units'][$u])];
+                        'known' => !$gone && isset($h['units'][$u])]
+                + ($lacks ? ['lacks' => $lacks] : [])
+                + ($earlier ? ['old' => array_map(fn ($o) => ['stamp' => $o['stamp'], 'time' => $o['time'], 'bytes' => $o['bytes'], 'snaps' => array_reverse($o['snaps'] ?? [])], $earlier)] : []);
         }
         usort($units, fn ($a, $b) => [$a['unit'] !== 'place', $a['unit']] <=> [$b['unit'] !== 'place', $b['unit']]);
         $out[] = ['id' => $src['id'], 'name' => $src['name'], 'kind' => $src['kind'], 'of' => $src['of'], 'expires' => $src['expires'],
                   'looked' => $h['looked'] ?? null, 'tried' => $h['tried'] ?? null, 'reachable' => $h['reachable'] ?? null, 'why' => $h['why'] ?? null,
-                  'looking' => $looking, 'units' => $units, 'pools' => $src['kind'] === 'ticket' ? partnerPools() : null]
+                  'looking' => $looking, 'units' => $units, 'pools' => $src['kind'] === 'ticket' ? partnerPools() : null,
+                  'old_known' => ($h['old'] ?? null) !== null,
+                  'old_bytes' => !$gone && !$ended && $src['kind'] === 'pair' && is_int($state[$src['id']]['status']['quota']['aside_bytes'] ?? null) ? $state[$src['id']]['status']['quota']['aside_bytes'] : null]
             + ($ended ? ['ended' => true, 'living' => rspLivingPair($src, $sources)] : []);
     }
     return $out;
+}
+
+/** The folders a unit's copy is without (backupTruth(): <share>/<folder>), as seen from the unit: a share's from its top on */
+function rspLacks(string $unit, array $left): array
+{
+    $top = str_starts_with($unit, 'share:') ? substr($unit, 6) . '/' : '';
+    return array_values(array_map(fn ($p) => $top !== '' && str_starts_with((string) $p, $top) ? substr((string) $p, strlen($top)) : (string) $p, $left));
 }
 
 /**
@@ -455,7 +505,9 @@ function rspState(): array
  * dataset, the app's own unit) — the newest moment each. A folder in a dataset of its own is no part of its share's
  * stream: the caller leaves its share out ('' in $shares), only the app's or VM's own unit counts (the truth review T06).
  *
- * @return list<array{id:string, name:string, unit:string, newest:?int, n:int}>
+ * 2.0.2: `old` {n, newest}, only when the partner keeps earlier copies of the unit: how many, their newest moment.
+ *
+ * @return list<array{id:string, name:string, unit:string, newest:?int, n:int, old?:array{n:int, newest:?int}}>
  */
 function rspChips(array $partners, array $shares, ?string $vm = null, ?string $app = null): array
 {
@@ -470,7 +522,8 @@ function rspChips(array $partners, array $shares, ?string $vm = null, ?string $a
     foreach ($partners as $p) {
         foreach ($p['units'] as $u) {
             if (in_array($u['unit'], $want, true) && $u['snaps']) {
-                $out[] = ['id' => $p['id'], 'name' => $p['name'], 'unit' => $u['unit'], 'newest' => $u['newest'], 'n' => count($u['snaps'])];
+                $out[] = ['id' => $p['id'], 'name' => $p['name'], 'unit' => $u['unit'], 'newest' => $u['newest'], 'n' => count($u['snaps'])]
+                    + (empty($u['old']) ? [] : ['old' => ['n' => count($u['old']), 'newest' => max(array_map(fn ($o) => (int) ($o['snaps'][0]['creation'] ?? 0), $u['old'])) ?: null]]);
             }
         }
     }
@@ -510,6 +563,7 @@ function rspChipsAnew(array $state): array
  * what the last look at the partners said - nobody is asked now. $here: the newest offered (its name and time), null: none is.
  * A share's copy says nothing of a folder in it that was a dataset of its own then: neither by the last run's list, nor in a run
  * whose snapshot here holds only its empty place or nothing at all ($gaps: those moments' keys). `sure` false: the copy is of the share around it.
+ * 2.0.2: an app's own unit is one dataset, the one the engine sent (state/partner-sent.json) - another folder of the app isn't in it.
  *
  * @return array{pair: string, name: string, unit: string, snap: string, time: int, here: ?int, sure: bool, share: string}|null
  */
@@ -522,15 +576,22 @@ function rspNewerThan(array &$ctx, string $path, array $owner, ?array $here, arr
     }
     $listed = $rel !== '' && isset(rsListedDatasets($ctx)['ds']["$share/$rel"]);
     $best = null;
+    // the run a snapshot's name carries: a btrfs moment is «20261223-0331», a ZFS one «uso-backup-20261223-0331», the same run's
+    $runOf = fn (string $n): string => preg_match('/(\d{8}-\d{4})$/D', $n, $m) ? $m[1] : $n;
+    $sent = isset($units["app:{$owner['name']}"]) ? readJson(rsUbData() . '/state/partner-sent.json') : null;
     foreach ((array) ($ctx['partners'] ?? []) as $p) {
         foreach ($p['units'] as $u) {
             $sure = $units[$u['unit']] ?? null;
+            $ds = $sure === true && str_starts_with($u['unit'], 'app:') ? ($sent[$p['id']][$u['unit']]['dataset'] ?? null) : null;
+            if (is_string($ds) && !under("/$share/$rel", '/' . (explode('/', $ds, 2)[1] ?? ''))) {
+                continue;
+            }
             foreach ($sure === null || (!$sure && $listed) ? [] : $u['snaps'] as $s) {
                 $run = preg_match('/(\d{8}-\d{4})$/D', (string) $s['name'], $m) ? "run:$m[1]" : '';
                 if (!is_int($s['creation'] ?? null) || (str_starts_with($u['unit'], 'share:') && isset($gaps[$run]))) {
                     continue;
                 }
-                if (($here === null || ($s['creation'] > $here['time'] + RS_SAME_RUN && !str_ends_with((string) $here['name'], (string) $s['name'])))
+                if (($here === null || ($s['creation'] > $here['time'] + RS_SAME_RUN && $runOf((string) $here['name']) !== $runOf((string) $s['name'])))
                     && ($best === null || $s['creation'] > $best['time'] || ($s['creation'] === $best['time'] && $sure && !$best['sure']))) {
                     $best = ['pair' => $p['id'], 'name' => $p['name'], 'unit' => $u['unit'], 'snap' => $s['name'], 'time' => $s['creation'],
                              'here' => $here['time'] ?? null, 'sure' => $sure, 'share' => $share];
@@ -565,7 +626,8 @@ function rspUnitGaps(array $ctx, string $unit, string $snap, array $state): arra
     foreach ($tops as $top) {
         $in = [];
         foreach (array_keys($l['ds']) as $ds) {
-            if (str_starts_with((string) $ds, "$top/")) {
+            // (what he put aside himself, or brought back beside, is nobody's gap: 2.0.2)
+            if (str_starts_with((string) $ds, "$top/") && !array_filter(explode('/', (string) $ds), fn ($x) => preg_match(RS_OWN_LEFTOVER, $x) || storeroomName($x))) {
                 $in[substr((string) $ds, strlen($top) + 1)] = true;
             }
         }
@@ -900,7 +962,7 @@ function rspPlaceEmpty(string $path): bool
 }
 
 /** An interrupted pull of the same unit and moment whose dataset still holds its resume token: its dataset (it goes on) */
-function rspResumable(string $id, string $unit, string $snap): ?string
+function rspResumable(string $id, string $unit, string $snap, ?string $old = null): ?string
 {
     foreach (rsJournals() as $row) {
         if ($row['kind'] !== 'partner' || !in_array($row['result'], ['failed', 'interrupted'], true) || $row['putback'] !== null) {
@@ -908,7 +970,7 @@ function rspResumable(string $id, string $unit, string $snap): ?string
         }
         $j = rsJournal($row['id']);
         foreach ((array) ($j['steps'] ?? []) as $s) {
-            if (($s['do'] ?? '') === 'pull' && ($s['pair'] ?? '') === $id && ($s['unit'] ?? '') === $unit && ($s['snap'] ?? '') === $snap
+            if (($s['do'] ?? '') === 'pull' && ($s['pair'] ?? '') === $id && ($s['unit'] ?? '') === $unit && ($s['snap'] ?? '') === $snap && ($s['old'] ?? null) === $old
                 && is_string($s['dataset'] ?? null) && rspOwnTarget($s['dataset']) && rspDsGet($s['dataset'], 'receive_resume_token') !== null) {
                 return $s['dataset'];
             }
@@ -928,7 +990,8 @@ function rspMountPath(string $partner, string $unit, string $stamp): string
  * Kind `partner`: a unit's moment at a partner pulled into a new dataset beside (rspTarget()), mounted read-only — then
  * his restores take it from there (the plan says so in «Afterwards»). A VM's configuration lives in its package in the
  * backup place: is the place held there too, it is pulled along (that moment, or the newest); if not, the plan says
- * plainly that only the disks come back.
+ * plainly that only the disks come back. 2.0.2: `old` (a stamp the last look named) - out of the partner's earlier copy of
+ * the unit; it comes back like any other, beside the original.
  */
 function rsPlanPartner(array $r, string $stamp): array
 {
@@ -939,6 +1002,10 @@ function rsPlanPartner(array $r, string $stamp): array
     if (!preg_match(PARTNER_ID_RE, $id) || !preg_match(PARTNER_UNIT_RE, $unit) || !preg_match(PARTNER_SNAP_RE, $snap)) {
         throw new Problem('unknown_target', ['target' => "$id $unit $snap"]);
     }
+    $old = array_key_exists('old', $r) && $r['old'] !== null ? textField($r, 'old') : null;
+    if ($old !== null && !preg_match(PARTNER_OLD_RE, $old)) {
+        throw new Problem('unknown_target', ['target' => "$id $unit $snap"]);
+    }
     $src = rspSource($id);
     if ($src === null || !in_array($unit, $src['units'], true)) {
         throw new Problem('unknown_target', ['target' => "$id $unit"]);
@@ -946,10 +1013,12 @@ function rsPlanPartner(array $r, string $stamp): array
     $settings = backupReadSettings(rsUbData() . '/settings.ini');
     $placeShare = rsPlaceShare($settings)['share'];
     $plan = rsPlanBase('partner', rspUnitName($unit, $placeShare) . ' ← ' . $src['name'],
-        ['pair' => $id, 'unit' => $unit, 'snap' => $snap, 'pool' => $pool, 'kind' => $src['kind'], 'partner' => $src['name']]);
+        ['pair' => $id, 'unit' => $unit, 'snap' => $snap, 'pool' => $pool, 'kind' => $src['kind'], 'partner' => $src['name']] + ($old !== null ? ['old' => $old] : []));
     $held = rspHeld($id);
     $moment = null;
-    foreach ((array) ($held['units'][$unit] ?? []) as $s) {
+    // only what the last look named: a copy it doesn't know is no source, whatever a request says
+    $in = $old === null ? null : array_values(array_filter((array) ($held['old'] ?? []), fn ($o) => $o['unit'] === $unit && $o['stamp'] === $old))[0] ?? null;
+    foreach ($old === null ? (array) ($held['units'][$unit] ?? []) : (array) ($in['snaps'] ?? []) as $s) {
         $moment = $s['name'] === $snap ? $s : $moment;
     }
     $plan['options'] = ['pools' => $src['kind'] === 'ticket' ? partnerPools() : null, 'kind' => $src['kind']];
@@ -966,11 +1035,14 @@ function rsPlanPartner(array $r, string $stamp): array
         $plan['blockers'][] = ['key' => 'restore_partner_no_snap', 'params' => ['snap' => $snap, 'name' => $src['name'], 'when' => $held['looked'] ?? null]];
         return $plan;
     }
-    $plan['source'] = ['path' => "{$src['name']}: $unit@$snap", 'time' => $moment['creation'], 'bytes' => $moment['referenced']];
+    $plan['source'] = ['path' => "{$src['name']}: " . rspDoorUnit($unit, $old) . "@$snap", 'time' => $moment['creation'], 'bytes' => $moment['referenced']];
     $steps = [];
     $need = 0;
     $pools = [];
-    $pulls = [[$unit, $snap, $moment]];
+    $pulls = [[$unit, $snap, $moment, $old]];
+    if ($old !== null) {
+        $plan['notes'][] = ['key' => 'note.partner_old', 'params' => ['name' => $src['name'], 'when' => $in['time'] ?? null, 'stamp' => $old]];
+    }
     if (str_starts_with($unit, 'vm:')) {
         // the VM's XML, NVRAM and TPM state live in its package in the backup place
         $places = (array) ($held['units']['place'] ?? []);
@@ -978,6 +1050,13 @@ function rsPlanPartner(array $r, string $stamp): array
             $pick = null;
             foreach ($places as $s) {
                 $pick = $s['name'] === $snap ? $s : $pick;
+            }
+            // … or the place's own earlier copy has that very moment (2.0.2: the place was lost along with the VM)
+            $pickOld = null;
+            foreach ($pick === null ? (array) ($held['old'] ?? []) : [] as $o) {
+                foreach ($o['unit'] === 'place' ? (array) ($o['snaps'] ?? []) : [] as $s) {
+                    [$pick, $pickOld] = $s['name'] === $snap ? [$s, $o['stamp']] : [$pick, $pickOld];
+                }
             }
             $pick ??= end($places);
             // that moment of the place pulled already and still mounted (a new server pulls it first): its packages are
@@ -989,15 +1068,15 @@ function rsPlanPartner(array $r, string $stamp): array
             if ($have !== null) {
                 $plan['notes'][] = ['key' => 'note.partner_place_have', 'params' => ['name' => $src['name'], 'snap' => $pick['name'], 'path' => (string) $have['mount']]];
             } else {
-                $pulls[] = ['place', $pick['name'], $pick];
+                $pulls[] = ['place', $pick['name'], $pick, $pickOld];
                 $plan['notes'][] = ['key' => 'note.partner_place_too', 'params' => ['name' => $src['name'], 'snap' => $pick['name']]];
             }
         } else {
             $plan['notes'][] = ['key' => 'note.partner_no_package', 'params' => ['name' => $src['name']], 'warn' => true];
         }
     }
-    foreach ($pulls as $n => [$u, $s, $m]) {
-        $resume = rspResumable($id, $u, $s);
+    foreach ($pulls as $n => [$u, $s, $m, $from]) {
+        $resume = rspResumable($id, $u, $s, $from);
         $t = $resume !== null ? ['dataset' => $resume, 'pool' => explode('/', $resume)[0], 'parent' => null, 'make_parent' => false, 'how' => 'resume',
             'path' => rspTarget($src, $u, $pool, $stamp)['path'], 'blockers' => [], 'notes' => []] : rspTarget($src, $u, $pool, $stamp);
         array_push($plan['blockers'], ...$t['blockers']);
@@ -1014,7 +1093,7 @@ function rsPlanPartner(array $r, string $stamp): array
         }
         $mnt = rspMountPath($src['name'], $u, $stamp);
         $steps[] = ['do' => 'pull', 'pair' => $id, 'unit' => $u, 'snap' => $s, 'dataset' => $t['dataset'], 'resume' => $resume !== null,
-                    'parent' => $t['make_parent'] ? $t['parent'] : null, 'partner' => $src['name'], 'path' => $t['path'], 'time' => $m['creation'], 'mount' => $mnt];
+                    'parent' => $t['make_parent'] ? $t['parent'] : null, 'partner' => $src['name'], 'path' => $t['path'], 'time' => $m['creation'], 'mount' => $mnt] + ($from !== null ? ['old' => $from] : []);
         $steps[] = ['do' => 'mount', 'dataset' => $t['dataset'], 'path' => $mnt];
         $plan['aside'][] = ['what' => 'pulled', 'from' => "{$src['name']}: $u@$s", 'to' => $t['dataset']];
         $need += (int) ($m['referenced'] ?? 0);
@@ -1083,7 +1162,8 @@ function rsDoPull(array &$j, int $i): array
     $ds = (string) $s['dataset'];
     $unit = (string) $s['unit'];
     $snap = (string) $s['snap'];
-    if (!rspOwnTarget($ds) || !preg_match(PARTNER_UNIT_RE, $unit) || !preg_match(PARTNER_SNAP_RE, $snap)) {
+    $old = is_string($s['old'] ?? null) ? $s['old'] : null;            // 2.0.2: out of the partner's earlier copy of it
+    if (!rspOwnTarget($ds) || !preg_match(PARTNER_UNIT_RE, $unit) || !preg_match(PARTNER_SNAP_RE, $snap) || ($old !== null && !preg_match(PARTNER_OLD_RE, $old))) {
         return rsFail('pull_refused', ['dataset' => $ds]);
     }
     $src = rspSource((string) $s['pair']);
@@ -1104,7 +1184,7 @@ function rsDoPull(array &$j, int $i): array
     if ($token === null && rspDsExists($ds)) {
         return rsFail('exists', ['path' => $ds]);
     }
-    $words = $token !== null ? "send-back $unit -t $token" : "send-back $unit $snap";
+    $words = 'send-back ' . rspDoorUnit($unit, $old) . ($token !== null ? " -t $token" : " $snap");
     $recv = $token !== null ? [$zfs, 'recv', '-s', '-u', $ds]
         : [$zfs, 'recv', '-s', '-u', '-o', 'mountpoint=legacy', '-o', 'canmount=noauto', '-x', 'sharesmb', '-x', 'sharenfs', "$ds@$snap"];
     rsLog($j['id'], "  pull: $words (from {$src['name']}) -> " . implode(' ', $recv));

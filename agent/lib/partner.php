@@ -89,6 +89,9 @@ const PARTNER_TICKET_VERBS  = ['ping', 'list', 'send-back', 'quota'];
 const PARTNER_TICKET_TIDY   = 86400;         // expired ticket lines go at the agent's start and once a day
 const PARTNER_TOKEN_RE      = '/^[0-9a-zA-Z-]{8,4000}$/D';     // a zfs receive_resume_token
 // the door's earlier copy of a unit (a full stream onto a unit that shares no snapshot with it): <unit dataset>.old-<Ymd-Hi>[-n]
+// … as the sender names it when it wants it back (2.0.2; `list` and `send-back` only, never `recv`): <unit>.old-<Ymd-Hi>[-n]
+const PARTNER_OLD_RE        = '/^\d{8}-\d{4}(?:-[1-9]\d{0,2})?$/D';
+const PARTNER_OLD_UNIT_RE   = '/^((?:share|vm|app):[A-Za-z0-9][A-Za-z0-9._-]{0,63}|place)\.old-(\d{8}-\d{4}(?:-[1-9]\d{0,2})?)$/D';
 const PARTNER_ASIDE_RE      = '/^([A-Za-z0-9][A-Za-z0-9._-]*)\.old-(\d{8})-(\d{4})(?:-([1-9]\d{0,2}))?$/D';
 // the client's options (plan §3.5) — the engine's sender uses the same
 const PARTNER_SSH_OPTIONS   = ['-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -1228,7 +1231,7 @@ function partnerSsh(array $pair, string $verb, array $args = [], int $timeout = 
 {
     $words = array_merge([$verb], $args);
     foreach ($words as $w) {
-        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/D', $w) && $w !== '-t') {
+        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/D', $w) && $w !== '-t') {
             return [2, '', 'bad word'];
         }
     }
@@ -1735,6 +1738,30 @@ function partnerAside(string $pool, string $id, array $units = []): ?array
     }
     usort($out['list'], fn ($a, $b) => [$a['unit'], $a['stamp']] <=> [$b['unit'], $b['stamp']]);
     return $out;
+}
+
+/**
+ * What a door says of its earlier copies (its bare `list`, `aside`, 2.0.2), read as foreign data: only entries in exactly their
+ * shape, each once, the newest PARTNER_UNITS_MAX - names are never made into a path here. Null: the door doesn't say (an older one).
+ *
+ * @return list<array{unit:string, stamp:string, time:?int, bytes:?int}>|null
+ */
+function partnerOldList(mixed $v): ?array
+{
+    if (!is_array($v) || !array_is_list($v)) {
+        return null;
+    }
+    $out = [];
+    foreach ($v as $a) {
+        if (is_array($a) && is_string($a['unit'] ?? null) && preg_match(PARTNER_UNIT_RE, $a['unit']) && is_string($a['stamp'] ?? null) && preg_match(PARTNER_OLD_RE, $a['stamp'])) {
+            // when, by its clock; a door that gives no sane time: the stamp read here
+            $t = DateTime::createFromFormat('!Ymd-Hi', substr($a['stamp'], 0, 13));
+            $out["{$a['unit']}|{$a['stamp']}"] = ['unit' => $a['unit'], 'stamp' => $a['stamp'], 'time' => is_int($a['time'] ?? null) && $a['time'] > 0 && $a['time'] < 1 << 40 ? $a['time'] : ($t !== false ? $t->getTimestamp() : null),
+                                                  'bytes' => is_int($a['bytes'] ?? null) && $a['bytes'] >= 0 ? $a['bytes'] : null];
+        }
+    }
+    usort($out, fn ($a, $b) => strnatcmp($b['stamp'], $a['stamp']) ?: strcmp($a['unit'], $b['unit']));
+    return array_slice($out, 0, PARTNER_UNITS_MAX);
 }
 
 /** The pair's dataset held to its quota (zfs set when it differs): the door at every receive, the Team Lead's «Change the space…». False: not there, or zfs said no */

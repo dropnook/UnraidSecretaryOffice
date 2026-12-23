@@ -388,6 +388,7 @@
   "partner.mbit": "Letzte Übertragung mit {rate}",
   "partner.quota_used": "{used} von {total} ({pct} %)",
   "partner.quota_none": "{used}, ohne Obergrenze",
+  "partner.quota_as_of": "Stand {when}",
   "partner.space_change": "Obergrenze ändern…",
   "partner.space_title": "Platz für {name}",
   "partner.space_text": "Wie viel die Kopien von {name} auf dem Pool {pool} höchstens belegen dürfen. {name} sieht die neue Obergrenze beim nächsten Nachfragen.",

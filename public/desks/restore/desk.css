@@ -131,6 +131,8 @@
 
 /* «Kept for <partner>»: the apps and VMs inside a share's copy, each a row under its share */
 .rs-kept-pkg{padding-left:28px}
+.rs-pt-old{padding:12px 16px 4px; border-top:1px solid var(--line)}      /* a partner's earlier copy of a unit, over its moments (2.0.2) */
+.rs-pt-old p{margin:4px 0 0}
 /* the flash: where its archive lives (here, offsite, at a partner), one line each under its row */
 .rs-flash-where{margin-top:4px; font-size:.92em; color:var(--muted); overflow-wrap:anywhere}
 .rs-how > p.role, .rs-step .role, .rs-flash-boot p{overflow-wrap:anywhere}     /* a long path in a guide's text wraps (375 px) */
