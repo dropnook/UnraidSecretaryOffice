@@ -1654,6 +1654,19 @@ function protAllLabel() {
   protBar.all.hidden = !protShown.length;
 }
 
+/**
+ * The column «Last offsite» of what is no share (2.0.4: the flash, a VM and every app stood there with the time of their
+ * package on this server, as if it had left the house): the time of its copy offsite when it has one - its own Kopia source's,
+ * else its share's -, any other time said as one here
+ */
+function lastCell(level, local, item, share) {
+  const l = item && item.last ? item.last : ((state.shares || []).find((x) => x.name === share && x.mode === 'kopia') || {}).last;
+  const off = ['offsite', 'usb'].includes(level) && l ? (l.ok ? l.time : l.good) : null;
+  const td = el('td', off || !local ? '' : 'role', off ? fmt.relative(off) : local ? T('last_here', { when: fmt.relative(local) }) : '');
+  if (off || local) td.title = off ? fmt.date(off) : `${fmt.date(local)} — ${T('last_here_hint')}`;
+  return td;
+}
+
 /** Is everything protected? Every share with its mode and last offsite copy; a row unfolds to its rules */
 const protOpen = new Set();      // unfolded rows (share names), kept across re-renders
 function protection() {
@@ -1745,20 +1758,20 @@ function protection() {
       if (pol && pol.skipped) modeCell.append(' ', chip(T('policy.skipped_short'), 'danger', T('policy.skipped')));
       else if (pol && !pol.ok) modeCell.append(' ', chip(T('policy.differs_short'), 'warn', T('policy.differs')));
       tr.appendChild(modeCell);
-      const lastCell = el('td');
+      const lastTd = el('td');
       const took = el('td');
       if (s.mode === 'kopia' && s.last) {
-        if (s.last.ok) lastCell.append(fmt.relative(s.last.time));
+        if (s.last.ok) lastTd.append(fmt.relative(s.last.time));
         else {
-          lastCell.appendChild(chip(T('failed'), 'danger'));
-          lastCell.append(' ', s.last.good ? T('good_before', { when: fmt.relative(s.last.good) }) : '');
+          lastTd.appendChild(chip(T('failed'), 'danger'));
+          lastTd.append(' ', s.last.good ? T('good_before', { when: fmt.relative(s.last.good) }) : '');
         }
-        lastCell.title = fmt.date(s.last.time);
+        lastTd.title = fmt.date(s.last.time);
         took.textContent = s.last.seconds ? dur(s.last.seconds) : '';
       } else if (s.mode === 'kopia') {
-        lastCell.appendChild(el('span', 'role', T('never')));
+        lastTd.appendChild(el('span', 'role', T('never')));
       }
-      tr.append(lastCell, took);
+      tr.append(lastTd, took);
       const details = [];
       if (s.ignores.length) details.push(T('ignores', { n: s.ignores.length }));
       if (s.excluded.length) details.push(T('excluded', { n: s.excluded.length }));
@@ -1789,10 +1802,10 @@ function protection() {
       if (vi) modeCell.append(' ', itemChip(vi));
       tr.appendChild(modeCell);
       const last = vm.last;
-      const lastCell = el('td', '', last && last.snapshot && last.time ? fmt.relative(last.time) : '');
-      if (last && last.time) lastCell.title = fmt.date(last.time);
+      const home = folderOf(((vm.disks || [])[0] || {}).source);
+      const when = lastCell(r.level, last && last.snapshot ? last.time : null, vi, home && home.share);
       const took = el('td', '', last && ['frozen', 'paused', 'shutdown'].includes(last.done) ? dur(last.seconds) : '');
-      tr.append(lastCell, took);
+      tr.append(when, took);
       tr.appendChild(el('td', '', last ? T('vm.done.' + last.done) : ''));
       body.appendChild(tr);
       unfolding(tr, name, r.id, () => vmDetail(vm));
@@ -1843,9 +1856,7 @@ function protection() {
       const ai = kopiaOn ? itemOf('app', a.name) : null;
       if (ai) st.append(' ', itemChip(ai));
       tr.appendChild(st);
-      const last = el('td', '', a.time ? fmt.relative(a.time) : '');
-      if (a.time) last.title = fmt.date(a.time);
-      tr.append(last, el('td'));
+      tr.append(lastCell(r.level, a.time, ai, (state.settings || {}).dumps_share), el('td'));
       const dumps = a.files.filter((f) => f.what === 'dump').length;
       tr.appendChild(el('td', '', [T('pk.type.' + (a.type || 'container')), dumps ? T('pk.dumps', { n: dumps }) : '', fmt.size(a.bytes)].filter(Boolean).join(' · ')));
       body.appendChild(tr);
@@ -1883,9 +1894,7 @@ function flashArchiveRow(r) {
   const pk = packages();
   const tarRun = (state.dumps || []).find((d) => d.flash);
   const t = r.x.mode !== 'tar' ? null : pk && pk.flash ? pk.flash.time : tarRun ? tarRun.time : null;
-  const lastCell = el('td', '', t ? fmt.relative(t) : '');
-  if (t) lastCell.title = fmt.date(t);
-  tr.append(modeCell, lastCell, el('td'), el('td', '', r.x.mode === 'tar' && pk ? `${pk.base}/flash` : ''));
+  tr.append(modeCell, lastCell(r.level, t, null, (state.settings || {}).dumps_share), el('td'), el('td', '', r.x.mode === 'tar' && pk ? `${pk.base}/flash` : ''));
   return tr;
 }
 
@@ -1962,10 +1971,12 @@ async function packageAside(g0) {
 }
 
 /** A package's state: written by the last run (ok / with warnings / with errors), or stale (an earlier run's) */
+/** What a package's warnings were (engine 2.99.12: its manifest's `why`, codes), in words; '' an older package says none */
+const pkWhy = (p) => (p.why || []).filter((c) => Office.has(`${ID}.pk.why.${c}`)).map((c) => T('pk.why.' + c)).join('; ');
 function pkChip(p) {
   if (p.stale) return chip(T('pk.stale'), 'warn', T('pk.stale_hint', { when: p.time ? fmt.date(p.time) : '?' }));
   if (p.result === 'errors') return chip(T('pk.errors'), 'danger', T('pk.errors_hint'));
-  if (p.result === 'warnings') return chip(T('pk.warnings'), 'warn', T('pk.warnings_hint'));
+  if (p.result === 'warnings') return chip(T('pk.warnings'), 'warn', pkWhy(p) ? T('pk.warnings_why', { why: pkWhy(p) }) : T('pk.warnings_hint'));
   return chip(T('pk.ok'), 'ok', T('pk.ok_hint'));
 }
 
@@ -1979,6 +1990,7 @@ function pkDetail(p) {
     dl.append(el('dt', '', term), dd);
   };
   add(T('pk.d_where'), copyCode(p.path));
+  if (pkWhy(p)) add(T('pk.d_why'), pkWhy(p));
   const files = el('div', 'bk-rules');
   p.files.filter((f) => f.what !== 'error').forEach((f) => {
     files.append(el('code', '', f.path), ' ', el('span', 'role', fmt.size(f.bytes)));
@@ -2537,7 +2549,7 @@ const RET_KEEPS = ['latest', 'hourly', 'daily', 'weekly', 'monthly', 'annual'];
 function retLocalText(l) {
   if (!l) return '';
   if (l.days !== undefined) return T('ret.btrfs', { days: nOf('days', l.days) });
-  return retFigure([['d', l.d], ['w', l.w], ['m', l.m]]);
+  return retFigure([['new', l.d], ['w', l.w], ['m', l.m]]);         // the first figure counts snapshots, not days (2.0.4): eight backups in a day, and the first is gone
 }
 /** Kopia's six keeps «7 · 0 · 7 · 4 · 12 · 3» (one Kopia keeps by its own: «–») */
 const retKeeps = (k) => (k || []).map((x) => (x === null || x === undefined ? '–' : String(x))).join(' · ');
@@ -6059,7 +6071,7 @@ function setupTileData(plan) {
   const zfs = (plan.bases || []).some((b) => b.fs === 'zfs');
   const btrfs = (plan.bases || []).some((b) => b.fs === 'btrfs');
   const z = String(dget('zfs|retention', '') || '').trim().split(/\s+/);
-  const local = zfs ? retFigure([['d', z[0]], ['w', z[1]], ['m', z[2]]]) : btrfs ? retFigure([['d', dget('btrfs|keep_days', '')]]) : '';
+  const local = zfs ? retFigure([['new', z[0]], ['w', z[1]], ['m', z[2]]]) : btrfs ? retFigure([['d', dget('btrfs|keep_days', '')]]) : '';
   const off = kopiaOn ? retFigure([['d', dget('kopia|keep_daily')], ['w', dget('kopia|keep_weekly')], ['m', dget('kopia|keep_monthly')], ['y', dget('kopia|keep_annual')]]) : '';
   out.push({ id: 'retention', key: 'setup.retention', value: local || '–',
     sub: [kopiaOn ? T('setup.tile.ret_offsite', { what: off || T('setup.tile.ret_kopia_own') }) : ''], alert: false, fresh: 0 });
@@ -10238,7 +10250,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, setupDecisions, setupDropped, firstOut, firstOutBox, newIgnores, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, firstOut, firstOutBox, newIgnores, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

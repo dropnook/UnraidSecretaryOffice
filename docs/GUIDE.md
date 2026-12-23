@@ -81,7 +81,9 @@ The steps, as Mr. Backupsy's page shows them:
 **Something new** stays local until you decide:
 
 - A new folder in a data share goes with its share. A new folder in appdata or domains follows its app or VM.
-- A new app, VM or share, or a folder of none, stays local and waits in the setup, marked «new».
+- A new share is not backed up at all, not even locally, until you decide. It waits in the setup, marked «new».
+- A new app or VM, or a folder of none, is only in the local snapshots of the share it lies in, and waits there too.
+- *Apply* shows each new thing with *Don't take it*: then it stays open, and you can take in one new share alone.
 - A new container keeps running during the run; a new VM is not held.
 
 **An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
@@ -103,7 +105,8 @@ Stopping the array ends it cleanly too. What it stopped comes back right after t
 
 **Retention at a glance.** Three places keep your backups for a while:
 
-- Local snapshots: days, weeks, months — for all, or per share or VM. btrfs keeps whole days.
+- Local snapshots: the newest ones, then the newest of each week and month — for all, or per share or VM. «7 4 6» keeps the
+  7 newest: eight backups on one day, and the first of them is gone. btrfs keeps whole days.
 - Offsite (Kopia): latest, hourly, daily, weekly, monthly, yearly — for all, or per share, app and VM.
 - A partner office: by its own rule, set on its side when you paired.
 
@@ -125,6 +128,25 @@ A USB disk at the server is a second place for every backup. You add it under *S
 *USB disk*. The office checks the disk, shows what it will format and waits for your tick. Then each backup also goes there.
 The office mounts the disk itself, only while it uses it. Unplug it only while its row says neither *being written* nor
 *being read*. A backup that doesn't find it goes on without it and says so.
+
+**The disk must be empty, without a file system.** A disk you buy usually comes formatted: the office refuses it, even when
+no file is on it. Delete its partitions on a PC, or on the server:
+
+1. Install two plugins from the Apps: *Unassigned Devices* and *Unassigned Devices Plus*. Without the second one the
+   switch of step 2 isn't there.
+2. In the settings of Unassigned Devices switch *Destructive Mode* on.
+3. On the Main page click the red X beside the disk itself, not the one beside its partition, and confirm. The question names only
+   the device (`/dev/sde`): compare it with the disk's row first when more than one USB disk is plugged in.
+4. Don't click *Format* there afterwards. Switch *Destructive Mode* off again.
+5. If Kopia's container was running while you installed the plugins, restart it on the Docker page: until then it doesn't see
+   the USB disk, nor any new snapshot.
+6. In the office click *Look again*. It may still say that the disk isn't blank; its own formatting comes next anyway.
+
+**A disk that was a target before** needs none of this. *Add target…* recognises it and offers to *take it up again* with
+everything on it; erasing it is the second choice.
+
+**A disk with plain files that fills up** keeps taking what still fits: small changes go on, a share that doesn't fit is named.
+2 GB always stay free on it.
 
 There are two ways to keep the copies on it. You choose once, before formatting:
 

@@ -828,7 +828,13 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   storage; why when second best), after a confirmation that shows exactly what Unraid makes (export: Unraid's default,
   no), by Unraid's own «Add Share» (`backupPlaceMake()` → lib/firsthome.php `homeMake()`); refused when the share is there
   or Unraid knew it, the pool unknown or asleep (never woken). Place facts warn, never block. Apply sends only what was chosen and lists exactly what
-  changes; a plan older than settings.ini is refused; a failed plan shows its errors. **Warns about Kopia autostart, never
+  changes; a plan older than settings.ini is refused; **decisions that lack something set up and still there are refused by
+  name** (`setup_incomplete`, `backupSetupMissing()`: setup.sh writes [app], [dump], [nextcloud] and the VMs' own sources from
+  the decisions alone; the page names what it takes out on purpose, `dropped`). **What is new can be left open** («Don't take it»
+  on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`): nothing of it is sent, and the
+  engine leaves it new. **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
+  their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
+  agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
   starts Kopia.** **«Is everything protected?» goes by results, never settings alone**: a row
   is offsite only with a good Kopia copy and the repository not held (`kopia_held`; storage taking nothing or unreachable:
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
@@ -2452,7 +2458,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
     names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
     (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
-  * **Three lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); below twice that the disk is **full**: nothing new is begun (`files_full`); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
+  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone), the others are `target_files_no_room`; below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
     `target_files_low {id, name, free, size, full, gone, frozen}`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
     rsync's «No space left» can be lost on a full disk (3.5.2 then only says «Broken pipe»): an rsync that broke off with less than `UB_FILES_ROOM` or 16 MB free did not fit. No room for the copy's record: the same; «no space» from a `sync` is a lost write (`target_files_sync`).
   * **«That's intended…»:** `backup.sh --part-accept=<key>` (`--part-undo=<key>` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`, `no_settings`, `not_missing`, `write`).

@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.11 - 2026-12-23
+# unraid-backup - setup.sh                        Version 2.99.12 - 2026-12-24
+#   2.99.12 --apply writes decisions, no proposals: a share or VM that is new and named by no decision stays new - no section is
+#        written, said once (hints share_open, vm_open). Up to 2.99.11 it was taken in as setup.sh would propose it, a share offsite
+#        too: one made after the plan, and one the user had left out in the office's dialog. The live test's error names the restart
 #   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
@@ -2449,7 +2452,7 @@ TXT
     kopia_probe_propagation; local pr=$?; KOPIA_PROBE=$pr
     case $pr in
         0) ok_as kopia_probe_ok "Live test: a new mount under $MOUNT_ROOT appears in the container at once" root "$MOUNT_ROOT" ;;
-        1) KOPIA_FAIL="probe"; bad_as kopia_probe_unseen "Live test: the container does NOT see new mounts under $MOUNT_ROOT - re-create the container after changing the template?" root "$MOUNT_ROOT"; return 1 ;;
+        1) KOPIA_FAIL="probe"; bad_as kopia_probe_unseen "Live test: the container does NOT see new mounts under $MOUNT_ROOT - restart it (something was mounted over its folders since it started, as installing Unassigned Devices does); if it stays so, re-create it" root "$MOUNT_ROOT"; return 1 ;;
         *) wrn_as kopia_probe_failed "Live test not possible (the tmpfs mount under $MOUNT_ROOT failed)" root "$MOUNT_ROOT" ;;
     esac
 

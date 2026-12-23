@@ -2999,6 +2999,8 @@ function backupPackagesRead(string $base): array
                 'run'    => $run,
                 'time'   => $time($run),
                 'result' => $str($m['result'] ?? ''),
+                // engine 2.99.12: why it isn't «ok», as codes (pk.why.<code>) - an older engine's package says none
+                'why'    => array_values(array_filter(array_map($str, (array) ($m['why'] ?? [])), fn ($c) => (bool) preg_match('/^[a-z_]{1,40}$/D', $c))),
                 'stale'  => $stale($run),
                 // the engine's own: its manifest in exactly the engine's shape (interface 1, this kind, this folder) - only
                 // such a package is ever moved aside by the office (backupPackageAside())
