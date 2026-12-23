@@ -306,17 +306,18 @@ function drillDeadline(int $now, ?int $nextBackup): int
     return $nextBackup !== null ? min($end, $nextBackup - DRILL_DEADLINE_GAP) : $end;
 }
 
-/** Since when packages exist: the engine's oldest history line (cheap: its first line) */
-function drillPackagesSince(): ?int
+/** Since when packages exist: the engine's oldest history line (cheap: its first line) — one from the future (the clock was ahead) says nothing */
+function drillPackagesSince(?int $now = null): ?int
 {
     $h = @fopen(rsUbData() . '/state/history.jsonl', 'r');
     if (!$h) {
         return null;
     }
     $since = null;
+    $now ??= time();
     for ($i = 0; $i < 50 && ($line = fgets($h, 1 << 20)) !== false; $i++) {
         $j = json_decode($line, true);
-        if (is_array($j) && is_int($j['started'] ?? null) && $j['started'] > 0) {
+        if (is_array($j) && is_int($j['started'] ?? null) && $j['started'] > 0 && clockPast($j['started'], $now) > 0) {
             $since = $j['started'];
             break;
         }
@@ -3553,7 +3554,8 @@ function drillTextParams(array $p): array
  * Is a drill due now? After a nightly backup run that ended ok or with warnings (last-run.json, within 6 h), inside
  * the window (00:00–07:00), monthly (none passed or failed this month yet) or weekly (drillWeekDue(): the night the
  * user chose, or a later one when that night passed without a drill), once packages exist for 7 days — and only one
- * try per backup run (a drill refused or ended early waits for the next one).
+ * try per backup run (a drill refused or ended early waits for the next one). A last drill in the future (the clock was
+ * ahead then) counts as none.
  * Returns the scope or null.
  */
 function drillDue(array $set, ?array $lastRun, ?array $cert, ?array $auto, ?int $since, int $now): ?string
@@ -3575,7 +3577,7 @@ function drillDue(array $set, ?array $lastRun, ?array $cert, ?array $auto, ?int 
     if (($auto['run'] ?? null) === ($lastRun['run'] ?? '')) {
         return null;                         // tried after this run already
     }
-    $last = (int) ($cert['last']['started'] ?? 0);
+    $last = clockPast((int) ($cert['last']['started'] ?? 0), $now);
     if ($set['schedule'] === 'monthly' && $last >= (int) mktime(0, 0, 0, (int) date('n', $now), 1, (int) date('Y', $now))) {
         return null;
     }
@@ -3635,7 +3637,7 @@ function drillTick(): bool
     }
     $lastRun = readJson(rsUbData() . '/state/last-run.json');
     $auto = readJson(drillData() . '/auto.json');
-    $scope = drillDue(drillSettings(), $lastRun, drillCertificate(), $auto, drillPackagesSince(), $now);
+    $scope = drillDue(drillSettings(), $lastRun, drillCertificate(), $auto, drillPackagesSince($now), $now);
     if ($scope === null || !in_array('restore', staffHired(), true)) {
         return true;                         // not due — or he isn't hired (then he does nothing on his own)
     }
@@ -3670,13 +3672,13 @@ function drillTick(): bool
 function drillChecks(?array $cert = null, ?int $since = null, ?int $now = null): array
 {
     $cert ??= drillCertificate();
-    $since ??= drillPackagesSince();
     $now ??= time();
+    $since ??= drillPackagesSince($now);
     $out = [];
     if ($since !== null && $now - $since >= DRILL_CHECK_DAYS * 86400) {
-        $passed = (int) ($cert['last_passed'] ?? 0);
+        $passed = clockPast((int) ($cert['last_passed'] ?? 0), $now);        // from the future: never «in order» by it
         $out[] = finding('drill', 'recommended', $passed > 0 && $now - $passed <= DRILL_OVERDUE_DAYS * 86400,
-            ['days' => $passed > 0 ? intdiv($now - $passed, 86400) : 0, 'never' => $passed === 0 ? 1 : 0], '#/restore/drill');
+            ['days' => $passed > 0 ? max(0, intdiv($now - $passed, 86400)) : 0, 'never' => $passed === 0 ? 1 : 0], '#/restore/drill');
     }
     if (is_array($cert['last'] ?? null)) {
         $failed = ($cert['last']['result'] ?? '') === 'failed';

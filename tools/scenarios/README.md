@@ -135,7 +135,11 @@ results of 2026-12-09 are in the briefs folder (`lab/real-lab-report.md`). Tower
   `bash tools/scenarios/nightly.sh` (it writes into `scenarios/<date>/nightly.log`, not the terminal).
 * **Who has Tower** (`tower-lock.sh`; test3 the same with `scenarios/.test3.lock`): the Mac's lock `scenarios/.tower.lock` (its owner's pid; a dead owner's is taken
   over) and no `run-local.sh` of another run on Tower (three looks) — a release waits 30 min for it, the nightly 2 h,
-  then each gives up (exit 4). A worker's run.sh takes no Mac lock; the look on Tower sees it.
+  then each gives up (exit 4). `run.sh` takes the same lock itself, before anything goes
+  to the server, for its whole run (2026-12-23: two workers' `--dev-sync` wrote over each other's code), and installs code only
+  under the server's scenario lock; held: it waits (`--wait <s>`, 1800), then exits 5 with nothing done. Called by the holder it
+  goes on under that lock. Never `plugin/dev-sync.sh` there by hand beside it, never the plugin folder written back at the end.
+  `bash tools/scenarios/tower-lock.sh --self-test` (no server).
 * **Self-test:** `bash tools/scenarios/prerelease.sh --self-test` (the mapping on invented file lists, quick.list, release.sh's
   own step 6b `--dry` and `--no-scenarios` cut out of it); `nightly.sh --compare <old.tsv> <new.tsv>` prints the diff part.
 
@@ -629,6 +633,7 @@ reason (R4's pre halves back up through the cron's job, not «Back up now»).
 | M6 | `moverelli-rn-array-stop-midrun-mv-run`; `moverelli-rn-hard-reset-midrun-run` (halves) | **red** F8; power cut **red** F11 | 2.5 min; ~5 min (a reboot) | pre-release; nightly |
 | M8 | `moverelli-dk-pool-full-run-sched` | cells green (INV-PAGE F7 when a run moved nothing) | 20 s | pre-release |
 | M11 | `moverelli-rn-unraid-mover-running-run` | green | 40 s | pre-release |
+| wish 24 | `moverelli-sz-two-ages-run`, `moverelli-sz-never-limit-run`, `moverelli-sz-jack-run` | green on Tower (2.0.3, 2026-12-23) | 50 s, 70 s, 105 s | pre-release |
 | M27 | `moverelli-rn-two-runs-run` (a), `moverelli-rn-two-runs-sched` (b) | green | 30 s, 2 min | pre-release |
 | O3 | `office-of-reboot-all-hired` (halves) | green | ~4 min (a reboot) | nightly |
 
@@ -1170,7 +1175,7 @@ finding (`resilienz/wave4/findings.md` for test3's).
 | O5 | `office-os-73-install-noicon` | skipped: needs OS-73 (USOTest4 7.3.3) | — | pre-release |
 | F3b | `moverelli-jk-list-missing-norun-run` | green (T 30.10.) | 16 s | quick.list |
 | F4b | `jack-jk-trial-then-real-list` | green (T 30.10.) | 46 s | quick.list |
-| J-themes | `jack-jk-themes-collect-run` (theme.mp3 collected for real — also beyond his minimum free space, before the fill —, kept by Ms. Moverelli, the 10 % emergency floor for real with a fallocate filler — also a pool below it before any look —, told once, back with the let-go) | green (3 05.12.) | 90 s | nightly, needs test3 |
+| J-themes | `jack-jk-themes-collect-run` (theme.mp3 collected for real — also beyond his minimum free space, before the fill —, kept by Ms. Moverelli, the 10 % emergency floor for real with a fallocate filler — also a pool below it before any look —, told once, back with the let-go; since 2.0.3 also: ages by size, the limit and «Always leave on the pool» never take one or count one twice, his switch off gives them back) | green (3 05.12.) | 90 s, on Tower 145 s | nightly, test3 or Tower (there without the floor pass) |
 
 **The `needs test3` scenarios on the repaired base (2026-10-30):**
 

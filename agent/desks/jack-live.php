@@ -33,8 +33,13 @@ declare(strict_types=1);
  * so one fetch never fills the reserve for good. And `run_sleep` (on): after a regular run the disks it used and parity
  * through jackLiveSleep() (jackRunSleep(), below).
  *
- * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-ask.json (the candidate
- * handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
+ * What he remembers of a playback lasts as long as the playback (issue 28: a film fetched once was never fetched again —
+ * Jellyfin's session number is the same for every playback on a device): jackLivePlaying(). A playback is over when its title
+ * is missing from that session in a VALID answer of the server; paused is still going on, no answer forgets nothing.
+ *
+ * Files: RAM (RUNDIR_FILES) jack-playing-seen.json (first seen per session and item), jack-playing-tried.json (playbacks a
+ * fetch was attempted for), jack-playing-said.json (what his list already says of a playback, a Plex conversion's file),
+ * jack-playing-ask.json (the candidate handed to the fetch), jack-playing-run.json (the fetch at work); his data folder live.json (what he fetched, ≤ 20),
  * live-status.json (the fetch's result as the run wrote it). A live-players.json of rounds 5–7 is read by nothing.
  */
 
@@ -44,7 +49,12 @@ const JACK_LIVE_WAIT_MAX   = 30;
 const JACK_LIVE_SEEN       = 'jack-playing-seen.json';
 const JACK_LIVE_ASK        = 'jack-playing-ask.json';
 const JACK_LIVE_RUN        = 'jack-playing-run.json';
-const JACK_LIVE_TRIED      = 'jack-playing-tried.json';   // playbacks a fetch was attempted for (the fetch job writes it)
+const JACK_LIVE_TRIED      = 'jack-playing-tried.json';   // playbacks a fetch was attempted for (the fetch job adds, the look forgets)
+const JACK_LIVE_TRIED_LOCK = 'jack-playing-tried.lock';   // the two of them, one after the other
+const JACK_LIVE_SAID       = 'jack-playing-said.json';    // what was said of a playback, a Plex conversion's file (only the look writes it)
+const JACK_LIVE_RETRY      = 1800;        // s after which a FAILED attempt may be made again within the same playback
+const JACK_LIVE_GAP        = 21600;       // s without a look (off, let go, the array stopped): the playback then isn't the one from before
+const JACK_LIVE_PATH_ASKS  = 3;           // looks that ask Plex for a conversion's file when it doesn't answer; answered: never again
 const JACK_LIVE_ASK_FRESH  = 600;         // s an ask may wait for its job (monotonic)
 const JACK_LIVE_LOOK_MAX   = 300;         // s a look child may take before his tick ends it
 const JACK_LIVE_JOB        = 'jack-playing';
@@ -61,8 +71,9 @@ const JACK_LIVE_HOLD_EVERY = 5;           // s between two looks while a run wai
 const JACK_LIVE_HOLDERS    = ['jack', 'moverelli', 'backup'];
 // a playback the look passed over, said in his list once per playback (1.97.4, a user: «live» on, his budget full from the
 // night run, and his page said only «nothing fetched yet»): what the owner can act on or should know. Never what passes by
-// itself (waiting, paused, tried, busy, one at a time: an entry a minute), nor not_his_share / not_on_array (as before)
-const JACK_LIVE_SKIP_TOLD  = ['budget', 'room', 'not_his', 'on_pool'];
+// itself (waiting, paused, busy, one at a time: an entry a minute), nor not_his_share / not_on_array (as before). 2.0.3:
+// `tried` (attempted in this playback and the file isn't on the pool), `no_path` (Plex converts and names no file)
+const JACK_LIVE_SKIP_TOLD  = ['budget', 'room', 'not_his', 'on_pool', 'tried', 'no_path'];
 
 $GLOBALS['jackLiveLook'] = null;         // the look child at work: ['process', 'since'] — null otherwise
 $GLOBALS['jackLiveLast'] = 0;            // when the last look was started (hrtime, s)
@@ -119,6 +130,9 @@ function jackLiveText(mixed $v, int $max = 80): string
  * through ffmpeg is that too), else direct; Plex transcode while a TranscodeSession is there or the part's decision is
  * «transcode», else direct. $raw: Jellyfin/Emby /Sessions (a list), Plex /status/sessions' MediaContainer.
  *
+ * A Plex conversion names no file: such a session of a library title carries `lookup` (jackPlanPlexPlayed()), its file comes
+ * from jackLivePlexPaths().
+ *
  * @return list<array<string, mixed>>
  */
 function jackLiveSessions(string $type, mixed $raw): array
@@ -129,19 +143,19 @@ function jackLiveSessions(string $type, mixed $raw): array
             if (!is_array($m)) {
                 continue;
             }
-            $part = (array) ($m['Media'][0]['Part'][0] ?? []);
-            $path = is_string($part['file'] ?? null) ? $part['file'] : '';
+            ['path' => $path, 'converts' => $converts, 'lookup' => $lookup] = jackPlanPlexPlayed($m);
             $player = (array) ($m['Player'] ?? []);
             $show = jackLiveText($m['grandparentTitle'] ?? '', 120);
             $out[] = ['id' => jackLiveText($m['Session']['id'] ?? ($m['sessionKey'] ?? ''), 64), 'user_id' => jackLiveText($m['User']['id'] ?? ($player['userID'] ?? ''), 64),      // a server not signed in at plex.tv: `User` is empty
                 'user' => jackLiveText($m['User']['title'] ?? ''), 'item' => jackLiveText($m['ratingKey'] ?? '', 64),
                 'title' => ($show !== '' ? "$show – " : '') . jackLiveText($m['title'] ?? '', 120), 'path' => $path,
                 'paused' => ($player['state'] ?? '') === 'paused',
-                'method' => isset($m['TranscodeSession']) || ($part['decision'] ?? '') === 'transcode' ? 'transcode' : 'direct',
+                'method' => $converts ? 'transcode' : 'direct',
                 'client' => jackLiveText($player['product'] ?? ''), 'device' => jackLiveText(($player['title'] ?? '') ?: ($player['platform'] ?? '')),
                 'kind' => jackLiveKind($m['type'] ?? ''), 'name' => jackLiveText($m['title'] ?? '', 120), 'series' => $show,
                 'series_id' => jackLiveText($m['grandparentRatingKey'] ?? '', 64), 'season' => jackLiveIndex($m['parentIndex'] ?? null),
-                'episode' => jackLiveIndex($m['index'] ?? null)];
+                'episode' => jackLiveIndex($m['index'] ?? null)]
+                + ($lookup !== null ? ['lookup' => $lookup] : []);
         }
         return $out;
     }
@@ -186,14 +200,23 @@ function jackLiveMono(): int
 /**
  * One server's sessions asked (Jellyfin/Emby /Sessions, Plex /status/sessions) through the plan's client — null: no answer.
  * Plex names its owner «1» in a session, his settings and the plan know them by their plex.tv id: named by that here
- * (issue 25: the owner's own playback was «not among the people in my setup»).
+ * (issue 25: the owner's own playback was «not among the people in my setup»). An answer in another shape than a list of
+ * sessions is no answer: nothing is forgotten by it (jackLivePlaying()). $n: the server's place in his settings; $said:
+ * what is known of the playbacks (JACK_LIVE_SAID) — a Plex conversion's file is asked for once per playback and kept there.
  */
-function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host, string $runDir = RUN_DIR): ?array
+function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host, string $runDir = RUN_DIR, int $n = 0, array &$said = []): ?array
 {
     try {
         $api = JackPlanServer::forInstance($inst, $cfg['api_timeout'], $host);
-        $raw = json_decode((string) json_encode($api->get($inst['type'] === 'plex' ? '/status/sessions' : '/Sessions')), true);
+        $got = $api->get($inst['type'] === 'plex' ? '/status/sessions' : '/Sessions');
+        $raw = json_decode((string) json_encode($got), true);
+        if ($inst['type'] === 'plex' ? !is_array($raw['Metadata'] ?? null) && (string) ($raw['size'] ?? '') !== '0' : !is_array($got)) {
+            return null;
+        }
         $sessions = jackLiveSessions($inst['type'], $raw);
+        if ($api instanceof JackPlanPlex) {
+            $sessions = jackLivePlexPaths($sessions, $api, $n, $said);
+        }
         if ($api instanceof JackPlanPlex && in_array('1', array_column($sessions, 'user_id'), true)) {
             $owner = jackLivePlexOwner($api, $inst, $runDir);
             $sessions = array_map(fn (array $s): array => $s['user_id'] === '1' ? ['user_id' => $owner] + $s : $s, $sessions);
@@ -202,6 +225,37 @@ function jackLiveAsk(array $inst, array $cfg, JackPlanHost $host, string $runDir
     } catch (JackPlanApiError | JackPlanCrash) {
         return null;
     }
+}
+
+/**
+ * The file of a Plex conversion (jackLiveSessions(): `lookup`), from the title itself (JackPlanPlex::playedFile()). Asked once per playback and version ($said: `path`, `of`, `asks`); a server
+ * that doesn't answer that is asked at JACK_LIVE_PATH_ASKS looks at most. Not to be had: `path` stays '' and `no_path` says so.
+ */
+function jackLivePlexPaths(array $sessions, JackPlanPlex $api, int $n, array &$said): array
+{
+    foreach ($sessions as $i => $s) {
+        if (!isset($s['lookup'])) {
+            continue;
+        }
+        $key = jackLiveKey($n, $s);
+        $of = "{$s['lookup']['media']}/{$s['lookup']['part']}";
+        $was = $said[$key] ?? [];
+        if (($was['of'] ?? null) !== $of) {
+            $was = ['of' => $of, 'path' => null, 'asks' => 0] + $was;
+        }
+        if (!is_string($was['path'] ?? null) && (int) ($was['asks'] ?? 0) < JACK_LIVE_PATH_ASKS) {
+            $was['asks'] = (int) ($was['asks'] ?? 0) + 1;
+            try {
+                $was['path'] = $api->playedFile($s['lookup']);
+            } catch (JackPlanApiError | JackPlanCrash) {
+                // no answer: the next look asks again
+            }
+        }
+        $said[$key] = $was;
+        $sessions[$i]['path'] = is_string($was['path'] ?? null) ? $was['path'] : '';
+        $sessions[$i]['no_path'] = $sessions[$i]['path'] === '' && (is_string($was['path'] ?? null) || $was['asks'] >= JACK_LIVE_PATH_ASKS);
+    }
+    return $sessions;
 }
 
 /** The owner's plex.tv id, asked at plex.tv once a day per server (kept in RAM under the hash of address and key); not to be had: the last one known, else «admin», as his setup stores them then */
@@ -231,17 +285,43 @@ function jackLiveKey(int $inst, array $s): string
 }
 
 /**
+ * What is remembered of playbacks ($marks: jackLiveKey() => fields), reduced to those still going on — pure. $looked as
+ * jackLiveCandidates() gets it. Gone: the title is no longer in that session in two valid answers of the server in a row
+ * (issue 28; one alone may be a server that just started, `gone`), the server is no longer in his settings, or he hasn't looked for JACK_LIVE_GAP s (`seen`: the last look that didn't say
+ * otherwise). Kept: a paused one, and everything of a server that didn't answer.
+ */
+function jackLivePlaying(array $marks, array $looked, int $now): array
+{
+    $there = [];
+    foreach ($looked as $l) {
+        $there[(int) $l['inst']] = $l['sessions'] === null ? null : array_flip(array_map(fn (array $s): string => jackLiveKey((int) $l['inst'], $s), $l['sessions']));
+    }
+    $out = [];
+    foreach ($marks as $key => $m) {
+        $inst = (int) strstr((string) $key, '|', true);
+        $quiet = $now - (int) ($m['seen'] ?? $now);
+        $here = $there[$inst] ?? null;
+        $gone = (int) ($m['gone'] ?? 0);
+        $gone = $here === null ? $gone : (isset($here[$key]) ? 0 : $gone + 1);
+        if (!array_key_exists($inst, $there) || $gone >= 2 || $quiet < 0 || $quiet > JACK_LIVE_GAP) {
+            continue;
+        }
+        $out[$key] = ['seen' => $now] + ($gone ? ['gone' => $gone] : []) + array_diff_key($m, ['gone' => 1]);
+    }
+    return $out;
+}
+
+/**
  * The candidate, pure. $looked: [{inst, server, type, url, sessions (null: no answer)}]; $seen: key => {first} from the look
  * before, on the monotonic clock (a session not seen now, or paused, starts anew); $o: now (monotonic s), tried (keys of
- * playbacks a fetch was attempted for — written by the fetch job only, never for a refusal because something else was at
- * work: round 2, A5), wait (s), valid (the people he looks after; [] =
+ * playbacks a fetch was attempted for — added by the fetch job only, never for a refusal because something else was at
+ * work: round 2, A5; gone with the playback: jackLiveTriedKeep()), wait (s), valid (the people he looks after; [] =
  * everyone), busy (one of his runs, a fetch, Ms. Moverelli at work: nobody is a candidate, the count goes on), and the
  * lookups, asked in this order and only as far as needed: rel(inst, path) → his share's relative path or null; on_pool(rel);
  * disk(rel) → «diskN» (system.LOCATION) or null; size(rel, disk) → bytes or null; room(size) → null (fits) or why not.
  * Among those that pass, the one playing longest. Answer: {candidate: ?{inst, server, type, url, session, rel, disk, size},
  * seen, why: key => why not, skipped: key => {why, inst, server, type, session, rel?, size?} — a reason of JACK_LIVE_SKIP_TOLD,
- * only for a playback past the wait (a viewer not his too: a short look in is no news)}. `seen` keeps a playback's `skip`
- * (the reason already said in his list: jackLiveLookJob()).
+ * only for a playback past the wait (a viewer not his too: a short look in is no news)}.
  */
 function jackLiveCandidates(array $looked, array $seen, array $o): array
 {
@@ -249,7 +329,7 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
     $new = $why = $pass = $skip = [];
     foreach ($looked as $l) {
         foreach ($l['sessions'] ?? [] as $s) {
-            if ($s['path'] === '') {
+            if ($s['path'] === '' && !isset($s['lookup'])) {
                 continue;                                  // plays no file (idle, live TV): never a candidate
             }
             $key = jackLiveKey((int) $l['inst'], $s);
@@ -258,13 +338,21 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
                 continue;
             }
             $was = $seen[$key] ?? null;
-            $new[$key] = ['first' => is_int($was['first'] ?? null) && $was['first'] <= $now ? $was['first'] : $now]
-                       + (is_string($was['skip'] ?? null) ? ['skip' => $was['skip']] : []);
+            $new[$key] = ['first' => is_int($was['first'] ?? null) && $was['first'] <= $now ? $was['first'] : $now];
             $told = ['inst' => (int) $l['inst'], 'server' => (string) $l['server'], 'type' => (string) $l['type'], 'session' => $s];
             if ($o['valid'] && !in_array($s['user_id'], $o['valid'], true)) {
                 $why[$key] = 'not_his';
                 if ($now - $new[$key]['first'] >= (int) $o['wait']) {
                     $skip[$key] = ['why' => 'not_his'] + $told;
+                }
+                continue;
+            }
+            if ($s['path'] === '') {
+                // Plex converts and its file isn't known: said once it can't be had (jackLivePlexPaths()), until then he waits
+                $final = !empty($s['no_path']) && $now - $new[$key]['first'] >= (int) $o['wait'];
+                $why[$key] = $final ? 'no_path' : 'waiting';
+                if ($final) {
+                    $skip[$key] = ['why' => 'no_path'] + $told;
                 }
                 continue;
             }
@@ -278,7 +366,10 @@ function jackLiveCandidates(array $looked, array $seen, array $o): array
                 continue;
             }
             if (in_array($key, $o['tried'] ?? [], true)) {
-                $why[$key] = 'tried';                      // a fetch attempted in this playback: never again in it
+                $why[$key] = 'tried';                      // a fetch attempted in this playback: not again in it
+                if (!($o['on_pool'])($rel)) {
+                    $skip[$key] = ['why' => 'tried', 'rel' => $rel] + $told;
+                }
                 continue;
             }
             if (!empty($o['busy'])) {
@@ -379,7 +470,9 @@ function jackLiveLookJob(array $o = []): int
     $settings = jackReadSettings($dir);
     $live = jackLiveSettings($settings);
     if (!$live['on'] || !jackConfigured($settings)) {
-        @unlink("$runDir/" . JACK_LIVE_SEEN);
+        foreach ([JACK_LIVE_SEEN, JACK_LIVE_TRIED, JACK_LIVE_SAID] as $f) {
+            @unlink("$runDir/$f");
+        }
         return 0;
     }
     $now = $o['now'] ?? jackLiveMono();
@@ -395,13 +488,16 @@ function jackLiveLookJob(array $o = []): int
     }
     $host = $o['host'] ?? new JackPlanLive($env);
     $looked = [];
+    $said = array_filter(readJson("$runDir/" . JACK_LIVE_SAID) ?? [], 'is_array');
     foreach ($cfg['instances'] as $n => $inst) {
-        $looked[] = ['inst' => $n, 'server' => jpStr($inst['servername']), 'type' => $inst['type'], 'url' => $inst['url'], 'sessions' => jackLiveAsk($inst, $cfg, $host, $runDir)];
+        $looked[] = ['inst' => $n, 'server' => jpStr($inst['servername']), 'type' => $inst['type'], 'url' => $inst['url'],
+                     'sessions' => jackLiveAsk($inst, $cfg, $host, $runDir, (int) $n, $said)];
     }
+    $said = jackLivePlaying($said, $looked, $now);
     $seen = readJson("$runDir/" . JACK_LIVE_SEEN);
     $list = "$dir/mediacache_exclude.txt";
     $r = jackLiveCandidates($looked, is_array($seen) ? $seen : [], [
-        'now' => $now, 'tried' => array_keys(jackLiveTried($runDir)), 'wait' => $live['wait'] * 60, 'valid' => array_map('strval', $cfg['valid_users']), 'busy' => $busy,
+        'now' => $now, 'tried' => array_keys(jackLiveTriedKeep($runDir, $looked, $now)), 'wait' => $live['wait'] * 60, 'valid' => array_map('strval', $cfg['valid_users']), 'busy' => $busy,
         'rel' => function (int $n, string $path) use ($cfg): ?string {
             $inst = $cfg['instances'][$n];
             $rel = (new JackPlanLocations($cfg, $inst['_mappings'], $inst['_skip']))->relFromDocker($path);
@@ -417,15 +513,17 @@ function jackLiveLookJob(array $o = []): int
         'room' => fn (int $size): ?string => jackLiveRoom($cfg, $host, $size, jackLiveHeld($list)),
     ]);
     $c = $r['candidate'];
-    // what it passed over, said once per playback (and reason): his list, `skip` in the seen file — never once a minute
+    // what it passed over, said once per playback and reason (`why` in the said file, which outlasts a pause) — never once a minute
     foreach ($r['skipped'] as $key => $k) {
-        if (!isset($r['seen'][$key]) || ($r['seen'][$key]['skip'] ?? null) === $k['why']) {
+        $before = (array) ($said[$key]['why'] ?? []);
+        if (in_array($k['why'], $before, true)) {
             continue;
         }
-        $r['seen'][$key]['skip'] = $k['why'];
+        $said[$key] = ['seen' => $now, 'why' => [...$before, $k['why']]] + ($said[$key] ?? []);
         jackLiveRemember(jackLiveSkipEntry((string) $key, $k, (int) ($o['time'] ?? time())), $dir);
     }
     writeAtomic("$runDir/" . JACK_LIVE_SEEN, jsonEncode($r['seen']), 0600, 0, 0);
+    writeAtomic("$runDir/" . JACK_LIVE_SAID, jsonEncode(array_slice($said, -JACK_LIVE_SEEN_MAX, null, true)), 0600, 0, 0);
     if ($c === null) {
         return 0;
     }
@@ -470,19 +568,57 @@ function jackLiveRunning(?string $runDir = null, ?callable $alive = null): bool
     return $pid > 1 && ($m['boot'] ?? '') === jackBootId() && str_contains((string) @file_get_contents("/proc/$pid/cmdline"), 'agent.php');
 }
 
-/** Playbacks a fetch was attempted for: key => monotonic time (the fetch job's file) */
+/**
+ * Playbacks a fetch was attempted for: key => {at: when (monotonic s), ok: it was fetched, seen: jackLivePlaying()}. A
+ * number alone (an agent before 2.0.3 wrote it, the RAM folder outlives an update): a failed one, so it ends by itself.
+ */
 function jackLiveTried(string $runDir = RUN_DIR): array
 {
-    $t = readJson("$runDir/" . JACK_LIVE_TRIED);
-    return is_array($t) ? array_filter($t, 'is_int') : [];
+    $out = [];
+    foreach (readJson("$runDir/" . JACK_LIVE_TRIED) ?? [] as $key => $t) {
+        $t = is_int($t) ? ['at' => $t, 'ok' => false, 'seen' => $t] : $t;
+        if (is_array($t) && is_int($t['at'] ?? null)) {
+            $out[$key] = ['at' => $t['at'], 'ok' => ($t['ok'] ?? null) === true, 'seen' => is_int($t['seen'] ?? null) ? $t['seen'] : $t['at']]
+                + (is_int($t['gone'] ?? null) ? ['gone' => $t['gone']] : []);
+        }
+    }
+    return $out;
 }
 
-/** One more playback attempted (newest JACK_LIVE_SEEN_MAX kept) */
-function jackLiveTriedAdd(string $runDir, string $key, int $now): void
+/** The tried file changed by one at a time (the fetch job adds while a look forgets): $change(the entries) → the new ones, which are returned */
+function jackLiveTriedChange(string $runDir, callable $change): array
 {
-    $t = [$key => $now] + jackLiveTried($runDir);
-    arsort($t);
-    writeAtomic("$runDir/" . JACK_LIVE_TRIED, jsonEncode(array_slice($t, 0, JACK_LIVE_SEEN_MAX, true)), 0600, 0, 0);
+    $lock = @fopen("$runDir/" . JACK_LIVE_TRIED_LOCK, 'c');
+    if ($lock) {
+        flock($lock, LOCK_EX);
+    }
+    try {
+        $was = jackLiveTried($runDir);
+        $new = $change($was);
+        if ($new !== $was) {
+            uasort($new, fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+            writeAtomic("$runDir/" . JACK_LIVE_TRIED, jsonEncode(array_slice($new, 0, JACK_LIVE_SEEN_MAX, true)), 0600, 0, 0);
+        }
+        return $new;
+    } finally {
+        if ($lock) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+}
+
+/** One more playback attempted (newest JACK_LIVE_SEEN_MAX kept); $ok: it was fetched */
+function jackLiveTriedAdd(string $runDir, string $key, int $now, bool $ok = true): void
+{
+    jackLiveTriedChange($runDir, fn (array $t): array => [$key => ['at' => $now, 'ok' => $ok, 'seen' => $now]] + $t);
+}
+
+/** What still counts as tried after a look: only playbacks going on (jackLivePlaying()), a failed attempt for JACK_LIVE_RETRY s */
+function jackLiveTriedKeep(string $runDir, array $looked, int $now): array
+{
+    return jackLiveTriedChange($runDir, fn (array $t): array => array_filter(jackLivePlaying($t, $looked, $now),
+        fn (array $e): bool => $e['ok'] || $now - $e['at'] < JACK_LIVE_RETRY));
 }
 
 /** @return list<string> */
@@ -742,24 +878,26 @@ function jackLiveEntries(string $dir = JACK_DATA): array
 }
 
 /**
- * One more entry, newest first — the same refusal of the same playback again (every look while the mover works): one entry,
- * counted. A playback passed over (`skipped`) is said once: the same playback and reason (`play`, and rel/why/user/server
- * as for a refusal) anywhere in the list — after a pause, an agent's restart (the look's `skip` lives in RAM) — adds nothing.
+ * One more entry, newest first — said before (the same title, file, reason, person and server): one entry, counted (`times`, `first`,
+ * `time` the last). A refusal of the same playback at every look while the mover works: when it is the newest entry. «Not
+ * fetched» (`skipped`, `not_fetched`): wherever it stands in the list (2.0.3 — until then a second playback passed over for
+ * the same reason said nothing at all) — one passed over once per playback, a failed attempt every time, never every minute.
  */
 function jackLiveRemember(array $entry, string $dir = JACK_DATA): void
 {
     jackDataDir($dir);
     $old = jackLiveEntries($dir);
-    $same = array_flip(['rel', 'why', 'user', 'server', 'play']);
-    if (($entry['result'] ?? '') === 'skipped'
-        && array_filter($old, fn (array $e): bool => ($e['result'] ?? '') === 'skipped' && array_intersect_key($e, $same) == array_intersect_key($entry, $same))) {
-        return;
-    }
-    $top = $old[0] ?? null;
-    if (($entry['result'] ?? '') === 'refused' && is_array($top) && ($top['result'] ?? '') === 'refused'
-        && array_intersect_key($top, array_flip(['rel', 'why', 'user', 'server'])) == array_intersect_key($entry, array_flip(['rel', 'why', 'user', 'server']))) {
-        $entry += ['first' => (int) ($top['first'] ?? $top['time']), 'times' => (int) ($top['times'] ?? 1) + 1];
-        array_shift($old);
+    $result = $entry['result'] ?? '';
+    $same = array_flip(['title', 'rel', 'why', 'user', 'server']);        // never `play`: Plex may give every playback a number of its own
+    foreach (in_array($result, ['refused', 'skipped', 'not_fetched'], true) ? $old : [] as $i => $e) {
+        if ($e['result'] === $result && array_intersect_key($e, $same) == array_intersect_key($entry, $same)) {
+            $entry += ['first' => (int) ($e['first'] ?? $e['time']), 'times' => (int) ($e['times'] ?? 1) + 1];
+            unset($old[$i]);
+            break;
+        }
+        if ($result === 'refused') {
+            break;                       // only the newest
+        }
     }
     $entries = array_slice(array_merge([$entry], $old), 0, JACK_LIVE_KEEP);
     writeAtomic("$dir/" . JACK_LIVE_LOG, jsonEncode(['v' => 1, 'entries' => $entries]), 0600, 0, 0);
@@ -863,9 +1001,10 @@ function jackLiveJob(array $o = []): int
             logLine("Jack Streamer: live — fetched {$ask['rel']} for {$s['user']} onto the pool");
             jackListNote($dir);
         }
-        // attempted: never again in this playback — unless something else stood in the way (a run's lock, the array stopping)
+        // attempted: not again in this playback (a failed one after JACK_LIVE_RETRY) — unless something else stood in the way
+        // (a run's lock, the array stopping)
         if (!in_array($entry['why'] ?? null, ['busy', 'array', 'run_next'], true)) {
-            jackLiveTriedAdd($runDir, jackLiveKey($ask['inst'], $s), $now);
+            jackLiveTriedAdd($runDir, jackLiveKey($ask['inst'], $s), $o['now'] ?? jackLiveMono(), $done);
         }
         if ($done) {
             $onFirst();
@@ -1097,6 +1236,10 @@ function jackLiveSleepPlays(?array $settings, string $dir): ?array
         }
         $loc = new JackPlanLocations($cfg, $inst['_mappings'], $inst['_skip']);
         foreach ($sessions as $s) {
+            if ($s['path'] === '' && isset($s['lookup'])) {
+                $all = false;                    // a conversion whose file nobody names: any disk may be the one it reads
+                continue;
+            }
             $rel = $s['path'] === '' ? null : $loc->relFromDocker($s['path']);
             if ($rel === null || $rel === '' || !mb_check_encoding($rel, 'UTF-8') || in_array('..', explode('/', $rel), true)) {
                 continue;

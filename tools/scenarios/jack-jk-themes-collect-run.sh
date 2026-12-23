@@ -42,15 +42,24 @@
 #   floor-told-once     those two runs make no second notification; themes-floor.json kept
 #   floor-cleared       the filler removed: the next real run fetches the waiting theme.mp3, themes-floor.json gone,
 #                       status themes.floor 0
+#   sz-her-part         (2.0.3, Ms. Moverelli's ages by size — the owner: «darf natürlich nicht kompromittiert werden») small
+#                       files 0 days, large never, the pool over her X, «Always leave on the pool» empty: her part alone
+#                       (job moverelli run --night) takes our small file at once and our large ones until X is reached — every
+#                       theme.mp3 and the film on deck stay
+#   sz-joint            the same in the joint run
+#   sz-keep-counts      mp3 and theme.mp3 in «Always leave on the pool»: his bytes are his as before, only our own mp3 counts as
+#                       kept — nothing twice; size, used and the sum of the parts the same
+#   themes-off          his switch off, the field still naming theme.mp3: he gives them back as ever (the one beside the film he
+#                       keeps on the pool stays with its film, on his list as one of its files); our own mp3 stays
 #   letgo-back          his let-go with «bring the films back»: every theme and the film back on the array, the section gone
 #   not-disk34          nothing of the share ever on disk3/disk4 (the share's ⟦Included disk(s)⟧ disk1,disk2)
 # Everything made here goes at the end (the shares, their files, the filler first, the stand-in, his hire — the let-go's
 # «Let go» itself, the Team Lead's fire, is the undo's —, her settings as they were).
-# Not Tower (the release runs there): needs test3 — and never its disk3/disk4: every file here lies on disk1/disk2.
+# On test3 never its disk3/disk4: every file here lies on disk1/disk2 (Tower, since 2.0.3: a ZFS pool — without the floor pass).
 # ~1 min without the floor pass (52 s on test3, 2026-10-30).
 . "$(dirname "$0")/lib.sh"
 scenario_begin jack-jk-themes-collect-run
-needs test3 docker
+needs any docker
 S=uso-wip-jt-media
 SF=uso-wip-jt-fill
 FM=Familienfilme SR=Familienserien
@@ -66,6 +75,8 @@ jt_drop() {
     local r s=${1:-$S}
     for r in /mnt/*/"$s"; do [[ -d $r && ! -L $r && $r != /mnt/user*/* ]] && find "$r" -mindepth 1 -delete; done
     share_exists "$s" && { share_remove "$s" || { sleep 3; share_remove "$s"; }; }
+    # (a ZFS pool: the share's own dataset, empty by now — exactly it, never anything below it)
+    [[ $s == uso-wip-jt-* ]] && zfs list -H -o name "cache/$s" >/dev/null 2>&1 && zfs destroy "cache/$s"
     rm -f "/boot/config/shares/$s.cfg"
     ! ls -d /mnt/*/"$s" >/dev/null 2>&1 || { say "jt_drop: left: $(ls -d /mnt/*/"$s" | tr '\n' ' ')"; return 1; }
 }
@@ -98,6 +109,8 @@ put disk1 "$FM/$F1/$F1.mkv" 2048 && put disk1 "$FM/$F1/theme.mp3" 96 \
     || { _row state files red "the share's files could not be written"; scenario_end; }
 THEMES=("$FM/$F1/theme.mp3" "$FM/$F2/theme.mp3" "$FM/$F3/theme.mp3" "$SR/$SE/theme.mp3")
 # the share's root on the pool there (empty) from the start: Unraid and her run leave it when everything moved off
+# (on a ZFS pool a dataset of its own, as Unraid makes it: her page counts a plain folder as never moving)
+if [[ $(stat -f -c %T /mnt/cache 2>/dev/null) == zfs && ! -d /mnt/cache/$S ]]; then zfs create "cache/$S" && chmod 777 "/mnt/cache/$S" || ok=0; fi
 mkdir -p "/mnt/cache/$S" && chown nobody:users "/mnt/cache/$S" || ok=0
 
 # ------------------------------------------------------------------------------------------- the stand-in media server
@@ -306,6 +319,59 @@ films >"$KEEP/films.txt"
     && cell film-and-theme 1 "the film on deck on the pool and on his list; no theme.mp3 among the films' entries" \
     || cell film-and-theme 0 "film on the pool: $([[ -f $film ]] && echo yes || echo no); films' entries: $(paste -sd' ' "$KEEP/films.txt" | head -c 400)"
 
+# ------------------------------------------------------------- Ms. Moverelli's ages by size (2.0.3) never take his themes
+C=uso-wip-jt-control
+# the pool used, and used + available, in bytes, as she counts them
+pool_bytes() { local r; if r=$(zfs list -Hp -o used,avail cache 2>/dev/null) && [[ -n $r ]]; then awk '{printf "%.0f %.0f", $1, $1 + $2}' <<<"$r"
+    else df -B1 --output=used,avail /mnt/cache | awk 'NR == 2 {printf "%.0f %.0f", $1, $1 + $2}'; fi; }
+# only this share may give room: every other one has a limit of its own of 0 — X just below what the pool uses (1.2 GB and up to
+# one percent more to go; five files of 1 GiB of ours are more than that on a pool of up to 400 GB)
+sz_rules() { # <x> <keep_ext json> <keep_names json>
+    jq -c --arg s "$S" --argjson x "$1" --argjson e "$2" --argjson n "$3" --argjson all "$(jq -c '[.shares[]? | select(.mode == "yes") | .share]' "$D/moverelli.json")" '
+        .global.move_when_used_above = $x | .global.keep_ext = $e | .global.keep_names = $n
+        | reduce ($all[] | select(. != $s)) as $o (.; .shares[$o] = ((.shares[$o] // {skip: false, min_age: null, files: [], patterns: []}) + {move_when_used_above: 0}))
+        | .shares[$s] += {min_age: null, move_when_used_above: null, age_by_size: true, size_limit: 100000000, min_age_small: 0, min_age_large: "never"}' <<<"$mset"; }
+sz_ours() { # <n> — five large files and a small one of ours, made after the themes: the themes are the oldest of the share
+    local i; mkdir -p "/mnt/cache/$S/$C" || return 1
+    for i in 1 2 3 4 5; do head -c 1G /dev/urandom >"/mnt/cache/$S/$C/large-$1-$i.bin" || return 1; done
+    head -c 20K /dev/urandom >"/mnt/cache/$S/$C/small-$1.txt"; chown -R nobody:users "/mnt/cache/$S/$C"; sync; sleep 6; }
+sz_x() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u - 1200000000) * 100 / a + 1 )); }     # (her own run: to below X)
+sz_pct() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u * 100 + a - 1) / a )); }
+sz_large() { find "/mnt/cache/$S/$C" -name 'large-*' 2>/dev/null | wc -l; }
+sz_look() { # <cell> <n> <x> <pool before> <large ones of ours before>
+    local l; l=$(sz_large)
+    [[ $(onpool) == "${#THEMES[@]}" && $(onarray) == 0 && -f $film && ! -e /mnt/cache/$S/$C/small-$2.txt && -n $(ls /mnt/disk[0-9]*/"$S/$C/small-$2.txt" 2>/dev/null) ]] && ((l < $5)) \
+        && cell "$1" 1 "X $3 %, the pool $4 % → $(sz_pct) %: all ${#THEMES[@]} theme.mp3 and the film on the pool; of ours the small one and $(($5 - l)) of $5 large ones went" \
+        || cell "$1" 0 "X $3 %, the pool $4 % → $(sz_pct) %: themes on the pool $(onpool)/${#THEMES[@]}, on the array $(onarray); film on the pool $([[ -f $film ]] && echo yes || echo no); ours left on the pool: $(ls "/mnt/cache/$S/$C" 2>/dev/null | paste -sd' ')"; }
+if sz_ours a && x=$(sz_x) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
+    p0=$(sz_pct) n0=$(sz_large)
+    # her part alone, as the joint run starts it (his switch, his list and his hire as they are)
+    minute_wait
+    php "$P/agent/agent.php" job moverelli run --night >"$KEEP/sz-her-part.txt" 2>&1; evidence "$KEEP/sz-her-part.txt" >/dev/null
+    evidence "$D/moverelli/status.json" status-sz-her-part.json >/dev/null
+    sz_look sz-her-part a "$x" "$p0" "$n0"
+else cell sz-her-part 0 "our files or her settings not there: $(ask_last '.error')"; fi
+# (the joint run: to X, not below it)
+if sz_ours b && x=$(( $(sz_x) - 1 )) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
+    p0=$(sz_pct) n0=$(sz_large)
+    real_run SZ
+    evidence "$D/moverelli/status.json" status-sz-joint.json >/dev/null
+    sz_look sz-joint b "$x" "$p0" "$n0"
+else cell sz-joint 0 "our files or her settings not there: $(ask_last '.error')"; fi
+# the field names his themes too: counted once, as his
+lv() { ask moverelli.refresh '{}' 120 >/dev/null; jq -c '.levels.cache | {size, used, nm, others, jack, kept, kept_unknown}' "$D/moverelli.json" 2>/dev/null; }
+x=$(sz_x)
+head -c 1M /dev/urandom >"/mnt/cache/$S/$C/ours.mp3" && chown nobody:users "/mnt/cache/$S/$C/ours.mp3"; sync; sleep 6
+mv_settings_save "$(sz_rules "$x" '[]' '[]')" || ok=0
+la=$(lv)
+mv_settings_save "$(sz_rules "$x" '["mp3"]' '["theme.mp3"]')" || ok=0
+lv >/dev/null
+lb=null; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; lb=$(lv); [[ $(jq -r '.kept_unknown' <<<"$lb") == false ]] && break; done
+jq -en --argjson a "$la" --argjson b "$lb" '$a.jack > 0 and $a.jack == $b.jack and $b.kept_unknown == false and $b.kept > 900000 and $b.kept < 1200000
+    and (($a.others - $b.others) - $b.kept | fabs) < 300000 and (($b.nm + $b.others + $b.jack) - $b.used | fabs) < 2' >/dev/null \
+    && cell sz-keep-counts 1 "without the field $la; with mp3 and theme.mp3 in it $lb" || cell sz-keep-counts 0 "without the field $la; with it $lb"
+mv_x_back || ok=0
+
 # ------------------------------------------------------------------- the emergency floor, for real (btrfs pool only)
 FILL=/mnt/cache/$SF/.filler
 pool_free() { stat -f -c '%a %b' /mnt/cache | awk '{printf "%.2f", $1 * 100 / $2}'; }
@@ -432,7 +498,20 @@ if ((FLOOR)); then
     mv_x_back || ok=0
 fi
 
+# ------------------------------------------- his switch off, her field still naming theme.mp3: he gives them back as ever
+themes_switch() { local r; r=$(_st_ask_secret jack.save <<<"$(jq -c --argjson t "$1" --argjson m "$mf0" '.settings.themes = $t | .settings.min_free_percent = $m' <<<"$set")") \
+    || { say "themes_switch: his save was refused: $(jq -c '.error' <<<"$r")"; return 1; }; [[ $(jq -r '.themes' "$JS") == "$1" ]]; }
+if mv_settings_save "$(jq -c '.global.keep_ext = ["mp3"] | .global.keep_names = ["theme.mp3"]' <<<"$mset")" && themes_switch false; then
+    real_run OFF
+    [[ $(onarray) == $((${#THEMES[@]} - 1)) && $(onpool) == 1 && -f /mnt/cache/$S/$FM/$F1/theme.mp3 && -z $(section) && -f /mnt/cache/$S/$C/ours.mp3 ]] \
+        && films | grep -qxF "/mnt/cache/$S/$FM/$F1/theme.mp3" \
+        && cell themes-off 1 "$(onarray) theme.mp3 back on the array, the section gone; the one of the film on deck stays with it, on his list; our own mp3 stays on the pool" \
+        || cell themes-off 0 "themes on the array $(onarray)/${#THEMES[@]}, on the pool $(onpool); section $(section | grep -c .); our mp3 on the pool $([[ -f /mnt/cache/$S/$C/ours.mp3 ]] && echo yes || echo NO)"
+else cell themes-off 0 "her field or his switch not saved"; fi
+mv_x_back || ok=0
+
 # ------------------------------------------------------------------- his let-go with «bring the films back»
+sleep 3                       # (the run before ended this very second: its marker is not the release's)
 t3=$(_sc_now)
 ask jack.letgo_look '{}' >/dev/null
 lk=$(ask_last '.pool')

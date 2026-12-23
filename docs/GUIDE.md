@@ -395,6 +395,7 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
   reads every other title's folder once.
 - **Live-Switch — Also fetch what plays right now** (*Moving & Live-Switch*, off by default): a film or episode playing from the array is copied to
   the pool, with what belongs to it and, for a series, the next episodes. Runs and backups that are due wait for it.
+    Once per playback: played again later, it is fetched again.
   - *Switch the running playback in Unraid* loads the helper program gdb (the GNU debugger, GPL) from the office's own
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
@@ -422,7 +423,21 @@ She completes Unraid's mover with helmi1987's Smart Mover around **one limit X**
 - Above X she moves the oldest files of the cache shares to the array or a secondary pool, until the pool sits at X.
   On ZFS the whole pool counts.
 - Jack Streamer's GB come first. appdata and the like never move. Episodes not yet watched never go back and forth.
+- What is older than the age you set she always moves, however full the pool is.
+- **By size**, if you like (off at first): a size limit, and an age each for small and for large files, for all shares or
+  per share. Exactly on the limit counts as large, a symlink as small. Sizes are decimal, as Unraid shows them. When you
+  switch it on, both ages start as the one you had. *Never* beside an age: only the limit X takes these files. Above X she
+  then goes by whose turn comes first, and takes those with *never* last. A share with an age of its own keeps that one
+  age. Shares whose files come back to the pool have no ages by size.
+- **Always leave on the pool:** file endings (`srt, nfo`) and names (`cover.jpg`, `*trailer*`) that stay even when the pool
+  is too full. Upper and lower case are alike; `*` stands for anything, `?` for one character (for a comma in a name,
+  too). Accents are matched however a Mac or a PC wrote them. Files only: for a folder use *My own lines*. She counts what stays this way and says so when she can't get
+  below X because of it. What Jack Streamer fetched himself he still gives back.
+- **Jack Streamer's list goes before all of this:** no age, no size and no limit moves what is on it — his films and, with his
+  switch *theme.mp3 on the pool*, every `theme.mp3` he collected, however small or old.
 - She leaves out what exclude lists name. Unraid's own move program moves the files; she copies nothing herself.
+- Beside the file on its way and the last one moved she says why: large or small and after how many days, older than the
+  age, or making room.
 - She warns when the room is short.
 
 **The joint run** (on her schedule or started by hand): measure, make room, measure again, then Jack Streamer fetches up
@@ -488,8 +503,14 @@ When you hire him he learns what is normal. Then he walks his round every five m
 
 **What he notes:**
 
-- A login from a new address, a burst of failed logins.
-- A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests.
+- A login from a new address, a burst of failed logins. An address you answered for is only counted — until its failures
+  are clearly more than on its usual day: over four times as many, and at least 21 in a day. What is usual he measures
+  after your answer, over the day that begins with the next failure; far more than what you answered is told then too. After 30 quiet days he forgets it.
+- A container with special rights, a new plugin, a change on the flash, a new cron line, a share open to guests
+  (*Private* over NFS too, when its rule lets everyone in).
+- A program listening on a new port. Unraid's own services he calls by their name, one entry each: NFS, SMB, Telnet, FTP.
+  Only when Unraid's setting, the program and the port agree. Telnet or the WebGUI on another port is told again.
+  SSH is a way in from outside, told once.
 - Far more pulled or written than usual, many files deleted at once, snapshots gone that the office didn't remove.
 - A job queued for atd that he doesn't know: one line for its lifetime.
   It goes to the notifications once, when it appears. The line says who queued it, and once the job has left the queue
@@ -723,7 +744,7 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
    The office needs the shares *appdata* and *system*. When they are missing it offers to create them.
 3. For backups: Mr. Backupsy → *Set up…*.
    - First the backup place, a share of its own. One click has Unraid create `UnraidSecretaryOffice`, or choose yours.
-   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one. Then *Apply*.
+   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one (forgotten once that share, app or VM is gone). Then *Apply*.
    - Then *Schedule…*. The Team Lead lists what is still missing.
 
 **Around the office:**

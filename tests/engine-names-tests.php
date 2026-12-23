@@ -285,7 +285,7 @@ function testShellSpelling(): void
         'an entry named to a command with the name expanded first: A[$k]=…' => '/\b(?:printf\s+-v|read\s[^;|<]*?|mapfile\s[^;|<]*?|readarray\s[^;|<]*?|wait\s+-p)\s*"[A-Za-z_]\w*\[[^"\]]*(?<!\\\\)\$/',
         'declare "A[$k]=…": A[$k]=…' => '/\b(?:declare|local|typeset|export|readonly)\s(?:-\w+\s+)*"?[A-Za-z_]\w*\[[^\]]*\$/',
         'let: (( … ))' => '/\blet\s+["\']?[A-Za-z_]\w*(?:\[[^\]]*\])?\s*(?:\+\+|--|[-+*\/%]?=)/',
-        'a number of [[ -gt ]] unread: num_of, cfg_num' => '/(?:-(?:gt|ge|lt|le|eq|ne)\s+"?\$\((?:cfg|pget|old|cat|jq)\s|\$\((?:cfg|pget|old|cat|jq)\s[^()]*\)"?\s+-(?:gt|ge|lt|le|eq|ne)\s)/',
+        'a number of [[ -gt ]] unread: num_of, cfg_num' => '/(?:-(?:gt|ge|lt|le|eq|ne)\s+"?\$\((?:cfg|pget|old|cat|jq|get_ini_val)\s|\$\((?:cfg|pget|old|cat|jq|get_ini_val)\s[^()]*\)"?\s+-(?:gt|ge|lt|le|eq|ne)\s)/',
         'a variable named by another one' => '/\$\{![A-Za-z_]\w*[-}:]/',
     ];
     // where such a spelling is right, and why
@@ -304,7 +304,7 @@ function testShellSpelling(): void
         // what stands between (( and its )): a number a command gives goes through num_of
         for ($at = 0; ($at = strpos($l, '((', $at)) !== false; $at += 2) {
             for ($i = $at, $deep = 0; $i < strlen($l) && ($deep += $l[$i] === '(' ? 1 : ($l[$i] === ')' ? -1 : 0)) > 0; $i++);
-            if (preg_match('/(?<!num_of ")\$\((?:cfg|pget|old|cat|jq)\s/', substr($l, $at, $i - $at))) {
+            if (preg_match('/(?<!num_of ")\$\((?:cfg|pget|old|cat|jq|get_ini_val)\s/', substr($l, $at, $i - $at))) {
                 $found[] = 'calculated with unread: num_of, cfg_num';
             }
         }
@@ -322,7 +322,7 @@ function testShellSpelling(): void
     }
     same('shell spelling: no name is expanded twice, no number calculated with unread', [], $hits);
     $bad = ['unset "A[$n]"', 'x; unset "A[k]" "B[a|$n|b]"; y', 'unset A[$n]', 'test -v "A[$n]"', '[ -v "A[$n]" ]', 'printf -v "A[$n]" %s x', 'read -r "A[$n]" <f', 'declare "A[$n]=1"', 'local -a "A[$n]=1"',
-        'then let "n++"', '(( $(cfg "a|b") > 0 ))', '[[ 1 -gt $(pget "x") ]]', '(( $(jq -r .n f) > 1 ))', 'x=$(( $(cat f) + 1 ))', '[[ "$(jq -r .n f)" -gt 1 ]]', 'x="${!r}"'];
+        'then let "n++"', '(( $(cfg "a|b") > 0 ))', '(( $(get_ini_val GLOBAL min_age) > 0 ))', '[[ 1 -gt $(pget "x") ]]', '(( $(jq -r .n f) > 1 ))', 'x=$(( $(cat f) + 1 ))', '[[ "$(jq -r .n f)" -gt 1 ]]', 'x="${!r}"'];
     same('shell spelling: … each of them would be found', [], array_values(array_filter($bad, fn ($l) => !$look($l))));
     $good = ["unset 'A[\$n]'", 'unset "A[\\$n]"', 'unset n "x"', '[[ -v A[$n] ]]', "test -v 'A[\$n]'", '(( A[$n]++ ))', 'A[$n]=1', 'for k in "${!A[@]}"; do', 'read -r a b <<<"${A[$n]}"', 'local x="${A[$n]}"',
         '(( $(num_of "$(cfg "a|b")") > 0 ))', 'x="$(num_of "$(cat "$f")")"', '# unset', 'outlet "x"', 'warn "let them go"',

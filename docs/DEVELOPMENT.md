@@ -494,9 +494,10 @@ and the plugin's look at the agent write English.
   after it was below 80 %.
 * **The Team Lead:** something new under *Still to do* that stayed for half an hour (warning), once — again only if it
   was solved and came back. He looks every 30 minutes, also with the office closed.
+  A notification Unraid didn't take is tried again at the next tours, three times in all.
   A partner office silent for 6 hours (warning), once per silence and again every 24 hours.
 * **The Night Watchman:** every new entry of his watch book that matters (warning), per kind at most once an hour —
-  also from the night shift (the watch book keeps them).
+  also from the night shift (the watch book keeps them). One Unraid didn't take is tried at the next rounds, three times in all.
 * **The plugin:** the agent hasn't checked in for 10 minutes while the array runs (alert), and once it is back
   (normal).
 
@@ -995,6 +996,16 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `jackLiveSleep()` with every guard of the live sleep, plus a live fetch at work or starting (`jackRunSleep()`); his own run
   after its record and his hold, the joint run after it has finished and let its locks go (nightrun.php `jack_sleep`; not
   stopped). The outcome on his run's entry (`sleep`); a failing sleep never turns the run red. `testJackReserveSleep`.
+  **What he remembers of a playback ends with it** (GitHub #28, 2.0.3; `jackLivePlaying()`): `jack-playing-tried.json` (a fetch
+  attempted) and `jack-playing-said.json` (reasons said, a Plex file asked for) hold only while the title stands in that session in
+  the server's VALID answer — Jellyfin's session number is the same for every playback on a device. Paused counts as going on; one
+  answer without it (a server that just started), none, or one in no known shape forgets nothing, 6 h without a look ends it; a failed attempt may be made again after 30 min.
+  The same «not fetched» in another playback: one entry, `times` and the last `time`. **Plex names no file while it converts**, also
+  with video and audio «copy» (measured on Tower, 2026-12-23; direct play has `Part.file`): `/library/metadata/<ratingKey>` is asked
+  once per playback, the Part with the session's Media and Part ids taken, never a guess; else `no_path` is said. Live TV: nothing.
+  The runs leave every file of a playing Plex title where it lies, all versions and parts (`JackPlanPlex::sessions()`; a session may
+  name the version that doesn't play). The title's answer not to be had: nothing goes back in that run (`playing_unnamed`, said on
+  his page with the title); nothing of it is kept, the next run asks anew.
   Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
   fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
   **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the
@@ -1073,6 +1084,23 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   or unwatched over X: told. **Every file left says why** (Smart Mover's `left_codes`: a name ending in whitespace, its copy,
   the binary's words, a stop, else «in use or already there» — her share lines and run summary); files whose time lies more
   than a day ahead (a clock put right) are counted (`future`) and said once under her last run — never notified.
+  **Two ages by size** (2.0.3, wish 24; `testMoverelliSize*`): ini keys `age_by_size=yes`, `size_limit_bytes`, `min_age_small`,
+  `min_age_large` (days or `never`), GLOBAL and per share, never applied to a prefer share; off = none of the keys (her ini and
+  Smart Mover's find and sort calls are those of 2.0.2). `min_age` goes along as the older of the two ages («never» = 3650): an office before 2.0.3
+  then moves less, never more, and it is the age that stands there once they are switched off. A share:
+  its own rule, else its own `min_age`, else the rule for all. The size tests never go into `AGE_ARGS` (its length switches the
+  one age's own checks): `size_tests`/`size_sift`. The fill goes by date + own days (`FILL_DUE`) only while a share there has two
+  different ages or a «never»; its texts then end in `_turn`. **What always stays** (`keep_ext`, `keep_names`, GLOBAL only, never
+  a prefer share): find tests behind the excludes, matched in bytes whatever the run's language (`kfind`: `LC_ALL=C`; the office asks for
+  `C.UTF-8`, which Unraid doesn't have): an entry of plain letters is an `-iname`, any other a `-regex` that spells out each letter
+  small, capital and with its mark in or beside it (`keep_regex` = `poolLevelKeepRegex()`, `KEEP_MARKS` = `POOL_MARKS`; a letter with
+  two marks only as typed). Numbers of the ini go through `big_int` («08» is 8, a huge one stays huge). `poolLevelKeep()` builds the same
+  tests for `kept` — its bytes count as never moving (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and once in
+  a joint run; a look that doesn't get through keeps the last value). Not known at all: `kept_unknown` — said on the page, and
+  `nightPlan()` counts on none of the others going for his fetch. **His list goes before all of it** (`EXCL_ARGS` prunes before any size or age test, in the fill too; his theme.mp3 on it — the
+  owner: never compromised; `testMoverelliSizeJackList`, scenario `jack-jk-themes-collect-run`). **Why** each file goes: Smart
+  Mover's `why` (`age:N`, `small:N`, `large:N`, `room`) → `nightFiles()` → desk.js `whyText()`. A page from before 2.0.3 sends none
+  of the keys: `moverelliCheck()` then keeps what is saved.
   **Unraid 7.4's own mover** (⟦Mover Progress⟧ on): its mover.ini only read, trusted only while MoverPid is the live
   mover's pid (`moverelliUnraidProgress()`, moverelli-unraid.php — the format in its comment, real files in
   tests/fixtures/unraid-mover/); her run card shows it named as Unraid's mover, never her stop or log; off on 7.4: one sentence
@@ -1118,7 +1146,18 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   never a command that changes anything.** Snapshot automounts he counts per place (`uso_watchman_snapshot_automounts{where}`
   host/container/process, «What holds the array?»: `arrayholdSnaps()`, /proc only, `snapshotMountsEverywhere()`). Posture tips (never in the book or notified) and the watch book (what differs from
   normal; the office's own installs/drills adopted, never told). API keys: id, name, roles, a fingerprint — **never the key**;
-  night mirror without passwords or key values. **Privacy rule:** another client's address/MAC/name only in
+  night mirror without passwords or key values. **Unraid's own services by name** (2.0.3, watchman-services.php; measured:
+  `tests/fixtures/watchman-services/`): `svc:<nfs|smb|telnet|ftp|web>` is one entry (kind `listen_new`, `p.svc`) — only when
+  the switch, the program (`/usr/sbin/<name>` in process 1's mount namespace; the kernel's ports by nfsd's portlist and
+  `rpcinfo` without `-p`) and the port agree, helpers only beside their main port; else program and port as before (what can't
+  be told apart now after one round's grace). Telnet or the web UI on another port is told again. SSH only as `door_new`, the VMs' network a quiet line. The baseline keeps the ports' own keys for 2.0.2;
+  `host.listen_by` marks those known only through their service (never a word about another kernel port). NFS switched off
+  leaves rpcbind and rpc.statd running. The night shift reads the same settings (`svc_share_cfg` …), so a key never changes.
+  A WireGuard tunnel is open only while up (`up`); a known one going down and up is no news. **Failed logins from an address
+  you answered** are told again over `WATCH_FAIL_MORE` × its usual day (`rate`, never under a burst: measured in the day
+  that begins with the first failure after the answer, bounded by the entry's own `pace`; from 2.0.2's `quiet` a day, and measured
+  too), the answer goes after 30 quiet days that held over a day of
+  rounds (`watchmanFailMore()`, `watchmanFailUsual()`, `watchmanFailForget()`; the router's likewise). **Privacy rule:** another client's address/MAC/name only in
   `net_new_device`/`net_spoof`. Every kind has a MITRE technique. **Data flow** (`watchmanFlowAdd()`): a round's bytes
   go into the hours they came in — spread from when those counters were taken (a part not looked at meanwhile keeps its
   counters and their time, `at` in the RAM counters; a container counted anew from Docker's StartedAt) — and a pull ends
@@ -2675,6 +2714,24 @@ One chat is the **coordinator**, the others **workers** — one per task (not pe
   the last release (the canary) — only `tools/release.sh` updates it, never dev-sync.
 * Tests that write (`setup.sh --apply`, runs) touch the real Kopia repository and containers even with another `UB_DATA`: only
   with Kopia off in the test decisions, and only by the coordinator.
+
+### Remembered once, never done again
+
+**Whatever is remembered and then holds something back needs a test «second time»** (2.0.3, GitHub #28): the same key, but the
+world has changed — the file is back, a share's name given anew, the clock set right. Expected: it is done again, or the reason
+is said. `SECOND_TIME` (tests/second-time-tests.php) lists every such memory: what it holds back, how it ends, its test, or why
+there is none; `testSecondTimeAudit` finds them in the code by name (`told`, `tried`, `seen`, `last_run` …; one called otherwise it doesn't see) and fails for one
+without a line. Three helpers of the same kind:
+
+* `clockPast()` (house.php): a remembered wall-clock time in the future counts as none — the clock was ahead. Drill, Team Lead,
+  Mr. Restori's look at the partners. A plan goes by its schedule (`snapPlanRan()`): due only when runs would be missed; this
+  minute's name there already is no failure; a birth in the future is put to now (`snapPlansBornKeep()`).
+* `max_days` never ends a whole series because the clock jumped: of the longest gap the schedule didn't make, at most a day counts
+  as age, every other one in full (`snapPlanGaps()`; the panel's «goes» counts the same).
+* A notification counts as told only once Unraid took it (or has its file though the script failed), for the guard's 20 hours too, after `OFFICE_NOTIFY_TRIES` tries at most. Fanboy's control tries once and
+  leaves it to the agent (`fanboyTellAgain()`): a notify script that hangs in its loop would cost it the fans.
+* `backupDeclineForget()`: a «Leave out» ends with its share, app or VM (an app or VM: at the second plan without it). A sleeping or missing pool, Docker, the VM service or the
+  array switched off is no «gone».
 
 ### Tests on the clock
 

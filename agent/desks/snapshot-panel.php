@@ -193,19 +193,22 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
             if ($newest > $now) {
                 continue;                       // the clock was set back: nothing is known about what comes next
             }
-            $first = snapshotNextRun($cron, (int) ($p['last_run'] ?? 0), $newest, $now);
+            $ran = snapPlanRan((string) $p['cron'], (int) ($p['last_run'] ?? 0), $now);
+            $first = snapshotNextRun($cron, $ran, $newest, $now);
             $stamp = substr($list[0][2], -13);
             $runs = $walks["$id $first $stamp"] ??= new SnapshotRuns($cron, $first, $stamp);
             // the newest is there, the schedule's own word of that run not yet: it is at work, and what is over goes right now
-            $working = (int) $list[0][3] > (int) ($p['last_run'] ?? 0);
+            $working = (int) $list[0][3] > $ran;
+            // the age without the gaps the schedule didn't make, as snapPlanDoomed() counts it at that run
+            $gaps = !empty($p['max_days']) ? snapPlanGaps(array_map(fn (array $l): int => (int) $l[3], $list), max($now, (int) $first), (string) $p['cron'], (int) $p['max_days']) : [];
             foreach ($list as $at => [, $i, , $made]) {
                 $s = $state[$fs]['snapshots'][$i];
                 if (!empty($s['holds']) || !empty($s['clones']) || snapshotFixedMounts($s)
-                    || ($working && ($at >= (int) $p['keep'] || (!empty($p['max_days']) && $made < $now - (int) $p['max_days'] * 86400)))) {
+                    || ($working && ($at >= (int) $p['keep'] || (!empty($p['max_days']) && $made + $gaps[$at] < $now - (int) $p['max_days'] * 86400)))) {
                     continue;
                 }
                 $keep = $runs->at(max(1, (int) $p['keep'] - $at));
-                $days = !empty($p['max_days']) && $made !== null ? $runs->from($made + (int) $p['max_days'] * 86400) : null;
+                $days = !empty($p['max_days']) && $made !== null ? $runs->from($made + $gaps[$at] + (int) $p['max_days'] * 86400) : null;
                 if ($keep !== null || $days !== null) {
                     $state[$fs]['snapshots'][$i]['goes'] = $days !== null && ($keep === null || $days < $keep)
                         ? ['t' => $days, 'by' => 'days'] : ['t' => $keep, 'by' => 'keep'];

@@ -850,7 +850,8 @@ function fanboyNote(array &$c, string $code, array $params = [], ?string $line =
 
 /**
  * One notification through the office's gate — once per $once until fanboyUntell() (an alarm over, the chip back).
- * The texts: notify.<key>_subject and notify.<key> in his language file.
+ * The texts: notify.<key>_subject and notify.<key> in his language file. Unraid didn't take it: the agent tries again
+ * (fanboyTellAgain()) — never this loop: a notify script that hangs 30 s here once more, and the guard takes his fans away.
  */
 function fanboyTell(array &$c, string $once, string $key, array $params, string $level): void
 {
@@ -861,9 +862,9 @@ function fanboyTell(array &$c, string $once, string $key, array $params, string 
     if (!function_exists('officeNotify')) {
         return;
     }
-    $lang = function_exists('officeNotifyLang') ? officeNotifyLang() : 'en';
-    officeNotify(officeNotifyText('fanboy', "notify.{$key}_subject", $params, $lang), officeNotifyText('fanboy', "notify.$key", $params, $lang),
-        $level, '', officeNotifyLink('#/fanboy'), 'fanboy', $key);
+    if (!fanboyTellSend($key, $params, $level)) {
+        fanboyTellLater($once, $key, $params, $level);
+    }
 }
 
 function fanboyUntell(array &$c, string $prefix): void
@@ -871,6 +872,9 @@ function fanboyUntell(array &$c, string $prefix): void
     foreach (array_keys($c['told']) as $k) {
         if (str_starts_with($k, $prefix)) {
             unset($c['told'][$k]);
+            if ($k !== 'back') {
+                @unlink(fanboyTellFile($k));        // over before Unraid took it: nothing to tell any more («he steers again» stays true)
+            }
         }
     }
 }

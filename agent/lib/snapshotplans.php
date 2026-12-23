@@ -190,6 +190,8 @@ function snapPlanPattern(string $id): string
  *  follows a zone change at runtime, the autumn hour comes twice — 14 h covers any zone move; the older series T03 is
  *  about lies days back */
 const SNAP_PLAN_BORN_SLACK = 14 * 3600;
+/** 2026-12-01 UTC, the month this rule came: a clock before it is wrong by itself (snapPlansBornKeep()) */
+const SNAP_CLOCK_FLOOR = 1796083200;
 
 /**
  * A snapshot is the plan's: its name, and not older than the plan (`born`, set on new plans since T03; less
@@ -286,6 +288,70 @@ function cronNext(string $cron, int $now): ?int
     return null;
 }
 
+/**
+ * When a plan ran last, for «is it due» — a time in the future (the server's clock was ahead then) taken at its word would let
+ * it rest until the clock gets there. 0, so due now, only when runs would really be missed by that: it lies at or after the
+ * next time but one. Closer (an hour ahead, a daily plan): kept — the one time it covers has its snapshot from then, a run now
+ * would be a second one, and that time's own would find its name taken.
+ */
+function snapPlanRan(string $cron, int $ran, int $now): int
+{
+    if ($ran <= $now) {
+        return $ran;
+    }
+    $next = cronNext($cron, $now);
+    $then = $next === null ? null : cronNext($cron, $next);
+    return $ran >= ($then ?? $now + 40 * 86400) ? 0 : $ran;
+}
+
+/**
+ * How much of the time between a series' snapshots does NOT count as their age (`max_days`): per snapshot, newest first, the
+ * seconds summed up. A gap longer than the schedule makes it is the server's: it was off, or its clock jumped — at the first
+ * run after a clock that went ahead by years every earlier snapshot would be «too old» at once (review of 2.0.3, M4). Of the
+ * LONGEST such gap (of equal ones the newest) at most $most counts: a day (or two of the schedule's own gaps), for short
+ * `max_days` half of it. So a jump never takes the whole series; what lies before it goes later, by its age from there on or by
+ * `keep`. Every other gap counts in full: a disk awake once a week keeps nothing for months (N2).
+ *
+ * @param list<int> $times  newest first
+ * @param int       $now    the run's time: the gap before the newest counts the same way
+ * @return list<int>
+ */
+function snapPlanGaps(array $times, int $now, string $cron, int $maxDays): array
+{
+    $most = snapPlanGapMost($cron, $maxDays, $now);
+    $long = $at = 0;
+    $prev = $now;
+    foreach ($times as $i => $t) {
+        if ($prev - $t > $long) {
+            [$long, $at] = [$prev - $t, $i];
+        }
+        $prev = $t;
+    }
+    return array_map(fn (int $i): int => $i >= $at ? max(0, $long - $most) : 0, array_keys($times));
+}
+
+/** The longest gap between two snapshots that counts as age (snapPlanGaps()): never less than the schedule's own longest one */
+function snapPlanGapMost(string $cron, int $maxDays, int $now): int
+{
+    static $known = [];
+    $day = intdiv($now, 86400);
+    if (!isset($known["$cron|$day"])) {
+        $f = cronFields($cron);
+        $gap = 0;
+        $prev = null;
+        for ($t = intdiv($now, 60) * 60, $end = $t + 40 * 86400; $f && $t < $end; $t += 60) {
+            if (cronMatches($f, $t)) {
+                $gap = $prev === null ? $gap : max($gap, $t - $prev);
+                $prev = $t;
+            }
+        }
+        $gap = $gap ?: ($prev !== null ? 31 : 400) * 86400;          // one time in 40 days: monthly (N4); none: rarer, a gap says nothing
+        $known = ["$cron|$day" => $gap] + array_slice($known, 0, 50, true);
+    }
+    $own = $known["$cron|$day"];
+    return max($own + 3601, min(max(2 * $own + 3600, 86400), $maxDays * 43200));
+}
+
 // ===================================================================== plans for the page
 
 /** Plans with their state, next run and how many of their snapshots exist now */
@@ -306,7 +372,7 @@ function snapPlansPublic(?array $scan): array
         }
         $st = $states[$p['id']] ?? [];
         $out[] = $p + [
-            'next'     => $p['enabled'] ? cronNext($p['cron'], max(time(), (int) ($st['last_run'] ?? 0))) : null,
+            'next'     => $p['enabled'] ? cronNext($p['cron'], max(time(), snapPlanRan($p['cron'], (int) ($st['last_run'] ?? 0), time()))) : null,
             'last_run' => $st['last_run'] ?? null,
             'result'   => $st['result'] ?? null,
             'detail'   => $st['detail'] ?? [],
@@ -530,18 +596,48 @@ function snapPlansRunDue(?bool $hired = null, ?int $now = null, ?callable $run =
         return 0;                              // the last round is still at work
     }
     snapshotKept();                            // a process of its own: what she last saw of the sleeping places stays known
+    snapPlansBornKeep($now);
     foreach (snapPlans() as $p) {
         if (!$p['enabled']) {
             continue;
         }
-        $last = (int) (snapPlanStates()[$p['id']]['last_run'] ?? 0);
+        $ran = (int) (snapPlanStates()[$p['id']]['last_run'] ?? 0);
+        $last = snapPlanRan($p['cron'], $ran, $now);         // the server's clock was ahead when it ran: due, not at rest until then
         $due = cronPrevious($p['cron'], $now);
         if ($due !== null && $due > $last) {
+            if ($last !== $ran) {
+                logLine("Ms. Snapshotini: plan {$p['id']} last ran at " . date('Y-m-d H:i', $ran) . ' — in the future, the clock was ahead then: it counts as due');
+            }
             ($run ?? 'snapPlanRun')($p, $now);
         }
     }
     flock($lock, LOCK_UN);
     return 0;
+}
+
+/**
+ * A plan made while the server's clock was ahead was «born» in the future: nothing it takes since would count as its own
+ * (snapPlanOwns()), so nothing of it would ever go. Its birth is put to now, the first true time known — not taken away: what
+ * another plan of that name left on a sleeping pool still never counts as its own (T03). Never by a clock that is behind itself (an
+ * empty battery: before SNAP_CLOCK_FLOOR): every true birth would lie in its future (N3).
+ */
+function snapPlansBornKeep(int $now): void
+{
+    if ($now < SNAP_CLOCK_FLOOR) {
+        return;
+    }
+    $plans = snapPlans();
+    $changed = [];
+    foreach ($plans as $i => $p) {
+        if (is_int($p['born'] ?? null) && clockPast($p['born'], $now, SNAP_PLAN_BORN_SLACK) === 0) {
+            $plans[$i]['born'] = $now;
+            $changed[] = $p['id'];
+        }
+    }
+    if ($changed) {
+        snapPlanSaveAll($plans);
+        logLine('Ms. Snapshotini: made while the clock was ahead, their birth put right: ' . implode(', ', $changed));
+    }
 }
 
 /**
@@ -640,10 +736,19 @@ function snapPlanRun(array $plan, int $now, ?array $host = null): array
 
     $failures = [];
     $created = [];
-    if ($take) {
+    // this minute's snapshot is there already (the clock was ahead and ran through it before): that place has its one, no failure
+    $name = snapPlanName($id, $now);
+    $have = [];
+    foreach ($take ? snapshotAll($state) : [] as $s) {
+        if (($s['name'] ?? null) === $name && in_array($s['vol'] ?? null, $take, true)) {
+            $have[$s['vol']] = true;
+        }
+    }
+    $make = array_values(array_filter($take, fn (string $t): bool => !isset($have[$t])));
+    if ($make) {
         try {
             // a sleeping target the plan takes anyway (it doesn't skip them): the create lists its pool fresh — that wakes it, as the plan says
-            $r = $create(['name' => snapPlanName($id, $now), 'targets' => $take, 'recursive' => !empty($plan['recursive']), 'wake' => (bool) $wake]);
+            $r = $create(['name' => $name, 'targets' => $make, 'recursive' => !empty($plan['recursive']), 'wake' => (bool) $wake]);
             $created = $r['created'] ?? [];
             $failures = $r['failures'] ?? [];
         } catch (Problem $p) {
@@ -723,6 +828,9 @@ function snapPlanNotifyFailures(string $label, array $failures, string $lang): b
 /**
  * Which of this plan's snapshots go: per dataset/disk the newest `keep` stay,
  * and with max_days nothing older than that — but never the one just taken.
+ * A name from the future (the clock was ahead when it was taken; more than SNAP_PLAN_BORN_SLACK, the room for a zone change)
+ * takes no place among the `keep` and stays until its day has come: else every new snapshot would go at once (2.0.3). The
+ * age is counted without the gaps the schedule didn't make (snapPlanGaps()): a clock that jumps never ends the whole series.
  * Its older auto-<plan>-… count with the new names (one series), and nothing
  * that matches the engine's names ($enginePrefixes, default: its settings.ini).
  *
@@ -761,17 +869,21 @@ function snapPlanDoomed(array $plan, array $take, array $all, int $now, ?array $
             $groups[$s['ds']][] = $s;
         }
     }
-    $limit = $plan['max_days'] ? $now - $plan['max_days'] * 86400 : null;
     $doomed = [];
     foreach ($groups as $list) {
         // newest first, by the time in the name (btrfs has no creation time of its own here)
         usort($list, fn ($a, $b) => strcmp(substr($b['name'], -13), substr($a['name'], -13)));
+        $made = function (array $s) use ($now): int {
+            $t = DateTime::createFromFormat('Ymd-Hi', substr($s['name'], -13));
+            return $t ? $t->getTimestamp() : (int) ($s['t'] ?? $now);
+        };
+        $list = array_values(array_filter($list, fn ($s) => $made($s) <= $now + SNAP_PLAN_BORN_SLACK));
+        $gaps = $plan['max_days'] ? snapPlanGaps(array_map($made, $list), $now, (string) $plan['cron'], (int) $plan['max_days']) : [];
         foreach ($list as $i => $s) {
-            $when = DateTime::createFromFormat('Ymd-Hi', substr($s['name'], -13))?->getTimestamp() ?? (int) ($s['t'] ?? $now);
-            if ($i === 0) {
+            if ($i === 0 || $s['name'] === snapPlanName((string) $plan['id'], $now)) {
                 continue;                       // the newest always stays
             }
-            if ($i >= $plan['keep'] || ($limit !== null && $when < $limit)) {
+            if ($i >= $plan['keep'] || ($gaps && $now - $made($s) - $gaps[$i] > $plan['max_days'] * 86400)) {
                 $doomed[] = $s['id'];
             }
         }

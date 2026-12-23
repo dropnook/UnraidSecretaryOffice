@@ -220,7 +220,9 @@ function officeDashDrill(?array $cert, ?int $now = null): ?array
     if (isset($last['proven']) && (int) $last['proven'] + (int) ($last['warnings'] ?? 0) === 0) {
         return ['restore.dash_drill_unproven', 'plain', (int) ($last['ended'] ?? 0)];
     }
-    return ($now ?? time()) - $passed > 60 * 86400 ? ['restore.dash_drill_overdue', 'plain', $passed] : ['restore.dash_drill_passed', 'green', $passed];
+    $now ??= time();
+    // a time from the future (the clock was ahead when it passed) proves nothing: no green «passed» until then
+    return $passed > $now + 600 || $now - $passed > 60 * 86400 ? ['restore.dash_drill_overdue', 'plain', $passed] : ['restore.dash_drill_passed', 'green', $passed];
 }
 
 /**

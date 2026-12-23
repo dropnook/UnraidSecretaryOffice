@@ -159,7 +159,7 @@ function runCardData(p, now, nn = null) {
   const phase = filling ? 'fill' : p.phase || 'look';
   const steps = [{ name: T('rc.look'), state: phase === 'look' ? 'running' : 'done' }];
   plan.forEach((sh) => steps.push({ name: sh, state: phase === 'share' && p.share === sh ? 'running' : done.has(sh) || phase === 'tidy' || filling ? 'done' : 'pending' }));
-  if (filling) steps.push({ name: T('rc.fill_step'), state: 'running' });
+  if (filling) steps.push({ name: TT('rc.fill_step'), state: 'running' });
   steps.push({ name: T('rc.tidy'), state: phase === 'tidy' ? 'running' : 'pending' });
   const at = steps.findIndex((st) => st.state === 'running');
   const files = Number(p.share_files) || 0;
@@ -186,7 +186,7 @@ function runCardData(p, now, nn = null) {
   // the file's own live rate (its .partial growing): said beside it
   const fileRate = fileBytes > 0 && p.file ? Office.runRate(`moverelli|${p.started}|${p.file}`, fileBytes, now) : null;
   return { steps, at, key: `moverelli|${p.started}`, percent, byTime: byTime !== null, filesPct, bytesPct, left, range, end, rate: est ? est.rate : null, estimating: !!est && est.left === null, fileRate, waking: !!p.waking && !fileBytes, wakingMaybe: !p.waking && !!p.waking_maybe && !fileBytes, fileBytes,
-    fileSize: p.file_size == null ? null : Number(p.file_size), share: p.share || '', file: p.file || '', files, bytes, dFiles, dBytes, started: p.started || null,
+    fileSize: p.file_size == null ? null : Number(p.file_size), share: p.share || '', file: p.file || '', why: p.why || '', files, bytes, dFiles, dBytes, started: p.started || null,
     fill: phase === 'share' || filling ? fillLine(p, nn) : null, filling };
 }
 /** Her fill at work (truth review T31), pure: a real run's share in flight whose own step is among the done ones */
@@ -382,7 +382,8 @@ const placeName = (x) => (!x || x === 'array' ? T('pic.array') : T('pic.pool_nam
 function onWayText(f) {
   const name = String(f.name || '').split('/').pop();
   const size = f.size != null && Number(f.size) > 0 ? ` (${T('rc.file_bytes', { done: fmt.size(Number(f.done) || 0), size: fmt.size(Number(f.size)) })})` : '';
-  return T('rc.on_way', { file: name + size, from: placeName(f.from), to: placeName(f.to) });
+  const why = whyText(f.why);
+  return T('rc.on_way', { file: name + size, from: placeName(f.from), to: placeName(f.to) }) + (why ? ' · ' + why : '');
 }
 
 /**
@@ -419,7 +420,7 @@ function runCardBody(card, top, d, now, nn) {
   if (d.fill) card.appendChild(el('div', 'card-line', d.fill));
   if (d.file) {
     const sh = ((state && state.shares) || []).find((x) => x.share === d.share) || {};
-    card.appendChild(el('div', 'card-line mo-run-file', onWayText({ name: d.file, done: d.fileBytes, size: d.fileSize, from: d.from || sh.from || nightPool(nn), to: d.to || sh.to || 'array' })
+    card.appendChild(el('div', 'card-line mo-run-file', onWayText({ name: d.file, done: d.fileBytes, size: d.fileSize, from: d.from || sh.from || nightPool(nn), to: d.to || sh.to || 'array', why: d.why })
       + (d.fileRate >= 1 ? ' · ' + T('rc.rate', { rate: fmt.size(d.fileRate) }) : '')));
     if (d.waking || d.wakingMaybe) card.appendChild(el('div', 'card-line', T(d.waking ? 'rc.waking' : 'rc.waking_maybe')));
   }
@@ -866,7 +867,8 @@ function nightPicture(n) {
     line.textContent = '';
     if (!f || n.running) return;
     const [from, to] = ends(f);
-    line.textContent = T('pic.last_file', { file: short(f.name), size: fmt.size(Number(f.bytes) || 0), from, to });
+    const why = whyText(f.why);
+    line.textContent = T('pic.last_file', { file: short(f.name), size: fmt.size(Number(f.bytes) || 0), from, to }) + (why ? ' · ' + why : '');
   }
   // the slow walk: one real file at a time from where it was to where it went (her files and Jack Emby's watched ones
   // off the pool, his new ones onto it); the newest as they come, the latest few again while nothing new comes — calm
@@ -1067,8 +1069,47 @@ function chip(text, cls, title) {
  * The fill as words (2026-10-12; only X since 2026-10-14): «from 80 % the oldest first, until below it» — at/above X the
  * oldest across the pool go, whatever their age; off (no limit): «whatever the fill» (the age rule alone)
  */
-function fillText(threshold) {
-  return Number(threshold) ? T('rule_fill', { pct: threshold }) : T('rule_always');
+function fillText(threshold, turn = byTurn(state)) {
+  return Number(threshold) ? T(turn ? 'rule_fill_turn' : 'rule_fill', { pct: threshold }) : T('rule_always');
+}
+
+// ---- two ages by size (2026-12-23, wish 24): below the limit small, from there large, each its own days or «never» (only
+// the limit X takes it). The limit in bytes, said in decimal units as Unraid does
+const SIZE_UNITS = [['TB', 1e12], ['GB', 1e9], ['MB', 1e6], ['KB', 1e3]];
+/** Bytes as [number, unit's bytes] in the largest unit that says them with at most three decimals, pure */
+function sizeSplit(bytes) {
+  const b = Number(bytes) || 0;
+  for (const [, u] of SIZE_UNITS) if (b >= u && Number.isInteger(b / u * 1000)) return [b / u, u];
+  return [b / 1e3, 1e3];
+}
+function limitWords(bytes) {
+  const [n, u] = sizeSplit(bytes);
+  return `${fmt.number(n, 3)} ${(SIZE_UNITS.find((x) => x[1] === u) || ['KB'])[0]}`;
+}
+/** An age of one kind in words: «after 30 days», «at once» (0), «never» */
+const afterWords = (d) => (d === 'never' ? T('setup.never') : Number(d) > 0 ? T('size.after', { n: Number(d) }) : T('size.at_once'));
+/** The rule with two ages in words, pure ({limit, small, large}): «small (below 1 GB) after 30 days, large after 7 days» */
+const sizeRule = (r) => T('size.rule', { limit: limitWords(r.limit), small: afterWords(r.small), large: afterWords(r.large) });
+/** A share's age rule in words: its two ages, else its one */
+const ageWords = (x, age) => (x && x.by_size ? sizeRule(x.by_size) : T('rule_age', { n: age }));
+/** One rule in words, whatever its kind: the two ages, else «everything after 30 days» */
+const ruleWords = (s) => (s.age_by_size ? sizeRule(asRule(s)) : T('size.all', { after: afterWords(Number(s.min_age) || 0) }));
+/** The older of two ages, pure («never»: the oldest there is) — the one age that goes along with them, and stands there once they are off */
+const olderAge = (r) => Math.max(...[r.small, r.large].map((d) => (d === 'never' ? 3650 : Number(d) || 0)));
+/** Two really different ages (or a «never»): then the fill goes by whose turn comes first, not by the oldest (Smart Mover) */
+const twoAges = (r) => !!r && (r.small !== r.large || r.large === 'never');
+/** … on a share that moves and has a limit, pure on her state */
+const byTurn = (st) => ((st && st.shares) || []).some((x) => x && x.state === 'moves' && twoAges(x.by_size) && Number(x.threshold) > 0);
+/** A text's variant for that order */
+const TT = (key, p) => T(key + (byTurn(state) ? '_turn' : ''), p);
+
+/** Why a file goes (Smart Mover's `why`), pure: «large, after 7 days», «older than 30 days», «making room»; '' unknown */
+function whyText(code) {
+  if (code === 'room') return T('why.room');
+  const m = /^(age|small|large):(\d+)$/.exec(String(code || ''));
+  if (!m) return '';
+  const n = Number(m[2]);
+  return n > 0 ? T('why.' + m[1], { n }) : T(`why.${m[1]}_now`);
 }
 function section(title, sub, ...extra) {
   const s = el('section', 'section');
@@ -1243,7 +1284,7 @@ function runningText() {
   if (!sh || !sh.to) return T('bubble.running');
   const age = Number(sh.min_age) || 0;
   // her fill (after every share's own step): the oldest files across the pool, whatever the share's age rule (T31)
-  const what = isFilling(progress) ? T('bubble.what_oldest') : age > 0 ? T('bubble.what_old', { n: age }) : Number(sh.threshold) > 0 ? T('bubble.what_oldest')
+  const what = isFilling(progress) ? TT('bubble.what_oldest') : sh.by_size ? T('bubble.what_size') : age > 0 ? T('bubble.what_old', { n: age }) : Number(sh.threshold) > 0 ? T('bubble.what_oldest')
     : T(Number(sh.excludes) > 0 ? 'bubble.what_all_but' : 'bubble.what_all');
   const way = sh.to === 'array' ? 'to_array' : sh.use === 'prefer' ? (sh.from === 'array' ? 'back_from_array' : 'back_from_pool') : 'to_pool';
   return T('bubble.run_' + way, { what, share: sh.share, from: sh.from || '', to: sh.to });
@@ -1259,7 +1300,7 @@ const onPool = (x) => [x.from, x.to, x.primary].some((p) => typeof p === 'string
 function greetOk(key) {
   if (running() || nightGoing()) return false;
   const shares = (state && state.shares) || [];
-  if (GREET_TO_ARRAY.includes(key)) return shares.some((x) => x.state === 'moves' && x.to === 'array' && (Number(x.min_age) > 0 || Number(x.threshold) > 0));
+  if (GREET_TO_ARRAY.includes(key)) return shares.some((x) => x.state === 'moves' && x.to === 'array' && (Number(x.min_age) > 0 || Number(x.threshold) > 0 || !!x.by_size));
   if (key === 'greet.3') return shares.some(onPool);
   if (key === 'greet.5') return !!((Office.desks && Office.desks.get && Office.desks.get('jack')) || {}).hired;
   return true;
@@ -1541,13 +1582,14 @@ function tonightText(p, jack = true) {
   // no limit X: the run measures no pool — only her age rule moves (never «the pool isn't measured», truth review M12)
   if ((!p || !p.measured) && noLimit()) return T(jack ? 'night.no_limit' : 'night.no_limit_mine');
   if (!p || !p.measured) return T(jack ? 'night.unmeasured' : 'night.unmeasured_mine');
-  if (!jack) return T('night.tonight', { what: Number(p.goes) > 0 ? T('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none') });
+  const unknown = p.kept_unknown ? ' ' + T('night.kept_unknown') : '';       // what always stays isn't measured: he counts on none of it going
+  if (!jack) return T('night.tonight', { what: Number(p.goes) > 0 ? TT('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none') }) + unknown;
   // what Jack Emby gives back is what was watched — known only once he looked (a dry run's number when there is one)
   const parts = [Number(p.back) > 0 ? T('night.back', { size: fmt.size(p.back) }) : T('night.back_watched'),
-    Number(p.goes) > 0 ? T('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none'),
+    Number(p.goes) > 0 ? TT('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none'),
     Number(p.fill) > 0 ? T('night.fill', { size: fmt.size(p.fill) }) : T('night.fill_none')];
   if (Number(p.wait) > 0) parts.push(T('night.wait', { size: fmt.size(p.wait) }));
-  return T('night.tonight', { what: parts.join(' · ') });
+  return T('night.tonight', { what: parts.join(' · ') }) + unknown;
 }
 
 /**
@@ -1562,6 +1604,7 @@ function ageRule() {
   const shares = (state && state.shares) || [];
   const moving = shares.filter((x) => x.state === 'moves');
   if (shares.length && !moving.length) return { none: true };
+  if (moving.some((x) => x.by_size)) return { mixed: true };       // two ages by size: no one number of days
   const daysOf = (x) => {
     if (!x) return g;
     if (x.min_age !== '' && x.min_age != null && Number.isFinite(Number(x.min_age))) return Number(x.min_age);
@@ -1580,7 +1623,7 @@ function tonightShort(p, age = null) {
   if (!p || !p.measured) return null;
   const parts = [];
   if (Number(p.back) > 0) parts.push(T('night.tile_back', { size: fmt.size(p.back) }));
-  if (Number(p.goes) > 0) parts.push(T('night.tile_goes', { size: fmt.size(p.goes) }));
+  if (Number(p.goes) > 0) parts.push(TT('night.tile_goes', { size: fmt.size(p.goes) }));
   if (Number(p.fill) > 0) parts.push(T('night.tile_fill', { size: fmt.size(p.fill) }));
   if (Number(p.wait) > 0) parts.push(T('night.tile_wait', { size: fmt.size(p.wait) }));
   if (!parts.length) {
@@ -1647,7 +1690,7 @@ function shareGroups(st) {
     const way = back ? 'back' : x.to && x.to !== 'array' ? 'pool' : 'array';
     const age = num(x.min_age) ?? (back ? 0 : num(g.min_age) ?? 0);
     const fill = back ? null : num(x.threshold) ?? num(g.move_when_used_above) ?? 0;
-    const rule = back && !age ? T('tile.rule_all') : [T('rule_age', { n: age }), ...(back ? [] : [fillText(fill)])].join(' · ');
+    const rule = back && !age ? T('tile.rule_all') : [ageWords(x, age), ...(back ? [] : [fillText(fill, byTurn(st))])].join(' · ');
     const pool = way === 'pool' ? String(x.to) : '';
     let gr = groups.find((y) => y.way === way && y.pool === pool && y.rule === rule);
     if (!gr) groups.push(gr = { way, pool, n: 0, rule, names: [] });
@@ -1806,7 +1849,7 @@ function fillShares(box) {
     main.appendChild(meta);
     if (x.state === 'moves') {
       const rules = el('div', 'row-meta');
-      rules.appendChild(el('span', '', T('rule_age', { n: x.min_age })));
+      rules.appendChild(el('span', '', ageWords(x, x.min_age)));
       if (x.threshold) rules.appendChild(el('span', '', fillText(x.threshold)));
       if (x.excludes) rules.appendChild(el('span', '', nOf('lists', x.excludes)));
       main.appendChild(rules);
@@ -2097,7 +2140,7 @@ async function scheduleDialog() {
   cron.value = cur || '15 5 * * *';
   cron.spellcheck = false;
   const box = el('div', 'mo-schedule');
-  box.appendChild(el('p', '', T(night().jack ? 'schedule.intro_night' : 'schedule.intro')));
+  box.appendChild(el('p', '', night().jack ? TT('schedule.intro_night') : T('schedule.intro')));
   if (!othersOff()) box.appendChild(el('p', 'callout warn', T('schedule.unraid_on')));
   const option = (id, text, hint, extra, off) => {
     const label = el('label', 'check');
@@ -2156,6 +2199,23 @@ async function scheduleDialog() {
 const linesOf = (text) => String(text).split('\n').map((x) => x.replace(/\r$/, ''));
 const filesOf = (text) => linesOf(text).map((x) => x.trim()).filter(Boolean);
 
+/** The keys of the two ages of a scope as the form holds them */
+const SIZE_KEYS = ['age_by_size', 'size_limit', 'min_age_small', 'min_age_large'];
+const SIZE_OFF = { age_by_size: false, size_limit: null, min_age_small: null, min_age_large: null };
+const sizeOf = (s) => (s && s.age_by_size ? Object.fromEntries(SIZE_KEYS.map((k) => [k, s[k] ?? null])) : { ...SIZE_OFF });
+const asRule = (s) => ({ limit: s.size_limit, small: s.min_age_small, large: s.min_age_large });
+/** Does the agent know them? (An agent from before 2.0.3 would drop them without a word: not offered) */
+const knowsSize = () => !!(state && state.settings && state.settings.global && 'age_by_size' in state.settings.global);
+/** What is typed into «Always leave on the pool» as entries, pure: separated by commas (or lines), an ending without «*.» or «.» */
+function keepOf(text, ext) {
+  const out = [];
+  String(text).split(/[,\n]/).map((x) => x.trim()).filter(Boolean).forEach((x) => {
+    const one = ext ? x.replace(/^[.*]+/, '') || x : x;
+    if (!out.includes(one)) out.push(one);
+  });
+  return out;
+}
+
 function initForm() {
   const set = JSON.parse(JSON.stringify(state.settings));
   const shares = {};
@@ -2163,11 +2223,11 @@ function initForm() {
   [...(state.shares || []).map((x) => x.share), ...(state.shares_gone || [])].forEach((name) => {
     const s = set.shares[name] || {};
     shares[name] = { skip: !!s.skip, min_age: s.min_age ?? null, move_when_used_above: s.move_when_used_above ?? null,
-      files: s.files || [], patterns: s.patterns || [] };
+      files: s.files || [], patterns: s.patterns || [], ...sizeOf(s) };
   });
   // (an older agent's move_until_used_below / jack_min_percent: not carried — only X since 2026-10-14)
   const { move_until_used_below: _y, jack_min_percent: _k, age_stat: _a, ...g } = set.global;
-  form = { global: g, shares };
+  form = { global: { ...g, ...sizeOf(g), keep_ext: g.keep_ext || [], keep_names: g.keep_names || [] }, shares };
   saved = formSettings(form);
   // Jack Emby hired and his list not kept out for every share of his: proposed in the files for all shares — in the form
   // only, nothing is written before «Save»; what was there stays, «Remove it again» takes exactly this line out
@@ -2294,6 +2354,8 @@ function renderSetup() {
   if (!state) return;
   if (!form) initForm();
   limitFields.clear();
+  errLines.clear();
+  liveHints = [];
   // hints over the row (they stay at every click): Jack Emby's list — added for you, or still missing for a share of his
   const jn = jackNotice();
   if (jn) root.appendChild(jn);
@@ -2340,12 +2402,12 @@ function formSettings(f) {
   const shares = {};
   Object.entries(f.shares).forEach(([name, sh]) => {
     const patterns = sh.patterns.join('\n').trim() === '' ? [] : sh.patterns;
-    if (sh.skip || sh.min_age !== null || sh.move_when_used_above !== null || sh.files.length || patterns.length) {
+    if (sh.skip || sh.min_age !== null || sh.move_when_used_above !== null || sh.files.length || patterns.length || sh.age_by_size) {
       shares[name] = { ...sh, files: [...sh.files], patterns: [...patterns] };
     }
   });
   const g = f.global;
-  return { global: { ...g, files: [...g.files],
+  return { global: { ...g, files: [...g.files], keep_ext: [...(g.keep_ext || [])], keep_names: [...(g.keep_names || [])],
     patterns: g.patterns.join('\n').trim() === '' ? [] : [...g.patterns] }, shares };
 }
 
@@ -2356,6 +2418,8 @@ function setValue(key, v) {
   if (v === null || v === undefined || v === '') return T('setup.as_global');
   if (typeof v === 'boolean') return Office.t(v ? 'common.yes' : 'common.no');
   if (key === 'min_age') return T('setup.tile.days', { n: Number(v) || 0 });
+  if (key === 'size_limit') return limitWords(v);
+  if (key === 'min_age_small' || key === 'min_age_large') return afterWords(v);
   if (key === 'move_when_used_above') return Number(v) ? `${v} %` : T('setup.fill_off');
   return String(v);
 }
@@ -2380,6 +2444,15 @@ function setupChangeRows(was, now) {
       rows.push({ mark: null, label: T('setup.row_global', { what: T(IMPORT_LABEL[k]) }), what: `${setValue(k, was.global[k])} → ${setValue(k, now.global[k])}` });
     }
   });
+  const sized = (s) => (s && s.age_by_size ? sizeRule(asRule(s)) : T('setup.fill_off'));
+  const sizes = (a, b, label) => { if (SIZE_KEYS.some((k) => String((a || {})[k] ?? null) !== String((b || {})[k] ?? null) && !(k === 'age_by_size' && !(a || {})[k] && !(b || {})[k]))) rows.push({ mark: null, label, what: `${sized(a)} → ${sized(b)}` }); };
+  sizes(was.global, now.global, T('setup.row_global', { what: T('setup.by_size') }));
+  ['keep_ext', 'keep_names'].forEach((k) => {
+    const a = was.global[k] || [];
+    const b = now.global[k] || [];
+    b.filter((x) => !a.includes(x)).forEach((x) => rows.push({ mark: 'add', label: T('setup.' + k), what: x }));
+    a.filter((x) => !b.includes(x)).forEach((x) => rows.push({ mark: 'gone', label: T('setup.' + k), what: x }));
+  });
   lists('', was.global, now.global);
   const names = [...new Set([...Object.keys(was.shares), ...Object.keys(now.shares)])].sort();
   names.forEach((n) => {
@@ -2393,6 +2466,7 @@ function setupChangeRows(was, now) {
           what: k === 'skip' ? Office.t(b[k] ? 'common.yes' : 'common.no') : `${setValue(k, a[k])} → ${setValue(k, b[k])}` });
       }
     });
+    sizes(a, b, `${T('setup.row_share', { share: n })} — ${T('setup.by_size')}`);
     lists(n, a, b);
   });
   return rows;
@@ -2407,7 +2481,27 @@ function setupProblems(f) {
   const bad = (v) => v !== null && v !== undefined && !(Number.isInteger(Number(v)) && String(v).trim() !== '' && Number(v) >= 0 && Number(v) <= 100);
   if (bad(f.global.move_when_used_above)) out.push({ scope: '', text: T('setup.err_limit') });
   Object.entries(f.shares).forEach(([name, sv]) => { if (bad(sv.move_when_used_above ?? null)) out.push({ scope: name, text: T('setup.err_limit') }); });
+  // the two ages by size, and what always stays (their own places: at)
+  const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  [['', f.global], ...Object.entries(f.shares)].forEach(([scope, s]) => {
+    if (!s.age_by_size) return;
+    if (!whole(s.size_limit, 1e3, 1e15)) out.push({ scope, at: 'size', text: T('setup.err_size') });
+    if (['min_age_small', 'min_age_large'].some((k) => s[k] !== 'never' && !whole(s[k], 0, 3650))) out.push({ scope, at: 'size', text: T('setup.err_days') });
+  });
+  const no = [...(f.global.keep_ext || []), ...(f.global.keep_names || [])].find((x) => x.includes('/') || /^[*?\s]*$/.test(x));
+  if (no !== undefined) out.push({ scope: '', at: 'keep', text: T('setup.err_keep', { value: no }) });
   return out;
+}
+/** The error lines of the size rule and of what always stays, as drawn now: 'size|<scope>', 'keep|' -> line */
+const errLines = new Map();
+/** Hints that depend on another field, as drawn now: [the small element, its text now] (the limit's order, «never» without a limit) */
+let liveHints = [];
+const hintOf = (f, text) => { const small = f.querySelector && f.querySelector('small'); if (small) liveHints.push([small, text]); return f; };
+function errAt(at, scope) {
+  const p = el('p', 'mo-field-err');
+  p.setAttribute('role', 'alert');
+  errLines.set(`${at}|${scope}`, p);
+  return p;
 }
 /** The limit field per scope ('' = for all shares) as drawn now: [field, error line] */
 const limitFields = new Map();
@@ -2423,10 +2517,11 @@ function markLimits() {
   if (!form) return;
   const probs = setupProblems(form);
   limitFields.forEach(([th, err], scope) => {
-    const p = probs.filter((x) => x.scope === scope);
+    const p = probs.filter((x) => x.scope === scope && !x.at);
     if (th.classList) th.classList.toggle('mo-bad', p.length > 0);
     err.textContent = p.map((x) => x.text).join(' ');
   });
+  errLines.forEach((line, key) => { line.textContent = probs.filter((x) => x.at && `${x.at}|${x.scope}` === key).map((x) => x.text).join(' '); });
 }
 
 /** The bar's spec (pure): null while nothing differs from what is saved and she is set up; else the count = the dialog's rows */
@@ -2473,6 +2568,8 @@ function saveFootEl() {
 /** The form changed (or was drawn): «Save» at the bottom anew */
 function setupChanged() {
   markLimits();
+  liveHints = liveHints.filter(([small]) => small.isConnected !== false);
+  liveHints.forEach(([small, text]) => { const now = text(); if (small.textContent !== now) small.textContent = now; });
   if (saveDraw) saveDraw();
 }
 
@@ -2491,6 +2588,10 @@ function leftSetup() {
  */
 function setupApply() {
   const now = formSettings(form);
+  // an agent from before 2.0.3 at the page's start: nothing about sizes was shown, so nothing is said of them (never «off»)
+  if (!knowsSize()) {
+    [now.global, ...Object.values(now.shares)].forEach((s) => [...SIZE_KEYS, 'keep_ext', 'keep_names'].forEach((k) => delete s[k]));
+  }
   const rows = setupChangeRows(saved, now);
   const box = el('div', 'mo-apply');
   box.appendChild(el('p', '', rows.length ? T('setup.apply_text', { n: rows.length }) : T('setup.apply_new')));
@@ -2569,12 +2670,13 @@ function setupStep(id) {
  */
 function setupTileData() {
   const g = form.global;
-  const own = Object.values(form.shares).filter((s) => s.skip || s.min_age !== null || s.move_when_used_above !== null
+  const own = Object.values(form.shares).filter((s) => s.skip || s.min_age !== null || s.move_when_used_above !== null || s.age_by_size
     || s.files.length || s.patterns.join('\n').trim() !== '');
   const lines = g.patterns.filter((x) => x.trim() !== '' && !x.trim().startsWith('#')).length;
   const out = [];
-  out.push({ id: 'global', key: 'setup.global', value: T('setup.tile.days', { n: Number(g.min_age) || 0 }),
-    sub: [fillText(g.move_when_used_above),
+  const keep = (g.keep_ext || []).length + (g.keep_names || []).length;
+  out.push({ id: 'global', key: 'setup.global', value: g.age_by_size ? T('setup.tile.by_size') : T('setup.tile.days', { n: Number(g.min_age) || 0 }),
+    sub: [...(g.age_by_size ? [sizeRule(asRule(g))] : []), fillText(g.move_when_used_above, formTurn()), ...(keep ? [T('setup.tile.keep', { n: keep })] : []),
       T('setup.tile.stays', { lists: nOf('lists', g.files.length), lines: nOf('lines', lines) })], alert: jackUncoveredIn(form).length > 0 });
   out.push({ id: 'shares', key: 'setup.shares', value: String(own.length),
     sub: [T('setup.tile.own', { n: own.length }), T('setup.tile.skipped', { n: Object.values(form.shares).filter((s) => s.skip).length })], alert: false });
@@ -2582,14 +2684,141 @@ function setupTileData() {
   return out;
 }
 
+/** … as the form stands: a scope with two really different ages (its texts say whose turn comes first) */
+const formTurn = () => !!form && [form.global, ...Object.values(form.shares)].some((s) => s.age_by_size && twoAges(asRule(s)));
+
+/**
+ * The age of a scope: one for all files, or — «By size» on — a limit and an age each for small and large files, with
+ * «never» beside it. On takes over the age that held until now for both, so nothing changes before a number does; off
+ * brings the one age back. withSize: offered here (never for a prefer share).
+ */
+function ageFields(scope, obj, hint, withSize) {
+  const box = el('div', 'mo-age');
+  const optional = scope !== '';
+  let before = null;                 // switched on in this visit: the age until then, given back when nothing was changed meanwhile
+  const draw = () => {
+    box.innerHTML = '';
+    errLines.delete(`size|${scope}`);
+    if (!withSize && obj.age_by_size) {
+      // a prefer share that still has two ages from before: they don't hold here, nor the age that goes along with them —
+      // an age typed now is its own and takes their place
+      const own = { min_age: null };
+      const i = number(own, 'min_age', 0, 3650, optional);
+      const took = i.oninput;
+      i.oninput = () => { took(); Object.assign(obj, SIZE_OFF, { min_age: own.min_age }); };
+      box.appendChild(field(T('setup.min_age'), i, hint));
+    } else if (!(withSize && obj.age_by_size)) box.appendChild(field(T('setup.min_age'), number(obj, 'min_age', 0, 3650, optional), hint));
+    if (!withSize || !knowsSize()) return;
+    // a share: what holds for it now, always in sight — as for all, an age or a rule of its own (the owner, 2026-12-23)
+    if (optional) {
+      const p = el('p', 'mo-now', nowWords(obj));
+      liveHints.push([p, () => nowWords(obj)]);
+      box.appendChild(p);
+    }
+    box.appendChild(check(T(optional ? 'setup.by_size_own' : 'setup.by_size'), obj.age_by_size, (on) => {
+      const g = form.global;
+      const three = () => JSON.stringify(asRule(obj));
+      if (!on) {
+        obj.min_age = before && before.rule === three() ? before.age : olderAge(asRule(obj));
+        before = null;
+        Object.assign(obj, SIZE_OFF);
+        draw();
+        setupChanged();
+        return;
+      }
+      const age = obj.min_age;
+      if (optional && obj.min_age === null && g.age_by_size) Object.assign(obj, sizeOf(g));
+      else {
+        const days = obj.min_age ?? g.min_age;
+        Object.assign(obj, { age_by_size: true, size_limit: 1e9, min_age_small: days, min_age_large: days });
+      }
+      before = { age, rule: three() };
+      draw();
+      setupChanged();
+    }, T(optional ? 'setup.by_size_own_hint' : 'setup.by_size_hint')));
+    if (!obj.age_by_size) return;
+    const f = el('div', 'mo-form mo-size');
+    f.append(sizeField(obj), daysField(scope, obj, 'min_age_small'), daysField(scope, obj, 'min_age_large'));
+    box.append(f, errAt('size', scope));
+  };
+  draw();
+  return box;
+}
+/** What holds for a share now, pure on the form: its own rule by size, its own age, else what holds for all */
+function nowWords(sv) {
+  if (sv.age_by_size) return T('setup.now_own_rule', { rule: ruleWords(sv) });
+  if (sv.min_age !== null) return T('setup.now_own_age', { rule: ruleWords(sv) });
+  return T('setup.now_as_all', { rule: ruleWords(form.global) });
+}
+/** The limit between small and large: a number and its unit, kept in bytes */
+function sizeField(obj) {
+  let [n, unit] = obj.size_limit === null ? ['', 1e9] : sizeSplit(obj.size_limit);
+  const i = el('input', 'input');
+  i.type = 'number';
+  i.min = 0;
+  i.step = 'any';
+  i.value = n;
+  i.setAttribute('aria-label', T('setup.size_limit'));
+  const s = el('select', 'picker');
+  s.setAttribute('aria-label', T('setup.size_unit'));
+  [...SIZE_UNITS].reverse().forEach(([name, u]) => s.appendChild(new Option(name, String(u))));
+  s.value = String(unit);
+  const take = () => { obj.size_limit = i.value.trim() === '' ? null : Math.round(Number(i.value) * unit); };
+  i.oninput = take;
+  s.onchange = () => { unit = Number(s.value); take(); };
+  const row = el('div', 'mo-size-row');
+  row.append(i, s);
+  return field(T('setup.size_limit'), row, T('setup.size_limit_hint'));
+}
+/** The days of small or large files, «never» beside them (the number comes back when it is taken off) */
+function daysField(scope, obj, key) {
+  let days = Number.isInteger(obj[key]) ? obj[key] : obj.min_age ?? form.global.min_age;
+  const i = el('input', 'input');
+  i.type = 'number';
+  i.min = 0;
+  i.max = 3650;
+  i.value = obj[key] === 'never' ? '' : obj[key] ?? '';
+  i.disabled = obj[key] === 'never';
+  i.setAttribute('aria-label', T('setup.' + key));
+  i.oninput = () => { obj[key] = i.value.trim() === '' ? null : Number(i.value); if (Number.isInteger(obj[key])) days = obj[key]; };
+  const never = () => T(Number(obj.move_when_used_above ?? form.global.move_when_used_above) > 0 ? 'setup.never_hint' : 'setup.never_no_limit');
+  const c = check(T('setup.never'), obj[key] === 'never', (on) => {
+    obj[key] = on ? 'never' : days;
+    i.disabled = on;
+    i.value = on ? '' : days;
+    setupChanged();
+  }, never());
+  hintOf(c, never);
+  const row = el('div', 'mo-size-row');
+  row.append(i, c);
+  return field(T('setup.' + key), row, T('setup.size_days_hint'));
+}
+/** «Always leave on the pool»: endings and names, for all shares — the limit doesn't take them either */
+function keepFields(g) {
+  const box = el('div', 'box mo-keep');
+  box.append(el('div', 'mo-keep-head', T('setup.keep')), el('p', 'role', T('setup.keep_sub') + (jack().hired ? ' ' + T('setup.keep_jack') : '')));
+  const f = el('div', 'mo-form');
+  const line = (key, ext, example) => {
+    const i = input((g[key] || []).join(', '), (v) => { g[key] = keepOf(v, ext); }, 'mono');
+    i.placeholder = example;
+    i.spellcheck = false;
+    i.setAttribute('aria-label', T('setup.' + key));
+    return field(T('setup.' + key), i, T(`setup.${key}_hint`));
+  };
+  f.append(line('keep_ext', true, 'srt, nfo'), line('keep_names', false, 'cover.jpg, *trailer*'));
+  box.append(f, errAt('keep', ''));
+  return box;
+}
+
 /** 1. the rules for all shares */
 function setupGlobal() {
   const g = form.global;
   const s1 = section(T('setup.global'), T('setup.global_sub'), { place: 'setup.global' });
   const f1 = el('div', 'mo-form');
+  const thText = () => T(formTurn() ? 'setup.threshold_hint_turn' : 'setup.threshold_hint');
   f1.append(
-    field(T('setup.min_age'), number(g, 'min_age', 0, 3650), T(jack().hired ? 'setup.min_age_hint_jack' : 'setup.min_age_hint')),
-    ...limitsOf('', g, T('setup.threshold_hint'), false),
+    ageFields('', g, T(jack().hired ? 'setup.min_age_hint_jack' : 'setup.min_age_hint'), true),
+    ...limitsOf('', g, thText(), false).map((x) => hintOf(x, thText)),
     field(T('setup.debug'), select(g, 'mover_debug', [0, 1, 2, 3].map((n) => [String(n), String(n)])), T('setup.debug_hint')),
     field(T('setup.max_list'), number(g, 'max_list', 1, 100000), T('setup.max_list_hint')),
     check(T('setup.prefer'), g.move_prefer_shares, (on) => { g.move_prefer_shares = on; }, T('setup.prefer_hint')),
@@ -2597,7 +2826,8 @@ function setupGlobal() {
   // the rule in her words and per pool the numbers: drawn anew at every keystroke
   const levels = levelSection(g);
   s1.addEventListener('input', () => levels.redraw());
-  s1.append(f1, levels, excludeFields(g, 'global'));
+  s1.addEventListener('change', () => levels.redraw());
+  s1.append(f1, levels, ...(knowsSize() ? [keepFields(g)] : []), excludeFields(g, 'global'));
   return s1;
 }
 
@@ -2627,7 +2857,7 @@ function levelMath(c, x) {
 }
 /** What the next night moves on a pool, in her words */
 function levelNight(pool, m) {
-  return m.need > 0 ? T('setup.level_night_goes', { pool, goes: fmt.size(Math.min(m.need, m.others)) }) : T('setup.level_night_none', { pool });
+  return m.need > 0 ? T(formTurn() ? 'setup.level_night_goes_turn' : 'setup.level_night_goes', { pool, goes: fmt.size(Math.min(m.need, m.others)) }) : T('setup.level_night_none', { pool });
 }
 /** One pool in words: what it holds and what never moves, the next night — a warning when she can't get below X */
 function levelLines(pool, c, g) {
@@ -2635,6 +2865,10 @@ function levelLines(pool, c, g) {
   // a btrfs/xfs pool: estimated, with the age of its last measuring of the share folders
   const p = { pool, used: fmt.size(m.used), size: fmt.size(m.size), nm: fmt.size(m.nm) };
   const out = [c.estimated === true ? T('setup.level_pool_estimated', { ...p, age: fmt.relative(Number(c.measured_at) || 0) }) : T('setup.level_pool', p)];
+  // what stays by its ending or name is among what never moves — measured for the saved entries only
+  if (c.kept_unknown) out.push(T(c.kept_failed ? 'setup.level_kept_unknown' : 'setup.level_kept_wait'));
+  else if (Number(c.kept) > 0) out.push(T('setup.level_kept', { size: fmt.size(c.kept) }));
+  if (saved && ['keep_ext', 'keep_names'].some((k) => String(g[k] || '') !== String(saved.global[k] || ''))) out.push(T('setup.level_kept_later'));
   if (m.never) return { lines: out, warn: T('setup.level_never', { pool, nm: Math.floor(m.nmPct), x: m.x }) };
   out.push(levelNight(pool, m));
   return { lines: out, warn: m.jackOver && jack().hired ? T('setup.level_jack_over', { pool, jack: fmt.size(m.jack), x: m.x }) : null };
@@ -2646,7 +2880,7 @@ function levelSection(g) {
     box.innerHTML = '';
     const x = Number(g.move_when_used_above) || 0;
     if (!(x > 0)) { box.appendChild(el('p', 'role', T('setup.level_off'))); return; }
-    box.appendChild(el('p', 'mo-level-rule', T(jack().hired ? 'setup.level_rule_jack' : 'setup.level_rule', { x })));
+    box.appendChild(el('p', 'mo-level-rule', T((jack().hired ? 'setup.level_rule_jack' : 'setup.level_rule') + (formTurn() ? '_turn' : ''), { x })));
     levelList().forEach(([pool, c]) => {
       if (!c) {
         // a btrfs/xfs pool before its first measuring (it runs in the background) — else asleep or not measurable
@@ -2689,6 +2923,7 @@ function ownRulesText(sv) {
   const parts = [];
   if (sv.skip) parts.push(T('setup.own_part.skip'));
   if (sv.min_age !== null && sv.min_age !== undefined) parts.push(T('setup.own_part.age', { days: T('setup.tile.days', { n: Number(sv.min_age) || 0 }) }));
+  if (sv.age_by_size) parts.push(sizeRule(asRule(sv)));
   if (sv.move_when_used_above !== null && sv.move_when_used_above !== undefined) parts.push(T('setup.own_part.limit', { pct: Number(sv.move_when_used_above) || 0 }));
   if ((sv.files || []).length) parts.push(nOf('lists', sv.files.length));
   const lines = (sv.patterns || []).map((x) => x.trim()).filter(Boolean).length;
@@ -2710,7 +2945,7 @@ function idleRules(x, sv, redraw) {
   }
   box.appendChild(el('p', '', T(x.gone ? 'setup.own_gone' : 'setup.own_idle', { share: x.share }) + ' ' + what + '.'));
   const b = button(T('setup.own_remove'), 'small plain', () => {
-    Object.assign(sv, { skip: false, min_age: null, move_when_used_above: null, files: [], patterns: [] });
+    Object.assign(sv, { skip: false, min_age: null, move_when_used_above: null, files: [], patterns: [], ...SIZE_OFF });
     redraw();
     setupChanged();
   });
@@ -2741,7 +2976,7 @@ function fillSetupShares(box) {
     if (x.own) sum.appendChild(chip(T('own_rules'), 'quiet'));
     if (x.mode === 'yes') {
       const th = sv.move_when_used_above ?? form.global.move_when_used_above;
-      if (Number(th)) sum.appendChild(chip(fillText(th), 'quiet'));
+      if (Number(th)) sum.appendChild(chip(fillText(th, formTurn()), 'quiet'));
     }
     det.appendChild(sum);
     if (x.mode === 'none') {
@@ -2750,7 +2985,7 @@ function fillSetupShares(box) {
     } else {
       const f = el('div', 'mo-form');
       f.append(check(T('setup.skip'), sv.skip, (on) => { sv.skip = on; }, T('setup.skip_hint')),
-        field(T('setup.min_age'), number(sv, 'min_age', 0, 3650, true), x.mode === 'prefer' ? T('setup.min_age_prefer') : ''));
+        ageFields(x.share, sv, x.mode === 'prefer' ? T('setup.min_age_prefer') : '', x.mode === 'yes'));
       if (x.mode === 'yes') {
         f.append(...limitsOf(x.share, sv, '', true));
       }
@@ -2773,7 +3008,8 @@ let importFolder = '';
 /** The setup's label of a key of the ini */
 const IMPORT_LABEL = { min_age: 'setup.min_age', move_when_used_above: 'setup.threshold',
   move_prefer_shares: 'setup.prefer',
-  mover_debug: 'setup.debug', max_list: 'setup.max_list', skip: 'setup.skip' };
+  mover_debug: 'setup.debug', max_list: 'setup.max_list', skip: 'setup.skip', age_by_size: 'setup.by_size', size_limit: 'setup.size_limit',
+  size_limit_bytes: 'setup.size_limit', min_age_small: 'setup.min_age_small', min_age_large: 'setup.min_age_large', keep_ext: 'setup.keep_ext', keep_names: 'setup.keep_names' };
 
 function importSection() {
   const b = button(T('import.open'), 'small', importDialog);
@@ -2805,6 +3041,8 @@ async function importLook(err) {
 /** A value as her setup page says it */
 function importValue(key, v) {
   if (typeof v === 'boolean') return T(v ? 'import.yes' : 'import.no');
+  if (key === 'size_limit') return limitWords(v);
+  if (key === 'min_age_small' || key === 'min_age_large') return afterWords(v);
   return String(v);
 }
 
@@ -3082,8 +3320,8 @@ Office.places(ID, [
 ]);
 
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.moverelli = { setState: (s) => { state = s; }, setSilent: (x) => { silentNow = x; }, runCard, runSummary, leftText, onWayText, moverNotice, foreignNotices, shareSection, linesOf, filesOf,
-    importPreview, importDone, importFileText, leftCount, runLeft, futureCount, scheduleDialog, letGoView, letGoDoneLines, consentSection, runCardData, unraidCardData, unraidLive, isFilling, fillRoom, realWait, noLimit, chooseRun, percentText, runningText, greeting, greetOk, idleText, runEstimate, estModel, endText, shareGroups, shareRuleLines, runCard, headActions, fillText, fillLine, resultBox, setProgress: (p, w) => { progress = p; stopping = w || null; }, setupChangeRows, setupBarSpec, saveFootEl, setupProblems, ownRulesText, idleRules, fillSetupShares, limitsOf, markLimits, formSettings, setupApply, foundNotice, setPage: (p) => { page = p; }, setSaved: (x) => { saved = x; }, bubbleText, segWidths, pictureBars, picFlyer, picFlight, fileOnto, movedByPlace, movedAt, extraPlaces, nightPicture, livePicture, tonightText, tonightShort, ageRule, lastNightText, jackOutText, jackFailedText, followRun, runEnded, runKeys, setSw: (x) => { sw = x; }, nightSteps, setNight: (x) => { nightNow = x; }, setJackLive: (x) => { jackLive = x; }, setUnraid: (x) => { unraidNow = x; }, jackPanel, jackAtWork, redrawCard, schedText, scheduleSection, historySection, footer, hints,
+  globalThis.OFFICE_DESK_TESTS.moverelli = { sizeSplit, limitWords, sizeRule, whyText, keepOf, twoAges, byTurn, formTurn, ageFields, keepFields, levelLines, getForm: () => form, setState: (s) => { state = s; }, setSilent: (x) => { silentNow = x; }, runCard, runSummary, leftText, onWayText, moverNotice, foreignNotices, shareSection, linesOf, filesOf,
+    importPreview, importDone, importFileText, leftCount, runLeft, futureCount, scheduleDialog, letGoView, letGoDoneLines, consentSection, runCardData, unraidCardData, unraidLive, isFilling, fillRoom, realWait, noLimit, chooseRun, percentText, runningText, greeting, greetOk, idleText, runEstimate, estModel, endText, shareGroups, shareRuleLines, runCard, headActions, fillText, fillLine, resultBox, setProgress: (p, w) => { progress = p; stopping = w || null; }, setupChangeRows, setupBarSpec, saveFootEl, setupProblems, nowWords, ownRulesText, idleRules, fillSetupShares, limitsOf, markLimits, formSettings, setupApply, foundNotice, setPage: (p) => { page = p; }, setSaved: (x) => { saved = x; }, bubbleText, segWidths, pictureBars, picFlyer, picFlight, fileOnto, movedByPlace, movedAt, extraPlaces, nightPicture, livePicture, tonightText, tonightShort, ageRule, lastNightText, jackOutText, jackFailedText, followRun, runEnded, runKeys, setSw: (x) => { sw = x; }, nightSteps, setNight: (x) => { nightNow = x; }, setJackLive: (x) => { jackLive = x; }, setUnraid: (x) => { unraidNow = x; }, jackPanel, jackAtWork, redrawCard, schedText, scheduleSection, historySection, footer, hints,
     tileList, switcher, scheduleTile, sharesTile, lastRunTile, setupTileData, setupTileList, SETUP_TILES, TILES, renderSetup,
     setForm: (f) => { form = f; }, initForm, levelMath, levelSection, levelLines, levelNight, jackUncoveredIn, jackNotice, form: () => form, setView: (v, p) => { view = v; page = p || 'main'; }, bars, render };
 }

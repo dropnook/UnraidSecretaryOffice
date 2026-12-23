@@ -188,7 +188,8 @@ desk('jack', [
             }
             return $swept;
         },
-        'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK,
+        'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_TRIED_LOCK,
+                                    RUN_DIR . '/' . JACK_LIVE_SAID, RUN_DIR . '/' . JACK_LIVE_ASK,
                                     RUN_DIR . '/' . JACK_LIVE_RUN, RUN_DIR . '/' . JACK_LIVE_STOP, jackStructureRunFile(), RUN_DIR . '/jack-live-status.json',
                                     ...array_values(jackProgressPaths())],
     ],
@@ -1132,7 +1133,8 @@ function jackPoolUsage(?array $settings): ?array
     $look = jackPoolLook($settings);
     if ($look !== null) {
         $out['moverelli'] = ['x' => $look['rules']['x'], 'y' => $look['rules']['y'], 'k' => $look['rules']['k'],
-                             'min_age' => jackStreamerAge(DATA_DIR . '/moverelli/smart_mover.ini')];
+                             'min_age' => jackStreamerAge(DATA_DIR . '/moverelli/smart_mover.ini'),
+                             'by_size' => jackStreamerBySize(DATA_DIR . '/moverelli/smart_mover.ini')];
         if ($look['rules']['x'] > 0) {
             $out['min_free'] = 100 - $look['rules']['y'];
         }
@@ -1179,7 +1181,22 @@ function jackMoverelliRules(): ?array
 {
     $ini = ($GLOBALS['jackPool']['ini'] ?? null) ?? DATA_DIR . '/moverelli/smart_mover.ini';
     $rules = poolLevelRules($ini);
-    return $rules === null ? null : $rules + ['min_age' => jackStreamerAge($ini)];
+    return $rules === null ? null : $rules + ['min_age' => jackStreamerAge($ini), 'by_size' => jackStreamerBySize($ini)];
+}
+
+/** Has Ms. Moverelli two ages by size for all shares (her ini's [GLOBAL] age_by_size)? Then her one age isn't the rule */
+function jackStreamerBySize(string $ini): bool
+{
+    $in = false;
+    foreach (is_file($ini) ? preg_split('/\r?\n/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) : [] as $line) {
+        $line = trim($line);
+        if (preg_match('/^\[(.*)\]$/', $line, $m)) {
+            $in = trim($m[1]) === 'GLOBAL';
+        } elseif ($in && preg_match('/^age_by_size\s*=\s*(.*)$/', $line, $m)) {
+            return $m[1] === 'yes';
+        }
+    }
+    return false;
 }
 
 /** Ms. Moverelli's age rule (smart_mover.ini [GLOBAL] min_age, days) — shown in his setup; null: none set */
@@ -1189,7 +1206,7 @@ function jackStreamerAge(string $ini): ?int
         return null;
     }
     $in = false;
-    foreach (preg_split('/\R/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) as $line) {
+    foreach (preg_split('/\r?\n/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) as $line) {
         $line = trim($line);
         if (preg_match('/^\[(.*)\]$/', $line, $m)) {
             $in = trim($m[1]) === 'GLOBAL';
@@ -3721,7 +3738,9 @@ function jackNotify(string $tool, string $mode, string $result, array $status, i
     }
     if (!empty($status['incomplete']) && !in_array($outcome, ['stopped_mover', 'stopped_user'], true)) {
         // a server (or plex.tv for Plex's people) didn't answer fully: said plainly — nothing went back, the pool stays protected
-        $detail = trim(officeNotifyText('jack', 'incomplete', [], $lang) . ' ' . $detail);
+        // (or a title played whose file Plex didn't name: jackPlanSessions())
+        $unnamed = (int) ($status['playing_unnamed'] ?? 0) > 0 && empty($status['server_silent']);
+        $detail = trim(officeNotifyText('jack', $unnamed ? 'playing_unnamed' : 'incomplete', ['titles' => implode(', ', array_filter((array) ($status['playing_unnamed_titles'] ?? []), 'is_string'))], $lang) . ' ' . $detail);
     }
     $release = $mode === 'release';
     $sent = officeNotify(

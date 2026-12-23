@@ -541,6 +541,17 @@ function houseGuiUrl(): ?string
     return ($ssl ? 'https://' : 'http://') . $ip . ($port !== $default ? ":$port" : '');
 }
 
+/**
+ * A remembered time (wall clock) that may hold something back — «ran at», «red since»: 0 when it lies in the future by more
+ * than $slack s. The clock was ahead then (a start before NTP set it) and has been set right; taken at its word, the thing
+ * would rest until the clock gets there again (2.0.3). $slack: a small step is no reason to do a thing twice, it heals by
+ * itself. Ms. Snapshotini's plans have a rule of their own, by their schedule: snapPlanRan().
+ */
+function clockPast(int $t, int $now, int $slack = 600): int
+{
+    return $t > $now + $slack ? 0 : $t;
+}
+
 // ===================================================================== Unraid's shares changed
 
 const OFFICE_SHARES_CFG_DIR = '/boot/config/shares';     // a share's cfg each (a cfg alone is no share — shares.ini says which exist)
@@ -826,6 +837,9 @@ const OFFICE_NOTIFY_CFG  = '/boot/config/plugins/dynamix/dynamix.cfg';     // Se
 define('OFFICE_LANG_FILE', OFFICE_PRIVATE . '/lang.json');
 const OFFICE_NOTIFY_LANG_RAM = RUN_DIR . '/notify.lang';
 
+/** How often a notification is tried that Unraid didn't take (its script failed or hung): after that it counts as told */
+const OFFICE_NOTIFY_TRIES = 3;
+
 /**
  * Sends one notification. $level normal|warning|alert; $message the long
  * text (its lines become Unraid's "\n", which mail, push agents and the
@@ -895,8 +909,13 @@ function officeNotify(string $subject, string $description, string $level = 'nor
     $ok = true;
     if ($fate === 'sent') {
         $ok = $call($args);
+        // failed or hung — and Unraid has it all the same (its script writes the file first): told, or the next try tells it twice
+        if (!$ok && officeNotifyToldLately($args[4], officeNotifyDir(), time()) !== null) {
+            $ok = true;
+        }
         $fate = $ok ? 'sent' : 'failed';
-        if ($g) {
+        // only what went counts as «the same, sent already»: a failed one noted as sent would swallow its own second try (2.0.3)
+        if ($g && $ok) {
             officeNotifyGuardLine($g['home'], 'sent', $desk, $level, $g['key']);
         }
     }

@@ -1617,8 +1617,8 @@ function watchnetEvent(array &$b, array &$ns, array &$book, string $sender, arra
  * like his own login_failures — WATCH_FAIL_BURST from one address within WATCH_FAIL_WINDOW is a burst, one entry per
  * router and address that counts up; a single failure is a count of the day. The names tried are kept only when they are
  * admins he knows (an unknown one may be a password typed into the wrong field — counted, never kept); an address known
- * for failing («I know, thanks», or a burst in the router's history when he first read it) is counted, not told. The
- * console has no address: «local».
+ * for failing («I know, thanks», or a burst in the router's history when he first read it) is counted, not told — until it
+ * is far more than its usual day (watchmanFailMore(), like his own). The console has no address: «local».
  */
 function watchnetLoginFail(array &$b, array &$ns, array &$book, string $sender, string $router, array $ev, int $t, bool $learn, array $allow): ?string
 {
@@ -1635,20 +1635,28 @@ function watchnetLoginFail(array &$b, array &$ns, array &$book, string $sender, 
     if (!$add) {
         return null;
     }
-    if ($learn || isset($b['fail_ips'][$addr])) {
+    $key = "net_router_login_failures:$sender:$addr";
+    $more = [];
+    if ($learn || (isset($b['fail_ips'][$addr]) && !watchmanOpenKey($book, $key))) {
         $k = is_array($b['fail_ips'][$addr] ?? null) ? $b['fail_ips'][$addr] : ['since' => $t, 'last' => $t, 'n' => 0, 'quiet' => 0];
         $k['last'] = max((int) $k['last'], $t);
         $k[$learn ? 'n' : 'quiet'] = (int) ($k[$learn ? 'n' : 'quiet'] ?? 0) + $add;     // known for failing: counted, not told
+        $k += $learn ? ['learned' => true] : [];
+        $day = $learn ? 0 : watchmanFailMore($k, $add, $t);
         $b['fail_ips'][$addr] = $k;
-        return null;
+        if ($day === 0) {
+            return null;
+        }
+        unset($b['fail_ips'][$addr]);
+        [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['rate']]];
     }
     $tr = $ns['fails'][$fk];
     $p = $was ? ['users' => $known ? [$admin] : [], 'methods' => [(string) ($ev['method'] ?? '')], 'unknown' => $known ? 0 : 1]
               : ['users' => array_values((array) $tr['users']), 'methods' => array_values((array) $tr['services']), 'unknown' => (int) $tr['unknown']];
     // the evidence names the user only when it is a known admin (never what someone typed as a name)
     $shown = ['admin' => $known ? $admin : '…'] + $ev;
-    return watchmanBump($book, 'net_router_login_failures', "net_router_login_failures:$sender:$addr", $t, $add,
-        ['sender' => $sender, 'router' => $router, 'ip' => $ip, 'vpn' => !empty($ev['vpn'])] + $p
+    return watchmanBump($book, 'net_router_login_failures', $key, $t, $add,
+        ['sender' => $sender, 'router' => $router, 'ip' => $ip, 'vpn' => !empty($ev['vpn'])] + $p + $more
         + ['evidence' => watchnetEvidence($shown, $allow + ($ip !== null ? [$ip => true] : []))]);
 }
 
@@ -2144,8 +2152,7 @@ function watchnetAdopt(array &$b, array $e, int $now): void
             break;
         case 'net_router_login_failures':
             // failures from this address are counted from now on, no longer told (like his own login_failures)
-            $net['fail_ips'][is_string($p['ip'] ?? null) ? $p['ip'] : 'local'] = ['since' => $now, 'last' => (int) ($e['last'] ?? $now),
-                'n' => (int) ($e['count'] ?? 0), 'quiet' => 0];
+            $net['fail_ips'][is_string($p['ip'] ?? null) ? $p['ip'] : 'local'] = watchmanFailAnswer($e, $now);
             break;
     }
     $b['net'] = $net;
@@ -2179,7 +2186,7 @@ function watchnetText(array $e, ?string $lang = null): array
         'net_log_silent'          => ['router' => $router, 'hours' => (int) ($p['hours'] ?? 0)],
         'net_too_much'            => ['sender' => (string) ($p['sender'] ?? ''), 'skipped' => (int) ($p['skipped'] ?? 0),
                                       'size' => function_exists('watchmanSize') ? watchmanSize((int) ($p['skipped'] ?? 0)) : (string) (int) ($p['skipped'] ?? 0)],
-        'net_router_login_failures' => ['ip' => (string) ($p['ip'] ?? '') ?: 'local', 'methods' => implode(', ', array_map('strval', (array) ($p['methods'] ?? []))) ?: '?',
+        'net_router_login_failures' => (isset($p['known_n']) ? ['known' => (int) $p['known_n']] : []) + ['ip' => (string) ($p['ip'] ?? '') ?: 'local', 'methods' => implode(', ', array_map('strval', (array) ($p['methods'] ?? []))) ?: '?',
                                       'router' => $router],
         'net_link_down'           => ['iface' => (string) ($p['iface'] ?? ''), 'router' => $router, 'date' => (string) ($p['date'] ?? ''),
                                       'down' => $hm($p['down'] ?? $e['time'] ?? null)],

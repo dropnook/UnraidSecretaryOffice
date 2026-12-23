@@ -346,7 +346,7 @@ function watchmanRuleCovers(array $rule, array $e): bool
     $p = (array) ($e['p'] ?? []);
     $ip = is_string($p['ip'] ?? null) ? $p['ip'] : '';
     if (isset($on['key'])) {
-        return ($e['key'] ?? null) === $on['key'];
+        return watchmanSvcSameKey($e, (string) $on['key']);       // a service of Unraid's: also by its main port (2.0.3)
     }
     if (isset($on['thing'])) {
         // the thing as the entry names it; a sensor with a limit only while its hottest reading stays within it
@@ -402,7 +402,8 @@ function watchmanRuleCovers(array $rule, array $e): bool
         return watchmanFlowThing((string) ($e['key'] ?? '')) === ['share', $on['share']];
     }
     if (isset($on['prog'])) {
-        return ($p['prog'] ?? null) === $on['prog'];            // a program may listen on any port (6d)
+        // a program may listen on any port (6d) — also as a service of Unraid's (an exception for smbd of before 2.0.3)
+        return ($p['prog'] ?? null) === $on['prog'] || watchmanSvcSameProg($e, (string) $on['prog']);
     }
     if (isset($on['tunnel'])) {
         // new peers in a known, open WireGuard tunnel — never the tunnel switched on, another port, an entry from before 1.96
@@ -543,7 +544,7 @@ function watchmanRuleOffers(array $e, array $book): array
         if ($kind === 'net_vpn_login' && is_string($p['user'] ?? null) && $p['user'] !== '?' && preg_match(WATCH_RULE_NAME, $p['user'])) {
             $out[] = ['type' => 'vpn', 'on' => ['vpn' => $p['user']], 'kinds' => ['net_vpn_login']];        // this VPN user from anywhere
         }
-        if ($kind === 'listen_new' && is_string($p['prog'] ?? null) && $p['prog'] !== '?' && preg_match(WATCH_RULE_PROG, $p['prog']) && ($p['port'] ?? null) !== null) {
+        if ($kind === 'listen_new' && watchmanSvcOf($e) === null && is_string($p['prog'] ?? null) && $p['prog'] !== '?' && preg_match(WATCH_RULE_PROG, $p['prog']) && ($p['port'] ?? null) !== null) {
             $out[] = ['type' => 'prog', 'on' => ['prog' => $p['prog']], 'kinds' => ['listen_new']];    // this program on any port
         }
         $out[] = ['type' => 'key', 'on' => ['key' => $e['key']], 'kinds' => [$kind]];
@@ -1047,7 +1048,10 @@ const WATCH_ACK_EVENTS = ['log_cleared', 'door_refused', 'snap_hold_released', '
                           'cron_twice', 'cron_office'];
 // the words of an entry kept with its answer (what its line and «take back» need), nothing else
 const WATCH_KNOWN_KEEP = ['ip', 'name', 'file', 'user', 'fp', 'share', 'proto', 'series', 'id', 'job', 'key', 'mac', 'what', 'admin', 'sig', 'dir',
-                          'source', 'tokens', 'users', 'services', 'machine', 'peak', 'line', '_h', 'device'];
+                          'source', 'tokens', 'users', 'services', 'machine', 'peak', 'line', '_h', 'device', 'svc', 'keys', 'port'];
+
+// failed logins: the answer holds for about as many (watchmanFailMore()) and goes with the address after 30 quiet days (watchmanKnownForget())
+const WATCH_KNOWN_FAILS = ['login_failures', 'net_router_login_failures'];
 
 /** Is this kind's answer a lasting one? (a state — else an event: this time only) */
 function watchmanAckLasts(string $kind): bool
@@ -1076,7 +1080,7 @@ function watchmanKnownSig(array $e, array $seen): ?string
         'flash_ssh_key'               => $seen['flash']['keys'][(string) ($p['user'] ?? '')][(string) ($p['fp'] ?? '')] ?? null,
         'share_public'                => $seen['shares'][(string) ($p['share'] ?? '')][($p['proto'] ?? '') === 'nfs' ? 'nfs' : 'smb'] ?? null,
         'user_ram'                    => $seen['host']['users'][(string) ($p['user'] ?? '')] ?? null,
-        'door_new'                    => $seen['host']['doors'][(string) ($p['key'] ?? '')] ?? null,
+        'door_new'                    => is_array($d = $seen['host']['doors'][(string) ($p['key'] ?? '')] ?? null) ? array_diff_key($d, ['up' => 1]) : null,
         'api_key_new', 'api_key_changed' => $seen['host']['api'][(string) ($p['id'] ?? '')] ?? null,
         'door_changed'                => $seen['partner']['lines'][(string) ($p['id'] ?? '')] ?? null,
         'cron_file', 'cron_file_foreign' => $seen['sched']['files'][(string) ($p['file'] ?? '')]['h'] ?? null,
@@ -1084,6 +1088,8 @@ function watchmanKnownSig(array $e, array $seen): ?string
         'notify_agent'                => $seen['sched']['agents'][(string) ($p['name'] ?? '')]['h'] ?? null,
         // the series that went: another series on the same dataset is another thing
         'snap_gone'                   => (function () use ($p) { $x = array_map('strval', (array) ($p['series'] ?? [])); sort($x); return $x; })(),
+        // a service on a port Unraid's settings name: that port (moved, it is news again)
+        'listen_new'                  => watchmanSvcMoves($e) ? array_map('strval', (array) ($p['keys'] ?? [])) : '',
         default                       => '',
     };
     return $v === '' ? '' : substr(hash('sha256', (string) json_encode($v)), 0, 16);
@@ -1127,7 +1133,7 @@ function watchmanKnownNote(string $dir, array $book, array $seen, int $now): voi
         }
         $p = array_intersect_key((array) ($e['p'] ?? []), array_flip(WATCH_KNOWN_KEEP));
         if (strlen(jsonEncode($p)) > 600) {
-            $p = array_intersect_key($p, array_flip(['ip', 'name', 'file', 'user', 'fp', 'share', 'proto', 'id', 'job', 'key', '_h']));
+            $p = array_intersect_key($p, array_flip(['ip', 'name', 'file', 'user', 'fp', 'share', 'proto', 'id', 'job', 'key', 'svc', 'port', '_h']));
         }
         $rec = ['kind' => $e['kind'], 'key' => $e['key'], 'sig' => $sig, 'at' => $now, 'p' => $p, 't' => watchmanText($e)];
         if (($e['kind'] ?? '') !== '' && str_starts_with((string) $e['kind'], 'flow_')) {
@@ -1147,6 +1153,22 @@ function watchmanKnownNote(string $dir, array $book, array $seen, int $now): voi
     if ($changed) {
         $raw['v'] = 1;
         $raw['known'] = $list;
+        writeAtomic("$dir/" . WATCH_RULES_FILE, jsonEncode($raw));
+    }
+}
+
+/** The answers about addresses he has forgotten for failing ($gone: kind => addresses, watchmanTidy()) go with them */
+function watchmanKnownForget(string $dir, array $gone): void
+{
+    $raw = $gone ? watchmanRulesRaw($dir) : [];
+    if (!is_array($raw['known'] ?? null) || !array_is_list($raw['known'])) {
+        return;
+    }
+    // login_failures:<address> — net_router_login_failures:<sender>:<address> (an address known for failing counts for every router)
+    $kept = array_values(array_filter($raw['known'], fn ($k) => !is_array($k) || !is_string($k['key'] ?? null) || !is_string($k['kind'] ?? null)
+        || !array_filter($gone[$k['kind']] ?? [], fn ($ip) => $k['kind'] === 'login_failures' ? $k['key'] === "login_failures:$ip" : str_ends_with($k['key'], ":$ip"))));
+    if (count($kept) !== count($raw['known'])) {
+        $raw['known'] = $kept;
         writeAtomic("$dir/" . WATCH_RULES_FILE, jsonEncode($raw));
     }
 }
@@ -1171,10 +1193,13 @@ function watchmanKnownMeet(array &$book, int $i, array &$b, array $seen, array $
 {
     $e = $book[$i];
     foreach ($known as $k) {
-        if ($k['kind'] !== $e['kind'] || $k['key'] !== ($e['key'] ?? null)) {
+        if ($k['kind'] !== $e['kind'] || !watchmanSvcSameKey($e, $k['key'])) {
             continue;
         }
-        $sig = watchmanKnownSig($e, $seen);
+        $sig = $k['key'] === ($e['key'] ?? null) ? watchmanKnownSig($e, $seen) : '';       // (a service met by its port's key: the port itself)
+        if (in_array($k['kind'], WATCH_KNOWN_FAILS, true) && isset($e['p']['known_n'])) {
+            $sig = null;                  // far more than you answered: open
+        }
         $within = !isset($k['bytes']) || (int) ($e['p']['peak'] ?? 0) <= max(1, (int) $k['bytes']) * WATCH_FLOW_FACTOR;
         if ($sig !== null && $sig === $k['sig'] && $within) {
             watchmanAdopt($b, $e, $seen, $now);
@@ -1232,6 +1257,9 @@ function watchmanUnadopt(array &$b, string $kind, array $p): void
         case 'share_public':
             if (isset($b['shares'][$str('share')])) {
                 $b['shares'][$str('share')][$str('proto') === 'nfs' ? 'nfs' : 'smb'] = 0;
+                if ($str('proto') === 'nfs') {
+                    $b['shares'][$str('share')]['nfs_rule'] = 0;        // what its rule opens too
+                }
             }
             break;
         case 'flow_client':
@@ -1268,8 +1296,10 @@ function watchmanUnadopt(array &$b, string $kind, array $p): void
             unset($b['partner']['logins'][$str('ip') . '|' . $str('fp')]);
             break;
         case 'listen_new':
+            watchmanListenUnadopt($b, $p);
+            break;
         case 'proc_odd':
-            unset($b['host'][$kind === 'listen_new' ? 'listen' : 'procs'][$str('key')]);
+            unset($b['host']['procs'][$str('key')]);
             break;
         case 'cron_new':
         case 'cron_twice':
