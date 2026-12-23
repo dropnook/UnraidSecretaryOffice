@@ -432,6 +432,8 @@ She completes Unraid's mover with helmi1987's Smart Mover around **one limit X**
   is too full. Upper and lower case are alike; `*` stands for anything, `?` for one character (for a comma in a name,
   too). Accents are matched however a Mac or a PC wrote them. Files only: for a folder use *My own lines*. She counts what stays this way and says so when she can't get
   below X because of it. What Jack Streamer fetched himself he still gives back.
+- **Jack Streamer's list goes before all of this:** no age, no size and no limit moves what is on it — his films and, with his
+  switch *theme.mp3 on the pool*, every `theme.mp3` he collected, however small or old.
 - She leaves out what exclude lists name. Unraid's own move program moves the files; she copies nothing herself.
 - Beside the file on its way and the last one moved she says why: large or small and after how many days, older than the
   age, or making room.

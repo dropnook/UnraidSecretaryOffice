@@ -1082,7 +1082,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   a prefer share): find tests behind the excludes, each entry one `-iname` argument; letters beyond a–z once per spelling, since
   the runs have no language set, and marks both within and beside their letter (`KEEP_MARKS` = `POOL_MARKS`; NFC and NFD of the
   Latin letters, a letter with two marks only as typed). Numbers of the ini go through `plain_int` («08» is 8). `poolLevelKeepTests()` builds the same tests for `kept` — its bytes count as never moving
-  (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and in the joint run). **Why** each file goes: Smart
+  (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and in the joint run). **His list goes before all of it** (`EXCL_ARGS` prunes before any size or age test, in the fill too; his theme.mp3 on it — the
+  owner: never compromised; `testMoverelliSizeJackList`, scenario `jack-jk-themes-collect-run`). **Why** each file goes: Smart
   Mover's `why` (`age:N`, `small:N`, `large:N`, `room`) → `nightFiles()` → desk.js `whyText()`. A page from before 2.0.3 sends none
   of the keys: `moverelliCheck()` then keeps what is saved.
   **Unraid 7.4's own mover** (⟦Mover Progress⟧ on): its mover.ini only read, trusted only while MoverPid is the live
