@@ -3604,6 +3604,8 @@ function laterKeep(prefix) {
 }
 /** A folder's owner with nothing decided of it: the folder waits with it */
 const ownerLater = (key) => isLater(key) && (key.startsWith('vm:') || setup.model.apps.some((a) => 'app:' + a.id === key && !decidedCts(a).length));
+/** A new share really left open: an app or VM taken in that lies in it decides it all the same (setupDerive()) */
+const shareLater = (name) => isLater('share:' + name) && dget(`share|${name}|mode`) === undefined;
 const laterChip = () => chip(T('setup.later_chip'), 'accent', T('setup.later_chip_hint'));
 /**
  * What the things under «New on the server» that Apply takes in put into a list of the whole setup: a new app's containers into
@@ -4762,7 +4764,7 @@ function firstOutBox(onMeasure) {
     box.appendChild(el('p', '', T(out.unknown ? 'setup.preset.kopia_time_least' : 'setup.preset.kopia_time', { time: fmt.duration(out.bytes * 8 / (UPLOAD_MBIT * 1e6)), speed: `${UPLOAD_MBIT} Mbit/s` })));
     box.appendChild(el('p', '', T('setup.preset.kopia_cost')));
   }
-  box.appendChild(el('p', '', T(copyTargets().length ? 'setup.out.keep_all' : 'setup.out.keep')));
+  box.appendChild(el('p', '', T(copyTargets().length ? 'setup.out.keep_all' : 'setup.out.keep', { local: T('setup.mode.snapshot') })));
   return box;
 }
 
@@ -6575,7 +6577,7 @@ function modeSelect(sh, modes, pKey) {
   const now = options.find((o) => o.mode === mode && o.partner === (pOn && mode !== 'off')) || options.find((o) => o.mode === mode) || options[options.length - 1];
   sel.value = now.value;
   // a new share left open («Decide later»): said as its state, every other choice decides it
-  const later = isLater('share:' + sh.name) && dget(key) === undefined;
+  const later = shareLater(sh.name);
   if (later) { const none = new Option(T('setup.later_chip'), ''); sel.insertBefore(none, sel.firstChild); sel.value = ''; }
   sel.onchange = () => {
     const o = options.find((x) => x.value === sel.value) || now;
@@ -6616,7 +6618,7 @@ function setupShares(plan) {
     if (setup.newItems.has('share:' + sh.name)) {
       const keep = !!presetKeep(sh, plan);                 // one the engine never backs up on its own: as the plan says
       const big = !keep && presetNewAsk(sh, presetNow());
-      nameCell.append(' ', isLater('share:' + sh.name) ? laterChip() : newChip(keep ? 'keep' : big ? 'big' : null, true));
+      nameCell.append(' ', shareLater(sh.name) ? laterChip() : newChip(keep ? 'keep' : big ? 'big' : null, true));
       if (big) nameCell.append(' ', newSizeChip(sh));
     }
     tr.appendChild(nameCell);
