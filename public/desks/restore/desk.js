@@ -567,9 +567,10 @@ function notices() {
   if (e.found && state.place.base && state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: placeFrom(state.place.target), when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
-  // 2.0.4 (N5): set up here, and something of the old server never came back - until it is ticked off
+  // 2.0.4 (N5): set up here, and something of the old server never came back - until it is ticked off. Not said up here when all of it is a
+  // share with something in it (the office installed anew on the very same server: nothing is gone there); the list itself stays
   const left = oldLeft();
-  if (left && left.open.length) {
+  if (left && left.open.some((x) => !x.full)) {
     const p = el('p', 'callout', T('notice.old_left', { name: left.host, n: left.open.length }));
     p.append(' ', button(T('move.title'), 'small', () => openSection('move')));
     out.push(p);
@@ -3513,7 +3514,7 @@ function withOld(fn) {
     offsite: { from: 'packages', place: {}, shares: [], maps: {} } };
   try { return fn(); } finally { state = now; }
 }
-/** Its lines, each once: {id (agent: RSO_ID_RE), text, share, done}; null: this server never was a new one, or isn't set up yet */
+/** Its lines, each once: {id (agent: RSO_ID_RE), text, share, full: something lies in that share here, done}; null: this server never was a new one, or isn't set up yet */
 function oldLeft() {
   const o = state.old_server;
   const rows = withOld(() => {
@@ -3530,7 +3531,9 @@ function oldLeft() {
     [...f.usbShares, ...f.usbApps, ...f.usbVms].forEach((x) => { if (!out.has(`share:${x}`)) add(`usb:${x}`, T('old.usb', { name: x }), f.usbShares.includes(x) ? x : null); });
     return [...out.values()];
   });
-  return rows && { host: o.host || '?', when: o.when, rows, open: rows.filter((x) => !x.done) };
+  if (!rows) return null;
+  rows.forEach((x) => { x.full = !!x.share && sharesBack().some((s) => s.name === x.share && s.state === 'data'); });
+  return { host: o.host || '?', when: o.when, rows, open: rows.filter((x) => !x.done) };
 }
 async function oldTick(ids, on) {
   const j = await Office.api.post(`${ID}.old_done`, { ids, on });
@@ -3554,8 +3557,7 @@ function oldBlock() {
       tick.disabled = !Office.agent.running;
       tick.onchange = () => { tick.disabled = true; oldTick([x.id], tick.checked); };
       row.append(tick, el('span', '', x.text));
-      const here = x.share && sharesBack().find((s) => s.name === x.share);
-      if (here && here.state === 'data') row.append(' ', chip(T('old.here'), 'quiet', T('old.here_hint', { share: x.share })));
+      if (x.full) row.append(' ', chip(T('old.here'), 'quiet', T('old.here_hint', { share: x.share })));
       box.appendChild(row);
     });
     return box;

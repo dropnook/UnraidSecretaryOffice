@@ -95,8 +95,13 @@ function testRestoreOldList(): void
         rsoKeep($world);
         rsoKeep($ended);
         $living = ['partners' => $world['partners']] + $after('OldBox');         // the ticket still open, the new server has the old one's name
+        // the office installed anew on the very same server: every share is there, with what was in it
+        $full = $after('OldBox');
+        $full['shares_back'] = array_map(fn ($n) => $row($n, 'data'), ['archiv', 'domains', 'media']);
+        $full['old_server']['view']['vms'] = [];
+        unset($full['old_server']['view']['server']['set']['shares'][2]['ds_in']);
         foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
-            $r = newServerNode($tmp, ['states' => ['before' => $world, 'after' => $after('NewBox'), 'same' => $after('OldBox'), 'ticked' => $ticked, 'living' => $living]], $lang);
+            $r = newServerNode($tmp, ['states' => ['full' => $full, 'before' => $world, 'after' => $after('NewBox'), 'same' => $after('OldBox'), 'ticked' => $ticked, 'living' => $living]], $lang);
             if ($r === null) {
                 return;
             }
@@ -116,6 +121,8 @@ function testRestoreOldList(): void
             check('old server page: his overview says that something is open; the list is never there twice', str_contains(implode("\n", $r['states']['after']['notices']), '5 points of the old server OldBox are still open') && substr_count($m, 'archiv: no copy outside OldBox') === 1, $m);
             same('old server page: ticked off - no longer open, folded away', [['share:archiv', 'share:domains', 'vm:Half'], true], [$ids('ticked', 'open'), str_contains(implode("\n", $r['states']['ticked']['move']), '> media: no copy outside OldBox')]);
             same('old server page: a ticket still open and the old name - this server\'s own new share is never said to be missing at the partner', [$all, false], [$ids('living'), str_contains(implode("\n", $r['states']['living']['move']), 'fresh: no copy outside OldBox')]);
+            same('old server page: every share of it has something in it here - no alarm in the overview, the list still stands', [false, true, ['share:archiv', 'share:domains', 'share:media']],
+                [str_contains(implode("\n", $r['states']['full']['notices']), 'OldBox'), str_contains(implode("\n", $r['states']['full']['move']), 'Still open from the old server OldBox'), $ids('full')]);
             check('old server page: a server that never was a new one has no such list', !str_contains(implode("\n", $r['states']['before']['move']), 'Still open'));
         }
     } finally {
