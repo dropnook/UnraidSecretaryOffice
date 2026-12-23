@@ -16,6 +16,7 @@ put_files SZ3 cache $F 1 --age 40d --name ours.bin && put_files SZ3 cache $F 1 -
     || _row state put_files red "the files could not be written"
 undo_push files_unput SZ3
 undo_push bash -c 'rm -rf /mnt/*/media/uso-wip-m-sz3'
+fresh_beat
 mv_settings_note SZ3 || _row state settings red "her settings could not be read"
 undo_push mv_settings_back SZ3
 set=$(jq -c '.global.keep_ext = ["srt"] | .shares.media = ((.shares.media // {skip: false, min_age: null, move_when_used_above: null, files: [], patterns: []})

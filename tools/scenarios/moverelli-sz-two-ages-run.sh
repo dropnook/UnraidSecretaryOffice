@@ -19,6 +19,7 @@ put_files SZ1 cache $F 2 --age 40d --name small40.bin && put_files SZ1 cache $F 
     || _row state put_files red "the files could not be written"
 undo_push files_unput SZ1
 undo_push bash -c 'rm -rf /mnt/*/uso-yes/uso-wip-m-sz1'
+fresh_beat
 mv_settings_note SZ1 || _row state settings red "her settings could not be read"
 undo_push mv_settings_back SZ1
 set=$(jq -c '.global.keep_ext = ["*.srt"] | .global.keep_names = ["cover.jpg"]

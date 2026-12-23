@@ -25,6 +25,7 @@ put_files SZ2 cache $F 1 --size 200M --age 60d --name big.keep && put_files SZ2 
     || _row state put_files red "the files could not be written"
 undo_push files_unput SZ2
 undo_push bash -c 'rm -rf /mnt/*/uso-yes/uso-wip-m-sz2'
+fresh_beat
 mv_settings_note SZ2 || _row state settings red "her settings could not be read"
 undo_push mv_settings_back SZ2
 rule() { jq -c --argjson x "$1" '.global.move_when_used_above = 0 | .shares = (.shares | map_values(.move_when_used_above = null)) | .global.keep_ext = ["keep"]
