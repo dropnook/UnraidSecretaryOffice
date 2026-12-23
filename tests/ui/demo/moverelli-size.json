@@ -49,7 +49,7 @@
    },
    "Schule": {
     "skip": false,
-    "min_age": null,
+    "min_age": 3650,
     "move_when_used_above": null,
     "files": [],
     "patterns": [],
@@ -359,7 +359,8 @@
    "need": 0,
    "half_d": 223767796122,
    "kept": 21474836480,
-   "kept_wait": false
+   "kept_unknown": false,
+   "kept_failed": false
   }
  },
  "night": {

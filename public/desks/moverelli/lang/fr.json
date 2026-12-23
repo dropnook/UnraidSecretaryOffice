@@ -602,7 +602,7 @@
   "setup.by_size_own_hint": "Seulement pour ce partage.",
   "setup.now_as_all": "En vigueur : {rule} (comme pour tous les partages).",
   "setup.now_own_age": "Ce partage a son propre âge : {rule}, quelle que soit la taille. Laisser vide : comme pour tous les partages.",
-  "setup.now_own_rule": "Ce partage a sa propre règle : {rule}. Les changements pour tous les partages ne valent pas ici.",
+  "setup.now_own_rule": "Ce partage a sa propre règle : {rule}. L'âge pour tous les partages ne vaut pas ici.",
   "setup.level_kept_unknown": "Ce que tu laisses toujours sur le pool, je n'ai pas pu le mesurer (trop de fichiers, ou la recherche s'est interrompue). Je réessaie plus tard ; d'ici là, je planifie comme si rien d'autre ne pouvait partir.",
   "night.kept_unknown": "Ce qui reste toujours sur le pool n'est pas encore mesuré, l'estimation est donc prudente.",
   "setup.size_limit": "Limite de taille",

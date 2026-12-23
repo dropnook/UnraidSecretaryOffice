@@ -602,7 +602,7 @@
   "setup.by_size_own_hint": "Nur für diesen Share.",
   "setup.now_as_all": "Gilt gerade: {rule} (wie für alle Shares).",
   "setup.now_own_age": "Dieser Share hat ein eigenes Alter: {rule}, egal wie gross. Leer lassen: wie für alle Shares.",
-  "setup.now_own_rule": "Dieser Share hat eine eigene Regel: {rule}. Änderungen für alle Shares gelten hier nicht.",
+  "setup.now_own_rule": "Dieser Share hat eine eigene Regel: {rule}. Das Alter für alle Shares gilt hier nicht.",
   "setup.level_kept_unknown": "Wie viel du immer auf dem Pool lässt, konnte ich nicht messen (zu viele Dateien, oder die Suche brach ab). Ich versuche es später wieder; bis dahin plane ich, als könnte nichts weiter weg.",
   "night.kept_unknown": "Wie viel immer auf dem Pool bleibt, ist noch nicht gemessen, darum ist das vorsichtig geschätzt.",
   "setup.size_limit": "Grössengrenze",

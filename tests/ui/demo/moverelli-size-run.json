@@ -51,7 +51,7 @@
    },
    "Schule": {
     "skip": false,
-    "min_age": null,
+    "min_age": 3650,
     "move_when_used_above": null,
     "files": [],
     "patterns": [],

@@ -602,7 +602,7 @@
   "setup.by_size_own_hint": "Solo per questa condivisione.",
   "setup.now_as_all": "Vale ora: {rule} (come per tutte le condivisioni).",
   "setup.now_own_age": "Questa condivisione ha una propria età: {rule}, qualunque sia la dimensione. Lasciare vuoto: come per tutte.",
-  "setup.now_own_rule": "Questa condivisione ha una propria regola: {rule}. Le modifiche per tutte non valgono qui.",
+  "setup.now_own_rule": "Questa condivisione ha una propria regola: {rule}. L'età per tutte le condivisioni qui non vale.",
   "setup.level_kept_unknown": "Quanto lasci sempre sul pool non sono riuscita a misurarlo (troppi file, o la ricerca si è interrotta). Riprovo più tardi; fino ad allora pianifico come se non potesse andare via altro.",
   "night.kept_unknown": "Quanto resta sempre sul pool non è ancora misurato, quindi la stima è prudente.",
   "setup.size_limit": "Limite di dimensione",

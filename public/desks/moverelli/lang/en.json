@@ -602,7 +602,7 @@
   "setup.by_size_own_hint": "Only for this share.",
   "setup.now_as_all": "Holds now: {rule} (as for all shares).",
   "setup.now_own_age": "This share has an age of its own: {rule}, whatever the size. Leave it empty: as for all shares.",
-  "setup.now_own_rule": "This share has a rule of its own: {rule}. Changes for all shares don't reach it.",
+  "setup.now_own_rule": "This share has a rule of its own: {rule}. The age for all shares doesn't count here.",
   "setup.level_kept_unknown": "How much you always leave on the pool I couldn't measure (too many files, or the look broke off). I try again later; until then I plan as if nothing more could go.",
   "night.kept_unknown": "How much always stays on the pool isn't measured yet, so this is a careful estimate.",
   "setup.size_limit": "Size limit",

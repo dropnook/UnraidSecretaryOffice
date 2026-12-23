@@ -602,7 +602,7 @@
   "setup.by_size_own_hint": "Solo para este recurso compartido.",
   "setup.now_as_all": "Vale ahora: {rule} (como para todos los recursos compartidos).",
   "setup.now_own_age": "Este recurso compartido tiene su propia antigüedad: {rule}, sea cual sea el tamaño. Dejar vacío: como para todos.",
-  "setup.now_own_rule": "Este recurso compartido tiene su propia regla: {rule}. Los cambios para todos no valen aquí.",
+  "setup.now_own_rule": "Este recurso compartido tiene su propia regla: {rule}. La antigüedad para todos no vale aquí.",
   "setup.level_kept_unknown": "Cuánto dejas siempre en el pool no pude medirlo (demasiados archivos, o la búsqueda se cortó). Lo intento más tarde; hasta entonces planifico como si nada más pudiera irse.",
   "night.kept_unknown": "Cuánto se queda siempre en el pool aún no está medido, así que la estimación es prudente.",
   "setup.size_limit": "Límite de tamaño",
