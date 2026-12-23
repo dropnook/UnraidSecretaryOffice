@@ -998,13 +998,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   stopped). The outcome on his run's entry (`sleep`); a failing sleep never turns the run red. `testJackReserveSleep`.
   **What he remembers of a playback ends with it** (GitHub #28, 2.0.3; `jackLivePlaying()`): `jack-playing-tried.json` (a fetch
   attempted) and `jack-playing-said.json` (reasons said, a Plex file asked for) hold only while the title stands in that session in
-  the server's VALID answer — Jellyfin's session number is the same for every playback on a device. Paused counts as going on, no
-  answer (or one in no known shape) forgets nothing, 6 h without a look ends it; a failed attempt may be made again after 30 min.
+  the server's VALID answer — Jellyfin's session number is the same for every playback on a device. Paused counts as going on; one
+  answer without it (a server that just started), none, or one in no known shape forgets nothing, 6 h without a look ends it; a failed attempt may be made again after 30 min.
   The same «not fetched» in another playback: one entry, `times` and the last `time`. **Plex names no file while it converts**, also
   with video and audio «copy» (measured on Tower, 2026-12-23; direct play has `Part.file`): `/library/metadata/<ratingKey>` is asked
   once per playback, the Part with the session's Media and Part ids taken, never a guess; else `no_path` is said. Live TV: nothing.
-  The runs ask the same way (`JackPlanPlex::playedFile()`, `sessions()`): a converted title counts as playing, never goes back
-  while it plays; its file not to be had: nothing goes back in that run (`playing_unnamed` in the result, said on his page).
+  The runs leave every file of a playing Plex title where it lies, all versions and parts (`JackPlanPlex::sessions()`; a session may
+  name the version that doesn't play). The title's answer not to be had: nothing goes back in that run (`playing_unnamed`, said on
+  his page with the title); nothing of it is kept, the next run asks anew.
   Refusals because something else was at work leave the playback a candidate (`jack-playing-tried.json` only for attempted
   fetches); the refusals are asked inside the movers' start lock; waits on the monotonic clock. His page: under his runs (live.json ≤ 20).
   **A run due while a fetch copies waits** (round 5, 2b; `jackLiveHold()`): his runs that move files (`jackJob()`), the
@@ -2691,13 +2692,17 @@ One chat is the **coordinator**, the others **workers** — one per task (not pe
 **Whatever is remembered and then holds something back needs a test «second time»** (2.0.3, GitHub #28): the same key, but the
 world has changed — the file is back, a share's name given anew, the clock set right. Expected: it is done again, or the reason
 is said. `SECOND_TIME` (tests/second-time-tests.php) lists every such memory: what it holds back, how it ends, its test, or why
-there is none; `testSecondTimeAudit` finds them in the code by name (`told`, `tried`, `seen`, `last_run` …) and fails for one
+there is none; `testSecondTimeAudit` finds them in the code by name (`told`, `tried`, `seen`, `last_run` …; one called otherwise it doesn't see) and fails for one
 without a line. Three helpers of the same kind:
 
-* `clockPast()` (house.php): a remembered wall-clock time in the future counts as none — the clock was ahead. Plans, drill, Team Lead.
-* A notification counts as told only once Unraid took it, after `OFFICE_NOTIFY_TRIES` tries at most. Fanboy's control tries once and
+* `clockPast()` (house.php): a remembered wall-clock time in the future counts as none — the clock was ahead. Drill, Team Lead,
+  Mr. Restori's look at the partners. A plan goes by its schedule (`snapPlanRan()`): due only when runs would be missed; this
+  minute's name there already is no failure; a birth in the future is put to now (`snapPlansBornKeep()`).
+* `max_days` never ends a whole series because the clock jumped: of a gap longer than the schedule makes, at most a day counts as
+  age (`snapPlanGaps()`; the panel's «goes» counts the same).
+* A notification counts as told only once Unraid took it (or has its file though the script failed), for the guard's 20 hours too, after `OFFICE_NOTIFY_TRIES` tries at most. Fanboy's control tries once and
   leaves it to the agent (`fanboyTellAgain()`): a notify script that hangs in its loop would cost it the fans.
-* `backupDeclineForget()`: a «Leave out» ends with its share, app or VM. A sleeping or missing pool, Docker, the VM service or the
+* `backupDeclineForget()`: a «Leave out» ends with its share, app or VM (an app or VM: at the second plan without it). A sleeping or missing pool, Docker, the VM service or the
   array switched off is no «gone».
 
 ### Tests on the clock

@@ -734,7 +734,7 @@ function testSecondTimePartnerLook(): void
     preg_match('/^function rspTick\(.*?^\}/ms', $src, $m);
     $tick = $m[0] ?? '';
     check('second time, partner copies: the time of the last question goes through clockPast(), for «due» and for «a run sent since»',
-        substr_count($tick, "\$h['tried']") === 1 && str_contains($tick, "\$tried = clockPast((int) (\$h['tried'] ?? 0), \$now);") && str_contains($tick, '$age = $now - $tried;') && str_contains($tick, 'min($asked, $tried)'), $tick);
+        substr_count($tick, "\$h['tried']") === 1 && str_contains($tick, "\$tried = clockPast((int) (\$h['tried'] ?? 0), \$now);") && str_contains($tick, '$age = $now - $tried;') && str_contains($tick, 'min($asked, $tried)'));
     $now = 1_800_000_000;
     same('second time, partner copies: a year ahead — never asked; an hour ago — an hour', [0, $now - 3600], [clockPast($now + 365 * 86400, $now), clockPast($now - 3600, $now)]);
 }

@@ -115,6 +115,8 @@ function testSnapshotGoes(): void
             'every 7 minutes — her round is every five'     => [['cron' => '*/7 * * * *', 'keep' => 4], $series('2026-12-13 12:00', 420, 3), '2026-12-13 12:17', 1],
             'daily, 14 days, many kept'                     => [['cron' => '0 3 * * *', 'keep' => 99, 'max_days' => 14], $series('2026-12-04 03:00', 86400, 10), '2026-12-13 12:20', 20],
             'daily, days and keep — the earlier'            => [['cron' => '0 3 * * *', 'keep' => 4, 'max_days' => 3], $series('2026-12-10 03:00', 86400, 4), '2026-12-13 12:20', 8],
+            'daily, 14 days, the server off for a week'     => [['cron' => '0 3 * * *', 'keep' => 99, 'max_days' => 14], [...$series('2026-12-01 03:00', 86400, 3), ...$series('2026-12-10 03:00', 86400, 4)], '2026-12-13 12:20', 25],
+            'every hour, 2 days, off for five days'         => [['cron' => '0 * * * *', 'keep' => 99, 'max_days' => 2], [...$series('2026-12-07 08:00', 3600, 5), ...$series('2026-12-13 08:00', 3600, 5)], '2026-12-13 12:20', 4],
             'weekly, 30 days'                               => [['cron' => '0 4 * * 0', 'keep' => 50, 'max_days' => 30], $series('2026-11-22 04:00', 7 * 86400, 4), '2026-12-13 12:20', 45],
             'hourly, into the hour that comes twice'        => [['cron' => '0 * * * *', 'keep' => 6], $series('2026-10-24 20:00', 3600, 4), '2026-10-24 23:20', 2],
             'hourly, in the hour that comes twice, the first time' => [['cron' => '0 * * * *', 'keep' => 3], $series('2026-10-25 00:00', 3600, 3), '2026-10-25 02:20 CEST', 1],
