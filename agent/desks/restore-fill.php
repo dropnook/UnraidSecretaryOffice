@@ -519,7 +519,7 @@ function rsShareRoot(array &$plan, array $moment, string $live, string $note = '
     }
     $path = '/mnt/user/' . basename($live);
     $plan['notes'][] = ['key' => $note, 'warn' => $note !== 'note.share_root', 'params' => ['path' => $path, 'now' => rsOwnerMode($is), 'then' => rsOwnerMode($then),
-        'command' => sprintf('chown %d:%d %s && chmod %04o %s', $then[1], $then[2], escapeshellarg($path), $then[0], escapeshellarg($path))]];
+        'command' => sprintf('chown %d:%d %s && chmod %04o %s', $then[1], $then[2], shellQuote($path), $then[0], shellQuote($path))]];
     return $then;
 }
 
@@ -568,7 +568,7 @@ function rsDoShareRoot(array &$j, array $s): array
     $st = @stat($dest);
     if (!$st || [$st['mode'] & 07777, $st['uid'], $st['gid']] !== $root) {
         return ['state' => 'warning', 'note' => 'share_root_failed', 'was' => $was,
-                'params' => ['path' => $path, 'command' => sprintf('chown %d:%d %s && chmod %04o %s', $root[1], $root[2], escapeshellarg($path), $root[0], escapeshellarg($path))]];
+                'params' => ['path' => $path, 'command' => sprintf('chown %d:%d %s && chmod %04o %s', $root[1], $root[2], shellQuote($path), $root[0], shellQuote($path))]];
     }
     return ['state' => 'ok', 'was' => $was];
 }

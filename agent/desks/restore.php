@@ -462,7 +462,7 @@ function rsZfsName(string $share, ?array $space, array $ctx): ?array
     if ($pool === '' || ($ctx['fs'][$pool] ?? '') !== 'zfs' || preg_match('/^[A-Za-z0-9_.: -]+$/D', $share) || file_exists($path) || is_link($path)) {
         return null;
     }
-    $q = escapeshellarg("/mnt/$pool/$share");
+    $q = shellQuote("/mnt/$pool/$share");
     return ['key' => 'restore_share_zfs_name', 'params' => ['share' => $share, 'pool' => $pool, 'command' => "mkdir -m 777 $q && chown nobody:users $q"]];
 }
 

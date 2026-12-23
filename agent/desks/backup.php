@@ -133,10 +133,10 @@ desk('backup', [
                   // a backup started by hand while a live fetch of Jack Streamer copies: waits for it first (backupStart())
                   'backup-live'  => function (array $args): int { $w = nightOrderLiveWait(); echo $w ?? ''; return $w === null ? 3 : 0; }],
     'tick'    => function (): void {
-        backupPlaceLocalSettle();     // «stays here» of an Apply: kept once the engine wrote its settings
         backupLockTick();             // engine 2.56: Object Lock and Kopia's maintenance, asked a few times a day
         backupWatchTick();            // engine 2.68: the Kopia server's log - does the offsite storage still take writes?
         backupSharesTick();           // a share made, changed or removed in Unraid: his state looked at again at once
+        backupPlaceLocalSettle();     // «stays here» of an Apply: kept once the engine wrote its settings
         backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
