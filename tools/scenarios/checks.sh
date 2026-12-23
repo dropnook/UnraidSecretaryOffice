@@ -282,6 +282,10 @@ _ck_tiles_moverelli() {
     [[ -n $prog ]] || return 0
     printf '%s\n' "$prog" >"$dir/states/moverelli-progress.json"
     [[ -n $share && -s $KEEP/before/inventory/$share.tsv ]] && real1=$(_ck_moved_pct "$share" "$dir/inventory-$share-1.tsv")
+    # less across than before her answer can't be: a file that got its real name between the two halves of the reading (the
+    # finished ones, then the .partial ones) was in neither (23 Dec 2026: 99 %, then 0 %) — read once more
+    [[ -n ${real0:-} && -n ${real1:-} ]] && ((${real1%% *} < ${real0%% *})) \
+        && real1=$(_ck_moved_pct "$share" "$dir/inventory-$share-1.tsv")
     p=$(jq -c '.progress // empty' <<<"$prog")
     [[ -n $p && $p != null && $(jq -r '.share // empty' <<<"$p") == "$share" ]] || return 0
     # «across» as a part of what her run takes of the share (share_bytes: the files her rules move — a share's young
