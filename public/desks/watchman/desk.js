@@ -553,7 +553,7 @@ const KEY_NAMED = ['container_ports', 'container_rights', 'script_changed', 'cro
   'container_privileged', 'container_host', 'container_new', 'net_blocked_from_server'];
 /** A named key's thing in words: a client of the data flow «192.168.1.5 (SMB)» (its key: ip|service), else the name */
 function keyThing(kind, name) {
-  if (kind === 'listen_new') return name.replace(/^tcp:/, '');
+  if (kind === 'listen_new') return name.startsWith('svc:') ? svcName({ svc: name.slice(4) }) : name.replace(/^tcp:/, '');
   if (kind !== 'flow_client') return name;
   const [ip, svc] = name.split('|');
   return svc ? `${ip} (${({ smb: 'SMB', nfs: 'NFS', ssh: 'SSH', web: 'WebGUI' })[svc] || svc})` : ip;
@@ -626,6 +626,7 @@ function offerName(o, e, here) {
     const thing = on.key.slice(named.length + 1);
     // a program on changing ports (its key «prog:*»): its own words
     if (named === 'listen_new' && thing.endsWith(':*')) return T('rule.offer.prog', { prog: thing.slice(0, -2) });
+    if (named === 'listen_new' && thing.startsWith('svc:')) return T('rule.key.listen_svc', { svc: keyThing(named, thing) });
     return T(`rule.key.${named}`, { name: keyThing(named, thing) });
   }
   if (here) return T('rule.offer.key');
@@ -1856,7 +1857,7 @@ function quietBook() {
  */
 const journal = { open: false, data: null, loading: false };
 const NOTED_BY = ['teamlead', 'baseline', 'auto', 'office', 'office_partner', 'office_drill', 'office_cron', 'schedule', 'array', 'unraid', 'plugin', 'back',
-  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake', 'usb_reset'];
+  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake', 'usb_reset', 'svc', 'vmnet'];
 function journalBox() {
   const j = state.journal || {};
   if (!j.has && !Number(j.cut)) return null;
@@ -2459,6 +2460,11 @@ function doorWords(d) {
     issuer: d.issuer || '', n: d.new_peers || d.peers || 0 });
 }
 
+/** One of Unraid's own services by name (agent: watchman-services.php) */
+function svcName(d) {
+  return Office.has(`${ID}.svc.${d.svc}`) ? T(`svc.${d.svc}`) : String(d.svc || '?');
+}
+
 /** An entry's words; the data flow's sizes, what is normal and the hours in this browser's language */
 function entryParams(e) {
   const t = { ...(e.t || {}), n: e.count };
@@ -2469,6 +2475,7 @@ function entryParams(e) {
   }
   if (e.kind === 'proc_odd') t.where = p.where || T('where.host');
   if (e.kind === 'door_new') t.door = doorWords(p);
+  if (e.kind === 'listen_new' && p.svc) t.svc = svcName(p);
   if (e.kind === 'door_changed') t.what = doorWhat(p.what);
   if (e.kind === 'net_firewall_change') t.area = T('net_area.' + (['firewall', 'nat', 'port_forward', 'policy'].includes(p.area) ? p.area : 'firewall'));
   if (e.kind === 'parity_check') t.why = parityWhy(p);
@@ -2824,8 +2831,9 @@ function details(e) {
       add(T('detail.user_id'), String(p.uid));
       add(T('detail.why'), (p.why || []).map((w) => T('detail.why_' + w)).join(' · '));
     } else if (e.kind === 'listen_new') {
-      add(T('detail.program'), p.prog, true);
-      add(T('detail.port'), p.port === null || p.port === undefined ? T('detail.port_dynamic') : String(p.port));
+      add(T('detail.program'), (p.svc && Array.isArray(p.progs) ? p.progs.join(', ') : p.prog), true);
+      if (p.svc && Array.isArray(p.ports)) add(T('detail.port'), p.ports.join(', '));
+      else add(T('detail.port'), p.port === null || p.port === undefined ? T('detail.port_dynamic') : String(p.port));
       add(T('detail.addresses'), (p.addr || []).map((a) => (a === '*' ? T('detail.addr_all') : a)).join(', '));
     } else if (e.kind === 'proc_odd') {
       add(T('detail.program'), p.prog, true);
@@ -2916,7 +2924,10 @@ function details(e) {
   if (e.group === 'flow' && p.learning) notes.push(T('detail.learning'));
   if (p.office && e.kind.startsWith('cron_file')) notes.push(T('detail.office_cron'));
   else if (p.office_file && e.kind.startsWith('cron_file')) notes.push(T('detail.office_file'));
-  if (e.open) notes.push(T('adopt.' + (e.v === 'net_ips_server_list' || e.v === 'login_new_user' ? e.v : e.kind)));     // a block list: its own words (the whole list)
+  if (e.open && e.v === 'listen_svc' && p.svc) {
+    // a service of Unraid's: in order — or where Unraid switches it off
+    notes.push(T(p.svc === 'web' ? 'adopt.listen_web' : 'adopt.listen_svc', { where: Office.has(`${ID}.svc_where.${p.svc}`) ? T(`svc_where.${p.svc}`) : '' }));
+  } else if (e.open) notes.push(T('adopt.' + (e.v === 'net_ips_server_list' || e.v === 'login_new_user' ? e.v : e.kind)));     // a block list: its own words (the whole list)
   const by = e.by === 'office' && e.kind === 'partner_paired' ? 'office_partner' : e.by === 'office' && e.kind === 'drill_throwaway' ? 'office_drill' : e.by;
   if (e.noted && by === 'plugin' && e.kind === 'at_plugin' && p.left) notes.push(T('noted.plugin_left', { when: fmt.date(p.left) }));     // agent: watchmanAtLeftNote()
   else if (e.noted && by === 'unraid' && p.unraid === 'flash') notes.push(T('noted.unraid_flash', { when: fmt.date(e.noted) }));     // agent: watchmanAtUnraidClose()
@@ -3808,10 +3819,12 @@ function hostGroup(h, part) {
       k.full ? T('watch.api_full') : ''])));
     return group('doors', T('watch.doors'), T('watch.doors_sum', { doors: h.doors.length, keys: (h.api || []).length }), rows);
   }
+  const services = Array.isArray(h.services) ? h.services : [];       // none from an older messenger
+  services.forEach((s) => rows.push(item(svcName(s), [T('watch.port'), (s.ports || []).join(', ')])));
   h.listen.forEach((l) => rows.push(item(l.port === null || l.port === undefined ? `${l.prog} (${T('detail.port_dynamic')})` : `${l.port} · ${l.prog}`,
     [T('watch.port'), (l.addr || []).map((a) => (a === '*' ? T('detail.addr_all') : a)).join(', ')])));
   h.procs.forEach((x) => rows.push(item(x.exe, [x.prog, x.where || T('where.host')])));
-  return group('host', T('watch.host'), T('watch.host_own_sum', { ports: h.listen.length, procs: h.procs.length, users: h.users }), rows);
+  return group('host', T('watch.host'), T('watch.host_own_sum', { ports: h.listen.length + services.reduce((n, s) => n + (s.ports || []).length, 0), procs: h.procs.length, users: h.users }), rows);
 }
 
 /** The partner offices' doors: per pair whether its line is there as the office wrote it; lines of no pair */

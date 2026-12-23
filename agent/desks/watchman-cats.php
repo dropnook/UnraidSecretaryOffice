@@ -31,7 +31,7 @@ const WATCH_CATS = [
                     'tips' => ['privileged']],
     'plugin'    => ['kinds' => ['plugin_new', 'plugin_source', 'plugin_version'], 'tips' => []],
     'flash'     => ['kinds' => ['flash_go', 'flash_extra', 'flash_user', 'flash_password', 'flash_ssh_key', 'flash_boot', 'user_ram'], 'tips' => []],
-    'share'     => ['kinds' => ['share_public'], 'tips' => ['flash', 'public']],
+    'share'     => ['kinds' => ['share_public'], 'tips' => ['flash', 'public', 'nfs_any']],
     'sched'     => ['kinds' => ['cron_new', 'cron_twice', 'cron_office', 'cron_file', 'cron_file_foreign', 'script_new', 'script_changed', 'at_job',
                                 'at_userscript', 'at_plugin', 'notify_agent'], 'tips' => []],
     'pull'      => ['kinds' => ['flow_client', 'flow_container'], 'tips' => []],
