@@ -21,7 +21,7 @@ let ready = null;       // what each side of a pairing needs here (the agent's `
 
 const unitText = (u) => (u === 'place' ? T('partner.unit_place')
   : u.startsWith('share:') ? T('partner.unit_share', { name: u.slice(6) })
-  : u.startsWith('vm:') ? T('partner.unit_vm', { name: u.slice(3) }) : u);
+  : u.startsWith('vm:') ? T('partner.unit_vm', { name: u.slice(3) }) : u.startsWith('app:') ? T('partner.unit_app', { name: u.slice(4) }) : u);
 const unitsText = (list) => (list && list.length ? list.map(unitText).join(', ') : T('partner.nothing'));
 const retentionText = (r) => {
   const [d, w, m] = String(r || DEFAULT_RETENTION).split(' ').map(Number);

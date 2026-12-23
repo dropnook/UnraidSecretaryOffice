@@ -216,6 +216,38 @@ function rsListedDatasets(array &$ctx): array
 }
 
 /**
+ * Every folder known to have been a dataset of its own, by any run the office knows (2.0.2): the last run's list (rsListedDatasets()) and
+ * what each run in the history says stayed here of a partner's units (backupPartnerLeftRuns()). After a loss the last run knows
+ * nothing of what was lost - an earlier one does. A hint, never the whole list of a run.
+ *
+ * @return array{runs: array<string, array<string, true>>, any: array<string, int>}  runs: run => <share>/<folder>; any: => its newest time
+ */
+function rsKnownDatasets(array &$ctx): array
+{
+    if (isset($ctx['known_ds'])) {
+        return $ctx['known_ds'];
+    }
+    $l = rsListedDatasets($ctx);
+    $out = ['runs' => $l['run'] === '' ? [] : [$l['run'] => $l['ds']], 'any' => array_map(fn ($x) => $l['time'], $l['ds'])];
+    foreach (backupPartnerLeftRuns(rsUbData()) as $run => $pairs) {
+        foreach (array_merge(...array_map('array_values', array_values($pairs))) as $paths) {
+            foreach ($paths as $path) {
+                $out['runs'][$run][$path] = true;
+                $out['any'][$path] = max($out['any'][$path] ?? 0, (int) rsRunTime((string) $run));
+            }
+        }
+    }
+    return $ctx['known_ds'] = $out;
+}
+
+/** When the newest run was that knew one of these ($names below <share>[/<folder>]) as a dataset of its own */
+function rsKnownWhen(array &$ctx, string $top, array $names): int
+{
+    $any = rsKnownDatasets($ctx)['any'];
+    return max([0, ...array_map(fn ($n) => $any["$top/$n"] ?? 0, array_values($names))]);
+}
+
+/**
  * The run a moment's part is the state of, as its snapshot's name says it: '' — none (a snapshot of nobody's run), or a copy the
  * list says nothing about: a partner sends a share without the datasets inside it, Kopia and a USB disk take them along (what is
  * empty there was empty), and a unit's own top is no place in another.
@@ -237,18 +269,18 @@ function rsPartRun(array &$ctx, array $part): string
 }
 
 /**
- * No proof, but a word before an empty folder comes back: it was a dataset of its own at the last backup run (that one's time,
+ * No proof, but a word before an empty folder comes back: it was a dataset of its own at a backup run the office knows (that one's time,
  * else 0), and this state of a share — a ZFS snapshot or a partner's copy — is of another run. Never of one that is a dataset now.
  */
 function rsGapHint(array &$ctx, string $path, array $part, array $lives = []): int
 {
     $id = (string) ($part['snap'] ?? '');
-    $l = rsListedDatasets($ctx);
-    if (!isset($l['ds'][(string) preg_replace('#^/mnt/user/#', '', $path)]) || (!str_starts_with($id, 'partner:') && !str_contains($id, '@'))
+    $was = rsKnownDatasets($ctx)['any'][(string) preg_replace('#^/mnt/user/#', '', $path)] ?? 0;
+    if (!$was || (!str_starts_with($id, 'partner:') && !str_contains($id, '@'))
         || rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/')) {
         return 0;
     }
-    return array_filter($lives, fn ($at) => isset($ctx['zfs'][$at])) ? 0 : $l['time'];
+    return array_filter($lives, fn ($at) => isset($ctx['zfs'][$at])) ? 0 : $was;
 }
 
 /**
@@ -260,7 +292,7 @@ function rsGapWhy(array &$ctx, string $path, ?array $snap, string $run): ?string
 {
     $vm = isset($ctx['vm_dirs'][$path]) ? 'vm' : null;
     $rel = (string) preg_replace('#^/mnt/user/#', '', $path);
-    if ($run !== '' && $run === ($listed = rsListedDatasets($ctx))['run'] && isset($listed['ds'][$rel])) {
+    if ($run !== '' && isset(rsKnownDatasets($ctx)['runs'][$run][$rel])) {
         return 'dataset';
     }
     if ($snap === null || !preg_match('#^/([^/]+)$#D', $snap['inside'], $m)) {
@@ -315,13 +347,13 @@ function rsGapInside(array &$ctx, string $path, array $part, array $lives): arra
 {
     $id = (string) ($part['snap'] ?? '');
     $rel = preg_replace('#^/mnt/user/#', '', $path) . '/';
-    $l = rsListedDatasets($ctx);
+    $l = rsKnownDatasets($ctx);
     $run = rsPartRun($ctx, $part);
     $found = [];
     if (str_contains($id, '@') || str_starts_with($id, 'partner:')) {
-        foreach (array_keys($l['ds']) as $ds) {
+        foreach (array_keys($l['any']) as $ds) {
             if (str_starts_with((string) $ds, $rel)) {
-                $found[substr((string) $ds, strlen($rel))] = $run !== '' && $run === $l['run'] ? 'sure' : 'maybe';
+                $found[substr((string) $ds, strlen($rel))] = $run !== '' && isset($l['runs'][$run][$ds]) ? 'sure' : 'maybe';
             }
         }
     }
@@ -402,7 +434,7 @@ function rsGapHintNote(array &$plan, array $moment, string $share, array $names,
 {
     $list = [];
     $when = 0;
-    foreach (array_filter($names, fn ($n) => isset(rsListedDatasets($ctx)['ds']["$share/$n"])) as $n) {
+    foreach (array_filter($names, fn ($n) => isset(rsKnownDatasets($ctx)['any']["$share/$n"])) as $n) {
         $sub = $whole ? "/$n" : '';
         $at = 0;
         foreach ($moment['parts'] as $part) {
@@ -419,7 +451,7 @@ function rsGapHintNote(array &$plan, array $moment, string $share, array $names,
         rsSnapReadRelease();
         if ($at) {
             $list[] = $n;
-            $when = $at;
+            $when = max($when, $at);
         }
     }
     if ($list) {

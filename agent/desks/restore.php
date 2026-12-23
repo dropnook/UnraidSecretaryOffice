@@ -62,6 +62,8 @@ const RS_HOLDS_CHECK  = 24;          // moments looked into (does it hold the fo
 const RS_HOLDS_KEEP   = 50000;       // answers of rsHoldsIn() remembered in holds.json at most (snapshot@path => holds it)
 const RS_ENTRIES_MAX  = 60;          // entries at the top of a share he brings back at once
 const RS_STOREROOM    = OFFICE_STOREROOM;   // Ms. Dustdevil's: never a share's own folder (nor one of its old name — storeroomName())
+// what a restore didn't bring because it isn't in the copy: the folder that was a dataset of its own (2.0.2: said in the result, too)
+const RS_GAP_NOTES    = ['note.files_ds_gaps', 'note.files_ds_gaps_part', 'note.files_inner_gaps', 'note.files_empty_listed', 'note.swap_ds_gaps', 'note.partner_gaps'];
 const RS_OWN_LEFTOVER = '/\.(restored|aside|putback)-\d{8}-\d{6}$/D';   // what he left next to a folder himself
 const RS_NAME_MAX     = 255;         // bytes a file's name may have (NAME_MAX): what he leaves beside is cut to it (rsBeside())
 const RS_WAKE_TIMEOUT = 90;          // seconds a sleeping disk gets to spin up when «wake» is ticked
@@ -4156,7 +4158,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         }
     }
     if ($innerMaybe) {
-        $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
+        $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsKnownWhen($ctx, $share, $innerMaybe) ?: rsListedDatasets($ctx)['time']]];
         if (!$whole) {
             $plan['after'][] = ['key' => $inner['key'], 'params' => $inner['params']];         // (all of a share: rsGapAfter())
         }
@@ -5561,7 +5563,9 @@ function rsJob(array $args): int
         rsPeekRelease($j);                // a partner's kept moment mounted for the copies: never left mounted
         rsfReleaseAll();                  // a USB disk of plain files held for the copies: let go, however the job ended
         $stopped = $GLOBALS['rsStop'];
-        $j['result'] = $failed || $stopped ? 'failed' : ($warn ? 'warnings' : 'ok');
+        // 2.0.2: what came back has a gap one knows of - the end is never a plain «done»
+        $gap = array_intersect(RS_GAP_NOTES, array_column((array) ($j['after'] ?? []), 'key')) !== [];
+        $j['result'] = $failed || $stopped ? 'failed' : ($warn || $gap ? 'warnings' : 'ok');
         if ($stopped) {
             $j['reason'] = ($GLOBALS['rsStopWhy'] ?? null) === 'array_stopping' ? 'restore_array_stopping' : 'restore_stopped';
         }

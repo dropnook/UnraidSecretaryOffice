@@ -16,7 +16,7 @@ const USB_WORDS = new Set([
   'setup.sum_level.2', 'setup.tile.ret_offsite', 'setup.msg.place_not_kopia', 'setup.app_dep_own', 'setup.app_dep_own_hint', 'setup.level.2',
   'setup.level.partner_kopia', 'setup.level_hint.2', 'setup.level_hint.partner_kopia', 'setup.lock_pkg', 'setup.ds_kopia', 'setup.retention_sub',
   'setup.r_exceptions', 'setup.vm_upload_hint', 'setup.lock_place_hint', 'setup.lock_min_hint', 'setup.items', 'setup.items_sub',
-  'setup.new_chip_hint_kopia', 'setup.waiting_kopia', 'setup.waiting_kopia_hint', 'setup.preset.kopia', 'setup.preset.kopia_partner',
+  'setup.new_chip_hint_kopia', 'setup.new_chip_hint_kopia_partner', 'setup.waiting_kopia', 'setup.waiting_kopia_hint', 'setup.preset.kopia', 'setup.preset.kopia_partner',
   'setup.preset.kopia_text', 'setup.preset.kopia_size', 'setup.preset.kopia_new_text', 'setup.preset.kopia_new_none', 'partner.where_offsite',
   'partner.where_both', 'partner.via_own_source', 'partner.with_share_offsite', 'partner.with_share_both', 'partner.via_share_offsite']);
 /** «{n} <noun>» from the lang key count.<what> — its one/other forms (several counts in one text are composed of these) */
@@ -1234,9 +1234,10 @@ function partnerShort(p) {
   if (l.failed.length) parts.push(T('partner.short_failed', { n: l.failed.length }));
   if (l.skipped.length) parts.push(T('partner.short_skipped', { n: l.skipped.length }));
   // (its pool full: what is free there, never the quota's numbers)
-  const room = !full || !p.space ? '' : full.why === 'no_space' ? (p.space.free === null || p.space.free === undefined ? '' : T('partner.short_free', { size: fmt.size(p.space.free) }))
-    : p.space.quota ? `${fmt.size(p.space.used)} / ${fmt.size(p.space.quota)}` : '';
-  if (full) parts.push(partnerWhyShort(full.why) + (room ? ` (${room}, ${fmt.date(p.space.time)})` : ''));
+  const space = spaceNow(p);
+  const room = !full || !space ? '' : full.why === 'no_space' ? (space.free === null || space.free === undefined ? '' : T('partner.short_free', { size: fmt.size(space.free) }))
+    : space.quota ? `${fmt.size(space.used)} / ${fmt.size(space.quota)}` : '';
+  if (full) parts.push(partnerWhyShort(full.why) + (room ? ` (${room}, ${fmt.date(space.time)})` : ''));
   if (leftPaths(l).length) parts.push(T('partner.tile_left', { list: namesSome(leftPaths(l)) }));
   return parts.join(' · ');
 }
@@ -1250,7 +1251,7 @@ function partnerParts(p) {
   else if (!l) { if (!p.apply) parts.push(T('partner.tile_never', { name: p.name, n: p.units.length })); } else {
     parts.push(l.sent ? T('partner.tile_sent', { name: p.name, n: l.sent, size: fmt.size(l.bytes), rate: fmt.bitrate(l.mbit || 0), when: fmt.relative(l.time) })
       : T('partner.tile_none', { name: p.name, when: fmt.relative(l.time) }));
-    if (l.skipped.length) parts.push(T('partner.tile_skipped', { n: l.skipped.length, why: [...new Set(l.skipped.map((x) => partnerWhyShort(x.why)))].join(', ') }));
+    if (l.skipped.length) parts.push(T('partner.tile_skipped', { n: l.skipped.length, list: namesSome(l.skipped.map((x) => unitLabel(x.unit))), why: [...new Set(l.skipped.map((x) => partnerWhyShort(x.why)))].join(', ') }));
     if (l.failed.length) parts.push(T('partner.tile_failed', { n: l.failed.length, why: [...new Set(l.failed.map((x) => partnerWhyShort(x.why)))].join(', ') }));
     if (leftPaths(l).length) parts.push(T('partner.tile_left', { list: namesSome(leftPaths(l)) }));
   }
@@ -1278,9 +1279,16 @@ const leftPaths = (p) => [...new Set((Array.isArray(p.left) ? p.left : []).map((
 const leftLines = (r) => ((r && r.partner) || []).filter((p) => leftPaths(p).length).map((p) => T('partner.left_line', { name: p.name, list: namesSome(leftPaths(p)) }));
 /** Is there something among it nobody said «I know, thanks» to? (the overview's callout) */
 const leftNew = () => !!(state && state.partner_left && (state.partner_left.partners || []).length);
+/** Its newest word on that: its last answer, or - when the last run found it full after that - the numbers of that run */
+function spaceNow(p) {
+  const run = p.last && ((state && state.history) || []).find((r) => r.run === p.last.run);
+  const x = ((run && run.warning_items) || []).map((i) => (/^partner_quota/.test(i.code) ? i.params || {} : {})).find((q) => q.partner === p.name && q.used && q.quota);
+  const then = x ? { used: Number(x.used), quota: Number(x.quota), aside: null, free: null, time: run.finished || p.last.time } : null;
+  return then && !(p.space && p.space.time > then.time) ? then : p.space || null;
+}
 /** 2.0.2 (M11): what this server's copies take at a partner, by its last answer, and when that was - '' when it never said */
 function partnerSpace(p) {
-  const s = p.space;
+  const s = spaceNow(p);
   if (!s || typeof s.used !== 'number') return '';
   const when = fmt.date(s.time);
   return [s.quota ? T('partner.space', { name: p.name, used: fmt.size(s.used), quota: fmt.size(s.quota), when }) : T('partner.space_open', { name: p.name, used: fmt.size(s.used), when }),

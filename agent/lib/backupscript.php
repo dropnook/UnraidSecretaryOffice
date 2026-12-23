@@ -2012,6 +2012,37 @@ function backupPartnerRun(mixed $p): ?array
 }
 
 /**
+ * 2.0.2 (the restore tester): what each run says its partners' copies are without - for every state of a copy, not only the newest: a
+ * snapshot is named after its run. run => pair => unit that went => the folders (<share>/<folder>), [] when the run named none;
+ * a run of an engine that doesn't say (before 2.74), or that is no longer among the history's: not in it.
+ *
+ * @return array<string, array<string, array<string, list<string>>>>
+ */
+function backupPartnerLeftRuns(?string $data = null): array
+{
+    static $memo = [];
+    $file = ($data ?? BACKUP_DATA_DIR) . '/state/history.jsonl';
+    clearstatcache(true, $file);
+    $stamp = $file . '|' . @filemtime($file) . '|' . @filesize($file);
+    if (($memo['stamp'] ?? null) === $stamp) {
+        return $memo['runs'];
+    }
+    $runs = [];
+    foreach (@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $j = json_decode($line, true);
+        if (!is_array($j) || !is_string($j['run'] ?? null) || !preg_match('/^\d{8}-\d{4}$/D', $j['run']) || !is_array($j['partner'] ?? null) || !array_key_exists('left_out', $j['partner'])) {
+            continue;
+        }
+        foreach (backupPartnerRun($j['partner']) ?? [] as $p) {
+            foreach ($p['units'] as $u) {
+                $runs[$j['run']][$p['id']][$u['unit']] = array_values(array_unique(array_column(array_filter($p['left'], fn ($x) => $x['unit'] === $u['unit']), 'path')));
+            }
+        }
+    }
+    return ($memo = ['stamp' => $stamp, 'runs' => $runs])['runs'];
+}
+
+/**
  * A dataset the engine names as left out of a unit (partner.left_out: `dataset`, `folder` inside its share), as people know it:
  * <share>/<folder>. The dataset's name without its pool says it (Unraid mounts <pool>/<share>/<folder> there); one mounted elsewhere
  * than it is called: the unit's share with the folder. Null: not in the engine's shape, or what Mr. Restori put aside or brought

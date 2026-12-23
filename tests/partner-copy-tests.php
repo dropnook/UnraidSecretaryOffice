@@ -292,6 +292,10 @@ out.space = [b.partnerSpace(p(null, full)), b.partnerSpace(p(null, { used: 39, q
 Office.strings = { 'backup.warn_code.partner_quota': '{partner}' };
 out.quota = b.warnLines({ finished: 9, warning_items: [{ code: 'partner_quota', params: { partner: 'Tower', used: '39', quota: '40' } }, { code: 'partner_quota', params: { partner: 'Tower' } }] });
 out.less = [{ level: 'local', partners: ['Tower'], why: [], missed: [], lacks: [{ name: 'Tower', list: ['Fotos'] }] }, { level: 'local', why: ['x'] }, { level: 'local', missed: [{}] }, { off: true, why: ['x'] }].map((x) => b.lessThanSet && b.lessThanSet(x));
+b.setState && b.setState({ history: [{ run: 'r', finished: 9, warning_items: [{ code: 'partner_quota', params: { partner: 'Tower', used: '5', quota: '5' } }] }] });
+out.then = [b.partnerShort(p(last({ sent: 0, failed: [{ unit: 'share:a', why: 'refused_quota' }] }), full)), b.partnerSpace(p(last({}), full)), b.partnerSpace(p(last({}), { ...full, time: 12 }))];
+b.setState && b.setState(null);
+out.skipped = b.partnerParts ? b.partnerParts(p(last({ skipped: [{ unit: 'app:Jellyfin', why: 'no_dataset' }, { unit: 'vm:Win', why: 'no_dataset' }] }))).join('|') : '';
 out.pool = b.partnerShort(p(last({ sent: 0, failed: [{ unit: 'share:a', why: 'no_space' }] }), { ...full, free: 2 }));
 out.sum = b.protSum([{ level: 'local', partners: ['Tower'], lacks: [{ name: 'Tower', list: ['Fotos'] }] }, { level: 'local', partners: ['Tower'] }]);
 (0, eval)(fs.readFileSync(process.argv[4], 'utf8'));
@@ -300,6 +304,7 @@ const texts = (n) => (typeof n === 'string' ? [n] : [n.textContent, ...n.childre
 const snap = (name, creation) => ({ name, creation, referenced: 5, used: 0 });
 const box = r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [snap('uso-backup-2', 2)], old: [{ stamp: '20261223-0331', time: 9, bytes: 700, snaps: [snap('uso-backup-1', 1)] }] });
 out.moments = texts(box).map((t) => t.trim()).filter((t) => /^(D\d|uso-|pt\.(newest|old_newest|old_head|old_size|unit_empty)|pt\.bring)/.test(t));
+out.each = texts(r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [{ ...snap('uso-backup-2', 2), lacks: ['Fotos'] }, snap('uso-backup-1', 1)], old: [{ stamp: '20261223-0331', time: 9, bytes: 7, snaps: [{ ...snap('uso-backup-0', 0), lacks_maybe: ['Fotos'] }] }] })).filter((t) => /^(uso-|pt\.lacks)/.test(t));
 out.none = texts(r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [], old: [{ stamp: '20261223-0331', time: null, bytes: null, snaps: [snap('uso-backup-1', 1)] }] })).filter((t) => /^(pt\.(unit_empty|only_old|old_head)|uso-)/.test(t));
 console.log(JSON.stringify(out));
 JS);
@@ -317,6 +322,11 @@ JS);
     same('partner full: the run\'s warning with the numbers of that run; an older engine\'s without', 2, count($r['quota'] ?? []));
     check('partner full: … as it says', str_contains($r['quota'][0] ?? '', 'partner.quota_then {"used":"39 B","quota":"40 B","when":"D9"}') && !str_contains($r['quota'][1] ?? 'partner.quota_then', 'partner.quota_then'), json_encode($r['quota'] ?? null));
     same('protection in all: a gap no partner ever takes is not «less than set» - a reason, a partner that missed it are; off is off', [false, true, true, false], $r['less'] ?? null);
+    same('partner full: the last run found it full after the partner\'s last answer - that run\'s numbers, on the tile and in the row; a newer answer goes before',
+        ['partner.tile_none {"name":"Tower","when":"R5"} · partner.short_failed {"n":1} · partner.why_short.refused_quota (5 B / 5 B, D9)', 'partner.space {"name":"Tower","used":"5 B","quota":"5 B","when":"D9"}',
+         'partner.space {"name":"Tower","used":"39 B","quota":"40 B","when":"D12"} partner.space_aside {"size":"3 B"}'], $r['then'] ?? null);
+    check('partner skipped: which ones, not only how many', str_contains($r['skipped'] ?? '', 'Jellyfin') && str_contains($r['skipped'] ?? '', 'Win') && str_contains($r['skipped'] ?? '', '"n":2'), $r['skipped'] ?? '');
+    same('restore: every state of a copy says what it lacks - by its run\'s record, or perhaps; an earlier copy\'s too', ['uso-backup-2', 'pt.lacks {"list":"Fotos"}', 'uso-backup-1', 'uso-backup-0', 'pt.lacks_maybe {"list":"Fotos"}'], $r['each'] ?? null);
     same('partner full: its pool is - what is free there, not the quota\'s numbers', 'partner.tile_none {"name":"Tower","when":"R5"} · partner.short_failed {"n":1} · partner.why_short.no_space (partner.short_free {"size":"2 B"}, D7)', $r['pool'] ?? null);
     check('protection in all: a copy that isn\'t whole is said beside the count', str_contains($r['sum'] ?? '', 'protection_sum_lacks {"n":1}'), $r['sum'] ?? '');
     same('restore old: the unit\'s moments, then the earlier copy with when and how big, its own moments, each with its button',
@@ -775,9 +785,78 @@ function testPartnerReviewSmall(): void
     $s = json_decode((string) json_encode(rsPackageSettings("$tmp/server")), true);
     same('the gone server\'s settings: to which partners, by their names', [['docs' => [], 'media' => ['Vault', 'Attic']], ['Win' => ['Attic']], ['Vault', 'Attic']], [array_column($s['shares'], 'partners', 'name'), $s['vm_partners'], $s['partners']]);
     // the texts: the quota first, and no word to remove a copy that may be the only good one
-    foreach (['de' => ['Erhöhe zuerst das Kontingent', 'erst, wenn die neuere'], 'en' => ['Raise the quota at the partner first', 'only once the newer one is complete']] as $l => $want) {
+    foreach (['de' => ['Erhöhe zuerst die Obergrenze', 'erst, wenn die neuere'], 'en' => ['Raise the quota at the partner first', 'only once the newer one is complete']] as $l => $want) {
         $t = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['warn_code.partner_quota_aside'];
         same("a full partner ($l): the quota first; the earlier copies only when the newer one is complete", [true, true], [strpos($t, $want[0]) !== false && strpos($t, $want[0]) < strpos($t, $want[1]), str_contains($t, $want[1])]);
     }
+    hardeningRm($tmp);
+}
+
+/**
+ * The restore tester's finding on 4952ede2: a dataset in a share was lost with it, the last run knows nothing of it any more - every older state
+ * of the partner's copy, the earlier copy's too, names it by the record of its own run; put into place it is named, and the end isn't a plain «done»
+ */
+function testPartnerEveryState(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('partner-every');
+    $ctx = goneServer($tmp);
+    exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs"));
+    $ctx['snaps'] = [];
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    @mkdir("$tmp/ub/state", 0755, true);
+    // the last run, after the loss: no dataset in it any more
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom 17G 96K /mnt/old/zzdom\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261204-1002', 'files' => [['path' => 'zfs-list.txt', 'run' => '20261204-1002']]]));
+    $pid = 'aabbccdd';
+    $line = fn (string $run, ?array $left): string => json_encode(['run' => $run, 'started' => 1, 'finished' => 2, 'result' => 'ok', 'kopia' => ['done' => []], 'partner' => ['partners' => [['id' => $pid, 'name' => 'OldNAS']],
+        'done' => [['id' => $pid, 'unit' => 'share:zzdom', 'snap' => "uso-backup-$run", 'from' => null, 'bytes' => 1, 'seconds' => 1]], 'skipped' => [], 'failed' => []] + ($left === null ? [] : ['left_out' => $left])]) . "\n";
+    $app = [['id' => $pid, 'unit' => 'share:zzdom', 'dataset' => 'old/zzdom/app', 'folder' => 'app']];
+    file_put_contents("$tmp/ub/state/history.jsonl", $line('20261130-1000', null) . $line('20261201-1000', $app) . $line('20261202-1000', $app) . $line('20261204-1002', []));
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['ub_data' => "$tmp/ub"]);
+    $c = ['old_shares' => $ctx['old_shares'] ?? "$tmp/place/server/shares"];
+    $gaps = fn (string $run, ?string $pair = 'aabbccdd'): array => array_slice(array_values(rspUnitGaps($c, 'share:zzdom', "uso-backup-$run", [], $pair)), 0, 2);
+    same('every state: two runs back - what it lacks, by that run\'s own record; the last one, after the loss: nothing', [[['app'], true], [['app'], true], [[], true]], [$gaps('20261201-1000'), $gaps('20261202-1000'), $gaps('20261204-1002')]);
+    same('every state: a run whose record doesn\'t say, one that is in no history, a copy of another server - named by what other runs knew, never as a fact', [[['app'], false], [['app'], false], [['app'], false]],
+        [$gaps('20261130-1000'), $gaps('20260901-1000'), $gaps('20261130-1000', null)]);
+    same('every state: nobody ever knew one of that unit - no names, and not «nothing is missing»', [[], false], array_slice(array_values(rspUnitGaps($c, 'share:other', 'uso-backup-20260901-1000', [], $pid)), 0, 2));
+    same('every state: … its row at the partner', [['lacks' => ['app']], [], ['lacks_maybe' => ['app']], []],
+        [rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261202-1000'), rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261204-1002'), rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261130-1000'), rspSnapLacks($pid, 'share:other', 'uso-backup-20261130-1000')]);
+
+    // fetched, and on its way into place
+    $id = '20261204-103000-aa01';
+    $ds = 'hazel/UnraidSecretaryOffice-restored/share-zzdom';
+    $mnt = "$tmp/restored/OldNAS-share-zzdom";
+    foreach (['app', 'plain', 'full'] as $d) {
+        @mkdir("$mnt/$d", 0755, true);
+    }
+    file_put_contents("$mnt/full/a.txt", 'a');
+    file_put_contents("$tmp/mounts", "$ds $mnt zfs ro 0 0\n");
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['restored_root' => "$tmp/restored", 'mounts_file' => "$tmp/mounts"]);
+    rsPrivateDir(rsData());
+    rsPrivateDir(rsDir($id));
+    $pull = fn (string $run) => file_put_contents(rsDir($id) . '/journal.json', json_encode(['id' => $id, 'kind' => 'partner', 'what' => 'zzdom', 'target' => ['pair' => $pid, 'unit' => 'share:zzdom', 'dataset' => $ds, 'path' => '/mnt/user/zzdom', 'old' => '20261204-1002'],
+        'result' => 'ok', 'steps' => [], 'created' => 1, 'finished' => 2, 'pulled' => [['dataset' => $ds, 'pair' => $pid, 'partner' => 'OldNAS', 'unit' => 'share:zzdom', 'snap' => "uso-backup-$run", 'time' => (int) rsRunTime($run), 'mount' => $mnt, 'path' => '/mnt/user/zzdom']]]));
+    $plan = function () use ($ctx): array { $c = $ctx; return rsPlanFilesFor('/mnt/user/zzdom', '', '', false, ['kind' => 'share', 'id' => 'zz', 'name' => 'zz', 'vm_state' => null], '20261204-110000', $c); };
+    $names = fn (array $list, string $k): ?string => array_column($list, 'params', 'key')[$k]['names'] ?? null;
+    $pull('20261202-1000');
+    $p = $plan();
+    same('every state: into place after the loss - the folder is named before and in the result, and isn\'t laid down empty', ['app', 'app', true],
+        [$names($p['notes'], 'note.files_ds_gaps'), $names($p['after'], 'note.files_ds_gaps'), in_array('app', $p['steps'][array_search('copy', array_column($p['steps'], 'do'), true)]['exclude'] ?? [], true)], json_encode($p['notes']));
+    $pull('20261130-1000');
+    $p = $plan();
+    same('every state: … of a run without a record - named as what it was at other runs, with that run\'s day', ['app', (int) rsRunTime('20261202-1000')], [$names($p['notes'], 'note.files_empty_listed'), array_column($p['notes'], 'params', 'key')['note.files_empty_listed']['when'] ?? null]);
+    check('every state: the end of a restore with such a gap is «with warnings», never a plain «done»', defined('RS_GAP_NOTES') && !array_diff(['note.files_ds_gaps', 'note.files_empty_listed', 'note.swap_ds_gaps', 'note.partner_gaps'], constant('RS_GAP_NOTES'))
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/agent/desks/restore.php'), "(\$warn || \$gap ? 'warnings' : 'ok')"));
+    $GLOBALS['rs'] = $saved;
+
+    // the small ones: words that must be there, in every language
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $l) {
+        $b = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
+        same("small ones ($l): the default's hint for each kind of default is a sentence, not a key", [], array_values(array_filter(['local', 'kopia', 'partner', 'kopia_partner', 'kopia_usb', 'kopia_partner_usb'], fn ($k) => !isset($b["setup.new_chip_hint_$k"]))));
+        check("small ones ($l): what was skipped is named", !array_filter((array) $b['partner.tile_skipped'], fn ($t) => !str_contains($t, '{list}')));
+    }
+    $de = implode("\n", array_map(fn ($f) => (string) file_get_contents($f), glob(OFFICE_WEB . '/desks/*/lang/de.json') ?: []));
+    same('small ones (de): one word for it on both sides, and «du»', [0, 0], [substr_count($de, 'Kontingent'), substr_count($de, 'entfernen Sie selbst')]);
     hardeningRm($tmp);
 }

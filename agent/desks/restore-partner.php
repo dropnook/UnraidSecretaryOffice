@@ -491,6 +491,12 @@ function rspState(): array
             $snaps = $gone ? [] : array_reverse((array) ($h['units'][$u] ?? []));
             $earlier = $gone ? [] : array_values(array_filter((array) ($h['old'] ?? []), fn ($o) => $o['unit'] === $u));
             $lacks = $snaps && $src['kind'] === 'pair' ? rspLacks($u, (array) ($sent[$src['id']][$u]['left'] ?? [])) : [];
+            if ($src['kind'] === 'pair') {
+                $snaps = array_map(fn ($s) => $s + rspSnapLacks($src['id'], $u, (string) $s['name']), $snaps);
+                foreach ($earlier as $i => $o) {
+                    $earlier[$i]['snaps'] = array_map(fn ($s) => $s + rspSnapLacks($src['id'], $u, (string) $s['name']), (array) ($o['snaps'] ?? []));
+                }
+            }
             $units[] = ['unit' => $u, 'snaps' => $snaps, 'newest' => $snaps[0]['creation'] ?? null, 'why' => $h['unit_why'][$u] ?? null,
                         'known' => !$gone && isset($h['units'][$u])]
                 + ($lacks ? ['lacks' => $lacks] : [])
@@ -507,6 +513,26 @@ function rspState(): array
             + ($ended ? ['ended' => true, 'living' => rspLivingPair($src, $sources)] : []);
     }
     return $out;
+}
+
+/**
+ * What one state of a unit's copy is without, for its row (2.0.2): `lacks` by the record of the run it is of, `lacks_maybe` - no such
+ * record - what other runs said stayed here of the same unit; [] : nothing, or nobody knows any
+ */
+function rspSnapLacks(string $pair, string $unit, string $snap): array
+{
+    $runs = backupPartnerLeftRuns(rsUbData());
+    $said = $runs[substr($snap, -13)][$pair][$unit] ?? null;
+    if ($said !== null) {
+        return $said ? ['lacks' => rspLacks($unit, $said)] : [];
+    }
+    $any = [];
+    foreach ($runs as $pairs) {
+        foreach ($pairs as $units) {
+            array_push($any, ...($units[$unit] ?? []));
+        }
+    }
+    return $any ? ['lacks_maybe' => rspLacks($unit, array_values(array_unique($any)))] : [];
 }
 
 /** The folders a unit's copy is without (backupTruth(): <share>/<folder>), as seen from the unit: a share's from its top on */
@@ -715,30 +741,43 @@ function rspUnitMark(array $state, array $set, array &$ctx, ?array $sent = null)
 
 /**
  * What a copy at a partner doesn't have, as far as it is known before it is fetched (the restore tester, 6): the datasets of their own
- * inside the unit's folder, by the last backup run's list - a partner gets a unit without them. Only the topmost of each.
+ * inside the unit's folder - a partner gets a unit without them. Only the topmost of each. 2.0.2: by the record of the very run the
+ * state is of (its own word what stayed here, $pair; else the last run's list, if that is it) - `sure`; else by any run that knew one:
+ * then nobody knows whether it was one already.
  *
- * @return array{names: list<string>, sure: bool, when: int}  sure: the copy is of that very run
+ * @return array{names: list<string>, sure: bool, when: int}  sure: by that very run's record (then no names: nothing is missing)
  */
-function rspUnitGaps(array $ctx, string $unit, string $snap, array $state): array
+function rspUnitGaps(array $ctx, string $unit, string $snap, array $state, ?string $pair = null): array
 {
+    $run = preg_match('/(\d{8}-\d{4})$/D', $snap, $m) ? $m[1] : '';
+    $said = $pair === null ? null : (backupPartnerLeftRuns(rsUbData())[$run][$pair][$unit] ?? null);
     $l = rsListedDatasets($ctx);
+    $known = rsKnownDatasets($ctx);
+    $exact = $run !== '' && $run === $l['run'];
+    $ds = $exact ? $l['ds'] : array_map(fn ($x) => true, $known['any']);
     [$kind, $name] = explode(':', $unit, 2) + [1 => ''];
     $tops = $kind === 'share' ? [$name] : [];
     foreach ($kind === 'app' || $kind === 'vm' ? (array) ($state[$kind . 's'] ?? []) : [] as $x) {
         foreach ($x['name'] === $name ? (is_array($x['unit_holds'] ?? null) ? $x['unit_holds'] : array_column($x['folders'], 'path')) : [] as $path) {
             $rel = substr((string) $path, strlen('/mnt/user/'));
-            if (isset($l['ds'][$rel])) {                    // the unit is the dataset its folder was
+            if (isset($ds[$rel]) || is_array($x['unit_holds'] ?? null)) {       // the unit is the dataset its folder was
                 $tops[] = $rel;
             }
         }
     }
     $names = [];
     foreach ($tops as $top) {
-        array_push($names, ...array_map(fn ($x) => substr($x, strlen($top) + 1), rspDatasetsIn($l['ds'], $top)));
+        array_push($names, ...array_map(fn ($x) => substr($x, strlen($top) + 1), rspDatasetsIn($ds, $top)));
+    }
+    // (an engine before 2.99.10 says nothing of a VM's: its silence is no proof while another run knows one)
+    if ($said !== null && ($said || !$names || $kind !== 'vm')) {
+        $names = array_map(fn ($p) => substr($p, strlen((string) (array_values(array_filter($tops, fn ($t) => str_starts_with($p, "$t/")))[0] ?? '')) ?: 0), $said);
+        $names = array_map(fn ($n) => ltrim($n, '/'), $names);
+        $exact = true;
     }
     $names = array_values(array_unique($names));
     sort($names, SORT_STRING);
-    return ['names' => $names, 'sure' => $l['run'] !== '' && str_ends_with($snap, $l['run']), 'when' => $l['time']];
+    return ['names' => $names, 'sure' => $exact, 'when' => $exact ? (int) (rsRunTime($run) ?? $l['time']) : max([0, ...array_map(fn ($t) => rsKnownWhen($ctx, $t, $names), $tops)])];
 }
 
 // ===================================================================== the plan
@@ -1229,11 +1268,14 @@ function rsPlanPartner(array $r, string $stamp): array
     }
     $plan['steps'] = $steps;
     $state = (array) ($GLOBALS['rs']['state'] ?? []);
-    $gaps = rspUnitGaps(['old_shares' => $state['server']['shares'] ?? null], $unit, $snap, $state);
+    $gaps = rspUnitGaps(['old_shares' => $state['server']['shares'] ?? null], $unit, $snap, $state, $src['kind'] === 'pair' ? $id : null);
     if ($gaps['names']) {
         $note = ['key' => $gaps['sure'] ? 'note.partner_gaps' : 'note.partner_gaps_maybe', 'params' => ['names' => rsNamesSome($gaps['names']), 'when' => $gaps['when']]];
         $plan['notes'][] = $note + ['warn' => true];
         $plan['after'][] = $note;
+    } elseif (!$gaps['sure'] && preg_match('/^(share|app):/', $unit)) {
+        // nobody's record of that run any more, and no dataset inside known by any: that isn't «nothing is missing»
+        $plan['notes'][] = ['key' => 'note.partner_gaps_unknown', 'params' => []];
     }
     $plan['notes'][] = ['key' => 'note.partner_beside', 'params' => ['name' => $src['name']]];
     $plan['after'][] = ['key' => 'after.partner_drop', 'params' => []];

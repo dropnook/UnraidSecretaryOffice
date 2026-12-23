@@ -2980,6 +2980,8 @@ function momentRows(box, p, u, snaps, old) {
     meta.appendChild(el('span', 'mono', s.name));
     if (s.referenced !== null && s.referenced !== undefined) meta.appendChild(el('span', '', T('pt.size', { size: fmt.size(s.referenced) })));
     if (s.used) meta.appendChild(el('span', '', T('pt.own', { size: fmt.size(s.used) })));
+    if ((s.lacks || []).length) meta.appendChild(chip(T('pt.lacks', { list: Office.namesSome(s.lacks) }), 'warn', Office.t('protect.why_text.partner_lacks')));
+    if ((s.lacks_maybe || []).length) meta.appendChild(chip(T('pt.lacks_maybe', { list: Office.namesSome(s.lacks_maybe) }), 'warn', T('pt.lacks_maybe_hint')));
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');

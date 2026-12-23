@@ -331,7 +331,7 @@ function rsPlanFill(array $plan, array $moment, array $places, array $e, array $
     foreach (['note.files_inner_gaps' => $in['sure'], 'note.files_empty_listed' => array_diff($in['maybe'], $in['sure'])] as $key => $list) {
         $list = array_unique(array_filter($list, fn ($x) => str_contains($x, '/')));
         if ($list) {
-            $plan['notes'][] = ['key' => $key, 'warn' => true, 'params' => ['names' => implode(', ', $list)] + ($key === 'note.files_empty_listed' ? ['when' => rsListedDatasets($ctx)['time']] : [])];
+            $plan['notes'][] = ['key' => $key, 'warn' => true, 'params' => ['names' => implode(', ', $list)] + ($key === 'note.files_empty_listed' ? ['when' => rsKnownWhen($ctx, $share, $list)] : [])];
             if ($key === 'note.files_inner_gaps') {
                 $plan['after'][] = ['key' => $key, 'params' => ['names' => implode(', ', $list)]];
             }
