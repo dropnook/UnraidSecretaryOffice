@@ -632,9 +632,14 @@ is_yes() { [[ "${1,,}" == "yes" || "${1,,}" == "ja" || "$1" == "1" || "${1,,}" =
 # octal number to it and ends the command), at most 18 digits (2.99.11)
 is_uint() { [[ "$1" =~ ^(0|[1-9][0-9]{0,17})$ ]]; }
 # num_of <value> [<else>] -> the whole number the value is, as bash can calculate with it («08» is 8, «5.0» is 5 - jq prints a
-# number as it was written); anything else: <else> (0). For every number from settings.ini, a note or a record that goes into
+# number as it was written); digits, but more than bash can hold: 999999999999999999 - «very many» stays very many, never <else>;
+# anything else: <else> (0). For every number from settings.ini, a note or a record that goes into
 # (( )), $(( )) or [[ -gt ]] (2.99.11): bash evaluates a text there, it never takes it for 0. What jq reads is best made plain there: floor
-num_of() { if [[ "$1" =~ ^([0-9]{1,18})(\.0*)?$ ]]; then printf '%s' "$(( 10#${BASH_REMATCH[1]} ))"; else printf '%s' "${2:-0}"; fi; }
+num_of() {
+    if [[ "$1" =~ ^0*(0|[1-9][0-9]*)(\.0*)?$ ]]; then
+        if (( ${#BASH_REMATCH[1]} <= 18 )); then printf '%s' "${BASH_REMATCH[1]}"; else printf '999999999999999999'; fi
+    else printf '%s' "${2:-0}"; fi
+}
 
 # bytes -> GB (rounded down)
 to_gb() { local b="${1:-0}"; is_uint "$b" || b=0; echo $(( b / 1073741824 )); }
@@ -781,9 +786,9 @@ cfg() {
     if [[ -n "${CFG[$k]+x}" && -n "${CFG[$k]}" ]]; then printf '%s' "${CFG[$k]##*$'\n'}"
     else printf '%s' "${2-}"; fi
 }
-# cfg_num <key> <default>  -> a number of settings.ini, checked: calculated with; no number: the default (cfg_validate says what
-# is wrong with it - a run stops there, the setup goes on)
-cfg_num() { num_of "$(cfg "$1")" "$2"; }
+# cfg_num <key> <default> [<most>]  -> a number of settings.ini, checked: calculated with; no number: the default (cfg_validate says
+# what is wrong with it - a run stops there, the setup goes on); a bigger one than <most> (999999999: GB in bytes still fit): <most>
+cfg_num() { local n m="${3:-999999999}"; n="$(num_of "$(cfg "$1")" "$2")"; (( n <= m )) || n="$m"; printf '%s' "$n"; }
 # cfg_list <key>  -> all values, one per line, empty ones left out
 cfg_list() {
     local k="$1" v
@@ -974,7 +979,7 @@ apply_settings() {
     UB_DUMPS="$(dumps_path "$DUMPS_SHARE")"
 
     ZFS_RETENTION="$(cfg "zfs|retention" "7 4 6")"
-    BTRFS_KEEP_DAYS="$(cfg_num "btrfs|keep_days" 7)"
+    BTRFS_KEEP_DAYS="$(cfg_num "btrfs|keep_days" 7 36500)"      # 100 years at most: of more days `date` makes no date of 8 digits
     BTRFS_MIN_FREE_GB="$(cfg_num "btrfs|min_free_gb" 150)"
     BTRFS_SNAPSHOT_ALL="$(cfg "btrfs|snapshot_all" no)"
 

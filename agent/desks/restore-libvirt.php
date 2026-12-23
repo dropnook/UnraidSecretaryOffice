@@ -314,7 +314,7 @@ function rsDoLvBuild(array &$j, int $i): array
  * removed from the copy), and every VM definition in qemu/*.xml is fitted to this server as a partner's XML is before
  * `virsh define` (rspXmlForeign(): QEMU command-line additions, shared host folders, network scripts and passed-through
  * devices removed, another emulator Unraid's); one naming a place of this server outside the VM's own folder, or another
- * VM's name, is left out of the image with its autostart link and named. Networks aren't domains: left as they are.
+ * VM's name, or one whose name isn't passed to libvirt (rsVmNameOk()), is left out of the image with its autostart link and named. Networks aren't domains: left as they are.
  * What was fitted and left out, the hooks' count — or a failure (rsFail()).
  *
  * @param list<string> $names the archive's members
@@ -338,13 +338,13 @@ function rsLvForeign(array &$j, string $mnt, array $names): array
         $name = substr(basename($xml), 0, -4);
         $text = (string) @file_get_contents($xml, false, null, 0, 1 << 22);
         $roots = array_map(fn ($m) => "/mnt/$m/$share/$name", $mnts);
-        [$fitted, $changes, $refuse] = rspXmlForeign($text, $name, $roots);
+        [$fitted, $changes, $refuse] = rsVmNameOk($name, true) ? rspXmlForeign($text, $name, $roots) : [$text, [], ['note' => 'start_vm_odd_name', 'params' => []]];
         if ($refuse !== null) {
             if (!@unlink($xml) || is_file($xml)) {
                 return rsFail('lv_failed', ['path' => $xml]);
             }
             @unlink("$mnt/qemu/autostart/" . basename($xml));
-            $out['left'][] = $name;
+            $out['left'][] = mb_scrub($name);
             rsLog($j['id'], "  $name.xml left out of the image ({$refuse['note']}: " . json_encode($refuse['params']) . ')');
             continue;
         }

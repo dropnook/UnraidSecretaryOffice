@@ -469,7 +469,9 @@ function rsFillSteps(array $plan, array $step, array $places, array $owner, arra
         if ($config($n)) {
             $who = ['container' => (string) $n['container'], 'occ' => (string) $n['occ'], 'user' => (string) $n['user']];
             $steps[] = ['do' => 'maintenance_off'] + $who;
-            $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => $who];
+            if (rsnFacts($who) !== null) {                 // the text names a command: only with facts in their shape
+                $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => $who];
+            }
         }
     }
     $plan['steps'] = $steps;
