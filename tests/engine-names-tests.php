@@ -75,9 +75,9 @@ function testEngineNumbers(): void
             explode("\n", usbFilesSh($tmp, "cd $tmp; load_settings; echo \"\$KEEP_LOGS \$MIN_FREE_GB \$BTRFS_KEEP_DAYS \$BTRFS_MIN_FREE_GB \$DRIFT_REMIND_DAYS \$DOCKER_STOP_TIMEOUT\";"
                 . ' [[ $(( KEEP_LOGS + MIN_FREE_GB )) -gt 0 ]]; brake_floor_gb 1000 >/dev/null; echo "${#CFG_ERRORS[@]} errors"')));
         // the setup's line of a partner's rate, as it stands there; it goes on where a run stops
-        $line = preg_match('/^.*rate_mbit.*at most .*$/m', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m) ? trim($m[0]) : 'false';
+        $line = preg_match('/^\s*say .*\(pget "partner\|\$id\|rate_mbit.*$/m', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m) ? trim($m[0]) : 'false';
         $said = usbFilesSh($tmp, "cd $tmp; load_settings; declare -A P=(); for k in \"\${!CFG[@]}\"; do P[\$k]=\"\${CFG[\$k]}\"; done; id=a1b2c3d4; u=(); units=''; say() { printf '%s\\n' \"\$1\"; };"
-            . ' ' . (preg_match('/^pget\(\).*$/m', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $g) ? $g[0] : 'false') . " $line");
+            . ' ' . (preg_match('/^pget\(\).*$/m', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $g) ? $g[0] : 'false') . "\n$line");
         same("engine numbers: the setup says a partner's rate, $how", [true, $how !== 'no number'], [str_contains($said, 'vault (a1b2c3d4, 192.0.2.1:22'), str_contains($said, ', at most ')]);
     }
     same('engine numbers: two retentions of one dataset - the longer of both; one that isn\'t three numbers lets nothing go', ['8 9 2', "$odd 1 1", '- 1', 'abc', 'abc'],
@@ -229,9 +229,8 @@ function testShellSpelling(): void
         'test -v with the name expanded first: single quotes, or [[ -v A[$k] ]]' => '/(?:\btest|(?<!\[)\[)\s(?:!\s)?\s*-v\s+(?:"[A-Za-z_]\w*\[[^"]*(?<!\\\\)\$|[A-Za-z_]\w*\[\$)/',
         'an entry named to a command with the name expanded first: A[$k]=…' => '/\b(?:printf\s+-v|read\s[^;|<]*?|mapfile\s[^;|<]*?|readarray\s[^;|<]*?|wait\s+-p)\s*"[A-Za-z_]\w*\[[^"\]]*(?<!\\\\)\$/',
         'declare "A[$k]=…": A[$k]=…' => '/\b(?:declare|local|typeset|export|readonly)\s(?:-\w+\s+)*"?[A-Za-z_]\w*\[[^\]]*\$/',
-        'let: (( … ))' => '/(?:^|[;{(&|]\s*|\bthen\s+|\bdo\s+)let\s+["\w]/',
-        'a setting calculated with unread: num_of, cfg_num' => '/(?:\(\(|-(?:gt|ge|lt|le|eq|ne)\s)[^#]*?(?<!num_of ")\$\((?:cfg|pget|old|cat)\s/',
-        'jq calculated with unread: num_of' => '/\(\([^#]*?(?<!num_of ")\$\(jq\s/',
+        'let: (( … ))' => '/\blet\s+["\']?[A-Za-z_]\w*(?:\[[^\]]*\])?\s*(?:\+\+|--|[-+*\/%]?=)/',
+        'a number of [[ -gt ]] unread: num_of, cfg_num' => '/(?:-(?:gt|ge|lt|le|eq|ne)\s+"?\$\((?:cfg|pget|old|cat|jq)\s|\$\((?:cfg|pget|old|cat|jq)\s[^()]*\)"?\s+-(?:gt|ge|lt|le|eq|ne)\s)/',
         'a variable named by another one' => '/\$\{![A-Za-z_]\w*[-}:]/',
     ];
     // where such a spelling is right, and why
@@ -246,7 +245,15 @@ function testShellSpelling(): void
         'gather/consolidate_master.sh' => ['${!ev'],     // its own list of settings
     ];
     $look = function (string $l) use ($rules): array {
-        return array_keys(array_filter($rules, fn ($re) => preg_match($re, $l) === 1));
+        $found = array_keys(array_filter($rules, fn ($re) => preg_match($re, $l) === 1));
+        // what stands between (( and its )): a number a command gives goes through num_of
+        for ($at = 0; ($at = strpos($l, '((', $at)) !== false; $at += 2) {
+            for ($i = $at, $deep = 0; $i < strlen($l) && ($deep += $l[$i] === '(' ? 1 : ($l[$i] === ')' ? -1 : 0)) > 0; $i++);
+            if (preg_match('/(?<!num_of ")\$\((?:cfg|pget|old|cat|jq)\s/', substr($l, $at, $i - $at))) {
+                $found[] = 'calculated with unread: num_of, cfg_num';
+            }
+        }
+        return array_values(array_unique($found));
     };
     $hits = [];
     foreach (engineShellLines() as $f => $lines) {
@@ -260,9 +267,10 @@ function testShellSpelling(): void
     }
     same('shell spelling: no name is expanded twice, no number calculated with unread', [], $hits);
     $bad = ['unset "A[$n]"', 'x; unset "A[k]" "B[a|$n|b]"; y', 'unset A[$n]', 'test -v "A[$n]"', '[ -v "A[$n]" ]', 'printf -v "A[$n]" %s x', 'read -r "A[$n]" <f', 'declare "A[$n]=1"', 'local -a "A[$n]=1"',
-        'then let "n++"', '(( $(cfg "a|b") > 0 ))', '[[ 1 -gt $(pget "x") ]]', '(( $(jq -r .n f) > 1 ))', 'x="${!r}"'];
+        'then let "n++"', '(( $(cfg "a|b") > 0 ))', '[[ 1 -gt $(pget "x") ]]', '(( $(jq -r .n f) > 1 ))', 'x=$(( $(cat f) + 1 ))', '[[ "$(jq -r .n f)" -gt 1 ]]', 'x="${!r}"'];
     same('shell spelling: … each of them would be found', [], array_values(array_filter($bad, fn ($l) => !$look($l))));
     $good = ["unset 'A[\$n]'", 'unset "A[\\$n]"', 'unset n "x"', '[[ -v A[$n] ]]', "test -v 'A[\$n]'", '(( A[$n]++ ))', 'A[$n]=1', 'for k in "${!A[@]}"; do', 'read -r a b <<<"${A[$n]}"', 'local x="${A[$n]}"',
-        '(( $(num_of "$(cfg "a|b")") > 0 ))', 'x="$(num_of "$(cat "$f")")"', '# unset', 'outlet "x"'];
+        '(( $(num_of "$(cfg "a|b")") > 0 ))', 'x="$(num_of "$(cat "$f")")"', '# unset', 'outlet "x"', 'warn "let them go"',
+        '(( n > 0 )) || w="$(jq -c . <<<"$w")"', 'x="$( (( n > 0 )) && cat f)"'];
     same('shell spelling: … and none of these', [], array_values(array_filter($good, fn ($l) => $look($l) !== [])));
 }
