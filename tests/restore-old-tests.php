@@ -61,7 +61,7 @@ function testRestoreOldList(): void
         $after = function (string $host) use ($row): array {
             $s = newServerState(['engine' => ['found' => true, 'settings' => true, 'kopia' => false, 'mount_root' => '/m'], 'host' => $host, 'run_time' => 1766480000, 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'last' => null], ['name' => 'media', 'mode' => 'snapshot', 'last' => null]],
                 'shares_back' => [$row('archiv', 'missing'), $row('docs', 'data'), $row('media', 'data')], 'place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/p', 'asleep' => false, 'found' => true, 'from' => 'settings', 'snaps' => 0], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'kopia' => null],
-                'server' => ['set' => ['host' => $host, 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'targets' => [], 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'partner' => true]]]]]);
+                'server' => ['set' => ['host' => $host, 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'targets' => [], 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'partner' => true], ['name' => 'fresh', 'mode' => 'snapshot', 'partner' => false]]]]]);
             $s['offsite']['from'] = 'here';
             return ['old_server' => rsoState(true)] + $s;
         };
@@ -94,8 +94,9 @@ function testRestoreOldList(): void
         @unlink("$tmp/data/old-server.json");
         rsoKeep($world);
         rsoKeep($ended);
+        $living = ['partners' => $world['partners']] + $after('OldBox');         // the ticket still open, the new server has the old one's name
         foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
-            $r = newServerNode($tmp, ['states' => ['before' => $world, 'after' => $after('NewBox'), 'same' => $after('OldBox'), 'ticked' => $ticked]], $lang);
+            $r = newServerNode($tmp, ['states' => ['before' => $world, 'after' => $after('NewBox'), 'same' => $after('OldBox'), 'ticked' => $ticked, 'living' => $living]], $lang);
             if ($r === null) {
                 return;
             }
@@ -114,6 +115,7 @@ function testRestoreOldList(): void
                 && str_contains($m, 'docs/Fotos: was a ZFS dataset of its own') && str_contains($m, 'VM Half: no complete copy') && substr_count($m, 'not empty here') === 1 && strpos($m, 'Still open from') < strpos($m, '1. Unraid'), $m);
             check('old server page: his overview says that something is open; the list is never there twice', str_contains(implode("\n", $r['states']['after']['notices']), '5 points of the old server OldBox are still open') && substr_count($m, 'archiv: no copy outside OldBox') === 1, $m);
             same('old server page: ticked off - no longer open, folded away', [['share:archiv', 'share:domains', 'vm:Half'], true], [$ids('ticked', 'open'), str_contains(implode("\n", $r['states']['ticked']['move']), '> media: no copy outside OldBox')]);
+            same('old server page: a ticket still open and the old name - this server\'s own new share is never said to be missing at the partner', [$all, false], [$ids('living'), str_contains(implode("\n", $r['states']['living']['move']), 'fresh: no copy outside OldBox')]);
             check('old server page: a server that never was a new one has no such list', !str_contains(implode("\n", $r['states']['before']['move']), 'Still open'));
         }
     } finally {
