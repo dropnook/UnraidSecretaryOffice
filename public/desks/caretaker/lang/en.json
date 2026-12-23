@@ -408,6 +408,7 @@
   "partner.aside_letgo": "Let go…",
   "partner.aside_title": "Let go of earlier copies of {name}",
   "partner.aside_text": "The door kept these aside when {name} sent a unit whole again. The copies kept now stay as they are; these are gone for good once let go:",
+  "partner.aside_last": "After a loss at {name}, one of them can be the last good state. Ask there before you remove it.",
   "partner.aside_total": "Together {size}. This can't be undone.",
   "partner.aside_go": "Let go",
   "partner.aside_done": {"one": "{n} earlier copy let go — {size} free again.", "other": "{n} earlier copies let go — {size} free again."},

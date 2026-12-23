@@ -288,3 +288,57 @@ JS);
     same('restore old: nothing whole there yet, only the earlier copy - both said; no time known: the stamp', ['pt.unit_empty', 'pt.old_head {"when":"20261223-0331"}', 'uso-backup-1'], $r['none'] ?? null);
     hardeningRm($tmp);
 }
+
+/** RT12, the door: which names of an earlier copy it takes at all, and that a ticket reaches none of a unit it isn't for */
+function testPartnerOldDoor(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('door old names: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-old-door');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [, $B, $id] = restorePartnerTestPair($tmp);
+    $other = 'b2c3d4e5';
+    $parent = 'vault/' . PARTNER_PARENT;
+    $old = '20261005-0331';
+    $snap = 'uso-backup-20261004-0200';
+    $long = str_repeat('n', 64);
+    $zb = json_decode((string) file_get_contents("$B[bin]/zfs.json"), true);
+    foreach (["$parent/$id/share-appdata.old-$old", "$parent/$id/vm-Debian_VM.old-$old", "$parent/$id/share-$long.old-$old", "$parent/$other", "$parent/$other/share-appdata.old-$old", "$parent/$other/share-theirs.old-$old"] as $ds) {
+        $zb['ds'][$ds] = ['used' => 700];
+        $zb['snaps']["$ds@$snap"] = ['userrefs' => 0, 'used' => 10, 'written' => 10, 'creation' => str_contains($ds, $other) ? 2 : 1];
+    }
+    file_put_contents("$B[bin]/zfs.json", json_encode($zb));
+    $why = function (array $r): string { $l = array_merge($r['out'], $r['err'])[0] ?? []; return ($l['ok'] ?? null) === true ? 'taken' : (string) ($l['why'] ?? $r['raw']); };
+    $pair = fn (string $cmd): string => $why(partnerTestDoor($B, $cmd, '', $id));
+
+    // ---- the shape: nothing but a unit, .old-, a stamp - and never a byte of zfs for what isn't
+    same('door old names: the longest unit name there is, its earlier copy listed and sent back', ['taken', 'taken'], [$pair("list share:$long.old-$old"), $pair("send-back share:$long.old-$old $snap")]);
+    partnerTestCalls($B['bin']);
+    foreach (["share:appdata.old-$old/.." => 'malformed', "share:appdata.old-$old/../vm-Debian_VM" => 'malformed', "share:../$other/share-appdata.old-$old" => 'malformed', "share:appdata.old-$old\n" => 'malformed',
+              "share:appdata.old-$old " => 'malformed', "share:appdata.old-$old@$snap" => 'malformed', "share:n$long.old-$old" => 'bad_unit', 'share:' . str_repeat('n', 300) . ".old-$old" => 'malformed',
+              "place.old-$old-0" => 'bad_unit', "place.old-$old-1000" => 'bad_unit', "place.old-$old.old-$old" => 'bad_unit', "place.old-$old.." => 'bad_unit', "place.old-" => 'bad_unit', ".old-$old" => 'bad_unit', "share:.old-$old" => 'bad_unit', "share:..old-$old" => 'bad_unit'] as $u => $want) {
+        same('door old names: refused - ' . json_encode(substr($u, 0, 60)), [$want, $want], [$pair("list $u"), $pair("send-back $u $snap")]);
+    }
+    same('door old names: … and zfs was never asked for any of them', [], array_values(array_filter(partnerTestCalls($B['bin']), fn ($c) => in_array($c[0], ['zfs', 'zpool'], true))));
+    same('door old names: the newline refused at the end of the whole request too', 'malformed', $pair("send-back share:appdata.old-$old $snap\n"));
+
+    // ---- a ticket for one unit: that one's earlier copies, never another's, never another pair's
+    $t = 'f1e2d3c4';
+    $ticket = var_export([['id' => $t, 'of' => $id, 'name' => 'newbox', 'address' => '192.168.77.9', 'from' => '192.168.77.9', 'key' => partnerFingerprint(partnerTestKey()),
+        'created' => time() + 3600 - PARTNER_TICKET_DAYS * 86400, 'expires' => time() + 3600, 'units' => ['share:appdata']]], true);
+    $rec = fn (array $units): mixed => partnerTestAs($B, 'partnerWritePrivate(partnerDir() . "/received/' . $id . '.json", ["pair" => "' . $id . '", "units" => ' . var_export(array_fill_keys($units, ['snap' => $snap, 'time' => 1, 'snaps' => 1]), true) . ']); return true;');
+    partnerTestAs($B, 'partnerTicketsWrite(' . $ticket . '); return true;');
+    $rec(['share:appdata']);
+    $tick = fn (string $cmd): array => partnerTestDoor($B, $cmd, '', "ticket-$t");
+    same('door old names: a ticket - the earlier copy of its unit read and sent back', ['taken', 'taken'], [$why($tick("list share:appdata.old-$old")), $why($tick("send-back share:appdata.old-$old $snap"))]);
+    same('door old names: … its bare `list` names that one alone', [['share:appdata', $old]], array_map(fn ($a) => [$a['unit'], $a['stamp']], $tick('list')['out'][0]['aside'] ?? []));
+    same('door old names: … another unit\'s, the backup place\'s, a name built on its own unit\'s copy, another pair\'s: never',
+        ['unit_not_agreed', 'unit_not_agreed', 'unit_not_agreed', 'unit_not_agreed', 'unit_not_agreed', 'malformed'],
+        [$why($tick("list vm:Debian_VM.old-$old")), $why($tick("send-back vm:Debian_VM.old-$old $snap")), $why($tick("list place.old-$old")), $why($tick("list share:appdata.old-$old.old-$old")),
+         $why($tick("send-back share:theirs.old-$old $snap")), $why($tick("list share:../$other/share-appdata.old-$old"))]);
+    same('door old names: … and what it reads under a name two pairs have is its own pair\'s', [1], array_column($tick("list share:appdata.old-$old")['out'][0]['snaps'] ?? [], 'creation'));
+    same('door old names: … nothing written with it', 'ticket_verb', $why($tick("recv share:appdata.old-$old uso-backup-20261009-0200")));
+    hardeningRm($tmp);
+}

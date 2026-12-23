@@ -408,6 +408,7 @@
   "partner.aside_letgo": "Supprimer…",
   "partner.aside_title": "Supprimer des copies précédentes de {name}",
   "partner.aside_text": "La porte les a mises de côté quand {name} a renvoyé une unité entière. Les copies gardées maintenant restent telles quelles ; celles-ci, une fois supprimées, disparaissent pour de bon :",
+  "partner.aside_last": "Après une perte chez {name}, l'une d'elles peut être le dernier bon état. Demande là-bas avant de la supprimer.",
   "partner.aside_total": "En tout {size}. Impossible de revenir en arrière.",
   "partner.aside_go": "Supprimer",
   "partner.aside_done": {"one": "{n} copie précédente supprimée — {size} libres à nouveau.", "other": "{n} copies précédentes supprimées — {size} libres à nouveau."},

@@ -408,6 +408,7 @@
   "partner.aside_letgo": "Entfernen…",
   "partner.aside_title": "Frühere Kopien von {name} entfernen",
   "partner.aside_text": "Diese hat die Tür beiseitegelegt, als {name} eine Einheit noch einmal ganz geschickt hat. Die jetzt aufbewahrten Kopien bleiben, wie sie sind; diese hier sind danach endgültig weg:",
+  "partner.aside_last": "Nach einem Verlust bei {name} kann eine davon der letzte gute Stand sein. Frag dort nach, bevor du sie entfernst.",
   "partner.aside_total": "Zusammen {size}. Das lässt sich nicht rückgängig machen.",
   "partner.aside_go": "Entfernen",
   "partner.aside_done": {"one": "{n} frühere Kopie entfernt — {size} wieder frei.", "other": "{n} frühere Kopien entfernt — {size} wieder frei."},

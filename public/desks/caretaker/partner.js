@@ -668,6 +668,7 @@ async function asideDialog(card) {
   const ul = el('ul', 'ct-paside');
   j.list.forEach((a) => ul.appendChild(el('li', '', T('partner.aside_item', { unit: unitText(a.unit), when: a.time ? fmt.date(a.time) : a.stamp, size: fmt.size(a.bytes) }))));
   box.appendChild(ul);
+  box.appendChild(el('p', 'callout', T('partner.aside_last', { name: j.name })));      // the door can't know: only the sender does (2.0.2)
   box.appendChild(el('p', 'callout warn', T('partner.aside_total', { size: fmt.size(j.bytes) })));
   Office.dialog({
     title: T('partner.aside_title', { name: j.name }),

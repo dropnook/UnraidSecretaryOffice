@@ -408,6 +408,7 @@
   "partner.aside_letgo": "Elimina…",
   "partner.aside_title": "Elimina le copie precedenti di {name}",
   "partner.aside_text": "La porta le ha messe da parte quando {name} ha mandato di nuovo un'unità intera. Le copie conservate ora restano come sono; queste, una volta eliminate, spariscono per sempre:",
+  "partner.aside_last": "Dopo una perdita presso {name}, una di queste può essere l'ultimo stato buono. Chiedi lì prima di eliminarla.",
   "partner.aside_total": "In tutto {size}. Non si può annullare.",
   "partner.aside_go": "Elimina",
   "partner.aside_done": {"one": "{n} copia precedente eliminata — {size} di nuovo liberi.", "other": "{n} copie precedenti eliminate — {size} di nuovo liberi."},

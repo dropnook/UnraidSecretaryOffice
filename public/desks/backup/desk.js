@@ -914,7 +914,7 @@ function notices() {
       render();
     });
     known.disabled = !canAct();
-    callout([T('notice.partner_left', { n: g.list.length, partner: g.name, list: namesSome(g.list) }), own.length ? T('notice.partner_left_owned', { n: own.length, list: namesSome(own) }) : ''].filter(Boolean).join(' '), true, go, known);
+    callout([T('notice.partner_left', { n: g.list.length, partner: g.name, list: namesSome(g.list) }), own.length ? T('notice.partner_left_owned', { n: own.length, list: namesSome(own) }) : ''].filter(Boolean).join(' '), false, go, known);       // amber: a known limit, nothing broke
   });
   if (waitingCount() && state.settings_found) {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });

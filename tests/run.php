@@ -17439,6 +17439,17 @@ SH);
     same('setup plan 2.76 (review H1): c1\'s own dataset, c1 not for the partner - said once with its owner (setup.msg.partner_child_left_owner, ×5 with _app)',
         [[['name' => 'appdata', 'folder' => 'c1', 'dataset' => 'maple/appdata/c1', 'partner' => 'vault', 'owner' => 'c1']], true],
         [array_column($owned, 'params'), isset($en['setup.msg.partner_child_left_owner'], $en['setup.msg.partner_child_left_app'])], $out);
+    // 2.99.10: a dataset inside a VM's own one - said for the VM, not for the share around it
+    @mkdir("$pool/domains/vm1/data", 0700, true);
+    file_put_contents("$fake/mounts", $mounts1 . "maple/domains/vm1/data $pool/domains/vm1/data zfs rw 0 0\n");
+    file_put_contents("$fake/zfs.txt", $zfs1 . $z('maple/domains/vm1/data', "$pool/domains/vm1/data", 20));
+    $out = $setup('--plan');
+    $msgs = array_values(array_filter((json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true) ?: [])['messages'] ?? [], fn ($m) => str_starts_with($m['code'] ?? '', 'partner_child_left')));
+    same('setup plan 2.99.10: a dataset inside a VM\'s own one - one hint, the VM\'s (setup.msg.partner_child_left_vm)',
+        [[['partner_child_left_vm', ['name' => 'vm1', 'folder' => 'vm1/data', 'dataset' => 'maple/domains/vm1/data', 'partner' => 'vault']]], true],
+        [array_map(fn ($m) => [$m['code'], $m['params'] ?? null], $msgs), isset($en['setup.msg.partner_child_left_vm'])], $out);
+    file_put_contents("$fake/mounts", $mounts1 . "maple/appdata/c1 $pool/appdata/c1 zfs rw 0 0\nmaple/appdata/drop $pool/appdata/drop zfs rw 0 0\n");
+    file_put_contents("$fake/zfs.txt", $zfs1 . $z('maple/appdata/c1', "$pool/appdata/c1", 40) . $z('maple/appdata/drop', "$pool/appdata/drop", 30));
     // 2.75 (INV-TRUTH, a phantom Apply change): c1's folder a dataset of its own, appdata going to the partner, c1 itself only
     // local - the page keeps app|c1|folder (truth review T04, office 1.71.3); up to 2.74 the setup wrote no [app] section
     // without kopia or a partner, so the folder never landed and the Apply list showed it after every Apply

@@ -408,6 +408,7 @@
   "partner.aside_letgo": "Quitar…",
   "partner.aside_title": "Quitar copias anteriores de {name}",
   "partner.aside_text": "La puerta las apartó cuando {name} volvió a enviar una unidad entera. Las copias guardadas ahora se quedan como están; estas, una vez quitadas, desaparecen para siempre:",
+  "partner.aside_last": "Tras una pérdida en {name}, una de ellas puede ser el último estado bueno. Pregunta allí antes de quitarla.",
   "partner.aside_total": "En total {size}. No se puede deshacer.",
   "partner.aside_go": "Quitar",
   "partner.aside_done": {"one": "{n} copia anterior quitada — {size} libres de nuevo.", "other": "{n} copias anteriores quitadas — {size} libres de nuevo."},
