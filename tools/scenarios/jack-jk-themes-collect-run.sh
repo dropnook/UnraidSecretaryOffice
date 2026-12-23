@@ -359,15 +359,15 @@ if sz_ours b && x=$(( $(sz_x) - 1 )) && mv_settings_save "$(sz_rules "$x" '[]' '
     sz_look sz-joint b "$x" "$p0" "$n0"
 else cell sz-joint 0 "our files or her settings not there: $(ask_last '.error')"; fi
 # the field names his themes too: counted once, as his
-lv() { ask moverelli.refresh '{}' 120 >/dev/null; jq -c '.levels.cache | {size, used, nm, others, jack, kept, kept_wait}' "$D/moverelli.json" 2>/dev/null; }
+lv() { ask moverelli.refresh '{}' 120 >/dev/null; jq -c '.levels.cache | {size, used, nm, others, jack, kept, kept_unknown}' "$D/moverelli.json" 2>/dev/null; }
 x=$(sz_x)
 head -c 1M /dev/urandom >"/mnt/cache/$S/$C/ours.mp3" && chown nobody:users "/mnt/cache/$S/$C/ours.mp3"; sync; sleep 6
 mv_settings_save "$(sz_rules "$x" '[]' '[]')" || ok=0
 la=$(lv)
 mv_settings_save "$(sz_rules "$x" '["mp3"]' '["theme.mp3"]')" || ok=0
 lv >/dev/null
-lb=null; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; lb=$(lv); [[ $(jq -r '.kept_wait' <<<"$lb") == false ]] && break; done
-jq -en --argjson a "$la" --argjson b "$lb" '$a.jack > 0 and $a.jack == $b.jack and $b.kept_wait == false and $b.kept > 900000 and $b.kept < 1200000
+lb=null; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; lb=$(lv); [[ $(jq -r '.kept_unknown' <<<"$lb") == false ]] && break; done
+jq -en --argjson a "$la" --argjson b "$lb" '$a.jack > 0 and $a.jack == $b.jack and $b.kept_unknown == false and $b.kept > 900000 and $b.kept < 1200000
     and (($a.others - $b.others) - $b.kept | fabs) < 300000 and (($b.nm + $b.others + $b.jack) - $b.used | fabs) < 2' >/dev/null \
     && cell sz-keep-counts 1 "without the field $la; with mp3 and theme.mp3 in it $lb" || cell sz-keep-counts 0 "without the field $la; with it $lb"
 mv_x_back || ok=0
