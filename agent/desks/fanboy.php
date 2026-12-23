@@ -439,6 +439,7 @@ function fanboyReportText(array $scan, array $ipmiFans = []): string
 // ===================================================================== part 2: the service around the control
 
 const FANBOY_TICK_EVERY = 5.0;          // the agent's look at the holders and the control, seconds
+const FANBOY_TELL_AGAIN = 60.0;         // a notification Unraid didn't take: tried again after this long
 const FANBOY_CRASH_PAUSE = 30.0;        // a control that died: started again after this long …
 const FANBOY_CRASH_WINDOW = 1800.0;     // … unless it died FANBOY_CRASH_MAX times within this: then the BIOS keeps them
 const FANBOY_CRASH_MAX = 3;
@@ -532,6 +533,7 @@ function fanboyTick(?float $now = null): void
     fanboyEnsureControl($now);
     fanboyIdleTick($now);           // round 6: the fans he doesn't steer, watched (notify only)
     fanboyStopAllTick();            // round 9 (H4): «Alles stoppen» — the safety fulls back once nothing else runs
+    fanboyTellAgain($now);          // 2.0.3: what Unraid's notifications didn't take, the control's too
 }
 
 /**
@@ -786,6 +788,62 @@ function fanboyRestarts(?float $now = null): array
     return ['deaths' => $deaths, 'max' => FANBOY_CRASH_MAX, 'window' => (int) FANBOY_CRASH_WINDOW, 'given_up' => $deaths >= FANBOY_CRASH_MAX];
 }
 
+/** One notification of his handed to Unraid now — true when it went (or the notification centre took it) */
+function fanboyTellSend(string $key, array $params, string $level): bool
+{
+    $lang = officeNotifyLang();
+    return officeNotify(officeNotifyText('fanboy', "notify.{$key}_subject", $params, $lang), officeNotifyText('fanboy', "notify.$key", $params, $lang),
+        $level, '', officeNotifyLink('#/fanboy'), 'fanboy', $key);
+}
+
+/** What Unraid didn't take, one small file per notification in RAM (the control writes it, the agent or the night shift sends it) */
+function fanboyTellFile(string $once): string
+{
+    return fanboyRunDir() . '/again/' . substr(hash('sha256', $once), 0, 16) . '.json';
+}
+
+/** A notification that didn't get through ($tries so far): kept for fanboyTellAgain() */
+function fanboyTellLater(string $once, string $key, array $params, string $level, int $tries = 1, ?float $now = null): void
+{
+    @mkdir(dirname(fanboyTellFile($once)), 0700, true);
+    writeAtomic(fanboyRunDir() . '/again/' . basename(fanboyTellFile($once)), jsonEncode(['v' => 1, 'once' => $once, 'key' => $key, 'params' => $params, 'level' => $level,
+        'tries' => $tries, 'at' => ($now ?? fanboyMono())]), 0600, 0, 0);
+}
+
+/**
+ * The agent's tick and the night shift's: the notifications Unraid didn't take, tried again FANBOY_TELL_AGAIN s after the
+ * last time, OFFICE_NOTIFY_TRIES times in all; one per tick (a script that hangs costs 30 s). Over meanwhile: its file is
+ * gone (fanboyUntell(), fanboyUntellOnce()).
+ */
+function fanboyTellAgain(?float $now = null): void
+{
+    $now ??= fanboyMono();
+    foreach (glob(fanboyRunDir() . '/again/*.json') ?: [] as $file) {
+        $m = readJson($file);
+        if (!is_string($m['once'] ?? null) || !is_string($m['key'] ?? null) || !is_array($m['params'] ?? null) || !is_string($m['level'] ?? null)) {
+            @unlink($file);
+            continue;
+        }
+        $at = (float) ($m['at'] ?? 0);
+        if ($now >= $at && $now - $at < FANBOY_TELL_AGAIN) {
+            continue;
+        }
+        $tries = (int) ($m['tries'] ?? 1) + 1;
+        $sent = fanboyTellSend($m['key'], $m['params'], $m['level']);
+        if (!$sent && $tries < OFFICE_NOTIFY_TRIES) {
+            if (is_file($file)) {
+                fanboyTellLater($m['once'], $m['key'], $m['params'], $m['level'], $tries, $now);
+            }
+        } else {
+            @unlink($file);
+            if (!$sent) {
+                logLine("Fanboy: Unraid didn't take the notification «{$m['key']}», $tries times — given up");
+            }
+        }
+        return;
+    }
+}
+
 /** One notification from the agent's side, once until fanboyUntellOnce() — the marks in RAM (a restart in place keeps them) */
 function fanboyTellOnce(string $once, string $key, array $params, string $level): void
 {
@@ -796,13 +854,14 @@ function fanboyTellOnce(string $once, string $key, array $params, string $level)
     $told[$once] = time();
     @mkdir(fanboyRunDir(), 0700, true);
     writeAtomic(fanboyRunDir() . '/told.json', jsonEncode($told), 0600, 0, 0);
-    $lang = officeNotifyLang();
-    officeNotify(officeNotifyText('fanboy', "notify.{$key}_subject", $params, $lang), officeNotifyText('fanboy', "notify.$key", $params, $lang),
-        $level, '', officeNotifyLink('#/fanboy'), 'fanboy', $key);
+    if (!fanboyTellSend($key, $params, $level)) {
+        fanboyTellLater($once, $key, $params, $level);
+    }
 }
 
 function fanboyUntellOnce(string $once): void
 {
+    @unlink(fanboyTellFile($once));
     $told = readJson(fanboyRunDir() . '/told.json') ?? [];
     if (isset($told[$once])) {
         unset($told[$once]);

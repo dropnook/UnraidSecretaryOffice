@@ -232,7 +232,7 @@ function caretakerTick(): void
     } catch (Throwable $e) {
         logLine('Caretaker: automatic update: ' . $e->getMessage());
     }
-    if ($now - (int) ($GLOBALS['started'] ?? 0) >= CARETAKER_TOUR_AFTER && $now - (int) ($GLOBALS['ctLastScan'] ?? 0) >= CARETAKER_TOUR_EVERY) {
+    if ($now - clockPast((int) ($GLOBALS['started'] ?? 0), $now) >= CARETAKER_TOUR_AFTER && $now - clockPast((int) ($GLOBALS['ctLastScan'] ?? 0), $now) >= CARETAKER_TOUR_EVERY) {
         $GLOBALS['ctLastScan'] = $now;          // a tour that fails isn't tried again every minute
         caretakerScan();
     }
@@ -333,7 +333,7 @@ function caretakerLetGoRetry(int $now, ?callable $start = null, ?string $staff =
 function caretakerWatchCron(int $now, array $h = []): bool
 {
     $plg = $h['plg'] ?? '/var/log/plugins/' . OFFICE_PLUGIN . '.plg';
-    if ($now - (int) ($GLOBALS['ctCronApplied'] ?? 0) < CARETAKER_CRON_RETRY || !is_link($plg) && !is_file($plg)) {
+    if ($now - clockPast((int) ($GLOBALS['ctCronApplied'] ?? 0), $now) < CARETAKER_CRON_RETRY || !is_link($plg) && !is_file($plg)) {
         return false;
     }
     $have = (string) @file_get_contents($h['crontab'] ?? '/etc/cron.d/root');
@@ -410,6 +410,7 @@ function caretakerRed(array $checks): array
 /**
  * One step: what was being followed (key => since, told, desk, id, params)
  * and what is red now → what to follow from now on, and what to tell now.
+ * «Red since» a time in the future (the clock was ahead then): it has waited long enough.
  *
  * @return array{0: array<string, array>, 1: list<array>}
  */
@@ -419,8 +420,11 @@ function caretakerNotifyStep(array $tracked, array $red, int $now, bool $on, int
     $tell = [];
     foreach ($red as $key => $f) {
         $old = is_array($tracked[$key] ?? null) ? $tracked[$key] : [];
-        $t = ['since' => (int) ($old['since'] ?? $now), 'told' => isset($old['told']) ? (int) $old['told'] : null] + $f;
-        if ($t['told'] === null && $now - $t['since'] >= $settle) {
+        $since = (int) ($old['since'] ?? $now);
+        $ahead = clockPast($since, $now) === 0;
+        $t = ['since' => $ahead ? $now : $since, 'told' => isset($old['told']) ? (int) $old['told'] : null] + $f
+           + (is_int($old['tries'] ?? null) ? ['tries' => $old['tries']] : []);
+        if ($t['told'] === null && ($ahead || $now - $t['since'] >= $settle)) {
             $t['told'] = $now;
             if ($on) {
                 $tell[] = $t;
@@ -432,7 +436,8 @@ function caretakerNotifyStep(array $tracked, array $red, int $now, bool $on, int
 }
 
 /**
- * After every tour: follows the red findings and tells Unraid what is new.
+ * After every tour: follows the red findings and tells Unraid what is new. Not taken by Unraid (its script failed or hung):
+ * not told — the next tour tries again, OFFICE_NOTIFY_TRIES times in all (`tries`).
  * $file, $now and $lang are there for the tests.
  */
 function caretakerNotifyEvaluate(array $checks, ?string $file = null, ?int $now = null, ?string $lang = null): array
@@ -446,6 +451,16 @@ function caretakerNotifyEvaluate(array $checks, ?string $file = null, ?int $now 
     [$data['red'], $tell] = caretakerNotifyStep((array) $data['red'], caretakerRed($checks), $now, true);
     if ($tell) {
         $sent = caretakerNotifySend($tell, $lang ?? officeNotifyLang());
+        foreach ($data['red'] as $key => $t) {
+            if ($t['told'] !== $now || isset($old['red'][$key]['told'])) {
+                continue;                                     // not among those of this tour
+            }
+            $tries = (int) ($t['tries'] ?? 0) + 1;
+            unset($data['red'][$key]['tries']);
+            if (!$sent && $tries < OFFICE_NOTIFY_TRIES) {
+                $data['red'][$key] = ['told' => null, 'tries' => $tries] + $data['red'][$key];
+            }
+        }
         $data['last'] = ['time' => $now, 'sent' => $sent,
                          'items' => array_map(fn ($t) => ['desk' => $t['desk'], 'id' => $t['id'], 'params' => $t['params']], $tell)];
         if ($real) {
@@ -789,6 +804,9 @@ function caretakerAckStep(array $checks, array $acks, int $now): array
         }
     }
     foreach ($acks as $sig => $a) {
+        if (clockPast($a['seen'], $now) === 0) {
+            $acks[$sig]['seen'] = $a['seen'] = $now;          // noted while the clock was ahead: its days count from now
+        }
         if (isset($present[$sig])) {
             if ($now - $a['seen'] >= CARETAKER_ACK_SEEN) {
                 $acks[$sig]['seen'] = $now;
@@ -1299,7 +1317,7 @@ function caretakerPartnerTick(int $now): void
 {
     // restore tickets that ended: their lines out of authorized_keys (and a new server's ticket pairs gone) — at the
     // agent's start and once a day; nothing there: a stat or two
-    if ($now - (int) ($GLOBALS['ctTicketTidy'] ?? 0) >= PARTNER_TICKET_TIDY) {
+    if ($now - clockPast((int) ($GLOBALS['ctTicketTidy'] ?? 0), $now) >= PARTNER_TICKET_TIDY) {
         $GLOBALS['ctTicketTidy'] = $now;
         try {
             if (partnerTicketsTidy($now) > 0) {
@@ -1312,11 +1330,11 @@ function caretakerPartnerTick(int $now): void
     // 2.0.2 (M11): a backup that sent to a partner ended since the last look: asked now - what it holds, and how full it is,
     // has changed (the card and Mr. Backupsy's row showed the numbers from before it for up to a quarter of an hour)
     $wait = caretakerPartnersSent() ? 60 : PARTNER_PING_EVERY;
-    if ($now - (int) ($GLOBALS['ctPartnerLaunch'] ?? 0) < $wait) {
+    if ($now - clockPast((int) ($GLOBALS['ctPartnerLaunch'] ?? 0), $now) < $wait) {
         return;
     }
     clearstatcache();
-    if (!is_file(partnerDir() . '/pairs.json') || ($wait === PARTNER_PING_EVERY && $now - (int) @filemtime(partnerDir() . '/state.json') < PARTNER_PING_EVERY)) {
+    if (!is_file(partnerDir() . '/pairs.json') || ($wait === PARTNER_PING_EVERY && $now - clockPast((int) @filemtime(partnerDir() . '/state.json'), $now) < PARTNER_PING_EVERY)) {
         return;
     }
     $GLOBALS['ctPartnerLaunch'] = $now;
@@ -1337,7 +1355,7 @@ function caretakerPartnerTick(int $now): void
  */
 function caretakerReportTick(int $now): void
 {
-    if ($now - (int) ($GLOBALS['ctReportLook'] ?? 0) < REPORT_WATCH_TICK) {
+    if ($now - clockPast((int) ($GLOBALS['ctReportLook'] ?? 0), $now) < REPORT_WATCH_TICK) {
         return;
     }
     $GLOBALS['ctReportLook'] = $now;

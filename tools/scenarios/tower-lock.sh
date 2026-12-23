@@ -1,4 +1,5 @@
-# Sourced by prerelease.sh and nightly.sh (on the Mac): who holds Tower for a whole run of scenarios.
+# Sourced by run.sh, prerelease.sh and nightly.sh (on the Mac): who holds Tower for a whole run of scenarios.
+# `bash tower-lock.sh --self-test`: without a server (tower-lock-selftest.sh).
 #
 #   tower_take <what> <alias> <wait s>   the Mac's lock (a folder, its owner's pid inside) and then Tower free of any
 #                                        other run (no run-local.sh there, three looks 5 s apart) - waits at most <wait s>;
@@ -6,12 +7,23 @@
 #   tower_drop                           the lock let go (only by its owner - the caller's EXIT trap calls it)
 #
 # Tower's own lock (flock /tmp/uso-scenarios.lock) is held scenario by scenario only, so two runs would interleave and one's
-# base reset would land in the other's run; workers' run.sh calls take no Mac lock - the look for run-local.sh catches them.
+# base reset would land in the other's run. run.sh takes the Mac's lock itself (2026-12-23: two workers' --dev-sync wrote over
+# each other's code, five times in an hour), before anything goes to the server; called by a holder (prerelease.sh, nightly.sh:
+# the lock's pid is one of its parents) it goes on under that one's lock and leaves it there.
 TOWER_LOCK=${USO_TOWER_LOCK:-$HOME/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/.tower.lock}
 TOWER_WHY=''
 
 _tl_owner() { cat "$TOWER_LOCK/owner" 2>/dev/null; }
 _tl_pid() { _tl_owner | sed -n 's/^pid=//p' | head -1; }
+
+_tl_ours() {        # <pid>: this process or one of its parents
+    local p=$$
+    while [[ $p =~ ^[0-9]+$ ]] && ((p > 1)); do
+        [[ $p == "$1" ]] && return 0
+        p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+}
 
 _tl_mac() {         # the Mac's lock: taken (0) or held by a live process (1)
     local pid
@@ -21,7 +33,8 @@ _tl_mac() {         # the Mac's lock: taken (0) or held by a live process (1)
         return 0
     fi
     pid=$(_tl_pid)
-    [[ $pid == "$$" ]] && return 0
+    [[ -n $pid ]] && _tl_ours "$pid" && return 0
+    if [[ -z $pid ]]; then sleep 3; pid=$(_tl_pid); fi          # just being taken: its folder first, then its owner's note
     # a lock whose owner is gone (killed, the Mac rebooted): taken over
     if [[ -z $pid ]] || ! kill -0 "$pid" 2>/dev/null; then
         rm -rf "$TOWER_LOCK"
@@ -73,3 +86,6 @@ tower_drop() { [[ $(_tl_pid) == "$$" ]] && rm -rf "$TOWER_LOCK"; return 0; }
 host_lock() { if [[ $1 == uso-test ]]; then echo "$TOWER_LOCK"; else echo "$(dirname "$TOWER_LOCK")/.${1#uso-}.lock"; fi; }
 lock_take() { local TOWER_LOCK=$1; shift; tower_take "$@"; }
 lock_drop() { local TOWER_LOCK=$1; tower_drop; }
+
+[[ ${BASH_SOURCE[0]} == "$0" && ${1:-} == --self-test ]] && exec bash "$(dirname "$0")/tower-lock-selftest.sh"
+:

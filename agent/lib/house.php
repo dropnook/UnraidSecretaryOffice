@@ -544,8 +544,8 @@ function houseGuiUrl(): ?string
 /**
  * A remembered time (wall clock) that may hold something back — «ran at», «red since»: 0 when it lies in the future by more
  * than $slack s. The clock was ahead then (a start before NTP set it) and has been set right; taken at its word, the thing
- * would rest until the clock gets there again (2.0.3: a snapshot plan for years, without a word). $slack: a small step is
- * no reason to do a thing twice, it heals by itself.
+ * would rest until the clock gets there again (2.0.3). $slack: a small step is no reason to do a thing twice, it heals by
+ * itself. Ms. Snapshotini's plans have a rule of their own, by their schedule: snapPlanRan().
  */
 function clockPast(int $t, int $now, int $slack = 600): int
 {
@@ -909,8 +909,13 @@ function officeNotify(string $subject, string $description, string $level = 'nor
     $ok = true;
     if ($fate === 'sent') {
         $ok = $call($args);
+        // failed or hung — and Unraid has it all the same (its script writes the file first): told, or the next try tells it twice
+        if (!$ok && officeNotifyToldLately($args[4], officeNotifyDir(), time()) !== null) {
+            $ok = true;
+        }
         $fate = $ok ? 'sent' : 'failed';
-        if ($g) {
+        // only what went counts as «the same, sent already»: a failed one noted as sent would swallow its own second try (2.0.3)
+        if ($g && $ok) {
             officeNotifyGuardLine($g['home'], 'sent', $desk, $level, $g['key']);
         }
     }

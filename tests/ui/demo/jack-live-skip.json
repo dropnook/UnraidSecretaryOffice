@@ -703,7 +703,36 @@
     "device": "Wohnzimmer",
     "result": "skipped",
     "why": "budget",
+    "first": 1791640700,
+    "times": 3,
     "play": "3f2a9c41d0b7e655"
+   },
+   {
+    "time": 1791899700,
+    "server": "FamilienServer",
+    "type": "emby",
+    "user": "Papa",
+    "title": "Skiurlaub in den Bergen",
+    "rel": "Familienfilme/Skiurlaub in den Bergen (2020)/Skiurlaub in den Bergen.mkv",
+    "method": "direct",
+    "client": "Emby Web",
+    "device": "Küche",
+    "result": "skipped",
+    "why": "tried",
+    "play": "8c1d2e90b7a64f13"
+   },
+   {
+    "time": 1791899600,
+    "server": "Plex",
+    "type": "plex",
+    "user": "Mama",
+    "title": "Hochzeit im Garten",
+    "method": "transcode",
+    "client": "Plex Web",
+    "device": "Tablet",
+    "result": "skipped",
+    "why": "no_path",
+    "play": "51f0aa27cd3be984"
    },
    {
     "time": 1791899400,

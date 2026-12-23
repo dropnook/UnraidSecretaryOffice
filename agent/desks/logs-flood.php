@@ -109,7 +109,7 @@ function &logsFloodMem(): array
             'samples' => array_values(array_filter(is_array($f['samples'] ?? null) ? $f['samples'] : [],
                 fn ($s): bool => is_array($s) && is_int($s['t'] ?? null) && is_array($s['sizes'] ?? null))),
             'case' => is_array($f['case'] ?? null) ? $f['case'] : null, 'catch' => is_array($f['catch'] ?? null) ? $f['catch'] : null,
-            'told' => is_int($f['told'] ?? null) ? $f['told'] : null, 'look' => is_array($f['look'] ?? null) ? $f['look'] : null];
+            'told' => is_int($f['told'] ?? null) ? $f['told'] : null, 'tries' => is_int($f['tries'] ?? null) ? $f['tries'] : 0, 'look' => is_array($f['look'] ?? null) ? $f['look'] : null];
     }
     return $GLOBALS['logsFlood'];
 }
@@ -144,6 +144,7 @@ function logsFloodLook(array $v, int $now): array
         $m['samples'] = [];
         $m['case'] = $m['look'] = null;
         $m['told'] = null;
+        $m['tries'] = 0;
         logsFloodSave();
         return $m;
     }
@@ -161,6 +162,7 @@ function logsFloodLook(array $v, int $now): array
         }
         $m['case'] = null;
         $m['told'] = null;                  // resolved: the next time it fills, she tells again
+        $m['tries'] = 0;
         logsFloodSave();
         return $m;
     }
@@ -222,7 +224,7 @@ function logsFloodSave(): void
     @mkdir(dirname($file), 0700, true);
     try {
         writeAtomic($file, jsonEncode(['v' => 1, 'look' => $m['look'], 'case' => $m['case'], 'catch' => $m['catch'], 'told' => $m['told'],
-                                       'samples' => $m['samples']]), 0600, 0, 0);
+                                       'tries' => $m['tries'], 'samples' => $m['samples']]), 0600, 0, 0);
     } catch (Throwable $e) {
         logLine('Ms. Protocolli: her /var/log watch could not be kept — ' . $e->getMessage());
     }
@@ -687,7 +689,7 @@ function logsFloodPoller(?array $case, ?array $catch): ?string
     return (is_array($who) ? ($who['poller'] ?? null) : null) ?? ($case['local']['poller'] ?? null);
 }
 
-/** At 90 %: one notification (warning) — which file, with what, who is behind it, what helps; again only after it was below 80 % */
+/** At 90 %: one notification (warning) — which file, with what, who is behind it, what helps; again only after it was below 80 %. Unraid didn't take it: again at the next look, OFFICE_NOTIFY_TRIES times in all */
 function logsFloodTell(array $v, int $now): void
 {
     $m = &logsFloodMem();
@@ -714,7 +716,10 @@ function logsFloodTell(array $v, int $now): void
     $parts[] = $tx('notify.flood_see');
     $sent = officeNotify($tx('notify.flood_subject', ['pct' => $v['pct']]), implode(' ', $parts), 'warning', '',
         officeNotifyLink('#/logs/varlog'), 'logs', 'varlog_full');
-    $m['told'] = $now;                      // once: also when Unraid's notify wasn't there (nothing to send through)
+    $m['tries']++;
+    if ($sent || $m['tries'] >= OFFICE_NOTIFY_TRIES) {
+        $m['told'] = $now;
+    }
     if ($sent) {
         logLine("Ms. Protocolli: told Unraid's notifications — /var/log is {$v['pct']} % full");
     }

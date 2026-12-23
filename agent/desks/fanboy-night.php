@@ -34,6 +34,7 @@ function fanboyNight(?float $now = null): bool
         fanboyWatch();
         fanboyBackCheck();
         fanboyEnsureControl($now);
+        fanboyTellAgain($now);
         $GLOBALS['fanboyNightWanted'] = fanboyNightWanted();
     }
     return ($GLOBALS['fanboyNightWanted'] ?? false) === true;

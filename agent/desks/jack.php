@@ -188,7 +188,8 @@ desk('jack', [
             }
             return $swept;
         },
-        'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_ASK,
+        'files' => fn (): array => [JACK_GDB_FLASH, RUN_DIR . '/' . JACK_LIVE_SEEN, RUN_DIR . '/' . JACK_LIVE_TRIED, RUN_DIR . '/' . JACK_LIVE_TRIED_LOCK,
+                                    RUN_DIR . '/' . JACK_LIVE_SAID, RUN_DIR . '/' . JACK_LIVE_ASK,
                                     RUN_DIR . '/' . JACK_LIVE_RUN, RUN_DIR . '/' . JACK_LIVE_STOP, jackStructureRunFile(), RUN_DIR . '/jack-live-status.json',
                                     ...array_values(jackProgressPaths())],
     ],
@@ -3721,7 +3722,9 @@ function jackNotify(string $tool, string $mode, string $result, array $status, i
     }
     if (!empty($status['incomplete']) && !in_array($outcome, ['stopped_mover', 'stopped_user'], true)) {
         // a server (or plex.tv for Plex's people) didn't answer fully: said plainly — nothing went back, the pool stays protected
-        $detail = trim(officeNotifyText('jack', 'incomplete', [], $lang) . ' ' . $detail);
+        // (or a title played whose file Plex didn't name: jackPlanSessions())
+        $unnamed = (int) ($status['playing_unnamed'] ?? 0) > 0 && empty($status['server_silent']);
+        $detail = trim(officeNotifyText('jack', $unnamed ? 'playing_unnamed' : 'incomplete', ['titles' => implode(', ', array_filter((array) ($status['playing_unnamed_titles'] ?? []), 'is_string'))], $lang) . ' ' . $detail);
     }
     $release = $mode === 'release';
     $sent = officeNotify(

@@ -135,7 +135,11 @@ results of 2026-12-09 are in the briefs folder (`lab/real-lab-report.md`). Tower
   `bash tools/scenarios/nightly.sh` (it writes into `scenarios/<date>/nightly.log`, not the terminal).
 * **Who has Tower** (`tower-lock.sh`; test3 the same with `scenarios/.test3.lock`): the Mac's lock `scenarios/.tower.lock` (its owner's pid; a dead owner's is taken
   over) and no `run-local.sh` of another run on Tower (three looks) — a release waits 30 min for it, the nightly 2 h,
-  then each gives up (exit 4). A worker's run.sh takes no Mac lock; the look on Tower sees it.
+  then each gives up (exit 4). `run.sh` takes the same lock itself, before anything goes
+  to the server, for its whole run (2026-12-23: two workers' `--dev-sync` wrote over each other's code), and installs code only
+  under the server's scenario lock; held: it waits (`--wait <s>`, 1800), then exits 5 with nothing done. Called by the holder it
+  goes on under that lock. Never `plugin/dev-sync.sh` there by hand beside it, never the plugin folder written back at the end.
+  `bash tools/scenarios/tower-lock.sh --self-test` (no server).
 * **Self-test:** `bash tools/scenarios/prerelease.sh --self-test` (the mapping on invented file lists, quick.list, release.sh's
   own step 6b `--dry` and `--no-scenarios` cut out of it); `nightly.sh --compare <old.tsv> <new.tsv>` prints the diff part.
 
