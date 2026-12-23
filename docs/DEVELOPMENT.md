@@ -535,6 +535,18 @@ it away — never one on its way: the door receiving it, or never received yet a
 `clPartnerUnitUnderway()`; a first transfer that never finished for longer is listed). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its
 Team Lead agreed to, so the mutual watch offers it the units through its door until it is updated.
 
+**What a copy lacks** (2.0.2, RT1): a dataset inside a unit doesn't travel. The one source is what the engine sent: `partner.left_out` of
+the runs → `backupPartnerRun()` `left` → `backupTruth()` `partner[id][unit].left` (a later failed try changes nothing) → `lacks` beside
+`partners` in every protection note (`backupProtectionTruth()`, `Office.backupChip`: never green, on every desk), the run's row, the tiles,
+the count in all, Mr. Restori's unit row. Never guessed from names. The run that first goes without one is «with warnings» (engine
+2.99.10, `partner_left`, once per dataset and partner), later ones are ok with the folder named; the overview's callout
+(`partner_left`, `backupPartnerLeft()`) stays until «I know, thanks» (`notice|partner_left` in declined.json, a list of
+`<pair>|<share>/<folder>`), a new one speaks up again. In the setup by the draft (`unitLeft()`, from the plan's `children`): before, a
+share put onto its first partner said nothing until the next plan. Local snapshots, Kopia (mounted with the share) and the
+unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M11): `partners[].space` = the partner's own last word
+(`backupPartnerSpace()`), always with its time; the Team Lead asks anew within a minute after a run that sent
+(`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run.
+
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more
 while the total rate rises by more than 15 %, up to 4 and what the partner's door says it takes (`ping` → `streams`; an
@@ -552,7 +564,12 @@ else `no_room`, nothing sent, the copy stays; in doubt it is sent). An interrupt
 (`pu_snap_gone`) is let go and the unit sent anew. The door looks before a byte is read (`written@<from>` 0, else
 `base_not_newest`) and never rolls back: a copy that holds anything beyond its most recent snapshot is `copy_changed`,
 its log names the one command that discards it — HARDENING.md. **Bringing it back:** Mr.
-Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
+Restori's tile *At <partner>* lists per unit the partner's snapshots — and, 2.0.2, those of the door's **earlier copies**
+(`<unit>.old-<stamp>`, put aside by a whole send, e.g. the first after a loss here): the bare `list` names them (`aside`
+[{unit, stamp, time, bytes}], also to a ticket, for its units), `list` and `send-back` take `<unit>.old-<stamp>` as their unit
+(`PARTNER_OLD_UNIT_RE`; no other verb does). They are foreign data (`partnerOldList()`), kept in held.json as `old` (null: the door
+doesn't say; a pair's door is asked only from 1.75 on, by its last ping), a pull carries the stamp (`old` in the request, the step and
+the journal; only one the last look named), never a dataset's name; *Bring back…* pulls one through the door into a
 new dataset beside the original, mounted read-only for his restores; an interrupted pull continues; *Remove what was
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the

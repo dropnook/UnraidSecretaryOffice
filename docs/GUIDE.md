@@ -324,9 +324,18 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 - What really arrived shows as «+ partner» on Mr. Backupsy's page. An app counts as there only with its package; else it says
   «data only».
 - Only ZFS datasets of their own travel. ZFS only, on both sides.
+- **A dataset inside a share, an app or a VM stays here;** the rest goes. Mr. Backupsy names it before *Apply*, once as a warning in
+  the backup that first goes without it, and from then on beside «+ partner». The local snapshots, Kopia and a USB disk take it along.
+- How much of the quota is used stands on his page under *Sent to partners*, as the partner said it last. Is it full, the backup
+  says so with those numbers; only somebody at the partner can raise it or free space.
+- **Kopia's own cache** (`appdata/kopia/cache`) travels with appdata and can be gigabytes, after a restore above all. He says so
+  from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way.
 
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.
+After a loss here the next backup may send a share whole again. What the partner had before then lies there as an **earlier copy**:
+he lists it under the newer one, with its date, and brings it back like any other. It stays until somebody at the partner
+lets it go, and it counts towards the quota. The office at the partner must be 2.0.2 or newer to name them.
 
 **When a server is gone:** the new one asks at its Team Lead (*Start from a partner's copy…*).
 The partner answers with a **restore ticket**: a door for seven days that only hands over those copies.
@@ -335,7 +344,8 @@ When that door closes earlier (the two were paired anew, say), Mr. Restori says 
 **At the receiver:**
 
 - *Change the quota…* in the pair's ⋯ menu.
-- When the partner sends a unit whole again, the door keeps the copy before aside. *Let go…* removes those.
+- When the partner sends a unit whole again, the door keeps the copy before aside. *Let go…* removes those, for good. Ask over there
+  first: after a loss it can be the last good one.
 
 An app's folder that is not a dataset of its own goes only inside its share. *Make it a dataset of its own…* in the
 setup changes that.

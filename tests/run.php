@@ -51804,7 +51804,7 @@ function testPartnerSendBack(): void
     $r = $T('send-back share:appdata uso-backup-20261002-0200');
     same('ticket: send-back', [0, "SNAP:uso-backup-20261002-0200 whole\n"], [$r['exit'], explode('{', $r['raw'])[0]]);
     foreach (['status' => 'ticket_verb', 'recv share:appdata uso-backup-20261003-0200' => 'ticket_verb', 'resume share:appdata' => 'ticket_verb',
-              'list vm:Debian_VM' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'ls -d /' => 'malformed'] as $cmd => $why) {
+              'list vm:Debian_VM' => 'unit_not_agreed', 'list vm:Debian_VM.old-20261001-0100' => 'unit_not_agreed', 'send-back place.old-20261001-0100 uso-backup-20261002-0200' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'ls -d /' => 'malformed'] as $cmd => $why) {
         $r = $T($cmd);
         same("ticket: refused — $cmd", [true, $why], [$r['exit'] !== 0, array_merge($r['out'], $r['err'])[0]['why'] ?? $r['raw']]);
     }
@@ -51817,6 +51817,7 @@ function testPartnerSendBack(): void
     same('ticket: `list` alone — what the pair holds now too: the place sent after the ticket (a unit not in its shape left out)', [0, ['share:appdata', 'place']], [$r['exit'], $r['out'][0]['units'] ?? $r['raw']]);
     same('ticket: `list place` — the unit sent after the ticket is read', [0, true], [$T('list place')['exit'], $T('list place')['out'][0]['ok'] ?? null]);
     same('ticket: a unit the pair doesn\'t hold stays refused', 'unit_not_agreed', $T('list vm:Debian_VM')['out'][0]['why'] ?? null);
+    same('ticket: an earlier copy of a unit it may read is read too (2.0.2)', [0, true], [$T('list share:appdata.old-20261001-0100')['exit'], $T('list share:appdata.old-20261001-0100')['out'][0]['ok'] ?? null]);
     same('ticket: its record keeps the units it was given for (older offices read them)', ['share:appdata'],
         partnerTestAs($B, 'return partnerTicket("' . $t1 . '")["units"];'));
     $r = partnerTestDoor($B, 'list');
@@ -83293,6 +83294,7 @@ require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (eng
 require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real XFS in a loop file (engine 2.93, backup/lib/files.sh)
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/restore-gone-tests.php';    // Mr. Restori when the server is gone (2.0.1): empty states, what a new server lacks, a share's top folder
+require __DIR__ . '/partner-copy-tests.php';    // what a partner's copy lacks, its earlier copies, how full it is (2.0.2)
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)
 require __DIR__ . '/usb-way-tests.php';         // ... and the way back from it on another server: what his page says, the dead ends of a trial (2026-12-16)

@@ -197,7 +197,8 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 * **Partner offices:** only `uso-partner:`/`uso-ticket:` lines in authorized_keys are touched; the door receives with
   `zfs recv -s -u`, never `-F`; several units of a pair at once, never one unit twice; nothing destroyed — the one exception is the
   Team Lead's confirmed «Let go…» of the door's own earlier copies (`<unit>.old-<stamp>`, name and ZFS shape checked; HARDENING.md).
-  The user's own «Delete…» of single snapshots of a copy is Ms. Snapshotini's (above).
+  The user's own «Delete…» of single snapshots of a copy is Ms. Snapshotini's (above). Wherever a unit is said to be «at the
+  partner», the datasets inside it that stayed here are named too (`lacks`, by what the engine sent, never by the names).
   An incremental stream builds on a snapshot the copy has not changed since — the most recent one, or an older one with
   nothing written after it (the door: `written@<from>` 0, else `base_not_newest`; the engine then sends whole, but only
   with room for it beside the copy there: `pu_whole_room`). **The door never rolls back:** a copy that holds anything
