@@ -751,7 +751,7 @@ function backupKopiaCacheSize(string $dir): ?int
         try {
             ($GLOBALS['backupKopiaCacheLaunch'] ?? 'hostLaunch')('backup-kopia-cache', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-kopia-cache', $dir]);
         } catch (Throwable $e) {
-            logLine('Mr. Backupsy: the size of Kopia\'s cache could not be measured: ' . $e->getMessage());
+            logLine('Mr. Backup: the size of Kopia\'s cache could not be measured: ' . $e->getMessage());
         }
     }
     return is_int($mine['bytes'] ?? null) ? $mine['bytes'] : null;
@@ -799,7 +799,7 @@ function backupKopiaCacheDu(string $dir, ?array $cmd = null, ?callable $stopping
             usleep(100000);
         }
     } catch (Throwable $e) {
-        logLine('Mr. Backupsy: Kopia\'s cache not measured: ' . $e->getMessage());
+        logLine('Mr. Backup: Kopia\'s cache not measured: ' . $e->getMessage());
     } finally {
         if (is_resource($p)) {
             if (proc_get_status($p)['running']) {
