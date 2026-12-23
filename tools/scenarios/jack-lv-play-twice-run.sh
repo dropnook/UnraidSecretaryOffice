@@ -97,12 +97,17 @@ mv_settings_note LV
 printf 'hired\n' >"$(_st_dir LV)/jack.hired"
 ask office.hire '{"desks":["jack"]}' >/dev/null
 undo_push bash -c "$(declare -p REL DISK POOL dir0); $(declare -f film_back); film_back"
-set=$(jq -nc --arg k "$KEY" --arg e "$EMBY" --arg p "$PLEX" --arg u "$EU" '{settings: {live: true, live_wait: 1, live_switch: false, run_sleep: false,
+# his setup, for these people ([] = everyone)
+his_setup() {
+    local set; set=$(jq -nc --argjson v "$1" --arg k "$KEY" --arg e "$EMBY" --arg p "$PLEX" '{settings: {live: true, live_wait: 1, live_switch: false, run_sleep: false,
     instances: [{url: $e, api_key: $k, type: "emby", servername: "Emby", path_mappings: {"/mnt/media": "/mnt/user/media"}},
                 {url: $p, api_key: "0000usowip0000standin0000key0000", type: "plex", servername: "Plex", path_mappings: {"/media": "/mnt/user/media"}}],
-    libraries: ["Filme"], library_types: {"Filme": "movies"}, valid_users: [$u, "admin"], number_episodes: 1, user_budgets: {}, people: [], cache_path: "/mnt/cache", cache_budget: "50G"}}')
-_st_ask_secret jack.save <<<"$set" >"$KEEP/save.json" || { _row state JACK-SETUP red "his save refused: $(jq -c .error "$KEEP/save.json")"; scenario_end; }
-rm -f "$KEEP/save.json"
+    libraries: ["Filme"], library_types: {"Filme": "movies"}, valid_users: $v, number_episodes: 1, user_budgets: {}, people: [], cache_path: "/mnt/cache", cache_budget: "50G"}}')
+    _st_ask_secret jack.save <<<"$set" >"$KEEP/save.json" || { _row state JACK-SETUP red "his save refused: $(jq -c .error "$KEEP/save.json")"; return 1; }
+    rm -f "$KEEP/save.json"
+}
+FEW=$(jq -nc --arg u "$EU" '[$u, "admin"]')
+his_setup "$FEW" || scenario_end
 # her ini names his list for the share he works in, as her setup page does while he is hired
 her=$(jq -c --arg l "$(_st_jack_list_user)" '.shares.media = ((.shares.media // {skip: false, min_age: null, move_when_used_above: null, files: [], patterns: []})
     | .files = ((.files // []) + [$l] | unique))' "$(_st_dir LV)/moverelli.settings")
@@ -119,10 +124,12 @@ real_run() { # his real run, to its end
 }
 real_run || { _row state JACK-RUN red "his first real run didn't go: $(ask_last '.error')"; scenario_end; }      # «live» wants the list it writes
 for kind in emby direct repack; do
+    # Emby names no person for a playback reported with an API key: everyone counts then (only for the look, no run goes)
+    [[ $kind == emby ]] && his_setup '[]'
     playback "$kind" 1
     stop_all; sleep 1; look                # the playback is over: the title is gone from the session
     film_back
-    playback "$kind" 2 || { stop_all; film_back; continue; }
+    playback "$kind" 2 || { stop_all; film_back; [[ $kind == emby ]] && his_setup "$FEW"; continue; }
     if [[ $kind == repack ]]; then
         play repack                        # still on
         real_run
@@ -132,6 +139,7 @@ for kind in emby direct repack; do
     fi
     stop_all; sleep 1; look
     film_back
+    [[ $kind == emby ]] && his_setup "$FEW"
 done
 cp -p "$live" "$KEEP/live.json" 2>/dev/null; evidence "$KEEP/live.json" >/dev/null
 media_back "$KEEP/before/inventory/media.tsv" || _row state media_back red "what his real run fetched could not be put back"
