@@ -39,11 +39,12 @@ const MOVERELLI_IMPORT_INI_CAP   = 262144;          // bytes of the old smart_mo
 const MOVERELLI_IMPORT_LIST_CAP  = 2097152;         // bytes of one old exclude list (her own lists hold at most 2000 lines of ≤ 1000 bytes)
 const MOVERELLI_IMPORT_READ_CAP  = 8388608;         // bytes read over all old exclude lists of one import (beyond: «too big», which blocks)
 const MOVERELLI_IMPORT_FILES_MAX = 50;              // exclude files one scope of the old ini may name
-const MOVERELLI_IMPORT_NO_FALLBACK = ['min_age', 'move_when_used_above'];     // a bad one blocks: its default (0) moves at once / always
+// a bad one blocks: its default moves at once / always (the ages by size, what always stays: an ini of another office)
+const MOVERELLI_IMPORT_NO_FALLBACK = ['min_age', 'move_when_used_above', 'age_by_size', 'size_limit_bytes', 'min_age_small', 'min_age_large', 'keep_ext', 'keep_names'];
 const MOVERELLI_IMPORT_SAMPLE    = 3;               // entries of a list the preview shows
 const MOVERELLI_IMPORT_EMBY      = ['mediacache_exclude.txt', 'embycache_exclude.txt'];   // MediaCache's, and the older EmbyCache's
-const MOVERELLI_IMPORT_GLOBAL    = ['min_age', 'move_when_used_above', 'move_prefer_shares', 'mover_debug', 'max_list', 'global_excludes'];
-const MOVERELLI_IMPORT_SHARE     = ['skip', 'min_age', 'move_when_used_above', 'excludes'];     // (only X since 2026-10-14: a Y is left aside)
+const MOVERELLI_IMPORT_GLOBAL    = ['min_age', 'move_when_used_above', 'move_prefer_shares', 'mover_debug', 'max_list', 'global_excludes', 'age_by_size', 'size_limit_bytes', 'min_age_small', 'min_age_large', 'keep_ext', 'keep_names'];
+const MOVERELLI_IMPORT_SHARE     = ['skip', 'min_age', 'move_when_used_above', 'excludes', 'age_by_size', 'size_limit_bytes', 'min_age_small', 'min_age_large'];     // (only X since 2026-10-14: a Y is left aside)
 const MOVERELLI_IMPORT_HERS      = ['mover_bin', 'log_file', 'age_stat'];     // where the old install ran and logged, which time counts (always the younger): hers now
 
 /** What the import looks at: her folder, the shares (their cfg on the flash), pools, sleeping disks, Jack Emby (the tests put their own in moverelliHost()['import']) */
@@ -172,11 +173,11 @@ function moverelliImportPlan(string $folder, array $ctx): array
 
     // [GLOBAL]: the keys she knows, checked; empty or left out = Smart Mover's default (what the old install had)
     $g = $ini['GLOBAL'] ?? [];
-    $global = MOVERELLI_DEFAULTS + ['files' => [], 'patterns' => []];
+    $global = MOVERELLI_DEFAULTS + ['files' => [], 'patterns' => []] + MOVERELLI_SIZE_OFF + ['keep_ext' => [], 'keep_names' => []];
     $taken = [];
     foreach ($g as $k => $v) {
         $k = (string) $k;
-        if ($v === '' || $k === 'global_excludes') {
+        if ($v === '' || $k === 'global_excludes' || in_array($k, MOVERELLI_SIZE_INI, true)) {
             continue;
         }
         if (in_array($k, MOVERELLI_IMPORT_HERS, true)) {
@@ -190,11 +191,21 @@ function moverelliImportPlan(string $folder, array $ctx): array
             $taken[$k] = true;
         }
     }
+    $global = moverelliImportSize('GLOBAL', $g, $bad) + $global;
     // the fill (2026-10-12; only X since 2026-10-14): an old install's threshold was a gate; here it starts the fill down to below it
     [$global['files'], $global['patterns'], $lists[]] = moverelliImportLists('GLOBAL', (string) ($g['global_excludes'] ?? ''), $ctx, $blocked, $budget);
     $values = [];
     foreach (array_keys(MOVERELLI_DEFAULTS) as $k) {
         $values[] = ['key' => $k, 'value' => $global[$k], 'old' => isset($taken[$k])];
+    }
+    // only when the old ini has them (another office's)
+    foreach ($global['age_by_size'] ? array_keys(MOVERELLI_SIZE_OFF) : [] as $k) {
+        $values[] = ['key' => $k, 'value' => $global[$k], 'old' => true];
+    }
+    foreach (MOVERELLI_KEEP as $k) {
+        if ($global[$k]) {
+            $values[] = ['key' => $k, 'value' => implode(', ', $global[$k]), 'old' => true];
+        }
     }
 
     // a section per share: only shares this server has a cfg for
@@ -212,11 +223,11 @@ function moverelliImportPlan(string $folder, array $ctx): array
             $skipped[] = ['section' => $sec, 'why' => 'no_share'];
             continue;
         }
-        $row = ['skip' => false, 'min_age' => null, 'move_when_used_above' => null, 'files' => [], 'patterns' => []];
+        $row = ['skip' => false, 'min_age' => null, 'move_when_used_above' => null, 'files' => [], 'patterns' => []] + MOVERELLI_SIZE_OFF;
         $given = [];
         foreach ($vals as $k => $v) {
             $k = (string) $k;
-            if ($v === '' || $k === 'excludes') {
+            if ($v === '' || $k === 'excludes' || in_array($k, MOVERELLI_SIZE_INI, true)) {
                 continue;
             }
             if (in_array($k, MOVERELLI_IMPORT_HERS, true)) {
@@ -230,11 +241,15 @@ function moverelliImportPlan(string $folder, array $ctx): array
                 $given[] = ['key' => $k, 'value' => $value];
             }
         }
+        $row = moverelliImportSize($sec, $vals, $bad) + $row;
+        foreach ($row['age_by_size'] ? array_keys(MOVERELLI_SIZE_OFF) : [] as $k) {
+            $given[] = ['key' => $k, 'value' => $row[$k]];
+        }
         if (($vals['excludes'] ?? '') !== '') {
             [$row['files'], $row['patterns'], $lists[]] = moverelliImportLists($sec, (string) $vals['excludes'], $ctx, $blocked, $budget);
         }
         if ($row['skip'] || $row['min_age'] !== null || $row['move_when_used_above'] !== null
-            || $row['files'] || $row['patterns']) {
+            || $row['files'] || $row['patterns'] || $row['age_by_size']) {
             $shares[$sec] = $row;
             $rows[] = ['share' => $sec, 'values' => $given];
         }
@@ -274,12 +289,42 @@ function moverelliImportPlan(string $folder, array $ctx): array
 }
 
 /**
+ * The two ages by size of an old ini's section (another office's), as her settings hold them — each value that is none is
+ * named to $bad(section, key, why, value), which blocks: one half of the rule would move what the other half keeps
+ */
+function moverelliImportSize(string $sec, array $vals, callable $bad): array
+{
+    $on = (string) ($vals['age_by_size'] ?? '');
+    if (!in_array($on, ['', 'no', 'yes'], true)) {
+        $bad($sec, 'age_by_size', 'word', $on);
+    }
+    $s = moverelliIniSize($vals);
+    foreach ($s['age_by_size'] ? ['size_limit' => 'size_limit_bytes', 'min_age_small' => 'min_age_small', 'min_age_large' => 'min_age_large'] : [] as $k => $ini) {
+        if ($s[$k] === null) {
+            $v = (string) ($vals[$ini] ?? '');
+            $bad($sec, $ini, preg_match('/^\d+$/D', $v) ? 'range' : 'number', $v);
+        }
+    }
+    return $s;
+}
+
+/**
  * One value of the old ini, checked like her setup's: numbers whole and in their range, switches
  * yes|no. Returns null and sets $value, or why it can't be taken (number, range, word).
  */
 function moverelliImportValue(string $key, string $v, mixed &$value): ?string
 {
     $value = null;
+    if (in_array($key, MOVERELLI_KEEP, true)) {
+        $value = [];
+        foreach (moverelliList($v) as $one) {
+            if (($one = moverelliKeepEntry($one, $key === 'keep_ext')) === null || count($value) >= MOVERELLI_KEEP_MAX) {
+                return 'word';
+            }
+            $value[] = $one;
+        }
+        return null;
+    }
     if (isset(MOVERELLI_RANGES[$key])) {
         if (!preg_match('/^\d{1,9}$/D', $v)) {
             return 'number';

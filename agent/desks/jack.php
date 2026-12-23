@@ -1132,7 +1132,8 @@ function jackPoolUsage(?array $settings): ?array
     $look = jackPoolLook($settings);
     if ($look !== null) {
         $out['moverelli'] = ['x' => $look['rules']['x'], 'y' => $look['rules']['y'], 'k' => $look['rules']['k'],
-                             'min_age' => jackStreamerAge(DATA_DIR . '/moverelli/smart_mover.ini')];
+                             'min_age' => jackStreamerAge(DATA_DIR . '/moverelli/smart_mover.ini'),
+                             'by_size' => jackStreamerBySize(DATA_DIR . '/moverelli/smart_mover.ini')];
         if ($look['rules']['x'] > 0) {
             $out['min_free'] = 100 - $look['rules']['y'];
         }
@@ -1179,7 +1180,22 @@ function jackMoverelliRules(): ?array
 {
     $ini = ($GLOBALS['jackPool']['ini'] ?? null) ?? DATA_DIR . '/moverelli/smart_mover.ini';
     $rules = poolLevelRules($ini);
-    return $rules === null ? null : $rules + ['min_age' => jackStreamerAge($ini)];
+    return $rules === null ? null : $rules + ['min_age' => jackStreamerAge($ini), 'by_size' => jackStreamerBySize($ini)];
+}
+
+/** Has Ms. Moverelli two ages by size for all shares (her ini's [GLOBAL] age_by_size)? Then her one age isn't the rule */
+function jackStreamerBySize(string $ini): bool
+{
+    $in = false;
+    foreach (is_file($ini) ? preg_split('/\R/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) : [] as $line) {
+        $line = trim($line);
+        if (preg_match('/^\[(.*)\]$/', $line, $m)) {
+            $in = trim($m[1]) === 'GLOBAL';
+        } elseif ($in && preg_match('/^age_by_size\s*=\s*(.*)$/', $line, $m)) {
+            return $m[1] === 'yes';
+        }
+    }
+    return false;
 }
 
 /** Ms. Moverelli's age rule (smart_mover.ini [GLOBAL] min_age, days) — shown in his setup; null: none set */

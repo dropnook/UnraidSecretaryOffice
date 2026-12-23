@@ -1337,7 +1337,7 @@ function moverelliPoolDu(string $pool): int
 {
     $h = moverelliHost();
     $code = poolLevelDuJob($pool, ['shares_dir' => $h['shares_dir'], 'names' => moverelliShareNames($h['shares_dir'], $h), 'mnt' => $h['mnt'], 'asleep' => $h['asleep'],
-                                   'ini' => "$h[dir]/smart_mover.ini"]
+                                   'ini' => "$h[dir]/smart_mover.ini", 'jack_list' => moverelliJackPool($h) === $pool ? $h['jack_list_file'] : null]
         + array_intersect_key($h, array_flip(['stat', 'du', 'du_cache'])));
     logLine("Ms. Moverelli: pool $pool's movable share folders " . ($code === 0 ? 'measured' : 'not measured'));
     return $code;

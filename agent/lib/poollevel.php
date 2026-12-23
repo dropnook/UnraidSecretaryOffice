@@ -28,6 +28,9 @@ declare(strict_types=1);
  * pool (du — only in the night run and in a background job at most once an hour; the pages and checks use the last stored
  * value, kept in her data folder), snapshots none counted (they stay in `fixed`) — `estimated` with its age says so on the
  * pages. A sleeping pool is not looked at (null) unless a run wakes it.
+ * What always stays by its ending or name (her ini's keep_ext, keep_names, 2026-12-23) never moves either: its bytes in the
+ * movable shares (without Jack Emby's, who counts his own) come out of M — `kept`, poolLevelKept(). No such entry: nothing
+ * is looked for, the numbers as ever.
  */
 
 const POOL_SNAP_HINT = 2;      // % of the pool in the movable shares' snapshots: the Team Lead's hint
@@ -36,6 +39,7 @@ const POOL_DU_AGE    = 3600;   // s a btrfs/xfs pool's stored du counts as fresh
 const POOL_DU_EVERY  = 3600;   // s between two background jobs for the same pool
 const POOL_DU_TIME   = 60;     // s the background job's du of a pool's movable share folders may take (longer: not stored)
 const POOL_DU_NIGHT  = 600;    // s the night run's du may take
+const POOL_KEPT_AGE  = 86400;  // s the bytes that always stay by ending or name count as fresh (a find over the shares: once a day, so an HDD pool may sleep)
 const POOL_THEME     = 'theme.mp3';   // Jack Streamer's theme.mp3 on his list (jack-run.php JACK_RUN_THEME): the limit X isn't theirs
 
 /**
@@ -127,6 +131,146 @@ function poolLevelNoFill(?string $ini): array
         }
     }
     return array_map('strval', array_keys($out));
+}
+
+/**
+ * What always stays by ending or name (her ini's [GLOBAL] keep_ext, keep_names) as find tests, the same files Smart Mover
+ * keeps (custommover_run.sh keep_add()): one -iname per entry, * and ? the only wildcards, letters beyond a–z once per
+ * spelling (find folds only a–z without a language set) — [] when there is none
+ */
+function poolLevelKeepTests(?string $ini): array
+{
+    if ($ini === null || !is_file($ini)) {
+        return [];
+    }
+    $lists = [];
+    $in = false;
+    foreach (preg_split('/\R/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) as $line) {
+        $line = trim($line);
+        if (preg_match('/^\[(.*)\]$/', $line, $m)) {
+            $in = trim($m[1]) === 'GLOBAL';
+        } elseif ($in && preg_match('/^(keep_ext|keep_names)\s*=\s*(.*)$/', $line, $m)) {
+            $lists[$m[1]] ??= $m[2];
+        }
+    }
+    $tests = [];
+    foreach ($lists as $key => $list) {
+        foreach (array_map('trim', explode(',', $list)) as $one) {
+            if ($key === 'keep_ext' && ($one = ltrim($one, '*.')) !== '') {
+                $one = "*.$one";
+            }
+            if ($one === '' || str_contains($one, '/')) {
+                continue;                            // Smart Mover refuses a run with such an entry
+            }
+            foreach (poolLevelSpellings(addcslashes($one, '\\[]')) as $p) {
+                array_push($tests, ...($tests ? ['-o'] : []), ...['-iname', $p]);
+            }
+        }
+    }
+    return $tests;
+}
+
+/** A name pattern once per spelling of its letters beyond a–z (more than 5 of them: as typed, all small, all capitals) */
+function poolLevelSpellings(string $p): array
+{
+    $two = fn (string $c): bool => strlen($c) > 1 && mb_strtolower($c, 'UTF-8') !== mb_strtoupper($c, 'UTF-8');
+    $chars = mb_check_encoding($p, 'UTF-8') ? mb_str_split($p, 1, 'UTF-8') : [];
+    $n = count(array_filter($chars, $two));
+    if ($n === 0) {
+        return [$p];
+    }
+    if ($n > 5) {
+        return array_values(array_unique([$p, mb_strtolower($p, 'UTF-8'), mb_strtoupper($p, 'UTF-8')]));
+    }
+    $out = [''];
+    foreach ($chars as $c) {
+        $next = [];
+        foreach ($out as $o) {
+            array_push($next, ...($two($c) ? [$o . mb_strtolower($c, 'UTF-8'), $o . mb_strtoupper($c, 'UTF-8')] : [$o . $c]));
+        }
+        $out = $next;
+    }
+    return $out;
+}
+
+/**
+ * The bytes on a pool that always stay by ending or name, measured now: {share: allocated bytes} of $shares' folders (find,
+ * -xdev, nice), without the files on Jack Emby's list — stored with the time and the entries they count for; null: a find
+ * failed or took longer than $time s (nothing stored)
+ */
+function poolLevelKeptLook(string $root, array $shares, array $tests, string $store, int $time, ?string $jackList = null): ?array
+{
+    $his = [];
+    $fh = $jackList !== null && is_file($jackList) ? @fopen($jackList, 'r') : false;
+    for ($i = 0; $fh && $i < POOL_LIST_MAX && ($line = fgets($fh)) !== false; $i++) {
+        $p = rtrim($line, "\r\n");
+        if (str_starts_with($p, $root)) {
+            $his[$p] = true;
+        }
+    }
+    $fh && fclose($fh);
+    // the names only when his list has some here (a million small files: 15 MB of numbers, not 150 MB of paths)
+    $todo = $out = [];
+    foreach ($shares as $s) {
+        $out[$s] = 0;
+        if (is_dir($root . $s) && !is_link($root . $s)) {
+            $todo[$s] = ['nice', '-n', '10', 'find', $root . $s, '-xdev', '-type', 'f', '(', ...$tests, ')', '-printf', $his ? '%s %b %p\0' : '%s %b \0'];
+        }
+    }
+    foreach ($todo ? runAll($todo, $time) : [] as $s => [$exit, $text]) {
+        if ($exit !== 0) {
+            return null;
+        }
+        foreach (explode("\0", (string) $text) as $rec) {
+            $f = explode(' ', $rec, 3);
+            if (count($f) === 3 && ctype_digit($f[0]) && ctype_digit($f[1]) && !isset($his[$f[2]])) {
+                $out[$s] += poolLevelFileBytes((int) $f[0], (int) $f[1]);
+            }
+        }
+    }
+    $d = poolLevelDuRead($store);
+    $d['kept'] = is_array($d['kept'] ?? null) ? $d['kept'] : [];
+    $d['kept'][basename($root)] = ['at' => time(), 'for' => sha1(jsonEncode($tests)), 'shares' => $out ?: new stdClass()];
+    poolLevelDuWrite($store, $d);
+    return $out;
+}
+
+/**
+ * The same for a page, a check or a run: {bytes, wait}. measure «night»: measured now; else the stored value for exactly
+ * these entries and shares — none yet, or older than POOL_KEPT_AGE: the background job asked for (`wait`: none to show yet)
+ */
+function poolLevelKept(string $pool, array $shares, array $tests, array $o): array
+{
+    $root = rtrim($o['mnt'] ?? '/mnt', '/') . "/$pool/";
+    $store = poolLevelDuStore($o);
+    if (($o['measure'] ?? null) === 'night' && ($b = poolLevelKeptLook($root, $shares, $tests, $store, POOL_DU_NIGHT, $o['jack_list'] ?? null)) !== null) {
+        return ['bytes' => array_sum($b), 'wait' => false];
+    }
+    $d = poolLevelDuRead($store);
+    $for = sha1(jsonEncode($tests));
+    $k = is_array($d['kept'] ?? null) ? ($d['kept'][$pool] ?? null) : null;
+    $ok = is_array($k) && ($k['for'] ?? null) === $for && is_int($k['at'] ?? null) && $k['at'] <= time() && is_array($k['shares'] ?? null);
+    $sum = 0;
+    foreach ($shares as $s) {
+        $b = $ok ? ($k['shares'][$s] ?? null) : null;
+        $ok = $ok && is_int($b) && $b >= 0;
+        $sum += $ok ? $b : 0;
+    }
+    if ((!$ok || $k['at'] < time() - POOL_KEPT_AGE) && ($o['measure'] ?? null) !== 'night') {
+        // at most once an hour per pool — at once when the entries changed
+        $asked = is_array($d['kept_asked'] ?? null) ? ($d['kept_asked'][$pool] ?? null) : null;
+        $at = is_array($asked) && ($asked['for'] ?? null) === $for && is_int($asked['at'] ?? null) ? $asked['at'] : 0;
+        if ($at <= time() - POOL_DU_EVERY || $at > time()) {
+            $d['kept_asked'] = [$pool => ['at' => time(), 'for' => $for]] + (is_array($d['kept_asked'] ?? null) ? $d['kept_asked'] : []);
+            poolLevelDuWrite($store, $d);
+            try {
+                ($o['du_launch'] ?? fn (string $p) => hostLaunch('pool-du', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'pool-du', $p]))($pool);
+            } catch (Throwable) {
+                // asked again in an hour
+            }
+        }
+    }
+    return ['bytes' => $ok ? $sum : 0, 'wait' => !$ok];
 }
 
 /**
@@ -366,8 +510,12 @@ function poolLevelDuJob(string $pool, array $o): int
         return 1;
     }
     $root = rtrim($o['mnt'] ?? '/mnt', '/') . "/$pool/";
+    // what always stays by ending or name, on every kind of pool
+    $tests = poolLevelKeepTests($o['ini'] ?? null);
+    $kept = $tests && is_dir($root) ? poolLevelKeptLook($root, poolLevelMovable($pool, $o['shares_dir'], $o['names'], $o['ini'] ?? null), $tests,
+        poolLevelDuStore($o), POOL_DU_TIME, $o['jack_list'] ?? null) : null;
     if (poolLevelStatfs(rtrim($root, '/'), $o['stat'] ?? 'stat') === null) {
-        return 1;
+        return $kept !== null ? 0 : 1;
     }
     $bytes = poolLevelFolderBytes($root, poolLevelMovable($pool, $o['shares_dir'], $o['names'], $o['ini'] ?? null), poolLevelDuStore($o), POOL_DU_TIME, $o['du'] ?? 'du');
     return $bytes === null ? 1 : 0;
@@ -442,6 +590,13 @@ function poolLevel(string $pool, array $o): ?array
     }
     // his bytes inside the movable datasets (in M) and the rest of them (outside: in what never moves until taken out)
     [$jack, $jackLogical, $jackIn, $jackThemes] = poolLevelJackBytes($o['jack_list'] ?? null, $pool, $o['mnt'] ?? '/mnt', $look['datasets']);
+    // what always stays by ending or name, of the bytes counted as movable: never moves
+    $tests = poolLevelKeepTests($o['ini'] ?? null);
+    $kept = $tests ? poolLevelKept($pool, $look['datasets'], $tests, $o) : null;
+    if ($kept !== null) {
+        $kept['bytes'] = min($kept['bytes'], max(0, $look['movable'] - $jackIn));
+        $look['movable'] -= $kept['bytes'];
+    }
     // a movable share whose folder on the pool is no dataset of its own (a plain folder in the pool's dataset): its bytes
     // count as never moving — her page says so (inbox #14)
     $root = rtrim($o['mnt'] ?? '/mnt', '/') . "/$pool/";
@@ -449,6 +604,7 @@ function poolLevel(string $pool, array $o): ?array
     return (isset($look['estimated']) ? ['estimated' => true, 'fs' => $look['fs'], 'measured_at' => $look['measured_at']] : []) + ['pool' => $pool, 'shares' => $shares, 'folders' => $folders, 'snapshots' => $look['snapshots'], 'snap_all' => $look['snap_all'], 'jack_logical' => $jackLogical,
             // his theme.mp3 (inside `jack`): the pool's limit X isn't theirs (2026-12-05) — the joint run's verdicts leave them out
             'jack_themes' => $jackThemes,
+            ] + ($kept === null ? [] : ['kept' => $kept['bytes'], 'kept_wait' => $kept['wait']]) + [
             'snap_pct' => $look['size'] > 0 ? round($look['snapshots'] * 100 / $look['size'], 1) : 0.0]
          + poolLevelMath($look['size'], $look['used'], $look['movable'], (int) $o['x'], $jackIn, $jack - $jackIn);
 }

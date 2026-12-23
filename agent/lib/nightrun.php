@@ -32,7 +32,7 @@ declare(strict_types=1);
  * night.json's `picture` — the numbers for the live graphic (bytes; null where not measured):
  *   {pool, x, dest: {to: "array"|<pool>, size, used},                                (the array's from disks.ini, nothing woken)
  *    phases: {check|free|recheck|fill|done: {before: B, forecast: B, planned: P}},   (each phase as it began)
- *    files: [{name, bytes, from, to, who: "jack"|"her"}, …]}                         (the last NIGHT_FILES_MAX done)
+ *    files: [{name, bytes, from, to, who: "jack"|"her", why?: "age:N"|"small:N"|"large:N"|"room"}, …]}                         (the last NIGHT_FILES_MAX done)
  *   B = {size, fixed (pool-only shares + overhead), snapshots (the pool's snapshots, ZFS: snap_all — null: no figure, then
  *        inside fixed), others (the other caching shares), jack, free,
  *        jack_watched (of jack what was watched — goes back in this run; null: not known yet),
@@ -232,7 +232,9 @@ function nightFiles(mixed $recent, string $who): array
     foreach (is_array($recent) ? array_slice(array_values($recent), -NIGHT_FILES_MAX) : [] as $f) {
         if (is_array($f) && is_string($f['name'] ?? null) && is_int($f['bytes'] ?? null) && is_string($f['from'] ?? null) && is_string($f['to'] ?? null)) {
             $out[] = ['name' => mb_substr($f['name'], 0, 300), 'bytes' => max(0, $f['bytes']), 'from' => mb_substr($f['from'], 0, 64),
-                      'to' => mb_substr($f['to'], 0, 64), 'who' => $who];
+                      'to' => mb_substr($f['to'], 0, 64), 'who' => $who]
+                   // why it went (Smart Mover, 2026-12-23): its rule and days, or room made; an older status has none
+                   + (is_string($f['why'] ?? null) && preg_match('/^(?:room|(?:age|small|large):\d{1,5})$/D', $f['why']) ? ['why' => $f['why']] : []);
         }
     }
     return $out;
