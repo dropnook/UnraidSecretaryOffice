@@ -395,6 +395,7 @@ He looks after helmi1987's MediaCache for Emby, Jellyfin and Plex, several serve
   reads every other title's folder once.
 - **Live-Switch — Also fetch what plays right now** (*Moving & Live-Switch*, off by default): a film or episode playing from the array is copied to
   the pool, with what belongs to it and, for a series, the next episodes. Runs and backups that are due wait for it.
+    Once per playback: played again later, it is fetched again.
   - *Switch the running playback in Unraid* loads the helper program gdb (the GNU debugger, GPL) from the office's own
     release onto the flash. The player then reads the pool copy and no longer the array – the disks can sleep; it plays
     on without a break. Without it the playback reads the array to its end, and until then the disks can't sleep.
@@ -723,7 +724,7 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
    The office needs the shares *appdata* and *system*. When they are missing it offers to create them.
 3. For backups: Mr. Backupsy → *Set up…*.
    - First the backup place, a share of its own. One click has Unraid create `UnraidSecretaryOffice`, or choose yours.
-   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one. Then *Apply*.
+   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one (forgotten once that share, app or VM is gone). Then *Apply*.
    - Then *Schedule…*. The Team Lead lists what is still missing.
 
 **Around the office:**

@@ -193,11 +193,11 @@ function snapshotGoesMark(array $state, int $now, ?array $rotational = null): ar
             if ($newest > $now) {
                 continue;                       // the clock was set back: nothing is known about what comes next
             }
-            $first = snapshotNextRun($cron, (int) ($p['last_run'] ?? 0), $newest, $now);
+            $first = snapshotNextRun($cron, clockPast((int) ($p['last_run'] ?? 0), $now), $newest, $now);
             $stamp = substr($list[0][2], -13);
             $runs = $walks["$id $first $stamp"] ??= new SnapshotRuns($cron, $first, $stamp);
             // the newest is there, the schedule's own word of that run not yet: it is at work, and what is over goes right now
-            $working = (int) $list[0][3] > (int) ($p['last_run'] ?? 0);
+            $working = (int) $list[0][3] > clockPast((int) ($p['last_run'] ?? 0), $now);
             foreach ($list as $at => [, $i, , $made]) {
                 $s = $state[$fs]['snapshots'][$i];
                 if (!empty($s['holds']) || !empty($s['clones']) || snapshotFixedMounts($s)

@@ -306,7 +306,7 @@ function snapPlansPublic(?array $scan): array
         }
         $st = $states[$p['id']] ?? [];
         $out[] = $p + [
-            'next'     => $p['enabled'] ? cronNext($p['cron'], max(time(), (int) ($st['last_run'] ?? 0))) : null,
+            'next'     => $p['enabled'] ? cronNext($p['cron'], max(time(), clockPast((int) ($st['last_run'] ?? 0), time()))) : null,
             'last_run' => $st['last_run'] ?? null,
             'result'   => $st['result'] ?? null,
             'detail'   => $st['detail'] ?? [],
@@ -534,9 +534,13 @@ function snapPlansRunDue(?bool $hired = null, ?int $now = null, ?callable $run =
         if (!$p['enabled']) {
             continue;
         }
-        $last = (int) (snapPlanStates()[$p['id']]['last_run'] ?? 0);
+        $ran = (int) (snapPlanStates()[$p['id']]['last_run'] ?? 0);
+        $last = clockPast($ran, $now);         // the server's clock was ahead when it ran: due, not at rest until then
         $due = cronPrevious($p['cron'], $now);
         if ($due !== null && $due > $last) {
+            if ($last !== $ran) {
+                logLine("Ms. Snapshotini: plan {$p['id']} last ran at " . date('Y-m-d H:i', $ran) . ' — in the future, the clock was ahead then: it counts as due');
+            }
             ($run ?? 'snapPlanRun')($p, $now);
         }
     }
@@ -723,6 +727,8 @@ function snapPlanNotifyFailures(string $label, array $failures, string $lang): b
 /**
  * Which of this plan's snapshots go: per dataset/disk the newest `keep` stay,
  * and with max_days nothing older than that — but never the one just taken.
+ * A name from the future (the clock was ahead when it was taken; more than SNAP_PLAN_BORN_SLACK, the room for a zone change)
+ * takes no place among the `keep` and stays until its day has come: else every new snapshot would go at once (2.0.3).
  * Its older auto-<plan>-… count with the new names (one series), and nothing
  * that matches the engine's names ($enginePrefixes, default: its settings.ini).
  *
@@ -766,9 +772,14 @@ function snapPlanDoomed(array $plan, array $take, array $all, int $now, ?array $
     foreach ($groups as $list) {
         // newest first, by the time in the name (btrfs has no creation time of its own here)
         usort($list, fn ($a, $b) => strcmp(substr($b['name'], -13), substr($a['name'], -13)));
+        $made = function (array $s) use ($now): int {
+            $t = DateTime::createFromFormat('Ymd-Hi', substr($s['name'], -13));
+            return $t ? $t->getTimestamp() : (int) ($s['t'] ?? $now);
+        };
+        $list = array_values(array_filter($list, fn ($s) => $made($s) <= $now + SNAP_PLAN_BORN_SLACK));
         foreach ($list as $i => $s) {
-            $when = DateTime::createFromFormat('Ymd-Hi', substr($s['name'], -13))?->getTimestamp() ?? (int) ($s['t'] ?? $now);
-            if ($i === 0) {
+            $when = $made($s);
+            if ($i === 0 || $s['name'] === snapPlanName((string) $plan['id'], $now)) {
                 continue;                       // the newest always stays
             }
             if ($i >= $plan['keep'] || ($limit !== null && $when < $limit)) {

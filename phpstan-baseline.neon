@@ -392,20 +392,8 @@ parameters:
 			path: agent/lib/report.php
 
 		-
-			message: '#^Expression on left side of \?\? is not nullable\.$#'
-			identifier: nullCoalesce.expr
-			count: 1
-			path: agent/lib/snapshotplans.php
-
-		-
 			message: '#^Strict comparison using \!\=\= between numeric\-string and '''' will always evaluate to true\.$#'
 			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: agent/lib/snapshotplans.php
-
-		-
-			message: '#^Using nullsafe method call on non\-nullable type DateTime\|false\. Use \-\> instead\.$#'
-			identifier: nullsafe.neverNull
 			count: 1
 			path: agent/lib/snapshotplans.php
 

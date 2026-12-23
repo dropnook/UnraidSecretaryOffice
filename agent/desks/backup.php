@@ -548,10 +548,20 @@ function backupSharesTick(?float $now = null, ?array $h = null): ?array
     sort($names, SORT_STRING);
     $same = !$first && $names === ($GLOBALS['backupSharesMemo']['names'] ?? null);
     $GLOBALS['backupSharesMemo']['names'] = $names;
-    if ($first || $same) {
+    if ($same) {
         return null;
     }
     $hired = $h['hired'] ?? fn (): bool => in_array('backup', staffHired($GLOBALS['agentStaffFile'] ?? null), true);
+    if ($hired()) {
+        try {
+            backupDeclineForget(null, $h ?? []);        // 2.0.3: a share gone (also while the agent was away: his first look)
+        } catch (Throwable $e) {
+            logLine('Backup: the declined proposals could not be tidied: ' . $e->getMessage());
+        }
+    }
+    if ($first) {
+        return null;
+    }
     if (!$hired() || !is_file($h['state_file'] ?? deskFile('backup'))) {
         return null;
     }
@@ -1018,6 +1028,77 @@ function backupDecline(string $key, mixed $value): array
     uasort($all, fn ($a, $b) => $b['time'] <=> $a['time']);
     backupDeclineWrite(array_slice($all, 0, BACKUP_DECLINE_MAX, true));
     return ['ok' => true, 'declined' => (object) backupDeclined()];
+}
+
+/**
+ * 2.0.3: a «Leave out» ends with the thing it was said of — a new share, app or VM that later gets the same name is proposed
+ * like any other. Looked at with every plan ($plan: the engine's, for all three) and when Unraid's shares change
+ * (backupSharesTick(), the shares alone). Forgotten only what is known to be gone, never what just can't be seen:
+ *   a share      not in Unraid's list (shares.ini) and without a cfg on the flash while the array runs — a sleeping pool's
+ *                is listed, a missing pool's keeps its cfg — and the plan didn't find it either
+ *   an app       (also a container's `dump`/`nextcloud`) Docker answered for this plan, and it knows no container and no
+ *                Compose project of that name; a stack brought down still has its project on the flash, its containers' names
+ *                begin with it or stand in its compose files
+ *   a VM         the VM service answered and doesn't list it
+ * Nothing declined after that plan was made. $h (the tests): shares_ini, shares_dir, array, stacks.
+ *
+ * @return list<string> the keys forgotten
+ */
+function backupDeclineForget(?array $plan = null, array $h = []): array
+{
+    $all = backupDeclined();
+    $of = [];
+    foreach ($all as $key => $d) {
+        if (preg_match('/^(share|app|vm|dump|nextcloud)\|([^|]+)\|/', $key, $m) && ($plan === null || $d['time'] < (int) ($plan['time'] ?? 0))) {
+            $of[$m[1]][$key] = $m[2];
+        }
+    }
+    if (!$of) {
+        return [];
+    }
+    $names = fn (string $list, string $field = 'name'): array => array_flip(array_filter(array_column(is_array($plan[$list] ?? null) ? $plan[$list] : [], $field), fn ($n) => is_string($n) && $n !== ''));
+    $gone = [];
+    $dir = $h['shares_dir'] ?? OFFICE_SHARES_CFG_DIR;
+    $ini = readCfg($h['shares_ini'] ?? OFFICE_SHARES_INI, true);
+    if ($ini && is_dir($dir) && ($h['array'] ?? fn (): bool => arrayRunning())()) {
+        $there = $ini + array_flip(array_filter(array_column($ini, 'name'), 'is_string'));
+        foreach (is_array($plan['shares'] ?? null) ? $plan['shares'] : [] as $s) {
+            if (is_string($s['name'] ?? null) && ($s['exists'] ?? null) !== false) {
+                $there[$s['name']] = true;
+            }
+        }
+        $gone += array_filter($of['share'] ?? [], fn (string $n): bool => !isset($there[$n]) && !is_file("$dir/$n.cfg"));
+    }
+    if (($plan['docker_service'] ?? null) === true && is_array($plan['containers'] ?? null)) {
+        $plain = fn (string $n): string => (string) preg_replace('/[^a-z0-9]/', '', strtolower($n));       // Compose shortens a stack's name its own way
+        $there = [];
+        foreach (array_keys($names('containers') + $names('containers', 'project')) as $n) {
+            $there[$plain((string) $n)] = true;
+        }
+        $down = [];
+        foreach (($h['stacks'] ?? fn (): array => waComposeProjects([]))() as $p) {
+            if (!isset($there[$plain($p['project'])])) {
+                $down[] = [$plain($p['project']), $plain($p['name']), implode("\n", array_map(fn (string $f): string => (string) @file_get_contents($f), $p['files']))];
+            }
+        }
+        $gone += array_filter(($of['app'] ?? []) + ($of['dump'] ?? []) + ($of['nextcloud'] ?? []), function (string $n) use ($there, $down, $plain): bool {
+            foreach ($down as [$project, $name, $files]) {
+                if (($project !== '' && str_starts_with($plain($n), $project)) || $plain($n) === $name || str_contains($files, $n)) {
+                    return false;
+                }
+            }
+            return !isset($there[$plain($n)]);
+        });
+    }
+    if (($plan['vm_service'] ?? null) === true && is_array($plan['vms'] ?? null)) {
+        $there = $names('vms');
+        $gone += array_filter($of['vm'] ?? [], fn (string $n): bool => !isset($there[$n]));
+    }
+    if ($gone) {
+        backupDeclineWrite(array_diff_key($all, $gone));
+        logLine('Backup: declined proposals forgotten, what they were about is gone: ' . implode(', ', array_keys($gone)));
+    }
+    return array_map('strval', array_keys($gone));
 }
 
 /**
@@ -4426,6 +4507,11 @@ function backupSetupGet(): array
         // the units the pairs sent up to 1.59 (the step partner-simple): proposed at «local + partner» until applied
         $plan['migrated'] = function_exists('partnerMigratedPending') ? (object) partnerMigratedPending() : (object) [];
         backupPlaceLocalSettle();
+        try {
+            backupDeclineForget($plan);
+        } catch (Throwable $e) {
+            logLine('Backup: the declined proposals could not be tidied: ' . $e->getMessage());
+        }
         $plan['declined'] = (object) backupDeclined();     // 1.60.1: the proposals the user declined, with the value proposed
         $plan = backupPlanPartnerChoice($plan);
     }

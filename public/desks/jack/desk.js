@@ -1439,20 +1439,22 @@ function liveSleepLines(sl) {
     why: T(`live.sleep.why.${SLEEP_WHYS.includes(why) ? why : 'io'}`) })));
   return out;
 }
-const LIVE_SKIPS = ['budget', 'room', 'not_his', 'on_pool'];      // agent: JACK_LIVE_SKIP_TOLD
+const LIVE_SKIPS = ['budget', 'room', 'not_his', 'on_pool', 'tried', 'no_path'];      // agent: JACK_LIVE_SKIP_TOLD
 function liveEntryRow(e) {
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
   main.appendChild(el('div', 'row-name', e.title || e.rel || '?'));
   const meta = el('div', 'row-meta');
-  // a playback the look passed over (1.97.4: his budget full, the pool too full, a viewer not his, already on the pool —
-  // agent: jackLiveSkipEntry()), said once per playback
+  // a playback the look passed over (1.97.4: his budget full, the pool too full, a viewer not his, already on the pool,
+  // tried in this playback, a conversion whose file Plex doesn't name — agent: jackLiveSkipEntry()), said once per playback
   const skip = e.result === 'skipped' && LIVE_SKIPS.includes(e.why) ? e.why : null;
   const cls = e.result === 'fetched' ? 'ok' : e.result === 'refused' || e.result === 'skipped' ? 'quiet' : 'warn';
   // the same refusal again at every look while something else worked: one entry, counted (`times`)
   const label = e.result === 'refused' && Number(e.times) > 1 ? T('live.result.refused_times', { n: Number(e.times) })
     : skip === 'on_pool' ? T('live.result.on_pool') : T(`live.result.${e.result === 'skipped' ? 'skipped' : e.result}`);
-  meta.append(chip(label, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
+  // «not fetched» again in another playback, for the same reason: one entry, counted, its time the last one (2.0.3)
+  const again = (e.result === 'skipped' || e.result === 'not_fetched') && Number(e.times) > 1 ? ' · ' + T('live.times', { n: Number(e.times) }) : '';
+  meta.append(chip(label + again, cls, e.rel || ''), el('span', '', fmt.date(e.time)),
     el('span', '', [e.user || T('watch.someone'), e.device || e.client].filter(Boolean).join(' · ')), el('span', '', e.server || ''));
   if (e.bytes) meta.appendChild(el('span', '', fmt.size(e.bytes)));
   // what came with it (round 6): the item's other files, the next episodes
