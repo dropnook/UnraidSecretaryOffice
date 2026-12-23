@@ -1153,7 +1153,8 @@ function testUsbWriteFull(): void
         $w->same("usb write: ... no record ($says)", $s);
     }
     // the room is short before the step: nothing is begun - and with fewer states the same run frees it and goes on
-    $short = ['UB_FILES_ROOM' => 115000000, 'UB_TGT_MIN_FREE_PCT' => 1];
+    // (engine 2.99.12: short is hardly more than the line a copy stops at, no longer twice that - testUsbWriteLow)
+    $short = ['UB_FILES_ROOM' => 185000000, 'UB_TGT_MIN_FREE_PCT' => 1];
     $w->src('head -c 30000000 /dev/urandom >big');
     $r = $w->night('', $short, 'Fotos|maple|single');
     same('usb write: no room before the step - nothing copied, nothing deleted', ['failed', 'full', count($s)], [$r['result'], $r['why'], count($w->sums())], $w->log);
