@@ -1621,6 +1621,19 @@
     "other": "{n} possono guastarsi"
   },
   "where.pool_unprotected": "nessuna ridondanza: se un dispositivo si guasta, i dati sono persi",
+  "where.parity_works": {"one": "{n} di {slots} protegge", "other": "{n} di {slots} proteggono"},
+  "where.parity_off": {"one": "{names} al momento non protegge: disattivato, non valido o ancora in costruzione", "other": "{names} al momento non proteggono: disattivati, non validi o ancora in costruzione"},
+  "where.parity_emulated": {"one": "{names} viene calcolato dalla parità", "other": "{names} vengono calcolati dalla parità"},
+  "where.array_left": {"one": "{n} disco può guastarsi", "other": "{n} dischi possono guastarsi"},
+  "where.array_none_left": "nessuna riserva al momento: se un disco si guasta, ciò che conteneva è perso",
+  "where.find.parity_off": {"one": "{names} al momento non protegge", "other": "{names} al momento non proteggono"},
+  "where.find.pool_worn": {"one": "{n} pool ha perso la sua riserva ({names})", "other": "{n} pool hanno perso la loro riserva ({names})"},
+  "where.pool_out": "guasti: {names}",
+  "where.pool_none_left": "nessuna riserva: se se ne guasta un altro, i dati possono andare persi",
+  "where.pool_stands": "il pool è fermo",
+  "where.pool_filling": "in fase di riempimento: quanti possano guastarsi si saprà solo alla fine",
+  "where.pool_unknown": "quanti possano guastarsi non si sa",
+  "where.space.none_left": "nessuna riserva",
   "where.find.pool_unprotected": {
     "one": "1 pool senza ridondanza ({names})",
     "other": "{n} pool senza ridondanza ({names})"

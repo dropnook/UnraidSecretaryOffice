@@ -1,0 +1,2647 @@
+{
+ "3way": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "1776942166946043329",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "1776942166946043329",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "4600230039716499239",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "3235804485659277589",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "14843986988932885994",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "1930522897802643414",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "attach-done": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "14200397252373138735",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "14200397252373138735",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "2243502998143494201",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "scan_processed": "207K",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "5869622968212571505",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "1616506489784786219",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "scan_processed": "60.3M"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "attach-filling": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "14200397252373138735",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "14200397252373138735",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "2243502998143494201",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "5869622968212571505",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "1616506489784786219",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "cache-dead": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has experienced an unrecoverable error.  An\n\tattempt was made to correct the error.  Applications are unaffected.\n",
+    "action": "Determine if the device needs to be replaced, and clear the errors\n\tusing 'zpool clear' or replace the device with 'zpool replace'.\n",
+    "msgid": "ZFS-8000-9P",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P",
+    "scan_stats": {
+     "function": "SCRUB",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "171",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "data-dead": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has experienced an error resulting in data\n\tcorruption.  Applications may be affected.\n",
+    "action": "Restore the file in question if possible.  Otherwise restore the\n\tentire pool from backup.\n",
+    "msgid": "ZFS-8000-8A",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-8A",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "FAULTED",
+          "read_errors": "3",
+          "write_errors": "29",
+          "checksum_errors": "0",
+          "aux": "ERR_EXCEEDED"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "scan_processed": "76K",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "scan_processed": "131K"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "1.43K",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "2"
+   }
+  }
+ },
+ "import-missing": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "DEGRADED",
+    "pool_guid": "16162368839557405170",
+    "status": "One or more devices could not be used because the label is missing or\n\tinvalid.  Sufficient replicas exist for the pool to continue\n\tfunctioning in a degraded state.\n",
+    "action": "Replace the device using 'zpool replace'.\n",
+    "msgid": "ZFS-8000-4J",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-4J",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "16162368839557405170",
+      "class": "normal",
+      "state": "DEGRADED",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1854968389081496712",
+        "class": "normal",
+        "state": "DEGRADED",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "15339088004152504594",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "4602785601959729931": {
+          "name": "4602785601959729931",
+          "vdev_type": "disk",
+          "guid": "4602785601959729931",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "CANT_OPEN",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "not_present": "1",
+          "was": "/dev/mapper/uso204-b"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "11523266223675105691",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "14380235631163953869",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "13400362763085045609",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "15169935233696244334",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "8080044255943039774",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "5770482880782157448",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "17452336806760915452",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "CANT_OPEN",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "18304512039909775898",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "normal",
+      "state": "CANT_OPEN"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "log-dead": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has experienced an error resulting in data\n\tcorruption.  Applications may be affected.\n",
+    "action": "Restore the file in question if possible.  Otherwise restore the\n\tentire pool from backup.\n",
+    "msgid": "ZFS-8000-8A",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-8A",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "scan_processed": "76K",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "scan_processed": "131K"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "FAULTED",
+      "read_errors": "3",
+      "write_errors": "2",
+      "checksum_errors": "0",
+      "aux": "ERR_EXCEEDED"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "780",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "2"
+   }
+  }
+ },
+ "offline-by-hand": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "DEGRADED",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has been taken offline by the administrator.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+    "action": "Online the device using 'zpool online' or replace the device with\n\t'zpool replace'.\n",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "DEGRADED",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "DEGRADED",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "OFFLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "ok": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "online-catching-up": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "14200397252373138735",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "14200397252373138735",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "2243502998143494201",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "5869622968212571505",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "1616506489784786219",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "raidz2-one": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "14604177203318150969",
+    "status": "One or more devices are faulted in response to persistent errors.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+    "action": "Replace the faulted device, or use 'zpool clear' to mark the device\n\trepaired.\n",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "14604177203318150969",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "raidz2-0": {
+        "name": "raidz2-0",
+        "vdev_type": "raidz",
+        "guid": "8519219594280204753",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "16028176594755165865",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "11176933326295572860",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "FAULTED",
+          "read_errors": "3",
+          "write_errors": "150",
+          "checksum_errors": "0",
+          "aux": "ERR_EXCEEDED"
+         },
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "16515245892443225951",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "7852404960686267218",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "raidz2-two": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "14604177203318150969",
+    "status": "One or more devices are faulted in response to persistent errors.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+    "action": "Replace the faulted device, or use 'zpool clear' to mark the device\n\trepaired.\n",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "14604177203318150969",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "raidz2-0": {
+        "name": "raidz2-0",
+        "vdev_type": "raidz",
+        "guid": "8519219594280204753",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "16028176594755165865",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "11176933326295572860",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "FAULTED",
+          "read_errors": "3",
+          "write_errors": "150",
+          "checksum_errors": "0",
+          "aux": "ERR_EXCEEDED"
+         },
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "16515245892443225951",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "FAULTED",
+          "read_errors": "3",
+          "write_errors": "146",
+          "checksum_errors": "0",
+          "aux": "ERR_EXCEEDED"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "7852404960686267218",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "removed-toplevel": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "1815106368360268283",
+    "removal_stats": {
+     "name": "indirect",
+     "state": "FINISHED",
+     "removing_vdev": "1",
+     "start_time": "Wed Dec 23 23:51:08 CET 2026",
+     "end_time": "Wed Dec 23 23:51:08 CET 2026",
+     "to_copy": "30.0M",
+     "copied": "30.0M",
+     "mapping_memory": "72B"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "1815106368360268283",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-a": {
+        "name": "uso204-a",
+        "vdev_type": "disk",
+        "guid": "11044279679069246373",
+        "path": "/dev/mapper/uso204-a",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "replace-after-import": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "9328923065820901986",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "9328923065820901986",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "10642440926081246313",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "16952586023762625840",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "replacing-1": {
+          "name": "replacing-1",
+          "vdev_type": "replacing",
+          "guid": "8528508508964422430",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+           "uso204-b": {
+            "name": "uso204-b",
+            "vdev_type": "disk",
+            "guid": "13870794527262870602",
+            "path": "/dev/mapper/uso204-b",
+            "class": "normal",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           },
+           "uso204-c": {
+            "name": "uso204-c",
+            "vdev_type": "disk",
+            "guid": "8180662362680640213",
+            "path": "/dev/mapper/uso204-c",
+            "class": "normal",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "replace-bad-disk": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "DEGRADED",
+    "pool_guid": "9328923065820901986",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "9328923065820901986",
+      "class": "normal",
+      "state": "DEGRADED",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "10642440926081246313",
+        "class": "normal",
+        "state": "DEGRADED",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "16952586023762625840",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "replacing-1": {
+          "name": "replacing-1",
+          "vdev_type": "replacing",
+          "guid": "8528508508964422430",
+          "class": "normal",
+          "state": "DEGRADED",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+           "13870794527262870602": {
+            "name": "13870794527262870602",
+            "vdev_type": "disk",
+            "guid": "13870794527262870602",
+            "path": "/dev/mapper/uso204-b",
+            "class": "normal",
+            "state": "CANT_OPEN",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0",
+            "not_present": "1",
+            "was": "/dev/mapper/uso204-b"
+           },
+           "uso204-c": {
+            "name": "uso204-c",
+            "vdev_type": "disk",
+            "guid": "8180662362680640213",
+            "path": "/dev/mapper/uso204-c",
+            "class": "normal",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "replace-good-disk": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "9328923065820901986",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "9328923065820901986",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "10642440926081246313",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "16952586023762625840",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "replacing-1": {
+          "name": "replacing-1",
+          "vdev_type": "replacing",
+          "guid": "8528508508964422430",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+           "uso204-b": {
+            "name": "uso204-b",
+            "vdev_type": "disk",
+            "guid": "13870794527262870602",
+            "path": "/dev/mapper/uso204-b",
+            "class": "normal",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           },
+           "uso204-c": {
+            "name": "uso204-c",
+            "vdev_type": "disk",
+            "guid": "8180662362680640213",
+            "path": "/dev/mapper/uso204-c",
+            "class": "normal",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "replaced": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has experienced an unrecoverable error.  An\n\tattempt was made to correct the error.  Applications are unaffected.\n",
+    "action": "Determine if the device needs to be replaced, and clear the errors\n\tusing 'zpool clear' or replace the device with 'zpool replace'.\n",
+    "msgid": "ZFS-8000-9P",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-sp2": {
+          "name": "uso204-sp2",
+          "vdev_type": "disk",
+          "guid": "5355547622964599981",
+          "path": "/dev/mapper/uso204-sp2",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "scan_processed": "30.2M"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "2.10K",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "replacing": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices has experienced an unrecoverable error.  An\n\tattempt was made to correct the error.  Applications are unaffected.\n",
+    "action": "Determine if the device needs to be replaced, and clear the errors\n\tusing 'zpool clear' or replace the device with 'zpool replace'.\n",
+    "msgid": "ZFS-8000-9P",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-sp2": {
+          "name": "uso204-sp2",
+          "vdev_type": "disk",
+          "guid": "5355547622964599981",
+          "path": "/dev/mapper/uso204-sp2",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "scan_processed": "30.2M"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "1.43K",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "spare-in": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "DEGRADED",
+    "pool_guid": "4251896528259957876",
+    "status": "One or more devices are faulted in response to persistent errors.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+    "action": "Replace the faulted device, or use 'zpool clear' to mark the device\n\trepaired.\n",
+    "scan_stats": {
+     "function": "SCRUB",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "4251896528259957876",
+      "class": "normal",
+      "state": "DEGRADED",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "14250672447719220546",
+        "class": "normal",
+        "state": "DEGRADED",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "3283167649654172679",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "spare-1": {
+          "name": "spare-1",
+          "vdev_type": "spare",
+          "guid": "14480501783964439514",
+          "class": "normal",
+          "state": "DEGRADED",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+           "uso204-b": {
+            "name": "uso204-b",
+            "vdev_type": "disk",
+            "guid": "10927897331118089453",
+            "path": "/dev/mapper/uso204-b",
+            "class": "normal",
+            "state": "FAULTED",
+            "read_errors": "6",
+            "write_errors": "111",
+            "checksum_errors": "0",
+            "aux": "ERR_EXCEEDED"
+           },
+           "uso204-sp": {
+            "name": "uso204-sp",
+            "vdev_type": "disk",
+            "guid": "11826064689265678561",
+            "path": "/dev/mapper/uso204-sp",
+            "class": "spare",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "11826064689265678561",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "INUSE",
+      "aux": "SPARED"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "spare-works": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "DEGRADED",
+    "pool_guid": "4251896528259957876",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "SCANNING"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "4251896528259957876",
+      "class": "normal",
+      "state": "DEGRADED",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "14250672447719220546",
+        "class": "normal",
+        "state": "DEGRADED",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "3283167649654172679",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "spare-1": {
+          "name": "spare-1",
+          "vdev_type": "spare",
+          "guid": "14480501783964439514",
+          "class": "normal",
+          "state": "DEGRADED",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "vdevs": {
+           "uso204-b": {
+            "name": "uso204-b",
+            "vdev_type": "disk",
+            "guid": "10927897331118089453",
+            "path": "/dev/mapper/uso204-b",
+            "class": "normal",
+            "state": "FAULTED",
+            "read_errors": "3",
+            "write_errors": "111",
+            "checksum_errors": "0",
+            "aux": "ERR_EXCEEDED"
+           },
+           "uso204-sp": {
+            "name": "uso204-sp",
+            "vdev_type": "disk",
+            "guid": "11826064689265678561",
+            "path": "/dev/mapper/uso204-sp",
+            "class": "spare",
+            "state": "ONLINE",
+            "read_errors": "0",
+            "write_errors": "0",
+            "checksum_errors": "0"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "11826064689265678561",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "INUSE",
+      "aux": "SPARED"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "special-one-dead": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "18250180295120334147",
+    "status": "One or more devices are faulted in response to persistent errors.\n\tSufficient replicas exist for the pool to continue functioning in a\n\tdegraded state.\n",
+    "action": "Replace the faulted device, or use 'zpool clear' to mark the device\n\trepaired.\n",
+    "scan_stats": {
+     "function": "SCRUB",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "18250180295120334147",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1268379334130157828",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-a": {
+          "name": "uso204-a",
+          "vdev_type": "disk",
+          "guid": "7549402111141627892",
+          "path": "/dev/mapper/uso204-a",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-b": {
+          "name": "uso204-b",
+          "vdev_type": "disk",
+          "guid": "13077423226484745055",
+          "path": "/dev/mapper/uso204-b",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       },
+       "mirror-1": {
+        "name": "mirror-1",
+        "vdev_type": "mirror",
+        "guid": "14418893030625486408",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "5058070259692182897",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "8410782484659415655",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "special": {
+     "mirror-2": {
+      "name": "mirror-2",
+      "vdev_type": "mirror",
+      "guid": "8905446661159258625",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-sa": {
+        "name": "uso204-sa",
+        "vdev_type": "disk",
+        "guid": "14373770323598528280",
+        "path": "/dev/mapper/uso204-sa",
+        "class": "special",
+        "state": "FAULTED",
+        "read_errors": "3",
+        "write_errors": "83",
+        "checksum_errors": "0",
+        "aux": "ERR_EXCEEDED"
+       },
+       "uso204-sb": {
+        "name": "uso204-sb",
+        "vdev_type": "disk",
+        "guid": "18272169947939819006",
+        "path": "/dev/mapper/uso204-sb",
+        "class": "special",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "logs": {
+     "uso204-lg": {
+      "name": "uso204-lg",
+      "vdev_type": "disk",
+      "guid": "7939574224830820310",
+      "path": "/dev/mapper/uso204-lg",
+      "class": "log",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "l2cache": {
+     "uso204-ca": {
+      "name": "uso204-ca",
+      "vdev_type": "disk",
+      "guid": "15204188590656140544",
+      "path": "/dev/mapper/uso204-ca",
+      "class": "l2cache",
+      "state": "ONLINE",
+      "read_errors": "3",
+      "write_errors": "427",
+      "checksum_errors": "0"
+     }
+    },
+    "spares": {
+     "uso204-sp": {
+      "name": "uso204-sp",
+      "vdev_type": "disk",
+      "guid": "17739825032094375402",
+      "path": "/dev/mapper/uso204-sp",
+      "class": "spare",
+      "state": "AVAIL"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "stripe-cleared": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "1378773981026037687",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "1378773981026037687",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-a": {
+        "name": "uso204-a",
+        "vdev_type": "disk",
+        "guid": "16999842685681855457",
+        "path": "/dev/mapper/uso204-a",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-b": {
+        "name": "uso204-b",
+        "vdev_type": "disk",
+        "guid": "12743482950606335887",
+        "path": "/dev/mapper/uso204-b",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "special": {
+     "uso204-sa": {
+      "name": "uso204-sa",
+      "vdev_type": "disk",
+      "guid": "11052804196062203453",
+      "path": "/dev/mapper/uso204-sa",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "stripe-dead": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "SUSPENDED",
+    "pool_guid": "1378773981026037687",
+    "status": "One or more devices are faulted in response to IO failures.\n",
+    "action": "Make sure the affected devices are connected, then run 'zpool clear'.\n",
+    "msgid": "ZFS-8000-HC",
+    "moreinfo": "https://openzfs.github.io/openzfs-docs/msg/ZFS-8000-HC",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "1378773981026037687",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-a": {
+        "name": "uso204-a",
+        "vdev_type": "disk",
+        "guid": "16999842685681855457",
+        "path": "/dev/mapper/uso204-a",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-b": {
+        "name": "uso204-b",
+        "vdev_type": "disk",
+        "guid": "12743482950606335887",
+        "path": "/dev/mapper/uso204-b",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "3",
+        "write_errors": "24",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "special": {
+     "uso204-sa": {
+      "name": "uso204-sa",
+      "vdev_type": "disk",
+      "guid": "11052804196062203453",
+      "path": "/dev/mapper/uso204-sa",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "error_count": "12"
+   }
+  }
+ },
+ "stripe-ok": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "1378773981026037687",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "1378773981026037687",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "uso204-a": {
+        "name": "uso204-a",
+        "vdev_type": "disk",
+        "guid": "16999842685681855457",
+        "path": "/dev/mapper/uso204-a",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       },
+       "uso204-b": {
+        "name": "uso204-b",
+        "vdev_type": "disk",
+        "guid": "12743482950606335887",
+        "path": "/dev/mapper/uso204-b",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0"
+       }
+      }
+     }
+    },
+    "special": {
+     "uso204-sa": {
+      "name": "uso204-sa",
+      "vdev_type": "disk",
+      "guid": "11052804196062203453",
+      "path": "/dev/mapper/uso204-sa",
+      "class": "special",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0"
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ }
+}

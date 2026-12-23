@@ -1621,6 +1621,19 @@
     "other": "pueden fallar {n}"
   },
   "where.pool_unprotected": "sin redundancia: si falla un dispositivo, los datos se pierden",
+  "where.parity_works": {"one": "{n} de {slots} protege", "other": "{n} de {slots} protegen"},
+  "where.parity_off": {"one": "{names} no protege ahora mismo: desactivado, no válido o aún en construcción", "other": "{names} no protegen ahora mismo: desactivados, no válidos o aún en construcción"},
+  "where.parity_emulated": {"one": "{names} se calcula a partir de la paridad", "other": "{names} se calculan a partir de la paridad"},
+  "where.array_left": {"one": "{n} disco puede fallar", "other": "{n} discos pueden fallar"},
+  "where.array_none_left": "ahora mismo sin reserva: si falla un disco, lo que tenía se pierde",
+  "where.find.parity_off": {"one": "{names} no protege ahora mismo", "other": "{names} no protegen ahora mismo"},
+  "where.find.pool_worn": {"one": "{n} pool ha perdido su reserva ({names})", "other": "{n} pools han perdido su reserva ({names})"},
+  "where.pool_out": "averiados: {names}",
+  "where.pool_none_left": "sin reserva: si falla otro más, los datos pueden perderse",
+  "where.pool_stands": "el pool está parado",
+  "where.pool_filling": "se está rellenando: cuántos pueden fallar no se sabrá hasta que termine",
+  "where.pool_unknown": "no se sabe cuántos pueden fallar",
+  "where.space.none_left": "sin reserva",
   "where.find.pool_unprotected": {
     "one": "1 pool sin redundancia ({names})",
     "other": "{n} pools sin redundancia ({names})"

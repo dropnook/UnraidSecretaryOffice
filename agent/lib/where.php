@@ -23,6 +23,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/partnerlook.php';      // the partners' places (waPartners())
+require_once __DIR__ . '/diskstate.php';        // what a pool, a disk and the array can still lose (2.0.4)
 
 const WA_SHARES_DIR   = '/boot/config/shares';
 const WA_SHARES_INI   = '/var/local/emhttp/shares.ini';
@@ -1906,8 +1907,6 @@ function waHealth(): array
 
     $devices = [];
     $byDevice = [];
-    $paritySlots = 0;
-    $parityPresent = 0;
     $disksIni = readCfg('/var/local/emhttp/disks.ini', true);
     $skipPools = officeSkipPoolNames();
     $building = waBuilding($var, $disksIni);                 // the array disk a resync builds right now (parity, a rebuild, a clear)
@@ -1915,10 +1914,6 @@ function waHealth(): array
     foreach ($sources as [$origin, $entries]) {
         foreach ($entries as $name => $d) {
             $type = $d['type'] ?? ($origin === 'unassigned' ? 'Unassigned' : '');
-            if ($type === 'Parity') {
-                $paritySlots++;
-                $parityPresent += ($d['device'] ?? '') !== '' ? 1 : 0;
-            }
             $dev = $d['device'] ?? '';
             if ($dev === '') {
                 continue;
@@ -1973,105 +1968,66 @@ function waHealth(): array
         'limits'  => $limits,
         'devices' => $devices,
         'parity'  => [
-            'slots'   => $paritySlots,
-            'present' => $parityPresent,
             'checked' => num($var['sbSynced'] ?? '0') ?: null,
             'errors'  => num($var['sbSyncErrs'] ?? '0'),
-        ],
+        ] + waParity($disksIni, $building),
         'pools'   => waPoolRedundancy(),
     ];
 }
 
 /**
- * How each pool survives a failing device: ZFS from its vdevs (mirror,
- * raidzN, draid; a plain disk at the top level means striped, no redundancy),
- * btrfs pools from their data profile. Array disks are covered by parity.
+ * The array's protection as it is now (2.0.4: a parity disk that is there protects nothing while it is disabled, invalid or
+ * being built). slots, present: as before, the places and those with a disk · works: that protect · off: those that don't,
+ * by name · emulated: data disks without a disk of their own, computed from parity (one of them uses up one parity disk) ·
+ * left: how many disks more may fail, null without a parity disk
  *
- * @return list<array{name:string, fs:string, layout:string, devices:int, tolerates:int}>
+ * @return array{slots: int, present: int, works: int, off: list<string>, emulated: list<string>, left: ?int}
  */
-function waPoolRedundancy(): array
+function waParity(array $disks, array $building): array
 {
-    $pools = [];
-    $zpool = bin('zpool');
-    $vdevType = fn (string $name, string $type) => $type === 'disk' || $type === 'file' ? 'disk'
-        : (preg_match('/^(mirror|raidz[123]|draid[123])/', $name, $m) ? $m[1] : ($type === 'raidz' ? 'raidz1' : $type));
-    if ($zpool) {
-        // ZFS ≥ 2.3: JSON
-        [$exit, $json] = run([$zpool, 'status', '-j'], 30);
-        $data = $exit === 0 ? json_decode($json, true) : null;
-        foreach ((array) ($data['pools'] ?? []) as $name => $p) {
-            $root = $p['vdevs'][$name] ?? null;
-            if (!is_array($root)) {
-                continue;
-            }
-            $pools[$name] = ['name' => $name, 'fs' => 'zfs', 'vdevs' => [], 'devices' => 0];
-            foreach ((array) ($root['vdevs'] ?? []) as $vname => $v) {
-                if (!empty($v['class']) && !in_array($v['class'], ['normal', ''], true)) {
-                    continue;                              // log, cache, special …: not where the data lives
-                }
-                $type = $vdevType((string) $vname, (string) ($v['vdev_type'] ?? ''));
-                $pools[$name]['vdevs'][] = $type;
-                $pools[$name]['devices'] += $type === 'disk' ? 1 : count((array) ($v['vdevs'] ?? []));
-            }
-        }
-        // older ZFS: the indented list (two spaces per level)
-        if (!$pools) {
-            [$exit, $out] = run([$zpool, 'list', '-v', '-o', 'name'], 30);
-            $cur = null;
-            $section = 'data';
-            foreach ($exit === 0 ? array_slice(explode("\n", $out), 1) : [] as $line) {
-                if (trim($line) === '') {
-                    continue;
-                }
-                $depth = intdiv(strlen($line) - strlen(ltrim($line, ' ')), 2);
-                $name = trim($line);
-                if ($depth === 0) {
-                    if (in_array($name, ['logs', 'cache', 'spares', 'special', 'dedup'], true)) {
-                        $section = $name;
-                        continue;
-                    }
-                    $cur = $name;
-                    $section = 'data';
-                    $pools[$cur] = ['name' => $cur, 'fs' => 'zfs', 'vdevs' => [], 'devices' => 0];
-                } elseif ($cur !== null && $section === 'data' && $depth === 1) {
-                    $type = $vdevType($name, preg_match('/^(mirror|raidz|draid)/', $name) ? '' : 'disk');
-                    $pools[$cur]['vdevs'][] = $type;
-                    $pools[$cur]['devices'] += $type === 'disk' ? 1 : 0;
-                } elseif ($cur !== null && $section === 'data' && $depth === 2) {
-                    $pools[$cur]['devices']++;
-                }
-            }
-        }
-    }
+    $parity = array_filter($disks, fn ($d) => ($d['type'] ?? '') === 'Parity');
+    $a = diskstateArray($disks, $building);
+    return ['slots' => count($parity), 'present' => count(array_filter($parity, fn ($d) => ($d['device'] ?? '') !== '')),
+            'works' => $a['works'], 'off' => $a['off'], 'emulated' => $a['emulated'], 'left' => $a['left']];
+}
+
+/**
+ * How many devices each pool can still lose now — what it is built for minus what has failed (agent/lib/diskstate.php), never
+ * the layout alone: a mirror with one half gone can lose none. The part that can lose the least counts, special and dedup
+ * devices too (without them the pool is gone). Array disks are covered by parity (diskstateArray()).
+ *
+ * @return list<array{name: string, fs: string, layout: string, devices: int, tolerates: ?int, plan: ?int, lost: bool, filling: bool,
+ *               out: list<array{name: string, class: string, state: string}>}>
+ *   tolerates null: not known (a device is being filled, a layout nobody knows) · plan: as built · out: what doesn't work
+ */
+function waPoolRedundancy(?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs'): array
+{
     $out = [];
-    foreach ($pools as $p) {
-        $types = array_count_values($p['vdevs']);
-        if (!$p['vdevs'] || waArrayDiskPool((string) $p['name'])) {
+    $zpool = bin('zpool');
+    foreach (($zpool ? diskstateZpools(diskstateZpoolStatus($zpool, [], 30)) : null) ?? [] as $p) {
+        if (!$p['devices'] || waArrayDiskPool($p['name'])) {
             continue;
         }
-        if (isset($types['disk'])) {
-            $layout = count($p['vdevs']) === 1 ? 'single' : 'stripe';
-            $tolerates = 0;
-        } else {
-            $tol = array_map(fn ($t) => $t === 'mirror' ? 1 : (int) substr($t, -1), $p['vdevs']);
-            $tolerates = min($tol);
-            $layout = implode(' + ', array_map(fn ($t, $n) => $n > 1 ? "{$n}× $t" : $t, array_keys($types), $types));
-        }
-        $out[] = ['name' => $p['name'], 'fs' => 'zfs', 'layout' => $layout, 'devices' => $p['devices'], 'tolerates' => $tolerates];
+        $out[] = ['name' => $p['name'], 'fs' => 'zfs', 'layout' => $p['layout'], 'devices' => $p['devices'], 'tolerates' => $p['lost'] ? 0 : $p['left'],
+                  'plan' => $p['plan'], 'lost' => $p['lost'], 'filling' => $p['filling'],
+                  'out' => array_map(fn ($m) => ['name' => basename($m['path'] ?: $m['name']), 'class' => $m['class'], 'state' => $m['state']], $p['bad'])];
     }
-    // btrfs pools: the data profile says it
-    foreach (mountTable() as $m) {
+    // btrfs: what the kernel says of it (/sys: every kind of chunk there is, the devices that are missing)
+    $btrfs = null;
+    foreach ($mounts ?? mountTable() as $m) {
         if ($m['fs'] !== 'btrfs' || !preg_match('#^/mnt/([^/]+)$#', $m['mount'], $x) || preg_match('/^(disk\d+|user0?|disks|remotes|addons|rootshare)$/', $x[1])) {
             continue;
         }
-        [$exit, $df] = run([bin('btrfs') ?: 'btrfs', 'filesystem', 'df', $m['mount']], 20);
-        if ($exit !== 0 || !preg_match('/^Data,\s*([A-Za-z0-9]+):/m', $df, $d)) {
+        $btrfs ??= diskstateBtrfs($sysBtrfs);
+        $dev = basename((string) (@readlink((string) $m['source']) ?: $m['source']));           // /dev/mapper/… is a link to dm-<n>, as /sys names it
+        $fs = array_values(array_filter($btrfs, fn ($f) => in_array($dev, $f['devices'], true)))[0] ?? null;
+        if ($fs === null) {
             continue;
         }
-        $profile = strtolower($d[1]);
-        [, $show] = run([bin('btrfs') ?: 'btrfs', 'filesystem', 'show', $m['mount']], 20);
-        $tolerates = ['raid1' => 1, 'raid10' => 1, 'raid5' => 1, 'raid6' => 2, 'raid1c3' => 2, 'raid1c4' => 3][$profile] ?? 0;
-        $out[] = ['name' => $x[1], 'fs' => 'btrfs', 'layout' => $profile, 'devices' => preg_match_all('/^\s*devid\s/m', (string) $show), 'tolerates' => $tolerates];
+        $out[] = ['name' => $x[1], 'fs' => 'btrfs', 'layout' => implode(' + ', $fs['data'] ?: $fs['profiles']), 'devices' => count($fs['members']), 'tolerates' => $fs['left'],
+                  'plan' => $fs['plan'], 'lost' => false, 'filling' => false,
+                  'out' => array_values(array_map(fn ($devid) => ['name' => "devid $devid", 'class' => 'data', 'state' => 'MISSING'],
+                      array_keys(array_filter($fs['members'], fn ($d) => $d['missing']))))];
     }
     usort($out, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
     return $out;
