@@ -11417,7 +11417,7 @@ SH);
     $mark = fn () => json_decode((string) @file_get_contents("$tmp/data/unraid-backup/state/layout-rules.json"), true) ?: [];
     $m = $mark();
     same('layout rules (M2): the first look finds the user\'s rules in another layout\'s shape only - a lasting mark: the source, the rules as written, when; the source counts as looked at',
-        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.9'],
+        [['share:domains'], [['share:domains', 'share', 'domains', ['/USO-Test-Server/', '/Unraid-Test-3/', '/lost+found/'], '20261207-0100', true]], '2.99.11'],
         [$m['seen'] ?? null, array_map(fn ($x) => [$x['source'], $x['kind'], $x['name'], $x['rules'], $x['run'], is_int($x['time'] ?? null)], $m['not_in_force'] ?? []), $m['version'] ?? null]);
     check('layout rules (M2): … and one warning in plain words, with a code the office says (the share, the rules)',
         substr_count($out, 'WARNING:') === 1 && str_contains($out, "WARNING: Kopia: the rules that leave folders of 'domains' out were not in force for how it is put together now (/USO-Test-Server/ /Unraid-Test-3/ /lost+found/)")
@@ -12501,7 +12501,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.9'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.11'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -12611,7 +12611,7 @@ SH);
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
     $hj = json_decode((string) @file_get_contents("$st0/new-healed.json"), true);
     same('healing (2.86.1): the rules an earlier run left behind on folders that go to Kopia are taken away - only those; the share noted, the log says which',
-        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.9', 1],
+        ['exec -u 0 kopia kopia --no-progress policy set root@kopia:/uso/appdata --remove-ignore /b/ --remove-ignore /locold/', ['appdata'], '2.99.11', 1],
         [$calls(), $hj['shares'] ?? null, $hj['version'] ?? null,
          preg_match('#an earlier run left behind.*: /b/ /locold/$#m', (string) @file_get_contents("$tmp/run.log"))], (string) @file_get_contents("$tmp/run.log"));
     $sh("$runK CFG[app|loc|kopia]=yes; drift_check_new_local; new_local_run");
@@ -14926,9 +14926,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.99.9 everywhere it is named', ['2.99.9', '2.99.9', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.9"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.9** –')]);
+    same('data trust: the engine\'s version 2.99.11 everywhere it is named', ['2.99.11', '2.99.11', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.11"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.11** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16407,6 +16407,7 @@ case "$verb" in
   ping) echo "{\"ok\":true,\"v\":\"1.35.0\",\"pair\":\"a1b2c3d4\",\"array\":\"$(cat "$FAKE/door.array" 2>/dev/null || echo started)\",\"night\":true,\"time\":$(date +%s)$(
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
+  status) if [[ -s "$FAKE/door.status" ]]; then cat "$FAKE/door.status"; else echo '{"ok":false,"why":"array_stopped"}'; exit 1; fi ;;      # 2.99.10: its numbers after a full receive
   quota) if [[ -s "$FAKE/door.quota" ]]; then cat "$FAKE/door.quota"; else echo '{"ok":false,"why":"unknown_verb"}'; exit 1; fi ;;      # 2.87.5: asked before a whole send onto a copy
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
         elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
@@ -16434,6 +16435,10 @@ case "$verb" in
     if [[ -e "$FAKE/door.one" && -n "$(ls "$FAKE/recvact")" ]]; then echo '{"ok":false,"why":"busy"}' >&2; ev "door busy $unit"; exit 1; fi
     if [[ -s "$FAKE/recvfail.unit" ]] && grep -qxF -- "$unit" "$FAKE/recvfail.unit"; then
       echo '{"ok":true}' >&2; cat >/dev/null; echo '{"ok":false,"why":"recv_failed","detail":"cannot receive"}' >&2; exit 1
+    fi
+    # 2.99.10: the partner full in the middle of the stream - zfs's words there ($FAKE/door.full)
+    if [[ -s "$FAKE/door.full" ]]; then
+      echo '{"ok":true}' >&2; cat >/dev/null; jq -nc --rawfile d "$FAKE/door.full" '{ok: false, why: "recv_failed", detail: $d, resumable: true}' >&2; exit 1
     fi
     touch "$FAKE/recvact/$$"
     echo '{"ok":true}' >&2
@@ -16850,8 +16855,13 @@ SH);
             file_put_contents("$fake/refuse.extra", ',"used_bytes":53687091200,"bytes":53687091200,"aside_bytes":19864223744');
             $run();
             same('partner phase 2.78: refused_quota with aside_bytes - partner_quota_aside, 18.5 GiB said as 19 GB, one warning', [[['code' => 'partner_quota_aside',
-                'params' => ['partner' => 'vault', 'aside_gb' => '19']]], 1, true],
+                'params' => ['partner' => 'vault', 'aside_gb' => '19', 'used' => '53687091200', 'quota' => '53687091200']]], 1, true],
                 [$status()['warning_items'] ?? null, substr_count($log(), 'WARNING: Partner vault refused'), str_contains($log(), '19 GB of it earlier copies kept aside there')], $log());
+            $night();
+            file_put_contents("$fake/refuse", $why);
+            file_put_contents("$fake/refuse.extra", ',"used_bytes":53687091200,"bytes":53687091200,"aside_bytes":4071424');
+            $run();
+            same('partner phase 2.99.10: 4 MB of earlier copies - never said as 1 GB, the plain words with the numbers', [['code' => 'partner_quota', 'params' => ['partner' => 'vault', 'used' => '53687091200', 'quota' => '53687091200']]], $status()['warning_items'] ?? null, $log());
             file_put_contents("$fake/refuse.extra", ',"aside_bytes":0');
             $night();
             file_put_contents("$fake/refuse", $why);
@@ -17094,6 +17104,113 @@ SH);
     same('partner phase 2.76: a dataset inside an app\'s own dataset - left out of app:c1 (not of appdata), app:c1 and appdata sent',
         [[['id' => $id, 'unit' => 'app:c1', 'dataset' => 'maple/appdata/c1/sub', 'folder' => 'c1/sub']], true, true],
         [$p['left_out'] ?? null, in_array('app:c1', array_column($p['done'] ?? [], 'unit'), true), in_array('share:appdata', array_column($p['done'] ?? [], 'unit'), true)], json_encode($p) . $log());
+    // 2.99.10 (RT1): what a partner's copy lacks is warned of once, in the run in which it is new (state/partner-left.json) - then only named
+    $leftItems = fn () => array_values(array_map(fn ($w) => $w['params'], array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_left')));
+    $children = function (array $names) use ($fake, $mounts0, $zfs0, $z, $pool): void {
+        $m = $mounts0;
+        $l = $zfs0;
+        foreach ($names as $n) {
+            @mkdir("$pool/$n", 0700, true);
+            $m .= "maple/$n $pool/$n zfs rw 0 0\n";
+            $l .= $z("maple/$n", "$pool/$n", 20);
+        }
+        file_put_contents("$fake/mounts", $m);
+        file_put_contents("$fake/zfs.txt", $l);
+    };
+    file_put_contents("$data/settings.ini", $ini0);
+    @unlink("$data/state/partner-left.json");
+    $children(['docs/Fotos']);
+    $night();
+    $run();
+    $first = $status();
+    same('partner phase 2.99.10: a dataset inside a share is new for the partner - one warning naming it, the run is not plain ok, the share went',
+        [[['partner' => 'vault', 'list' => 'docs/Fotos', 'n' => '1']], 'warnings', true, [$id => ['share:docs' => ['maple/docs/Fotos']]]],
+        [$leftItems(), $first['result'] ?? null, in_array('share:docs', array_column($first['partner']['done'] ?? [], 'unit'), true),
+         json_decode((string) @file_get_contents("$data/state/partner-left.json"), true)], $log());
+    $night();
+    $run();
+    // (the fixture's container c1 won't stop: a warning in every run of it - none beside it here)
+    $warned = fn (): array => array_values(array_filter(preg_grep('/ WARNING: /', explode("\n", $log())) ?: [], fn ($l) => !str_contains($l, "Container 'c1' would not stop")));
+    same('partner phase 2.99.10: … the next run: no warning again - but the run still says what is missing (left_out)', [[], [], ['docs/Fotos' => 'Fotos']],
+        [$leftItems(), $warned(), array_column(array_map(fn ($x) => ['d' => substr($x['dataset'], 6)] + $x, $status()['partner']['left_out'] ?? []), 'folder', 'd')], $log());
+    $children(['docs/Fotos', 'docs/Musik']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: … another one beside it: only that one', [['partner' => 'vault', 'list' => 'docs/Musik', 'n' => '1']], $leftItems(), $log());
+    $children(['docs/Musik']);
+    $night();
+    $run();
+    $children(['docs/Fotos', 'docs/Musik']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: … gone in between and back: new again', [['partner' => 'vault', 'list' => 'docs/Fotos', 'n' => '1']], $leftItems(), $log());
+    // the share did not get there: nothing is said of what its copy lacks, and it stays new
+    $children(['docs/Fotos', 'docs/Musik', 'docs/Neu']);
+    $night();
+    file_put_contents("$fake/recvfail.unit", "share:docs\n");
+    $run();
+    $none = $leftItems();
+    $night();
+    $run();
+    same('partner phase 2.99.10: only for what this run brought there - the share failed: not said; the next run brings it: said', [[], [['partner' => 'vault', 'list' => 'docs/Neu', 'n' => '1']]],
+        [$none, $leftItems()], $log());
+    // a dataset inside a VM's own one: up to 2.99.9 in no list; what Mr. Restori put aside or brought back beside, and a VM set to off: nobody's gap
+    @unlink("$data/state/partner-left.json");
+    $children(['domains/vm1/data', 'appdata/web.aside-20261201-101010', 'appdata/web.restored-20261201-101010', 'appdata/web.putback-20261201-101010']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: inside a VM\'s own dataset - named under the VM; put aside and brought back beside: not named', [[['vm:vm1', 'maple/domains/vm1/data', 'vm1/data']], [['partner' => 'vault', 'list' => 'domains/vm1/data', 'n' => '1']]],
+        [array_map(fn ($x) => [$x['unit'], $x['dataset'], $x['folder']], $status()['partner']['left_out'] ?? []), $leftItems()], $log());
+    $children([]);
+    file_put_contents("$data/settings.ini", str_replace(["[share \"domains\"]\nmode = snapshot\n", "[vm \"vm1\"]\nmode = snapshot\nprepare = none\npartner = $id\n"],
+        ["[share \"domains\"]\nmode = snapshot\npartner = $id\n", "[vm \"vm1\"]\nmode = off\n"], $ini0));
+    $night();
+    $run();
+    same('partner phase 2.99.10: a VM set to off in a share that goes - not backed up at all, no gap of the partner\'s', [true, []],
+        [in_array('share:domains', array_column($status()['partner']['done'] ?? [], 'unit'), true), $status()['partner']['left_out'] ?? null], $log());
+    file_put_contents("$data/settings.ini", str_replace(["[share \"domains\"]\nmode = snapshot\n", "prepare = none\npartner = $id\n"], ["[share \"domains\"]\nmode = snapshot\npartner = $id\n", "prepare = none\n"], $ini0));
+    $night();
+    $run();
+    same('partner phase 2.99.10: … backed up here but not for the partner - named, with its owner', [['maple/domains/vm1', 'vm:vm1']],
+        array_map(fn ($x) => [$x['dataset'], $x['owner'] ?? null], $status()['partner']['left_out'] ?? []), $log());
+    file_put_contents("$data/settings.ini", $ini0);
+    $children([]);
+    // 2.99.10 (M11): the partner full in the middle of a transfer - the reason, and its own numbers, in what the office reads
+    foreach ([
+        ['cannot receive new filesystem stream: destination tank/x space quota exceeded.', 39900000000, 40000000000, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault', 'used' => '39900000000', 'quota' => '40000000000']]], 'the quota, in zfs\'s words'],
+        ['cannot receive incremental stream: out of space', 39900000000, 40000000000, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault', 'used' => '39900000000', 'quota' => '40000000000']]], '«out of space» with nothing left of the quota'],
+        ['cannot receive incremental stream: out of space', 9000000000, 40000000000, 'no_space', [['code' => 'partner_missed', 'params' => ['partner' => 'vault', 'why' => 'no_space']]], '«out of space» with quota left: its pool'],
+        ['cannot receive new filesystem stream: destination tank/x space quota exceeded.', null, null, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault']]], 'the quota, the partner\'s numbers not to be had'],
+        ['cannot receive incremental stream: checksum mismatch', 39900000000, 40000000000, 'recv_failed', [['code' => 'partner_missed', 'params' => ['partner' => 'vault', 'why' => 'recv_failed']]], 'another failure of zfs: as before'],
+    ] as [$words, $used, $quota, $want, $items, $say]) {
+        $night();
+        file_put_contents("$fake/door.full", $words);
+        if ($used !== null) {
+            file_put_contents("$fake/door.status", json_encode(['ok' => true, 'quota' => ['bytes' => $quota, 'used_bytes' => $used, 'aside_bytes' => 0]]) . "\n");
+        }
+        $run();
+        $s = $status();
+        same("partner phase 2.99.10: full in the middle of a transfer - $say", [[$want], 0, $items, ($s['partner_failed'] ?? -1) + 1],
+            [array_values(array_unique(array_column($s['partner']['failed'] ?? [], 'why'))), $s['partner_ok'] ?? null, $s['warning_items'] ?? null, $s['warnings'] ?? null], $log());     // one per unit (and c1's), the partner's not counted again
+    }
+    // the partner's numbers are checked when read: out of shape in the refusal and in the status, the run goes to its end without them
+    foreach (['refusal' => ',"used_bytes":"WARNINGS[$(touch hit)]","bytes":-5,"aside_bytes":"123456789012345678901234567890"', 'status' => null] as $say => $extra) {
+        $night();
+        @unlink("$tmp/hit");
+        if ($extra !== null) {
+            file_put_contents("$fake/refuse", 'refused_quota');
+            file_put_contents("$fake/refuse.extra", $extra);
+        } else {
+            file_put_contents("$fake/door.full", 'cannot receive incremental stream: out of space');
+            file_put_contents("$fake/door.status", '{"ok":true,"quota":{"bytes":"40000000000","used_bytes":"nosuchname","aside_bytes":"08\n9"}}' . "\n");
+        }
+        $run();
+        @unlink("$fake/refuse");
+        @unlink("$fake/refuse.extra");
+        $s = $status();
+        same("partner phase 2.99.10: the partner's numbers out of shape in its $say - not said, the run goes to its end", [$extra !== null ? [['partner' => 'vault']] : [['partner' => 'vault', 'why' => 'no_space']], false, true],
+            [array_column($s['warning_items'] ?? [], 'params'), file_exists("$tmp/hit") || file_exists('hit') || file_exists("$fake/hit"), in_array($s['result'] ?? '', ['warnings', 'errors'], true)], $log());
+    }
     file_put_contents("$fake/mounts", $mounts0);
     file_put_contents("$fake/zfs.txt", $zfs0);
     file_put_contents("$data/settings.ini", $ini0);
@@ -17251,7 +17368,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.99.11', [1, '2.99.11'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -17347,6 +17464,17 @@ SH);
     same('setup plan 2.76 (review H1): c1\'s own dataset, c1 not for the partner - said once with its owner (setup.msg.partner_child_left_owner, ×5 with _app)',
         [[['name' => 'appdata', 'folder' => 'c1', 'dataset' => 'maple/appdata/c1', 'partner' => 'vault', 'owner' => 'c1']], true],
         [array_column($owned, 'params'), isset($en['setup.msg.partner_child_left_owner'], $en['setup.msg.partner_child_left_app'])], $out);
+    // 2.99.10: a dataset inside a VM's own one - said for the VM, not for the share around it
+    @mkdir("$pool/domains/vm1/data", 0700, true);
+    file_put_contents("$fake/mounts", $mounts1 . "maple/domains/vm1/data $pool/domains/vm1/data zfs rw 0 0\n");
+    file_put_contents("$fake/zfs.txt", $zfs1 . $z('maple/domains/vm1/data', "$pool/domains/vm1/data", 20));
+    $out = $setup('--plan');
+    $msgs = array_values(array_filter((json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true) ?: [])['messages'] ?? [], fn ($m) => str_starts_with($m['code'] ?? '', 'partner_child_left')));
+    same('setup plan 2.99.10: a dataset inside a VM\'s own one - one hint, the VM\'s (setup.msg.partner_child_left_vm)',
+        [[['partner_child_left_vm', ['name' => 'vm1', 'folder' => 'vm1/data', 'dataset' => 'maple/domains/vm1/data', 'partner' => 'vault']]], true],
+        [array_map(fn ($m) => [$m['code'], $m['params'] ?? null], $msgs), isset($en['setup.msg.partner_child_left_vm'])], $out);
+    file_put_contents("$fake/mounts", $mounts1 . "maple/appdata/c1 $pool/appdata/c1 zfs rw 0 0\nmaple/appdata/drop $pool/appdata/drop zfs rw 0 0\n");
+    file_put_contents("$fake/zfs.txt", $zfs1 . $z('maple/appdata/c1', "$pool/appdata/c1", 40) . $z('maple/appdata/drop', "$pool/appdata/drop", 30));
     // 2.75 (INV-TRUTH, a phantom Apply change): c1's folder a dataset of its own, appdata going to the partner, c1 itself only
     // local - the page keeps app|c1|folder (truth review T04, office 1.71.3); up to 2.74 the setup wrote no [app] section
     // without kopia or a partner, so the folder never landed and the Apply list showed it after every Apply
@@ -18191,7 +18319,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.99.9', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.99.11', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -18268,7 +18396,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.99.11', [1, '2.99.11'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -24348,7 +24476,7 @@ function testRestorePaths(): void
     check('restore paths (page): a «Shares» tile and section with its bar, places and rows; the whole share or folders of it; Kopia from the row; a partner\'s pull from the row',
         str_contains($js, "const SECTIONS = ['apps', 'vms', 'shares',") && str_contains($js, "barRows(s, 'shares', list,") && str_contains($js, "['shares', 'shares']")
         && str_contains($js, "{ kind: 'files', path: x.path, mode: 'swap' }") && str_contains($js, "{ kind: 'files', path: x.path, items: [] }")
-        && str_contains($js, 'kopiaDialog(x.kopia.source,') && str_contains($js, "{ kind: 'partner', pair: c.id, unit: c.unit, snap: newest.name }")
+        && str_contains($js, 'kopiaDialog(x.kopia.source,') && str_contains($js, "restoreButton(T('sh.partner_pull', { name: c.name }), askOf(c.id, c.unit, newest),")
         && str_contains($js, "anchor: 'share:' + x.name"));
     check('restore paths (page): Kopia browsed one folder per request, each entry its own «Restore…», the ways in the preview; versions from Kopia fetched first',
         str_contains($js, "Office.api.post(`\${ID}.kopia_ls`, { source, snapshot: s.id, path: rel, ...of })") && str_contains($js, "restoreDialog({ kind: 'kopia', source, snapshot: s.id, path: sub, ...of }")
@@ -49312,7 +49440,9 @@ if ($me === 'ssh') {
         else { $remote = $a[$i]; }
     }
     $t = (json_decode((string) @file_get_contents("$dir/targets.json"), true) ?: [])[$dest] ?? null;
+    if (is_file("$dir/silent") && preg_match((string) file_get_contents("$dir/silent"), (string) $remote)) { $t = null; }     // the line drops at this question
     if (!$t) { fwrite(STDERR, "ssh: connect to host: Connection refused\n"); exit(255); }
+    if (is_file("$dir/olddoor") && $remote === 'list') { echo "{\"ok\":false,\"why\":\"malformed\"}\n"; exit(2); }     // a door before 1.75: no `list` without a unit
     $host = substr($dest, 5);
     $name = $port === '22' ? $host : "[$host]:$port";
     $hk = implode(' ', array_slice(explode(' ', trim((string) file_get_contents($t['host_key']))), 0, 2));
@@ -50787,7 +50917,21 @@ function testPartnerAside(): void
         str_contains((string) file_get_contents(OFFICE_DIR . '/CLAUDE.md'), 'nothing destroyed — the one exception is the')
         && str_contains((string) file_get_contents(OFFICE_DIR . '/HARDENING.md'), 'This is the one real delete among the partner offices')
         && str_contains((string) file_get_contents(OFFICE_DIR . '/docs/DEVELOPMENT.md'), 'never destroyed by the door (only the')
-        && str_contains((string) file_get_contents(OFFICE_DIR . '/public/desks/caretaker/partner.js'), "['transfer', 'shape'].includes(k.why)"));
+        && str_contains((string) file_get_contents(OFFICE_DIR . '/public/desks/caretaker/partner.js'), "['transfer', 'shape', 'fetch', 'ticket'].includes(k.why)"));
+    // 2.0.2: the pair and a ticket's new server fetch these copies by name - nothing goes while one does, or began to
+    $do = fn (): array => $go(['id' => $id, 'step' => 'do', 'confirm' => true, 'datasets' => [$old2]]);
+    $why = fn (array $r): array => [$r['gone'] ?? null, $r['kept'][0]['why'] ?? null, isset($zfs()['ds'][$old2])];
+    $hold = fopen("$B[run]/partner/$id.lock", 'c');
+    flock($hold, LOCK_EX);
+    $r1 = $why($do());
+    flock($hold, LOCK_UN);
+    fclose($hold);
+    $mark = partnerTestAs($B, 'touch(partnerFetchMark("' . $id . '", "share:appdata.old-20261009-0100")); return partnerFetchMark("' . $id . '", "share:appdata.old-20261009-0100");');
+    $r2 = $why($do());
+    touch((string) $mark, time() - 90000);
+    $r3 = $why(partnerTestAs($B, 'partnerTicketsWrite([' . var_export(['id' => 'b2c3d4e5', 'of' => $id, 'name' => 'NewBox', 'address' => '192.168.77.9', 'from' => '192.168.77.9', 'key' => 'SHA256:' . str_repeat('A', 43), 'created' => time() - 60, 'expires' => time() + 86400, 'units' => ['share:appdata']], true) . ']); return partner_aside_letgo(' . var_export(['id' => $id, 'step' => 'do', 'confirm' => true, 'datasets' => [$old2]], true) . ');'));
+    @unlink("$B[data]/partner/tickets.json");
+    same('let go 2.0.2: while the pair fetches something, a fetch of this very copy began and is not over, a restore ticket is open - kept, said why', [[0, 'fetch', true], [0, 'fetch', true], [0, 'ticket', true]], [$r1, $r2, $r3]);
     unset($st['ds'][$clone], $st['ds'][$bare], $st['snaps']["$clone@uso-backup-20261001-0100"]);
     file_put_contents("$B[bin]/zfs.json", json_encode($st));
     same('let go: one gone meanwhile — said', 'partner_aside_gone', $go(['id' => $id, 'step' => 'do', 'confirm' => true, 'datasets' => [$old1]])['problem'] ?? null);
@@ -51126,13 +51270,13 @@ function testPartnerEnded(): void
         $bk = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true) ?: [];
         same("partner ended: $l — the run's coded warnings in words, with their parameters", [], array_values(array_filter(['partner_ended' => ['partner'], 'partner_no_key' => ['partner'], 'partner_quota' => ['partner'],
             'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb'],
-            'partner_whole_room' => ['partner', 'unit', 'need', 'free']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
+            'partner_whole_room' => ['partner', 'unit', 'need', 'free'], 'partner_left' => ['partner', 'list']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
             || array_filter($ps, fn ($x) => !str_contains($bk["warn_code.$c"], '{' . $x . '}')), ARRAY_FILTER_USE_BOTH)));
     }
     preg_match_all('/warn_code (partner_[a-z_]+) /', $engine, $wm);
     $codes = array_values(array_unique($wm[1]));
     sort($codes);
-    same('partner ended: the engine\'s partner warnings are the nine the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
+    same('partner ended: the engine\'s partner warnings are the ten the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room, 2.99.10: partner_left)', ['partner_ended', 'partner_left', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
     check('partner ended: the card says «ended», not «key missing»', $en['partner.why_short.ended'] === 'partnership ended');
     $ct = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/caretaker/lang/en.json'), true);
@@ -51712,7 +51856,7 @@ function testPartnerSendBack(): void
     $r = $T('send-back share:appdata uso-backup-20261002-0200');
     same('ticket: send-back', [0, "SNAP:uso-backup-20261002-0200 whole\n"], [$r['exit'], explode('{', $r['raw'])[0]]);
     foreach (['status' => 'ticket_verb', 'recv share:appdata uso-backup-20261003-0200' => 'ticket_verb', 'resume share:appdata' => 'ticket_verb',
-              'list vm:Debian_VM' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'ls -d /' => 'malformed'] as $cmd => $why) {
+              'list vm:Debian_VM' => 'unit_not_agreed', 'list vm:Debian_VM.old-20261001-0100' => 'unit_not_agreed', 'send-back place.old-20261001-0100 uso-backup-20261002-0200' => 'unit_not_agreed', 'send-back vm:Debian_VM uso-backup-20261002-0200' => 'unit_not_agreed', 'ls -d /' => 'malformed'] as $cmd => $why) {
         $r = $T($cmd);
         same("ticket: refused — $cmd", [true, $why], [$r['exit'] !== 0, array_merge($r['out'], $r['err'])[0]['why'] ?? $r['raw']]);
     }
@@ -51725,6 +51869,7 @@ function testPartnerSendBack(): void
     same('ticket: `list` alone — what the pair holds now too: the place sent after the ticket (a unit not in its shape left out)', [0, ['share:appdata', 'place']], [$r['exit'], $r['out'][0]['units'] ?? $r['raw']]);
     same('ticket: `list place` — the unit sent after the ticket is read', [0, true], [$T('list place')['exit'], $T('list place')['out'][0]['ok'] ?? null]);
     same('ticket: a unit the pair doesn\'t hold stays refused', 'unit_not_agreed', $T('list vm:Debian_VM')['out'][0]['why'] ?? null);
+    same('ticket: an earlier copy of a unit it may read is read too (2.0.2)', [0, true], [$T('list share:appdata.old-20261001-0100')['exit'], $T('list share:appdata.old-20261001-0100')['out'][0]['ok'] ?? null]);
     same('ticket: its record keeps the units it was given for (older offices read them)', ['share:appdata'],
         partnerTestAs($B, 'return partnerTicket("' . $t1 . '")["units"];'));
     $r = partnerTestDoor($B, 'list');
@@ -52663,13 +52808,13 @@ function testRestoreMoveGuide(): void
     file_put_contents("$tmp/server/run.json", json_encode(['host' => 'Tower', 'run' => '20261028-1338']));
     $disk = fn (string $vm, string ...$at) => ['name' => $vm, 'disks' => array_map(fn ($x) => ['source' => $x], $at)];
     $vmp = array_map(fn ($n) => $disk($n, "/mnt/user/domains/$n/vdisk1.img"), ['uso-vm-agent', 'plain', 'Win 11', 'off', 'not', 'none', 'unsnapped']);
-    $set = rsPackageSettings("$tmp/server", $vmp);
+    $set = json_decode((string) json_encode(rsPackageSettings("$tmp/server", $vmp)), true);          // (vm_partners: an object also when it is empty)
     same('move guide: the gone server\'s shares — its cfg files and settings.ini, each with its mode and whether a partner keeps it; never a name out of shape',
         ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'shares' => [
-            ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
-            ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'Fotos Ärger', 'mode' => 'off', 'partner' => false],
-            ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false], ['name' => 'odd', 'mode' => 'off', 'partner' => false]],
-         'vm_partner' => ['uso-vm-agent'], 'vm_kopia' => ['Win 11'], 'targets' => []], $set);
+            ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true, 'partners' => []], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false, 'partners' => []],
+            ['name' => 'Filme', 'mode' => 'off', 'partner' => false, 'partners' => []], ['name' => 'Fotos Ärger', 'mode' => 'off', 'partner' => false, 'partners' => []],
+            ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false, 'partners' => []], ['name' => 'odd', 'mode' => 'off', 'partner' => false, 'partners' => []]],
+         'vm_partner' => ['uso-vm-agent'], 'vm_partners' => ['uso-vm-agent' => []], 'partners' => [], 'vm_kopia' => ['Win 11'], 'targets' => []], $set);
     // 2.0.0: the gone server's extra targets (its server/targets.ini) - where each one's copies lie; one that isn't whole, a link, another section: none
     file_put_contents("$tmp/server/targets.ini", "[target \"3c1d9a70\"]\nkind = usb\nmode = kopia\nname = USB USO-3c1d\nconfig = /config/uso-3c1d9a70.config\nrepo = " . str_repeat('ab', 32) . "\nfs_uuid = 0f3a6c1e-52b7-4d19-9a3e-7c1b2d4e5f60\n"
         . "[target \"51aa07c2\"]\nkind = usb\nmode = kopia\nname = half\n[other]\nkind = s3\n");
@@ -52743,24 +52888,23 @@ function testRestoreMoveGuide(): void
                           ['name' => 'Filme', 'protection' => 'none', 'protection_note' => null, 'at_partner' => []],
                           ['name' => 'nextcloud', 'protection' => 'offsite', 'protection_note' => null, 'at_partner' => []],
                           ['name' => 'uso-only'] + $loc],
-        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains'] + $loc], 'at_partner' => [['name' => 'USOTest4', 'unit' => 'vm:agent']]],
-                  ['name' => 'plain', 'folders' => [['share' => 'domains'] + $loc], 'at_partner' => []],
-                  ['name' => 'shared', 'folders' => [['share' => 'domains', 'protection' => 'local', 'protection_note' => ['partners' => ['USOTest4']]]], 'at_partner' => []]]];
+        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains', 'path' => '/mnt/user/domains/agent'] + $loc], 'at_partner' => [['name' => 'USOTest4', 'unit' => 'vm:agent']]],
+                  ['name' => 'plain', 'folders' => [['share' => 'domains', 'path' => '/mnt/user/domains/plain'] + $loc], 'at_partner' => []],
+                  ['name' => 'shared', 'folders' => [['share' => 'domains', 'path' => '/mnt/user/domains/shared', 'protection' => 'local', 'protection_note' => ['partners' => ['USOTest4']]]], 'at_partner' => []]]];
     $new = ['place' => ['share' => ''], 'engine' => ['kopia' => false], 'host' => 'Tower', 'shares' => [], 'shares_back' => [], 'run_time' => 1793191117,
         'server' => ['set' => ['host' => 'Tower', 'place' => 'UnraidSecretaryOffice', 'kopia' => true, 'vm_partner' => ['agent'], 'vm_kopia' => ['own'], 'shares' => [
             ['name' => 'appdata', 'mode' => 'snapshot', 'partner' => true], ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false],
             ['name' => 'Filme', 'mode' => 'off', 'partner' => false], ['name' => 'nextcloud', 'mode' => 'kopia', 'partner' => false],
             ['name' => 'media', 'mode' => 'snapshot', 'partner' => false], ['name' => 'UnraidSecretaryOffice', 'mode' => 'kopia', 'partner' => false]]]],
         'partners' => [['id' => 'abcd0123', 'kind' => 'ticket', 'name' => 'USOTest4', 'units' => [['unit' => 'place', 'snaps' => [['name' => 'x']]], ['unit' => 'share:media', 'snaps' => []]]]],
-        'vms' => [['name' => 'agent', 'folders' => [['share' => 'domains']]], ['name' => 'plain', 'folders' => [['share' => 'domains']]], ['name' => 'nc', 'folders' => [['share' => 'nextcloud']]],
-                  ['name' => 'own', 'folders' => [['share' => 'domains']]]]];
+        'vms' => array_map(fn ($n, $s) => ['name' => $n, 'folders' => [['share' => $s, 'path' => "/mnt/user/$s/$n"]]], ['agent', 'plain', 'nc', 'own'], ['domains', 'domains', 'nextcloud', 'domains'])];
     $old = $new;                                       // a state from an office that doesn't know vm_kopia yet
     unset($old['server']['set']['vm_kopia']);
     // 2.0.0: a copy on a USB disk alone - here by what a run made (the level «USB disk»), on a new server by the gone one's settings
     // (mode kopia with «main» off and a USB target in its targets.ini): never «no copy outside», named apart
     $usbHere = $here;
     $usbHere['shares_back'][3] = ['name' => 'uso-only', 'protection' => 'usb', 'protection_note' => ['partners' => []], 'at_partner' => []];
-    $usbHere['vms'][1]['folders'] = [['share' => 'domains', 'protection' => 'usb', 'protection_note' => ['partners' => []], 'at_partner' => []]];
+    $usbHere['vms'][1]['folders'] = [['share' => 'domains', 'path' => '/mnt/user/domains/plain', 'protection' => 'usb', 'protection_note' => ['partners' => []], 'at_partner' => []]];
     $usbNew = $new;
     $usbNew['server']['set']['kopia'] = false;
     $usbNew['server']['set']['vm_kopia'] = [];
@@ -52793,11 +52937,11 @@ JS);
     $names = fn (array $f): array => [...$f, 'shares' => array_column($f['shares'], 'name')];
     same('move guide page: here — the shares to create (never the flash), what has no copy outside (Kopia set but never copied counts as none; the backup place never listed), the VMs without one',
         ['known' => true, 'shares' => ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains'], 'paths' => ['UnraidSecretaryOffice'],
-         'kopia' => true, 'asSet' => null, 'flash' => 'offsite', 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['here']));
+         'kopia' => true, 'asSet' => null, 'flash' => 'offsite', 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['here']));
     same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time; a share of which only VMs went out isn\'t «empty»',
         ['known' => true, 'shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains', 'nextcloud'],
          'paths' => ['UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117], 'flash' => 'offsite',
-         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['new']));
+         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['new']));
     same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
     $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];
@@ -80201,7 +80345,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.9', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.11', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
@@ -80853,8 +80997,8 @@ function testRestoreGapsPage(): void
     same('2.0.1 tester 4: the partner\'s newer state in the dialog — when, and the way to fetch it; of the share around it: whether it is in it shows later',
         [['rd.newer_at', 'pa.fetch'], ['rd.newer_only', 'pa.fetch'], ['rd.newer_at', 'rd.newer_maybe', 'pa.fetch']], $o['t4'] ?? null);
     $w = $o['t15'] ?? [];
-    same('2.0.1 tester 15: a handover that has ended — said on both places and the tile, the way to the living pairing, no button to fetch',
-        [['move.t_title', 'pt.sub_ended', 'pt.ended', 'pt.ended_living'], [], ['pt.ended', 'pt.ended_living'], 'tile.partner_ended', ['pt.ended', 'pt.ended_none'], null],
+    same('2.0.1 tester 15: a handover that has ended — said on both places and the tile, the way to the living pairing, no button to fetch (2.0.2: only «look again», it may be let in again)',
+        [['move.t_title', 'pt.sub_ended', 'pt.ended', 'pt.ended_living', 'pt.look'], [['pt.look', false]], ['pt.ended', 'pt.ended_living'], 'tile.partner_ended', ['pt.ended', 'pt.ended_none'], null],
         [array_map(fn ($t) => explode(' ', $t)[0], $w['step'] ?? []), $w['buttons'] ?? null, array_map(fn ($t) => explode(' ', $t)[0], $w['section'] ?? []), $w['tile'] ?? null, array_map(fn ($t) => explode(' ', $t)[0], $w['alone'] ?? []),
          array_key_exists('not', $w) ? $w['not'] : 'x'], json_encode($w));
     same('2.0.1 tester 15: a partner that merely doesn\'t answer — as before', ['pt.as_of', 'move.t_pull'], array_map(fn ($t) => explode(' ', $t)[0], $w['silent'] ?? []));
@@ -83201,6 +83345,7 @@ require __DIR__ . '/usb-files-tests.php';       // the unencrypted USB disk (eng
 require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real XFS in a loop file (engine 2.93, backup/lib/files.sh)
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/restore-gone-tests.php';    // Mr. Restori when the server is gone (2.0.1): empty states, what a new server lacks, a share's top folder
+require __DIR__ . '/partner-copy-tests.php';    // what a partner's copy lacks, its earlier copies, how full it is (2.0.2)
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)
 require __DIR__ . '/usb-way-tests.php';         // ... and the way back from it on another server: what his page says, the dead ends of a trial (2026-12-16)
@@ -83211,6 +83356,7 @@ require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I cov
 require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
 require __DIR__ . '/snapshot-partner-tests.php';   // Ms. Snapshotini and the partners: their copies here, the one their next transfer builds on (2026-12-14)
 require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to its files: the snapshot a link names, the mark it is offered by (2026-12-13)
+require __DIR__ . '/engine-names-tests.php';     // names, numbers and markers from elsewhere: checked when they are read (engine 2.99.11)
 require __DIR__ . '/kopia-incomplete-tests.php';  // a Kopia snapshot whose upload broke off is no copy: Kopia's real words (2026-12-17)
 
 /**
@@ -89827,7 +89973,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testLogsFlood',
                       'testWatchmanHandMore',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
-                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testRestoreGapHistory', 'testRestoreGapFolder', 'testRestoreGapUnlooked', 'testRestoreGapPartner', 'testRestoreGapLive', 'testRestoreGapFill', 'testRestoreGapInside', 'testRestoreGapUsb', 'testRestoreGapTwin', 'testRestoreGapShare', 'testRestoreGapCopy', 'testRestoreShareRoot', 'testRestorePulledPlace', 'testRestoreKopiaHolds', 'testRestoreAppNetworks', 'testRestoreNetTaken', 'testRestoreStackNets', 'testRestoreByHand', 'testRestoreNextcloudLater', 'testRestoreOddShares', 'testRestoreHalfKopia', 'testRestoreGapShareLive', 'testRestoreSizesWait', 'testRestoreNewerAtPartner', 'testRestoreShareRootGid', 'testRestoreTicketEnded', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartFixedIp', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanUsbReset', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupPlaceFollows', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
+                      'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testRestoreGapHistory', 'testRestoreGapFolder', 'testRestoreGapUnlooked', 'testRestoreGapPartner', 'testRestoreGapLive', 'testRestoreGapFill', 'testRestoreGapInside', 'testRestoreGapUsb', 'testRestoreGapTwin', 'testRestoreGapShare', 'testRestoreGapCopy', 'testRestoreShareRoot', 'testRestorePulledPlace', 'testRestoreKopiaHolds', 'testRestoreAppNetworks', 'testRestoreNetTaken', 'testRestoreStackNets', 'testRestoreByHand', 'testRestoreNextcloudLater', 'testRestoreOddShares', 'testRestoreHalfKopia', 'testRestoreGapShareLive', 'testRestoreSizesWait', 'testRestoreNewerAtPartner', 'testRestoreShareRootGid', 'testRestoreTicketEnded', 'testPartnerCopyLacks', 'testPartnerCopySpace', 'testPartnerAskedAfterRun', 'testPartnerOldList', 'testRestorePartnerOld', 'testPartnerOldDoor', 'testPartnerCopyPages', 'testPartnerUnitHolds', 'testPartnerUnitPage', 'testPartnerAppPlace', 'testPartnerSentUnseen', 'testPartnerNumbersChecked', 'testPartnerOnlyOldPage', 'testPartnerReviewSmall', 'testPartnerEveryState', 'testPartnerOlderDoor', 'testPartnerGapsTogether', 'testPartnerCacheStop', 'testPartnerFetchMark', 'testPartnerKeepsAside', 'testPartnerNextcloudGap', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartFixedIp', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanUsbReset', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupPlaceFollows', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention',
                       'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk', 'testLetGoOnlyHere',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testBackupPartnerTotal', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
@@ -89840,6 +89986,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
+          'enginenames' => ['testEngineNamesDropped', 'testEngineNumbers', 'testEngineBtrfsKeep', 'testEngineMarkerFields', 'testEngineRecordNumbers', 'testRestoreVmName', 'testShellSpelling'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteWhole', 'testUsbWriteVmOne', 'testUsbWriteCutFile', 'testUsbWriteRoomFirst', 'testUsbWriteBig', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',
                          'testUsbWriteDoubt', 'testUsbWriteTakenOver', 'testUsbWriteClosedWord', 'testUsbWriteEndedNote', 'testUsbWriteTwoServers', 'testUsbWriteLinks', 'testUsbWriteUnlisted', 'testUsbWriteNewDisk', 'testUsbWriteNewStick', 'testUsbWriteMarkerWord', 'testUsbWriteSeen', 'testUsbWriteLook', 'testUsbWriteSecondName', 'testUsbWriteTooBig', 'testUsbWriteBegun', 'testUsbWriteTwoNames', 'testUsbWriteMeant', 'testUsbWriteVmLive', 'testUsbWriteSecondLines', 'testUsbWriteOverlay', 'testUsbWriteFuzz',

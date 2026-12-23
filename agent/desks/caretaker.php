@@ -1275,6 +1275,21 @@ function caretakerUsonet(): array
     }
 }
 
+/** Has a backup run with a partner's part ended after the partners were asked last? Two stats; the run is read once */
+function caretakerPartnersSent(): bool
+{
+    $f = defined('BACKUP_DATA_DIR') ? BACKUP_DATA_DIR . '/state/last-run.json' : '';
+    clearstatcache();
+    $at = $f !== '' ? (int) @filemtime($f) : 0;
+    if ($at === 0 || $at <= (int) @filemtime(partnerDir() . '/state.json')) {
+        return false;
+    }
+    if (($GLOBALS['ctPartnerRun']['at'] ?? null) !== $at) {
+        $GLOBALS['ctPartnerRun'] = ['at' => $at, 'sent' => is_array(readJson($f)['partner'] ?? null)];
+    }
+    return $GLOBALS['ctPartnerRun']['sent'];
+}
+
 /**
  * Every 15 minutes the mutual watch (php agent.php job partner-ping, handed to atd — never here in the tick): only
  * while there are pairs, only when state.json is older than that (one stat each), and not again within 15 minutes
@@ -1294,14 +1309,20 @@ function caretakerPartnerTick(int $now): void
             logLine('Partner offices: the tickets\' tidy failed: ' . $e->getMessage());
         }
     }
-    if ($now - (int) ($GLOBALS['ctPartnerLaunch'] ?? 0) < PARTNER_PING_EVERY) {
+    // 2.0.2 (M11): a backup that sent to a partner ended since the last look: asked now - what it holds, and how full it is,
+    // has changed (the card and Mr. Backupsy's row showed the numbers from before it for up to a quarter of an hour)
+    $wait = caretakerPartnersSent() ? 60 : PARTNER_PING_EVERY;
+    if ($now - (int) ($GLOBALS['ctPartnerLaunch'] ?? 0) < $wait) {
         return;
     }
     clearstatcache();
-    if (!is_file(partnerDir() . '/pairs.json') || $now - (int) @filemtime(partnerDir() . '/state.json') < PARTNER_PING_EVERY) {
+    if (!is_file(partnerDir() . '/pairs.json') || ($wait === PARTNER_PING_EVERY && $now - (int) @filemtime(partnerDir() . '/state.json') < PARTNER_PING_EVERY)) {
         return;
     }
     $GLOBALS['ctPartnerLaunch'] = $now;
+    if (isset($GLOBALS['ctPartnerRun'])) {
+        $GLOBALS['ctPartnerRun']['sent'] = false;       // once per run, also when the look can't write what it heard
+    }
     try {
         hostLaunch('partner-ping', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'partner-ping']);
     } catch (Throwable $e) {

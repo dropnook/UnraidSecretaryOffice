@@ -25,7 +25,10 @@ declare(strict_types=1);
  *   list                              (2026-10-28) {"ok":true,"units":[…]} — the units this door lists for the caller now:
  *                                     a pair's, every unit received of it (received/<id>.json); a ticket's, those AND the
  *                                     ones it was given for (doorTicketUnits()). An older door refuses it (malformed):
- *                                     the caller keeps to what it knew
+ *                                     the caller keeps to what it knew. 2.0.2: and `aside` [{unit, stamp, time, bytes}],
+ *                                     this door's earlier copies of those units (<unit>.old-<stamp>): the sender's page
+ *                                     showed nobody that the state from before a loss is still here. `list` and
+ *                                     `send-back` take such a copy as their <unit>; nothing else does
  *   resume <unit>                     {"ok":true,"token":<receive_resume_token>|null}
  *   recv <unit> <snap> [<from>|-t]    stdin → mbuffer → zfs recv -s -u into <pool>/UnraidSecretaryOffice-partners/<id>/<unit>;
  *                                     a full stream onto an existing unit puts the old dataset aside (<ds>.old-<time>),
@@ -130,7 +133,7 @@ function doorWords(string $cmd): ?array
     if ($cmd === '' || !preg_match('/^[A-Za-z0-9._:-]+(?: [A-Za-z0-9._:-]+){0,4}$/D', $cmd)) {
         return null;
     }
-    if (strlen($cmd) > 256 && (strlen($cmd) > 4200 || !preg_match('/^send-back [A-Za-z0-9:._-]{1,80} -t [0-9a-zA-Z-]{8,4000}$/D', $cmd))) {
+    if (strlen($cmd) > 256 && (strlen($cmd) > 4200 || !preg_match('/^send-back [A-Za-z0-9:._-]{1,100} -t [0-9a-zA-Z-]{8,4000}$/D', $cmd))) {
         return null;
     }
     return explode(' ', $cmd);
@@ -334,7 +337,9 @@ function doorMain(array $argv): int
         return doorRefuse($id, 'malformed');
     }
     // every other verb: the unit and snapshot names first — exactly their shapes
-    if ($verb !== 'offer' && $n >= 2 && !preg_match(PARTNER_UNIT_RE, $w[1])) {
+    // (2.0.2) reading may also name an earlier copy this door put aside; its base is the unit a ticket is held to
+    $base = $n >= 2 && in_array($verb, ['list', 'send-back'], true) && preg_match(PARTNER_OLD_UNIT_RE, $w[1], $om) ? $om[1] : null;
+    if ($verb !== 'offer' && $n >= 2 && $base === null && !preg_match(PARTNER_UNIT_RE, $w[1])) {
         return doorRefuse($id, 'bad_unit', $err);
     }
     $resumeBack = $verb === 'send-back' && $n === 4 && $w[2] === '-t';
@@ -382,12 +387,17 @@ function doorMain(array $argv): int
         return doorRefuse($id, 'not_receiving', $err);
     }
     // a ticket reads only the units of its pair (doorTicketUnits()); a pair's own knock may name any unit (the consent is the pairing)
-    if ($units !== null && $n >= 2 && !in_array($w[1], $units, true)) {
+    if ($units !== null && $n >= 2 && !in_array($w[1], $units, true) && ($base === null || !in_array($base, $units, true))) {
         return doorRefuse($id, 'unit_not_agreed', $err);
     }
-    // `list` alone: which units there are to list — from the door's own record, no zfs call (2026-10-28)
+    // `list` alone: which units there are to list — from the door's own record (2026-10-28); 2.0.2: and its earlier copies of
+    // them, one zfs list of the pair's dataset (the caller lists each unit right after this) - left out when that can't be asked
     if ($verb === 'list' && $n === 1) {
-        doorSay(['ok' => true, 'units' => $units ?? doorHeldUnits($pair)]);
+        $mine = $units ?? doorHeldUnits($pair);
+        $old = doorPoolThere($r['pool']) ? partnerAside($r['pool'], $pair['id'], doorHeldUnits($pair)) : null;
+        $old = $old === null ? null : array_values(array_filter($old['list'], fn ($a) => $units === null || in_array($a['unit'], $units, true)));
+        doorSay(['ok' => true, 'units' => $mine] + ($old === null ? [] : ['aside' => array_map(fn ($a) => array_intersect_key($a, ['unit' => 0, 'stamp' => 0, 'time' => 0, 'bytes' => 0]),
+            array_slice($old, -PARTNER_UNITS_MAX))]));
         return 0;
     }
     if (!doorPoolThere($r['pool'])) {
@@ -889,6 +899,10 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         return doorRefuse($callerId, 'busy', true);
     }
+    $mark = str_contains($unit, '.old-') ? partnerFetchMark($pair['id'], $unit) : null;       // «Let go…» keeps it until it is over there
+    if ($mark !== null) {
+        @touch($mark);
+    }
     doorSay(['ok' => true, 'size' => $size], true);
     doorLog($callerId, "send-back $unit $snap" . ($token !== null ? ' (resumed)' : ($from !== null ? " from $from" : ' (whole)')) . " <- $ds");
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
@@ -952,8 +966,14 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     if ($code !== 0 || $mcode !== 0 || $stopped) {
         $detail = substr(trim((string) preg_replace('/[^\x20-\x7e\n]/', '?', $errText)), 0, 400);
         doorLog($callerId, "send-back $unit $snap failed" . ($stopped ? ' (stopped)' : '') . ': ' . str_replace("\n", ' | ', $detail));
+        if ($mark !== null) {
+            @touch($mark);              // the day for the next try begins now, however long this one took
+        }
         doorSay(['ok' => false, 'why' => $stopped ? 'stopped' : 'send_failed', 'detail' => $detail], true);
         return 1;
+    }
+    if ($mark !== null) {
+        @unlink($mark);
     }
     doorLog($callerId, "send-back $unit $snap done in {$seconds} s");
     doorSay(['ok' => true, 'seconds' => $seconds], true);

@@ -16,7 +16,7 @@ const USB_WORDS = new Set([
   'setup.sum_level.2', 'setup.tile.ret_offsite', 'setup.msg.place_not_kopia', 'setup.app_dep_own', 'setup.app_dep_own_hint', 'setup.level.2',
   'setup.level.partner_kopia', 'setup.level_hint.2', 'setup.level_hint.partner_kopia', 'setup.lock_pkg', 'setup.ds_kopia', 'setup.retention_sub',
   'setup.r_exceptions', 'setup.vm_upload_hint', 'setup.lock_place_hint', 'setup.lock_min_hint', 'setup.items', 'setup.items_sub',
-  'setup.new_chip_hint_kopia', 'setup.waiting_kopia', 'setup.waiting_kopia_hint', 'setup.preset.kopia', 'setup.preset.kopia_partner',
+  'setup.new_chip_hint_kopia', 'setup.new_chip_hint_kopia_partner', 'setup.waiting_kopia', 'setup.waiting_kopia_hint', 'setup.preset.kopia', 'setup.preset.kopia_partner',
   'setup.preset.kopia_text', 'setup.preset.kopia_size', 'setup.preset.kopia_new_text', 'setup.preset.kopia_new_none', 'partner.where_offsite',
   'partner.where_both', 'partner.via_own_source', 'partner.with_share_offsite', 'partner.with_share_both', 'partner.via_share_offsite']);
 /** «{n} <noun>» from the lang key count.<what> — its one/other forms (several counts in one text are composed of these) */
@@ -120,6 +120,8 @@ function srcLabel(name) {
   if (m) return T('src.' + m[1], { name: m[2] });
   return name === 'flash' ? T('flash') : name;
 }
+/** A list of names, five at most: «a, b, c, d, e … (+3)» */
+const namesSome = (list) => list.slice(0, 5).join(', ') + (list.length > 5 ? ` … (+${list.length - 5})` : '');
 /** A unit that goes to a partner office (engine 2.27): the backup place, share:<name>, vm:<name> */
 function unitLabel(u) {
   if (u === 'place') return T('partner.unit_place');
@@ -632,7 +634,7 @@ function bubbleText(pg) {
     if (said.length > FILES_IN_BUBBLE) out.push(T(pg === '' ? 'bubble.files_more' : 'bubble.files_more_page', { n: said.length - FILES_IN_BUBBLE }));
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
     // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
-    if (last.result === 'warnings' && !lines.length && !filesItems(last).length && !gap && !(last.warning_items || []).some((w) => w && w.code === 'nc_datadir_readable')) out.push(T('bubble.warn_in_log'));
+    if (last.result === 'warnings' && !lines.length && !filesItems(last).length && !gap && !(last.warning_items || []).some((w) => w && ['nc_datadir_readable', 'partner_left'].includes(w.code))) out.push(T('bubble.warn_in_log'));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -897,6 +899,23 @@ function notices() {
     }) : null;
     callout(T(home.why ? 'notice.place_cannot' : 'notice.place_home', { partners: home.partners.join(', '), why: home.why ? T('partner.why_short.' + home.why) : '' }), true, go, known);
   }
+  // 2.0.2 (RT1): a partner's copy is without a folder somebody may count on - until «I know, thanks»; a new one speaks up again
+  const lp = state.partner_left && Array.isArray(state.partner_left.partners) ? state.partner_left : null;
+  (lp ? lp.partners : []).forEach((g) => {
+    const own = (g.owned || []).map((u) => unitLabel(u));
+    const go = own.length ? button(T('setup_open'), 'small', () => Office.go(`#/${ID}/setup`)) : null;
+    const known = button(T('notice.place_known'), 'small plain', async () => {
+      known.disabled = true;
+      const j = await Office.api.post(`${ID}.setup_decline`, { key: LEFT_KNOWN, value: [...new Set([...(state.partner_left || lp).known, ...g.keys])].slice(-200) });
+      if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); known.disabled = false; return; }
+      const cur = state.partner_left || lp;
+      const rest = cur.partners.filter((x) => x.id !== g.id);
+      state.partner_left = rest.length ? { known: [...cur.known, ...g.keys], partners: rest } : null;
+      render();
+    });
+    known.disabled = !canAct();
+    callout([T('notice.partner_left', { n: g.list.length, partner: g.name, list: namesSome(g.list) }), own.length ? T('notice.partner_left_owned', { n: own.length, list: namesSome(own) }) : ''].filter(Boolean).join(' '), false, go, known);       // amber: a known limit, nothing broke
+  });
   if (waitingCount() && state.settings_found) {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
     go.disabled = !canAct() || live() || restoring();
@@ -1210,12 +1229,20 @@ function partnerShort(p) {
   if (p.apply) return partnerApplyText(p);
   if (!l) return T('partner.short_never', { name: p.name });
   const parts = [l.sent ? T('partner.short_sent', { name: p.name, when: fmt.relative(l.time) }) : T('partner.tile_none', { name: p.name, when: fmt.relative(l.time) })];
+  // full: the reason on the tile itself, with the partner's numbers (2.0.2) - the one thing only somebody there can change
+  const full = [...l.failed, ...l.skipped].find((x) => ['refused_quota', 'no_space', 'no_room'].includes(x.why));
   if (l.failed.length) parts.push(T('partner.short_failed', { n: l.failed.length }));
   if (l.skipped.length) parts.push(T('partner.short_skipped', { n: l.skipped.length }));
+  // (its pool full: what is free there, never the quota's numbers)
+  const space = spaceNow(p);
+  const room = !full || !space ? '' : full.why === 'no_space' ? (space.free === null || space.free === undefined ? '' : T('partner.short_free', { size: fmt.size(space.free) }))
+    : space.quota ? `${fmt.size(space.used)} / ${fmt.size(space.quota)}` : '';
+  if (full) parts.push(partnerWhyShort(full.why) + (room ? ` (${room}, ${fmt.date(space.time)})` : ''));
+  if (leftPaths(l).length) parts.push(T('partner.tile_left', { list: namesSome(leftPaths(l)) }));
   return parts.join(' · ');
 }
 /** … and in full: what went, how much, how fast, what was skipped or failed and why; while a run sends to it, what now */
-const partnerLong = (p) => partnerParts(p).join(' · ');
+const partnerLong = (p) => [...partnerParts(p), partnerSpace(p)].filter(Boolean).join(' · ');
 function partnerParts(p) {
   const l = p.last;
   const parts = [];
@@ -1224,8 +1251,9 @@ function partnerParts(p) {
   else if (!l) { if (!p.apply) parts.push(T('partner.tile_never', { name: p.name, n: p.units.length })); } else {
     parts.push(l.sent ? T('partner.tile_sent', { name: p.name, n: l.sent, size: fmt.size(l.bytes), rate: fmt.bitrate(l.mbit || 0), when: fmt.relative(l.time) })
       : T('partner.tile_none', { name: p.name, when: fmt.relative(l.time) }));
-    if (l.skipped.length) parts.push(T('partner.tile_skipped', { n: l.skipped.length, why: [...new Set(l.skipped.map((x) => partnerWhyShort(x.why)))].join(', ') }));
+    if (l.skipped.length) parts.push(T('partner.tile_skipped', { n: l.skipped.length, list: namesSome(l.skipped.map((x) => unitLabel(x.unit))), why: [...new Set(l.skipped.map((x) => partnerWhyShort(x.why)))].join(', ') }));
     if (l.failed.length) parts.push(T('partner.tile_failed', { n: l.failed.length, why: [...new Set(l.failed.map((x) => partnerWhyShort(x.why)))].join(', ') }));
+    if (leftPaths(l).length) parts.push(T('partner.tile_left', { list: namesSome(leftPaths(l)) }));
   }
   return parts;
 }
@@ -1241,6 +1269,30 @@ function partnerApplyText(p) {
   if (p.ended) return T('partner.short_ended', { name: p.name });
   if ((p.from || []).length) return T('partner.short_from', { name: p.name, from: p.from.map((f) => f.name).join(', '), n: p.from.reduce((a, f) => a + f.n, 0) });
   return T('partner.short_apply', { name: p.name });
+}
+
+/**
+ * 2.0.2 (RT1): what the copies of a run that went to a partner are without - datasets inside a share, an app or a VM stay here
+ * (the run's own word, partner[].left): «at Tower without Vereinsarchiv/Fotos», a line per partner
+ */
+const leftPaths = (p) => [...new Set((Array.isArray(p.left) ? p.left : []).map((x) => x.path))];
+const leftLines = (r) => ((r && r.partner) || []).filter((p) => leftPaths(p).length).map((p) => T('partner.left_line', { name: p.name, list: namesSome(leftPaths(p)) }));
+/** Is there something among it nobody said «I know, thanks» to? (the overview's callout) */
+const leftNew = () => !!(state && state.partner_left && (state.partner_left.partners || []).length);
+/** Its newest word on that: its last answer, or - when the last run found it full after that - the numbers of that run */
+function spaceNow(p) {
+  const run = p.last && ((state && state.history) || []).find((r) => r.run === p.last.run);
+  const x = ((run && run.warning_items) || []).map((i) => (/^partner_quota/.test(i.code) ? i.params || {} : {})).find((q) => q.partner === p.name && q.used && q.quota);
+  const then = x ? { used: Number(x.used), quota: Number(x.quota), aside: null, free: null, time: run.finished || p.last.time } : null;
+  return then && !(p.space && p.space.time > then.time) ? then : p.space || null;
+}
+/** 2.0.2 (M11): what this server's copies take at a partner, by its last answer, and when that was - '' when it never said */
+function partnerSpace(p) {
+  const s = spaceNow(p);
+  if (!s || typeof s.used !== 'number') return '';
+  const when = fmt.date(s.time);
+  return [s.quota ? T('partner.space', { name: p.name, used: fmt.size(s.used), quota: fmt.size(s.quota), when }) : T('partner.space_open', { name: p.name, used: fmt.size(s.used), when }),
+    s.aside ? T('partner.space_aside', { size: fmt.size(s.aside) }) : ''].filter(Boolean).join(' ');
 }
 
 /** A sub line long enough to be clamped on a phone gets the whole text as its tip too */
@@ -1272,8 +1324,8 @@ function overviewTiles() {
     if (last.finished) when.push(dur(last.finished - last.started));
     // engine 2.28: the shares it left out because their pool slept (the user's choice - the result stays ok)
     if (asleepUnits(last)) when.push(T('asleep.left_out', { n: asleepUnits(last) }));
-    add({ key: 'last', label: T('stat.last'), running: live(), value: T('result.' + last.result), sub: [when.join(' · '), containersLine(last), tour, missedLine()].filter(Boolean),
-      alert: (last.result !== 'ok' && !arrayStopped(last)) || tourBad || !!missedRun() });
+    add({ key: 'last', label: T('stat.last'), running: live(), value: T('result.' + last.result), sub: [when.join(' · '), containersLine(last), ...leftLines(last), tour, missedLine()].filter(Boolean),
+      alert: (last.result !== 'ok' && !arrayStopped(last)) || tourBad || !!missedRun() || (leftLines(last).length > 0 && leftNew()) });
   } else {
     add({ key: 'last', label: T('stat.last'), running: live(), value: '–', sub: [T('bubble.no_runs'), tour, missedLine()].filter(Boolean), alert: tourBad || !!missedRun() });
   }
@@ -1399,8 +1451,9 @@ function overviewTiles() {
   const rows = protRows();
   const lv = (l) => rows.filter((r) => r.level === l).length;
   const off = rows.filter((r) => r.off).length;
-  // protected, but less than set (no copy offsite yet, the partner skipped it, no snapshot possible): never «all protected»
-  const less = rows.filter((r) => !r.off && ((r.why || []).length || (r.missed || []).length)).length;
+  // protected, but less than set (no copy offsite yet, the partner skipped it, no snapshot possible): never «all protected». A gap in
+  // a partner's copy isn't less than set: no partner takes a dataset inside - the line below counts it (2.0.2)
+  const less = rows.filter(lessThanSet).length;
   if (firstRunNow()) add({ key: 'prot', label: T('tile.prot'), value: T('stat.prot_first'), sub: [] });
   else add({ key: 'prot', label: T('tile.prot'), value: off ? T('stat.prot_off', { n: off }) : less ? T('stat.prot_less', { n: less }) : T('stat.prot_ok'),
     sub: [protSum(rows)], alert: off + less > 0 });
@@ -1425,14 +1478,19 @@ function overviewTiles() {
   if (placeFirstNeeded()) out.forEach((d) => { if (!['partners', 'drift', 'restore'].includes(d.key) && !(d.key === 'apps' && pkUnset())) { d.sub = [T('tile.place_first')]; d.tip = ''; d.alert = d.key === 'last'; } });
   return out;
 }
+
+const lessThanSet = (r) => !r.off && ((r.why || []).length > 0 || (r.missed || []).length > 0);
 /** The table in all, in words: offsite · (local + partner, only when one is) · only local · not backed up */
 function protSum(rows) {
   const lv = (l) => rows.filter((r) => r.level === l).length;
   const partner = rows.filter((r) => r.level === 'local' && (r.partners || []).length).length;
   const sum = partner ? T('protection_sum_partner', { kopia: lv('offsite'), partner, snapshot: lv('local') - partner, off: lv('none') })
     : T('protection_sum', { kopia: lv('offsite'), snapshot: lv('local'), off: lv('none') });
+  // 2.0.2: a row at a partner whose copy there is without a folder in it - said beside the count that says «partner»
+  const partly = rows.filter((r) => (r.lacks || []).length).length;
+  const all = partly ? [sum, T('protection_sum_lacks', { n: partly })].join(' · ') : sum;
   // 2.0.0: rows whose best copy lies on a USB disk target - said beside, never counted as offsite
-  return lv('usb') ? [T('protection_sum_usb', { n: lv('usb') }), sum].join(' · ') : sum;
+  return lv('usb') ? [T('protection_sum_usb', { n: lv('usb') }), all].join(' · ') : all;
 }
 /** No backup place in settings.ini (nothing set up, or set up without one): the setup's first step waits */
 const placeFirstNeeded = () => !!(state && state.found && (state.settings_found === false
@@ -1447,7 +1505,7 @@ const partnerHay = (level, partners) => (partners.length && level !== 'none' ? [
  * partners that received it — and beside it why it is less than set (the truth review P2)
  */
 function protChip(r) {
-  return Office.backupChip(r.level, { set: r.set || r.level, why: r.why || [], since: r.since || null, partners: r.partners || [], missed: r.missed || [] });
+  return Office.backupChip(r.level, { set: r.set || r.level, why: r.why || [], since: r.since || null, partners: r.partners || [], missed: r.missed || [], lacks: r.lacks || [] });
 }
 
 // ---- what is really there (the truth review P2): a row's level from the results, never from settings.ini alone
@@ -1480,6 +1538,7 @@ function rowProt(key, set) {
   if (p && typeof p === 'object' && 'level' in p) {
     return { level: p.level || null, set: p.set || null, why: Array.isArray(p.why) ? p.why : [], since: p.since || null,
       partners: Array.isArray(p.partners) ? p.partners : [], missed: Array.isArray(p.missed) ? p.missed : [],
+      ...(Array.isArray(p.lacks) && p.lacks.length ? { lacks: p.lacks } : {}),                                // 2.0.2: there, but without these folders
       ...(Array.isArray(p.partners_data) && p.partners_data.length ? { data: p.partners_data } : {}) };       // 2.0.1: there only with its data
   }
   return { level: set || null, set: set || null, why: [], since: null, partners: [], missed: [] };
@@ -1772,6 +1831,8 @@ function protection() {
       if (r.level !== placeRow.level || r.why.join() !== placeRow.why.join()) { const c = protChip(r); if (c) st.append(' ', c); }
       // a partner the group's head (the backup place) doesn't name already: its own unit, or its folder in a share that goes
       const more = r.partners.filter((n) => !placeRow.partners.includes(n));
+      const shown = r.level !== placeRow.level || r.why.join() !== placeRow.why.join();
+      if (!shown) (r.lacks || []).forEach((l) => st.append(' ', chip(Office.t('protect.why.partner_lacks', { name: l.name, list: namesSome(l.list) }), 'warn', Office.t('protect.why_text.partner_lacks'))));
       if (more.length) st.append(' ', chip(T('prot.at_partner', { partners: more.join(', ') }), 'ok', T('prot.partner_hint', { partners: more.join(', ') })));
       if ((r.data || []).length) st.append(' ', chip(T('prot.data_at_partner', { partners: r.data.join(', ') }), 'warn', T(state.place_why ? 'partner.data_only_hint_cannot' : 'partner.data_only_hint', { partners: r.data.join(', ') })));
       const ga = goneOf('app', a.folder);
@@ -2139,7 +2200,7 @@ function historyRows() {
       ? [fmt.date(x.skip.time, true), T('result.skipped'), messageText(x.skip.reason),
         x.skip.count > 1 ? T('skipped.times', { n: x.skip.count, since: fmt.date(x.skip.first || x.skip.time) }) : '']
       : [fmt.date(x.r.started, true), T('result.' + x.r.result), x.r.message && x.r.result !== 'ok' ? messageText(x.r.message, x.r.message_params) : '',
-        asleepUnits(x.r) ? T('asleep.left_out', { n: asleepUnits(x.r) }) : ''] }));
+        asleepUnits(x.r) ? T('asleep.left_out', { n: asleepUnits(x.r) }) : '', ...leftLines(x.r)] }));
 }
 /** The history's bar: words only (no «only …», no tile) — not kept */
 function histFilterBar() {
@@ -2183,6 +2244,8 @@ function historySection() {
     if (r.errors || r.warnings) meta.appendChild(el('span', '', T('counts', { errors: nOf('errors', r.errors), warnings: nOf('warnings', r.warnings) })));
     if (r.message && r.result !== 'ok') meta.append(el('span', 'note', messageText(r.message, r.message_params)));
     warnLines(r).forEach((w) => meta.append(el('span', 'note', w)));
+    // 2.0.2: what stayed here of what went - a label while it is news, a plain word once it is known; not beside the run's own warning
+    if (!(r.warning_items || []).some((w) => w && w.code === 'partner_left')) leftLines(r).forEach((x) => meta.append(leftNew() ? chip(x, 'warn', Office.t('protect.why_text.partner_lacks')) : el('span', 'note', x)));
     main.appendChild(meta);
     row.appendChild(main);
     const took = (r.finished || r.started) - r.started;
@@ -2253,6 +2316,8 @@ function warnLines(r, now) {
     if (now && w.code === 'nc_datadir_readable' && state && Array.isArray(state.nc_open)) return '';
     // … a folder no snapshot can hold by its own (engine 2.86.3; an agent before it lists none: said as before)
     if (now && w.code === 'not_held_subvol' && unheldKnown()) return '';
+    // … and what a partner's copy is without by its callout, until «I know, thanks» (2.0.2)
+    if (now && w.code === 'partner_left' && state && 'partner_left' in state) return '';
     // … and a missing part by its callout with «That's intended…» while it is held, else the bubble says it is settled (engine 2.87)
     if (now && w.code.startsWith('part_') && w.params && w.params.key) return '';
     // … and a disk with another server's mark once its marker was read since and names none (taken over here at Mr. Restori, round 4 N5):
@@ -2266,6 +2331,10 @@ function warnLines(r, now) {
     const need = typeof raw === 'string' ? [...raw.matchAll(/\{(\w+)\}/g)].map((m) => m[1]) : [];
     if (!need.every((k) => p[k] !== undefined)) return '';
     if (w.code === 'source_shrank_other' || w.code === 'source_empty_other') moved = true;
+    // 2.0.2 (M11): a full partner with its own numbers of that run (bytes; an older engine, a door that says none: without)
+    if (['partner_quota', 'partner_quota_aside'].includes(w.code) && /^\d+$/.test(p.used || '') && /^\d+$/.test(p.quota || '')) {
+      return `${T('warn_code.' + w.code, p)} ${T('partner.quota_then', { used: fmt.size(Number(p.used)), quota: fmt.size(Number(p.quota)), when: fmt.date(r.finished || r.started, true) })}`;
+    }
     return T((again ? 'warn_again.' : 'warn_code.') + w.code, p);
   }).filter(Boolean);
 }
@@ -2592,6 +2661,9 @@ function retentionSection() {
   return box;
 }
 
+/** 2.0.2 (F26): Kopia's own cache goes to a partner with its share - how much, and the way to keep it here */
+const kopiaCacheText = (c, name) => T('partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
+
 /** «Partners» as a section: a row per partner office — what the last backup sent there, how fast, what was left out and why */
 function partnersSection() {
   const box = section(T('partner.section'), T('partner.section_sub'), { place: 'partner.section' });
@@ -2606,6 +2678,9 @@ function partnersSection() {
     else if (p.last && p.last.failed.length) meta.appendChild(chip(T('failed'), 'danger'));
     else if (partnerTrouble(p)) meta.appendChild(chip(T('result.skipped'), 'warn'));
     rest.forEach((x) => meta.appendChild(el('span', '', x)));
+    if (partnerSpace(p)) meta.appendChild(el('span', 'note', partnerSpace(p)));
+    if (p.space && p.space.aside) meta.appendChild(el('span', 'note', [T('partner.space_aside_how', { name: p.name, host: Office.config.host }), restoriHired() ? T('partner.space_aside_see', { name: p.name }) : ''].filter(Boolean).join(' ')));
+    if (state.kopia_cache && (state.kopia_cache.partners || []).includes(p.name)) meta.appendChild(el('span', 'note', kopiaCacheText(state.kopia_cache, p.name)));
     if ((p.units || []).length) meta.appendChild(el('span', 'note', T('partner.units_line', { list: p.units.map(unitLabel).join(', ') })));
     if (p.apply) { const go = el('a', '', T('partner.open_setup')); go.href = '#/backup/setup'; meta.appendChild(go); }
     main.appendChild(meta);
@@ -3450,6 +3525,7 @@ function declineForget(k) {
 // such word (nobody was asked there): they get the proposal, and nothing changes before Apply. A share that holds other
 // things than the place is never taken along unasked: the whole share goes (placeOther()).
 const PLACE_KEY = 'general|partner_place';
+const LEFT_KNOWN = 'notice|partner_left';            // «I know, thanks» on the overview: these folders aren't in that partner's copy (2.0.2)
 const PLACE_KNOWN = 'notice|place_cannot';           // «Weiss ich, danke» on the overview: units go to these partners, the place can't
 const placeWords = () => setup.placeWords || (setup.placeWords = new Map());      // id → goes there (true) | stays here (false) | asked anew (null): the clicks of this draft
 /** A gone partner's id → the pair it became (the agent's plan.partner_now; one of several namesakes: the one chosen) */
@@ -5949,7 +6025,9 @@ function partnerApplyLines() {
   const anew = (setup.plan.messages || []).filter((m) => m && m.code === 'partner_anew' && m.params);
   return partners.map((p) => {
     const now = partnerUnits(setup.draft, p.id);
-    if (!saved) return [T('partner.apply_to', { name: partnerLabel(p) }), now.length ? now.map(unitLabel).join(', ') : T('partner.apply_none')];
+    // 2.0.2: each with what stays here of it, also at the very first Apply
+    const less = (u) => { const l = unitLeft(u, [p.id], setup.plan); return unitLabel(u) + (l.length ? ` (${T('setup.partner_left', { list: namesSome(l.map((c) => c.folder || c.dataset)) })})` : ''); };
+    if (!saved) return [T('partner.apply_to', { name: partnerLabel(p) }), now.length ? now.map(less).join(', ') : T('partner.apply_none')];
     const before = partnerUnits(saved, p.id);
     // a gone partner of several namesakes: taken over by the pair chosen (anewChoiceBox()), never by its name
     const chosen = (id) => anewChoices().some((c) => c.id === id);
@@ -5957,9 +6035,9 @@ function partnerApplyLines() {
       : anew.some((m) => m.params.partner === saved[`partner|${id}|name`] && m.params.new === p.name)));
     const fromOf = (u) => from.find((id) => partnerUnits(saved, id).includes(u));
     const label = (u) => {
-      if (before.includes(u)) return unitLabel(u);
+      if (before.includes(u)) return less(u);
       const o = fromOf(u);
-      return `${unitLabel(u)} (${o ? T('partner.apply_from', { name: saved[`partner|${o}|name`] }) : T('partner.apply_new')})`;
+      return `${less(u)} (${o ? T('partner.apply_from', { name: saved[`partner|${o}|name`] }) : T('partner.apply_new')})`;
     };
     const minus = before.filter((u) => !now.includes(u));
     let text = now.length ? now.map(label).join(', ') : T('partner.apply_none');
@@ -6263,12 +6341,10 @@ function setupShares(plan) {
         modeCell.appendChild(whyFold('share:' + sh.name, T('dsw.share_' + sh.partner_why), null));
       }
     }
-    // engine 2.74: going to a partner without a child dataset of no app or VM (the plan's partner_left) — said on the row
-    const left = shareLeftOut(sh);
-    const leftIds = isPlace ? dget('general|partner_place', []) : pKey ? dget(pKey, []) : [];
-    if (sh.exists && sh.partner_ok && left.length && (leftIds || []).length && dget(`share|${sh.name}|mode`, 'off') !== 'off') {
-      modeCell.append(' ', chip(T('setup.partner_left', { list: left.map((c) => c.folder || c.dataset).join(', ') }), 'warn', T('setup.partner_left_hint')));
-    }
+    // engine 2.74: going to a partner without the datasets inside it — said on the row, by the draft (2.0.2: before, a share put
+    // onto its first partner said nothing until the next look at the server)
+    const lc = sh.exists ? leftChip(isPlace ? 'place' : 'share:' + sh.name) : null;
+    if (lc) modeCell.append(' ', lc);
     // engine 2.55: said on the row — at «local snapshot» nothing backs it up, at «offsite» Kopia reads it live
     if (sh.exists && shareNoSnap(sh)) {
       const m = dget(`share|${sh.name}|mode`, 'off');
@@ -6791,6 +6867,45 @@ function shareGoesTo(share, plan) {
  * no VM's, no app's — by its folder or Docker's binds —, not excluded): zfs send without -R leaves them out. Up to
  * engine 2.73 one such child kept the whole share at home (`children`); since 2.74 the share goes without it.
  */
+/**
+ * 2.0.2: what stays here of a unit when it goes to these partners, as the draft says - the plan's child datasets of its share
+ * (shares[].children), the topmost of each, but the ones that go themselves as a VM's or an app's own unit, are left out of the
+ * backup, or were put aside. [{dataset, folder (in the share)}]. A plan that lists no children: the engine's partner_left.
+ */
+function unitLeft(unit, ids, plan) {
+  if (!plan || !ids.length) return [];
+  const m = setup.model || { apps: [], vms: [] };
+  const all = (key) => { const l = dget(key, []) || []; return ids.every((id) => l.includes(id)); };
+  const kind = unit.split(':')[0];
+  const name = unit.slice(kind.length + 1);
+  const vm = kind === 'vm' ? m.vms.find((x) => x.name === name) : null;
+  const app = kind === 'app' ? m.apps.find((a) => a.name === name) : null;
+  const af = app ? appPartner(app, plan).f : null;
+  const share = kind === 'place' ? dget('general|dumps_share', '') : kind === 'share' ? name : af ? af.share : vm ? vm.shares[0] : '';
+  const sh = (plan.shares || []).find((x) => x.name === share);
+  if (!sh) return [];
+  if (!Array.isArray(sh.children)) return kind === 'share' || kind === 'place' ? shareLeftOut(sh) : [];
+  const told = new Map(shareLeftOut(sh).map((c) => [c.dataset, c.folder]));
+  const excl = dget(`share|${share}|exclude_dataset`, []) || [];
+  const folder = (ds) => { const p = ds.split('/').slice(1); return told.get(ds) || (p[0] === share && p.length > 1 ? p.slice(1).join('/') : ds); };
+  const kids = sh.children.filter((ds) => typeof ds === 'string' && !/(^|\/)[._]UnraidSecretaryOffice-trash/.test(ds) && !/\.(aside|putback|restored)-\d{8}-\d{6}(\/|$)/.test(ds)
+    && !excl.some((e) => ds === e || ds.startsWith(e + '/'))).map((ds) => ({ dataset: ds, folder: folder(ds) }));
+  const top = vm ? (vm.v.own || []).map(String) : af ? kids.filter((k) => k.folder === af.dir).map((k) => k.dataset) : null;
+  const mine = top ? kids.filter((k) => top.some((t) => k.dataset.startsWith(t + '/'))) : kids;
+  return mine.filter((k) => {
+    if (mine.some((x) => k.dataset.startsWith(x.dataset + '/'))) return false;             // inside another one: goes or stays with it
+    if (top) return true;
+    const v = m.vms.find((x) => ((x.v || {}).own || []).includes(k.dataset));
+    if (v) return levelOf('vm:' + v.name) > 0 && !all(`vm|${v.name}|partner`);
+    const a = m.apps.find((x) => { const p = appPartner(x, plan); return p.own && p.f.share === share && p.f.dir === k.folder; });
+    return !(a && all(`app|${a.name}|partner`));
+  });
+}
+/** … as a label on the unit's row in the setup, null: it goes to no partner, or whole */
+function leftChip(unit) {
+  const left = unitLeft(unit, setupPartners().filter((p) => partnerUnits(setup.draft, p.id).includes(unit)).map((p) => p.id), setup.plan);
+  return left.length ? chip(T('setup.partner_left', { list: namesSome(left.map((c) => c.folder || c.dataset)) }), 'warn', T('setup.partner_left_hint')) : null;
+}
 const shareLeftOut = (sh) => (sh && Array.isArray(sh.partner_left) ? sh.partner_left : []).filter((c) => c && (c.folder || c.dataset));
 
 /** The partners the backup place goes to (its packages: templates, dumps, VM configurations) as the draft says */
@@ -7411,6 +7526,8 @@ function setupVms(plan) {
     const unheldSync = () => { unheld.hidden = !(toPartner && (l === 0 || dget(k('prepare')) === 'none')); };
     unheldSync();
     meta.appendChild(unheld);
+    const vLeft = leftChip('vm:' + v.name);
+    if (vLeft) meta.appendChild(vLeft);
     // a VM's first upload to Kopia reads its disk files whole - a sparse vdisk's holes as zeros (engine 2.26: the
     // plan's `apparent` beside `bytes`, what the files take); the chip says what, its tip why
     if (v.apparent > 0 && !(kopiaCopies() && !kopiaRepos())) {
@@ -7542,6 +7659,8 @@ function setupApps(plan) {
             { kind: 'app', name: a.name, share: f.share, dir: f.dir, stack: a.stack ? a.name : '', members: a.members, key: 'app:' + a.id })));
       }
       const bare = appDataOnly(a, plan).map((p) => p.name).join(', ');
+      const aLeft = leftChip('app:' + a.name);
+      if (aLeft) main.appendChild(el('div', 'row-meta')).appendChild(aLeft);
       if (bare) main.appendChild(el('div', 'row-meta')).appendChild(chip(T('partner.data_only', { partners: bare }), 'warn', T((placeRow() || {}).partner_ok ? 'partner.data_only_hint' : 'partner.data_only_hint_cannot', { partners: bare })));
       // no folder of its own (2026-10-23): its template travels only in its package in the backup place
       if (!ap.f && l > 0) {
@@ -9745,8 +9864,8 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupFilter,
     lastRun, filesSaid, mainRunDone, mainLast, silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
-    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
-    truth, rowProt, shareLeftOut, setupDeriveItems, appNoSnap,
+    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, lessThanSet, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
+    truth, rowProt, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,

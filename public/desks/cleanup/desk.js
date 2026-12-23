@@ -3122,7 +3122,7 @@ function helpItems() {
 }
 
 /** How much a protection note adds among labels of one level: a reason (less than set) 0, nothing 1, a partner keeping it 2 */
-const noteRank = (n) => (!n ? 1 : (n.why || []).length || (n.missed || []).length ? 0 : (n.partners || []).length ? 2 : 1);
+const noteRank = (n) => (!n ? 1 : (n.why || []).length || (n.missed || []).length || (n.lacks || []).length ? 0 : (n.partners || []).length ? 2 : 1);
 
 function placeSummary(g) {
   const items = g.items || [];

@@ -62,6 +62,8 @@ const RS_HOLDS_CHECK  = 24;          // moments looked into (does it hold the fo
 const RS_HOLDS_KEEP   = 50000;       // answers of rsHoldsIn() remembered in holds.json at most (snapshot@path => holds it)
 const RS_ENTRIES_MAX  = 60;          // entries at the top of a share he brings back at once
 const RS_STOREROOM    = OFFICE_STOREROOM;   // Ms. Dustdevil's: never a share's own folder (nor one of its old name — storeroomName())
+// what a restore didn't bring because it isn't in the copy: the folder that was a dataset of its own (2.0.2: said in the result, too)
+const RS_GAP_NOTES    = ['note.files_ds_gaps', 'note.files_ds_gaps_part', 'note.files_inner_gaps', 'note.files_empty_listed', 'note.swap_ds_gaps', 'note.partner_gaps'];
 const RS_OWN_LEFTOVER = '/\.(restored|aside|putback)-\d{8}-\d{6}$/D';   // what he left next to a folder himself
 const RS_NAME_MAX     = 255;         // bytes a file's name may have (NAME_MAX): what he leaves beside is cut to it (rsBeside())
 const RS_WAKE_TIMEOUT = 90;          // seconds a sleeping disk gets to spin up when «wake» is ticked
@@ -1438,7 +1440,7 @@ function rsKopia(array $engine, array $settings): array
  * went to each of them, whatever «main» was set to: which folder that is, rsOffsiteMark() says (`taken`).
  *
  * @param list<array> $packages the place's VM packages (rsVmPackage()): an offsite source counts only for a VM whose disks are all in it
- * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>, vm_kopia: list<string>, targets: list<array{id: string, name: string, level: string, mode: string}>}|null
+ * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool, partners: list<string>}>, vm_partner: list<string>, vm_partners: object, partners: list<string>, vm_kopia: list<string>, targets: list<array{id: string, name: string, level: string, mode: string}>}|null
  */
 function rsPackageSettings(string $dir, array $packages = []): ?array
 {
@@ -1455,6 +1457,10 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
             $names[substr((string) $key, 6)] = true;
         }
     }
+    // 2.0.2: to which partners, by their names there: one that answers here (a restore ticket's) knows better than these settings
+    $called = array_column(backupPartnersFromSettings($set), 'name', 'id');
+    $to = fn (string $key): array => array_values(array_intersect_key($called, array_flip(array_filter((array) ($set[$key]['partner'] ?? []), 'is_string'))));
+    $vmTo = [];
     $shares = [];
     foreach (array_keys($names) as $n) {
         $n = (string) $n;
@@ -1463,7 +1469,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
         $mode = (string) backupSetting($set, "share|$n", 'mode', 'off');
         $shares[] = ['name' => $n, 'mode' => in_array($mode, ['off', 'snapshot', 'kopia'], true) ? $mode : 'off',
-                     'partner' => trim((string) backupSetting($set, "share|$n", 'partner', '')) !== ''];
+                     'partner' => trim((string) backupSetting($set, "share|$n", 'partner', '')) !== '', 'partners' => $to("share|$n")];
     }
     usort($shares, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
     $kopia = in_array(strtolower((string) backupSetting($set, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
@@ -1475,6 +1481,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
         if (trim((string) backupSetting($set, $key, 'partner', '')) !== '') {
             $vms[] = substr($key, 3);
+            $vmTo[substr($key, 3)] = $to($key);
         }
         // a Kopia source of its own (.vms/<vm>): its folders are offsite also when their share is only local - not a folder in
         // a share without snapshots, with mode = off only its package goes there, and not with a disk elsewhere or left out by a rule
@@ -1496,7 +1503,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
     }
     return ['host' => is_string($host) && preg_match(RS_NAME_PATTERN, $host) ? $host : null, 'place' => preg_match(RS_SHARE_NAME, $place) ? $place : null,
-            'kopia' => $kopia, 'shares' => $shares, 'vm_partner' => $vms, 'vm_kopia' => $vmKopia, 'targets' => $targets];
+            'kopia' => $kopia, 'shares' => $shares, 'vm_partner' => $vms, 'vm_partners' => (object) $vmTo, 'partners' => array_values(array_unique($called)), 'vm_kopia' => $vmKopia, 'targets' => $targets];
 }
 
 /**
@@ -1834,6 +1841,17 @@ function rsAppPackage(array $m, string $folder, string $path): array
     ];
 }
 
+/**
+ * May this VM's name go to libvirt - and from there to every script that reads libvirt's list? What libvirt takes and Unraid's own VM
+ * names use passes: blanks, quotes, brackets, umlauts. Not: a slash, a control character, no UTF-8, a leading «-» (an option to virsh).
+ * $foreign (the package came from outside: a partner, Kopia, a USB disk): nor signs in a row that only a shell gives a meaning.
+ */
+function rsVmNameOk(string $name, bool $foreign = false): bool
+{
+    return $name !== '.' && $name !== '..' && strlen($name) <= 255 && preg_match('#^(?!-)[^/\x00-\x1f\x7f]+$#Du', $name) === 1
+        && !($foreign && preg_match('/`|\$[({\[]/', $name));
+}
+
 function rsVmPackage(array $m, string $folder, string $path): array
 {
     $files = rsFiles($m);
@@ -2020,6 +2038,7 @@ function rsVmNoSnap(array $folders, ?string $snap): array
         $note = is_array($f['protection_note'] ?? null) ? $f['protection_note'] : ['set' => $f['protection'], 'why' => [], 'since' => null, 'partners' => [], 'missed' => []];
         $note['why'][] = 'vm_no_snap';
         $note['partners'] = [];
+        unset($note['lacks']);
         $f['protection'] = 'none';
         $f['protection_note'] = $note;
     }
@@ -2236,6 +2255,8 @@ function rsScan(): array
     if ($oldSet) {
         $state = rsOffsiteMark($state, $oldSet, $pk);
     }
+    // what a partner's copy of each app and VM holds: by the settings the packages were made with, here also by what the engine sent
+    $state = rspChipsAnew(rspUnitMark($state, $oldSet ?: rsOldSettings($place['base'] ?? null), $ctx, $oldSet ? null : readJson(rsUbData() . '/state/partner-sent.json')));
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     $state['networks'] = rsaNetworks($pk['apps'] ?? []);
     $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
@@ -2983,6 +3004,12 @@ function rsJournalSettle(array &$j): bool
     return true;
 }
 
+/** Did a restore end with something it knew it couldn't bring (RS_GAP_NOTES in its result's words)? Then it is never a plain «done» */
+function rsGapKnown(array $j): bool
+{
+    return array_intersect(RS_GAP_NOTES, array_column((array) ($j['after'] ?? []), 'key')) !== [];
+}
+
 /** A journal as the page lists it */
 function rsJournalRow(array $j): array
 {
@@ -3609,7 +3636,9 @@ function rsPlanDbFor(array &$ctx, array $place, array $app, array $pkg, ?array $
     }
     if ($app['nextcloud']) {
         $n = array_values(array_filter($app['nextcloud'], fn ($x) => $x['same_as'] === ''))[0] ?? $app['nextcloud'][0];
-        $plan['after'][] = ['key' => 'after.nextcloud', 'params' => ['container' => $n['container'], 'occ' => $n['occ'], 'user' => $n['user']]];
+        if (($f = rsnFacts($n)) !== null) {                    // the text names a command: only with facts in their shape
+            $plan['after'][] = ['key' => 'after.nextcloud', 'params' => $f];
+        }
     }
     return $plan;
 }
@@ -4148,7 +4177,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         }
     }
     if ($innerMaybe) {
-        $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
+        $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsKnownWhen($ctx, $share, $innerMaybe) ?: rsListedDatasets($ctx)['time']]];
         if (!$whole) {
             $plan['after'][] = ['key' => $inner['key'], 'params' => $inner['params']];         // (all of a share: rsGapAfter())
         }
@@ -4281,8 +4310,8 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         if ($emptyAsides) {
             $plan['after'][] = ['key' => 'after.files_empty_aside', 'params' => ['aside' => implode(', ', $emptyAsides)]];
         }
-        foreach ($ncOff as $n) {
-            $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => ['container' => (string) $n['container'], 'occ' => (string) $n['occ'], 'user' => (string) $n['user']]];
+        foreach (array_filter(array_map('rsnFacts', $ncOff)) as $f) {
+            $plan['after'][] = ['key' => 'after.nextcloud_maintenance', 'params' => $f];
         }
     } else {
         $plan['after'][] = ['key' => 'after.files_copy', 'params' => ['path' => implode(', ', $restored)]];
@@ -4506,6 +4535,21 @@ function rsKopiaCand(array $r, string $share, string $rel): array
 }
 
 /**
+ * 2.0.2: does the folder lie there below a pool's or disk's name (<share>/<pool>/<folder>), and nothing says that the share was
+ * split - a restore from before 2.0.1, a snapshot of an engine before 2.80? Then it isn't «not in this copy»; nor is it a state
+ * of the folder (rsKopiaCand(): without the tag never guessed). $bases: this server's pools and disks.
+ */
+function rsKopiaPerhaps(string $host, string $share, string $rel, array $bases): bool
+{
+    foreach ($host !== '' && $rel !== '' ? (@scandir("$host/$share") ?: []) : [] as $p) {
+        if ((in_array($p, $bases, true) || preg_match('/^disk\d{1,3}$/D', $p)) && is_dir("$host/$share/$p/$rel")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * What a finished restore of an app's or VM's own Kopia source holds of its folders and shares (2.0.1): `holds` — with the
  * way «to their place» also on a server that has no settings yet (F32) —, `lacks` — a share the app uses that travels on
  * its own (F16: it was offered from a copy that hasn't it). By what lies there, never by the settings.
@@ -4539,7 +4583,7 @@ function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
                 [$host, $cand] = $sp ? rsKopiaCand($r, $sp[0], $sp[1]) : ['', null];
                 if ($cand !== null) {
                     $r['holds'][] = $path;
-                } elseif (!$sp || !in_array($sp[0], (array) ($r['target']['split'] ?? []), true)) {
+                } elseif (!$sp || (!in_array($sp[0], (array) ($r['target']['split'] ?? []), true) && !rsKopiaPerhaps($host, $sp[0], $sp[1], array_keys($ctx['fs'] ?? [])))) {
                     $r['lacks'][] = $path;          // (a share that lies there split: in several parts perhaps - nothing claimed)
                 }
             }
@@ -4958,6 +5002,10 @@ function rsPlanVm(array $r, string $stamp): array
     }
     [$pkg, $version] = rsPlanVersion($r, $place, 'vm', $vm);
     $plan = rsPlanBase('vm', $vm['name'], ['vm' => $id, 'name' => $vm['name'], 'version' => $version['snap'] ?? null]);
+    if (!rsVmNameOk($vm['name'], !empty($version['kopia']) || rsForeignPath($vm['path']) || rsForeignPath($pkg['path']))) {
+        $plan['blockers'][] = ['key' => 'restore_vm_name', 'params' => ['name' => mb_substr(mb_scrub($vm['name']), 0, 64)]];
+        return $plan;
+    }
     $states = rsVmStates();
     if ($states === null) {
         $plan['blockers'][] = ['key' => 'restore_vm_service_off', 'params' => []];
@@ -5538,7 +5586,9 @@ function rsJob(array $args): int
         rsPeekRelease($j);                // a partner's kept moment mounted for the copies: never left mounted
         rsfReleaseAll();                  // a USB disk of plain files held for the copies: let go, however the job ended
         $stopped = $GLOBALS['rsStop'];
-        $j['result'] = $failed || $stopped ? 'failed' : ($warn ? 'warnings' : 'ok');
+        // 2.0.2: what came back has a gap one knows of - the end is never a plain «done»
+        $gap = rsGapKnown($j);
+        $j['result'] = $failed || $stopped ? 'failed' : ($warn || $gap ? 'warnings' : 'ok');
         if ($stopped) {
             $j['reason'] = ($GLOBALS['rsStopWhy'] ?? null) === 'array_stopping' ? 'restore_array_stopping' : 'restore_stopped';
         }
@@ -5983,7 +6033,7 @@ function rsDoMaintenanceOff(array &$j, array $s): array
     ['container' => $c, 'occ' => $occ, 'user' => $user] = $f = ['container' => (string) ($s['container'] ?? ''), 'occ' => (string) ($s['occ'] ?? ''), 'user' => (string) ($s['user'] ?? '')];
     $words = ['container' => $c, 'command' => rsnCommand($f, 'maintenance:mode --off')];
     if (rsnFacts($s) === null) {
-        return ['state' => 'warning', 'note' => 'nc_maintenance_failed', 'params' => $words];
+        return ['state' => 'warning', 'note' => 'nc_maintenance_failed', 'params' => ['command' => 'php occ maintenance:mode --off'] + $words];
     }
     $docker = (string) ($GLOBALS['rs']['docker'] ?? 'docker');      // tests: a stand-in
     [$exit, $out] = run([$docker, 'inspect', '-f', '{{.State.Running}}', $c], 20);
@@ -7010,13 +7060,29 @@ function rsDoDumpXml(array &$j, array $s): array
     return ['state' => 'ok'];
 }
 
+/** The VM's name a definition gives; null: not to be read (virsh says why) */
+function rsXmlVmName(string $file): ?string
+{
+    $doc = new DOMDocument();
+    if (!@$doc->loadXML((string) @file_get_contents($file, false, null, 0, 1 << 22) ?: '<x/>', LIBXML_NONET) || $doc->documentElement?->localName !== 'domain') {
+        return null;
+    }
+    $n = (new DOMXPath($doc))->query('/domain/name')->item(0);
+    return $n === null ? null : $n->textContent;
+}
+
 /** virsh define: «Put back» defines the one put aside again, or removes the definition when there was none */
 function rsDoDefine(array &$j, array $s): array
 {
     $name = (string) $s['name'];
     $xml = (string) $s['xml'];
     $adapted = [];
-    if (rsForeignPath($xml) || !empty($s['foreign'])) {
+    $foreign = rsForeignPath($xml) || !empty($s['foreign']);
+    // the name of the step, and the one its XML gives (a foreign one: rspXmlForeign() below wants them to be the same)
+    if (!rsVmNameOk($name, $foreign) || (!$foreign && ($own = rsXmlVmName($xml)) !== null && !rsVmNameOk($own))) {
+        return rsFail('start_vm_odd_name', ['name' => mb_substr(mb_scrub($name), 0, 64)]);
+    }
+    if ($foreign) {
         // a package of a backup place pulled from a partner: its XML is the partner's word (rspXmlForeign()); one Kopia
         // brought back (`foreign`) lay where the Kopia container writes
         $text = (string) @file_get_contents($xml, false, null, 0, 1 << 22);

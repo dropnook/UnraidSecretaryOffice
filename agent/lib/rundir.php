@@ -75,7 +75,7 @@ const RUNDIR_FILES = [
         => ['max' => 4096, 'bound' => 'empty, or a pid', 'gone' => 'stay (locks); the wait record at its end'],
     'cleanup-tour\.due|logs-tour\.due' => ['max' => 64, 'bound' => 'a time', 'gone' => 'read and removed'],
     'cleanup-purges\.json'        => ['max' => 32768, 'bound' => 'CL_PURGE_NOTES 32 of Ms. Dustdevil\'s purges: a path and six numbers each (the Night Watchman reads it)', 'gone' => 'rewritten; a line not written for a day; her let-go'],
-    'backup-(?:silent|partner-rate|upload|rough|queued|abort)\.json|backup-queued\.cancel|moverelli-silent\.json'
+    'backup-(?:silent|partner-rate|upload|rough|queued|abort|kopia-cache)\.json|backup-queued\.cancel|moverelli-silent\.json'
         => ['max' => 262144, 'bound' => '≤ 80 samples, the looks of one run, one size per Kopia source', 'gone' => 'rewritten per run'],
     'watchman-rules\.json' => ['max' => 262144, 'bound' => 'WATCH_RULES_MAX 300 rules, no notes', 'gone' => 'rewritten on every change'],
     'watchman-mirror\.json|watchman-hold\.json|watchman-flow-[0-9a-f]{8}\.json' => ['max' => 1 << 20, 'bound' => 'the mirror\'s caps; ≤ 5 per thing; ≤ WATCH_FLOW_CONNS 5000 connections', 'gone' => 'rewritten'],
@@ -105,7 +105,7 @@ const RUNDIR_FILES = [
     'jack-shadow'                 => ['max' => 0, 'bound' => 'no longer written: the comparison with Python is gone (1.95.6)', 'gone' => 'runDirSweep() at once', 'legacy' => true],
     // Mr. Restori (restore*.php)
     'restore-peek-[a-z0-9-]+|libvirt-restore-[0-9-]+' => ['max' => 0, 'bound' => 'a mount point (what it shows is a snapshot or an image on a pool: never walked)', 'gone' => 'after the look / the restore'],
-    'restore-partner\.want|restore-partner-look\.pid|drill\.open|restore\.open|letgo\.open|format\.open' => ['max' => 256, 'bound' => 'a line or nothing', 'gone' => 'at its end; agent.sh at an array stop'],
+    'restore-partner\.want|restore-partner-look\.pid|drill\.open|restore\.open|letgo\.open|format\.open|cache\.open' => ['max' => 256, 'bound' => 'a line or nothing', 'gone' => 'at its end; agent.sh at an array stop'],
     'disks-seen'                  => ['max' => 16384, 'bound' => 'what is mounted: a few words per pool and disk (agent.sh disks_seen())', 'gone' => 'rewritten when it changes'],
     // the partner door, the USO network, the fan desk
     'partner'                     => ['max' => 3 << 20, 'large' => 'the door\'s own log while the array is stopped (no data folder then): door.log 1 MB + .1; locks, records of a few fields', 'bound' => 'PARTNER_RECORD_MAX', 'gone' => 'at unpair; agent.sh at an array stop'],

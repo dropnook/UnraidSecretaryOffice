@@ -1,6 +1,14 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.9 - 2026-12-22
+# unraid-backup - backup.sh                       Version 2.99.11 - 2026-12-23
+#   2.99.11 Names, numbers and an unencrypted disk's marker are checked when they are read (lib/common.sh num_of, cfg_num; lib/files.sh)
+#   2.99.10 What a partner's copy lacks: a dataset inside a share, an app or a VM stays here (zfs send without -R). Warned of once, in
+#        the run in which it is new (partner_left {partner, list, n}, state/partner-left.json), then only named (partner.left_out, the
+#        report). A dataset inside a VM's own one is named too; what Mr. Restori put aside or brought back beside is not, nor a VM's
+#        dataset that is set to off.
+#        A partner full in the middle of a transfer: why refused_quota or no_space instead of recv_failed; partner_quota and
+#        partner_quota_aside carry what is used of how much (used, quota: bytes) as the partner's door said it then
+#        The partner's numbers are checked when read (partner_num)
 #   2.99.9 The offsite storage dies under an upload: Kopia does not end by itself then, it reads on and fails every pack after 10
 #        tries - the run hung for hours. Now (lib/common.sh kopia_gone_look) an upload with nothing arriving AND a storage Kopia
 #        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
@@ -1080,7 +1088,7 @@ vm_hold_begin() { # the shutdown requests, all together
         VM_SHUT_ASKED[$n]=1
         if timeout 30 virsh shutdown "$n" >/dev/null 2>>"$LOG_FILE"; then log "  VM '$n': shutting down"
         else
-            unset "VM_SHUT_ASKED[$n]"
+            unset 'VM_SHUT_ASKED[$n]'
             warn_code vm_shutdown_refused "VM '$n' did not take the shutdown request - it keeps running and is paused for the snapshot instead" name="$n"
         fi
     done
@@ -1150,7 +1158,7 @@ vm_hold() { # right before the snapshots: freeze, pause - also a VM that wasn't 
             # until now - held from the pause on. A VM that didn't take the request was warned about then
             [[ -n "${VM_SHUT_ASKED[$n]:-}" ]] && warn_code vm_not_shut_down \
                 "VM '$n' did not shut down within ${VM_SHUTDOWN_TIMEOUT} s of the request - paused for the snapshot instead" name="$n" seconds="$VM_SHUTDOWN_TIMEOUT"
-            unset "VM_HELD_AT[$n]"; p="pause"
+            unset 'VM_HELD_AT[$n]'; p="pause"
         fi
         if [[ "$p" == "freeze" ]]; then
             VM_HELD[$n]="frozen"; VM_HELD_AT[$n]="$(date +%s)"; save_restore_state
@@ -1158,14 +1166,14 @@ vm_hold() { # right before the snapshots: freeze, pause - also a VM that wasn't 
             warn_code vm_not_frozen "VM '$n': the guest agent did not freeze its file systems - paused instead" name="$n"
             # 2.48: a freeze that ran into its time may have frozen some of them after all - thawed before the pause
             timeout 30 virsh domfsthaw "$n" >/dev/null 2>&1
-            unset "VM_HELD[$n]"; p="pause"
+            unset 'VM_HELD[$n]'; p="pause"
         fi
         if [[ "$p" == "pause" ]]; then
             VM_HELD[$n]="paused"; VM_HELD_AT[$n]="${VM_HELD_AT[$n]:-$(date +%s)}"; save_restore_state
             if timeout 30 virsh suspend "$n" >/dev/null 2>>"$LOG_FILE"; then log "  VM '$n': paused"
             else
                 warn_code vm_not_paused "VM '$n' could not be paused - it keeps running (crash-consistent)" name="$n"
-                unset "VM_HELD[$n]" "VM_HELD_AT[$n]"; save_restore_state
+                unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'; save_restore_state
                 vm_note "$n" "$(vm_prepare "$n")" "failed" 0
             fi
         fi
@@ -1189,7 +1197,7 @@ vm_release() { # vm_release [btrfs]  - without an argument the VMs on ZFS only
                       if [[ "$st" != "shut off" ]]; then
                           # only when a run stops before vm_hold: it never went down (or not by its deadline)
                           log "  VM '$n': not shut down (${st:-state unknown}) - nothing to start"
-                          unset "VM_HELD[$n]" "VM_HELD_AT[$n]"; continue
+                          unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'; continue
                       fi
                       timeout 60 virsh start "$n" >/dev/null 2>>"$LOG_FILE" \
                           || { warn "VM '$n' could NOT be started"; ub_tell vm_not_started alert "" "VM not running after the backup" "'$n' could not be started again after the snapshot. Start it on the VMs page." "vm=$n"; } ;;
@@ -1197,7 +1205,7 @@ vm_release() { # vm_release [btrfs]  - without an argument the VMs on ZFS only
         secs=$(( $(date +%s) - ${VM_HELD_AT[$n]:-$(date +%s)} ))
         log "  VM '$n': released ($how, ${secs} s)"
         vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"
-        unset "VM_HELD[$n]" "VM_HELD_AT[$n]"
+        unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'
     done
     save_restore_state
 }
@@ -1337,7 +1345,7 @@ restore_service() {
         fi
         if (( rc == 0 )); then
             log "  Nextcloud '$c': maintenance mode off"
-            unset "NC_ON[$c]"
+            unset 'NC_ON[$c]'
             save_restore_state
         elif array_stopping; then
             ARRAY_STOP="yes"
@@ -1704,7 +1712,7 @@ nc_data_host() {
 #   while closed (occ works then) and a real folder with a plain name - what nc_reclose may put back after an array start
 nc_dir_look() {
     local c="$1" hp where u g m
-    unset "NC_DIR[$c]"
+    unset 'NC_DIR[$c]'
     hp="$(nc_data_host "$c")" && [[ "$hp" == "$UB_MNT"/* ]] || return 0
     where="$(ub_path_where "$hp" 2>/dev/null)" && [[ -d "$where" && ! -L "$where" && "$where" != *[[:cntrl:]]* ]] || return 0
     read -r u g m <<<"$(stat -c '%u %g %a' -- "$where" 2>/dev/null)"
@@ -1826,13 +1834,13 @@ nextcloud_maintenance_on() {
             # 2.64: no database - occ answers nothing, config.php says whether the mode is on (then it stays noted: switched
             # off at the end or by --recover once occ answers); the run goes on without it (nc_db_down)
             if grep -q "Failed to connect to the database" <<<"$out"; then
-                [[ "$(nc_maint_config "$c")" == "true" ]] || { unset "NC_ON[$c]"; save_restore_state; }
+                [[ "$(nc_maint_config "$c")" == "true" ]] || { unset 'NC_ON[$c]'; save_restore_state; }
                 nc_db_down "$c" "$(nc_db_container "$c")"; continue
             fi
             # Keep noted only what is really on - otherwise the abort
             # reports a stuck maintenance mode that does not exist.
             [[ "$(nc_occ "$c" config:system:get maintenance 2>/dev/null | tr -d '\r')" == "true" ]] \
-                || { unset "NC_ON[$c]"; save_restore_state; }
+                || { unset 'NC_ON[$c]'; save_restore_state; }
             # 2.62: the data folder readable by others - the run goes on without the maintenance mode (nc_datadir_open)
             if grep -q "readable by other people" <<<"$out"; then nc_datadir_open "$c"; continue; fi
             # 2.64: coded - the office says it in its own words (up to 2.63 the page showed this English sentence)
@@ -3382,7 +3390,9 @@ btrfs_brake_save() {
 prune_btrfs() {
     local b base sdir s name cutoff free_gb oldest floor released none last held kept first
     local -a ours
-    cutoff="$(date -d "-${BTRFS_KEEP_DAYS} days" +%Y%m%d)"
+    # a day of 8 digits, or nothing goes for its age; compared as numbers, so that the language of the run doesn't matter (2.99.11)
+    cutoff="$(date -d "-${BTRFS_KEEP_DAYS} days" +%Y%m%d 2>/dev/null)"
+    [[ "$cutoff" =~ ^[0-9]{8}$ ]] || { log "  btrfs: no date $BTRFS_KEEP_DAYS days back - no snapshot is removed for its age"; cutoff=0; }
     btrfs_brake_load
     ST_BTRFS=(); ST_BTRFS_LOOKED=1
     for b in "${INV_BASES[@]}"; do
@@ -3395,7 +3405,7 @@ prune_btrfs() {
             [[ -d "$s" && -z "${PK_BASE[$b]:-}" ]] || continue
             name="$(basename "$s")"
             [[ "$name" =~ ^[0-9]{8}-[0-9]{4}$ && "$name" != "$TS" ]] || continue
-            if [[ "${name%%-*}" < "$cutoff" ]]; then
+            if (( 10#${name%%-*} < 10#$cutoff )); then
                 btrfs subvolume delete "${s%/}" >/dev/null 2>>"$LOG_FILE" && { log "  removed: ${s%/}"; PRUNED_BTRFS+=( "${s%/}" ); }
             fi
         done
@@ -3427,7 +3437,7 @@ prune_btrfs() {
         mapfile -t ours < <(find "$sdir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{4}$' | sort)
         kept=${#ours[@]}; first="${ours[0]:-}"
         last="${BTRFS_BRAKE_LAST[$b]:-}"; held=1
-        [[ -n "$last" && ! "${last%%-*}" < "$cutoff" ]] && held=0
+        [[ -n "$last" ]] && (( 10#${last%%-*} >= 10#$cutoff )) && held=0
         ST_BTRFS+=( "$b|ok|$BTRFS_KEEP_DAYS|$floor|$free_gb|$kept|$first|$released|$none|$last|$held" )
     done
     btrfs_brake_save
@@ -3510,7 +3520,7 @@ report_drift() {
     (( nw + ne == 0 )) && return 0
     fp="$(drift_fingerprint)"
     [[ -f "$UB_STATE/drift.fp" ]] && last_fp="$(cat "$UB_STATE/drift.fp")"
-    [[ -f "$UB_STATE/drift.ts" ]] && last_t="$(cat "$UB_STATE/drift.ts")"
+    [[ -f "$UB_STATE/drift.ts" ]] && last_t="$(num_of "$(cat "$UB_STATE/drift.ts")")"
     now="$(date +%s)"
     if [[ "$fp" != "$last_fp" || "$UB_MODE" == "check" ]] || (( now - last_t >= DRIFT_REMIND_DAYS * 86400 )); then
         # 2.99.9: a repository that is known and only can't be reached is no outdated setup - up to 2.99.8 told as one, with
@@ -3598,7 +3608,7 @@ array_stop_release() {
                           vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"; continue ;;
             esac
             vm_note "$n" "$(vm_prepare "$n")" "$how" "$secs"
-            unset "VM_HELD[$n]" "VM_HELD_AT[$n]"
+            unset 'VM_HELD[$n]' 'VM_HELD_AT[$n]'
         done
     fi
     (( ${#STOPPED[@]} )) && log "  Stay stopped (Docker is being stopped): ${STOPPED[*]} - noted (state/stopped): started right after the array start, those Unraid's autostart didn't"
@@ -3606,7 +3616,7 @@ array_stop_release() {
         out=""
         if [[ -n "${NC_OCC[$c]:-}" && "$(timeout 20 docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" == "true" ]] \
            && out="$(timeout 60 docker exec -u "${NC_USER[$c]}" "$c" php "${NC_OCC[$c]}" maintenance:mode --off 2>&1)"; then
-            log "  Nextcloud '$c': maintenance mode off"; unset "NC_ON[$c]"
+            log "  Nextcloud '$c': maintenance mode off"; unset 'NC_ON[$c]'
         else
             [[ -n "$out" ]] && nc_log_output "$out"
             log "  Nextcloud '$c': stays in maintenance mode (its container is stopped) - noted (state/maintenance): switched off right after the array start"
@@ -4084,7 +4094,8 @@ partner_plan() {
             # its pool left out this run (2.28, asleep_pools = skip): no snapshot to send - skipped, why asleep
             if [[ -n "${ASLEEP_DS[$ds]:-}" ]]; then PARTNER_CANT+=( "$id|$u|asleep" ); continue; fi
             if ! in_list "$ds" "${PLAN_ZFS[@]}"; then PARTNER_CANT+=( "$id|$u|not_snapshotted" ); continue; fi
-            while IFS='|' read -r lc lf lo; do if [[ -n "$lc" ]]; then ST_PARTNER_LEFT+=( "$id|$u|$lc|$lf|$lo" ); fi; done <<<"$PU_LEFT"
+            # (2.99.10) not one this server doesn't back up at all (its VM set to off): that is no gap of the partner's
+            while IFS='|' read -r lc lf lo; do if [[ -n "$lc" && -z "${PLAN_EXCL[$lc]:-}" ]]; then ST_PARTNER_LEFT+=( "$id|$u|$lc|$lf|$lo" ); fi; done <<<"$PU_LEFT"
             b="${ZDS_REF[$ds]:-}"
             if [[ "$u" == place ]]; then rows+=( "0|$u|$ds|${b:-0}" )
             elif is_uint "$b"; then rows+=( "1|$u|$ds|$b" )
@@ -4173,7 +4184,7 @@ pv_count() { tail -n 1 "$1" 2>/dev/null | awk '{ print $NF }' | tr -dc '0-9'; }
 # pv gets its share again (pv -R) whenever their number changed; prints what a new transfer gets (bytes/s, 0 = none)
 partner_rate_each() { # partner_rate_each <id> <transfers>
     local rate
-    rate="$(cfg "partner|$1|rate_mbit" 0)"; is_uint "$rate" || rate=0
+    rate="$(cfg_num "partner|$1|rate_mbit" 0)"
     (( rate > 0 )) || { printf 0; return 0; }
     printf '%s' $(( rate * 125000 / ( $2 > 0 ? $2 : 1 ) ))
 }
@@ -4291,7 +4302,7 @@ ps_end() {
     ok1="$(jq -r '.ok' <<<"$d1" 2>/dev/null)"; ok2="$(jq -r '.ok' <<<"$d2" 2>/dev/null)"
     b="$(pv_count "$d/pv")"
     if is_uint "$b"; then PS_BYTES="$b"
-    else b="$(jq -r '.bytes // empty' <<<"$d2" 2>/dev/null)"; is_uint "$b" && PS_BYTES="$b"; fi
+    else b="$(partner_num "$d2" .bytes)"; [[ -n "$b" ]] && PS_BYTES="$b"; fi
     SL_BYTES[$k]="$PS_BYTES"
     # it ended badly just as the array stop began: interrupted by the stop, not failed
     if [[ "$ok2" != "true" ]] && array_stopping; then partner_interrupted "$id|$u"; array_stop_check "the transfer of $u ended"; fi
@@ -4310,7 +4321,8 @@ ps_end() {
             # reads a byte) - the same as no base: whole (the door puts the copy aside, never destroys it)
             base_not_newest) if [[ -n "${SL_FROM[$k]:-}" ]]; then log "    $name's copy can't take it from ${SL_FROM[$k]} (base_not_newest) - sending it whole"; return 2; fi ;;
             # 2.78: a full quota - what of it the door's earlier copies hold (a door since 2026-10-28 says aside_bytes)
-            refused_quota) b="$(jq -r '.aside_bytes // empty' <<<"$d1" 2>/dev/null)"; is_uint "$b" && PARTNER_ASIDE[$id]="$b"
+            refused_quota) b="$(partner_num "$d1" .aside_bytes)"; [[ -n "$b" ]] && PARTNER_ASIDE[$id]="$b"
+                partner_room_note "$id" "$(partner_num "$d1" .used_bytes)" "$(partner_num "$d1" .bytes)"
                 log "    $name: not now ($why)"; return 3 ;;
             refused_window|refused_asleep) log "    $name: not now ($why)"; return 3 ;;
             # a door up to 1.59 keeps only what its Team Lead agreed to (2.42: skipped, not failed - the mutual watch
@@ -4335,7 +4347,11 @@ ps_end() {
         if [[ -n "${SL_TRY[$k]:-}" && "$why" == "recv_failed" && "$detail" == *"modified"*"most recent snapshot"* ]]; then
             PS_WHY="need_full"; log "    $name's copy can't take it from ${SL_FROM[$k]} (changed there since) - sending it whole"; return 2
         fi
-        PS_WHY="$why"; partner_fail "$id" "$u" "$why" "$name could not receive it ($why${detail:+: $detail})"; return 1
+        # 2.99.10: no room there in the middle of the stream - the reason in the office's words, up to 2.99.9 only in this log
+        if [[ "$why" == "recv_failed" ]]; then partner_full_look "$id" "$detail" && why="$PF_WHY"; fi
+        PS_WHY="$why"; partner_fail "$id" "$u" "$why" "$name could not receive it ($why${detail:+: $detail})"
+        [[ "$why" == "refused_quota" ]] && partner_refused "$id" "$why" failed
+        return 1
     fi
     if [[ "$send_rc" != 0 ]]; then PS_WHY="send_failed"; partner_fail "$id" "$u" send_failed "zfs send ended with exit code $send_rc"; return 1; fi
     PS_WHY="link_lost"
@@ -4346,7 +4362,7 @@ ps_end() {
 # slot_clear <slot>: the slot free again
 slot_clear() {
     local k="$1"
-    unset "SL_PID[$k]" "SL_ID[$k]" "SL_U[$k]" "SL_DS[$k]" "SL_SNAP[$k]" "SL_FROM[$k]" "SL_TOKEN[$k]" "SL_T0[$k]" "SL_EST[$k]" "SL_BYTES[$k]" "SL_STAGE[$k]" "SL_ADM[$k]" "SL_TRY[$k]"
+    unset 'SL_PID[$k]' 'SL_ID[$k]' 'SL_U[$k]' 'SL_DS[$k]' 'SL_SNAP[$k]' 'SL_FROM[$k]' 'SL_TOKEN[$k]' 'SL_T0[$k]' 'SL_EST[$k]' 'SL_BYTES[$k]' 'SL_STAGE[$k]' 'SL_ADM[$k]' 'SL_TRY[$k]'
     partner_cur_set
 }
 
@@ -4506,12 +4522,12 @@ pu_whole_room() {
     partner_ask "$id" resume "$u" && jq -e '.ok == true and has("token")' <<<"$PA_JSON" >/dev/null 2>&1 || return 0
     if jq -e '.token != null' <<<"$PA_JSON" >/dev/null 2>&1; then rest=1; fi
     partner_ask "$id" list "$u" || return 0
-    there="$(jq -r '(.snaps // .snapshots // []) | last | .referenced? // empty' <<<"$PA_JSON" 2>/dev/null)"
-    is_uint "$there" && (( there > 0 )) || return 0
+    there="$(partner_num "$PA_JSON" '(.snaps // .snapshots // []) | last | .referenced?')"
+    [[ -n "$there" ]] && (( there > 0 )) || return 0
     if (( there < need )); then need="$there"; fi
     partner_ask "$id" quota || return 0
-    q="$(jq -r '.bytes // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.used_bytes // empty' <<<"$PA_JSON" 2>/dev/null)"
-    is_uint "$q" && is_uint "$used" && (( q > 0 )) || return 0
+    q="$(partner_num "$PA_JSON" .bytes)"; used="$(partner_num "$PA_JSON" .used_bytes)"
+    [[ -n "$q" && -n "$used" ]] && (( q > 0 )) || return 0
     # an interrupted transfer's rest is in what is used there, and the door lets it go before it receives anew: how much it
     # is no door says, so only what surely stays is counted then - the copy's newest snapshot
     held="$used"; if [[ -n "$rest" ]] && (( there < held )); then held="$there"; fi
@@ -4520,7 +4536,7 @@ pu_whole_room() {
     log "    $name: $u would have to go whole (about $(human "$need")) beside the copy it has - its quota for this server leaves $(human "$free"): nothing sent, its copy stays as it is"
     PS_UNIT="$u"; partner_skip "$id" "$u" no_room
     PARTNER_WARNED[$id]=1
-    warn_code partner_whole_room "Partner $name: $u can only be sent whole now (about $(human "$need")), and the copy it has would be put aside there beside it - its quota for this server leaves $(human "$free"). Nothing was sent, its copy stays as it is; raise the quota at the partner, or let earlier copies kept aside go there" \
+    warn_code partner_whole_room "Partner $name: $u can only be sent whole now (about $(human "$need")), and the copy it has would be put aside there beside it - its quota for this server leaves $(human "$free"). Nothing was sent, its copy stays as it is; raise the quota at the partner. Let an earlier copy go there only once you know that the newer one is complete" \
         partner="$name" unit="$u" need="$(human "$need")" free="$(human "$free")"
     return 1
 }
@@ -4531,7 +4547,7 @@ pu_after() {
     local k="$1" r="$2" id u ds snap from stage name
     id="${SL_ID[$k]}"; u="${SL_U[$k]}"; ds="${SL_DS[$k]}"; snap="${SL_SNAP[$k]}"; from="${SL_FROM[$k]}"; stage="${SL_STAGE[$k]}"
     name="$(partner_name "$id")"
-    unset "SL_PID[$k]"
+    unset 'SL_PID[$k]'
     PS_UNIT="$u"
     if [[ "$stage" == "resume" ]]; then
         case "$r" in
@@ -4705,16 +4721,20 @@ partner_why_text() {
         no_answer) echo "no answer" ;; need_full) echo "no common snapshot" ;; refused) echo "refused" ;;
         base_not_newest) echo "its copy there changed since the snapshot sent from" ;; copy_changed) echo "its copy was changed there" ;;
         no_room) echo "no room there for a whole transfer beside the copy it has" ;;
+        no_space) echo "its pool is full" ;;
         *) echo "$1" ;;
     esac
 }
 
 # A refusal the partner's user can change: a full quota or an older office that takes no app warns at once, with what
 # to do (a coded warning of its own); any other refusal is said by partner_missed at the partner's end (2.46)
-partner_refused() { # partner_refused <id> <why>
+# 2.99.10: with "failed" as third word the quota filled up in the middle of a transfer - partner_fail warned of the unit
+# already: said, not counted a second time
+partner_refused() { # partner_refused <id> <why> [failed]
     case "$2" in refused_quota|old_partner) ;; *) return 0 ;; esac
     [[ " ${PARTNER_TOLD[$1]:-} " == *" $2 "* ]] && return 0
     PARTNER_TOLD[$1]+=" $2"; PARTNER_WARNED[$1]=1
+    [[ "${3:-}" == failed ]] && WARNINGS=$(( WARNINGS - 1 ))
     # 2.45: an older partner office that takes no app unit: a warning every run, with what to do
     if [[ "$2" == old_partner ]]; then
         warn_code partner_old "Partner $(partner_name "$1") runs an older office that can't keep an app on its own - update the office there" partner="$(partner_name "$1")"
@@ -4722,15 +4742,45 @@ partner_refused() { # partner_refused <id> <why>
     fi
     # 2.45: a full quota warns every run (once per partner) - nothing goes there until someone acts
     # 2.78: with how much of it the door's earlier copies hold (<unit>.old-<time>, kept aside after a full send - only
-    # the partner's Team Lead lets them go): a code of its own, the size in whole GB (at least 1)
-    local aside="${PARTNER_ASIDE[$1]:-0}" gb
-    if is_uint "$aside" && (( aside > 0 )); then
-        gb=$(( (aside + 536870912) / 1073741824 )); (( gb < 1 )) && gb=1
-        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full - it keeps the copies it has, $gb GB of it earlier copies kept aside there; let them go at the partner (its Team Lead, this server's card), raise the quota or free space there" partner="$(partner_name "$1")" aside_gb="$gb"
+    # the partner's Team Lead lets them go): a code of its own, the size in whole GB
+    # 2.99.10: and with the partner's own numbers of this moment, where its door says them (used, quota: bytes)
+    local aside="${PARTNER_ASIDE[$1]:-0}" gb text
+    local -a room=()
+    if [[ -n "${PARTNER_ROOM[$1]:-}" ]]; then
+        room=( used="${PARTNER_ROOM[$1]%%|*}" quota="${PARTNER_ROOM[$1]##*|}" )
+        text=" (used there: $(human "${PARTNER_ROOM[$1]%%|*}") of $(human "${PARTNER_ROOM[$1]##*|}"))"
+    fi
+    # 2.99.10: less than half a GB of them is no way out and was said as «1 GB» - then the plain words
+    is_uint "$aside" && gb=$(( (aside + 536870912) / 1073741824 ))
+    if (( ${gb:-0} > 0 )); then
+        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has, $gb GB of it earlier copies kept aside there; raise the quota there. Let an earlier copy go only once a newer one is complete there: until then it may be the only good one" partner="$(partner_name "$1")" aside_gb="$gb" "${room[@]}"
         return 0
     fi
-    warn_code partner_quota "Partner $(partner_name "$1") refused: its quota for this server is full - it keeps the copies it has; raise the quota at the partner or free space there" partner="$(partner_name "$1")"
+    warn_code partner_quota "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has; raise the quota at the partner or free space there" partner="$(partner_name "$1")" "${room[@]}"
 }
+# partner_room_note <id> <used> <quota>: 2.99.10 - what its door says is used of the room it gives this server (bytes; no quota: nothing)
+partner_room_note() {
+    if is_uint "$2" && is_uint "$3" && (( $3 > 0 )); then PARTNER_ROOM[$1]="$2|$3"; fi
+}
+# partner_full_look <id> <zfs's words at the door>  -> 0 and PF_WHY (refused_quota | no_space) when the receive ended for want of
+# room (2.99.10). ZFS says «space quota exceeded», or «out of space» for either of the two: the partner's own numbers decide,
+# asked right then (its public summary); no answer: as zfs said it. Its words come from the partner - only these are looked for
+PF_WHY=""
+partner_full_look() {
+    local q used aside
+    PF_WHY=""
+    case "$2" in *"quota exceeded"*) PF_WHY="refused_quota" ;; *"out of space"*|*"o space left"*) PF_WHY="no_space" ;; *) return 1 ;; esac
+    partner_ask "$1" status || return 0
+    q="$(partner_num "$PA_JSON" .quota.bytes?)"; used="$(partner_num "$PA_JSON" .quota.used_bytes?)"
+    aside="$(partner_num "$PA_JSON" .quota.aside_bytes?)"
+    [[ -n "$aside" ]] && PARTNER_ASIDE[$1]="$aside"
+    # less than a hundredth of the quota left: that is what ended it - by this answer alone, never by an earlier one
+    [[ -n "$q" && -n "$used" ]] && (( q > 0 )) || return 0
+    partner_room_note "$1" "$used" "$q"
+    if (( used >= q - q / 100 )); then PF_WHY="refused_quota"; fi
+    return 0
+}
+declare -A PARTNER_ROOM=()     # 2.99.10: id -> "used|quota" in bytes, as its door said in this run
 declare -A PARTNER_TOLD=()
 declare -A PARTNER_ASIDE=()    # 2.78: id -> bytes the partner's door says its earlier copies hold (its refused_quota)
 declare -A PARTNER_WARNED=()   # 2.46: id -> 1 once a coded warning of this run names that partner (partner_missed adds none)
@@ -4745,8 +4795,50 @@ partner_missed_hint() {
         not_agreed)     echo " - an older office there keeps only what its Team Lead agreed to; update it there" ;;
         link_lost)      echo " - the next run continues it" ;;
         copy_changed)   echo " - somebody wrote into the copy there, or destroyed its newest snapshot by hand; the partner's door log (partner/door.log in its data folder) names the copy, how much lies beyond which snapshot and the one command that discards it" ;;
+        no_space)       echo " - free space on the pool it keeps the copies on" ;;
         *)              echo "" ;;
     esac
+}
+
+# partner_left_say <id>: 2.99.10 (RT1) - a dataset inside a share, an app or a VM that went is not in that partner's copy: warned
+# of ONCE, in the run in which it is new (state/partner-left.json) - the run then ends «with warnings», never plain «ok» while
+# somebody counts on that folder being there. Later runs only name it (status.json partner.left_out, the report): it is how it is
+# set up, and a warning every night would be one nobody reads. Only for units this run really brought there
+partner_left_say() {
+    local id="$1" name l u ds f new="" n=0 list="" told now p
+    local -A went=()
+    local -a units=()
+    for l in "${ST_PARTNER_DONE[@]}"; do
+        [[ "$l" == "$id|"* ]] || continue
+        u="$(cut -d'|' -f2 <<<"$l")"
+        [[ -n "${went[$u]:-}" ]] || { went[$u]=1; units+=( "$u" ); }
+    done
+    for u in "${units[@]}"; do
+        told="$(jq -r --arg id "$id" --arg u "$u" '.[$id][$u] // [] | if type == "array" then .[] | strings else empty end' "$UB_STATE/partner-left.json" 2>/dev/null)"
+        now=""
+        for l in "${ST_PARTNER_LEFT[@]}"; do
+            [[ "$l" == "$id|$u|"* ]] || continue
+            IFS='|' read -r _ _ ds f _ <<<"$l"
+            now+="$ds"$'\n'
+            grep -Fxq -- "$ds" <<<"$told" && continue
+            p="$(partner_left_path "$u" "$ds" "$f")"
+            n=$(( n + 1 )); (( n <= 5 )) && list+="${list:+, }$p"
+        done
+        [[ "${now%$'\n'}" == "$told" ]] && continue
+        partner_state_set partner-left.json 'if ($v.left | length) > 0 then .[$v.id][$v.unit] = $v.left else del(.[$v.id][$v.unit]) end' \
+            "$(printf '%s' "$now" | jq -R . | jq -sc --arg id "$id" --arg unit "$u" '{id: $id, unit: $unit, left: map(select(length > 0))}')"
+    done
+    (( n > 0 )) || return 0
+    (( n > 5 )) && list+=" ... (+$(( n - 5 )))"
+    name="$(partner_name "$id")"
+    warn_code partner_left "Partner $name: not in its copy: $list - a partner gets a share, an app or a VM without the ZFS datasets inside. The local snapshots have them, and so has a copy offsite or on a USB disk. Said once; Mr. Backupsy's page goes on naming them" \
+        partner="$name" list="$list" n="$n"
+}
+# partner_left_path <unit> <dataset> <folder in its share>  -> it as people know it: <share>/<folder>
+partner_left_path() {
+    local s=""
+    case "$1" in share:*) s="${1#share:}" ;; place) s="${DUMPS_SHARE:-}" ;; esac
+    if [[ -n "$s" ]]; then printf '%s/%s' "$s" "$3"; else printf '%s' "${2#*/}"; fi
 }
 
 # partner_missed <id>: 2.46 - a partner that got nothing or not all of this run is said IN this run, no nights of grace
@@ -4837,6 +4929,7 @@ partner_phase() {
         is_uint "${ST_PARTNER_WALL[$id]:-x}" || ST_PARTNER_WALL[$id]=$(( $(date +%s) - tw ))
         # 2.46: whatever did not arrive is said in this run - unreachable, array stopped, refused, failed (no nights of grace)
         partner_missed "$id"
+        partner_left_say "$id"          # 2.99.10: what its copies lack, once when it is new
     done
     rm -rf "$PARTNER_TMP"; PARTNER_TMP=""
     local nd=0 nb=0
@@ -6102,6 +6195,13 @@ run_report() {
             echo "TO $(partner_name "$id")   nothing sent"
         fi
         (( ${#lines[@]} )) && printf '%s\n' "${lines[@]}"
+        # 2.99.10: and what stayed here of what went (datasets inside it)
+        lines=()
+        for p in "${ST_PARTNER_LEFT[@]}"; do
+            IFS='|' read -r n d why b _ <<<"$p"
+            [[ "$n" == "$id" ]] && in_list "${d#*:}" "${items[@]}" && lines+=( "$(partner_left_path "$d" "$why" "$b")" )
+        done
+        (( ${#lines[@]} )) && wrap_words "  Not in it: " ", " "${lines[@]}"
     done
     # LEFT OUT, ASLEEP: the pools and disks asleep, their shares, the VMs not held and the apps kept running for it
     if (( ${#ST_ASLEEP_POOLS[@]} )); then

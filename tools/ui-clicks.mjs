@@ -3219,9 +3219,253 @@ async function goneShare(browser) {
       await page.reload({ waitUntil: 'load' });
       const said = L['pt.ended'].replace('{name}', pair.name);
       if (!(await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), said, { timeout: 8000 }).then(() => true, () => false))) fail(`${at}: the ended handover isn't said`);
-      const step = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); return c ? c.parentElement.querySelectorAll('button').length : -1; }, said);
-      if (step !== 0) fail(`${at}: the ended handover still has ${step} button(s)`);
+      const step = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); return c ? [...c.parentElement.querySelectorAll('button')].map((b) => b.textContent).join('|') : null; }, said);
+      if (step !== L['pt.look']) fail(`${at}: the ended handover offers more (or less) than «${L['pt.look']}»: ${step}`);
       await shot('07-restore-ticket-ended');
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+// 2.0.2: what a partner's copy is without - the overview's callout until «I know, thanks», the row's label, the partner's row with how
+// full it is; Mr. Restori's earlier copies under the newer one, fetched by their stamp. USO_COPY_SHOTS=<folder>: pictures (de).
+async function partnerCopy(browser) {
+  const res = { route: 'backup', theme: 'partner copy', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const read = (...f) => JSON.parse(fs.readFileSync(path.join(REPO, ...f), 'utf8'));
+  const bk = read('tests', 'ui', 'states', 'backup.json');
+  const rs = read('tests', 'ui', 'states', 'restore.json');
+  const setup = read('tests', 'ui', 'states', 'post', 'backup.setup_get.json');
+  const B = read('public', 'desks', 'backup', 'lang', 'de.json');
+  const R = read('public', 'desks', 'restore', 'lang', 'de.json');
+  const O = read('public', 'lang', 'de.json');
+  const now = Math.floor(Date.now() / 1000);
+  const id = bk.partners[0].id, name = bk.partners[0].name;
+  const say = (t, o) => Object.entries(o).reduce((x, [k, v]) => x.split(`{${k}}`).join(String(v)), typeof t === 'string' ? t : t[o.n === 1 ? 'one' : 'other']);
+  const left = [{ unit: 'share:docs', path: 'docs/Fotos', owner: null }];
+  const run = { ...bk.partners[0].last, sent: 3, skipped: [], failed: [{ unit: 'share:appdata', why: 'refused_quota' }], left, time: now - 1800 };
+  const key = `${id}|docs/Fotos`;
+  const space = { used: 41.9e9, quota: 42949672960, aside: 3.3e9, free: 9e11, time: now - 1700 };
+  const state = { ...bk, running: false, place_home: null, partner_left: { known: ['x|old'], partners: [{ id, name, list: ['docs/Fotos'], keys: [key], owned: [] }] },
+    kopia_cache: { path: 'appdata/kopia/cache', bytes: 7.5e9, container: 'kopia', target: '/cache', partners: [name] },
+    partners: [{ ...bk.partners[0], units: ['place', 'share:appdata', 'share:docs'], last: run, space }],
+    history: [{ ...bk.history[0], result: 'warnings', warnings: 1, partner: [run], warning_items: [{ code: 'partner_quota', params: { partner: name, used: '41900000000', quota: '42949672960' } }] }, ...bk.history.slice(1)],
+    protection: { ...bk.protection, ...Object.fromEntries(bk.shares.filter((x) => !x.flash).slice(0, 1).map((x) => [`share:${x.name}`, { level: 'local', set: 'local', why: [], since: null, partners: [name], missed: [], lacks: [{ name, list: ['Fotos'] }] }])) } };
+  const unit = rs.partners[0].units.find((u) => u.unit === 'share:appdata');
+  const old = { stamp: '20261223-0331', time: now - 86400, bytes: 3.3e9, snaps: [{ name: 'uso-backup-20261222-0317', used: 0, referenced: 3.3e9, creation: now - 100000 }, { name: 'uso-backup-20261221-0317', used: 1e6, referenced: 3.2e9, creation: now - 190000 }] };
+  const rstate = { ...rs, partners: [{ ...rs.partners[0], old_known: true, old_bytes: 3.3e9, units: rs.partners[0].units.map((u) => (u === unit ? { ...u, snaps: u.snaps.slice(0, 1), lacks: ['jellyfin/data'], old: [old] } : u)) }] };
+  try {
+    for (const width of [1440, 375]) {
+      const at = `${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`${at}: page error: ${String(e.message).slice(0, 160)}`));
+      const shot = async (n) => { if (process.env.USO_COPY_SHOTS) await page.screenshot({ path: path.join(process.env.USO_COPY_SHOTS, `${n}-de-${width}.png`) }); };
+      const desk = () => page.evaluate(() => document.querySelector('#sso-desk').innerText);
+      const has = (t, ms = 8000) => page.waitForFunction((x) => document.querySelector('#sso-desk').innerText.includes(x), t, { timeout: ms }).then(() => true, () => false);
+      const go = async (route) => { await page.goto(`${h.url}#/${route}`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); };
+      const wide = async (what) => { if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) fail(`${at}: ${what} scrolls sideways`); };
+      // 1. the overview: the callout, the row's label, the count in all
+      h.setState('backup', state);
+      await go('backup');
+      const text = say(B['notice.partner_left'], { n: 1, partner: name, list: 'docs/Fotos' });
+      if (!(await has(text))) fail(`${at}: the callout isn't there: «${text}»`);
+      const label = say(O['protect.why.partner_lacks'], { name, list: 'Fotos' });
+      if (!(await desk()).includes(label)) fail(`${at}: the row doesn't say «${label}»`);
+      if (!(await desk()).includes(say(B['protection_sum_lacks'], { n: 1 }))) fail(`${at}: the count in all doesn't say it`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); }, text);
+      await shot('01-backup-partner-lacks');
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk th, #sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, label);
+      await shot('02-backup-row');
+      await wide('the overview');
+      // 2. the partner's row: why, how full and when, the earlier copies, Kopia's cache
+      await go('backup/partners');
+      await has(B['partner.section']);
+      const row = await desk();
+      ['refused_quota'].forEach((w) => { if (!row.includes(B['partner.why_short.' + w])) fail(`${at}: the partner's row names no reason (${w})`); });
+      if (!/Belegt|belegt: /.test(row) || !row.includes('appdata/kopia/cache')) fail(`${at}: the partner's row - how full it is, Kopia's cache: ${row.slice(0, 400)}`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk h2')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'start' }); }, B['partner.section']);
+      await shot('03-backup-partner-full');
+      await wide('the partner section');
+      // 3. «I know, thanks» sends what was known before and these, and the callout goes
+      await go('backup');
+      await has(text);
+      h.setPost('backup.setup_decline', () => ({ ok: true, declined: {} }));
+      await page.evaluate(([t, b]) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); [...c.querySelectorAll('button')].find((x) => x.textContent === b).click(); }, [text, B['notice.place_known']]);
+      await page.waitForTimeout(300);
+      const sent = (h.posts.filter((x) => x.action === 'backup.setup_decline').pop() || {}).data || {};
+      if (sent.key !== 'notice|partner_left' || JSON.stringify(sent.value) !== JSON.stringify(['x|old', key])) fail(`${at}: «${B['notice.place_known']}» sent ${JSON.stringify(sent).slice(0, 160)}`);
+      if ((await desk()).includes(text)) fail(`${at}: known, and still said`);
+      res.tested++;
+      // 4. the setup: a share put onto its partner says at once what stays here
+      const plan = JSON.parse(JSON.stringify(setup));
+      const sh = plan.plan.shares.find((x) => x.name === 'appdata');
+      sh.children = ['cache/appdata/drop'];
+      delete sh.partner_left;
+      h.setPost('backup.setup_get', () => plan);
+      await go('backup/setup');
+      const less = say(B['setup.partner_left'], { list: 'drop' });
+      if (!(await has(less, 12000))) fail(`${at}: the setup doesn't say «${less}»`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, less);
+      await shot('04-setup-partner-lacks');
+      await wide('the setup');
+      // 5. Mr. Restori: the earlier copy under the newer one, brought back by its stamp
+      h.setState('restore', rstate);
+      await go(`restore/partner:${id}`);
+      if (!(await has(say(R['pt.old_n'], { n: 1 })))) fail(`${at}: the unit's row says nothing of an earlier copy`);
+      await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === t); (x.querySelector('.row-head, .row-main') || x).click(); }, say(R['pt.unit_share'], { name: 'appdata' }));
+      const head = R['pt.old_head'].split('{')[0];
+      if (!(await has(head))) fail(`${at}: the earlier copy isn't listed`);
+      await page.evaluate(() => { const c = document.querySelector('#sso-desk .rs-pt-old'); if (c) c.scrollIntoView({ block: 'center' }); });
+      await shot('05-restore-earlier-copy');
+      await wide('«At <partner>»');
+      h.setPost('restore.preview', () => ({ ok: true, preview: { stamp: 'x', token: 't', kind: 'partner', what: 'appdata', method: '', target: { pair: id, unit: 'share:appdata', snap: old.snaps[0].name, old: old.stamp, partner: name }, blockers: [], aside: [], stops: [], downtime: 0,
+        steps: [], sizes: { need: 3.3e9, free: 2e12, measuring: false, compresses: true }, after: [], notes: [{ key: 'note.partner_old', params: { name, when: old.time, stamp: old.stamp } }, { key: 'note.partner_beside', params: { name } }], options: { pools: null, kind: 'pair' }, source: { path: 'x', time: old.snaps[0].creation, bytes: 3.3e9 } } }));
+      await page.evaluate((t) => { let n = document.querySelector('#sso-desk .rs-pt-old').nextElementSibling; [...n.querySelectorAll('button')].find((b) => b.textContent === t).click(); }, R['pt.bring']);
+      await page.waitForFunction((t) => ((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || '').includes(t), R['note.partner_old'].split('{')[0], { timeout: 8000 }).catch(() => fail(`${at}: the dialog doesn't say that it is out of an earlier copy`));
+      const ask = (h.posts.filter((x) => x.action === 'restore.preview').pop() || {}).data || {};
+      if (ask.old !== old.stamp || ask.snap !== old.snaps[0].name || ask.unit !== 'share:appdata') fail(`${at}: «${R['pt.bring']}» asked for ${JSON.stringify(ask).slice(0, 160)}`);
+      await shot('06-restore-earlier-copy-dialog');
+      await page.keyboard.press('Escape');
+      // 6. an older office there: how much, not which - nothing offered
+      h.setState('restore', { ...rs, partners: [{ ...rs.partners[0], old_known: false, old_bytes: 3.3e9 }] });
+      await go(`restore/partner:${id}`);
+      if (!(await has(R['pt.old_unknown'].split('{size}')[1].trim().slice(0, 40)))) fail(`${at}: an older partner's earlier copies aren't said`);
+      await shot('07-restore-older-partner');
+      res.tested++;
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+// 2.0.2: «Onto a new server» with a restore ticket, the backup place back - steps 3 and 7 say of each share only what the partner's copies
+// hold: an app's unit is its own dataset, never the big share it only has mounted, its second folder, or a VM's second disk.
+// USO_MOVE_SHOTS=<folder>: pictures (de) of both steps.
+async function newServerCopies(browser) {
+  const res = { route: 'restore', theme: 'new server copies', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const folder = (p, more = {}) => ({ path: `/mnt/user/${p}`, share: p.split('/')[0], whole: !p.includes('/'), containers: [], exists: false, asleep: false, protection: null, protection_note: null, places: [], snaps: 0, offsite: [], taken: false, ...more });
+  const own = { own_ds: true };
+  const like = (x, name, folders, shares, holds) => ({ ...x, id: name, name, folders, shares, needs: [], kopia: [], at_partner: [], unit_holds: holds, unit_ds: holds && holds[0], present: false });
+  const app = (...x) => like(base.apps[0], ...x), vm = (...x) => like(base.vms[0], ...x);
+  const u = '/mnt/user/';
+  const unit = (n) => ({ unit: n, known: true, why: null, newest: now - 15000, snaps: [{ name: 'uso-backup-20261223-0440', used: 0, referenced: 1.2e9, creation: now - 15000 }] });
+  const shares = [['appdata', 'snapshot', true], ['archiv', 'snapshot', false], ['docs', 'snapshot', true], ['domains', 'snapshot', false], ['media', 'off', false], ['nextcloud', 'snapshot', true], ['photos', 'snapshot', false], ['spiele', 'snapshot', false], ['vms2', 'snapshot', false]]
+    .map(([name, mode, partner]) => ({ name, mode, partner, ...(name === 'docs' ? { ds_in: ['docs/Fotos'] } : {}) }));
+  const state = { ...base, engine: { ...base.engine, settings: false, kopia: false }, shares: [], shares_back: [], kept: [], restores: [], run_time: now - 15000, networks: { known: true, keep: true, list: [] },
+    offsite: { ...(base.offsite || {}), from: 'packages', shares: [], place: { share: 'UnraidSecretaryOffice', dir: 'backup', how: null, last: null, split: false, parts: [] } },
+    server: { ...base.server, set: { host: 'AltesNAS', place: 'UnraidSecretaryOffice', kopia: false, vm_kopia: [], vm_partner: [], targets: [], shares: [{ name: 'UnraidSecretaryOffice', mode: 'snapshot', partner: true }, ...shares] } },
+    partners: [{ id: 'aabb0011', name: 'Tower', kind: 'ticket', of: 'AltesNAS', expires: now + 86400 * 7, looked: now - 60, tried: now - 60, reachable: true, why: null, looking: false, pools: [{ name: 'cache', free: 9e11 }],
+      units: ['place', 'app:Immich', 'app:Jellyfin', 'app:Paperless', 'share:appdata', 'share:docs', 'share:nextcloud', 'vm:Testlinux', 'vm:Windows'].map(unit) }],
+    apps: [app('EmbyServer', [folder('appdata/emby')], [folder('media')], null), app('Immich', [folder('spiele/immich', own), folder('photos/immich')], [], [`${u}spiele/immich`]), app('Jellyfin', [folder('appdata/jellyfin', own)], [folder('media')], [`${u}appdata/jellyfin`]),
+      app('Paperless', [folder('archiv/a', own), folder('archiv/b', own)], [], null)],
+    vms: [vm('Testlinux', [folder('domains/Testlinux', own)], [], [`${u}domains/Testlinux`]), vm('Windows', [folder('domains/Windows', own), folder('vms2/Windows')], [], [`${u}domains/Windows`])] };
+  // per step the list items under each paragraph, as the page has them
+  const read = () => {
+    const out = {};
+    document.querySelectorAll('#sso-desk ul.kback-list').forEach((ul) => { let p = ul.previousElementSibling; const step = ul.closest('.rs-step') || ul.parentElement; out[`${(step.innerText || '').slice(0, 2)}|${(p || {}).innerText || ''}`] = [...ul.children].map((x) => x.innerText); });
+    return out;
+  };
+  const L = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'restore', 'lang', 'de.json'), 'utf8'));
+  const say = (t, o) => Object.entries(o).reduce((x, [k, v]) => x.split(`{${k}}`).join(String(v)), typeof t === 'string' ? t : (t || {})[o.n === 1 ? 'one' : 'other'] || '?');
+  try {
+    for (const width of [1440, 375]) {
+      const at = `${width}`;
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`${at}: page error: ${String(e.message).slice(0, 160)}`));
+      h.setState('restore', state);
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), L['move.s7'], { timeout: 8000 });
+      const lists = await page.evaluate(read);
+      const under = (t) => Object.entries(lists).filter(([k]) => k.endsWith(`|${t}`)).map(([, v]) => v.join(' · ')).join(' // ') || 'not there';
+      const want = [
+        [say(L['move.t_not_there'], { n: 3, name: 'Tower' }), 'media: keine Kopie ausserhalb von AltesNAS · photos: keine Kopie ausserhalb von AltesNAS · vms2: keine Kopie ausserhalb von AltesNAS'],
+        [say(L['move.t_part'], { name: 'Tower' }), 'domains: Testlinux, Windows · spiele: Immich'],
+        [say(L['move.unsure'], {}), 'archiv: Paperless // archiv: Paperless'],
+        [say(L['move.t_inside'], { name: 'Tower' }), 'docs/Fotos'],
+        [say(L['move.t_not_units'], { name: 'Tower' }), 'EmbyServer: media · Immich: photos · Jellyfin: media · Windows: vms2'],
+        [say(L['move.s7_shares'], { name: 'AltesNAS' }), 'media · photos · vms2'],
+        [say(L['move.s7_part'], {}), 'domains: Testlinux, Windows · spiele: Immich'],
+        [say(L['move.s7_inside'], { name: 'AltesNAS' }), 'docs/Fotos'],
+        [say(L['move.s7_vms'], { name: 'AltesNAS' }), 'Windows']];
+      want.forEach(([t, w]) => { if (under(t) !== w) fail(`${at}: «${t}» - ${under(t)}, not ${w}`); });
+      if ((await page.evaluate(() => document.querySelector('#sso-desk').innerText)).includes('media: Jellyfin')) fail(`${at}: «media: Jellyfin» - the app only has it mounted`);
+      if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) fail(`${at}: scrolls sideways`);
+      if (process.env.USO_MOVE_SHOTS) {
+        for (const [n, key] of [['step3', 'move.s3'], ['step7', 'move.s7']]) {
+          const box = await page.evaluateHandle((t) => { const steps = [...document.querySelectorAll('#sso-desk .rs-guide > *')], i = steps.findIndex((x) => x.innerText.startsWith(t)); return steps[t.startsWith('3') ? i + 1 : i]; }, L[key]);
+          await box.asElement().screenshot({ path: path.join(process.env.USO_MOVE_SHOTS, `${n}-de-${width}.png`) });
+        }
+      }
+      res.tested++;
+      // F6: fetched - the app's own copy goes to its place from its entry and from its row; its share's copy never offers the empty place
+      const pull = (id, u, p) => ({ ...(base.restores || [])[0], id, kind: 'partner', what: u.split(':')[1], result: 'ok', putback: null, swapped_by: null, after: [], steps: [], created: now - 600, started: now - 600, finished: now - 500,
+        target: { pair: 'aabb0011', unit: u, snap: 'uso-backup-20261223-0440', partner: 'Tower', path: p, dataset: `cache/UnraidSecretaryOffice-restored/${u.replace(':', '-')}` } });
+      const chip = { id: 'aabb0011', name: 'Tower', unit: 'app:Jellyfin', newest: now - 15000, n: 1 };
+      h.setState('restore', { ...state, ds_run: '20261223-0440', apps: state.apps.map((x) => (x.name === 'Jellyfin' ? { ...x, at_partner: [chip] } : x)), restores: [pull('20261223-085301-aa01', 'app:Jellyfin', `${u}appdata/jellyfin`), pull('20261223-084950-aa02', 'share:appdata', `${u}appdata`)] });
+      h.setPost('restore.preview', () => ({ ok: true, preview: { stamp: 'x', token: 't', kind: 'files', what: 'jellyfin', method: 'swap', target: {}, blockers: [], aside: [], stops: [], downtime: 0, steps: [], notes: [], after: [], sizes: null, options: {} } }));
+      h.setPost('restore.journal', (j) => ({ ok: true, journal: { id: j.id, kind: 'partner', result: 'ok', steps: [], after: [] }, log: [], names: {}, file: null }));
+      const places = async (id, name) => {
+        await page.goto(`${h.url}#/restore/journal`, { waitUntil: 'load' });
+        await page.reload({ waitUntil: 'load' });
+        await page.waitForSelector(`#sso-desk [data-key="j:${id}"]`, { timeout: 8000 });
+        await page.evaluate((k) => { const x = document.querySelector(`#sso-desk [data-key="${k}"]`); (x.querySelector('.row-head, .row-main') || x).click(); }, `j:${id}`);
+        await page.waitForFunction((n) => [...document.querySelectorAll('#sso-desk .rs-places-back .row-name')].some((x) => x.textContent === n), name, { timeout: 4000 }).catch(() => {});
+        return page.evaluate(() => [...document.querySelectorAll('#sso-desk .rs-places-back')].map((x) => [...x.querySelectorAll('.row')].map((c) => (c.querySelector('code, .copy-code, .mono') || c.querySelector('.row-meta')).textContent.trim())));
+      };
+      const mine = await places('20261223-085301-aa01', 'Jellyfin');
+      if (!mine.some((l) => l.length === 1 && l[0] === `${u}appdata/jellyfin`)) fail(`${at}: the fetched app has no «${L['j.place_go']}»: ${JSON.stringify(mine)}`);
+      const its = await places('20261223-084950-aa02', 'EmbyServer');
+      const appdata = its.find((l) => l.includes(`${u}appdata/emby`));
+      if (!appdata || appdata.includes(`${u}appdata/jellyfin`)) fail(`${at}: appdata's copy - Jellyfin's empty place offered, or no list: ${JSON.stringify(its)}`);
+      if (process.env.USO_MOVE_SHOTS) { await page.evaluate(() => { const x = document.querySelector('#sso-desk .rs-places-back'); if (x) x.scrollIntoView({ block: 'center' }); }); await page.screenshot({ path: path.join(process.env.USO_MOVE_SHOTS, `fetched-de-${width}.png`) }); }
+      await page.goto(`${h.url}#/restore/apps`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction(() => [...document.querySelectorAll('#sso-desk .row .row-name')].some((x) => x.textContent === 'Jellyfin'), null, { timeout: 8000 });
+      await page.evaluate(() => { const x = [...document.querySelectorAll('#sso-desk .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === 'Jellyfin'); (x.querySelector('.row-head, .row-main') || x).click(); });
+      await page.waitForFunction((t) => document.querySelector('#sso-desk .rs-place') && [...document.querySelectorAll('#sso-desk .rs-place button')].some((b) => b.textContent === t), L['files.button'], { timeout: 8000 });
+      await page.evaluate((t) => [...document.querySelectorAll('#sso-desk .rs-place button')].find((b) => b.textContent === t).click(), L['files.button']);
+      await page.waitForTimeout(400);
+      const last = (h.posts.filter((x) => x.action === 'restore.preview').pop() || {}).data || {};
+      if (last.kind !== 'files' || last.path !== `${u}appdata/jellyfin` || last.snap !== 'partner:20261223-085301-aa01:app:Jellyfin') fail(`${at}: the app's row opened ${JSON.stringify(last).slice(0, 160)}`);
+      res.tested++;
+      // of docs only an earlier copy is left there: said with its date in the row and in the steps, and fetched by its stamp
+      const old = { stamp: '20261222-0331', time: now - 80000, bytes: 1.2e9, snaps: [{ name: 'uso-backup-20261221-0331', used: 0, referenced: 1.2e9, creation: now - 170000 }] };
+      const tk = state.partners[0];
+      h.setState('restore', { ...state, partners: [{ ...tk, old_known: true, units: tk.units.map((x) => (x.unit === 'share:docs' ? { ...x, snaps: [], newest: null, old: [old] } : x)) }] });
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForFunction((t) => document.querySelector('#sso-desk').innerText.includes(t), L['move.s7'], { timeout: 8000 });
+      const only = await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk .rs-guide .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === t); return x ? { text: x.innerText, n: x.querySelectorAll('button').length } : null; }, say(L['pt.unit_share'], { name: 'docs' }));
+      if (!only || !only.text.includes(L['pt.only_old'].split('{')[0]) || only.n !== 1) fail(`${at}: only an earlier copy of docs - its row: ${JSON.stringify(only)}`);
+      const after = await page.evaluate(read);
+      const said = Object.entries(after).filter(([k]) => k.endsWith(`|${L['move.only_old']}`)).map(([, v]) => v.join('|'));
+      if (said.length !== 2 || !said.every((x) => x.startsWith(say(L['pt.unit_share'], { name: 'docs' })))) fail(`${at}: only an earlier copy of docs - steps 3 and 7 say ${JSON.stringify(said)}`);
+      if (Object.entries(after).some(([k, v]) => k.includes(L['move.s7_shares'].split('{')[0]) && v.includes('docs'))) fail(`${at}: docs is said to have no copy outside`);
+      if (process.env.USO_MOVE_SHOTS) { await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk .rs-guide .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === t); if (x) x.scrollIntoView({ block: 'center' }); }, say(L['pt.unit_share'], { name: 'docs' })); await page.screenshot({ path: path.join(process.env.USO_MOVE_SHOTS, `only-old-de-${width}.png`) }); }
+      await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk .rs-guide .row')].find((y) => (y.querySelector('.row-name') || {}).textContent === t); const b = x && x.querySelector('button'); if (b) b.click(); }, say(L['pt.unit_share'], { name: 'docs' }));
+      await page.waitForTimeout(400);
+      const got = (h.posts.filter((x) => x.action === 'restore.preview').pop() || {}).data || {};
+      if (got.unit !== 'share:docs' || got.old !== old.stamp || got.snap !== old.snaps[0].name) fail(`${at}: the earlier copy of docs - asked for ${JSON.stringify(got).slice(0, 160)}`);
+      res.tested++;
       await ctx.close();
     }
   } catch (e) {
@@ -4336,6 +4580,8 @@ if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(awai
 if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await reportDesk(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await goneShare(browser));
+if (!opt.states && (!opt.only || routes.includes('backup') || routes.includes('restore'))) results.push(await partnerCopy(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await newServerCopies(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));

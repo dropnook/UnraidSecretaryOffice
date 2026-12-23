@@ -89,6 +89,9 @@ const PARTNER_TICKET_VERBS  = ['ping', 'list', 'send-back', 'quota'];
 const PARTNER_TICKET_TIDY   = 86400;         // expired ticket lines go at the agent's start and once a day
 const PARTNER_TOKEN_RE      = '/^[0-9a-zA-Z-]{8,4000}$/D';     // a zfs receive_resume_token
 // the door's earlier copy of a unit (a full stream onto a unit that shares no snapshot with it): <unit dataset>.old-<Ymd-Hi>[-n]
+// … as the sender names it when it wants it back (2.0.2; `list` and `send-back` only, never `recv`): <unit>.old-<Ymd-Hi>[-n]
+const PARTNER_OLD_RE        = '/^\d{8}-\d{4}(?:-[1-9]\d{0,2})?$/D';
+const PARTNER_OLD_UNIT_RE   = '/^((?:share|vm|app):[A-Za-z0-9][A-Za-z0-9._-]{0,63}|place)\.old-(\d{8}-\d{4}(?:-[1-9]\d{0,2})?)$/D';
 const PARTNER_ASIDE_RE      = '/^([A-Za-z0-9][A-Za-z0-9._-]*)\.old-(\d{8})-(\d{4})(?:-([1-9]\d{0,2}))?$/D';
 // the client's options (plan §3.5) — the engine's sender uses the same
 const PARTNER_SSH_OPTIONS   = ['-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -1228,7 +1231,7 @@ function partnerSsh(array $pair, string $verb, array $args = [], int $timeout = 
 {
     $words = array_merge([$verb], $args);
     foreach ($words as $w) {
-        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/D', $w) && $w !== '-t') {
+        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/D', $w) && $w !== '-t') {
             return [2, '', 'bad word'];
         }
     }
@@ -1737,6 +1740,30 @@ function partnerAside(string $pool, string $id, array $units = []): ?array
     return $out;
 }
 
+/**
+ * What a door says of its earlier copies (its bare `list`, `aside`, 2.0.2), read as foreign data: only entries in exactly their
+ * shape, each once, the newest PARTNER_UNITS_MAX - names are never made into a path here. Null: the door doesn't say (an older one).
+ *
+ * @return list<array{unit:string, stamp:string, time:?int, bytes:?int}>|null
+ */
+function partnerOldList(mixed $v): ?array
+{
+    if (!is_array($v) || !array_is_list($v)) {
+        return null;
+    }
+    $out = [];
+    foreach ($v as $a) {
+        if (is_array($a) && is_string($a['unit'] ?? null) && preg_match(PARTNER_UNIT_RE, $a['unit']) && is_string($a['stamp'] ?? null) && preg_match(PARTNER_OLD_RE, $a['stamp'])) {
+            // when, by its clock; a door that gives no sane time: the stamp read here
+            $t = DateTime::createFromFormat('!Ymd-Hi', substr($a['stamp'], 0, 13));
+            $out["{$a['unit']}|{$a['stamp']}"] = ['unit' => $a['unit'], 'stamp' => $a['stamp'], 'time' => is_int($a['time'] ?? null) && $a['time'] > 0 && $a['time'] < 1 << 40 ? $a['time'] : ($t !== false ? $t->getTimestamp() : null),
+                                                  'bytes' => is_int($a['bytes'] ?? null) && $a['bytes'] >= 0 ? $a['bytes'] : null];
+        }
+    }
+    usort($out, fn ($a, $b) => strnatcmp($b['stamp'], $a['stamp']) ?: strcmp($a['unit'], $b['unit']));
+    return array_slice($out, 0, PARTNER_UNITS_MAX);
+}
+
 /** The pair's dataset held to its quota (zfs set when it differs): the door at every receive, the Team Lead's «Change the space…». False: not there, or zfs said no */
 function partnerQuotaSync(string $pairDs, int $quotaGb): bool
 {
@@ -1916,6 +1943,7 @@ function partnerPublic(): array
             'receive'    => $p['receive'],
             'door'       => $door,
             'they_keep'  => $status,
+            'they_keep_old' => $p['my_key'] !== null ? partnerOldKept($p['id']) : [],        // 2.0.2: its earlier copies of my units, by Mr. Restori's last look
             'i_keep'     => $got,
             'i_keep_units' => partnerReceivedUnits($got, $now),  // each with new/stale
             'aside'      => $aside,                              // {used_bytes, bytes, list}: looked at now; null: not looked at (asleep, nothing there)
@@ -2953,12 +2981,35 @@ function partner_quota(array $r): array
 }
 
 /**
+ * The units a partner has an earlier copy of (2.0.2), each with the newest moment in it: its status counts only their bytes, their names stand
+ * in what Mr. Restori's look was told last (held.json). For the card: a unit of which nothing else is left there is still there.
+ *
+ * @return list<array{unit: string, when: ?int}>
+ */
+function partnerOldKept(string $id): array
+{
+    $out = [];
+    foreach (function_exists('rspHeld') ? (array) (rspHeld($id)['old'] ?? []) : [] as $o) {
+        $when = max([0, ...array_map(fn ($s) => (int) ($s['creation'] ?? 0), (array) ($o['snaps'] ?? []))]) ?: null;
+        $out[$o['unit']] = ['unit' => $o['unit'], 'when' => max($when, $out[$o['unit']]['when'] ?? null)];
+    }
+    return array_values($out);
+}
+
+/** RAM: the pair began to fetch this earlier copy and hasn't got it whole yet (the door touches it, and takes it away at the end) */
+function partnerFetchMark(string $id, string $unit): string
+{
+    return partnerRunDir() . "/$id.fetch-" . str_replace(':', '-', $unit);
+}
+
+/**
  * «Let go…» of the door's earlier copies of a pair (partnerAside(): <pair>/<unit>.old-<time>, kept aside by a full
  * stream — never destroyed by the door, they fill the pair's quota). look {id}: them and their size. do {id, datasets,
  * confirm: true}: each one named that is still exactly one of them (looked up again; a unit, another pair's, anything
  * else: never), that ZFS shows as a door copy too (no clone — origin «-» —, a snapshot of the engine's shape inside; else
  * kept, why shape) and whose unit no receive holds right now (the door's lock of that unit — a full receive that fails puts
- * its copy back) is destroyed with what lies in it: its snapshots into deletes.jsonl first (the night watchman's record
+ * its copy back), that nobody is fetching (the pair's lock, and for a day a fetch that broke off: the next try goes on from what it
+ * has, 2.0.2) and no restore ticket hands on (as Ms. Snapshotini refuses then) is destroyed with what lies in it: its snapshots into deletes.jsonl first (the night watchman's record
  * of what the door's side destroyed), then `zfs destroy -r` of exactly that dataset (never -R: a clone of it elsewhere
  * makes zfs say no, and it stays). Never while its pool sleeps. {ok, gone, kept: [{dataset, unit, why}], bytes}. The one real
  * delete among the partner offices (CLAUDE.md «nothing destroyed», HARDENING.md): confirmed, said as for good, no storeroom
@@ -2990,8 +3041,17 @@ function partner_aside_letgo(array $r): array
     $gone = [];
     $kept = [];
     $bytes = 0;
+    // since 2.0.2 the pair and a ticket's new server are offered these copies by name
+    $ticket = array_values(array_filter(partnerTickets(), fn ($t) => $t['of'] === $id && $t['expires'] > time()))[0] ?? null;
+    $whole = partnerDirReady(partnerRunDir()) ? @fopen(partnerRunDir() . "/$id.lock", 'c') : false;
+    $fetching = !$whole || !flock($whole, LOCK_SH | LOCK_NB);
     foreach ($chosen as $a) {
         $ds = $a['dataset'];
+        clearstatcache();
+        if ($ticket !== null || $fetching || time() - (int) @filemtime(partnerFetchMark($id, "{$a['unit']}.old-{$a['stamp']}")) < 86400) {
+            $kept[] = ['dataset' => $ds, 'unit' => $a['unit']] + ($ticket !== null ? ['why' => 'ticket', 'server' => $ticket['name'], 'until' => $ticket['expires']] : ['why' => 'fetch']);
+            continue;
+        }
         $lock = partnerDirReady(partnerRunDir()) ? @fopen(partnerRunDir() . "/$id.unit-" . str_replace(':', '-', $a['unit']) . '.lock', 'c') : false;
         if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
             $kept[] = ['dataset' => $ds, 'unit' => $a['unit'], 'why' => 'transfer'];
@@ -3539,7 +3599,7 @@ function partnerTicketCode(string $newPub, array $holderHostKeys): string
 function partnerTicketSsh(array $tp, string $verb, array $args = [], int $timeout = PARTNER_SSH_TIMEOUT): array
 {
     foreach (array_merge([$verb], $args) as $w) {
-        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/D', $w)) {
+        if (!is_string($w) || !preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,100}$/D', $w)) {
             return [2, '', 'bad word'];
         }
     }

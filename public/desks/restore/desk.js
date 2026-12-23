@@ -408,7 +408,7 @@ function restoreButton(text, req, title, how) {
 function weakestFolder(folders) {
   const order = ['none', 'local', 'usb', 'offsite'];
   // among equals one whose note says why it is less than set
-  const why = (n) => (n && ((n.why || []).length || (n.missed || []).length) ? 0 : 1);
+  const why = (n) => (n && ((n.why || []).length || (n.missed || []).length || (n.lacks || []).length) ? 0 : 1);
   return folders.filter((f) => f.protection).sort((a, b) => order.indexOf(a.protection) - order.indexOf(b.protection)
     || why(a.protection_note) - why(b.protection_note))[0] || null;
 }
@@ -642,10 +642,10 @@ function tileLine(sec) {
   if (sec.startsWith('partner:')) {
     const p = partnerOf(sec.slice(8));
     if (!p) return ['', ''];
-    const held = p.units.filter((u) => u.snaps.length);
-    const newest = Math.max(0, ...held.map((u) => u.newest || 0));
-    const line = p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never')
-      : held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' }) : T('tile.partner_none');
+    const now = p.units.filter((u) => u.snaps.length || u.sent), held = now.length ? now : p.units.filter(oldNewest);
+    const newest = Math.max(0, ...held.map((u) => u.newest || u.sent || (oldNewest(u) || {}).creation || 0));
+    const line = held.length && !now.length ? T('tile.partner_old', { n: held.length }) : held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' })
+      : p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never') : T('tile.partner_none');
     if (p.ended) return [T('tile.partner_ended'), ''];
     if (p.why === 'no_pair') return [T('tile.partner_no_pair'), ''];      // it no longer knows this pair: what it keeps is unknown now
     return [p.reachable === false ? T('tile.partner_as_of', { when: date(p.looked) }) : line, newest ? fmt.relative(newest) : ''];
@@ -869,7 +869,7 @@ function rowChips(meta, x, extraPackage, extraData) {
  * restore (another restore, the engine busy): its tile.
  */
 function atPartnerChip(c, owner) {
-  const x = chip(T('chip.at_partner', { name: c.name }), 'ok', T('chip.at_partner_go', { name: c.name, unit: unitLabel(c.unit), n: c.n, when: date(c.newest) }));
+  const x = chip(T('chip.at_partner', { name: c.name }), c.n ? 'ok' : 'warn', c.n ? T('chip.at_partner_go', { name: c.name, unit: unitLabel(c.unit), n: c.n, when: date(c.newest) }) : onlyOldAt(c));
   x.dataset.own = '1';
   x.onclick = () => {
     const kind = vms().includes(owner) ? 'vm' : 'app';
@@ -1317,8 +1317,8 @@ function placesBack(r) {
   if (!r || !['ok', 'warnings'].includes(r.result) || r.putback || r.swapped_by) return [];
   const units = [];
   const own = (x) => (x.kopia || []).filter((k) => k.own).map((k) => k.source);
-  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].forEach((f) => units.push({ path: f.path, label: a.name, whole: !!f.whole, own: own(a) })));
-  vms().forEach((v) => (v.folders || []).forEach((f) => units.push({ path: f.path, label: v.name, whole: false, own: own(v) })));
+  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].forEach((f) => units.push({ path: f.path, label: a.name, whole: !!f.whole, own: own(a), ds: f.own_ds === true })));
+  vms().forEach((v) => (v.folders || []).forEach((f) => units.push({ path: f.path, label: v.name, whole: false, own: own(v), ds: f.own_ds === true })));
   sharesBack().forEach((x) => units.push({ path: x.path, label: T('pt.unit_share', { name: x.name }), whole: true, own: [] }));
   const inside = (p, root) => p === root || p.startsWith(String(root).replace(/\/+$/, '') + '/');
   const shareOf = (p) => String(p).split('/')[3] || '';
@@ -1333,7 +1333,9 @@ function placesBack(r) {
     else fits = (u) => shareOf(u.path) === src;
   } else if (r.kind === 'partner' && t.unit && t.unit !== 'place' && t.path) {
     snap = `partner:${r.id}:${t.unit}`;
-    fits = (u) => inside(u.path, t.path);
+    // 2.0.2: a folder that was a dataset of its own in that very run is only an empty place in its share's copy - it comes with its own unit
+    const empty = (u) => u.ds && u.path !== t.path && t.unit.startsWith('share:') && !!state.ds_run && String(t.snap || '').endsWith(state.ds_run);
+    fits = (u) => inside(u.path, t.path) && !empty(u);
   }
   if (!fits) return [];
   const seen = new Set();
@@ -1663,17 +1665,39 @@ function kopiaBlock(sources) {
 }
 
 // ------------------------------------------------------------------ from a partner (the restore matrix's gap 8)
-/** A pull of this unit from this partner that is still here (done, not put back, not swapped in): its journal row */
+/** The pulls of this unit from this partner that are still here (done, not put back, not swapped in): their journal rows, newest first */
+const pullsOf = (pair, unit) => (state.restores || []).filter((r) => r.kind === 'partner' && ['ok', 'warnings'].includes(r.result) && !r.putback
+  && r.target && r.target.pair === pair && r.target.unit === unit && !r.swapped_by);
+/** ... the one of the newest moment there is (2.0.2: never an earlier copy's, nor an older moment's, taken for it); null: not fetched */
 function pulledOf(pair, unit) {
-  return (state.restores || []).find((r) => r.kind === 'partner' && ['ok', 'warnings'].includes(r.result) && !r.putback
-    && r.target && r.target.pair === pair && r.target.unit === unit && !r.swapped_by) || null;
+  const n = partnerNewest(pair, unit);
+  return pullsOf(pair, unit).find((r) => !n || (r.target.snap === n.name && (r.target.old || null) === (n.old || null))) || null;
+}
+/** Which moment a pull is, in words: its time, and that it is out of an earlier copy */
+function pullMoment(r) {
+  const u = ((partnerOf(r.target.pair) || {}).units || []).find((x) => x.unit === r.target.unit) || {};
+  const from = r.target.old ? ((u.old || []).find((o) => o.stamp === r.target.old) || {}).snaps : u.snaps;
+  const s = (from || []).find((x) => x.name === r.target.snap);
+  const m = /(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)$/.exec(r.target.snap || '');
+  const when = s ? date(s.creation) : m ? date(new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).getTime() / 1000) : r.target.snap || '';
+  return T(r.target.old ? 'pa.moment_old' : 'pa.moment', { when });
 }
 
-/** The newest moment a partner keeps of a unit (its row in «At <partner>») */
+/** The newest moment in the partner's earlier copies of a unit, with the copy it lies in (`old`); null: none */
+function oldNewest(u) {
+  const o = (u && u.old || []).find((x) => (x.snaps || []).length);
+  return o ? { ...o.snaps[0], old: o.stamp } : null;
+}
+/** What to ask the partner for a moment: an earlier copy's by its stamp */
+const askOf = (pair, unit, s) => ({ kind: 'partner', pair, unit, snap: s.name, ...(s.old ? { old: s.old } : {}) });
+/** The chip's words where only an earlier copy is left there (rspChips(): n 0) */
+const onlyOldAt = (c) => T('pt.only_old_at', { name: c.name, unit: unitLabel(c.unit), when: date((c.old || {}).newest) });
+
+/** The newest moment a partner has of a unit: its copy's, else - only an earlier copy is left (2.0.2) - the newest one's in that, with `old` */
 function partnerNewest(pair, unit) {
   const p = partnerOf(pair);
   const u = p && (p.units || []).find((y) => y.unit === unit);
-  return (u && u.snaps && u.snaps[0]) || null;
+  return (u && u.snaps && u.snaps[0]) || oldNewest(u);
 }
 
 /** A small action button of his (off while he can't restore) */
@@ -1692,26 +1716,28 @@ function actButton(text, act) {
  */
 function partnerPart(x, kind) {
   const list = x.at_partner || [];
-  const places = partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && (u.snaps || []).length));
+  const places = partners().filter((p) => partnerNewest(p.id, 'place'));
   if (!list.length && !places.length) return null;
   const b = block(T('from_partner'), T(kind === 'vm' ? 'pa.text_vm' : 'pa.text'));
   list.forEach((c) => {
     const line = el('div', 'rs-place');
-    line.appendChild(el('span', '', T('pa.line', { name: c.name, unit: unitLabel(c.unit), n: c.n, when: date(c.newest) })));
-    const pulled = pulledOf(c.id, c.unit);
+    line.appendChild(el('span', '', c.n ? T('pa.line', { name: c.name, unit: unitLabel(c.unit), n: c.n, when: date(c.newest) }) : onlyOldAt(c)));
+    const pulls = pullsOf(c.id, c.unit), pulled = pulls[0];
     // swapped in as its share (gap 6): that copy is the share now — nothing to fetch or place
     const swapped = !pulled && (state.restores || []).find((r) => r.kind === 'partner' && r.swapped_by && !r.putback && r.target
       && r.target.pair === c.id && r.target.unit === c.unit);
     const swap = swapped && (state.restores || []).find((r) => r.id === swapped.swapped_by);
     if (swapped) line.append(' ', chip(T('pa.swapped', { when: date((swap && (swap.finished || swap.started)) || swapped.finished) }), 'ok', T('j.swapped', { share: String(c.unit).slice(6) })));
-    else if (pulled) {
-      line.append(' ', chip(T('pa.pulled', { when: date(pulled.finished) }), 'ok', T('pa.pulled_hint', { name: c.name })),
-        ' ', actButton(T('files.button'), () => placesFor(pulled, kind, x.id)));
-    } else if (partnerNewest(c.id, c.unit)) line.append(' ', actButton(T('pa.fetch', { name: c.name }), () => partnerFetch(x, kind, c)));
+    else {
+      // each says which moment it is; the newest one is offered as long as it isn't among them (2.0.2)
+      pulls.forEach((r) => line.append(' ', chip(T('pa.pulled', { when: date(r.finished) }), 'ok', T('pa.pulled_hint', { name: c.name })), ' ', el('span', 'role', pullMoment(r)),
+        ' ', actButton(T('files.button'), () => placesFor(r, kind, x.id))));
+    }
+    if (!swapped && !pulledOf(c.id, c.unit) && partnerNewest(c.id, c.unit)) line.append(' ', actButton(T('pa.fetch', { name: c.name }), () => partnerFetch(x, kind, c)));
     const all = el('a', '', T('sh.partner_all'));
     all.href = `#/${ID}/partner:${c.id}`;
     all.onclick = (e) => { e.preventDefault(); openSection('partner:' + c.id); };
-    line.append(' ', all);
+    line.append(' ', oldAt(c), ' ', all);
     b.appendChild(line);
   });
   places.forEach((p) => {
@@ -1720,7 +1746,7 @@ function partnerPart(x, kind) {
     else {
       const snap = partnerNewest(p.id, 'place');
       line.append(el('span', '', T('pa.package', { name: p.name })), ' ',
-        restoreButton(T('pa.place_fetch'), { kind: 'partner', pair: p.id, unit: 'place', snap: snap.name },
+        restoreButton(T('pa.place_fetch'), askOf(p.id, 'place', snap),
           T('rd.title.partner', { what: unitLabel('place'), name: p.name, when: date(snap.creation) })));
     }
     b.appendChild(line);
@@ -1728,6 +1754,8 @@ function partnerPart(x, kind) {
   return b;
 }
 
+/** 2.0.2: earlier copies of a unit at its partner, said in the row that offers the newest one (the way there: the link after it) */
+const oldAt = (c) => (c.old && c.n ? chip(T('pt.old_n', { n: c.old.n }), 'warn', T('sh.partner_old', { name: c.name, when: date(c.old.newest) })) : '');
 /** What a pull brings, said before it starts (gap 8): the partner sends whole units — a share with every folder in it */
 function fetchLead(x, c) {
   const snap = (c.snap && ((((partnerOf(c.id) || {}).units || []).find((u) => u.unit === c.unit) || {}).snaps || []).find((x) => x.name === c.snap)) || partnerNewest(c.id, c.unit) || {};
@@ -1741,7 +1769,7 @@ function fetchLead(x, c) {
 function partnerFetch(x, kind, c) {
   const snap = partnerNewest(c.id, c.unit);
   if (!snap) { openSection('partner:' + c.id); return; }
-  restoreDialog({ kind: 'partner', pair: c.id, unit: c.unit, snap: snap.name },
+  restoreDialog(askOf(c.id, c.unit, snap),
     T('rd.title.partner', { what: unitLabel(c.unit), name: c.name, when: date(snap.creation) }), { lead: fetchLead(x, c), then: { kind, id: x.id } });
 }
 
@@ -2045,26 +2073,25 @@ function sharePartnerBlock(x) {
   (x.at_partner || []).forEach((c) => {
     const p = partnerOf(c.id);
     const u = p && (p.units || []).find((y) => y.unit === c.unit);
-    const newest = u && u.snaps && u.snaps[0];
+    const newest = u && partnerNewest(c.id, c.unit);
     const line = el('div', 'rs-place');
-    line.appendChild(el('span', '', T('sh.partner_line', { name: c.name, n: c.n, when: date(c.newest) })));
+    line.appendChild(el('span', '', c.n ? T('sh.partner_line', { name: c.name, n: c.n, when: date(c.newest) }) : onlyOldAt(c)));
     if (newest) {
-      line.append(' ', restoreButton(T('sh.partner_pull', { name: c.name }), { kind: 'partner', pair: c.id, unit: c.unit, snap: newest.name },
+      line.append(' ', restoreButton(T('sh.partner_pull', { name: c.name }), askOf(c.id, c.unit, newest),
         T('rd.title.partner', { what: unitLabel(c.unit), name: c.name, when: date(newest.creation) })));
     }
     const all = el('a', '', T('sh.partner_all'));
     all.href = `#/${ID}/partner:${c.id}`;
     all.onclick = (e) => { e.preventDefault(); openSection('partner:' + c.id); };
-    line.append(' ', all);
+    line.append(' ', oldAt(c), ' ', all);
     b.appendChild(line);
     // pulled beside it already: it can become the share (gap 6) — the old dataset aside, put back possible
-    const pulled = (state.restores || []).find((r) => swappable(r) && r.target.pair === c.id && r.target.unit === c.unit);
-    if (pulled) {
+    pullsOf(c.id, c.unit).filter(swappable).forEach((pulled) => {
       const sw = el('div', 'rs-place');
-      sw.append(el('span', '', T('sh.partner_pulled', { name: c.name, when: date(pulled.finished) })), ' ',
+      sw.append(el('span', '', T('sh.partner_pulled', { name: c.name, when: date(pulled.finished) })), ' ', el('span', 'role', pullMoment(pulled)), ' ',
         restoreButton(T('j.swap'), { kind: 'partner_swap', id: pulled.id }, T('rd.title.swap', { share: x.name, name: c.name })));
       b.appendChild(sw);
-    }
+    });
   });
   return b;
 }
@@ -2921,33 +2948,52 @@ async function partnerLook(p, btn) {
   [5, 15, 35, 70].forEach((sec) => setTimeout(() => { if (view) load(false); }, sec * 1000));
 }
 
-/** The moments of one unit at a partner, newest first, each with «Bring back…» */
+/** A partner's earlier copy as its stamp says it, when its door gives no time («20261223-0331») */
+const oldWhen = (o) => (o.time ? date(o.time) : o.stamp);
+/**
+ * The moments of one unit at a partner, newest first, each with «Bring back…» - and below them those of the partner's earlier
+ * copies of it (2.0.2, RT12: after a loss here the next backup sent all of it anew; what the partner had before lies beside it)
+ */
 function partnerMoments(p, u) {
   const box = el('div', 'box');
   if (!u.snaps.length) {
     box.appendChild(el('p', 'empty', p.why === 'no_pair' ? T('pt.no_pair_unit', { name: p.name })
-      : u.why ? T('pt.unit_why', { why: T('pt.why.' + u.why) }) : T('pt.unit_empty')));
-    return box;
+      : u.why ? T('pt.unit_why', { why: T('pt.why.' + u.why) }) : oldNewest(u) ? noMoment(u) : T('pt.unit_empty')));
   }
-  u.snaps.forEach((s, i) => {
+  momentRows(box, p, u, u.snaps, null);
+  (u.old || []).forEach((o) => {
+    const h = el('div', 'rs-pt-old');
+    h.append(el('strong', '', T('pt.old_head', { when: oldWhen(o) })), o.bytes ? ' ' + T('pt.old_size', { size: fmt.size(o.bytes) }) : '');
+    h.appendChild(el('p', 'role', T('pt.old_text', { name: p.name, host: Office.config.host })));
+    box.appendChild(h);
+    momentRows(box, p, u, o.snaps || [], o);
+  });
+  return box;
+}
+function momentRows(box, p, u, snaps, old) {
+  snaps.forEach((s, i) => {
     const r = el('div', 'row nocheck');
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-name text', date(s.creation)));
     const meta = el('div', 'row-meta');
-    if (i === 0) meta.appendChild(chip(T('pt.newest'), 'ok'));
+    if (i === 0) meta.appendChild(chip(T(old ? 'pt.old_newest' : 'pt.newest'), old ? '' : 'ok'));
     meta.appendChild(el('span', 'mono', s.name));
     if (s.referenced !== null && s.referenced !== undefined) meta.appendChild(el('span', '', T('pt.size', { size: fmt.size(s.referenced) })));
     if (s.used) meta.appendChild(el('span', '', T('pt.own', { size: fmt.size(s.used) })));
+    if ((s.lacks || []).length) meta.appendChild(chip(T('pt.lacks', { list: Office.namesSome(s.lacks) }), 'warn', Office.t('protect.why_text.partner_lacks')));
+    if ((s.lacks_maybe || []).length) meta.appendChild(chip(T('pt.lacks_maybe', { list: Office.namesSome(s.lacks_maybe) }), 'warn', T('pt.lacks_maybe_hint')));
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
-    right.appendChild(restoreButton(T('pt.bring'), { kind: 'partner', pair: p.id, unit: u.unit, snap: s.name },
+    right.appendChild(restoreButton(T('pt.bring'), { kind: 'partner', pair: p.id, unit: u.unit, snap: s.name, ...(old ? { old: old.stamp } : {}) },
       T('rd.title.partner', { what: unitLabel(u.unit), name: p.name, when: date(s.creation) })));
     r.appendChild(right);
     box.appendChild(r);
   });
-  return box;
 }
+
+/** A unit without a moment: sent since the last look (2.0.2, the engine's record), only an earlier copy left, nothing there, or not asked yet */
+const noMoment = (u) => (u.sent ? T('pt.sent', { when: date(u.sent) }) : oldNewest(u) ? T('pt.only_old', { when: date(oldNewest(u).creation) }) : u.known ? T('pt.none') : T('pt.unknown'));
 
 /** The bar over «At <partner>» (one per partner, like «Kept for <partner>»): the words (the unit, its chips), its kind as the pick */
 function partnerBarRows(s, p, noPair) {
@@ -2961,7 +3007,8 @@ function partnerBarRows(s, p, noPair) {
   const f = b.read();
   if (p.units.length) s.appendChild(b.el);
   const out = p.units.filter((u) => (!f.pick || keptKind(u) === f.pick) && Office.fits(f.words, [unitLabel(u.unit), u.unit, u.newest ? date(u.newest) : '',
-    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown')]));
+    u.snaps.length ? T('pt.moments', { n: u.snaps.length }) : noPair ? T('pt.unknown_now') : noMoment(u),
+    (u.lacks || []).length ? T('pt.lacks', { list: Office.namesSome(u.lacks) }) : '', (u.old || []).length ? T('pt.old_n', { n: u.old.length }) : '']));
   b.done(out.length, p.units.length);
   return out;
 }
@@ -2999,15 +3046,19 @@ function partnerSection(p) {
   else s.appendChild(el('p', 'role', T('pt.looked', { when: date(p.looked) })));
   if (p.ended) return s;
   s.appendChild(el('p', 'role', T('pt.beside')));
+  // an older office there says how much its earlier copies take, not which they are: said so, nothing promised (2.0.2)
+  if (!p.old_known && p.old_bytes) s.appendChild(el('p', 'callout', T('pt.old_unknown', { name: p.name, size: fmt.size(p.old_bytes) })));
   const box = el('div', 'box');
   const fits = partnerBarRows(s, p, noPair);
   if (p.units.length && !fits.length) box.appendChild(noFit());
   fits.forEach((u) => {
     const meta = el('div', 'row-meta');
     meta.appendChild(u.snaps.length ? chip(T('pt.moments', { n: u.snaps.length }), '', T('pt.moments_hint', { name: p.name }))
-      : chip(noPair ? T('pt.unknown_now') : u.known ? T('pt.none') : T('pt.unknown'), 'quiet', noPair ? T('pt.why.no_pair') : u.why ? T('pt.why.' + u.why) : ''));
+      : chip(noPair ? T('pt.unknown_now') : noMoment(u), 'quiet', noPair ? T('pt.why.no_pair') : u.why ? T('pt.why.' + u.why) : ''));
     if (u.newest) meta.appendChild(el('span', '', T('pt.newest_at', { when: date(u.newest) })));
     if (u.snaps[0] && u.snaps[0].referenced) meta.appendChild(el('span', '', fmt.size(u.snaps[0].referenced)));
+    if ((u.lacks || []).length) meta.appendChild(chip(T('pt.lacks', { list: Office.namesSome(u.lacks) }), 'warn', Office.t('protect.why_text.partner_lacks')));
+    if ((u.old || []).length) meta.appendChild(chip(T('pt.old_n', { n: u.old.length }), 'warn', T('pt.old_text', { name: p.name, host: Office.config.host })));
     box.appendChild(unfoldingRow(`pt:${p.id}:${u.unit}`, unitLabel(u.unit), meta, () => partnerMoments(p, u)));
   });
   s.appendChild(box);
@@ -3314,27 +3365,72 @@ function notAtTicket() {
   // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
   if (!set || (set.host && given.some((p) => p.of && !same(p.of, set.host)))) return null;
-  if (!(set.shares || []).length || !given.length || given.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
+  if (!(set.shares || []).length || !given.length || given.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length && !oldNewest(u)))) return null;
   // … and what the same server keeps for this one by a pairing: a row never says «at X» and «not at X» (the restore tester, 8)
   const names = new Set(given.map((p) => p.name));
-  const there = new Set(partners().filter((p) => names.has(p.name)).flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
+  const there = new Set(partners().filter((p) => names.has(p.name)).flatMap((p) => p.units.filter((u) => u.snaps.length || oldNewest(u)).map((u) => u.unit)));
   const own = ['UnraidSecretaryOffice', set.place];
   const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
-  const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
+  const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), bySettings(set, x.partner, x.partners) ? T('lay.partner') : null].filter(Boolean);
   // a share only its apps and VMs of which lie there as units of their own isn't empty afterwards: only what else was in it is missing (R5)
-  const parts = unitsByShare([...apps().filter((a) => there.has(`app:${a.name}`)), ...vms().filter((v) => there.has(`vm:${v.name}`))]);
-  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: parts.get(x.name) || [] }));
-  const shares = away.filter((x) => !x.units.length);
-  const gone = new Set(away.map((x) => x.name));
-  const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
-  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+  const copy = copiesHold(there);
+  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: copy.units.get(x.name) || [] }));
+  const known = new Set(set.shares.map((x) => x.name).filter((n) => !own.includes(n)));
+  const units = (list, kind) => list.map((x) => ({ name: x.name, shares: [...new Set(dirsOf(x).filter((f) => known.has(f.share) && !(copy.unsure(kind, x) && !copy.has(f))).flatMap(copy.lacks))] })).filter((x) => x.shares.length);
+  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares: away.filter((x) => !x.units.length && !copy.open.has(x.name)), part: away.filter((x) => x.units.length && !copy.open.has(x.name)),
+    unsure: away.filter((x) => copy.open.has(x.name)).map((x) => ({ name: x.name, units: [...new Set([...x.units, ...copy.open.get(x.name)])] })),
+    inside: copy.gaps(set.shares.filter((x) => known.has(x.name))), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
 }
 
-/** Per share the names of the apps and VMs with a folder in it — the one source for what comes back of a share only in part */
-function unitsByShare(list, test = () => true) {
+/**
+ * 2.0.2 (the review's H3): what the old settings sent to a partner counts only while no partner that answered here knows better - the
+ * ticket's partner said what it has. $to: the partners' names (an agent before it: not said, then any answer beats them)
+ */
+function bySettings(set, sent, to) {
+  const told = tickets().filter((p) => !p.ended && p.looked !== null && !(p.units || []).some((u) => !u.known && !u.snaps.length && !oldNewest(u))).map((p) => p.name);
+  if (!sent || !told.length) return !!sent;
+  return Array.isArray(to) && (set.partners || []).length > told.length && to.some((n) => !told.includes(n));
+}
+/** The units of which only an earlier copy is left at a partner, as the page says them: «<unit>: <its newest moment>» */
+const onlyOld = (list) => list.flatMap((p) => (p.units || []).filter((u) => !u.snaps.length && !u.sent && oldNewest(u)).map((u) => ({ unit: u.unit, text: T('pt.only_old_row', { unit: unitLabel(u.unit), name: p.name, when: date(oldNewest(u).creation) }) })));
+
+/** Per share the names of the apps and VMs with a folder in it that passes the test - what comes back of a share only in part */
+function unitsByShare(list, test) {
   const m = new Map();
-  list.forEach((u) => [...(u.folders || []), ...(u.shares || [])].filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
+  list.forEach((u) => dirsOf(u).filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
   return m;
+}
+/** The folders of an app or VM, and the shares an app has as a whole */
+const dirsOf = (u) => [...(u.folders || []), ...(u.shares || [])];
+
+/**
+ * 2.0.2: what the copies at a partner really hold ($there: its units, «share:<s>», «app:<a>», «vm:<v>»), folder by folder - the one
+ * source for every «lies there» and «has a copy outside». A unit of an app or a VM is one dataset (`unit_holds`, the agent's
+ * rspUnitMark()), never its other folders nor the shares it only has mounted; a share's copy is without the datasets of their own
+ * in it (`own_ds`, `ds_in`). Kopia and a USB disk are asked per folder instead (`offsite`, `taken`, a disk's own list).
+ *   has(f)     the folder is in one of them · lacks(f) what of it isn't: [] | the share | <share>/<folder> …
+ *   inside(f)  the datasets inside a folder or share that is there, and no unit brings them; gaps(shares): all of them
+ *   units      share => the apps and VMs whose own unit holds a folder in it
+ *   unsure(kind, u)  its unit is there, and what is in it isn't known; open: share => their names, never said to be lost or kept
+ */
+function copiesHold(there) {
+  // (an agent before 2.0.2 doesn't say what a unit holds: with one folder and no share there is only that one)
+  const holds = (u) => (u.unit_holds !== undefined ? u.unit_holds : dirsOf(u).length === 1 && (u.folders || []).length === 1 ? [u.folders[0].path] : null);
+  const all = [['app', apps()], ['vm', vms()]].flatMap(([kind, list]) => list.filter((u) => there.has(`${kind}:${u.name}`)).map((u) => ({ id: `${kind}:${u.name}`, u, holds: holds(u) })));
+  const tops = all.flatMap((x) => x.holds || []);
+  const below = (path, list) => list.some((t) => path === t || String(path).startsWith(`${t}/`));
+  const has = (f) => below(f.path, tops) || (there.has(`share:${f.share}`) && f.own_ds !== true);
+  const sent = all.flatMap((x) => (x.u.unit_ds ? [x.u.unit_ds] : x.holds || []));
+  const inside = (f) => (f.ds_in || []).filter((d) => !sent.includes(`/mnt/user/${d}`));
+  const blank = all.filter((x) => !x.holds);
+  return {
+    has, inside,
+    gaps: (shares) => [...new Set([...shares.filter((x) => there.has(`share:${x.name}`)), ...all.flatMap((x) => dirsOf(x.u).filter((f) => below(f.path, x.holds || [])))].flatMap(inside))].sort(),
+    lacks: (f) => (has(f) ? inside(f) : [there.has(`share:${f.share}`) ? String(f.path).slice('/mnt/user/'.length) : f.share]),
+    units: unitsByShare(all.map((x) => x.u), (f, u) => below(f.path, all.find((x) => x.u === u).holds || [])),
+    unsure: (kind, u) => blank.some((x) => x.id === `${kind}:${u.name}`),
+    open: unitsByShare(blank.map((x) => x.u), (f) => !has(f)),
+  };
 }
 
 const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
@@ -3346,7 +3442,9 @@ const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, wh
 function notAtBlock(short = false) {
   const n = notAtTicket();
   if (n && short) n.shares = n.shares.filter((x) => x.where.length);
-  if (!n || !(n.shares.length || (!short && n.part.length))) return null;
+  const miss = n ? [...n.apps, ...n.vms] : [];
+  const old = short || !n ? [] : onlyOld(tickets());
+  if (!n || !(n.shares.length || (!short && [n.part, n.unsure, n.inside, miss, old].some((x) => x.length)))) return null;
   const part = el('div', 'rs-not-at');
   const rows = (items) => { const ul = el('ul', 'kback-list'); items.forEach((x) => ul.appendChild(el('li', '', x))); part.appendChild(ul); };
   if (n.shares.length) {
@@ -3358,27 +3456,33 @@ function notAtBlock(short = false) {
     part.appendChild(el('p', 'role', T('move.t_part', { name: n.names })));
     rows(n.part.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
   }
-  const miss = [...n.apps, ...n.vms];
-  if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
+  const say = (text, items) => { if (items.length) { part.appendChild(el('p', 'role', text)); rows(items); } };
+  say(T('move.only_old'), old.map((x) => x.text));
+  say(T('move.unsure'), n.unsure.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
+  say(T('move.t_inside', { name: n.names }), n.inside);
+  say(T('move.t_not_units', { name: n.names }), miss.map((x) => T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })));
   part.appendChild(el('p', 'role', T('move.t_lay_set')));
   return part;
 }
 
 function ticketBlock(box, p) {
   const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T(p.ended ? 'pt.sub_ended' : 'move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
+  // asked from here, never by way of another page (2.0.1, F45); also a handover that ended (2.0.2: it may be let in again)
+  const askHere = () => {
+    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
+    ask.disabled = !Office.agent.running || p.looking;
+    const act = el('div', 'rs-act');
+    act.appendChild(ask);
+    return act;
+  };
   if (p.ended) {
-    st.appendChild(endedNote(p));
+    st.append(endedNote(p), askHere());
     box.appendChild(st);
     return;
   }
   if (p.looked === null) {
     st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
-    // asked from here, never by way of another page (2.0.1, F45)
-    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
-    ask.disabled = !Office.agent.running || p.looking;
-    const act = el('div', 'rs-act');
-    act.appendChild(ask);
-    st.appendChild(act);
+    st.appendChild(askHere());
   }
   else if (p.reachable === false) st.appendChild(el('div', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   const list = el('div', 'box');
@@ -3390,12 +3494,13 @@ function ticketBlock(box, p) {
     // the place pulled already (its packages are what the page shows): no «first» any more
     if (u.unit === 'place') meta.appendChild(state.place.partner ? chip(T('move.t_done'), 'ok', T('move.t_done_hint')) : chip(T('move.t_first'), 'accent', T('move.t_first_hint')));
     if (u.snaps[0]) meta.append(el('span', '', date(u.snaps[0].creation)), el('span', '', fmt.size(u.snaps[0].referenced || 0)));
-    else meta.appendChild(chip(u.known ? T('pt.none') : T('pt.unknown'), 'quiet'));
+    else meta.appendChild(chip(noMoment(u), 'quiet'));
+    if (u.snaps[0] && oldNewest(u)) meta.appendChild(chip(T('pt.old_n', { n: u.old.length }), 'warn', T('sh.partner_old', { name: p.name, when: date(oldNewest(u).creation) })));
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
-    if (u.snaps[0]) right.appendChild(restoreButton(T('move.t_pull'), { kind: 'partner', pair: p.id, unit: u.unit, snap: u.snaps[0].name },
-      T('rd.title.partner', { what: unitLabel(u.unit), name: p.name, when: date(u.snaps[0].creation) })));
+    const best = u.snaps[0] || oldNewest(u);
+    if (best) right.appendChild(restoreButton(T('move.t_pull'), askOf(p.id, u.unit, best), T('rd.title.partner', { what: unitLabel(u.unit), name: p.name, when: date(best.creation) })));
     r.appendChild(right);
     list.appendChild(r);
   });
@@ -3433,6 +3538,8 @@ const kopiaBackFacts = () => {
  *   shares     every share, with its storage as it was · first: the ones step 2 creates, the office's own and those an app
  *              or VM gets data back into (and appdata: Kopia lives there) · paths: those of them Kopia writes into
  *   lostShares no copy outside at all · partShares: only what some apps and VMs have in it ({name, units}) · lostVms
+ *   unsure     shares with a folder of an app or VM whose copy at the partner is there and nobody knows what is in it ({name, units}):
+ *              neither lost nor kept · inside: datasets of their own in a share at the partner - its copy is without them (2.0.2, copiesHold())
  *   usbShares, usbVms, usbApps (2.0.0): their only copy outside the server's own pools is on a USB disk (here: the level «USB
  *              disk» a run made; on a new server: what went offsite there while only a USB disk took copies) — never «lost»,
  *              and never called safe: the disk stood beside the server. usbApps: only those whose share isn't there as a whole
@@ -3446,7 +3553,6 @@ function moveFacts() {
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
   const useHere = here.length > 0 || !set || !(set.shares || []).length;
-  const ticket = new Set(tickets().flatMap((p) => (p.units || []).map((u) => u.unit)));
   const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
   const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
   const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
@@ -3459,29 +3565,44 @@ function moveFacts() {
   const onUsb = (went, has) => (blind && went) || lists.some((r) => ((has || {}).disks || []).includes(r.name));
   // did a folder go offsite there? (`taken`; an agent before it: «main»'s parts - never enough for a VM, whose disks only `vm_kopia` looked at -, or its share as a whole)
   const went = (f, vm) => (f.taken === undefined ? (!vm && (f.offsite || []).length > 0) || (byName.get(f.share) || {}).mode === 'kopia' : f.taken === true);
-  const atPartner = (x) => !!x && (!!x.partner || ticket.has(`share:${x.name}`));
+  // the units a partner has: a ticket's (not one it was asked for and has nothing of) and what the settings sent; here: what the partners named
+  const there = new Set(useHere ? [...apps(), ...vms(), ...sharesBack()].flatMap((x) => (x.at_partner || []).map((c) => c.unit))
+    : [...tickets().flatMap((p) => (p.units || []).filter((u) => u.known !== true || (u.snaps || []).length || oldNewest(u)).map((u) => u.unit)), ...set.shares.filter((x) => bySettings(set, x.partner, x.partners)).map((x) => `share:${x.name}`),
+      ...(set.vm_partner || []).filter((n) => bySettings(set, true, (set.vm_partners || {})[n])).map((n) => `vm:${n}`)]);
+  const copy = copiesHold(there);
+  const atPartner = (x) => !!x && there.has(`share:${x.name}`);
   const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x)) : (x) => !!x && ((x.mode === 'kopia' && offSet) || atPartner(x));
   const shareUsb = useHere ? (x) => !!x && x.protection === 'usb' : (x) => !!x && onUsb(x.mode === 'kopia', x.usb);
-  const folderKept = (f, vm = false) => (useHere ? byKopia(f) || noted(f) : (offSet && went(f, vm)) || atPartner(byName.get(f.share)));
+  const folderKept = (f, vm = false) => (useHere ? byKopia(f) || noted(f) : offSet && went(f, vm)) || copy.has(f);
   // (null: a rule could have left a disk of the VM out - then no state of the folder says that the disk is in it)
   const folderUsb = (f, vm = false) => (useHere ? f.protection === 'usb' : f.taken !== null && onUsb(went(f, vm), f.usb));
   const whole = (v, test) => (v.folders || []).length > 0 && !v.disks_else && v.folders.every((f) => test(f, true));
-  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 || whole(v, folderKept)
-    : (set.vm_partner || []).includes(v.name) || ticket.has(`vm:${v.name}`) || (offSet && (set.vm_kopia || []).includes(v.name)) || whole(v, folderKept));
+  const vmGone = (v) => !useHere && offSet && (set.vm_kopia || []).includes(v.name);        // (all its disks went offsite)
+  const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 : there.has(`vm:${v.name}`)) || vmGone(v) || whole(v, folderKept);
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
   const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
   const kopiaShares = new Set();
   const keeps = (f) => { if (byKopia(f)) kopiaShares.add(f.share); return true; };
-  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true }));
-  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.vm || folderKept(f) || (!useHere && ticket.has(`app:${u.name}`))) && !places.includes(f.share) && keeps(f));
+  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true, gone: vmGone(v) }));
+  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.gone || folderKept(f, !!u.vm)) && !places.includes(f.share) && keeps(f));
   const out = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
   const lost = out.filter((n) => !shareUsb(byName.get(n)));
-  const vmUsb = (v) => !vmKept(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
+  // 2.0.2: a VM of which the copy outside has only some of the disks isn't kept - what is missing can be on a USB disk
+  const vmAll = (v) => vmGone(v) || (vmKept(v) && !v.disks_else && (copy.unsure('vm', v) || (v.folders || []).every((f) => folderKept(f, true))));
+  const vmUsb = (v) => !vmAll(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
   const appUsb = (a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => !folderKept(f) && folderUsb(f));
   // … and what comes back only from a USB disk
   const usbUnits = unitsByShare([...apps().map((a) => ({ name: a.name, folders: appUsb(a) })), ...vms().filter(vmUsb).map((v) => ({ name: v.name, folders: v.folders }))], (f) => !places.includes(f.share));
   const inShare = (n) => [...new Set([...(units.get(n) || []), ...(usbUnits.get(n) || [])])];
+  // 2.0.2: what a partner's copy is without, and nothing else outside has it either
+  const other = (path) => [...apps().map((a) => [a, false]), ...vms().map((v) => [v, true])].some(([u, vm]) => dirsOf(u).some((f) => `/mnt/user/${path}/`.startsWith(`${f.path}/`) && (useHere ? byKopia(f) || f.protection === 'usb' : (offSet && went(f, vm)) || folderUsb(f, vm))));
+  const keptWhole = new Set(names.filter((n) => byName.has(n) && (shareUsb(byName.get(n)) || (useHere ? byKopia(byName.get(n)) : byName.get(n).mode === 'kopia' && offSet))));        // Kopia and a USB disk take the datasets in a share along
+  const lie = names.map((n) => byName.get(n)).filter((x) => x && !places.includes(x.name) && atPartner(x));
+  // (here the runs say it: what every partner that has the share is without)
+  const ran = (x) => { const n = x.protection_note || {}, l = n.lacks || []; return l.length && l.length >= (n.partners || []).length ? l[0].list.filter((d) => l.every((y) => y.list.includes(d))).map((d) => `${x.name}/${d}`) : []; };
+  const inside = (useHere ? lie.flatMap(ran) : copy.gaps(lie)).filter((d) => !other(d) && !keptWhole.has(d.split('/')[0]));
+  const open = new Map([...copy.open].filter(([n]) => lost.includes(n)));
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
   return {
@@ -3492,10 +3613,11 @@ function moveFacts() {
     asSet: useHere ? null : { name: set.host || '?', when: state.run_time },
     flash: (useHere ? !!engine().kopia || (state.flash_backup || {}).protection === 'offsite' : offSet) ? 'offsite'
       : (useHere ? (state.flash_backup || {}).protection === 'usb' : old.some((t) => t.level === 'usb')) ? 'usb' : null,
-    lostShares: lost.filter((n) => !inShare(n).length), partShares: lost.filter((n) => inShare(n).length).map((n) => ({ name: n, units: inShare(n) })),
-    lostVms: vms().filter((v) => !vmKept(v) && !vmUsb(v)).map((v) => v.name),
+    lostShares: lost.filter((n) => !inShare(n).length && !open.has(n)), partShares: lost.filter((n) => inShare(n).length && !open.has(n)).map((n) => ({ name: n, units: inShare(n) })),
+    unsure: [...open].map(([n, list]) => ({ name: n, units: [...new Set([...inShare(n), ...list])] })), inside,
+    lostVms: vms().filter((v) => !vmAll(v) && !vmUsb(v)).map((v) => v.name),
     usbShares: out.filter((n) => shareUsb(byName.get(n))), usbVms: vms().filter(vmUsb).map((v) => v.name),
-    usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share))).map((a) => a.name),
+    usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share) || f.own_ds === true)).map((a) => a.name),
   };
 }
 
@@ -3533,7 +3655,8 @@ function moveSection() {
   const old = f.asSet ? f.asSet.name : state.host || '?';
   const isBack = !!f.asSet;                                   // the gone server's backup place is here already
   // the partner offices that keep the backup place (a pair's or a ticket's unit with a moment)
-  const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && (u.snaps || []).length)).map((p) => p.name))];
+  const placeAt = [...new Set(partners().filter((p) => (p.units || []).some((u) => u.unit === 'place' && ((u.snaps || []).length || u.sent || oldNewest(u)))).map((p) => p.name))];
+  const onlyOlds = onlyOld(partners()), oldPlace = onlyOlds.filter((x) => x.unit === 'place').map((x) => x.text);
 
   // a partner that wasn't asked yet, or whose answer says nothing of the backup place: nothing is claimed lost
   const placeMaybe = partners().filter((p) => p.kind === 'pair' && !placeAt.includes(p.name) && (p.looked === null || p.why === 'no_pair' || (p.units || []).some((u) => u.unit === 'place' && !u.known))).map((p) => p.name);
@@ -3584,6 +3707,7 @@ function moveSection() {
   } else step(T('move.s3'), role('move.s3_text'),
     state.place.partner ? role('move.s3_partner_done', { name: state.place.partner.name, when: date(state.place.partner.time) })
       : placeAt.length ? role('move.s3_partner', { names: andList(placeAt) }) : !f.known ? role('move.s3_partner_ask') : null,
+    !state.place.partner && oldPlace.length ? [role('move.only_old'), list(oldPlace)] : null,
     here && placeMaybe.length && !placeAt.length ? role('move.s3_partner_unsure', { names: andList(placeMaybe) }) : null,
     // a backup disk (USB, Kopia mode): he reads it himself, so the office comes first - like the partner's way
     state.place.target ? role('move.s3_target_done', { name: state.place.target.name, when: date(state.place.target.time) })
@@ -3606,12 +3730,15 @@ function moveSection() {
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
-  const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
+  const lost = f.lostShares.length + f.partShares.length + f.unsure.length + f.inside.length + f.lostVms.length + usbOnly.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
-    !lost && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
+    !lost && !onlyOlds.length && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
     notAtBlock(true),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
+    onlyOlds.length ? [role('move.only_old'), list(onlyOlds.map((x) => x.text))] : null,
+    f.unsure.length ? [role('move.unsure'), list(f.unsure.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
+    f.inside.length ? [role('move.s7_inside', { name: old }), list(f.inside)] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
     (guide || others.length || disks.length) && !byDisk ? role('move.s7_acl') : null,
@@ -3667,7 +3794,7 @@ function nice(params) {
     else if (Array.isArray(v)) out[k] = snapAt(v.join(', '));
     else if (typeof v === 'object') return;
     else if (['need', 'free', 'bytes'].includes(k) && typeof v === 'number') out[k] = fmt.size(v);
-    else if (['when', 'time'].includes(k) && typeof v === 'number') out[k] = fmt.date(v);
+    else if (['when', 'time', 'disks'].includes(k) && typeof v === 'number') out[k] = fmt.date(v);
     else if (k === 'why') out[k] = T('why.' + v);
     else if (['primary', 'secondary'].includes(k) && v === 'array') out[k] = T('needs.array');
     else out[k] = typeof v === 'string' ? snapAt(v) : v;
@@ -3734,7 +3861,7 @@ function previewView(p, sizes) {
   const box = el('div', 'rs-preview');
   // one app's or VM's own conflict is said above, with its ways out right under it (oneOptions)
   (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn rs-blocker', problemText(b))));
-  if ((p.blockers || []).some((b) => b.key === 'restore_vm_service_off')) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
+  if ((p.blockers || []).some((b) => ['restore_vm_service_off', 'restore_vm_name'].includes(b.key))) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
   if (p.share_now && p.share_now.state === 'missing') oldSettingsLines(p.share_now).forEach((x) => box.appendChild(x));
   if (p.moment) box.appendChild(momentView(p.moment));
   if (p.source) {
@@ -5344,7 +5471,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

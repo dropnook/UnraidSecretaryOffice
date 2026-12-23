@@ -124,7 +124,8 @@ desk('backup', [
         'folder_make' => fn (array $r) => mfStart(['kind' => optText($r, 'kind'), 'name' => optText($r, 'name'), 'share' => optText($r, 'share'), 'dir' => optText($r, 'dir'), 'stack' => optText($r, 'stack'),
                                                    'no_fresh_ok' => boolField($r, 'no_fresh_ok')]),
     ],
-    'jobs'    => ['backup-letgo' => fn (array $args) => backupLetGoJob($args),
+    'jobs'    => ['backup-kopia-cache' => fn (array $args) => backupKopiaCacheJob($args),       // 2.0.2: how big Kopia's own cache is
+                  'backup-letgo' => fn (array $args) => backupLetGoJob($args),
                   'backup-format' => fn (array $args) => backupFormatJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
                   'backup-order' => fn (array $args) => nightOrderBackupJob(),
@@ -140,6 +141,7 @@ desk('backup', [
         backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
+        backupKopiaCacheTick();       // 2.0.2: Kopia's cache was measured: the partner's row says it
         backupUsbTick();              // 2.0.0: a USB disk plugged in or pulled (sysfs names, once a minute)
     },
     'checks' => fn () => backupChecks(),
@@ -161,7 +163,7 @@ desk('backup', [
             return ['the start queued for the next minute'];
         },
         'files' => fn (): array => [DATA_DIR . '/backup/declined-reset.json', DATA_DIR . '/backup/place-local.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
-                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json'],
+                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json', backupKopiaCacheFile()],
     ],
 ]);
 
@@ -485,6 +487,8 @@ function backupScan(): array
         'partners'   => backupPartners($settings, $history, $running ? $status : null),   // engine 2.27: the last transfer per partner
         'place_home' => backupPlaceHome($settings),      // 2.0.1: units go to these partners, the backup place doesn't
         'place_why'  => backupPlaceWhy($settings),       // ... why it can't go to any (null: it can)
+        'kopia_cache' => backupKopiaCacheKept($settings),       // 2.0.2: Kopia's own cache travels to a partner (null: it doesn't, or is small)
+        'partner_left' => backupPartnerLeftSay($settings),      // 2.0.2: what the partners' copies are without (null: nothing, or known)
         'dumps'      => backupDumps(),           // run folders of engines before 2.18, until the first 2.18 run cleared them
         'packages'   => $pk = backupPackages($settings),
         // 2026-10-17: packages whose app or VM is gone (agent/desks/backup-gone.php) — set aside only by the settings' place
@@ -618,11 +622,13 @@ function backupTruthSummary(array $t, array $settings): array
  * Engine 2.27: the partner offices settings.ini sends to, each with its units and the last run that had it (from the
  * history, newest first: what went, how much, how fast, what was skipped or failed and why) - and, while a run sends
  * to it, what it sends now (status.json partner.current: the unit, since, bytes so far). 1.60.1: `ended`, `anew`, `apply`
- * (and `from`) - what waits for «Apply» (partnerApplyPending(); $wait for the tests), a pair with nothing yet as a row too
+ * (and `from`) - what waits for «Apply» (partnerApplyPending(); $wait for the tests), a pair with nothing yet as a row too.
+ * 2.0.2: `space` - what its copies take there, as it said last (backupPartnerSpace(); $pstate for the tests)
  */
-function backupPartners(array $settings, array $history, ?array $status = null, ?array $wait = null, ?array $unitLast = null): array
+function backupPartners(array $settings, array $history, ?array $status = null, ?array $wait = null, ?array $unitLast = null, ?array $pstate = null): array
 {
     $out = [];
+    $pstate ??= function_exists('partnerStateRead') ? partnerStateRead() : [];
     $unitLast ??= backupTruth()['partner'];
     $cur = is_array($status['partner']['current'] ?? null) ? $status['partner']['current'] : null;
     foreach (backupPartnersFromSettings($settings) as $p) {
@@ -638,6 +644,7 @@ function backupPartners(array $settings, array $history, ?array $status = null, 
         $p['last'] = $last;
         // per unit its newest try over the whole history (the last run may not have tried a unit): {ok, why, code, time}
         $p['unit_last'] = (object) ($unitLast[$p['id']] ?? []);
+        $p['space'] = backupPartnerSpace($pstate['pairs'][$p['id']] ?? null);
         $p['current'] = $cur && ($cur['id'] ?? '') === $p['id'] ? backupPartnerCurrent($status, $p['id']) : null;
         $p['ended'] = false;
         $p['anew'] = null;
@@ -669,6 +676,190 @@ function backupPartners(array $settings, array $history, ?array $status = null, 
         }
     }
     return $out;
+}
+
+/**
+ * 2.0.2 (M11): what this server's copies take at a partner, by its last answer (the mutual watch's state.json, numbers only):
+ * used, of quota (null: no limit), aside (its earlier copies, null from an older door), free (its pool), time (when it said so).
+ * Null: it never said. The partner's numbers, never reckoned here.
+ */
+function backupPartnerSpace(mixed $entry): ?array
+{
+    $st = is_array($entry) && is_array($entry['status'] ?? null) ? $entry['status'] : [];
+    $int = fn (mixed $v): ?int => is_int($v) && $v >= 0 ? $v : null;
+    $used = $int($st['quota']['used_bytes'] ?? null);
+    if ($used === null || !is_int($entry['status_time'] ?? null)) {
+        return null;
+    }
+    return ['used' => $used, 'quota' => $int($st['quota']['bytes'] ?? null) ?: null, 'aside' => $int($st['quota']['aside_bytes'] ?? null),
+            'free' => $int($st['pool']['free_bytes'] ?? null), 'time' => $entry['status_time']];
+}
+
+const BACKUP_KOPIA_CACHE_SAY  = 1 << 30;        // Kopia's own cache on its way to a partner: said from this size on
+const BACKUP_KOPIA_CACHE_KEEP = 1800;           // seconds one look at it is kept (or until a run ended or the settings changed)
+
+/**
+ * 2.0.2 (F26): Kopia's cache lies in a share that goes to a partner (appdata/kopia/cache) and travels along - it fills itself
+ * again, nobody ever needs it back, and after a restore out of Kopia it is gigabytes. {path: <share>/<folder>, bytes, container,
+ * target: the path in the container, partners: their names}; null: no such container, no such folder, small, asleep, or it goes
+ * nowhere. Read only: `du` on an awake place, in a job of its own (backupKopiaCacheJob(): on a slow disk it takes minutes, and the
+ * agent never waits for one). $look (name -> docker inspect), $measure (path -> bytes, null: not known yet).
+ */
+function backupKopiaCache(array $settings, array $truth, ?callable $look = null, ?callable $measure = null, ?array $asleep = null): ?array
+{
+    $name = (string) backupSetting($settings, 'kopia', 'container', '');
+    if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', $name) || !array_filter(array_column(backupPartnersFromSettings($settings), 'units'))) {
+        return null;
+    }
+    $i = ($look ?? fn (string $n): ?array => backupDockerSilent() ? null : houseInspect($n))($name);
+    if (!$i) {
+        return null;
+    }
+    $target = '/app/cache';                     // the official image's; the others say it in KOPIA_CACHE_DIRECTORY
+    foreach ((array) ($i['Config']['Env'] ?? []) as $e) {
+        if (is_string($e) && preg_match('#^KOPIA_CACHE_DIRECTORY=(/[^\x00-\x1f]+)$#D', $e, $m)) {
+            $target = rtrim($m[1], '/');
+        }
+    }
+    $host = backupContainerHostPath((array) ($i['Mounts'] ?? []), $target);
+    if ($host === null || !preg_match('#^/mnt/(?!addons/|disks/|remotes/)[^/]+/([^/]+)/(.+)$#D', $host, $m) || backupPathAsleep($host, $settings, $asleep ?? sleepingDisks())) {
+        return null;
+    }
+    $names = array_values(array_unique(array_column(array_filter(backupProtectionPartners($settings, ['share' => $m[1], 'rel' => $m[2]], $truth), fn ($p) => $p['ok']), 'name')));
+    if (!$names) {
+        return null;
+    }
+    $bytes = ($measure ?? 'backupKopiaCacheSize')($host);
+    return $bytes !== null && $bytes >= BACKUP_KOPIA_CACHE_SAY
+        ? ['path' => "$m[1]/$m[2]", 'bytes' => $bytes, 'container' => $name, 'target' => $target, 'partners' => $names] : null;
+}
+
+function backupKopiaCacheFile(): string
+{
+    return RUN_DIR . '/backup-kopia-cache.json';
+}
+
+/** The size as the job measured it last - null: not yet; asked for when it is older than the last run, or a day */
+function backupKopiaCacheSize(string $dir): ?int
+{
+    $j = readJson(backupKopiaCacheFile());
+    $mine = is_array($j) && ($j['path'] ?? null) === $dir && is_int($j['time'] ?? null) ? $j : null;
+    clearstatcache();
+    $fresh = $mine !== null && $mine['time'] >= max((int) @filemtime(BACKUP_DATA_DIR . '/state/last-run.json'), time() - 86400);
+    if (!$fresh && time() - (int) ($GLOBALS['backupKopiaCacheAsked'] ?? 0) >= 3600) {
+        $GLOBALS['backupKopiaCacheAsked'] = time();
+        try {
+            ($GLOBALS['backupKopiaCacheLaunch'] ?? 'hostLaunch')('backup-kopia-cache', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-kopia-cache', $dir]);
+        } catch (Throwable $e) {
+            logLine('Mr. Backup: the size of Kopia\'s cache could not be measured: ' . $e->getMessage());
+        }
+    }
+    return is_int($mine['bytes'] ?? null) ? $mine['bytes'] : null;
+}
+
+/**
+ * `du` on that one folder, quietly and with an end (half an hour). It holds folders open on a pool, so the array stop has to be able to end
+ * it: RUN_DIR/cache.open names this job (agent.sh drill_release, as for the drill), its TERM ends `du` before the job goes - and
+ * once the array is being stopped it neither begins nor goes on ($ended). Null: not measured. $cmd, $stopping: the tests'.
+ */
+function backupKopiaCacheDu(string $dir, ?array $cmd = null, ?callable $stopping = null, bool &$ended = false): ?int
+{
+    $stopping ??= fn (): bool => !officeSharesKnown();
+    $mark = ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . '/cache.open';
+    $ended = false;
+    $was = [];
+    foreach (function_exists('pcntl_signal') ? [SIGTERM, SIGINT, SIGHUP] : [] as $sig) {
+        $was[$sig] = pcntl_signal_get_handler($sig);
+        pcntl_signal($sig, function () use (&$ended): void { $ended = true; });
+    }
+    $async = $was ? pcntl_async_signals(true) : false;
+    $out = '';
+    $code = -1;
+    $p = null;
+    $pipes = [];
+    try {
+        @mkdir(dirname($mark), 0700, true);
+        writeAtomic($mark, getmypid() . "\n", 0600, 0, 0);          // before it begins: from here on a stop finds it
+        $ended = $ended || $stopping();
+        $p = $ended ? false : proc_open($cmd ?? ['nice', '-n', '19', 'du', '-s', '-B1', '--', $dir], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/',
+            ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C']);
+        $until = hrtime(true) + 1800 * 1e9;
+        $look = 0;
+        while (is_resource($p)) {
+            $st = proc_get_status($p);
+            if (!$st['running']) {
+                $code = $st['exitcode'];
+                $out = (string) stream_get_contents($pipes[1], 4096);
+                break;
+            }
+            $ended = $ended || (++$look % 10 === 0 && $stopping());
+            if ($ended || hrtime(true) > $until) {
+                break;
+            }
+            usleep(100000);
+        }
+    } catch (Throwable $e) {
+        logLine('Mr. Backup: Kopia\'s cache not measured: ' . $e->getMessage());
+    } finally {
+        if (is_resource($p)) {
+            if (proc_get_status($p)['running']) {
+                proc_terminate($p, SIGTERM);
+                runDied($p) || proc_terminate($p, SIGKILL);
+            }
+            if (runDied($p)) {                  // (one that waits in the kernel for a dead disk is never waited for)
+                proc_close($p);
+            }
+        }
+        @unlink($mark);
+        foreach ($was as $sig => $h) {
+            pcntl_signal($sig, $h);
+        }
+        if ($was) {
+            pcntl_async_signals($async);
+        }
+    }
+    return $code === 0 && preg_match('/^(\d+)\s/', $out, $m) ? (int) $m[1] : null;
+}
+
+/** The job: what the folder takes goes into RAM */
+function backupKopiaCacheJob(array $args): int
+{
+    $dir = (string) ($args[0] ?? '');
+    if (!preg_match('#^/mnt/(?!addons/|disks/|remotes/)[^/]+/[^/]+/.+$#D', $dir) || str_contains("$dir/", '/../') || !is_dir($dir) || is_link($dir)) {
+        return 1;
+    }
+    $ended = false;
+    $bytes = backupKopiaCacheDu($dir, null, null, $ended);
+    if ($ended) {
+        return 1;                               // the array stops: nothing said, asked again once it runs
+    }
+    writeAtomic(backupKopiaCacheFile(), jsonEncode(['path' => $dir, 'bytes' => $bytes, 'time' => time()]), 0600, 0, 0);
+    return $bytes === null ? 1 : 0;
+}
+
+/** Measured since the state was made: the state anew */
+function backupKopiaCacheTick(): void
+{
+    clearstatcache(true, backupKopiaCacheFile());
+    $at = (int) @filemtime(backupKopiaCacheFile());
+    if ($at !== ($GLOBALS['backupKopiaCacheSeen'] ??= $at)) {
+        $GLOBALS['backupKopiaCacheSeen'] = $at;
+        unset($GLOBALS['backupKopiaCacheMemo']);
+        backupScan();
+    }
+}
+
+/** backupKopiaCache(), looked at once per run, change of the settings, or BACKUP_KOPIA_CACHE_KEEP */
+function backupKopiaCacheKept(array $settings): ?array
+{
+    clearstatcache();
+    $stamp = (int) @filemtime(BACKUP_DATA_DIR . '/state/last-run.json') . ':' . (int) @filemtime(BACKUP_DATA_DIR . '/settings.ini');
+    $memo = $GLOBALS['backupKopiaCacheMemo'] ?? null;
+    $now = hrtime(true) / 1e9;
+    if ($memo === null || $memo['stamp'] !== $stamp || $now - $memo['at'] > BACKUP_KOPIA_CACHE_KEEP) {
+        $memo = $GLOBALS['backupKopiaCacheMemo'] = ['stamp' => $stamp, 'at' => $now, 'cache' => backupKopiaCache($settings, backupTruth())];
+    }
+    return $memo['cache'];
 }
 
 // ---- declined proposals (1.60.1, a user: a «Leave out» came back at every plan) -----------------------------------------
@@ -709,6 +900,14 @@ function backupPlaceHome(array $settings, ?array $declined = null, ?array $plan 
         return null;
     }
     return ['partners' => array_values($home), 'ids' => array_map('strval', array_keys($home)), 'why' => $why];
+}
+
+/** 2.0.2: backupPartnerLeft() with what «I know, thanks» was said to (its key among the declined proposals, a list of keys) */
+function backupPartnerLeftSay(array $settings): ?array
+{
+    $known = backupDeclined()['notice|partner_left']['value'] ?? [];
+    $ended = function_exists('partnerApplyPending') ? array_column(partnerApplyPending($settings)['ended'], 'id') : [];
+    return backupPartnerLeft($settings, backupTruth(), is_array($known) ? array_values(array_filter($known, 'is_string')) : [], array_map('strval', $ended));
 }
 
 /** Why the backup place can't go to a partner, as the last look at the server says (setup-plan.json) - null: it can, or not known */
@@ -880,11 +1079,11 @@ function backupPlaceLocalSettle(?array $status = null): void
     @unlink(backupPlaceLocalFile());
 }
 
-/** Let go: of the declined proposals only the backup place's stay (2.0.1) - they go with settings.ini, which stays */
+/** Let go: of the declined proposals only the backup place's (2.0.1) and the partners' gaps stay (2.0.2) - they go with settings.ini, which stays */
 function backupDeclineKeepPlace(): void
 {
     $all = backupDeclined();
-    $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1]);
+    $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1, 'notice|partner_left' => 1]);
     if ($keep && $keep !== $all) {
         backupDeclineWrite($keep);
     } elseif (!$keep) {
@@ -1253,7 +1452,7 @@ function backupRetention(array $s, array $shares, array $vms, ?array $pstate = n
     };
     $zfsSet = $dwm(backupSetting($s, 'zfs', 'retention'));
     $global = $zfsSet ?? ['d' => 7, 'w' => 4, 'm' => 6];
-    $days = preg_match('/^\d+$/D', (string) backupSetting($s, 'btrfs', 'keep_days', '')) ? (int) backupSetting($s, 'btrfs', 'keep_days') : 7;
+    $days = preg_match('/^\d+$/D', (string) backupSetting($s, 'btrfs', 'keep_days', '')) ? min(36500, (int) backupSetting($s, 'btrfs', 'keep_days')) : 7;     // at most what the engine holds
     $kopiaOn = in_array(strtolower((string) backupSetting($s, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
     $keep = [];
     $keepSet = false;

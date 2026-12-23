@@ -882,6 +882,8 @@ function backupProtection(string $path, int $depth = 0, ?array $settings = null,
  *             2.86.3: no snapshot can hold it, so Kopia has nothing of it either), held_partly (a folder in it is not_held)
  *   partners  the partner offices whose newest try received the unit it lies in (names)
  *   missed    the partner offices that should have it and don't: {name, why: never|skipped|failed, code: the engine's why}
+ *   lacks     2.0.2, only when there is something: {name, list} per partner in `partners` whose copy came without a folder
+ *             in it - a ZFS dataset of its own (the run's partner.left_out); list: the folders, from this path on
  *   targets   2.0.0: each extra target (targets.ini) {id, name, level: usb|offsite|local, ok: a good copy of its source
  *             arrived there}; the level is raised to the best level a target holds it at (usb: a USB disk - a disk
  *             defect and a deletion, never a fire in the same room)
@@ -924,6 +926,9 @@ function backupProtectionTruth(?string $set, array $at, array $settings, ?array 
     foreach (backupProtectionPartners($settings, $at, $truth) as $p) {
         if ($p['ok']) {
             $out['partners'][] = $p['name'];
+            if (!empty($p['lacks'])) {
+                $out['lacks'][] = ['name' => $p['name'], 'list' => $p['lacks']];
+            }
         } else {
             $out['missed'][] = ['name' => $p['name'], 'why' => $p['why'], 'code' => $p['code']];
         }
@@ -1023,6 +1028,7 @@ function backupProtectionTruth(?string $set, array $at, array $settings, ?array 
     }
     if ($out['level'] === 'none') {
         $out['partners'] = [];
+        unset($out['lacks']);
     }
     return $out;
 }
@@ -1230,8 +1236,8 @@ function backupProtectionRows(array $settings, array $shares, array $vms, array 
             array_push($withPkg, ...$pkg['partners']);
         }
         // the weakest; among equals the first that says why (folders come first)
-        usort($all, fn ($x, $y) => (($rank[$x['level'] ?? ''] ?? 4) <=> ($rank[$y['level'] ?? ''] ?? 4))
-            ?: (($x['why'] || $x['missed'] ? 0 : 1) <=> ($y['why'] || $y['missed'] ? 0 : 1)));
+        $says = fn (array $x): int => $x['why'] || $x['missed'] || !empty($x['lacks']) ? 0 : 1;
+        usort($all, fn ($x, $y) => (($rank[$x['level'] ?? ''] ?? 4) <=> ($rank[$y['level'] ?? ''] ?? 4)) ?: ($says($x) <=> $says($y)));
         $out['app:' . $a['folder']] = $all[0] ?? ['level' => null, 'set' => null, 'why' => [], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
         if (is_array($a['inside'] ?? null)) {          // an older engine's package doesn't say: as before, never guessed
             $r = &$out['app:' . $a['folder']];
@@ -1405,9 +1411,10 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
  * newest try received it ($truth: the history; null: as set). The unit a path travels in: its share (`share:<s>`, the
  * backup place's share also as `place`) — but a folder in a dataset of its own (a ZFS child of the share's dataset) is
  * no part of the share's stream (engine: `zfs send` without -R) and goes only as its app's (`app:<a>`, [app] folder) or
- * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it.
+ * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it. 2.0.2: `lacks`, only when
+ * there is something: the folders below the path that stayed here when its unit went (by what the engine sent, never by the names).
  *
- * @return list<array{name: string, ok: bool, why: string, code: string}>
+ * @return list<array{name: string, ok: bool, why: string, code: string, lacks?: list<string>}>
  */
 function backupProtectionPartners(array $s, array $at, ?array $truth): array
 {
@@ -1448,9 +1455,57 @@ function backupProtectionPartners(array $s, array $at, ?array $truth): array
                 $best = $o;
             }
         }
-        $out[] = ['name' => $p['name'], 'ok' => $best['ok'], 'why' => $best['ok'] ? '' : $best['why'], 'code' => $best['ok'] ? '' : (string) $best['code']];
+        $lacks = [];
+        $top = rtrim("$share/" . trim((string) ($at['rel'] ?? ''), '/'), '/') . '/';
+        foreach ($best['ok'] ? (array) ($best['left'] ?? []) : [] as $path) {
+            if (str_starts_with((string) $path, $top)) {
+                $lacks[] = substr((string) $path, strlen($top));
+            }
+        }
+        $out[] = ['name' => $p['name'], 'ok' => $best['ok'], 'why' => $best['ok'] ? '' : $best['why'], 'code' => $best['ok'] ? '' : (string) $best['code']]
+            + ($lacks ? ['lacks' => $lacks] : []);
     }
     return $out;
+}
+
+/**
+ * 2.0.2 (RT1): what stayed here of what goes to the partners - datasets inside a share, an app or a VM; a partner gets only the
+ * unit's own dataset (engine: zfs send without -R). From the last run that brought each unit there. For the overview's
+ * callout: a group per partner with something new, until «I know, thanks» (kept with the declined proposals: `$known`, the keys
+ * "<pair id>|<share>/<folder>"); null: nothing to say. `owned`: the VMs and apps among them that have a level of their
+ * own and could go themselves.
+ *
+ * @param list<string> $known
+ * @param list<string> $ended the pairs ended at the Team Lead
+ * @return array{known: list<string>, partners: list<array{id: string, name: string, list: list<string>, keys: list<string>, owned: list<string>}>}|null
+ */
+function backupPartnerLeft(array $settings, array $truth, array $known = [], array $ended = []): ?array
+{
+    $out = [];
+    foreach (backupPartnersFromSettings($settings) as $p) {
+        if (in_array($p['id'], $ended, true)) {
+            continue;
+        }
+        $g = ['id' => $p['id'], 'name' => $p['name'], 'list' => [], 'keys' => [], 'owned' => []];
+        foreach ($p['units'] as $u) {
+            foreach ((array) ($truth['partner'][$p['id']][$u]['left'] ?? []) as $path) {
+                $key = $p['id'] . '|' . $path;
+                if (!in_array($key, $known, true) && !in_array($key, $g['keys'], true)) {
+                    $g['list'][] = (string) $path;
+                    $g['keys'][] = $key;
+                    $owner = $truth['partner'][$p['id']][$u]['owners'][$path] ?? null;
+                    if (is_string($owner) && !in_array($owner, $p['units'], true)) {
+                        $g['owned'][] = $owner;
+                    }
+                }
+            }
+        }
+        if ($g['list']) {
+            $g['owned'] = array_values(array_unique($g['owned']));
+            $out[] = $g;
+        }
+    }
+    return $out ? ['known' => array_values($known), 'partners' => $out] : null;
 }
 
 /**
@@ -1509,7 +1564,8 @@ function backupZfsChildren(): array
  *             no section for, as the engine's drift check says it: not the office's own, not one [drift] ignore names, none
  *             before the first setup (no settings: everything is still to be set up, nothing is new) — known at once, not
  *             only at the next drift check, also while it is still empty
- *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try
+ *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try; 2.0.2, only when there is
+ *             something: left (the folders its copy there is without, "<share>/<folder>"), owners (of them => vm:<n> | app:<n>)
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
  *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
  *             without one), accepted (the user said so: no warning, the folder is in no backup all the same), later
@@ -1581,18 +1637,26 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             }
         }
         foreach (backupPartnerRun($j['partner'] ?? null) ?? [] as $p) {
+            $left = [];             // 2.0.2: what the copy that went is without; a later try that failed changes nothing there
+            foreach ($p['left'] as $x) {
+                $left[$x['unit']]['left'][] = $x['path'];
+                if ($x['owner'] !== null) {
+                    $left[$x['unit']]['owners'][$x['path']] = $x['owner'];
+                }
+            }
+            $was = fn (string $u): array => array_intersect_key($t['partner'][$p['id']][$u] ?? [], ['left' => 0, 'owners' => 0]);
             foreach ($p['units'] as $u) {
-                $t['partner'][$p['id']][$u['unit']] = ['ok' => true, 'why' => '', 'code' => '', 'time' => $when];
+                $t['partner'][$p['id']][$u['unit']] = ['ok' => true, 'why' => '', 'code' => '', 'time' => $when] + ($left[$u['unit']] ?? []);
             }
             foreach (['skipped', 'failed'] as $kind) {
                 foreach ($p[$kind] as $u) {
-                    $t['partner'][$p['id']][$u['unit']] = ['ok' => false, 'why' => $kind, 'code' => $u['why'], 'time' => $when];
+                    $t['partner'][$p['id']][$u['unit']] = ['ok' => false, 'why' => $kind, 'code' => $u['why'], 'time' => $when] + $was($u['unit']);
                 }
             }
             // a transfer the run's end interrupted didn't arrive in this run either (review 1.72.0 M2: every one of them)
             $code = in_array($j['message'] ?? '', ['array_stopping', 'signal'], true) ? $j['message'] : 'array_stopping';
             foreach ($p['interrupted_all'] as $u) {
-                $t['partner'][$p['id']][$u] = ['ok' => false, 'why' => 'skipped', 'code' => $code, 'time' => $when];
+                $t['partner'][$p['id']][$u] = ['ok' => false, 'why' => 'skipped', 'code' => $code, 'time' => $when] + $was($u);
             }
         }
     }
@@ -1870,9 +1934,10 @@ function backupPartnersFromSettings(array $s): array
 
 /**
  * Engine 2.27: a run's partner phase (status.json / a history line "partner") per partner - what went, how much, how
- * fast, what didn't and why. Only the engine's shape is taken; anything else is null.
+ * fast, what didn't and why. Only the engine's shape is taken; anything else is null. 2.0.2 `left`: the datasets inside a unit
+ * that went which stayed here (engine 2.74 left_out): {unit, path: "<share>/<folder>", owner: vm:<n> | app:<n> | null}.
  *
- * @return ?list<array{id:string, name:string, sent:int, bytes:int, seconds:int, mbit:?float, units:list<array>, skipped:list<array>, failed:list<array>, interrupted:?string, interrupted_all:list<string>}>
+ * @return ?list<array{id:string, name:string, sent:int, bytes:int, seconds:int, mbit:?float, units:list<array>, skipped:list<array>, failed:list<array>, interrupted:?string, interrupted_all:list<string>, left:list<array>}>
  */
 function backupPartnerRun(mixed $p): ?array
 {
@@ -1888,7 +1953,7 @@ function backupPartnerRun(mixed $p): ?array
             // engine 2.76: seconds = the wall time of its transfers (several at once), the Mbit/s over it (review L6)
             $wall[$id] = is_int($x['seconds'] ?? null) && $x['seconds'] >= 0 ? $x['seconds'] : null;
             $by[$id] = ['id' => $id, 'name' => $str($x['name'] ?? null) ?: $id, 'sent' => 0, 'bytes' => 0, 'seconds' => 0, 'mbit' => null,
-                        'units' => [], 'skipped' => [], 'failed' => [], 'interrupted' => null, 'interrupted_all' => []];
+                        'units' => [], 'skipped' => [], 'failed' => [], 'interrupted' => null, 'interrupted_all' => [], 'left' => []];
         }
     }
     foreach ((array) ($p['done'] ?? []) as $d) {
@@ -1926,6 +1991,15 @@ function backupPartnerRun(mixed $p): ?array
             $by[$id]['interrupted_all'][] = $u;
         }
     }
+    foreach (is_array($p['left_out'] ?? null) ? $p['left_out'] : [] as $d) {
+        $id = is_array($d) ? $str($d['id'] ?? null) : '';
+        $unit = is_array($d) ? $str($d['unit'] ?? null) : '';
+        $path = is_array($d) ? backupLeftPath($unit, $d['dataset'] ?? null, $d['folder'] ?? null) : null;
+        if (isset($by[$id]) && $path !== null && in_array($unit, array_column($by[$id]['units'], 'unit'), true) && count($by[$id]['left']) < 200) {
+            $by[$id]['left'][] = ['unit' => $unit, 'path' => $path,
+                                  'owner' => is_string($d['owner'] ?? null) && preg_match('/^(vm|app):[^\x00-\x1f]{1,120}$/uD', $d['owner']) ? $d['owner'] : null];
+        }
+    }
     foreach ($by as $id => &$x) {
         if ($wall[$id] !== null && $x['sent']) {
             $x['seconds'] = $wall[$id];
@@ -1935,4 +2009,54 @@ function backupPartnerRun(mixed $p): ?array
     }
     unset($x);
     return array_values($by);
+}
+
+/**
+ * 2.0.2 (the restore tester): what each run says its partners' copies are without - for every state of a copy, not only the newest: a
+ * snapshot is named after its run. run => pair => unit that went => the folders (<share>/<folder>), [] when the run named none;
+ * a run of an engine that doesn't say (before 2.74), or that is no longer among the history's: not in it.
+ *
+ * @return array<string, array<string, array<string, list<string>>>>
+ */
+function backupPartnerLeftRuns(?string $data = null): array
+{
+    static $memo = [];
+    $file = ($data ?? BACKUP_DATA_DIR) . '/state/history.jsonl';
+    clearstatcache(true, $file);
+    $stamp = $file . '|' . @filemtime($file) . '|' . @filesize($file);
+    if (($memo['stamp'] ?? null) === $stamp) {
+        return $memo['runs'];
+    }
+    $runs = [];
+    foreach (@file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $j = json_decode($line, true);
+        if (!is_array($j) || !is_string($j['run'] ?? null) || !preg_match('/^\d{8}-\d{4}$/D', $j['run']) || !is_array($j['partner'] ?? null) || !array_key_exists('left_out', $j['partner'])) {
+            continue;
+        }
+        foreach (backupPartnerRun($j['partner']) ?? [] as $p) {
+            foreach ($p['units'] as $u) {
+                $runs[$j['run']][$p['id']][$u['unit']] = array_values(array_unique(array_column(array_filter($p['left'], fn ($x) => $x['unit'] === $u['unit']), 'path')));
+            }
+        }
+    }
+    return ($memo = ['stamp' => $stamp, 'runs' => $runs])['runs'];
+}
+
+/**
+ * A dataset the engine names as left out of a unit (partner.left_out: `dataset`, `folder` inside its share), as people know it:
+ * <share>/<folder>. The dataset's name without its pool says it (Unraid mounts <pool>/<share>/<folder> there); one mounted elsewhere
+ * than it is called: the unit's share with the folder. Null: not in the engine's shape, or what Mr. Restori put aside or brought
+ * back beside the original (an engine before 2.99.10 names that too, its runs stay in the history): no gap of anybody's.
+ */
+function backupLeftPath(string $unit, mixed $dataset, mixed $folder): ?string
+{
+    $ok = fn (mixed $v): bool => is_string($v) && $v !== '' && strlen($v) <= 400 && preg_match('/^[^\x00-\x1f]+$/uD', $v) === 1;
+    if (!$ok($dataset) || !$ok($folder) || preg_match('#\.(aside|putback|restored)-\d{8}-\d{6}(/|$)#D', $dataset)) {
+        return null;
+    }
+    $in = explode('/', $dataset, 2)[1] ?? '';
+    if (str_ends_with($in, "/$folder")) {
+        return $in;
+    }
+    return str_starts_with($unit, 'share:') ? substr($unit, 6) . "/$folder" : ($in !== '' ? $in : $folder);
 }

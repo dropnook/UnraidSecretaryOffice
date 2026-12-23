@@ -21,7 +21,16 @@ let ready = null;       // what each side of a pairing needs here (the agent's `
 
 const unitText = (u) => (u === 'place' ? T('partner.unit_place')
   : u.startsWith('share:') ? T('partner.unit_share', { name: u.slice(6) })
-  : u.startsWith('vm:') ? T('partner.unit_vm', { name: u.slice(3) }) : u);
+  : u.startsWith('vm:') ? T('partner.unit_vm', { name: u.slice(3) }) : u.startsWith('app:') ? T('partner.unit_app', { name: u.slice(4) }) : u);
+/** No unit of mine with a copy there: nothing yet, or - after a loss, the whole transfer not through - only earlier copies (2.0.2) */
+const keepsNone = (tk) => (tk.quota && tk.quota.aside_bytes ? T('partner.they_keep_aside', { size: fmt.size(tk.quota.aside_bytes) }) : T('partner.they_keep_none'));
+/** What a partner keeps of mine: its units with their snapshots - and by name, with its date, each of which only an earlier copy is left (2.0.2) */
+function theyKeep(tk, old) {
+  const only = old.filter((o) => !((tk.units || {})[o.unit] || {}).snaps);
+  const units = Object.entries(tk.units || {}).filter(([u]) => !only.some((o) => o.unit === u));
+  return [units.length ? T('partner.they_keep', { list: units.map(([u, v]) => T('partner.snaps_of', { n: v.snaps, unit: unitText(u) })).join(', ') }) : only.length ? '' : keepsNone(tk),
+    only.length ? T('partner.they_keep_old', { list: only.map((o) => (o.when ? T('partner.old_of', { unit: unitText(o.unit), when: fmt.date(o.when) }) : unitText(o.unit))).join(', ') }) : ''].filter(Boolean).join(' ');
+}
 const unitsText = (list) => (list && list.length ? list.map(unitText).join(', ') : T('partner.nothing'));
 const retentionText = (r) => {
   const [d, w, m] = String(r || DEFAULT_RETENTION).split(' ').map(Number);
@@ -386,7 +395,7 @@ function stateChip(x) {
   return chip('quiet', T('partner.not_yet_heard'), T('partner.not_yet_heard_tip'));
 }
 
-function quotaBar(used, total) {
+function quotaBar(used, total, at) {
   const wrap = el('div', 'ct-pq');
   const bar = el('div', 'ct-pq-bar');
   const fill = el('div', 'ct-pq-fill');
@@ -395,6 +404,7 @@ function quotaBar(used, total) {
   if (pct >= 90) fill.classList.add('full');
   bar.appendChild(fill);
   wrap.append(bar, el('span', '', total ? T('partner.quota_used', { used: fmt.size(used), total: fmt.size(total), pct }) : T('partner.quota_none', { used: fmt.size(used || 0) })));
+  if (at) wrap.append(' ', el('span', 'role', T('partner.quota_as_of', { when: fmt.date(at) })));       // the partner's word from then, not now (2.0.2)
   return wrap;
 }
 
@@ -553,10 +563,9 @@ function card(x, twins = 1) {
   if (x.no_pair) main.appendChild(el('div', 'row-detail', T('partner.no_pair_detail', { name: x.name })));
   if (x.sends && tk) {
     const d = el('div', 'row-detail');
-    const units = Object.entries(tk.units || {});
-    d.append(units.length ? T('partner.they_keep', { list: units.map(([u, v]) => T('partner.snaps_of', { n: v.snaps, unit: unitText(u) })).join(', ') }) : T('partner.they_keep_none'));
+    d.append(theyKeep(tk, x.they_keep_old || []));
     main.appendChild(d);
-    if (tk.quota && (tk.quota.bytes || tk.quota.used_bytes)) main.appendChild(quotaBar(tk.quota.used_bytes || 0, tk.quota.bytes));
+    if (tk.quota && (tk.quota.bytes || tk.quota.used_bytes)) main.appendChild(quotaBar(tk.quota.used_bytes || 0, tk.quota.bytes, x.status_time));
     // its space for me full: its door refuses every new copy (refused_quota) — and what of it its earlier copies hold (a door of 2026-10-28 says)
     if (tk.quota && tk.quota.bytes && (tk.quota.used_bytes || 0) >= tk.quota.bytes) main.appendChild(el('p', 'callout warn', T('partner.their_full', { name: x.name, host: Office.config.host })
       + (tk.quota.aside_bytes ? ' ' + T('partner.their_full_aside', { name: x.name, host: Office.config.host, size: fmt.size(tk.quota.aside_bytes) }) : '')));
@@ -667,6 +676,7 @@ async function asideDialog(card) {
   const ul = el('ul', 'ct-paside');
   j.list.forEach((a) => ul.appendChild(el('li', '', T('partner.aside_item', { unit: unitText(a.unit), when: a.time ? fmt.date(a.time) : a.stamp, size: fmt.size(a.bytes) }))));
   box.appendChild(ul);
+  box.appendChild(el('p', 'callout', T('partner.aside_last', { name: j.name })));      // the door can't know: only the sender does (2.0.2)
   box.appendChild(el('p', 'callout warn', T('partner.aside_total', { size: fmt.size(j.bytes) })));
   Office.dialog({
     title: T('partner.aside_title', { name: j.name }),
@@ -675,7 +685,7 @@ async function asideDialog(card) {
       const r = await Office.api.post(`${ID}.partner_aside_letgo`, { id: card.id, step: 'do', confirm: true, datasets: j.list.map((a) => a.dataset) });
       if (!took(r)) return false;
       if (r.gone) Office.toast(T('partner.aside_done', { n: r.gone, size: fmt.size(r.bytes) }));
-      (r.kept || []).forEach((k) => Office.toast(T('partner.aside_kept_' + (['transfer', 'shape'].includes(k.why) ? k.why : 'zfs'), { unit: unitText(k.unit) }), true));
+      (r.kept || []).forEach((k) => Office.toast(T('partner.aside_kept_' + (['transfer', 'shape', 'fetch', 'ticket'].includes(k.why) ? k.why : 'zfs'), { unit: unitText(k.unit), name: card.name, server: k.server || '', until: k.until ? fmt.date(k.until) : '' }), true));
       return true;
     } }],
   });

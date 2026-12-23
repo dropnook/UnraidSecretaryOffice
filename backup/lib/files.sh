@@ -711,6 +711,7 @@ _fl_scan() {
 # shellcheck disable=SC2016   # jq's
 UB_FILES_JUDGE='
 def whole: type == "number" and . >= 0 and . < 1e15 and . == floor;
+def plain: if type == "object" then map_values(if whole then floor else . end) else . end;      # «5.0» and «1e3» are 5 and 1000 to all who read them here
 def clean_name: type == "string" and length > 0 and length < 5000 and (test("[\u0000-\u001f\u007f]") | not);
 def rel: clean_name and (startswith("/") | not) and (split("/") | all(. != "" and . != "." and . != ".."));
 def stname: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$");
@@ -744,7 +745,7 @@ def keep_vm($d; $w; $m; $n):
             | def left($all; $gone): $all - ([$made, ([$gone, 0] | max)] | min) | if . < 0 then 0 else . end;
             $old | keep(left($d; $s / 86400 | floor); left($w; $s / 604800 | floor); left($m; $mon)) end);
 ($list | split("\n") | map(select(length > 0) | split("\t"))) as $l
-| ($js | map({key: .f, value: .j}) | from_entries) as $j
+| ($js | map({key: .f, value: (.j | plain)}) | from_entries) as $j
 | ($l | map(select(.[0] == "U") | .[1])) as $dirs
 | [$dirs[] as $dir
    | ($l | map(select(.[1] == $dir))) as $u
@@ -754,7 +755,7 @@ def keep_vm($d; $w; $m; $n):
    | (reduce ($u[] | select(.[0] == "J") | .[2]) as $n ({}; .[$n] = $j["\($root)/\($dir)/.uso/\($n).json"])) as $rec
    | ([$dated[] | . as $st | $rec[$st] | select(good($dir; $st)) | select(.server_id as $s | any($ids[]; . == $s or . == "*"))] | sort_by(.seq, .state) | reverse) as $all
    | ($dated - ($all | map(.state))) as $unclear
-   | ([($confirm[$dir] // 0 | if whole then . else 0 end)] + ($all | map(.confirmed // 0)) | max) as $conf
+   | ([($confirm[$dir] // 0 | if whole then floor else 0 end)] + ($all | map(.confirmed // 0)) | max) as $conf
    | ($all | map(select(.suspect != null and .seq > $conf) | .seq)) as $open
    | ($open | min) as $first | ($open | max) as $last
    | (if $norecord then ($all | .[0:1] | map(.run)) else [] end + $unclean) as $bad
@@ -947,15 +948,19 @@ files_session_disks() {
 files_session_read() { # -> FL_UNCLEAN, FL_TRUSTED, FL_NORECORD, FL_DISK, FL_DISK_WAS, FL_DISK_OLD, FL_DISK_WHY, FL_TOKEN, FL_OPENS (the marker read into $FL_TMP/marker)
     local f="$UB_STATE/target-$FL_ID/session.json" s="" mid="" mtok="" mn=0 m='{}' was no why n
     FL_UNCLEAN='[]'; FL_TRUSTED='[]'; FL_NORECORD=true; FL_DISK=""; FL_DISK_WAS="new"; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0
-    read -r mid mtok mn <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
-        select(type == "object") | "\(.disk_id // "-" | strings) \(.token // "-" | strings) \(.opens | n)"' "$FL_TMP/marker" 2>/dev/null)"
+    # the marker is what stands on the disk: each field only in its exact shape, by jq and once more here, a wrong one as if it weren't
+    # there; US between them, so that nothing inside one moves the next
+    IFS=$'\x1f' read -r mid mtok mn <<<"$(jq -r 'def n: if type == "number" and . > 0 and . < 1e12 and . == floor then floor else 0 end;
+        def id: if type == "string" and test("^[0-9a-f]{16}$") then . else "" end;
+        select(type == "object") | "\(.disk_id | id)\u001f\(.token | id)\u001f\(.opens | n)"' "$FL_TMP/marker" 2>/dev/null)"
     [[ "$mid" =~ ^[0-9a-f]{16}$ ]] || mid=""
+    [[ "$mn" =~ ^(0|[1-9][0-9]{0,11})$ ]] || mn=0
     [[ "$mtok" =~ ^[0-9a-f]{16}$ ]] && FL_TOKEN="$mtok"
     [[ -n "$mid" ]] || FL_DISK_WAS="legacy"
     if [[ -f "$f" && ! -L "$f" ]]; then
         m="$(files_session_disks "$f")"; [[ -n "$m" ]] || m='{}'
-        s="$(jq -r --arg u "${TGT[$FL_ID|fs_uuid]:-}" --arg d "$mid" --arg t "$FL_TOKEN" --argjson mn "${mn:-0}" --argjson m "$m" '
-            def n: if type == "number" and . > 0 and . < 1e12 and . == floor then . else 0 end;
+        s="$(jq -r --arg u "${TGT[$FL_ID|fs_uuid]:-}" --arg d "$mid" --arg t "$FL_TOKEN" --argjson mn "$mn" --argjson m "$m" '
+            def n: if type == "number" and . > 0 and . < 1e12 and . == floor then floor else 0 end;
             def runs: [.unclean[] | strings] + (if .open == false then [] else [.run] end);
             def trusted: [.trusted[]? | strings | select(test("^[0-9A-Za-z_.-]{1,64}$"))];
             select(type == "object" and .v == 1 and .fs_uuid == $u and (.run | type) == "string" and (.unclean | type) == "array")
@@ -967,13 +972,13 @@ files_session_read() { # -> FL_UNCLEAN, FL_TRUSTED, FL_NORECORD, FL_DISK, FL_DIS
             | "\(.was) \(.no) \(if $mn == 0 or $sn == 0 or $mn == $sn then "unknown" elif $mn < $sn then "copy" else "set_back" end) \($sn) \(.t | unique | tojson) \(.u | unique | tojson)"' "$f" 2>/dev/null)"
         if [[ -n "$s" ]]; then
             read -r was no why n FL_TRUSTED FL_UNCLEAN <<<"$s"; FL_DISK_WAS="$was"; FL_NORECORD="$no"
-            FL_OPENS="$n"
+            [[ "$n" =~ ^[0-9]{1,12}$ ]] && FL_OPENS="$n"
             [[ "$was" != "clone" ]] || FL_DISK_WHY="$why"
         fi
     fi
     # the disk and the notes count on from whichever knows more: an engine before this count, or the office, wrote one of them without it. A copy's
     # new id begins at 0
-    (( FL_OPENS >= ${mn:-0} )) || FL_OPENS="$mn"
+    (( FL_OPENS >= mn )) || FL_OPENS="$mn"
     [[ "$FL_DISK_WAS" != "clone" ]] || FL_OPENS=0
     [[ "$FL_DISK_WAS" == "same" ]] || FL_DISK_NEW=1
     case "$FL_DISK_WAS" in
@@ -2460,7 +2465,7 @@ files_holes() {
     # which of them the unit has: a share all of its own, an app or a VM what lies in (or around) one of its folders
     rm -rf -- "$FL_TMP/holes"; mkdir -p "$FL_TMP/holes" "$FL_TMP/empty" || return 1
     for x in "${!got[@]}"; do
-        [[ "$docker" == */* && ( "$x" == "$docker" || "$x" == "$docker/"* ) ]] && { unset "got[\$x]"; continue; }
+        [[ "$docker" == */* && ( "$x" == "$docker" || "$x" == "$docker/"* ) ]] && { unset 'got[$x]'; continue; }
         if [[ "$FU_KIND" == "share" ]]; then
             if [[ "$x" == "$FU_NAME" ]]; then FU_HOLES=( [.]="${got[$x]}" ); return 0; fi
             mkdir -p -- "$FL_TMP/holes/${x#*/}" || return 1
@@ -2741,7 +2746,7 @@ files_noroom_note() { # [<need> <free>] - the unit at work; nothing given: it fi
 # files_room_again - 1: it did not fit not long ago, and nothing has changed since
 files_room_again() {
     local e need free at now
-    e="$(jq -r --arg d "$FU_DIR" '.[$d] | select(type == "object") | [.need, .free, .at] | select(all(.[]; type == "number" and . >= 0 and . < 1e17 and . == floor)) | "\(.[0]) \(.[1]) \(.[2])"' <<<"$(files_noroom)" 2>/dev/null)"
+    e="$(jq -r --arg d "$FU_DIR" '.[$d] | select(type == "object") | [.need, .free, .at] | select(all(.[]; type == "number" and . >= 0 and . < 1e17 and . == floor)) | map(floor) | "\(.[0]) \(.[1]) \(.[2])"' <<<"$(files_noroom)" 2>/dev/null)"
     [[ -n "$e" ]] || return 0
     read -r need free at <<<"$e"
     now="$(date +%s)"
@@ -2948,8 +2953,11 @@ files_suspects_say() {
         new="$(jq -c --arg d "$dir" --argjson s "$seq" --argjson now "$now" '.[$d] = {seq: $s, at: $now}' <<<"$new")"
         warn_code target_files_suspect "Target '$name': less of $dir than before - $of files ($(human "$ob")) in the state $was, $nf ($(human "$nb")) in the state $state. The $n state(s) from before its first loss are kept until you say that this is right (Mr. Backupsy) - newer ones are thinned out by the retention as ever (of several states of one day, at most the newest stays)" \
             id="$FL_ID" name="$name" unit="$dir" state="$state" was="$was" files_before="$of" files="$nf" bytes_before="$ob" bytes="$nb" frozen="$n"
-    done <<<"$(jq -r '.[] | .dir as $d | ([.states[] | select(.frozen)] | length) as $n | [.states[] | select(.open)][0] // empty
-        | "\(.seq)\t\(.state)\t\(.suspect.against // "-")\t\(.suspect.files[0] // 0)\t\(.suspect.files[1] // 0)\t\(.suspect.bytes[0] // 0)\t\(.suspect.bytes[1] // 0)\t\($n)\t\($d)"' "$FL_TMP/units.json")"
+    done <<<"$(jq -r '# what the record on the disk says of the loss: a state name and whole numbers, anything else counts as absent
+        def two($k): (.suspect[$k] | if type == "array" then .[0:2] else [] end) | [.[0], .[1]] | map(if type == "number" and . >= 0 and . < 1e15 then floor else 0 end);
+        .[] | .dir as $d | ([.states[] | select(.frozen)] | length) as $n | [.states[] | select(.open)][0] // empty
+        | (.suspect.against | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$") then . else "-" end) as $was | two("files") as $f | two("bytes") as $b
+        | "\(.seq)\t\(.state)\t\($was)\t\($f[0])\t\($f[1])\t\($b[0])\t\($b[1])\t\($n)\t\($d)"' "$FL_TMP/units.json")"
     if [[ "$new" != "$old" ]]; then printf '%s\n' "$new" >"$f.$$" 2>/dev/null && mv -fT -- "$f.$$" "$f"; fi
     return 0
 }

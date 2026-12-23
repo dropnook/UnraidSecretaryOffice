@@ -40,7 +40,7 @@ new Function('Office', 't', 'el', core.slice(from, to))(Office, t, el);
 (0, eval)(fs.readFileSync(`${pub}/desks/restore/desk.js`, 'utf8'));
 const r = OFFICE_DESK_TESTS.restore;
 let dialog = null;
-Object.assign(Office, { dialog: (x) => { dialog = x; return { close() {} }; }, dialogOpen: () => dialog, toast: () => {}, loadState: async () => {}, withGreeting: (d, x) => x });
+Object.assign(Office, { config: { host: 'NewBox' }, namesSome: (l) => l.join(', '), filterBar: () => ({ el: mk('div'), options() {}, done() {}, read: () => ({ pick: '', words: '' }) }), dialog: (x) => { dialog = x; return { close() {} }; }, dialogOpen: () => dialog, toast: () => {}, loadState: async () => {}, withGreeting: (d, x) => x });
 /** the lines of an element in reading order, a command marked with «$ », what is folded with «> » */
 const lines = (e, fold = '') => (e == null ? [] : typeof e === 'string' ? [fold + e]
   : [...(e.textContent !== '' && e.tag !== 'button' ? [fold + (e.tag === 'pre' ? '$ ' : e.tag === 'li' ? '- ' : '') + e.textContent] : e.tag === 'button' ? [`${fold}[${e.textContent}]`] : []),
@@ -69,6 +69,7 @@ for (const [name, st] of Object.entries(cases.states || {})) {
     x.dialog = lines(dialog && dialog.body);
   }
   if (st.plan) x.plan = { view: lines(r.previewView(st.plan)) };
+  if (st.partner_rows) x.partners = st.partners.map((p) => [r.tileLine('partner:' + p.id)[0], lines(r.partnerSection(p))]);
   x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
 }
 if (cases.sheets) {

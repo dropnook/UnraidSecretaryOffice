@@ -1689,7 +1689,8 @@ Office.sectionHead = function sectionHead(title, sub, ...right) {
  * How the backup protects something — the same label on every desk: offsite / usb (2.0.0: a copy on a USB disk target)
  * / local / none, what is really there (backupProtection()). `note` (the agent's backupProtectionNote(), none from an older agent) adds what the level alone
  * doesn't say: the partner offices that really received it («local + partner»), and why it is less than set — a second
- * label beside it («set: offsite — no copy yet», «not at Vault: skipped»); with a reason the level is never green.
+ * label beside it («set: offsite — no copy yet», «not at Vault: skipped»); with a reason the level is never green. 2.0.2:
+ * `lacks` - a partner has it, but without a folder in it (a ZFS dataset of its own doesn't travel with its share).
  * opts.partners false: the page shows the partners itself (Mr. Restori: what the partner keeps).
  */
 Office.backupChip = function backupChip(level, note, opts) {
@@ -1705,11 +1706,15 @@ Office.backupChip = function backupChip(level, note, opts) {
   c.title = [partners.length ? t('protect.partner_text', { names: partners.join(', ') }) : '', t('protect.' + level + '_text')].filter(Boolean).join(' ');
   if (!reasons.length) return c;
   const why = el('span', 'chip ' + (level === 'none' ? 'danger' : 'warn'), reasons[0]);
-  why.title = [...reasons, ...(Array.isArray(n.why) ? n.why : []).filter((w) => Office.has('protect.why_text.' + w)).map((w) => t('protect.why_text.' + w))].join(' · ');
+  why.title = [...reasons, ...(Array.isArray(n.why) ? n.why : []).filter((w) => Office.has('protect.why_text.' + w)).map((w) => t('protect.why_text.' + w)),
+    ...((!opts || opts.partners !== false) && (Array.isArray(n.lacks) ? n.lacks : []).length ? [t('protect.why_text.partner_lacks')] : [])].join(' · ');
   const pair = el('span', 'protect-pair');
   pair.append(c, why);
   return pair;
 };
+/** A list of names, five at most: «a, b, c, d, e … (+3)» */
+const namesSome = (list) => (Array.isArray(list) ? list : []).slice(0, 5).join(', ') + ((list || []).length > 5 ? ` … (+${list.length - 5})` : '');
+Office.namesSome = namesSome;
 /** The reasons of a backupChip's note in words: the level's (set vs. what the backups made), then the partners missed */
 function backupReasons(n, opts) {
   const set = n.set ? t('protect.' + n.set) : '';
@@ -1717,6 +1722,7 @@ function backupReasons(n, opts) {
   const out = (Array.isArray(n.why) ? n.why : []).map((w) => t('protect.why.' + w, { set, since }));
   if (!opts || opts.partners !== false) {
     (Array.isArray(n.missed) ? n.missed : []).forEach((m) => out.push(t('protect.why.partner_' + (['skipped', 'failed'].includes(m.why) ? m.why : 'never'), { name: m.name })));
+    (Array.isArray(n.lacks) ? n.lacks : []).forEach((l) => out.push(t('protect.why.partner_lacks', { name: l.name, list: namesSome(l.list) })));
   }
   return out;
 }

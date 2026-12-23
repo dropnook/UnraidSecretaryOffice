@@ -535,6 +535,19 @@ it away — never one on its way: the door receiving it, or never received yet a
 `clPartnerUnitUnderway()`; a first transfer that never finished for longer is listed). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its
 Team Lead agreed to, so the mutual watch offers it the units through its door until it is updated.
 
+**What a copy lacks** (2.0.2, RT1): a dataset inside a unit doesn't travel. The one source is what the engine sent: `partner.left_out` of
+the runs → `backupPartnerRun()` `left` → `backupTruth()` `partner[id][unit].left` (a later failed try changes nothing) → `lacks` beside
+`partners` in every protection note (`backupProtectionTruth()`, `Office.backupChip`: never green, on every desk), the run's row, the tiles,
+the count in all, Mr. Restori's unit row. Never guessed from names. The run that first goes without one is «with warnings» (engine
+2.99.10, `partner_left`, once per dataset and partner), later ones are ok with the folder named; the overview's callout
+(`partner_left`, `backupPartnerLeft()`) stays until «I know, thanks» (`notice|partner_left` in declined.json, a list of
+`<pair>|<share>/<folder>`), a new one speaks up again. In the setup by the draft (`unitLeft()`, from the plan's `children`): before, a
+share put onto its first partner said nothing until the next plan. Local snapshots, Kopia (mounted with the share) and the
+unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M11): `partners[].space` = the partner's own last word
+(`backupPartnerSpace()`), always with its time; the Team Lead asks anew within a minute after a run that sent
+(`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run, in a job of its own
+(`backup-kopia-cache` → RUN_DIR, marker `cache.open`: the array stop ends it and its `du`), never in the agent.
+
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more
 while the total rate rises by more than 15 %, up to 4 and what the partner's door says it takes (`ping` → `streams`; an
@@ -552,7 +565,12 @@ else `no_room`, nothing sent, the copy stays; in doubt it is sent). An interrupt
 (`pu_snap_gone`) is let go and the unit sent anew. The door looks before a byte is read (`written@<from>` 0, else
 `base_not_newest`) and never rolls back: a copy that holds anything beyond its most recent snapshot is `copy_changed`,
 its log names the one command that discards it — HARDENING.md. **Bringing it back:** Mr.
-Restori's tile *At <partner>* lists per unit the partner's snapshots; *Bring back…* pulls one through the door into a
+Restori's tile *At <partner>* lists per unit the partner's snapshots — and, 2.0.2, those of the door's **earlier copies**
+(`<unit>.old-<stamp>`, put aside by a whole send, e.g. the first after a loss here): the bare `list` names them (`aside`
+[{unit, stamp, time, bytes}], also to a ticket, for its units), `list` and `send-back` take `<unit>.old-<stamp>` as their unit
+(`PARTNER_OLD_UNIT_RE`; no other verb does). They are foreign data (`partnerOldList()`), kept in held.json as `old` (null: the door
+doesn't say; a pair's door is asked only from 1.75 on, by its last ping), a pull carries the stamp (`old` in the request, the step and
+the journal; only one the last look named), never a dataset's name; *Bring back…* pulls one through the door into a
 new dataset beside the original, mounted read-only for his restores; an interrupted pull continues; *Remove what was
 pulled…* destroys exactly that dataset. **When a server is gone**, a new one starts at the Team Lead with *Start from
 a partner's copy…*; the partner answers with a **ticket** — a door line for 7 days that only lists and sends back the
@@ -1362,6 +1380,26 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   here, so a copy whose dataset is gone can go home; **a Kopia restore's** `holds`/`lacks` (`rsKopiaHolds()`, F32, F16) from what lies there, never
   from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't; a share only its VMs or apps of which are there comes back in
   part (`unitsByShare()`, the same as step 7's `moveFacts()`); nothing once the settings in the place are this server's own.
+  **What a unit's copy holds** (2.0.2): one source, `rspUnitMark()` (restore-partner.php) → `copiesHold()` (desk.js), for steps 2, 3 and 7, the
+  share row's label and `rspUnitGaps()`. An app's or VM's unit is one dataset, as the engine sends it (`app_own_ds`, `partner_unit_dataset`):
+  `unit_holds` (its folders in the copy; null: not known, the page says so) and `unit_ds` beside each app and VM; `own_ds` and `ds_in` beside each
+  folder and old share, by the last run's `server/zfs-list.txt`: datasets of their own, in no copy around them. Never count an app's `folders` or
+  `shares` as carried by its unit. Kopia and a USB disk are asked per folder (`offsite`, `taken`, the disk's own list).
+  `unit_ds` is also the place of a fetched app or VM (`rspUnitFolder()`, «Now to its place…»); a share's copy of the run `ds_run` doesn't offer
+  a folder that was a dataset of its own then: only its empty place is in it.
+  **Sent, not looked at yet** (2.0.2, F10): his tick asks the partners when a run that sent something ended after the last look (also the very first
+  one, or one while the agent was away); until the answer `partners[].units[].sent` is the engine's record - never «nothing there yet».
+  **Only an earlier copy left** (2.0.2): a lost share is sent whole, the good copy goes aside, the new one doesn't get through. Then a unit has
+  no `snaps`, only `old`: it is there (`rspChips()` with `n` 0; the page: `partnerNewest()` falls back to `oldNewest()`), named as what it
+  is. Never ask `snaps.length` alone. A pull belongs to its moment (`pulledOf()`: snap and `old`), never to the unit. Swapping one in is
+  allowed: nothing in common with the partner's present copy, so the next run sends whole (`pu_send`) or, without room, nothing
+  (`pu_whole_room`). **What the ticket's partner answered beats the old settings** (`bySettings()`; `set.partners`, by name). **A look**
+  that gets no answer to any question ends there and leaves `held.json` as it was but for `reachable`, `why`, `tried`.
+  **What each state lacks** (2.0.2): a snapshot is named after its run, so `backupPartnerLeftRuns()` (history.jsonl, `left_out` per run) says it for
+  every state, an earlier copy's too (`rspUnitGaps()`, one function for the dialog and the row, `rspSnapLacks()`). `left_out` names only what went to
+  the partner in no way: an app's or VM's own dataset that travelled as its unit, or one set to off, is known from that run's `done` and its
+  list. No record of that run: what other runs knew, as «perhaps», or that it isn't known. `rsKnownDatasets()` joins it with the last run's list for every empty folder on its way back (after a loss the last run knows
+  nothing of what was lost). A restore with such a gap ends `warnings` (`RS_GAP_NOTES`).
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
