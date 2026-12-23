@@ -84884,9 +84884,10 @@ function testScenarioPoolFull(): void
         file_put_contents("$tmp/bin/$name", "#!/bin/bash\n$body\n");
         chmod("$tmp/bin/$name", 0755);
     };
-    foreach (['cat', 'sed', 'grep', 'awk', 'cut', 'tail', 'dirname', 'basename', 'date', 'mkdir', 'bash'] as $c) {
+    foreach (['cat', 'sed', 'grep', 'awk', 'cut', 'tail', 'dirname', 'basename', 'date', 'mkdir', 'bash', 'head', 'tr', 'ps', 'rm'] as $c) {
         symlink(trim((string) shell_exec("command -v $c")), "$tmp/bin/$c");
     }
+    $bin('sleep', 'exit 0');
     // how full the pools are: cache 71 % (ZFS, all of the pool - its root dataset alone shows nothing), fast exactly 70 %, big 83 % (df), away not mounted, sick without numbers
     foreach (['cache', 'fast', 'big', 'away', 'sick'] as $p) {
         touch("$tmp/cfg/$p.cfg");
@@ -84897,7 +84898,7 @@ function testScenarioPoolFull(): void
     $full = fn (string $max): array => run(['env', '-i', "PATH=$tmp/bin", "HOME=$tmp/home", "ASIDES=$mnt", '/bin/bash', OFFICE_DIR . '/tools/scenarios/pool-full.sh', $max, "$tmp/cfg", $mnt], 30);
     same('pool-full: the pools above the limit, the whole ZFS pool counted; one not mounted or without numbers isn\'t named', [[0, "big 83\ncache 71\n"], [0, '']], [array_slice($full('70'), 0, 2), array_slice($full('90'), 0, 2)]);
     // run.sh before it starts: ssh answers the address and how full the pools are, nothing else
-    $bin('ssh', 'printf "%s\n" "${*: -1}" >>"$ASIDES.ssh"; case "${*: -1}" in "ip -4"*) echo 192.168.7.111;; "bash -s 70") cat >"$ASIDES.sent"; cat "$ASIDES.full"; exit "${SSH_RC:-0}";; *) exit 1;; esac');
+    $bin('ssh', 'printf "%s\n" "${*: -1}" >>"$ASIDES.ssh"; case "${*: -1}" in "ip -4"*) echo 192.168.7.111;; "bash -s 70") cat >"$ASIDES.sent"; cat "$ASIDES.full"; exit "${SSH_RC:-0}";; "ps -eo"*) exit 0;; *) exit 1;; esac');
     $start = function (string $answer, string $rc = '0') use ($tmp, $mnt): array {
         file_put_contents("$mnt.full", $answer);
         file_put_contents("$mnt.ssh", '');
@@ -84906,8 +84907,11 @@ function testScenarioPoolFull(): void
     };
     same('run.sh: a pool above 70 % - not started, said which and how full, nothing else asked or made', [2, 'run: not started: on tower more than 70 % of a pool is used (big 83 %, cache 71 %) - make room first (what base.sh set aside: base.sh --prune --dry)', 2, false], $start("big 83\ncache 71\n"));
     same('run.sh: … no answer - not started either', [4, 'run: tower: could not ask how full its pools are', 2, false], $start('', '255'));
-    same('run.sh: … room enough - it goes on (here: to the copy of the tree, which the stand-in refuses), and what it asked with is pool-full.sh',
-        [[4, 'run: could not copy the tree to tower', 3, true], true], [$start(''), file_get_contents("$mnt.sent") === file_get_contents(OFFICE_DIR . '/tools/scenarios/pool-full.sh')]);
+    same('run.sh: … room enough - it goes on (the lock: three looks for another run there; then the copy of the tree, which the stand-in refuses), and what it asked with is pool-full.sh',
+        [[4, 'run: could not copy the tree to tower', 6, true], true], [$start(''), file_get_contents("$mnt.sent") === file_get_contents(OFFICE_DIR . '/tools/scenarios/pool-full.sh')]);
+    // one run per server at a time, code installed only under its scenario lock (2026-12-23): tower-lock.sh's own test, stand-ins only
+    [$e, $out] = run(['env', '-i', 'PATH=' . getenv('PATH'), "HOME=$tmp/home", "TMPDIR=$tmp", '/bin/bash', OFFICE_DIR . '/tools/scenarios/tower-lock.sh', '--self-test'], 60);
+    same('run.sh: a server someone else holds is left alone - nothing copied, nothing installed', [0, true], [$e, str_contains($out, 'tower-lock: all held')], $out);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 

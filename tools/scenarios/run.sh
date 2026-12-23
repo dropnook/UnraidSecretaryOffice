@@ -86,6 +86,15 @@ guard() {
     fi
 }
 guard
+# a pool above 70 % full: not started (from 80 % Ms. Moverelli's fill rule moves the base's young files too - four scenarios
+# red for the wrong reason, 2026-12-08; pool-full.sh)
+full=$(vm "bash -s 70" < "$here/pool-full.sh") || { say "$host: could not ask how full its pools are"; exit 4; }
+if [[ -n $full ]]; then
+    say "not started: on $host more than 70 % of a pool is used (${full//$'\n'/ %, } %) - make room first (what base.sh set aside: base.sh --prune --dry)"
+    exit 2
+fi
+
+# the server is this run's from here on: before the first file goes there (tower-lock.sh)
 [[ $wait =~ ^[0-9]+$ ]] || { echo "run: --wait takes seconds" >&2; exit 2; }
 . "$here/tower-lock.sh"
 lock=$(host_lock "$alias")
@@ -96,14 +105,6 @@ case $? in
     4) say "$host ($alias) not reachable"; exit 4 ;;
     *) say "$host is not free - nothing done there: $TOWER_WHY"; exit 5 ;;
 esac
-# a pool above 70 % full: not started (from 80 % Ms. Moverelli's fill rule moves the base's young files too - four scenarios
-# red for the wrong reason, 2026-12-08; pool-full.sh)
-full=$(vm "bash -s 70" < "$here/pool-full.sh") || { say "$host: could not ask how full its pools are"; exit 4; }
-if [[ -n $full ]]; then
-    say "not started: on $host more than 70 % of a pool is used (${full//$'\n'/ %, } %) - make room first (what base.sh set aside: base.sh --prune --dry)"
-    exit 2
-fi
-
 stamp=$(date +%Y%m%d-%H%M)
 OUT=$VMDIR/$stamp-$host${tag:+-$tag}
 local_dir=$HOME/Claude_USO/UnraidSecretaryOffice-briefs/scenarios/$(date +%Y-%m-%d)/$host${tag:+-$tag}
