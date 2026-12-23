@@ -275,43 +275,53 @@ function rspLookOne(array $src): array
     $fail = null;
     $ask = $src['units'];
     $earlier = null;
+    // no answer to a question (2.0.2, the review's M2: to any of them, the first one ends the asking): why, else null
+    $silent = fn (int $exit, string $err, mixed $j): ?string => match (true) {
+        $exit === 255 => preg_match('/Host key verification failed/i', $err) ? 'host_key' : (preg_match('/Permission denied/i', $err) ? 'denied' : 'unreachable'),
+        $exit === 124 => 'timeout',
+        $exit === 2   => 'no_key',
+        !is_array($j) => 'bad_answer',
+        ($j['ok'] ?? null) !== true && in_array($j['why'] ?? null, ['array_stopped', 'ticket_expired', 'no_ticket', 'no_pair', 'refused_asleep'], true) => $j['why'],
+        default       => null,
+    };
     $door = $src['kind'] === 'ticket' ? null : (partnerStateRead()['pairs'][$src['id']]['answer']['v'] ?? null);
     if ($src['kind'] === 'ticket' || (is_string($door) && version_compare($door, '1.75.0', '>='))) {
-        [$exit, $out] = rspSsh($src, 'list', [], 60);
+        [$exit, $out, $err] = rspSsh($src, 'list', [], 60);
         $j = partnerJsonLine($out);
+        // (an older door refuses the bare question in words of its own: then the units are asked as before)
+        $fail = in_array($exit, [255, 124, 2], true) || is_array($j) ? $silent($exit, $err, $j) : null;
+        $reachable = $fail === null;
         $earlier = is_array($j) && ($j['ok'] ?? null) === true ? partnerOldList($j['aside'] ?? null) : null;
     }
     if ($src['kind'] === 'ticket') {
         $listed = is_array($j) && ($j['ok'] ?? null) === true ? partnerUnitList($j['units'] ?? null) : null;
         $ask = $listed !== null ? array_slice(array_values(array_unique(array_merge($src['pair']['units'], $listed))), 0, PARTNER_UNITS_MAX) : $ask;
     }
-    foreach ($ask as $u) {
+    foreach ($reachable ? $ask : [] as $u) {
         [$exit, $out, $err] = rspSsh($src, 'list', [$u], 60);
         $j = partnerJsonLine($out);
-        if ($exit === 255 || $exit === 124 || $exit === 2 || !is_array($j)) {
+        $fail = $silent($exit, $err, $j);
+        if ($fail !== null) {
             $reachable = false;
-            $fail = $exit === 255 ? (preg_match('/Host key verification failed/i', $err) ? 'host_key' : (preg_match('/Permission denied/i', $err) ? 'denied' : 'unreachable'))
-                : ($exit === 124 ? 'timeout' : ($exit === 2 ? 'no_key' : 'bad_answer'));
             break;
         }
         if (($j['ok'] ?? null) !== true) {
-            $w = is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,32}$/D', $j['why']) ? $j['why'] : 'refused';
-            if (in_array($w, ['array_stopped', 'ticket_expired', 'no_ticket', 'no_pair', 'refused_asleep'], true)) {
-                $reachable = false;
-                $fail = $w;
-                break;
-            }
             $units[$u] = [];
-            $why[$u] = $w;
+            $why[$u] = is_string($j['why'] ?? null) && preg_match('/^[a-z_]{1,32}$/D', $j['why']) ? $j['why'] : 'refused';
             continue;
         }
         $units[$u] = rspSnapList($j['snaps'] ?? null);
     }
-    // the earlier copies' moments; one that can't be read (let go meanwhile) is left out, never a reason to call the partner silent
+    // the earlier copies' moments; one its door says no to (let go meanwhile) is left out; no answer: the look is none, what was known stays
     foreach ($reachable && $earlier !== null ? $earlier : [] as $i => $o) {
-        [$exit, $out] = rspSsh($src, 'list', [rspDoorUnit($o['unit'], $o['stamp'])], 60);
+        [$exit, $out, $err] = rspSsh($src, 'list', [rspDoorUnit($o['unit'], $o['stamp'])], 60);
         $j = partnerJsonLine($out);
-        $earlier[$i]['snaps'] = $exit === 0 && ($j['ok'] ?? null) === true ? rspSnapList($j['snaps'] ?? null) : [];
+        $fail = $silent($exit, $err, $j);
+        if ($fail !== null) {
+            $reachable = false;
+            break;
+        }
+        $earlier[$i]['snaps'] = ($j['ok'] ?? null) === true ? rspSnapList($j['snaps'] ?? null) : [];
     }
     $earlier = $earlier === null ? null : array_values(array_filter($earlier, fn ($o) => !empty($o['snaps'])));
     $held = $reachable
@@ -511,7 +521,8 @@ function rspLacks(string $unit, array $left): array
  * dataset, the app's own unit) — the newest moment each. A folder in a dataset of its own is no part of its share's
  * stream: the caller leaves its share out ('' in $shares), only the app's or VM's own unit counts (the truth review T06).
  *
- * 2.0.2: `old` {n, newest}, only when the partner keeps earlier copies of the unit: how many, their newest moment.
+ * 2.0.2: `old` {n, newest}, only when the partner keeps earlier copies of the unit: how many, their newest moment. With `n` 0 they are
+ * all that is there (the review's H2: lost here, the whole transfer after it not through): still «there», named as what it is.
  *
  * @return list<array{id:string, name:string, unit:string, newest:?int, n:int, old?:array{n:int, newest:?int}}>
  */
@@ -527,7 +538,7 @@ function rspChips(array $partners, array $shares, ?string $vm = null, ?string $a
     $out = [];
     foreach ($partners as $p) {
         foreach ($p['units'] as $u) {
-            if (in_array($u['unit'], $want, true) && $u['snaps']) {
+            if (in_array($u['unit'], $want, true) && ($u['snaps'] || !empty($u['old']))) {
                 $out[] = ['id' => $p['id'], 'name' => $p['name'], 'unit' => $u['unit'], 'newest' => $u['newest'], 'n' => count($u['snaps'])]
                     + (empty($u['old']) ? [] : ['old' => ['n' => count($u['old']), 'newest' => max(array_map(fn ($o) => (int) ($o['snaps'][0]['creation'] ?? 0), $u['old'])) ?: null]]);
             }
@@ -1142,20 +1153,20 @@ function rsPlanPartner(array $r, string $stamp): array
     }
     if (str_starts_with($unit, 'vm:')) {
         // the VM's XML, NVRAM and TPM state live in its package in the backup place
-        $places = (array) ($held['units']['place'] ?? []);
+        // every moment of the place there, its earlier copies' too (2.0.2: the place was lost along with the VM, or only that is left)
+        $places = array_map(fn ($s) => [$s, null], array_values((array) ($held['units']['place'] ?? [])));
+        foreach ((array) ($held['old'] ?? []) as $o) {
+            array_push($places, ...($o['unit'] === 'place' ? array_map(fn ($s) => [$s, $o['stamp']], array_values((array) ($o['snaps'] ?? []))) : []));
+        }
         if (in_array('place', $src['units'], true) && $places) {
-            $pick = null;
-            foreach ($places as $s) {
-                $pick = $s['name'] === $snap ? $s : $pick;
+            // of the very same run; else the last one before these disks, else the first one after - and then it is said (the review's L1)
+            $at = (int) ($moment['creation'] ?? 0);
+            $far = fn (array $x): array => [$x[0]['name'] !== $snap, (int) $x[0]['creation'] > $at, abs((int) $x[0]['creation'] - $at)];
+            usort($places, fn ($x, $y) => $far($x) <=> $far($y));
+            [$pick, $pickOld] = $places[0];
+            if ($pick['name'] !== $snap) {
+                $plan['notes'][] = ['key' => 'note.partner_place_other', 'warn' => true, 'params' => ['when' => $pick['creation'], 'disks' => $moment['creation']]];
             }
-            // … or the place's own earlier copy has that very moment (2.0.2: the place was lost along with the VM)
-            $pickOld = null;
-            foreach ($pick === null ? (array) ($held['old'] ?? []) : [] as $o) {
-                foreach ($o['unit'] === 'place' ? (array) ($o['snaps'] ?? []) : [] as $s) {
-                    [$pick, $pickOld] = $s['name'] === $snap ? [$s, $o['stamp']] : [$pick, $pickOld];
-                }
-            }
-            $pick ??= end($places);
             // that moment of the place pulled already and still mounted (a new server pulls it first): its packages are
             // at hand — never a second copy of it (the restore-ticket drill 2026-10-28 pulled the same 4 GB twice)
             $have = null;
@@ -3806,13 +3817,18 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     // the copy at the partner must go on from what is swapped in: only its newest moment (H1)
     $pair = ($j['target']['kind'] ?? 'pair') === 'pair' ? (string) ($j['target']['pair'] ?? '') : '';
     $snap = (string) ($pull['snap'] ?? '');
-    $newer = $pair !== '' ? rspNewerAtPartner($pair, $unit, $snap, is_int($pull['time'] ?? null) ? $pull['time'] : null) : null;
+    // 2.0.2: out of an earlier copy there is always a newer one, and nothing goes on from it either way: the partner's present copy
+    // was sent anew. After the swap the two have no snapshot in common - the engine sends the share whole (pu_send), the door puts
+    // its present copy aside, or, without room there, nothing is sent and the run says so (pu_whole_room). Nothing is lost: said.
+    $earlier = is_string($j['target']['old'] ?? null);
+    $newer = $pair !== '' && !$earlier ? rspNewerAtPartner($pair, $unit, $snap, is_int($pull['time'] ?? null) ? $pull['time'] : null) : null;
     if ($newer !== null) {
         $plan['blockers'][] = ['key' => 'restore_swap_not_newest', 'params' => ['name' => $partner, 'snap' => $snap, 'newest' => $newer, 'share' => $share]];
         return $plan;
     }
     if ($pair !== '') {
-        $plan['notes'][] = ['key' => 'note.swap_partner_goes_on', 'params' => ['name' => $partner, 'snap' => $snap]];
+        $plan['notes'][] = $earlier ? ['key' => 'note.swap_partner_whole', 'warn' => true, 'params' => ['name' => $partner, 'share' => $share]]
+            : ['key' => 'note.swap_partner_goes_on', 'params' => ['name' => $partner, 'snap' => $snap]];
     }
     // the share's dataset: its mountpoint where Unraid has it, taken from the pool (a rename moves it along)
     $mp = $fresh ? null : rspDsProp($do, 'mountpoint');

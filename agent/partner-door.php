@@ -899,6 +899,10 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
         return doorRefuse($callerId, 'busy', true);
     }
+    $mark = str_contains($unit, '.old-') ? partnerFetchMark($pair['id'], $unit) : null;       // «Let go…» keeps it until it is over there
+    if ($mark !== null) {
+        @touch($mark);
+    }
     doorSay(['ok' => true, 'size' => $size], true);
     doorLog($callerId, "send-back $unit $snap" . ($token !== null ? ' (resumed)' : ($from !== null ? " from $from" : ' (whole)')) . " <- $ds");
     $env = ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C', 'HOME' => '/root'];
@@ -964,6 +968,9 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
         doorLog($callerId, "send-back $unit $snap failed" . ($stopped ? ' (stopped)' : '') . ': ' . str_replace("\n", ' | ', $detail));
         doorSay(['ok' => false, 'why' => $stopped ? 'stopped' : 'send_failed', 'detail' => $detail], true);
         return 1;
+    }
+    if ($mark !== null) {
+        @unlink($mark);
     }
     doorLog($callerId, "send-back $unit $snap done in {$seconds} s");
     doorSay(['ok' => true, 'seconds' => $seconds], true);

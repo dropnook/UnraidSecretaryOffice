@@ -206,6 +206,39 @@ function testRestorePartnerOld(): void
     $sent = array_values(array_filter(array_map(fn ($c) => $c[0] === 'ssh' ? (string) end($c) : '', partnerTestCalls($A['bin'])), fn ($w) => str_starts_with($w, 'send-back')));
     same('restore old: the pull - the door sends exactly that copy, it landed beside, a moment for his restores of the share', [0, 'ok', ["send-back share:appdata.old-$old $good"], 'share:appdata', '/mnt/user/appdata'],
         [$run['code'] ?? null, $run['j']['result'] ?? null, $sent, $run['j']['pulled'][0]['unit'] ?? null, $run['j']['pulled'][0]['path'] ?? null], json_encode($run['j']['steps'] ?? $run));
+    // ---- to the end of the way: that copy becomes the share, though the partner has newer moments - and what the next backup then does is said
+    $jid = (string) ($run['j']['id'] ?? '');
+    $sreq = '["kind" => "partner_swap", "id" => "' . $jid . '", "stamp" => "' . gmdate('Ymd-His', time() - 1800) . '"]';
+    $swap = $as('$GLOBALS["rs"]["shares_ini"] = ["appdata" => ["useCache" => "only", "cachePool" => "tank"]]; return rsPlanPartnerSwap(' . $sreq . ', "' . gmdate('Ymd-His', time() - 1800) . '");');
+    same('restore old: swapped in as the share - not refused for the newer moments there; the next backup sends it whole: said, never «goes on from there»', [false, true, false, true],
+        [in_array('restore_swap_not_newest', array_column($swap['blockers'] ?? ['x'], 'key'), true), in_array('note.swap_partner_whole', array_column($swap['notes'] ?? [], 'key'), true),
+         in_array('note.swap_partner_goes_on', array_column($swap['notes'] ?? [], 'key'), true), in_array('swap_in', array_column($swap['steps'] ?? [], 'do'), true)], json_encode($swap));
+    // a line that drops while they are listed: one question more, then none; the last list stays, «as of»
+    $before = $as('return rspHeld("' . $id . '");');
+    foreach (['/\\.old-/' => 'the earlier copies are listed', '/^list$/' => 'the first question of all'] as $re => $say) {
+        file_put_contents("$A[bin]/silent", $re);
+        partnerTestCalls($A['bin']);
+        $as('rspLookJob([]); return true;');
+        $calls = $asked();
+        $h = $as('return rspHeld("' . $id . '");');
+        same("restore old: the line drops while $say - asked no further, what was known stays, not reachable", [1, false, 'unreachable', $before['looked'], $before['units'], $before['old']],
+            [count(preg_grep($re, $calls)) + ($re === '/^list$/' ? count($calls) - 1 : 0), $h['reachable'] ?? null, $h['why'] ?? null, $h['looked'] ?? null, $h['units'] ?? null, $h['old'] ?? null], json_encode($calls));
+    }
+    unlink("$A[bin]/silent");
+    // only the earlier copy is left (the whole transfer after the loss never got through): there, named as what it is, and the way to it
+    $as('$h = rspHeld("' . $id . '"); $h["units"] = ["place" => [], "share:appdata" => [], "vm:Debian_VM" => []]; partnerWritePrivate(rspHeldFile("' . $id . '"), ["v" => 1] + $h); return true;');
+    $chips = $as('return [rspChips(rspState(), ["appdata"]), rspChips(rspState(), [], "Debian_VM")];');
+    same('restore old: nothing but the earlier copy left - the rows of the share and the VM still name the partner', [[0, null, 1791100000], [0, null, 1791100002]],
+        array_map(fn ($c) => [$c[0]['n'] ?? null, $c[0]['newest'] ?? null, $c[0]['old']['newest'] ?? null], $chips ?? []));
+    $vm = $as('return rsPlan(' . $req('vm:Debian_VM', $good, ', "old" => "' . $old . '"') . ');');
+    same('restore old: … a VM with the place there only as an earlier copy - its package comes along, never «no package there»', [['place', $good, $old], false],
+        [array_values(array_map(fn ($x) => [$x['unit'], $x['snap'], $x['old'] ?? null], array_filter($vm['steps'] ?? [], fn ($x) => $x['do'] === 'pull')))[1] ?? null, in_array('note.partner_no_package', array_column($vm['notes'] ?? [], 'key'), true)]);
+    // the place has no moment of these disks' run any more: the last one before them, and said - never silently the newest
+    $as('$h = rspHeld("' . $id . '"); $s = fn ($n, $c) => ["name" => $n, "used" => 1, "referenced" => 1, "creation" => $c]; $h["old"] = array_values(array_filter($h["old"], fn ($o) => $o["unit"] !== "place"));'
+        . '$h["units"]["place"] = [$s("uso-backup-20261001-0200", 1790800000), $s("uso-backup-20261003-0200", 1791000000), $s("uso-backup-20261007-0200", 1791336002)]; partnerWritePrivate(rspHeldFile("' . $id . '"), ["v" => 1] + $h); return true;');
+    $vm = $as('return rsPlan(' . $req('vm:Debian_VM', $good, ', "old" => "' . $old . '"') . ');');
+    same('restore old: … the place without a moment of that run - the last one before it, said', ['uso-backup-20261003-0200', ['when' => 1791000000, 'disks' => 1791100002]],
+        [array_values(array_filter($vm['steps'] ?? [], fn ($x) => $x['do'] === 'pull' && $x['unit'] === 'place'))[0]['snap'] ?? null, array_column($vm['notes'] ?? [], 'params', 'key')['note.partner_place_other'] ?? null]);
     $zb = json_decode((string) file_get_contents("$B[bin]/zfs.json"), true);
     check('restore old: nothing of it changed at the partner', isset($zb['snaps']["$pd/share-appdata.old-$old@$good"], $zb['ds']["$pd/share-appdata"]));
     hardeningRm($tmp);
@@ -258,6 +291,8 @@ out.full = b.partnerShort(p(last({ sent: 0, failed: [{ unit: 'share:a', why: 're
 out.space = [b.partnerSpace(p(null, full)), b.partnerSpace(p(null, { used: 39, quota: null, aside: null, time: 7 })), b.partnerSpace(p(null, null)), b.partnerSpace({ name: 'old agent' })];
 Office.strings = { 'backup.warn_code.partner_quota': '{partner}' };
 out.quota = b.warnLines({ finished: 9, warning_items: [{ code: 'partner_quota', params: { partner: 'Tower', used: '39', quota: '40' } }, { code: 'partner_quota', params: { partner: 'Tower' } }] });
+out.less = [{ level: 'local', partners: ['Tower'], why: [], missed: [], lacks: [{ name: 'Tower', list: ['Fotos'] }] }, { level: 'local', why: ['x'] }, { level: 'local', missed: [{}] }, { off: true, why: ['x'] }].map((x) => b.lessThanSet && b.lessThanSet(x));
+out.pool = b.partnerShort(p(last({ sent: 0, failed: [{ unit: 'share:a', why: 'no_space' }] }), { ...full, free: 2 }));
 out.sum = b.protSum([{ level: 'local', partners: ['Tower'], lacks: [{ name: 'Tower', list: ['Fotos'] }] }, { level: 'local', partners: ['Tower'] }]);
 (0, eval)(fs.readFileSync(process.argv[4], 'utf8'));
 const r = OFFICE_DESK_TESTS.restore;
@@ -265,7 +300,7 @@ const texts = (n) => (typeof n === 'string' ? [n] : [n.textContent, ...n.childre
 const snap = (name, creation) => ({ name, creation, referenced: 5, used: 0 });
 const box = r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [snap('uso-backup-2', 2)], old: [{ stamp: '20261223-0331', time: 9, bytes: 700, snaps: [snap('uso-backup-1', 1)] }] });
 out.moments = texts(box).map((t) => t.trim()).filter((t) => /^(D\d|uso-|pt\.(newest|old_newest|old_head|old_size|unit_empty)|pt\.bring)/.test(t));
-out.none = texts(r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [], old: [{ stamp: '20261223-0331', time: null, bytes: null, snaps: [snap('uso-backup-1', 1)] }] })).filter((t) => /^(pt\.(unit_empty|old_head)|uso-)/.test(t));
+out.none = texts(r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [], old: [{ stamp: '20261223-0331', time: null, bytes: null, snaps: [snap('uso-backup-1', 1)] }] })).filter((t) => /^(pt\.(unit_empty|only_old|old_head)|uso-)/.test(t));
 console.log(JSON.stringify(out));
 JS);
     $raw = (string) shell_exec(implode(' ', array_map('escapeshellarg', [$node, "$tmp/t.js", OFFICE_WEB . '/desks/backup/desk.js', OFFICE_DIR . '/tests/ui/states/post/backup.setup_get.json', OFFICE_WEB . '/desks/restore/desk.js'])) . ' 2>&1');
@@ -281,11 +316,13 @@ JS);
         ['partner.space {"name":"Tower","used":"39 B","quota":"40 B","when":"D7"} partner.space_aside {"size":"3 B"}', 'partner.space_open {"name":"Tower","used":"39 B","when":"D7"}', '', ''], $r['space'] ?? null);
     same('partner full: the run\'s warning with the numbers of that run; an older engine\'s without', 2, count($r['quota'] ?? []));
     check('partner full: … as it says', str_contains($r['quota'][0] ?? '', 'partner.quota_then {"used":"39 B","quota":"40 B","when":"D9"}') && !str_contains($r['quota'][1] ?? 'partner.quota_then', 'partner.quota_then'), json_encode($r['quota'] ?? null));
+    same('protection in all: a gap no partner ever takes is not «less than set» - a reason, a partner that missed it are; off is off', [false, true, true, false], $r['less'] ?? null);
+    same('partner full: its pool is - what is free there, not the quota\'s numbers', 'partner.tile_none {"name":"Tower","when":"R5"} · partner.short_failed {"n":1} · partner.why_short.no_space (partner.short_free {"size":"2 B"}, D7)', $r['pool'] ?? null);
     check('protection in all: a copy that isn\'t whole is said beside the count', str_contains($r['sum'] ?? '', 'protection_sum_lacks {"n":1}'), $r['sum'] ?? '');
     same('restore old: the unit\'s moments, then the earlier copy with when and how big, its own moments, each with its button',
         ['D2', 'pt.newest', 'uso-backup-2', 'pt.bring', 'pt.old_head {"when":"D9"}', 'pt.old_size {"size":"700 B"}', 'D1', 'pt.old_newest', 'uso-backup-1', 'pt.bring'],
         array_map('trim', $r['moments'] ?? []));
-    same('restore old: nothing whole there yet, only the earlier copy - both said; no time known: the stamp', ['pt.unit_empty', 'pt.old_head {"when":"20261223-0331"}', 'uso-backup-1'], $r['none'] ?? null);
+    same('restore old: nothing whole there yet, only the earlier copy - both said, never «nothing there»; no time known: the stamp', ['pt.only_old {"when":"D1"}', 'pt.old_head {"when":"20261223-0331"}', 'uso-backup-1'], $r['none'] ?? null);
     hardeningRm($tmp);
 }
 
@@ -596,6 +633,151 @@ function testPartnerSentUnseen(): void
         $sent = str_replace('{when}', 'D200', $w['pt.sent'] ?? '?');
         same("partner sent ($lang): «At the partner» - its row and the tile say it too", [[true, false], [false, true], [$w['tile.partner_none'], str_replace('{n}', '1', $w['tile.partner_line']['one'])]],
             [[str_contains($rows('none'), $w['pt.none']), str_contains($rows('none'), $sent)], [str_contains($rows('sent'), $w['pt.none']), str_contains($rows('sent'), $sent)], [$r['states']['none']['partners'][0][0], $r['states']['sent']['partners'][0][0]]]);
+    }
+    hardeningRm($tmp);
+}
+
+/** What a partner says is checked where it is read: a number is 1 to 15 digits, anything else counts as not said */
+function testPartnerNumbersChecked(): void
+{
+    $tmp = hardeningTmp('partner-numbers');
+    $values = ['42' => '42', '0' => '0', '"17"' => '17', '"007"' => '7', '999999999999999' => '999999999999999', '-5' => '', '1.5' => '', '1e30' => '', '"123456789012345678901234567890"' => '', '"WARNINGS[$(touch hit)]"' => '',
+        '"nosuchname"' => '', '"12\\n34"' => '', '" 5"' => '', '""' => '', 'null' => '', 'true' => '', '[1]' => '', '{"a":1}' => ''];
+    $sh = "set -u; cd " . escapeshellarg($tmp) . '; UB_DATA=' . escapeshellarg("$tmp/d") . '; source ' . escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh') . " >/dev/null 2>&1\n";
+    $run = function (string $body) use ($tmp, $sh): array {
+        file_put_contents("$tmp/t.sh", $sh . $body . "\necho end\n");
+        return explode("\n", trim((string) shell_exec('bash ' . escapeshellarg("$tmp/t.sh") . ' 2>&1')));
+    };
+    $body = '';
+    foreach (array_keys($values) as $v) {
+        $body .= 'echo "<$(partner_num ' . escapeshellarg('{"q":{"n":' . $v . '}}') . " '.q.n?')>\"\n";
+    }
+    same('partner numbers: 1 to 15 digits come through, without leading zeros - no text, no sign, no fraction, nothing longer, no second line', [...array_map(fn ($v) => "<$v>", array_values($values)), 'end'], $run($body));
+    same('partner numbers: … no answer at all, a path that isn\'t there', ['<>', '<>', 'end'], $run('echo "<$(partner_num "" .x)>"; echo "<$(partner_num \'{"a":1}\' .b.c?)>"'));
+    // the look when a partner is full: judged by this answer alone, also when an earlier one of the run was fine
+    $engine = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
+    $fn = '';
+    foreach (['partner_room_note', 'partner_full_look'] as $n) {
+        $fn .= preg_match("/^$n\\(\\) \\{\n.*?^\\}\n/ms", $engine, $m) ? $m[0] : '';
+    }
+    $ask = function (string $quota) use ($run, $fn): string {
+        return implode('/', $run($fn . 'declare -A PARTNER_ROOM=([a]="5|10") PARTNER_ASIDE=(); PF_WHY=""; WARNINGS=3; partner_ask() { PA_JSON=' . escapeshellarg('{"ok":true,"quota":' . $quota . '}') . '; return 0; }'
+            . "\npartner_full_look a 'cannot receive: out of space'; echo \"\$?|\$PF_WHY|\${PARTNER_ROOM[a]}|\${PARTNER_ASIDE[a]:-}\""));
+    };
+    same('partner numbers: a full partner - its quota by sane numbers; with any of them out of shape nothing is reckoned and the earlier ones stay', ['0|refused_quota|99|100|7/end', '0|no_space|5|100|/end', ...array_fill(0, 5, '0|no_space|5|10|/end')],
+        [$ask('{"used_bytes":99,"bytes":100,"aside_bytes":7}'), $ask('{"used_bytes":5,"bytes":100}'), $ask('{"used_bytes":"WARNINGS[$(touch hit)]","bytes":100}'), $ask('{"used_bytes":99,"bytes":"nosuchname","aside_bytes":-1}'),
+         $ask('{"used_bytes":"123456789012345678901234567890","bytes":100}'), $ask('{"used_bytes":"99\\n1","bytes":100}'), $ask('{"used_bytes":99,"bytes":0}')]);
+    check('partner numbers: nothing of it was more than text', !file_exists("$tmp/hit"));
+    // every number out of a door's answer goes through that one reader
+    $loose = array_filter(explode("\n", $engine), fn ($l) => preg_match('/jq -r .*(bytes|referenced|guid_n|size)\b.*<<<"\$(PA_JSON|d1|d2)"/', $l) && !str_contains($l, 'partner_num'));
+    same('partner numbers: the engine reads none past it', [], array_values($loose));
+    hardeningRm($tmp);
+}
+
+/** Mr. Restori's pages where only an earlier copy is left, where the partner's answer beats the old settings, and which moment was fetched */
+function testPartnerOnlyOldPage(): void
+{
+    $tmp = hardeningTmp('partner-only-old');
+    $f = fn (string $p): array => ['share' => explode('/', $p)[0], 'path' => "/mnt/user/$p", 'whole' => !str_contains($p, '/'), 'places' => [], 'containers' => [], 'offsite' => [], 'taken' => false, 'protection' => null, 'protection_note' => null, 'snaps' => 0, 'exists' => false, 'asleep' => false];
+    $snap = fn (string $n, int $c): array => ['name' => $n, 'creation' => $c, 'referenced' => 9, 'used' => 0];
+    $old = fn (int $c): array => [['stamp' => '20261222-0331', 'time' => 60, 'bytes' => 9, 'snaps' => [$snap('uso-backup-20261221-0331', $c)]]];
+    $unit = fn (string $n, array $snaps, array $old = []): array => ['unit' => $n, 'known' => true, 'why' => null, 'newest' => $snaps[0]['creation'] ?? null, 'snaps' => $snaps] + ($old ? ['old' => $old] : []);
+    $chip = fn (string $u, int $n, ?array $old): array => ['id' => 't1', 'name' => 'Vault', 'unit' => $u, 'newest' => $n ? 50 : null, 'n' => $n] + ($old ? ['old' => $old] : []);
+    $app = ['id' => 'web', 'name' => 'web', 'path' => '/b/apps/web', 'folders' => [$f('media/web')], 'shares' => [], 'unit_holds' => null, 'at_partner' => [$chip('share:media', 0, ['n' => 1, 'newest' => 40])], 'templates' => [], 'compose' => null, 'dumps' => [], 'sqlite' => [], 'nextcloud' => [],
+        'own_backups' => [], 'containers' => [], 'present' => false, 'needs' => [], 'stale' => false, 'immich' => false, 'db_only' => false, 'kopia' => [], 'time' => 5, 'result' => 'ok', 'type' => 'template'];
+    $vm = ['id' => 'Win', 'name' => 'Win', 'path' => '/b/vms/Win', 'folders' => [$f('domains/Win')], 'unit_holds' => ['/mnt/user/domains/Win'], 'unit_ds' => '/mnt/user/domains/Win', 'at_partner' => [], 'disks' => [], 'disks_else' => false, 'kopia' => [], 'needs' => [], 'state' => 'missing', 'time' => 5,
+        'xml' => 'x.xml', 'uuid' => 'u', 'nvram' => [], 'tpm' => false, 'snapshotdb' => false, 'autostart' => false, 'hostdev' => 0, 'stale' => false];
+    $ticket = fn (array $units): array => ['id' => 't1', 'name' => 'Vault', 'kind' => 'ticket', 'of' => 'OldBox', 'expires' => 99, 'looked' => 55, 'tried' => 55, 'reachable' => true, 'why' => null, 'looking' => false, 'pools' => [], 'old_known' => true, 'old_bytes' => null, 'units' => $units];
+    $set = fn (array $shares, array $more = []): array => ['set' => $more + ['host' => 'OldBox', 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'vm_partners' => (object) [], 'partners' => ['Vault'], 'targets' => [], 'shares' => $shares]];
+    $media = ['name' => 'media', 'mode' => 'snapshot', 'partner' => true, 'partners' => ['Vault']];
+    $state = fn (array $units, array $server, array $more = []): array => newServerState($more + ['partner_rows' => true, 'apps' => [$app], 'vms' => [], 'partners' => [$ticket($units)], 'run_time' => 5, 'offsite' => array_replace(newServerState()['offsite'], ['from' => 'packages']), 'server' => $server]);
+    // the share is there only as an earlier copy
+    $left = $state([$unit('place', [$snap('uso-backup-20261223-0331', 50)]), $unit('share:media', [], $old(40))], $set([$media]));
+    // a server of its own, the pair has only earlier copies - the backup place's too
+    $here = json_decode((string) file_get_contents(__DIR__ . '/ui/states/restore.json'), true);
+    $here = ['partner_rows' => true, 'engine' => ['kopia' => false] + $here['engine'], 'kopia' => ['enabled' => false] + $here['kopia'], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'plugged' => [], 'looked' => 1, 'kopia' => null],
+        'offsite' => array_replace($here['offsite'] ?? newServerState()['offsite'], ['from' => 'settings', 'enabled' => false, 'place' => ['share' => 'UnraidSecretaryOffice', 'dir' => 'backup', 'how' => 'off', 'last' => null, 'split' => false, 'parts' => []]]),
+        'partners' => [['kind' => 'pair', 'of' => null] + $ticket([$unit('place', [], $old(40))])]] + $here;
+    // set to go to the partner, which answered to have nothing of it; the same with a second partner in the old settings that isn't asked here
+    $nothing = [$unit('place', [$snap('uso-backup-20261223-0331', 50)]), $unit('share:media', []), $unit('vm:Win', [])];
+    $said = $state($nothing, $set([$media, ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false, 'partners' => []]], ['vm_partner' => ['Win'], 'vm_partners' => ['Win' => ['Vault']]]), ['vms' => [$vm]]);
+    $two = $state($nothing, $set([['partners' => ['Vault', 'Attic']] + $media, ['name' => 'domains', 'mode' => 'snapshot', 'partner' => false, 'partners' => []]], ['partners' => ['Vault', 'Attic'], 'vm_partner' => ['Win'], 'vm_partners' => ['Win' => ['Attic']]]), ['vms' => [$vm]]);
+    // fetched: the earlier copy only, while the newest is there to fetch; and the newest
+    $row = fn (string $id, string $snap, ?string $from): array => ['id' => $id, 'kind' => 'partner', 'what' => 'media', 'result' => 'ok', 'finished' => 70, 'started' => 69, 'created' => 69, 'putback' => null, 'after' => [], 'target' => ['pair' => 't1', 'unit' => 'share:media', 'partner' => 'Vault', 'snap' => $snap, 'path' => '/mnt/user/media',
+        'dataset' => 'cache/media.restored-20261223-070000'] + ($from ? ['old' => $from] : [])];
+    $both = [$unit('place', [$snap('uso-backup-20261223-0331', 50)]), $unit('share:media', [$snap('uso-backup-20261223-0331', 50)], $old(40))];
+    $share = ['name' => 'media', 'path' => '/mnt/user/media', 'exists' => true, 'snaps' => 0, 'pulled' => 0, 'at_partner' => [$chip('share:media', 1, ['n' => 1, 'newest' => 40])], 'old' => null, 'usb' => null, 'kopia' => null, 'folders_of' => [], 'vms' => [], 'whole_of' => [], 'protection' => null, 'protection_note' => null];
+    $rowApp = ['at_partner' => [$chip('share:media', 1, ['n' => 1, 'newest' => 40])]] + $app;
+    $pulled = fn (array $rows): array => $state($both, $set([$media]), ['apps' => [$rowApp], 'shares_back' => [$share], 'restores' => $rows]);
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['states' => ['left' => $left, 'here' => $here, 'said' => $said, 'two' => $two, 'old' => $pulled([$row('J1', 'uso-backup-20261221-0331', '20261222-0331')]), 'new' => $pulled([$row('J2', 'uso-backup-20261223-0331', null)])]], $lang);
+        if ($r === null) {
+            return;
+        }
+        same("partner only old ($lang): every word is there", [], $r['missing']);
+        if ($lang !== 'en') {
+            continue;
+        }
+        $s = $r['states'];
+        $text = fn (string $c): string => implode("\n", $s[$c]['move']);
+        same('partner only old: «Onto a new server» - the share isn\'t lost, never «not there», the earlier copy named with its date and fetched from its row', [[], false, 2, true],
+            [$s['left']['facts']['lostShares'], str_contains($text('left'), 'not at Vault') || str_contains($text('left'), 'no copy outside') || str_contains($text('left'), 'There is no copy'),
+             count(preg_grep('/^- .*media: at Vault, from D40$/', $s['left']['move'])), (bool) preg_match('/media\nonly an earlier copy, from D40\n\[Pull/', $text('left'))], $text('left'));
+        same('partner only old: … its app\'s row says it and fetches that copy; the tile counts it as what it is', [true, true, '1 unit of OldBox'],
+            [str_contains(implode("\n", $s['left']['apps']['web']), 'Vault has only an earlier copy of'), (bool) preg_grep('/^\[.*Vault/', $s['left']['apps']['web']), $s['left']['partners'][0][0]], implode("\n", $s['left']['apps']['web']));
+        same('partner only old: here, the backup place only as an earlier copy - the partner\'s way, never «I know of no copy»; the tile', [false, true, 'only 1 earlier copy'],
+            [str_contains($text('here'), 'I know of no copy'), (bool) preg_grep('/^- .*: at Vault, from D40$/', $s['here']['move']), $s['here']['partners'][0][0]], $text('here'));
+        same('partner answered: it has nothing of what the old settings sent there - lost, though set; with another partner in the settings that wasn\'t asked: as set there', [[['media', 'domains'], ['Win']], [['domains'], []]],
+            [[$s['said']['facts']['lostShares'], $s['said']['facts']['lostVms']], [array_values(array_diff($s['two']['facts']['lostShares'], ['media'])) ?: ['domains'], $s['two']['facts']['lostVms']]], $text('said'));
+        check('partner answered: … never «every share and VM has a copy outside», nor «to a partner»', !str_contains($text('said'), 'Every share and VM') && !str_contains($text('said'), 'media: last copied'), $text('said'));
+        $a = fn (string $c): string => implode("\n", $s[$c]['apps']['web']);
+        same('partner fetched: the earlier copy - the row says which moment, and the newest is still offered; the newest - not offered again', [true, true, true, false],
+            [str_contains($a('old'), 'from D40, out of an earlier copy'), str_contains($a('old'), '[Restore from Vault…]') || (bool) preg_match('/\[[^\]]*from Vault[^\]]*\]/', $a('old')), str_contains($a('new'), 'from D50'), (bool) preg_match('/\[[^\]]*from Vault[^\]]*\]/', $a('new'))], $a('old'));
+        check('partner fetched: the share\'s row says it at «Swap it in…»', str_contains(implode("\n", $s['old']['shares']['media']), 'from D40, out of an earlier copy'), implode("\n", $s['old']['shares']['media']));
+    }
+    hardeningRm($tmp);
+}
+
+/** Smaller ones of the two reviews: names put aside in an older engine's runs, «I know, thanks» kept, Kopia's cache measured in a job, the old settings' partners by name */
+function testPartnerReviewSmall(): void
+{
+    same('partner lacks: what was put aside or brought back beside, out of a run of an older engine - nobody\'s gap', [null, null, null, 'appdata/web'],
+        [backupLeftPath('share:appdata', 'cache/appdata/web.aside-20261201-101010', 'web.aside-20261201-101010'), backupLeftPath('app:web', 'cache/appdata/web/x.putback-20261201-101010', 'x.putback-20261201-101010'),
+         backupLeftPath('share:appdata', 'cache/appdata/web.restored-20261201-101010/db', 'web.restored-20261201-101010/db'), backupLeftPath('share:appdata', 'cache/appdata/web', 'web')]);
+    $tmp = hardeningTmp('partner-small');
+    $keep = array_intersect_key($GLOBALS, array_flip(['backupDeclineDir', 'backupKopiaCacheLaunch', 'backupKopiaCacheAsked']));
+    $GLOBALS['backupDeclineDir'] = $tmp;
+    backupDeclineWrite(['notice|partner_left' => ['value' => ['a1b2c3d4|docs/Fotos'], 'time' => 5], 'share|x|mode' => ['value' => 'off', 'time' => 5]]);
+    backupDeclineKeepPlace();
+    same('partner lacks: «I know, thanks» stays when Mr. Backupsy is let go, as the backup place\'s does; the other proposals go', ['notice|partner_left'], array_keys(backupDeclined()));
+    // the cache: never measured by the agent itself
+    $asked = [];
+    @unlink(backupKopiaCacheFile());
+    unset($GLOBALS['backupKopiaCacheAsked']);
+    $GLOBALS['backupKopiaCacheLaunch'] = function (string $job, array $args) use (&$asked): void { $asked[] = [$job, end($args)]; };
+    $dir = '/mnt/user/appdata/kopia/cache';
+    same('kopia cache: not measured yet - unknown, a job asked for it, once', [null, null, [['backup-kopia-cache', $dir]]], [backupKopiaCacheSize($dir), backupKopiaCacheSize($dir), $asked]);
+    writeAtomic(backupKopiaCacheFile(), jsonEncode(['path' => $dir, 'bytes' => 7, 'time' => time() + 5]), 0600, 0, 0);
+    same('kopia cache: … measured: its size; another folder\'s says nothing', [7, null], [backupKopiaCacheSize($dir), backupKopiaCacheSize("$dir-2")]);
+    same('kopia cache: the job takes only a folder in a share', [1, 1, 1], [backupKopiaCacheJob(['/etc']), backupKopiaCacheJob(['/mnt/user/x/../../etc']), backupKopiaCacheJob([])]);
+    @unlink(backupKopiaCacheFile());
+    foreach (['backupDeclineDir', 'backupKopiaCacheLaunch', 'backupKopiaCacheAsked'] as $k) {
+        unset($GLOBALS[$k]);
+    }
+    foreach ($keep as $k => $v) {
+        $GLOBALS[$k] = $v;
+    }
+    // the twins of the order among labels
+    check('order of labels: a copy that isn\'t whole counts as a reason on Mr. Restori\'s and Ms. Dustdevil\'s pages too', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js'), "(n.missed || []).length || (n.lacks || []).length) ? 0 : 1)")
+        && str_contains((string) file_get_contents(OFFICE_WEB . '/desks/cleanup/desk.js'), '(n.missed || []).length || (n.lacks || []).length ? 0 :'));
+    @mkdir("$tmp/server", 0700);
+    file_put_contents("$tmp/server/settings.ini", "[partner \"a1b2c3d4\"]\nname = Vault\n[partner \"a1b2c3d5\"]\nname = Attic\n[share \"media\"]\nmode = snapshot\npartner = a1b2c3d4\npartner = a1b2c3d5\n[share \"docs\"]\nmode = snapshot\n[vm \"Win\"]\npartner = a1b2c3d5\n");
+    $s = json_decode((string) json_encode(rsPackageSettings("$tmp/server")), true);
+    same('the gone server\'s settings: to which partners, by their names', [['docs' => [], 'media' => ['Vault', 'Attic']], ['Win' => ['Attic']], ['Vault', 'Attic']], [array_column($s['shares'], 'partners', 'name'), $s['vm_partners'], $s['partners']]);
+    // the texts: the quota first, and no word to remove a copy that may be the only good one
+    foreach (['de' => ['Erhöhe zuerst das Kontingent', 'erst, wenn die neuere'], 'en' => ['Raise the quota at the partner first', 'only once the newer one is complete']] as $l => $want) {
+        $t = langFile(OFFICE_WEB . "/desks/backup/lang/$l.json")['warn_code.partner_quota_aside'];
+        same("a full partner ($l): the quota first; the earlier copies only when the newer one is complete", [true, true], [strpos($t, $want[0]) !== false && strpos($t, $want[0]) < strpos($t, $want[1]), str_contains($t, $want[1])]);
     }
     hardeningRm($tmp);
 }

@@ -7095,6 +7095,15 @@ partner_ask() {
     return "$rc"
 }
 
+# partner_num <the door's JSON line> <jq path>  -> the number there, or nothing (2.99.10): the partner's numbers are checked when
+# read, here and nowhere else - 1 to 15 digits (a petabyte), without leading zeros; anything else counts as not said
+partner_num() {
+    local v
+    v="$(jq -r "($2)"' | if type == "number" or type == "string" then tostring else empty end' <<<"$1" 2>/dev/null)"
+    [[ "$v" =~ ^[0-9]{1,15}$ ]] && printf '%s' "$(( 10#$v ))"
+    return 0
+}
+
 # partner_why_ok <code>  -> the code when it looks like one of the door's (lower case, _), else "refused"
 partner_why_ok() { if [[ "$1" =~ ^[a-z_]{1,40}$ ]]; then printf '%s' "$1"; else printf 'refused'; fi; }
 

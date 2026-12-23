@@ -1438,7 +1438,7 @@ function rsKopia(array $engine, array $settings): array
  * went to each of them, whatever «main» was set to: which folder that is, rsOffsiteMark() says (`taken`).
  *
  * @param list<array> $packages the place's VM packages (rsVmPackage()): an offsite source counts only for a VM whose disks are all in it
- * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool}>, vm_partner: list<string>, vm_kopia: list<string>, targets: list<array{id: string, name: string, level: string, mode: string}>}|null
+ * @return array{host: ?string, place: ?string, kopia: bool, shares: list<array{name: string, mode: string, partner: bool, partners: list<string>}>, vm_partner: list<string>, vm_partners: object, partners: list<string>, vm_kopia: list<string>, targets: list<array{id: string, name: string, level: string, mode: string}>}|null
  */
 function rsPackageSettings(string $dir, array $packages = []): ?array
 {
@@ -1455,6 +1455,10 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
             $names[substr((string) $key, 6)] = true;
         }
     }
+    // 2.0.2: to which partners, by their names there: one that answers here (a restore ticket's) knows better than these settings
+    $called = array_column(backupPartnersFromSettings($set), 'name', 'id');
+    $to = fn (string $key): array => array_values(array_intersect_key($called, array_flip(array_filter((array) ($set[$key]['partner'] ?? []), 'is_string'))));
+    $vmTo = [];
     $shares = [];
     foreach (array_keys($names) as $n) {
         $n = (string) $n;
@@ -1463,7 +1467,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
         $mode = (string) backupSetting($set, "share|$n", 'mode', 'off');
         $shares[] = ['name' => $n, 'mode' => in_array($mode, ['off', 'snapshot', 'kopia'], true) ? $mode : 'off',
-                     'partner' => trim((string) backupSetting($set, "share|$n", 'partner', '')) !== ''];
+                     'partner' => trim((string) backupSetting($set, "share|$n", 'partner', '')) !== '', 'partners' => $to("share|$n")];
     }
     usort($shares, fn ($a, $b) => strnatcasecmp($a['name'], $b['name']));
     $kopia = in_array(strtolower((string) backupSetting($set, 'kopia', 'enabled', 'no')), ['yes', 'ja', '1', 'true'], true);
@@ -1475,6 +1479,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
         if (trim((string) backupSetting($set, $key, 'partner', '')) !== '') {
             $vms[] = substr($key, 3);
+            $vmTo[substr($key, 3)] = $to($key);
         }
         // a Kopia source of its own (.vms/<vm>): its folders are offsite also when their share is only local - not a folder in
         // a share without snapshots, with mode = off only its package goes there, and not with a disk elsewhere or left out by a rule
@@ -1496,7 +1501,7 @@ function rsPackageSettings(string $dir, array $packages = []): ?array
         }
     }
     return ['host' => is_string($host) && preg_match(RS_NAME_PATTERN, $host) ? $host : null, 'place' => preg_match(RS_SHARE_NAME, $place) ? $place : null,
-            'kopia' => $kopia, 'shares' => $shares, 'vm_partner' => $vms, 'vm_kopia' => $vmKopia, 'targets' => $targets];
+            'kopia' => $kopia, 'shares' => $shares, 'vm_partner' => $vms, 'vm_partners' => (object) $vmTo, 'partners' => array_values(array_unique($called)), 'vm_kopia' => $vmKopia, 'targets' => $targets];
 }
 
 /**

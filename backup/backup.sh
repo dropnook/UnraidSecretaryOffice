@@ -7,6 +7,7 @@
 #        dataset that is set to off.
 #        A partner full in the middle of a transfer: why refused_quota or no_space instead of recv_failed; partner_quota and
 #        partner_quota_aside carry what is used of how much (used, quota: bytes) as the partner's door said it then
+#        The partner's numbers are checked when read (partner_num)
 #   2.99.9 The offsite storage dies under an upload: Kopia does not end by itself then, it reads on and fails every pack after 10
 #        tries - the run hung for hours. Now (lib/common.sh kopia_gone_look) an upload with nothing arriving AND a storage Kopia
 #        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
@@ -4298,7 +4299,7 @@ ps_end() {
     ok1="$(jq -r '.ok' <<<"$d1" 2>/dev/null)"; ok2="$(jq -r '.ok' <<<"$d2" 2>/dev/null)"
     b="$(pv_count "$d/pv")"
     if is_uint "$b"; then PS_BYTES="$b"
-    else b="$(jq -r '.bytes // empty' <<<"$d2" 2>/dev/null)"; is_uint "$b" && PS_BYTES="$b"; fi
+    else b="$(partner_num "$d2" .bytes)"; [[ -n "$b" ]] && PS_BYTES="$b"; fi
     SL_BYTES[$k]="$PS_BYTES"
     # it ended badly just as the array stop began: interrupted by the stop, not failed
     if [[ "$ok2" != "true" ]] && array_stopping; then partner_interrupted "$id|$u"; array_stop_check "the transfer of $u ended"; fi
@@ -4317,8 +4318,8 @@ ps_end() {
             # reads a byte) - the same as no base: whole (the door puts the copy aside, never destroys it)
             base_not_newest) if [[ -n "${SL_FROM[$k]:-}" ]]; then log "    $name's copy can't take it from ${SL_FROM[$k]} (base_not_newest) - sending it whole"; return 2; fi ;;
             # 2.78: a full quota - what of it the door's earlier copies hold (a door since 2026-10-28 says aside_bytes)
-            refused_quota) b="$(jq -r '.aside_bytes // empty' <<<"$d1" 2>/dev/null)"; is_uint "$b" && PARTNER_ASIDE[$id]="$b"
-                partner_room_note "$id" "$(jq -r '.used_bytes // empty' <<<"$d1" 2>/dev/null)" "$(jq -r '.bytes // empty' <<<"$d1" 2>/dev/null)"
+            refused_quota) b="$(partner_num "$d1" .aside_bytes)"; [[ -n "$b" ]] && PARTNER_ASIDE[$id]="$b"
+                partner_room_note "$id" "$(partner_num "$d1" .used_bytes)" "$(partner_num "$d1" .bytes)"
                 log "    $name: not now ($why)"; return 3 ;;
             refused_window|refused_asleep) log "    $name: not now ($why)"; return 3 ;;
             # a door up to 1.59 keeps only what its Team Lead agreed to (2.42: skipped, not failed - the mutual watch
@@ -4518,12 +4519,12 @@ pu_whole_room() {
     partner_ask "$id" resume "$u" && jq -e '.ok == true and has("token")' <<<"$PA_JSON" >/dev/null 2>&1 || return 0
     if jq -e '.token != null' <<<"$PA_JSON" >/dev/null 2>&1; then rest=1; fi
     partner_ask "$id" list "$u" || return 0
-    there="$(jq -r '(.snaps // .snapshots // []) | last | .referenced? // empty' <<<"$PA_JSON" 2>/dev/null)"
-    is_uint "$there" && (( there > 0 )) || return 0
+    there="$(partner_num "$PA_JSON" '(.snaps // .snapshots // []) | last | .referenced?')"
+    [[ -n "$there" ]] && (( there > 0 )) || return 0
     if (( there < need )); then need="$there"; fi
     partner_ask "$id" quota || return 0
-    q="$(jq -r '.bytes // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.used_bytes // empty' <<<"$PA_JSON" 2>/dev/null)"
-    is_uint "$q" && is_uint "$used" && (( q > 0 )) || return 0
+    q="$(partner_num "$PA_JSON" .bytes)"; used="$(partner_num "$PA_JSON" .used_bytes)"
+    [[ -n "$q" && -n "$used" ]] && (( q > 0 )) || return 0
     # an interrupted transfer's rest is in what is used there, and the door lets it go before it receives anew: how much it
     # is no door says, so only what surely stays is counted then - the copy's newest snapshot
     held="$used"; if [[ -n "$rest" ]] && (( there < held )); then held="$there"; fi
@@ -4532,7 +4533,7 @@ pu_whole_room() {
     log "    $name: $u would have to go whole (about $(human "$need")) beside the copy it has - its quota for this server leaves $(human "$free"): nothing sent, its copy stays as it is"
     PS_UNIT="$u"; partner_skip "$id" "$u" no_room
     PARTNER_WARNED[$id]=1
-    warn_code partner_whole_room "Partner $name: $u can only be sent whole now (about $(human "$need")), and the copy it has would be put aside there beside it - its quota for this server leaves $(human "$free"). Nothing was sent, its copy stays as it is; raise the quota at the partner, or let earlier copies kept aside go there" \
+    warn_code partner_whole_room "Partner $name: $u can only be sent whole now (about $(human "$need")), and the copy it has would be put aside there beside it - its quota for this server leaves $(human "$free"). Nothing was sent, its copy stays as it is; raise the quota at the partner. Let an earlier copy go there only once you know that the newer one is complete" \
         partner="$name" unit="$u" need="$(human "$need")" free="$(human "$free")"
     return 1
 }
@@ -4749,7 +4750,7 @@ partner_refused() { # partner_refused <id> <why> [failed]
     # 2.99.10: less than half a GB of them is no way out and was said as «1 GB» - then the plain words
     is_uint "$aside" && gb=$(( (aside + 536870912) / 1073741824 ))
     if (( ${gb:-0} > 0 )); then
-        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has, $gb GB of it earlier copies kept aside there; let them go at the partner (its Team Lead, this server's card), raise the quota or free space there" partner="$(partner_name "$1")" aside_gb="$gb" "${room[@]}"
+        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has, $gb GB of it earlier copies kept aside there; raise the quota there. Let an earlier copy go only once a newer one is complete there: until then it may be the only good one" partner="$(partner_name "$1")" aside_gb="$gb" "${room[@]}"
         return 0
     fi
     warn_code partner_quota "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has; raise the quota at the partner or free space there" partner="$(partner_name "$1")" "${room[@]}"
@@ -4767,12 +4768,13 @@ partner_full_look() {
     PF_WHY=""
     case "$2" in *"quota exceeded"*) PF_WHY="refused_quota" ;; *"out of space"*|*"o space left"*) PF_WHY="no_space" ;; *) return 1 ;; esac
     partner_ask "$1" status || return 0
-    q="$(jq -r '.quota.bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.quota.used_bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"
-    aside="$(jq -r '.quota.aside_bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"
-    is_uint "$aside" && PARTNER_ASIDE[$1]="$aside"
+    q="$(partner_num "$PA_JSON" .quota.bytes?)"; used="$(partner_num "$PA_JSON" .quota.used_bytes?)"
+    aside="$(partner_num "$PA_JSON" .quota.aside_bytes?)"
+    [[ -n "$aside" ]] && PARTNER_ASIDE[$1]="$aside"
+    # less than a hundredth of the quota left: that is what ended it - by this answer alone, never by an earlier one
+    [[ -n "$q" && -n "$used" ]] && (( q > 0 )) || return 0
     partner_room_note "$1" "$used" "$q"
-    # less than a hundredth of the quota left: that is what ended it
-    if [[ -n "${PARTNER_ROOM[$1]:-}" ]] && (( used >= q - q / 100 )); then PF_WHY="refused_quota"; fi
+    if (( used >= q - q / 100 )); then PF_WHY="refused_quota"; fi
     return 0
 }
 declare -A PARTNER_ROOM=()     # 2.99.10: id -> "used|quota" in bytes, as its door said in this run

@@ -1233,7 +1233,10 @@ function partnerShort(p) {
   const full = [...l.failed, ...l.skipped].find((x) => ['refused_quota', 'no_space', 'no_room'].includes(x.why));
   if (l.failed.length) parts.push(T('partner.short_failed', { n: l.failed.length }));
   if (l.skipped.length) parts.push(T('partner.short_skipped', { n: l.skipped.length }));
-  if (full) parts.push(partnerWhyShort(full.why) + (p.space && p.space.quota ? ` (${fmt.size(p.space.used)} / ${fmt.size(p.space.quota)}, ${fmt.date(p.space.time)})` : ''));
+  // (its pool full: what is free there, never the quota's numbers)
+  const room = !full || !p.space ? '' : full.why === 'no_space' ? (p.space.free === null || p.space.free === undefined ? '' : T('partner.short_free', { size: fmt.size(p.space.free) }))
+    : p.space.quota ? `${fmt.size(p.space.used)} / ${fmt.size(p.space.quota)}` : '';
+  if (full) parts.push(partnerWhyShort(full.why) + (room ? ` (${room}, ${fmt.date(p.space.time)})` : ''));
   if (leftPaths(l).length) parts.push(T('partner.tile_left', { list: namesSome(leftPaths(l)) }));
   return parts.join(' · ');
 }
@@ -1440,8 +1443,9 @@ function overviewTiles() {
   const rows = protRows();
   const lv = (l) => rows.filter((r) => r.level === l).length;
   const off = rows.filter((r) => r.off).length;
-  // protected, but less than set (no copy offsite yet, the partner skipped it, no snapshot possible): never «all protected»
-  const less = rows.filter((r) => !r.off && ((r.why || []).length || (r.missed || []).length || (r.lacks || []).length)).length;
+  // protected, but less than set (no copy offsite yet, the partner skipped it, no snapshot possible): never «all protected». A gap in
+  // a partner's copy isn't less than set: no partner takes a dataset inside - the line below counts it (2.0.2)
+  const less = rows.filter(lessThanSet).length;
   if (firstRunNow()) add({ key: 'prot', label: T('tile.prot'), value: T('stat.prot_first'), sub: [] });
   else add({ key: 'prot', label: T('tile.prot'), value: off ? T('stat.prot_off', { n: off }) : less ? T('stat.prot_less', { n: less }) : T('stat.prot_ok'),
     sub: [protSum(rows)], alert: off + less > 0 });
@@ -1466,6 +1470,8 @@ function overviewTiles() {
   if (placeFirstNeeded()) out.forEach((d) => { if (!['partners', 'drift', 'restore'].includes(d.key) && !(d.key === 'apps' && pkUnset())) { d.sub = [T('tile.place_first')]; d.tip = ''; d.alert = d.key === 'last'; } });
   return out;
 }
+
+const lessThanSet = (r) => !r.off && ((r.why || []).length > 0 || (r.missed || []).length > 0);
 /** The table in all, in words: offsite · (local + partner, only when one is) · only local · not backed up */
 function protSum(rows) {
   const lv = (l) => rows.filter((r) => r.level === l).length;
@@ -9850,7 +9856,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupFilter,
     lastRun, filesSaid, mainRunDone, mainLast, silentMinutes, runningCard, setupFits, setupFirstNew, setupFocus, setupTileData, setupTileList, setupNewCounts, setupSwitcher, SETUP_TILES, STEP_TILE,
     driftText, driftParams, messageText, orderText, scheduleSection, retentionTile, retentionCells, retentionView, retLocalText, retUnitName, retentionSection,
-    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
+    overviewTiles, retireOn, foreignSource, oldSourceWords, asleepChip, runHint, missedRun, waitingUnsure, vmUnset, tileNode, tileList, protRows, protView, protTileCounts, protChip, protSum, lessThanSet, vmLevel, viaText, historyRows, PROT_TILES, PROT_ID, TILES,
     truth, rowProt, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,

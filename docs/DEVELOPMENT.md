@@ -545,7 +545,8 @@ the count in all, Mr. Restori's unit row. Never guessed from names. The run that
 share put onto its first partner said nothing until the next plan. Local snapshots, Kopia (mounted with the share) and the
 unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M11): `partners[].space` = the partner's own last word
 (`backupPartnerSpace()`), always with its time; the Team Lead asks anew within a minute after a run that sent
-(`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run.
+(`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run, in a job of its own
+(`backup-kopia-cache` → RUN_DIR), never in the agent.
 
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more
@@ -1388,6 +1389,12 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   a folder that was a dataset of its own then: only its empty place is in it.
   **Sent, not looked at yet** (2.0.2, F10): his tick asks the partners when a run that sent something ended after the last look (also the very first
   one, or one while the agent was away); until the answer `partners[].units[].sent` is the engine's record - never «nothing there yet».
+  **Only an earlier copy left** (2.0.2): a lost share is sent whole, the good copy goes aside, the new one doesn't get through. Then a unit has
+  no `snaps`, only `old`: it is there (`rspChips()` with `n` 0; the page: `partnerNewest()` falls back to `oldNewest()`), named as what it
+  is. Never ask `snaps.length` alone. A pull belongs to its moment (`pulledOf()`: snap and `old`), never to the unit. Swapping one in is
+  allowed: nothing in common with the partner's present copy, so the next run sends whole (`pu_send`) or, without room, nothing
+  (`pu_whole_room`). **What the ticket's partner answered beats the old settings** (`bySettings()`; `set.partners`, by name). **A look**
+  that gets no answer to any question ends there and leaves `held.json` as it was but for `reachable`, `why`, `tried`.
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own

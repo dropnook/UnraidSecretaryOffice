@@ -2979,13 +2979,20 @@ function partner_quota(array $r): array
     return ['ok' => true, 'quota_gb' => $gb, 'set' => $there ? 'now' : 'later', 'below' => $below, 'partners' => partnerPublic()];
 }
 
+/** RAM: the pair began to fetch this earlier copy and hasn't got it whole yet (the door touches it, and takes it away at the end) */
+function partnerFetchMark(string $id, string $unit): string
+{
+    return partnerRunDir() . "/$id.fetch-" . str_replace(':', '-', $unit);
+}
+
 /**
  * «Let go…» of the door's earlier copies of a pair (partnerAside(): <pair>/<unit>.old-<time>, kept aside by a full
  * stream — never destroyed by the door, they fill the pair's quota). look {id}: them and their size. do {id, datasets,
  * confirm: true}: each one named that is still exactly one of them (looked up again; a unit, another pair's, anything
  * else: never), that ZFS shows as a door copy too (no clone — origin «-» —, a snapshot of the engine's shape inside; else
  * kept, why shape) and whose unit no receive holds right now (the door's lock of that unit — a full receive that fails puts
- * its copy back) is destroyed with what lies in it: its snapshots into deletes.jsonl first (the night watchman's record
+ * its copy back), that nobody is fetching (the pair's lock, and for a day a fetch that broke off: the next try goes on from what it
+ * has, 2.0.2) and no restore ticket hands on (as Ms. Snapshotini refuses then) is destroyed with what lies in it: its snapshots into deletes.jsonl first (the night watchman's record
  * of what the door's side destroyed), then `zfs destroy -r` of exactly that dataset (never -R: a clone of it elsewhere
  * makes zfs say no, and it stays). Never while its pool sleeps. {ok, gone, kept: [{dataset, unit, why}], bytes}. The one real
  * delete among the partner offices (CLAUDE.md «nothing destroyed», HARDENING.md): confirmed, said as for good, no storeroom
@@ -3017,8 +3024,17 @@ function partner_aside_letgo(array $r): array
     $gone = [];
     $kept = [];
     $bytes = 0;
+    // since 2.0.2 the pair and a ticket's new server are offered these copies by name
+    $ticket = array_values(array_filter(partnerTickets(), fn ($t) => $t['of'] === $id && $t['expires'] > time()))[0] ?? null;
+    $whole = partnerDirReady(partnerRunDir()) ? @fopen(partnerRunDir() . "/$id.lock", 'c') : false;
+    $fetching = !$whole || !flock($whole, LOCK_SH | LOCK_NB);
     foreach ($chosen as $a) {
         $ds = $a['dataset'];
+        clearstatcache();
+        if ($ticket !== null || $fetching || time() - (int) @filemtime(partnerFetchMark($id, "{$a['unit']}.old-{$a['stamp']}")) < 86400) {
+            $kept[] = ['dataset' => $ds, 'unit' => $a['unit']] + ($ticket !== null ? ['why' => 'ticket', 'server' => $ticket['name'], 'until' => $ticket['expires']] : ['why' => 'fetch']);
+            continue;
+        }
         $lock = partnerDirReady(partnerRunDir()) ? @fopen(partnerRunDir() . "/$id.unit-" . str_replace(':', '-', $a['unit']) . '.lock', 'c') : false;
         if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
             $kept[] = ['dataset' => $ds, 'unit' => $a['unit'], 'why' => 'transfer'];

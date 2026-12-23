@@ -2014,12 +2014,13 @@ function backupPartnerRun(mixed $p): ?array
 /**
  * A dataset the engine names as left out of a unit (partner.left_out: `dataset`, `folder` inside its share), as people know it:
  * <share>/<folder>. The dataset's name without its pool says it (Unraid mounts <pool>/<share>/<folder> there); one mounted elsewhere
- * than it is called: the unit's share with the folder. Null: not in the engine's shape.
+ * than it is called: the unit's share with the folder. Null: not in the engine's shape, or what Mr. Restori put aside or brought
+ * back beside the original (an engine before 2.99.10 names that too, its runs stay in the history): no gap of anybody's.
  */
 function backupLeftPath(string $unit, mixed $dataset, mixed $folder): ?string
 {
     $ok = fn (mixed $v): bool => is_string($v) && $v !== '' && strlen($v) <= 400 && preg_match('/^[^\x00-\x1f]+$/uD', $v) === 1;
-    if (!$ok($dataset) || !$ok($folder)) {
+    if (!$ok($dataset) || !$ok($folder) || preg_match('#\.(aside|putback|restored)-\d{8}-\d{6}(/|$)#D', $dataset)) {
         return null;
     }
     $in = explode('/', $dataset, 2)[1] ?? '';
