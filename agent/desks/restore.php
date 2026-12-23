@@ -1837,7 +1837,7 @@ function rsAppPackage(array $m, string $folder, string $path): array
 /**
  * May this VM's name go to libvirt - and from there to every script that reads libvirt's list? What libvirt takes and Unraid's own VM
  * names use passes: blanks, quotes, brackets, umlauts. Not: a slash, a control character, no UTF-8, a leading «-» (an option to virsh).
- * $foreign (the package came from outside: a partner, Kopia, a USB disk): no shell expression in it either - no VM is called that by chance.
+ * $foreign (the package came from outside: a partner, Kopia, a USB disk): nor signs in a row that only a shell gives a meaning.
  */
 function rsVmNameOk(string $name, bool $foreign = false): bool
 {

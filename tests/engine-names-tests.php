@@ -182,7 +182,7 @@ function testRestoreVmName(): void
     $which = fn (array $names, bool $foreign) => array_values(array_filter($names, fn ($n) => rsVmNameOk($n, $foreign)));
     same('vm name: names people give pass, from here and from outside', [$fine, $fine], [$which($fine, false), $which($fine, true)]);
     same('vm name: what is no name never does', [[], []], [$which($never, false), $which($never, true)]);
-    same('vm name: a shell expression in it - not from outside; a VM of this server keeps its own', [$expr, []], [$which($expr, false), $which($expr, true)]);
+    same('vm name: odd signs in a row - not from outside; a VM of this server keeps its name', [$expr, []], [$which($expr, false), $which($expr, true)]);
     $tmp = hardeningTmp('rs-vm-name');
     @mkdir("$tmp/bin", 0755, true);
     file_put_contents("$tmp/bin/virsh", "#!/bin/sh\necho \"\$*\" >>\"$tmp/virsh.log\"\nexit 0\n");
@@ -204,7 +204,7 @@ function testRestoreVmName(): void
         };
         same('vm name: the definition - an ordinary name as before, from here and from outside', [['ok', null, true], ['ok', null, true], ['ok', null, true]],
             [$define("Ben's VM [1]", "Ben's VM [1]", false), $define("Ben's VM [1]", "Ben's VM [1]", true), $define('a`b', 'a`b', false)]);
-        same('vm name: … one that is none, or an expression from outside: refused, virsh never asked', array_fill(0, 3, ['failed', 'start_vm_odd_name', false]),
+        same('vm name: … one that is none, or an odd one from outside: refused, virsh never asked', array_fill(0, 3, ['failed', 'start_vm_odd_name', false]),
             [$define('x$(touch hit)', 'x$(touch hit)', true), $define('-all', '-all', false), $define('W', '-all', false)]);
     } finally {
         $GLOBALS['rs'] = $saved;
