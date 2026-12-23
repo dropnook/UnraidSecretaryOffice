@@ -1088,6 +1088,8 @@ function watchmanKnownSig(array $e, array $seen): ?string
         'notify_agent'                => $seen['sched']['agents'][(string) ($p['name'] ?? '')]['h'] ?? null,
         // the series that went: another series on the same dataset is another thing
         'snap_gone'                   => (function () use ($p) { $x = array_map('strval', (array) ($p['series'] ?? [])); sort($x); return $x; })(),
+        // a service on a port Unraid's settings name: that port (moved, it is news again)
+        'listen_new'                  => watchmanSvcMoves($e) ? array_map('strval', (array) ($p['keys'] ?? [])) : '',
         default                       => '',
     };
     return $v === '' ? '' : substr(hash('sha256', (string) json_encode($v)), 0, 16);
@@ -1194,7 +1196,7 @@ function watchmanKnownMeet(array &$book, int $i, array &$b, array $seen, array $
         if ($k['kind'] !== $e['kind'] || !watchmanSvcSameKey($e, $k['key'])) {
             continue;
         }
-        $sig = watchmanKnownSig($e, $seen);
+        $sig = $k['key'] === ($e['key'] ?? null) ? watchmanKnownSig($e, $seen) : '';       // (a service met by its port's key: the port itself)
         if (in_array($k['kind'], WATCH_KNOWN_FAILS, true) && isset($e['p']['known_n'])) {
             $sig = null;                  // far more than you answered: open
         }
@@ -1255,6 +1257,9 @@ function watchmanUnadopt(array &$b, string $kind, array $p): void
         case 'share_public':
             if (isset($b['shares'][$str('share')])) {
                 $b['shares'][$str('share')][$str('proto') === 'nfs' ? 'nfs' : 'smb'] = 0;
+                if ($str('proto') === 'nfs') {
+                    $b['shares'][$str('share')]['nfs_rule'] = 0;        // what its rule opens too
+                }
             }
             break;
         case 'flow_client':

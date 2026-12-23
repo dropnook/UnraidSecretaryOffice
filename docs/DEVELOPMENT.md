@@ -1121,13 +1121,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   night mirror without passwords or key values. **Unraid's own services by name** (2.0.3, watchman-services.php; measured:
   `tests/fixtures/watchman-services/`): `svc:<nfs|smb|telnet|ftp|web>` is one entry (kind `listen_new`, `p.svc`) — only when
   the switch, the program (`/usr/sbin/<name>` in process 1's mount namespace; the kernel's ports by nfsd's portlist and
-  `rpcinfo` without `-p`) and the port agree, helpers only beside their main port; else program and port as before, after one
-  round's grace. SSH only as `door_new`, the VMs' network a quiet line. The baseline keeps the ports' own keys for 2.0.2;
+  `rpcinfo` without `-p`) and the port agree, helpers only beside their main port; else program and port as before (what can't
+  be told apart now after one round's grace). Telnet or the web UI on another port is told again. SSH only as `door_new`, the VMs' network a quiet line. The baseline keeps the ports' own keys for 2.0.2;
   `host.listen_by` marks those known only through their service (never a word about another kernel port). NFS switched off
   leaves rpcbind and rpc.statd running. The night shift reads the same settings (`svc_share_cfg` …), so a key never changes.
   A WireGuard tunnel is open only while up (`up`); a known one going down and up is no news. **Failed logins from an address
-  you answered** are told again over `WATCH_FAIL_MORE` × as many in a day, the answer goes after 30 quiet days
-  (`watchmanFailMore()`, `watchmanFailForget()`; the router's likewise). **Privacy rule:** another client's address/MAC/name only in
+  you answered** are told again over `WATCH_FAIL_MORE` × its usual day (`rate`, never under a burst: measured in the first day
+  after the answer, from 2.0.2's `quiet` a day at the update), the answer goes after 30 quiet days that held over a day of
+  rounds (`watchmanFailMore()`, `watchmanFailUsual()`, `watchmanFailForget()`; the router's likewise). **Privacy rule:** another client's address/MAC/name only in
   `net_new_device`/`net_spoof`. Every kind has a MITRE technique. **Data flow** (`watchmanFlowAdd()`): a round's bytes
   go into the hours they came in — spread from when those counters were taken (a part not looked at meanwhile keeps its
   counters and their time, `at` in the RAM counters; a container counted anew from Docker's StartedAt) — and a pull ends

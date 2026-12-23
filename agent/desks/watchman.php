@@ -142,12 +142,14 @@ const WATCH_LOOK         = 20;               // the tick looks whether one is du
 const WATCH_MAX_RUN      = 240;              // a round that takes longer is stopped
 const WATCH_FAIL_BURST   = 5;                // failed logins from one address …
 const WATCH_FAIL_WINDOW  = 600;              // … within 10 minutes: a burst
-// an address known for failing («I know, thanks», or a burst before he came) is counted, not told — until it is clearly more
-// than what you answered (2.0.3; before, for ever): over this many times as many failures within WATCH_FAIL_DAY. The factor is
-// the data flow's (WATCH_FLOW_FACTOR): a burst is at least five, so never under twenty a day — a computer with an old password
-// stays quiet at its usual rate, hundreds of passwords from the same (DHCP) address don't. Quiet for WATCH_FORGET: forgotten
+// an address known for failing («I know, thanks», or a burst before he came) is counted, not told — until a day brings clearly
+// more than its usual day (2.0.3; before, for ever): over this many times as many. The factor is the data flow's
+// (WATCH_FLOW_FACTOR), a usual day at least one burst (five): never under twenty. What is usual (`rate`, a day's failures): those
+// of the first day after your answer, only measured then — a computer with an old password trying day and night stays quiet, a
+// sudden multiple from the same (DHCP) address doesn't. No burst for WATCH_FORGET: forgotten, once that held for a day of rounds
 const WATCH_FAIL_MORE    = 4;
 const WATCH_FAIL_DAY     = 86400;
+const WATCH_FAIL_IDLE    = 10;               // … rounds at least in that day (a clock far ahead for a round or two forgets nothing)
 const WATCH_NOTIFY_QUIET = 3600;             // per kind at most one notification an hour
 // a serious incident: the same kind from the same source is louder for as long as it is on his list (2026-11-20, the owner:
 // no end — until «Not serious after all…»). `until` is still written for an office of 1.94 or older, which reads the list
@@ -1106,8 +1108,8 @@ function watchmanMirror(array $d, string $boot, int $now, bool $flash): array
         $mb['ips'] = array_map(fn ($k) => ['first' => 0, 'last' => 0, 'users' => (array) ($k['users'] ?? []), 'services' => (array) ($k['services'] ?? [])], $mb['ips']);
     }
     if (is_array($mb['fail_ips'])) {
-        // with how many you answered (2.0.3: far more is told, watchmanFailMore())
-        $mb['fail_ips'] = array_map(fn ($k) => ['since' => 0, 'last' => 0, 'n' => (int) ($k['n'] ?? 0), 'quiet' => 0], $mb['fail_ips']);
+        // with its usual day (2.0.3: far more is told, watchmanFailMore()) — still being measured: only counted there
+        $mb['fail_ips'] = array_map(fn ($k) => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0] + (isset($k['rate']) && !isset($k['from']) ? ['rate' => (int) $k['rate']] : []), $mb['fail_ips']);
     }
     if (is_array($mb['plugins'])) {
         $mb['plugins'] = array_map(fn ($p) => array_diff_key((array) $p, ['seen' => 1]), $mb['plugins']);
@@ -1745,6 +1747,10 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             // a part missing from his baseline (a file by hand, an older one): what he sees now is normal there
             $b['ips'] = (array) ($b['ips'] ?? []);
             $b['fail_ips'] = (array) ($b['fail_ips'] ?? []);
+            watchmanFailUsual($b['fail_ips'], (int) ($b['time'] ?? 0), $now);
+            if (is_array($b['net']['fail_ips'] ?? null)) {
+                watchmanFailUsual($b['net']['fail_ips'], (int) ($b['time'] ?? 0), $now);
+            }
             $b['plugins'] = is_array($b['plugins'] ?? null) ? $b['plugins'] : array_map(fn ($p) => $p + ['seen' => $now], $seen['plugins']);
             $b['flash'] = is_array($b['flash'] ?? null) ? $b['flash'] + ['go' => null, 'extra' => [], 'users' => [], 'pw' => [], 'keys' => []] : $seen['flash'];
             $b['containers'] = is_array($b['containers'] ?? null) ? $b['containers'] : null;
@@ -2080,7 +2086,8 @@ function watchmanTidy(array &$b, array &$st, int $now, int $window = WATCH_FAIL_
 
 /**
  * The addresses known for failing that have been quiet for WATCH_FORGET go: whoever has the address by then is told anew.
- * A last time in the future (the clock was ahead then) counts from now.
+ * Only once that has held over a day and WATCH_FAIL_IDLE rounds (`idle`: since when, how many) — one round with the clock far
+ * ahead would else forget them all. A last time in the future (the clock was ahead then) counts from now.
  *
  * @return list<string>  those that went
  */
@@ -2091,7 +2098,15 @@ function watchmanFailForget(array &$list, int $now): array
         $last = clockPast((int) ($k['last'] ?? 0), $now);
         if ($last === 0) {
             $list[$ip]['last'] = $now;
-        } elseif ($now - $last > WATCH_FORGET) {
+        }
+        if ($last === 0 || $now - $last <= WATCH_FORGET) {
+            unset($list[$ip]['idle']);
+            continue;
+        }
+        $idle = is_array($k['idle'] ?? null) && clockPast((int) ($k['idle']['t'] ?? 0), $now) > 0 ? $k['idle'] : ['t' => $now, 'n' => 0];
+        $idle['n'] = (int) ($idle['n'] ?? 0) + 1;
+        $list[$ip]['idle'] = $idle;
+        if ($now - (int) $idle['t'] >= WATCH_FAIL_DAY && $idle['n'] >= WATCH_FAIL_IDLE) {
             unset($list[$ip]);
             $gone[] = (string) $ip;
         }
@@ -2099,21 +2114,61 @@ function watchmanFailForget(array &$list, int $now): array
     return $gone;
 }
 
+/** «I know, thanks» on an entry of failed logins: the address's line — its first day is measured (`from`), at least what the entry had a day */
+function watchmanFailAnswer(array $e, int $now): array
+{
+    $days = max(1, (int) ceil(((int) $e['last'] - (int) $e['time']) / WATCH_FAIL_DAY));
+    return ['since' => $now, 'last' => (int) $e['last'], 'n' => (int) $e['count'], 'quiet' => 0, 'rate' => (int) ceil((int) $e['count'] / $days), 'from' => $now];
+}
+
 /**
- * $add more failures at $t from an address known for failing ($k: its line): 0 — counted, within what you answered; else
- * how many it has made since its day began: clearly more (WATCH_FAIL_MORE). Without a number (a mirror of before 2.0.3): counted.
+ * Lines without a usual day (from 2.0.2, or learned from the log: `learned`, or older than the take-over at $took): known for a
+ * day or more, what was counted since, a day — learned ones with the log's; one you answered in 2.0.2 at least the number you saw
+ * then (over how many days isn't known). Known for less: the next day is measured. A line without its time (a mirror from the
+ * flash): left, only counted.
+ */
+function watchmanFailUsual(array &$list, int $took, int $now): void
+{
+    foreach ($list as $ip => $k) {
+        $since = is_array($k) ? clockPast((int) ($k['since'] ?? 0), $now) : 0;
+        if ($since <= 0 || isset($k['rate']) || isset($k['from'])) {
+            continue;
+        }
+        [$n, $quiet] = [(int) ($k['n'] ?? 0), (int) ($k['quiet'] ?? 0)];
+        $days = ($now - $since) / WATCH_FAIL_DAY;
+        if ($days < 1) {
+            $list[$ip]['from'] = $now;
+        } else {
+            $list[$ip]['rate'] = !empty($k['learned']) || $since < $took ? (int) ceil(($n + $quiet) / $days) : max($n, (int) ceil($quiet / $days));
+        }
+    }
+}
+
+/**
+ * $add more failures at $t from an address known for failing ($k: its line): 0 — counted, its first day (measured) or within what
+ * is usual for it; else how many it has made since its day began: clearly more (WATCH_FAIL_MORE times `rate`).
  */
 function watchmanFailMore(array &$k, int $add, int $t): int
 {
     $day = is_array($k['day'] ?? null) ? $k['day'] : [];
+    if (isset($k['from'])) {
+        $from = clockPast((int) $k['from'], $t) ?: $t;
+        if ($t - $from < WATCH_FAIL_DAY) {
+            $k['from'] = $from;
+            $k['day'] = ['t' => $from, 'n' => (int) ($day['n'] ?? 0) + $add];
+            return 0;
+        }
+        $k['rate'] = max((int) ($k['rate'] ?? 0), (int) ($day['n'] ?? 0));
+        $day = [];
+        unset($k['from']);
+    }
     $from = clockPast((int) ($day['t'] ?? 0), $t);
     if ($from === 0 || $t - $from >= WATCH_FAIL_DAY) {
         $day = ['t' => $t, 'n' => 0];
     }
     $day['n'] = (int) $day['n'] + $add;
     $k['day'] = $day;
-    $n = (int) ($k['n'] ?? 0);
-    return $n > 0 && $day['n'] > WATCH_FAIL_MORE * max($n, WATCH_FAIL_BURST) ? $day['n'] : 0;
+    return isset($k['rate']) && $day['n'] > WATCH_FAIL_MORE * max((int) $k['rate'], WATCH_FAIL_BURST) ? $day['n'] : 0;
 }
 
 // ===================================================================== the watch book
@@ -2483,7 +2538,7 @@ function watchmanFailStep(array &$fails, array $ev, int $burst = WATCH_FAIL_BURS
  * The login events of a round. $learn (taking over): every address is
  * normal, so is one that had a burst. Otherwise: a login from an address he
  * doesn't know, a burst from one that isn't known for failing — or far more
- * from one that is (watchmanFailMore(): `known_n`, how many you answered; it
+ * from one that is (watchmanFailMore(): `known_n`, how many a day are usual; it
  * is no longer known then, until you answer again).
  * @return list<string>  the kinds of new entries
  */
@@ -2546,11 +2601,12 @@ function watchmanLogins(array &$b, array &$book, array &$st, array $events, bool
             $k['last'] = max((int) $k['last'], $time);
             if ($learn) {
                 $k['n'] += $add;
+                $k['learned'] = true;       // its number is the log's, over the days since `since` (watchmanFailUsual())
             } else {
                 $k['quiet'] = (int) ($k['quiet'] ?? 0) + $add;      // known for failing: counted, not reported
                 $day = watchmanFailMore($k, $add, $time);
                 if ($day > 0) {
-                    [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['n']]];
+                    [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['rate']]];
                 }
             }
             $b['fail_ips'][$ip] = $k;
@@ -10317,7 +10373,7 @@ function watchmanAdopt(array &$b, array $e, array $seen, int $now): void
             $b['ips'][$p['ip']] = $k;
             break;
         case 'login_failures':
-            $b['fail_ips'][$p['ip']] = ['since' => $now, 'last' => (int) $e['last'], 'n' => (int) $e['count'], 'quiet' => 0];
+            $b['fail_ips'][$p['ip']] = watchmanFailAnswer($e, $now);
             break;
         case 'container_new':
         case 'container_plain':

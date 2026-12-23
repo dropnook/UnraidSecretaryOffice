@@ -1618,7 +1618,7 @@ function watchnetEvent(array &$b, array &$ns, array &$book, string $sender, arra
  * router and address that counts up; a single failure is a count of the day. The names tried are kept only when they are
  * admins he knows (an unknown one may be a password typed into the wrong field — counted, never kept); an address known
  * for failing («I know, thanks», or a burst in the router's history when he first read it) is counted, not told — until it
- * is far more than what you answered (watchmanFailMore(), like his own). The console has no address: «local».
+ * is far more than its usual day (watchmanFailMore(), like his own). The console has no address: «local».
  */
 function watchnetLoginFail(array &$b, array &$ns, array &$book, string $sender, string $router, array $ev, int $t, bool $learn, array $allow): ?string
 {
@@ -1641,13 +1641,14 @@ function watchnetLoginFail(array &$b, array &$ns, array &$book, string $sender, 
         $k = is_array($b['fail_ips'][$addr] ?? null) ? $b['fail_ips'][$addr] : ['since' => $t, 'last' => $t, 'n' => 0, 'quiet' => 0];
         $k['last'] = max((int) $k['last'], $t);
         $k[$learn ? 'n' : 'quiet'] = (int) ($k[$learn ? 'n' : 'quiet'] ?? 0) + $add;     // known for failing: counted, not told
+        $k += $learn ? ['learned' => true] : [];
         $day = $learn ? 0 : watchmanFailMore($k, $add, $t);
         $b['fail_ips'][$addr] = $k;
         if ($day === 0) {
             return null;
         }
         unset($b['fail_ips'][$addr]);
-        [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['n']]];
+        [$add, $was, $more] = [$day, false, ['known_n' => (int) $k['rate']]];
     }
     $tr = $ns['fails'][$fk];
     $p = $was ? ['users' => $known ? [$admin] : [], 'methods' => [(string) ($ev['method'] ?? '')], 'unknown' => $known ? 0 : 1]
@@ -2151,8 +2152,7 @@ function watchnetAdopt(array &$b, array $e, int $now): void
             break;
         case 'net_router_login_failures':
             // failures from this address are counted from now on, no longer told (like his own login_failures)
-            $net['fail_ips'][is_string($p['ip'] ?? null) ? $p['ip'] : 'local'] = ['since' => $now, 'last' => (int) ($e['last'] ?? $now),
-                'n' => (int) ($e['count'] ?? 0), 'quiet' => 0];
+            $net['fail_ips'][is_string($p['ip'] ?? null) ? $p['ip'] : 'local'] = watchmanFailAnswer($e, $now);
             break;
     }
     $b['net'] = $net;

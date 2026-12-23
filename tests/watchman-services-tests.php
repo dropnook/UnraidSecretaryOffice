@@ -176,7 +176,7 @@ function testWatchmanServicesBook(): void
     same('svc book: noted — known, off and on again too', [], [...$round('nfs', ['nfs' => 'yes']), ...$round('off'), ...$round('off'), ...$round('nfs', ['nfs' => 'yes'])]);
     // «NFS is all right» is no word about another kernel service on a changing port (up to 2.0.2 it was: «? on port *»)
     $stray = "LISTEN 0 64 0.0.0.0:41111 0.0.0.0:*\n";
-    same('svc book: another kernel port: one round\'s grace, then told', [[], ['listen_new:?:*']], [$round('nfs', ['nfs' => 'yes'], $stray), $round('nfs', ['nfs' => 'yes'], $stray)]);
+    same('svc book: another kernel port, rpcbind says it isn\'t NFS\'s — told at once', ['listen_new:?:*'], $round('nfs', ['nfs' => 'yes'], $stray));
     $book = [];
     $round('nfs', ['nfs' => 'yes']);
     same('svc book: rpcbind silent for long — nothing told (he can\'t tell them apart then)', [], [...$round('nfs', ['nfs' => 'yes', 'rpc' => false]), ...$round('nfs', ['nfs' => 'yes', 'rpc' => false])]);
@@ -196,8 +196,6 @@ function testWatchmanServicesBook(): void
         unset($known['listen']['tcp:3702'], $known['listen']['tcp:5355'], $known['listen_by']['tcp:3702'], $known['listen_by']['tcp:5355']);
         return $round('base');
     })());
-    same('svc book: the web UI on another port of Unraid\'s settings — no news', [], $round('base', ['port' => '8080'],
-        "LISTEN 0 511 192.168.1.20:8080 0.0.0.0:* users:((\"nginx\",pid=3827977,fd=9))\n"));
 
     // SSH is told as a way in, never twice; the VMs' network quietly
     [$known, $book, $prev] = [null, [], null];
@@ -233,8 +231,8 @@ function testWatchmanServicesBook(): void
     @mkdir("$tmp/proc/9001/ns", 0700, true);
     symlink('/usr/sbin/smbd', "$tmp/proc/9001/exe");
     symlink('mnt:[4026539999]', "$tmp/proc/9001/ns/mnt");
-    same('svc book: a container\'s own smbd — a round later «smbd … 445», never «SMB (Unraid\'s shares)»', [[], ['listen_new'], 'smbd now listens on port 445'],
-        [$at($paths), $at($paths), officeNotifyText('watchman', watchmanEntryKey(end($book)), watchmanText(end($book), 'en'), 'en')]);
+    same('svc book: a container\'s own smbd (Unraid\'s SMB is off, or on) — told at once as «smbd … 445», never «SMB (Unraid\'s shares)»', [['listen_new'], 'smbd now listens on port 445'],
+        [$at($paths), officeNotifyText('watchman', watchmanEntryKey(end($book)), watchmanText(end($book), 'en'), 'en')]);
     hardeningRm($tmp);
 }
 
@@ -456,12 +454,12 @@ function testSecondTimeWatchman(): void
     $ip = '192.168.20.66';
     // failed logins from an address you answered: $n in a burst, a second apart
     $fail = fn (int $t, int $n): array => array_map(fn (int $i): array => ['ok' => false, 'service' => 'ssh', 'user' => 'root', 'ip' => $ip, 'time' => $t + $i], range(0, $n - 1));
-    $b = ['ips' => [], 'fail_ips' => [$ip => ['since' => $now, 'last' => $now, 'n' => 6, 'quiet' => 0]]];
+    $b = ['ips' => [], 'fail_ips' => [$ip => ['since' => $now, 'last' => $now, 'n' => 6, 'quiet' => 0, 'rate' => 6]]];
     $book = $st = [];
     same('second time: a known address at its usual rate, day after day — counted, never told', [[], [], [], 60],
         [watchmanLogins($b, $book, $st, $fail($now + 100, 20), false), watchmanLogins($b, $book, $st, $fail($now + 86400 + 200, 20), false),
          watchmanLogins($b, $book, $st, $fail($now + 2 * 86400 + 300, 20), false), $b['fail_ips'][$ip]['quiet']]);
-    same('second time: clearly more in a day (over 4 × what you answered) — told, with how many', [['login_failures'], 300, 6, false],
+    same('second time: clearly more in a day (over 4 × its usual day) — told, with how many', [['login_failures'], 300, 6, false],
         [watchmanLogins($b, $book, $st, $fail($now + 5 * 86400, 300), false), $book[0]['count'] ?? null, $book[0]['p']['known_n'] ?? null, isset($b['fail_ips'][$ip])]);
     same('second time: … in words', 'login_failures_more', watchmanEntryVariant($book[0]));
     $e = $book[0];
@@ -470,13 +468,17 @@ function testSecondTimeWatchman(): void
     same('second time: your old answer doesn\'t note it', [false, true], [watchmanKnownMeet($book, 0, $b, [], $k, $now), watchmanOpen($book[0])]);
     watchmanAdopt($b, $e, [], $now + 5 * 86400);
     $book = [];
-    same('second time: answered anew — that many are its usual now', [300, []], [$b['fail_ips'][$ip]['n'], watchmanLogins($b, $book, $st, $fail($now + 7 * 86400, 300), false)]);
+    same('second time: answered anew — that many are its usual now', [300, []], [$b['fail_ips'][$ip]['rate'], watchmanLogins($b, $book, $st, $fail($now + 7 * 86400, 300), false)]);
     $b0 = ['ips' => [], 'fail_ips' => [$ip => ['since' => 0, 'last' => 0, 'n' => 0, 'quiet' => 0]]];
     same('second time: a mirror of 2.0.2 says no number — counted as before', [], watchmanLogins($b0, $book, $st, $fail($now, 500), false));
 
     // 30 quiet days: forgotten, and your answer with it — the address belongs to another machine by then
     $last = $b['fail_ips'][$ip]['last'];
-    same('second time: 30 days quiet — kept; a day more — forgotten', [[], ['login_failures' => [$ip]]], [watchmanTidy($b, $st, $last + WATCH_FORGET), watchmanTidy($b, $st, $last + WATCH_FORGET + 86400)]);
+    $gone = [watchmanTidy($b, $st, $last + WATCH_FORGET)];
+    foreach (range(1, 25) as $h) {
+        $gone[] = watchmanTidy($b, $st, $last + WATCH_FORGET + $h * 3600);
+    }
+    same('second time: 30 days quiet — kept; once that has held for a day of rounds — forgotten', [array_fill(0, 25, []), ['login_failures' => [$ip]]], [array_slice($gone, 0, 25), $gone[25]]);
     $tmp = sys_get_temp_dir() . '/office-tests-second-watch-' . getmypid();
     @mkdir($tmp, 0700, true);
     $other = ['id' => 'k0000000002', 'kind' => 'login_failures', 'key' => 'login_failures:10.0.0.1', 'sig' => '', 'at' => 5];
@@ -484,20 +486,20 @@ function testSecondTimeWatchman(): void
     watchmanKnownForget($tmp, ['login_failures' => [$ip]]);
     same('second time: … your answer about it goes, others and what he doesn\'t know stay', [$other, 'odd'], readJson("$tmp/rules.json")['known'] ?? null);
     same('second time: … then a burst is told again', ['login_failures'], watchmanLogins($b, $book, $st, $fail($last + WATCH_FORGET + 90000, 5), false));
-    $b = ['fail_ips' => [$ip => ['since' => 1, 'last' => $now + 90 * 86400, 'n' => 6, 'quiet' => 0]]];
+    $b = ['fail_ips' => [$ip => ['since' => 1, 'last' => $now + 90 * 86400, 'n' => 6, 'quiet' => 0, 'rate' => 6]]];
     watchmanTidy($b, $st, $now);
     same('second time: last seen in the future (the clock was ahead) — its 30 days count from now', $now, $b['fail_ips'][$ip]['last'] ?? null);
     // the flash's mirror keeps the number (no times): the night shift tells «clearly more» too, and forgets nothing at once
     $m = watchmanMirror(['baseline' => ['hired' => 5, 'time' => 5] + $b, 'state' => [], 'book' => []], 'boot-1', $now, true);
-    same('second time: the night\'s mirror on the flash knows how many', [6, 0], [$m['baseline']['fail_ips'][$ip]['n'] ?? null, $m['baseline']['fail_ips'][$ip]['last'] ?? null]);
+    same('second time: the night\'s mirror on the flash knows its usual day', [6, 0], [$m['baseline']['fail_ips'][$ip]['rate'] ?? null, $m['baseline']['fail_ips'][$ip]['last'] ?? null]);
     writeAtomic("$tmp/mirror.json", jsonEncode($m));
     @mkdir("$tmp/night", 0700);
     watchmanNightBegin(['etc_passwd' => '/dev/null', 'go' => "$tmp/none", 'extra' => "$tmp/none", 'passwd' => "$tmp/none", 'shadow' => "$tmp/none", 'ssh' => "$tmp/none"], "$tmp/night", $now, "$tmp/none.json", "$tmp/mirror.json", 'boot-2');
     $nb = readJson("$tmp/night/baseline.json") ?? [];
-    same('second time: … begun from it, nothing is forgotten in its first round', [[], 6], [watchmanTidy($nb, $st, $now), $nb['fail_ips'][$ip]['n'] ?? null]);
+    same('second time: … begun from it, nothing is forgotten in its first round', [[], 6], [watchmanTidy($nb, $st, $now), $nb['fail_ips'][$ip]['rate'] ?? null]);
 
     // the router's failures the same way
-    [$net, $ns, $book] = [['fail_ips' => ['10.77.3.50' => ['since' => $now, 'last' => $now, 'n' => 5, 'quiet' => 0]], 'admins' => []], ['fails' => []], []];
+    [$net, $ns, $book] = [['fail_ips' => ['10.77.3.50' => ['since' => $now, 'last' => $now, 'n' => 5, 'quiet' => 0, 'rate' => 5]], 'admins' => []], ['fails' => []], []];
     $r = [];
     foreach (range(0, 60) as $i) {
         $r[] = watchnetLoginFail($net, $ns, $book, '10.77.3.10', 'edge', ['ip' => '10.77.3.50', 'admin' => 'x', 'method' => 'ssh', 'line' => 'x'], $now + $i, false, []);
@@ -550,11 +552,194 @@ function testSecondTimeWatchman(): void
     $known = ['listen' => ['svc:nfs' => $now, '?:*' => $now, 'rpc.statd:*' => $now], 'listen_by' => ['?:*' => 'nfs', 'rpc.statd:*' => 'nfs']];
     $x = ['listen' => ['rpc.statd:*' => ['prog' => 'rpc.statd', 'port' => null, 'addr' => ['*'], 'like' => 'nfs', 'sure' => 'no']], 'svc' => []];
     $book = [];
-    same('second time: known only through NFS, now another program of that name — told after a round', [[], ['listen_new']],
-        [array_values(array_filter(watchmanListenCompare($known, $x, [], $book, $now, false))), array_values(array_filter(watchmanListenCompare($known, $x, $x, $book, $now + 300, false)))]);
+    same('second time: known only through NFS, now another program of that name — told', ['listen_new'], array_values(array_filter(watchmanListenCompare($known, $x, [], $book, $now, false))));
     same('second time: a service gone for 30 days is forgotten', false, (function () use ($known, $now): bool {
         $book = [];
         watchmanListenCompare($known, ['listen' => [], 'svc' => []], null, $book, $now + WATCH_FORGET + 1, false);
         return isset($known['listen']['svc:nfs']);
     })());
+}
+
+/**
+ * An address you answered for, trying day and night (a computer with an old password): never again a word — a sudden multiple
+ * is told. Compared by the day (review of 2.0.3: the sum up to the answer against a day told four times in 28 h)
+ */
+function testSecondTimeWatchmanFails(): void
+{
+    $ip = '192.168.20.66';
+    $t0 = 1766500000;
+    // rounds of five minutes from $from for $secs, a try every $every seconds: [times told, the baseline after, its entry open]
+    $run = function (array &$b, array &$book, int $from, int $secs, int $every) use ($ip): int {
+        static $st = [];
+        $told = 0;
+        for ($t = $from; $t < $from + $secs; $t += 300) {
+            $b['fail_ips'] = (array) $b['fail_ips'];
+            if (function_exists('watchmanFailUsual')) {
+                watchmanFailUsual($b['fail_ips'], (int) $b['time'], $t);
+            }
+            $ev = [];
+            for ($x = $t - ($t - $from) % $every; $x < $t + 300; $x += $every) {
+                if ($x >= $t) {
+                    $ev[] = ['ok' => false, 'service' => 'ssh', 'user' => 'root', 'ip' => $ip, 'time' => $x];
+                }
+            }
+            $told += count(watchmanLogins($b, $book, $st, $ev, false));
+            watchmanTidy($b, $st, $t + 299);
+        }
+        return $told;
+    };
+    // new: a try a minute, answered after ten
+    [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => []], []];
+    $first = $run($b, $book, $t0, 600, 60);
+    watchmanAdopt($b, $book[0], [], $t0 + 600);
+    $book = [];
+    same('fails: a try a minute, answered after 10 minutes — told once, then never in ten days', [1, 0], [$first, $run($b, $book, $t0 + 600, 10 * 86400, 60)]);
+    same('fails: … a sudden multiple of it is told, once', 1, $run($b, $book, $t0 + 600 + 10 * 86400, 86400, 10));
+    // answered in 2.0.2, counted there for 20 days: from the update on a try a minute is its usual
+    [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 20 * 86400, 'n' => 9, 'quiet' => 28800]]], []];
+    same('fails: the update — 28 800 counted quietly in 20 days are 1440 a day: nothing told in five days', 0, $run($b, $book, $t0 + 20 * 86400, 5 * 86400, 60));
+    same('fails: … its usual day', 1440, $b['fail_ips'][$ip]['rate'] ?? null);
+    same('fails: … a sudden multiple is told', 1, $run($b, $book, $t0 + 25 * 86400, 86400, 10));
+    // answered in 2.0.2 an hour before the update: a day measured first
+    [$b, $book] = [['time' => 1000, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0, 'last' => $t0 + 3000, 'n' => 9, 'quiet' => 50]]], []];
+    same('fails: answered just before the update — nothing told', 0, $run($b, $book, $t0 + 3600, 5 * 86400, 60));
+    // learned from the log at the take-over: its number is the log's, over the days it names
+    [$b, $book] = [['time' => $t0, 'ips' => [], 'fail_ips' => [$ip => ['since' => $t0 - 14 * 86400, 'last' => $t0, 'n' => 20160, 'quiet' => 0]]], []];
+    same('fails: learned from 14 days of log — 1440 a day, nothing told', [0, true], [$run($b, $book, $t0 + 300, 3 * 86400, 60), abs(($b['fail_ips'][$ip]['rate'] ?? 0) - 1440) < 5]);
+    // 40 a day, open for 21 days, then answered: 40 are usual, not 840 — 200 in a day are clearly more
+    [$b, $st] = [['time' => 1000, 'ips' => [], 'fail_ips' => []], []];
+    $e = ['time' => $t0, 'last' => $t0 + 21 * 86400] + watchmanEntry('login_failures', "login_failures:$ip", $t0, ['ip' => $ip, 'users' => [], 'services' => ['ssh']], 840);
+    watchmanAdopt($b, $e, [], $t0 + 21 * 86400);
+    $burst = fn (int $t, int $n): array => array_map(fn (int $i): array => ['ok' => false, 'service' => 'ssh', 'user' => null, 'ip' => $ip, 'time' => $t + $i], range(0, $n - 1));
+    $book = [];
+    same('fails: 840 in 21 days answered — 40 a day stay quiet, 200 a day are told', [[], ['login_failures'], 40],
+        [watchmanLogins($b, $book, $st, $burst($t0 + 24 * 86400, 40), false), watchmanLogins($b, $book, $st, $burst($t0 + 27 * 86400, 200), false), $book[0]['p']['known_n'] ?? null]);
+    // the night after your answer, begun from the flash: still measuring — only counted
+    $b = ['hired' => 5, 'time' => 5, 'ips' => [], 'fail_ips' => []];
+    watchmanAdopt($b, $e, [], $t0 + 21 * 86400);
+    $m = watchmanMirror(['baseline' => $b, 'state' => [], 'book' => []], 'boot-1', $t0, true)['baseline'];
+    [$book, $st] = [[], []];
+    same('fails: the night from the flash while the first day is still measured — counted only', [], watchmanLogins($m, $book, $st, $burst($t0 + 21 * 86400 + 60, 2000), false));
+
+    // the clock once 400 days ahead: nobody forgotten, no answer gone
+    $line = fn (int $last): array => ['since' => $t0, 'last' => $last, 'n' => 6, 'quiet' => 0, 'rate' => 6];
+    $b = ['ips' => [], 'fail_ips' => array_combine($all = array_map(fn ($i) => "10.0.0.$i", range(1, 40)), array_fill(0, 40, $line($t0)))];
+    $st = [];
+    $far = [watchmanTidy($b, $st, $t0 + 400 * 86400), watchmanTidy($b, $st, $t0 + 402 * 86400), watchmanTidy($b, $st, $t0 + 600)];
+    same('fails: two rounds with the clock 400 days ahead forget nobody', [[[], [], []], 40, 0], [$far, count($b['fail_ips']), count(array_filter($b['fail_ips'], fn ($k) => isset($k['idle'])))]);
+    $many = [];
+    foreach (range(0, 11) as $i) {
+        $many[] = watchmanTidy($b, $st, $t0 + 400 * 86400 + $i * 300);
+    }
+    same('fails: … an hour of rounds neither', [array_fill(0, 12, []), $all], [$many, array_keys($b['fail_ips'])]);
+}
+
+/** Taken back, moved, foreign, gone: what the review of 2.0.3 found in the shares' rule and the services */
+function testWatchmanServicesMoved(): void
+{
+    // «take back» on a share whose NFS rule lets everyone in: told again
+    $open = ['Fotos' => ['smb' => 0, 'nfs' => 2, 'nfs_rule' => 2]];
+    $b = ['shares' => ['Fotos' => ['smb' => 0, 'nfs' => 2, 'nfs_rule' => 2, 'seen' => 1]]];
+    watchmanUnadopt($b, 'share_public', ['share' => 'Fotos', 'proto' => 'nfs']);
+    $book = [];
+    same('taken back: the NFS rule for everyone is told again', ['share_public'], watchmanSharesCompare($b['shares'], $open, $book, 100));
+
+    $tmp = sys_get_temp_dir() . '/office-tests-svcmoved-' . getmypid();
+    $now = 1766500000;
+    [$known, $prev, $book] = [null, null, []];
+    $round = function (string $state, array $set = [], string $more = '', array $procs = [], ?callable $ss = null, array $conf = []) use ($tmp, &$known, &$prev, &$book, &$now): array {
+        $paths = watchServicesServer($tmp, $state, $set, $more, $procs);
+        foreach ($conf as $file => $text) {
+            file_put_contents("$tmp/$file", $text);
+        }
+        if ($ss !== null) {
+            file_put_contents("$tmp/ss.txt", $ss((string) file_get_contents("$tmp/ss.txt")));
+        }
+        $seen = ['boot' => 'b1', 'logs' => null, 'users' => null, 'procs' => null, 'doors' => null] + (array) watchmanHostListen($paths);
+        $had = array_column($book, 'id');
+        watchmanHostCompare($known, $seen, $prev, [], $book, $now += 300);
+        $prev = $seen;
+        return array_map(fn ($e) => officeNotifyText('watchman', watchmanEntryKey($e), watchmanText($e, 'de'), 'de'),
+            array_values(array_filter($book, fn ($e) => watchmanOpen($e) && !in_array($e['id'], $had, true))));
+    };
+    $ack = function () use (&$known, &$book, &$now): void {
+        foreach ($book as $i => $e) {
+            if (watchmanOpen($e)) {
+                $b = ['host' => $known];
+                watchmanAdopt($b, $e, [], $now);
+                $known = $b['host'];
+                [$book[$i]['noted'], $book[$i]['by']] = [$now, 'page'];
+            }
+        }
+    };
+    $web = fn (string $port): callable => fn (string $s): string => str_replace(':80 ', ":$port ", $s);
+    $round('base');
+    $moved = ['port' => '8080'];
+    same('moved: the web UI on another port is told, by its name and port', ['Unraids Weboberfläche, Port 8080 nimmt neu Verbindungen an'], $round('base', $moved, '', [], $web('8080')));
+    same('moved: … once', [[], 1], [$round('base', $moved, '', [], $web('8080')), count(array_filter($book, 'watchmanOpen'))]);
+    $e = array_values(array_filter($book, 'watchmanOpen'))[0];
+    check('moved: … with where Unraid sets it back', str_contains(watchmanSvcHow($e['p'], 'de'), 'Port'), watchmanSvcHow($e['p'], 'de'));
+    // 2.0.2 meanwhile answers it: known when this version is back
+    $k = $known;
+    $k['listen']['svc:web'] = $now;
+    [$k0, $b0] = [$known, $book];
+    [$known, $book] = [$k, array_map(fn ($e) => ['noted' => $e['noted'] ?? $now] + $e, $book)];
+    same('moved: … answered in 2.0.2 — known', [], $round('base', $moved, '', [], $web('8080')));
+    [$known, $book] = [$k0, $b0];
+    $ack();
+    same('moved: answered — known; back on 80 (known) too', [[], []], [$round('base', $moved, '', [], $web('8080')), $round('base')]);
+    same('moved: … a third port is news again', ['Unraids Weboberfläche, Port 8443 nimmt neu Verbindungen an'], $round('base', ['port' => '8443'], '', [], $web('8443')));
+    $round('base');
+    same('moved: … never answered, gone, there again — its entry still stands, nothing known quietly', 1, count(array_filter([...$round('base', ['port' => '8443'], '', [], $web('8443')), ...array_filter($book, 'watchmanOpen')], 'is_array')));
+
+    // Telnet: on, answered, moved to 2323 — your answer was for 23
+    [$known, $prev, $book] = [null, null, []];
+    $round('base');
+    same('moved: Telnet on', ['Telnet (unverschlüsselt), Port 23 nimmt neu Verbindungen an'], $round('telnet', ['telnet' => 'yes']));
+    $was = $book[0];
+    $ack();
+    $ident = "USE_WSD=\"yes\"\nPORT=\"80\"\nPORTSSL=\"443\"\nUSE_TELNET=\"yes\"\nPORTTELNET=\"2323\"\nUSE_SSH=\"yes\"\nPORTSSH=\"22\"\n";
+    $at2323 = fn (string $s): string => str_replace(':23 ', ':2323 ', $s);
+    same('moved: Telnet on another port', ['Telnet (unverschlüsselt), Port 2323 nimmt neu Verbindungen an'], $round('telnet', ['telnet' => 'yes'], '', [], $at2323, ['ident.cfg' => $ident]));
+    $i = array_key_last($book);
+    $answer = [['id' => 'k0000000001', 'kind' => 'listen_new', 'key' => 'listen_new:svc:telnet', 'sig' => (string) watchmanKnownSig($was, []), 'at' => 5]];
+    $b = ['host' => $known];
+    $bk = $book;
+    same('moved: … your lasting answer for port 23 doesn\'t note it; one for this port does', [false, true],
+        [watchmanKnownMeet($bk, $i, $b, [], $answer, $now), watchmanKnownMeet($bk, $i, $b, [], [['key' => 'listen_new:tcp:2323', 'sig' => ''] + $answer[0]], $now)]);
+
+    // surely foreign: told at once, also when it is there only every second round
+    [$known, $prev, $book] = [null, null, []];
+    $round('base');
+    $nc = "LISTEN 0 1 0.0.0.0:23 0.0.0.0:* users:((\"nc\",pid=9002,fd=3))\n";
+    same('foreign: nc on Telnet\'s port with Telnet switched on — told the first time he sees it', ['nc lauscht jetzt auf Port 23'],
+        $round('base', ['telnet' => 'yes'], $nc, [9002 => ['/usr/bin/nc', 'mnt:[4026531832]']]));
+
+    // NFS answered, switched off, rpcbind gone: another kernel port is no part of it
+    [$known, $prev, $book] = [null, null, []];
+    $round('base');
+    $round('nfs', ['nfs' => 'yes']);
+    $ack();
+    $stray = "LISTEN 0 64 0.0.0.0:41111 0.0.0.0:*\n";
+    same('gone: NFS off and rpcbind with it — a kernel port is told', ['? lauscht jetzt auf Port *'], $round('base', ['rpc' => false], $stray));
+    // rpcbind started anew with an empty list, a helper moved to another of Unraid's folders: no news
+    [$known, $prev, $book] = [null, null, []];
+    $round('nfs', ['nfs' => 'yes']);
+    $empty = function () use ($tmp): void {
+        file_put_contents("$tmp/rpcinfo", "#!/bin/sh\necho '    100000    4    tcp       0.0.0.0.0.111          portmapper superuser'\n");
+    };
+    $r = [];
+    foreach ([1, 2] as $_) {
+        $paths = watchServicesServer($tmp, 'nfs', ['nfs' => 'yes']);
+        $empty();
+        $seen = ['boot' => 'b1', 'logs' => null, 'users' => null, 'procs' => null, 'doors' => null] + (array) watchmanHostListen($paths);
+        $r = [...$r, ...watchmanHostCompare($known, $seen, $prev, [], $book, $now += 300)];
+        $prev = $seen;
+    }
+    same('gone: rpcbind started anew, its list empty — nothing told', [], $r);
+    $wsd = watchServicesServer($tmp, 'base');
+    unlink("$tmp/proc/241656/exe");
+    symlink('/usr/bin/wsdd2', "$tmp/proc/241656/exe");
+    same('gone: wsdd2 from /usr/bin is still SMB\'s', [139, 445, 3702, 5355], watchmanHostListen($wsd)['svc']['smb']['ports'] ?? null);
+    hardeningRm($tmp);
 }

@@ -12,7 +12,7 @@ declare(strict_types=1);
  *
  * A name only when all three agree (watchmanSvcJudge()), else he tells it as before, by program and port:
  *   the switch   Unraid's settings say «on» (share.cfg, ident.cfg, domain.cfg on the flash; inetd.conf, nginx.ini in RAM)
- *   the program  every process holding the port runs /usr/sbin/<name> in the SERVER's mount namespace — a container on the
+ *   the program  every process holding the port runs /usr/sbin/<name> (or /sbin, /usr/bin, /bin) in the SERVER's mount namespace — a container on the
  *                host's network with an /usr/sbin/smbd of its own shows the same path, but another namespace. The kernel's
  *                ports have no process: 2049 must be in nfsd's portlist, the lock manager's in rpcbind's list (`rpcinfo`
  *                without -p: -p leaves the IPv6 ports out)
@@ -20,8 +20,11 @@ declare(strict_types=1);
  * That keeps things apart that look alike; whoever is root can fake all of it. A service's helpers count only beside its
  * main port: rpc.statd alone is what a server that mounts others' NFS shares runs, never «NFS».
  *
- * Something that looks like a service of Unraid's and doesn't (or not yet) pass waits one round — a service half started, a
- * process gone between two looks — then it is told as before.
+ * Something that can't be told apart now waits one round — a service half started, a process gone between two looks, what a
+ * service switched off left — then it is told as before; what surely isn't Unraid's is told at once.
+ *
+ * A known service on another port of Unraid's settings (the web UI, Telnet) is news again, as the port was before: its
+ * `svc:<service>` goes until you answer. (SSH's port is the way in's, door_new:ssh.)
  *
  * The baseline (host.listen: key => last seen) holds `svc:<service>` once it is known, and always the ports' own keys of
  * before 2.0.3 (tcp:2049, rpc.mountd:* …): an older version then finds them known and tells nothing. Those that are there
@@ -39,7 +42,7 @@ const WATCH_SVC_NAMES = ['nfs' => 'NFS', 'smb' => 'SMB', 'ssh' => 'SSH', 'telnet
 const WATCH_SVC_MAIN  = ['nfs' => [2049], 'smb' => [445, 139]];
 const WATCH_SVC_RPC   = ['rpcbind', 'rpc.mountd', 'rpc.statd', 'rpc.rquotad'];
 const WATCH_SVC_WSD   = [3702, 5355];
-const WATCH_SVC_EXE   = '#^(?:/usr)?/sbin/([A-Za-z0-9._-]{1,64})$#D';
+const WATCH_SVC_EXE   = '#^(?:/usr)?/s?bin/([A-Za-z0-9._-]{1,64})$#D';
 const WATCH_SVC_MAX   = 32;             // ports kept per service
 
 /** Where he reads for it — the flash and RAM, the night shift too (its own names: `share_cfg` and `domain_cfg` are left out at night) */
@@ -127,16 +130,18 @@ function watchmanSvcLockdParse(string $text): array
     return array_keys($ports);
 }
 
-/** Does nfsd itself say it listens on TCP 2049 (`portlist`, one «tcp 2049» per address)? null: no such file, nfsd isn't there */
-function watchmanSvcNfsd(array $paths): bool
+/** Does nfsd itself say it listens on TCP 2049 (`portlist`, one «tcp 2049» per address)? null: no such file to read */
+function watchmanSvcNfsd(array $paths): ?bool
 {
+    $read = null;
     foreach ((array) ($paths['nfsd_ports'] ?? []) as $f) {
         $text = @file_get_contents((string) $f, false, null, 0, 4096);
         if (is_string($text) && preg_match('/^tcp 2049$/m', $text)) {
             return true;
         }
+        $read = is_string($text) ? false : $read;
     }
-    return false;
+    return $read;
 }
 
 /** The addresses of libvirt's own bridges (virbr0 …): only the VMs on them reach a port there */
@@ -174,11 +179,13 @@ function watchmanSvcJudge(array $row, array $ctx): ?array
     if (!$row['pids']) {
         // the kernel's own port (or `ss` couldn't say whose)
         if ($port === 2049) {
-            return $ctx['nfsd']() ? ['nfs', $by('nfs')] : ($conf['nfs']['on'] === false ? null : ['nfs', 'no']);
+            $nfsd = $ctx['nfsd']();
+            return $nfsd ? ['nfs', $by('nfs')] : ($conf['nfs']['on'] === false ? null : ['nfs', $nfsd === null ? 'maybe' : 'no']);
         }
         $lockd = $ctx['lockd']();
-        if ($lockd === null) {
-            return ['nfs', 'maybe'];
+        if ($lockd === null || ($lockd === [] && $conf['nfs']['on'])) {
+            // no answer, or a list that has forgotten NFS (rpcbind started anew) — NFS off: a kernel port like any other
+            return $conf['nfs']['on'] === false ? null : ['nfs', 'maybe'];
         }
         return in_array($port, $lockd, true) ? ['nfs', $by('nfs')] : ($conf['nfs']['on'] ? ['nfs', 'no'] : null);
     }
@@ -284,6 +291,12 @@ function watchmanSvcSameProg(array $e, string $prog): bool
     return $s !== null && ($s === 'smb' ? $prog === 'smbd' : $s !== 'nfs' && in_array($prog, (array) ($e['p']['progs'] ?? []), true));
 }
 
+/** A service whose port Unraid's settings choose (Telnet, the web UI): each port of it is one you know or not */
+function watchmanSvcMoves(array $e): bool
+{
+    return in_array(watchmanSvcOf($e), ['telnet', 'web'], true);
+}
+
 /** An entry's words for a service — `prog` and `port` for a version that doesn't know services */
 function watchmanSvcParams(string $svc, array $x): array
 {
@@ -308,7 +321,8 @@ function watchmanSvcSameKey(array $e, string $key): bool
         return true;
     }
     $s = watchmanSvcOf($e);
-    return $s !== null && str_starts_with($key, 'listen_new:') && in_array(substr($key, 11), watchmanSvcMainKeys($s, (array) ($e['p']['keys'] ?? [])), true);
+    $main = $s === null ? [] : (watchmanSvcMoves($e) ? ['tcp:' . (int) ($e['p']['port'] ?? 0)] : watchmanSvcMainKeys($s, (array) ($e['p']['keys'] ?? [])));
+    return str_starts_with($key, 'listen_new:') && in_array(substr($key, 11), $main, true);
 }
 
 /**
@@ -326,7 +340,19 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
     $added = [];
     foreach ($svc as $s => $x) {
         $main = watchmanSvcMainKeys($s, $x['keys']);
-        $ok = $first || isset($listen["svc:$s"]) || (bool) array_filter($main, fn ($k) => isset($listen[$k]) && !isset($by[$k]));
+        $mine = array_filter($main, fn ($k) => isset($listen[$k]) && !isset($by[$k]));       // main ports known by themselves
+        if (!isset(WATCH_SVC_MAIN[$s])) {
+            // its port is Unraid's setting: one never seen — it isn't the service you know any more; one it left unanswered goes
+            if (array_diff_key(array_flip($main), $listen)) {
+                unset($listen["svc:$s"]);
+            }
+            foreach (array_keys($by, $s, true) as $k) {
+                if (!in_array($k, $x['keys'], true)) {
+                    unset($listen[$k], $by[$k]);
+                }
+            }
+        }
+        $ok = $first || isset($listen["svc:$s"]) || (isset(WATCH_SVC_MAIN[$s]) ? (bool) $mine : count($mine) === count($main));
         $door = $known['doors']['ssh'] ?? null;
         $sure = $ok || ($s === 'ssh' ? !empty($door['on']) && ($door['port'] ?? null) === $x['port'] : $s === 'vmnet');
         $old = [];                  // open entries of before 2.0.3 about its ports, and its own (that one first)
@@ -342,7 +368,8 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
             $listen[$k] = $now;
         }
         if ($ok || in_array($s, WATCH_SVC_QUIET, true)) {
-            foreach (array_filter($old, fn ($i) => !isset($book[$i]['again'])) as $i) {      // (the same as a serious incident stays open)
+            // (the same as a serious incident stays open; so does its own entry: a port it had meanwhile, still to answer)
+            foreach (array_filter($old, fn ($i) => !isset($book[$i]['again']) && $book[$i]['key'] !== "listen_new:svc:$s") as $i) {
                 $book[$i]['noted'] = $now;
                 $book[$i]['by'] = 'svc';
             }
@@ -356,6 +383,11 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
                 $by = $s === 'vmnet' ? $by : array_diff_key($by, array_flip($main));
             }
             continue;
+        }
+        // the port you don't know yet is the one to name
+        foreach (isset(WATCH_SVC_MAIN[$s]) ? [] : array_intersect($main, array_keys($by, $s, true)) as $k) {
+            $x['port'] = (int) substr($k, 4);
+            break;
         }
         // new: one entry — the first of those already open becomes it (told once, told for all), the others end
         $keep = array_shift($old);
@@ -383,8 +415,8 @@ function watchmanListenCompare(array &$known, array $seen, ?array $prev, array &
             continue;
         }
         $open = (bool) array_filter($book, fn ($e) => ($e['key'] ?? '') === "listen_new:$key" && watchmanOpen($e));
-        if ($like !== null && !$open && !isset($prev['listen'][$key])) {
-            continue;               // looks like a service of Unraid's, but isn't one (yet): one round's grace
+        if ($like !== null && $sure !== 'no' && !$open && !isset($prev['listen'][$key])) {
+            continue;               // can't be told apart now, or what a service left: one round's grace
         }
         $added[] = watchmanSet($book, 'listen_new', "listen_new:$key", $now, array_diff_key($x, ['like' => 1, 'sure' => 1]) + ['key' => (string) $key]);
     }
@@ -438,10 +470,14 @@ function watchmanListenUnadopt(array &$b, array $p): void
     }
 }
 
-/** A service's name in words of $lang ('' without one: the page writes it itself, svc.<service>) */
+/** A service's name in words of $lang, with its port where Unraid's settings choose it ('' without $lang: the page writes it itself) */
 function watchmanSvcName(array $p, ?string $lang): string
 {
-    return $lang === null ? '' : officeNotifyText('watchman', "svc.{$p['svc']}", [], $lang);
+    if ($lang === null) {
+        return '';
+    }
+    $name = officeNotifyText('watchman', "svc.{$p['svc']}", [], $lang);
+    return in_array($p['svc'], ['telnet', 'web'], true) && is_int($p['port'] ?? null) ? officeNotifyText('watchman', 'svc_at', ['svc' => $name, 'port' => $p['port']], $lang) : $name;
 }
 
 /** What to do about a service, in words of $lang: in order — or where Unraid switches it off (adopt.listen_svc, the web UI: listen_web) */

@@ -2475,7 +2475,9 @@ function entryParams(e) {
   }
   if (e.kind === 'proc_odd') t.where = p.where || T('where.host');
   if (e.kind === 'door_new') t.door = doorWords(p);
-  if (e.kind === 'listen_new' && p.svc) t.svc = svcName(p);
+  if (e.kind === 'listen_new' && p.svc) {
+    t.svc = ['telnet', 'web'].includes(p.svc) && p.port ? T('svc_at', { svc: svcName(p), port: String(p.port) }) : svcName(p);
+  }
   if (e.kind === 'door_changed') t.what = doorWhat(p.what);
   if (e.kind === 'net_firewall_change') t.area = T('net_area.' + (['firewall', 'nat', 'port_forward', 'policy'].includes(p.area) ? p.area : 'firewall'));
   if (e.kind === 'parity_check') t.why = parityWhy(p);
