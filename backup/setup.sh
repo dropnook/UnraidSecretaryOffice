@@ -596,7 +596,7 @@ gb_fmt() { local g="$1"; [[ -z "$g" ]] && { printf '?'; return; }; [[ "$g" == "-
            if (( g >= 1024 )); then printf '%d.%d TB' $((g/1024)) $(( (g%1024)*10/1024 )); else printf '%d GB' "$g"; fi; }
 
 # Number list "1 3 5-7" -> numbers
-expand_nums() { local t a b; local -a toks; read -r -a toks <<<"$*"; for t in "${toks[@]}"; do if [[ "$t" =~ ^([0-9]+)-([0-9]+)$ ]]; then a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; seq "$a" "$b"; elif is_uint "$t"; then echo "$t"; fi; done; }
+expand_nums() { local t a b; local -a toks; read -r -a toks <<<"$*"; for t in "${toks[@]}"; do if [[ "$t" =~ ^([0-9]+)-([0-9]+)$ ]]; then a=${BASH_REMATCH[1]}; b=${BASH_REMATCH[2]}; seq "$a" "$b"; elif [[ "$t" =~ ^[0-9]{1,18}$ ]]; then num_of "$t"; echo; fi; done; }
 
 ##############################################################################
 # Step 1: environment
@@ -2061,8 +2061,8 @@ TXT
         snap_prefix_ok "$REPLY" && pset "general|snap_prefix" "$REPLY"
     fi
     if (( haveb )); then
-        ask "  Keep btrfs snapshots (days)" "$(pget "btrfs|keep_days")"; is_uint "$REPLY" && pset "btrfs|keep_days" "$REPLY"
-        ask "  btrfs: delete the oldest snapshots early below (GB free)" "$(pget "btrfs|min_free_gb")"; is_uint "$REPLY" && pset "btrfs|min_free_gb" "$REPLY"
+        ask "  Keep btrfs snapshots (days)" "$(pget "btrfs|keep_days")"; [[ "$REPLY" =~ ^[0-9]+$ ]] && pset "btrfs|keep_days" "$REPLY"
+        ask "  btrfs: delete the oldest snapshots early below (GB free)" "$(pget "btrfs|min_free_gb")"; [[ "$REPLY" =~ ^[0-9]+$ ]] && pset "btrfs|min_free_gb" "$REPLY"
         if ask_yn "  Snapshot all btrfs array disks (for browsing), even without backed-up shares?" \
                   "$([[ $(pget "btrfs|snapshot_all") == yes ]] && echo y || echo n)"; then
             pset "btrfs|snapshot_all" yes
@@ -2314,7 +2314,7 @@ step_partners() {
     for id in "${!pair[@]}"; do
         local units
         units="$(partner_units "$id" | paste -sd' ')"
-        say "  $(pget "partner|$id|name" "$id") ($id, $(pget "partner|$id|address"):$(pget "partner|$id|port" 22)$( (( $(pget "partner|$id|rate_mbit" 0) > 0 )) && echo ", at most $(pget "partner|$id|rate_mbit") Mbit/s")): ${units:-nothing yet}"
+        say "  $(pget "partner|$id|name" "$id") ($id, $(pget "partner|$id|address"):$(pget "partner|$id|port" 22)$( (( $(num_of "$(pget "partner|$id|rate_mbit")") > 0 )) && echo ", at most $(pget "partner|$id|rate_mbit") Mbit/s")): ${units:-nothing yet}"
         [[ -f "$UB_PARTNER_DIR/$id.key" ]] || wrn_as partner_no_key "Partner $(pget "partner|$id|name" "$id"): its key is missing ($UB_PARTNER_DIR/$id.key) - pair anew at the Team Lead" partner "$(pget "partner|$id|name" "$id")"
     done
     hint_as partner_how "What goes to a partner is the level «local + partner» per share and VM in Mr. Backupsy's setup; only ZFS datasets of their own travel, the partner's door takes any of them up to its quota"

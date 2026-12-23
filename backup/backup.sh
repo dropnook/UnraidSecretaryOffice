@@ -3510,7 +3510,7 @@ report_drift() {
     (( nw + ne == 0 )) && return 0
     fp="$(drift_fingerprint)"
     [[ -f "$UB_STATE/drift.fp" ]] && last_fp="$(cat "$UB_STATE/drift.fp")"
-    [[ -f "$UB_STATE/drift.ts" ]] && last_t="$(cat "$UB_STATE/drift.ts")"
+    [[ -f "$UB_STATE/drift.ts" ]] && last_t="$(num_of "$(cat "$UB_STATE/drift.ts")")"
     now="$(date +%s)"
     if [[ "$fp" != "$last_fp" || "$UB_MODE" == "check" ]] || (( now - last_t >= DRIFT_REMIND_DAYS * 86400 )); then
         # 2.99.9: a repository that is known and only can't be reached is no outdated setup - up to 2.99.8 told as one, with
@@ -4173,7 +4173,7 @@ pv_count() { tail -n 1 "$1" 2>/dev/null | awk '{ print $NF }' | tr -dc '0-9'; }
 # pv gets its share again (pv -R) whenever their number changed; prints what a new transfer gets (bytes/s, 0 = none)
 partner_rate_each() { # partner_rate_each <id> <transfers>
     local rate
-    rate="$(cfg "partner|$1|rate_mbit" 0)"; is_uint "$rate" || rate=0
+    rate="$(cfg_num "partner|$1|rate_mbit" 0)"
     (( rate > 0 )) || { printf 0; return 0; }
     printf '%s' $(( rate * 125000 / ( $2 > 0 ? $2 : 1 ) ))
 }
