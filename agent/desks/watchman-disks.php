@@ -298,7 +298,9 @@ function watchmanDisksNote(array &$book, array &$mem, string $kind, string $key,
         if ($worse) {
             $book[$open]['told'] = null;
         }
-        $book[$open]['important'] = $rank > 0 || !empty($book[$open]['important']);
+        if ($rank > 0) {
+            $book[$open]['important'] = true;
+        }
         return null;
     }
     if ($k !== null && !$worse) {

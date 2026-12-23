@@ -1857,7 +1857,7 @@ function quietBook() {
  */
 const journal = { open: false, data: null, loading: false };
 const NOTED_BY = ['teamlead', 'baseline', 'auto', 'office', 'office_partner', 'office_drill', 'office_cron', 'schedule', 'array', 'unraid', 'plugin', 'back',
-  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake', 'usb_reset', 'svc', 'vmnet'];
+  'router', 'parity', 'rule', 'known', 'relearn', 'usb_wake', 'usb_reset', 'svc', 'vmnet', 'healed'];
 function journalBox() {
   const j = state.journal || {};
   if (!j.has && !Number(j.cut)) return null;
@@ -2393,6 +2393,8 @@ function entryRow(e, owner) {
   // snapshots: the count is how many, it stands in the words already
   if (e.count > 1 && !COUNT_IN_WORDS.includes(e.kind) && e.group !== 'snap') meta.appendChild(el('span', '', T('times', { n: e.count })));
   main.append(name, meta);
+  const stop = e.open ? stopBoard(e) : null;      // what not to do now: seen without unfolding
+  if (stop) main.appendChild(stop);
   r.appendChild(main);
   if (e.open) {
     const acts = el('div', 'wm-entry-acts');
@@ -2445,6 +2447,21 @@ function entryRow(e, owner) {
   return r;
 }
 
+/**
+ * The stop board of a disk that can't be mounted or a pool's device that failed: one text a situation, the office's own
+ * words (disk.stop.*; agent/lib/diskstate.php says which and where each comes from). Null: nothing to stop
+ */
+const STOP_AS = { asleep: 'unsure', unread: 'unsure' };
+function stopBoard(e) {
+  if (e.kind !== 'hw_unmount' && e.kind !== 'hw_member') return null;
+  const sit = String((e.p || {}).sit || '');
+  const key = `disk.stop.${STOP_AS[sit] || sit}`;
+  if (!Office.has(key)) return null;
+  const box = el('div', 'notice wm-stop');
+  box.append(el('strong', '', Office.t('disk.stop.title')), el('div', '', Office.t(key, entryParams(e))), el('div', 'wm-stop-more', Office.t('disk.stop.always')));
+  return box;
+}
+
 /** The entry's nearest MITRE ATT&CK technique: a quiet chip with its explanation — no link out (2026-10-09:
  * a click opened nothing inside Unraid's page, and a link out is one more thing that can break) */
 function attackLink(id) {
@@ -2474,6 +2491,7 @@ function entryParams(e) {
     Object.assign(t, { ips: c('login_addresses', 'ips'), containers: c('containers', 'containers'), plugins: c('plugins', 'plugins'), shares: c('shares', 'shares') });
   }
   if (e.kind === 'proc_odd') t.where = p.where || T('where.host');
+  if (e.kind === 'hw_member') t.reserve = p.left === null || p.left === undefined ? T('reserve.unknown') : p.left > 0 ? T('reserve.some', { n: p.left }) : T('reserve.none');
   if (e.kind === 'door_new') t.door = doorWords(p);
   if (e.kind === 'listen_new' && p.svc) {
     t.svc = ['telnet', 'web'].includes(p.svc) && p.port ? T('svc_at', { svc: svcName(p), port: String(p.port) }) : svcName(p);
@@ -2707,6 +2725,14 @@ function details(e) {
   add(T('detail.first'), fmt.date(e.time));
   if (e.last !== e.time) add(T('detail.last'), fmt.date(e.last));
   if (e.count > 1 && e.group !== 'snap') add(T('detail.count'), T('times', { n: e.count }));
+  if (e.kind === 'hw_unmount' || e.kind === 'hw_member') {
+    // a disk that can't be mounted, a pool's device that failed (agent: watchman-disks.php): which one, in Unraid's and ZFS' words
+    add(T('detail.disk'), p.name, true);
+    add(T('detail.serial'), p.id, true);
+    if (p.pool) add(T('detail.pool'), p.pool, true);
+    if (p.reason) add(T('detail.unraid_says'), `Unmountable: ${p.reason}`, true);
+    if (p.state) add(T('detail.disk_state'), p.state, true);
+  }
   if (e.kind === 'kopia_emptied') {
     // the offsite copy emptied: the way back is the Consultant's Object Lock guide, its step with the read-only --point-in-time connection
     const adv = Office.desks.get('advisor');

@@ -2567,8 +2567,13 @@ function findings() {
     if (bad.length) f.push({ text: T('where.find.smart_bad', { n: bad.length, names: bad.map((d) => d.name).join(', ') }), go: () => pick('disks') });
     const full = h.devices.filter((d) => fillLevel(d) === 'danger');
     if (full.length) f.push({ text: T('where.find.full', { n: full.length, names: full.map((d) => `${d.name} ${fmt.number(d.fill)} %`).join(', ') }), go: () => pick('disks') });
-    if (h.parity.slots && !h.parity.present) f.push({ text: T('where.find.no_parity'), go: () => pick('disks') });
-  const bare = (h.pools || []).filter((p) => p.tolerates === 0);
+    if (h.parity.slots && !h.parity.present && !(h.parity.off || []).length) f.push({ text: T('where.find.no_parity'), go: () => pick('disks') });
+    const off = h.parity.off || [];        // there, and protecting nothing (2.0.4)
+    if (off.length) f.push({ text: T('where.find.parity_off', { n: off.length, names: off.join(', ') }), go: () => pick('disks') });
+  // built with a reserve that is used up, and built without one: two things (an older agent names no `plan`)
+  const worn = (h.pools || []).filter((p) => p.tolerates === 0 && (p.plan > 0 || p.lost));
+  if (worn.length) f.push({ text: T('where.find.pool_worn', { n: worn.length, names: worn.map((p) => p.name).join(', ') }), go: () => pick('disks') });
+  const bare = (h.pools || []).filter((p) => p.tolerates === 0 && !worn.includes(p));
   if (bare.length) f.push({ text: T('where.find.pool_unprotected', { n: bare.length, names: bare.map((p) => p.name).join(', ') }), go: () => pick('disks') });
   }
   // the fullest pool or disk over Unraid's warning (over its critical the line above says it already) — one line, «Storage»
@@ -2675,7 +2680,7 @@ function advice() {
     if (old.length) add('old_disks', 'info', { names: listNames(old.map((d) => `${d.name} (${fmt.number(d.smart.hours / 8760, 1)} ${T('where.adv.years')})`)), n: old.length }, { path: '/Main', text: T('where.adv.to_main') }, old.map((d) => d.name).join(','));
     const p = h.parity || {};
     // no parity at all: one failed array disk and what was on it is gone (2026-10-07: she should say so here too)
-    if (p.slots && !p.present) {
+    if (p.slots && !p.present && !(p.off || []).length) {
       const data = h.devices.filter((d) => d.type === 'Data').length;
       add('no_parity', 'advice', { n: data }, { path: '/Main', text: T('where.adv.to_main') }, 'none');
     }
@@ -3999,7 +4004,7 @@ function disks(body) {
   const d = el('div', 'row-detail');
   d.style.padding = '8px 12px';
   d.appendChild(kv([
-    [T('where.parity'), h.parity.slots ? (h.parity.present ? T('where.parity_present', { n: h.parity.present, slots: h.parity.slots }) : el('span', 'clw-bad', T('where.parity_none'))) : null],
+    [T('where.parity'), h.parity.slots ? arrayProtection(h.parity) : null],
     [T('where.parity_checked'), h.parity.checked ? `${fmt.date(h.parity.checked)} · ${T('where.parity_errors', { n: h.parity.errors })}` : (h.parity.present ? T('where.parity_never') : null)],
     ...(h.pools || []).map((p) => [T('where.pool_label', { name: p.name }), poolProtection(p)]),
     [T('where.license'), lic.type ? `${lic.type}${lic.to ? ' · ' + lic.to : ''}` : null],
@@ -4015,11 +4020,24 @@ function disks(body) {
   body.appendChild(el('p', 'hint', T('where.disks_note')));
 }
 
-/** "mirror · 2 devices — 1 may fail", or red: no redundancy */
+/** The array's protection as it is now: which parity disks protect, which don't, what is emulated, how many disks may fail (agent: waParity()) */
+function arrayProtection(p) {
+  if (p.works === undefined) return p.present ? T('where.parity_present', { n: p.present, slots: p.slots }) : el('span', 'clw-bad', T('where.parity_none'));      // an older agent
+  if (p.left === null) return el('span', 'clw-bad', T('where.parity_none'));
+  const all = [T('where.parity_works', { n: p.works, slots: p.slots }), p.off.length ? T('where.parity_off', { n: p.off.length, names: p.off.join(', ') }) : '',
+    p.emulated.length ? T('where.parity_emulated', { n: p.emulated.length, names: p.emulated.join(', ') }) : '',
+    p.left > 0 ? T('where.array_left', { n: p.left }) : T('where.array_none_left')].filter(Boolean).join(' · ');
+  return p.left > 0 && !p.off.length && !p.emulated.length ? all : el('span', 'clw-bad', all);
+}
+
+/** "mirror · 2 devices — 1 may fail", or red: none may any more, or it was never built for it (agent: waPoolRedundancy()) */
 function poolProtection(p) {
-  const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}`;
+  const out = (p.out || []).map((d) => `${d.name} (${d.state})`);
+  const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}${out.length ? ` · ${T('where.pool_out', { names: out.join(', ') })}` : ''}`;
+  if (p.lost) return el('span', 'clw-bad', `${what} — ${T('where.pool_stands')}`);
   if (p.tolerates > 0) return `${what} — ${T('where.pool_tolerates', { n: p.tolerates })}`;
-  return el('span', 'clw-bad', `${what} — ${T('where.pool_unprotected')}`);
+  if (p.tolerates === null) return `${what} — ${T(p.filling ? 'where.pool_filling' : 'where.pool_unknown')}`;
+  return el('span', 'clw-bad', `${what} — ${T(p.plan > 0 ? 'where.pool_none_left' : 'where.pool_unprotected')}`);
 }
 
 // --------------------------------------------------------------- Unraid notifications
@@ -4107,7 +4125,7 @@ function spaceLevel(fill, warn, crit) {
   return '';
 }
 const signed = (b) => `${b < 0 ? '−' : '+'}${fmt.size(Math.abs(b))}`;
-const tolerates = (n) => (n > 0 ? T('where.space.tolerates', { n }) : T('where.space.no_redundancy'));
+const tolerates = (p) => (p.tolerates > 0 ? T('where.space.tolerates', { n: p.tolerates }) : T(p.plan > 0 ? 'where.space.none_left' : 'where.space.no_redundancy'));
 const snapCount = (n) => (n === null || n === undefined ? T('where.space.snaps_unknown') : nOf('snapshots', n));
 
 /** What is fullest: a pool, an array disk or the boot device — {name, fill, warn, crit, level, route} or null */
@@ -4274,7 +4292,7 @@ function spaceBars() {
   let managed = false, snaps = false;
   for (const p of space.pools) {
     const members = devs(p.members);
-    const layout = p.layout ? `${p.layout}${p.tolerates !== null ? ' · ' + tolerates(p.tolerates) : ''}` : null;
+    const layout = p.layout ? `${p.layout}${p.tolerates !== null ? ' · ' + tolerates(p) : ''}` : null;
     let note = '';
     if (p.asleep) note = T('where.space.pool_asleep');
     else if (p.managed) note = T('where.space.managed', { when: p.managed.at ? fmt.relative(p.managed.at) : '–' }) + (p.managed.estimated ? ' · ' + T('where.space.estimated') : '');
@@ -5383,7 +5401,7 @@ function spaceTable() {
       b.appendChild(kv([
         [T('where.space.d.members'), members.map((d) => `${d.name} (/dev/${d.device}, ${fmt.size(d.disk_size)})`)],
         [T('where.space.d.layout'), [p.profile, p.width ? T('where.space.width', { n: p.width }) : '', p.groups ? T('where.space.groups', { n: p.groups }) : '',
-          p.tolerates !== null ? tolerates(p.tolerates) : ''].filter(Boolean).join(' · ') || null],
+          p.tolerates !== null ? tolerates(p) : ''].filter(Boolean).join(' · ') || null],
         [T('where.space.d.source'), T('where.space.source.' + (p.source || 'none'))],
         [T('where.space.d.shares'), p.shares],
         [T('where.space.d.managed'), p.managed ? T('where.space.managed_text', { fixed: fmt.size(p.managed.fixed), others: fmt.size(p.managed.others), jack: fmt.size(p.managed.jack), x: p.managed.x || '–' }) : null],

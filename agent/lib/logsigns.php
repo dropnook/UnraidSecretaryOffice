@@ -33,7 +33,10 @@ const LOGSIGNS = [
     'xfs_io'       => ['re' => '/XFS \((?<thing>[a-z][a-z0-9]{1,15})\): metadata I\/O error /',
                        'kind' => 'hw_io', 'src' => 'fs/xfs/xfs_buf.c'],
     // T:fs/btrfs/messages.c — «BTRFS error (device <dev>): …», «BTRFS critical (device …)», «BTRFS: error (device <dev>) in …»
-    'btrfs'        => ['re' => '/BTRFS(?: error| critical|: error) \(device (?<thing>[a-z][a-z0-9]{1,15})(?:\)|[ :])/',
+    // «(device …)» is the one the file system is mounted by: in a pool of several another one may be failing. Its counters' own
+    // line names it — «BTRFS error (device sdf1): bdev /dev/sdg1 errs: wr 10, rd 0, …» (volumes.c) —, that one counts then; what
+    // comes with it («error writing primary super block to device 2», disk-io.c) is left out (seen on 7.4.0, 2.0.4)
+    'btrfs'        => ['re' => '/(?J)BTRFS(?: error| critical|: error) \(device (?:[a-z0-9-]{1,32}\): bdev \/dev\/(?:mapper\/)?(?<thing>[a-z][a-z0-9]{1,15}) errs: |(?<thing>[a-z][a-z0-9]{1,15})(?:\)(?!: (?:bdev \S+ errs: |error writing primary super block))|[ :]))/',
                        'kind' => 'hw_io', 'src' => 'fs/btrfs/messages.c'],
     // T:fs/ext4/super.c — «EXT4-fs error (device <dev>): <func>:<line>: …»
     'ext4'         => ['re' => '/EXT4-fs error \(device (?<thing>[a-z][a-z0-9]{1,15})\)/',

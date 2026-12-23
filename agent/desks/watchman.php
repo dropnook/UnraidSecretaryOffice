@@ -11171,7 +11171,8 @@ function watchmanNotifyDue(array &$book, array &$st, int $now, bool $send, ?stri
             }
             continue;
         }
-        $again = (bool) array_filter($new, fn ($i) => isset($book[$i]['again']));     // the same as a serious incident: never held back an hour
+        // never held back an hour: the same as a serious incident; a disk one click from being formatted, a pool without a reserve
+        $again = (bool) array_filter($new, fn ($i) => isset($book[$i]['again']) || watchmanDisksAlert([$book[$i]]));
         if (!$new || (!$again && $now - clockPast((int) ($st['notified'][$kind] ?? 0), $now) < WATCH_NOTIFY_QUIET)) {
             continue;
         }
