@@ -575,6 +575,8 @@ function testRestoreShareRoot(): void
     $host = "$tmp/restore/apps_zz-20261213-180000";
     @mkdir("$host/zzfill/app", 0755, true);
     file_put_contents("$host/zzfill/app/x", 'x');
+    chown("$host/zzfill", 1000);                                  // … or whoever Kopia runs as in its container
+    chgrp("$host/zzfill", 1000);
     $kid = '20261213-180000-ab01';
     rsPrivateDir(rsDir($kid));
     file_put_contents(rsDir($kid) . '/journal.json', json_encode(['id' => $kid, 'kind' => 'kopia', 'what' => 'apps/zz', 'target' => ['source' => '.apps/zz', 'snapshot' => 'ab'], 'result' => 'ok', 'steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => $host]], 'created' => 1, 'finished' => 2]));
