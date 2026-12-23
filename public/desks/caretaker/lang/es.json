@@ -376,6 +376,9 @@
   "partner.wakes": "Despierta el pool cuando duerme.",
   "partner.they_keep": "Guarda {list}.",
   "partner.they_keep_none": "Todavía no guarda nada mío.",
+  "partner.they_keep_aside": "Solo guarda copias mías anteriores, apartadas ({size}). El señor Restori las muestra.",
+  "partner.they_keep_old": "De estos solo hay allí una copia anterior: {list}.",
+  "partner.old_of": "{unit} (del {when})",
   "partner.snaps_of": {
     "one": "1 instantánea de {unit}",
     "other": "{n} instantáneas de {unit}"

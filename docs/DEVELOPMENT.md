@@ -546,7 +546,7 @@ share put onto its first partner said nothing until the next plan. Local snapsho
 unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M11): `partners[].space` = the partner's own last word
 (`backupPartnerSpace()`), always with its time; the Team Lead asks anew within a minute after a run that sent
 (`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run, in a job of its own
-(`backup-kopia-cache` → RUN_DIR), never in the agent.
+(`backup-kopia-cache` → RUN_DIR, marker `cache.open`: the array stop ends it and its `du`), never in the agent.
 
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more
@@ -1396,8 +1396,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`pu_whole_room`). **What the ticket's partner answered beats the old settings** (`bySettings()`; `set.partners`, by name). **A look**
   that gets no answer to any question ends there and leaves `held.json` as it was but for `reachable`, `why`, `tried`.
   **What each state lacks** (2.0.2): a snapshot is named after its run, so `backupPartnerLeftRuns()` (history.jsonl, `left_out` per run) says it for
-  every state, an earlier copy's too (`rspUnitGaps()`, `rspSnapLacks()`); no record of that run: what other runs knew, as «perhaps», or that it
-  isn't known. `rsKnownDatasets()` joins it with the last run's list for every empty folder on its way back (after a loss the last run knows
+  every state, an earlier copy's too (`rspUnitGaps()`, one function for the dialog and the row, `rspSnapLacks()`). `left_out` names only what went to
+  the partner in no way: an app's or VM's own dataset that travelled as its unit, or one set to off, is known from that run's `done` and its
+  list. No record of that run: what other runs knew, as «perhaps», or that it isn't known. `rsKnownDatasets()` joins it with the last run's list for every empty folder on its way back (after a loss the last run knows
   nothing of what was lost). A restore with such a gap ends `warnings` (`RS_GAP_NOTES`).
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never

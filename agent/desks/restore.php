@@ -3004,6 +3004,12 @@ function rsJournalSettle(array &$j): bool
     return true;
 }
 
+/** Did a restore end with something it knew it couldn't bring (RS_GAP_NOTES in its result's words)? Then it is never a plain «done» */
+function rsGapKnown(array $j): bool
+{
+    return array_intersect(RS_GAP_NOTES, array_column((array) ($j['after'] ?? []), 'key')) !== [];
+}
+
 /** A journal as the page lists it */
 function rsJournalRow(array $j): array
 {
@@ -5579,7 +5585,7 @@ function rsJob(array $args): int
         rsfReleaseAll();                  // a USB disk of plain files held for the copies: let go, however the job ended
         $stopped = $GLOBALS['rsStop'];
         // 2.0.2: what came back has a gap one knows of - the end is never a plain «done»
-        $gap = array_intersect(RS_GAP_NOTES, array_column((array) ($j['after'] ?? []), 'key')) !== [];
+        $gap = rsGapKnown($j);
         $j['result'] = $failed || $stopped ? 'failed' : ($warn || $gap ? 'warnings' : 'ok');
         if ($stopped) {
             $j['reason'] = ($GLOBALS['rsStopWhy'] ?? null) === 'array_stopping' ? 'restore_array_stopping' : 'restore_stopped';

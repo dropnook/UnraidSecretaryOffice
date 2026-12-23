@@ -821,7 +821,7 @@ function testPartnerEveryState(): void
         [$gaps('20261130-1000'), $gaps('20260901-1000'), $gaps('20261130-1000', null)]);
     same('every state: nobody ever knew one of that unit - no names, and not «nothing is missing»', [[], false], array_slice(array_values(rspUnitGaps($c, 'share:other', 'uso-backup-20260901-1000', [], $pid)), 0, 2));
     same('every state: … its row at the partner', [['lacks' => ['app']], [], ['lacks_maybe' => ['app']], []],
-        [rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261202-1000'), rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261204-1002'), rspSnapLacks($pid, 'share:zzdom', 'uso-backup-20261130-1000'), rspSnapLacks($pid, 'share:other', 'uso-backup-20261130-1000')]);
+        [rspSnapLacks($c, [], $pid, 'share:zzdom', 'uso-backup-20261202-1000'), rspSnapLacks($c, [], $pid, 'share:zzdom', 'uso-backup-20261204-1002'), rspSnapLacks($c, [], $pid, 'share:zzdom', 'uso-backup-20261130-1000'), rspSnapLacks($c, [], $pid, 'share:other', 'uso-backup-20261130-1000')]);
 
     // fetched, and on its way into place
     $id = '20261204-103000-aa01';
@@ -858,5 +858,211 @@ function testPartnerEveryState(): void
     }
     $de = implode("\n", array_map(fn ($f) => (string) file_get_contents($f), glob(OFFICE_WEB . '/desks/*/lang/de.json') ?: []));
     same('small ones (de): one word for it on both sides, and «du»', [0, 0], [substr_count($de, 'Kontingent'), substr_count($de, 'entfernen Sie selbst')]);
+    hardeningRm($tmp);
+}
+
+/** Second review, F1 and N1: a door before 1.75 knows no `list` without a unit and says so with exit 2 - then the units are asked, as ever */
+function testPartnerOlderDoor(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('partner older door: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-older-door');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [$A, , $id] = restorePartnerTestPair($tmp);
+    $as = fn (string $code) => partnerTestAs($A, $A['pre'] . $code);
+    partnerWritePrivate("$A[data]/partner/state.json", ['pairs' => [$id => ['answer' => ['v' => '1.75.0', 'array' => 'started']]]]);
+    touch("$A[bin]/olddoor");
+    $as('rspLookJob([]); return true;');
+    $h = $as('return rspHeld("' . $id . '");');
+    same('partner older door: «malformed» with exit 2 to the bare question - reachable, every unit asked and there, its earlier copies not known', [true, null, [1, 2, 1], null],
+        [$h['reachable'] ?? null, $h['why'] ?? null, [count($h['units']['place'] ?? []), count($h['units']['share:appdata'] ?? []), count($h['units']['vm:Debian_VM'] ?? [])], $h['old'] ?? null], json_encode($h));
+    unlink("$A[bin]/olddoor");
+    rename("$A[flash]/$id.key", "$A[flash]/$id.away");
+    $as('rspLookJob([]); return true;');
+    same('partner older door: exit 2 without a word of the door\'s - our own: no key; what was known stays', [false, 'no_key', 2], [($k = $as('return rspHeld("' . $id . '");'))['reachable'] ?? null, $k['why'] ?? null, count($k['units']['share:appdata'] ?? [])]);
+    rename("$A[flash]/$id.away", "$A[flash]/$id.key");
+    // N1: an earlier copy of a unit with the longest name fits a ticket's question as it fits a pair's
+    $long = 'share:' . str_repeat('a', 64) . '.old-20261223-0331-12';
+    same('partner older door: the longest name of an earlier copy, by a ticket and by a pair - no «bad word»', ['no key for this ticket', 'no key for this pair'], [partnerTicketSsh([], 'list', [$long])[2], partnerSsh([], 'list', [$long])[2]]);
+    hardeningRm($tmp);
+}
+
+/** Second review, F2 and N3: the run's record and the run's list together say what a share's copy is without; the row says what the dialog says */
+function testPartnerGapsTogether(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('partner-gaps-both');
+    foreach (["$tmp/place/server/shares", "$tmp/ub/state"] as $d) {
+        @mkdir($d, 0755, true);
+    }
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\n" . implode('', array_map(fn ($d) => "cache/$d 1G 1G /mnt/cache/$d\n", ['appdata', 'appdata/jellyfin', 'domains', 'domains/Off', 'domains/V', 'domains/V/data', 'docs', 'docs/Fotos'])));
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261223-0440', 'files' => [['path' => 'zfs-list.txt', 'run' => '20261223-0440']]]));
+    $pid = 'aabbccdd';
+    $line = fn (string $run, array $units, array $left): string => json_encode(['run' => $run, 'started' => 1, 'finished' => 2, 'result' => 'ok', 'kopia' => ['done' => []], 'partner' => ['partners' => [['id' => $pid, 'name' => 'Vault']],
+        'done' => array_map(fn ($u) => ['id' => $pid, 'unit' => $u, 'snap' => "uso-backup-$run", 'from' => null, 'bytes' => 1, 'seconds' => 1], $units), 'skipped' => [], 'failed' => [], 'left_out' => $left]]) . "\n";
+    $fotos = [['id' => $pid, 'unit' => 'share:docs', 'dataset' => 'cache/docs/Fotos', 'folder' => 'Fotos']];
+    $all = ['share:appdata', 'share:domains', 'share:docs', 'vm:V', 'app:Jellyfin'];
+    // two runs back Jellyfin wasn't a dataset of its own yet, one back it went as its own unit; the VM's inner one only the newest list knows
+    file_put_contents("$tmp/ub/state/history.jsonl", $line('20261221-0440', array_diff($all, ['app:Jellyfin']), []) . $line('20261222-0440', $all, $fotos) . $line('20261223-0440', $all, $fotos));
+    $GLOBALS['rs'] = ['ub_data' => "$tmp/ub"] + $saved;
+    $state = ['apps' => [['name' => 'Jellyfin', 'folders' => [], 'unit_holds' => ['/mnt/user/appdata/jellyfin'], 'unit_ds' => '/mnt/user/appdata/jellyfin']], 'vms' => [['name' => 'V', 'folders' => [], 'unit_holds' => ['/mnt/user/domains/V'], 'unit_ds' => '/mnt/user/domains/V']]];
+    $c = ['old_shares' => "$tmp/place/server/shares"];
+    $gaps = function (string $unit, string $run) use (&$c, $state, $pid): array {
+        $g = rspUnitGaps($c, $unit, "uso-backup-$run", $state, $pid);
+        return [$g['names'], $g['sure'], $g['maybe'] ?? 'not said'];
+    };
+    same('partner gaps: the last run - what went as a unit of its own and what isn\'t backed up at all, though its record names neither; both sources together', [[['jellyfin'], true, []], [['Off', 'V'], true, []], [['Fotos'], true, []], [['data'], true, []]],
+        [$gaps('share:appdata', '20261223-0440'), $gaps('share:domains', '20261223-0440'), $gaps('share:docs', '20261223-0440'), $gaps('vm:V', '20261223-0440')]);
+    same('partner gaps: an older run - what went as its own unit in it is sure; what only the newest list knows may have been one', [[['jellyfin'], true, []], [['V'], true, ['Off']]], [$gaps('share:appdata', '20261222-0440'), $gaps('share:domains', '20261222-0440')]);
+    same('partner gaps: … before Jellyfin was one: perhaps, never «nothing is missing»; what that run\'s record would have named (Fotos) wasn\'t there yet', [[['jellyfin'], false, []], [[], true, []]], [$gaps('share:appdata', '20261221-0440'), $gaps('share:docs', '20261221-0440')]);
+    $rows = array_map(fn ($x) => rspSnapLacks($c, $state, $pid, $x[0], "uso-backup-$x[1]"), [['share:appdata', '20261223-0440'], ['share:domains', '20261222-0440'], ['share:appdata', '20261221-0440'], ['share:docs', '20261221-0440'], ['vm:V', '20261221-0440'], ['place', '20261223-0440']]);
+    same('partner gaps: the row of each state says the same as the dialog; a VM\'s from a run that says nothing of it: perhaps', [['lacks' => ['jellyfin']], ['lacks' => ['V'], 'lacks_maybe' => ['Off']], ['lacks_maybe' => ['jellyfin']], [], ['lacks_maybe' => ['data']], []], $rows);
+    $GLOBALS['rs'] = $saved;
+    hardeningRm($tmp);
+}
+
+/** Second review, F3: the measuring of Kopia's cache never holds the array stop up - its marker names it, its `du` ends with it, nothing is left */
+function testPartnerCacheStop(): void
+{
+    $sh = (string) file_get_contents(OFFICE_DIR . '/plugin/scripts/agent.sh');
+    check('cache stop: agent.sh ends the job its marker names, with TERM', str_contains($sh, '"$RUN/cache.open"') && str_contains($sh, '"$f" != */cache.open'));
+    check('cache stop: its marker and its result have their line in the RAM folder\'s audit', !array_filter(['cache.open', 'backup-kopia-cache.json'], fn ($n) => !array_filter(array_keys(RUNDIR_FILES), fn ($p) => preg_match('#^(?:' . $p . ')$#D', $n))));
+    $tmp = hardeningTmp('partner-cache-stop');
+    foreach (['run', 'pool/a'] as $d) {
+        @mkdir("$tmp/$d", 0700, true);
+    }
+    file_put_contents("$tmp/pool/a/x", str_repeat('x', 100000));
+    // the real job's inside, its `du` a stand-in that holds a folder of the pool open
+    $code = 'define("AGENT_LIBRARY_ONLY", 1); require ' . var_export(OFFICE_DIR . '/agent/agent.php', true) . '; $GLOBALS["cacheRunDir"] = ' . var_export("$tmp/run", true) . '; $e = false;'
+        . '$b = backupKopiaCacheDu(' . var_export("$tmp/pool", true) . ', ["sh", "-c", "cd ' . "$tmp/pool/a" . ' && echo \\$\\$ >' . "$tmp/du.pid" . '; exec sleep 60"], fn () => is_file(' . var_export("$tmp/stopping", true) . '), $e); file_put_contents(' . var_export("$tmp/said", true) . ', json_encode([$b, $e]));';
+    $start = function () use ($code, $tmp): array {
+        @unlink("$tmp/du.pid");
+        @unlink("$tmp/said");
+        $p = proc_open([PHP_BINARY, '-r', $code, 'agent.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$tmp/out", 'a'], 2 => ['file', "$tmp/out", 'a']], $pipes);
+        for ($i = 0; $i < 100 && trim((string) @file_get_contents("$tmp/du.pid")) === ''; $i++) {
+            usleep(100000);
+        }
+        return [$p, (int) trim((string) @file_get_contents("$tmp/du.pid"))];
+    };
+    $holds = fn (int $pid): bool => $pid > 1 && is_dir("/proc/$pid") && str_starts_with((string) @readlink("/proc/$pid/cwd"), "$tmp/pool");
+    [$p, $du] = $start();
+    $before = [$holds($du), is_file("$tmp/run/cache.open")];
+    $t = microtime(true);
+    shell_exec('bash -c ' . escapeshellarg('source ' . escapeshellarg(OFFICE_DIR . '/plugin/scripts/agent.sh') . '; STOP_WHY=array_stopping; RUN=' . escapeshellarg("$tmp/run") . '; LOG=' . escapeshellarg("$tmp/agent.log") . '; drill_release') . ' 2>&1');
+    $took = microtime(true) - $t;
+    usleep(200000);
+    same('cache stop: at the array stop it ends within its three seconds, its `du` with it, the marker gone, nothing measured claimed', [[true, true], true, false, false, false, [null, true]],
+        [$before, $took < 3.5, $holds($du), (bool) proc_get_status($p)['running'], is_file("$tmp/run/cache.open"), json_decode((string) @file_get_contents("$tmp/said"), true)], (string) @file_get_contents("$tmp/out") . (string) @file_get_contents("$tmp/agent.log"));
+    proc_terminate($p, 9);
+    proc_close($p);
+    [$p, $du] = $start();
+    touch("$tmp/stopping");
+    for ($i = 0; $i < 50 && proc_get_status($p)['running']; $i++) {
+        usleep(100000);
+    }
+    same('cache stop: … also by itself once the array is being stopped, should nobody tell it; and it doesn\'t begin then', [false, false, [null, true]],
+        [$holds($du), is_file("$tmp/run/cache.open"), json_decode((string) @file_get_contents("$tmp/said"), true)]);
+    proc_terminate($p, 9);
+    proc_close($p);
+    $keep = $GLOBALS['cacheRunDir'] ?? null;
+    $GLOBALS['cacheRunDir'] = "$tmp/run";
+    $e = false;
+    $n = backupKopiaCacheDu("$tmp/pool", null, fn () => false, $e);
+    same('cache stop: left alone it measures, and leaves no marker', [true, false, false], [is_int($n) && $n >= 100000, $e, is_file("$tmp/run/cache.open")]);
+    $e = false;
+    same('cache stop: the array already stopping - not begun', [null, true], [backupKopiaCacheDu("$tmp/pool", null, fn () => true, $e), $e]);
+    if ($keep === null) {
+        unset($GLOBALS['cacheRunDir']);
+    }
+    hardeningRm($tmp);
+}
+
+/** Second review, N2: a fetch of an earlier copy that breaks off after a long time protects it for a day from then on */
+function testPartnerFetchMark(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('partner fetch mark: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('partner-fetch-mark');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [, $B, $id] = restorePartnerTestPair($tmp);
+    $ds = 'vault/' . PARTNER_PARENT . "/$id/share-appdata.old-20261005-0331";
+    $z = json_decode((string) file_get_contents("$B[bin]/zfs.json"), true);
+    $z['ds'][$ds] = ['used' => 700];
+    $z['snaps']["$ds@uso-backup-20261004-0200"] = ['userrefs' => 0, 'used' => 10, 'written' => 10, 'creation' => 1791100000];
+    $z['send_fail'] = true;
+    $z['send_sleep'] = 3;
+    file_put_contents("$B[bin]/zfs.json", json_encode($z));
+    $mark = "$B[run]/partner/$id.fetch-share-appdata.old-20261005-0331";
+    $t = time();
+    $r = partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
+    clearstatcache();
+    same('partner fetch mark: broken off - its day begins at the end, not at the start', ['send_failed', true], [end($r['err'])['why'] ?? null, (int) @filemtime($mark) >= $t + 3], $r['raw']);
+    $z['send_fail'] = false;
+    $z['send_sleep'] = 0;
+    file_put_contents("$B[bin]/zfs.json", json_encode($z));
+    partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
+    clearstatcache();
+    same('partner fetch mark: … fetched whole - gone', false, is_file($mark));
+    hardeningRm($tmp);
+}
+
+/** Second review, N4: the Team Lead's card where a partner has only earlier copies */
+function testPartnerKeepsAside(): void
+{
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/caretaker/partner.js');
+    $code = '';
+    foreach (['/^const unitText = .*?;$/ms', '/^const keepsNone = .*$/m', '/^function theyKeep\\(.*?^}$/ms'] as $re) {
+        $code .= (preg_match($re, $js, $m) ? $m[0] : '') . "\n";
+    }
+    check('partner card: what it says of my copies there comes from one place', str_contains($code, 'function theyKeep(') && str_contains($js, 'd.append(theyKeep(tk, x.they_keep_old || []));'));
+    $node = testsNode();
+    if ($node !== '' && str_contains($code, 'function theyKeep(')) {
+        $say = 'const T = (k, p) => k + (p ? " " + JSON.stringify(p) : ""), fmt = { size: (b) => b + " B", date: (d) => "D" + d }; ' . $code
+            . ' const old = [{ unit: "share:docs", when: 5 }, { unit: "place", when: null }], q = { aside_bytes: 7 };'
+            . ' console.log(JSON.stringify([theyKeep({ units: { "share:docs": { snaps: 2 } } }, []), theyKeep({ units: { "app:web": { snaps: 1 }, "share:docs": { snaps: 0 } }, quota: q }, old), theyKeep({ units: { "share:docs": { snaps: 1 } }, quota: q }, [old[0]]),'
+            . ' theyKeep({ units: {}, quota: q }, [old[0]]), theyKeep({ units: {}, quota: q }, []), theyKeep({ quota: { aside_bytes: 0 } }, [])]));';
+        $r = json_decode((string) shell_exec(escapeshellarg($node) . ' -e ' . escapeshellarg($say) . ' 2>&1'), true) ?? [];
+        $keys = array_map(fn ($t) => preg_match_all('/partner\\.(?:they_keep\\w*|snaps_of|old_of)/', (string) $t, $m) ? $m[0] : [], $r);
+        same('partner card: a unit of which only an earlier copy is left stands beside the others, by name and date; one with a newer copy only once; alone; only its size known; nothing at all',
+            [['partner.they_keep', 'partner.snaps_of'], ['partner.they_keep', 'partner.snaps_of', 'partner.they_keep_old', 'partner.old_of'], ['partner.they_keep', 'partner.snaps_of'], ['partner.they_keep_old', 'partner.old_of'], ['partner.they_keep_aside'], ['partner.they_keep_none']], $keys, json_encode($r));
+        check('partner card: … with its date', str_contains((string) ($r[1] ?? ''), 'D5') && str_contains((string) ($r[1] ?? ''), 'docs') && str_contains((string) ($r[1] ?? ''), 'partner.unit_place'), (string) ($r[1] ?? ''));
+    }
+    same('partner card: … in every language', [], array_values(array_filter(['de', 'en', 'it', 'fr', 'es'], fn ($l) => count(array_intersect_key(langFile(OFFICE_WEB . "/desks/caretaker/lang/$l.json"), array_flip(['partner.they_keep_aside', 'partner.they_keep_old', 'partner.old_of']))) !== 3)));
+    // which ones: by Mr. Restori's last look
+    if (posix_geteuid() !== 0) {
+        return;
+    }
+    $tmp = hardeningTmp('partner-keeps-old');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [$A, , $id] = restorePartnerTestPair($tmp);
+    $snap = fn (int $c): array => ['name' => 'uso-backup-20261004-0200', 'used' => 1, 'referenced' => 1, 'creation' => $c];
+    $old = fn (string $u, string $stamp, int $c): array => ['unit' => $u, 'stamp' => $stamp, 'time' => 9, 'bytes' => 9, 'snaps' => [$snap($c)]];
+    $r = partnerTestAs($A, $A['pre'] . 'partnerWritePrivate(rspHeldFile("' . $id . '"), ' . var_export(['v' => 1, 'looked' => 5, 'tried' => 5, 'reachable' => true, 'why' => null, 'units' => ['share:docs' => []], 'unit_why' => [],
+        'old' => [$old('share:docs', '20261005-0331', 40), $old('share:docs', '20261006-0331', 50), $old('place', '20261005-0331', 30)]], true) . '); return array_column(partnerPublic()["pairs"], "they_keep_old", "id")["' . $id . '"] ?? null;');
+    same('partner card: … each unit once, with the newest moment of its earlier copies', [['unit' => 'share:docs', 'when' => 50], ['unit' => 'place', 'when' => 30]], $r);
+    hardeningRm($tmp);
+}
+
+/** Second interaction review, 6: the maintenance mode seen off again never turns a restore with a known gap into a plain «done» */
+function testPartnerNextcloudGap(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('partner-nc-gap');
+    rsPrivateDir("$tmp/data");
+    $GLOBALS['rs'] = ['data' => "$tmp/data", 'job_file' => "$tmp/job.json"] + $saved;
+    $end = function (string $id, array $after): ?string {
+        rsPrivateDir(rsDir($id));
+        rsJournalWrite(['id' => $id, 'kind' => 'files', 'what' => 'Nextcloud', 'target' => [], 'result' => 'warnings', 'created' => 1, 'finished' => 2, 'after' => $after,
+            'steps' => [['do' => 'copy', 'state' => 'ok'], ['do' => 'maintenance_off', 'state' => 'warning', 'note' => 'x']]], false);
+        rsnWrite($id, 1, ['state' => 'ok']);
+        return rsJournal($id)['result'] ?? null;
+    };
+    same('nextcloud gap: its mode off again - «done» only without a gap one knows of', ['ok', 'warnings', 'ok'],
+        [$end('20261223-101010-aa01', []), $end('20261223-101010-aa02', [['key' => 'note.files_ds_gaps', 'params' => ['names' => 'data']]]), $end('20261223-101010-aa03', [['key' => 'after.partner_drop', 'params' => []]])]);
+    $GLOBALS['rs'] = $saved;
     hardeningRm($tmp);
 }

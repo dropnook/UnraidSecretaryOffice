@@ -376,6 +376,9 @@
   "partner.wakes": "Weckt den Pool, wenn er schläft.",
   "partner.they_keep": "Er bewahrt {list} auf.",
   "partner.they_keep_none": "Er bewahrt noch nichts von mir auf.",
+  "partner.they_keep_aside": "Er bewahrt von mir nur frühere, beiseitegelegte Kopien auf ({size}). Herr Restori zeigt sie.",
+  "partner.they_keep_old": "Nur eine frühere Kopie ist dort von: {list}.",
+  "partner.old_of": "{unit} (vom {when})",
   "partner.snaps_of": {
     "one": "1 Snapshot von {unit}",
     "other": "{n} Snapshots von {unit}"
