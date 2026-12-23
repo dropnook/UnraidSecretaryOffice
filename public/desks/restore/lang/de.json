@@ -129,7 +129,7 @@
   "ct.unknown": "Docker antwortet nicht — ob er auf diesem Server ist, sieht man gerade nicht. Image {image}, Digest {digest}",
   "d.package": "Paket",
   "d.containers": "Container",
-  "d.db_in": "Die Datenbank dazu kommt mit {name} zurück.",
+  "d.db_in": "Die Datenbank dazu liegt in {name}, einer App mit eigener Zeile.",
   "d.db_in_go": "Zu {name}",
   "d.disks": "Disks",
   "d.hostdev": "Geräte",

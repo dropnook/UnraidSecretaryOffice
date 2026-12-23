@@ -3005,12 +3005,20 @@ function partnerFetchMark(string $id, string $unit): string
     return partnerDir() . "/$id.fetch-" . str_replace(':', '-', $unit);
 }
 
-/** Within a day of that? (a time ahead, from a clock that was wrong: only as long; and the door before 2.0.4 kept it in RAM) */
+/**
+ * Within a day of that? A mark ahead of now (a clock that was wrong when it was set) keeps the copy as well, its day beginning now - so it
+ * ends, too. The door before 2.0.4 kept the mark in RAM: that one counts as before.
+ */
 function partnerFetchOpen(string $id, string $unit): bool
 {
     foreach ([$file = partnerFetchMark($id, $unit), partnerRunDir() . '/' . basename($file)] as $f) {
         clearstatcache(true, $f);
-        if (abs(time() - (int) @filemtime($f)) < 86400) {
+        $at = (int) @filemtime($f);
+        if ($at > time() + 60) {
+            @touch($f);
+            return true;
+        }
+        if (time() - $at < 86400) {
             return true;
         }
     }
@@ -3021,7 +3029,7 @@ function partnerFetchOpen(string $id, string $unit): bool
 function partnerFetchSweep(): void
 {
     foreach (glob(partnerDir() . '/*.fetch-*') ?: [] as $f) {
-        if (preg_match('/^[0-9a-f]{8}\.fetch-[^\/]{1,120}\.old-\d{8}-\d{4}(?:-[1-9]\d{0,2})?$/D', basename($f)) && !is_link($f) && abs(time() - (int) @filemtime($f)) > 7 * 86400) {
+        if (preg_match('/^[0-9a-f]{8}\.fetch-[^\/]{1,120}\.old-\d{8}-\d{4}(?:-[1-9]\d{0,2})?$/D', basename($f)) && !is_link($f) && time() - (int) @filemtime($f) > 7 * 86400) {
             @unlink($f);
         }
     }

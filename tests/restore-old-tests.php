@@ -251,11 +251,12 @@ function testRestorePartnerLeftovers(): void
     $open = fn (string $before = '') => partnerTestAs($B, $before . 'return partnerFetchOpen("' . $id . '", "' . $unit . '");');
     $first = $open('partnerDirReady(partnerDir()); touch(partnerFetchMark("' . $id . '", "' . $unit . '"));');
     exec('rm -rf ' . escapeshellarg("$B[run]/partner"));
-    same('partner leftovers: the day for a fetch that broke off - it begins, a restart doesn\'t end it, the day does, and a mark from a clock that was ahead is none', [true, true, false, false],
-        [$first, $open(), $open('touch(partnerFetchMark("' . $id . '", "' . $unit . '"), time() - 90000);'), $open('touch(partnerFetchMark("' . $id . '", "' . $unit . '"), time() + 900000);')]);
+    same('partner leftovers: the day for a fetch that broke off - it begins, a restart doesn\'t end it, the day does', [true, true, false],
+        [$first, $open(), $open('touch(partnerFetchMark("' . $id . '", "' . $unit . '"), time() - 90000);')]);
+    same('partner leftovers: … a mark from a clock that was ahead keeps the copy, and its day begins now: it ends, too', [true, true], partnerTestAs($B, '$f = partnerFetchMark("' . $id . '", "' . $unit . '"); touch($f, time() + 900000); $open = partnerFetchOpen("' . $id . '", "' . $unit . '"); clearstatcache(); return [$open, abs(time() - filemtime($f)) < 30];'));
     same('partner leftovers: … the mark of a door before this version (in RAM) still counts', true, $open('@unlink(partnerFetchMark("' . $id . '", "' . $unit . '")); partnerDirReady(partnerRunDir()); touch(partnerRunDir() . "/" . basename(partnerFetchMark("' . $id . '", "' . $unit . '")));'));
     same('partner leftovers: … one nobody came back for goes after a week, nothing else does', [false, true, true], partnerTestAs($B, '$a = partnerFetchMark("' . $id . '", "' . $unit . '"); $b = partnerFetchMark("' . $id . '", "place.old-20261006-0331-2"); $c = partnerDir() . "/notes.fetch-mine";'
-        . 'touch($a, time() - 8 * 86400); touch($b); touch($c, 5); partnerFetchSweep(); clearstatcache(); return [is_file($a), is_file($b), is_file($c)];'));
+        . 'touch($a, time() - 8 * 86400); touch($b, time() + 9 * 86400); touch($c, 5); partnerFetchSweep(); clearstatcache(); return [is_file($a), is_file($b), is_file($c)];'));
     hardeningRm($tmp);
 }
 
