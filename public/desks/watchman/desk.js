@@ -1619,7 +1619,8 @@ const plainWords = (s) => Office.fold(s);
  * The watch book as his page shows it — no DOM, nothing of the page's state (tests/watchbook.js runs it under node).
  * book: the entries newest first, as his state has them. o: {onlyOpen, area ('' = every area), words (plainWords, [] =
  * none), hay(e) → the entry's words (plainWords), day(seconds) → 'YYYY-MM-DD', chains ([{ids}]), shown, page, wanted (an
- * entry's id or null)}. Entries of the same kind and area on the same day (of their last time) fold into one row.
+ * entry's id or null)}. Entries of the same kind and area on the same day (of their last time) fold into one row — never the
+ * open ones with a stop board.
  * Returns {
  *   areas: [[area, n], …] — the entries per area that «only open» leaves (the words and the area itself not counted),
  *   rows: every row the switches and words leave: {key, day, kind, area, members (newest first — one member: the entry
@@ -1637,7 +1638,9 @@ function bookView(book, o) {
   list.forEach((e) => { if (!o.onlyOpen || e.open) counts.set(entryArea(e), (counts.get(entryArea(e)) || 0) + 1); });
   const areas = [...counts.entries()];
   const base = list.filter((e) => (!o.onlyOpen || e.open) && (!o.area || entryArea(e) === o.area));
-  const keyOf = (e) => `${o.day(e.last)}|${entryArea(e)}|${foldKind(e)}`;
+  // a disk that can't be mounted, a pool's device that failed: each by itself while open, its board in sight, its own answer
+  const alone = (e) => (e.open && (e.kind === 'hw_unmount' || e.kind === 'hw_member') ? `|${e.id}` : '');
+  const keyOf = (e) => `${o.day(e.last)}|${entryArea(e)}|${foldKind(e)}${alone(e)}`;
   const totals = new Map();
   base.forEach((e) => totals.set(keyOf(e), (totals.get(keyOf(e)) || 0) + 1));
   const words = o.words || [];
@@ -2452,13 +2455,15 @@ function entryRow(e, owner) {
  * words (disk.stop.*; agent/lib/diskstate.php says which and where each comes from). Null: nothing to stop
  */
 const STOP_AS = { asleep: 'unsure', unread: 'unsure' };
+const STOP_CALM = ['retyped', 'reserve', 'log', 'array', 'errors'];       // how to go on, not «stop» (agent: DISKSTATE_CALM)
 function stopBoard(e) {
   if (e.kind !== 'hw_unmount' && e.kind !== 'hw_member') return null;
   const sit = String((e.p || {}).sit || '');
   const key = `disk.stop.${STOP_AS[sit] || sit}`;
   if (!Office.has(key)) return null;
-  const box = el('div', 'notice wm-stop');
-  box.append(el('strong', '', Office.t('disk.stop.title')), el('div', '', Office.t(key, entryParams(e))), el('div', 'wm-stop-more', Office.t('disk.stop.always')));
+  const calm = STOP_CALM.includes(sit);
+  const box = el('div', 'notice wm-stop' + (calm ? ' info' : ''));
+  box.append(el('strong', '', Office.t(calm ? 'disk.stop.title_calm' : 'disk.stop.title')), el('div', '', Office.t(key, entryParams(e))), el('div', 'wm-stop-more', Office.t('disk.stop.always')));
   return box;
 }
 

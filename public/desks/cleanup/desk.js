@@ -2571,7 +2571,7 @@ function findings() {
     const off = h.parity.off || [];        // there, and protecting nothing (2.0.4)
     if (off.length) f.push({ text: T('where.find.parity_off', { n: off.length, names: off.join(', ') }), go: () => pick('disks') });
   // built with a reserve that is used up, and built without one: two things (an older agent names no `plan`)
-  const worn = (h.pools || []).filter((p) => p.tolerates === 0 && (p.plan > 0 || p.lost));
+  const worn = (h.pools || []).filter((p) => p.tolerates === 0 && (p.plan > 0 || p.lost || (p.out || []).some((d) => ['data', 'special', 'dedup'].includes(d.class))));
   if (worn.length) f.push({ text: T('where.find.pool_worn', { n: worn.length, names: worn.map((p) => p.name).join(', ') }), go: () => pick('disks') });
   const bare = (h.pools || []).filter((p) => p.tolerates === 0 && !worn.includes(p));
   if (bare.length) f.push({ text: T('where.find.pool_unprotected', { n: bare.length, names: bare.map((p) => p.name).join(', ') }), go: () => pick('disks') });
@@ -4037,7 +4037,7 @@ function poolProtection(p) {
   if (p.lost) return el('span', 'clw-bad', `${what} — ${T('where.pool_stands')}`);
   if (p.tolerates > 0) return `${what} — ${T('where.pool_tolerates', { n: p.tolerates })}`;
   if (p.tolerates === null) return `${what} — ${T(p.filling ? 'where.pool_filling' : 'where.pool_unknown')}`;
-  return el('span', 'clw-bad', `${what} — ${T(p.plan > 0 ? 'where.pool_none_left' : 'where.pool_unprotected')}`);
+  return el('span', 'clw-bad', `${what} — ${T(p.plan > 0 || out.length ? 'where.pool_none_left' : 'where.pool_unprotected')}`);
 }
 
 // --------------------------------------------------------------- Unraid notifications

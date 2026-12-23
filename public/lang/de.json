@@ -37,6 +37,7 @@
   "common.copied": "Kopiert",
   "common.copy_failed": "Kopieren ging nicht",
   "disk.stop.title": "Stopp, zuerst das hier lesen",
+  "disk.stop.title_calm": "Bevor du etwas änderst",
   "disk.stop.always": "Und immer: Unraids Diagnose sichern (unter ⟦Tools⟧), bevor du neu startest, und im Zweifel zuerst im Unraid-Forum fragen.",
   "disk.stop.lost": "{name} nicht formatieren, auch wenn Unraid es anbietet: Das löscht alles darauf, endgültig. Der nächste Schritt ist eine Prüfung des Dateisystems.",
   "disk.stop.emulated": "{name} nicht formatieren und noch nicht wieder aufbauen: Unraid rechnet ihren Inhalt aus der Parität, und auch der lässt sich nicht einhängen. Eine neue Disk würde genauso. Die alte Disk nicht anrühren, sie kann deine zweite Chance sein.",

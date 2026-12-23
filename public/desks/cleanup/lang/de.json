@@ -1629,7 +1629,7 @@
   "where.find.parity_off": {"one": "{names} schützt gerade nicht", "other": "{names} schützen gerade nicht"},
   "where.find.pool_worn": {"one": "{n} Pool hat keine Reserve mehr ({names})", "other": "{n} Pools haben keine Reserve mehr ({names})"},
   "where.pool_out": "ausgefallen: {names}",
-  "where.pool_none_left": "keine Reserve mehr: Fällt noch eines aus, können die Daten weg sein",
+  "where.pool_none_left": "keine Reserve mehr: Fällt noch ein Gerät aus, können die Daten weg sein",
   "where.pool_stands": "der Pool steht still",
   "where.pool_filling": "wird gerade aufgefüllt: Wie viele ausfallen dürfen, steht erst danach fest",
   "where.pool_unknown": "wie viele ausfallen dürfen, ist nicht bekannt",

@@ -54,6 +54,9 @@ const DISKSTATE_RANK = [
  */
 const DISKSTATE_STOP = ['lost', 'emulated', 'unsure', 'retyped', 'locked', 'bare', 'last', 'reserve', 'btrfs', 'gone', 'log', 'array', 'errors'];
 
+/** Boards that say how to go on, not «stop»: nothing is one click from being lost */
+const DISKSTATE_CALM = ['retyped', 'reserve', 'log', 'array', 'errors'];
+
 /** The board of a situation, or null: nothing to stop (a cache or spare lost, a device switched off by hand) */
 function diskstateStop(string $situation): ?string
 {
@@ -65,7 +68,7 @@ function diskstateStop(string $situation): ?string
 function diskstateStopText(string $situation, array $params, string $lang): string
 {
     $s = diskstateStop($situation);
-    return $s === null ? '' : officeNotifyText('', 'disk.stop.title', [], $lang) . "\n" . officeNotifyText('', "disk.stop.$s", $params, $lang) . ' '
+    return $s === null ? '' : officeNotifyText('', in_array($s, DISKSTATE_CALM, true) ? 'disk.stop.title_calm' : 'disk.stop.title', [], $lang) . "\n" . officeNotifyText('', "disk.stop.$s", $params, $lang) . ' '
         . officeNotifyText('', 'disk.stop.always', [], $lang);
 }
 

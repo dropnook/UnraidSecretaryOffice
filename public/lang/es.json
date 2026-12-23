@@ -37,6 +37,7 @@
   "common.copied": "Copiado",
   "common.copy_failed": "No se pudo copiar",
   "disk.stop.title": "Alto, lee esto primero",
+  "disk.stop.title_calm": "Antes de cambiar nada",
   "disk.stop.always": "Y siempre: guarda el diagnóstico de Unraid (en ⟦Tools⟧) antes de reiniciar y, en caso de duda, pregunta primero en el foro de Unraid.",
   "disk.stop.lost": "No formatees {name}, aunque Unraid lo ofrezca: borra para siempre todo lo que contiene. El siguiente paso es comprobar su sistema de archivos.",
   "disk.stop.emulated": "No formatees {name} ni lo reconstruyas todavía: Unraid calcula su contenido a partir de la paridad, y ese tampoco se puede montar. Un disco nuevo acabaría igual. No toques el disco viejo, puede ser tu segunda oportunidad.",

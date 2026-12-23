@@ -1971,7 +1971,7 @@ function waHealth(): array
             'checked' => num($var['sbSynced'] ?? '0') ?: null,
             'errors'  => num($var['sbSyncErrs'] ?? '0'),
         ] + waParity($disksIni, $building),
-        'pools'   => waPoolRedundancy(),
+        'pools'   => waPoolRedundancy($disksIni),
     ];
 }
 
@@ -1994,13 +1994,14 @@ function waParity(array $disks, array $building): array
 /**
  * How many devices each pool can still lose now — what it is built for minus what has failed (agent/lib/diskstate.php), never
  * the layout alone: a mirror with one half gone can lose none. The part that can lose the least counts, special and dedup
- * devices too (without them the pool is gone). Array disks are covered by parity (diskstateArray()).
+ * devices too (without them the pool is gone). Array disks are covered by parity (diskstateArray()). $disks: disks.ini, for
+ * the names Unraid gives the devices.
  *
  * @return list<array{name: string, fs: string, layout: string, devices: int, tolerates: ?int, plan: ?int, lost: bool, filling: bool,
  *               out: list<array{name: string, class: string, state: string}>}>
  *   tolerates null: not known (a device is being filled, a layout nobody knows) · plan: as built · out: what doesn't work
  */
-function waPoolRedundancy(?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs'): array
+function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs'): array
 {
     $out = [];
     $zpool = bin('zpool');
@@ -2010,7 +2011,8 @@ function waPoolRedundancy(?array $mounts = null, string $sysBtrfs = '/sys/fs/btr
         }
         $out[] = ['name' => $p['name'], 'fs' => 'zfs', 'layout' => $p['layout'], 'devices' => $p['devices'], 'tolerates' => $p['lost'] ? 0 : $p['left'],
                   'plan' => $p['plan'], 'lost' => $p['lost'], 'filling' => $p['filling'],
-                  'out' => array_map(fn ($m) => ['name' => basename($m['path'] ?: $m['name']), 'class' => $m['class'], 'state' => $m['state']], $p['bad'])];
+                  'out' => array_map(fn ($m) => ['name' => ($m['here'] ? diskstateDisk($m['path'], $disks)['n'] ?? null : null) ?? basename($m['path'] ?: $m['name']),
+                                                  'class' => $m['class'], 'state' => $m['state']], $p['bad'])];
     }
     // btrfs: what the kernel says of it (/sys: every kind of chunk there is, the devices that are missing)
     $btrfs = null;

@@ -206,11 +206,11 @@ function testWherePoolReserve(): void
 {
     $tmp = sys_get_temp_dir() . '/office-tests-wherepool-' . getmypid();
     $uuid = diskstateSys("$tmp/sys", 'missing-written');
-    $pools = array_column(waPoolRedundancy([['fs' => 'btrfs', 'mount' => '/mnt/uso204b', 'source' => '/dev/dm-0'], ['fs' => 'btrfs', 'mount' => '/mnt/disk9', 'source' => '/dev/dm-0']], "$tmp/sys"), null, 'name');
+    $pools = array_column(waPoolRedundancy([], [['fs' => 'btrfs', 'mount' => '/mnt/uso204b', 'source' => '/dev/dm-0'], ['fs' => 'btrfs', 'mount' => '/mnt/disk9', 'source' => '/dev/dm-0']], "$tmp/sys"), null, 'name');
     same('where: a btrfs pool with a device missing and «single» chunks beside «raid1»: nothing may fail', [[0, 0, 2, ['devid 2']], false],
         [(fn ($p) => [$p['tolerates'], $p['plan'], $p['devices'], array_column($p['out'], 'name')])($pools['uso204b'] ?? ['tolerates' => '?', 'plan' => '?', 'devices' => 0, 'out' => []]), isset($pools['disk9'])]);
     diskstateSys("$tmp/sys", 'missing');
-    same('where: … one missing of a «raid1»: built for one, none left', [0, 1], (fn ($p) => [$p['tolerates'], $p['plan']])(array_column(waPoolRedundancy([['fs' => 'btrfs', 'mount' => '/mnt/uso204b', 'source' => '/dev/dm-0']], "$tmp/sys"), null, 'name')['uso204b']));
+    same('where: … one missing of a «raid1»: built for one, none left', [0, 1], (fn ($p) => [$p['tolerates'], $p['plan']])(array_column(waPoolRedundancy([], [['fs' => 'btrfs', 'mount' => '/mnt/uso204b', 'source' => '/dev/dm-0']], "$tmp/sys"), null, 'name')['uso204b']));
     check('where: … by its UUID', preg_match('/^[0-9a-f-]{36}$/D', $uuid) === 1);
     hardeningRm($tmp);
 }
@@ -305,6 +305,12 @@ function testWatchmanDisksUnmount(): void
         check("watch disks: its words and its board in $lang, nothing left open", str_contains($text, 'uso204v') && str_contains($text, 'XFS') && !preg_match('/\{\w+\}|disk\.stop/', $text) && strlen($text) > 200, $text);
     }
     check('watch disks: an alert: one click from gone', watchmanDisksAlert([$w->last()]));
+    $js = (string) file_get_contents(dirname(__DIR__) . '/public/desks/watchman/desk.js');
+    same('watch disks: the page and the messenger call the same boards calm', DISKSTATE_CALM, preg_match('/STOP_CALM = \\[([^\\]]*)\\]/', $js, $m) ? array_map(fn ($x) => trim($x, " '"), explode(',', $m[1])) : null);
+    foreach (DISKSTATE_RANK as $sit => $_) {            // every situation has its words; every board its text
+        check("watch disks: words for $sit", officeNotifyText('watchman', "entry.hw_unmount_$sit") . officeNotifyText('watchman', "entry.hw_member_$sit") !== '');
+        check("watch disks: board for $sit", diskstateStop($sit) === null ? in_array($sit, ['aside', 'offline'], true) : officeNotifyText('', 'disk.stop.' . diskstateStop($sit)) !== '');
+    }
 
     // the same on an array disk that is emulated; the type changed by the user; a key missing
     $w2 = new WatchDisks("$tmp/2");
@@ -408,6 +414,64 @@ function testWatchmanDisksMember(): void
     file_put_contents("$tmp/8/zpool", str_replace('echo tank', 'echo disk1', (string) file_get_contents("$tmp/8/zpool")));
     same('watch member: a ZFS disk of the array', [['hw_member'], ['hw_member_array!']],
         $w8->round(watchDisksIni(['disk1' => ['fsType' => 'zfs']]), $now, watchDisksPool('data-dead', 'disk1', ['uso204-b' => 'md1p1'])));
+    hardeningRm($tmp);
+}
+
+/** The whole way: his round reads disks.ini, books, keeps his memory — and Unraid is told at once, with the board, as an alert */
+function testWatchmanDisksRound(): void
+{
+    $now = strtotime('2026-12-24 12:00:00');
+    $tmp = sys_get_temp_dir() . '/office-tests-watchdiskround-' . getmypid();
+    [$src, $day] = ["$tmp/src", "$tmp/data/watchman"];
+    foreach (["$src/plugins", "$src/extra", "$src/ssh/root", "$tmp/data"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    foreach (['syslog' => '', 'go' => "#!/bin/bash\n", 'passwd' => "root:x:0:0::/root:/bin/bash\n", 'shadow' => 'root:$6$aa$bb:20000:0:99999:7:::' . "\n", 'sec_nfs.ini' => '', 'sec.ini' => '',
+              'share.cfg' => '', 'zpool' => "#!/bin/sh\nexit 1\n", 'notify' => "#!/bin/bash\n{ printf '%s|' \"\$@\"; echo '#'; } >> '$tmp/notified'\n"] as $f => $text) {
+        file_put_contents("$src/$f", $text);
+    }
+    chmod("$src/zpool", 0755);
+    chmod("$src/notify", 0755);
+    $envBefore = getenv('OFFICE_NOTIFY_BIN');
+    putenv("OFFICE_NOTIFY_BIN=$src/notify");
+    $calls = fn (): array => array_values(array_filter(explode("|#\n", (string) @file_get_contents("$tmp/notified"))));
+    $round = function (string $case, int $t, array $over = []) use ($tmp, $src, $day): array {
+        file_put_contents("$tmp/disks.ini", diskstateIniText(array_diff_key(diskstateIni($case, $over), ['cache' => 1, 'cache2' => 1, 'disk2' => 1])));
+        file_put_contents("$tmp/var.ini", diskstateFixture('unraid', $case)['var']);
+        return watchmanRound(['syslog' => "$src/syslog", 'plugins' => "$src/plugins", 'go' => "$src/go", 'extra' => "$src/extra", 'passwd' => "$src/passwd", 'shadow' => "$src/shadow",
+            'ssh' => "$src/ssh", 'sec' => "$src/sec.ini", 'sec_nfs' => "$src/sec_nfs.ini", 'share_cfg' => "$src/share.cfg", 'etc_passwd' => "$src/passwd",
+            'disk_state' => true, 'var_ini' => "$tmp/var.ini", 'disks_ini' => "$tmp/disks.ini", 'zpool' => "$src/zpool"], $day, 1000, $t, fn (): array => [], true, "$tmp/acks.json");
+    };
+    $round('xfs-ok', $now);
+    $r = $round('xfs-sb-gone', $now + 300);
+    $lang = officeNotifyLang();
+    same('watch disks round: booked and told, one notification', [['hw_unmount'], [['kind' => 'hw_unmount', 'n' => 1, 'sent' => true]], 1], [$r['added'], $r['told'], count($calls())]);
+    check('watch disks round: … an alert, with the board of its situation', str_contains($calls()[0] ?? '', '|-i|alert|')
+        && str_contains($calls()[0] ?? '', officeNotifyText('', 'disk.stop.lost', ['name' => 'uso204v'], $lang)) && str_contains($calls()[0] ?? '', officeNotifyText('', 'disk.stop.always', [], $lang)), $calls()[0] ?? '');
+    $round('xfs-ok', $now + 600);
+    $r = $round('xfs-sb-gone', $now + 900);
+    same('watch disks round: healed and broken again within the hour: told at once, not after it', [['hw_unmount'], 2], [$r['added'], count($calls())]);
+    // answered on his page («this time»): quiet while it stays broken — and only then
+    watchmanAck($w = array_values(array_filter(watchmanLoad($day)['book'], 'watchmanOpen'))[0]['id'], $day, $now + 910, false);
+    $quiet = $round('xfs-sb-gone', $now + 950)['added'];
+    $round('xfs-ok', $now + 1000);
+    $r = $round('xfs-sb-gone', $now + 1050);
+    same('watch disks round: answered on his page: quiet; repaired and broken again: told again', [[], ['hw_unmount'], 3, 'page'],
+        [$quiet, $r['added'], count($calls()), array_column(watchmanLoad($day)['book'], 'by', 'id')[$w] ?? null]);
+    same('watch disks round: never an exception «always in order» for a broken disk', [], watchmanRuleOffers(array_values(array_filter(watchmanLoad($day)['book'], 'watchmanOpen'))[0], []));
+    $page = watchmanPageState($day, $now + 1051, false);
+    same('watch disks round: the page has it, in the area «hardware»', ['hw_unmount_lost', 'hw', true], [$page['book'][0]['v'], $page['book'][0]['group'], $page['book'][0]['open']]);
+    check('watch disks round: the night shift doesn\'t look (the array is stopped)', isset(watchmanPaths()['disk_state']) && !isset(watchmanNightPaths()['disk_state']));
+    $round('xfs-ok', $now + 1200);
+    $r = $round('retyped', $now + 1500, ['fsType' => 'btrfs']);
+    same('watch disks round: the user changes its type: in the book, nobody told', [['hw_unmount'], [], 3], [$r['added'], $r['told'], count($calls())]);
+    // the kernel's log about btrfs: the disk whose counters grew, never the one the pool happens to be mounted by
+    same('watch disks round: btrfs\' log names the disk that fails', ['sdg1', null, 'sdf1', 'sdc1'], array_map(fn ($l) => logsignsMatch("Dec 24 00:11:08 Tower kernel: $l")['thing'] ?? null,
+        ['BTRFS error (device sdf1): bdev /dev/sdg1 errs: wr 10, rd 0, flush 0, corrupt 0, gen 0', 'BTRFS error (device sdf1): error writing primary super block to device 2',
+         'BTRFS error (device sdf1): parent transid verify failed on logical 1', 'BTRFS error (device dm-3): bdev /dev/mapper/sdc1 errs: wr 1, rd 0, flush 0, corrupt 0, gen 0']));
+    putenv($envBefore === false ? 'OFFICE_NOTIFY_BIN' : "OFFICE_NOTIFY_BIN=$envBefore");
+    @unlink(watchmanLockFile($day, 'book'));
+    @unlink(watchmanLockFile($day, 'round'));
     hardeningRm($tmp);
 }
 

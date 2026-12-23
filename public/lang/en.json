@@ -37,6 +37,7 @@
   "common.copied": "Copied",
   "common.copy_failed": "Copying did not work",
   "disk.stop.title": "Stop, read this first",
+  "disk.stop.title_calm": "Before you change anything",
   "disk.stop.always": "And always: save Unraid's diagnostics (under ⟦Tools⟧) before you restart, and when in doubt ask in the Unraid forum first.",
   "disk.stop.lost": "Don't format {name}, even though Unraid offers it: that deletes everything on it for good. The next step is a check of its file system.",
   "disk.stop.emulated": "Don't format {name} and don't rebuild it yet: Unraid computes its content from parity, and that can't be mounted either. A new disk would end up the same. Leave the old disk untouched, it may be your second chance.",
