@@ -3,7 +3,10 @@
 # one by one there (tools/scenarios/run-local.sh), the Mac-side checks completed, the reports collected.
 #
 #   bash tools/scenarios/run.sh <tower|test3|test4> [--all | --desk backup,… | --only name[:arg],…] [--no-sync] [--no-reset]
-#                               [--keep] [--no-nightly] [--powercut] [--dev-sync] [--timeout s] [--profile <p>]
+#                               [--keep] [--no-nightly] [--powercut] [--dev-sync] [--timeout s] [--profile <p>] [--wait s]
+#   (one run per server at a time, from before the code goes there to the last report: the Mac's lock and no other run there -
+#   tower-lock.sh -, and dev-sync under the server's scenario lock too. Held by someone: waited for, at most --wait s, 1800;
+#   then nothing is touched, exit 5)
 #   (--powercut: the `# needs-powercut:` scenarios too — sysrq b; only on a VM booting from a vdisk, or the owner nearby)
 #   (--profile <p>: every scenario on that base profile — base.sh --profile, Tower's «mixed»: base/tower/profile-mixed.env;
 #   without it a scenario's `# base-profile: <p>` line picks it, else the default: the base is reset whenever the next
@@ -29,7 +32,7 @@
 # Hosts: tower (ssh uso-test, 192.168.7.111), test3 (ssh uso-test3, 192.168.7.197) and test4 (ssh uso-test4,
 # 192.168.7.193: a second apps server on Unraid 7.3.3) only; USOPartner and nostromo are
 # refused by the addresses the VM really has, and a VM with a pool above 70 % full isn't started on (pool-full.sh).
-# Exit 0 nothing red, 1 something red/dirty, 2 wrong call or refused, 4 VM unreachable.
+# Exit 0 nothing red, 1 something red/dirty, 2 wrong call or refused, 4 VM unreachable, 5 the server is someone else's now.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -43,7 +46,7 @@ TREE=$VMDIR/tree${tag:+-$tag}
 
 host=${1:-}
 shift || true
-sel='--all' sync=1 reset=1 keep=0 nightly=1 devsync=0 tmo=3600 powercut=0 profile=''
+sel='--all' sync=1 reset=1 keep=0 nightly=1 devsync=0 tmo=3600 powercut=0 profile='' wait=1800
 while (($#)); do
     case $1 in
         --all) sel='--all'; shift ;;
@@ -56,7 +59,8 @@ while (($#)); do
         --dev-sync) devsync=1; shift ;;
         --timeout) tmo=${2:-3600}; shift 2 ;;
         --profile) profile=${2:-}; shift 2 ;;
-        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+        --wait) wait=${2:-0}; shift 2 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "run: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -64,7 +68,7 @@ case $host in
     tower) alias=uso-test ip=192.168.7.111 ;;
     test3) alias=uso-test3 ip=192.168.7.197 ;;
     test4) alias=uso-test4 ip=192.168.7.193 ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "usage: run.sh <tower|test3|test4> [--all | --desk … | --only …] [--no-sync] [--no-reset] [--keep] [--no-nightly] [--powercut] [--dev-sync]" >&2; exit 2 ;;
 esac
 
@@ -82,6 +86,16 @@ guard() {
     fi
 }
 guard
+[[ $wait =~ ^[0-9]+$ ]] || { echo "run: --wait takes seconds" >&2; exit 2; }
+. "$here/tower-lock.sh"
+lock=$(host_lock "$alias")
+trap 'lock_drop "$lock"' EXIT
+lock_take "$lock" "run.sh ${tag:-main}" "$alias" "$wait"
+case $? in
+    0) ;;
+    4) say "$host ($alias) not reachable"; exit 4 ;;
+    *) say "$host is not free - nothing done there: $TOWER_WHY"; exit 5 ;;
+esac
 # a pool above 70 % full: not started (from 80 % Ms. Moverelli's fill rule moves the base's young files too - four scenarios
 # red for the wrong reason, 2026-12-08; pool-full.sh)
 full=$(vm "bash -s 70" < "$here/pool-full.sh") || { say "$host: could not ask how full its pools are"; exit 4; }
@@ -114,6 +128,8 @@ sync_tree() {
     printf '%s\n' "$(cd "$repo" && git rev-parse --abbrev-ref HEAD 2>/dev/null) $(cd "$repo" && { git describe --tags --match 'v1.*' --dirty 2>/dev/null || git describe --always --dirty; })" \
         | vm "cat > $TREE/.git-describe"
 }
+# the code under test into the plugin, never while a scenario or a base reset goes there (75: held longer than --wait)
+dev_sync() { vm "flock -o -w $wait -E 75 /tmp/uso-scenarios.lock bash $TREE/plugin/dev-sync.sh"; }
 pull() { rsync -a --exclude '*.lock' -e "$SSH" "$alias:$OUT/" "$local_dir/" 2>/dev/null; }
 
 if ((sync)); then
@@ -123,7 +139,12 @@ fi
 vm "test -f $TREE/tools/scenarios/run-local.sh" || { say "no tree on $host (run without --no-sync once)"; exit 2; }
 if ((devsync)); then
     say "dev-sync on $host (the code under test into the plugin)"
-    vm "bash $TREE/plugin/dev-sync.sh" || { say "dev-sync failed"; exit 1; }
+    dev_sync
+    case $? in
+        0) ;;
+        75) say "$host is not free - no code installed: its scenario lock is held"; exit 5 ;;
+        *) say "dev-sync failed"; exit 1 ;;
+    esac
 fi
 vm "mkdir -p $OUT"
 
@@ -355,7 +376,7 @@ for spec in $names; do
         # the boot put the released plugin back (dev-sync lives in RAM): the code under test again before the post half
         if ((devsync)); then
             say "dev-sync on $host again (the boot put the released plugin back)"
-            vm "bash $TREE/plugin/dev-sync.sh" || say "dev-sync after the reboot failed"
+            dev_sync || say "dev-sync after the reboot failed"
         fi
         vm "mkdir -p $OUT" && rsync -a -e "$SSH" "$local_dir/" "$alias:$OUT/"
         vm "bash $TREE/tools/scenarios/run-local.sh --one '$spec' --half post $opts"

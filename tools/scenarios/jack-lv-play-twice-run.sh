@@ -2,7 +2,7 @@
 # GitHub #28 (2.0.3): the same device plays the same film twice, in between the file went back to the array — Jack Streamer's
 # «live» fetches it both times. On Tower's real servers: Emby (its session number stays the same for every playback on a
 # device), Plex direct and Plex converting (it names no file then, also when it only repacks: asked from the title). In the
-# second converted playback his real run comes by: the film stays on the pool while it plays (until 2.0.2 it went back).
+# second converted playback the joint run (his and Ms. Moverelli's) comes by: the film stays on the pool while it plays (until 2.0.2 it went back).
 # The players are the servers' own playback reports; his look is started by hand and the wait (a minute) shortened by
 # setting the first sight back, so the whole takes under 3 minutes. The film lies on disk1 again at the end.
 . "$(dirname "$0")/lib.sh"
@@ -47,8 +47,10 @@ film_back() {
     mv -- "$POOL/$REL" "$DISK/$REL" && rmdir -- "$(dirname "$POOL/$REL")" 2>/dev/null
     return 0
 }
+EPLAY=''
 stop_all() {
-    em -o /dev/null -X POST "$EMBY/Sessions/Playing/Stopped" -d "{\"ItemId\":\"$EI\",\"PositionTicks\":0}"
+    # with the ids of what plays: without them Emby answers 204 and leaves the title in the session
+    [[ -n $EPLAY ]] && em -o /dev/null -X POST "$EMBY/Sessions/Playing/Stopped" -d "$EPLAY"
     local t; for t in usodirect usorepack; do
         curl -s -m 10 -o /dev/null "$PLEX/:/timeline?ratingKey=$RK&key=%2Flibrary%2Fmetadata%2F$RK&state=stopped&time=0&duration=25000&$(px_ids $t)"
         curl -s -m 10 -o /dev/null "$PLEX/video/:/transcode/universal/stop?session=$t"
@@ -61,6 +63,7 @@ play() { # emby | direct | repack
     case $1 in
         emby)
             v=$(em "$EMBY/Items/$EI/PlaybackInfo?UserId=$EU" | jq -c --arg i "$EI" '{ItemId: $i, MediaSourceId: .MediaSources[0].Id, PlaySessionId, PlayMethod: "DirectStream", PositionTicks: 0, CanSeek: true}')
+            EPLAY=$v
             em -o /dev/null -w "Emby: playing → %{http_code}\n" -X POST "$EMBY/Sessions/Playing" -d "$v"
             return ;;
         repack)
@@ -116,11 +119,11 @@ track_share media
 snap_before
 undo_push bash -c "$(declare -p POOL); $(declare -f media_back); media_back \"\$1\"" _ "$KEEP/before/inventory/media.tsv"
 st=$D/mediacache/status.json
-real_run() { # his real run, to its end
+real_run() { # his real run, to its end — with Ms. Moverelli there it is the joint run: hers after his
     local t0; t0=$(date +%s); sleep 1
     ask jack.start_run '{"mode":"run"}' >/dev/null || return 1
     expect_ok jack.start_run
-    wait_for 90 "his real run" bash -c "[[ \$(stat -c %Y '$st' 2>/dev/null || echo 0) -gt $t0 && \$(jq -r '.result // empty' '$st') != '' ]] && ! pgrep -f '[j]ack-run[.]php' >/dev/null"
+    wait_for 90 "his real run" bash -c "[[ \$(stat -c %Y '$st' 2>/dev/null || echo 0) -gt $t0 && \$(jq -r '.result // empty' '$st') != '' ]] && ! pgrep -f '[j]ack-run[.]php' >/dev/null" && wait_night
 }
 real_run || { _row state JACK-RUN red "his first real run didn't go: $(ask_last '.error')"; scenario_end; }      # «live» wants the list it writes
 for kind in emby direct repack; do
@@ -134,8 +137,8 @@ for kind in emby direct repack; do
         play repack                        # still on
         real_run
         [[ -f $POOL/$REL && ! -e $DISK/$REL ]] && grep -qxF "$POOL/$REL" "$(_st_jack_list)" \
-            && h_cell run-keeps-converted 1 "his real run while Plex converts it: the film stays on the pool and on his list" \
-            || h_cell run-keeps-converted 0 "his real run took the film back while Plex converts it (on the array: $([[ -e $DISK/$REL ]] && echo yes || echo no))"
+            && h_cell run-keeps-converted 1 "the joint run while Plex converts it: the film stays on the pool and on his list" \
+            || h_cell run-keeps-converted 0 "the joint run took the film back while Plex converts it (on the array: $([[ -e $DISK/$REL ]] && echo yes || echo no))"
     fi
     stop_all; sleep 1; look
     film_back
