@@ -337,25 +337,26 @@ sz_ours() { # <n> — five large files and a small one of ours, made after the t
     head -c 20K /dev/urandom >"/mnt/cache/$S/$C/small-$1.txt"; chown -R nobody:users "/mnt/cache/$S/$C"; sync; sleep 6; }
 sz_x() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u - 1200000000) * 100 / a + 1 )); }     # (her own run: to below X)
 sz_pct() { local u a; read -r u a <<<"$(pool_bytes)"; echo $(( (u * 100 + a - 1) / a )); }
-sz_look() { # <cell> <n> <x>
-    local l; l=$(find "/mnt/cache/$S/$C" -name "large-$2-*" 2>/dev/null | wc -l)
-    [[ $(onpool) == "${#THEMES[@]}" && $(onarray) == 0 && -f $film && ! -e /mnt/cache/$S/$C/small-$2.txt && -n $(ls /mnt/disk[0-9]*/"$S/$C/small-$2.txt" 2>/dev/null) ]] && ((l < 5)) \
-        && cell "$1" 1 "X $3 %, the pool $4 % → $(sz_pct) %: all ${#THEMES[@]} theme.mp3 and the film on the pool; of ours the small one and $((5 - l)) of 5 large ones went" \
+sz_large() { find "/mnt/cache/$S/$C" -name 'large-*' 2>/dev/null | wc -l; }
+sz_look() { # <cell> <n> <x> <pool before> <large ones of ours before>
+    local l; l=$(sz_large)
+    [[ $(onpool) == "${#THEMES[@]}" && $(onarray) == 0 && -f $film && ! -e /mnt/cache/$S/$C/small-$2.txt && -n $(ls /mnt/disk[0-9]*/"$S/$C/small-$2.txt" 2>/dev/null) ]] && ((l < $5)) \
+        && cell "$1" 1 "X $3 %, the pool $4 % → $(sz_pct) %: all ${#THEMES[@]} theme.mp3 and the film on the pool; of ours the small one and $(($5 - l)) of $5 large ones went" \
         || cell "$1" 0 "X $3 %, the pool $4 % → $(sz_pct) %: themes on the pool $(onpool)/${#THEMES[@]}, on the array $(onarray); film on the pool $([[ -f $film ]] && echo yes || echo no); ours left on the pool: $(ls "/mnt/cache/$S/$C" 2>/dev/null | paste -sd' ')"; }
 if sz_ours a && x=$(sz_x) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
-    p0=$(sz_pct)
+    p0=$(sz_pct) n0=$(sz_large)
     # her part alone, as the joint run starts it (his switch, his list and his hire as they are)
     minute_wait
     php "$P/agent/agent.php" job moverelli run --night >"$KEEP/sz-her-part.txt" 2>&1; evidence "$KEEP/sz-her-part.txt" >/dev/null
     evidence "$D/moverelli/status.json" status-sz-her-part.json >/dev/null
-    sz_look sz-her-part a "$x" "$p0"
+    sz_look sz-her-part a "$x" "$p0" "$n0"
 else cell sz-her-part 0 "our files or her settings not there: $(ask_last '.error')"; fi
 # (the joint run: to X, not below it)
 if sz_ours b && x=$(( $(sz_x) - 1 )) && mv_settings_save "$(sz_rules "$x" '[]' '[]')"; then
-    p0=$(sz_pct)
+    p0=$(sz_pct) n0=$(sz_large)
     real_run SZ
     evidence "$D/moverelli/status.json" status-sz-joint.json >/dev/null
-    sz_look sz-joint b "$x" "$p0"
+    sz_look sz-joint b "$x" "$p0" "$n0"
 else cell sz-joint 0 "our files or her settings not there: $(ask_last '.error')"; fi
 # the field names his themes too: counted once, as his
 lv() { ask moverelli.refresh '{}' 120 >/dev/null; jq -c '.levels.cache | {size, used, nm, others, jack, kept, kept_wait}' "$D/moverelli.json" 2>/dev/null; }
@@ -510,6 +511,7 @@ else cell themes-off 0 "her field or his switch not saved"; fi
 mv_x_back || ok=0
 
 # ------------------------------------------------------------------- his let-go with «bring the films back»
+sleep 3                       # (the run before ended this very second: its marker is not the release's)
 t3=$(_sc_now)
 ask jack.letgo_look '{}' >/dev/null
 lk=$(ask_last '.pool')
