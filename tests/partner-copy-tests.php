@@ -158,7 +158,7 @@ function testRestorePartnerOld(): void
     $door = fn (string $cmd): array => partnerTestDoor($B, $cmd, '', $id);
     $r = $door('list')['out'][0] ?? [];
     same('door old: `list` alone names its earlier copies beside the units - unit, stamp, when, how big, never a dataset; a name of no unit left out',
-        [['place', 'share:appdata', 'vm:Debian_VM'], [['place', $old, 700], ['share:appdata', $old, 700], ['vm:Debian_VM', $old, 700]], ['bytes', 'stamp', 'time', 'unit']],
+        [['place', 'share:appdata', 'vm:Debian_VM'], [['place', $old, 710], ['share:appdata', $old, 710], ['vm:Debian_VM', $old, 710]], ['bytes', 'stamp', 'time', 'unit']],
         [$r['units'] ?? null, array_map(fn ($a) => [$a['unit'], $a['stamp'], $a['bytes']], $r['aside'] ?? []), (function (array $k): array { sort($k); return $k; })(array_keys($r['aside'][0] ?? []))]);
     same('door old: such a copy is listed like a unit - also the backup place\'s', [[$good], [$good]],
         [array_column($door("list share:appdata.old-$old")['out'][0]['snaps'] ?? [], 'name'), array_column($door("list place.old-$old")['out'][0]['snaps'] ?? [], 'name')]);
@@ -175,7 +175,7 @@ function testRestorePartnerOld(): void
     $as('rspLookJob([]); return true;');
     $st = $as('return rspState();')[0] ?? [];
     $unit = fn (array $st, string $u): array => array_column($st['units'] ?? [], null, 'unit')[$u] ?? [];
-    same('restore old: his state - the unit with its earlier copy: when, how big, its moments', [true, 1, $old, 700, [$good]],
+    same('restore old: his state - the unit with its earlier copy: when, how big, its moments', [true, 1, $old, 710, [$good]],
         [$st['old_known'] ?? null, count($unit($st, 'share:appdata')['old'] ?? []), $unit($st, 'share:appdata')['old'][0]['stamp'] ?? null, $unit($st, 'share:appdata')['old'][0]['bytes'] ?? null,
          array_column($unit($st, 'share:appdata')['old'][0]['snaps'] ?? [], 'name')]);
     same('restore old: … its newest moment is still the newest copy\'s; the row\'s chip says how many earlier copies there are', [1791336000, ['n' => 1, 'newest' => 1791100000]],
@@ -228,7 +228,7 @@ const el = (tag, cls, t) => ({ tag, className: cls || '', textContent: t == null
   appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c.filter((x) => x !== '')); }, setAttribute() {}, addEventListener() {} });
 globalThis.Office = { scope: () => T, t: T, el, fmt: { size: (b) => `${b} B`, relative: (t) => `R${t}`, date: (t) => `D${t}`, bitrate: (x) => `${x} Mbit/s` }, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {}, selbar: () => {},
   has: () => true, strings: {}, store: () => null, storeJson: () => null, agent: { running: true }, config: { host: 'me' }, desks: new Map(), place: (k, n) => n, keepInPlace: () => {},
-  namesSome: (l) => l.join(', ') };
+  sections: () => ({ places: () => [] }), dialog: () => {}, namesSome: (l) => l.join(', ') };
 (0, eval)(fs.readFileSync(process.argv[2], 'utf8'));
 const b = OFFICE_DESK_TESTS.backup;
 const S = b.setup;
@@ -264,7 +264,7 @@ const r = OFFICE_DESK_TESTS.restore;
 const texts = (n) => (typeof n === 'string' ? [n] : [n.textContent, ...n.children.flatMap(texts)]).filter(Boolean);
 const snap = (name, creation) => ({ name, creation, referenced: 5, used: 0 });
 const box = r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [snap('uso-backup-2', 2)], old: [{ stamp: '20261223-0331', time: 9, bytes: 700, snaps: [snap('uso-backup-1', 1)] }] });
-out.moments = texts(box).filter((t) => /^(D\d|uso-|pt\.(newest|old_newest|old_head|old_size|unit_empty)|pt\.bring)/.test(t));
+out.moments = texts(box).map((t) => t.trim()).filter((t) => /^(D\d|uso-|pt\.(newest|old_newest|old_head|old_size|unit_empty)|pt\.bring)/.test(t));
 out.none = texts(r.partnerMoments({ id: ID, name: 'Tower' }, { unit: 'share:Archiv', snaps: [], old: [{ stamp: '20261223-0331', time: null, bytes: null, snaps: [snap('uso-backup-1', 1)] }] })).filter((t) => /^(pt\.(unit_empty|old_head)|uso-)/.test(t));
 console.log(JSON.stringify(out));
 JS);

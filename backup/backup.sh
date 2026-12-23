@@ -4738,7 +4738,7 @@ partner_refused() { # partner_refused <id> <why> [failed]
     fi
     # 2.45: a full quota warns every run (once per partner) - nothing goes there until someone acts
     # 2.78: with how much of it the door's earlier copies hold (<unit>.old-<time>, kept aside after a full send - only
-    # the partner's Team Lead lets them go): a code of its own, the size in whole GB (at least 1)
+    # the partner's Team Lead lets them go): a code of its own, the size in whole GB
     # 2.99.10: and with the partner's own numbers of this moment, where its door says them (used, quota: bytes)
     local aside="${PARTNER_ASIDE[$1]:-0}" gb text
     local -a room=()
@@ -4746,8 +4746,9 @@ partner_refused() { # partner_refused <id> <why> [failed]
         room=( used="${PARTNER_ROOM[$1]%%|*}" quota="${PARTNER_ROOM[$1]##*|}" )
         text=" (used there: $(human "${PARTNER_ROOM[$1]%%|*}") of $(human "${PARTNER_ROOM[$1]##*|}"))"
     fi
-    if is_uint "$aside" && (( aside > 0 )); then
-        gb=$(( (aside + 536870912) / 1073741824 )); (( gb < 1 )) && gb=1
+    # 2.99.10: less than half a GB of them is no way out and was said as «1 GB» - then the plain words
+    is_uint "$aside" && gb=$(( (aside + 536870912) / 1073741824 ))
+    if (( ${gb:-0} > 0 )); then
         warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has, $gb GB of it earlier copies kept aside there; let them go at the partner (its Team Lead, this server's card), raise the quota or free space there" partner="$(partner_name "$1")" aside_gb="$gb" "${room[@]}"
         return 0
     fi
