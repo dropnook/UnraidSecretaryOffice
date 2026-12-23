@@ -95,7 +95,8 @@ function rsnLook(array $o, ?int $now = null): ?array
         return null;
     }
     // the backup engine has it on right now (its own list), or a run is going on: its business
-    if (is_file(rsUbData() . '/state/maintenance') || flockHeld(rsUbData() . '/state/lock')) {
+    $engine = fn (): bool => is_file(rsUbData() . '/state/maintenance') || flockHeld(rsUbData() . '/state/lock');
+    if ($engine()) {
         return null;
     }
     $occ = ['exec', '-u', $o['user'], $o['container'], 'php', $o['occ']];
@@ -114,6 +115,9 @@ function rsnLook(array $o, ?int $now = null): ?array
     }
     if ($st['maintenance'] === false) {
         return ['state' => 'ok', 'note' => 'nc_off_seen', 'params' => ['container' => $o['container'], 'when' => $now]];
+    }
+    if ($engine()) {
+        return null;                        // … asked again: a run that started while Nextcloud answered has switched it on for its copy
     }
     [$exit, $text, $err] = $ask([...$occ, 'maintenance:mode', '--off'], 120);
     if ($exit === 0 && ($status()['maintenance'] ?? null) === false) {

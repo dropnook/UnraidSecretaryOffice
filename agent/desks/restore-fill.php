@@ -484,6 +484,11 @@ function rsShareRoot(array &$plan, array $moment, string $live, string $note = '
     rsSnapReadRelease();
     clearstatcache(true, $live);
     $now = @stat($live);
+    // … nor one that nobody chose: in a source of an app or VM of its own, or a share mounted split, the engine's `mkdir` made this
+    // folder (root:root). Taken over, nobody could write into the share any more (the code review, 5)
+    if ($st && !empty($moment['kopia']) && empty($moment['partner']) && $st['uid'] === 0 && $st['gid'] === 0) {
+        return null;
+    }
     if (!$st || !$now || ($st['uid'] === 0 && ($st['mode'] & 07777) === 0555 && $st['mtime'] < 31536000)) {
         return null;
     }

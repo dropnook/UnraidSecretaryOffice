@@ -237,6 +237,125 @@ function testRestoreGapPartner(): void
     $GLOBALS['rs'] = $saved;
 }
 
+/** A dataset of its own is here with data, a partner's copy of the share around it: never swapped for the empty place in that copy (the code review, 2) */
+function testRestoreGapLive(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonelive');
+    $ctx = goneServer($tmp);
+    foreach (['app', 'plain'] as $d) {
+        @mkdir("$tmp/mnt/hazel/zzdom/$d", 0755, true);
+        file_put_contents("$tmp/mnt/hazel/zzdom/$d/live.db", 'live');
+    }
+    $ctx['zfs']["$tmp/mnt/hazel/zzdom/app"] = 'hazel/zzdom/app';
+    $id = '20261203-100000-aa01';
+    $ds = 'hazel/zzdom.restored-20261203-100000';
+    $mnt = "$tmp/restored/p1";
+    foreach (['app', 'plain', 'full'] as $d) {
+        @mkdir("$mnt/$d", 0755, true);
+    }
+    file_put_contents("$mnt/full/a.txt", 'a');
+    file_put_contents("$tmp/mounts", "$ds $mnt zfs ro 0 0\n");
+    $GLOBALS['rs'] = array_merge($GLOBALS['rs'], ['restored_root' => "$tmp/restored", 'mounts_file' => "$tmp/mounts", 'inherited' => fn (string $ds): bool => true]);
+    rsPrivateDir(rsData());
+    rsPrivateDir(rsDir($id));
+    file_put_contents(rsDir($id) . '/journal.json', json_encode(['id' => $id, 'kind' => 'partner', 'what' => 'zzdom', 'target' => ['pair' => 'aabbccdd', 'unit' => 'share:zzdom', 'dataset' => $ds, 'path' => '/mnt/user/zzdom'], 'result' => 'ok',
+        'steps' => [], 'created' => 1, 'finished' => 2, 'pulled' => [['dataset' => $ds, 'pair' => 'aabbccdd', 'partner' => 'OldNAS', 'unit' => 'share:zzdom', 'snap' => 'uso-backup-20261130-0300', 'time' => 1, 'mount' => $mnt, 'path' => '/mnt/user/zzdom']]]));
+    $c = $ctx;
+    $p = rsPlanFilesFor('/mnt/user/zzdom', "partner:$id:share:zzdom", 'swap', false, ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null], '20261204-100000', $c);
+    $n = array_column($p['notes'], 'params', 'key');
+    same('restore gap live: the app\'s dataset stays as it is, named; an ordinary folder that is empty there and not here: said before it is swapped', ['app', ['full', 'plain'], 'plain'],
+        [$n['note.files_ds_gaps']['names'] ?? null, array_column($p['options']['entries'], 'name'), $n['note.files_empty_over']['names'] ?? null]);
+    $c = $ctx;
+    $p = rsPlanFilesFor('/mnt/user/zzdom/app', "partner:$id:share:zzdom", 'swap', false, ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $c);
+    same('restore gap live: … nor from the app\'s own row', [['restore_not_in_snapshot'], []], [array_column($p['blockers'], 'key'), $p['steps']]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A dataset inside the app's folder, gone with its snapshots (the code review, 3): the rest comes back, that one is named — before and after */
+function testRestoreGapInside(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgoneinside');
+    $ctx = goneServer($tmp);
+    $live = "$tmp/mnt/hazel/zzdom/app";
+    foreach (['uso-backup-20261201-1100', 'uso-backup-20261202-1100'] as $n) {
+        foreach (['pg', 'cache'] as $d) {
+            @mkdir("$live/.zfs/snapshot/$n/$d", 0755, true);
+        }
+        file_put_contents("$live/.zfs/snapshot/$n/conf.txt", 'c');
+    }
+    $ctx['zfs'][$live] = 'hazel/zzdom/app';
+    $ctx['snaps']['hazel/zzdom/app'] = $ctx['snaps']['hazel/zzdom'];
+    $GLOBALS['rs']['inherited'] = fn (string $ds): bool => true;
+    $history = ['2026-12-01.10:00:00 [txg:100] create hazel/zzdom/app (155)', '2026-12-01.10:01:00 [txg:110] create hazel/zzdom/app/pg (156)', '2026-12-03.10:01:00 [txg:900] destroy hazel/zzdom/app/pg (156) (bptree, mintxg=1)'];
+    $plan = function (array $lines) use ($ctx): array {
+        unset($GLOBALS['rs']['history']);
+        $GLOBALS['rs']['history_lines'] = fn (string $pool): array => $lines;
+        $c = $ctx;
+        return rsPlanFilesFor('/mnt/user/zzdom/app', '', 'copy', false, ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $c);
+    };
+    $names = fn (array $p, string $k): ?string => array_column($p['notes'], 'params', 'key')[$k]['names'] ?? null;
+    $p = $plan($history);
+    same('restore gap inside: the pool\'s history knows it — named in the preview, carried to the copy; an ordinary empty folder isn\'t', ['pg', ['pg'], true], [$names($p, 'note.files_inner_gaps'), $p['steps'][0]['ds_gaps'] ?? null, $p['steps'][0]['holds'] ?? null]);
+    same('restore gap inside: nobody knows of one — nothing said', [null, null], [$names($p = $plan([]), 'note.files_inner_gaps'), $p['steps'][0]['ds_gaps'] ?? null]);
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/app 1G 96K /mnt/old/zzdom/app\nold/zzdom/app/pg 1G 96K /mnt/old/zzdom/app/pg\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261202-1100']));
+    same('restore gap inside: the list of that very run knows it', 'pg', $names($plan([]), 'note.files_inner_gaps'));
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261203-1100']));
+    same('restore gap inside: … another run\'s list — only said that it was one then', [null, 'pg'], [$names($p = $plan([]), 'note.files_inner_gaps'), $names($p, 'note.files_empty_listed')]);
+    // the copy says it again
+    rsPrivateDir(rsData());
+    $id = '20261204-100000-9a92';
+    rsPrivateDir(rsDir($id));
+    @mkdir("$tmp/src/pg", 0755, true);
+    file_put_contents("$tmp/src/conf.txt", 'c');
+    $b = rsPlanBase('files', 'zz', ['path' => "$tmp/to"]);
+    $b['stamp'] = '20261204-100000';
+    $b['steps'] = [['do' => 'copy', 'from' => "$tmp/src", 'sources' => ["$tmp/src"], 'to' => "$tmp/to", 'dataset' => null, 'holds' => true, 'ds_gaps' => ['pg']]];
+    $j = rsJournalNew($id, $b);
+    $r = rsStep($j, 0);
+    same('restore gap inside: … never plainly «done»', ['warning', 'copy_ds_gaps', 'pg', true], [$r['state'], $r['note'] ?? null, $r['params']['names'] ?? null, is_file("$tmp/to/conf.txt")]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A VM's folder without its disk in a state on a USB disk of plain files (the code review, 4): no state of the VM, however the disk stands */
+function testRestoreGapUsb(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $w = fillServer(hardeningTmp('rsgoneusb'), function (string $s): void {
+        @mkdir("$s/vm1");
+        file_put_contents("$s/vm1/vdisk1.img", 'disk');
+    });
+    $tmp = dirname($w['user'], 3);
+    $u = ufWorld("$tmp/usb");
+    try {
+        $GLOBALS['rs']['users'] = fn (array $paths, array $roots): array => [[], []];
+        $state = '2026-12-14_0300';
+        ufState("$tmp/usb/disk/Tower", 'Shares/zzfill', $state, 3, $u['server'], ['a.txt' => 'a'], ['files' => 1, 'bytes' => 1]);
+        foreach (['vm1', 'plain'] as $d) {
+            @mkdir("$tmp/usb/disk/Tower/Shares/zzfill/$state/$d");
+        }
+        rsfLook(UF_ID);
+        rsfReleaseAll();
+        $plan = function (string $name, string $snap) use ($w): array {
+            $c = ['vm_dirs' => ['/mnt/user/zzfill/vm1' => true]] + $w['ctx'];
+            return rsPlanFilesFor("/mnt/user/zzfill/$name", $snap, 'swap', false, ['kind' => 'vm', 'name' => 'vm1', 'id' => 'vm1', 'vm_state' => null], '20261215-170000', $c);
+        };
+        $p = $plan('vm1', 'usb:' . UF_ID . ":s:$state");
+        same('restore gap usb: picked — the VM\'s disk isn\'t in it, nothing planned', [['restore_not_in_snapshot'], []], [array_column($p['blockers'], 'key'), $p['steps']]);
+        same('restore gap usb: … the disk still open: never chosen before a state that holds the disk', 'name:manual-f', $plan('vm1', '')['target']['snap']);
+        $p = $plan('plain', 'usb:' . UF_ID . ":s:$state");
+        same('restore gap usb: an ordinary folder empty on it — said, the copy knows it', [true, false], [isset(array_column($p['notes'], 'params', 'key')['note.files_empty_only']), $p['steps'][0]['holds'] ?? null]);
+        rsfReleaseAll();
+    } finally {
+        $u['stop']();
+        ($w['stop'])();
+        $GLOBALS['rs'] = $saved;
+    }
+}
+
 /** A VM's empty folder on one disk while the other part of the same moment has its disk: nothing is missing (R11) */
 function testRestoreGapTwin(): void
 {
@@ -385,6 +504,17 @@ function testRestoreShareRoot(): void
     touch($w['snap'], 0);
     $p = fillPlan($w, '20261214-130000');
     same('restore share root: an owner the copy doesn\'t know is never taken over', false, in_array('share_root', array_column($p['steps'], 'do'), true));
+    // out of an app's own Kopia source: the folder in between is the engine's `mkdir` (root:root 0755), nobody chose it (the code review, 5)
+    $w['ctx']['snaps'] = [];
+    $host = "$tmp/restore/apps_zz-20261213-180000";
+    @mkdir("$host/zzfill/app", 0755, true);
+    file_put_contents("$host/zzfill/app/x", 'x');
+    $kid = '20261213-180000-ab01';
+    rsPrivateDir(rsDir($kid));
+    file_put_contents(rsDir($kid) . '/journal.json', json_encode(['id' => $kid, 'kind' => 'kopia', 'what' => 'apps/zz', 'target' => ['source' => '.apps/zz', 'snapshot' => 'ab'], 'result' => 'ok', 'steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => $host]], 'created' => 1, 'finished' => 2]));
+    $p = fillPlan($w, '20261214-140000');
+    same('restore share root: … nor is that of a folder the engine made on the way to an app\'s', ["kopia:$kid", false, []], [$p['target']['snap'], in_array('share_root', array_column($p['steps'], 'do'), true),
+        array_values(preg_grep('/share_root/', array_column($p['notes'], 'key')))]);
     ($w['stop'])();
     $GLOBALS['rs'] = $saved;
 }
@@ -441,6 +571,13 @@ function testRestoreKopiaHolds(): void
     $apps = [['id' => 'zz-cloud', 'folders' => [['path' => '/mnt/user/zzapps/cloud']], 'shares' => [['path' => '/mnt/user/zzcloud']]], ['id' => 'zz-other', 'folders' => [['path' => '/mnt/user/zzapps/other']], 'shares' => []]];
     $of = fn (array $more = []): array => (fn (array $r): array => isset($r['holds']) ? [$r['holds'], $r['lacks']] : [])(rsKopiaHolds([array_replace($row, $more)], $apps, [], ['fs' => []])[0]);
     same('restore kopia holds: the app\'s folder is in it, the share it uses is not', [['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], $of());
+    // a share mounted split over its pools: <share>/<pool>/<folder> (the code review, 7)
+    @mkdir("$tmp/got2/zzapps/hazel/cloud", 0755, true);
+    file_put_contents("$tmp/data/$id/journal.json", json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => "$tmp/got2"]], 'created' => 1, 'finished' => 2]));
+    $cand = rsKopiaCand(rsJournalRow((array) rsJournal($id)), 'zzapps', 'cloud')[1];
+    same('restore kopia holds: a split share — found in its part, brought back from there', [[['/mnt/user/zzapps/cloud'], ['/mnt/user/zzcloud']], "$tmp/got2/zzapps/hazel/cloud"], [$of(), $cand]);
+    @mkdir("$tmp/got2/zzapps/birch/cloud", 0755, true);
+    same('restore kopia holds: … in two parts — nothing claimed, never «not in this copy»', [[], ['/mnt/user/zzcloud']], $of());
     // his look never wakes a disk (R10): the restore folder's share asleep — what he saw last, else nothing said
     $far = json_encode($row + ['steps' => [['do' => 'kopia', 'state' => 'ok', 'host' => '/mnt/user/zzrestore/got']], 'created' => 1, 'finished' => 2]);
     file_put_contents("$tmp/data/$id/journal.json", $far);
@@ -567,6 +704,8 @@ function testRestoreByHand(): void
         ['img/zz:1', [['from' => '/mnt/user/zzapps/a', 'to' => '/data', 'ro' => false, 'volume' => false], ['from' => 'zzvol', 'to' => '/v', 'ro' => true, 'volume' => true]], ['8080 → 80/tcp', '192.0.2.7:53 → 53/udp'],
          ['TZ', 'DB_PASSWORD'], ['/dev/dri'], ['zz-apps'], 'unless-stopped'],
         [$p['containers'][0]['image'], ...array_values(array_intersect_key($p['containers'][0]['again'], array_flip(['folders', 'ports', 'vars', 'devices', 'networks', 'restart'])))]);
+    $two = rsAppPackage(['name' => 'zz', 'containers' => [goneContainer('one', [], ['template' => 'my-one.xml']), goneContainer('two')], 'files' => [['path' => 'my-one.xml', 'what' => 'template']]], 'zz', '/nowhere/zz');
+    same('restore by hand: of two containers only one has a template — the other is named', ['two'], rsaByHand($two));
     check('restore by hand: no value of a variable leaves the package', !str_contains(json_encode($p), 'zz-secret-value'));
     same('restore by hand: with a template or a compose file — nothing of it', [[], []],
         [rsaByHand($pkg([['path' => 'my-zz.xml', 'what' => 'template']])), rsaByHand($pkg([['path' => 'compose/compose.yaml', 'what' => 'compose']], ['compose' => ['project' => 'zz']]))]);
@@ -619,6 +758,12 @@ function testRestoreNextcloudLater(): void
              $look(['running' => $up(4000), 'top' => $web . "www-data 7 php /var/www/html/occ upgrade\n", 'status' => $st(true)]), $look(['running' => $up(4000), 'top' => $web, 'status' => "An unhandled exception\n", 'dbdown' => ''])]);
         touch("$tmp/ub/state/maintenance");
         same('restore nextcloud later: a backup run has the mode on — its business', $wait, $look(['running' => $up(4000), 'top' => $web, 'status' => $st(true)]));
+        unlink("$tmp/ub/state/maintenance");
+        // … also one that starts while Nextcloud still answers (the code review, 11)
+        $was = (string) file_get_contents("$tmp/docker");
+        file_put_contents("$tmp/docker", str_replace('*status*) cat status;', '*status*) cat status; touch ' . escapeshellarg("$tmp/ub/state/maintenance") . ';', $was));
+        same('restore nextcloud later: … a run that starts in between too', $wait, $look(['running' => $up(4000), 'top' => $web, 'status' => $st(true)]));
+        file_put_contents("$tmp/docker", $was);
         unlink("$tmp/ub/state/maintenance");
         check('restore nextcloud later: … until then no switch was asked for', !str_contains((string) file_get_contents("$tmp/log"), 'maintenance:mode'));
         same('restore nextcloud later: the image is newer than the data — said, with the command, never done for the user', [RSN_CHANGED, ['warnings', 'warning', 'nc_upgrade'], 'docker exec -u www-data zz-cloud php /var/www/html/occ upgrade'],
@@ -719,6 +864,12 @@ function testRestoreHalfKopia(): void
         $docker(0);
         $row = rsJournalRow($run());
         same('restore half kopia: a whole one — nothing unfinished, nothing to put back', ['ok', [], false], [$row['result'], $row['unfinished'], $row['can_putback']]);
+        // refused before anything was made: nothing to take away (the code review, 10)
+        exec('rm -rf ' . escapeshellarg($host));
+        @mkdir("$tmp/there", 0755, true);
+        $j = rsJournalNew($id, ['kind' => 'kopia', 'what' => 'zzdocs', 'target' => [], 'method' => null, 'sizes' => null, 'downtime' => null, 'stops' => [], 'after' => [],
+            'steps' => [['do' => 'kopia', 'container' => 'zz-kopia', 'uid' => 0, 'snapshot' => str_repeat('ab', 8), 'dest' => '/restore/x', 'host' => $host, 'make' => "$tmp/there"]]]);
+        same('restore half kopia: a folder that couldn\'t be made — no «unfinished copy» in the entry', ['mkdir_failed', false], [rsStep($j, 0)['note'] ?? null, isset($j['steps'][0]['unfinished'])]);
         // the disk it read from
         file_put_contents("$tmp/targets.ini", "[target \"0a1b2c3d\"]\nname = Blue disk\nkind = usb\nmode = kopia\nfs_uuid = 1234-ABCD\n");
         $s = ['do' => 'copy', 'target' => '0a1b2c3d', 'target_name' => 'Blue disk'];

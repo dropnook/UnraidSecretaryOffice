@@ -189,7 +189,7 @@ function rsWasDataset(string $ds, string $snap, string $name): ?bool
  * was: server/run.json names it, so do the snapshots it takes right after. Never compared by the clock: the list is always a
  * little older than the snapshots of its own run (the review of 2.0.1, R1). No run named: `run` '' — then it proves nothing.
  *
- * @return array{run: string, time: int, prefix: string, ds: array<string, true>}  ds: «<share>/<folder>»
+ * @return array{run: string, time: int, prefix: string, ds: array<string, true>}  ds: «<share>/<folder>», deeper ones too
  */
 function rsListedDatasets(array &$ctx): array
 {
@@ -201,7 +201,7 @@ function rsListedDatasets(array &$ctx): array
     $file = "$dir/zfs-list.txt";
     if ($dir !== '' && is_file($file) && !is_link($file)) {
         foreach (explode("\n", (string) @file_get_contents($file, false, null, 0, 1 << 22)) as $l) {
-            if (preg_match('#^\S.*\s/mnt/[A-Za-z][\w.-]*/([^/]+/[^/]+)$#D', rtrim($l), $m)) {
+            if (preg_match('#^\S.*\s/mnt/[A-Za-z][\w.-]*/([^/]+/.+)$#D', rtrim($l), $m)) {
                 $out['ds'][$m[1]] = true;
             }
         }
@@ -222,9 +222,15 @@ function rsListedDatasets(array &$ctx): array
  */
 function rsGapRun(array &$ctx, array $part): string
 {
+    return rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/') ? '' : rsPartRun($ctx, $part);
+}
+
+/** ... of a part's state, wherever in it one looks */
+function rsPartRun(array &$ctx, array $part): string
+{
     $id = (string) ($part['snap'] ?? '');
     $name = (string) ($part['name'] ?? '');
-    if (rtrim((string) ($part['path'] ?? ''), '/') === rtrim((string) ($part['top'] ?? ''), '/') || !preg_match('/(\d{8}-\d{4})$/D', $name, $m)) {
+    if (!preg_match('/(\d{8}-\d{4})$/D', $name, $m)) {
         return '';
     }
     return str_starts_with($id, 'partner:') || (str_contains($id, '@') && backupIsEngineSnap($name, array_merge($ctx['prefixes'] ?? [], [rsListedDatasets($ctx)['prefix']]))) ? $m[1] : '';
@@ -274,6 +280,68 @@ function rsGapWhy(array &$ctx, string $path, ?array $snap, string $run): ?string
     return $holds['holds'][$key] ? 'dataset' : $vm;
 }
 
+/**
+ * The datasets that stood right below $ds when its snapshot was taken, by the pool's history ([]: none, or nobody can say)
+ *
+ * @return list<string>
+ */
+function rsDatasetsAt(string $ds, string $snap): array
+{
+    $txg = isset($GLOBALS['rs']['snap_txg']) ? ($GLOBALS['rs']['snap_txg'])("$ds@$snap") : rspDsGet("$ds@$snap", 'createtxg');
+    $h = is_numeric($txg) && (int) $txg > 0 ? rsHistory(explode('/', $ds)[0]) : null;
+    $top = ($h['names'][$ds] ?? "?$ds") . '/';
+    $out = [];
+    foreach ($h['was'] ?? [] as $place => $times) {
+        $name = str_starts_with((string) $place, $top) ? substr((string) $place, strlen($top)) : '';
+        foreach ($name === '' || str_contains($name, '/') ? [] : $times as [$from, $to]) {
+            if ($from < (int) $txg && ($to === null || (int) $txg <= $to)) {
+                $out[$name] = $name;
+            }
+        }
+    }
+    return array_values($out);
+}
+
+/**
+ * Folders below what comes back that are empty in the state because they were datasets of their own (the code review, 3): an app's
+ * dataset brought back from its own snapshot without the database's dataset inside it. By the same facts as rsGapWhy(); `maybe`:
+ * only a hint, the list is another run's. $part: what is copied from ({path, top, snap, name}); $lives: where it lies here.
+ *
+ * @return array{sure: list<string>, maybe: list<string>}  their paths below it
+ */
+function rsGapInside(array &$ctx, string $path, array $part, array $lives): array
+{
+    $id = (string) ($part['snap'] ?? '');
+    $rel = preg_replace('#^/mnt/user/#', '', $path) . '/';
+    $l = rsListedDatasets($ctx);
+    $run = rsPartRun($ctx, $part);
+    $found = [];
+    if (str_contains($id, '@') || str_starts_with($id, 'partner:')) {
+        foreach (array_keys($l['ds']) as $ds) {
+            if (str_starts_with((string) $ds, $rel)) {
+                $found[substr((string) $ds, strlen($rel))] = $run !== '' && $run === $l['run'] ? 'sure' : 'maybe';
+            }
+        }
+    }
+    if (str_contains($id, '@') && rtrim((string) $part['path'], '/') === rtrim((string) ($part['top'] ?? ''), '/')) {
+        [$ds, $snap] = explode('@', $id, 2);
+        foreach (rsDatasetsAt($ds, $snap) as $n) {
+            $found[$n] = 'sure';
+        }
+    }
+    $out = ['sure' => [], 'maybe' => []];
+    $real = $found ? rsSnapReal((string) $part['path']) : null;
+    foreach ($real === null ? [] : $found as $sub => $how) {
+        // (one that is a dataset here now has its own word in the plan, for a local state)
+        $here = str_contains($id, '@') && array_filter($lives, fn ($at) => isset($ctx['zfs']["$at/$sub"]));
+        if (!$here && !str_contains("/$sub/", '/../') && !rsLinkBelow($real, "$real/$sub") && rsEmptyPlace("$real/$sub")) {
+            $out[$how][] = (string) $sub;
+        }
+    }
+    rsSnapReadRelease();
+    return $out;
+}
+
 /** The folders holding VM disks, by the packages: an empty one is never the state of a VM ($vms: his state's, or a scan's own) */
 function rsVmDirs(array $vms): array
 {
@@ -288,8 +356,9 @@ function rsVmDirs(array $vms): array
 }
 
 /**
- * For a whole share: is the entry $n, found empty in a part of a moment, only the place of what isn't in it? Never one that is a
- * dataset now (that one is looked for in its own snapshots: rsItemPlaces()). As rsMomentEntries() and rsMomentHolds() ask it.
+ * For a whole share: is the entry $n, found empty in a part of a moment, only the place of what isn't in it? One that is a dataset
+ * here now is looked for in its own snapshots (rsItemPlaces()) - but a partner's copy has only the empty place of it: never
+ * swapped for that (the code review, 2). As rsMomentEntries() and rsMomentHolds() ask it.
  *
  * @return callable(string, string, array): ?string  the name, where it is read, the moment's part; why (rsGapWhy()), null: it is not
  */
@@ -301,7 +370,7 @@ function rsGapEntry(array &$ctx, string $share, array $places): callable
         }
         foreach ($places as $p) {
             if (isset($ctx['zfs']["{$p['live']}/$n"])) {
-                return null;
+                return str_starts_with((string) ($part['snap'] ?? ''), 'partner:') ? 'dataset' : (str_contains((string) ($part['snap'] ?? ''), '@') ? null : rsGapWhy($ctx, "/mnt/user/$share/$n", null, ''));
             }
         }
         $id = explode('@', (string) ($part['snap'] ?? ''), 2);

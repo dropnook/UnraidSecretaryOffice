@@ -1064,6 +1064,13 @@ function rsMomentHolds(array &$moments, bool $whole, ?callable $gap = null): voi
     foreach ($moments as $i => &$mo) {
         if (isset($mo['usb'])) {
             $mo['holds'] = rsfMomentHolds($mo, $whole);         // a state on a USB disk: looked into only while the disk is open, never mounted for a list
+            if ($mo['holds'] && !$whole) {
+                $part = $mo['parts']['kopia'];
+                $mo['empty'] = rsfRead((string) $part['path'], fn (): bool => rsEmptyPlace((string) $part['path']));
+                if ($mo['empty'] && $gap && $gap('', (string) $part['path'], $part)) {
+                    $mo = ['gap' => true, 'holds' => [], 'empty' => false] + $mo;
+                }
+            }
             continue;
         }
         if ($i >= RS_HOLDS_CHECK) {
@@ -1751,10 +1758,14 @@ function rsAppPackage(array $m, string $folder, string $path): array
         ];
     }
     // no template and no compose file in the package: what it knows to make them again (2.0.1, F39)
-    if (!array_filter($files, fn ($f) => ($f['what'] === 'template' && !str_contains($f['path'], '/')) || str_starts_with($f['path'], 'compose/'))) {
+    // … or a template only for others of its containers: the one without is made by hand all the same
+    $tpl = (bool) array_filter($files, fn ($f) => $f['what'] === 'template' && !str_contains($f['path'], '/'));
+    if (!array_filter($files, fn ($f) => str_starts_with($f['path'], 'compose/')) && (!$tpl || array_filter($containers, fn ($c) => $c['template'] !== ''))) {
         $raw = array_values(array_filter((array) ($m['containers'] ?? []), fn ($c) => is_array($c) && rsStr($c['name'] ?? '') !== ''));
         foreach ($containers as $k => $c) {
-            $containers[$k]['again'] = rsaFacts($raw[$k]);
+            if (!$tpl || $c['template'] === '') {
+                $containers[$k]['again'] = rsaFacts($raw[$k]);
+            }
         }
     }
     $containers = is_array($m['compose'] ?? null) ? rsaOwnNets($containers, $path, array_column($files, 'path')) : $containers;
@@ -3769,7 +3780,11 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     $moments = rsMoments($places, array_merge(rsKopiaRestored($path, $ctx), rspRestored($path), rsFilesStates($path, $owner, $ctx)));
     $gapEntry = $whole ? rsGapEntry($ctx, $share, $places) : null;
     // (its own ZFS snapshots: rsLocate() left those out already)
-    $gap = $gapEntry ?? function (string $n, string $at, array $part) use (&$ctx, $path): ?string { return rsGapWhy($ctx, $path, null, rsGapRun($ctx, $part)); };
+    $gap = $gapEntry ?? function (string $n, string $at, array $part) use (&$ctx, $path, $places): ?string {
+        // (a dataset of its own here: a partner's copy of the share around it has only its empty place)
+        return str_starts_with((string) ($part['snap'] ?? ''), 'partner:') && $part['path'] !== ($part['top'] ?? null) && array_filter($places, fn ($p) => $p['own_dataset'])
+            ? 'dataset' : rsGapWhy($ctx, $path, null, rsGapRun($ctx, $part));
+    };
     rsMomentHolds($moments, $whole, $gap);
     if (!$whole && ($gaps = array_merge(...array_map('array_values', array_column($places, 'gaps'))))) {
         $plan['notes'][] = ['key' => in_array('dataset', $gaps, true) ? 'note.files_gap_snaps' : 'note.files_gap_snaps_vm', 'warn' => true, 'params' => ['n' => count($gaps), 'path' => $path]];
@@ -3909,7 +3924,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         foreach ($names as $n) {
             [$src, $covered] = rsItemSources($moment, [], $whole ? "/$n" : '');
             $src && rsfSizeOf((string) $src[0]['path']);
-            $at[$n] = [$src, $covered, $src && (!is_dir((string) $src[0]['path']) || is_link((string) $src[0]['path'])) ? 'file' : 'dir'];
+            $at[$n] = [$src, $covered, $src && (!is_dir((string) $src[0]['path']) || is_link((string) $src[0]['path'])) ? 'file' : 'dir', $src ? rsEmptyPlace((string) $src[0]['path']) : null];
         }
         return $at;
     });
@@ -3931,7 +3946,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         }
         $first = $src && !isset($usb[$n]) ? rsSnapReal((string) $src[0]['path']) : null;     // a ZFS snapshot: under a mount of the office's own
         // does the state hold anything of it? Asked where the source can be read now (a USB disk was read in one go above)
-        $empty = !$src || isset($usb[$n]) ? null : !array_filter($src, fn ($s) => ($at = rsSnapReal((string) $s['path'])) === null || !rsEmptyPlace($at));
+        $empty = isset($usb[$n]) ? $usb[$n][3] : (!$src ? null : !array_filter($src, fn ($s) => ($at = rsSnapReal((string) $s['path'])) === null || !rsEmptyPlace($at)));
         $infos[$n] = ['places' => $ip, 'sources' => $src, 'covered' => $covered, 'live' => $live, 'content' => $content, 'empty' => $empty,
                       'kind' => $usb[$n][2] ?? ($first !== null && (!is_dir($first) || is_link($first)) ? 'file' : 'dir'), 'bytes' => $known ? $bytes : null];
     }
@@ -3974,6 +3989,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
 
     // per item: where it goes (onto the share, or as the dataset it is), what goes aside, what stops
     $copies = $swaps = $userPaths = $restored = $asides = $emptyAsides = $targets = $union = $uncovered = $paths = $snapOf = $itemPaths = $openPaths = $away = [];
+    $innerGaps = $innerMaybe = $emptyOver = [];
     $userItems = false;
     $dsPlace = null;
     foreach ($chosen as $n) {
@@ -4027,7 +4043,20 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
             $userItems = true;
         }
         $src = array_column($it['sources'], 'path');
-        $copies[] = ['do' => 'copy', 'from' => implode(' + ', $src), 'sources' => $src, 'to' => $to, 'dataset' => $rds] + ($it['kind'] === 'file' ? ['file' => true] : ($it['empty'] === null || ($whole && $it['empty']) ? [] : ['holds' => !$it['empty']])) + $within;      // (an ordinary empty folder of a whole share is no warning: R6)
+        // folders inside it that were datasets of their own: empty in this state, though the rest is there (the code review, 3)
+        $in = ['sure' => [], 'maybe' => []];
+        foreach ($it['kind'] === 'file' || isset($moment['usb']) ? [] : $it['sources'] as $x) {
+            $snap = $x['snap'] ?? ($moment['kopia'] ? $moment['parts']['kopia']['snap'] : '');
+            $in = array_merge_recursive($in, rsGapInside($ctx, "/mnt/user/$share/$n", ['path' => $x['path'], 'top' => $x['top'] ?? null, 'snap' => $snap,
+                'name' => $x['snap'] !== null ? substr($snap, (int) strpos($snap, '@') + 1) : ($moment['parts']['kopia']['name'] ?? '')], array_column($it['live'], 'live')));
+        }
+        $dsGaps = array_values(array_unique($in['sure']));
+        array_push($innerGaps, ...array_map(fn ($x) => $whole ? "$n/$x" : $x, $dsGaps));
+        array_push($innerMaybe, ...array_map(fn ($x) => $whole ? "$n/$x" : $x, array_diff(array_unique($in['maybe']), $dsGaps)));
+        if ($whole && $mode === 'swap' && $it['empty'] && $it['content']) {
+            $emptyOver[] = $n;
+        }
+        $copies[] = ['do' => 'copy', 'from' => implode(' + ', $src), 'sources' => $src, 'to' => $to, 'dataset' => $rds] + ($it['kind'] === 'file' ? ['file' => true] : ($it['empty'] === null || ($whole && $it['empty']) ? [] : ['holds' => !$it['empty']])) + ($dsGaps ? ['ds_gaps' => $dsGaps] : []) + $within;      // (an ordinary empty folder of a whole share is no warning: R6)
         $restored[] = $to;
         $targets[] = $T;
         array_push($paths, ...$src);
@@ -4075,6 +4104,14 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         $plan['blockers'][] = $sleepy();
     } elseif ($asleep) {
         $plan['notes'][] = ['key' => 'note.files_asleep', 'params' => ['base' => implode(', ', $asleep)]];
+    }
+    foreach (['note.files_inner_gaps' => $innerGaps, 'note.files_empty_over' => $emptyOver] as $key => $list) {
+        if ($list) {
+            $plan['notes'][] = ['key' => $key, 'warn' => true, 'params' => ['names' => implode(', ', $list)]];
+        }
+    }
+    if ($innerMaybe) {
+        $plan['notes'][] = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
     }
     if ($union) {
         $plan['notes'][] = ['key' => 'note.files_union', 'params' => ['bases' => implode(' + ', array_unique($union))]];
@@ -4416,6 +4453,12 @@ function rsKopiaCand(array $r, string $share, string $rel): array
         $cand = $live !== '' && under($want, $live) ? $host . substr($want, strlen($live)) : null;
     } else {
         $cand = str_starts_with($source, '.') ? "$host/$share$sub" : ($source === $share ? "$host$sub" : null);
+        // an own source whose share was mounted split (engine: `uso-split`) has <share>/<pool or disk>/<folder> (the code review, 7):
+        // the folder in the one part that has it; in several, or the whole share: no single place to bring back from
+        if ($source !== '' && $source[0] === '.' && !is_dir((string) $cand)) {
+            $in = array_values(array_filter($rel === '' ? [] : (@scandir("$host/$share") ?: []), fn ($p) => $p[0] !== '.' && preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $p) && is_dir("$host/$share/$p$sub")));
+            $cand = count($in) === 1 ? "$host/$share/{$in[0]}$sub" : $cand;
+        }
     }
     // the folder there, no link on the way to it from Kopia's folder (S1: the Kopia container writes that folder)
     return [$host, $cand !== null && is_dir($cand) && !rsLinkBelow($host, $cand) ? $cand : null];
@@ -4450,7 +4493,12 @@ function rsKopiaHolds(array $rows, array $apps, array $vms, array $ctx): array
             }
             foreach (array_unique(array_column(array_merge($x['folders'] ?? [], $x['shares'] ?? []), 'path')) as $path) {
                 $sp = rsSharePath($path, $ctx) ?? rsOldSharePath($path, $ctx);
-                $r[$sp && rsKopiaCand($r, $sp[0], $sp[1])[1] !== null ? 'holds' : 'lacks'][] = $path;
+                [$host, $cand] = $sp ? rsKopiaCand($r, $sp[0], $sp[1]) : ['', null];
+                if ($cand !== null) {
+                    $r['holds'][] = $path;
+                } elseif (!$sp || !is_dir("$host/{$sp[0]}")) {
+                    $r['lacks'][] = $path;          // its share isn't in it at all; with the share there, but not this folder: nothing claimed
+                }
             }
         }
     }
@@ -6764,6 +6812,9 @@ function rsDoCopy(array &$j, int $i): array
     if ($nothing && array_key_exists('holds', $s)) {
         return ['state' => 'warning', 'note' => 'copy_empty', 'params' => ['path' => $to], 'undo' => $undo];       // as the plan said it
     }
+    if (!empty($s['ds_gaps'])) {
+        return ['state' => 'warning', 'note' => 'copy_ds_gaps', 'params' => ['names' => rsNamesSome(array_map('strval', (array) $s['ds_gaps']))], 'undo' => $undo];
+    }
     return $exit === 24 ? ['state' => 'warning', 'note' => 'copy_vanished', 'undo' => $undo] : ['state' => 'ok', 'undo' => $undo];
 }
 
@@ -6979,9 +7030,6 @@ function rsDoKopia(array &$j, int $i): array
         }
     }
     $out = null;
-    // until it ended well this folder holds only a part: cut or failed, «Remove the unfinished copy…» puts it away (F27)
-    $j['steps'][$i]['unfinished'] = ['path' => ($s['make'] ?? '') !== '' ? $s['make'] : $s['host'], 'dataset' => null];
-    rsJournalWrite($j);
     try {
         // the container the plan showed is the one asked now (another Kopia container since: said, nothing restored)
         if ($k !== null && (string) $s['container'] !== (string) $k['container']) {
@@ -6994,6 +7042,10 @@ function rsDoKopia(array &$j, int $i): array
             }
             @chown($s['make'], (int) ($s['uid'] ?? 0));
         }
+        // until it ended well this folder holds only a part: cut or failed, «Remove the unfinished copy…» puts it away (F27) - from
+        // here on: what was refused above made nothing
+        $j['steps'][$i]['unfinished'] = ['path' => ($s['make'] ?? '') !== '' ? $s['make'] : $s['host'], 'dataset' => null];
+        rsJournalWrite($j);
         $out = rsDoKopiaRun($j, $i, $s, $log, $k);
         clearstatcache();
         if (($out['state'] ?? '') === 'ok' || !is_dir($j['steps'][$i]['unfinished']['path'])) {
