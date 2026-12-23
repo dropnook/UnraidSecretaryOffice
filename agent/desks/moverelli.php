@@ -48,6 +48,14 @@ const MOVERELLI_DEFAULTS  = ['min_age' => 0, 'move_when_used_above' => 0, 'move_
                              'mover_debug' => 0, 'max_list' => 50];     // Smart Mover's own defaults (its README)
 // what each number may be: [min, max]
 const MOVERELLI_RANGES    = ['min_age' => [0, 3650], 'move_when_used_above' => [0, 100], 'mover_debug' => [0, 3], 'max_list' => [1, 100000]];
+// two ages by size (2026-12-23, wish 24; off: none of these keys in her ini): below size_limit bytes small, from there large,
+// each its own days or «never» (only the limit X takes it) — for all shares and per share, never a prefer share's
+const MOVERELLI_SIZE_OFF   = ['age_by_size' => false, 'size_limit' => null, 'min_age_small' => null, 'min_age_large' => null];
+const MOVERELLI_SIZE_RANGE = [1000, 1000000000000000];     // bytes: 1 KB to 1000 TB
+const MOVERELLI_SIZE_INI   = ['age_by_size', 'size_limit_bytes', 'min_age_small', 'min_age_large'];
+// endings and names that always stay on the pool (for all shares)
+const MOVERELLI_KEEP       = ['keep_ext', 'keep_names'];
+const MOVERELLI_KEEP_MAX   = 200;           // entries of each
 
 // what calls a mover in a User Script or a cron line (officeForeignCalls()): Unraid's mover script or Mover Tuning's
 // (`mover`, `age_mover`, `mover.php` — as a command: at the start, after a cron line's time, after ; & | ( ` or a wrapper such as
@@ -518,6 +526,45 @@ function moverelliIniInt(?string $v, string $key): ?int
     return $n >= $min && $n <= $max ? $n : null;
 }
 
+/** A section's two ages by size as the page sees them (MOVERELLI_SIZE_OFF: off); on with a value that is none: null there */
+function moverelliIniSize(array $sec): array
+{
+    if (($sec['age_by_size'] ?? '') !== 'yes') {
+        return MOVERELLI_SIZE_OFF;
+    }
+    $num = fn (string $v, array $range): ?int => preg_match('/^0*(\d{1,16})$/D', $v, $m) && (int) $m[1] >= $range[0] && (int) $m[1] <= $range[1] ? (int) $m[1] : null;
+    $age = fn (string $v): int|string|null => $v === 'never' ? 'never' : $num($v, MOVERELLI_RANGES['min_age']);
+    return ['age_by_size' => true, 'size_limit' => $num((string) ($sec['size_limit_bytes'] ?? ''), MOVERELLI_SIZE_RANGE),
+            'min_age_small' => $age((string) ($sec['min_age_small'] ?? '')), 'min_age_large' => $age((string) ($sec['min_age_large'] ?? ''))];
+}
+
+/**
+ * One entry of «Always leave on the pool» as she writes it: trimmed, an ending without its leading «*.» or «.»; '' for an
+ * empty one, null for one that can be none (control characters, a comma, a slash, over 255 bytes, only wildcards)
+ */
+function moverelliKeepEntry(string $v, bool $ext): ?string
+{
+    if (!mb_check_encoding($v, 'UTF-8') || preg_match('/[\x00-\x1f\x7f,\/]/', $v)) {
+        return null;
+    }
+    $v = trim($v);
+    if ($v === '') {
+        return '';
+    }
+    $v = $ext ? ltrim($v, '*.') : $v;
+    return strlen($v) > 255 || trim($v, '*? ') === '' ? null : $v;
+}
+
+/** The comma list of an ini's keep_ext or keep_names as entries (one that can be none: as it stands, the save then names it) */
+function moverelliIniKeep(string $v, bool $ext): array
+{
+    $out = [];
+    foreach (moverelliList($v) as $one) {
+        $out[] = moverelliKeepEntry($one, $ext) ?? $one;
+    }
+    return array_values(array_unique($out));
+}
+
 /**
  * Her settings as the page sees them, from her smart_mover.ini and her own lists: {global: {min_age,
  * move_when_used_above, move_prefer_shares, mover_debug, max_list, files, patterns}, shares: {share:
@@ -554,7 +601,8 @@ function moverelliSettings(string $dir): ?array
         'max_list'             => moverelliIniInt($g['max_list'] ?? null, 'max_list') ?? MOVERELLI_DEFAULTS['max_list'],
         'files'                => $files,
         'patterns'             => $patterns,
-    ], 'shares' => []];
+    ] + moverelliIniSize($g) + ['keep_ext' => moverelliIniKeep((string) ($g['keep_ext'] ?? ''), true),
+                                'keep_names' => moverelliIniKeep((string) ($g['keep_names'] ?? ''), false)], 'shares' => []];
     foreach ($ini as $sec => $v) {
         if ($sec === 'GLOBAL' || !preg_match(MOVERELLI_SHARE, (string) $sec)) {
             continue;
@@ -566,7 +614,7 @@ function moverelliSettings(string $dir): ?array
             'move_when_used_above' => moverelliIniInt($v['move_when_used_above'] ?? null, 'move_when_used_above'),
             'files'                => $files,
             'patterns'             => $patterns,
-        ];
+        ] + moverelliIniSize($v);
     }
     return $out;
 }
@@ -574,7 +622,7 @@ function moverelliSettings(string $dir): ?array
 /** Smart Mover's defaults — what her setup page starts from */
 function moverelliDefaults(): array
 {
-    return ['global' => MOVERELLI_DEFAULTS + ['files' => [], 'patterns' => []], 'shares' => []];
+    return ['global' => MOVERELLI_DEFAULTS + ['files' => [], 'patterns' => []] + MOVERELLI_SIZE_OFF + ['keep_ext' => [], 'keep_names' => []], 'shares' => []];
 }
 
 /** The lines of one of her own lists */
@@ -666,6 +714,51 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
         }
         return [array_keys($okFiles), $okLines];
     };
+    // the two ages by size: a page from before 2.0.3 doesn't send them — what is saved stays, never refused, never cleared
+    $was = moverelliSettings($dir) ?? moverelliDefaults();
+    $size = function (array $a, string $pre, ?array $was) use ($bad): array {
+        if (!array_key_exists('age_by_size', $a)) {
+            return array_intersect_key($was ?? [], MOVERELLI_SIZE_OFF) + MOVERELLI_SIZE_OFF;
+        }
+        if (!is_bool($a['age_by_size'])) {
+            throw $bad($pre . 'age_by_size', $a['age_by_size']);
+        }
+        if (!$a['age_by_size']) {
+            return MOVERELLI_SIZE_OFF;
+        }
+        $limit = $a['size_limit'] ?? null;
+        if (!is_int($limit) || $limit < MOVERELLI_SIZE_RANGE[0] || $limit > MOVERELLI_SIZE_RANGE[1]) {
+            throw $bad($pre . 'size_limit', $limit);
+        }
+        $out = ['age_by_size' => true, 'size_limit' => $limit];
+        foreach (['min_age_small', 'min_age_large'] as $k) {
+            $v = $a[$k] ?? null;
+            if ($v !== 'never' && (!is_int($v) || $v < MOVERELLI_RANGES['min_age'][0] || $v > MOVERELLI_RANGES['min_age'][1])) {
+                throw $bad($pre . $k, $v);
+            }
+            $out[$k] = $v;
+        }
+        return $out;
+    };
+    $keep = function (array $a, string $key) use ($bad, $was): array {
+        if (!array_key_exists($key, $a)) {
+            return $was['global'][$key];
+        }
+        if (!is_array($a[$key]) || count($a[$key]) > MOVERELLI_KEEP_MAX) {
+            throw $bad($key);
+        }
+        $out = [];
+        foreach ($a[$key] as $v) {
+            $one = is_string($v) ? moverelliKeepEntry($v, $key === 'keep_ext') : null;
+            if ($one === null) {
+                throw $bad($key, $v);
+            }
+            if ($one !== '' && !in_array($one, $out, true)) {
+                $out[] = $one;
+            }
+        }
+        return $out;
+    };
     $g = $in['global'];
     if (!is_bool($g['move_prefer_shares'] ?? null)) {
         throw $bad('move_prefer_shares', $g['move_prefer_shares'] ?? '');
@@ -679,9 +772,9 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
         'max_list'             => $int($g, 'max_list', 'max_list', false),
         'files'                => $files,
         'patterns'             => $patterns,
-    ], 'shares' => []];
+    ] + $size($g, '', $was['global']) + ['keep_ext' => $keep($g, 'keep_ext'), 'keep_names' => $keep($g, 'keep_names')], 'shares' => []];
     // (an older page's move_until_used_below / jack_min_percent: not read — only X since 2026-10-14)
-    $kept = null;                            // the saved rules: a share gone from Unraid keeps its own only exactly so
+    $kept = $was['shares'];                  // the saved rules: a share gone from Unraid keeps its own only exactly so
     foreach ($in['shares'] as $share => $s) {
         $share = (string) $share;            // JSON's «"2024": {…}» arrives as an int key
         if (!preg_match(MOVERELLI_SHARE, $share)) {
@@ -689,7 +782,6 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
         }
         $gone = !in_array($share, $shares, true);
         if ($gone) {
-            $kept ??= (moverelliSettings($dir) ?? moverelliDefaults())['shares'];
             if (!isset($kept[$share])) {
                 throw new Problem('moverelli_bad_share', ['share' => mb_substr($share, 0, 80)]);
             }
@@ -704,18 +796,27 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
             'move_when_used_above' => $int($s, 'move_when_used_above', "$share.move_when_used_above", true),
             'files'                => $files,
             'patterns'             => $patterns,
-        ];
+        ] + $size($s, "$share.", $kept[$share] ?? null);
         // 2026-10-18: a share Unraid no longer has — its own rules kept as they are (the owner may bring it back), never
         // changed; «Remove rules» on her page leaves it out of what is sent
         if ($gone && $row !== $kept[$share]) {
             throw new Problem('moverelli_bad_share', ['share' => mb_substr($share, 0, 80)]);
         }
         // a share without anything of its own needs no section
-        if ($row['skip'] || $row['min_age'] !== null || $row['move_when_used_above'] !== null || $files || $patterns) {
+        if ($row['skip'] || $row['min_age'] !== null || $row['move_when_used_above'] !== null || $files || $patterns || $row['age_by_size']) {
             if ($share === 'GLOBAL') {       // its section would be a second [GLOBAL]: Smart Mover reads the first for both
                 throw new Problem('moverelli_global_share', ['share' => $share]);
             }
             $out['shares'][$share] = $row;
+        }
+    }
+    // a page from before 2.0.3 leaves out a share whose only rule of its own it doesn't know: that rule stays
+    if (!array_key_exists('age_by_size', $g)) {
+        foreach ($kept as $share => $row) {
+            if ($row['age_by_size'] && !isset($out['shares'][$share])) {
+                $out['shares'][$share] = ['skip' => false, 'min_age' => null, 'move_when_used_above' => null, 'files' => [], 'patterns' => []]
+                    + array_intersect_key($row, MOVERELLI_SIZE_OFF);
+            }
         }
     }
     ksort($out['shares'], SORT_STRING);
@@ -727,8 +828,8 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
 // date (a share's age_stat)
 const MOVERELLI_INI_HERS = [
     'GLOBAL' => ['log_file', 'min_age', 'age_stat', 'move_when_used_above', 'move_prefer_shares', 'mover_debug', 'max_list', 'global_excludes',
-                 'move_until_used_below', 'jack_min_percent', 'jack_slice_percent', 'offset'],
-    'share'  => ['skip', 'min_age', 'move_when_used_above', 'excludes', 'move_until_used_below', 'jack_min_percent', 'offset', 'age_stat'],
+                 'move_until_used_below', 'jack_min_percent', 'jack_slice_percent', 'offset', ...MOVERELLI_SIZE_INI, ...MOVERELLI_KEEP],
+    'share'  => ['skip', 'min_age', 'move_when_used_above', 'excludes', 'move_until_used_below', 'jack_min_percent', 'offset', 'age_stat', ...MOVERELLI_SIZE_INI],
 ];
 
 /**
@@ -762,6 +863,17 @@ function moverelliIniText(array $set, string $dir, ?array $raw = null, ?array $s
         }
         return $text;
     };
+    // the two ages by size: unchanged — the keys as read; off — none of them (her ini as before 2.0.3)
+    $sizeText = function (string $sec, array $now, array $was) use ($raw): string {
+        $text = '';
+        if (array_intersect_key($now, MOVERELLI_SIZE_OFF) === array_intersect_key($was, MOVERELLI_SIZE_OFF)) {
+            foreach (MOVERELLI_SIZE_INI as $k) {
+                $text .= array_key_exists($k, $raw[$sec] ?? []) ? "$k=" . $raw[$sec][$k] . "\n" : '';
+            }
+            return $text;
+        }
+        return ($now['age_by_size'] ?? false) ? "age_by_size=yes\nsize_limit_bytes=$now[size_limit]\nmin_age_small=$now[min_age_small]\nmin_age_large=$now[min_age_large]\n" : '';
+    };
     $g = $set['global'];
     $sg = $shown['global'] ?? [];
     $same = fn (array $a, array $b, string $k): bool => array_key_exists($k, $b) && $a[$k] === $b[$k];
@@ -774,6 +886,8 @@ function moverelliIniText(array $set, string $dir, ?array $raw = null, ?array $s
           . $val('GLOBAL', 'mover_debug', (string) $g['mover_debug'], $same($g, $sg, 'mover_debug'))
           . $val('GLOBAL', 'max_list', (string) $g['max_list'], $same($g, $sg, 'max_list'))
           . $listVal('GLOBAL', 'global_excludes', $list($g['files'], null, $g['patterns']))
+          . $sizeText('GLOBAL', $g, $sg)
+          . implode('', array_map(fn (string $k): string => $val('GLOBAL', $k, implode(',', $g[$k] ?? []), $same($g + [$k => []], $sg, $k)), MOVERELLI_KEEP))
           . $foreign('GLOBAL', MOVERELLI_INI_HERS['GLOBAL']);
     foreach ($set['shares'] as $share => $s) {
         $share = (string) $share;
@@ -783,7 +897,8 @@ function moverelliIniText(array $set, string $dir, ?array $raw = null, ?array $s
         foreach (['min_age', 'move_when_used_above'] as $k) {
             $text .= $val($share, $k, ($s[$k] ?? null) === null ? '' : (string) $s[$k], $same($s, $ss, $k));
         }
-        $text .= $listVal($share, 'excludes', $list($s['files'], $share, $s['patterns']))
+        $text .= $sizeText($share, $s, $ss)
+               . $listVal($share, 'excludes', $list($s['files'], $share, $s['patterns']))
                . $foreign($share, MOVERELLI_INI_HERS['share']);
     }
     // a section she writes nothing for (no share, or a share without rules now): only what isn't hers stays
@@ -1143,8 +1258,12 @@ function moverelliShares(array $set, string $sharesDir, ?array $h = null): array
             default                                           => 'moves',
         };
         $row['min_age'] = $own['min_age'] ?? ($use === 'prefer' ? 0 : $g['min_age']);
+        // the two ages that hold for it: its own, else (without an age of its own) those for all; never a prefer share
+        $by = $use !== 'yes' ? null : (($own['age_by_size'] ?? false) ? $own : (($own['min_age'] ?? null) === null && ($g['age_by_size'] ?? false) ? $g : null));
+        $row['by_size'] = $by === null ? null : ['limit' => $by['size_limit'], 'small' => $by['min_age_small'], 'large' => $by['min_age_large']];
         $row['threshold'] = $use === 'yes' ? ($own['move_when_used_above'] ?? $g['move_when_used_above']) : null;
-        $row['excludes'] = count($g['files']) + ($g['patterns'] ? 1 : 0) + count($own['files'] ?? []) + (($own['patterns'] ?? []) ? 1 : 0);
+        $row['excludes'] = count($g['files']) + ($g['patterns'] ? 1 : 0) + count($own['files'] ?? []) + (($own['patterns'] ?? []) ? 1 : 0)
+                         + ($use === 'yes' && (($g['keep_ext'] ?? []) || ($g['keep_names'] ?? [])) ? 1 : 0);
         $out[] = $row;
     }
     return $out;
