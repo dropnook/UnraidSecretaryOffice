@@ -905,6 +905,7 @@
   "errors.restore_continue_gone": "La source de cette copie n'est plus là : {path}. Continuer depuis un autre état mélangerait deux états.",
   "errors.restore_continue_writer": "La copie interrompue écrit encore dans {path} — réessaie quand elle sera terminée.",
   "errors.restore_nothing_chosen": "Rien n'est coché — choisis ce qui revient.",
+  "errors.restore_vm_name": "Dans le paquet, cette VM s'appelle {name} — un nom que je ne passe pas à libvirt. Rien n'a été changé. Ses fichiers restent dans le paquet ; configure la VM toi-même si tu sais d'où elle vient.",
   "errors.restore_vm_running": "{name} n'est pas éteinte ({state}) — éteins-la d'abord ; je n'éteins jamais rien de force.",
   "errors.restore_vm_uses": "La VM {name} tourne ({state}) et a son disque ici : {path} — éteins-la d'abord (Unraid → ⟦VMs⟧) ; je n'arrête jamais une VM moi-même.",
   "errors.restore_in_use": "Un programme garde un fichier ouvert dans {path} : {names}. Pour corriger : 1. Ferme-le ou arrête-le – je n'arrête jamais un programme moi-même. 2. Regarde à nouveau.",

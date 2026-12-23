@@ -905,6 +905,7 @@
   "errors.restore_continue_gone": "The source of that copy isn't there any more: {path}. Continuing from another moment would mix two states.",
   "errors.restore_continue_writer": "The copy that broke off is still writing into {path} — try again once it has ended.",
   "errors.restore_nothing_chosen": "Nothing is ticked — choose what comes back.",
+  "errors.restore_vm_name": "The package calls this VM {name} — a name I don't pass to libvirt. Nothing was changed. Its files stay in the package; set the VM up yourself if you know where it comes from.",
   "errors.restore_vm_running": "{name} is not shut off ({state}) — shut it down first; I never force anything off.",
   "errors.restore_vm_uses": "The VM {name} is running ({state}) and keeps its disk here: {path} — shut it down first (Unraid → ⟦VMs⟧); I never stop a VM myself.",
   "errors.restore_in_use": "A program holds a file in {path} open: {names}. How to fix it: 1. Close or end it – I never end a program myself. 2. Look again.",

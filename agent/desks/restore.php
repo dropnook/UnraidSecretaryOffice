@@ -1834,6 +1834,17 @@ function rsAppPackage(array $m, string $folder, string $path): array
     ];
 }
 
+/**
+ * May this VM's name go to libvirt - and from there to every script that reads libvirt's list? What libvirt takes and Unraid's own VM
+ * names use passes: blanks, quotes, brackets, umlauts. Not: a slash, a control character, no UTF-8, a leading «-» (an option to virsh).
+ * $foreign (the package came from outside: a partner, Kopia, a USB disk): no shell expression in it either - no VM is called that by chance.
+ */
+function rsVmNameOk(string $name, bool $foreign = false): bool
+{
+    return $name !== '.' && $name !== '..' && strlen($name) <= 255 && preg_match('#^(?!-)[^/\x00-\x1f\x7f]+$#Du', $name) === 1
+        && !($foreign && preg_match('/`|\$[({\[]/', $name));
+}
+
 function rsVmPackage(array $m, string $folder, string $path): array
 {
     $files = rsFiles($m);
@@ -4958,6 +4969,10 @@ function rsPlanVm(array $r, string $stamp): array
     }
     [$pkg, $version] = rsPlanVersion($r, $place, 'vm', $vm);
     $plan = rsPlanBase('vm', $vm['name'], ['vm' => $id, 'name' => $vm['name'], 'version' => $version['snap'] ?? null]);
+    if (!rsVmNameOk($vm['name'], !empty($version['kopia']) || rsForeignPath($vm['path']) || rsForeignPath($pkg['path']))) {
+        $plan['blockers'][] = ['key' => 'restore_vm_name', 'params' => ['name' => mb_substr(mb_scrub($vm['name']), 0, 64)]];
+        return $plan;
+    }
     $states = rsVmStates();
     if ($states === null) {
         $plan['blockers'][] = ['key' => 'restore_vm_service_off', 'params' => []];
@@ -7010,13 +7025,29 @@ function rsDoDumpXml(array &$j, array $s): array
     return ['state' => 'ok'];
 }
 
+/** The VM's name a definition gives; null: not to be read (virsh says why) */
+function rsXmlVmName(string $file): ?string
+{
+    $doc = new DOMDocument();
+    if (!@$doc->loadXML((string) @file_get_contents($file, false, null, 0, 1 << 22) ?: '<x/>', LIBXML_NONET) || $doc->documentElement?->localName !== 'domain') {
+        return null;
+    }
+    $n = (new DOMXPath($doc))->query('/domain/name')->item(0);
+    return $n === null ? null : $n->textContent;
+}
+
 /** virsh define: «Put back» defines the one put aside again, or removes the definition when there was none */
 function rsDoDefine(array &$j, array $s): array
 {
     $name = (string) $s['name'];
     $xml = (string) $s['xml'];
     $adapted = [];
-    if (rsForeignPath($xml) || !empty($s['foreign'])) {
+    $foreign = rsForeignPath($xml) || !empty($s['foreign']);
+    // the name of the step, and the one its XML gives (a foreign one: rspXmlForeign() below wants them to be the same)
+    if (!rsVmNameOk($name, $foreign) || (!$foreign && ($own = rsXmlVmName($xml)) !== null && !rsVmNameOk($own))) {
+        return rsFail('start_vm_odd_name', ['name' => mb_substr(mb_scrub($name), 0, 64)]);
+    }
+    if ($foreign) {
         // a package of a backup place pulled from a partner: its XML is the partner's word (rspXmlForeign()); one Kopia
         // brought back (`foreign`) lay where the Kopia container writes
         $text = (string) @file_get_contents($xml, false, null, 0, 1 << 22);
