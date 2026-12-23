@@ -1661,7 +1661,7 @@ function protAllLabel() {
  */
 function lastCell(level, local, item, share) {
   const l = item && item.last ? item.last : ((state.shares || []).find((x) => x.name === share && x.mode === 'kopia') || {}).last;
-  const off = ['offsite', 'usb'].includes(level) && l ? (l.ok ? l.time : l.good) : null;
+  const off = level === 'offsite' && l ? (l.ok ? l.time : l.good) : null;          // on a USB disk it hasn't left the house
   const td = el('td', off || !local ? '' : 'role', off ? fmt.relative(off) : local ? T('last_here', { when: fmt.relative(local) }) : '');
   if (off || local) td.title = off ? fmt.date(off) : `${fmt.date(local)} — ${T('last_here_hint')}`;
   return td;

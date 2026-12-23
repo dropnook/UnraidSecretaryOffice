@@ -345,7 +345,7 @@ function testBackupSaidRight(): void
     $r = setupOpenPage();
     if ($r) {
         same('last offsite: a package\'s time on this server says «here»; with a copy offsite its time - its own source\'s, else its share\'s, a failed one\'s last good; nothing without either',
-            ['last_here {"when":"rel(100)"}', 'rel(50)', 'rel(70)', 'rel(40)', 'last_here {"when":"rel(100)"}', ''], $r['last'] ?? null);
+            ['last_here {"when":"rel(100)"}', 'rel(50)', 'rel(70)', 'rel(40)', 'last_here {"when":"rel(100)"}', 'last_here {"when":"rel(100)"}', ''], $r['last'] ?? null);
         same('package: its reasons in words, none for an older package', ['pk.why.no_compose; pk.why.dump_failed', '', ''], $r['why'] ?? null);
     }
     $sh = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');

@@ -186,7 +186,7 @@ if (b.twOffice) {
 if (b.lastCell) {
   b.setState({ settings: { dumps_share: 'Place' }, shares: [{ name: 'Place', mode: 'kopia', last: { ok: true, time: 50 } }, { name: 'bad', mode: 'kopia', last: { ok: false, time: 60, good: 40 } }, { name: 'here', mode: 'snapshot', last: null }] });
   out.last = [b.lastCell('local', 100, null, 'here'), b.lastCell('offsite', 100, null, 'Place'), b.lastCell('offsite', 100, { last: { ok: true, time: 70 } }, 'Place'), b.lastCell('offsite', 100, null, 'bad'),
-    b.lastCell('local', 100, null, 'Place'), b.lastCell('none', null, null, 'here')].map((n) => n.text);
+    b.lastCell('local', 100, null, 'Place'), b.lastCell('usb', 100, null, 'Place'), b.lastCell('none', null, null, 'here')].map((n) => n.text);
   out.why = [b.pkWhy({ why: ['no_compose', 'dump_failed'] }), b.pkWhy({ why: [] }), b.pkWhy({})];
 }
 console.log(JSON.stringify(out));
