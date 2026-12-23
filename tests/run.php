@@ -16857,7 +16857,6 @@ SH);
             same('partner phase 2.78: refused_quota with aside_bytes - partner_quota_aside, 18.5 GiB said as 19 GB, one warning', [[['code' => 'partner_quota_aside',
                 'params' => ['partner' => 'vault', 'aside_gb' => '19', 'used' => '53687091200', 'quota' => '53687091200']]], 1, true],
                 [$status()['warning_items'] ?? null, substr_count($log(), 'WARNING: Partner vault refused'), str_contains($log(), '19 GB of it earlier copies kept aside there')], $log());
-            file_put_contents("$fake/refuse.extra", ',"used_bytes":53687091200,"bytes":53687091200,"aside_bytes":4071424');
             $night();
             file_put_contents("$fake/refuse", $why);
             file_put_contents("$fake/refuse.extra", ',"used_bytes":53687091200,"bytes":53687091200,"aside_bytes":4071424');
