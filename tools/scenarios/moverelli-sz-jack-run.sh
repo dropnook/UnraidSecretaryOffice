@@ -1,6 +1,6 @@
 #!/bin/bash
-# Wish 24 (2.0.3) beside Jack Streamer (JK-HIRED-LIST): media with two ages — everything from 1 KB on is large and due at once,
-# small never — and *.srt always on the pool. Her «Run now» and the joint run leave every film of his list on the pool, his list
+# Wish 24 (2.0.3) beside Jack Streamer (JK-HIRED-LIST): media with two ages, both 0 days — everything is due at
+# once — and *.srt always on the pool. Her «Run now» and the joint run leave every film of his list on the pool, his list
 # as he wrote it; our own large file in media goes to the array, our .srt stays; a copy of his under its temporary name
 # (.uso-jack-copy-…) stays untouched; nothing of his comes back a second time (no to and fro). Pre-release (~5 min).
 . "$(dirname "$0")/lib.sh"
@@ -19,7 +19,7 @@ undo_push bash -c 'rm -rf /mnt/*/media/uso-wip-m-sz3'
 mv_settings_note SZ3 || _row state settings red "her settings could not be read"
 undo_push mv_settings_back SZ3
 set=$(jq -c '.global.keep_ext = ["srt"] | .shares.media = ((.shares.media // {skip: false, min_age: null, move_when_used_above: null, files: [], patterns: []})
-    + {min_age: null, age_by_size: true, size_limit: 1000, min_age_small: "never", min_age_large: 0})' "$KEEP_STASH/SZ3/moverelli.settings")
+    + {min_age: null, age_by_size: true, size_limit: 100000000, min_age_small: 0, min_age_large: 0})' "$KEEP_STASH/SZ3/moverelli.settings")
 touch "$KEEP/.mv-touched"
 mv_settings_save "$set" || _row state MV-SETUP red "her save was refused: $(ask_last '.error')"
 # films the joint run's fetch brings onto the pool: back to their disk (as moverelli-jk-hired-list-run)
@@ -28,11 +28,15 @@ media_back() { local rel b f; [[ -f $KEEP/before/inventory/media.tsv ]] || retur
         grep -qxF -- "$f" "$KEEP/media-cache-before.txt" && continue
         b=$(awk -F'\t' -v r="$rel" '$1 == r && $5 != "cache" {print $5; exit}' "$KEEP/before/inventory/media.tsv")
         [[ -n $b ]] && mkdir -p "/mnt/$b/media/$(dirname "$rel")" && mv -- "$f" "/mnt/$b/media/$rel" && say "undo: $rel back to $b"
-    done < <(find /mnt/cache/media -type f ! -path '*uso-wip-m-sz3*' 2>/dev/null); }
+    done < <(find /mnt/cache/media -type f ! -path '*uso-wip-m-sz3*' 2>/dev/null)
+    local i d; for i in 1 2 3 4 5; do       # (a parent empties only once its children are gone: again, deepest first)
+        find /mnt/cache/media -mindepth 1 -depth -type d -empty 2>/dev/null | while IFS= read -r d; do
+            grep -qxF -- "$d" "$KEEP/media-dirs-before.txt" || rmdir -- "$d" 2>/dev/null; done; done; }
 undo_push media_back
 track_share media
 fresh_beat
 find /mnt/cache/media -type f 2>/dev/null | sort >"$KEEP/media-cache-before.txt"
+find /mnt/cache/media -type d 2>/dev/null | sort >"$KEEP/media-dirs-before.txt"
 snap_before
 look() { # <cell prefix>
     local n=0 all=0 f; while IFS= read -r f; do all=$((all + 1)); [[ -f $f ]] && n=$((n + 1)); done < <(grep '^/mnt/cache/media/' "$list" 2>/dev/null)

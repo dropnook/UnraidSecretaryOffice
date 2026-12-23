@@ -230,6 +230,55 @@ function testMoverelliKeep(): void
     hardeningRm($t);
 }
 
+/**
+ * Jack Streamer's list goes before size, age and the fill — with his «theme.mp3 always on the pool» (the owner: never compromised) as the
+ * example: tiny and years old, small files due at once, the pool over the limit, «Always leave on the pool» empty. In his list both ways
+ * a path may be written; and named in the field as well, his bytes are counted once, as his.
+ */
+function testMoverelliSizeJackList(): void
+{
+    $files = ['Filme/A/theme.mp3' => [50, 900], 'Filme/A/a.mkv' => [500, 900], 'Filme/B/theme.mp3' => [50, 900], 'Filme/B/ours.txt' => [50, 1], 'Filme/B/ours.mkv' => [500, 1]];
+    $r = [];
+    foreach (['small at once' => [0, 'never', 0], 'both at once' => [0, 0, 0], 'over the limit' => ['never', 'never', 5], 'all of it' => [0, 0, 5]] as $k => [$s, $l, $x]) {
+        [$t, $run, $on] = moSizeTree($files, "min_age=0\nmove_when_used_above=$x\nage_by_size=yes\nsize_limit_bytes=100\nmin_age_small=$s\nmin_age_large=$l\nglobal_excludes=/T/list.txt", 2000);
+        file_put_contents("$t/ini", str_replace('/T/', "$t/", (string) file_get_contents("$t/ini")));
+        // his list as he writes it: the film, then his themes — one by the pool's path, one through /mnt/user
+        file_put_contents("$t/list.txt", "$t/mnt/cache/Filme/A/a.mkv\n" . JACK_THEMES_LINE . "\n$t/mnt/cache/Filme/A/theme.mp3\n$t/mnt/user/Filme/B/theme.mp3\n");
+        $run();
+        $dry = moSizeDry($t);
+        [$exit] = $run(['--run'], ['CUSTOMMOVER_EXCLUDES_REQUIRED' => '1', 'CUSTOMMOVER_STOP' => "$t/stop"] + ($x > 0 ? ['CUSTOMMOVER_FILL_UNTIL_BYTES' => '0', 'CUSTOMMOVER_FILL_UNTIL_POOL' => 'cache'] : []));
+        $r[$k] = [$exit, $on('cache'), array_values(array_intersect($dry, ['theme.mp3', 'a.mkv']))];
+        hardeningRm($t);
+    }
+    $his = ['Filme/A/a.mkv', 'Filme/A/theme.mp3', 'Filme/B/theme.mp3'];
+    same('his list first: theme.mp3 and his film stay whatever the ages by size and the limit say, in the dry run too; only ours go', [
+        'small at once' => [0, ['Filme/A/a.mkv', 'Filme/A/theme.mp3', 'Filme/B/ours.mkv', 'Filme/B/theme.mp3'], []], 'both at once' => [0, $his, []], 'over the limit' => [0, $his, []], 'all of it' => [0, $his, []]], $r);
+
+    // theme.mp3 in the field as well: the pool's parts add up, his share of it and what of it is themes stay the same
+    $t = hardeningTmp('mo-keep-his');
+    foreach (['mnt/cache/Filme/A', 'mnt/cache/Filme/B', 'shares', 'bin'] as $d) {
+        @mkdir("$t/$d", 0700, true);
+    }
+    file_put_contents("$t/shares/Filme.cfg", "shareUseCache=\"yes\"\nshareCachePool=\"cache\"\n");
+    foreach (['A/theme.mp3' => 100, 'B/theme.mp3' => 60, 'A/a.mkv' => 300, 'B/ours.mp3' => 40, 'B/ours.mkv' => 200] as $f => $kb) {
+        file_put_contents("$t/mnt/cache/Filme/$f", random_bytes($kb * 1024));
+    }
+    $k = 1024;
+    file_put_contents("$t/bin/zfs", "#!/bin/bash\nprintf 'cache\\t%d\\t%d\\t%d\\t0\\n' " . 800 * $k . ' ' . 200 * $k . ' ' . 100 * $k . "\nprintf 'cache/Filme\\t%d\\t0\\t%d\\t0\\n' " . 700 * $k . ' ' . 700 * $k . "\n");
+    chmod("$t/bin/zfs", 0755);
+    file_put_contents("$t/list.txt", "$t/mnt/cache/Filme/A/a.mkv\n" . JACK_THEMES_LINE . "\n$t/mnt/cache/Filme/A/theme.mp3\n$t/mnt/cache/Filme/B/theme.mp3\n");
+    $o = ['x' => 60, 'shares_dir' => "$t/shares", 'names' => ['Filme'], 'zfs' => "$t/bin/zfs", 'mnt' => "$t/mnt", 'jack_list' => "$t/list.txt", 'asleep' => [], 'ini' => "$t/ini", 'du_cache' => "$t/du.json", 'measure' => 'night'];
+    $look = function (string $keep) use ($t, $o, $k): array {
+        file_put_contents("$t/ini", "[GLOBAL]\nmove_when_used_above=60\n$keep");
+        $l = poolLevel('cache', $o);
+        $p = nightPlan($l, 100 * $k);
+        return [intdiv($l['jack'], $k), intdiv($l['jack_themes'], $k), intdiv($l['others'], $k), intdiv($l['nm'], $k), intdiv($l['nm'] + $l['others'] + $l['jack'], $k), intdiv($p['jack_fetch'], $k), $p['why']];
+    };
+    same('his themes in the field too: his 460 KB (160 of themes) stay his, only our own 40 KB mp3 count as never moving; the parts add up to 800, his fetch',
+        [[460, 160, 240, 100, 800, 40, null], [460, 160, 200, 140, 800, 0, null], [460, 160, 240, 100, 800, 40, null]], [$look(''), $look("keep_ext=mp3\nkeep_names=theme.mp3\n"), $look("keep_names=theme.mp3\n")]);
+    hardeningRm($t);
+}
+
 /** A number with a zero in front, typed by hand into the ini, is that number: 08 days are eight, never none (red on 2.0.2: everything moved) */
 function testMoverelliPlainNumbers(): void
 {
