@@ -1056,8 +1056,9 @@ function testPartnerNextcloudGap(): void
     $GLOBALS['rs'] = ['data' => "$tmp/data", 'job_file' => "$tmp/job.json"] + $saved;
     $end = function (string $id, array $after): ?string {
         rsPrivateDir(rsDir($id));
-        rsJournalWrite(['id' => $id, 'kind' => 'files', 'what' => 'Nextcloud', 'target' => [], 'result' => 'warnings', 'created' => 1, 'finished' => 2, 'after' => $after,
-            'steps' => [['do' => 'copy', 'state' => 'ok'], ['do' => 'maintenance_off', 'state' => 'warning', 'note' => 'x']]], false);
+        $j = ['id' => $id, 'kind' => 'files', 'what' => 'Nextcloud', 'target' => [], 'result' => 'warnings', 'created' => 1, 'finished' => 2, 'after' => $after,
+            'steps' => [['do' => 'copy', 'state' => 'ok'], ['do' => 'maintenance_off', 'state' => 'warning', 'note' => 'x']]];
+        rsJournalWrite($j, false);
         rsnWrite($id, 1, ['state' => 'ok']);
         return rsJournal($id)['result'] ?? null;
     };
