@@ -1,6 +1,7 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.9 - 2026-12-22
+# unraid-backup - setup.sh                       Version 2.99.10 - 2026-12-23
+#   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
 #        kopia_unreachable) - up to 2.99.8 «not connected, connect in the KopiaUI». The plan's containers[].db_dir: the app folder
 #        that is a database's data folder, where backup.sh writes no package
@@ -2248,6 +2249,8 @@ step_partners() {
                 hint_as partner_child_left_owner "Share '$nm': its dataset $c ($f) is ${o}'s own, which doesn't take it to partner $pn - it stays here, the rest goes to partner $pn" name "$nm" folder "$f" dataset "$c" partner "$pn" owner "${o#*:}"
             elif [[ "$kind" == app ]]; then
                 hint_as partner_child_left_app "App '$nm': the dataset $c ($f) inside its own dataset is no unit of its own - it stays here, the rest of the app goes to partner $pn" name "$nm" folder "$f" dataset "$c" partner "$pn"
+            elif [[ "$kind" == vm ]]; then
+                hint_as partner_child_left_vm "VM '$nm': the dataset $c ($f) inside its own dataset is no unit of its own - it stays here, the rest of the VM goes to partner $pn" name "$nm" folder "$f" dataset "$c" partner "$pn"
             elif [[ "$kind" == place ]]; then
                 hint_as partner_child_left_place "The backup place ($nm): its dataset $c ($f) is no unit of its own - it stays here, the rest goes to partner $pn" name "$nm" folder "$f" dataset "$c" partner "$pn"
             else

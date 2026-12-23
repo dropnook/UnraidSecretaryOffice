@@ -1,6 +1,12 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.9 - 2026-12-22
+# unraid-backup - backup.sh                      Version 2.99.10 - 2026-12-23
+#   2.99.10 What a partner's copy lacks: a dataset inside a share, an app or a VM stays here (zfs send without -R). Warned of once, in
+#        the run in which it is new (partner_left {partner, list, n}, state/partner-left.json), then only named (partner.left_out, the
+#        report). A dataset inside a VM's own one is named too; what Mr. Restori put aside or brought back beside is not, nor a VM's
+#        dataset that is set to off.
+#        A partner full in the middle of a transfer: why refused_quota or no_space instead of recv_failed; partner_quota and
+#        partner_quota_aside carry what is used of how much (used, quota: bytes) as the partner's door said it then
 #   2.99.9 The offsite storage dies under an upload: Kopia does not end by itself then, it reads on and fails every pack after 10
 #        tries - the run hung for hours. Now (lib/common.sh kopia_gone_look) an upload with nothing arriving AND a storage Kopia
 #        can't reach, both without a break for UB_KOPIA_GONE (300 s), is ended; the later uploads to that target are skipped, the
@@ -4084,7 +4090,8 @@ partner_plan() {
             # its pool left out this run (2.28, asleep_pools = skip): no snapshot to send - skipped, why asleep
             if [[ -n "${ASLEEP_DS[$ds]:-}" ]]; then PARTNER_CANT+=( "$id|$u|asleep" ); continue; fi
             if ! in_list "$ds" "${PLAN_ZFS[@]}"; then PARTNER_CANT+=( "$id|$u|not_snapshotted" ); continue; fi
-            while IFS='|' read -r lc lf lo; do if [[ -n "$lc" ]]; then ST_PARTNER_LEFT+=( "$id|$u|$lc|$lf|$lo" ); fi; done <<<"$PU_LEFT"
+            # (2.99.10) not one this server doesn't back up at all (its VM set to off): that is no gap of the partner's
+            while IFS='|' read -r lc lf lo; do if [[ -n "$lc" && -z "${PLAN_EXCL[$lc]:-}" ]]; then ST_PARTNER_LEFT+=( "$id|$u|$lc|$lf|$lo" ); fi; done <<<"$PU_LEFT"
             b="${ZDS_REF[$ds]:-}"
             if [[ "$u" == place ]]; then rows+=( "0|$u|$ds|${b:-0}" )
             elif is_uint "$b"; then rows+=( "1|$u|$ds|$b" )
@@ -4311,6 +4318,7 @@ ps_end() {
             base_not_newest) if [[ -n "${SL_FROM[$k]:-}" ]]; then log "    $name's copy can't take it from ${SL_FROM[$k]} (base_not_newest) - sending it whole"; return 2; fi ;;
             # 2.78: a full quota - what of it the door's earlier copies hold (a door since 2026-10-28 says aside_bytes)
             refused_quota) b="$(jq -r '.aside_bytes // empty' <<<"$d1" 2>/dev/null)"; is_uint "$b" && PARTNER_ASIDE[$id]="$b"
+                partner_room_note "$id" "$(jq -r '.used_bytes // empty' <<<"$d1" 2>/dev/null)" "$(jq -r '.bytes // empty' <<<"$d1" 2>/dev/null)"
                 log "    $name: not now ($why)"; return 3 ;;
             refused_window|refused_asleep) log "    $name: not now ($why)"; return 3 ;;
             # a door up to 1.59 keeps only what its Team Lead agreed to (2.42: skipped, not failed - the mutual watch
@@ -4335,7 +4343,11 @@ ps_end() {
         if [[ -n "${SL_TRY[$k]:-}" && "$why" == "recv_failed" && "$detail" == *"modified"*"most recent snapshot"* ]]; then
             PS_WHY="need_full"; log "    $name's copy can't take it from ${SL_FROM[$k]} (changed there since) - sending it whole"; return 2
         fi
-        PS_WHY="$why"; partner_fail "$id" "$u" "$why" "$name could not receive it ($why${detail:+: $detail})"; return 1
+        # 2.99.10: no room there in the middle of the stream - the reason in the office's words, up to 2.99.9 only in this log
+        if [[ "$why" == "recv_failed" ]]; then partner_full_look "$id" "$detail" && why="$PF_WHY"; fi
+        PS_WHY="$why"; partner_fail "$id" "$u" "$why" "$name could not receive it ($why${detail:+: $detail})"
+        [[ "$why" == "refused_quota" ]] && partner_refused "$id" "$why" failed
+        return 1
     fi
     if [[ "$send_rc" != 0 ]]; then PS_WHY="send_failed"; partner_fail "$id" "$u" send_failed "zfs send ended with exit code $send_rc"; return 1; fi
     PS_WHY="link_lost"
@@ -4705,16 +4717,20 @@ partner_why_text() {
         no_answer) echo "no answer" ;; need_full) echo "no common snapshot" ;; refused) echo "refused" ;;
         base_not_newest) echo "its copy there changed since the snapshot sent from" ;; copy_changed) echo "its copy was changed there" ;;
         no_room) echo "no room there for a whole transfer beside the copy it has" ;;
+        no_space) echo "its pool is full" ;;
         *) echo "$1" ;;
     esac
 }
 
 # A refusal the partner's user can change: a full quota or an older office that takes no app warns at once, with what
 # to do (a coded warning of its own); any other refusal is said by partner_missed at the partner's end (2.46)
-partner_refused() { # partner_refused <id> <why>
+# 2.99.10: with "failed" as third word the quota filled up in the middle of a transfer - partner_fail warned of the unit
+# already: said, not counted a second time
+partner_refused() { # partner_refused <id> <why> [failed]
     case "$2" in refused_quota|old_partner) ;; *) return 0 ;; esac
     [[ " ${PARTNER_TOLD[$1]:-} " == *" $2 "* ]] && return 0
     PARTNER_TOLD[$1]+=" $2"; PARTNER_WARNED[$1]=1
+    [[ "${3:-}" == failed ]] && WARNINGS=$(( WARNINGS - 1 ))
     # 2.45: an older partner office that takes no app unit: a warning every run, with what to do
     if [[ "$2" == old_partner ]]; then
         warn_code partner_old "Partner $(partner_name "$1") runs an older office that can't keep an app on its own - update the office there" partner="$(partner_name "$1")"
@@ -4723,14 +4739,42 @@ partner_refused() { # partner_refused <id> <why>
     # 2.45: a full quota warns every run (once per partner) - nothing goes there until someone acts
     # 2.78: with how much of it the door's earlier copies hold (<unit>.old-<time>, kept aside after a full send - only
     # the partner's Team Lead lets them go): a code of its own, the size in whole GB (at least 1)
-    local aside="${PARTNER_ASIDE[$1]:-0}" gb
+    # 2.99.10: and with the partner's own numbers of this moment, where its door says them (used, quota: bytes)
+    local aside="${PARTNER_ASIDE[$1]:-0}" gb text
+    local -a room=()
+    if [[ -n "${PARTNER_ROOM[$1]:-}" ]]; then
+        room=( used="${PARTNER_ROOM[$1]%%|*}" quota="${PARTNER_ROOM[$1]##*|}" )
+        text=" (used there: $(human "${PARTNER_ROOM[$1]%%|*}") of $(human "${PARTNER_ROOM[$1]##*|}"))"
+    fi
     if is_uint "$aside" && (( aside > 0 )); then
         gb=$(( (aside + 536870912) / 1073741824 )); (( gb < 1 )) && gb=1
-        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full - it keeps the copies it has, $gb GB of it earlier copies kept aside there; let them go at the partner (its Team Lead, this server's card), raise the quota or free space there" partner="$(partner_name "$1")" aside_gb="$gb"
+        warn_code partner_quota_aside "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has, $gb GB of it earlier copies kept aside there; let them go at the partner (its Team Lead, this server's card), raise the quota or free space there" partner="$(partner_name "$1")" aside_gb="$gb" "${room[@]}"
         return 0
     fi
-    warn_code partner_quota "Partner $(partner_name "$1") refused: its quota for this server is full - it keeps the copies it has; raise the quota at the partner or free space there" partner="$(partner_name "$1")"
+    warn_code partner_quota "Partner $(partner_name "$1") refused: its quota for this server is full${text:-} - it keeps the copies it has; raise the quota at the partner or free space there" partner="$(partner_name "$1")" "${room[@]}"
 }
+# partner_room_note <id> <used> <quota>: 2.99.10 - what its door says is used of the room it gives this server (bytes; no quota: nothing)
+partner_room_note() {
+    if is_uint "$2" && is_uint "$3" && (( $3 > 0 )); then PARTNER_ROOM[$1]="$2|$3"; fi
+}
+# partner_full_look <id> <zfs's words at the door>  -> 0 and PF_WHY (refused_quota | no_space) when the receive ended for want of
+# room (2.99.10). ZFS says «space quota exceeded», or «out of space» for either of the two: the partner's own numbers decide,
+# asked right then (its public summary); no answer: as zfs said it. Its words come from the partner - only these are looked for
+PF_WHY=""
+partner_full_look() {
+    local q used aside
+    PF_WHY=""
+    case "$2" in *"quota exceeded"*) PF_WHY="refused_quota" ;; *"out of space"*|*"o space left"*) PF_WHY="no_space" ;; *) return 1 ;; esac
+    partner_ask "$1" status || return 0
+    q="$(jq -r '.quota.bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"; used="$(jq -r '.quota.used_bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"
+    aside="$(jq -r '.quota.aside_bytes? // empty' <<<"$PA_JSON" 2>/dev/null)"
+    is_uint "$aside" && PARTNER_ASIDE[$1]="$aside"
+    partner_room_note "$1" "$used" "$q"
+    # less than a hundredth of the quota left: that is what ended it
+    if [[ -n "${PARTNER_ROOM[$1]:-}" ]] && (( used >= q - q / 100 )); then PF_WHY="refused_quota"; fi
+    return 0
+}
+declare -A PARTNER_ROOM=()     # 2.99.10: id -> "used|quota" in bytes, as its door said in this run
 declare -A PARTNER_TOLD=()
 declare -A PARTNER_ASIDE=()    # 2.78: id -> bytes the partner's door says its earlier copies hold (its refused_quota)
 declare -A PARTNER_WARNED=()   # 2.46: id -> 1 once a coded warning of this run names that partner (partner_missed adds none)
@@ -4745,8 +4789,50 @@ partner_missed_hint() {
         not_agreed)     echo " - an older office there keeps only what its Team Lead agreed to; update it there" ;;
         link_lost)      echo " - the next run continues it" ;;
         copy_changed)   echo " - somebody wrote into the copy there, or destroyed its newest snapshot by hand; the partner's door log (partner/door.log in its data folder) names the copy, how much lies beyond which snapshot and the one command that discards it" ;;
+        no_space)       echo " - free space on the pool it keeps the copies on" ;;
         *)              echo "" ;;
     esac
+}
+
+# partner_left_say <id>: 2.99.10 (RT1) - a dataset inside a share, an app or a VM that went is not in that partner's copy: warned
+# of ONCE, in the run in which it is new (state/partner-left.json) - the run then ends «with warnings», never plain «ok» while
+# somebody counts on that folder being there. Later runs only name it (status.json partner.left_out, the report): it is how it is
+# set up, and a warning every night would be one nobody reads. Only for units this run really brought there
+partner_left_say() {
+    local id="$1" name l u ds f new="" n=0 list="" told now p
+    local -A went=()
+    local -a units=()
+    for l in "${ST_PARTNER_DONE[@]}"; do
+        [[ "$l" == "$id|"* ]] || continue
+        u="$(cut -d'|' -f2 <<<"$l")"
+        [[ -n "${went[$u]:-}" ]] || { went[$u]=1; units+=( "$u" ); }
+    done
+    for u in "${units[@]}"; do
+        told="$(jq -r --arg id "$id" --arg u "$u" '.[$id][$u] // [] | if type == "array" then .[] | strings else empty end' "$UB_STATE/partner-left.json" 2>/dev/null)"
+        now=""
+        for l in "${ST_PARTNER_LEFT[@]}"; do
+            [[ "$l" == "$id|$u|"* ]] || continue
+            IFS='|' read -r _ _ ds f _ <<<"$l"
+            now+="$ds"$'\n'
+            grep -Fxq -- "$ds" <<<"$told" && continue
+            p="$(partner_left_path "$u" "$ds" "$f")"
+            n=$(( n + 1 )); (( n <= 5 )) && list+="${list:+, }$p"
+        done
+        [[ "${now%$'\n'}" == "$told" ]] && continue
+        partner_state_set partner-left.json 'if ($v.left | length) > 0 then .[$v.id][$v.unit] = $v.left else del(.[$v.id][$v.unit]) end' \
+            "$(printf '%s' "$now" | jq -R . | jq -sc --arg id "$id" --arg unit "$u" '{id: $id, unit: $unit, left: map(select(length > 0))}')"
+    done
+    (( n > 0 )) || return 0
+    (( n > 5 )) && list+=" ... (+$(( n - 5 )))"
+    name="$(partner_name "$id")"
+    warn_code partner_left "Partner $name: not in its copy: $list - a partner gets a share, an app or a VM without the ZFS datasets inside. The local snapshots have them, and so has a copy offsite or on a USB disk. Said once; Mr. Backupsy's page goes on naming them" \
+        partner="$name" list="$list" n="$n"
+}
+# partner_left_path <unit> <dataset> <folder in its share>  -> it as people know it: <share>/<folder>
+partner_left_path() {
+    local s=""
+    case "$1" in share:*) s="${1#share:}" ;; place) s="${DUMPS_SHARE:-}" ;; esac
+    if [[ -n "$s" ]]; then printf '%s/%s' "$s" "$3"; else printf '%s' "${2#*/}"; fi
 }
 
 # partner_missed <id>: 2.46 - a partner that got nothing or not all of this run is said IN this run, no nights of grace
@@ -4837,6 +4923,7 @@ partner_phase() {
         is_uint "${ST_PARTNER_WALL[$id]:-x}" || ST_PARTNER_WALL[$id]=$(( $(date +%s) - tw ))
         # 2.46: whatever did not arrive is said in this run - unreachable, array stopped, refused, failed (no nights of grace)
         partner_missed "$id"
+        partner_left_say "$id"          # 2.99.10: what its copies lack, once when it is new
     done
     rm -rf "$PARTNER_TMP"; PARTNER_TMP=""
     local nd=0 nb=0
@@ -6102,6 +6189,13 @@ run_report() {
             echo "TO $(partner_name "$id")   nothing sent"
         fi
         (( ${#lines[@]} )) && printf '%s\n' "${lines[@]}"
+        # 2.99.10: and what stayed here of what went (datasets inside it)
+        lines=()
+        for p in "${ST_PARTNER_LEFT[@]}"; do
+            IFS='|' read -r n d why b _ <<<"$p"
+            [[ "$n" == "$id" ]] && in_list "${d#*:}" "${items[@]}" && lines+=( "$(partner_left_path "$d" "$why" "$b")" )
+        done
+        (( ${#lines[@]} )) && wrap_words "  Not in it: " ", " "${lines[@]}"
     done
     # LEFT OUT, ASLEEP: the pools and disks asleep, their shares, the VMs not held and the apps kept running for it
     if (( ${#ST_ASLEEP_POOLS[@]} )); then

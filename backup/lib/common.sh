@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.9"
+UB_VERSION="2.99.10"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -6953,7 +6953,12 @@ partner_unit_dataset() {
             n=0; [[ -n "$own" ]] && n="$(wc -l <<<"$own")"
             (( n == 0 )) && { PU_WHY="no_dataset"; return 1; }
             (( n > 1 ))  && { PU_WHY="split"; return 1; }
-            PU_DS="$own"; return 0 ;;
+            PU_DS="$own"
+            # 2.99.10: a dataset inside the VM's own one stays here too (zfs send without -R) - up to 2.99.9 without a word
+            for b in "${INV_SHARES[@]}"; do
+                [[ "${INV_CHILDREN[$b]:-}" == *"|$own|"* ]] && { partner_left_inside "$b" "$own"; break; }
+            done
+            return 0 ;;
         app:*)
             s="${u#app:}"
             partner_unit_name_ok "$s" || { PU_WHY="name"; return 1; }
@@ -6975,6 +6980,7 @@ partner_unit_dataset() {
     while IFS='|' read -r b ds mp; do
         [[ -z "$ds" ]] && continue
         ub_storeroom "${ds##*/}" && continue                                     # Ms. Dustdevil's storeroom: never backed up
+        partner_put_aside "$ds" && continue                                      # 2.99.10: Mr. Restori's: nobody misses it there
         in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" && continue
         _parent_excluded "$ds" "${kids[@]}" && continue                          # 2.76: below another child - goes or stays with it
         owner=""
@@ -7001,6 +7007,9 @@ partner_unit_takes() {
     app_own_ds "${o#app:}" && [[ "$AO_DS" == "$ds" ]]
 }
 
+# partner_put_aside <dataset>  -> 0 when it is, or lies in, what Mr. Restori put aside or brought back beside the original (2.99.10)
+partner_put_aside() { [[ "$1/" =~ \.(aside|putback|restored)-[0-9]{8}-[0-9]{6}/ ]]; }
+
 # partner_left_inside <share> <dataset>: PU_LEFT += the child datasets right inside that dataset (2.76: an app's own
 # dataset holding datasets of its own - zfs send without -R leaves them out); storeroom and excluded ones not named
 partner_left_inside() {
@@ -7010,7 +7019,7 @@ partner_left_inside() {
     while IFS='|' read -r b ds mp; do [[ -n "$ds" && "$ds" == "$top/"* ]] && kids+=( "$ds" ); done <<<"${INV_CHILDREN[$s]:-}"
     while IFS='|' read -r b ds mp; do
         [[ -n "$ds" && "$ds" == "$top/"* ]] || continue
-        ub_storeroom "${ds##*/}" && continue
+        ub_storeroom "${ds##*/}" || partner_put_aside "$ds" && continue
         in_list "$ds" "${excl[@]}" || _parent_excluded "$ds" "${excl[@]}" && continue
         _parent_excluded "$ds" "${kids[@]}" && continue
         PU_LEFT+="$ds|${mp#"${INV_BASE_PATH[$b]:-}/$s/"}|"$'\n'
@@ -7212,6 +7221,8 @@ partner_status_json() {
 #                    the engine's retention destroyed that snapshot here
 # partner-begun.json {"<id>": {"<unit>": <time>}} (2.99.7) - a first transfer begun and not yet through (gone once it is:
 #                    partner_bookmark): the next plan says no estimate for it (the partner may keep a resume token)
+# partner-left.json  {"<id>": {"<unit>": ["<dataset>", ...]}} (2.99.10) - the datasets inside a unit that partner has not got and that a
+#                    run's warning named once (backup.sh partner_left_say); one that is gone, or comes along now, falls out of it
 # partner-skips.json (up to 2.45: nights in a row unreachable, the day each warning was said) - no longer read or
 #                    written since 2.46 (a partner that got nothing is said in the same run); a stale one is harmless
 partner_state_get() { # partner_state_get <file> <jq path, e.g. .["id"]["unit"].snap>

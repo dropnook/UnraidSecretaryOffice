@@ -12501,7 +12501,7 @@ SH);
     $st = json_decode((string) @file_get_contents("$st0/new-local.json"), true);
     $ks = json_decode((string) @file_get_contents("$st0/kept-local.json"), true);
     same('kept (2.38): state - new-local.json only the new app\'s folder; kept-local.json the local app\'s two with their rules',
-        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.9'],
+        [[['appdata', 'newappdir']], [['appdata', 'locnew', ['/locnew/']], ['appdata', 'locold', ['/locold/']]], '2.99.10'],
         [array_map(fn ($f) => [$f['share'], $f['folder']], $st['folders'] ?? []), array_map(fn ($f) => [$f['share'], $f['folder'], $f['rules']], $ks['folders'] ?? []), $ks['version'] ?? null]);
     $notes = (string) @file_get_contents("$tmp/fake/notify.log");
     check('kept (2.38): one notification - only the new app\'s folder', substr_count($notes, "\n") === 1 && str_contains($notes, 'appdata/newappdir') && !str_contains($notes, 'locnew') && !str_contains($notes, 'locold'), $notes);
@@ -14926,9 +14926,9 @@ function testDataTrust(): void
         [$e1, $e2, str_contains($err1, "REFUSED: $tmp/nobody is not root's own"), str_contains($err2, 'REFUSED'),
          array_values(array_diff(scandir("$tmp/nobody"), ['.', '..'])), str_contains((string) @file_get_contents("$tmp/notified"), 'alert')]);
     $ver = fn (string $f) => preg_match('/Version (\d+(?:\.\d+)+)/', (string) file_get_contents(OFFICE_DIR . "/backup/$f"), $m) ? $m[1] : null;
-    same('data trust: the engine\'s version 2.99.9 everywhere it is named', ['2.99.9', '2.99.9', true, true],
-        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.9"'),
-         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.9** –')]);
+    same('data trust: the engine\'s version 2.99.10 everywhere it is named', ['2.99.10', '2.99.10', true, true],
+        [$ver('backup.sh'), $ver('setup.sh'), str_contains((string) file_get_contents($lib), 'UB_VERSION="2.99.10"'),
+         str_contains((string) file_get_contents(OFFICE_DIR . '/backup/README.md'), '- **2.99.10** –')]);
     // 2.81 (B42): a run with settings.ini gone ends with a code the office says in its own words - never the script's name
     $gone = $mk('nosettings', 0700);
     @unlink("$tmp/notified");
@@ -16407,6 +16407,7 @@ case "$verb" in
   ping) echo "{\"ok\":true,\"v\":\"1.35.0\",\"pair\":\"a1b2c3d4\",\"array\":\"$(cat "$FAKE/door.array" 2>/dev/null || echo started)\",\"night\":true,\"time\":$(date +%s)$(
         [[ -s "$FAKE/door.streams" ]] && echo ",\"streams\":$(cat "$FAKE/door.streams")")}" ;;
   resume) if [[ -s "$FAKE/token.$u" ]]; then echo "{\"ok\":true,\"token\":\"$(cat "$FAKE/token.$u")\"}"; else echo '{"ok":true,"token":null}'; fi ;;
+  status) if [[ -s "$FAKE/door.status" ]]; then cat "$FAKE/door.status"; else echo '{"ok":false,"why":"array_stopped"}'; exit 1; fi ;;      # 2.99.10: its numbers after a full receive
   quota) if [[ -s "$FAKE/door.quota" ]]; then cat "$FAKE/door.quota"; else echo '{"ok":false,"why":"unknown_verb"}'; exit 1; fi ;;      # 2.87.5: asked before a whole send onto a copy
   list) if [[ -e "$FAKE/listrefuse" ]]; then echo '{"ok":false,"why":"unknown_unit"}'; exit 1
         elif [[ -s "$FAKE/door.list.$u" ]]; then cat "$FAKE/door.list.$u"      # the answer as the test wrote it (an order, creation times)
@@ -16434,6 +16435,10 @@ case "$verb" in
     if [[ -e "$FAKE/door.one" && -n "$(ls "$FAKE/recvact")" ]]; then echo '{"ok":false,"why":"busy"}' >&2; ev "door busy $unit"; exit 1; fi
     if [[ -s "$FAKE/recvfail.unit" ]] && grep -qxF -- "$unit" "$FAKE/recvfail.unit"; then
       echo '{"ok":true}' >&2; cat >/dev/null; echo '{"ok":false,"why":"recv_failed","detail":"cannot receive"}' >&2; exit 1
+    fi
+    # 2.99.10: the partner full in the middle of the stream - zfs's words there ($FAKE/door.full)
+    if [[ -s "$FAKE/door.full" ]]; then
+      echo '{"ok":true}' >&2; cat >/dev/null; jq -nc --rawfile d "$FAKE/door.full" '{ok: false, why: "recv_failed", detail: $d, resumable: true}' >&2; exit 1
     fi
     touch "$FAKE/recvact/$$"
     echo '{"ok":true}' >&2
@@ -16850,7 +16855,7 @@ SH);
             file_put_contents("$fake/refuse.extra", ',"used_bytes":53687091200,"bytes":53687091200,"aside_bytes":19864223744');
             $run();
             same('partner phase 2.78: refused_quota with aside_bytes - partner_quota_aside, 18.5 GiB said as 19 GB, one warning', [[['code' => 'partner_quota_aside',
-                'params' => ['partner' => 'vault', 'aside_gb' => '19']]], 1, true],
+                'params' => ['partner' => 'vault', 'aside_gb' => '19', 'used' => '53687091200', 'quota' => '53687091200']]], 1, true],
                 [$status()['warning_items'] ?? null, substr_count($log(), 'WARNING: Partner vault refused'), str_contains($log(), '19 GB of it earlier copies kept aside there')], $log());
             file_put_contents("$fake/refuse.extra", ',"aside_bytes":0');
             $night();
@@ -17094,6 +17099,93 @@ SH);
     same('partner phase 2.76: a dataset inside an app\'s own dataset - left out of app:c1 (not of appdata), app:c1 and appdata sent',
         [[['id' => $id, 'unit' => 'app:c1', 'dataset' => 'maple/appdata/c1/sub', 'folder' => 'c1/sub']], true, true],
         [$p['left_out'] ?? null, in_array('app:c1', array_column($p['done'] ?? [], 'unit'), true), in_array('share:appdata', array_column($p['done'] ?? [], 'unit'), true)], json_encode($p) . $log());
+    // 2.99.10 (RT1): what a partner's copy lacks is warned of once, in the run in which it is new (state/partner-left.json) - then only named
+    $leftItems = fn () => array_values(array_map(fn ($w) => $w['params'], array_filter($status()['warning_items'] ?? [], fn ($w) => ($w['code'] ?? '') === 'partner_left')));
+    $children = function (array $names) use ($fake, $mounts0, $zfs0, $z, $pool): void {
+        $m = $mounts0;
+        $l = $zfs0;
+        foreach ($names as $n) {
+            @mkdir("$pool/$n", 0700, true);
+            $m .= "maple/$n $pool/$n zfs rw 0 0\n";
+            $l .= $z("maple/$n", "$pool/$n", 20);
+        }
+        file_put_contents("$fake/mounts", $m);
+        file_put_contents("$fake/zfs.txt", $l);
+    };
+    file_put_contents("$data/settings.ini", $ini0);
+    @unlink("$data/state/partner-left.json");
+    $children(['docs/Fotos']);
+    $night();
+    $run();
+    $first = $status();
+    same('partner phase 2.99.10: a dataset inside a share is new for the partner - one warning naming it, the run is not plain ok, the share went',
+        [[['partner' => 'vault', 'list' => 'docs/Fotos', 'n' => '1']], 'warnings', true, [$id => ['share:docs' => ['maple/docs/Fotos']]]],
+        [$leftItems(), $first['result'] ?? null, in_array('share:docs', array_column($first['partner']['done'] ?? [], 'unit'), true),
+         json_decode((string) @file_get_contents("$data/state/partner-left.json"), true)], $log());
+    $night();
+    $run();
+    same('partner phase 2.99.10: … the next run: no warning again, ok - but the run still says what is missing (left_out)', [[], 'ok', ['docs/Fotos' => 'Fotos']],
+        [$leftItems(), $status()['result'] ?? null, array_column(array_map(fn ($x) => ['d' => substr($x['dataset'], 6)] + $x, $status()['partner']['left_out'] ?? []), 'folder', 'd')], $log());
+    $children(['docs/Fotos', 'docs/Musik']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: … another one beside it: only that one', [['partner' => 'vault', 'list' => 'docs/Musik', 'n' => '1']], $leftItems(), $log());
+    $children(['docs/Musik']);
+    $night();
+    $run();
+    $children(['docs/Fotos', 'docs/Musik']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: … gone in between and back: new again', [['partner' => 'vault', 'list' => 'docs/Fotos', 'n' => '1']], $leftItems(), $log());
+    // the share did not get there: nothing is said of what its copy lacks, and it stays new
+    $children(['docs/Fotos', 'docs/Musik', 'docs/Neu']);
+    $night();
+    file_put_contents("$fake/recvfail.unit", "share:docs\n");
+    $run();
+    $none = $leftItems();
+    $night();
+    $run();
+    same('partner phase 2.99.10: only for what this run brought there - the share failed: not said; the next run brings it: said', [[], [['partner' => 'vault', 'list' => 'docs/Neu', 'n' => '1']]],
+        [$none, $leftItems()], $log());
+    // a dataset inside a VM's own one: up to 2.99.9 in no list; what Mr. Restori put aside or brought back beside, and a VM set to off: nobody's gap
+    @unlink("$data/state/partner-left.json");
+    $children(['domains/vm1/data', 'appdata/web.aside-20261201-101010', 'appdata/web.restored-20261201-101010', 'appdata/web.putback-20261201-101010']);
+    $night();
+    $run();
+    same('partner phase 2.99.10: inside a VM\'s own dataset - named under the VM; put aside and brought back beside: not named', [[['vm:vm1', 'maple/domains/vm1/data', 'vm1/data']], [['partner' => 'vault', 'list' => 'domains/vm1/data', 'n' => '1']]],
+        [array_map(fn ($x) => [$x['unit'], $x['dataset'], $x['folder']], $status()['partner']['left_out'] ?? []), $leftItems()], $log());
+    $children([]);
+    file_put_contents("$data/settings.ini", str_replace(["[share \"domains\"]\nmode = snapshot\n", "[vm \"vm1\"]\nmode = snapshot\nprepare = none\npartner = $id\n"],
+        ["[share \"domains\"]\nmode = snapshot\npartner = $id\n", "[vm \"vm1\"]\nmode = off\n"], $ini0));
+    $night();
+    $run();
+    same('partner phase 2.99.10: a VM set to off in a share that goes - not backed up at all, no gap of the partner\'s', [true, []],
+        [in_array('share:domains', array_column($status()['partner']['done'] ?? [], 'unit'), true), $status()['partner']['left_out'] ?? null], $log());
+    file_put_contents("$data/settings.ini", str_replace(["[share \"domains\"]\nmode = snapshot\n", "prepare = none\npartner = $id\n"], ["[share \"domains\"]\nmode = snapshot\npartner = $id\n", "prepare = none\n"], $ini0));
+    $night();
+    $run();
+    same('partner phase 2.99.10: … backed up here but not for the partner - named, with its owner', [['maple/domains/vm1', 'vm:vm1']],
+        array_map(fn ($x) => [$x['dataset'], $x['owner'] ?? null], $status()['partner']['left_out'] ?? []), $log());
+    file_put_contents("$data/settings.ini", $ini0);
+    $children([]);
+    // 2.99.10 (M11): the partner full in the middle of a transfer - the reason, and its own numbers, in what the office reads
+    foreach ([
+        ['cannot receive new filesystem stream: destination tank/x space quota exceeded.', 39900000000, 40000000000, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault', 'used' => '39900000000', 'quota' => '40000000000']]], 'the quota, in zfs\'s words'],
+        ['cannot receive incremental stream: out of space', 39900000000, 40000000000, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault', 'used' => '39900000000', 'quota' => '40000000000']]], '«out of space» with nothing left of the quota'],
+        ['cannot receive incremental stream: out of space', 9000000000, 40000000000, 'no_space', [['code' => 'partner_missed', 'params' => ['partner' => 'vault', 'why' => 'no_space']]], '«out of space» with quota left: its pool'],
+        ['cannot receive new filesystem stream: destination tank/x space quota exceeded.', null, null, 'refused_quota', [['code' => 'partner_quota', 'params' => ['partner' => 'vault']]], 'the quota, the partner\'s numbers not to be had'],
+        ['cannot receive incremental stream: checksum mismatch', 39900000000, 40000000000, 'recv_failed', [['code' => 'partner_missed', 'params' => ['partner' => 'vault', 'why' => 'recv_failed']]], 'another failure of zfs: as before'],
+    ] as [$words, $used, $quota, $want, $items, $say]) {
+        $night();
+        file_put_contents("$fake/door.full", $words);
+        if ($used !== null) {
+            file_put_contents("$fake/door.status", json_encode(['ok' => true, 'quota' => ['bytes' => $quota, 'used_bytes' => $used, 'aside_bytes' => 0]]) . "\n");
+        }
+        $run();
+        $s = $status();
+        same("partner phase 2.99.10: full in the middle of a transfer - $say", [[$want], 0, $items, $s['partner_failed'] ?? -1],
+            [array_values(array_unique(array_column($s['partner']['failed'] ?? [], 'why'))), $s['partner_ok'] ?? null, $s['warning_items'] ?? null, $s['warnings'] ?? null], $log());
+    }
     file_put_contents("$fake/mounts", $mounts0);
     file_put_contents("$fake/zfs.txt", $zfs0);
     file_put_contents("$data/settings.ini", $ini0);
@@ -17251,7 +17343,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('partner phase: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('partner phase: --about - interface 1, version 2.99.10', [1, '2.99.10'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan lists the partners (from the Team Lead's pairs; never connects) and per unit whether it can travel
     $settings(0);
@@ -18191,7 +18283,7 @@ SH);
         [['UnraidSecretaryOffice' => 'ok:', 'app:c2' => 'skipped:asleep', 'appdata' => 'ok:', 'media' => 'skipped:asleep'], ['share:appdata' => 'skipped:unreachable', 'share:media' => 'skipped:asleep']],
         [$kr, $pr], json_encode($res));
     same('asleep skip 2.80: results.json - v 1, the engine, this run; a good upload\'s good is its time, a skipped one has none yet',
-        [1, '2.99.9', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
+        [1, '2.99.10', $s['run'] ?? null, $res['kopia']['appdata']['time'] ?? -1, 0],
         [$res['v'] ?? null, $res['engine'] ?? null, $res['run'] ?? null, $res['kopia']['appdata']['good'] ?? null, $res['kopia']['media']['good'] ?? null]);
     check('asleep skip: the log - one line for the pool', str_contains($l, 'ZFS hazel: asleep - left out this run (asleep_pools = skip)') && substr_count($l, 'ZFS hazel: asleep - left out') === 1, $l);
     check('asleep skip: last-run asleep=4, history asleep.units 4', str_contains((string) @file_get_contents("$data/state/last-run"), "asleep=4\n") && ($lastHistory()['asleep']['units'] ?? null) === 4);
@@ -18268,7 +18360,7 @@ SH);
 
     // --- --about keeps interface 1
     $about = json_decode((string) shell_exec('bash -c ' . escapeshellarg("$env; bash " . escapeshellarg(OFFICE_DIR . '/backup/backup.sh') . ' --about')), true) ?: [];
-    same('asleep: --about - interface 1, version 2.99.9', [1, '2.99.9'], [$about['interface'] ?? null, $about['version'] ?? null]);
+    same('asleep: --about - interface 1, version 2.99.10', [1, '2.99.10'], [$about['interface'] ?? null, $about['version'] ?? null]);
 
     // --- setup.sh: the plan carries the key and what sleeps right now; Apply writes the key
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
@@ -51126,13 +51218,13 @@ function testPartnerEnded(): void
         $bk = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true) ?: [];
         same("partner ended: $l — the run's coded warnings in words, with their parameters", [], array_values(array_filter(['partner_ended' => ['partner'], 'partner_no_key' => ['partner'], 'partner_quota' => ['partner'],
             'partner_snap_prefix' => ['partner', 'prefix'], 'partner_no_ssh' => ['partner'], 'partner_old' => ['partner'], 'partner_missed' => ['partner', 'why'], 'partner_quota_aside' => ['partner', 'aside_gb'],
-            'partner_whole_room' => ['partner', 'unit', 'need', 'free']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
+            'partner_whole_room' => ['partner', 'unit', 'need', 'free'], 'partner_left' => ['partner', 'list']], fn ($ps, $c) => !isset($bk["warn_code.$c"])
             || array_filter($ps, fn ($x) => !str_contains($bk["warn_code.$c"], '{' . $x . '}')), ARRAY_FILTER_USE_BOTH)));
     }
     preg_match_all('/warn_code (partner_[a-z_]+) /', $engine, $wm);
     $codes = array_values(array_unique($wm[1]));
     sort($codes);
-    same('partner ended: the engine\'s partner warnings are the nine the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room)', ['partner_ended', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
+    same('partner ended: the engine\'s partner warnings are the ten the office words (2.46: partner_missed, 2.78: partner_quota_aside, 2.87.5: partner_whole_room, 2.99.10: partner_left)', ['partner_ended', 'partner_left', 'partner_missed', 'partner_no_key', 'partner_no_ssh', 'partner_old', 'partner_quota', 'partner_quota_aside', 'partner_snap_prefix', 'partner_whole_room'], $codes);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
     check('partner ended: the card says «ended», not «key missing»', $en['partner.why_short.ended'] === 'partnership ended');
     $ct = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/caretaker/lang/en.json'), true);
@@ -80201,7 +80293,7 @@ function testBackupResults(): void
     $local = json_encode([['key' => 'share:appdata', 'result' => 'ok', 'code' => ''], ['key' => 'share:media', 'result' => 'skipped', 'code' => 'asleep']]);
     [$out, $r] = $run($c, $local);
     $pick = fn (?array $e) => $e === null ? null : [$e['result'], $e['code'], $e['time'], $e['good']];
-    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.9', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
+    same('results 2.80: written - v 1, the engine, the run that wrote it', ['rc=0', 1, '2.99.10', '20261003-0100', true], [$out, $r['v'] ?? null, $r['engine'] ?? null, $r['run'] ?? null, is_int($r['updated'] ?? null)]);
     same('results 2.80: none yet - the history folded in first: appdata\'s Kopia failed in B, its newest good copy A\'s; the skipped run nothing',
         [['failed', '', 1990, 990], ['ok', '', 995, 995]], [$pick($r['kopia']['appdata'] ?? null), $pick($r['kopia']['app:Emby'] ?? null)]);
     same('results 2.80: this run - docs uploaded, media skipped asleep, films skipped by the array stop (no why)',
