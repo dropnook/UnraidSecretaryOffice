@@ -1049,6 +1049,9 @@ function backupDecline(string $key, mixed $value): array
 function backupDeclineForget(?array $plan = null, array $h = []): array
 {
     $all = backupDeclined();
+    if ($plan !== null && ($still = backupLaterStill($all, $plan)) !== $all) {
+        backupDeclineWrite($all = $still);
+    }
     $of = [];
     foreach ($all as $key => $d) {
         if (preg_match('/^(share|app|vm|dump|nextcloud)\|([^|]+)\|/', $key, $m) && ($plan === null || $d['time'] < (int) ($plan['time'] ?? 0))) {
@@ -1117,6 +1120,42 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
         logLine('Backup: declined proposals forgotten, what they were about is gone: ' . implode(', ', array_keys($gone)));
     }
     return array_map('strval', array_keys($gone));
+}
+
+/**
+ * 2.0.4: a new thing left open in the setup's dialog («Decide later»: share|<name>|decide_later, vm|…, app|… with its new
+ * containers, share|<name>|folders_later with a share's new folders) is left open only while it is new: once settings.ini
+ * knows it - decided here, in another tab, in a terminal - or the folder waits no more, the note ends. Nothing left open
+ * after that plan was made; a share asleep right now says nothing about its folders.
+ *
+ * @param array<string, array{value:mixed, time:int}> $all
+ * @return array<string, array{value:mixed, time:int}>
+ */
+function backupLaterStill(array $all, array $plan): array
+{
+    $o = is_array($plan['O'] ?? null) ? $plan['O'] : [];
+    $rows = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name');
+    foreach ($all as $key => $d) {
+        if (!preg_match('/^(share|app|vm)\|([^|]+)\|(decide_later|folders_later)$/D', $key, $m) || $d['time'] >= (int) ($plan['time'] ?? 0)) {
+            continue;
+        }
+        $value = is_array($d['value']) ? $d['value'] : [];
+        if ($m[3] === 'folders_later') {
+            $row = $rows[$m[2]] ?? null;
+            if (!is_array($row) || !is_array($row['waiting'] ?? null) || !empty($row['pool_asleep'])) {
+                continue;
+            }
+            $value = array_values(array_intersect($value, array_filter(array_column($row['waiting'], 'dir'), 'is_string')));
+            if ($value) {
+                $all[$key]['value'] = $value;
+            } else {
+                unset($all[$key]);
+            }
+        } elseif ($m[1] === 'app' ? !array_diff($value, (array) ($o['docker|known'] ?? [])) : isset($o["$m[1]|$m[2]|mode"])) {
+            unset($all[$key]);
+        }
+    }
+    return $all;
 }
 
 /**

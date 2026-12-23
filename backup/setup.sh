@@ -1186,6 +1186,8 @@ kopia_copies() {
     return 1
 }
 
+declare -A SH_OPEN=() VM_OPEN=()      # 2.99.12: new and not among --apply's decisions: no section is written, it stays new
+
 step_shares() {
     hdr "Shares"
     explain <<'TXT'
@@ -1257,6 +1259,12 @@ TXT
             if is_yes "$KOPIA_ENABLED" && [[ "$(old "kopia|enabled" yes)" == "no" && "$(pget "share|$s|mode")" == "snapshot" ]]; then
                 pset "share|$s|mode" kopia; why "$s" kopia_on "" "Kopia newly switched on"
             fi
+        elif [[ "$MODE" == "apply" ]] && inv_has_share "$s" && [[ "$s" != "$(pget "general|dumps_share")" ]]; then
+            # 2.99.12: --apply writes decisions, no proposals: a share none came along for (left open in the office's dialog, or
+            # made after the plan) stays new, like a container does - until now it was taken in as proposed, offsite too
+            SH_OPEN[$s]=1; why "$s" open "" "new - nothing decided yet"
+            pset "share|$s|mode" off
+            hint_as share_open "Share '$s' is new and nothing was decided about it - it stays out of the backup until you do" share "$s"
         else
             share_propose "$s"
             pset "share|$s|mode" "$PROP_MODE"
@@ -1717,6 +1725,10 @@ TXT
         elif [[ "${VM_STATE[$n]}" != "running" ]]; then why="shut_off"
         else why="no_agent"; fi
         VM_WHY[$n]="$why"
+        if [[ "$MODE" == "apply" && "$why" != "previous" ]]; then      # 2.99.12: nothing decided (step_shares) - it stays new, not held
+            VM_OPEN[$n]=1; why="new"
+            hint_as vm_open "VM '$n' is new and nothing was decided about it - it stays as it is until you do" vm "$n"
+        fi
         pinit "vm|$n|mode" "snapshot"
         case "$why" in
             agent|channel) prep="freeze" ;;
@@ -2703,6 +2715,7 @@ settings_render() {
             [[ -z "$n" ]] && continue
             # a VM that is gone drops out - unless the VM service is off (then nobody knows)
             [[ "$VM_SERVICE" == "yes" ]] && ! in_list "$n" "${VM_NAMES[@]}" && continue
+            [[ -n "${VM_OPEN[$n]:-}" ]] && continue
             if [[ "$first_vm" == "yes" ]]; then
                 first_vm="no"
                 echo
@@ -2764,6 +2777,7 @@ settings_render() {
         for s in "${SH[@]}"; do
             [[ "${WHY[$s]:-}" == "no longer exists"* ]] && continue
             share_name_ok "$s" || continue
+            [[ -n "${SH_OPEN[$s]:-}" ]] && continue
             echo
             echo "[share \"$s\"]"
             w_kv mode "$(pget "share|$s|mode")"
