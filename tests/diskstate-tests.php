@@ -368,6 +368,14 @@ function testWatchmanDisksMember(): void
     same('watch member: missing at the import; a cache and a spare gone with it: quiet lines', [['hw_member', 'hw_member', 'hw_member'], ['hw_member_last!', 'hw_member_aside', 'hw_member_aside']],
         $w2->round($moved, $now + 300, $j));
     same('watch member: … named as it was, never by the disk that has its place in /dev now', ['tank2', 'SERIAL-tank2'], [$w2->book[0]['p']['name'], $w2->book[0]['p']['id']]);
+    // the first disk of the pool is the one that is gone: the pool has no serial of its own then, and is still his
+    $f = watchDisksIni(['tank' => ['device' => '', 'id' => '', 'idSb' => '', 'status' => 'DISK_NP', 'deviceSb' => '']]);
+    $wf = new WatchDisks("$tmp/f");
+    $wf->round($ini, $now, watchDisksPool('ok'));
+    $wf->round($f, $now + 300, watchDisksPool('data-dead'));
+    same('watch member: the first disk of the pool gone: nothing over while it lasts', [[], ['hw_member_last!']], $wf->round($f, $now + 600));
+    same('watch member: … the pool can\'t be mounted at all any more: it ran here', [['hw_unmount'], 'lost'],
+        [$wf->round(array_replace_recursive($f, ['tank' => ['fsStatus' => 'Unmountable: wrong or no file system']]), $now + 900)[0], $wf->last()['p']['sit']]);
     // the user's own work: replaced, switched off by hand
     $w3 = new WatchDisks("$tmp/3");
     $w3->round($ini, $now, watchDisksPool('ok'));
@@ -511,6 +519,16 @@ function testSecondTimeWatchmanDisks(): void
     $m->round($ini, $now + 900, watchDisksPool('ok'));
     $c = $m->round($ini, $now + 1200, watchDisksPool('data-dead'));
     same('second time disks: a pool\'s device: told; answered — quiet; well again and failed again — told again', [['hw_member'], [], ['hw_member']], [$a[0], $b[0], $c[0]]);
+    // an older office in between drops the entries it doesn't know: not answered — booked again; answered — quiet, also once the book has forgotten it
+    $o = new WatchDisks("$tmp/o");
+    $o->round(diskstateIni('xfs-ok'), $now);
+    $o->round(diskstateIni('xfs-sb-gone'), $now + 300);
+    $o->book = [];
+    $a = $o->round(diskstateIni('xfs-sb-gone'), $now + 600)[0];
+    $note($o, $now + 700);
+    $o->round(diskstateIni('xfs-sb-gone'), $now + 900);
+    $o->book = [];
+    same('second time disks: its entry gone from the book unanswered: booked again; answered: quiet', [['hw_unmount'], []], [$a, $o->round(diskstateIni('xfs-sb-gone'), $now + 91 * 86400)[0]]);
     // taken over anew (hired again): what is broken is never normal
     $m->book = [];
     same('second time disks: hired anew: booked again', ['hw_member'], $m->round($ini, $now + 1500, watchDisksPool('data-dead'), [], true)[0]);

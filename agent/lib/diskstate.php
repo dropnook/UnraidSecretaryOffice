@@ -189,61 +189,63 @@ function diskstateZpoolStatus(string $bin, array $pools = [], int $timeout = 15)
     return $exit === 0 ? diskstateZpoolText($out) : null;
 }
 
-/** The plain `zpool status -P` in the shape of its JSON: pools, their tree and the sections beside it, two spaces a level */
+/** The plain `zpool status -P` in the shape of its JSON: per pool its tree and the sections beside it, two spaces a level */
 function diskstateZpoolText(string $text): array
 {
-    $pools = [];
-    $name = null;
-    $path = [];                             // depth => the node there
+    $pools = $rows = [];
+    $name = '';
     $config = false;
     foreach (explode("\n", $text) as $line) {
         if (preg_match('/^\s*pool: (\S+)/', $line, $m)) {
             $name = $m[1];
             $config = false;
-            $pools[$name] = ['name' => $name, 'state' => '', 'pool_guid' => $name, 'vdevs' => []];
-        } elseif ($name === null) {
+            $rows[$name] = [];
+            $pools[$name] = ['name' => $name, 'state' => '', 'pool_guid' => $name];
+        } elseif ($name === '') {
             continue;
+        } elseif (preg_match('/^config:/', $line)) {
+            $config = true;
+        } elseif (preg_match('/^errors:/', $line)) {
+            $config = false;
         } elseif (!$config && preg_match('/^\s*state: (\S+)/', $line, $m)) {
             $pools[$name]['state'] = $m[1];
         } elseif (!$config && preg_match('/^\s*scan: resilver in progress/', $line)) {
             $pools[$name]['scan_stats'] = ['function' => 'RESILVER', 'state' => 'SCANNING'];
-        } elseif (preg_match('/^config:/', $line)) {
-            $config = true;
-            $path = [];
-        } elseif (preg_match('/^errors:/', $line)) {
-            $config = false;
-        } elseif ($config && preg_match('/^\t( *)(\S+)(?:\s+(\S+))?(.*)$/', $line, $m) && $m[2] !== 'NAME') {
-            $depth = intdiv(strlen($m[1]), 2);
-            if ($depth === 0) {
-                unset($node);
-                $section = $m[2] === $name ? 'vdevs' : (['cache' => 'l2cache'][$m[2]] ?? $m[2]);
-                $pools[$name][$section] ??= [];
-                if ($section === 'vdevs') {
-                    $pools[$name]['vdevs'][$name] = ['name' => $name, 'vdev_type' => 'root', 'state' => $m[3] ?? '', 'vdevs' => []];
-                    $node = &$pools[$name]['vdevs'][$name]['vdevs'];
-                } else {
-                    $node = &$pools[$name][$section];
-                }
-                $path = [1 => &$node];
-                continue;
-            }
-            if (!isset($path[$depth])) {
-                continue;
-            }
-            $was = preg_match('#\bwas (/\S+)#', $m[4], $w) ? $w[1] : null;
-            $type = preg_match('/^(mirror|raidz|draid|replacing|spare|indirect)(?:\d[^\s]*)?-\d+$/', $m[2], $t) ? $t[1] : 'disk';
-            $at = $was ?? $m[2];
-            $list = &$path[$depth];
-            $list[$m[2]] = ['name' => $m[2], 'vdev_type' => $type, 'state' => $m[3] ?? ''] + ($type === 'disk' ? ['guid' => $at, 'path' => $at] : ['vdevs' => []])
-                + ($was !== null ? ['not_present' => '1'] : []);
-            if ($type !== 'disk') {
-                $path[$depth + 1] = &$list[$m[2]]['vdevs'];
-            }
-            unset($list);
+        } elseif ($config && preg_match('/^\t( *)(\S+)\s*(\S*)(.*)$/', $line, $m) && $m[2] !== 'NAME') {
+            $rows[$name][] = ['depth' => intdiv(strlen($m[1]), 2), 'name' => $m[2], 'state' => $m[3], 'was' => preg_match('#\bwas (/\S+)#', $m[4], $w) ? $w[1] : null];
         }
     }
-    unset($node);
+    foreach ($rows as $pool => $list) {
+        foreach (diskstateTextTree($list, 0) as $top) {
+            if ($top['name'] === (string) $pool) {
+                $pools[$pool]['vdevs'] = [$pool => ['vdev_type' => 'root'] + $top];
+            } else {
+                $pools[$pool][['cache' => 'l2cache'][$top['name']] ?? $top['name']] = $top['vdevs'] ?? [];
+            }
+        }
+    }
     return ['pools' => $pools];
+}
+
+/**
+ * The rows at $depth with those under them, by name
+ *
+ * @param list<array{depth: int, name: string, state: string, was: ?string}> $rows
+ * @return array<string, array>
+ */
+function diskstateTextTree(array $rows, int $depth): array
+{
+    $out = [];
+    $at = array_keys(array_filter($rows, fn ($r) => $r['depth'] === $depth));
+    foreach ($at as $i => $from) {
+        $r = $rows[$from];
+        $kids = diskstateTextTree(array_slice($rows, $from + 1, ($at[$i + 1] ?? count($rows)) - $from - 1), $depth + 1);
+        $type = preg_match('/^(mirror|raidz|draid|replacing|spare|indirect)(?:\d\S*)?-\d+$/', $r['name'], $t) ? $t[1] : 'disk';
+        $path = $r['was'] ?? $r['name'];
+        $out[$r['name']] = ['name' => $r['name'], 'vdev_type' => $type, 'state' => $r['state']] + ($kids ? ['vdevs' => $kids] : ['guid' => $path, 'path' => $path])
+            + ($r['was'] !== null ? ['not_present' => '1'] : []);
+    }
+    return $out;
 }
 
 /**

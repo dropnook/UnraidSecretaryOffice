@@ -22,7 +22,7 @@ declare(strict_types=1);
  *   first    key => since when it can't be mounted (one he never saw mounted: told after DISKSTATE_WAIT)
  *   members  a pool device's guid, or <btrfs uuid>:<devid> => {n, id}: its name for when it is gone
  *   errors   <btrfs uuid>:<devid> => its error count at the last look (growth is told, never the count)
- *   known    key => {sit, id, pool, t}: what is broken and booked. Ends when he sees it healed, gone or another disk in its place:
+ *   known    key => {sit, id, where, t, ok}: what is broken and booked. Ends when he sees it healed, gone or another disk in its place:
  *            the next time it breaks is told anew. While it stays broken it is told once — again only when it got worse.
  */
 
@@ -64,8 +64,10 @@ function watchmanDisksLook(array $paths, array $mem): ?array
     foreach ($disks as $section => $d) {
         $name = (string) ($d['name'] ?? $section);
         $asleep[$name] = diskAsleep($d);
-        $id = diskstateId($d);
         $status = (string) ($d['fsStatus'] ?? '');
+        $says = $status === 'Mounted' || str_starts_with($status, 'Unmountable');
+        // a pool whose first disk is gone has no serial of its own any more: by its place then
+        $id = diskstateId($d) ?: ($says ? "slot:$name" : '');
         if (!in_array($d['type'] ?? '', ['Data', 'Cache'], true) || !preg_match('/^[\w.~-]{1,64}$/D', $name) || $id === '') {
             continue;
         }
@@ -73,9 +75,9 @@ function watchmanDisksLook(array $paths, array $mem): ?array
         if ($status === 'Mounted') {
             $look['mounted'][$id] = ['n' => $name, 'fs' => (string) ($d['fsType'] ?? '')];
             $look['judged'][] = $name;
-        } elseif (str_starts_with($status, 'Unmountable')) {
+        } elseif ($says) {
             $look['judged'][] = $name;
-            $was = $mem['mounted'][$id] ?? null;
+            $was = $mem['mounted'][$id] ?? (str_starts_with($id, 'slot:') ? array_values(array_filter($mem['mounted'], fn ($m) => ($m['n'] ?? '') === $name))[0] ?? null : null);
             $sit = diskstateUnmountable($d, $was, function () use ($d, $id, $mem, $paths, &$look): string {
                 if (isset($mem['blank'][$id])) {
                     return 'blank';
@@ -278,18 +280,27 @@ function watchmanDisksNote(array &$book, array &$mem, string $kind, string $key,
 {
     $rank = DISKSTATE_RANK[$p['sit']];
     $k = $mem['known'][$key] ?? null;
-    if ($k !== null && ($k['id'] ?? '') !== $id && $id !== '' && ($k['id'] ?? '') !== '') {
+    $serial = fn (string $x): bool => $x !== '' && !str_starts_with($x, 'slot:');
+    if ($k !== null && $serial($id) && $serial((string) ($k['id'] ?? '')) && $k['id'] !== $id) {
         watchmanDisksOver($book, $key, $now);
         $k = null;                              // another disk by now
     }
     $worse = $k !== null && $rank > DISKSTATE_RANK[$k['sit']];
-    $mem['known'][$key] = ['sit' => $p['sit'], 'id' => $id, 'where' => $where, 't' => $k['t'] ?? $now];
     $open = null;
+    $noted = false;
     foreach ($book as $i => $e) {
-        if (($e['key'] ?? '') === "$kind:$key" && watchmanOpen($e)) {
+        if (($e['key'] ?? '') !== "$kind:$key") {
+            continue;
+        }
+        if (watchmanOpen($e)) {
             $open = $i;
+        } elseif ($k !== null && (int) $e['time'] >= (int) $k['t']) {
+            $noted = true;
         }
     }
+    // `ok`: answered (its entry may leave the book after its 90 days, the disk is as broken as before)
+    $ok = $k !== null && !$worse && ($noted || !empty($k['ok']));
+    $mem['known'][$key] = ['sit' => $p['sit'], 'id' => $id, 'where' => $where, 't' => $worse || $k === null ? $now : (int) $k['t']] + ($ok ? ['ok' => true] : []);
     if ($open !== null) {
         if (($book[$open]['p'] ?? []) !== $p) {
             $book[$open]['p'] = $p;
@@ -301,10 +312,11 @@ function watchmanDisksNote(array &$book, array &$mem, string $kind, string $key,
         if ($rank > 0) {
             $book[$open]['important'] = true;
         }
+        $mem['known'][$key]['t'] = min((int) $mem['known'][$key]['t'], (int) $book[$open]['time']);
         return null;
     }
-    if ($k !== null && !$worse) {
-        return null;                            // noted, and still as it was
+    if ($ok) {
+        return null;                            // answered, and still as it was. Not answered and gone from the book (an older office dropped it): booked again
     }
     $e = watchmanEntry($kind, "$kind:$key", $now, $p);
     if ($rank > 0) {

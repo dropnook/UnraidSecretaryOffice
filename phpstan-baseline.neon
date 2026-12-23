@@ -404,18 +404,6 @@ parameters:
 			path: agent/lib/watchnet.php
 
 		-
-			message: '#^Binary operation "\+\=" between int\|list\<string\>\|string and int\<0, max\> results in an error\.$#'
-			identifier: assignOp.invalid
-			count: 1
-			path: agent/lib/where.php
-
-		-
-			message: '#^Comparison operation "\>" between \*NEVER\* and 1 results in an error\.$#'
-			identifier: greater.invalid
-			count: 1
-			path: agent/lib/where.php
-
-		-
 			message: '#^Function doorWriteLock\(\) has no return type specified\.$#'
 			identifier: missingType.return
 			count: 1
