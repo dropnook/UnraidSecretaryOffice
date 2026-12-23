@@ -2623,9 +2623,10 @@ function filesAdoptDialog(f) {
   const body = el('div');
   // this server's own target with another server's mark (review M1): only «as this server's» - the old id its heir, no second question
   // round 5 (N8): the disk named in its text as in the title
-  const shown = f.name && f.name !== f.label ? `${f.name} (${f.label})` : f.label;
   // 2.0.4: this server's own disk, taken out of its targets and back again - no other server to speak of, its folder goes on
   const back = !f.own && f.whose === 'mine';
+  const called = f.name || (back ? f.target_name : '');
+  const shown = called && called !== f.label ? `${called} (${f.label})` : f.label;
   body.appendChild(el('p', '', T(back ? 'uf.adopt_back_text' : f.own ? (f.server_name ? 'uf.adopt_own_text' : 'uf.adopt_own_text_unnamed') : 'uf.adopt_text', { label: shown, name: f.server_name || '?' })));
   // review K3: what the server that wrote it called the disk, when its mark says so
   if (!f.own && !back && f.target_name && f.target_name !== f.label) body.appendChild(el('p', '', T('tg.adopt_called', { server: f.server_name || '?', name: f.target_name })));

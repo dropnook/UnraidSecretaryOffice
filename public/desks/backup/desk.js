@@ -9798,7 +9798,7 @@ function twOffice(x) {
   const u = (x.verdict || {}).uso || {};
   const mine = ['mine', 'other_target'].includes(u.whose);
   const body = el('div', 'bk-tw');
-  body.appendChild(el('p', '', T(mine ? 'tw.uso_mine' : 'tw.uso_other', { disk: twDiskName(x), label: u.label || '', server: u.server_name || '?', when: u.last_write ? fmt.date(u.last_write) : T('tw.f.never') })));
+  body.appendChild(el('p', '', T(mine ? 'tw.uso_mine' : 'tw.uso_other', { disk: twDiskName(x) + (u.label ? ` · ${u.label}` : ''), server: u.server_name || '?', when: u.last_write ? fmt.date(u.last_write) : T('tw.f.never') })));
   let how = 'keep';
   const group = el('fieldset', 'bk-tw-group');
   group.appendChild(el('legend', 'field-title', T('tw.uso_what')));
