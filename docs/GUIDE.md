@@ -184,6 +184,14 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 How he works:
 
 - He starts only when you confirm. One restore at a time, never during a backup.
+- A state in which a folder is empty only because its data lay in a ZFS dataset of its own is no source: he says how many
+  there are and takes the next one that really holds something. A folder that really was empty stays restorable.
+- A share's own top folder gets its owner and rights back too, when the share is empty. In one with content he only says the
+  difference, with the command.
+- A Nextcloud's copy is made in maintenance mode. He switches it off once its container runs and answers, up to seven days after
+  the restore. If the image is newer than the data, Nextcloud may want `occ upgrade` first: he says so, with the command.
+- An app whose containers came from no template and no compose file gets only its data back. He lists what the package knows to make
+  them again: image, folders, ports, network, and the names of the variables (their values can be passwords).
 - What he replaces goes aside, never deleted. *Put back* in «Restored» undoes a restore, also a failed one. Only a copy of more
   than 60 entries into an empty share has none; he says so before. «Restored» has a
   filter bar like every list: words, the kind of restore, how it ended (done, failed, put back …).
@@ -234,7 +242,8 @@ on it, they belong in your password manager. This is the same way with example v
 1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
    (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
 2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
-   Add Share*, spelled exactly like this. Then switch Docker on.
+   Add Share*, spelled exactly like this. Did your apps use a Docker network of their own? Then set *Settings → Docker →
+   Preserve user defined networks* to *Yes* first, else Unraid removes it whenever Docker stops or starts. Then switch Docker on.
 3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
    settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
    From Kopia you fetch it before you install the office:
@@ -244,7 +253,7 @@ on it, they belong in your password manager. This is the same way with example v
      *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
      and not with a storage provider? Then Kopia needs a path to that folder too.
    - **c) Connect to the old repository** in the KopiaUI. Its user name is `kopia`, the password is your PASSWORD. Choose
-     the same storage, enter its keys and the repository password. Does it offer «Create New Repository»?
+     the same storage, enter its keys and press *Next*; only then does it ask for the repository password. Does it offer «Create New Repository»?
      Then don't go on: Kopia found no repository there.
    - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
      `root@kopia:/uso/UnraidSecretaryOffice`:
@@ -269,8 +278,10 @@ on it, they belong in your password manager. This is the same way with example v
    the backup place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
    separate step for when this server shall write to the disk from now on.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
-5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the
-   template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
+5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then its own
+   Docker network if it had one (without it Unraid puts the container on *None*, without a word), then the template, then the
+   first start. Then the VMs: switch the VM service on (*Settings → VM Manager*), then the disks, then the definition.
+   Mr. Restori's rows have the commands.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
    (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
@@ -282,6 +293,7 @@ on it, they belong in your password manager. This is the same way with example v
    back with appdata and the old server never ran version 1.99.8, those packages count as this server's own, and his
    first run replaces the ones of the same apps and VMs.
 7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+   With only a partner left it also names the shares that never were at the partner, and where they lay last.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices

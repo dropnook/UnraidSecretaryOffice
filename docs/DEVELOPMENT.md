@@ -1307,8 +1307,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   folder holding a running VM's disks; never starts containers; credentials only as variable names; partner pulls into a NEW
   dataset beside, never a `zfs clone`. **A whole share into an empty share** (agent/desks/restore-fill.php, USB piece F3): one
   copy step `fill` from the moment's top straight into the share, any number of entries (`RS_ENTRIES_MAX` holds only where
-  each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the share's root keeps its mode
-  and owner, what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
+  each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the copy leaves the share's root
+  as it is and the step `share_root` right after gives it the moment's owner and mode (below), what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
   only up to 60 entries — said in the plan; beyond that a broken-off one's only starts what was stopped (row key `starts`, the
   button says so) and the share stays «not complete». **Broken off** (killed, array stop, power cut) it is never «back»: `officeFillOpen()`
   (agent/lib/house.php) is the one answer for his journal, the share's row, a new plan (`fill_open`) and Mr. Backupsy's setup
@@ -1332,7 +1332,24 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the log; the journal holds 50, its entry on the page gets up to 4000 (`rsStepNames()`). **rsync's exit 23** is a failed copy — except for a step with `target: true` (a copy that lies on a backup target; nobody sets it
   before piece F4): then the copy ended with the files it names (`rsMissed()`: every error line a read error rsync names, the source still there, a
   second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>` (as `kept-`, `kept_dirs-`, `unsure-`); a VM whose disk is among them is not
-  defined. Tests: tests/restore-fill-tests.php. **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
+  defined. Tests: tests/restore-fill-tests.php. **An empty folder in a state is not always a state** (2.0.1, F18; agent/desks/restore-gap.php): a parent's
+  snapshot holds only the empty mountpoint of a dataset below it. `rsGapWhy()` says so by facts: the pool's history (`zpool history -i`:
+  a dataset of that name lived at the snapshot's txg), the last run's `server/zfs-list.txt`, or a VM's folder without its disk; such a
+  moment is no source (`gaps`, `gaps_why` on the folder; `ds` in a share's plan), a folder that really was empty stays one («empty here»).
+  A step whose source held something at the plan (`holds`) and brings nothing is `copy_nothing`, failed. Answers are remembered in
+  holds.json (`|gap`, `|empty`). **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
+  (Kopia's «I don't know it», root 0555 of 1970, never), only said with the command on one with content; a foreign copy never brings set-uid.
+  **What an app needs besides its data** (restore-again.php): its own Docker networks (F35; from the package's inspect; one a stack makes
+  itself left out; the address range in the command only with a fixed address in it: the old range could be this LAN's), and for containers without
+  template and compose file the facts to make them again (F39) — variables by name only, never a value. State key `networks`.
+  **A Nextcloud brought back in maintenance mode** (F17; restore-nextcloud.php): the step `maintenance_off` stays open in its journal
+  (`RSN_OPEN` notes) for 7 days; `rsnTick()` reads the journals only at the start and when a restore ended, and starts the job
+  `restore-nextcloud` only while the container runs; it never touches one whose start script, `occ upgrade` or a backup run is at work, and
+  only says `occ upgrade` when the image is newer. **A pull's place** (`rspPlacePath()`, F19) comes from the nearest dataset above that is
+  here, so a copy whose dataset is gone can go home; **a Kopia restore's** `holds`/`lacks` (`rsKopiaHolds()`, F32, F16) from what lies there, never
+  from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't.
+  A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
+  **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only
   `snapshot list`, `show`, `snapshot restore` — never `maintenance` or a policy), then beside or swapped like step 4; what lies

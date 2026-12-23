@@ -1951,7 +1951,7 @@ function shareMeta(x) {
   (x.at_partner || []).forEach((c) => meta.appendChild(atPartnerChip(c)));
   if (x.usb) meta.appendChild(chip(T('sh.usb_chip', { when: fmt.relative(x.usb.newest) }), 'ok', T('uf.has', { name: andList(x.usb.disks), n: x.usb.n, when: date(x.usb.newest) })));
   const not = notAtTicket(), lay = not && not.shares.find((s) => s.name === x.name);
-  if (lay) meta.appendChild(chip(T('sh.not_at', { name: not.names }), 'warn', T('move.t_lay', { share: x.name, where: lay.where.length ? andList(lay.where) : T('lay.nowhere', { of: not.of }) })));
+  if (lay) meta.appendChild(chip(T('sh.not_at', { name: not.names }), 'warn', layText(lay, not.of)));
   if (x.pulled) meta.appendChild(chip(T('sh.pulled_chip', { n: x.pulled }), 'quiet', T('sh.pulled_hint')));
   const pc = protChip(x);
   if (pc) meta.appendChild(pc);
@@ -3303,15 +3303,22 @@ function notAtTicket() {
   return { names: andList(tickets.map((p) => p.name)), of: tickets[0].of || set.host || '?', shares, apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
 }
 
-/** ... as a list: per share where it lay last, then the apps and VMs that miss a folder because of it */
-function notAtBlock() {
+const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
+
+/**
+ * ... as a list: per share where it lay last, then the apps and VMs that miss a folder because of it. In step 7 (`short`) only
+ * those that lie elsewhere: the ones without any copy have their own list there
+ */
+function notAtBlock(short = false) {
   const n = notAtTicket();
+  if (n && short) n.shares = n.shares.filter((x) => x.where.length);
   if (!n || !n.shares.length) return null;
   const part = el('div', 'rs-not-at');
   part.appendChild(el('p', 'callout warn', T('move.t_not_there', { n: n.shares.length, name: n.names })));
   const ul = el('ul', 'kback-list');
-  n.shares.forEach((x) => ul.appendChild(el('li', '', T('move.t_lay', { share: x.name, where: x.where.length ? andList(x.where) : T('lay.nowhere', { of: n.of }) }))));
+  n.shares.forEach((x) => ul.appendChild(el('li', '', layText(x, n.of))));
   part.appendChild(ul);
+  if (short) return part;
   const miss = [...n.apps, ...n.vms];
   if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
   part.appendChild(el('p', 'role', T('move.t_lay_set')));
@@ -3561,7 +3568,7 @@ function moveSection() {
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
     !lost && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
-    notAtBlock(),
+    notAtBlock(true),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,

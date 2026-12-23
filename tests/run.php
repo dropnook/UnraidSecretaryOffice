@@ -80752,7 +80752,7 @@ function testRestoreGapsPage(): void
     $w = $o['t44'] ?? [];
     same('2.0.1 only the partner left: the shares that were never there, where each lay last, the app that misses one', [[['photos', 2], ['scratch', 0]], [['Album', ['photos']]]],
         [array_map(fn ($x) => [$x['name'], count($x['where'])], $w['list']['shares'] ?? []), array_map(fn ($x) => [$x['name'], $x['shares']], $w['list']['apps'] ?? [])], json_encode($w));
-    same('2.0.1 only the partner left: … said in its step', ['move.t_not_there', 'move.t_lay', 'move.t_lay', 'move.t_not_units', 'move.s7_part_row', 'move.t_lay_set'], array_map(fn ($t) => explode(' ', $t)[0], $w['page'] ?? []));
+    same('2.0.1 only the partner left: … said in its step', ['move.t_not_there', 'move.t_lay', 'move.t_lay_none', 'move.t_not_units', 'move.s7_part_row', 'move.t_lay_set'], array_map(fn ($t) => explode(' ', $t)[0], $w['page'] ?? []));
     same('2.0.1 only the partner left: not asked yet — nothing claimed, asked from here; the backup place not back — said when it will be known; no ticket — nothing',
         [[null, ['move.t_unknown {"name":"OldNAS"}', 'pt.look']], [null, ['move.t_not_later {"of":"Tower","name":"OldNAS"}']], null], [$w['unasked'] ?? null, $w['early'] ?? null, array_key_exists('none', $w) ? $w['none'] : 'x']);
     $n = $o['t9'] ?? [];
