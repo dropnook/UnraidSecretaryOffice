@@ -1052,6 +1052,16 @@ function testRestoreNewerAtPartner(): void
     // no state is offered here (only its empty place): the partner's own unit is the way; a share's copy of such a run is as empty
     same('restore newer: none offered here — the partner\'s is named all the same', ['uso-backup-20261202-1100', null, true], $newer($plan('/mnt/user/zzdom/app', $partner('app:zz', '20261202-1100'))));
     same('restore newer: … never the share\'s copy of a run whose snapshot here holds only its empty place', null, $newer($plan('/mnt/user/zzdom/app', $partner('share:zzdom', '20261202-1100'))));
+    // a share that was empty at that run is empty in the partner's copy of it too: nothing newer to fetch; one of a later run may hold something
+    $c = ['partners' => $partner('share:zzempty', '20261202-1100'), 'zfs' => ["$tmp/mnt/hazel/zzempty" => 'hazel/zzempty'], 'snaps' => ['hazel/zzempty' => $ctx['snaps']['hazel/zzdom']],
+        'shares_ini' => ['zzempty' => ['exclusive' => 'yes']], 'cfg' => ['zzempty' => ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']]] + $ctx;
+    foreach (['20261201-1100', '20261202-1100'] as $run) {
+        @mkdir("$tmp/mnt/hazel/zzempty/.zfs/snapshot/uso-backup-$run", 0755, true);
+    }
+    symlink("$tmp/mnt/hazel/zzempty", "$tmp/mnt/user/zzempty");
+    $empty = function (array $partners) use ($c): array { $c = ['partners' => $partners] + $c; return rsPlanFilesFor('/mnt/user/zzempty', '', '', false, ['kind' => 'share', 'name' => 'zzempty', 'id' => 'zzempty', 'vm_state' => null], '20261204-100000', $c); };
+    same('restore newer: a share that was empty at that very run — nothing to fetch; a later run\'s — named', [null, 'uso-backup-20261203-1100'],
+        [$newer($empty($partner('share:zzempty', '20261202-1100'))), $newer($empty($partner('share:zzempty', '20261203-1100')))[0] ?? null]);
     $n = array_column($plan('/mnt/user/zzdom/app', [])['notes'], 'params', 'key')['note.files_gap_snaps'] ?? [];
     same('restore newer: the states that aren\'t offered — how many, and from when the newest is', [2, $at('20261202-1100')], [$n['n'] ?? null, $n['when'] ?? null]);
     @mkdir("$tmp/place/server/shares", 0755, true);

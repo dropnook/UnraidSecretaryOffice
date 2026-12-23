@@ -3803,6 +3803,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         : !$asleep && !array_filter($places, fn ($p) => $p['exists'] && (!is_dir($p['live']) || is_link($p['live']) || rsDirHasEntries($p['live'])));
     if ($isGone) {
         $offered = array_values(array_filter($moments, fn ($m) => $m['holds'] !== []))[0] ?? null;
+        $gapKeys += array_column(array_filter($moments, fn ($m) => $m['holds'] === []), 'time', 'key');       // the share was empty then: so is its copy
         $plan['newer_at'] = rspNewerThan($ctx, $path, $owner, $offered, $gapKeys);
     }
     $plan['options'] = [

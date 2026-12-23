@@ -509,7 +509,7 @@ function rspChipsAnew(array $state): array
  * What is to come back is gone here, and a partner keeps a newer state of it than any offered (the restore tester, 4): which one, by
  * what the last look at the partners said - nobody is asked now. $here: the newest offered (its name and time), null: none is.
  * A share's copy says nothing of a folder in it that was a dataset of its own then: neither by the last run's list, nor in a run
- * whose snapshot here holds only its empty place ($gaps: those moments' keys). `sure` false: the copy is of the share around it.
+ * whose snapshot here holds only its empty place or nothing at all ($gaps: those moments' keys). `sure` false: the copy is of the share around it.
  *
  * @return array{pair: string, name: string, unit: string, snap: string, time: int, here: ?int, sure: bool, share: string}|null
  */
@@ -527,7 +527,7 @@ function rspNewerThan(array &$ctx, string $path, array $owner, ?array $here, arr
             $sure = $units[$u['unit']] ?? null;
             foreach ($sure === null || (!$sure && $listed) ? [] : $u['snaps'] as $s) {
                 $run = preg_match('/(\d{8}-\d{4})$/D', (string) $s['name'], $m) ? "run:$m[1]" : '';
-                if (!is_int($s['creation'] ?? null) || (!$sure && isset($gaps[$run]))) {
+                if (!is_int($s['creation'] ?? null) || (str_starts_with($u['unit'], 'share:') && isset($gaps[$run]))) {
                     continue;
                 }
                 if (($here === null || ($s['creation'] > $here['time'] + RS_SAME_RUN && !str_ends_with((string) $here['name'], (string) $s['name'])))
