@@ -469,10 +469,13 @@ function testRestoreGapShare(): void
     same('restore gap share: … beside it the same', ['app, vmone', ['full', 'plain']], [$note($p, 'note.files_ds_gaps'), array_column($p['options']['entries'], 'name')]);
     same('restore gap share: … only what held something must bring something; an ordinary empty folder is no warning in a whole share (R6)', [['full', true], ['plain', null]],
         array_map(fn ($s) => [basename($s['sources'][0]), $s['holds'] ?? null], array_values(array_filter($p['steps'], fn ($s) => $s['do'] === 'copy'))));
-    // one that is a dataset now is looked for in its own snapshots, as before: never named as missing
-    @mkdir("$tmp/mnt/hazel/zzdom/app");
-    $p = $plan('copy', ['zfs' => ["$tmp/mnt/hazel/zzdom" => 'hazel/zzdom', "$tmp/mnt/hazel/zzdom/app" => 'hazel/zzdom/app']]);
-    same('restore gap share: … a dataset that is there is no such folder', 'vmone', $note($p, 'note.files_ds_gaps'));
+    // one that is a dataset now is looked for in its own snapshots: of this very run — it comes from there; none of it — named (11)
+    @mkdir("$tmp/mnt/hazel/zzdom/app/.zfs/snapshot/uso-backup-20261202-1100", 0755, true);
+    file_put_contents("$tmp/mnt/hazel/zzdom/app/.zfs/snapshot/uso-backup-20261202-1100/x", 'x');
+    $here = ['zfs' => ["$tmp/mnt/hazel/zzdom" => 'hazel/zzdom', "$tmp/mnt/hazel/zzdom/app" => 'hazel/zzdom/app']];
+    $p = $plan('copy', $here + ['snaps' => $ctx['snaps'] + ['hazel/zzdom/app' => [$ctx['snaps']['hazel/zzdom'][1]]]]);
+    same('restore gap share: … a dataset that is there with a snapshot of that run is no such folder', ['vmone', true], [$note($p, 'note.files_ds_gaps'), in_array('app', $p['target']['items'], true)]);
+    same('restore gap share: … without one of that run it is', 'vmone, app', $note($plan('copy', $here), 'note.files_ds_gaps'));
     // nothing but such places in the newest state: the next one with something in it is chosen
     exec('rm -rf ' . escapeshellarg("$tmp/mnt/hazel/zzdom/app") . ' ' . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/full") . ' '
         . escapeshellarg("$tmp/mnt/hazel/zzdom/.zfs/snapshot/uso-backup-20261202-1100/plain"));
@@ -960,4 +963,196 @@ function testRestoreHalfKopia(): void
     } finally {
         $GLOBALS['rs'] = $saved;
     }
+}
+
+// ===================================================================== what the restore tester found (2.0.1, 23 December)
+
+/**
+ * A whole share from a local state in which a folder that is a dataset of its own here is only its empty place (11): it isn't ticked,
+ * said why, the rest can start, and nothing waits for a size nobody measures.
+ */
+function testRestoreGapShareLive(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonesharelive');
+    $ctx = goneServer($tmp);
+    $owner = ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null];
+    foreach (['app', 'full'] as $d) {
+        @mkdir("$tmp/mnt/hazel/zzdom/$d", 0755, true);
+        file_put_contents("$tmp/mnt/hazel/zzdom/$d/live.txt", 'live');
+    }
+    $ctx['zfs']["$tmp/mnt/hazel/zzdom/app"] = 'hazel/zzdom/app';
+    $GLOBALS['rs']['inherited'] = fn (string $ds): bool => true;
+    $plan = function (?array $items = null) use ($ctx, $owner): array {
+        $c = $ctx;
+        return rsPlanFilesFor('/mnt/user/zzdom', 'run:20261202-1100', 'swap', false, $owner, '20261204-100000', $c, $items);
+    };
+    $note = fn (array $l, string $k): ?string => array_column($l, 'params', 'key')[$k]['names'] ?? null;
+    $p = $plan();
+    $e = array_column($p['options']['entries'], null, 'name');
+    same('restore gap share live: a dataset here, only its empty place in the state — listed, not ticked, nothing blocks, the rest comes back',
+        [['full', 'plain'], [], true, ['aside', 'copy']],
+        [array_values(array_diff($p['target']['items'], ['vmone'])), array_column($p['blockers'], 'key'), $e['app']['none'] ?? null, array_values(array_unique(array_intersect(['aside', 'copy'], array_column($p['steps'], 'do'))))]);
+    same('restore gap share live: … said with the reason, before and in the result', [true, true],
+        [in_array('app', explode(', ', (string) $note($p['notes'], 'note.files_ds_gaps')), true), in_array('app', explode(', ', (string) $note($p['after'], 'note.files_ds_gaps')), true)]);
+    same('restore gap share live: … nothing of it is touched or measured', [[], []], [preg_grep('#/app(\.|$)#', array_column($p['aside'], 'from')), preg_grep('#/app$#', $p['sizes']['paths'])]);
+    same('restore gap share live: … ticked for another state, it stays out here', [['full'], []], [$plan(['app', 'full'])['target']['items'], array_column($plan(['app', 'full'])['blockers'], 'key')]);
+    same('restore gap share live: … only that one ticked: nothing is chosen, said so', ['restore_nothing_chosen'], array_column($plan(['app'])['blockers'], 'key'));
+    $GLOBALS['rs'] = $saved;
+}
+
+/** No size is waited for that nobody measures (11): one that can't be read leaves the queue, and a new agent forgets the old one's */
+function testRestoreSizesWait(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rssizes');
+    $GLOBALS['rs']['sizes_file'] = "$tmp/sizes.json";
+    $on = fn (): array => array_intersect_key(readJson("$tmp/sizes.json") ?? [], ['queue' => 1, 'running' => 1]);
+    file_put_contents("$tmp/sizes.json", json_encode(['sizes' => ['/x' => ['bytes' => 1, 'apparent' => 1, 'at' => 1]], 'queue' => ['/a'], 'running' => ['/b']]));
+    $GLOBALS['rs']['du'] = ['queue' => [], 'running' => []];
+    rsDuTick();
+    same('restore sizes wait: what an agent before this one was measuring is waited for no longer, what it measured stays', [['queue' => [], 'running' => []], ['/x']], [$on(), array_keys(rsSizes())]);
+    // a snapshot that is gone: not measured, and out of the queue
+    rsDuQueue("$tmp/mnt/hazel/zz/.zfs/snapshot/gone/x");
+    $GLOBALS['rs']['mounts_file'] = "$tmp/none";
+    $before = $on();
+    rsDuTick();
+    for ($i = 0; $i < 100 && $GLOBALS['rs']['du']['running']; $i++) {
+        usleep(50000);
+        rsDuTick();
+    }
+    same('restore sizes wait: one that can\'t be measured doesn\'t stay in the queue', [1, ['queue' => [], 'running' => []], null],
+        [count($before['queue']), $on(), rsSizes()["$tmp/mnt/hazel/zz/.zfs/snapshot/gone/x"]['bytes'] ?? null]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** Gone here, and a partner keeps a newer state than the ones offered (4) - by its last answer, nobody asked */
+function testRestoreNewerAtPartner(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsnewer');
+    $ctx = goneServer($tmp);
+    $at = fn (string $run): int => (int) strtotime(substr($run, 0, 8) . ' ' . substr($run, 9, 2) . ':' . substr($run, 11, 2));
+    $snap = fn (string $run): array => ['name' => "uso-backup-$run", 'creation' => $at($run) + 5, 'referenced' => 1];
+    $partner = fn (string $unit, string ...$runs): array => [['id' => 'aabbccdd', 'name' => 'OldNAS', 'units' => [['unit' => $unit, 'snaps' => array_map($snap, $runs)]]]];
+    $plan = function (string $path, array $partners, string $kind = 'app', array $more = []) use ($ctx): array {
+        $c = $more + ['partners' => $partners] + $ctx;
+        return rsPlanFilesFor($path, '', '', false, ['kind' => $kind, 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $c);
+    };
+    $newer = fn (array $p): ?array => isset($p['newer_at']) ? [$p['newer_at']['snap'], $p['newer_at']['here'], $p['newer_at']['sure']] : null;
+    $full = '/mnt/user/zzdom/full';
+    same('restore newer: the app is gone, its own unit at the partner is newer than the newest offered — said, with both times', ['uso-backup-20261203-1100', $at('20261202-1100'), true],
+        $newer($plan($full, $partner('app:zz', '20261203-1100', '20261202-1100'))));
+    same('restore newer: … the share around it — said as that', ['uso-backup-20261203-1100', $at('20261202-1100'), false], $newer($plan($full, $partner('share:zzdom', '20261203-1100'))));
+    same('restore newer: the same run there, an older one, another app\'s — nothing', [null, null, null],
+        [$newer($plan($full, $partner('app:zz', '20261202-1100'))), $newer($plan($full, $partner('app:zz', '20261201-1100'))), $newer($plan($full, $partner('app:other', '20261203-1100')))]);
+    same('restore newer: a VM by its own unit; the whole share by its own', [true, true],
+        [$newer($plan($full, $partner('vm:zz', '20261203-1100'), 'vm'))[2] ?? null, $newer($plan('/mnt/user/zzdom', $partner('share:zzdom', '20261203-1100'), 'share'))[2] ?? null]);
+    // no state is offered here (only its empty place): the partner's own unit is the way; a share's copy of such a run is as empty
+    same('restore newer: none offered here — the partner\'s is named all the same', ['uso-backup-20261202-1100', null, true], $newer($plan('/mnt/user/zzdom/app', $partner('app:zz', '20261202-1100'))));
+    same('restore newer: … never the share\'s copy of a run whose snapshot here holds only its empty place', null, $newer($plan('/mnt/user/zzdom/app', $partner('share:zzdom', '20261202-1100'))));
+    $n = array_column($plan('/mnt/user/zzdom/app', [])['notes'], 'params', 'key')['note.files_gap_snaps'] ?? [];
+    same('restore newer: the states that aren\'t offered — how many, and from when the newest is', [2, $at('20261202-1100')], [$n['n'] ?? null, $n['when'] ?? null]);
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/full 1G 96K /mnt/old/zzdom/full\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261203-1100']));
+    same('restore newer: … nor when the last run\'s list says it was a dataset of its own', null, $newer($plan($full, $partner('share:zzdom', '20261203-1100'))));
+    // still here: nothing is said
+    @mkdir("$tmp/mnt/hazel/zzdom/full", 0755, true);
+    file_put_contents("$tmp/mnt/hazel/zzdom/full/a.txt", 'a');
+    same('restore newer: what is still here — nothing', null, $newer($plan($full, $partner('app:zz', '20261203-1100'))));
+    $GLOBALS['rs'] = $saved;
+}
+
+/** A share's top folder back from a partner's copy (5): its set-gid bit passes the group on to what is new in it - kept; set-uid never */
+function testRestoreShareRootGid(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsrootgid');
+    @mkdir("$tmp/restored/p1", 0755, true);
+    @mkdir("$tmp/zzgid", 0777, true);
+    $GLOBALS['rs']['restored_root'] = "$tmp/restored";
+    chmod("$tmp/zzgid", 0777);
+    $then = function (int $mode, array $more = []) use ($tmp): ?string {
+        chmod("$tmp/restored/p1", $mode);
+        clearstatcache();
+        $plan = ['notes' => []];
+        $r = rsShareRoot($plan, $more + ['id' => 'partner:x:share:zzgid', 'kopia' => true, 'partner' => 'OldNAS', 'holds' => ['kopia'], 'parts' => ['kopia' => ['path' => "$tmp/restored/p1"]]], "$tmp/zzgid");
+        return $r === null ? null : decoct($r[0]);
+    };
+    same('restore share root gid: a partner\'s copy — 2770 stays 2770, a set-uid bit is taken off, the sticky bit stays', ['2770', '2770', '1770'], [$then(02770), $then(06770), $then(01770)]);
+    rsFillRoot("$tmp/zzgid", [02770, 99, 100]);
+    clearstatcache();
+    same('restore share root gid: … and set like that', '2770', decoct(fileperms("$tmp/zzgid") & 07777));
+    $GLOBALS['rs'] = $saved;
+}
+
+/**
+ * A ticket whose door lets this server in no more (15): over - no unit of it offered, no chip, a pull refused, the living pairing named.
+ * A partner that merely doesn't answer stays as it was. And what a copy doesn't have, said before it is fetched (6).
+ */
+function testRestoreTicketEnded(): void
+{
+    if (posix_geteuid() !== 0) {
+        check('restore ticket ended: root only — not run here', true);
+        return;
+    }
+    $tmp = hardeningTmp('rsticket');
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
+    [$A, $B, $id] = restorePartnerTestPair($tmp);
+    $as = fn (string $code) => partnerTestAs($A, $A['pre'] . $code);
+    $as('rspLookJob([]); return true;');
+    $held = fn (string $of): string => "$A[data]/partner/$of/held.json";
+    $ok = json_decode((string) file_get_contents($held($id)), true);
+    $t = 'b1b2c3d4';
+    $pair = json_decode((string) file_get_contents("$A[data]/partner/pairs.json"), true)['pairs'][0];
+    partnerWritePrivate("$A[data]/partner/ticket-pairs.json", ['v' => 1, 'pairs' => [['id' => $t, 'kind' => 'ticket', 'name' => $pair['name'], 'of' => 'GoneBox', 'address' => $pair['address'], 'port' => $pair['port'],
+        'host_keys' => $pair['host_keys'], 'my_key' => $pair['my_key'], 'units' => ['place', 'share:appdata'], 'expires' => time() + 86400, 'paired' => time() - 86400, 'last_heard' => null]]]);
+    $look = function (array $over) use ($as, $held, $t, $ok): array {
+        @mkdir(dirname($held($t)), 0700, true);
+        partnerWritePrivate($held($t), $over + $ok);
+        return array_values(array_filter($as('return rspState();'), fn ($p) => $p['id'] === $t))[0] ?? [];
+    };
+    $units = fn (array $p): array => array_column($p['units'] ?? [], 'unit');
+    $chips = fn (): array => array_column($as('return rspChips(rspState(), ["appdata"]);'), 'id');
+    $pull = fn (): array => array_column($as('return rsPlan(["kind" => "partner", "pair" => "' . $t . '", "unit" => "share:appdata", "snap" => "uso-backup-20261007-0200", "pool" => "tank"]);')['blockers'] ?? [], 'key');
+    $p = $look([]);
+    same('restore ticket ended: a ticket that answers — as before', [false, true, 2], [isset($p['ended']), in_array('share:appdata', $units($p), true), count($chips())]);
+    $p = $look(['reachable' => false, 'why' => 'unreachable']);
+    same('restore ticket ended: … that merely doesn\'t answer — as before', [false, true, 2, false], [isset($p['ended']), in_array('share:appdata', $units($p), true), count($chips()), in_array('restore_ticket_ended', $pull(), true)]);
+    foreach (['denied', 'no_ticket'] as $why) {
+        $p = $look(['reachable' => false, 'why' => $why]);
+        same("restore ticket ended: its door lets this server in no more ($why) — over: nothing of it offered, a pull refused, the living pairing named", [true, [], $id, [$id], ['restore_ticket_ended']],
+            [$p['ended'] ?? null, $units($p), $p['living'] ?? null, $chips(), $pull()]);
+    }
+    $p = $look(['reachable' => false, 'why' => 'denied', 'looked' => null, 'units' => []]);
+    same('restore ticket ended: a door that never let it in — not «ended», nothing of it is known', false, isset($p['ended']));
+    partnerWritePrivate($held($id), ['reachable' => false, 'why' => 'no_pair'] + $ok);
+    $p = $look(['reachable' => false, 'why' => 'denied']);
+    same('restore ticket ended: … no living pairing to point to when that one is over too', [true, true, null], [$p['ended'] ?? null, array_key_exists('living', $p), $p['living'] ?? null]);
+    partnerWritePrivate($held($id), $ok);
+
+    // 8: after a look the rows say the state their dialog fetches
+    $rows = $as('return rspChipsAnew(["partners" => rspState(), "apps" => [["name" => "zz", "folders" => [["path" => "/mnt/user/appdata/zz"]], "shares" => [], "at_partner" => [["newest" => 1]]]],'
+        . ' "vms" => [["name" => "Debian_VM", "folders" => [], "at_partner" => []]], "shares_back" => [["name" => "appdata", "at_partner" => []]]]);');
+    $new = $ok['units']['share:appdata'][1]['creation'] ?? -1;
+    same('restore partner rows: after each look an app\'s, a VM\'s and a share\'s row name the newest state there', [$new, 'vm:Debian_VM', $new],
+        [$rows['apps'][0]['at_partner'][0]['newest'] ?? null, $rows['vms'][0]['at_partner'][0]['unit'] ?? null, $rows['shares_back'][0]['at_partner'][0]['newest'] ?? null]);
+
+    // 6: what the copy doesn't have, by the last run's list
+    $place = "$tmp/place/server";
+    @mkdir("$place/shares", 0755, true);
+    file_put_contents("$place/zfs-list.txt", "NAME USED REFER MOUNTPOINT\ntank/appdata 1G 1G /mnt/tank/appdata\ntank/appdata/immich 1G 1G /mnt/tank/appdata/immich\ntank/appdata/immich/pg 1G 1G /mnt/tank/appdata/immich/pg\ntank/media/x 1G 1G /mnt/tank/media/x\n");
+    $said = function (string $run, string $unit = 'share:appdata') use ($as, $place, $id, $tmp): array {
+        file_put_contents("$place/run.json", json_encode(['run' => $run]));
+        $p = $as('$GLOBALS["rs"]["state"] = ["server" => ["shares" => ' . var_export("$place/shares", true) . '], "apps" => [], "vms" => []];'
+            . ' return rsPlan(["kind" => "partner", "pair" => "' . $id . '", "unit" => "' . $unit . '", "snap" => "uso-backup-20261007-0200"]);');
+        $of = fn (string $l): array => array_values(array_map(fn ($n) => [$n['key'], $n['params']['names']], array_filter($p[$l] ?? [], fn ($n) => str_starts_with($n['key'], 'note.partner_gaps'))));
+        return [$of('notes'), $of('after')];
+    };
+    same('restore partner gaps: the copy of that very run — what it doesn\'t have is named before it is fetched and in the result, the topmost of each',
+        [[['note.partner_gaps', 'immich']], [['note.partner_gaps', 'immich']]], $said('20261007-0200'));
+    same('restore partner gaps: … another run\'s list — perhaps', [[['note.partner_gaps_maybe', 'immich']], [['note.partner_gaps_maybe', 'immich']]], $said('20261008-0200'));
+    same('restore partner gaps: … a VM without such a dataset — nothing', [[], []], $said('20261007-0200', 'vm:Debian_VM'));
+    exec('rm -rf ' . escapeshellarg($tmp) . '/*');
 }

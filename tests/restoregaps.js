@@ -175,4 +175,42 @@ const ownApp = (exists) => appOf({ folders: [{ path: '/mnt/user/appdata/zz', exi
 r.setState(base);
 out.t37 = [texts(r.ownBlock(ownApp(false))).filter((t) => /^own\.(not|files)/.test(t)), texts(r.ownBlock(ownApp(true))).filter((t) => /^own\.(not|files)/.test(t))];
 
+// ---- what the restore tester found (2.0.1)
+// 11: an entry the state has nothing of is never ticked, «all» leaves it out, and nothing is waited for that nobody measures
+const inputs = (e) => (e == null || typeof e === 'string' ? [] : [...(e.tag === 'input' ? [e] : []), ...(e.children || []).flatMap(inputs)]);
+const ents = [{ name: 'Fotos', kind: 'dir', bases: [], live: true, bytes: null, paths: [], none: true }, { name: 'a', kind: 'dir', bases: ['c'], live: true, bytes: null, paths: ['/s/a'] }, { name: 'b', kind: 'dir', bases: ['c'], live: false, bytes: 5, paths: ['/s/b'] }];
+const pl11 = { target: { items: ['a', 'b'], snap: 'x' }, options: { share: 'zz', parts: ['c'], entries: ents } };
+let sent = null;
+const f11 = r.entriesField(ents, pl11, (p) => { sent = p({ snap: 'x' }); }, {}, new Set());
+const in11 = inputs(f11);
+const was11 = in11.map((i) => [!!i.checked, !!i.disabled]);
+in11[0].checked = true;
+in11[0].onchange();
+const none = new Set();
+out.t11 = {
+  boxes: was11, all: sent.items, texts: texts(f11).filter((t) => /rd\.item_(measuring|none|unknown)/.test(t)),
+  wanted: r.sizesWanted(pl11, { measuring: true, paths: ['/s/a', '/s/b'] }, { '/s/b': { bytes: 5, apparent: 5 } }, none),
+  onlyNone: r.sizesWanted({ options: { entries: [ents[0], { ...ents[1], unsized: true }] } }, null, {}, none),
+  given: r.sizesWanted(pl11, { measuring: true, paths: ['/s/a'] }, {}, new Set(['/s/a'])),
+  givenText: texts(r.entriesField(ents, pl11, () => {}, {}, new Set(['/s/a']))).filter((t) => /rd\.item_(measuring|unknown)/.test(t)),
+  lost: r.sizesLost(['/s/a', '/s/b', '/s/c'], { queue: ['/s/a'], running: ['/s/b'] }),
+  said: texts(r.previewView({ kind: 'files', steps: [] }, { measuring: true, unknown: ['/s/a'] })).filter((t) => /^rd\.measur/.test(t)),
+};
+// 4: a newer state at the partner, in the dialog
+const n4 = { pair: 'p1', name: 'PartnerNAS', unit: 'app:zz', snap: 's', time: 20, here: 10, sure: true, share: 'appdata' };
+r.setState(st8);
+out.t4 = [n4, { ...n4, here: null }, { ...n4, unit: 'share:appdata', sure: false }].map((n) => texts(r.newerNote(n, { what: 'zz', target: { owner: 'app', id: 'zz' } }, () => {})).map((t) => t.split(' ')[0]).filter((t) => /^(rd|pa)\./.test(t)));
+Office.sectionHead = (t) => mk('div', '', t);
+// 15: a handover that has ended — said, no way to fetch from it anywhere, the way to the living pairing
+const ended = { ...ticket, name: 'PartnerNAS', units: [], reachable: false, why: 'denied', ended: true, living: 'p1' };
+const onTicket = (p) => { const b = mk('div'); r.ticketBlock(b, p); return b; };
+r.setState({ ...st8, server: { set: set44 }, partners: [ended, pnas] });
+out.t15 = { step: only(onTicket(ended), /^(pt|move)\./), buttons: buttons(onTicket(ended)), section: only(r.partnerSection(ended), /^pt\.(ended|as_of|beside|bring)/), tile: r.tileLine('partner:' + ended.id)[0],
+  alone: only(r.partnerSection({ ...ended, living: null }), /^pt\.ended/), not: r.notAtTicket(), first: r.noPackagesText('apps'), silent: only(onTicket({ ...ticket, reachable: false, why: 'unreachable' }), /^(pt\.(ended|as_of)|move\.t_pull$)/) };
+// 8: a share that server keeps by a pairing is never «not at» it on the same row
+r.setState({ ...base, server: { set: set44 }, partners: [tk()], apps: [album] });
+const not8 = r.notAtTicket().shares.map((x) => x.name);
+r.setState({ ...base, server: { set: set44 }, partners: [tk(), { id: 'p1', name: 'OldNAS', kind: 'pair', units: [unit('share:photos')] }], apps: [album] });
+out.t8b = [not8, r.notAtTicket().shares.map((x) => x.name)];
+
 console.log(JSON.stringify(out));

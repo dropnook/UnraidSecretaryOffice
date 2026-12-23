@@ -525,7 +525,7 @@ function notices() {
   const out = [];
   const callout = (text, warn) => out.push(el('p', 'callout' + (warn ? ' warn' : ''), text));
   const e = engine();
-  const ticket = partners().some((p) => p.kind === 'ticket');
+  const ticket = tickets().length > 0;
   // first what is plugged in: a backup disk nobody connected yet, then the connected ones of another server
   const fresh = newDisks();
   const joined = connectedDisks();
@@ -646,6 +646,7 @@ function tileLine(sec) {
     const newest = Math.max(0, ...held.map((u) => u.newest || 0));
     const line = p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never')
       : held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' }) : T('tile.partner_none');
+    if (p.ended) return [T('tile.partner_ended'), ''];
     if (p.why === 'no_pair') return [T('tile.partner_no_pair'), ''];      // it no longer knows this pair: what it keeps is unknown now
     return [p.reachable === false ? T('tile.partner_as_of', { when: date(p.looked) }) : line, newest ? fmt.relative(newest) : ''];
   }
@@ -796,7 +797,8 @@ const noFit = () => el('p', 'empty', T('list.none_fit'));
 
 // ------------------------------------------------------------------ apps
 /** A restore ticket here (a new server): the gone server's copies at a partner, the backup place among them */
-const ticketPartner = () => partners().find((p) => p.kind === 'ticket') || null;
+const tickets = () => partners().filter((p) => p.kind === 'ticket' && !p.ended);
+const ticketPartner = () => tickets()[0] || null;
 
 /**
  * What an empty Apps, VMs or Databases says (the restore matrix's gap 10): packages in the place but none of this kind —
@@ -1728,7 +1730,7 @@ function partnerPart(x, kind) {
 
 /** What a pull brings, said before it starts (gap 8): the partner sends whole units — a share with every folder in it */
 function fetchLead(x, c) {
-  const snap = partnerNewest(c.id, c.unit) || {};
+  const snap = (c.snap && ((((partnerOf(c.id) || {}).units || []).find((u) => u.unit === c.unit) || {}).snaps || []).find((x) => x.name === c.snap)) || partnerNewest(c.id, c.unit) || {};
   const params = { unit: unitLabel(c.unit), size: fmt.size(snap.referenced || 0), name: c.name, when: date(snap.creation) };
   const box = el('div', 'rs-fetch-lead');
   box.appendChild(el('p', 'callout', String(c.unit).startsWith('share:') ? T('pa.whole', { ...params, what: x.name }) : T('pa.whole_own', params)));
@@ -2964,14 +2966,28 @@ function partnerBarRows(s, p, noPair) {
   return out;
 }
 
+/** A handover by ticket whose door lets this server in no more: over, said plainly, with the way to the living pairing (the restore tester, 15) */
+function endedNote(p) {
+  const c = el('div', 'callout warn', T('pt.ended', { name: p.name }) + ' ');
+  const on = p.living && partnerOf(p.living);
+  if (on) {
+    const a = el('a', '', T('pt.ended_living', { name: on.name }));
+    a.href = `#/${ID}/partner:${on.id}`;
+    a.onclick = (e) => { e.preventDefault(); openSection('partner:' + on.id); };
+    c.appendChild(a);
+  } else c.append(T('pt.ended_none', { name: p.name }));
+  return c;
+}
+
 /** «At <partner>»: what a partner office keeps of mine — per unit its moments with sizes; «as of …» when it didn't answer */
 function partnerSection(p) {
   const again = button(T('pt.look'), 'small plain', () => partnerLook(p, again));
   again.disabled = !Office.agent.running || p.looking;
-  const sub = p.kind === 'ticket' ? T('pt.sub_ticket', { name: p.name, of: p.of, until: date(p.expires) }) : T('pt.sub', { name: p.name });
+  const sub = p.ended ? T('pt.sub_ended', { name: p.name, of: p.of }) : p.kind === 'ticket' ? T('pt.sub_ticket', { name: p.name, of: p.of, until: date(p.expires) }) : T('pt.sub', { name: p.name });
   const s = sectionBox(T('pt.title', { name: p.name }), sub, again, { place: `pt:${p.id}` });
   const noPair = p.why === 'no_pair';      // it answers but no longer knows this pair (set up anew): its copies unknown now
   if (p.looking) s.appendChild(el('p', 'callout running', T('pt.looking', { name: p.name })));
+  else if (p.ended) s.appendChild(endedNote(p));
   else if (noPair) {
     const c = el('p', 'callout warn', T('pt.no_pair', { name: p.name }) + ' ');
     const a = el('a', '', T('pt.no_pair_link'));
@@ -2981,6 +2997,7 @@ function partnerSection(p) {
   } else if (p.looked === null) s.appendChild(el('p', 'callout', T(p.reachable === false ? 'pt.never_answered' : 'pt.never', { name: p.name, why: T('pt.why.' + (p.why || 'unreachable')) })));
   else if (p.reachable === false) s.appendChild(el('p', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   else s.appendChild(el('p', 'role', T('pt.looked', { when: date(p.looked) })));
+  if (p.ended) return s;
   s.appendChild(el('p', 'role', T('pt.beside')));
   const box = el('div', 'box');
   const fits = partnerBarRows(s, p, noPair);
@@ -3293,12 +3310,14 @@ function keptSection(p) {
  */
 function notAtTicket() {
   const set = (state.server && state.server.set) || null;
-  const tickets = partners().filter((p) => p.kind === 'ticket');
+  const given = tickets();
   // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-  if (!set || (set.host && tickets.some((p) => p.of && !same(p.of, set.host)))) return null;
-  if (!(set.shares || []).length || !tickets.length || tickets.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
-  const there = new Set(tickets.flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
+  if (!set || (set.host && given.some((p) => p.of && !same(p.of, set.host)))) return null;
+  if (!(set.shares || []).length || !given.length || given.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
+  // … and what the same server keeps for this one by a pairing: a row never says «at X» and «not at X» (the restore tester, 8)
+  const names = new Set(given.map((p) => p.name));
+  const there = new Set(partners().filter((p) => names.has(p.name)).flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
   const own = ['UnraidSecretaryOffice', set.place];
   const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
   const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
@@ -3308,7 +3327,7 @@ function notAtTicket() {
   const shares = away.filter((x) => !x.units.length);
   const gone = new Set(away.map((x) => x.name));
   const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
-  return { names: andList(tickets.map((p) => p.name)), of: tickets[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
 }
 
 /** Per share the names of the apps and VMs with a folder in it — the one source for what comes back of a share only in part */
@@ -3346,7 +3365,12 @@ function notAtBlock(short = false) {
 }
 
 function ticketBlock(box, p) {
-  const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T('move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
+  const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T(p.ended ? 'pt.sub_ended' : 'move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
+  if (p.ended) {
+    st.appendChild(endedNote(p));
+    box.appendChild(st);
+    return;
+  }
   if (p.looked === null) {
     st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
     // asked from here, never by way of another page (2.0.1, F45)
@@ -3422,7 +3446,7 @@ function moveFacts() {
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
   const useHere = here.length > 0 || !set || !(set.shares || []).length;
-  const ticket = new Set(partners().filter((p) => p.kind === 'ticket').flatMap((p) => (p.units || []).map((u) => u.unit)));
+  const ticket = new Set(tickets().flatMap((p) => (p.units || []).map((u) => u.unit)));
   const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
   const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
   const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
@@ -3709,7 +3733,7 @@ const DETAIL_NOTES = new Set(['note.usb_plain', 'note.usb_start_map', 'note.usb_
 function previewView(p, sizes) {
   const box = el('div', 'rs-preview');
   // one app's or VM's own conflict is said above, with its ways out right under it (oneOptions)
-  (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn', problemText(b))));
+  (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn rs-blocker', problemText(b))));
   if ((p.blockers || []).some((b) => b.key === 'restore_vm_service_off')) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
   if (p.share_now && p.share_now.state === 'missing') oldSettingsLines(p.share_now).forEach((x) => box.appendChild(x));
   if (p.moment) box.appendChild(momentView(p.moment));
@@ -3753,7 +3777,8 @@ function previewView(p, sizes) {
   box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }).replace(/\.\.$/, '.') : T('rd.no_stops')));
   const sz = sizes || p.sizes;
   if (sz) {
-    if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
+    if (sz.unknown) box.appendChild(el('p', 'callout warn', T('rd.measure_failed', { paths: sz.unknown.join(', ') })));
+    else if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
     else if (sz.need !== null && sz.need !== undefined) {
       const free = sz.free !== null && sz.free !== undefined;
       box.appendChild(el('p', 'role', T(free ? 'rd.sizes' : 'rd.size', { need: fmt.size(sz.need), free: fmt.size(sz.free || 0) })));
@@ -3810,7 +3835,8 @@ async function restoreDialog(req, title, how = {}) {
   const okBox = el('input');
   okBox.type = 'checkbox';
   ok.append(okBox, el('span', '', T('rd.confirm')));
-  body.append(opts, pv, ok);
+  const why = el('div');           // why it can't start: above a whole share's entries, never out of sight below them
+  body.append(why, opts, pv, ok);
   let plan = null;
   let sizes = null;
   let timer = null;
@@ -3819,6 +3845,9 @@ async function restoreDialog(req, title, how = {}) {
   let sizeMap = null;            // path -> {bytes}: what the agent measured in the background
   let sizeFails = 0;             // its asks in a row that didn't come through (Office.pollDelay)
   let entrySig = '';
+  let lost = 0;                  // looks in a row in which a size was missing and nobody was measuring it
+  let again = false;             // … then asked for once more
+  let given = new Set();         // … and what still wasn't measured then: said, never waited for
   const d = Office.dialog({
     title,
     body,
@@ -3826,7 +3855,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'target_start' ? 'rd.go_setup' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : how.drops ? 'rd.go_drop' : 'rd.go_putback') : req.kind === 'target_start' ? 'rd.go_setup' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -3839,16 +3868,26 @@ async function restoreDialog(req, title, how = {}) {
   const onChange = (patch) => { ask = { ...ask, ...(typeof patch === 'function' ? patch(ask) : patch) }; preview(); };
   let sleepers = [];             // the parts seen asleep: named on «wake» also once they are awake
   const options = () => {
-    entrySig = JSON.stringify(((plan && plan.options && plan.options.entries) || []).map((e) => entryBytes(e, sizeMap)));
-    filesOptions(opts, plan, ask, onChange, sizeMap, sleepers);
+    entrySig = signature();
+    filesOptions(opts, plan, ask, onChange, sizeMap, sleepers, given);
+    if (plan.newer_at) opts.prepend(newerNote(plan.newer_at, plan, d.close));
     if (plan.fill_open) opts.prepend(fillOpenNote(plan.fill_open, d.close));
+  };
+
+  const show = () => {
+    pv.innerHTML = why.innerHTML = '';
+    const v = previewView(plan, sizes);
+    if (req.kind === 'files' && plan.options && plan.options.whole) v.querySelectorAll(':scope > .rs-blocker').forEach((b) => why.appendChild(b));
+    pv.appendChild(v);
+    if (sizes && sizes.unknown) pv.appendChild(button(T('rd.measure_again'), 'small', () => { again = false; preview(); }));
+    update();
   };
 
   async function preview() {
     clearTimeout(timer);
     const mine = ++seq;
     go.disabled = true;
-    pv.innerHTML = '';
+    pv.innerHTML = why.innerHTML = '';
     // «wake» ticked while a part sleeps: the agent wakes it and waits until it answers (seconds, up to a minute or so)
     const waking = ask.wake && plan && plan.options ? (plan.options.asleep || []) : [];
     if (waking.length) {
@@ -3862,6 +3901,7 @@ async function restoreDialog(req, title, how = {}) {
     if (!j.ok) { plan = null; pv.appendChild(el('p', 'callout warn', Office.errorText(j.error, ID))); update(); return; }
     plan = j.preview;
     sizes = plan.sizes;
+    given = new Set();
     if (plan.options) sleepers = [...new Set([...sleepers, ...(plan.options.asleep || []), ...(plan.options.woken || [])])];
     if (plan.options && req.kind === 'files') options();
     if (plan.options && (req.kind === 'continue' || req.kind === 'usb_place' || req.kind === 'target_start')) { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
@@ -3869,13 +3909,14 @@ async function restoreDialog(req, title, how = {}) {
     if (plan.options && req.kind === 'pick') pickOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'partner') partnerOptions(opts, plan, ask, onChange);
     if (plan.options && req.kind === 'partner_start') startOptions(opts, plan, ask, onChange, d.close);
-    pv.appendChild(previewView(plan, sizes));
-    update();
-    if ((sizes && sizes.measuring) || entriesPending()) watchSize();
+    lost = 0;
+    show();
+    if (waiting().length) watchSize();
   }
 
-  // the entries of a whole share whose size isn't known yet (measured in the background, for the choice)
-  const entriesPending = () => ((plan && plan.options && plan.options.entries) || []).some((e) => entryBytes(e, sizeMap) === null);
+  // what is still to be measured: what comes back, and the entries of a whole share, for the choice
+  const waiting = () => sizesWanted(plan, sizes, sizeMap, given);
+  const signature = () => JSON.stringify(((plan && plan.options && plan.options.entries) || []).map((e) => [entryBytes(e, sizeMap), entryWaits(e, given)]));
 
   // sizes are measured in the background: the page asks until they are there
   async function watchSize() {
@@ -3884,16 +3925,25 @@ async function restoreDialog(req, title, how = {}) {
     if (mine !== seq || !plan || !Office.dialogOpen()) return;
     sizeFails = j.ok ? 0 : sizeFails + 1;
     sizeMap = j.ok ? (j.part && j.part.sizes) || {} : sizeMap || {};      // a blip keeps what was measured
-    if (req.kind === 'files' && plan.options && JSON.stringify((plan.options.entries || []).map((e) => entryBytes(e, sizeMap))) !== entrySig) options();
     const done = sizes && sizes.measuring ? sizesDone(sizes, sizeMap) : null;
     if (done) {
       sizes = done;
       if (sizes.free !== null && sizes.free !== undefined && sizes.need > sizes.free * 0.95) { await preview(); return; }    // the agent says it won't fit
-      pv.innerHTML = '';
-      pv.appendChild(previewView(plan, sizes));
-      update();
     }
-    if ((sizes && sizes.measuring) || entriesPending()) timer = setTimeout(watchSize, Office.pollDelay(JOB_POLL, sizeFails));
+    // missing, and nobody measures it (the agent started anew, it can't be read): asked for once more, then said - never waited for ever
+    let said = false;
+    const left = j.ok ? sizesLost(waiting(), j.part) : [];
+    lost = left.length ? lost + 1 : j.ok ? 0 : lost;
+    if (lost >= 3) {
+      lost = 0;
+      if (!again) { again = true; await preview(); return; }
+      left.forEach((x) => given.add(x));
+      const no = sizes && sizes.measuring ? sizePaths(sizes).filter((x) => given.has(x)) : [];
+      if (no.length) { sizes = { ...sizes, unknown: no }; said = true; }
+    }
+    if (req.kind === 'files' && plan.options && signature() !== entrySig) options();
+    if (done || said) show();
+    if (waiting().length) timer = setTimeout(watchSize, Office.pollDelay(JOB_POLL, sizeFails));
   }
 
   async function start() {
@@ -3930,6 +3980,27 @@ function fillOpenNote(f, close = null) {
   return p;
 }
 
+/**
+ * What is to come back is gone here, and a partner keeps a newer state than the ones offered (the restore tester, 4): when, and
+ * the way to fetch it - by what its last look said, nobody is asked. A share's copy: whether it is in it shows once it is here.
+ */
+function newerNote(n, plan, close) {
+  const what = plan.what || '';
+  const p = el('p', 'callout warn');
+  const go = button(T('pa.fetch', { name: n.name }), 'small', () => {
+    close();
+    const kind = plan.target && plan.target.owner;
+    const x = kind === 'app' || kind === 'vm' ? (kind === 'vm' ? vms() : apps()).find((y) => y.id === plan.target.id) : null;
+    restoreDialog({ kind: 'partner', pair: n.pair, unit: n.unit, snap: n.snap }, T('rd.title.partner', { what: unitLabel(n.unit), name: n.name, when: date(n.time) }),
+      x ? { lead: fetchLead(x, { id: n.pair, unit: n.unit, name: n.name, snap: n.snap }), then: { kind, id: x.id } } : {});
+  });
+  go.dataset.own = '1';
+  go.disabled = !canRestore();
+  p.append(T(n.here ? 'rd.newer_at' : 'rd.newer_only', { name: n.name, unit: unitLabel(n.unit), when: date(n.time), here: n.here ? date(n.here) : '' }), ' ',
+    ...(n.sure ? [] : [T('rd.newer_maybe', { what }), ' ']), go);
+  return p;
+}
+
 /** … and what the copy had moved aside when it broke off (someone saved it meanwhile): where it lies, never unsaid */
 function fillSavedNote(f) {
   const names = (f && f.saved) || [];
@@ -3942,7 +4013,7 @@ function fillSavedNote(f) {
  * Step 4's options: which moment (newest first, with the parts of the share it covers), a whole share's entries
  * (with their sizes), copy next to it or swap it in (put it in place, when nothing is there), wake a sleeping disk
  */
-function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
+function filesOptions(box, plan, ask, change, sizeMap, sleepers, given) {
   box.innerHTML = '';
   const o = plan.options || {};
   if ((o.moments || []).length) {
@@ -3967,7 +4038,7 @@ function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
     f.append(label, sel);
     box.appendChild(f);
   }
-  if (o.whole && (o.entries || []).length) box.appendChild(entriesField(o.entries, plan, change, sizeMap));
+  if (o.whole && (o.entries || []).length) box.appendChild(entriesField(o.entries, plan, change, sizeMap, given));
   const way = el('div', 'field');
   way.appendChild(el('div', 'field-title', T('rd.way')));
   // all of it into an empty share, more entries than he handles one by one: only straight in
@@ -4182,16 +4253,18 @@ function momentLabel(m, o) {
  * A whole share's entries at its top: all of them, or the ones ticked. What is ticked stays across re-plans (another
  * moment, copy or swap, wake); an entry the chosen moment doesn't hold drops out.
  */
-function entriesField(entries, plan, change, sizeMap) {
+function entriesField(entries, plan, change, sizeMap, given) {
   const f = el('div', 'field rs-entries');
   f.appendChild(el('div', 'field-title', T('rd.items')));
-  const chosen = new Set(plan.target.items || entries.map((e) => e.name));
-  const send = () => change((now) => ({ snap: now.snap || plan.target.snap, items: entries.map((e) => e.name).filter((n) => chosen.has(n)) }));
+  const has = entries.filter((e) => !e.none);          // one the state has nothing of stands there with its reason, never to be ticked
+  const chosen = new Set(plan.target.items || has.map((e) => e.name));
+  const send = () => change((now) => ({ snap: now.snap || plan.target.snap, items: has.map((e) => e.name).filter((n) => chosen.has(n)) }));
   const all = el('label', 'check');
   const allBox = el('input');
   allBox.type = 'checkbox';
-  allBox.checked = entries.every((e) => chosen.has(e.name));
-  allBox.onchange = () => { entries.forEach((e) => (allBox.checked ? chosen.add(e.name) : chosen.delete(e.name))); send(); };
+  allBox.checked = has.length > 0 && has.every((e) => chosen.has(e.name));
+  allBox.disabled = !has.length;
+  allBox.onchange = () => { has.forEach((e) => (allBox.checked ? chosen.add(e.name) : chosen.delete(e.name))); send(); };
   all.append(allBox, el('span', '', T('rd.items_all', { share: (plan.options || {}).share || '' })));
   f.appendChild(all);
   const multi = ((plan.options || {}).parts || []).length > 1;
@@ -4199,11 +4272,12 @@ function entriesField(entries, plan, change, sizeMap) {
     const l = el('label', 'check rs-entry');
     const c = el('input');
     c.type = 'checkbox';
-    c.checked = chosen.has(e.name);
+    c.checked = !e.none && chosen.has(e.name);
+    c.disabled = !!e.none;
     c.onchange = () => { if (c.checked) chosen.add(e.name); else chosen.delete(e.name); send(); };
     const text = el('span', '', e.kind === 'file' ? e.name : `${e.name}/`);
     const bytes = entryBytes(e, sizeMap);
-    const meta = [bytes !== null ? fmt.size(bytes) : T('rd.item_measuring'), T(e.live ? 'rd.item_there' : e.empty ? 'rd.item_empty' : 'rd.item_not_there')];
+    const meta = [e.none ? T('rd.item_none') : bytes !== null ? fmt.size(bytes) : T(entryWaits(e, given) ? 'rd.item_measuring' : 'rd.item_unknown'), T(e.live ? 'rd.item_there' : e.empty ? 'rd.item_empty' : 'rd.item_not_there')];
     if (multi && (e.bases || []).length) meta.push(e.bases.join(' + '));
     text.appendChild(el('small', '', meta.join(' · ')));
     l.append(c, text);
@@ -4226,6 +4300,24 @@ function entryBytes(e, sizeMap) {
   return sum;
 }
 
+/** Is an entry's size still to come? Not for one the state has nothing of, or whose size nobody can say */
+const entryWaits = (e, given) => (e.bytes === null || e.bytes === undefined) && !e.none && !e.unsized && (e.paths || []).length > 0 && !(e.paths || []).some((x) => given && given.has(x));
+
+const sizePaths = (sizes) => sizes.paths || (sizes.path ? [sizes.path] : []);
+
+/** The paths a dialog waits for: of what comes back while that is measured, and of a whole share's entries */
+function sizesWanted(plan, sizes, sizeMap, given) {
+  const of = [...(sizes && sizes.measuring && !sizes.unknown ? sizePaths(sizes) : []),
+    ...((plan && plan.options && plan.options.entries) || []).filter((e) => entryWaits(e, given)).flatMap((e) => e.paths)];
+  return [...new Set(of)].filter((x) => !measured((sizeMap || {})[x]) && !given.has(x));
+}
+
+/** Those of them nobody measures: not in the agent's queue, and not running */
+function sizesLost(paths, part) {
+  const on = new Set([...((part && part.queue) || []), ...((part && part.running) || [])]);
+  return paths.filter((x) => !on.has(x));
+}
+
 /** A size the agent measured — with its apparent size (older entries came from a du that missed unmounted ZFS snapshots) */
 const measured = (g) => !!g && typeof g.bytes === 'number' && g.apparent !== undefined;
 
@@ -4234,7 +4326,7 @@ const measured = (g) => !!g && typeof g.bytes === 'number' && g.apparent !== und
  * doesn't compress, each ZFS source scaled to its data's own size (sizes.scale); the apparent size for sparse files.
  */
 function sizesDone(sizes, sizeMap) {
-  const paths = sizes.paths || (sizes.path ? [sizes.path] : []);
+  const paths = sizePaths(sizes);
   const got = paths.map((x) => sizeMap[x]);
   if (!got.length || !got.every(measured)) return null;
   const scale = sizes.scale || {};
@@ -5025,7 +5117,7 @@ function journalDetail(r) {
         const names = r.starts.join(', ');           // nothing of the copy goes aside: it only starts what was stopped for it
         p.append(restoreButton(T('j.start_left'), { kind: 'putback', id: r.id }, T('rd.title.start_left', { names }), { starts: true }), ' ', el('span', 'role', T('j.start_left_hint', { names })));
       } else {
-        p.append(restoreButton(T(r.kind === 'partner' ? 'j.drop' : 'j.putback'), { kind: 'putback', id: r.id }, T('rd.title.putback', { what: journalTitle(r) })), ' ',
+        p.append(restoreButton(T(r.kind === 'partner' ? 'j.drop' : 'j.putback'), { kind: 'putback', id: r.id }, T(r.kind === 'partner' ? 'rd.title.drop' : 'rd.title.putback', { what: journalTitle(r) }), { drops: r.kind === 'partner' }), ' ',
           el('span', 'role', T(putbackHint(r))));
       }
       box.appendChild(p);
@@ -5251,8 +5343,8 @@ Office.placesFrom(ID, (s, part) => {
 
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+  globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

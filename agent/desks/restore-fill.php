@@ -512,7 +512,7 @@ function rsShareRoot(array &$plan, array $moment, string $live, string $note = '
         return null;
     }
     $foreign = rsForeignPath((string) $moment['parts'][$base]['path']);
-    $then = [$st['mode'] & (isset($moment['usb']) ? 03777 : ($foreign ? 01777 : 07777)), $st['uid'], $st['gid']];      // as rsfForeignOpts()
+    $then = [$st['mode'] & ($foreign || isset($moment['usb']) ? 03777 : 07777), $st['uid'], $st['gid']];      // setgid passes a folder's group on, as rsfForeignOpts(); setuid never from elsewhere
     $is = [$now['mode'] & 07777, $now['uid'], $now['gid']];
     if ($then === $is) {
         return null;
