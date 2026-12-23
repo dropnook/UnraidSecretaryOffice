@@ -3780,11 +3780,7 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
     $moments = rsMoments($places, array_merge(rsKopiaRestored($path, $ctx), rspRestored($path), rsFilesStates($path, $owner, $ctx)));
     $gapEntry = $whole ? rsGapEntry($ctx, $share, $places) : null;
     // (its own ZFS snapshots: rsLocate() left those out already)
-    $gap = $gapEntry ?? function (string $n, string $at, array $part) use (&$ctx, $path, $places): ?string {
-        // (a dataset of its own here: a partner's copy of the share around it has only its empty place)
-        return str_starts_with((string) ($part['snap'] ?? ''), 'partner:') && $part['path'] !== ($part['top'] ?? null) && array_filter($places, fn ($p) => $p['own_dataset'])
-            ? 'dataset' : rsGapWhy($ctx, $path, null, rsGapRun($ctx, $part));
-    };
+    $gap = $gapEntry ?? function (string $n, string $at, array $part) use (&$ctx, $path): ?string { return rsGapWhy($ctx, $path, null, rsGapRun($ctx, $part)); };
     rsMomentHolds($moments, $whole, $gap);
     if (!$whole && ($gaps = array_merge(...array_map('array_values', array_column($places, 'gaps'))))) {
         $plan['notes'][] = ['key' => in_array('dataset', $gaps, true) ? 'note.files_gap_snaps' : 'note.files_gap_snaps_vm', 'warn' => true, 'params' => ['n' => count($gaps), 'path' => $path]];
@@ -3954,8 +3950,13 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         $plan['options']['entries'] = array_map(fn ($n) => ['name' => $n, 'kind' => $infos[$n]['kind'], 'bases' => array_column($infos[$n]['sources'], 'base'),
             'live' => (bool) $infos[$n]['content'], 'empty' => $infos[$n]['live'] && !$infos[$n]['content'], 'bytes' => $infos[$n]['bytes'],
             'paths' => array_column($infos[$n]['sources'], 'path')], $names);
-        $chosen = $items === null ? $names : array_values(array_intersect($names, $items));
+        // empty in this state while something is here: never taken unless the user ticks it (the code review, 2)
+        $kept = $items === null ? array_values(array_filter($names, fn ($n) => $infos[$n]['empty'] && $infos[$n]['content'])) : [];
+        $chosen = array_values($items === null ? array_diff($names, $kept) : array_intersect($names, $items));
         $plan['target']['items'] = $chosen;
+        if ($kept) {
+            $plan['notes'][] = ['key' => 'note.files_empty_kept', 'warn' => true, 'params' => ['names' => implode(', ', $kept)]];
+        }
         if (!$names) {
             $plan['blockers'][] = $asleep ? $sleepy() : ['key' => 'restore_not_in_snapshot', 'params' => ['path' => $path]];
             return $plan;
@@ -4044,14 +4045,14 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         }
         $src = array_column($it['sources'], 'path');
         // folders inside it that were datasets of their own: empty in this state, though the rest is there (the code review, 3)
-        $in = ['sure' => [], 'maybe' => []];
-        foreach ($it['kind'] === 'file' || isset($moment['usb']) ? [] : $it['sources'] as $x) {
+        $in = ['sure' => [], 'maybe' => [], 'here' => []];
+        foreach ($it['kind'] === 'file' || $it['empty'] ? [] : $it['sources'] as $x) {
             $snap = $x['snap'] ?? ($moment['kopia'] ? $moment['parts']['kopia']['snap'] : '');
             $in = array_merge_recursive($in, rsGapInside($ctx, "/mnt/user/$share/$n", ['path' => $x['path'], 'top' => $x['top'] ?? null, 'snap' => $snap,
                 'name' => $x['snap'] !== null ? substr($snap, (int) strpos($snap, '@') + 1) : ($moment['parts']['kopia']['name'] ?? '')], array_column($it['live'], 'live')));
         }
-        $dsGaps = array_values(array_unique($in['sure']));
-        array_push($innerGaps, ...array_map(fn ($x) => $whole ? "$n/$x" : $x, $dsGaps));
+        array_push($innerGaps, ...array_map(fn ($x) => $whole ? "$n/$x" : $x, array_values(array_unique($in['sure']))));
+        $dsGaps = array_values(array_unique(array_merge($in['sure'], $in['here'])));
         array_push($innerMaybe, ...array_map(fn ($x) => $whole ? "$n/$x" : $x, array_diff(array_unique($in['maybe']), $dsGaps)));
         if ($whole && $mode === 'swap' && $it['empty'] && $it['content']) {
             $emptyOver[] = $n;
@@ -4111,7 +4112,10 @@ function rsPlanFilesFor(string $path, string $momentId, string $mode, bool $wake
         }
     }
     if ($innerMaybe) {
-        $plan['notes'][] = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
+        $plan['notes'][] = $inner = ['key' => 'note.files_empty_listed', 'warn' => true, 'params' => ['names' => implode(', ', $innerMaybe), 'when' => rsListedDatasets($ctx)['time']]];
+        if (!$whole || $items !== null) {
+            $plan['after'][] = ['key' => $inner['key'], 'params' => $inner['params']];         // (all of a share: rsGapAfter())
+        }
     }
     if ($union) {
         $plan['notes'][] = ['key' => 'note.files_union', 'params' => ['bases' => implode(' + ', array_unique($union))]];

@@ -261,14 +261,46 @@ function testRestoreGapLive(): void
     rsPrivateDir(rsDir($id));
     file_put_contents(rsDir($id) . '/journal.json', json_encode(['id' => $id, 'kind' => 'partner', 'what' => 'zzdom', 'target' => ['pair' => 'aabbccdd', 'unit' => 'share:zzdom', 'dataset' => $ds, 'path' => '/mnt/user/zzdom'], 'result' => 'ok',
         'steps' => [], 'created' => 1, 'finished' => 2, 'pulled' => [['dataset' => $ds, 'pair' => 'aabbccdd', 'partner' => 'OldNAS', 'unit' => 'share:zzdom', 'snap' => 'uso-backup-20261130-0300', 'time' => 1, 'mount' => $mnt, 'path' => '/mnt/user/zzdom']]]));
-    $c = $ctx;
-    $p = rsPlanFilesFor('/mnt/user/zzdom', "partner:$id:share:zzdom", 'swap', false, ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null], '20261204-100000', $c);
-    $n = array_column($p['notes'], 'params', 'key');
-    same('restore gap live: the app\'s dataset stays as it is, named; an ordinary folder that is empty there and not here: said before it is swapped', ['app', ['full', 'plain'], 'plain'],
-        [$n['note.files_ds_gaps']['names'] ?? null, array_column($p['options']['entries'], 'name'), $n['note.files_empty_over']['names'] ?? null]);
-    $c = $ctx;
-    $p = rsPlanFilesFor('/mnt/user/zzdom/app', "partner:$id:share:zzdom", 'swap', false, ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $c);
-    same('restore gap live: … nor from the app\'s own row', [['restore_not_in_snapshot'], []], [array_column($p['blockers'], 'key'), $p['steps']]);
+    $plan = function (string $path, ?array $items, string $mode = 'swap') use ($ctx, $id): array {
+        $c = $ctx;
+        return rsPlanFilesFor($path, "partner:$id:share:zzdom", $mode, false, ['kind' => 'share', 'name' => 'zzdom', 'id' => 'zzdom', 'vm_state' => null], '20261204-100000', $c, $items);
+    };
+    $names = fn (array $p, string $k): ?string => array_column($p['notes'], 'params', 'key')[$k]['names'] ?? null;
+    $from = fn (array $p): array => array_values(array_map(fn ($s) => basename((string) $s['path']), array_filter($p['steps'], fn ($s) => $s['do'] === 'aside')));
+    $p = $plan('/mnt/user/zzdom', null);
+    same('restore gap live: empty in the partner\'s copy, full here — not ticked, named; nothing that is here goes aside', [['full'], 'app, plain', [], null],
+        [$p['target']['items'], $names($p, 'note.files_empty_kept'), $from($p), $names($p, 'note.files_ds_gaps')]);
+    $p = $plan('/mnt/user/zzdom', ['full', 'plain']);
+    same('restore gap live: … ticked by the user himself — said what happens', [['full', 'plain'], 'plain', ['plain'], null], [$p['target']['items'], $names($p, 'note.files_empty_over'), $from($p), $names($p, 'note.files_empty_kept')]);
+    $p = $plan('/mnt/user/zzdom/app', null, '');
+    same('restore gap live: … from the app\'s own row beside it, never over it by itself, and said to be empty', ['copy', false, true],
+        [$p['method'], $p['steps'][0]['holds'] ?? null, (bool) preg_grep('/^note\.files_empty_/', array_column($p['notes'], 'key'))]);
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzdom/app 1G 96K /mnt/old/zzdom/app\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261130-0300']));
+    $p = $plan('/mnt/user/zzdom', null);
+    same('restore gap live: … the list of the copy\'s run says it was a dataset — not in it, though it is one here now', ['app', 'plain', ['full', 'plain']],
+        [$names($p, 'note.files_ds_gaps'), $names($p, 'note.files_empty_kept'), array_column($p['options']['entries'], 'name')]);
+    $GLOBALS['rs'] = $saved;
+}
+
+/** All of an empty share comes back: a dataset deeper in it, empty in the state, is named before and after (the code review, 3) */
+function testRestoreGapFill(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('rsgonefill');
+    $w = fillServer($tmp, function (string $s): void {
+        @mkdir("$s/app/pg", 0755, true);
+        file_put_contents("$s/app/conf.txt", 'c');
+    });
+    @mkdir("$tmp/place/server/shares", 0755, true);
+    file_put_contents("$tmp/place/server/zfs-list.txt", "NAME USED REFER MOUNTPOINT\nold/zzfill/app 1G 96K /mnt/old/zzfill/app\nold/zzfill/app/pg 1G 96K /mnt/old/zzfill/app/pg\n");
+    file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261201-0300']));
+    $w['ctx']['old_shares'] = "$tmp/place/server/shares";
+    $p = fillPlan($w, '20261214-150000');
+    $names = fn (array $l): ?string => array_column($l, 'params', 'key')['note.files_empty_listed']['names'] ?? null;
+    same('restore gap fill: the database\'s dataset in the app\'s folder, named in the preview and in the result', [true, 'app/pg', 'app/pg'], [$p['steps'][0]['fill'] ?? null, $names($p['notes']), $names($p['after'])]);
+    ($w['stop'])();
     $GLOBALS['rs'] = $saved;
 }
 
@@ -305,6 +337,16 @@ function testRestoreGapInside(): void
     same('restore gap inside: the list of that very run knows it', 'pg', $names($plan([]), 'note.files_inner_gaps'));
     file_put_contents("$tmp/place/server/run.json", json_encode(['run' => '20261203-1100']));
     same('restore gap inside: … another run\'s list — only said that it was one then', [null, 'pg'], [$names($p = $plan([]), 'note.files_inner_gaps'), $names($p, 'note.files_empty_listed')]);
+    same('restore gap inside: … in the result too', true, in_array('note.files_empty_listed', array_column($p['after'], 'key'), true));
+    // one that is a dataset here now and holds something: never plainly «done» either
+    @mkdir("$live/cache", 0755, true);
+    file_put_contents("$live/cache/x", 'x');
+    $ctx['zfs']["$live/cache"] = 'hazel/zzdom/app/cache';
+    unset($GLOBALS['rs']['history']);
+    $GLOBALS['rs']['history_lines'] = fn (string $pool): array => [];
+    $c = $ctx;
+    $p = rsPlanFilesFor('/mnt/user/zzdom/app', '', 'copy', false, ['kind' => 'app', 'name' => 'zz', 'id' => 'zz', 'vm_state' => null], '20261204-100000', $c);
+    same('restore gap inside: a live dataset, empty in the state', [['cache'], true], [$p['steps'][0]['ds_gaps'] ?? null, in_array('note.files_inner', array_column($p['notes'], 'key'), true)]);
     // the copy says it again
     rsPrivateDir(rsData());
     $id = '20261204-100000-9a92';

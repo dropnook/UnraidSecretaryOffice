@@ -323,6 +323,20 @@ function rsPlanFill(array $plan, array $moment, array $places, array $e, array $
         $tops[] = $p['top'] ?? null;
         $snaps[] = str_contains((string) $p['path'], '/.zfs/snapshot/') && str_contains((string) $p['snap'], '@') ? (string) $p['snap'] : null;
     }
+    // datasets deeper in it, empty in this state (the code review, 3): those at its top are entries, named already
+    $in = ['sure' => [], 'maybe' => [], 'here' => []];
+    foreach ($moment['holds'] as $b) {
+        $in = array_merge_recursive($in, rsGapInside($ctx, "/mnt/user/$share", $moment['parts'][$b], []));
+    }
+    foreach (['note.files_inner_gaps' => $in['sure'], 'note.files_empty_listed' => array_diff($in['maybe'], $in['sure'])] as $key => $list) {
+        $list = array_unique(array_filter($list, fn ($x) => str_contains($x, '/')));
+        if ($list) {
+            $plan['notes'][] = ['key' => $key, 'warn' => true, 'params' => ['names' => implode(', ', $list)] + ($key === 'note.files_empty_listed' ? ['when' => rsListedDatasets($ctx)['time']] : [])];
+            if ($key === 'note.files_inner_gaps') {
+                $plan['after'][] = ['key' => $key, 'params' => ['names' => implode(', ', $list)]];
+            }
+        }
+    }
     if (count($from) > 1) {
         $plan['notes'][] = ['key' => 'note.files_union', 'params' => ['bases' => implode(' + ', $moment['holds'])]];
     }
@@ -475,6 +489,11 @@ function rsOwnerMode(array $r): string
  */
 function rsShareRoot(array &$plan, array $moment, string $live, string $note = 'note.share_root'): ?array
 {
+    // an app's or VM's own Kopia source (its name begins with a dot): the share's folder in it is the engine's `mkdir`, owned by
+    // whoever Kopia writes as - never taken over nor recommended (the code review, 5)
+    if (preg_match('/^kopia:(.+)$/D', (string) ($moment['id'] ?? ''), $m) && preg_match(RS_ID_PATTERN, $m[1]) && str_starts_with(rsStr(rsJournal($m[1])['target']['source'] ?? ''), '.')) {
+        return null;
+    }
     $base = $moment['holds'][0] ?? array_key_first($moment['parts']);
     $real = rsSnapReal((string) ($moment['parts'][$base]['path'] ?? ''));
     $st = $real === null ? false : rsfRead($real, function () use ($real): array|false {

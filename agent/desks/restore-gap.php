@@ -305,9 +305,11 @@ function rsDatasetsAt(string $ds, string $snap): array
 /**
  * Folders below what comes back that are empty in the state because they were datasets of their own (the code review, 3): an app's
  * dataset brought back from its own snapshot without the database's dataset inside it. By the same facts as rsGapWhy(); `maybe`:
- * only a hint, the list is another run's. $part: what is copied from ({path, top, snap, name}); $lives: where it lies here.
+ * only a hint, the list is another run's; `here`: a dataset here now that holds something (the plan has its own word for it,
+ * note.files_inner). $part: what is copied from ({path, top, snap, name}); $lives: where it lies here (nothing asleep). One look
+ * per name the facts give, never through the tree.
  *
- * @return array{sure: list<string>, maybe: list<string>}  their paths below it
+ * @return array{sure: list<string>, maybe: list<string>, here: list<string>}  their paths below it
  */
 function rsGapInside(array &$ctx, string $path, array $part, array $lives): array
 {
@@ -329,13 +331,24 @@ function rsGapInside(array &$ctx, string $path, array $part, array $lives): arra
             $found[$n] = 'sure';
         }
     }
-    $out = ['sure' => [], 'maybe' => []];
+    foreach ($lives as $at) {
+        foreach (array_keys($ctx['zfs']) as $mp) {
+            if (str_starts_with((string) $mp, "$at/")) {
+                $sub = substr((string) $mp, strlen($at) + 1);
+                $found[$sub] = rsEmptyPlace((string) $mp) ? ($found[$sub] ?? 'none') : 'here';
+            }
+        }
+    }
+    $out = ['sure' => [], 'maybe' => [], 'here' => []];
     $real = $found ? rsSnapReal((string) $part['path']) : null;
-    foreach ($real === null ? [] : $found as $sub => $how) {
-        // (one that is a dataset here now has its own word in the plan, for a local state)
-        $here = str_contains($id, '@') && array_filter($lives, fn ($at) => isset($ctx['zfs']["$at/$sub"]));
-        if (!$here && !str_contains("/$sub/", '/../') && !rsLinkBelow($real, "$real/$sub") && rsEmptyPlace("$real/$sub")) {
-            $out[$how][] = (string) $sub;
+    if ($real !== null) {
+        // (a USB disk's: in one go, given up when it falls silent)
+        $empty = rsfRead($real, fn (): array => array_values(array_filter(array_map('strval', array_keys($found)),
+            fn ($sub) => !str_contains("/$sub/", '/../') && !rsLinkBelow($real, "$real/$sub") && rsEmptyPlace("$real/$sub"))));
+        foreach ($empty as $sub) {
+            if ($found[$sub] !== 'none') {
+                $out[$found[$sub]][] = $sub;
+            }
         }
     }
     rsSnapReadRelease();
@@ -357,8 +370,8 @@ function rsVmDirs(array $vms): array
 
 /**
  * For a whole share: is the entry $n, found empty in a part of a moment, only the place of what isn't in it? One that is a dataset
- * here now is looked for in its own snapshots (rsItemPlaces()) - but a partner's copy has only the empty place of it: never
- * swapped for that (the code review, 2). As rsMomentEntries() and rsMomentHolds() ask it.
+ * here now is looked for in its own snapshots (rsItemPlaces()) where the state is a ZFS snapshot of this server; a partner's copy,
+ * Kopia's or a USB disk's is asked like any other (the code review, 2). As rsMomentEntries() and rsMomentHolds() ask it.
  *
  * @return callable(string, string, array): ?string  the name, where it is read, the moment's part; why (rsGapWhy()), null: it is not
  */
@@ -368,9 +381,9 @@ function rsGapEntry(array &$ctx, string $share, array $places): callable
         if (!rsEmptyPlace($real)) {
             return null;
         }
-        foreach ($places as $p) {
+        foreach (str_contains((string) ($part['snap'] ?? ''), '@') ? $places : [] as $p) {
             if (isset($ctx['zfs']["{$p['live']}/$n"])) {
-                return str_starts_with((string) ($part['snap'] ?? ''), 'partner:') ? 'dataset' : (str_contains((string) ($part['snap'] ?? ''), '@') ? null : rsGapWhy($ctx, "/mnt/user/$share/$n", null, ''));
+                return null;
             }
         }
         $id = explode('@', (string) ($part['snap'] ?? ''), 2);

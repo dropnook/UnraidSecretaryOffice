@@ -522,7 +522,8 @@ partner…*, its door takes any unit of the pair up to the quota, at any time; w
 *local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). **The backup place goes along**
 (2.0.1, `placeFollow()` in his desk.js): the first unit for a partner sets `partner_place` in the draft when the place can travel,
 seen in the setup and in the review. «Stays here» is kept per partner (`declined.json`, the place's key: a list of ids, the shape
-2.0.0 wrote) and stored with Apply (`place_local`, `backupPlaceLocalSave()`), never by the click (`setup.placeWords` until then): one more
+2.0.0 wrote) and stored with Apply (`place_local`) once the engine wrote the settings (`backupPlaceLocalSettle()`: a refused Apply leaves
+nothing), never by the click (`setup.placeWords` until then): one more
 unit is no new question, a new partner is one, a pair made anew carries it over (`plan.partner_now`). The whole share goes, so a
 share that holds other things (`place_other`) is only proposed. Saved settings are never changed: `place_home`
 (`backupPlaceHome()`) is the overview's line, with the reason when the place can't travel (put to rest per partner: `notice|place_cannot`). An app is «at the
@@ -1339,8 +1340,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   (`rsGapHint()`, `note.files_empty_listed`) —, or a VM's folder without its disk; such a
   moment is no source (`gaps`, `gaps_why` on the folder; `ds` in a share's plan), a folder that really was empty stays one («empty here»).
   A step whose source held something at the plan (`holds`) and brings nothing is `copy_nothing`, failed. Answers are remembered in
-  holds.json (`|gap`, `|empty`). «Swap it in…» names them too (`rsGapSwapNotes()`), a whole share's result repeats them (`rsGapAfter()`); a partner's copy
-  has only the empty place of what is a dataset here, so that one is never swapped for it; datasets inside an app's own (`rsGapInside()`)
+  holds.json (`|gap`, `|empty`). «Swap it in…» names them too (`rsGapSwapNotes()`), a whole share's result repeats them (`rsGapAfter()`); an entry of a share that is
+  empty in the state while something is here isn't ticked, and named (`note.files_empty_kept`); datasets deeper in a folder (`rsGapInside()`, from history, list and the live ones)
   are named in the plan and by the copy (`ds_gaps`). A history that can't be read in 5 s isn't asked again for an hour. **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
   (Kopia's «I don't know it», root 0555 of 1970, never, nor any root:root out of Kopia or a USB disk: the engine's `mkdir`; «Put back» does it as its very
   last step, so 2.0.0 has done the rest before it stops there), only said with the command on one with content; a foreign copy never brings set-uid.
