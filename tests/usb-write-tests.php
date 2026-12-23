@@ -1638,7 +1638,7 @@ function testUsbWriteHoles(): void
     $w->close('usb write: locked datasets');
 }
 
-/** Below 5 % (here 50 %) the disk is low: said once, the copies go on. Full, nothing new begun, only below twice the room a copy stops at (F8) */
+/** Below 5 % (here 50 %) the disk is low: said once, the copies go on. Below twice the room a copy stops at only what is known to fit is begun, hardly above it nothing (F8, 2.0.4) */
 function testUsbWriteLow(): void
 {
     if (($no = usbWriteNeeds()) !== '') {
@@ -1664,7 +1664,7 @@ function testUsbWriteLow(): void
     $r = $night();
     $id = json_decode($w->disk('cat ' . TARGET_MARKER), true)['disk_id'] ?? '-';
     same('usb write: the disk is low: its state is made, the result is ok, one warning says so', ['ok', 'yes', ['target_files_low'], true], $four($r), $said . $w->log);
-    check('usb write: ... with what is free, its size, and where it ends', (bool) preg_match('/item target_files_low .*free=\d{8,9} size=\d{9} full=20000000 /', $r[4]) && str_contains($r[4], 'The copies go on') && array_keys((array) $low()) === [$id], $r[4] . json_encode($low()));
+    check('usb write: ... with what is free, its size, and where it ends', (bool) preg_match('/item target_files_low .*free=\d{8,9} size=\d{9} full=10625000 /', $r[4]) && str_contains($r[4], 'The copies go on') && array_keys((array) $low()) === [$id], $r[4] . json_encode($low()));
     same('usb write: ... the next nights: not said again, the copies go on', [['ok', 'yes', [], true], ['ok', 'yes', [], true]], [$four($night()), $four($night())], $w->log);
     $said = $free(30);
     same('usb write: ... 30 MB free, a copy stops at 10: still copied', ['ok', 'yes', [], true], $four($night()), $said . $w->log);
@@ -1692,9 +1692,28 @@ function testUsbWriteLow(): void
         [$r['result'], $r['why'], $r['codes'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein')], $w->log);
     $w->settings("[share \"Fotos\"]\nmode = kopia\n");
     $s = $w->sums();
+    // 2.0.4 (M12): up to engine 2.99.11 the disk counted as full below twice the line a copy stops at - nothing at all was copied any more
     $said = $free(15);
     $r = $night();
-    same('usb write: below twice the line a copy stops at: full, nothing new is begun', ['failed', 'full', ['target_full'], count($s)], [$r[0], $r[1], $r[2], count($w->sums())], $said . $w->log);
+    same('usb write: below twice the line a copy stops at (15 of 10 MB): a small change still goes', ['ok', 'yes', [], true, count($s) + 1], [...$four($r), count($w->sums())], $said . $w->log);
+    // … a unit that doesn't fit there is known before anything of it is written, the ones behind it are copied
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Klein\"]\nmode = kopia\n");
+    $said = $free(15);
+    $s = $w->sums();
+    $w->src('head -c 9000000 /dev/urandom >big; echo tight >a/night');
+    $w->src('echo 4 >k', 'maple/Klein');
+    $r = $w->night('cp() { echo "cp $*" >>"$T/cps"; command cp "$@"; }', [], $two);
+    same('usb write: … 9 MB that don\'t fit beside a small change: named with what it needs, never begun (no clone of its state, nothing left), the small one copied, the disk not called full',
+        [['target_files_no_room'], 'yes', 'warnings', true, [], '', false, false],
+        [$r['codes'], $r['why'], $r['result'], (bool) preg_match('/item target_files_no_room .*unit=Shares\/Fotos need=9\d{6} free=1\d{7} room=10000000/', $r['out']), $w->unit('Shares/Fotos')['rest'], $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein'),
+         in_array($r['state'], $w->unit('Shares/Fotos')['states'], true), str_contains((string) @file_get_contents("{$w->t}/cps"), 'Shares/Fotos')], $said . $w->log);
+    $w->same('usb write: ... tight', $s);
+    $w->src('rm big');
+    $s = $w->sums();
+    $said = $free(10);
+    $r = $w->night('', [], $two);
+    same('usb write: hardly more than the line a copy stops at: full, nothing new is begun, what got no copy is named', ['failed', 'full', ['target_full'], count($s), 1],
+        [$r['result'], $r['why'], $r['codes'], count($w->sums()), preg_match('/item target_full .*missed=Shares\/Fotos, Shares\/Klein room=10000000/', $r['out'])], $said . $w->log);
     $w->same('usb write: ... full', $s);
     $w->close('usb write: low');
 }

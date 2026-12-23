@@ -10318,7 +10318,7 @@ function testSetupListDiff(): void
     check('setup diff: docker|no_stop, known and skip compared as sets', str_contains($js, "const SET_KEYS = /^docker\\|(no_stop|known|skip)$/;")
         && str_contains($js, '!same(asSet(k, a[k]), asSet(k, b[k]))'));
     check('setup diff: a list shows only what comes and goes', str_contains($js, 'function listChangeText(was, is)')
-        && str_contains($js, 'Array.isArray(saved[k]) && Array.isArray(view[k]) ? listChangeText(saved[k], view[k])'));
+        && str_contains($js, 'Array.isArray(saved[k]) && Array.isArray(view[k]) ? listChangeText(saved[k], rest(k))'));
 }
 
 function testMenuName(): void
@@ -20325,8 +20325,8 @@ JS);
         [(string) count($parts), 'setup.tile.local', false], [$r['fig']['basics'][0], $parts[0], $r['fig']['basics'][2]]);
     same('setup tiles: … no backup place: said, the tile in alert', ['setup.tile.no_place', true], [$r['noPlace']['sub'][0], $r['noPlace']['alert']]);
     $z = preg_split('/\s+/', trim((string) ($plan['P']['zfs|retention'] ?? '')));
-    same('setup tiles: Retention — the local ZFS snapshots\' «d w m» in short figures',
-        "setup.tile.u_d {\"n\":{$z[0]}} · setup.tile.u_w {\"n\":{$z[1]}} · setup.tile.u_m {\"n\":{$z[2]}}", $r['fig']['retention'][0]);
+    same('setup tiles: Retention — the local ZFS snapshots: so many of the newest, weeks, months (2.0.4, M6: the first figure counts no days)',
+        "setup.tile.u_new {\"n\":{$z[0]}} · setup.tile.u_w {\"n\":{$z[1]}} · setup.tile.u_m {\"n\":{$z[2]}}", $r['fig']['retention'][0]);
     $notes = isset($plan['notes']) ? array_sum(array_map(fn ($g) => count($g['items'] ?? []), $plan['notes'])) : count($plan['messages'] ?? []);
     same('setup tiles: «What the setup checked» — its messages counted', (string) $notes, $r['fig']['messages'][0]);
     same('setup tiles: a new share the page already says (truth.new), the plan not yet — the chip agrees, the plan\'s own row once; the rows\' count stays the plan\'s',
@@ -20623,11 +20623,11 @@ function testSetupAsleepKept(): void
          backupSetupPlanOld(1005, "$tmp/settings.ini"), backupSetupPlanOld(10, "$tmp/none.ini")]);
     $agent = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('plan old: setup_apply passes the page\'s plan time and refuses before anything is written',
-        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null)")
+        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null, \$r['dropped'] ?? null)")
         && strpos($agent, "throw new Problem('setup_plan_old')") < strpos($agent, '$file = "$data/state/setup-decisions.json";'));
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('plan old: the page sends its plan\'s time and looks again when refused',
-        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
+        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
     // every general key setup.sh knows has words in the apply dialog (the partner list has its own group)
     preg_match_all('/pinit "general\|([a-z_]+)"/', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
@@ -21291,7 +21291,7 @@ JS;
         in_array('share|fresh|', $n['owns'] ?? [], true) && in_array('vm|vmnew|', $n['owns'] ?? [], true));
     check('default: … the dialog leaves them out of the changes and offers the proposal on the new row',
         str_contains($js, "const changes = items.filter((x) => x.kind === 'key' && !ownOf(x.id)).map((x) => x.id);")
-        && str_contains($js, "no.onclick = () => { mineKeys.forEach((k) => setupDecline(k)); renderSetup(); setupApply(); };"));
+        && str_contains($js, 'no.onclick = () => again(key, !later);') && str_contains($js, 'const again = (key, on) => { laterSet(key, on); renderSetup(); setupApply(); };'));
     same('default: kopia stored while Kopia is off - never switched on: the new things local', [[1, 1], 'no', ['snapshot', 'off', 'snapshot', 'snapshot', 'snapshot']],
         [$n['kopiaOff']['levels'], $n['kopiaOff']['kopia'], $n['kopiaOff']['modes']]);
     same('default: «only to what is new» chosen on the page - the new things get it, the key set, the hand change and every row before stay',
@@ -83361,6 +83361,7 @@ require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to i
 require __DIR__ . '/moverelli-size-tests.php';   // Ms. Moverelli by size, what always stays, why each file goes (2.0.3)
 require __DIR__ . '/engine-names-tests.php';     // names, numbers and markers from elsewhere: checked when they are read (engine 2.99.11)
 require __DIR__ . '/kopia-incomplete-tests.php';  // a Kopia snapshot whose upload broke off is no copy: Kopia's real words (2026-12-17)
+require __DIR__ . '/setup-open-tests.php';       // Mr. Backupsy's setup: nothing falls out unsaid, new things left open, what leaves the house first, what a rule takes (2.0.4)
 require __DIR__ . '/second-time-tests.php';      // «remembered once, never done again» (GitHub #28): the list of what the code remembers, each with its test «second time» (2.0.3)
 
 /**
@@ -89996,6 +89997,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'moverellisize' => ['testMoverelliSizeOff', 'testMoverelliSizeAges', 'testMoverelliSizeFuture', 'testMoverelliSizeFill', 'testMoverelliKeep', 'testMoverelliKeepLanguages', 'testMoverelliKeepLook', 'testMoverelliPlainNumbers', 'testMoverelliSizeJackList', 'testMoverelliSizeSettings', 'testMoverelliKeepLevel', 'testMoverelliSizePage'],
+          'setupopen' => ['testSetupIncomplete', 'testSetupDecideLater', 'testSetupFirstOut', 'testBackupIgnoreLook', 'testBackupTargetAgain', 'testBackupSaidRight'],
           'enginenames' => ['testEngineNamesDropped', 'testEngineNumbers', 'testEngineBtrfsKeep', 'testEngineMarkerFields', 'testEngineRecordNumbers', 'testRestoreVmName', 'testShellSpelling'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteWhole', 'testUsbWriteVmOne', 'testUsbWriteCutFile', 'testUsbWriteRoomFirst', 'testUsbWriteBig', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',

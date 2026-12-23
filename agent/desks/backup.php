@@ -5138,7 +5138,7 @@ function backupShareTop(array $share, array $asleep): array
  */
 function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null, mixed $dropped = null): array
 {
-    $dir = backupCheckReady();
+    $dir = ($GLOBALS['backupReady'] ?? 'backupCheckReady')();
     $data = BACKUP_DATA_DIR;
     $plan = readJson("$data/state/setup-plan.json");
     if (!$plan || !is_array($decisions) || !$decisions || array_is_list($decisions) || count($decisions) > 5000) {
@@ -5200,9 +5200,10 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     if (is_array($placeLocal)) {
         backupPlaceLocalAsk(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
     }
-    backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
+    $test = $GLOBALS['backupLaunchTest'] ?? null;          // the tests' word: nothing is started
+    ($test ?? 'backupLaunch')(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
     logLine('Backup: setup.sh --apply started via at (' . count($clean) . ' decisions)');
-    return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
+    return ['ok' => true, 'started' => $test !== null || backupSetupWait(), 'state' => backupScan()];
 }
 
 /** What setup.sh --apply takes from the decisions alone (decisions_load()): settings.ini's lines of these keys are dropped first */

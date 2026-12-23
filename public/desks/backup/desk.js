@@ -3615,7 +3615,7 @@ function newParts(k, was, is) {
   if (!add.length || !setup.model) return [];
   if (/^docker\|(known|no_stop|skip)$/.test(k)) { const cts = new Set(setup.model.apps.flatMap(newCts)); return add.filter((n) => cts.has(n)); }
   const m = /^share\|(.+)\|kopia_(ignore|known)$/.exec(k);
-  if (!m || was === undefined) return [];
+  if (!m || (m[2] === 'known' && was === undefined)) return [];        // the first record of its folders is a change of its own
   const dirs = new Set([...waitingFolders().filter((w) => w.share === m[1]).flatMap((w) => [w.dir, ruleName(w.dir)]),
     ...setup.model.apps.filter((a) => a.isNew).flatMap((a) => appFoldersAll(a).filter((f) => f.share === m[1]).map((f) => f.dir)),
     ...setup.model.vms.filter((x) => x.isNew).flatMap((x) => x.folders.filter((f) => f.share === m[1]).map((f) => f.dir))]);
