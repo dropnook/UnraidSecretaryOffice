@@ -724,8 +724,8 @@ function testNewServerTried(): void
             $three = (int) array_search($w['move.s3'], $m, true);
             $out = ['2' => [], '5' => []];
             foreach ($m as $i => $l) {
-                if (str_starts_with($l, explode('{', $w['move.odd_name'])[0])) {
-                    $n = preg_match('/^' . str_replace('\{names\}', '(.*?)', preg_quote($w['move.odd_name'], '/')) . '$/u', $l, $x) ? explode(', ', $x[1]) : ['?'];
+                if (str_starts_with($l, explode('{', $w['move.odd_command'])[0])) {            // (the command keeps the old name: one advice, F38)
+                    $n = preg_match('/^' . str_replace('\{names\}', '(.*?)', preg_quote($w['move.odd_command'], '/')) . '$/u', $l, $x) ? explode(', ', $x[1]) : ['?'];
                     sort($n);
                     $out[$i < $three ? '2' : '5'] = $n;
                 }

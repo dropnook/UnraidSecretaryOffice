@@ -341,6 +341,17 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('run card: a first copy still to come - no time', B.progress().eta, null);
   B.setState(run([tg({ result: 'skipped', first_copy: true })]));
   same('run card: a disk left out this run (not plugged in) - the time as before', Math.round(B.progress().eta - now), 0);
+  // engine 2.99.9: the storage does not answer - said since when, no time left told while it lasts; over again: as before
+  const q = (kopia, targets) => { const r = run(targets || []); r.status.kopia = { ...r.status.kopia, ...kopia }; B.setState(r); return B.progress(); };
+  p = q({ planned: ['appdata', 'media'], current: 'media', current_since: now - 400, silent_since: now - 180 });
+  same('silent storage: the run card says since when and tells no time left', [p.silent, p.eta, p.restEta, B.bubbleText().filter((x) => /^silent|eta/.test(x))],
+    [{ since: now - 180, name: '' }, null, null, [`silent.now {"when":"time(${now - 180})","name":""}`]]);
+  p = q({ planned: ['appdata', 'media'], current: 'media', current_since: now - 400, silent_since: null });
+  same('silent storage: it answers again - nothing said', [p.silent, B.bubbleText().some((x) => x.startsWith('silent'))], [null, false]);
+  const t2 = tg({ kind: 's3', name: 'B2', result: 'running', current: 'Fotos', current_since: now - 720, silent_since: now - 180 });
+  p = q({}, [t2]);
+  same('silent storage: an extra target\'s, named, in its own line too', [p.silent, p.eta, B.targetRunLine(t2).info.includes(`silent.short {"when":"time(${now - 180})"}`)],
+    [{ since: now - 180, name: 'B2' }, null, true]);
   // «Stop the run?»: plain files onto the disk are no Kopia
   same('stop: plain files being copied say so, Kopia\'s upload says Kopia', [B.abortNowText(run([tg({ result: 'running' })]).status), B.abortNowText(run([]).status), B.abortNowText({ ...run([]).status, phase: 'snapshots' })],
     ['abort_files {"name":"WD"}', 'abort_kopia', '']);
@@ -434,6 +445,22 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
     [rowOf(rows, 'share', 'appdata').level, rowOf(rows, 'share', 'appdata').why, rowOf(rows, 'share', 'appdata').since, B.protChip(rowOf(rows, 'share', 'appdata')).note.since,
       byKeyOf(tiles, 'targets').alert, byKeyOf(tiles, 'targets').sub[0].startsWith('stat.kopia_stuck'), B.bubbleText().some((x) => x.startsWith('bubble.last_ok_kopia'))],
     ['offsite', ['kopia_stuck'], NOW - 7200, NOW - 7200, true, true, false]);
+  // 2.0.1, M14: the storage gone at the start of a run — said as that, never «an error in the settings»; a real one beside it still is
+  const said = () => B.notices().map((n) => n.textContent || n.text || '').filter((x) => /offsite_away|drift_errors/.test(x)).map((x) => x.split(' ')[0]);
+  s = base();
+  s.drift = { time: NOW, items: [{ level: 'error', code: 'kopia_unreachable', params: { name: 'kopia' }, text: 'x' }] };
+  B.setState(s);
+  const m14 = [said()];
+  same('M14: ... and no «something changed on the server»: neither in the bubble nor as a tile',
+    [B.bubbleText().some((x) => x.startsWith('bubble.drift')), !!byKeyOf(B.overviewTiles(), 'drift')], [false, false]);
+  s.offsite = { unreachable_since: NOW - 7200, run: '20260101-0100', last: NOW, last_run: '20260101-0100' };
+  B.setState(s);
+  m14.push(said());
+  s.drift = { ...s.drift, items: s.drift.items.concat({ level: 'error', code: 'share_gone', params: {}, text: 'y' }) };
+  B.setState(s);
+  m14.push(said());
+  same('M14: the storage gone at the start - a callout of its own (with «since» once a run said it), no error in the settings; another error is still counted',
+    m14, [['notice.offsite_away_now'], ['notice.offsite_away'], ['notice.offsite_away', 'notice.drift_errors']]);
   // T09: set offsite, Kopia never made a copy — only local, «no copy yet»
   s = base();
   s.protection = { ...s.protection, 'share:appdata': P('local', { set: 'offsite', why: ['kopia_never'] }) };
@@ -746,6 +773,24 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   B.setState(st);
   same('B2: Kopia targets - whole and waiting count, invalid and files mode not', B.kopiaTargets().map((t) => t.id), ['a1b2c3d4', 'deadbeef']);
   same('F6: the targets that take copies - an unencrypted disk counts, an invalid one not', B.copyTargets().map((t) => t.id), ['a1b2c3d4', 'deadbeef', '0ddba11a']);
+  // 2.0.1: «main»'s storage did not answer in the last run - not up to date though sources went before it; so does a target's;
+  // and a run stopped by hand in the middle of its uploads (kopia_open) is no copy of it
+  {
+    const was = { offsite: st.offsite, targets: st.targets, truth: st.truth, history: st.history };
+    const now2 = () => [mainRow().current, mainRow().problem, B.targetProblemText(mainRow())];
+    st.targets = [T1]; st.offsite = null; B.setState(st);
+    const fine = now2();
+    st.offsite = { unreachable_since: NOW - 7200 }; B.setState(st);
+    same('away: «main» fine / its storage did not answer in the last run - not current, says since when, first in the list',
+      [fine, now2(), B.targetRows()[0].id, B.targetsTile({}).value],
+      [[true, '', ''], [false, 'away', `stat.offsite_unreachable_since {"when":"date(${NOW - 7200})"}`], 'main', 'targets.current {"n":1,"m":2}']);
+    st.offsite = null; st.targets = [{ ...T1, last: { result: 'failed', why: 'unreachable', finished: NOW - 3500 } }]; B.setState(st);
+    const tw = B.targetRows().find((r) => r.id === T1.id);
+    same('away: an extra target that did not answer in the last run', [tw.current, tw.problem, B.targetProblemText(tw)], [false, 'away', 'targets.problem.away']);
+    st.targets = [T1]; st.history = [{ ...st.history[0], kopia_open: 2 }, ...st.history.slice(1)]; B.setState(st);
+    same('stopped by hand in the middle of the uploads: «main» not up to date', [B.mainLast() && B.mainLast().result, mainRow().current], ['aborted', false]);
+    Object.assign(st, was); B.setState(st);
+  }
   // «local + USB disk» with an unencrypted disk alone: copies leave the server, no Kopia repository takes one
   st.settings.kopia_enabled = false;
   st.targets = [{ ...T1, mode: 'files' }];

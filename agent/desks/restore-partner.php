@@ -346,7 +346,11 @@ function rspTick(): void
     $peekDue = false;
     foreach ((array) ($GLOBALS['rs']['state']['kept'] ?? []) as $k) {
         foreach (empty($k['asleep']) ? (array) ($k['units'] ?? []) : [] as $u) {
-            $peekDue = $peekDue || (($u['unit'] ?? 'place') !== 'place' && array_filter((array) ($u['snaps'] ?? []), fn ($sn) => ($sn['inside'] ?? null) === null && empty($sn['unread'])));
+            $sn = $u['snaps'][0] ?? null;
+            $peekDue = $peekDue || (($u['unit'] ?? 'place') === 'place'
+                ? isset($u['unit']) && $sn !== null && ($u['packages'] ?? null) === null && empty($sn['unread'])
+                : (array_filter((array) ($u['snaps'] ?? []), fn ($sn) => ($sn['inside'] ?? null) === null && empty($sn['unread']))
+                    || (!str_starts_with($u['unit'], 'vm:') && $sn !== null && ($sn['bare'] ?? null) === null && empty($sn['unread']))));
         }
     }
     if (rspLookStart($sources || $peekDue, $due || $want || $peekDue, $want, $now, (int) ($GLOBALS['rspLaunched'] ?? 0), 'rspLooking', fn (): bool => deskHired('restore'))) {
@@ -377,6 +381,7 @@ function rspTick(): void
         $GLOBALS['rspRecvSig'] = $recvSig;
         $state = $GLOBALS['rs']['state'];
         $state['partners'] = rspState();
+        $state = rspChipsAnew($state);
         if ($kept) {
             $state['kept'] = rspKept();
         }
@@ -393,6 +398,30 @@ function rspWantLook(): array
 }
 
 /**
+ * A handover by ticket that has ended before its time (the restore tester, 15): the partner's door answered and lets this server in
+ * no more - the pairing there was made anew, the ticket taken back. Never for a partner that merely doesn't answer, nor for a door
+ * that never let it in (then nothing of it is known, and it is said as before). The next look that gets in ends it.
+ */
+function rspTicketEnded(array $src, ?array $held): bool
+{
+    return $src['kind'] === 'ticket' && ($held['reachable'] ?? null) === false && ($held['looked'] ?? null) !== null
+        && in_array($held['why'] ?? null, ['denied', 'no_ticket', 'no_pair', 'ticket_expired'], true);
+}
+
+/** The living pairing with the same server as an ended ticket's: its id, null — none (the name, or a host key of its) */
+function rspLivingPair(array $ticket, array $sources): ?string
+{
+    foreach ($sources as $s) {
+        $why = $s['kind'] === 'pair' ? rspHeld($s['id'])['why'] ?? null : 'ticket';
+        if (!in_array($why, ['ticket', 'denied', 'no_pair'], true) && (strcasecmp($s['name'], $ticket['name']) === 0
+            || array_intersect((array) ($s['pair']['host_keys'] ?? []), (array) ($ticket['pair']['host_keys'] ?? [])))) {
+            return $s['id'];
+        }
+    }
+    return null;
+}
+
+/**
  * His state's `partners`: per source what it holds of mine, newest moment first — never a key. A partner that answers
  * but no longer knows the pair (`no_pair`: set up anew, the Team Lead's partner_no_pair): what it said it keeps is from
  * then — its units unknown now, no moment offered (its door refuses every pull until the two are paired again).
@@ -401,11 +430,13 @@ function rspState(): array
 {
     $out = [];
     $looking = rspLooking() || is_file(rspWantFile());
-    foreach (rspSources() as $src) {
+    $sources = rspSources();
+    foreach ($sources as $src) {
         $h = rspHeld($src['id']);
         $gone = ($h['why'] ?? null) === 'no_pair';
+        $ended = rspTicketEnded($src, $h);               // no unit of it is offered anywhere any more
         $units = [];
-        foreach ($src['units'] as $u) {
+        foreach ($ended ? [] : $src['units'] as $u) {
             $snaps = $gone ? [] : array_reverse((array) ($h['units'][$u] ?? []));
             $units[] = ['unit' => $u, 'snaps' => $snaps, 'newest' => $snaps[0]['creation'] ?? null, 'why' => $h['unit_why'][$u] ?? null,
                         'known' => !$gone && isset($h['units'][$u])];
@@ -413,7 +444,8 @@ function rspState(): array
         usort($units, fn ($a, $b) => [$a['unit'] !== 'place', $a['unit']] <=> [$b['unit'] !== 'place', $b['unit']]);
         $out[] = ['id' => $src['id'], 'name' => $src['name'], 'kind' => $src['kind'], 'of' => $src['of'], 'expires' => $src['expires'],
                   'looked' => $h['looked'] ?? null, 'tried' => $h['tried'] ?? null, 'reachable' => $h['reachable'] ?? null, 'why' => $h['why'] ?? null,
-                  'looking' => $looking, 'units' => $units, 'pools' => $src['kind'] === 'ticket' ? partnerPools() : null];
+                  'looking' => $looking, 'units' => $units, 'pools' => $src['kind'] === 'ticket' ? partnerPools() : null]
+            + ($ended ? ['ended' => true, 'living' => rspLivingPair($src, $sources)] : []);
     }
     return $out;
 }
@@ -443,6 +475,105 @@ function rspChips(array $partners, array $shares, ?string $vm = null, ?string $a
         }
     }
     return $out;
+}
+
+/** ... of an app's row: a folder in a dataset of its own travels only as the app's own unit, never in its share's (the truth review T06) */
+function rspAppChips(array $partners, array $a): array
+{
+    return rspChips($partners, array_merge(array_map(fn ($f) => rsOwnDataset($f) ? '' : (explode('/', (string) $f['path'])[3] ?? ''), $a['folders']),
+        array_column($a['shares'], 'share')), null, $a['name']);
+}
+
+/** ... of a VM's row */
+function rspVmChips(array $partners, array $v): array
+{
+    return rspChips($partners, array_map(fn ($f) => rsOwnDataset($f) ? '' : $f['share'], $v['folders']), $v['name']);
+}
+
+/** After a look at the partners: the rows' own word of what is there with it, else a row names an older state than its dialog fetches (8) */
+function rspChipsAnew(array $state): array
+{
+    foreach ($state['apps'] ?? [] as $i => $a) {
+        $state['apps'][$i]['at_partner'] = rspAppChips($state['partners'], $a);
+    }
+    foreach ($state['vms'] ?? [] as $i => $v) {
+        $state['vms'][$i]['at_partner'] = rspVmChips($state['partners'], $v);
+    }
+    foreach ($state['shares_back'] ?? [] as $i => $x) {
+        $state['shares_back'][$i]['at_partner'] = rspChips($state['partners'], [$x['name']]);
+    }
+    return $state;
+}
+
+/**
+ * What is to come back is gone here, and a partner keeps a newer state of it than any offered (the restore tester, 4): which one, by
+ * what the last look at the partners said - nobody is asked now. $here: the newest offered (its name and time), null: none is.
+ * A share's copy says nothing of a folder in it that was a dataset of its own then: neither by the last run's list, nor in a run
+ * whose snapshot here holds only its empty place or nothing at all ($gaps: those moments' keys). `sure` false: the copy is of the share around it.
+ *
+ * @return array{pair: string, name: string, unit: string, snap: string, time: int, here: ?int, sure: bool, share: string}|null
+ */
+function rspNewerThan(array &$ctx, string $path, array $owner, ?array $here, array $gaps): ?array
+{
+    [$share, $rel] = explode('/', substr($path, strlen('/mnt/user/')), 2) + [1 => ''];
+    $units = ["share:$share" => $rel === ''];
+    if ($rel !== '' && in_array($owner['kind'], ['app', 'vm'], true)) {
+        $units["{$owner['kind']}:{$owner['name']}"] = true;
+    }
+    $listed = $rel !== '' && isset(rsListedDatasets($ctx)['ds']["$share/$rel"]);
+    $best = null;
+    foreach ((array) ($ctx['partners'] ?? []) as $p) {
+        foreach ($p['units'] as $u) {
+            $sure = $units[$u['unit']] ?? null;
+            foreach ($sure === null || (!$sure && $listed) ? [] : $u['snaps'] as $s) {
+                $run = preg_match('/(\d{8}-\d{4})$/D', (string) $s['name'], $m) ? "run:$m[1]" : '';
+                if (!is_int($s['creation'] ?? null) || (str_starts_with($u['unit'], 'share:') && isset($gaps[$run]))) {
+                    continue;
+                }
+                if (($here === null || ($s['creation'] > $here['time'] + RS_SAME_RUN && !str_ends_with((string) $here['name'], (string) $s['name'])))
+                    && ($best === null || $s['creation'] > $best['time'] || ($s['creation'] === $best['time'] && $sure && !$best['sure']))) {
+                    $best = ['pair' => $p['id'], 'name' => $p['name'], 'unit' => $u['unit'], 'snap' => $s['name'], 'time' => $s['creation'],
+                             'here' => $here['time'] ?? null, 'sure' => $sure, 'share' => $share];
+                }
+                break;                      // newest first: the first that counts is this unit's newest
+            }
+        }
+    }
+    return $best;
+}
+
+/**
+ * What a copy at a partner doesn't have, as far as it is known before it is fetched (the restore tester, 6): the datasets of their own
+ * inside the unit's folder, by the last backup run's list - a partner gets a unit without them. Only the topmost of each.
+ *
+ * @return array{names: list<string>, sure: bool, when: int}  sure: the copy is of that very run
+ */
+function rspUnitGaps(array $ctx, string $unit, string $snap, array $state): array
+{
+    $l = rsListedDatasets($ctx);
+    [$kind, $name] = explode(':', $unit, 2) + [1 => ''];
+    $tops = $kind === 'share' ? [$name] : [];
+    foreach ($kind === 'app' || $kind === 'vm' ? (array) ($state[$kind . 's'] ?? []) : [] as $x) {
+        foreach ($x['name'] === $name ? $x['folders'] : [] as $f) {
+            $rel = substr((string) $f['path'], strlen('/mnt/user/'));
+            if (isset($l['ds'][$rel])) {                    // the unit is the dataset its folder was
+                $tops[] = $rel;
+            }
+        }
+    }
+    $names = [];
+    foreach ($tops as $top) {
+        $in = [];
+        foreach (array_keys($l['ds']) as $ds) {
+            if (str_starts_with((string) $ds, "$top/")) {
+                $in[substr((string) $ds, strlen($top) + 1)] = true;
+            }
+        }
+        array_push($names, ...array_map('strval', array_filter(array_keys($in), fn ($x) => !rsBelowAny(dirname((string) $x), $in))));
+    }
+    $names = array_values(array_unique($names));
+    sort($names, SORT_STRING);
+    return ['names' => $names, 'sure' => $l['run'] !== '' && str_ends_with($snap, $l['run']), 'when' => $l['time']];
 }
 
 // ===================================================================== the plan
@@ -491,6 +622,61 @@ function rspUserPath(?string $mountpoint): ?string
 }
 
 /**
+ * Where a unit's data lives on this server (/mnt/user/…), by its dataset — also one that is gone (2.0.1, F19: a VM's dataset
+ * destroyed, its copy pulled from the partner had no place to go to): the nearest dataset above it that is here says where.
+ * Never the backup place; null: can't be told.
+ */
+function rspPlacePath(string $orig, string $unit): ?string
+{
+    if ($unit === 'place') {
+        return null;
+    }
+    for ($ds = $orig, $below = ''; $ds !== ''; $below = substr($ds, (int) strrpos($ds, '/')) . $below, $ds = substr($ds, 0, (int) strrpos($ds, '/'))) {
+        $mnt = rspDsGet($ds, 'mountpoint');
+        if ($mnt !== null) {
+            $path = rspUserPath(rtrim($mnt, '/') . $below);
+            if ($path !== null) {
+                return $path;
+            }
+            break;
+        }
+        if (!str_contains($ds, '/')) {
+            break;
+        }
+    }
+    return str_starts_with($unit, 'share:') ? '/mnt/user/' . substr($unit, 6) : null;
+}
+
+/** The place of a pull whose journal has none (a VM or app whose folder was gone at the pull, before 2.0.1) — asked once per pull */
+function rspPulledPath(string $dataset, string $unit): ?string
+{
+    if (isset($GLOBALS['rs']['pulled_paths'][$dataset])) {
+        return $GLOBALS['rs']['pulled_paths'][$dataset];
+    }
+    $path = null;
+    if (basename(dirname($dataset)) !== RSP_PARENT) {
+        $path = preg_match('#^(.+/.+)\.restored-\d{8}-\d{6}$#D', $dataset, $m) ? rspPlacePath($m[1], $unit) : null;
+    } elseif (str_starts_with($unit, 'vm:')) {
+        $path = rspVmFolder(substr($unit, 3));
+    }
+    if ($path !== null) {
+        $GLOBALS['rs']['pulled_paths'][$dataset] = $path;
+    }
+    return $path;
+}
+
+/** The folder of a VM as its package names it (the state's) */
+function rspVmFolder(string $name): ?string
+{
+    foreach ((array) ($GLOBALS['rs']['state']['vms'] ?? []) as $v) {
+        if (($v['name'] ?? null) === $name && is_string($v['folders'][0]['path'] ?? null)) {
+            return $v['folders'][0]['path'];
+        }
+    }
+    return null;
+}
+
+/**
  * Where a pull lands: always a NEW dataset, never over anything.
  *   a pair (my own copies come back): <the unit's dataset here>.restored-<time> beside it — the dataset from the
  *     engine's record of what it sent (state/partner-sent.json), else from its plan (partnerUnits())
@@ -523,7 +709,7 @@ function rspTarget(array $src, string $unit, ?string $pool, string $stamp, array
         $out['pool'] = explode('/', $orig)[0];
         $out['dataset'] = "$orig.restored-$stamp";
         $out['parent'] = substr($orig, 0, (int) strrpos($orig, '/'));
-        $out['path'] = $unit === 'place' ? null : (rspUserPath(rspDsGet($orig, 'mountpoint')) ?? ($unit !== '' && str_starts_with($unit, 'share:') ? '/mnt/user/' . substr($unit, 6) : null));
+        $out['path'] = rspPlacePath($orig, $unit);
         $out['orig'] = $orig;
         return $out;
     }
@@ -564,12 +750,7 @@ function rspTarget(array $src, string $unit, ?string $pool, string $stamp, array
             default   => ['key' => 'note.partner_share_elsewhere', 'params' => ['share' => $share]],
         };
     } elseif (str_starts_with($unit, 'vm:')) {
-        $name = substr($unit, 3);
-        foreach ((array) ($GLOBALS['rs']['state']['vms'] ?? []) as $v) {
-            if (($v['name'] ?? null) === $name && is_string($v['folders'][0]['path'] ?? null)) {
-                $out['path'] = $v['folders'][0]['path'];
-            }
-        }
+        $out['path'] = rspVmFolder(substr($unit, 3));
     }
     $parent = "$pool/" . RSP_PARENT;
     $ds = "$parent/$dashed";
@@ -772,6 +953,10 @@ function rsPlanPartner(array $r, string $stamp): array
         $moment = $s['name'] === $snap ? $s : $moment;
     }
     $plan['options'] = ['pools' => $src['kind'] === 'ticket' ? partnerPools() : null, 'kind' => $src['kind']];
+    if (rspTicketEnded($src, $held)) {
+        $plan['blockers'][] = ['key' => 'restore_ticket_ended', 'params' => ['name' => $src['name'], 'of' => (string) $src['of']]];
+        return $plan;
+    }
     if (($held['why'] ?? null) === 'no_pair') {
         // it no longer knows this pair: its door would refuse the pull — what it keeps is unknown now (the Team Lead's finding)
         $plan['blockers'][] = ['key' => 'restore_partner_no_pair', 'params' => ['name' => $src['name']]];
@@ -856,6 +1041,13 @@ function rsPlanPartner(array $r, string $stamp): array
         }
     }
     $plan['steps'] = $steps;
+    $state = (array) ($GLOBALS['rs']['state'] ?? []);
+    $gaps = rspUnitGaps(['old_shares' => $state['server']['shares'] ?? null], $unit, $snap, $state);
+    if ($gaps['names']) {
+        $note = ['key' => $gaps['sure'] ? 'note.partner_gaps' : 'note.partner_gaps_maybe', 'params' => ['names' => rsNamesSome($gaps['names']), 'when' => $gaps['when']]];
+        $plan['notes'][] = $note + ['warn' => true];
+        $plan['after'][] = $note;
+    }
     $plan['notes'][] = ['key' => 'note.partner_beside', 'params' => ['name' => $src['name']]];
     $plan['after'][] = ['key' => 'after.partner_drop', 'params' => []];
     $free = count($pools) === 1 ? rspPoolFree((string) array_key_first($pools)) : null;
@@ -1173,7 +1365,7 @@ function rspPulled(): array
             }
             $mnt = is_string($p['mount'] ?? null) && dirname($p['mount']) === rspMountRoot() ? $p['mount'] : null;
             $out[] = ['journal' => $row['id'], 'dataset' => $p['dataset'], 'pair' => (string) ($p['pair'] ?? ''), 'partner' => (string) ($p['partner'] ?? ''), 'unit' => $p['unit'], 'snap' => (string) ($p['snap'] ?? ''),
-                      'time' => is_int($p['time'] ?? null) ? $p['time'] : null, 'path' => is_string($p['path'] ?? null) && rsCleanPath($p['path']) ? $p['path'] : null,
+                      'time' => is_int($p['time'] ?? null) ? $p['time'] : null, 'path' => is_string($p['path'] ?? null) && rsCleanPath($p['path']) ? $p['path'] : rspPulledPath($p['dataset'], $p['unit']),
                       'mount' => $mnt, 'mounted' => $mnt !== null && in_array($mnt, $mounts[$p['dataset']] ?? [], true)];
         }
     }
@@ -1340,13 +1532,23 @@ function rspKept(): array
             $snaps = $asleep ? [] : rspSnapsOf($ds);
             foreach ($snaps as $i => $sn) {
                 $snaps[$i]['inside'] = $u['unit'] === 'place' ? null : rspInside($cache, $ds, $sn['name'], $sn['creation']);
-                $snaps[$i]['unread'] = $u['unit'] !== 'place' && rspPeekFailed($cache, $ds, $sn['name'], (int) $sn['creation']);
+                $snaps[$i]['bare'] = $u['unit'] === 'place' ? null : rspBare($cache, $ds, $sn['name'], $sn['creation']);
+                $snaps[$i]['unread'] = rspPeekFailed($cache, $ds, $sn['name'], (int) $sn['creation']);
             }
             // the apps and VMs inside its newest moment (asleep: what was read of the moment the door noted last)
             $inside = $u['unit'] === 'place' ? null : ($snaps ? $snaps[0]['inside'] : (is_string($u['snap'] ?? null) ? rspInside($cache, $ds, $u['snap'], null) : null));
             $units[] = ['unit' => $u['unit'], 'dataset' => $ds, 'snap' => $u['snap'], 'time' => $u['time'], 'new' => $u['new'], 'stale' => $u['stale'],
                         'snaps' => $snaps, 'n' => $snaps ? count($snaps) : $u['snaps'], 'newest' => $snaps[0]['creation'] ?? ($u['time'] ?: null),
-                        'bytes' => $snaps[0]['referenced'] ?? null, 'inside' => $inside];
+                        'bytes' => $snaps[0]['referenced'] ?? null, 'inside' => $inside]
+                // 2.0.1: the packages of the backup place's newest moment (null: not read yet)
+                + ($u['unit'] === 'place' ? ['packages' => $snaps ? rspKeptPackages($cache, $ds, $snaps[0]['name'], $snaps[0]['creation']) : null] : []);
+        }
+        // 2.0.1: per bare database of a unit's newest moment where its dump and template are: `package` of the place's newest
+        // moment, null when it holds none; `place` no (none here) | unread | yes
+        $place = array_values(array_filter($units, fn ($u) => $u['unit'] === 'place' && $u['snaps']))[0] ?? null;
+        foreach ($units as $i => $u) {
+            $units[$i]['bare'] = array_map(fn ($b) => ['folder' => $b, 'place' => $place === null ? 'no' : ($place['packages'] === null ? 'unread' : 'yes'),
+                'package' => rspBarePackage($place['packages'] ?? [], $u['unit'], $b)], $u['snaps'][0]['bare'] ?? []);
         }
         usort($units, fn ($a, $b) => [$a['unit'] !== 'place', $a['unit']] <=> [$b['unit'] !== 'place', $b['unit']]);
         $out[] = ['id' => $p['id'], 'name' => $p['name'], 'pool' => $pool, 'asleep' => $asleep, 'used_bytes' => is_int($got['used_bytes'] ?? null) ? $got['used_bytes'] : null,
@@ -1383,13 +1585,45 @@ function rspFolderState(string $path): string
  * packages read — its own .uso-backup and those of its folders one level down — and unmounted again. Per folder
  * (''= the copy's top): {kind app|vm, name, dirs}. $GLOBALS['rs']['peek'] for the tests. Nothing found: [].
  */
-function rspPeek(string $snapshot, ?bool &$read = null): array
+function rspPeek(string $snapshot, ?bool &$read = null, ?array &$bare = null): array
 {
     $read = false;
+    $bare = [];
     if (isset($GLOBALS['rs']['peek'])) {
         $read = true;
+        $bare = isset($GLOBALS['rs']['peek_bare']) ? ($GLOBALS['rs']['peek_bare'])($snapshot) : [];
         return ($GLOBALS['rs']['peek'])($snapshot);
     }
+    return rspPeekMounted($snapshot, $read, function (string $dir) use (&$bare): array {
+        $bare = rspBareDir($dir);
+        return rspPeekDir($dir, $bare);
+    });
+}
+
+/**
+ * 2.0.1: the packages a kept moment of a partner's backup place holds (rspPlacePackages()) - where the dump and the template of
+ * a database lie whose own folder carries none. $GLOBALS['rs']['peek_place'] for the tests.
+ *
+ * @param-out bool $read
+ */
+function rspPeekPlace(string $snapshot, ?bool &$read = null): array
+{
+    $read = false;
+    if (isset($GLOBALS['rs']['peek_place']) || isset($GLOBALS['rs']['peek'])) {
+        $read = true;
+        return isset($GLOBALS['rs']['peek_place']) ? ($GLOBALS['rs']['peek_place'])($snapshot) : [];
+    }
+    return rspPeekMounted($snapshot, $read, 'rspPlacePackages');
+}
+
+/**
+ * A kept snapshot mounted read-only for a moment, looked at, and unmounted again whatever happened
+ *
+ * @param-out bool $read
+ */
+function rspPeekMounted(string $snapshot, ?bool &$read, callable $look): array
+{
+    $read = false;
     $dir = rsPeekDir('k' . bin2hex(random_bytes(4)));      // in RAM (RUN_DIR), as the file browser's peek (review 1.81.0)
     if (!@mkdir($dir, 0700)) {
         return [];
@@ -1398,7 +1632,7 @@ function rspPeek(string $snapshot, ?bool &$read = null): array
     try {
         if (run([partnerBin('mount') ?? 'mount', '-t', 'zfs', '-o', RSP_MOUNT_OPTIONS, $snapshot, $dir], 60)[0] === 0) {
             $mounted = $read = true;
-            return rspPeekDir($dir);
+            return $look($dir);
         }
         return [];
     } finally {
@@ -1446,22 +1680,176 @@ function rspPeekDisks(string $dir, string $sub, string $inside, string $xml): ar
 /**
  * What a mounted copy carries (rspPeek()): its own .uso-backup and those of its folders one level down. The copy is the
  * partner's word (review 1.72.0, H5): only regular files reached without a link are read — a link may lead anywhere on
- * this server (/proc/kmsg, a device), a FIFO would wait for ever.
+ * this server (/proc/kmsg, a device), a FIFO would wait for ever. $bare (2.0.1): the bare databases of the same copy; `bare`
+ * of an app: those its package names (its containers' settings), all of them for a Nextcloud (its config.php names the
+ * database, not the package).
  */
-function rspPeekDir(string $dir): array
+function rspPeekDir(string $dir, array $bare = []): array
 {
     $out = [];
-    foreach (array_merge([''], array_map('basename', glob("$dir/*", GLOB_ONLYDIR) ?: [])) as $sub) {
+    foreach (array_merge([''], rspPlainList($dir, '', '*', true, 2000)) as $sub) {
         $inside = ($sub === '' ? '' : "$sub/") . RSP_INSIDE;
         $m = rspPlainFile($dir, "$inside/manifest.json") && (int) @filesize("$dir/$inside/manifest.json") < (1 << 22)
             ? json_decode((string) @file_get_contents("$dir/$inside/manifest.json", false, null, 0, 1 << 22), true) : null;
         if (is_array($m) && in_array($m['kind'] ?? '', ['app', 'vm'], true)) {
-            $out[$sub] = ['kind' => $m['kind'], 'name' => rsStr($m['name'] ?? '') ?: ($sub === '' ? basename($dir) : $sub),
-                'dirs' => array_values(array_filter((array) ($m['dirs'] ?? []), fn ($d) => is_string($d) && preg_match('#^[^/]+/[^/]+$#D', $d))),
+            $out[$sub] = ['kind' => $m['kind'], 'name' => rspShort(rsStr($m['name'] ?? '')) ?: ($sub === '' ? basename($dir) : $sub),
+                'dirs' => array_slice(array_values(array_filter((array) ($m['dirs'] ?? []), fn ($d) => is_string($d) && strlen($d) <= 512 && preg_match('#^[^/]+/[^/]+$#D', $d))), 0, 64),
                 'needs' => rspNeeds("$dir/$inside", $dir)]
-                + ($m['kind'] === 'vm' ? ['disks' => rspPeekDisks($dir, $sub, $inside, rsStr($m['xml'] ?? ''))] : []);
+                + ($m['kind'] === 'vm' ? ['disks' => rspPeekDisks($dir, $sub, $inside, rsStr($m['xml'] ?? ''))]
+                    : ['bare' => array_values(array_filter($bare, fn ($b) => $b !== '' && (!empty($m['nextcloud']) || rspNamesDatabase($m, $b))))]);
         }
     }
+    return $out;
+}
+
+/**
+ * Does an app's package name the database whose folder is $db? Its containers' settings, as Docker had them: a variable whose
+ * value is it or has it as a host (DB_HOST=db, mysql://user@db:3306/x), a link or the network of a container of that name, or
+ * its folder bound (/mnt/<x>/<share>/<db>). Never a part of another word or path: «db» and «data» stand in every app's settings.
+ */
+function rspNamesDatabase(array $m, string $db): bool
+{
+    $q = preg_quote($db, '#');
+    foreach (array_filter((array) ($m['containers'] ?? []), 'is_array') as $c) {
+        $i = is_array($c['inspect'] ?? null) ? $c['inspect'] : [];
+        foreach (array_filter((array) ($i['Config']['Env'] ?? []), 'is_string') as $e) {
+            $v = (string) (explode('=', $e, 2)[1] ?? '');
+            if ($v !== '' && $v[0] !== '/' && preg_match('#(?:^|@|//|[,;\s])' . $q . '(?::\d+)?(?:$|[/,;\s?])#', $v)) {
+                return true;
+            }
+        }
+        foreach (array_filter((array) ($i['HostConfig']['Links'] ?? []), 'is_string') as $l) {
+            if (basename(explode(':', $l, 2)[0]) === $db) {
+                return true;
+            }
+        }
+        if (rsStr($i['HostConfig']['NetworkMode'] ?? '') === "container:$db") {
+            return true;
+        }
+        foreach (array_filter((array) ($i['Mounts'] ?? []), 'is_array') as $b) {
+            if (preg_match("#^/mnt/[^/]+/[^/]+/$q(?:/|$)#D", rsStr($b['Source'] ?? ''))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * 2.0.1: the databases a mounted copy holds as bare data - a folder with a database's marks at its top (the engine's own,
+ * backup.sh app_db_datadir: it writes no package in there) and no .uso-backup: dump and template didn't come with it.
+ * Known only from what lies there: folder names ('' = the copy itself), at most 64. Any other folder without a package may be anything - not named.
+ */
+function rspBareDir(string $dir): array
+{
+    $out = [];
+    if (rspPlainFile($dir, RSP_INSIDE . '/manifest.json')) {
+        return [];                 // an app's own copy with its package: what lies below is that app's
+    }
+    foreach (array_merge([''], rspPlainList($dir, '', '*', true, 2000)) as $sub) {
+        $pre = $sub === '' ? '' : "$sub/";
+        if (count($out) < 64 && !rspPlainFile($dir, $pre . RSP_INSIDE . '/manifest.json')
+            && array_filter(['ibdata1', 'aria_log_control', 'mysql.ibd', 'PG_VERSION'], fn ($f) => rspPlainFile($dir, $pre . $f))) {
+            $out[] = $sub;
+        }
+    }
+    return $out;
+}
+
+/**
+ * 2.0.1: the packages of a mounted backup place - {kind, name, dirs, path (below the copy), dumps, template}: only what lies
+ * there as plain files (rspPlainFile(): the copy is the partner's word), at most 400 packages.
+ *
+ * @return list<array{kind:string, name:string, dirs:list<string>, path:string, dumps:int, template:bool}>
+ */
+function rspPlacePackages(string $dir): array
+{
+    $out = [];
+    foreach ([BACKUP_DESK_DIR, 'unraid-backup'] as $sub) {
+        $paths = array_merge(...array_map(fn ($k) => array_map(fn ($n) => "$sub/$k/$n", rspPlainList($dir, "$sub/$k", '*', true, 400)), ['apps', 'vms']));
+        foreach (array_slice($paths, 0, 400 - count($out)) as $path) {
+            $f = "$dir/$path/manifest.json";
+            $m = rspPlainFile($dir, "$path/manifest.json") && (int) @filesize($f) < (1 << 22) ? json_decode((string) @file_get_contents($f, false, null, 0, 1 << 22), true) : null;
+            if (!is_array($m) || !in_array($m['kind'] ?? '', ['app', 'vm'], true)) {
+                continue;
+            }
+            $out[] = ['kind' => $m['kind'], 'name' => rspShort(rsStr($m['name'] ?? '')) ?: basename($path),
+                'dirs' => rspPackageFolders($m), 'path' => $path, 'dumps' => count(rspPlainList($dir, "$path/db", '*', false, 1000)),
+                'template' => rspPlainList($dir, $path, 'my-*.xml', false, 1) || rspPlainList($dir, "$path/compose", '*.y*ml', false, 1)];
+        }
+    }
+    return $out;
+}
+
+/**
+ * The <share>/<folder> an app's package stands for: its own folders (dirs), else what its containers bind below /mnt
+ * (a folder two apps bind is in no package's dirs)
+ */
+function rspPackageFolders(array $m): array
+{
+    $dirs = array_filter((array) ($m['dirs'] ?? []), 'is_string');
+    foreach (array_filter((array) ($m['containers'] ?? []), 'is_array') as $c) {
+        foreach (array_filter((array) ($c['inspect']['Mounts'] ?? []), 'is_array') as $b) {
+            $dirs[] = preg_match('#^/mnt/[^/]+/(.+)$#D', rsStr($b['Source'] ?? ''), $x) ? $x[1] : '';
+        }
+    }
+    return array_slice(array_values(array_unique(array_filter(array_map(fn ($d) => preg_match('#^([^/]+/[^/]+)(?:/|$)#', $d, $x) && strlen($x[1]) <= 512 ? $x[1] : '', $dirs)))), 0, 64);
+}
+
+/**
+ * The package of a bare database in a kept backup place: by the app folder its package names (dirs). $unit the unit it lies in
+ * (share:<name> | app:<name>), $folder the folder in its copy ('' = the unit itself). null: none there.
+ */
+function rspBarePackage(array $packages, string $unit, string $folder): ?array
+{
+    $name = substr($unit, (int) strpos($unit, ':') + 1);
+    usort($packages, fn ($a, $b) => $b['dumps'] <=> $a['dumps']);         // two apps bind it: the one that dumps
+    foreach ($packages as $p) {
+        if ($p['kind'] === 'app' && (str_starts_with($unit, 'app:') ? in_array($name, array_map('basename', $p['dirs']), true) : in_array("$name/$folder", $p['dirs'], true))) {
+            return $p;
+        }
+    }
+    return null;
+}
+
+/** A name out of a partner's file, for the cache and the page: at most 128 characters */
+function rspShort(string $name): string
+{
+    return mb_substr($name, 0, 128);
+}
+
+/**
+ * The names in the folder $rel ('' = itself) of a mounted copy that fit $pattern: real folders ($dirs) or regular files, sorted,
+ * at most $cap. No link followed, neither on the way nor in it (each part lstat'ed before anything is listed): one in a partner's
+ * copy could lead to a sleeping disk here, or to a network mount that never answers.
+ *
+ * @return list<string>
+ */
+function rspPlainList(string $base, string $rel, string $pattern, bool $dirs, int $cap): array
+{
+    $cur = rtrim($base, '/');
+    foreach (array_filter(explode('/', $rel), fn ($p) => $p !== '') as $p) {
+        $cur .= "/$p";
+        $st = $p === '.' || $p === '..' ? false : @lstat($cur);
+        if ($st === false || ($st['mode'] & 0170000) !== 0040000) {
+            return [];
+        }
+    }
+    $h = @opendir($cur);
+    $out = [];
+    for ($i = 0; $h && $i < 20000 && count($out) < $cap && ($n = readdir($h)) !== false; $i++) {
+        if ($n[0] === '.' || !fnmatch($pattern, $n)) {
+            continue;
+        }
+        $st = @lstat("$cur/$n");
+        if ($st !== false && ($st['mode'] & 0170000) === ($dirs ? 0040000 : 0100000)) {
+            $out[] = $n;
+        }
+    }
+    if ($h) {
+        closedir($h);
+    }
+    sort($out, SORT_STRING);
     return $out;
 }
 
@@ -1494,11 +1882,14 @@ function rspNeeds(string $inside, ?string $base = null): array
     $needs = [];
     // read only what is a regular file reached without a link from $base (the mounted copy: rspPlainFile())
     $plain = fn (string $f): bool => $base === null || (str_starts_with($f, rtrim($base, '/') . '/') && rspPlainFile($base, substr($f, strlen(rtrim($base, '/')) + 1)));
-    foreach (array_filter(array_merge(glob("$inside/compose/*.y*ml") ?: [], glob("$inside/compose/.env") ?: []), $plain) as $f) {
+    $in = $base === null ? null : ltrim(substr($inside, strlen(rtrim($base, '/'))), '/');
+    $list = fn (string $sub, string $pattern): array => $in === null ? (glob("$inside/$sub$pattern") ?: [])
+        : array_map(fn ($n) => "$inside/$sub$n", rspPlainList($base, "$in/$sub", $pattern, false, 64));
+    foreach (array_filter(array_merge($list('compose/', '*.y*ml'), ["$inside/compose/.env"]), $in === null ? 'is_file' : $plain) as $f) {
         [, , $miss] = rspFitCompose((string) @file_get_contents($f, false, null, 0, 1 << 20), fn () => true, fn () => false, fn () => true);
         array_push($needs, ...rspSharesMissing($miss));
     }
-    foreach (array_filter(glob("$inside/my-*.xml") ?: [], $plain) as $f) {
+    foreach (array_filter($list('', 'my-*.xml'), $plain) as $f) {
         preg_match_all('#>/mnt/(?:user|[A-Za-z0-9_.-]+)/([A-Za-z0-9_.@ -]+?)(?:/|<)#', (string) @file_get_contents($f, false, null, 0, 1 << 20), $m);
         array_push($needs, ...$m[1]);
     }
@@ -1530,9 +1921,25 @@ function rspPeekCache(): array
                 $found[] = ['folder' => $f['folder'], 'kind' => $f['kind'], 'name' => $f['name']];
             }
         }
-        $out[$k] = ['creation' => $v['creation'], 'found' => $found, 'failed' => is_int($v['failed'] ?? null) ? $v['failed'] : null];
+        $out[$k] = ['creation' => $v['creation'], 'found' => $found, 'failed' => is_int($v['failed'] ?? null) ? $v['failed'] : null]
+            + (is_array($v['bare'] ?? null) ? ['bare' => array_values(array_filter($v['bare'], 'is_string'))] : [])        // 2.0.1; read before: not known
+            + (is_array($v['packages'] ?? null) ? ['packages' => array_values(array_filter($v['packages'], fn ($p) => is_array($p)
+                && in_array($p['kind'] ?? null, ['app', 'vm'], true) && is_string($p['name'] ?? null) && is_string($p['path'] ?? null) && is_array($p['dirs'] ?? null)
+                && is_int($p['dumps'] ?? null) && is_bool($p['template'] ?? null)))] : []);
     }
     return $out;
+}
+
+/** The packages of a kept moment of the backup place, as the look job read them - null: not read */
+function rspKeptPackages(array $cache, string $ds, string $snap, ?int $creation): ?array
+{
+    return rspInside($cache, $ds, $snap, $creation) !== null ? ($cache["$ds@$snap"]['packages'] ?? null) : null;
+}
+
+/** The bare databases of a kept moment (rspBareDir()), as the look job read them - null: not known */
+function rspBare(array $cache, string $ds, string $snap, ?int $creation): ?array
+{
+    return rspInside($cache, $ds, $snap, $creation) !== null ? ($cache["$ds@$snap"]['bare'] ?? null) : null;
 }
 
 /** The apps and VMs inside a kept moment, as the look job read them — null: not read (yet, or it couldn't be: rspPeekFailed()) */
@@ -1547,6 +1954,12 @@ function rspPeekFailed(array $cache, string $ds, string $snap, int $creation): b
 {
     $c = $cache["$ds@$snap"] ?? null;
     return $c !== null && $c['failed'] !== null && $c['creation'] === $creation && time() - $c['failed'] < 86400;
+}
+
+/** The newest moment of a share or app as read before 2.0.1 (its bare databases not looked for): read once more */
+function rspPeekOld(string $unit, int $i, array $snap, ?array $c): bool
+{
+    return $i === 0 && $unit !== 'place' && !str_starts_with($unit, 'vm:') && $c !== null && $c['failed'] === null && $c['creation'] === (int) $snap['creation'] && !isset($c['bare']);
 }
 
 /**
@@ -1573,11 +1986,13 @@ function rspKeptPeek(): int
                 }
                 continue;
             }
-            if ($u['unit'] === 'place') {
-                continue;                      // the backup place's packages are read as a pulled place (rspPlaceSnaps)
-            }
-            foreach ($u['snaps'] as $sn) {
+            // the backup place: only its newest moment (2.0.1: where a bare database's dump and template are; a pulled one: rspPlaceSnaps())
+            foreach ($u['unit'] === 'place' ? array_slice($u['snaps'], 0, 1) : $u['snaps'] as $i => $sn) {
                 $key = "{$u['dataset']}@{$sn['name']}";
+                // the newest moment, read before 2.0.1 looked for bare databases: once more
+                if (rspPeekOld($u['unit'], $i, $sn, $cache[$key] ?? null)) {
+                    unset($cache[$key]);
+                }
                 if (rspInside($cache, $u['dataset'], $sn['name'], (int) $sn['creation']) !== null || rspPeekFailed($cache, $u['dataset'], $sn['name'], (int) $sn['creation'])) {
                     $keep[$key] = $cache[$key];
                     continue;
@@ -1588,10 +2003,16 @@ function rspKeptPeek(): int
                 $n++;
                 $found = [];
                 $read = false;
-                foreach (rspPeek($key, $read) as $folder => $p) {
+                $bare = [];
+                if ($u['unit'] === 'place') {
+                    $packages = rspPeekPlace($key, $read);
+                    $keep[$key] = ['creation' => (int) $sn['creation'], 'found' => [], 'failed' => $read ? null : time(), 'packages' => $packages];
+                    continue;
+                }
+                foreach (rspPeek($key, $read, $bare) as $folder => $p) {
                     $found[] = ['folder' => (string) $folder, 'kind' => (string) $p['kind'], 'name' => (string) $p['name']];
                 }
-                $keep[$key] = ['creation' => (int) $sn['creation'], 'found' => $found, 'failed' => $read ? null : time()];
+                $keep[$key] = ['creation' => (int) $sn['creation'], 'found' => $found, 'failed' => $read ? null : time(), 'bare' => $bare];
             }
         }
     }
@@ -1645,7 +2066,8 @@ function rsPlanPartnerStart(array $r, string $stamp): array
     }
     $bytes = (int) ($moment['referenced'] ?? 0);
     $plan['source'] = ['path' => "$name: $unit@$snap", 'time' => $moment['creation'], 'bytes' => $bytes];
-    $peek = in_array($kind, ['share', 'app'], true) ? rspPeek("{$u['dataset']}@$snap") : [];
+    $bare = [];
+    $peek = in_array($kind, ['share', 'app'], true) ? rspPeek("{$u['dataset']}@$snap", bare: $bare) : [];
     // 1.60.1 (a user): an app whose shares aren't here would not run - refused before anything is copied (the office never
     // creates a share: the user does, then «Look again»), or only its own folder on an explicit tick (`only_folder`); a
     // needed share whose copy this office keeps too comes along on a tick (`with`), once the share exists
@@ -1705,6 +2127,33 @@ function rsPlanPartnerStart(array $r, string $stamp): array
         ['do' => 'mount', 'dataset' => $ds, 'path' => $mnt],
     ];
     $plan['aside'][] = ['what' => 'pulled', 'from' => "$name: $unit@$snap", 'to' => $ds];
+    // 2.0.1: a database in it whose dump and template didn't come along - said before he starts (its backup place kept here too: where they are)
+    // Which of them have a package in the place is the look job's reading of its newest moment; not read yet: nothing claimed
+    if ($bare && $one === null) {
+        $packages = $keptUnits['place']['packages'] ?? null;
+        $at = $not = $unread = [];
+        foreach ($bare as $b) {
+            $word = $b === '' ? $label : $b;
+            if (!empty($keptUnits['place']['snaps']) && $packages === null) {
+                $unread[] = $word;
+            } elseif (rspBarePackage($packages ?? [], $unit, $b) !== null) {
+                $at[] = $word;
+            } else {
+                $not[] = $word;
+            }
+        }
+        foreach (['note.partner_start_bare' => $not, 'note.partner_start_bare_unread' => $unread, 'note.partner_start_bare_place' => $at] as $key => $list) {
+            if ($list) {
+                $plan['notes'][] = ['key' => $key, 'warn' => $key !== 'note.partner_start_bare_place', 'params' => ['n' => count($list), 'name' => $name, 'list' => implode(', ', $list)]];
+            }
+        }
+    }
+    // one app alone (Nextcloud): its database is another app's folder - it doesn't come with it. Whether it uses it, he can't
+    // know for sure (config.php may name it by an address): «if»
+    $theirs = $one !== null ? array_values((array) ($peek[$one['folder']]['bare'] ?? [])) : [];
+    if ($theirs) {
+        $plan['notes'][] = ['key' => 'note.partner_start_one_db', 'warn' => true, 'params' => ['n' => count($theirs), 'app' => $one['name'], 'list' => implode(', ', $theirs)]];
+    }
     $plan['notes'][] = ['key' => 'note.partner_start_copy', 'params' => ['pool' => $pool, 'dataset' => $ds, 'name' => $name, 'bytes' => $bytes]];
     $need = $bytes;
     // 2. where it goes
@@ -3210,6 +3659,20 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     if (!$fresh && (rspDsExists($da) || file_exists($asideP))) {
         $plan['blockers'][] = ['key' => 'restore_exists', 'params' => ['path' => $asideP]];
     }
+    // folders that were datasets of their own on the partner's sender aren't in the copy (2.0.1, R2): read where it is mounted, else a
+    // moment's look at its snapshot
+    $state = (array) (($GLOBALS['rs']['state'] ?? null) ?: (readJson(deskFile('restore')) ?? []));
+    $ctx['old_shares'] = $state['server']['shares'] ?? null;
+    $ctx['vm_dirs'] = rsVmDirs((array) ($state['vms'] ?? []));
+    $look = function (string $dir) use (&$plan, $share, $snap, &$ctx): array { rsGapSwapNotes($plan, $dir, $share, $snap, $ctx); return []; };
+    if ($mount !== '' && in_array($mount, rspMounts()[$dn] ?? [], true)) {
+        $look($mount);
+    } else {
+        rspPeekMounted("$dn@$snap", $seen, $look);
+        if (!$seen) {
+            $plan['notes'][] = ['key' => 'note.swap_unread', 'warn' => true, 'params' => ['partner' => $partner]];
+        }
+    }
     // the share's other parts (another pool, the array) stay as they are: the pull is this pool's dataset alone
     $others = [];
     foreach (rsLocate("/mnt/user/$share", $ctx) as $p) {
@@ -3270,6 +3733,7 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     array_unshift($plan['notes'], ['key' => $fresh ? 'note.swap_fresh' : 'note.swap', 'params' => ['share' => $share, 'pool' => $pool, 'partner' => $partner, 'when' => $pull['time'] ?? null]]);   // what happens first
     $plan['after'][] = $fresh ? ['key' => 'after.swap_fresh_done', 'params' => ['share' => $share, 'pool' => $pool]]
         : ['key' => 'after.swap_done', 'params' => ['share' => $share, 'aside' => $asideP, 'dataset' => $da]];
+    rsGapAfter($plan);
     $plan['stops'] = $users;
     $plan['downtime'] = $users ? 20 : 0;
     return $plan;

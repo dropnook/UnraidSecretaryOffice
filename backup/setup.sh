@@ -1,6 +1,9 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.8 - 2026-12-22
+# unraid-backup - setup.sh                        Version 2.99.9 - 2026-12-22
+#   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
+#        kopia_unreachable) - up to 2.99.8 «not connected, connect in the KopiaUI». The plan's containers[].db_dir: the app folder
+#        that is a database's data folder, where backup.sh writes no package
 #   2.99.8 No change here (a rule with a pool's name is warned of for apps and VMs too: lib/common.sh, lib/files.sh)
 #   2.99.7 No change here (the room kept free on a USB disk in Kopia mode: backup.sh, lib/common.sh)
 #   2.99.6 No change here (unencrypted copies: lib/files.sh, lib/common.sh)
@@ -2451,6 +2454,13 @@ TXT
     # --- Repository
     sub "Repository"
     if ! kopia_status_load; then
+        # 2.99.9: connected, but its storage doesn't answer (up to 2.99.8 «not connected - connect in the KopiaUI»: a new
+        # repository over a good one). Its own words name addresses: only in the log
+        if [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then
+            KOPIA_FAIL="unreachable"; bad_as kopia_unreachable "Kopia knows its repository but can't reach it - storage, network, address or key"
+            hint_as kopia_unreachable_wait "Don't connect anew: once the storage answers again, everything goes on as before."
+            return 1
+        fi
         KOPIA_FAIL="no_repo"; bad_as kopia_no_repo "Kopia is not connected to a repository (or 'kopia' does not answer inside the container)"
         hint_as kopia_connect "Connect in the KopiaUI, then 'setup.sh --kopia'. setup.sh deliberately creates no connection."
         return 1
@@ -3273,6 +3283,18 @@ container_data() {
     printf '%s|%s' "$kind" "$r"
 }
 
+# 2.99.9: container_dbdir <container>  -> "share/folder" when an app folder IS its database's data folder (the official MariaDB,
+# MySQL and Postgres images' paths, as backup.sh app_db_datadir knows them): the engine writes no package in there, so a
+# partner that gets the share gets the bare data, neither dump nor template
+container_dbdir() {
+    local x hp r
+    for x in /var/lib/mysql /var/lib/mariadb /var/lib/postgresql/data; do
+        hp="$(ct_host_path "$1" "$x")" && r="$(path_share "$hp")" || continue
+        [[ "${r%%|*}" == "*" || -z "${r#*|}" || "${r#*|}" == */* ]] && continue
+        printf '%s/%s' "${r%%|*}" "${r#*|}"; return 0
+    done
+}
+
 # key<US>value lines -> JSON object; lists (ignore, no_stop, ...) as arrays
 plan_kv() {
     jq -Rn '[inputs | select(length > 0) | index("\u001f") as $i | {key: .[0:$i], value: .[$i + 1:]}]
@@ -3322,14 +3344,15 @@ plan_write() {
         printf '%s\x1f' "$n" "${CT_IMAGE[$n]}" "${CT_RUNNING[$n]}" "${CT_STOP[$n]:-}" "${CT_CODE[$n]:-}" "${CT_ARG[$n]:-}" \
             "${CT_PREV[$n]:-}" "${CT_RISK[$n]:-}" "$(printf '%s' "${CT_VOLUMES[$n]:-}" | cut -d'|' -f2 | tr '\n' $'\x1e')" \
             "${CT_PROJECT[$n]:-}" "${CT_SERVICE[$n]:-}" "$([[ "$n" == "$KOPIA_CONTAINER" ]] && echo 1)" "$(ct_share_binds "$n")" \
-            "$(media_kind "${CT_IMAGE[$n]}")" "$(container_offers "$n")" "$(container_data "$n")"
+            "$(media_kind "${CT_IMAGE[$n]}")" "$(container_offers "$n")" "$(container_data "$n")" "$(container_dbdir "$n")"
         echo
-    done | us_json name image running stop why why_arg previous risk volumes project service kopia binds media offers data \
+    done | us_json name image running stop why why_arg previous risk volumes project service kopia binds media offers data db_dir \
          | jq 'map(.running = (.running == "true") | .stop = (.stop == "yes") | .previous = (.previous == "1")
                    | .risk = (.risk == "1") | .kopia = (.kopia == "1")
                    | .volumes = (.volumes | split("\u001e") | map(select(length > 0)))
                    | .binds = (.binds | split("\u001e") | map(select(length > 0) | split("|") | {share: .[0], path: .[1], rw: (.[2] == "true")}))
                    | .offers = (.offers | split("\u001e") | map(select(length > 0) | split("|") | {share: .[0], path: .[1], kind: .[2]}))
+                   | .db_dir = (if (.db_dir // "") == "" then null else .db_dir end)
                    | .data = (if .data == "" then null else (.data | split("|") | {kind: .[0], share: .[1], path: .[2]}) end))')"
     local vms
     vms="$(for n in "${VM_NAMES[@]}"; do
@@ -3591,7 +3614,8 @@ orphans_scan() {
     is_yes "$KOPIA_ENABLED" || { ORPH_CODE="kopia_off"; bad "Kopia is switched off in settings.ini"; return 1; }
     kopia_mounts_load
     if ! kopia_status_load; then
-        if [[ "$KOPIA_RUNNING" == "yes" ]]; then ORPH_CODE="kopia_not_connected"; bad "Kopia is not connected to its repository"
+        if [[ "$KOPIA_UNREACHABLE" == "yes" ]]; then ORPH_CODE="kopia_unreachable"; bad "Kopia can't reach its repository"
+        elif [[ "$KOPIA_RUNNING" == "yes" ]]; then ORPH_CODE="kopia_not_connected"; bad "Kopia is not connected to its repository"
         else ORPH_CODE="kopia_not_running"; bad "The Kopia container${KOPIA_CONTAINER:+ '$KOPIA_CONTAINER'} is not running"; fi
         return 1
     fi

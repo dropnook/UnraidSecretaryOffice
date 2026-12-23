@@ -64,6 +64,9 @@ The steps, as Mr. Backupsy's page shows them:
 4. **Partners:** the snapshots of what you chose go to your **partner office**. After the first time, only what changed.
 5. **Offsite:** Kopia uploads from the snapshots, encrypted, to your storage (S3, Backblaze B2, SFTP, WebDAV, a NAS …).
    The flash first, then the apps, then the shares and VMs, the smallest first.
+   A slow upload is never ended. When the storage has not answered for some minutes and nothing arrives any more, Mr. Backupsy
+   ends that upload, skips the later ones to that target, finishes the rest and tells you. The next run goes on from there.
+   Is it gone before the run already, his page says so: Kopia still knows its repository. Never set up a new one then.
 6. **Tidy up:** old snapshots go by your retention. A failed run, or one with warnings, lands in Unraid's notifications.
 
 **Who goes first.** The engine does one run at a time:
@@ -181,6 +184,15 @@ The sources: its package, the local snapshots, the offsite copy (Kopia), a partn
 How he works:
 
 - He starts only when you confirm. One restore at a time, never during a backup.
+- A state in which a folder is empty only because its data lay in a ZFS dataset of its own is no source: he says how many
+  there are and takes the next one that really holds something. A folder that really was empty stays restorable. In a whole share, and
+  when a partner's copy is swapped in, he names such folders before the start and in the result.
+- A share's own top folder gets its owner and rights back too, when the share is empty. In one with content he only says the
+  difference, with the command.
+- A Nextcloud's copy is made in maintenance mode. He switches it off once its container runs and answers, up to seven days after
+  the restore. If the image is newer than the data, Nextcloud may want `occ upgrade` first: he says so, with the command.
+- An app whose containers came from no template and no compose file gets only its data back. He lists what the package knows to make
+  them again: image, folders, ports, network, and the names of the variables (their values can be passwords).
 - What he replaces goes aside, never deleted. *Put back* in «Restored» undoes a restore, also a failed one. Only a copy of more
   than 60 entries into an empty share has none; he says so before. «Restored» has a
   filter bar like every list: words, the kind of restore, how it ended (done, failed, put back …).
@@ -200,6 +212,8 @@ content (then *Set it up beside* as `<folder>.from-<partner>` is offered) or a V
 VM outside its folder doesn't come and is named; an ISO is taken from here when it is here.
 On a share's row it brings back the share: into an empty share all of it; into a share that already holds data only the ticked
 apps and VMs, each into its own folder where there is none yet, and nothing else of the share.
+A database has a row of its own there: its data lies in the share's copy, its dump and template in the partner's backup place.
+The row says what is there and what is missing. He does not start it from both at once; *Files in it…* gets the files.
 
 <a name="restore-shares"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-shares-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-shares-light.png" alt="Mr. Restori&#x27;s tiles — apps, VMs, shares, databases, the partner offices, the flash, offsite, the drill — and his shares: each with its local snapshots, its copy at a partner and the app that uses it"></picture></a>
 
@@ -229,7 +243,8 @@ on it, they belong in your password manager. This is the same way with example v
 1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
    (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
 2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
-   Add Share*, spelled exactly like this. Then switch Docker on.
+   Add Share*, spelled exactly like this. Did your apps use a Docker network of their own? Then set *Settings → Docker →
+   Preserve user defined networks* to *Yes* first, else Unraid removes it whenever Docker stops or starts. Then switch Docker on.
 3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
    settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
    From Kopia you fetch it before you install the office:
@@ -239,7 +254,7 @@ on it, they belong in your password manager. This is the same way with example v
      *Read/Write*, and the same for the other shares. Don't take `/mnt/user` as a whole. Is your repository in a folder
      and not with a storage provider? Then Kopia needs a path to that folder too.
    - **c) Connect to the old repository** in the KopiaUI. Its user name is `kopia`, the password is your PASSWORD. Choose
-     the same storage, enter its keys and the repository password. Does it offer «Create New Repository»?
+     the same storage, enter its keys and press *Next*; only then does it ask for the repository password. Does it offer «Create New Repository»?
      Then don't go on: Kopia found no repository there.
    - **d) Find the source** in Unraid's terminal. Look for the line that ends in `/UnraidSecretaryOffice`, for example
      `root@kopia:/uso/UnraidSecretaryOffice`:
@@ -264,8 +279,11 @@ on it, they belong in your password manager. This is the same way with example v
    the backup place…* first, then the shares. While its row says *being read*, leave the disk plugged in. *Take over…* is a
    separate step for when this server shall write to the disk from now on.
 4. **Install the office** and hire Mr. Restori. He looks for the packages himself. Mr. Backupsy comes only in step 6.
-5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then the
-   template, then the first start. Then the VMs, first the disks, then the definition. Mr. Restori's rows have the commands.
+5. **Bring everything else back.** First the other shares. Then the apps, for each one first the data folder, then its own
+   Docker network if it had one (without it Unraid puts the container on *None*, without a word; he gives the command, except for
+   one whose addresses are your LAN's: that was probably macvlan or ipvlan, make it as that again), then the template, then the
+   first start. Then the VMs: switch the VM service on (*Settings → VM Manager*), then the disks, then the definition.
+   Mr. Restori's rows have the commands.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
    (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
@@ -277,6 +295,7 @@ on it, they belong in your password manager. This is the same way with example v
    back with appdata and the old server never ran version 1.99.8, those packages count as this server's own, and his
    first run replaces the ones of the same apps and VMs.
 7. **What does not come back:** a share or VM with only local snapshots comes back empty. The section names them.
+   With only a partner left it also names the shares that never were at the partner, and where they lay last.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
@@ -292,11 +311,18 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 **Sending:**
 
 - The level **local + partner** per share and VM in Mr. Backupsy's setup says what goes.
+- **The backup place goes along:** with the first share or VM for a partner, the setup sets the backup place to *local + partner*
+  too, and says so there and before *Apply*. It holds the packages, dumps and server settings, and the flash archive when you
+  keep one there (the licence key, password hashes). Set it back to *local* if you don't want that: with *Apply* he keeps to it,
+  per partner. The whole share goes. If it holds other things than the backup place, he asks and sends nothing by himself.
+- Settings saved earlier stay as they are. When shares go to a partner and the backup place doesn't, or can't, his page says so.
+- A database has its package only in the backup place. Without it the partner has that database's data, but no dump or template.
 - With every backup, their ZFS snapshots go to the partner through SSH. After the first time, only what changed.
 - Over a slow path several shares go at once, but only while that makes the copy faster.
 - The partner's door takes them up to the quota and keeps them by its own retention. You can't delete them there;
   the partner can, one at a time on Ms. Snapshotini's page.
-- What really arrived shows as «+ partner» on Mr. Backupsy's page.
+- What really arrived shows as «+ partner» on Mr. Backupsy's page. An app counts as there only with its package; else it says
+  «data only».
 - Only ZFS datasets of their own travel. ZFS only, on both sides.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way.
 
@@ -304,6 +330,7 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 
 **When a server is gone:** the new one asks at its Team Lead (*Start from a partner's copy…*).
 The partner answers with a **restore ticket**: a door for seven days that only hands over those copies.
+When that door closes earlier (the two were paired anew, say), Mr. Restori says that the handover has ended and points to the living pairing.
 
 **At the receiver:**
 

@@ -1168,6 +1168,8 @@ function backupPackageProtectionInfo(string $path, ?string $own, ?array $setting
  *   app:<folder>  the weakest of its package (backupPackageProtectionInfo()) and of each folder it binds (its manifest's
  *                 dirs, <share>/<folder>) — what its folders say on every other desk (Mr. Restori's data label, «Where is
  *                 what»); among equals a folder before the package, one that says why before one that doesn't
+ * 2.0.1: an app's row counts a partner only when the app's package is there too - inside a folder of it that went (engine
+ * 2.99.9 names them, `inside`) or with the backup place; else that partner stands in partners_data (its data only)
  * No settings: none (nothing is judged). $shares, $vms, $apps: the scan's (backupShares(), backupVms(),
  * backupPackages()['apps']); $truth and $appShares for the tests.
  *
@@ -1210,9 +1212,13 @@ function backupProtectionRows(array $settings, array $shares, array $vms, array 
         $row = 'app:' . $a['name'];
         $own = $kopia && backupSetting($settings, "app|{$a['name']}", 'kopia', 'no') === 'yes' ? $row : null;
         $all = [];
+        $withPkg = [];              // the partners that have its package
         foreach ((array) ($a['dirs'] ?? []) as $d) {
             if (is_string($d) && $d !== '' && !str_contains("/$d/", '/../')) {
-                $all[] = $info('/mnt/user/' . trim($d, '/'), $row);
+                $all[] = $one = $info('/mnt/user/' . trim($d, '/'), $row);
+                if (in_array($d, (array) ($a['inside'] ?? []), true)) {
+                    array_push($withPkg, ...$one['partners']);
+                }
             }
         }
         if ($place !== null) {
@@ -1221,11 +1227,21 @@ function backupProtectionRows(array $settings, array $shares, array $vms, array 
                 $pkg['why'][] = 'part_missing';         // its data isn't there: the engine keeps its package as it was
             }
             $all[] = $pkg;
+            array_push($withPkg, ...$pkg['partners']);
         }
         // the weakest; among equals the first that says why (folders come first)
         usort($all, fn ($x, $y) => (($rank[$x['level'] ?? ''] ?? 4) <=> ($rank[$y['level'] ?? ''] ?? 4))
             ?: (($x['why'] || $x['missed'] ? 0 : 1) <=> ($y['why'] || $y['missed'] ? 0 : 1)));
         $out['app:' . $a['folder']] = $all[0] ?? ['level' => null, 'set' => null, 'why' => [], 'since' => null, 'partners' => [], 'missed' => [], 'targets' => []];
+        if (is_array($a['inside'] ?? null)) {          // an older engine's package doesn't say: as before, never guessed
+            $r = &$out['app:' . $a['folder']];
+            $bare = array_values(array_diff($r['partners'], $withPkg));
+            if ($bare) {
+                $r['partners'] = array_values(array_intersect($r['partners'], $withPkg));
+                $r['partners_data'] = $bare;
+            }
+            unset($r);
+        }
     }
     return $out;
 }

@@ -519,7 +519,17 @@ The way is always SSH; the copies at the partner are plain (for a friend, Kopia 
 Units are datasets only: a share that is a dataset of its own, a VM with one, the backup place. **The Team Lead only
 pairs**: the receiver's consent is the pairing — its rules (pool, quota, retention, wake) at *Accept a
 partner…*, its door takes any unit of the pair up to the quota, at any time; what a server sends is the level
-*local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). A unit the receiver never
+*local + partner* per share and VM in Mr. Backupsy's setup (settings.ini `partner = <id>`). **The backup place goes along**
+(2.0.1, `placeFollow()` in his desk.js): the first unit for a partner sets `partner_place` in the draft when the place can travel,
+seen in the setup and in the review. «Stays here» is kept per partner (`declined.json`, the place's key: a list of ids, the shape
+2.0.0 wrote) and stored with Apply (`place_local`) once the engine wrote the settings (`backupPlaceLocalSettle()`: a refused Apply leaves
+nothing), never by the click (`setup.placeWords` until then): one more
+unit is no new question, a new partner is one, a pair made anew carries it over (`plan.partner_now`). The whole share goes, so a
+share that holds other things (`place_other`) is only proposed. Saved settings are never changed: `place_home`
+(`backupPlaceHome()`) is the overview's line, with the reason when the place can't travel (put to rest per partner: `notice|place_cannot`). An app is «at the
+partner» only where its package is (its `inside` folders of a unit there, or the place): else `partners_data`. The receiver's
+Mr. Restori reads the newest moment of a kept place (`rspPeekPlace()`) and names per database folder without a package what the
+place holds of it (`units[].bare`). A unit the receiver never
 saw before is chipped «new» on its card; one nothing came of for 30 days «no longer comes» (Ms. Dustdevil offers to put
 it away — never one on its way: the door receiving it, or never received yet and its dataset younger than 30 days,
 `clPartnerUnitUnderway()`; a first transfer that never finished for longer is listed). Every 15 minutes each office asks its partners how they are; a partner office up to 1.59 keeps only what its
@@ -1298,8 +1308,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   folder holding a running VM's disks; never starts containers; credentials only as variable names; partner pulls into a NEW
   dataset beside, never a `zfs clone`. **A whole share into an empty share** (agent/desks/restore-fill.php, USB piece F3): one
   copy step `fill` from the moment's top straight into the share, any number of entries (`RS_ENTRIES_MAX` holds only where
-  each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the share's root keeps its mode
-  and owner, what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
+  each entry is moved, beside or from a choice); his own and Ms. Dustdevil's leftovers stay out, the copy leaves the share's root
+  as it is and the step `share_root` right after gives it the moment's owner and mode (below), what uses the share stops until the copy is done, the room is asked before (per disk: the most on one). «Put back»
   only up to 60 entries — said in the plan; beyond that a broken-off one's only starts what was stopped (row key `starts`, the
   button says so) and the share stays «not complete». **Broken off** (killed, array stop, power cut) it is never «back»: `officeFillOpen()`
   (agent/lib/house.php) is the one answer for his journal, the share's row, a new plan (`fill_open`) and Mr. Backupsy's setup
@@ -1323,7 +1333,37 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the log; the journal holds 50, its entry on the page gets up to 4000 (`rsStepNames()`). **rsync's exit 23** is a failed copy — except for a step with `target: true` (a copy that lies on a backup target; nobody sets it
   before piece F4): then the copy ended with the files it names (`rsMissed()`: every error line a read error rsync names, the source still there, a
   second dry run finds nothing else missing), note `copy_missed`, the list in `missed-<step>` (as `kept-`, `kept_dirs-`, `unsure-`); a VM whose disk is among them is not
-  defined. Tests: tests/restore-fill-tests.php. **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
+  defined. Tests: tests/restore-fill-tests.php. **An empty folder in a state is not always a state** (2.0.1, F18; agent/desks/restore-gap.php): a parent's
+  snapshot holds only the empty mountpoint of a dataset below it. `rsGapWhy()` says so by facts: the pool's history (`zpool history -i`:
+  a dataset of that name lived at the snapshot's txg), the last run's `server/zfs-list.txt` — for the state of that very run, told by its name (`server/run.json`, the snapshot's name),
+  never by the clock: the engine writes the list before it takes its snapshots; for another run's state it is only a hint
+  (`rsGapHint()`, `note.files_empty_listed`) —, or a VM's folder without its disk; such a
+  moment is no source (`gaps`, `gaps_why` on the folder; `ds` in a share's plan), a folder that really was empty stays one («empty here»).
+  A step whose source held something at the plan (`holds`) and brings nothing is `copy_nothing`, failed. Answers are remembered in
+  holds.json (`|gap`, `|empty`). «Swap it in…» names them too (`rsGapSwapNotes()`), a whole share's result repeats them (`rsGapAfter()`); an entry of a share that is
+  empty in the state while something is here isn't ticked, and named (`note.files_empty_kept`); datasets deeper in a folder (`rsGapInside()`, from history, list and the live ones)
+  are named in the plan and by the copy (`ds_gaps`). An entry that is a dataset here now and has no snapshot of that moment is listed with `none`: never to be
+  ticked. The dialog waits only for sizes the agent has in `queue` or `running` (`sizesWanted()`, `sizesLost()`): one nobody measures is asked for once more, then said.
+  Gone here, and a partner keeps a newer state than any offered: `newer_at` (`rspNewerThan()`, from the last look, nobody asked); what a partner's copy lacks by the last
+  run's list is said before it is fetched (`rspUnitGaps()`, `note.partner_gaps`). A **ticket whose door lets this server in no more** is over (`rspTicketEnded()`: `ended`,
+  `living` in his state's partners, no units): a partner that merely doesn't answer keeps its «as of». An empty folder left on one pool while its dataset lives on
+  another is no gap. An app's or VM's own Kopia source has a share split over pools only where its snapshot's `uso-split` names it (kept in the restore's `target.split`,
+  `rsKopiaCand()`): never guessed from the folders there. A history that can't be read in 5 s isn't asked again for an hour. **A share's top folder** (F34; `rsShareRoot()`): owner and mode from the moment, given back on an empty share
+  (Kopia's «I don't know it», root 0555 of 1970, never, nor any root:root out of Kopia or a USB disk: the engine's `mkdir`; «Put back» does it as its very
+  last step, so 2.0.0 has done the rest before it stops there), only said with the command on one with content; a foreign copy never brings set-uid.
+  **What an app needs besides its data** (restore-again.php): its own Docker networks (F35; from the package's inspect; one a stack makes
+  itself left out, by its own compose files: `rsaStackNets()`; the address range in the command only with a fixed address in it, and no command at all when that range
+  is in use here (`rsaTaken()`, the kernel's routes): a macvlan network made again as a bridge takes the router's address), and for containers without
+  template and compose file the facts to make them again (F39) — variables by name only, never a value. State key `networks`.
+  **A Nextcloud brought back in maintenance mode** (F17; restore-nextcloud.php): the step `maintenance_off` stays open in its journal
+  (`RSN_OPEN` notes) for 7 days; `rsnTick()` reads the journals only at the start and when a restore ended, and starts the job
+  `restore-nextcloud` only while the container runs; it never touches one whose start script, `occ upgrade` or a backup run is at work, and
+  only says `occ upgrade` when the image is newer. **A pull's place** (`rspPlacePath()`, F19) comes from the nearest dataset above that is
+  here, so a copy whose dataset is gone can go home; **a Kopia restore's** `holds`/`lacks` (`rsKopiaHolds()`, F32, F16) from what lies there, never
+  from settings a new server hasn't. **Only the partner left** (F44): `notAtTicket()` in desk.js names what the old settings had and the ticket hasn't; a share only its VMs or apps of which are there comes back in
+  part (`unitsByShare()`, the same as step 7's `moveFacts()`); nothing once the settings in the place are this server's own.
+  A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
+  **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only
   `snapshot list`, `show`, `snapshot restore` — never `maintenance` or a policy), then beside or swapped like step 4; what lies

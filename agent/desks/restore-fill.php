@@ -323,6 +323,20 @@ function rsPlanFill(array $plan, array $moment, array $places, array $e, array $
         $tops[] = $p['top'] ?? null;
         $snaps[] = str_contains((string) $p['path'], '/.zfs/snapshot/') && str_contains((string) $p['snap'], '@') ? (string) $p['snap'] : null;
     }
+    // datasets deeper in it, empty in this state (the code review, 3): those at its top are entries, named already
+    $in = ['sure' => [], 'maybe' => [], 'here' => []];
+    foreach ($moment['holds'] as $b) {
+        $in = array_merge_recursive($in, rsGapInside($ctx, "/mnt/user/$share", $moment['parts'][$b], []));
+    }
+    foreach (['note.files_inner_gaps' => $in['sure'], 'note.files_empty_listed' => array_diff($in['maybe'], $in['sure'])] as $key => $list) {
+        $list = array_unique(array_filter($list, fn ($x) => str_contains($x, '/')));
+        if ($list) {
+            $plan['notes'][] = ['key' => $key, 'warn' => true, 'params' => ['names' => implode(', ', $list)] + ($key === 'note.files_empty_listed' ? ['when' => rsListedDatasets($ctx)['time']] : [])];
+            if ($key === 'note.files_inner_gaps') {
+                $plan['after'][] = ['key' => $key, 'params' => ['names' => implode(', ', $list)]];
+            }
+        }
+    }
     if (count($from) > 1) {
         $plan['notes'][] = ['key' => 'note.files_union', 'params' => ['bases' => implode(' + ', $moment['holds'])]];
     }
@@ -366,6 +380,11 @@ function rsPlanFill(array $plan, array $moment, array $places, array $e, array $
     if (!isset($step['names'])) {
         $plan['notes'][] = ['key' => 'note.fill_no_putback', 'params' => []];
     }
+    // the share's own top folder: owner and rights as in the moment (2.0.1, F34) - Nextcloud won't start on a data folder open to all
+    $root = rsShareRoot($plan, $moment, $to);
+    if ($root !== null) {
+        $step['root_set'] = $root;
+    }
     $plan = rsFillSteps(rsFillRoom($plan, $share, $need, $ctx), $step, $places, $owner, [], $ctx);
     if (isset($moment['usb'])) {
         rsfUnitsNote($plan, $moment['usb'], [$share], $user);
@@ -378,6 +397,9 @@ function rsFillRoom(array $plan, string $share, array $need, array &$ctx): array
 {
     $space = rsShareSpace($share, $ctx);
     $plan['sizes'] = $need + ['free' => $space['free'], 'what' => 'files'];
+    if (($odd = rsZfsName($share, $space, $ctx)) !== null) {
+        $plan['blockers'][] = $odd;
+    }
     $n = (int) $need['need'];
     if (!$need['measuring'] && $space['free'] !== null && $n > $space['free'] * 0.95) {
         $plan['blockers'][] = ['key' => 'restore_no_space', 'params' => ['need' => $n, 'free' => $space['free']]];
@@ -429,12 +451,19 @@ function rsFillSteps(array $plan, array $step, array $places, array $owner, arra
         $steps[] = ['do' => 'stop', 'containers' => $users];
     }
     $steps[] = $step;
+    if (is_array($step['root_set'] ?? null)) {
+        $steps[] = $rootStep = rsShareRootStep($step['to'], $step['root_set'], isset($step['names']));
+    }
     if ($all) {
         $steps[] = ['do' => 'start', 'containers' => $all, 'only_stopped' => true] + ($left ? ['also' => $left] : []);
         $plan['putback_pre'] = [['do' => 'stop', 'containers' => $all]];
         $plan['putback_post'] = [['do' => 'start', 'containers' => $all, 'only_stopped' => true]];
     }
+    if (isset($rootStep) && empty($rootStep['no_undo'])) {
+        $plan['putback_post'][] = rsShareRootBack($rootStep);
+    }
     $plan['after'][] = ['key' => 'after.files_place', 'params' => ['path' => $step['to']]];
+    rsGapAfter($plan);
     $config = fn (array $n): bool => rsFillHolds($step['sources'], (string) ($n['config'] ?? ''), $share);
     foreach (!empty($plan['moment']['ours']) || !empty($plan['moment']['kopia']) ? rsNcBack((array) ($owner['nextcloud'] ?? []), ["/mnt/user/$share"]) : [] as $n) {
         if ($config($n)) {
@@ -445,6 +474,103 @@ function rsFillSteps(array $plan, array $step, array $places, array $owner, arra
     }
     $plan['steps'] = $steps;
     return $plan;
+}
+
+/** Owner and rights of a folder in words: «33:100, 0770» (numbers: another server's names may mean somebody else here) */
+function rsOwnerMode(array $r): string
+{
+    return sprintf('%d:%d, %04o', $r[1], $r[2], $r[0]);
+}
+
+/**
+ * The top folder of a share in a moment, as [mode, uid, gid] (its first part's: the primary storage's) — null when it is as the
+ * share's here ($live), or can't be told: Kopia gives a folder it has no word about to root, r-xr-xr-x, 1970. A foreign copy
+ * never brings a set-uid or set-gid bit. The plan says it, before anything is copied.
+ */
+function rsShareRoot(array &$plan, array $moment, string $live, string $note = 'note.share_root'): ?array
+{
+    // an app's or VM's own Kopia source (its name begins with a dot): the share's folder in it is the engine's `mkdir`, owned by
+    // whoever Kopia writes as - never taken over nor recommended (the code review, 5)
+    if (preg_match('/^kopia:(.+)$/D', (string) ($moment['id'] ?? ''), $m) && preg_match(RS_ID_PATTERN, $m[1]) && str_starts_with(rsStr(rsJournal($m[1])['target']['source'] ?? ''), '.')) {
+        return null;
+    }
+    $base = $moment['holds'][0] ?? array_key_first($moment['parts']);
+    $real = rsSnapReal((string) ($moment['parts'][$base]['path'] ?? ''));
+    $st = $real === null ? false : rsfRead($real, function () use ($real): array|false {
+        clearstatcache(true, $real);
+        return is_dir($real) && !is_link($real) ? @stat($real) : false;
+    });
+    rsSnapReadRelease();
+    clearstatcache(true, $live);
+    $now = @stat($live);
+    // … nor one that nobody chose: in a source of an app or VM of its own, or a share mounted split, the engine's `mkdir` made this
+    // folder (root:root). Taken over, nobody could write into the share any more (the code review, 5)
+    if ($st && !empty($moment['kopia']) && empty($moment['partner']) && $st['uid'] === 0 && $st['gid'] === 0) {
+        return null;
+    }
+    if (!$st || !$now || ($st['uid'] === 0 && ($st['mode'] & 07777) === 0555 && $st['mtime'] < 31536000)) {
+        return null;
+    }
+    $foreign = rsForeignPath((string) $moment['parts'][$base]['path']);
+    $then = [$st['mode'] & ($foreign || isset($moment['usb']) ? 03777 : 07777), $st['uid'], $st['gid']];      // setgid passes a folder's group on, as rsfForeignOpts(); setuid never from elsewhere
+    $is = [$now['mode'] & 07777, $now['uid'], $now['gid']];
+    if ($then === $is) {
+        return null;
+    }
+    $path = '/mnt/user/' . basename($live);
+    $plan['notes'][] = ['key' => $note, 'warn' => $note !== 'note.share_root', 'params' => ['path' => $path, 'now' => rsOwnerMode($is), 'then' => rsOwnerMode($then),
+        'command' => sprintf('chown %d:%d %s && chmod %04o %s', $then[1], $then[2], escapeshellarg($path), $then[0], escapeshellarg($path))]];
+    return $then;
+}
+
+/** The step that gives a share's top folder its owner and rights back; $undo: «Put back» gives it those of now again */
+function rsShareRootStep(string $to, array $root, bool $undo): array
+{
+    return ['do' => 'share_root', 'path' => $to, 'root' => $root, 'then' => rsOwnerMode($root), 'within' => $to] + ($undo ? [] : ['no_undo' => true]);
+}
+
+/**
+ * ... and its way back: the very last step of «Put back», after everything is started again (`putback_post`). A way back to
+ * 2.0.0, which doesn't know this step, has then put back all the rest before it stops there (the review, R7).
+ */
+function rsShareRootBack(array $step): array
+{
+    clearstatcache(true, $step['path']);
+    $st = @stat($step['path']);
+    $was = $st ? [$st['mode'] & 07777, $st['uid'], $st['gid']] : $step['root'];
+    return ['do' => 'share_root', 'path' => $step['path'], 'root' => $was, 'then' => rsOwnerMode($was), 'within' => $step['path'], 'no_undo' => true];
+}
+
+/** ... only where the restore came to its step and changed something, back to what it found then */
+function rsShareRootPost(array $post, array $j): array
+{
+    $was = null;
+    foreach ((array) ($j['steps'] ?? []) as $s) {
+        $was = ($s['do'] ?? '') === 'share_root' && in_array($s['state'] ?? '', ['ok', 'warning'], true) && is_array($s['was'] ?? null) && $s['was'] !== $s['root'] ? $s['was'] : $was;
+    }
+    return array_values(array_filter(array_map(fn ($s) => ($s['do'] ?? '') !== 'share_root' ? $s : ($was === null ? null : ['root' => $was, 'then' => rsOwnerMode($was)] + $s), $post)));
+}
+
+/** ... done: through /mnt/user, where Unraid gives it to every disk and pool the share lies on. Not taken: said, with the command */
+function rsDoShareRoot(array &$j, array $s): array
+{
+    $root = array_map('intval', array_values((array) ($s['root'] ?? [])));
+    $path = (string) ($s['path'] ?? '');
+    $dest = officeUnraidPath($path);
+    clearstatcache();
+    $st = @stat($dest);
+    if (count($root) !== 3 || !is_dir($dest) || !$st || rsStepLink($s, [$path]) !== null) {
+        return rsFail('gone', ['path' => $path]);
+    }
+    $was = [$st['mode'] & 07777, $st['uid'], $st['gid']];
+    rsFillRoot($dest, $root);
+    clearstatcache();
+    $st = @stat($dest);
+    if (!$st || [$st['mode'] & 07777, $st['uid'], $st['gid']] !== $root) {
+        return ['state' => 'warning', 'note' => 'share_root_failed', 'was' => $was,
+                'params' => ['path' => $path, 'command' => sprintf('chown %d:%d %s && chmod %04o %s', $root[1], $root[2], escapeshellarg($path), $root[0], escapeshellarg($path))]];
+    }
+    return ['state' => 'ok', 'was' => $was];
 }
 
 /** Does the moment hold this folder of the share (a Nextcloud's config), in any of its parts? */

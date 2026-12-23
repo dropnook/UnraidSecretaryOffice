@@ -20,6 +20,7 @@ function fillServer(string $tmp, callable $fill, array $more = []): array
     file_put_contents("$tmp/boot", "boot-1\n");
     $snap = "$mnt/hazel/zzfill/.zfs/snapshot/manual-f";
     @mkdir($snap, 0755, true);
+    chmod($snap, 0777);                                              // the share's own top folder as here: testRestoreShareRoot has it otherwise
     @mkdir("$mnt/user", 0755, true);
     chmod("$mnt/hazel/zzfill", 0777);
     symlink("$mnt/hazel/zzfill", "$mnt/user/zzfill");
@@ -120,7 +121,7 @@ function testRestoreFillPlan(): void
         mkdir("$s/" . OFFICE_STOREROOM . '/20261201-000000', 0755, true);
         mkdir("$s/old*.aside-20261201-120000", 0755, true);
         file_put_contents("$s/old*.aside-20261201-120000/x", 'his');
-        chmod($s, 0700);
+        chmod($s, 0777);
     });
     $keys = fn (array $p): array => array_column($p['notes'], 'key');
     try {

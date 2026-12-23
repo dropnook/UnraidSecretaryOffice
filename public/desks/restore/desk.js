@@ -525,7 +525,7 @@ function notices() {
   const out = [];
   const callout = (text, warn) => out.push(el('p', 'callout' + (warn ? ' warn' : ''), text));
   const e = engine();
-  const ticket = partners().some((p) => p.kind === 'ticket');
+  const ticket = tickets().length > 0;
   // first what is plugged in: a backup disk nobody connected yet, then the connected ones of another server
   const fresh = newDisks();
   const joined = connectedDisks();
@@ -646,6 +646,7 @@ function tileLine(sec) {
     const newest = Math.max(0, ...held.map((u) => u.newest || 0));
     const line = p.looked === null ? T(p.looking ? 'tile.partner_asking' : 'tile.partner_never')
       : held.length ? T(p.kind === 'ticket' ? 'tile.partner_line_ticket' : 'tile.partner_line', { n: held.length, of: p.of || '' }) : T('tile.partner_none');
+    if (p.ended) return [T('tile.partner_ended'), ''];
     if (p.why === 'no_pair') return [T('tile.partner_no_pair'), ''];      // it no longer knows this pair: what it keeps is unknown now
     return [p.reachable === false ? T('tile.partner_as_of', { when: date(p.looked) }) : line, newest ? fmt.relative(newest) : ''];
   }
@@ -796,7 +797,8 @@ const noFit = () => el('p', 'empty', T('list.none_fit'));
 
 // ------------------------------------------------------------------ apps
 /** A restore ticket here (a new server): the gone server's copies at a partner, the backup place among them */
-const ticketPartner = () => partners().find((p) => p.kind === 'ticket') || null;
+const tickets = () => partners().filter((p) => p.kind === 'ticket' && !p.ended);
+const ticketPartner = () => tickets()[0] || null;
 
 /**
  * What an empty Apps, VMs or Databases says (the restore matrix's gap 10): packages in the place but none of this kind —
@@ -883,8 +885,13 @@ function appMeta(a) {
   const meta = el('div', 'row-meta');
   meta.appendChild(el('span', '', T('type.' + (a.type || 'container'))));
   if (a.present === false) meta.appendChild(chip(T('chip.gone'), 'danger', T('chip.gone_hint')));
+  const nc = a.nextcloud.find((n) => n.open && a.present);
+  if (nc) meta.appendChild(chip(T(nc.open === 'nc_upgrade' ? 'chip.nc_upgrade' : 'chip.nc_maintenance'), 'warn', T('nc.open_' + nc.open, { container: nc.container })));
   const first = a.present === true ? null : firstChip(a);
   if (first) meta.appendChild(first);
+  const hand = byHand(a).filter((c) => c.now !== 'running' && c.now !== 'stopped');
+  if (hand.length) meta.appendChild(chip(T('chip.by_hand'), 'warn', T('chip.by_hand_hint', { n: hand.length, names: hand.map((c) => c.name).join(', ') })));
+  if (netsFor(a).length) meta.appendChild(chip(T('chip.net'), 'warn', T('chip.net_hint', { n: netsFor(a).length, names: netsFor(a).map((x) => x.name).join(', ') })));
   rowChips(meta, a, a.dumps.length ? [chip(T('chip.dumps', { n: a.dumps.length }), '', T('chip.dumps_hint'))] : [], []);
   const drilled = Office.restoreDrill && Office.restoreDrill.appChip('app', a.id);
   if (drilled) meta.appendChild(drilled);
@@ -912,6 +919,11 @@ function appDetail(a) {
   ]));
   const needs = needsBlock(a);
   if (needs) box.appendChild(needs);
+  a.nextcloud.filter((n) => n.open).forEach((n) => {
+    const b = el('div', 'callout warn', T('nc.open_' + n.open, { container: n.container }));
+    b.appendChild(codeBlock(`docker exec -u ${n.user} ${n.container} php ${n.occ} ${n.open === 'nc_upgrade' ? 'upgrade' : 'maintenance:mode --off'}`));
+    box.appendChild(b);
+  });
   const first = firstBack() && a.present !== true && !a.offsite_kopia;
   if (first) box.append(...appFirst(a));
   else {
@@ -925,6 +937,64 @@ function appDetail(a) {
   if (pa) box.appendChild(pa);
   if ((a.own_backups || []).length) box.appendChild(ownBlock(a));
   return box;
+}
+
+/** An app's containers that came from no template and no compose file (2.0.1): the package's facts to make them again */
+const byHand = (a) => (a.compose && a.compose.files.length ? [] : a.containers.filter((c) => c.again));
+
+/** The Docker networks of their own an app needs that aren't here (2.0.1); without an answer from Docker: only for one that isn't here */
+const netsFor = (a) => ((state.networks || {}).list || []).filter((n) => n.apps.includes(a.id) && (n.here === false || (n.here === null && a.present === false)));
+
+/**
+ * Networks Unraid would silently miss: once each, who needs it, first the setting that keeps it, then the one command.
+ * Nothing is made by him: the user copies it.
+ */
+function netsBlock(list, title = 'net.title') {
+  if (!list.length) return null;
+  const st = state.networks || {};
+  const b = title ? block(T(title)) : el('div');
+  b.appendChild(el('p', 'callout warn', T(st.known ? 'net.text' : 'net.text_unknown', { n: list.length })));
+  const own = list.filter((n) => !n.unraid);
+  if (own.length && !st.keep) b.appendChild(el('p', 'role', T('net.keep')));
+  list.forEach((n) => {
+    const part = el('div', 'rs-part');
+    const t = el('div', 'rs-part-title');
+    t.appendChild(copyCode(n.name));
+    part.appendChild(t);
+    part.appendChild(el('p', 'role', T('net.for', { names: n.containers.join(', ') })));
+    if (n.unraid) part.appendChild(el('p', 'role', T('net.unraid')));
+    else if (n.taken) part.appendChild(el('p', 'role', T('net.' + n.taken, { subnet: n.subnet })));
+    else {
+      part.appendChild(codeBlock(n.command));
+      part.appendChild(el('p', 'role', [n.subnet && !n.fixed ? T('net.subnet', { subnet: n.subnet }) : '', T('net.driver')].filter(Boolean).join(' ')));
+    }
+    b.appendChild(part);
+  });
+  return b;
+}
+
+/** What the package knows of a container that has to be made by hand: image, folders, ports, network - of the variables only the names */
+function againBlock(a) {
+  const list = byHand(a);
+  if (!list.length) return null;
+  const b = block(T('again.title'));
+  b.appendChild(el('p', 'callout warn', T('again.text', { n: list.length })));
+  list.forEach((c) => {
+    const x = c.again;
+    const lines = (items) => { const s = el('span', 'rs-lines'); items.forEach((i) => s.appendChild(el('div', '', i))); return s; };
+    b.appendChild(fold(`again:${a.id}:${c.name}`, c.name, dl([
+      [T('again.image'), copyCode(c.image)],
+      x.folders.length ? [T('again.folders'), lines(x.folders.map((f) => `${f.from} → ${f.to}${f.ro ? ' · ' + T('again.ro') : ''}${f.volume ? ' · ' + T('again.volume') : ''}`))] : null,
+      x.ports.length ? [T('again.ports'), lines(x.ports)] : null,
+      [T('again.networks'), x.networks.join(', ')],
+      x.restart && x.restart !== 'no' ? [T('again.restart'), x.restart] : null,
+      x.devices.length ? [T('again.devices'), lines(x.devices)] : null,
+      x.privileged ? [T('again.privileged'), T('again.yes')] : null,
+      x.vars.length ? [T('again.vars'), x.vars.join(', ')] : null,
+    ])));
+  });
+  b.appendChild(el('p', 'role', T('again.values', { file: `${a.path}/manifest.json` })));
+  return b;
 }
 
 /** Another server's packages, found here without Mr. Backupsy ever set up: an app or VM that isn't here comes back data first */
@@ -944,6 +1014,10 @@ function appFirst(a) {
   const tpl = a.templates.length > 0;
   const cmp = !!a.compose && a.compose.files.length > 0;
   if (a.folders.length || a.shares.length) step('first.data', dataBlock(null, a, false));
+  const nets = netsBlock(netsFor(a), null);
+  if (nets) step('first.net', nets);
+  const again = againBlock(a);
+  if (again) step('first.again', again);
   if (tpl || cmp) {
     const p = el('div', 'rs-part rs-act');
     p.append(restoreButton(T('cfg.button'), { kind: 'config', app: a.id }, T('rd.title.config', { what: a.name })), ' ', el('span', 'role', T('cfg.button_hint')));
@@ -999,6 +1073,10 @@ function packageBlock(a) {
   const b = block(T('from_package', { when: date(a.time) }), a.stale ? T('chip.stale_hint', { when: date(a.time) }) : null);
   if (a.dumps.length) b.appendChild(dumpsPart(a));
   if ((a.sqlite || []).length) b.appendChild(sqlitePart(a));
+  const nets = netsBlock(netsFor(a));
+  if (nets) b.appendChild(nets);
+  const again = againBlock(a);
+  if (again) b.appendChild(again);
   if (a.templates.length) b.appendChild(templatesPart(a));
   if (a.compose && a.compose.files.length) b.appendChild(composePart(a));
   if (a.templates.length || (a.compose && a.compose.files.length)) {
@@ -1006,7 +1084,7 @@ function packageBlock(a) {
     p.append(restoreButton(T('cfg.button'), { kind: 'config', app: a.id }, T('rd.title.config', { what: a.name })), ' ', el('span', 'role', T('cfg.button_hint')));
     b.appendChild(p);
   }
-  if (!a.dumps.length && !(a.sqlite || []).length && !a.templates.length && !(a.compose && a.compose.files.length)) {
+  if (!a.dumps.length && !(a.sqlite || []).length && !a.templates.length && !(a.compose && a.compose.files.length) && !again) {
     b.appendChild(el('p', 'role', T('pk_nothing')));
   }
   b.appendChild(earlierPart('app', a));
@@ -1249,7 +1327,8 @@ function placesBack(r) {
   if (r.kind === 'kopia') {
     snap = 'kopia:' + r.id;
     const src = String(t.source || '');
-    if (t.path) fits = t.mode === 'stage' && t.live ? (u) => inside(u.path, t.live) : null;
+    if (!t.path && Array.isArray(r.holds)) fits = (u) => r.holds.includes(u.path);   // what lies there, looked at by the agent (2.0.1)
+    else if (t.path) fits = t.mode === 'stage' && t.live ? (u) => inside(u.path, t.live) : null;
     else if (src.startsWith('.')) fits = (u) => u.own.includes(src);       // an app's or VM's own source: all its folders
     else fits = (u) => shareOf(u.path) === src;
   } else if (r.kind === 'partner' && t.unit && t.unit !== 'place' && t.path) {
@@ -1286,8 +1365,13 @@ function swapPart(r) {
 
 /** «Now to their place…»: each folder or share a restore brought back, with step 4's dialog on that moment */
 function placesPart(r, list = placesBack(r)) {
-  if (!list.length) return null;
+  // a share the app uses that is no part of this copy (2.0.1): fetched on its own
+  const lacks = r && ['ok', 'warnings'].includes(r.result) && !r.putback ? r.lacks || [] : [];
+  if (!list.length && r && r.holds_asleep) return el('p', 'role', T('j.place_asleep'));      // his look wakes no disk
+  if (!list.length && !lacks.length) return null;
   const part = el('div', 'rs-pv-part rs-places-back');
+  const lack = lacks.length ? el('p', 'role', T('j.place_lacks', { n: lacks.length, paths: lacks.join(', ') })) : null;
+  if (!list.length) { part.appendChild(lack); return part; }
   part.appendChild(el('div', 'rs-part-title', T('j.place_title')));
   part.appendChild(el('div', 'role', T(r.kind === 'partner' ? 'j.place_text_partner' : 'j.place_text', { n: list.length })));
   const box = el('div', 'box');
@@ -1306,6 +1390,7 @@ function placesPart(r, list = placesBack(r)) {
     box.appendChild(row);
   });
   part.appendChild(box);
+  if (lack) part.appendChild(lack);
   return part;
 }
 
@@ -1455,6 +1540,12 @@ function unitPart(f, owner) {
       part.appendChild(look);
     }
   });
+  // snapshots of the share around it where it is only an empty place (2.0.1): not counted above, said why
+  if (f.gaps) {
+    const line = el('div', 'rs-place');
+    line.appendChild(chip(T('snaps.gaps', { n: f.gaps }), 'warn', T(f.gaps_why === 'vm' ? 'snaps.gaps_hint_vm' : 'snaps.gaps_hint')));
+    part.appendChild(line);
+  }
   if (f.usb) part.appendChild(usbLine(f.usb));
   return part;
 }
@@ -1639,7 +1730,7 @@ function partnerPart(x, kind) {
 
 /** What a pull brings, said before it starts (gap 8): the partner sends whole units — a share with every folder in it */
 function fetchLead(x, c) {
-  const snap = partnerNewest(c.id, c.unit) || {};
+  const snap = (c.snap && ((((partnerOf(c.id) || {}).units || []).find((u) => u.unit === c.unit) || {}).snaps || []).find((x) => x.name === c.snap)) || partnerNewest(c.id, c.unit) || {};
   const params = { unit: unitLabel(c.unit), size: fmt.size(snap.referenced || 0), name: c.name, when: date(snap.creation) };
   const box = el('div', 'rs-fetch-lead');
   box.appendChild(el('p', 'callout', String(c.unit).startsWith('share:') ? T('pa.whole', { ...params, what: x.name }) : T('pa.whole_own', params)));
@@ -1666,7 +1757,12 @@ function ownerPlaces(r, kind, id) {
 function placesFor(r, kind, id) {
   const list = ownerPlaces(r, kind, id);
   const o = (kind === 'vm' ? vms() : apps()).find((y) => y.id === id);
-  if (!list.length || !o) return;
+  if (!list.length || !o) {
+    // never a click without an answer (2.0.1, F19): which folder isn't told, so the copy itself is shown
+    Office.toast(T('pa.then_none', { what: o ? o.name : id }), true);
+    if (r) openJournal(r.id);
+    return;
+  }
   if (list.length === 1) {
     const u = list[0];
     restoreDialog({ kind: 'files', path: u.path, snap: u.snap }, u.whole ? T('rd.title.share', { share: u.path.split('/')[3] }) : T('rd.title.files', { what: u.path }));
@@ -1678,8 +1774,10 @@ function placesFor(r, kind, id) {
 /** What the apps keep themselves (Emby's plugin, Jellyfin, Plex, Immich) - a second way back */
 function ownBlock(a) {
   const b = block(T('own.title'), T('own.text'));
+  // the package's word is from the old server: its folder may not be back yet (2.0.1, F37)
+  const gone = (p) => [...(a.folders || []), ...(a.shares || [])].find((f) => !f.exists && !f.asleep && (p === f.path || String(p).startsWith(f.path + '/')));
   const items = a.own_backups.map((o) => [T('own.kind.' + o.kind), copyCode(o.path), ' ',
-    el('span', 'role', o.asleep ? T('own.asleep') : o.files ? T('own.files', { n: o.files, when: fmt.relative(o.newest) }) : T('own.empty')),
+    el('span', 'role', o.asleep ? T('own.asleep') : gone(o.path) ? T('own.not_here', { path: gone(o.path).path }) : o.files ? T('own.files', { n: o.files, when: fmt.relative(o.newest) }) : T('own.empty')),
     el('div', 'role', T('own.how.' + o.kind))]);
   b.appendChild(dl(items));
   return b;
@@ -1856,6 +1954,8 @@ function shareMeta(x) {
   if (kc) meta.appendChild(kc);
   (x.at_partner || []).forEach((c) => meta.appendChild(atPartnerChip(c)));
   if (x.usb) meta.appendChild(chip(T('sh.usb_chip', { when: fmt.relative(x.usb.newest) }), 'ok', T('uf.has', { name: andList(x.usb.disks), n: x.usb.n, when: date(x.usb.newest) })));
+  const not = notAtTicket(), lay = not && not.shares.find((s) => s.name === x.name);
+  if (lay) meta.appendChild(chip(T('sh.not_at', { name: not.names }), 'warn', layText(lay, not.of)));
   if (x.pulled) meta.appendChild(chip(T('sh.pulled_chip', { n: x.pulled }), 'quiet', T('sh.pulled_hint')));
   const pc = protChip(x);
   if (pc) meta.appendChild(pc);
@@ -2866,14 +2966,28 @@ function partnerBarRows(s, p, noPair) {
   return out;
 }
 
+/** A handover by ticket whose door lets this server in no more: over, said plainly, with the way to the living pairing (the restore tester, 15) */
+function endedNote(p) {
+  const c = el('div', 'callout warn', T('pt.ended', { name: p.name }) + ' ');
+  const on = p.living && partnerOf(p.living);
+  if (on) {
+    const a = el('a', '', T('pt.ended_living', { name: on.name }));
+    a.href = `#/${ID}/partner:${on.id}`;
+    a.onclick = (e) => { e.preventDefault(); openSection('partner:' + on.id); };
+    c.appendChild(a);
+  } else c.append(T('pt.ended_none', { name: p.name }));
+  return c;
+}
+
 /** «At <partner>»: what a partner office keeps of mine — per unit its moments with sizes; «as of …» when it didn't answer */
 function partnerSection(p) {
   const again = button(T('pt.look'), 'small plain', () => partnerLook(p, again));
   again.disabled = !Office.agent.running || p.looking;
-  const sub = p.kind === 'ticket' ? T('pt.sub_ticket', { name: p.name, of: p.of, until: date(p.expires) }) : T('pt.sub', { name: p.name });
+  const sub = p.ended ? T('pt.sub_ended', { name: p.name, of: p.of }) : p.kind === 'ticket' ? T('pt.sub_ticket', { name: p.name, of: p.of, until: date(p.expires) }) : T('pt.sub', { name: p.name });
   const s = sectionBox(T('pt.title', { name: p.name }), sub, again, { place: `pt:${p.id}` });
   const noPair = p.why === 'no_pair';      // it answers but no longer knows this pair (set up anew): its copies unknown now
   if (p.looking) s.appendChild(el('p', 'callout running', T('pt.looking', { name: p.name })));
+  else if (p.ended) s.appendChild(endedNote(p));
   else if (noPair) {
     const c = el('p', 'callout warn', T('pt.no_pair', { name: p.name }) + ' ');
     const a = el('a', '', T('pt.no_pair_link'));
@@ -2883,6 +2997,7 @@ function partnerSection(p) {
   } else if (p.looked === null) s.appendChild(el('p', 'callout', T(p.reachable === false ? 'pt.never_answered' : 'pt.never', { name: p.name, why: T('pt.why.' + (p.why || 'unreachable')) })));
   else if (p.reachable === false) s.appendChild(el('p', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   else s.appendChild(el('p', 'role', T('pt.looked', { when: date(p.looked) })));
+  if (p.ended) return s;
   s.appendChild(el('p', 'role', T('pt.beside')));
   const box = el('div', 'box');
   const fits = partnerBarRows(s, p, noPair);
@@ -2919,7 +3034,46 @@ function insideText(p, x, unread) {
   return p.asleep ? T('kept.inside_asleep', { pool: p.pool }) : unread ? T('kept.inside_failed') : T('kept.inside_unread');
 }
 
+/**
+ * 2.0.1: the databases a moment holds as bare data (rspBareDir(): their marks, no package beside them) - said while the
+ * partner's backup place, where dump and template lie, isn't kept here; null: none, or not known
+ */
+function bareChip(p, s, unit) {
+  const bare = s && Array.isArray(s.bare) ? s.bare : [];
+  if (!bare.length || p.units.some((u) => u.unit === 'place' && u.snaps.length)) return null;      // with the place here: a row of its own (keptBareRow)
+  return chip(T('kept.bare', { n: bare.length, list: andList(bare.map((b) => b || unit.replace(/^[a-z]+:/, ''))) }), 'warn', T('kept.bare_hint', { name: p.name }));
+}
+
 /** The moments of one unit kept here for a partner, newest first, each with «Start here…» (kind partner_start) */
+// 2.0.1: a database whose folder is in this copy without a package — by its app's name when the backup place kept here has the
+// package: what lies here, what lies there, and the way to the files (its place's browser); no «Start here…», he can't start from two copies at once
+function keptBareRow(p, u, x) {
+  const word = x.folder || u.unit.replace(/^[a-z]+:/, '');
+  const pk = x.package;
+  const r = Office.place(`kept:${p.id}:${u.unit}:bare:${x.folder}`, el('div', 'row nocheck rs-kept-pkg'));
+  const main = el('div', 'row-main');
+  main.appendChild(el('div', 'row-name text', T('kept.bare_name', { name: pk ? pk.name : word })));
+  const meta = el('div', 'row-meta');
+  meta.appendChild(el('span', '', T('kept.bare_here', { unit: unitLabel(u.unit) })));
+  if (pk) {
+    const parts = [pk.dumps ? T('kept.bare_part.dump') : '', pk.template ? T('kept.bare_part.template') : ''].filter(Boolean);
+    meta.appendChild(parts.length ? el('span', '', T('kept.bare_there', { n: parts.length, list: andList(parts), path: pk.path })) : el('span', '', T('kept.bare_there_none')));
+    if (!pk.dumps) meta.appendChild(chip(T('kept.bare_no_dump'), 'warn'));
+    if (!pk.template) meta.appendChild(chip(T('kept.bare_no_template'), 'warn'));
+  } else {
+    meta.appendChild(x.place === 'unread' ? el('span', '', T('kept.bare_unread')) : chip(T('kept.bare_nowhere'), 'warn', T(x.place === 'no' ? 'kept.bare_hint' : 'kept.bare_hint_place', { name: p.name })));
+  }
+  main.appendChild(meta);
+  r.appendChild(main);
+  const place = p.units.find((y) => y.unit === 'place' && y.snaps.length);
+  if (pk && place) {
+    const right = el('div', 'rs-right');
+    right.appendChild(browseButton({ kept: p.id, unit: 'place', ksnap: place.snaps[0].name }, T('fb.title_kept', { what: unitLabel('place'), name: p.name, when: date(place.snaps[0].creation) })));
+    r.appendChild(right);
+  }
+  return r;
+}
+
 function keptMoments(p, u) {
   const box = el('div', 'box');
   if (!u.snaps.length) {
@@ -2935,6 +3089,8 @@ function keptMoments(p, u) {
     meta.appendChild(el('span', 'mono', s.name));
     if (s.referenced !== null && s.referenced !== undefined) meta.appendChild(el('span', '', T('pt.size', { size: fmt.size(s.referenced) })));
     if (u.unit !== 'place') meta.appendChild(el('span', 'rs-kept-inside', insideText(p, s.inside, s.unread)));
+    const bare = bareChip(p, s, u.unit);
+    if (bare) meta.appendChild(bare);
     main.appendChild(meta);
     r.appendChild(main);
     const right = el('div', 'rs-right');
@@ -3091,15 +3247,18 @@ function keptBarRows(s, p) {
   b.options(kinds);
   const f = b.read();
   if (p.units.length) s.appendChild(b.el);
-  const carries = (u) => keptKind(u) === 'vm' || keptKind(u) === 'app' || (Array.isArray(u.inside) && u.inside.length > 0);
+  const carries = (u) => keptKind(u) === 'vm' || keptKind(u) === 'app' || (Array.isArray(u.inside) && u.inside.length > 0) || (u.bare || []).length > 0;
+  const bareWords = (x) => [x.folder, x.package ? x.package.name : ''];
   const out = [];
   p.units.forEach((u) => {
     if ((f.pick && keptKind(u) !== f.pick) || (f.only && !carries(u))) return;
     const pkgs = keptPkgs(u);
     const own = [unitLabel(u.unit), u.unit, u.new ? T('kept.new') : '', u.stale ? T('kept.stale') : '', u.newest ? date(u.newest) : ''];
-    if (Office.fits(f.words, own.concat(Array.isArray(u.inside) ? u.inside.map(insideName) : []))) {
+    const bares = u.bare || [];
+    if (Office.fits(f.words, own.concat(Array.isArray(u.inside) ? u.inside.map(insideName) : [], ...bares.map(bareWords)))) {
       // by its own words: all of it; else by what it carries: only those
-      out.push({ u, pkgs: Office.fits(f.words, own) ? pkgs : pkgs.filter((x) => Office.fits(f.words, [insideName(x), x.folder])) });
+      const all = Office.fits(f.words, own);
+      out.push({ u, pkgs: all ? pkgs : pkgs.filter((x) => Office.fits(f.words, [insideName(x), x.folder])), bares: all ? bares : bares.filter((x) => Office.fits(f.words, bareWords(x))) });
     }
   });
   b.done(out.length, p.units.length, { onlyAvail: p.units.some(carries) });
@@ -3122,7 +3281,7 @@ function keptSection(p) {
   if (!p.units.length) box.appendChild(el('p', 'empty', T('kept.none', { name: p.name })));
   const fits = keptBarRows(s, p);
   if (p.units.length && !fits.length) box.appendChild(noFit());
-  fits.forEach(({ u, pkgs }) => {
+  fits.forEach(({ u, pkgs, bares }) => {
     const meta = el('div', 'row-meta');
     meta.appendChild(u.n ? chip(T('pt.moments', { n: u.n }), '', T('kept.moments_hint', { name: p.name })) : chip(T('kept.none_short'), 'quiet'));
     if (u.newest) meta.appendChild(el('span', '', T('pt.newest_at', { when: date(u.newest) })));
@@ -3134,6 +3293,7 @@ function keptSection(p) {
     // what a share's copy carries, each app and VM a row of its own under it, «Start here…» on its newest moment
     const newest = u.snaps[0];
     if (newest) pkgs.forEach((x) => box.appendChild(keptPackageRow(p, u, x, newest)));
+    if (newest) bares.forEach((x) => box.appendChild(keptBareRow(p, u, x)));
   });
   s.appendChild(box);
   return s;
@@ -3143,9 +3303,83 @@ function keptSection(p) {
  * On a new server with a restore ticket: the gone server's copies at its partner, unit by unit — the backup place first
  * (its packages make the rest of this guide work with what is at hand), then the shares and VMs.
  */
+/**
+ * What the gone server had that isn't at the partner whose ticket is here (2.0.1, F44): its shares by the settings it left in
+ * the backup place, the apps and VMs with a folder in them, and where each lay last by those settings: offsite, on a USB disk,
+ * with another partner, or nowhere else. Null: no ticket that was answered, or the backup place isn't back yet (nothing known).
+ */
+function notAtTicket() {
+  const set = (state.server && state.server.set) || null;
+  const given = tickets();
+  // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
+  const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+  if (!set || (set.host && given.some((p) => p.of && !same(p.of, set.host)))) return null;
+  if (!(set.shares || []).length || !given.length || given.some((p) => p.looked === null || (p.units || []).some((u) => !u.known && !u.snaps.length))) return null;
+  // … and what the same server keeps for this one by a pairing: a row never says «at X» and «not at X» (the restore tester, 8)
+  const names = new Set(given.map((p) => p.name));
+  const there = new Set(partners().filter((p) => names.has(p.name)).flatMap((p) => p.units.filter((u) => u.snaps.length).map((u) => u.unit)));
+  const own = ['UnraidSecretaryOffice', set.place];
+  const offsiteTo = [set.kopia ? T('lay.kopia') : null, ...(set.targets || []).map((t) => T(t.level === 'usb' ? 'lay.usb' : t.level === 'offsite' ? 'lay.offsite' : 'lay.folder', { name: t.name || t.id }))].filter(Boolean);
+  const where = (x) => [...(x.mode === 'kopia' ? offsiteTo : []), x.partner ? T('lay.partner') : null].filter(Boolean);
+  // a share only its apps and VMs of which lie there as units of their own isn't empty afterwards: only what else was in it is missing (R5)
+  const parts = unitsByShare([...apps().filter((a) => there.has(`app:${a.name}`)), ...vms().filter((v) => there.has(`vm:${v.name}`))]);
+  const away = set.shares.filter((x) => !own.includes(x.name) && !there.has(`share:${x.name}`)).map((x) => ({ name: x.name, where: where(x), units: parts.get(x.name) || [] }));
+  const shares = away.filter((x) => !x.units.length);
+  const gone = new Set(away.map((x) => x.name));
+  const units = (list, kind) => list.filter((x) => !there.has(`${kind}:${x.name}`)).map((x) => ({ name: x.name, shares: [...new Set([...(x.folders || []), ...(x.shares || [])].map((f) => f.share).filter((n) => gone.has(n)))] })).filter((x) => x.shares.length);
+  return { names: andList(given.map((p) => p.name)), of: given[0].of || set.host || '?', shares, part: away.filter((x) => x.units.length), apps: units(apps(), 'app'), vms: units(vms(), 'vm') };
+}
+
+/** Per share the names of the apps and VMs with a folder in it — the one source for what comes back of a share only in part */
+function unitsByShare(list, test = () => true) {
+  const m = new Map();
+  list.forEach((u) => [...(u.folders || []), ...(u.shares || [])].filter((f) => f.share && test(f, u)).forEach((f) => m.set(f.share, [...new Set([...(m.get(f.share) || []), u.name])])));
+  return m;
+}
+
+const layText = (x, of) => (x.where.length ? T('move.t_lay', { share: x.name, where: andList(x.where) }) : T('move.t_lay_none', { share: x.name, of }));
+
+/**
+ * ... as a list: per share where it lay last, then the apps and VMs that miss a folder because of it. In step 7 (`short`) only
+ * those that lie elsewhere: the ones without any copy have their own list there
+ */
+function notAtBlock(short = false) {
+  const n = notAtTicket();
+  if (n && short) n.shares = n.shares.filter((x) => x.where.length);
+  if (!n || !(n.shares.length || (!short && n.part.length))) return null;
+  const part = el('div', 'rs-not-at');
+  const rows = (items) => { const ul = el('ul', 'kback-list'); items.forEach((x) => ul.appendChild(el('li', '', x))); part.appendChild(ul); };
+  if (n.shares.length) {
+    part.appendChild(el('p', 'callout warn', T('move.t_not_there', { n: n.shares.length, name: n.names })));
+    rows(n.shares.map((x) => layText(x, n.of)));
+  }
+  if (short) return part;
+  if (n.part.length) {
+    part.appendChild(el('p', 'role', T('move.t_part', { name: n.names })));
+    rows(n.part.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })));
+  }
+  const miss = [...n.apps, ...n.vms];
+  if (miss.length) part.append(el('p', 'role', T('move.t_not_units')), (() => { const u = el('ul', 'kback-list'); miss.forEach((x) => u.appendChild(el('li', '', T('move.s7_part_row', { share: x.name, names: x.shares.join(', ') })))); return u; })());
+  part.appendChild(el('p', 'role', T('move.t_lay_set')));
+  return part;
+}
+
 function ticketBlock(box, p) {
-  const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T('move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
-  if (p.looked === null) st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
+  const st = rstep(T('move.t_title', { name: p.name, of: p.of }), T(p.ended ? 'pt.sub_ended' : 'move.t_text', { name: p.name, of: p.of, until: date(p.expires) }));
+  if (p.ended) {
+    st.appendChild(endedNote(p));
+    box.appendChild(st);
+    return;
+  }
+  if (p.looked === null) {
+    st.appendChild(el('div', 'role', T(p.looking ? 'pt.looking' : 'move.t_unknown', { name: p.name })));
+    // asked from here, never by way of another page (2.0.1, F45)
+    const ask = button(T('pt.look'), 'small', () => partnerLook(p, ask));
+    ask.disabled = !Office.agent.running || p.looking;
+    const act = el('div', 'rs-act');
+    act.appendChild(ask);
+    st.appendChild(act);
+  }
   else if (p.reachable === false) st.appendChild(el('div', 'callout warn', T('pt.as_of', { name: p.name, when: date(p.looked), why: T('pt.why.' + (p.why || 'unreachable')) })));
   const list = el('div', 'box');
   p.units.forEach((u) => {
@@ -3173,6 +3407,9 @@ function ticketBlock(box, p) {
   line.appendChild(more);
   st.appendChild(line);
   st.appendChild(el('div', 'role', T('move.t_shares')));
+  const not = notAtBlock();
+  if (not) st.appendChild(not);
+  else if (p.looked !== null && !(state.server && state.server.set)) st.appendChild(el('div', 'role', T('move.t_not_later', { of: p.of, name: p.name })));
   box.appendChild(st);
 }
 
@@ -3209,7 +3446,7 @@ function moveFacts() {
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
   const useHere = here.length > 0 || !set || !(set.shares || []).length;
-  const ticket = new Set(partners().filter((p) => p.kind === 'ticket').flatMap((p) => (p.units || []).map((u) => u.unit)));
+  const ticket = new Set(tickets().flatMap((p) => (p.units || []).map((u) => u.unit)));
   const byKopia = useHere ? (f) => f.protection === 'offsite' : (f) => (f.offsite || []).length > 0;
   const noted = (f) => ((f.protection_note || {}).partners || []).length > 0 || (f.at_partner || []).length > 0;
   const byName = new Map(useHere ? sharesBack().map((x) => [x.name, x]) : set.shares.map((x) => [x.name, x]));
@@ -3234,18 +3471,16 @@ function moveFacts() {
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
   const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
-  const units = new Map();
   const kopiaShares = new Set();
-  const usbUnits = new Map();                              // … and what comes back only from a USB disk
-  const note = (share, name, map = units) => { if (share && !places.includes(share)) map.set(share, [...new Set([...(map.get(share) || []), name])]); };
-  apps().forEach((a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => folderKept(f)).forEach((f) => { note(f.share, a.name); if (byKopia(f)) kopiaShares.add(f.share); }));
-  vms().filter(vmKept).forEach((v) => (v.folders || []).forEach((f) => { note(f.share, v.name); if (byKopia(f)) kopiaShares.add(f.share); }));
+  const keeps = (f) => { if (byKopia(f)) kopiaShares.add(f.share); return true; };
+  const keptVms = vms().filter(vmKept).map((v) => ({ name: v.name, folders: v.folders, vm: true }));
+  const units = unitsByShare([...apps(), ...keptVms], (f, u) => (u.vm || folderKept(f) || (!useHere && ticket.has(`app:${u.name}`))) && !places.includes(f.share) && keeps(f));
   const out = names.filter((n) => !places.includes(n) && byName.has(n) && !shareKept(byName.get(n)));
   const lost = out.filter((n) => !shareUsb(byName.get(n)));
   const vmUsb = (v) => !vmKept(v) && whole(v, (f, vm) => folderKept(f, vm) || folderUsb(f, vm));
   const appUsb = (a) => [...(a.folders || []), ...(a.shares || [])].filter((f) => !folderKept(f) && folderUsb(f));
-  apps().forEach((a) => appUsb(a).forEach((f) => note(f.share, a.name, usbUnits)));
-  vms().filter(vmUsb).forEach((v) => v.folders.forEach((f) => note(f.share, v.name, usbUnits)));
+  // … and what comes back only from a USB disk
+  const usbUnits = unitsByShare([...apps().map((a) => ({ name: a.name, folders: appUsb(a) })), ...vms().filter(vmUsb).map((v) => ({ name: v.name, folders: v.folders }))], (f) => !places.includes(f.share));
   const inShare = (n) => [...new Set([...(units.get(n) || []), ...(usbUnits.get(n) || [])])];
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
@@ -3291,9 +3526,8 @@ function moveSection() {
   // (Kopia: a similar name does, its path is the user's; from a disk of plain files he looks for the share by its own name)
   const odd = (names) => {
     const n = names.filter((x) => !unraidTakes(x));
-    if (!byDisk) return n.length ? role('move.odd_name', { names: n.join(', ') }) : null;
-    const takes = n.filter(restoriTakes);
-    return takes.length ? [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })] : null;
+    const takes = n.filter(restoriTakes), other = byDisk ? [] : n.filter((x) => !restoriTakes(x));
+    return n.length ? [other.length ? role('move.odd_name', { names: other.join(', ') }) : null, ...(!takes.length ? [] : [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })])] : null;
   };
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';
@@ -3367,15 +3601,16 @@ function moveSection() {
 
   const rest = f.shares.filter((x) => !f.first.includes(x.name));
   step(T('move.s5'), !f.known ? role('move.s5_shares_unknown') : !rest.length ? null : rest.some((x) => x.primary) ? [role('move.s5_shares'), list(rest.map(wasOr))] : [role('move.s5_shares_none'), list(rest.map((x) => x.name))],
-    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
+    f.known ? odd(rest.map((x) => x.name)) : null, (guide || others.length) && !byDisk ? role('move.s5_path') : null, kopiaWay ? role('move.s5_target') : null, filesWay ? role('move.s5_files') : null, role('move.s5_apps'), moveNets(isBack), role('move.s5_vms'), role('move.s5_data'), role(byDisk ? 'move.s5_appdata_disk' : 'move.s5_appdata'));
 
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
   const lost = f.lostShares.length + f.partShares.length + f.lostVms.length + usbOnly.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
-    !lost ? role('move.s7_none', { name: old }) : null,
+    !lost && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
+    notAtBlock(true),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
     usbOnly.length ? [role('move.s7_usb', { name: old }), list(usbOnly)] : null,
@@ -3385,6 +3620,17 @@ function moveSection() {
     filesMoveLines('s7'));
   s.appendChild(box);
   return s;
+}
+
+/** Step 5, before the templates: the Docker networks the apps need — those not here; printed on the old server: all it has */
+function moveNets(isBack) {
+  const all = (state.networks || {}).list || [];
+  if (isBack) return netsBlock(all.filter((n) => n.here !== true), null);
+  const own = all.filter((n) => !n.unraid);
+  if (!own.length) return null;
+  const box = el('div', 'role', T('move.s5_nets', { n: own.length }));
+  own.forEach((n) => box.appendChild(n.taken ? el('div', '', `${n.name}: ${T('net.' + n.taken, { subnet: n.subnet })}`) : codeBlock(n.command)));
+  return box;
 }
 
 /**
@@ -3487,7 +3733,7 @@ const DETAIL_NOTES = new Set(['note.usb_plain', 'note.usb_start_map', 'note.usb_
 function previewView(p, sizes) {
   const box = el('div', 'rs-preview');
   // one app's or VM's own conflict is said above, with its ways out right under it (oneOptions)
-  (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn', problemText(b))));
+  (p.blockers || []).filter((b) => !oneSaid(p, b)).forEach((b) => box.appendChild(el('p', 'callout warn rs-blocker', problemText(b))));
   if ((p.blockers || []).some((b) => b.key === 'restore_vm_service_off')) return box;       // nothing was looked at: that sentence, nothing of steps or sizes
   if (p.share_now && p.share_now.state === 'missing') oldSettingsLines(p.share_now).forEach((x) => box.appendChild(x));
   if (p.moment) box.appendChild(momentView(p.moment));
@@ -3531,7 +3777,8 @@ function previewView(p, sizes) {
   box.appendChild(el('p', 'role', (p.stops || []).length ? p.fill ? T('rd.stops_fill', { names: p.stops.join(', ') }) : T('rd.stops', { names: p.stops.join(', '), time: fmt.duration(Math.max(60, p.downtime || 0)) }).replace(/\.\.$/, '.') : T('rd.no_stops')));
   const sz = sizes || p.sizes;
   if (sz) {
-    if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
+    if (sz.unknown) box.appendChild(el('p', 'callout warn', T('rd.measure_failed', { paths: sz.unknown.join(', ') })));
+    else if (sz.measuring) box.appendChild(el('p', 'role rs-measuring', T('rd.measuring')));
     else if (sz.need !== null && sz.need !== undefined) {
       const free = sz.free !== null && sz.free !== undefined;
       box.appendChild(el('p', 'role', T(free ? 'rd.sizes' : 'rd.size', { need: fmt.size(sz.need), free: fmt.size(sz.free || 0) })));
@@ -3588,7 +3835,8 @@ async function restoreDialog(req, title, how = {}) {
   const okBox = el('input');
   okBox.type = 'checkbox';
   ok.append(okBox, el('span', '', T('rd.confirm')));
-  body.append(opts, pv, ok);
+  const why = el('div');           // why it can't start: above a whole share's entries, never out of sight below them
+  body.append(why, opts, pv, ok);
   let plan = null;
   let sizes = null;
   let timer = null;
@@ -3597,6 +3845,9 @@ async function restoreDialog(req, title, how = {}) {
   let sizeMap = null;            // path -> {bytes}: what the agent measured in the background
   let sizeFails = 0;             // its asks in a row that didn't come through (Office.pollDelay)
   let entrySig = '';
+  let lost = 0;                  // looks in a row in which a size was missing and nobody was measuring it
+  let again = false;             // … then asked for once more
+  let given = new Set();         // … and what still wasn't measured then: said, never waited for
   const d = Office.dialog({
     title,
     body,
@@ -3604,7 +3855,7 @@ async function restoreDialog(req, title, how = {}) {
     onClose: () => clearTimeout(timer),
     buttons: [
       { text: Office.t('common.cancel') },
-      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : 'rd.go_putback') : req.kind === 'target_start' ? 'rd.go_setup' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
+      { text: T(req.kind === 'putback' ? (how.starts ? 'rd.go_start_left' : how.drops ? 'rd.go_drop' : 'rd.go_putback') : req.kind === 'target_start' ? 'rd.go_setup' : req.kind === 'partner_start' ? 'rd.go_start' : req.kind === 'partner_swap' ? 'rd.go_swap' : req.kind === 'continue' ? 'rd.go_continue' : 'rd.go'), kind: 'danger', act: start },
     ],
   });
   const go = d.buttons[1];
@@ -3617,16 +3868,26 @@ async function restoreDialog(req, title, how = {}) {
   const onChange = (patch) => { ask = { ...ask, ...(typeof patch === 'function' ? patch(ask) : patch) }; preview(); };
   let sleepers = [];             // the parts seen asleep: named on «wake» also once they are awake
   const options = () => {
-    entrySig = JSON.stringify(((plan && plan.options && plan.options.entries) || []).map((e) => entryBytes(e, sizeMap)));
-    filesOptions(opts, plan, ask, onChange, sizeMap, sleepers);
+    entrySig = signature();
+    filesOptions(opts, plan, ask, onChange, sizeMap, sleepers, given);
+    if (plan.newer_at) opts.prepend(newerNote(plan.newer_at, plan, d.close));
     if (plan.fill_open) opts.prepend(fillOpenNote(plan.fill_open, d.close));
+  };
+
+  const show = () => {
+    pv.innerHTML = why.innerHTML = '';
+    const v = previewView(plan, sizes);
+    if (req.kind === 'files' && plan.options && plan.options.whole) v.querySelectorAll(':scope > .rs-blocker').forEach((b) => why.appendChild(b));
+    pv.appendChild(v);
+    if (sizes && sizes.unknown) pv.appendChild(button(T('rd.measure_again'), 'small', () => { again = false; preview(); }));
+    update();
   };
 
   async function preview() {
     clearTimeout(timer);
     const mine = ++seq;
     go.disabled = true;
-    pv.innerHTML = '';
+    pv.innerHTML = why.innerHTML = '';
     // «wake» ticked while a part sleeps: the agent wakes it and waits until it answers (seconds, up to a minute or so)
     const waking = ask.wake && plan && plan.options ? (plan.options.asleep || []) : [];
     if (waking.length) {
@@ -3640,6 +3901,7 @@ async function restoreDialog(req, title, how = {}) {
     if (!j.ok) { plan = null; pv.appendChild(el('p', 'callout warn', Office.errorText(j.error, ID))); update(); return; }
     plan = j.preview;
     sizes = plan.sizes;
+    given = new Set();
     if (plan.options) sleepers = [...new Set([...sleepers, ...(plan.options.asleep || []), ...(plan.options.woken || [])])];
     if (plan.options && req.kind === 'files') options();
     if (plan.options && (req.kind === 'continue' || req.kind === 'usb_place' || req.kind === 'target_start')) { opts.innerHTML = ''; wakeOption(opts, plan.options, ask, onChange, sleepers); }
@@ -3647,13 +3909,14 @@ async function restoreDialog(req, title, how = {}) {
     if (plan.options && req.kind === 'pick') pickOptions(opts, plan, ask, onChange, sleepers);
     if (plan.options && req.kind === 'partner') partnerOptions(opts, plan, ask, onChange);
     if (plan.options && req.kind === 'partner_start') startOptions(opts, plan, ask, onChange, d.close);
-    pv.appendChild(previewView(plan, sizes));
-    update();
-    if ((sizes && sizes.measuring) || entriesPending()) watchSize();
+    lost = 0;
+    show();
+    if (waiting().length) watchSize();
   }
 
-  // the entries of a whole share whose size isn't known yet (measured in the background, for the choice)
-  const entriesPending = () => ((plan && plan.options && plan.options.entries) || []).some((e) => entryBytes(e, sizeMap) === null);
+  // what is still to be measured: what comes back, and the entries of a whole share, for the choice
+  const waiting = () => sizesWanted(plan, sizes, sizeMap, given);
+  const signature = () => JSON.stringify(((plan && plan.options && plan.options.entries) || []).map((e) => [entryBytes(e, sizeMap), entryWaits(e, given)]));
 
   // sizes are measured in the background: the page asks until they are there
   async function watchSize() {
@@ -3662,16 +3925,25 @@ async function restoreDialog(req, title, how = {}) {
     if (mine !== seq || !plan || !Office.dialogOpen()) return;
     sizeFails = j.ok ? 0 : sizeFails + 1;
     sizeMap = j.ok ? (j.part && j.part.sizes) || {} : sizeMap || {};      // a blip keeps what was measured
-    if (req.kind === 'files' && plan.options && JSON.stringify((plan.options.entries || []).map((e) => entryBytes(e, sizeMap))) !== entrySig) options();
     const done = sizes && sizes.measuring ? sizesDone(sizes, sizeMap) : null;
     if (done) {
       sizes = done;
       if (sizes.free !== null && sizes.free !== undefined && sizes.need > sizes.free * 0.95) { await preview(); return; }    // the agent says it won't fit
-      pv.innerHTML = '';
-      pv.appendChild(previewView(plan, sizes));
-      update();
     }
-    if ((sizes && sizes.measuring) || entriesPending()) timer = setTimeout(watchSize, Office.pollDelay(JOB_POLL, sizeFails));
+    // missing, and nobody measures it (the agent started anew, it can't be read): asked for once more, then said - never waited for ever
+    let said = false;
+    const left = j.ok ? sizesLost(waiting(), j.part) : [];
+    lost = left.length ? lost + 1 : j.ok ? 0 : lost;
+    if (lost >= 3) {
+      lost = 0;
+      if (!again) { again = true; await preview(); return; }
+      left.forEach((x) => given.add(x));
+      const no = sizes && sizes.measuring ? sizePaths(sizes).filter((x) => given.has(x)) : [];
+      if (no.length) { sizes = { ...sizes, unknown: no }; said = true; }
+    }
+    if (req.kind === 'files' && plan.options && signature() !== entrySig) options();
+    if (done || said) show();
+    if (waiting().length) timer = setTimeout(watchSize, Office.pollDelay(JOB_POLL, sizeFails));
   }
 
   async function start() {
@@ -3708,6 +3980,27 @@ function fillOpenNote(f, close = null) {
   return p;
 }
 
+/**
+ * What is to come back is gone here, and a partner keeps a newer state than the ones offered (the restore tester, 4): when, and
+ * the way to fetch it - by what its last look said, nobody is asked. A share's copy: whether it is in it shows once it is here.
+ */
+function newerNote(n, plan, close) {
+  const what = plan.what || '';
+  const p = el('p', 'callout warn');
+  const go = button(T('pa.fetch', { name: n.name }), 'small', () => {
+    close();
+    const kind = plan.target && plan.target.owner;
+    const x = kind === 'app' || kind === 'vm' ? (kind === 'vm' ? vms() : apps()).find((y) => y.id === plan.target.id) : null;
+    restoreDialog({ kind: 'partner', pair: n.pair, unit: n.unit, snap: n.snap }, T('rd.title.partner', { what: unitLabel(n.unit), name: n.name, when: date(n.time) }),
+      x ? { lead: fetchLead(x, { id: n.pair, unit: n.unit, name: n.name, snap: n.snap }), then: { kind, id: x.id } } : {});
+  });
+  go.dataset.own = '1';
+  go.disabled = !canRestore();
+  p.append(T(n.here ? 'rd.newer_at' : 'rd.newer_only', { name: n.name, unit: unitLabel(n.unit), when: date(n.time), here: n.here ? date(n.here) : '' }), ' ',
+    ...(n.sure ? [] : [T('rd.newer_maybe', { what }), ' ']), go);
+  return p;
+}
+
 /** … and what the copy had moved aside when it broke off (someone saved it meanwhile): where it lies, never unsaid */
 function fillSavedNote(f) {
   const names = (f && f.saved) || [];
@@ -3720,7 +4013,7 @@ function fillSavedNote(f) {
  * Step 4's options: which moment (newest first, with the parts of the share it covers), a whole share's entries
  * (with their sizes), copy next to it or swap it in (put it in place, when nothing is there), wake a sleeping disk
  */
-function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
+function filesOptions(box, plan, ask, change, sizeMap, sleepers, given) {
   box.innerHTML = '';
   const o = plan.options || {};
   if ((o.moments || []).length) {
@@ -3745,7 +4038,7 @@ function filesOptions(box, plan, ask, change, sizeMap, sleepers) {
     f.append(label, sel);
     box.appendChild(f);
   }
-  if (o.whole && (o.entries || []).length) box.appendChild(entriesField(o.entries, plan, change, sizeMap));
+  if (o.whole && (o.entries || []).length) box.appendChild(entriesField(o.entries, plan, change, sizeMap, given));
   const way = el('div', 'field');
   way.appendChild(el('div', 'field-title', T('rd.way')));
   // all of it into an empty share, more entries than he handles one by one: only straight in
@@ -3944,7 +4237,7 @@ function usbStateWords(u) {
 
 /** A moment in the list: when, its name, whose, which parts of the share it covers, whether it holds anything of it */
 function momentLabel(m, o) {
-  if (m.partner) return `${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`;
+  if (m.partner) return [`${date(m.time)} — ${T('rd.snap_partner', { name: m.partner })}`, m.holds && !m.holds.length ? T('rd.m_empty') : m.empty ? T('rd.m_folder_empty') : ''].filter(Boolean).join(' · ');
   if (m.usb) return [`${date(m.time)} — ${T('rd.snap_usb', { name: m.usb.name })}`, ...usbStateWords(m.usb)].join(' · ');
   if (m.kopia) return `${date(m.time)} — ${T('rd.snap_kopia', { name: m.name })}`;
   const bits = [`${date(m.time)} — ${m.name}`];
@@ -3952,6 +4245,7 @@ function momentLabel(m, o) {
   if (m.ours) bits.push(T('rd.snap_ours'));
   if ((o.parts || []).length > 1) bits.push(m.bases.length >= o.parts.length ? T('rd.m_all') : T('rd.m_some', { bases: m.bases.join(' + ') }));
   if (m.holds && !m.holds.length) bits.push(T('rd.m_empty'));
+  else if (m.empty) bits.push(T('rd.m_folder_empty'));
   return bits.join(' · ');
 }
 
@@ -3959,16 +4253,18 @@ function momentLabel(m, o) {
  * A whole share's entries at its top: all of them, or the ones ticked. What is ticked stays across re-plans (another
  * moment, copy or swap, wake); an entry the chosen moment doesn't hold drops out.
  */
-function entriesField(entries, plan, change, sizeMap) {
+function entriesField(entries, plan, change, sizeMap, given) {
   const f = el('div', 'field rs-entries');
   f.appendChild(el('div', 'field-title', T('rd.items')));
-  const chosen = new Set(plan.target.items || entries.map((e) => e.name));
-  const send = () => change((now) => ({ snap: now.snap || plan.target.snap, items: entries.map((e) => e.name).filter((n) => chosen.has(n)) }));
+  const has = entries.filter((e) => !e.none);          // one the state has nothing of stands there with its reason, never to be ticked
+  const chosen = new Set(plan.target.items || has.map((e) => e.name));
+  const send = () => change((now) => ({ snap: now.snap || plan.target.snap, items: has.map((e) => e.name).filter((n) => chosen.has(n)) }));
   const all = el('label', 'check');
   const allBox = el('input');
   allBox.type = 'checkbox';
-  allBox.checked = entries.every((e) => chosen.has(e.name));
-  allBox.onchange = () => { entries.forEach((e) => (allBox.checked ? chosen.add(e.name) : chosen.delete(e.name))); send(); };
+  allBox.checked = has.length > 0 && has.every((e) => chosen.has(e.name));
+  allBox.disabled = !has.length;
+  allBox.onchange = () => { has.forEach((e) => (allBox.checked ? chosen.add(e.name) : chosen.delete(e.name))); send(); };
   all.append(allBox, el('span', '', T('rd.items_all', { share: (plan.options || {}).share || '' })));
   f.appendChild(all);
   const multi = ((plan.options || {}).parts || []).length > 1;
@@ -3976,11 +4272,12 @@ function entriesField(entries, plan, change, sizeMap) {
     const l = el('label', 'check rs-entry');
     const c = el('input');
     c.type = 'checkbox';
-    c.checked = chosen.has(e.name);
+    c.checked = !e.none && chosen.has(e.name);
+    c.disabled = !!e.none;
     c.onchange = () => { if (c.checked) chosen.add(e.name); else chosen.delete(e.name); send(); };
     const text = el('span', '', e.kind === 'file' ? e.name : `${e.name}/`);
     const bytes = entryBytes(e, sizeMap);
-    const meta = [bytes !== null ? fmt.size(bytes) : T('rd.item_measuring'), T(e.live ? 'rd.item_there' : e.empty ? 'rd.item_empty' : 'rd.item_not_there')];
+    const meta = [e.none ? T('rd.item_none') : bytes !== null ? fmt.size(bytes) : T(entryWaits(e, given) ? 'rd.item_measuring' : 'rd.item_unknown'), T(e.live ? 'rd.item_there' : e.empty ? 'rd.item_empty' : 'rd.item_not_there')];
     if (multi && (e.bases || []).length) meta.push(e.bases.join(' + '));
     text.appendChild(el('small', '', meta.join(' · ')));
     l.append(c, text);
@@ -4003,6 +4300,24 @@ function entryBytes(e, sizeMap) {
   return sum;
 }
 
+/** Is an entry's size still to come? Not for one the state has nothing of, or whose size nobody can say */
+const entryWaits = (e, given) => (e.bytes === null || e.bytes === undefined) && !e.none && !e.unsized && (e.paths || []).length > 0 && !(e.paths || []).some((x) => given && given.has(x));
+
+const sizePaths = (sizes) => sizes.paths || (sizes.path ? [sizes.path] : []);
+
+/** The paths a dialog waits for: of what comes back while that is measured, and of a whole share's entries */
+function sizesWanted(plan, sizes, sizeMap, given) {
+  const of = [...(sizes && sizes.measuring && !sizes.unknown ? sizePaths(sizes) : []),
+    ...((plan && plan.options && plan.options.entries) || []).filter((e) => entryWaits(e, given)).flatMap((e) => e.paths)];
+  return [...new Set(of)].filter((x) => !measured((sizeMap || {})[x]) && !given.has(x));
+}
+
+/** Those of them nobody measures: not in the agent's queue, and not running */
+function sizesLost(paths, part) {
+  const on = new Set([...((part && part.queue) || []), ...((part && part.running) || [])]);
+  return paths.filter((x) => !on.has(x));
+}
+
 /** A size the agent measured — with its apparent size (older entries came from a du that missed unmounted ZFS snapshots) */
 const measured = (g) => !!g && typeof g.bytes === 'number' && g.apparent !== undefined;
 
@@ -4011,7 +4326,7 @@ const measured = (g) => !!g && typeof g.bytes === 'number' && g.apparent !== und
  * doesn't compress, each ZFS source scaled to its data's own size (sizes.scale); the apparent size for sparse files.
  */
 function sizesDone(sizes, sizeMap) {
-  const paths = sizes.paths || (sizes.path ? [sizes.path] : []);
+  const paths = sizePaths(sizes);
   const got = paths.map((x) => sizeMap[x]);
   if (!got.length || !got.every(measured)) return null;
   const scale = sizes.scale || {};
@@ -4802,7 +5117,7 @@ function journalDetail(r) {
         const names = r.starts.join(', ');           // nothing of the copy goes aside: it only starts what was stopped for it
         p.append(restoreButton(T('j.start_left'), { kind: 'putback', id: r.id }, T('rd.title.start_left', { names }), { starts: true }), ' ', el('span', 'role', T('j.start_left_hint', { names })));
       } else {
-        p.append(restoreButton(T(r.kind === 'partner' ? 'j.drop' : 'j.putback'), { kind: 'putback', id: r.id }, T('rd.title.putback', { what: journalTitle(r) })), ' ',
+        p.append(restoreButton(T(r.kind === 'partner' ? 'j.drop' : 'j.putback'), { kind: 'putback', id: r.id }, T(r.kind === 'partner' ? 'rd.title.drop' : 'rd.title.putback', { what: journalTitle(r) }), { drops: r.kind === 'partner' }), ' ',
           el('span', 'role', T(putbackHint(r))));
       }
       box.appendChild(p);
@@ -5028,8 +5343,8 @@ Office.placesFrom(ID, (s, part) => {
 
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
-  globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
+  globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

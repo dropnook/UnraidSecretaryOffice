@@ -60,6 +60,10 @@ out.t9 = {
   partnerPlace: pl(jr('partner', { pair: 'p1', unit: 'place', path: null })),
   putBack: pl(jr('partner', { pair: 'p1', unit: 'share:appdata', path: '/mnt/user/appdata' }, { putback: { id: 'x', result: 'ok' } })),
   failed: pl(jr('kopia', { source: 'appdata', snapshot: 'ab' }, { result: 'failed' })),
+  // 2.0.1 (F32, F16): the agent looked at what lies there — also on a server without settings (no «own» source known)
+  held: pl(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] })),
+  lackText: texts(r.placesPart(jr('kopia', { source: '.apps/Nextcloud', snapshot: 'ab' }, { holds: ['/mnt/user/appdata/nextcloud'], lacks: ['/mnt/user/nextcloud'] }))).filter((t) => t.startsWith('j.place_lacks')),
+  asleepText: [r.placesPart(jr('kopia', { source: '.apps/Gone', snapshot: 'ab' }, { holds_asleep: true })), r.placesPart(jr('kopia', { source: '.apps/Gone', snapshot: 'ab' }))].map((n) => (n ? texts(n) : null)),
   labels: r.placesBack(jr('kopia', { source: 'appdata', snapshot: 'ab' })).map((u) => u.label),
 };
 // the app row's «From offsite»: the source's own «Restore…», the guide named as the way by hand
@@ -89,6 +93,12 @@ out.t8.dropped = texts(r.partnerPart(nc, 'app')).filter((t) => t.startsWith('pa.
 r.setState({ ...st8, restores: [{ ...pulled, swapped_by: 'J9' }] });
 out.t8.swapped = texts(r.partnerPart(nc, 'app')).filter((t) => t.startsWith('pa.'));
 
+// 2.0.1 (F19): a pull that has no folder of it — never a click without an answer
+const toasts = [];
+Office.toast = (t) => toasts.push(t);
+r.placesFor(null, 'app', 'Nextcloud');
+out.t8.none_said = toasts;
+
 // ---- #6: a pull of a whole share — «Swap it in…» from its entry; swapped: the way to the swap's entry
 r.setState(st8);
 const sw = (t, o = {}) => r.swapPart(jr('partner', { pair: 'p1', unit: 'share:appdata', path: '/mnt/user/appdata', partner: 'PartnerNAS', ...t }, o));
@@ -115,5 +125,92 @@ out.t7.onButtons = buttons(onFold);
 
 // ---- review M4: the «Put back» hint of a libvirt restore whose build failed (nothing swapped) vs one that swapped
 out.m4 = [r.putbackHint({ kind: 'libvirt', aside: [] }), r.putbackHint({ kind: 'libvirt', aside: [{ from: 'a', to: 'b' }] }), r.putbackHint({ kind: 'partner_swap', aside: [] })];
+
+// ---- 2.0.1, F35 and F39: a Docker network Unraid would silently miss, and a container without template or compose file
+const ct = (name, o = {}) => ({ name, image: 'img/' + name, digest: '', template: '', service: '', now: 'missing', nets: [], ...o });
+const again = { folders: [{ from: '/mnt/user/appdata/zz', to: '/data', ro: false, volume: false }], ports: ['8080 → 80/tcp'], vars: ['DB_PASSWORD'], devices: [], networks: ['zz-net'], restart: 'always', privileged: false };
+const appOf = (o) => ({ id: 'zz', name: 'zz', path: '/b/apps/zz', folders: [], shares: [], templates: [], compose: null, dumps: [], sqlite: [], nextcloud: [], containers: [ct('zz')], present: false, ...o });
+const net = (o = {}) => ({ name: 'zz-net', here: false, unraid: false, subnet: '172.18.0.0/16', fixed: false, apps: ['zz'], containers: ['zz'], command: 'docker network create zz-net', ...o });
+const only = (e, re) => texts(e).filter((t) => re.test(t));
+const steps = (nets, app) => { r.setState({ ...base, networks: nets }); return only({ children: r.appFirst(app) }, /^\d\. |^net\.|^again\.|^docker /); };
+const tplApp = appOf({ templates: [{ file: 'my-zz.xml', now: 'missing' }], containers: [ct('zz', { template: 'my-zz.xml' })] });
+out.t201 = {
+  net: steps({ known: true, keep: false, list: [net()] }, tplApp),
+  here: steps({ known: true, keep: false, list: [net({ here: true })] }, tplApp),
+  silent: steps({ known: false, keep: true, list: [net({ here: null })] }, tplApp),
+  hand: steps({ known: true, keep: true, list: [] }, appOf({ containers: [ct('zz', { again })] })),
+  back: (r.setState({ ...base, networks: { known: true, keep: true, list: [net(), net({ name: 'b', here: true })] } }), only(r.moveNets(true), /^docker |^b$/)),
+  lan: steps({ known: true, keep: true, list: [net({ taken: 'lan', fixed: true, command: null })] }, tplApp),
+  oldLan: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true, taken: 'lan', command: null })] } }), only(r.moveNets(false), /./)),
+  old: (r.setState({ ...base, networks: { known: true, keep: true, list: [net({ here: true }), net({ name: 'br0', unraid: true, here: true, command: null })] } }), only(r.moveNets(false), /./)),
+};
+
+// 2.0.1, F44 and F45: only the partner is left — what was never there, by name, and where it lay last; the first look from here
+const set44 = { host: 'Tower', place: 'UnraidSecretaryOffice', kopia: true, targets: [{ id: 'u1', name: 'Blue disk', level: 'usb', mode: 'files' }], vm_partner: [], vm_kopia: [],
+  shares: [{ name: 'UnraidSecretaryOffice', mode: 'kopia', partner: true }, { name: 'appdata', mode: 'kopia', partner: true }, { name: 'photos', mode: 'kopia', partner: false }, { name: 'scratch', mode: 'off', partner: false }] };
+const tk = (o = {}) => ({ ...ticket, reachable: true, units: [{ unit: 'place', known: true, snaps: [{ name: 's', creation: 5 }] }, { unit: 'share:appdata', known: true, snaps: [{ name: 's', creation: 5 }] }], ...o });
+const album = appOf({ id: 'Album', name: 'Album', folders: [{ share: 'appdata', path: '/mnt/user/appdata/album' }], shares: [{ share: 'photos', path: '/mnt/user/photos' }] });
+const move = (p) => { const b = mk('div'); r.ticketBlock(b, p); return only(b, /^move\.t_(unknown|not|lay|part)|^move\.s7_part_row|^pt\.look$/); };
+r.setState({ ...base, server: { set: set44 }, partners: [tk()], apps: [album] });
+out.t44 = { list: r.notAtTicket(), page: move(tk()) };
+r.setState({ ...base, server: { set: set44 }, partners: [tk({ looked: null })], apps: [album] });
+out.t44.unasked = [r.notAtTicket(), move(tk({ looked: null, units: [] }))];
+r.setState({ ...base, partners: [tk()] });
+out.t44.early = [r.notAtTicket(), move(tk())];
+r.setState({ ...base, server: { set: set44 }, partners: [] });
+out.t44.none = r.notAtTicket();
+// the review of 2.0.1: a VM and an app sent as units of their own come back into their share (R5) - one rule with step 7's list
+const setR5 = { ...set44, kopia: false, targets: [], shares: [...set44.shares.map((x) => ({ ...x, mode: 'snapshot' })), { name: 'domains', mode: 'snapshot', partner: false }, { name: 'photos2', mode: 'snapshot', partner: false }] };
+const unit = (u) => ({ unit: u, known: true, snaps: [{ name: 's', creation: 5 }] });
+const tkR5 = tk({ units: [unit('place'), unit('share:appdata'), unit('vm:Win'), unit('app:Album2')] });
+r.setState({ ...base, shares: [], shares_back: [], server: { set: setR5 }, partners: [tkR5], apps: [appOf({ id: 'Album2', name: 'Album2', folders: [{ share: 'photos2', path: '/mnt/user/photos2/a' }] })], vms: [{ id: 'Win', name: 'Win', folders: [{ share: 'domains', path: '/mnt/user/domains/Win' }] }] });
+const r5 = r.notAtTicket(), f5 = r.moveFacts();
+out.t44.units = [r5.shares.map((x) => x.name), r5.part.map((x) => [x.name, x.units]), f5.lostShares, f5.partShares.map((x) => [x.name, x.units]), move(tkR5)];
+// … after this server's own first backup the settings in the place are its own (R9)
+r.setState({ ...base, server: { set: { ...set44, host: 'NewBox' } }, partners: [tk()], apps: [album] });
+out.t44.ownset = r.notAtTicket();
+
+// 2.0.1, F37: what an app keeps itself, by the old server's word, while its folder isn't back yet
+const ownApp = (exists) => appOf({ folders: [{ path: '/mnt/user/appdata/zz', exists }], own_backups: [{ kind: 'immich', path: '/mnt/user/appdata/zz/backups', files: 14, newest: 5 }] });
+r.setState(base);
+out.t37 = [texts(r.ownBlock(ownApp(false))).filter((t) => /^own\.(not|files)/.test(t)), texts(r.ownBlock(ownApp(true))).filter((t) => /^own\.(not|files)/.test(t))];
+
+// ---- what the restore tester found (2.0.1)
+// 11: an entry the state has nothing of is never ticked, «all» leaves it out, and nothing is waited for that nobody measures
+const inputs = (e) => (e == null || typeof e === 'string' ? [] : [...(e.tag === 'input' ? [e] : []), ...(e.children || []).flatMap(inputs)]);
+const ents = [{ name: 'Fotos', kind: 'dir', bases: [], live: true, bytes: null, paths: [], none: true }, { name: 'a', kind: 'dir', bases: ['c'], live: true, bytes: null, paths: ['/s/a'] }, { name: 'b', kind: 'dir', bases: ['c'], live: false, bytes: 5, paths: ['/s/b'] }];
+const pl11 = { target: { items: ['a', 'b'], snap: 'x' }, options: { share: 'zz', parts: ['c'], entries: ents } };
+let sent = null;
+const f11 = r.entriesField(ents, pl11, (p) => { sent = p({ snap: 'x' }); }, {}, new Set());
+const in11 = inputs(f11);
+const was11 = in11.map((i) => [!!i.checked, !!i.disabled]);
+in11[0].checked = true;
+in11[0].onchange();
+const none = new Set();
+out.t11 = {
+  boxes: was11, all: sent.items, texts: texts(f11).filter((t) => /rd\.item_(measuring|none|unknown)/.test(t)),
+  wanted: r.sizesWanted(pl11, { measuring: true, paths: ['/s/a', '/s/b'] }, { '/s/b': { bytes: 5, apparent: 5 } }, none),
+  onlyNone: r.sizesWanted({ options: { entries: [ents[0], { ...ents[1], unsized: true }] } }, null, {}, none),
+  given: r.sizesWanted(pl11, { measuring: true, paths: ['/s/a'] }, {}, new Set(['/s/a'])),
+  givenText: texts(r.entriesField(ents, pl11, () => {}, {}, new Set(['/s/a']))).filter((t) => /rd\.item_(measuring|unknown)/.test(t)),
+  lost: r.sizesLost(['/s/a', '/s/b', '/s/c'], { queue: ['/s/a'], running: ['/s/b'] }),
+  said: texts(r.previewView({ kind: 'files', steps: [] }, { measuring: true, unknown: ['/s/a'] })).filter((t) => /^rd\.measur/.test(t)),
+};
+// 4: a newer state at the partner, in the dialog
+const n4 = { pair: 'p1', name: 'PartnerNAS', unit: 'app:zz', snap: 's', time: 20, here: 10, sure: true, share: 'appdata' };
+r.setState(st8);
+out.t4 = [n4, { ...n4, here: null }, { ...n4, unit: 'share:appdata', sure: false }].map((n) => texts(r.newerNote(n, { what: 'zz', target: { owner: 'app', id: 'zz' } }, () => {})).map((t) => t.split(' ')[0]).filter((t) => /^(rd|pa)\./.test(t)));
+Office.sectionHead = (t) => mk('div', '', t);
+// 15: a handover that has ended — said, no way to fetch from it anywhere, the way to the living pairing
+const ended = { ...ticket, name: 'PartnerNAS', units: [], reachable: false, why: 'denied', ended: true, living: 'p1' };
+const onTicket = (p) => { const b = mk('div'); r.ticketBlock(b, p); return b; };
+r.setState({ ...st8, server: { set: set44 }, partners: [ended, pnas] });
+out.t15 = { step: only(onTicket(ended), /^(pt|move)\./), buttons: buttons(onTicket(ended)), section: only(r.partnerSection(ended), /^pt\.(ended|as_of|beside|bring)/), tile: r.tileLine('partner:' + ended.id)[0],
+  alone: only(r.partnerSection({ ...ended, living: null }), /^pt\.ended/), not: r.notAtTicket(), first: r.noPackagesText('apps'), silent: only(onTicket({ ...ticket, reachable: false, why: 'unreachable' }), /^(pt\.(ended|as_of)|move\.t_pull$)/) };
+// 8: a share that server keeps by a pairing is never «not at» it on the same row
+r.setState({ ...base, server: { set: set44 }, partners: [tk()], apps: [album] });
+const not8 = r.notAtTicket().shares.map((x) => x.name);
+r.setState({ ...base, server: { set: set44 }, partners: [tk(), { id: 'p1', name: 'OldNAS', kind: 'pair', units: [unit('share:photos')] }], apps: [album] });
+out.t8b = [not8, r.notAtTicket().shares.map((x) => x.name)];
 
 console.log(JSON.stringify(out));
