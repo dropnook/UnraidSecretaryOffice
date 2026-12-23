@@ -423,7 +423,21 @@ She completes Unraid's mover with helmi1987's Smart Mover around **one limit X**
 - Above X she moves the oldest files of the cache shares to the array or a secondary pool, until the pool sits at X.
   On ZFS the whole pool counts.
 - Jack Streamer's GB come first. appdata and the like never move. Episodes not yet watched never go back and forth.
+- What is older than the age you set she always moves, however full the pool is.
+- **By size**, if you like (off at first): a size limit, and an age each for small and for large files, for all shares or
+  per share. Exactly on the limit counts as large, a symlink as small. Sizes are decimal, as Unraid shows them. When you
+  switch it on, both ages start as the one you had. *Never* beside an age: only the limit X takes these files. Above X she
+  then goes by whose turn comes first, and takes those with *never* last. A share with an age of its own keeps that one
+  age. Shares whose files come back to the pool have no ages by size.
+- **Always leave on the pool:** file endings (`srt, nfo`) and names (`cover.jpg`, `*trailer*`) that stay even when the pool
+  is too full. Upper and lower case are alike; `*` stands for anything, `?` for one character (for a comma in a name,
+  too). Accents are matched however a Mac or a PC wrote them. Files only: for a folder use *My own lines*. She counts what stays this way and says so when she can't get
+  below X because of it. What Jack Streamer fetched himself he still gives back.
+- **Jack Streamer's list goes before all of this:** no age, no size and no limit moves what is on it — his films and, with his
+  switch *theme.mp3 on the pool*, every `theme.mp3` he collected, however small or old.
 - She leaves out what exclude lists name. Unraid's own move program moves the files; she copies nothing herself.
+- Beside the file on its way and the last one moved she says why: large or small and after how many days, older than the
+  age, or making room.
 - She warns when the room is short.
 
 **The joint run** (on her schedule or started by hand): measure, make room, measure again, then Jack Streamer fetches up

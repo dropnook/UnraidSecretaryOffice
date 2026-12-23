@@ -814,6 +814,7 @@
   "share.help": "Frau Moverelli legt die Grenze X des Pools in ihrer Einrichtung fest; hier steht sie, wie sie ist. Unter X legt Jack Streamer bis zu seinem Budget bereit; passt nicht alles, holt er weniger.",
   "share.x": "Grenze X (Frau Moverelli)",
   "share.age": "Frau Moverellis Altersregel",
+  "share.age_size": "nach Grösse: kleine und grosse Dateien je eigene Tage",
   "share.her_link": "Bei Frau Moverelli ändern…",
   "setup.pool_chip": "Pool {pool}",
   "setup.share.unknown": "Share fehlt",

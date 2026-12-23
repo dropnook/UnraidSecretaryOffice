@@ -71728,7 +71728,7 @@ function testMoverelliIdleRules(): void
     $names = moverelliShareNames($h['shares_dir'], $h);
     $set = moverelliSettings($dir);
     $kept = moverelliCheck(['global' => $set['global'], 'shares' => $set['shares']], $names, $dir);
-    same('idle rules: another save keeps the gone share\'s rules exactly as they are', [$alt, $arr], [$kept['shares']['Alt'] ?? null, $kept['shares']['Arr'] ?? null]);
+    same('idle rules: another save keeps the gone share\'s rules exactly as they are', [$alt + MOVERELLI_SIZE_OFF, $arr + MOVERELLI_SIZE_OFF], [$kept['shares']['Alt'] ?? null, $kept['shares']['Arr'] ?? null]);
     $changed = $set['shares'];
     $changed['Alt']['min_age'] = 5;
     try {
@@ -83358,6 +83358,7 @@ require __DIR__ . '/snapshot-cover-tests.php';   // Ms. Snapshotini's «Am I cov
 require __DIR__ . '/snapshot-panel-tests.php';   // Ms. Snapshotini's panel of one snapshot: when it goes, what isn't in it, the notes (2026-12-13)
 require __DIR__ . '/snapshot-partner-tests.php';   // Ms. Snapshotini and the partners: their copies here, the one their next transfer builds on (2026-12-14)
 require __DIR__ . '/restore-entry-tests.php';    // from a snapshot's panel to its files: the snapshot a link names, the mark it is offered by (2026-12-13)
+require __DIR__ . '/moverelli-size-tests.php';   // Ms. Moverelli by size, what always stays, why each file goes (2.0.3)
 require __DIR__ . '/engine-names-tests.php';     // names, numbers and markers from elsewhere: checked when they are read (engine 2.99.11)
 require __DIR__ . '/kopia-incomplete-tests.php';  // a Kopia snapshot whose upload broke off is no copy: Kopia's real words (2026-12-17)
 require __DIR__ . '/second-time-tests.php';      // «remembered once, never done again» (GitHub #28): the list of what the code remembers, each with its test «second time» (2.0.3)
@@ -89994,6 +89995,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyDashTile', 'testFanboyDashSource', 'testFanboyDashSetting', 'testFanboyDashHistory', 'testFanboyDashFans', 'testFanboyDashCards', 'testFanboyDashAsleep', 'testFanboyDashSplitter', 'testFanboyDashDefault', 'testFanboyDashCpuRest', 'testFanboyZoneSources', 'testFanboyCpuOwnWheel', 'testFanboySetupWaits', 'testFanboySetupPlaces', 'testFanboyArtClipped', 'testFanboySetupFlow', 'testFanboyEmptyOutput', 'testFanboyZonesDraft', 'testFanboyWarmOverride', 'testFanboyStartWait', 'testFanboyKindGoal',
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
+          'moverellisize' => ['testMoverelliSizeOff', 'testMoverelliSizeAges', 'testMoverelliSizeFuture', 'testMoverelliSizeFill', 'testMoverelliKeep', 'testMoverelliKeepLanguages', 'testMoverelliKeepLook', 'testMoverelliPlainNumbers', 'testMoverelliSizeJackList', 'testMoverelliSizeSettings', 'testMoverelliKeepLevel', 'testMoverelliSizePage'],
           'enginenames' => ['testEngineNamesDropped', 'testEngineNumbers', 'testEngineBtrfsKeep', 'testEngineMarkerFields', 'testEngineRecordNumbers', 'testRestoreVmName', 'testShellSpelling'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteWhole', 'testUsbWriteVmOne', 'testUsbWriteCutFile', 'testUsbWriteRoomFirst', 'testUsbWriteBig', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',

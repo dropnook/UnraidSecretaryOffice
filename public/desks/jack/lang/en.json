@@ -814,6 +814,7 @@
   "share.help": "Ms. Moverelli sets the pool's limit X in her setup; here it is shown as it is. Below X Jack Streamer lays out up to his budget; if not everything fits, he fetches less.",
   "share.x": "Limit X (Ms. Moverelli)",
   "share.age": "Her age rule",
+  "share.age_size": "by size: small and large files each their own days",
   "share.her_link": "Change at Ms. Moverelli…",
   "setup.pool_chip": "Pool {pool}",
   "setup.share.unknown": "share missing",

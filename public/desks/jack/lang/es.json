@@ -814,6 +814,7 @@
   "share.help": "La señora Moverelli fija el límite X del pool en su configuración; aquí se muestra tal cual. Por debajo de X, Jack Streamer prepara hasta su presupuesto; si no cabe todo, trae menos.",
   "share.x": "Límite X (señora Moverelli)",
   "share.age": "Su regla de antigüedad",
+  "share.age_size": "por tamaño: archivos pequeños y grandes con sus propios días",
   "share.her_link": "Cambiar con la señora Moverelli…",
   "setup.pool_chip": "Pool {pool}",
   "setup.share.unknown": "falta el recurso",

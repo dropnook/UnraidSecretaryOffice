@@ -20,7 +20,13 @@
    ],
    "patterns": [
     "*.nfo"
-   ]
+   ],
+   "age_by_size": false,
+   "size_limit": null,
+   "min_age_small": null,
+   "min_age_large": null,
+   "keep_ext": [],
+   "keep_names": []
   },
   "shares": {
    "Familienfilme": {
@@ -31,7 +37,11 @@
     "files": [],
     "patterns": [
      "Trailers"
-    ]
+    ],
+    "age_by_size": false,
+    "size_limit": null,
+    "min_age_small": null,
+    "min_age_large": null
    }
   }
  },
@@ -50,7 +60,8 @@
    "age_stat": "ctime",
    "threshold": 80,
    "until": 70,
-   "excludes": 3
+   "excludes": 3,
+   "by_size": null
   },
   {
    "share": "Familienfotos",
@@ -65,7 +76,8 @@
    "min_age": 30,
    "age_stat": "ctime",
    "threshold": null,
-   "excludes": 2
+   "excludes": 2,
+   "by_size": null
   },
   {
    "share": "Familienserien",
@@ -81,7 +93,8 @@
    "age_stat": "ctime",
    "threshold": 80,
    "until": 70,
-   "excludes": 2
+   "excludes": 2,
+   "by_size": null
   },
   {
    "share": "Schule",
@@ -97,7 +110,8 @@
    "age_stat": "ctime",
    "threshold": 80,
    "excludes": 2,
-   "until": 70
+   "until": 70,
+   "by_size": null
   },
   {
    "share": "appdata",
@@ -112,7 +126,8 @@
    "min_age": 30,
    "age_stat": "ctime",
    "threshold": null,
-   "excludes": 2
+   "excludes": 2,
+   "by_size": null
   }
  ],
  "mover": {
