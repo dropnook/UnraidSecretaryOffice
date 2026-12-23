@@ -2818,7 +2818,7 @@ function sharePart() {
     const kv = el('dl', 'kv jo-share-kv');
     const add = (key, value) => kv.append(el('dt', '', T(key)), el('dd', '', value));
     add('share.x', `${mo.x} %`);
-    add('share.age', mo.min_age == null ? '–' : nOf('days', mo.min_age));
+    add('share.age', mo.by_size ? T('share.age_size') : mo.min_age == null ? '–' : nOf('days', mo.min_age));
     f.appendChild(kv);
     const her = el('p', 'role');
     // her desk sets these (global per pool); what is typed here and not saved yet is lost on the way — said there
