@@ -47,7 +47,7 @@ function moSizeTree(array $files, string $ini, int $size = 1 << 40, array $cfg =
     file_put_contents("$t/ini", "[GLOBAL]\nage_stat=mtime\n$ini\n");
     $env = ['CUSTOMMOVER_INI' => "$t/ini", 'CUSTOMMOVER_SHARES_DIR' => "$t/shares", 'CUSTOMMOVER_MNT' => "$t/mnt", 'CUSTOMMOVER_LOG' => "$t/log", 'CUSTOMMOVER_LOCK' => "$t/lock",
             'CUSTOMMOVER_STATUS' => "$t/st.json", 'CUSTOMMOVER_ZFS' => "$t/bin/zfs", 'CUSTOMMOVER_MOVER_BIN' => "$t/bin/move", 'CUSTOMMOVER_IGNORE_MOVER' => '1', 'CUSTOMMOVER_SETTLE' => '0',
-            'R' => "$t/mnt", 'ZSIZE' => (string) $size, 'CALLS' => "$t/calls", 'PATH' => "$t/bin:/usr/local/bin:/usr/bin:/bin", 'LC_ALL' => 'C'];
+            'R' => "$t/mnt", 'ZSIZE' => (string) $size, 'CALLS' => "$t/calls", 'PATH' => "$t/bin:/usr/local/bin:/usr/bin:/bin", 'LANG' => 'C.UTF-8'];     // the language as moverelliJob() sets it
     $run = function (array $args = [], array $more = []) use ($t, $env): array {
         @unlink("$t/calls");
         @unlink("$t/log");
@@ -296,15 +296,105 @@ function testMoverelliPlainNumbers(): void
         hardeningRm($t);
     }
     same('plain numbers: the limit 090 is ninety, 08 eight', ['090' => [2, '90'], '08' => [0, '8']], $r);
-    foreach (['min_age=99999999999999999999' => 'min_age is too big', 'move_when_used_above=99999999999999999999' => 'must be a percentage'] as $bad => $say) {
-        [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 90]], $bad);
-        [$exit, $st] = $run(['--run']);
-        check("plain numbers: $bad ends the run, nothing moved", $exit === 1 && $on('disk1') === [] && str_contains((string) ($st['message'] ?? ''), $say), json_encode([$exit, $st]));
-        hardeningRm($t);
+    // «never» by hand, a number bash can't calculate with: very old, not «no age» (red before: 16 digits overflowed, everything moved)
+    foreach (['9999999999999999', '99999999999999999999', '6500000000000000'] as $big) {
+        foreach (["min_age=$big", "min_age=0\n[Docs]\nmin_age=$big"] as $ini) {
+            [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 900]], $ini);
+            [$exit] = $run(['--run']);
+            same('plain numbers: ' . strtr($ini, "\n", ' ') . ' - nothing is that old, nothing moves', [0, []], [$exit, $on('disk1')]);
+            hardeningRm($t);
+        }
     }
+    same('plain numbers: her page shows such an age as the oldest it knows, never as 0', [3650, 3650, 8, null], [moverelliIniInt('9999999999999999', 'min_age'), moverelliIniInt('4000', 'min_age'), moverelliIniInt('08', 'min_age'), moverelliIniInt('x', 'min_age')]);
     [$t, $run, $on] = moSizeTree(['Docs/a' => [10, 90], 'Docs/b' => [10, 90]], 'max_list=a[$(touch hit)]');
     $run();
     check('plain numbers: max_list is read, never calculated with unread', !file_exists("$t/cwd/hit") && count(moSizeDry($t)) === 2);
+    hardeningRm($t);
+}
+
+/**
+ * What stays by name is the same whatever language the run has - as the office starts it (LANG=C.UTF-8, which Unraid may not have), by hand
+ * in a terminal, none at all -, and the agent counts the same files: more letters beyond a–z than spellings could be listed for, ? for one
+ * character of any length, a name in an old encoding, Mac spellings, letters whose small and capital form differ in length
+ */
+function testMoverelliKeepLanguages(): void
+{
+    $stay = ['Трейлер 1.mkv', 'ТРЕЙЛЕР 2.mkv', 'мой трейлер.mkv', "Тре\u{438}\u{306}лер 3.mkv", 'Müller.txt', "Mu\u{308}ller.txt", 'M1ller.txt', 'M界ller.txt', "M\xfcller.txt", "alt\xe4.srt", 'Åland.jpg', 'åLAND.jpg', 'Хор.mp3', 'ДIYARBAKIRİ.x', 'ẞtraße.y', 'a, b.z', 'Ünïcödé ÀÈÌ.q', 'ünïCÖDÉ àèì.q'];
+    $go = ['Трейле.mkv', 'Mller.txt', 'Maeller.txt', 'Aland.jpg', 'altä.sr', 'a; bb.z'];
+    $files = [];
+    foreach ([...$stay, ...$go] as $n) {
+        $files["Docs/$n"] = [10, 90];
+    }
+    $r = [];
+    foreach (['as the office' => ['LANG' => 'C.UTF-8'], 'a terminal' => ['LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8'], 'none' => ['LANG' => '', 'LC_ALL' => 'C']] as $k => $env) {
+        [$t, $run, $on] = moSizeTree($files, "min_age=30\nkeep_ext=srt\nkeep_names=*трейлер*,M?ller.txt,Åland.jpg,хор.*,ДIYARBAKIRİ.x,ẞtraße.y,a? b.z,Ünïcödé ÀÈÌ.q");
+        [$exit] = $run(['--run'], $env);
+        [, $out] = run(['/usr/bin/find', "$t/mnt/cache/Docs", '-type', 'f', '(', ...poolLevelKeepTests("$t/ini"), ')', '-printf', '%P\\0'], 20);
+        $seen = array_values(array_filter(explode("\0", (string) $out)));
+        sort($seen, SORT_STRING);
+        $r[$k] = [$exit, array_map(fn ($f) => substr($f, 5), $on('cache')), $seen, str_contains((string) file_get_contents("$t/log"), 'find:')];
+        $re = array_column(poolLevelKeep("$t/ini"), 're');
+        hardeningRm($t);
+    }
+    sort($stay, SORT_STRING);
+    $hex = fn (array $a): array => array_map(fn ($x) => is_array($x) ? array_map('bin2hex', $x) : $x, $a);
+    foreach ($r as $k => $x) {
+        same("keep languages: $k - every one that should stay stays, the rest goes, the agent counts the same", $hex([0, $stay, $stay, false]), $hex($x));
+    }
+    $hit = array_values(array_filter([...$stay, ...$go], fn (string $n): bool => (bool) array_filter($re, fn (string $x): bool => preg_match($x, $n) === 1)));
+    sort($hit, SORT_STRING);
+    same('keep languages: … and so do the lines of Jack Streamer\'s list', $hex([$stay]), $hex([$hit]));
+}
+
+/**
+ * Counting what always stays holds when something goes wrong: a file gone meanwhile is no failure; a look that breaks off keeps the last value;
+ * nothing known at all is said - never a silent 0 the joint run would plan with. A name with the byte 85 in it («Å», «х») ends no line, a line break in a name nothing
+ */
+function testMoverelliKeepLook(): void
+{
+    $t = hardeningTmp('mo-keep-look');
+    foreach (['mnt/cache/Docs', 'shares', 'bin'] as $d) {
+        @mkdir("$t/$d", 0700, true);
+    }
+    file_put_contents("$t/shares/Docs.cfg", "shareUseCache=\"yes\"\nshareCachePool=\"cache\"\n");
+    foreach (['Åland.iso' => 100, 'хор.iso' => 50, "zwei\nZeilen.iso" => 30, 'cover.jpg' => 20, 'film.mkv' => 200] as $f => $kb) {
+        file_put_contents("$t/mnt/cache/Docs/$f", random_bytes($kb * 1024));
+    }
+    $k = 1024;
+    file_put_contents("$t/bin/zfs", "#!/bin/bash\nprintf 'cache\\t%d\\t%d\\t%d\\t0\\n' " . 700 * $k . ' ' . 300 * $k . ' ' . 300 * $k . "\nprintf 'cache/Docs\\t%d\\t0\\t%d\\t0\\n' " . 400 * $k . ' ' . 400 * $k . "\n");
+    // a find that counts, then says a file went; one that breaks off
+    file_put_contents("$t/bin/find-gone", "#!/bin/bash\n/usr/bin/find \"\$@\"\necho \"find: '/x/part': No such file or directory\" >&2\nexit 1\n");
+    file_put_contents("$t/bin/find-bad", "#!/bin/bash\necho \"find: '/x': Input/output error\" >&2\nexit 1\n");
+    foreach (glob("$t/bin/*") ?: [] as $b) {
+        chmod($b, 0755);
+    }
+    $asked = 0;
+    $o = ['x' => 60, 'shares_dir' => "$t/shares", 'names' => ['Docs'], 'zfs' => "$t/bin/zfs", 'mnt' => "$t/mnt", 'jack_list' => null, 'asleep' => [], 'ini' => "$t/ini", 'du_cache' => "$t/du.json",
+          'du_launch' => function () use (&$asked): void { $asked++; }];
+    $pick = fn (?array $l): array => [($l['kept'] ?? null) === null ? null : intdiv($l['kept'], $k), $l['kept_unknown'] ?? null, $l['kept_failed'] ?? null, intdiv($l['others'], $k)];
+    $ini = fn (string $keep) => file_put_contents("$t/ini", "[GLOBAL]\nmove_when_used_above=60\n$keep\n");
+    $ini("keep_names=*Åland*,хор*,zwei*,cover.jpg");
+    same('keep look: Å and х are letters, not a line\'s end; a line break in a name counts once', [0, [200, false, false, 200]], [poolLevelDuJob('cache', $o), $pick(poolLevel('cache', $o))]);
+    // a file gone while find looked: what it counted holds
+    $ini('keep_ext=iso');
+    same('keep look: a file gone meanwhile - what was counted holds', [0, [180, false, false, 220]], [poolLevelDuJob('cache', ['find' => "$t/bin/find-gone"] + $o), $pick(poolLevel('cache', $o))]);
+    // it breaks off: the last value, said to have failed; the run's own look too
+    $d = readJson("$t/du.json");
+    $d['kept']['cache']['at'] = time() - 2 * POOL_KEPT_AGE;
+    file_put_contents("$t/du.json", json_encode($d));
+    $asked = 0;
+    $bad = ['find' => "$t/bin/find-bad"] + $o;
+    same('keep look: it breaks off - the last value stays', [1, [180, false, true, 220], [180, false, true, 220]], [poolLevelDuJob('cache', $bad), $pick(poolLevel('cache', $o)), $pick(poolLevel('cache', ['measure' => 'night'] + $bad))]);
+    same('keep look: … and it isn\'t tried again every hour', 0, $asked);
+    // nothing known: said, never 0 - and the joint run counts on none of the others going for his fetch
+    $ini('keep_ext=mkv');
+    poolLevelDuJob('cache', $bad);
+    $l = poolLevel('cache', ['measure' => 'night'] + $bad);
+    $p = nightPlan($l, 100 * $k);
+    same('keep look: nothing known - said, not 0', [null, true, true, 400], $pick($l));
+    same('keep look: … his fetch only what fits beside all of the others, the plan says why', [0, true, true], [$p['jack_fetch'], $p['kept_unknown'] ?? null, nightWords($p)['kept_unknown'] ?? null]);
+    $p = nightPlan(array_diff_key($l, ['kept_unknown' => 1]), 100 * $k);
+    same('keep look: … known (nothing always stays): as ever, and not a word of it', [100 * $k, false, false], [$p['jack_fetch'], array_key_exists('kept_unknown', $p), array_key_exists('kept_unknown', nightWords($p))]);
     hardeningRm($t);
 }
 
@@ -338,8 +428,8 @@ function testMoverelliSizeSettings(): void
     moverelliSave($set, $h);
     $full = $ini();
     $s = moverelliSettings($dir);
-    same('size settings: saved and read back', [$on + ['keep_ext' => ['srt', 'nfo'], 'keep_names' => ['cover.jpg', '*trailer*', 'a [1].x']], 30, ['age_by_size' => true, 'size_limit' => 5000, 'min_age_small' => 'never', 'min_age_large' => 0], $off],
-        [array_intersect_key($s['global'], $on + ['keep_ext' => 1, 'keep_names' => 1]), $s['global']['min_age'], array_intersect_key($s['shares']['Docs'], $on), array_intersect_key($s['shares']['Filme'], $on)]);
+    same('size settings: saved and read back - the one age goes along as the older of the two, «never» the oldest there is', [$on + ['keep_ext' => ['srt', 'nfo'], 'keep_names' => ['cover.jpg', '*trailer*', 'a [1].x']], 3650, 3650, ['age_by_size' => true, 'size_limit' => 5000, 'min_age_small' => 'never', 'min_age_large' => 0], $off],
+        [array_intersect_key($s['global'], $on + ['keep_ext' => 1, 'keep_names' => 1]), $s['global']['min_age'], $s['shares']['Docs']['min_age'], array_intersect_key($s['shares']['Docs'], $on), array_intersect_key($s['shares']['Filme'], $on)]);
     check('size settings: … as Smart Mover reads them', str_contains($full, "\nage_by_size=yes\nsize_limit_bytes=1000000000\nmin_age_small=30\nmin_age_large=never\nkeep_ext=srt,nfo\nkeep_names=cover.jpg,*trailer*,a [1].x\n"), $full);
     $rows = array_column(moverelliShares($s, $h['shares_dir'], $h), 'by_size', 'share');
     same('size settings: what holds per share - its own, its own one age, never a prefer share', ['Back' => null, 'Docs' => ['limit' => 5000, 'small' => 'never', 'large' => 0], 'Filme' => null], array_intersect_key($rows, ['Back' => 1, 'Docs' => 1, 'Filme' => 1]));
@@ -350,13 +440,20 @@ function testMoverelliSizeSettings(): void
     moverelliSave($old, $h);
     same('size settings: an older page saves - nothing cleared', $full, $ini());
     $changed = $old;
-    $changed['global']['min_age'] = 31;
+    $changed['global']['move_when_used_above'] = 85;
     moverelliSave($changed, $h);
-    same('size settings: … its change taken, the rest kept', str_replace("\nmin_age=30\n", "\nmin_age=31\n", $full), $ini());
+    same('size settings: … its change taken, the rest kept', str_replace("\nmove_when_used_above=80\n", "\nmove_when_used_above=85\n", $full), $ini());
+    // back on 2.0.2 the ini's one age counts for every file: as Smart Mover reads it without the new keys, nothing the two ages keep would go
+    $two = $new;
+    $two['global'] = ['age_by_size' => true, 'size_limit' => 5000, 'min_age_small' => 9, 'min_age_large' => 40] + $two['global'];
+    $two['shares']['Docs'] = ['min_age' => null, 'age_by_size' => true, 'size_limit' => 5000, 'min_age_small' => 'never', 'min_age_large' => 0] + $row;
+    moverelliSave($two, $h);
+    $r = moverelliIniRead("$dir/smart_mover.ini");
+    same('size settings: … an office from before reads the older age, for all and for the share', ['40', '3650', '14'], [$r['GLOBAL']['min_age'] ?? null, $r['Docs']['min_age'] ?? null, $r['Filme']['min_age'] ?? null]);
     moverelliSave($set, $h);
     $gone = $s;
     unset($gone['shares']['Docs']);
-    $gone['global'] = $off + ['keep_ext' => [], 'keep_names' => []] + $gone['global'];
+    $gone['global'] = ['min_age' => 30] + $off + ['keep_ext' => [], 'keep_names' => []] + $gone['global'];
     moverelliSave($gone, $h);
     same('size settings: the new page takes them out - the ini of 2.0.2 again', $before, $ini());
 
@@ -432,19 +529,19 @@ function testMoverelliKeepLevel(): void
     $asked = [];
     $o = ['x' => 50, 'shares_dir' => "$t/shares", 'names' => ['Docs', 'Filme'], 'zfs' => "$t/bin/zfs", 'mnt' => "$t/mnt", 'jack_list' => "$t/his.txt", 'asleep' => [], 'ini' => "$t/ini",
           'du_cache' => "$t/du.json", 'du_launch' => function (string $p) use (&$asked): void { $asked[] = $p; }];
-    $pick = fn (?array $l): array => [intdiv($l['nm'], $k), intdiv($l['others'], $k), $l['never'], isset($l['kept']) ? intdiv($l['kept'], $k) : null, $l['kept_wait'] ?? null];
+    $pick = fn (?array $l): array => [intdiv($l['nm'], $k), intdiv($l['others'], $k), $l['never'], isset($l['kept']) ? intdiv($l['kept'], $k) : null, $l['kept_unknown'] ?? null];
     file_put_contents("$t/ini", "[GLOBAL]\nmove_when_used_above=50\n");
     same('keep level: no entry - the numbers of before, nothing looked for', [[100, 700, false, null, null], [], false], [$pick(poolLevel('cache', $o)), $asked, is_file("$t/du.json")]);
     file_put_contents("$t/ini", "[GLOBAL]\nmove_when_used_above=50\nkeep_ext=iso\n");
     $first = [$pick(poolLevel('cache', $o)), $pick(poolLevel('cache', $o))];
-    same('keep level: not measured yet - said, asked for once', [[[100, 700, false, 0, true], [100, 700, false, 0, true]], ['cache']], [$first, $asked]);
+    same('keep level: not measured yet - said, asked for once', [[[100, 700, false, null, true], [100, 700, false, null, true]], ['cache']], [$first, $asked]);
     same('keep level: the background job measures it (a ZFS pool too)', 0, poolLevelDuJob('cache', $o));
     $l = poolLevel('cache', $o);
     same('keep level: 600 KB of images always stay (his own film is not counted twice) - with them she never gets below X', [700, 100, true, 600, false], $pick($l));
     $p = nightPlan($l);
     same('keep level: … the joint run plans with what really goes, and says why', ['never', 100 * $k], [$p['why'], $p['others_back']]);
     file_put_contents("$t/ini", "[GLOBAL]\nmove_when_used_above=50\nkeep_ext=bin\n");
-    same('keep level: other entries - the old number is not theirs, asked for at once', [[100, 700, false, 0, true], ['cache', 'cache']], [$pick(poolLevel('cache', $o)), $asked]);
+    same('keep level: other entries - the old number is not theirs, asked for at once', [[100, 700, false, null, true], ['cache', 'cache']], [$pick(poolLevel('cache', $o)), $asked]);
     same('keep level: a run measures it itself', [200, 600, false, 100, false], $pick(poolLevel('cache', ['measure' => 'night'] + $o)));
     hardeningRm($t);
 }
@@ -509,15 +606,34 @@ out.off = [g.age_by_size, g.size_limit, g.min_age, m.setupChangeRows(was, m.form
 // a share takes over the rule for all
 Object.assign(g, { age_by_size: true, size_limit: 5e6, min_age_small: 30, min_age_large: 7 });
 const sv = m.getForm().shares.Filme;
-tick(m.ageFields('Filme', sv, '', true), 'setup.by_size', true);
+const texts = (n) => n.all().map((c) => c.textContent).filter(Boolean);
+const now = (n) => n.all().filter((c) => c.cls === 'mo-now').map((c) => c.textContent);
+const sb = m.ageFields('Filme', sv, '', true);
+out.now = [now(sb)[0]];
+sv.min_age = 90;
+out.now.push(m.nowWords(sv), now(m.ageFields('Filme', sv, '', true))[0]);
+sv.min_age = null;
+tick(sb, 'setup.by_size_own', true);
+out.now.push(now(sb)[0]);
+out.nowNone = [now(m.ageFields('', g, '', true)).length, now(m.ageFields('Filme', sv, '', false)).length];
+tick(sb, 'setup.by_size_own', false);
+out.shareBack = [sv.age_by_size, sv.min_age];           // on and off again without a change: as it was, no age of its own left behind
+tick(sb, 'setup.by_size_own', true);
+sv.min_age_small = 'never';
+tick(sb, 'setup.by_size_own', false);
+out.shareOlder = sv.min_age;                            // changed meanwhile: the older of the two stands there
+sv.min_age = null;
+tick(sb, 'setup.by_size_own', true);
 out.share = [sv.size_limit, sv.min_age_small, sv.min_age_large, Object.keys(m.formSettings(m.getForm()).shares)];
 out.prefer = !!find(m.ageFields('Filme', sv, '', false), 'setup.by_size');
 // the words of the rules
 const by = { limit: 1e9, small: 30, large: 7 };
 m.setState(st({}, { by_size: by }));
 out.lines = [m.shareRuleLines(st({}, { by_size: by })), m.shareRuleLines(st({})), m.byTurn(st({}, { by_size: { ...by, large: 30 } })), m.byTurn(st({}, { by_size: by, threshold: 0 })), m.ageRule()];
-const c = { size: 1000, used: 900, movable: 100, kept: 600, kept_wait: false };
+const c = { size: 1000, used: 900, movable: 100, kept: 600, kept_unknown: false, kept_failed: false };
 out.level = m.levelLines('cache', c, { move_when_used_above: 50 });
+out.unknown = [[false, 0], [true, 0]].map(([f]) => m.levelLines('cache', { size: 1000, used: 900, movable: 800, kept: null, kept_unknown: true, kept_failed: f }, { move_when_used_above: 50 }).lines.filter((x) => x.includes('kept')));
+out.tonight = [m.tonightText({ measured: true, goes: 5, kept_unknown: true }, false), m.tonightText({ measured: true, goes: 5 }, false)];
 console.log(JSON.stringify(out));
 JS);
     $o = json_decode((string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg("$tmp/t.js") . ' ' . escapeshellarg(OFFICE_WEB . '/desks/moverelli/desk.js') . ' 2>&1'), true);
@@ -534,6 +650,15 @@ JS);
     same('size page: what blocks «Save»', [['size', 'setup.err_size'], ['size', 'setup.err_days'], ['keep', 'setup.err_keep {"value":"a/b"}']], $o['problems'] ?? null);
     same('size page: switched off - as if never on', [false, null, 30, 0], $o['off'] ?? null);
     same('size page: a share takes over the rule for all; a prefer share isn\'t offered it', [[5000000, 30, 7, ['Filme']], false], [$o['share'] ?? null, $o['prefer'] ?? null]);
+    $all = 'size.rule {"limit":"5 MB","small":"size.after {\"n\":30}","large":"size.after {\"n\":7}"}';
+    $q = fn (string $x): string => substr((string) json_encode($x), 1, -1);
+    same('size page: a share always says what holds for it - as for all, an age of its own whatever the size, a rule of its own', [
+        'setup.now_as_all {"rule":"' . $q($all) . '"}', 'setup.now_own_age {"rule":"' . $q('size.all {"after":"' . $q('size.after {"n":90}') . '"}') . '"}',
+        'setup.now_own_age {"rule":"' . $q('size.all {"after":"' . $q('size.after {"n":90}') . '"}') . '"}', 'setup.now_own_rule {"rule":"' . $q($all) . '"}'], $o['now'] ?? null);
+    same('size page: … not over the rule for all, nor for a prefer share', [0, 0], $o['nowNone'] ?? null);
+    same('size page: the share\'s own rule on and off again - no age left behind; changed meanwhile - the older of the two', [[false, null], 3650], [$o['shareBack'] ?? null, $o['shareOlder'] ?? null]);
+    same('size page: what always stays not measured yet, not measurable - each said; and in the next run\'s line', [[['setup.level_kept_wait'], ['setup.level_kept_unknown']], [true, false]],
+        [$o['unknown'] ?? null, array_map(fn ($x) => str_contains((string) $x, 'night.kept_unknown'), $o['tonight'] ?? [])]);
     same('size page: the rules in words, whose turn comes first only with two ages and a limit', [
         ['size.rule {"limit":"1 GB","small":"size.after {\"n\":30}","large":"size.after {\"n\":7}"} · rule_fill_turn {"pct":80}'], ['rule_age {"n":30} · rule_fill {"pct":80}'], false, false, ['mixed' => true]], $o['lines'] ?? null);
     same('size page: the pool says how much always stays, and that she never gets below X', [true, true], [in_array('setup.level_kept {"size":"600 B"}', $o['level']['lines'] ?? [], true), str_starts_with($o['level']['warn'] ?? '', 'setup.level_never')]);

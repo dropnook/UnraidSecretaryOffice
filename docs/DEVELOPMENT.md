@@ -1075,14 +1075,18 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   than a day ahead (a clock put right) are counted (`future`) and said once under her last run — never notified.
   **Two ages by size** (2.0.3, wish 24; `testMoverelliSize*`): ini keys `age_by_size=yes`, `size_limit_bytes`, `min_age_small`,
   `min_age_large` (days or `never`), GLOBAL and per share, never applied to a prefer share; off = none of the keys (her ini and
-  Smart Mover's find and sort calls are those of 2.0.2). `min_age` stays beside them (switching off, an older version). A share:
+  Smart Mover's find and sort calls are those of 2.0.2). `min_age` goes along as the older of the two ages («never» = 3650): an office before 2.0.3
+  then moves less, never more, and it is the age that stands there once they are switched off. A share:
   its own rule, else its own `min_age`, else the rule for all. The size tests never go into `AGE_ARGS` (its length switches the
   one age's own checks): `size_tests`/`size_sift`. The fill goes by date + own days (`FILL_DUE`) only while a share there has two
   different ages or a «never»; its texts then end in `_turn`. **What always stays** (`keep_ext`, `keep_names`, GLOBAL only, never
-  a prefer share): find tests behind the excludes, each entry one `-iname` argument; letters beyond a–z once per spelling, since
-  the runs have no language set, and marks both within and beside their letter (`KEEP_MARKS` = `POOL_MARKS`; NFC and NFD of the
-  Latin letters, a letter with two marks only as typed). Numbers of the ini go through `plain_int` («08» is 8). `poolLevelKeepTests()` builds the same tests for `kept` — its bytes count as never moving
-  (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and in the joint run). **His list goes before all of it** (`EXCL_ARGS` prunes before any size or age test, in the fill too; his theme.mp3 on it — the
+  a prefer share): find tests behind the excludes, matched in bytes whatever the run's language (`kfind`: `LC_ALL=C`; the office asks for
+  `C.UTF-8`, which Unraid doesn't have): an entry of plain letters is an `-iname`, any other a `-regex` that spells out each letter
+  small, capital and with its mark in or beside it (`keep_regex` = `poolLevelKeepRegex()`, `KEEP_MARKS` = `POOL_MARKS`; a letter with
+  two marks only as typed). Numbers of the ini go through `big_int` («08» is 8, a huge one stays huge). `poolLevelKeep()` builds the same
+  tests for `kept` — its bytes count as never moving (`poolLevelKept()`: measured by the `pool-du` job at most once a day, and once in
+  a joint run; a look that doesn't get through keeps the last value). Not known at all: `kept_unknown` — said on the page, and
+  `nightPlan()` counts on none of the others going for his fetch. **His list goes before all of it** (`EXCL_ARGS` prunes before any size or age test, in the fill too; his theme.mp3 on it — the
   owner: never compromised; `testMoverelliSizeJackList`, scenario `jack-jk-themes-collect-run`). **Why** each file goes: Smart
   Mover's `why` (`age:N`, `small:N`, `large:N`, `room`) → `nightFiles()` → desk.js `whyText()`. A page from before 2.0.3 sends none
   of the keys: `moverelliCheck()` then keeps what is saved.

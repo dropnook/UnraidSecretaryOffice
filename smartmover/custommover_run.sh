@@ -366,6 +366,15 @@ plain_int() {
     NUM=${BASH_REMATCH[1]}
 }
 
+# USO «plain numbers»: the same for the ini's older numbers; one too big to calculate with (min_age=9999999999999999, by hand for «never»)
+# stays very big, never what an overflow makes of it (nothing: everything moved) -> NUM, at most 999999
+big_int() {
+    NUM=""
+    [[ "$1" =~ ^0*(0|[1-9][0-9]*)$ ]] || return 1
+    NUM=${BASH_REMATCH[1]}
+    (( ${#NUM} <= 6 )) || NUM=999999
+}
+
 # USO «by size»: a section's rule -> SZ_ON (true|false), SZ_LIMIT (bytes), SZ_SMALL, SZ_LARGE (days or never); 1: a value that
 # is none, SZ_BAD says which
 size_rule() {  # section
@@ -446,12 +455,12 @@ is_int "$GLOBAL_THRESHOLD" || die "GLOBAL move_when_used_above must be a percent
 is_int "$GLOBAL_UNTIL" || die "GLOBAL move_until_used_below must be a percentage 0-100 (got '$GLOBAL_UNTIL')"
 is_int "$MOVER_DEBUG" || die "mover_debug must be 0-3"
 # USO «plain numbers» (2.0.3): a number with a zero in front («08», typed by hand) is that number — bash took it for an octal one,
-# failed on it, and min_age=08 was no age at all: everything moved. More than 16 digits: refused like any other bad value
-plain_int "$GLOBAL_MIN_AGE" || die "GLOBAL min_age is too big (got '$GLOBAL_MIN_AGE')"; GLOBAL_MIN_AGE=$NUM
-plain_int "$GLOBAL_THRESHOLD" || die "GLOBAL move_when_used_above must be a percentage 0-100 (got '$GLOBAL_THRESHOLD')"; GLOBAL_THRESHOLD=$NUM
-plain_int "$GLOBAL_UNTIL" || die "GLOBAL move_until_used_below must be a percentage 0-100 (got '$GLOBAL_UNTIL')"; GLOBAL_UNTIL=$NUM
-plain_int "$MOVER_DEBUG" || die "mover_debug must be 0-3"; MOVER_DEBUG=$NUM
-if plain_int "$MAX_LIST"; then MAX_LIST=$NUM; else log WARN "max_list must be a whole number (got '$MAX_LIST') – 50 taken"; MAX_LIST=50; fi
+# failed on it, and min_age=08 was no age at all: everything moved. (All of them are digits here: big_int always has a NUM)
+big_int "$GLOBAL_MIN_AGE"; GLOBAL_MIN_AGE=$NUM
+big_int "$GLOBAL_THRESHOLD"; GLOBAL_THRESHOLD=$NUM
+big_int "$GLOBAL_UNTIL"; GLOBAL_UNTIL=$NUM
+big_int "$MOVER_DEBUG"; MOVER_DEBUG=$NUM
+if big_int "$MAX_LIST"; then MAX_LIST=$NUM; else log WARN "max_list must be a whole number (got '$MAX_LIST') – 50 taken"; MAX_LIST=50; fi
 size_rule GLOBAL || die "GLOBAL $SZ_BAD"                                    # USO «by size»
 G_SZ_ON=$SZ_ON; G_SZ_LIMIT=$SZ_LIMIT; G_SZ_SMALL=$SZ_SMALL; G_SZ_LARGE=$SZ_LARGE
 [[ "$GLOBAL_AGE_STAT" =~ ^(ctime|mtime|newest)$ ]] || die "age_stat must be ctime, mtime or newest"
@@ -501,21 +510,28 @@ find_literal() {  # path -> FIND_LITERAL (no subshell: an EmbyCache list has man
 }
 
 # USO «keep»: keep_ext and keep_names as find tests -> KEEP_ARGS, to stand behind EXCL_ARGS (KEEP_COUNT entries). Each entry is
-# the argument of an -iname of its own: never an option, never code. The runs have no language set (LANG is empty under atd and
-# cron) — there -iname folds only a–z: an entry with other letters stands there once per spelling (Ü, ü; more than 5 such
-# letters: as typed, all small, all capitals).
-# A letter with a mark is written in two ways: as one sign (ü), or as the letter and its mark (u and ¨ — names from a Mac):
-# both are matched, for the marks of KEEP_MARKS (the mark's bytes, the letters as one sign, the same letters without it).
-KEEP_ARGS=(); KEEP_COUNT=0
+# one argument of its own, of -iname or -regex: never an option, never code. What is matched must not hang on the language the
+# run has (LANG=C.UTF-8 from the office, which Unraid doesn't have; en_US.UTF-8 or none by hand): find always reads bytes here (LC_ALL=C,
+# kfind). There -iname folds a–z — enough for an entry of plain letters; any other is a -regex (keep_regex) that names each letter's
+# spellings by their bytes: as typed, small, capital, and with its mark in the letter (ü) or beside it (u and ¨ — names from a
+# Mac), for the marks of KEEP_MARKS (the mark's bytes, the letters with it, the same letters without). What is typed always matches as typed.
+KEEP_ARGS=(); KEEP_COUNT=0; KEEP_ON=false          # KEEP_ON: they stand in EXCL_ARGS now
 KEEP_MARKS=($'\xcc\x80' àèìòùÀÈÌÒÙ aeiouAEIOU
             $'\xcc\x81' áéíóúýćńśźÁÉÍÓÚÝĆŃŚŹ aeiouycnszAEIOUYCNSZ
             $'\xcc\x82' âêîôûÂÊÎÔÛ aeiouAEIOU
             $'\xcc\x83' ãñõÃÑÕ anoANO
-            $'\xcc\x88' äëïöüÿÄËÏÖÜŸ aeiouyAEIOUY
+            $'\xcc\x88' äëïöüÿёїÄËÏÖÜŸЁЇ aeiouyеіAEIOUYЕІ
             $'\xcc\x8a' åůÅŮ auAU
             $'\xcc\x8c' čďěňřšťžČĎĚŇŘŠŤŽ cdenrstzCDENRSTZ
-            $'\xcc\xa7' çşţÇŞŢ cstCST)
-keep_form() {  # one|two text -> FORM: its marked letters all as one sign, or all as letter and mark (keep_variants' locale)
+            $'\xcc\xa7' çşţÇŞŢ cstCST
+            $'\xcc\x86' ăğйўĂĞЙЎ agиуAGИУ
+            $'\xcc\xa8' ąęįųĄĘĮŲ aeiuAEIU
+            $'\xcc\x8b' őűŐŰ ouOU
+            $'\xcc\x87' żėŻĖ zeZE)
+# one character of any kind but «/»: a plain one, one of 2 to 4 bytes (UTF-8), a letter with its mark beside it, a lone byte (Latin-1)
+KEEP_ANY=$'([\x01-.0-\x7f]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf][\x80-\xbf]|[\xf0-\xf4][\x80-\xbf][\x80-\xbf][\x80-\xbf]|[a-zA-Z][\xcc\xcd][\x80-\xbf]|[\x80-\xff])'
+kfind() { if [[ "$KEEP_ON" == true ]]; then LC_ALL=C find "$@"; else find "$@"; fi; }
+keep_form() {  # one|two text -> FORM: its marked letters all as one sign, or all as letter and mark (keep_regex's language)
     local i j pre plain
     FORM="$2"
     for (( i = 0; i < ${#KEEP_MARKS[@]}; i += 3 )); do
@@ -526,30 +542,32 @@ keep_form() {  # one|two text -> FORM: its marked letters all as one sign, or al
         done
     done
 }
-keep_variants() {  # pattern -> VARIANTS
-    local p="$1" loc c lo up v i n=0 FORM
-    local -a out=("") next=()
-    VARIANTS=("$p")
-    [[ "$p" == *[!\ -~]* ]] || return 0
-    local LC_ALL
+keep_regex() {  # pattern — prints the regular expression of the whole path; called in $( ): the language it sets ends with it
+    local p="$1" c v w re="" i loc FORM u8=false
     for loc in C.UTF-8 en_US.UTF-8; do
         { LC_ALL=$loc; } 2>/dev/null
-        c=ü; (( ${#c} == 1 )) && break
+        c=ü; (( ${#c} == 1 )) && { u8=true; break; }
     done
-    (( ${#c} == 1 )) || { log WARN "keep: no UTF-8 here – «$p» only as it is written"; return 0; }
-    keep_form one "$p"; p=$FORM
-    for (( i = 0; i < ${#p}; i++ )); do c=${p:i:1}; [[ "$c" != [\ -~] && "${c,,}" != "${c^^}" ]] && (( n++ )); done
-    (( n > 5 )) && out=("$p" "${p,,}" "${p^^}")
-    for (( i = 0; n <= 5 && i < ${#p}; i++ )); do
-        c=${p:i:1}; lo=${c,,}; up=${c^^}; next=()
-        for v in "${out[@]}"; do
-            if [[ "$c" != [\ -~] && "$lo" != "$up" ]]; then next+=("$v$lo" "$v$up"); else next+=("$v$c"); fi
-        done
-        out=("${next[@]}")
+    # (no UTF-8 at all: byte by byte — every byte as typed, a–z in both cases)
+    [[ "$u8" == true ]] && { keep_form one "$p"; p=$FORM; }
+    for (( i = 0; i < ${#p}; i++ )); do
+        c=${p:i:1}
+        case "$c" in
+            '*') re+='[^/]*' ;;
+            '?') re+=$KEEP_ANY ;;
+            [a-zA-Z]) re+="[${c,,}${c^^}]" ;;
+            [.^\$+\(\)\[\]\{\}\|\\]) re+="\\$c" ;;
+            [\ -~]) re+=$c ;;
+            *)
+                w=$c
+                if [[ "$u8" == true ]]; then
+                    for v in "${c,,}" "${c^^}"; do [[ "|$w|" == *"|$v|"* ]] || w+="|$v"; done
+                    for v in "$c" "${c,,}" "${c^^}"; do keep_form two "$v"; [[ "|$w|" == *"|$FORM|"* ]] || w+="|$FORM"; done
+                fi
+                re+="($w)" ;;
+        esac
     done
-    VARIANTS=("${out[@]}")
-    for v in "${out[@]}"; do keep_form two "$v"; [[ "$FORM" != "$v" ]] && VARIANTS+=("$FORM"); done
-    return 0
+    printf '%s' ".*/$re"
 }
 keep_add() {  # ini-key
     local key="$1" list one v bs='\'
@@ -567,9 +585,12 @@ keep_add() {  # ini-key
         fi
         [[ -z "$one" ]] && continue
         [[ "$one" == */* ]] && die "GLOBAL $key: «$one» is no file name (a folder or path belongs into an exclude list)"
-        one="${one//"$bs"/"$bs$bs"}"; one="${one//"["/"$bs["}"; one="${one//"]"/"$bs]"}"
-        keep_variants "$one"
-        for v in "${VARIANTS[@]}"; do KEEP_ARGS+=(-o \( ! -type d -iname "$v" \)); done
+        if [[ "$one" == *[!\ -~]* || "$one" == *'?'* ]]; then
+            KEEP_ARGS+=(-o \( ! -type d -regextype posix-extended -regex "$(keep_regex "$one")" \))
+        else
+            one="${one//"$bs"/"$bs$bs"}"; one="${one//"["/"$bs["}"; one="${one//"]"/"$bs]"}"
+            KEEP_ARGS+=(-o \( ! -type d -iname "$one" \))
+        fi
         (( KEEP_COUNT++ )) || true
     done
     return 0
@@ -920,7 +941,7 @@ array_dirs() {  # src (one root per line)
     local -a roots=() pre=()
     local i
     mapfile -t roots <<< "$1"
-    mapfile -d '' pre < <(find "${roots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o -type d -print0 2>/dev/null)
+    mapfile -d '' pre < <(kfind "${roots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o -type d -print0 2>/dev/null)
     DIRS=()
     for (( i = ${#pre[@]} - 1; i >= 0; i-- )); do [[ "${pre[i]}" == *$'\n'* ]] || DIRS+=("${pre[i]}"); done
     return 0
@@ -1068,7 +1089,7 @@ share_dirs_pass() {  # share src dest
             [[ -n "${isroot[$d]:-}" ]] && break
             d="${d%/*}"
         done
-    done < <(find "${roots[@]}" -mindepth 1 \( \( "${EXCL_ARGS[@]}" \) -prune -print0 \) -o \( ! -type d -print0 \) 2>/dev/null)
+    done < <(kfind "${roots[@]}" -mindepth 1 \( \( "${EXCL_ARGS[@]}" \) -prune -print0 \) -o \( ! -type d -print0 \) 2>/dev/null)
     for d in "${DIRS[@]}"; do
         [[ -n "${held[$d]:-}" ]] && continue
         ends_ws "$d" || give+=("$d")
@@ -1176,7 +1197,7 @@ find_candidates() {  # src (USO: one root per line) [find tests...]
     mapfile -t roots <<< "$src"
     FOUND_FILES=()
     find_err=$(mktemp)
-    mapfile -d '' raw < <(find "${roots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "$@" -print0 2>"$find_err")
+    mapfile -d '' raw < <(kfind "${roots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "$@" -print0 2>"$find_err")
     if [[ -s "$find_err" ]]; then while IFS= read -r line; do log WARN "  find: $line"; done < "$find_err"; fi
     rm -f "$find_err"
     for f in "${raw[@]}"; do
@@ -1368,6 +1389,7 @@ fill_pool_candidates() {  # share...
         local -a EXCL_FILES=()
         IFS=',' read -ra EXCL_FILES <<< "${FS_EXC[$name]}"
         build_excludes "$name" "${FS_SRC[$name]}" "${EXCL_FILES[@]}"
+        (( KEEP_COUNT > 0 )) && KEEP_ON=true
         EXCL_ARGS+=("${KEEP_ARGS[@]}")                    # USO «keep» (the fill is only ever off the pool)
         [[ -n "${EXCL_MISSING:-}" ]] && continue          # a real run refused this share already
         find_candidates "${FS_SRC[$name]}"
@@ -1669,13 +1691,10 @@ process_share() {  # name mode pool pool2
     is_int "$age_days" || { log ERROR "[$name] min_age '$age_days' is not a number – share skipped"; return 1; }
     is_int "$threshold" || { log ERROR "[$name] move_when_used_above '$threshold' is not a number – share skipped"; return 1; }
     is_int "$until" || { log ERROR "[$name] move_until_used_below '$until' is not a number – share skipped"; return 1; }
-    # USO «plain numbers»: «08» is 8 here too
-    plain_int "$age_days" || { log ERROR "[$name] min_age '$age_days' is too big – share skipped"; return 1; }
-    age_days=$NUM; SH_AGE=$NUM
-    plain_int "$threshold" || { log ERROR "[$name] move_when_used_above '$threshold' is too big – share skipped"; return 1; }
-    threshold=$NUM; SH_THRESHOLD=$NUM
-    plain_int "$until" || { log ERROR "[$name] move_until_used_below '$until' is too big – share skipped"; return 1; }
-    until=$NUM
+    # USO «plain numbers»: «08» is 8 here too, a huge one stays huge
+    big_int "$age_days"; age_days=$NUM; SH_AGE=$NUM
+    big_int "$threshold"; threshold=$NUM; SH_THRESHOLD=$NUM
+    big_int "$until"; until=$NUM
     if [[ "$mode" == "yes" ]] && (( threshold > 0 && until >= threshold )); then
         log ERROR "[$name] move_until_used_below ${until}% must be below move_when_used_above ${threshold}% – share skipped"; return 1
     fi
@@ -1727,7 +1746,7 @@ process_share() {  # name mode pool pool2
     # Age filter (always: the fill comes on top)
     # USO «by size»: with two ages the tests are SIZE_ARGS, never AGE_ARGS (whose length switches the one age's own checks below)
     local -a AGE_ARGS=() SIZE_ARGS=() SIZE_AHEAD=()
-    SIZE_WHY=(); WHY_RULE=""
+    SIZE_WHY=(); WHY_RULE=""; KEEP_ON=false
     [[ "$FORCE_AGE" == true ]] && by_size=false
     [[ "$FORCE_AGE" == false && ( "$mode" == "yes" || "$age_days" -gt 0 ) ]] && WHY_RULE="age:$age_days"
     if [[ "$FORCE_AGE" == true ]]; then
@@ -1757,7 +1776,7 @@ process_share() {  # name mode pool pool2
         (( EXCL_COUNT > 0 )) && log INFO "  excludes: $EXCL_COUNT patterns"
         # USO «keep»: what always stays on its pool — never for a prefer share (it would keep it on the array)
         if [[ "$mode" == "yes" ]] && (( KEEP_COUNT > 0 )); then
-            EXCL_ARGS+=("${KEEP_ARGS[@]}")
+            EXCL_ARGS+=("${KEEP_ARGS[@]}"); KEEP_ON=true
             log INFO "  always on the pool: $KEEP_COUNT endings or names"
         fi
     fi
@@ -1786,7 +1805,7 @@ process_share() {  # name mode pool pool2
         local ftest=-newermt
         [[ "$age_stat" == ctime ]] && ftest=-newerct
         mapfile -t froots <<< "$src"
-        (( SH_FUTURE += $(find "${froots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "$ftest" "@$(( $(date +%s) + FUTURE_SLACK ))" -printf . 2>/dev/null | wc -c) )) || true
+        (( SH_FUTURE += $(kfind "${froots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "$ftest" "@$(( $(date +%s) + FUTURE_SLACK ))" -printf . 2>/dev/null | wc -c) )) || true
         (( SH_FUTURE > 0 )) && log INFO "  $SH_FUTURE files left out of the age rule: their time ($age_stat) lies in the future (the clock ran ahead?) – they move once it has passed"
     fi
 
@@ -1796,7 +1815,7 @@ process_share() {  # name mode pool pool2
         local ztest=-newermt
         [[ "$age_stat" == ctime ]] && ztest=-newerct
         mapfile -t zroots <<< "$src"
-        (( SH_FUTURE += $(find "${zroots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "${SIZE_AHEAD[@]}" "$ztest" "@$(( $(date +%s) + FUTURE_SLACK ))" -printf . 2>/dev/null | wc -c) )) || true
+        (( SH_FUTURE += $(kfind "${zroots[@]}" \( "${EXCL_ARGS[@]}" \) -prune -o \( -type f -o -type l \) "${SIZE_AHEAD[@]}" "$ztest" "@$(( $(date +%s) + FUTURE_SLACK ))" -printf . 2>/dev/null | wc -c) )) || true
         (( SH_FUTURE > 0 )) && log INFO "  $SH_FUTURE files left out of the age rule: their time ($age_stat) lies in the future (the clock ran ahead?) – they move once it has passed"
     fi
 

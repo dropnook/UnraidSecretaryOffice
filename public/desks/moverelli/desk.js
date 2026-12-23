@@ -1092,6 +1092,10 @@ const afterWords = (d) => (d === 'never' ? T('setup.never') : Number(d) > 0 ? T(
 const sizeRule = (r) => T('size.rule', { limit: limitWords(r.limit), small: afterWords(r.small), large: afterWords(r.large) });
 /** A share's age rule in words: its two ages, else its one */
 const ageWords = (x, age) => (x && x.by_size ? sizeRule(x.by_size) : T('rule_age', { n: age }));
+/** One rule in words, whatever its kind: the two ages, else «everything after 30 days» */
+const ruleWords = (s) => (s.age_by_size ? sizeRule(asRule(s)) : T('size.all', { after: afterWords(Number(s.min_age) || 0) }));
+/** The older of two ages, pure («never»: the oldest there is) — the one age that goes along with them, and stands there once they are off */
+const olderAge = (r) => Math.max(...[r.small, r.large].map((d) => (d === 'never' ? 3650 : Number(d) || 0)));
 /** Two really different ages (or a «never»): then the fill goes by whose turn comes first, not by the oldest (Smart Mover) */
 const twoAges = (r) => !!r && (r.small !== r.large || r.large === 'never');
 /** … on a share that moves and has a limit, pure on her state */
@@ -1578,13 +1582,14 @@ function tonightText(p, jack = true) {
   // no limit X: the run measures no pool — only her age rule moves (never «the pool isn't measured», truth review M12)
   if ((!p || !p.measured) && noLimit()) return T(jack ? 'night.no_limit' : 'night.no_limit_mine');
   if (!p || !p.measured) return T(jack ? 'night.unmeasured' : 'night.unmeasured_mine');
-  if (!jack) return T('night.tonight', { what: Number(p.goes) > 0 ? TT('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none') });
+  const unknown = p.kept_unknown ? ' ' + T('night.kept_unknown') : '';       // what always stays isn't measured: he counts on none of it going
+  if (!jack) return T('night.tonight', { what: Number(p.goes) > 0 ? TT('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none') }) + unknown;
   // what Jack Emby gives back is what was watched — known only once he looked (a dry run's number when there is one)
   const parts = [Number(p.back) > 0 ? T('night.back', { size: fmt.size(p.back) }) : T('night.back_watched'),
     Number(p.goes) > 0 ? TT('night.goes', { size: fmt.size(p.goes) }) : T('night.goes_none'),
     Number(p.fill) > 0 ? T('night.fill', { size: fmt.size(p.fill) }) : T('night.fill_none')];
   if (Number(p.wait) > 0) parts.push(T('night.wait', { size: fmt.size(p.wait) }));
-  return T('night.tonight', { what: parts.join(' · ') });
+  return T('night.tonight', { what: parts.join(' · ') }) + unknown;
 }
 
 /**
@@ -2690,22 +2695,39 @@ const formTurn = () => !!form && [form.global, ...Object.values(form.shares)].so
 function ageFields(scope, obj, hint, withSize) {
   const box = el('div', 'mo-age');
   const optional = scope !== '';
+  let before = null;                 // switched on in this visit: the age until then, given back when nothing was changed meanwhile
   const draw = () => {
     box.innerHTML = '';
     errLines.delete(`size|${scope}`);
     if (!(withSize && obj.age_by_size)) box.appendChild(field(T('setup.min_age'), number(obj, 'min_age', 0, 3650, optional), hint));
     if (!withSize || !knowsSize()) return;
-    box.appendChild(check(T('setup.by_size'), obj.age_by_size, (on) => {
+    // a share: what holds for it now, always in sight — as for all, an age or a rule of its own (the owner, 2026-12-23)
+    if (optional) {
+      const p = el('p', 'mo-now', nowWords(obj));
+      liveHints.push([p, () => nowWords(obj)]);
+      box.appendChild(p);
+    }
+    box.appendChild(check(T(optional ? 'setup.by_size_own' : 'setup.by_size'), obj.age_by_size, (on) => {
       const g = form.global;
-      if (!on) Object.assign(obj, SIZE_OFF);
-      else if (optional && obj.min_age === null && g.age_by_size) Object.assign(obj, sizeOf(g));
+      const three = () => JSON.stringify(asRule(obj));
+      if (!on) {
+        obj.min_age = before && before.rule === three() ? before.age : olderAge(asRule(obj));
+        before = null;
+        Object.assign(obj, SIZE_OFF);
+        draw();
+        setupChanged();
+        return;
+      }
+      const age = obj.min_age;
+      if (optional && obj.min_age === null && g.age_by_size) Object.assign(obj, sizeOf(g));
       else {
         const days = obj.min_age ?? g.min_age;
         Object.assign(obj, { age_by_size: true, size_limit: 1e9, min_age_small: days, min_age_large: days });
       }
+      before = { age, rule: three() };
       draw();
       setupChanged();
-    }, T('setup.by_size_hint')));
+    }, T(optional ? 'setup.by_size_own_hint' : 'setup.by_size_hint')));
     if (!obj.age_by_size) return;
     const f = el('div', 'mo-form mo-size');
     f.append(sizeField(obj), daysField(scope, obj, 'min_age_small'), daysField(scope, obj, 'min_age_large'));
@@ -2713,6 +2735,12 @@ function ageFields(scope, obj, hint, withSize) {
   };
   draw();
   return box;
+}
+/** What holds for a share now, pure on the form: its own rule by size, its own age, else what holds for all */
+function nowWords(sv) {
+  if (sv.age_by_size) return T('setup.now_own_rule', { rule: ruleWords(sv) });
+  if (sv.min_age !== null) return T('setup.now_own_age', { rule: ruleWords(sv) });
+  return T('setup.now_as_all', { rule: ruleWords(form.global) });
 }
 /** The limit between small and large: a number and its unit, kept in bytes */
 function sizeField(obj) {
@@ -2830,7 +2858,7 @@ function levelLines(pool, c, g) {
   const p = { pool, used: fmt.size(m.used), size: fmt.size(m.size), nm: fmt.size(m.nm) };
   const out = [c.estimated === true ? T('setup.level_pool_estimated', { ...p, age: fmt.relative(Number(c.measured_at) || 0) }) : T('setup.level_pool', p)];
   // what stays by its ending or name is among what never moves — measured for the saved entries only
-  if (c.kept_wait) out.push(T('setup.level_kept_wait'));
+  if (c.kept_unknown) out.push(T(c.kept_failed ? 'setup.level_kept_unknown' : 'setup.level_kept_wait'));
   else if (Number(c.kept) > 0) out.push(T('setup.level_kept', { size: fmt.size(c.kept) }));
   if (saved && ['keep_ext', 'keep_names'].some((k) => String(g[k] || '') !== String(saved.global[k] || ''))) out.push(T('setup.level_kept_later'));
   if (m.never) return { lines: out, warn: T('setup.level_never', { pool, nm: Math.floor(m.nmPct), x: m.x }) };
@@ -3285,7 +3313,7 @@ Office.places(ID, [
 
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.moverelli = { sizeSplit, limitWords, sizeRule, whyText, keepOf, twoAges, byTurn, formTurn, ageFields, keepFields, levelLines, getForm: () => form, setState: (s) => { state = s; }, setSilent: (x) => { silentNow = x; }, runCard, runSummary, leftText, onWayText, moverNotice, foreignNotices, shareSection, linesOf, filesOf,
-    importPreview, importDone, importFileText, leftCount, runLeft, futureCount, scheduleDialog, letGoView, letGoDoneLines, consentSection, runCardData, unraidCardData, unraidLive, isFilling, fillRoom, realWait, noLimit, chooseRun, percentText, runningText, greeting, greetOk, idleText, runEstimate, estModel, endText, shareGroups, shareRuleLines, runCard, headActions, fillText, fillLine, resultBox, setProgress: (p, w) => { progress = p; stopping = w || null; }, setupChangeRows, setupBarSpec, saveFootEl, setupProblems, ownRulesText, idleRules, fillSetupShares, limitsOf, markLimits, formSettings, setupApply, foundNotice, setPage: (p) => { page = p; }, setSaved: (x) => { saved = x; }, bubbleText, segWidths, pictureBars, picFlyer, picFlight, fileOnto, movedByPlace, movedAt, extraPlaces, nightPicture, livePicture, tonightText, tonightShort, ageRule, lastNightText, jackOutText, jackFailedText, followRun, runEnded, runKeys, setSw: (x) => { sw = x; }, nightSteps, setNight: (x) => { nightNow = x; }, setJackLive: (x) => { jackLive = x; }, setUnraid: (x) => { unraidNow = x; }, jackPanel, jackAtWork, redrawCard, schedText, scheduleSection, historySection, footer, hints,
+    importPreview, importDone, importFileText, leftCount, runLeft, futureCount, scheduleDialog, letGoView, letGoDoneLines, consentSection, runCardData, unraidCardData, unraidLive, isFilling, fillRoom, realWait, noLimit, chooseRun, percentText, runningText, greeting, greetOk, idleText, runEstimate, estModel, endText, shareGroups, shareRuleLines, runCard, headActions, fillText, fillLine, resultBox, setProgress: (p, w) => { progress = p; stopping = w || null; }, setupChangeRows, setupBarSpec, saveFootEl, setupProblems, nowWords, ownRulesText, idleRules, fillSetupShares, limitsOf, markLimits, formSettings, setupApply, foundNotice, setPage: (p) => { page = p; }, setSaved: (x) => { saved = x; }, bubbleText, segWidths, pictureBars, picFlyer, picFlight, fileOnto, movedByPlace, movedAt, extraPlaces, nightPicture, livePicture, tonightText, tonightShort, ageRule, lastNightText, jackOutText, jackFailedText, followRun, runEnded, runKeys, setSw: (x) => { sw = x; }, nightSteps, setNight: (x) => { nightNow = x; }, setJackLive: (x) => { jackLive = x; }, setUnraid: (x) => { unraidNow = x; }, jackPanel, jackAtWork, redrawCard, schedText, scheduleSection, historySection, footer, hints,
     tileList, switcher, scheduleTile, sharesTile, lastRunTile, setupTileData, setupTileList, SETUP_TILES, TILES, renderSetup,
     setForm: (f) => { form = f; }, initForm, levelMath, levelSection, levelLines, levelNight, jackUncoveredIn, jackNotice, form: () => form, setView: (v, p) => { view = v; page = p || 'main'; }, bars, render };
 }

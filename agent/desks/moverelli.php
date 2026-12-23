@@ -518,6 +518,10 @@ function moverelliList(string $v): array
 /** A whole number from the INI within its range, else null */
 function moverelliIniInt(?string $v, string $key): ?int
 {
+    // an age too big for the page (by hand, for «never»): the oldest it knows — as Smart Mover takes it, never «no age»
+    if ($key === 'min_age' && preg_match('/^\d+$/D', (string) $v)) {
+        return strlen(ltrim((string) $v, '0')) > 6 ? MOVERELLI_RANGES[$key][1] : min((int) $v, MOVERELLI_RANGES[$key][1]);
+    }
     if ($v === null || !preg_match('/^\d{1,6}$/D', $v)) {
         return null;
     }
@@ -740,6 +744,15 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
         }
         return $out;
     };
+    // with two ages the one age goes along as the older of the two («never»: the oldest there is): an office from before 2.0.3 knows only
+    // it and then moves less, never more; and it is the age that stands there once the two are switched off
+    $older = function (array $row, ?array $was): array {
+        $ages = fn (array $r): array => [$r['min_age'], $r['age_by_size'], $r['size_limit'], $r['min_age_small'], $r['min_age_large']];
+        if ($row['age_by_size'] && ($was === null || $ages($row) !== $ages($was))) {
+            $row['min_age'] = max(array_map(fn (int|string $d): int => $d === 'never' ? MOVERELLI_RANGES['min_age'][1] : $d, [$row['min_age_small'], $row['min_age_large']]));
+        }
+        return $row;
+    };
     $keep = function (array $a, string $key) use ($bad, $was): array {
         if (!array_key_exists($key, $a)) {
             return $was['global'][$key];
@@ -773,6 +786,7 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
         'files'                => $files,
         'patterns'             => $patterns,
     ] + $size($g, '', $was['global']) + ['keep_ext' => $keep($g, 'keep_ext'), 'keep_names' => $keep($g, 'keep_names')], 'shares' => []];
+    $out['global'] = $older($out['global'], $was['global']);
     // (an older page's move_until_used_below / jack_min_percent: not read — only X since 2026-10-14)
     $kept = $was['shares'];                  // the saved rules: a share gone from Unraid keeps its own only exactly so
     foreach ($in['shares'] as $share => $s) {
@@ -797,6 +811,7 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
             'files'                => $files,
             'patterns'             => $patterns,
         ] + $size($s, "$share.", $kept[$share] ?? null);
+        $row = $gone ? $row : $older($row, $kept[$share] ?? null);
         // 2026-10-18: a share Unraid no longer has — its own rules kept as they are (the owner may bring it back), never
         // changed; «Remove rules» on her page leaves it out of what is sent
         if ($gone && $row !== $kept[$share]) {
@@ -814,7 +829,7 @@ function moverelliCheck(mixed $in, array $shares, string $dir): array
     if (!array_key_exists('age_by_size', $g)) {
         foreach ($kept as $share => $row) {
             if ($row['age_by_size'] && !isset($out['shares'][$share])) {
-                $out['shares'][$share] = ['skip' => false, 'min_age' => null, 'move_when_used_above' => null, 'files' => [], 'patterns' => []]
+                $out['shares'][$share] = ['skip' => false, 'min_age' => $row['min_age'], 'move_when_used_above' => null, 'files' => [], 'patterns' => []]
                     + array_intersect_key($row, MOVERELLI_SIZE_OFF);
             }
         }

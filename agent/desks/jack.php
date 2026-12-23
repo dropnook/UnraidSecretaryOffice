@@ -1187,7 +1187,7 @@ function jackMoverelliRules(): ?array
 function jackStreamerBySize(string $ini): bool
 {
     $in = false;
-    foreach (is_file($ini) ? preg_split('/\R/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) : [] as $line) {
+    foreach (is_file($ini) ? preg_split('/\r?\n/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) : [] as $line) {
         $line = trim($line);
         if (preg_match('/^\[(.*)\]$/', $line, $m)) {
             $in = trim($m[1]) === 'GLOBAL';
@@ -1205,7 +1205,7 @@ function jackStreamerAge(string $ini): ?int
         return null;
     }
     $in = false;
-    foreach (preg_split('/\R/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) as $line) {
+    foreach (preg_split('/\r?\n/', (string) @file_get_contents($ini, false, null, 0, 1 << 20)) as $line) {
         $line = trim($line);
         if (preg_match('/^\[(.*)\]$/', $line, $m)) {
             $in = trim($m[1]) === 'GLOBAL';

@@ -149,7 +149,9 @@ function nightPlan(?array $level, int $waiting = 0, ?int $jackBack = null): arra
     // verdicts (over, why) leave them out: a night is never «over X» or told only for their few GB
     $themes = min($kept, max(0, (int) ($level['jack_themes'] ?? 0)));
     $needPool = (int) ceil($waiting * $ratio);
-    $fetch = $xb > 0 ? min($needPool, max(0, $xb - $fixed - $kept)) : $needPool;
+    // how much of the others always stays isn't known (poolLevelKept()): his fetch only what fits beside all of them
+    $stuck = ($level['kept_unknown'] ?? false) ? $others : 0;
+    $fetch = $xb > 0 ? min($needPool, max(0, $xb - $fixed - $kept - $stuck)) : $needPool;
     $waitLeft = $needPool > 0 ? $waiting - min($waiting, (int) floor($fetch / $ratio)) : 0;
     $room = $xb > 0 ? $xb - $fixed - $kept - $fetch : null;
     $othersBack = $xb > 0 ? max(0, $others - max(0, $room)) : 0;
@@ -171,14 +173,15 @@ function nightPlan(?array $level, int $waiting = 0, ?int $jackBack = null): arra
     return ['measured' => true, 'x' => (int) $level['x'], 'size' => $size, 'used_pct' => (float) $level['used_pct'], 'need' => (int) $level['need'],
             'jack_back' => $jackBack === null ? null : $back, 'others_back' => $othersBack, 'jack_fetch' => $fetch, 'wait' => $waitLeft,
             'until' => $xb > 0 ? $xb - $fetch : null, 'need_room' => $xb > 0 ? max(0, (int) $level['used'] - ($xb - $fetch)) : 0, 'others_room' => $room, 'over' => $over, 'why' => $why, 'never' => (bool) $level['never'],
-            'before' => $before, 'forecast' => $forecast];
+            'before' => $before, 'forecast' => $forecast] + (($level['kept_unknown'] ?? false) ? ['kept_unknown' => true] : []);
 }
 
 /** The «Tonight: …» line's params for the pages (state, not texts): what the others give, what Jack Emby fetches, what waits */
 function nightWords(array $plan): array
 {
     return ['measured' => (bool) $plan['measured'], 'back' => $plan['jack_back'], 'goes' => (int) $plan['others_back'],
-            'fill' => (int) $plan['jack_fetch'], 'wait' => (int) $plan['wait'], 'over' => (bool) $plan['over'], 'why' => $plan['why']];
+            'fill' => (int) $plan['jack_fetch'], 'wait' => (int) $plan['wait'], 'over' => (bool) $plan['over'], 'why' => $plan['why']]
+        + (($plan['kept_unknown'] ?? false) ? ['kept_unknown' => true] : []);
 }
 
 /**
