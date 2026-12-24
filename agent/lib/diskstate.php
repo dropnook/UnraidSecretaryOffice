@@ -4,7 +4,7 @@ declare(strict_types=1);
 /*
  * What state a disk or a pool is in, and what must not be done now (2.0.4). Shared: the Night Watchman tells it
  * (watchman-disks.php), Ms. Dustdevil's «Where is what» counts its reserve with it (where.php). Read only: Unraid's own
- * disks.ini (RAM), `zpool status -j` of awake pools, /sys/fs/btrfs (RAM). Never a repair, never a command that changes.
+ * disks.ini (RAM), `zpool status -j` and `btrfs device stats` of awake pools, /sys/fs/btrfs (RAM). Never a repair, never a command that changes.
  *
  * What it rests on (nothing here is a guess; recorded on Unraid 7.4.0 and 7.4.1, 2026-12-23/24, tests/fixtures/diskstate/):
  *  - Unraid's `monitor` never reads fsStatus: an unmountable disk is told by nobody. Its words are the same for a brand-new empty
@@ -18,6 +18,17 @@ declare(strict_types=1);
  *  - btrfs: a device that dies while in use is not `missing`, only its write errors grow; one that was away and is back has no
  *    trace at all, all its counters 0 — and lacks what was written meanwhile until a scrub has repaired it. A read-only scrub
  *    says «corrected» too: only one that finds nothing any more proves it.
+ *  - Unraid 7.4.1 starts the array without a missing pool device, as long as the pool can bear it («too many wrong or missing devices»
+ *    otherwise: it doesn't start, and with the devices back all is as it was). A raidz member is switched off (`zpool offline`) and its
+ *    place emptied: the disk plugged in again stays out until the user assigns it to its place again, and Unraid fills it from scratch
+ *    (`wipefs`, `zpool replace`). A btrfs mirror is made «single» and the device removed (`btrfs balance`, `btrfs device remove missing`),
+ *    its place goes from the pool: nothing is missing any more, and nothing is mirrored. THE OLD HALF THEN HOLDS AN OLD STATE under the
+ *    same UUID: only plugged in, the pool is «Unmountable» («cannot import with misplaced devices», ⟦Format⟧ right beside it); assigned to the
+ *    pool again, Unraid mounts the old state, and what was written since is gone from sight — until it is taken off again. A new disk
+ *    in its place makes a mirror again (`wipefs`, `btrfs device add`, `btrfs balance`).
+ *    A ZFS mirror's missing half is taken out as well (`zpool detach`), but its old half does no harm: plugged in it is left alone, assigned
+ *    again Unraid empties it first and fills it from the pool (`wipefs`, `zpool attach`).
+ *  - Unraid doesn't look whether a btrfs replace went well: one that btrfs gave up (no free chunk) leaves every place green, the device missing.
  */
 
 const DISKSTATE_WAIT = 600;             // the user may be at it: a disk nobody saw mounted gets its quiet line, a changed type its notification after this long
@@ -36,7 +47,7 @@ const DISKSTATE_EMULATED = ['DISK_NP_DSBL', 'DISK_DSBL', 'DISK_DSBL_NEW', 'DISK_
 /** Situation => how bad (3 lost or nearly, 2 one step from it, 1 to fix, 0 a hint; diskstateRank() lets two of them ripen). One that gets worse is told again */
 const DISKSTATE_RANK = [
     'lost' => 2, 'lost_place' => 2, 'emulated' => 2, 'unsure' => 1, 'retyped' => 1, 'locked' => 0,                              // a disk that can't be mounted
-    'gone' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'returned' => 1, 'log' => 1, 'array' => 1, 'errors' => 1, 'checksums' => 1,   // a pool's device
+    'gone' => 3, 'split' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'returned' => 1, 'log' => 1, 'array' => 1, 'errors' => 1, 'checksums' => 1, 'shrunk' => 1,   // a pool's device
     'aside' => 0,
 ];
 
@@ -60,9 +71,11 @@ const DISKSTATE_RANK = [
  *   bare      a device ZFS leaves DEGRADED may hold «the only valid copy of the data» — openzfs vdev.c, vdev_fault(); a stripe: «if any
  *             disk fails, you lose everything» — …/optimize-storage/zfs-storage/
  *   last, reserve  first the cause, then the replacement — openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P
+ *             (its place is empty after a start without it, and filled from scratch when it is assigned again: recorded, above)
  *   hands     from the rule: the wrong plug pulled without a reserve takes the pool down
- *   btrfs     a device unassigned while still attached: «upon array Start we will erase the LUKS header on the device if present
- *             and delete the partition structure» — …/release-notes/6.10.0/
+ *   btrfs     started without it, or unassigned, Unraid removes it from the pool: recorded (above); one still attached it even erases,
+ *             «delete the partition structure» — …/release-notes/6.10.0/
+ *   shrunk, shrunk_zfs, old, split, stale  recorded (above): never the old half again, neither plugged in nor assigned; a new empty disk makes it a mirror again
  *   returned  recorded (above); files without checksums can't be repaired — btrfs.readthedocs.io/en/latest/btrfs-scrub.html
  *   gone      the missing devices attached again bring the pool back — ZFS-8000-3C, -6X; a suspended one goes on only after
  *             `zpool clear` or a restart — ZFS-8000-HC
@@ -71,7 +84,7 @@ const DISKSTATE_RANK = [
  *   checksums a scrub names the damaged files — btrfs-scrub (above)
  *   filling   replacing while a resilver runs: wait for it — openzfs zpool-replace(8)
  */
-const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling'];       // how to go on, not «stop»: nothing is one click from being lost
+const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling', 'shrunk'];       // how to go on, not «stop»: nothing is one click from being lost
 
 /**
  * The board of an entry ($p: sit, id, fs, was, cache …), or null: nothing to stop (a cache or spare lost). `say` its own sentences,
@@ -87,16 +100,19 @@ function diskstateBoard(array $p): ?array
     $check = $fs === 'xfs' || ($fs === 'btrfs' && empty($p['cache']));
     // whoever is sent to a cable: which disk it is, by its serial — or, when nobody knows it, which ones it is not
     $hands = ($p['id'] ?? '') !== '' ? 'hands' : 'hands_unknown';
-    $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'aside'], true) ? 'filling' : $sit;
+    $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'split', 'aside'], true) ? 'filling' : $sit;
     [$say, $more] = match ($board) {
-        'lost', 'lost_place' => [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands_all', 'format']],
+        // a disk that left this pool is back and in the way: that, before anything is looked for elsewhere
+        'lost', 'lost_place' => !empty($p['old']) ? [['lost', 'old'], ['hands_all', 'format']] : [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands_all', 'format']],
         'emulated'  => [['emulated', $check ? 'check' : 'ask'], ['format']],
         'unsure'    => [['unsure'], ['format', 'format_only']],
         'retyped'   => [['retyped'], ['format', 'format_only']],
         'locked'    => [['locked'], ['format']],
+        'split' => [[empty($p['old']) ? 'split' : 'stale'], empty($p['old']) ? [] : ['hands_all']],
         'bare', 'returned', 'checksums', 'filling' => [[$board], []],
         'gone'      => [['gone'], ['hands_all']],
         'last', 'reserve', 'log', 'array', 'errors', 'btrfs' => [[$board], [$hands]],
+        'shrunk'    => [[$fs === 'zfs' ? 'shrunk_zfs' : 'shrunk'], [$hands]],         // the old half of a btrfs must never come back, a ZFS one may
         default     => [[], []],
     };
     return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => [...$more, 'always']] : null;
@@ -389,13 +405,13 @@ function diskstateZfsMember(array $v, string $class, bool $filling): array
             'bad' => array_map(fn ($b) => ['busy' => true] + $b, array_merge(...array_column($list, 'bad')))];
 }
 
-/** Every device of a status that works, guid => path: remembered, so that one that is gone still has its name */
-function diskstateZfsPaths(mixed $json): array
+/** Every device of a status that works, guid => path: remembered, so that one that is gone still has its name. $all: those that don't work too */
+function diskstateZfsPaths(mixed $json, bool $all = false): array
 {
     $out = [];
-    $walk = function (array $v) use (&$walk, &$out): void {
-        if (isset($v['path'], $v['guid']) && in_array($v['state'] ?? '', ['ONLINE', 'AVAIL', 'INUSE'], true)) {
-            $out[(string) $v['guid']] = (string) $v['path'];
+    $walk = function (array $v) use (&$walk, &$out, $all): void {
+        if (isset($v['guid']) && empty($v['vdevs']) && ($all || (isset($v['path']) && in_array($v['state'] ?? '', ['ONLINE', 'AVAIL', 'INUSE'], true)))) {
+            $out[(string) $v['guid']] = (string) ($v['path'] ?? '');
         }
         foreach (is_array($v['vdevs'] ?? null) ? $v['vdevs'] : [] as $k) {
             if (is_array($k)) {
@@ -417,21 +433,28 @@ function diskstateZfsPaths(mixed $json): array
 
 // ===================================================================== btrfs
 
+/*
+ * NEVER READ BELOW /sys/fs/btrfs/<uuid>/devinfo/ — not one file, not once. When a missing device is removed from a btrfs (Unraid does that by
+ * itself at an array start without it), Linux up to 6.18 at least frees the device and leaves its folder there (fs/btrfs/volumes.c,
+ * btrfs_rm_device(): the entry goes only `if (device->bdev_file)`; later kernels remove it for a missing device too). Every read in it
+ * is a kernel oops that kills the reader and leaves the kernel damaged (uso-test4, 6.18.64-Unraid, 2026-12-24: 91 of them in half a
+ * minute). The folder looks like any other, so there is no telling beforehand. tests/diskstate-tests.php (testNothingReadsDevinfo) keeps
+ * all our code out of it. What else is read there is taken down before it is freed, waiting for its readers: allocation/<kind>/<profile>
+ * (block-group.c, btrfs_remove_block_group(): kobject_del(), then kobject_put()), devices/ (links alone), exclusive_operation and
+ * generation (sysfs.c, btrfs_sysfs_remove_mounted()).
+ */
+
 /**
- * Every btrfs the kernel has mounted, from /sys/fs/btrfs (RAM: no command, no disk woken), by its UUID:
- *   devices  the block devices · members  devid => {missing, io: write, read and flush errors, lag: write and flush errors
- *            alone, crc: checksum and generation errors; null: not told}
+ * Every btrfs the kernel has mounted, from /sys/fs/btrfs (RAM: no command, no disk woken), by its UUID — what it is made of. Its devices
+ * say nothing here (members null) until they were asked: diskstateBtrfsWith().
+ *   devices  the block devices
  *   profiles the kinds of chunks there really are, data, metadata and system together (data: only the data's) — new data
  *            written while a device was missing lies as «single» beside «raid1»
  *   busy     a device is being replaced, added, removed or its chunks moved: `op`, the kernel's own word (exclusive_operation)
- *   behind   the devids that may lack what was written: writes to them failed (more than $clean says a clean scrub left behind) or
- *            they were away ($away) — the one rule for both
- *   plan, left (null: not known), missing: how many devices
- *
- * @param array<string, int>   $clean  "<uuid>:<devid>" => its write and flush errors when a scrub last found nothing
- * @param array<string, mixed> $away   "<uuid>:<devid>" => …: was missing, no clean scrub since
+ *   plan     how many devices it can miss as it is built (null: not known)
+ *   gen      its generation: grows with everything that is written, never falls (0: not told)
  */
-function diskstateBtrfs(string $sys = '/sys/fs/btrfs', array $clean = [], array $away = []): array
+function diskstateBtrfs(string $sys = '/sys/fs/btrfs'): array
 {
     $out = [];
     foreach (array_slice(glob("$sys/*", GLOB_ONLYDIR) ?: [], 0, 200) as $dir) {
@@ -447,40 +470,75 @@ function diskstateBtrfs(string $sys = '/sys/fs/btrfs', array $clean = [], array 
             }
         }
         $op = trim((string) @file_get_contents("$dir/exclusive_operation"));
-        $busy = !in_array($op, ['', 'none', 'resize', 'swap activate'], true);
-        $members = $behind = [];
-        foreach (glob("$dir/devinfo/*", GLOB_ONLYDIR) ?: [] as $m) {
-            $devid = (int) basename($m);
-            if (trim((string) @file_get_contents("$m/replace_target")) === '1') {
-                $busy = true;               // the new device while a replace runs (devid 0): none of the members yet
-                continue;
-            }
-            $n = preg_match_all('/^(write|read|flush|corruption|generation)_errs (\d+)$/m', (string) @file_get_contents("$m/error_stats"), $x)
-                ? array_combine($x[1], array_map('intval', $x[2])) : null;
-            $sum = fn (string ...$k): ?int => $n === null ? null : array_sum(array_intersect_key($n, array_flip($k)));
-            $members[$devid] = ['missing' => trim((string) @file_get_contents("$m/missing")) === '1', 'io' => $sum('write', 'read', 'flush'),
-                                'lag' => $sum('write', 'flush'), 'crc' => $sum('corruption', 'generation')];
-            if (!$members[$devid]['missing'] && (isset($away["$uuid:$devid"]) || (int) $members[$devid]['lag'] > (int) ($clean["$uuid:$devid"] ?? 0))) {
-                $behind[] = $devid;
-            }
-        }
-        ksort($members);
-        sort($behind);
         $profiles = array_map('strval', array_keys($profiles));
-        $missing = count(array_filter($members, fn ($m) => $m['missing']));
-        $plan = $profiles && $members ? diskstateLeast(array_map(fn ($p) => DISKSTATE_PROFILES[$p] ?? null, $profiles)) : null;
-        $left = $plan === null ? null : max(0, $plan - $missing);
-        $out[$uuid] = ['uuid' => $uuid, 'fs' => 'btrfs', 'devices' => array_map('basename', glob("$dir/devices/*") ?: []), 'members' => $members,
-                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'op' => $op, 'busy' => $busy, 'behind' => $behind,
-                       'plan' => $plan, 'left' => $left && ($behind || $busy) ? null : $left, 'missing' => $missing];
+        $out[$uuid] = ['uuid' => $uuid, 'fs' => 'btrfs', 'devices' => array_map('basename', glob("$dir/devices/*") ?: []), 'members' => null,
+                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'op' => $op, 'gen' => (int) trim((string) @file_get_contents("$dir/generation")),
+                       'busy' => !in_array($op, ['', 'none', 'resize', 'swap activate'], true), 'behind' => [],
+                       'plan' => $profiles ? diskstateLeast(array_map(fn ($p) => DISKSTATE_PROFILES[$p] ?? null, $profiles)) : null, 'left' => null, 'missing' => null];
     }
     return $out;
 }
 
-/** `btrfs filesystem show`: devid => device path (a missing one has none) */
-function diskstateBtrfsPaths(string $show): array
+/**
+ * The same with its devices ($stats: diskstateBtrfsStats(), null: no answer — nothing is claimed then):
+ *   members  devid => {path, missing, io: write, read and flush errors, lag: write and flush errors alone, crc: checksum and
+ *            generation errors}
+ *   behind   the devids that may lack what was written: writes to them failed (more than $clean says a clean scrub left behind) or
+ *            they were away ($away) — the one rule for both
+ *   left     how many devices it can miss now (null: not known) · missing how many do
+ *
+ * @param array<string, int>   $clean  "<uuid>:<devid>" => its write and flush errors when a scrub last found nothing
+ * @param array<string, mixed> $away   "<uuid>:<devid>" => …: was missing, no clean scrub since
+ */
+function diskstateBtrfsWith(array $fs, ?array $stats, array $clean = [], array $away = []): array
 {
-    return preg_match_all('#^\s*devid\s+(\d+)\s.*\spath\s+(/dev/\S+)\s*$#m', $show, $m) ? array_combine(array_map('intval', $m[1]), $m[2]) : [];
+    if (!$stats) {
+        return $fs;
+    }
+    if (isset($stats[0])) {
+        $fs['busy'] = true;                 // devid 0: the new device while a replace runs, none of the members yet
+        unset($stats[0]);
+    }
+    foreach ($stats as $devid => $m) {
+        if (!$m['missing'] && (isset($away["{$fs['uuid']}:$devid"]) || $m['lag'] > (int) ($clean["{$fs['uuid']}:$devid"] ?? 0))) {
+            $fs['behind'][] = $devid;
+        }
+    }
+    $fs['members'] = $stats;
+    $fs['missing'] = count(array_filter($stats, fn ($m) => $m['missing']));
+    $left = $fs['plan'] === null ? null : max(0, $fs['plan'] - $fs['missing']);
+    $fs['left'] = $left && ($fs['behind'] || $fs['busy']) ? null : $left;
+    return $fs;
+}
+
+/**
+ * The devices of the btrfs mounted at $mount, asked of the kernel itself: `btrfs device stats` opens the mounted folder and makes three
+ * ioctls (which filesystem, which device, its counters) — no device opened, no disk read, nothing below /sys (btrfs-progs cmds/device.c,
+ * common/utils.c get_fs_info()). Never `btrfs filesystem show <uuid>`: it opens every device, and reads all disks of the server when it
+ * doesn't find the UUID mounted (cmds/filesystem.c, devs_only). Only for a pool that is awake; null: no answer.
+ */
+function diskstateBtrfsStats(string $btrfs, string $mount, int $timeout): ?array
+{
+    [$exit, $out] = run([$btrfs, '--format', 'json', 'device', 'stats', $mount], $timeout);
+    return $exit === 0 ? diskstateBtrfsRead($out) : null;
+}
+
+/** Its answer: devid => {path, missing, io, lag, crc}; a missing device has no path, the tool calls it «devid:2» */
+function diskstateBtrfsRead(string $json): ?array
+{
+    $rows = json_decode($json, true)['device-stats'] ?? null;
+    $out = [];
+    foreach (is_array($rows) ? $rows : [] as $r) {
+        if (!is_array($r) || !is_int($r['devid'] ?? null) || !is_int($r['write_io_errs'] ?? null)) {
+            return null;                    // another shape than any known: nothing is claimed
+        }
+        $sum = fn (string ...$k): int => array_sum(array_map(fn ($x) => (int) ($r[$x] ?? 0), $k));
+        $path = (string) ($r['device'] ?? '');
+        $out[$r['devid']] = ['path' => str_starts_with($path, '/') ? $path : null, 'missing' => !str_starts_with($path, '/'), 'io' => $sum('write_io_errs', 'read_io_errs', 'flush_io_errs'),
+                             'lag' => $sum('write_io_errs', 'flush_io_errs'), 'crc' => $sum('corruption_errs', 'generation_errs')];
+    }
+    ksort($out);
+    return $out ?: null;
 }
 
 /**

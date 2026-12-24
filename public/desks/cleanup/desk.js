@@ -4037,7 +4037,7 @@ function poolProtection(p) {
   const out = (p.out || []).filter((d) => d.state !== 'BEHIND').map((d) => `${name(d)} (${d.state})`);
   const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}${out.length ? ` · ${T('where.pool_out', { names: out.join(', ') })}` : ''}${
     behind.length ? ` · ${T('where.pool_behind', { names: behind.join(', ') })}` : ''}`;
-  if (p.unread) return `${p.layout} — ${T('where.pool_unread')}`;
+  if (p.unread) return `${p.layout} — ${T(p.unread === 'asleep' ? 'where.pool_asleep' : 'where.pool_unread')}`;
   if (p.lost) return el('span', 'clw-bad', `${what} — ${T('where.pool_stands')}`);
   if (p.tolerates > 0) return `${what} — ${T('where.pool_tolerates', { n: p.tolerates })}`;
   if (p.tolerates === null) return el('span', behind.length ? 'clw-bad' : '', `${what} — ${T(p.filling ? 'where.pool_filling' : 'where.pool_unknown')}`);

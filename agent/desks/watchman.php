@@ -11466,9 +11466,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
     // all of them a new user from a known address (1.96): their own words
     $words = $kind === 'login_new_ip' && !array_filter($entries, fn ($e) => empty($e['p']['new_user'])) ? 'login_new_user' : $kind;
     $words = $kind === 'listen_new' && !array_filter($entries, fn ($e) => watchmanSvcOf($e) === null) ? 'listen_svc' : $words;      // only services of Unraid's
-    if ($kind === 'hw_member') {        // nothing failed: errors that grew, or one that is back but behind
+    if ($kind === 'hw_member') {        // nothing failed now: errors that grew, one that is back but behind, one that left its pool
         $sits = array_unique(array_map(fn ($e) => ['checksums' => 'errors'][$e['p']['sit'] ?? ''] ?? ($e['p']['sit'] ?? ''), $entries));
-        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned'], true) ? 'hw_member_' . end($sits) : $words;
+        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned', 'shrunk'], true) ? 'hw_member_' . end($sits) : $words;
     }
     return officeNotify(
         officeNotifyText('watchman', "notify.$words", $params, $lang),
