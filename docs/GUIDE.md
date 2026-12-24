@@ -653,22 +653,23 @@ The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocr
 repaired, formatted or changed, no disk is read out or woken, no notification is sent.
 
 - **Patients:** a card for every array disk, parity disk and pool, its disks under it. Whatever stands out comes first:
-  *needs you* (something failed), *suspicion* (a counter grew, for example transfer errors: rather the cable than the disk),
-  *being built*, *not examined* (it sleeps, or gave no answer), else *nothing stood out*. Never «healthy»: a disk can fail
+  *needs you* (something failed), *suspicion* (a counter grew, for example transfer errors: rather the cable than the disk; or the disk
+  can't read some places right now), *being built*, *not examined* (it sleeps, or gave no answer), else *nothing stood out*. Never «healthy»: a disk can fail
   without a warning.
 - **What would I lose?** For every disk and pool, the worst case first: whether anything is lost if it fails today, whether
   Unraid can rebuild it, and which shares lie on it, each with its backup: offsite and when, at a partner, on USB, or none.
   A snapshot on the same pool doesn't count, it goes with the pool. «At least» these shares: whole shares, not single files.
-  Reserve is what is left now, not how the pool was built; what can't be known is said to be unknown.
-- **In an emergency** a board stands at the top: what you leave alone now, what is at stake, the safe next step, and the way to
+  Reserve is what is left now, not how the pool was built, and a reserve that needs a disk with errors is none to rely on: then it says
+  «I do not know». A share a partner has without some of its datasets is saved only in part, and they are named.
+- **In an emergency** a board stands at the top: what to be careful with, what is at stake, the safe next step, and first of all the way to
   Unraid's *Diagnostics*. The words are the same as the Night Watchman's. A pool may show an old state: that is said, never
-  which disk has it.
-- **A dead disk Unraid shows green:** without a valid parity Unraid takes no disk out of service. A disk with errors and nothing to protect
-  it is red here, whatever colour it has on the Main page.
+  which disk has it, and it never goes away by itself.
+- **A dead disk Unraid shows green:** without a free reserve Unraid takes no disk out of service. A disk whose errors keep coming with nothing
+  to protect it, or one the server no longer has, is red here, whatever colour it has on the Main page.
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
   diagnostics, ask in the Unraid forum.
 - **Sleeping disks** show what was seen when they were last awake, with the date. Which shares lie on a disk is looked up at most
-  once a day while it is awake anyway, once an hour while the page is open.
+  once a day while it is awake anyway; on SSDs once an hour while the page is open.
 - **The operating table**, the second tab, is still empty. It shows what is meant to come one day (rescuing a sick disk onto an empty one,
   listing damaged files, repairing a copy, opening a pool read-only) and what Dr. Hippocrash will never do. Nothing of it is built in yet.
 - Only what Mr. Backupsy's runs made counts as a backup; other backups aren't known here. Counters are compared with the

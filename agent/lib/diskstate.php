@@ -161,7 +161,7 @@ function diskstateBoard(array $p): ?array
         default     => [[], []],
     };
     // the diagnostics before whatever switches the server off or restarts it: after that they no longer show it
-    return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => ['diag', ...$more, 'always']] : null;
+    return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => ['diag', ...$more, ...($board === 'unknown' ? [] : ['always'])]] : null;         // `unknown` sends to the forum itself
 }
 
 /** The board's words in $lang for a notification ('' without a board) */

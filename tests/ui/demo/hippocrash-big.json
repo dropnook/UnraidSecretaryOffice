@@ -13,9 +13,9 @@
             "emulated": [],
             "left": 2
         },
-        "building": {}
+        "building": {},
+        "check": null
     },
-    "mapping": false,
     "tally": {
         "disks": 26,
         "pools": 6,
@@ -29,6 +29,69 @@
     },
     "patients": [
         {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
             "name": "disk7",
             "kind": "data",
             "size": 18000000000000,
@@ -53,6 +116,10 @@
                         "calm": true,
                         "parts": [
                             [
+                                "diag",
+                                "s"
+                            ],
+                            [
                                 "@crc",
                                 "wnss"
                             ],
@@ -70,7 +137,7 @@
             ],
             "smart": {
                 "disk7": {
-                    "read": 1798127075,
+                    "read": 1798130446,
                     "from": 1797343200,
                     "v": [
                         [
@@ -82,115 +149,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 2,
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Hoerbuecher",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Dokumente",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
-                    },
-                    {
-                        "name": "Familienfotos",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
-                    },
-                    {
-                        "name": "Musik",
-                        "kind": "offsite",
-                        "at": 1798073940,
-                        "level": "offsite"
-                    }
-                ],
-                "score": 10
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk14",
-            "kind": "data",
-            "size": 18000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D014",
-            "asleep": false,
-            "verdict": "look",
-            "build": null,
-            "cases": [
-                {
-                    "sit": "wear",
-                    "level": "look",
-                    "p": {
-                        "name": "disk14",
-                        "id": "DEMO-HDD-18TB-D014",
-                        "pool": "disk14",
-                        "array": true,
-                        "grew": {
-                            "5": 12,
-                            "197": 8
-                        },
-                        "failing": [],
-                        "since": 1797948000
-                    },
-                    "board": {
-                        "calm": true,
-                        "parts": [
-                            [
-                                "@wear",
-                                "wss"
-                            ],
-                            [
-                                "hands",
-                                "ss"
-                            ],
-                            [
-                                "always",
-                                "s"
-                            ]
-                        ]
-                    }
-                }
-            ],
-            "smart": {
-                "disk14": {
-                    "read": 1798127075,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "5",
-                            12,
-                            12
-                        ],
-                        [
-                            "197",
-                            8,
-                            8
-                        ],
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1798120800,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -222,9 +183,91 @@
                     }
                 ],
                 "score": 10
-            }
+            },
+            "name": "disk14",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D014",
+            "asleep": false,
+            "verdict": "look",
+            "build": null,
+            "cases": [
+                {
+                    "sit": "wear",
+                    "level": "look",
+                    "p": {
+                        "name": "disk14",
+                        "id": "DEMO-HDD-18TB-D014",
+                        "pool": "disk14",
+                        "array": true,
+                        "grew": {
+                            "5": 12,
+                            "197": 8
+                        },
+                        "pending": {
+                            "197": 8
+                        },
+                        "failing": [],
+                        "since": 1797948000
+                    },
+                    "board": {
+                        "calm": true,
+                        "parts": [
+                            [
+                                "diag",
+                                "s"
+                            ],
+                            [
+                                "@wear",
+                                "wss"
+                            ],
+                            [
+                                "hands",
+                                "ss"
+                            ],
+                            [
+                                "always",
+                                "s"
+                            ]
+                        ]
+                    }
+                }
+            ],
+            "smart": {
+                "disk14": {
+                    "read": 1798130446,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "5",
+                            12,
+                            12
+                        ],
+                        [
+                            "197",
+                            8,
+                            8
+                        ],
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "parity_spare",
+                "rebuild": "unknown",
+                "n": 1,
+                "score": 0
+            },
             "name": "parity",
             "kind": "parity",
             "size": 18000000000000,
@@ -236,7 +279,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -248,16 +291,16 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity_spare",
-                "rebuild": "yes",
+                "rebuild": "unknown",
                 "n": 1,
                 "score": 0
-            }
-        },
-        {
+            },
             "name": "parity2",
             "kind": "parity",
             "size": 18000000000000,
@@ -269,7 +312,7 @@
             "cases": [],
             "smart": {
                 "parity2": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -281,40 +324,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity_spare",
-                "rebuild": "yes",
-                "n": 1,
-                "score": 0
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk1",
-            "kind": "data",
-            "size": 18000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D001",
-            "asleep": false,
-            "verdict": "ok",
-            "build": null,
-            "cases": [],
-            "smart": {
-                "disk1": {
-                    "read": 1798127075,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1798120800,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -324,8 +336,33 @@
                 "shares": [
                     {
                         "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
                     },
                     {
                         "name": "Dokumente",
@@ -341,21 +378,19 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
-            "name": "disk2",
+            },
+            "name": "disk1",
             "kind": "data",
             "size": 18000000000000,
             "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D002",
+            "id": "DEMO-HDD-18TB-D001",
             "asleep": false,
             "verdict": "ok",
             "build": null,
             "cases": [],
             "smart": {
-                "disk2": {
-                    "read": 1798127075,
+                "disk1": {
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -367,7 +402,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -375,11 +412,6 @@
                 "n": 2,
                 "at": 1798117200,
                 "shares": [
-                    {
-                        "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
-                    },
                     {
                         "name": "Familienserien",
                         "kind": "none",
@@ -391,6 +423,36 @@
                         "level": "none"
                     },
                     {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
                         "name": "Musik",
                         "kind": "offsite",
                         "at": 1798073940,
@@ -398,21 +460,19 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
-            "name": "disk3",
+            },
+            "name": "disk2",
             "kind": "data",
             "size": 18000000000000,
             "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D003",
-            "asleep": true,
-            "verdict": "asleep",
+            "id": "DEMO-HDD-18TB-D002",
+            "asleep": false,
+            "verdict": "ok",
             "build": null,
             "cases": [],
             "smart": {
-                "disk3": {
-                    "read": 1798127075,
+                "disk2": {
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -424,7 +484,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -460,9 +522,53 @@
                     }
                 ],
                 "score": 10
-            }
+            },
+            "name": "disk3",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D003",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk3": {
+                    "read": 1798130445,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
             "name": "disk4",
             "kind": "data",
             "size": 18000000000000,
@@ -474,7 +580,7 @@
             "cases": [],
             "smart": {
                 "disk4": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -486,7 +592,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -495,7 +603,12 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienserien",
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -506,9 +619,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk5",
             "kind": "data",
             "size": 18000000000000,
@@ -520,7 +631,7 @@
             "cases": [],
             "smart": {
                 "disk5": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -532,7 +643,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -551,15 +664,20 @@
                         "level": "none"
                     },
                     {
-                        "name": "Schule",
-                        "kind": "none",
-                        "level": "none"
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk6",
             "kind": "data",
             "size": 18000000000000,
@@ -571,7 +689,7 @@
             "cases": [],
             "smart": {
                 "disk6": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -583,7 +701,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -591,16 +711,6 @@
                 "n": 2,
                 "at": 1798117200,
                 "shares": [
-                    {
-                        "name": "Archiv",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Hoerbuecher",
-                        "kind": "none",
-                        "level": "none"
-                    },
                     {
                         "name": "Dokumente",
                         "kind": "offsite",
@@ -614,10 +724,8 @@
                         "level": "offsite"
                     }
                 ],
-                "score": 10
-            }
-        },
-        {
+                "score": 0
+            },
             "name": "disk8",
             "kind": "data",
             "size": 18000000000000,
@@ -629,7 +737,7 @@
             "cases": [],
             "smart": {
                 "disk8": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -641,7 +749,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -650,22 +760,50 @@
                 "at": 1798117200,
                 "shares": [
                     {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
                         "name": "Dokumente",
                         "kind": "offsite",
                         "at": 1798073880,
                         "level": "offsite"
                     },
                     {
-                        "name": "Familienfotos",
+                        "name": "Musik",
                         "kind": "offsite",
-                        "at": 1798073880,
+                        "at": 1798073940,
                         "level": "offsite"
                     }
                 ],
-                "score": 0
-            }
-        },
-        {
+                "score": 10
+            },
             "name": "disk9",
             "kind": "data",
             "size": 18000000000000,
@@ -677,7 +815,7 @@
             "cases": [],
             "smart": {
                 "disk9": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -689,7 +827,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -698,15 +838,44 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
+                        "name": "Familienserien",
                         "kind": "none",
                         "level": "none"
                     },
                     {
-                        "name": "Dokumente",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
                     },
                     {
                         "name": "Musik",
@@ -716,9 +885,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk10",
             "kind": "data",
             "size": 18000000000000,
@@ -730,7 +897,7 @@
             "cases": [],
             "smart": {
                 "disk10": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -742,7 +909,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -751,12 +920,17 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
+                        "name": "Archiv",
                         "kind": "none",
                         "level": "none"
                     },
                     {
                         "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -773,9 +947,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk11",
             "kind": "data",
             "size": 18000000000000,
@@ -787,7 +959,7 @@
             "cases": [],
             "smart": {
                 "disk11": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -799,7 +971,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -808,17 +982,7 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Archiv",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
                         "name": "Familienserien",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -826,18 +990,10 @@
                         "name": "Schule",
                         "kind": "none",
                         "level": "none"
-                    },
-                    {
-                        "name": "Musik",
-                        "kind": "offsite",
-                        "at": 1798073940,
-                        "level": "offsite"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk12",
             "kind": "data",
             "size": 18000000000000,
@@ -849,7 +1005,7 @@
             "cases": [],
             "smart": {
                 "disk12": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -861,7 +1017,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -870,7 +1028,12 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienserien",
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -881,9 +1044,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk13",
             "kind": "data",
             "size": 18000000000000,
@@ -895,7 +1056,7 @@
             "cases": [],
             "smart": {
                 "disk13": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -907,7 +1068,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -916,25 +1079,61 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Archiv",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
                         "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
                     {
-                        "name": "Schule",
-                        "kind": "none",
-                        "level": "none"
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk15",
             "kind": "data",
             "size": 18000000000000,
@@ -946,7 +1145,7 @@
             "cases": [],
             "smart": {
                 "disk15": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -958,7 +1157,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -966,16 +1167,6 @@
                 "n": 2,
                 "at": 1798117200,
                 "shares": [
-                    {
-                        "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Hoerbuecher",
-                        "kind": "none",
-                        "level": "none"
-                    },
                     {
                         "name": "Dokumente",
                         "kind": "offsite",
@@ -987,18 +1178,10 @@
                         "kind": "offsite",
                         "at": 1798073880,
                         "level": "offsite"
-                    },
-                    {
-                        "name": "Musik",
-                        "kind": "offsite",
-                        "at": 1798073940,
-                        "level": "offsite"
                     }
                 ],
-                "score": 10
-            }
-        },
-        {
+                "score": 0
+            },
             "name": "disk16",
             "kind": "data",
             "size": 18000000000000,
@@ -1010,7 +1193,7 @@
             "cases": [],
             "smart": {
                 "disk16": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1022,7 +1205,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1031,22 +1216,50 @@
                 "at": 1798117200,
                 "shares": [
                     {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
                         "name": "Dokumente",
                         "kind": "offsite",
                         "at": 1798073880,
                         "level": "offsite"
                     },
                     {
-                        "name": "Familienfotos",
+                        "name": "Musik",
                         "kind": "offsite",
-                        "at": 1798073880,
+                        "at": 1798073940,
                         "level": "offsite"
                     }
                 ],
-                "score": 0
-            }
-        },
-        {
+                "score": 10
+            },
             "name": "disk17",
             "kind": "data",
             "size": 18000000000000,
@@ -1058,7 +1271,7 @@
             "cases": [],
             "smart": {
                 "disk17": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1070,7 +1283,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1079,15 +1294,44 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
+                        "name": "Familienserien",
                         "kind": "none",
                         "level": "none"
                     },
                     {
-                        "name": "Dokumente",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
                     },
                     {
                         "name": "Musik",
@@ -1097,9 +1341,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk18",
             "kind": "data",
             "size": 18000000000000,
@@ -1111,7 +1353,7 @@
             "cases": [],
             "smart": {
                 "disk18": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1123,7 +1365,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1132,12 +1376,17 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
+                        "name": "Archiv",
                         "kind": "none",
                         "level": "none"
                     },
                     {
                         "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -1154,9 +1403,7 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk19",
             "kind": "data",
             "size": 18000000000000,
@@ -1168,7 +1415,7 @@
             "cases": [],
             "smart": {
                 "disk19": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1180,7 +1427,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1189,17 +1438,7 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Archiv",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
                         "name": "Familienserien",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
@@ -1207,18 +1446,10 @@
                         "name": "Schule",
                         "kind": "none",
                         "level": "none"
-                    },
-                    {
-                        "name": "Musik",
-                        "kind": "offsite",
-                        "at": 1798073940,
-                        "level": "offsite"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "disk20",
             "kind": "data",
             "size": 18000000000000,
@@ -1230,7 +1461,7 @@
             "cases": [],
             "smart": {
                 "disk20": {
-                    "read": 1798127075,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1242,53 +1473,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 2,
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Familienserien",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Schule",
-                        "kind": "none",
-                        "level": "none"
-                    }
-                ],
-                "score": 10
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk21",
-            "kind": "data",
-            "size": 18000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D021",
-            "asleep": true,
-            "verdict": "asleep",
-            "build": null,
-            "cases": [],
-            "smart": {
-                "disk21": {
-                    "read": 1798127075,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1797948000,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1313,21 +1500,19 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
-            "name": "disk22",
+            },
+            "name": "disk21",
             "kind": "data",
             "size": 18000000000000,
             "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D022",
-            "asleep": false,
-            "verdict": "ok",
+            "id": "DEMO-HDD-18TB-D021",
+            "asleep": true,
+            "verdict": "asleep",
             "build": null,
             "cases": [],
             "smart": {
-                "disk22": {
-                    "read": 1798127075,
+                "disk21": {
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1339,7 +1524,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1797948000
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1371,21 +1558,19 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
-            "name": "disk23",
+            },
+            "name": "disk22",
             "kind": "data",
             "size": 18000000000000,
             "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D023",
+            "id": "DEMO-HDD-18TB-D022",
             "asleep": false,
             "verdict": "ok",
             "build": null,
             "cases": [],
             "smart": {
-                "disk23": {
-                    "read": 1798127075,
+                "disk22": {
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1397,7 +1582,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1406,14 +1593,39 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
+                        "name": "Hoerbuecher",
                         "kind": "none",
                         "level": "none"
                     },
                     {
-                        "name": "Hoerbuecher",
-                        "kind": "none",
-                        "level": "none"
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
                     },
                     {
                         "name": "Dokumente",
@@ -1435,21 +1647,19 @@
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
-            "name": "disk24",
+            },
+            "name": "disk23",
             "kind": "data",
             "size": 18000000000000,
             "fs": "xfs",
-            "id": "DEMO-HDD-18TB-D024",
-            "asleep": true,
-            "verdict": "asleep",
+            "id": "DEMO-HDD-18TB-D023",
+            "asleep": false,
+            "verdict": "ok",
             "build": null,
             "cases": [],
             "smart": {
-                "disk24": {
-                    "read": 1798127075,
+                "disk23": {
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -1461,7 +1671,9 @@
                     "none": false
                 }
             },
-            "looked": 1797948000,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -1483,9 +1695,53 @@
                     }
                 ],
                 "score": 0
-            }
+            },
+            "name": "disk24",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D024",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk24": {
+                    "read": 1798130445,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "appdata",
+                        "kind": "offsite",
+                        "at": 1798073220,
+                        "less": [
+                            "neue-app"
+                        ],
+                        "less_n": 1,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
             "name": "cache",
             "kind": "pool",
             "size": 4000000000000,
@@ -1515,7 +1771,9 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "reserve",
@@ -1524,20 +1782,13 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "appdata",
-                        "kind": "offsite",
-                        "at": 1798073220,
-                        "less": [
-                            "neue-app"
-                        ],
-                        "less_n": 1,
-                        "level": "offsite"
+                        "name": "system",
+                        "kind": "none",
+                        "level": "none"
                     }
                 ],
-                "score": 0
-            }
-        },
-        {
+                "score": 10
+            },
             "name": "apps",
             "kind": "pool",
             "size": 4000000000000,
@@ -1567,7 +1818,9 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "reserve",
@@ -1576,15 +1829,13 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "system",
-                        "kind": "none",
-                        "level": "none"
+                        "name": "domains",
+                        "kind": "snapshot",
+                        "level": "local"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "vms",
             "kind": "pool",
             "size": 4000000000000,
@@ -1614,7 +1865,9 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
                 "one": "none",
                 "why": "reserve",
@@ -1623,15 +1876,13 @@
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "domains",
-                        "kind": "snapshot",
-                        "level": "local"
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
                     }
                 ],
                 "score": 10
-            }
-        },
-        {
+            },
             "name": "media",
             "kind": "pool",
             "size": 4000000000000,
@@ -1669,24 +1920,23 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
-                "one": "none",
-                "why": "reserve",
-                "rebuild": "yes",
-                "n": 1,
+                "one": "all",
+                "why": "single",
+                "rebuild": "no",
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienserien",
+                        "name": "Downloads",
                         "kind": "none",
                         "level": "none"
                     }
                 ],
-                "score": 10
-            }
-        },
-        {
+                "score": 301
+            },
             "name": "downloads",
             "kind": "pool",
             "size": 4000000000000,
@@ -1708,23 +1958,24 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
-                "one": "all",
-                "why": "single",
-                "rebuild": "no",
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Downloads",
+                        "name": "UnraidSecretaryOffice",
                         "kind": "none",
                         "level": "none"
                     }
                 ],
-                "score": 301
-            }
-        },
-        {
+                "score": 10
+            },
             "name": "backup",
             "kind": "pool",
             "size": 4000000000000,
@@ -1770,22 +2021,7 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "reserve",
-                "rebuild": "yes",
-                "n": 1,
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "UnraidSecretaryOffice",
-                        "kind": "none",
-                        "level": "none"
-                    }
-                ],
-                "score": 10
-            }
+            "looked": 1798120800
         }
     ],
     "duration_ms": 140

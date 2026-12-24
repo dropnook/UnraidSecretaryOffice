@@ -135,7 +135,7 @@ const attr = (a) => (Office.has(`${ID}.attr.${a}`) ? T(`attr.${a}`) : a);
 /**
  * A board's sentences by what they say: n — leave alone, s — a step, w — why. The agent gives each text's key with a letter a sentence
  * (agent/lib/diskstate.php DISKSTATE_PARTS); the text is taken apart before the names go in, so no name is ever cut. Sentences of one text that
- * follow each other stay together. A text that has another number of sentences than letters is shown whole, never cut wrongly.
+ * follow each other stay together — but for a long way of steps, one a line. A text that has another number of sentences than letters is shown whole, never cut wrongly.
  */
 function sentences(c) {
   const out = { n: [], s: [], w: [] };
@@ -150,10 +150,11 @@ function sentences(c) {
     const text = Office.t(key, hold);
     const parts = text.replace(/([.!?])\s+/g, '$1\u0002').split('\u0002');
     if (parts.length !== letters.length) { out[letters.startsWith('n') ? 'n' : 's'].push(fill(text)); return; }
+    const way = letters.replace(/[^s]/g, '').length > 3;
     let last = '';
     parts.forEach((s, i) => {
       const k = out[letters[i]] ? letters[i] : 's';
-      if (k === last) out[k][out[k].length - 1] += ` ${fill(s)}`;
+      if (k === last && !(k === 's' && way)) out[k][out[k].length - 1] += ` ${fill(s)}`;
       else out[k].push(fill(s));
       last = k;
     });

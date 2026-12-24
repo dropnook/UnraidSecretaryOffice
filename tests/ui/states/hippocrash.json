@@ -13,9 +13,9 @@
             "emulated": [],
             "left": 1
         },
-        "building": {}
+        "building": {},
+        "check": null
     },
-    "mapping": false,
     "tally": {
         "disks": 4,
         "pools": 2,
@@ -29,6 +29,51 @@
     },
     "patients": [
         {
+            "loss": {
+                "one": "unknown",
+                "why": "unmounted",
+                "rebuild": "unknown",
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 201
+            },
             "name": "disk2",
             "kind": "data",
             "size": 8000000000000,
@@ -52,6 +97,10 @@
                     "board": {
                         "calm": false,
                         "parts": [
+                            [
+                                "diag",
+                                "s"
+                            ],
                             [
                                 "lost",
                                 "nn"
@@ -82,7 +131,7 @@
             ],
             "smart": {
                 "disk2": {
-                    "read": 1798127075,
+                    "read": 1798130446,
                     "from": 1797343200,
                     "v": [
                         [
@@ -94,29 +143,33 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
-                "one": "unknown",
-                "why": "unmounted",
-                "rebuild": "unknown",
+                "one": "all",
+                "why": "reserve_used",
+                "rebuild": "no",
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
+                        "name": "domains",
+                        "kind": "snapshot",
+                        "level": "local"
                     },
                     {
-                        "name": "Musik",
+                        "name": "appdata",
                         "kind": "offsite",
-                        "at": 1798073940,
+                        "at": 1798073220,
+                        "less": [
+                            "neue-app"
+                        ],
+                        "less_n": 1,
                         "level": "offsite"
                     }
                 ],
-                "score": 201
-            }
-        },
-        {
+                "score": 302
+            },
             "name": "cache",
             "kind": "pool",
             "size": 2000000000000,
@@ -142,6 +195,10 @@
                     "board": {
                         "calm": false,
                         "parts": [
+                            [
+                                "diag",
+                                "s"
+                            ],
                             [
                                 "last",
                                 "nsss"
@@ -182,33 +239,31 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
-                "one": "all",
-                "why": "reserve_used",
-                "rebuild": "no",
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 1,
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "domains",
-                        "kind": "snapshot",
-                        "level": "local"
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
                     },
                     {
-                        "name": "appdata",
+                        "name": "Familienfotos",
                         "kind": "offsite",
-                        "at": 1798073220,
-                        "less": [
-                            "neue-app"
-                        ],
-                        "less_n": 1,
+                        "at": 1798073880,
                         "level": "offsite"
                     }
                 ],
-                "score": 301
-            }
-        },
-        {
+                "score": 0
+            },
             "name": "disk1",
             "kind": "data",
             "size": 8000000000000,
@@ -233,6 +288,10 @@
                         "calm": true,
                         "parts": [
                             [
+                                "diag",
+                                "s"
+                            ],
+                            [
                                 "@crc",
                                 "wnss"
                             ],
@@ -250,7 +309,7 @@
             ],
             "smart": {
                 "disk1": {
-                    "read": 1798127075,
+                    "read": 1798130446,
                     "from": 1797343200,
                     "v": [
                         [
@@ -262,31 +321,15 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 1,
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Dokumente",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
-                    },
-                    {
-                        "name": "Familienfotos",
-                        "kind": "offsite",
-                        "at": 1798073880,
-                        "level": "offsite"
-                    }
-                ],
-                "score": 0
-            }
+            "looked": 1798120800
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "parity_self",
+                "rebuild": "yes",
+                "score": 0
+            },
             "name": "parity",
             "kind": "parity",
             "size": 14000000000000,
@@ -298,7 +341,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798127075,
+                    "read": 1798130446,
                     "from": 1797343200,
                     "v": [
                         [
@@ -310,39 +353,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity_self",
-                "rebuild": "yes",
-                "score": 0
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk3",
-            "kind": "data",
-            "size": 12000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-12TB-D003",
-            "asleep": true,
-            "verdict": "asleep",
-            "build": null,
-            "cases": [],
-            "smart": {
-                "disk3": {
-                    "read": 1798127075,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1797948000,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -357,9 +370,47 @@
                     }
                 ],
                 "score": 10
-            }
+            },
+            "name": "disk3",
+            "kind": "data",
+            "size": 12000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-12TB-D003",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk3": {
+                    "read": 1798130446,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
         },
         {
+            "loss": {
+                "one": "all",
+                "why": "single",
+                "rebuild": "no",
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Downloads",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 301
+            },
             "name": "downloads",
             "kind": "pool",
             "size": 4000000000000,
@@ -381,21 +432,7 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
-            "loss": {
-                "one": "all",
-                "why": "single",
-                "rebuild": "no",
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Downloads",
-                        "kind": "none",
-                        "level": "none"
-                    }
-                ],
-                "score": 301
-            }
+            "looked": 1798120800
         }
     ],
     "duration_ms": 140

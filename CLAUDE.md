@@ -189,7 +189,8 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
 * **`logs`, `watchman`, `cleanup`'s «Where is what»: read only.** Only the watchman gives security advice; API keys never shown.
 * **`hippocrash` Dr. Hippocrash:** reads only, wakes nothing, tells nobody (no notification, no finding); knows only the situations of
   lib/diskstate.php, judged by the one look shared with the watchman (lib/disklook.php), else «That I don't know»; never «healthy»,
-  never which half of a pool is old; reserve and backups that aren't known are never a protection.
+  never which half of a pool is old. «I don't know» rather than «nothing»: reserve and backups that aren't known, or need a disk with
+  faults, are never a protection. His look is a process of its own: the agent never waits for a disk.
 * **`cleanup` Ms. Dustdevil:** never deletes right away (hidden storeroom, `manifest.json`, put back); only she writes there.
 * **`advisor` the Consultant:** the user clicks Apply in Unraid's form; never logs into a web UI or HTTP API; Kopia secrets only
   after explicit confirmation, through RAM.

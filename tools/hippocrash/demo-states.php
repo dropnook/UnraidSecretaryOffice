@@ -59,15 +59,16 @@ $folders = ['disk1' => ['Familienfotos', 'Dokumente'], 'disk2' => ['Familienfilm
 $map = fn (array $ini, array $folders, int $t): array => ['v' => 1, 'roots' => array_combine(array_keys($folders), array_map(fn ($n, $s) => ['id' => isset($ini[$n]) ? hippoMapId($ini[$n]) : '', 't' => $n === 'disk3' ? $t - 86400 : $t, 'shares' => $s,
     'tops' => $n === 'cache' ? ['appdata' => ['emby', 'paperless', 'neue-app']] : []], array_keys($folders), $folders))];
 
-// what the backups made: photos, documents, music and apps offsite; the VMs only as snapshots; films, series and downloads nowhere
+// what the backups made: photos, documents, music and apps offsite; the films at a partner, without a dataset in them; the VMs only as snapshots; series and downloads nowhere
 $GLOBALS['hippoSettings'] = ['general' => ['dumps_share' => ['UnraidSecretaryOffice']], 'kopia' => ['enabled' => ['yes']], 'share|Familienfotos' => ['mode' => ['kopia']], 'share|Dokumente' => ['mode' => ['kopia']], 'share|Musik' => ['mode' => ['kopia']],
+    'partner|0dec0de5' => ['name' => ['Ferienhaus']], 'share|Familienfilme' => ['mode' => ['snapshot'], 'partner' => ['0dec0de5']],
     'share|appdata' => ['mode' => ['kopia'], 'kopia_known' => ['/emby/', '/paperless/']], 'share|domains' => ['mode' => ['snapshot']]];
-$GLOBALS['hippoTruth'] = ['runs' => 40, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'partner' => [], 'children' => [], 'last_start' => $at('01:30:00'),
+$GLOBALS['hippoTruth'] = ['runs' => 40, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'partner' => ['0dec0de5' => ['share:Familienfilme' => ['ok' => true, 'why' => '', 'code' => '', 'time' => $at('02:20:00'), 'left' => ['Familienfilme/Rohmaterial']]]], 'children' => [], 'last_start' => $at('01:30:00'),
     'kopia' => ['good' => ['Familienfotos' => $at('01:58:00'), 'Dokumente' => $at('01:58:00'), 'Musik' => $at('01:59:00'), 'appdata' => $at('01:47:00')], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null,
         'away' => null, 'storage' => 's3', 'level' => 'offsite']];
 $GLOBALS['hippoAppShares'] = ['appdata' => ['docker']];
 
-/** $before: a day of looks before the one that counts (its disks, its ZFS, SMART by disk) */
+/** $o: what the looks before the one that counts saw (before, zfs_before, smart by disk, steps: when), mid: more looks {seconds ago, ZFS}, block: the devices the server has now */
 $scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map): array {
     $lab = new HippoLab("$tmp/$name");
     $pools = array_keys($zfs + ($o['zfs_before'] ?? []));
@@ -79,12 +80,18 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
             $lab->smart((string) $n, $calm);
         }
     }
-    $lab->look($o['before'] ?? $ini, $now - 9 * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
+    $lab->look($o['before'] ?? $ini, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
     foreach ($o['smart'] ?? [] as $n => $raw) {
         $lab->smart($n, $raw + $calm);
     }
     foreach ($o['steps'] ?? [2 * 86400] as $ago) {
         $lab->look($o['before'] ?? $ini, $now - $ago, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
+    }
+    foreach ($o['mid'] ?? [] as [$ago, $seen]) {
+        $lab->look($ini, $now - $ago, $seen, $o['var'] ?? []);
+    }
+    if (isset($o['block'])) {
+        $lab->block($o['block']);
     }
     $was = json_decode((string) json_encode(hippoState($lab->facts, [], $map($ini, $folders, $now - 3600))), true);
     $lab->look($ini, $now, $zfs, $o['var'] ?? []);
@@ -104,6 +111,11 @@ $out['hippocrash-pool'] = $scene('pool', $asleep, $dead, $folders, ['before' => 
 $out['hippocrash-split'] = $scene('split', $asleep, $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]), $folders, ['before' => $home, 'zfs_before' => $zfs]);
 $out['hippocrash-disabled'] = $scene('disabled', array_replace($asleep, ['disk1' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $out['hippocrash-exposed'] = $scene('exposed', array_replace($asleep, ['parity' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['parity'], 'disk1' => ['numErrors' => '20'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
+$devs = array_values(array_filter(array_column($home, 'device')));
+$out['hippocrash-gone'] = $scene('gone', $asleep, $zfs, $folders, ['before' => $home, 'block' => array_values(array_diff($devs, ['sdd']))]);
+$out['hippocrash-sick'] = $scene('sick', array_replace($asleep, ['disk2' => ['numErrors' => '40'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [197 => 24]]]);
+$low = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]);
+$out['hippocrash-oldstate'] = $scene('oldstate', $asleep, $low, $folders, ['before' => $home, 'zfs_before' => $zfs, 'first' => 60, 'steps' => [55 * 86400], 'mid' => [[50 * 86400, $low], [86400, $low]]]);
 $out['hippocrash-unknown'] = $scene('unknown', array_replace($asleep, ['disk1' => ['status' => 'DISK_WRONG'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $sync = ['mdResyncPos' => (string) (3 * TB), 'mdResyncSize' => (string) (8 * TB), 'mdResync' => (string) (8 * TB), 'mdResyncDt' => '10', 'mdResyncDb' => '1800000', 'mdResyncAction' => 'recon D1'];
 $out['hippocrash-rebuild'] = $scene('rebuild', array_replace($home, ['disk1' => ['status' => 'DISK_INVALID', 'id' => 'DEMO-HDD-10TB-D009', 'idSb' => 'DEMO-HDD-10TB-D009'] + $home['disk1']]), $zfs, $folders, ['before' => $home, 'var' => $sync]);

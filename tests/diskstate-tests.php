@@ -380,7 +380,7 @@ function testDiskstateBoards(): void
     })));
     same('boards: the diagnostics before anything that switches the server off or restarts it — in every board, for the Night Watchman too', [], array_values(array_filter([...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun', 'exposed'], function (string $sit) use ($keys): bool {
         $b = diskstateBoard(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]);
-        return $b !== null && (($b['more'][0] ?? '') !== 'diag' || (diskstateBoardParts($b)[0][0] ?? '') !== 'diag' || end($b['more']) !== 'always');
+        return $b !== null && (($b['more'][0] ?? '') !== 'diag' || (diskstateBoardParts($b)[0][0] ?? '') !== 'diag' || (end($b['more']) !== 'always' && $sit !== 'unknown'));
     })));
     same('boards: … ZFS\' half too; a btrfs one must not come back, an array disk is no pool', [['shrunk_zfs', 'diag', 'hands', 'start', 'always'], ['shrunk', 'diag', 'hands', 'always'], ['array', 'diag', 'hands', 'always'], ['errors', 'scrub', 'diag', 'hands', 'always']],
         [$keys(['sit' => 'shrunk', 'fs' => 'zfs', 'id' => 'S']), $keys(['sit' => 'shrunk', 'fs' => 'btrfs', 'id' => 'S']), $keys(['sit' => 'array', 'fs' => 'zfs', 'id' => 'S', 'array' => true]), $keys(['sit' => 'errors', 'fs' => 'btrfs', 'id' => 'S', 'array' => true, 'left' => 1])]);
@@ -450,7 +450,7 @@ function testDiskstateParts(): void
             check("board parts: $sit ($fs): always a next step", str_contains($letters, 's'));
         }
     }
-    same('board parts: what nobody has tested: change nothing, ask', [[['diag', 's'], ['unknown', 'wns'], ['always', 's']], false], [diskstateBoardParts(diskstateBoard(['sit' => 'unknown'])), diskstateBoard(['sit' => 'unknown'])['calm']]);
+    same('board parts: what nobody has tested: change nothing, ask', [[['diag', 's'], ['unknown', 'wns']], false], [diskstateBoardParts(diskstateBoard(['sit' => 'unknown'])), diskstateBoard(['sit' => 'unknown'])['calm']]);
 }
 
 /**

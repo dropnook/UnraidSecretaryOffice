@@ -273,7 +273,7 @@ function hippoUnknown(array $f, string $name, string $kind, array $d, array $pla
         $fresh = [...($f['fresh'] ?? []), ...($f['away'] ?? [])];
         $is = diskstateArrayDisk($name, $f['disks'], $f['building'], $fresh, $f['faults'] ?? []);
         if ($is === null && $away && $f['ready']) {
-            return [hippoAway($name, $id, $name)];
+            return [hippoAway($name, $id, $name, true)];
         }
         if ($is === null && ($status === 'DISK_OK' || !$f['ready'] || isset($f['building'][$name]))) {
             return [];
@@ -315,9 +315,9 @@ function hippoBoard(string $own, array $more): array
 }
 
 /** Unraid still shows the disk, and the server no longer has its device: that much is sure; what to do then was recorded only where nothing protects it (`exposed`) */
-function hippoAway(string $place, string $id, string $name): array
+function hippoAway(string $place, string $id, string $name, bool $array = false): array
 {
-    return ['sit' => 'away', 'level' => 'bad', 'p' => ['name' => $place, 'id' => $id, 'pool' => $name], 'board' => hippoUntried()];
+    return ['sit' => 'away', 'level' => 'bad', 'p' => ['name' => $place, 'id' => $id, 'pool' => $name] + ($array ? ['array' => true] : []), 'board' => hippoUntried()];
 }
 
 /**

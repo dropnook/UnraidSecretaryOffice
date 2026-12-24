@@ -273,7 +273,8 @@ function testHippoReserveNeedsTheOthers(): void
     $errors = fn (string $n): callable => fn (HippoLab $l): array => [$n => ['numErrors' => '900']];
     foreach (['900 new errors' => $errors('disk2'), '800 sectors it can\'t read' => fn (HippoLab $l) => $l->smart('disk2', [5 => 0, 197 => 800]), 'it is gone from the server' => fn (HippoLab $l) => $l->block(['sda', 'sdb', 'sdc', 'sdd', 'sde', 'sdf', 'sdg', 'sdh', 'sdi', 'sdj', 'sdk', 'sdn', 'sdz'])] as $what => $sick) {
         $all = $run(md5($what), [], $sick);
-        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; its own files parity still carries", [['unknown', 'doubt', ['disk2']], ['unknown', 'doubt', ['disk2']], ['none', 'parity', []]],
+        $why = str_contains($what, 'gone') ? 'doubt_gone' : 'doubt';
+        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; its own files parity still carries", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], ['none', 'parity', []]],
             [$loss($all['disk1']), $loss($all['disk3']), $loss($all['disk2'])]);
         same("hippo sick: … no file lies on parity, but whether it could be computed anew isn't known", ['none', 'unknown'], [$all['parity']['loss']['one'], $all['parity']['loss']['rebuild']]);
         $all = $run(md5($what . 2), $two, $sick);
@@ -331,7 +332,7 @@ function testHippoBareArray(): void
     same('hippo bare: parity is being built, three old errors on disk1: no alarm, and nobody sent to a cable or the switch', [['look', ['reads']], ['diag', '@later', 'always'], ['wait', []]],
         [array_slice(hippoSum($p['disk1']), 0, 2), array_column($p['disk1']['cases'][0]['board']['parts'], 0), array_slice(hippoSum($p['parity']), 0, 2)]);
     $p = $lab->look(array_replace_recursive($build, ['disk1' => ['numErrors' => '9']]), $now + 900, [], $sync);
-    same('hippo bare: … new ones meanwhile: nobody has tried what is best then — the same on both cards', array_fill(0, 2, ['bad', ['unknown'], ['diag', 'unknown', 'always'], 'building', ['disk1']]),
+    same('hippo bare: … new ones meanwhile: nobody has tried what is best then — the same on both cards', array_fill(0, 2, ['bad', ['unknown'], ['diag', 'unknown'], 'building', ['disk1']]),
         array_map(fn (string $n): array => [$p[$n]['verdict'], array_column($p[$n]['cases'], 'sit'), array_column($p[$n]['cases'][0]['board']['parts'], 0), $p[$n]['cases'][0]['p']['what'], $p[$n]['cases'][0]['p']['with']], ['disk1', 'parity']));
     hardeningRm($tmp);
 }
@@ -349,7 +350,7 @@ function testHippoGoneDevice(): void
     same('hippo gone: a pool of one XFS disk, everything there', ['ok', [], 'all', 'single'], hippoSum($lab->look($ini, $now, $z)['uso204v']));
     $lab->block(array_diff($all, [$ini['uso204v']['device']]));
     $p = $lab->look($ini, $now + 900, $z);
-    same('hippo gone: … pulled while in use: Unraid says «Mounted», he says it is gone, and that he has no tested advice', ['Mounted', ['bad', ['away']], ['diag', 'unknown', 'always']],
+    same('hippo gone: … pulled while in use: Unraid says «Mounted», he says it is gone, and that he has no tested advice', ['Mounted', ['bad', ['away']], ['diag', 'unknown']],
         [$ini['uso204v']['fsStatus'], array_slice(hippoSum($p['uso204v']), 0, 2), array_column($p['uso204v']['cases'][0]['board']['parts'], 0)]);
     same('hippo gone: … the others are as before', ['ok', 'ok'], [$p['disk1']['verdict'], $p['cache']['verdict']]);
     $lab->block([...array_diff($all, [$ini['uso204v']['device']]), 'sdz']);
@@ -367,7 +368,7 @@ function testHippoGoneDevice(): void
     $lab = new HippoLab("$tmp/works");
     $lab->block(['sda', 'sdd', 'sde']);
     $p = $lab->look($ini, $now + 900);
-    same('hippo gone: … parity works: gone all the same, but not «nothing protects it»; the others can\'t count on parity', [['bad', ['away'], 'none', 'parity'], ['unknown', 'doubt']], [hippoSum($p['disk1']), [$p['disk2']['loss']['one'], $p['disk2']['loss']['why']]]);
+    same('hippo gone: … parity works: gone all the same, but not «nothing protects it»; the others can\'t count on parity', [['bad', ['away'], 'none', 'parity'], ['unknown', 'doubt_gone']], [hippoSum($p['disk1']), [$p['disk2']['loss']['one'], $p['disk2']['loss']['why']]]);
     $lab = new HippoLab("$tmp/none");
     same('hippo gone: nothing to compare with: nothing is claimed', 'ok', $lab->look($ini, $now)['disk1']['verdict']);
     same('hippo gone: names as the kernel writes them', ['a'], hippoGoneDevices(['a' => ['type' => 'Data', 'device' => 'cciss/c0d1', 'name' => 'a'], 'b' => ['type' => 'Data', 'device' => 'cciss/c0d0', 'name' => 'b'], 'c' => ['type' => 'Flash', 'device' => 'sdq', 'name' => 'c']], (function () use ($tmp): string { @mkdir("$tmp/blk"); touch("$tmp/blk/cciss!c0d0"); return "$tmp/blk"; })()));
@@ -423,6 +424,12 @@ function testHippoPartner(): void
     same('hippo partner: a share saved only in part stands after the unsaved ones, before those saved whole, and weighs like one without a copy', [['none', 'part', 'whole'], true],
         [array_column(hippoShares(['whole', 'part', 'none'], ['whole' => $y, 'part' => $x, 'none' => ['kind' => 'none']]), 'name'),
          hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) === hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'none']]])]);
+    // from the engine's results, by the function every desk uses
+    $set = ['general' => ['dumps_share' => ['x']], 'kopia' => ['enabled' => ['no']], 'partner|aabbccdd' => ['name' => ['Basel']], 'share|Fotos' => ['mode' => ['snapshot'], 'partner' => ['aabbccdd']]];
+    $truth = ['runs' => 3, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'last_start' => 900, 'children' => [], 'kopia' => ['good' => [], 'level' => 'offsite'],
+        'partner' => ['aabbccdd' => ['share:Fotos' => ['ok' => true, 'why' => '', 'code' => '', 'time' => 1700, 'left' => ['Fotos/2024', 'Fotos/Roh', 'Musik/x']]]]];
+    $x = hippoSaved('Fotos', backupProtectionInfo('/mnt/user/Fotos', $set, [], $truth), $truth);
+    same('hippo partner: … as the engine reports it', ['partner', 1700, ['Basel'], ['2024', 'Roh'], false], [$x['kind'], $x['at'] ?? null, $x['names'], $x['less'] ?? null, hippoWhole($x)]);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     check('hippo partner: … the page counts it apart, in another colour than «saved»', str_contains($js, "T('loss.partly', { n: some })") && str_contains($js, "whole(x) ? 'hc-yes' : saved(x) ? 'hc-part' : 'hc-no'"));
 }
@@ -507,7 +514,7 @@ function testHippoUnknown(): void
     $ini = fn (array $over = []) => array_diff_key(watchDisksIni($over), ['tank' => 1, 'tank2' => 1]);
     foreach (['DISK_WRONG', 'DISK_SOMETHING_NEW', ...(isset(DISKSTATE_ARRAY_TRIED['disabled']) ? [] : DISKSTATE_DISABLED)] as $status) {
         $p = (new HippoLab("$tmp/$status"))->look($ini(['disk1' => ['status' => $status] + ($status === 'DISK_NP_DSBL' ? ['device' => '', 'id' => ''] : [])]), $now)['disk1'];
-        same("hippo unknown: an array disk Unraid calls $status: needs the user, no advice but to change nothing and ask", ['bad', 'unknown', $status, ['diag', 'unknown', 'always']],
+        same("hippo unknown: an array disk Unraid calls $status: needs the user, no advice but to change nothing and ask", ['bad', 'unknown', $status, ['diag', 'unknown']],
             [$p['verdict'], $p['cases'][0]['sit'], $p['cases'][0]['p']['status'], array_column($p['cases'][0]['board']['parts'], 0)]);
     }
     // once recorded (DISKSTATE_ARRAY_TRIED): the boards of the office
@@ -1017,12 +1024,15 @@ function testHippoWords(): void
     same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'exposed_gone', 'beside', 'away', 'overrun', 'filling', 'crc', 'wear', 'reads', 'reads_start', 'reads_before', 'split_old'])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
-        'strange', 'doubt', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
+        'strange', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
     same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
         array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);
     same('hippo words: every phase, every kind of copy, every counter', [[], [], []], [$miss('phase', ['maintenance', 'stopped', 'starting', 'stopping', 'formatting', 'toomany', 'unread', 'hung']),
         $miss('saved', array_values(array_diff(HIPPO_SAVED_ORDER, ['unset']))), $miss('attr', [...array_map('strval', array_keys(WA_SMART_GROWS)), 'media'])]);
+    // «Careful», no «what you leave alone»: below it stands «Format nothing», and leaving that alone would mean to format. The link at the Night Watchman's promises a card, no explanation
+    same('hippo words: the heading over what is forbidden forbids nothing itself; a colleague\'s link names the card', [['Careful', 'Vorsicht', 'Attenzione', 'Attention', 'Cuidado'], []],
+        [array_values(array_map(fn (array $all): string => (string) $all['board.leave'], $l)), array_values(array_filter($langs, fn (string $c): bool => preg_match('/erklär|expla|expli|spieg/iu', (string) (langFile(OFFICE_WEB . "/desks/watchman/lang/$c.json")['to_doctor'] ?? 'explains')) === 1))]);
     $wrong = [];
     foreach ($l as $c => $all) {
         foreach (HIPPO_PARTS as $k => $letters) {

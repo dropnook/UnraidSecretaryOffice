@@ -281,5 +281,6 @@
   "loss.partly": {"one": "{n} Share nur teilweise gesichert", "other": "{n} Shares nur teilweise gesichert"},
   "loss.parity_check": {"one": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob er berichtigt wurde, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an dieser Stelle falsch sein.", "other": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob sie berichtigt wurden, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an diesen Stellen falsch sein."},
   "card.fewer": "läuft seit {when} mit einer Disk weniger",
-  "phase.hung": "Mein letzter Blick kam nicht zurück: Eine Disk oder ein Pool antwortet nicht."
+  "phase.hung": "Mein letzter Blick kam nicht zurück: Eine Disk oder ein Pool antwortet nicht.",
+  "loss.why.doubt_gone": {"one": "Weiss ich nicht: {with} ist weg, und der Wiederaufbau braucht sie.", "other": "Weiss ich nicht: {with} sind weg, und der Wiederaufbau braucht sie."}
 }

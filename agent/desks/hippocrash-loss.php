@@ -49,7 +49,7 @@ function hippoLoss(array $p, array $f): array
     } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
-        $l = hippoLossSick(hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building'])), $sick, 'doubt');
+        $l = hippoLossSick(hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building'])), $sick, array_diff($sick, $f['away'] ?? []) ? 'doubt' : 'doubt_gone');
     } else {
         $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
         [$sick, $files] = hippoPoolFaults($p);

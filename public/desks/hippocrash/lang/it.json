@@ -281,5 +281,6 @@
   "loss.partly": {"one": "{n} condivisione protetta solo in parte", "other": "{n} condivisioni protette solo in parte"},
   "loss.parity_check": {"one": "L'ultimo controllo di parità del {when} ha trovato {n} errore. Unraid non dice con certezza se è stato corretto, quindi lì una ricostruzione può essere sbagliata.", "other": "L'ultimo controllo di parità del {when} ha trovato {n} errori. Unraid non dice con certezza se sono stati corretti, quindi lì una ricostruzione può essere sbagliata."},
   "card.fewer": "gira con un disco in meno dal {when}",
-  "phase.hung": "Il mio ultimo controllo non è tornato: un disco o un pool non risponde."
+  "phase.hung": "Il mio ultimo controllo non è tornato: un disco o un pool non risponde.",
+  "loss.why.doubt_gone": {"one": "Non lo so: {with} non c'è più, e la ricostruzione ne ha bisogno.", "other": "Non lo so: {with} non ci sono più, e la ricostruzione ne ha bisogno."}
 }

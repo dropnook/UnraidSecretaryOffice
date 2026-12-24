@@ -13,9 +13,9 @@
             "emulated": [],
             "left": 1
         },
-        "building": {}
+        "building": {},
+        "check": null
     },
-    "mapping": false,
     "tally": {
         "disks": 4,
         "pools": 2,
@@ -29,6 +29,12 @@
     },
     "patients": [
         {
+            "loss": {
+                "one": "none",
+                "why": "parity_self",
+                "rebuild": "yes",
+                "score": 0
+            },
             "name": "parity",
             "kind": "parity",
             "size": 14000000000000,
@@ -40,7 +46,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798127074,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -52,39 +58,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity_self",
-                "rebuild": "yes",
-                "score": 0
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk1",
-            "kind": "data",
-            "size": 8000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-8TB-D001",
-            "asleep": false,
-            "verdict": "ok",
-            "build": null,
-            "cases": [],
-            "smart": {
-                "disk1": {
-                    "read": 1798127074,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1798120800,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -106,9 +82,79 @@
                     }
                 ],
                 "score": 0
-            }
+            },
+            "name": "disk1",
+            "kind": "data",
+            "size": 8000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-8TB-D001",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk1": {
+                    "read": 1798130445,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
             "name": "disk2",
             "kind": "data",
             "size": 8000000000000,
@@ -120,7 +166,7 @@
             "cases": [],
             "smart": {
                 "disk2": {
-                    "read": 1798127074,
+                    "read": 1798130445,
                     "from": 1797343200,
                     "v": [
                         [
@@ -132,54 +178,9 @@
                     "none": false
                 }
             },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 1,
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Familienfilme",
-                        "kind": "none",
-                        "level": "none"
-                    },
-                    {
-                        "name": "Musik",
-                        "kind": "offsite",
-                        "at": 1798073940,
-                        "level": "offsite"
-                    }
-                ],
-                "score": 10
-            }
+            "looked": 1798120800
         },
         {
-            "name": "disk3",
-            "kind": "data",
-            "size": 12000000000000,
-            "fs": "xfs",
-            "id": "DEMO-HDD-12TB-D003",
-            "asleep": true,
-            "verdict": "asleep",
-            "build": null,
-            "cases": [],
-            "smart": {
-                "disk3": {
-                    "read": 1798127074,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1797948000,
             "loss": {
                 "one": "none",
                 "why": "parity",
@@ -194,9 +195,58 @@
                     }
                 ],
                 "score": 10
-            }
+            },
+            "name": "disk3",
+            "kind": "data",
+            "size": 12000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-12TB-D003",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk3": {
+                    "read": 1798130445,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
         },
         {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "domains",
+                        "kind": "snapshot",
+                        "level": "local"
+                    },
+                    {
+                        "name": "appdata",
+                        "kind": "offsite",
+                        "at": 1798073220,
+                        "less": [
+                            "neue-app"
+                        ],
+                        "less_n": 1,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
             "name": "cache",
             "kind": "pool",
             "size": 2000000000000,
@@ -226,34 +276,23 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
+            "looked": 1798120800
+        },
+        {
             "loss": {
-                "one": "none",
-                "why": "reserve",
-                "rebuild": "yes",
-                "n": 1,
+                "one": "all",
+                "why": "single",
+                "rebuild": "no",
                 "at": 1798117200,
                 "shares": [
                     {
-                        "name": "domains",
-                        "kind": "snapshot",
-                        "level": "local"
-                    },
-                    {
-                        "name": "appdata",
-                        "kind": "offsite",
-                        "at": 1798073220,
-                        "less": [
-                            "neue-app"
-                        ],
-                        "less_n": 1,
-                        "level": "offsite"
+                        "name": "Downloads",
+                        "kind": "none",
+                        "level": "none"
                     }
                 ],
-                "score": 10
-            }
-        },
-        {
+                "score": 301
+            },
             "name": "downloads",
             "kind": "pool",
             "size": 4000000000000,
@@ -275,21 +314,7 @@
                 }
             ],
             "smart": [],
-            "looked": 1798120800,
-            "loss": {
-                "one": "all",
-                "why": "single",
-                "rebuild": "no",
-                "at": 1798117200,
-                "shares": [
-                    {
-                        "name": "Downloads",
-                        "kind": "none",
-                        "level": "none"
-                    }
-                ],
-                "score": 301
-            }
+            "looked": 1798120800
         }
     ],
     "duration_ms": 140
