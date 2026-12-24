@@ -25,6 +25,9 @@ declare(strict_types=1);
 const RSO_DONE_MAX  = 2000;
 const RSO_LISTS_MAX = 3;
 const RSO_NOAPP_MAX = 2000;          // entries of a fetched appdata he looks at for folders of no app
+const RSO_HAD_BYTES = 1048576;       // a partner's last moment of a share this big held something (an empty dataset is some 100 KB)
+// what a Mac, Windows or Samba leaves in a folder that was only looked at - no content
+const RSO_LITTER_RE = '/^(\.DS_Store|\._.*|\.Recycle\.Bin|\.Trashes|\.fseventsd|\.Spotlight-V100|Thumbs\.db|desktop\.ini)$/iDs';
 const RSO_ID_RE     = '/^(share|inside|vm|app):[^\x00-\x1f\x7f]{1,900}$/uD';
 
 function rsoFile(): string
@@ -69,10 +72,10 @@ function rsoWrite(array $lists): void
     writeAtomic(rsoFile(), jsonEncode(['v' => 1, 'lists' => array_values($lists)]), 0600, 0, 0);
 }
 
-/** Of a unit at a partner only what the list asks for: is anything there, and its newest moment */
+/** Of a unit at a partner only what the list asks for: is anything there, and its newest moment with its size (rsoHeld()) */
 function rsoUnit(array $u): array
 {
-    $first = fn (array $snaps): array => array_map(fn ($s) => ['name' => $s['name'] ?? '', 'creation' => $s['creation'] ?? null], array_slice($snaps, 0, 1));
+    $first = fn (array $snaps): array => array_map(fn ($s) => ['name' => $s['name'] ?? '', 'creation' => $s['creation'] ?? null, 'referenced' => $s['referenced'] ?? null], array_slice($snaps, 0, 1));
     return array_intersect_key($u, array_flip(['unit', 'known', 'why', 'newest', 'sent'])) + ['snaps' => $first((array) ($u['snaps'] ?? []))]
         + (empty($u['old']) ? [] : ['old' => array_map(fn ($o) => ['stamp' => $o['stamp'] ?? '', 'time' => $o['time'] ?? null, 'bytes' => null, 'snaps' => $first((array) ($o['snaps'] ?? []))], $u['old'])]);
 }
@@ -215,23 +218,23 @@ function rsoIds(array $view): array
 
 /**
  * Does something lie in <share>[/<folder>] here? here | missing (also: there and empty, then $empty) | asleep (a part of it sleeps, the others have
- * nothing: not looked, never woken)
+ * nothing: not looked, never woken). RSO_LITTER_RE at its top counts as nothing: a share opened once in the Finder didn't come back by that.
  *
  * @param-out bool $empty
  */
 function rsoPath(string $rel, array &$ctx, ?bool &$empty = null): string
 {
     $empty = false;
-    [$share, $in] = explode('/', $rel, 2) + [1 => ''];
-    $now = rsShareNow($share, $ctx)['state'];
-    if ($in === '' || $now === 'missing') {
-        return ['data' => 'here', 'unknown' => 'asleep'][$now] ?? 'missing';
+    $share = explode('/', $rel, 2)[0];
+    if (rsShareNow($share, $ctx)['state'] === 'missing') {
+        return 'missing';
     }
+    $empty = $rel === $share;                       // (a share Unraid has, with no folder on any disk yet, is there and empty)
     $asleep = false;
     foreach (rsShareBases($share, $ctx) as $base) {
         if (baseAsleep((string) $base, $ctx['asleep'] ?? [])) {
             $asleep = true;
-        } elseif (rsDirHasEntries($dir = ($ctx['mnt'] ?? '/mnt') . "/$base/$rel")) {
+        } elseif (rsDirHasEntries($dir = ($ctx['mnt'] ?? '/mnt') . "/$base/$rel", fn (string $n): bool => preg_match(RSO_LITTER_RE, $n) === 1)) {
             return 'here';
         } else {
             $empty = $empty || is_dir($dir);
@@ -241,20 +244,46 @@ function rsoPath(string $rel, array &$ctx, ?bool &$empty = null): string
 }
 
 /**
+ * The shares («share:<name>») whose last moment at a partner held something, by the answers kept: such a one, empty here, didn't come
+ * back. One whose size nobody said is not among them.
+ *
+ * @return list<string>
+ */
+function rsoHeld(array $view): array
+{
+    $last = [];
+    foreach ((array) ($view['partners'] ?? []) as $p) {
+        foreach ((array) ($p['units'] ?? []) as $u) {
+            $old = array_values(array_filter((array) ($u['old'] ?? []), fn ($o) => !empty($o['snaps'])));
+            $s = $u['snaps'][0] ?? $old[0]['snaps'][0] ?? null;
+            if (is_array($s) && str_starts_with((string) $u['unit'], 'share:') && (int) ($s['creation'] ?? 0) >= ($last[$u['unit']][0] ?? 0)) {
+                $last[$u['unit']] = [(int) ($s['creation'] ?? 0), $s['referenced'] ?? null];
+            }
+        }
+    }
+    return array_map('strval', array_keys(array_filter($last, fn ($x) => is_int($x[1]) && $x[1] >= RSO_HAD_BYTES)));
+}
+
+/**
  * Is it here again? The one rule for every line, by what this server has now: a share - something lies in it; a dataset or folder in one - the
  * same; a VM - it is defined; an app - its container or its template is here, and something lies in each of its folders. `asleep`: not
- * looked (a disk sleeps, Docker or the VM service doesn't answer) - that is neither here nor missing. `part`: an app that is here with data in a folder and
- * another one there but empty - Docker makes a folder that isn't there when it starts a container, and one that always was empty looks the
- * same: neither «here» nor surely missing, $hollow names it.
+ * looked (a disk sleeps, Docker or the VM service doesn't answer) - that is neither here nor missing. `empty`: a share or dataset that is here with
+ * nothing in it - it may always have been so (the office installed anew on the very same server), so it is `missing` only when its last copy held
+ * something (rsoHeld()). `part`: an app that is here with data in a folder and another one empty or not there - Docker makes a folder that isn't there
+ * when it starts a container, one that always was empty looks the same, and its path may have been changed: neither «here» nor surely missing,
+ * $hollow and $absent name them.
  *
  * @param array{vms: ?array, containers: ?array, templates: string} $now the VMs and containers here by name (null: not known), the templates' folder
  * @param array<list<string>>|null $hollow id => the empty folders (<share>/<folder>) of an app that is `part`
+ * @param array<list<string>>|null $absent … and those not there at all
  * @param-out array<list<string>> $hollow
- * @return array<string, string> id => here | missing | asleep | part
+ * @param-out array<list<string>> $absent
+ * @return array<string, string> id => here | missing | asleep | part | empty
  */
-function rsoHere(array $view, array $ctx, array $now, ?array &$hollow = null): array
+function rsoHere(array $view, array $ctx, array $now, ?array &$hollow = null, ?array &$absent = null): array
 {
-    $hollow = [];
+    $hollow = $absent = [];
+    $held = rsoHeld($view);
     $apps = array_column((array) ($view['apps'] ?? []), null, 'name');
     $out = [];
     foreach (rsoIds($view) as $id) {
@@ -265,24 +294,28 @@ function rsoHere(array $view, array $ctx, array $now, ?array &$hollow = null): a
             $a = $apps[$name];
             $made = array_filter((array) ($a['templates'] ?? []), fn ($t) => preg_match('/^[^\/]+$/D', (string) $t) && is_file("{$now['templates']}/$t"))
                 || array_intersect((array) ($a['containers'] ?? []), array_map('strval', array_keys($now['containers'] ?? [])));
-            $all = [];
-            $none = [];
+            $all = $none = $gone = [];
             foreach ((array) ($a['folders'] ?? []) as $f) {
                 $rel = substr((string) $f['path'], strlen('/mnt/user/'));
-                $all[] = $is = rsoPath($rel, $ctx, $empty);
-                if ($is === 'missing' && $empty) {
+                $is = rsoPath($rel, $ctx, $empty);
+                if ($is !== 'missing') {
+                    $all[] = $is;
+                } elseif ($empty) {
                     $none[] = $rel;
-                    array_pop($all);
+                } else {
+                    $gone[] = $rel;
                 }
             }
-            if ($none && !in_array('here', $all, true)) {
+            if (($none || $gone) && !in_array('here', $all, true)) {
                 $all[] = in_array('asleep', $all, true) ? 'asleep' : 'missing';           // nothing in any of its folders
             }
             $all[] = $made ? 'here' : ($now['containers'] === null ? 'asleep' : 'missing');
-            $out[$id] = in_array('missing', $all, true) ? 'missing' : (in_array('asleep', $all, true) ? 'asleep' : ($none ? 'part' : 'here'));
-            $hollow += $out[$id] === 'part' ? [$id => $none] : [];
+            $out[$id] = in_array('missing', $all, true) ? 'missing' : (in_array('asleep', $all, true) ? 'asleep' : ($none || $gone ? 'part' : 'here'));
+            $hollow += $out[$id] === 'part' && $none ? [$id => $none] : [];
+            $absent += $out[$id] === 'part' && $gone ? [$id => $gone] : [];
         } else {
-            $out[$id] = rsoPath($name, $ctx);
+            $is = rsoPath($name, $ctx, $empty);
+            $out[$id] = $is === 'missing' && $empty && !in_array($id, $held, true) ? 'empty' : $is;
         }
     }
     return $out;
@@ -306,13 +339,13 @@ function rsoState(bool $settings, array $ctx, callable $vms, ?array $h = null): 
             continue;
         }
         $now ??= $h ?? ['vms' => $vms(), 'containers' => houseContainersKnown(), 'templates' => RS_TEMPLATES];
-        $here = rsoHere($l['view'], $ctx, $now, $hollow);
+        $here = rsoHere($l['view'], $ctx, $now, $hollow, $absent);
         $back = array_values(array_unique([...$l['back'], ...array_map('strval', array_keys($here, 'here', true))]));
         if (count($back) !== count($l['back'])) {
             $lists[$i]['back'] = $back;
             $dirty = true;
         }
-        $out[] = ['id' => $l['id'], 'host' => $l['host'], 'when' => $l['run_time'], 'done' => $l['done'], 'back' => $back, 'here' => $here, 'hollow' => $hollow, 'view' => $l['view']];
+        $out[] = ['id' => $l['id'], 'host' => $l['host'], 'when' => $l['run_time'], 'done' => $l['done'], 'back' => $back, 'here' => $here, 'hollow' => $hollow, 'absent' => $absent, 'view' => $l['view']];
     }
     if (!empty($dirty) && !$broken) {
         try {

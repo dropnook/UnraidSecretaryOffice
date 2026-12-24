@@ -2155,7 +2155,7 @@
     "share:appdata": "here",
     "share:domains": "here",
     "share:Familienfilme": "here",
-    "share:Familienserien": "missing",
+    "share:Familienserien": "empty",
     "share:nextcloud": "missing",
     "share:photos": "asleep",
     "share:speedtest": "missing",

@@ -60,5 +60,5 @@ testRestoreGapsPage (tests/restoregaps.js) holds the same rules without a browse
   to no app of the last package.
 
     node tools/scenarios/page.mjs --states tests/ui/states/restore-gaps/old-server restore/move --lang en,de --clean \
-      --want restore.old.title --want restore.old.text --want restore.notice.old_left --want restore.noapp.title
+      --want restore.old.title_same --want restore.old.text --want restore.old.seen_text --want restore.notice.old_left_same --want restore.noapp.title
     bash tools/ui-clicks.sh --states tests/ui/states/restore-gaps/old-server --only restore
