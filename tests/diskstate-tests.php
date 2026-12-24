@@ -210,7 +210,7 @@ function testNothingReadsDevinfo(): void
         '~isset\(\$paths\[\'sys_btrfs\'\]\)~', '~string \$sys(?:Btrfs)?\s*=\s*BTRFS_SYS\b~', '~\'src\'\s*=>\s*\'fs/btrfs/\w+\.c\'~'];
     $reads = function (string $code) use ($hands): array {
         preg_match_all('~devinfo|fs/btrfs|sys_btrfs|sysBtrfs|BTRFS_SYS|/sys/fs(?!/(?:cgroup|xfs)\b)|\b(?:grep\s+-\w*[rR]\w*|find|du|cp\s+-\w*[arR]\w*|tar)\b[^\n;|&]*\s/sys/?(?=\s|$)~', (string) preg_replace($hands, '', $code), $m);
-        return array_values(array_unique($m[0]));
+        return array_values(array_unique([...(str_contains($code, 'devinfo') ? ['devinfo'] : []), ...$m[0]]));      // the word itself never, not even in a call handed to the reader
     };
     // a tool that reads there by itself: `btrfs filesystem usage`, `device usage` (devinfo/<n>/fsid: btrfs-progs device_is_seed()), `scrub` (scrub_speed_max)
     $tools = '~\'(?:filesystem|device)\',\s*\'usage\'|\'scrub\',\s*\'(?:start|resume|status|limit)\'|\bbtrfs\s+(?:(?:fi\w*|dev\w*)\s+us\w*|scrub)\b~';
@@ -242,7 +242,7 @@ function testNothingReadsDevinfo(): void
               'e.sh' => ['find /sys/fs/btrfs -name missing', true], 'f.sh' => ['for f in /sys/fs/btrfs/$1/*/*; do cat "$f"; done', true], 'g.sh' => ['grep -rs 1 /sys', true],
               'h.php' => ["<?php new RecursiveDirectoryIterator('/sys/fs/' . 'btrfs');", true], 'i.php' => ["<?php file_get_contents(\$paths['sys_btrfs'] . '/x/dev' . 'info/1/missing');", true],
               'j.php' => ['<?php foreach (glob("$sysBtrfs/*/*/*") as $f) { readfile($f); }', true], 'k.php' => ['<?php $x = scandir(BTRFS_SYS);', true],
-              'l.go' => ["// /sys/fs/btrfs\nfilepath.Walk(\"/sys/fs/btrfs\", nil)", true], 'm.php' => ['<?php $x = btrfsSysList("$u/devices", $sysBtrfs);', false], 'n.sh' => ['cat /sys/fs/cgroup/cpu.max /sys/fs/xfs/sda1/stats/stats', false]] as $f => [$text, $red]) {
+              'l.go' => ["// /sys/fs/btrfs\nfilepath.Walk(\"/sys/fs/btrfs\", nil)", true], 'm.php' => ['<?php $x = btrfsSysList("$u/devices", $sysBtrfs);', false], 'o.php' => ['<?php $x = btrfsSysList("$u/devinfo", $sysBtrfs);', true], 'n.sh' => ['cat /sys/fs/cgroup/cpu.max /sys/fs/xfs/sda1/stats/stats', false]] as $f => [$text, $red]) {
         file_put_contents("$tmp/$f", $text);
         same('devinfo: the test sees ' . json_encode($text, JSON_UNESCAPED_SLASHES), $red, $reads($code("$tmp/$f")) !== []);
     }
