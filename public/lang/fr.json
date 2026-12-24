@@ -554,7 +554,7 @@
   "errors.target_adopt_mapping": "Le conteneur Kopia ne voit pas encore les disques USB. ⟦Docker⟧ → ⟦Edit⟧ → «⟦Add another Path, Port, Variable, Label or Device⟧»: ⟦Container Path⟧ {target}, ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» → ⟦Apply⟧. Puis réessaie.",
   "errors.target_adopt_no_marker": "Ce disque ne porte pas (ou plus) la marque d'un secrétariat, ou pas celle qui avait été regardée — rien n'a été repris.",
   "errors.target_adopt_no_repo": "Il n'y a pas de dépôt Kopia sur ce disque — rien à reprendre.",
-  "errors.target_adopt_not_visible": "Le disque USB est monté sur le serveur, mais le conteneur Kopia ne le voit pas sous {target} — rien n'a été repris. Vérifie le chemin {target} du conteneur : ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» ; après un changement le conteneur redémarre, puis réessaie.",
+  "errors.target_adopt_not_visible": "Le disque USB est monté sur le serveur, mais le conteneur Kopia ne le voit pas sous {target} — rien n'a été repris. Redémarre le conteneur sur la page Docker d'Unraid et réessaie (nécessaire par exemple après l'installation d'Unassigned Devices). Si cela ne suffit pas, vérifie le chemin {target} du conteneur : ⟦Host Path⟧ {host}, ⟦Access Mode⟧ «⟦Read/Write - Slave⟧» ; après un changement le conteneur redémarre, puis réessaie.",
   "errors.target_adopt_too_many": "Ce serveur a déjà {n} destinations — retires-en une d'abord.",
   "errors.target_adopt_write": "La destination n'a pas pu être inscrite ({path}) — rien n'a été repris ; la marque du disque est inchangée.",
   "errors.target_adopt_wrong_repo": "Kopia a ouvert un autre dépôt que celui que nomme ce disque — déconnecté à nouveau, rien n'a été repris.",

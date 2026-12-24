@@ -1779,6 +1779,65 @@ function backupTargetStates(string $id, array $t, array $ctx = []): ?array
         && ($j['folder'] ?? null) === ($t['folder'] ?? '') ? $j : null;
 }
 
+/**
+ * 2.0.4: how long the states on a disk of plain files stayed, for the moment it is taken up again - its section left targets.ini
+ * with the target, and with it 30 days would have become the 7 of the default: the next run deletes before it copies. As it was
+ * when the target was removed (removed.json, backupTargetKeepNote()), else as the engine's last run there had it (states.json) -
+ * of this very disk and folder only. Null: not known, or nobody confirmed it so far (backupTargetKeepAsked()).
+ *
+ * @return ?array{keep: string, keep_vms: string}
+ */
+function backupTargetKeepWas(string $id, string $uuid, string $folder, array $ctx = []): ?array
+{
+    if (backupTargetKeepAsked($id, $uuid, $ctx)) {
+        return null;
+    }
+    foreach (['removed.json', 'states.json'] as $file) {
+        $j = backupTargetNote($id, $file, $ctx);
+        if ($j !== null && ($j['id'] ?? null) === $id && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], $uuid) === 0 && ($j['folder'] ?? null) === $folder
+            && is_string($j['keep'] ?? null) && preg_match(TARGET_KEEP_RE, $j['keep']) && is_int($j['keep_vms'] ?? null) && preg_match(TARGET_KEEP_VMS_RE, (string) $j['keep_vms'])) {
+            return ['keep' => $j['keep'], 'keep_vms' => (string) $j['keep_vms']];
+        }
+    }
+    return null;
+}
+
+/** A target of plain files is about to leave targets.ini: its retention beside its states, for backupTargetKeepWas() */
+function backupTargetKeepNote(string $id, array $t, array $ctx = []): void
+{
+    $dir = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id";
+    if (($t['mode'] ?? '') !== 'files' || !is_dir($dir) || is_link($dir) || backupTargetKeepAsked($id, (string) ($t['fs_uuid'] ?? ''), $ctx)) {
+        return;                                             // no run wrote there yet: nothing on it that a retention could take
+    }
+    writeAtomic("$dir/removed.json", jsonEncode(['v' => 1, 'id' => $id, 'fs_uuid' => (string) ($t['fs_uuid'] ?? ''), 'folder' => (string) ($t['folder'] ?? ''),
+        'keep' => preg_match(TARGET_KEEP_RE, (string) ($t['keep'] ?? '')) ? $t['keep'] : TARGET_KEEP,
+        'keep_vms' => preg_match(TARGET_KEEP_VMS_RE, (string) ($t['keep_vms'] ?? '')) ? (int) $t['keep_vms'] : TARGET_KEEP_VMS, 'time' => time()]) . "\n", 0600, 0, 0);
+}
+
+/**
+ * Taken over with states on it whose retention nobody here knows: until the user says one (backupTargetKeep()), no run deletes a
+ * state there (state/target-<id>/keep-ask.json, engine 2.99.12 files_keep_asked()). $on null: is it so? true/false: set, taken off
+ */
+function backupTargetKeepAsked(string $id, string $uuid, array $ctx = [], ?bool $on = null): bool
+{
+    $dir = ($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . "/target-$id";
+    if ($on === true) {
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
+            throw new RuntimeException("$dir could not be made");
+        }
+        writeAtomic("$dir/keep-ask.json", jsonEncode(['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'time' => time()]) . "\n", 0600, 0, 0);
+        return true;
+    }
+    if ($on === false) {
+        foreach (['keep-ask.json', 'removed.json'] as $file) {
+            is_file("$dir/$file") && !is_link("$dir/$file") && @unlink("$dir/$file");
+        }
+        return false;
+    }
+    $j = backupTargetNote($id, 'keep-ask.json', $ctx);
+    return $j !== null && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], $uuid) === 0;
+}
+
 /** What the user confirmed on this target: unit => the state's number up to which every loss is right (confirm.json) */
 function backupTargetConfirmed(string $id, array $ctx = []): array
 {

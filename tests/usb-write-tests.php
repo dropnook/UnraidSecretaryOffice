@@ -1153,7 +1153,8 @@ function testUsbWriteFull(): void
         $w->same("usb write: ... no record ($says)", $s);
     }
     // the room is short before the step: nothing is begun - and with fewer states the same run frees it and goes on
-    $short = ['UB_FILES_ROOM' => 115000000, 'UB_TGT_MIN_FREE_PCT' => 1];
+    // (engine 2.99.12: short is hardly more than the line a copy stops at, no longer twice that - testUsbWriteLow)
+    $short = ['UB_FILES_ROOM' => 185000000, 'UB_TGT_MIN_FREE_PCT' => 1];
     $w->src('head -c 30000000 /dev/urandom >big');
     $r = $w->night('', $short, 'Fotos|maple|single');
     same('usb write: no room before the step - nothing copied, nothing deleted', ['failed', 'full', count($s)], [$r['result'], $r['why'], count($w->sums())], $w->log);
@@ -1192,6 +1193,60 @@ function testUsbWriteFull(): void
     $v = array_values(array_filter(array_keys($s), fn ($d) => str_contains($d, '/Voll/')));
     $w->same('usb write: ... the others', $s, [...array_slice($f, 0, -3), ...array_slice($v, 0, -3)]);
     $w->close('usb write: full');
+}
+
+/** 2.99.12 (review S2): a disk taken over whose retention nobody has said yet - no state of it is deleted, whatever the numbers; said, then as always */
+function testUsbWriteKeepAsked(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the retention not said yet - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('keepask', 400, ['keep' => '9 0 0']);
+    foreach ([1, 2, 3] as $i) {
+        $w->src("echo $i >a");
+        $w->night();
+    }
+    $s = $w->sums();
+    $ask = "{$w->t}/data/state/target-" . UsbWrite::ID . '/keep-ask.json';
+    $put = fn (string $uuid) => file_put_contents($ask, json_encode(['v' => 1, 'id' => UsbWrite::ID, 'fs_uuid' => $uuid, 'time' => 1]));
+    $w->target(['keep' => '1 0 0']);
+    $put('AAAA-0001');
+    $w->src('echo 4 >a');
+    $r = $w->night();
+    same('usb write: taken over, nobody has said how long its states stay - a new state, none deleted, said in the log', ['ok', 4, true], [$r['result'], count($w->unit('Shares/Fotos')['states']), str_contains($r['out'], 'its retention is not confirmed yet')], $w->log);
+    $w->same('usb write: ... the retention not said yet', $s);
+    file_put_contents($ask, 'half a fi');
+    $r = $w->night();
+    same('usb write: ... a question that can\'t be read is one', ['ok', 5], [$r['result'], count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $put('bbbb-0009');                       // another disk's: not this one's
+    $r = $w->night();
+    same('usb write: ... said, or another disk\'s question: the retention deletes as always', ['ok', true, false], [$r['result'], count($w->unit('Shares/Fotos')['states']) <= 2, str_contains($r['out'], 'not confirmed yet')], $w->log);
+    $w->close('usb write: the retention not said yet');
+}
+
+/** 2.99.12: while a state is cloned the room is looked at as well - a tree of long names and links takes more than was reckoned */
+function testUsbWriteCloneRoom(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the room while cloning - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('cloneroom', 400, ['keep' => '9 0 0']);
+    $w->src('head -c 1000000 /dev/urandom >a; echo 1 >n');
+    $w->night();
+    $s = $w->sums();
+    $w->src('echo 2 >n');
+    // a clone that takes 20 MB a second more than anybody reckoned; about 310 MB are free on such a disk, 200 always stay
+    $grow = 'cp() { if [[ "$*" == *--reflink=always*" -T "* ]]; then command cp "$@" || return 1; local i; for i in {1..12}; do head -c 20000000 /dev/urandom >"${@: -1}/fill$i" || return 1; sleep 1; done; echo end >"$T/clone-end"; else command cp "$@"; fi; }';
+    $r = $w->night($grow, ['UB_FILES_ROOM' => 200000000, 'UB_TGT_MIN_FREE_PCT' => 1]);
+    same('usb write: a clone that takes more than was reckoned - ended while the room that always stays free is still there, not at its end; no new state, the unfinished one gone',
+        ['failed', 'yes', ['target_files_tight'], false, 1, []], [$r['result'], $r['why'], $r['codes'], is_file("{$w->t}/clone-end"), count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
+    $w->same('usb write: ... the room while cloning', $s);
+    @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/noroom.json');
+    $r = $w->night();
+    same('usb write: ... the next night as always', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    $w->close('usb write: the room while cloning');
 }
 
 /** .uso-reserve: deleted by the user, something else of that name; counted in the room whether it is there or not; said in the disk's own text */
@@ -1638,7 +1693,7 @@ function testUsbWriteHoles(): void
     $w->close('usb write: locked datasets');
 }
 
-/** Below 5 % (here 50 %) the disk is low: said once, the copies go on. Full, nothing new begun, only below twice the room a copy stops at (F8) */
+/** Below 5 % (here 50 %) the disk is low: said once, the copies go on. Below twice the room a copy stops at only what is known to fit is begun, hardly above it nothing (F8, 2.0.4) */
 function testUsbWriteLow(): void
 {
     if (($no = usbWriteNeeds()) !== '') {
@@ -1664,7 +1719,7 @@ function testUsbWriteLow(): void
     $r = $night();
     $id = json_decode($w->disk('cat ' . TARGET_MARKER), true)['disk_id'] ?? '-';
     same('usb write: the disk is low: its state is made, the result is ok, one warning says so', ['ok', 'yes', ['target_files_low'], true], $four($r), $said . $w->log);
-    check('usb write: ... with what is free, its size, and where it ends', (bool) preg_match('/item target_files_low .*free=\d{8,9} size=\d{9} full=20000000 /', $r[4]) && str_contains($r[4], 'The copies go on') && array_keys((array) $low()) === [$id], $r[4] . json_encode($low()));
+    check('usb write: ... with what is free, its size, and where it ends', (bool) preg_match('/item target_files_low .*free=\d{8,9} size=\d{9} full=10625000 /', $r[4]) && str_contains($r[4], 'The copies go on') && array_keys((array) $low()) === [$id], $r[4] . json_encode($low()));
     same('usb write: ... the next nights: not said again, the copies go on', [['ok', 'yes', [], true], ['ok', 'yes', [], true]], [$four($night()), $four($night())], $w->log);
     $said = $free(30);
     same('usb write: ... 30 MB free, a copy stops at 10: still copied', ['ok', 'yes', [], true], $four($night()), $said . $w->log);
@@ -1692,9 +1747,28 @@ function testUsbWriteLow(): void
         [$r['result'], $r['why'], $r['codes'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos'), $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein')], $w->log);
     $w->settings("[share \"Fotos\"]\nmode = kopia\n");
     $s = $w->sums();
+    // 2.0.4 (M12): up to engine 2.99.11 the disk counted as full below twice the line a copy stops at - nothing at all was copied any more
     $said = $free(15);
     $r = $night();
-    same('usb write: below twice the line a copy stops at: full, nothing new is begun', ['failed', 'full', ['target_full'], count($s)], [$r[0], $r[1], $r[2], count($w->sums())], $said . $w->log);
+    same('usb write: below twice the line a copy stops at (15 of 10 MB): a small change still goes', ['ok', 'yes', [], true, count($s) + 1], [...$four($r), count($w->sums())], $said . $w->log);
+    // … a unit that doesn't fit there is known before anything of it is written, the ones behind it are copied
+    $w->settings("[share \"Fotos\"]\nmode = kopia\n[share \"Klein\"]\nmode = kopia\n");
+    $said = $free(15);
+    $s = $w->sums();
+    $w->src('head -c 9000000 /dev/urandom >big; echo tight >a/night');
+    $w->src('echo 4 >k', 'maple/Klein');
+    $r = $w->night('cp() { echo "cp $*" >>"$T/cps"; command cp "$@"; }', [], $two);
+    same('usb write: … 9 MB that don\'t fit beside a small change: never begun (no clone of its state, nothing left), the small one copied; one warning for the disk names it, no error',
+        [['target_files_tight'], 'yes', 'warnings', true, [], '', false, false],
+        [$r['codes'], $r['why'], $r['result'], (bool) preg_match('/item target_files_tight .*free=1\d{7} missed=Shares\/Fotos room=10000000/', $r['out']) && str_contains($r['out'], 'errors=0 '), $w->unit('Shares/Fotos')['rest'], $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein'),
+         in_array($r['state'], $w->unit('Shares/Fotos')['states'], true), str_contains((string) @file_get_contents("{$w->t}/cps"), 'Shares/Fotos')], $said . $w->log);
+    $w->same('usb write: ... tight', $s);
+    $w->src('rm big');
+    $s = $w->sums();
+    $said = $free(10);
+    $r = $w->night('', [], $two);
+    same('usb write: hardly more than the line a copy stops at: full, nothing new is begun, what got no copy is named', ['failed', 'full', ['target_full'], count($s), 1],
+        [$r['result'], $r['why'], $r['codes'], count($w->sums()), preg_match('/item target_full .*missed=Shares\/Fotos, Shares\/Klein room=10000000/', $r['out'])], $said . $w->log);
     $w->same('usb write: ... full', $s);
     $w->close('usb write: low');
 }

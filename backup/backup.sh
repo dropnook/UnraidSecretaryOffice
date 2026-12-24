@@ -1,6 +1,11 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - backup.sh                       Version 2.99.11 - 2026-12-23
+# unraid-backup - backup.sh                       Version 2.99.12 - 2026-12-24
+#   2.99.12 A USB disk with plain files that is nearly full takes what still fits (lib/files.sh files_full, files_tight_fits): up to
+#        2.99.11 nothing new was begun below twice UB_FILES_ROOM (4 GB) - the small changes of twenty units stayed away for want of
+#        room that was there. target_full names what got no copy in that run (missed) and what always stays free (room).
+#        A package says why it was packed with a warning (manifest.json why: codes), a Compose app without its files is a coded
+#        warning (package_no_compose {name})
 #   2.99.11 Names, numbers and an unencrypted disk's marker are checked when they are read (lib/common.sh num_of, cfg_num; lib/files.sh)
 #   2.99.10 What a partner's copy lacks: a dataset inside a share, an app or a VM stays here (zfs send without -R). Warned of once, in
 #        the run in which it is new (partner_left {partner, list, n}, state/partner-left.json), then only named (partner.left_out, the
@@ -2019,14 +2024,14 @@ run_dumps() {
             else
                 warn_code dump_stopped "Database container '$c' is not running - no dump (the package keeps its last one)" container="$c"
             fi
-            [[ -n "$f" ]] && pkg_mark apps "$f" warnings
+            [[ -n "$f" ]] && pkg_mark apps "$f" warnings dump_not_running
             continue
         fi
         [[ -n "$f" ]] || { warn "Database container '$c' belongs to no package - no dump"; continue; }
         # 2.87: its data isn't there - the database started on an empty folder, its dump would be an empty one
         [[ -n "${PART_PKG[$f]:-}" ]] && { log "  Dump of '$c': not made, its data is missing - the last one stays"; continue; }
         DUMP_KEY="apps/$f"; DUMP_DIR="$PKG_STAGE/$DUMP_KEY/db"
-        mkdir -p "$DUMP_DIR" || { err "Cannot create $DUMP_DIR"; DUMP_STATE[$c]="failed"; pkg_mark apps "$f" errors; continue; }
+        mkdir -p "$DUMP_DIR" || { err "Cannot create $DUMP_DIR"; DUMP_STATE[$c]="failed"; pkg_mark apps "$f" errors dump_failed; continue; }
         # a dump takes as long as the database is big: no docker time limit inside (2.66, UB_DOCKER_LONG)
         case "$t" in
             mariadb)  UB_DOCKER_LONG=1 dump_mariadb "$c" ;;
@@ -2034,7 +2039,7 @@ run_dumps() {
             mongodb)  UB_DOCKER_LONG=1 dump_mongodb "$c" ;;
         esac
         rc=$?
-        if (( rc == 0 )); then DUMP_STATE[$c]="ok"; else DUMP_STATE[$c]="failed"; pkg_mark apps "$f" errors; fi
+        if (( rc == 0 )); then DUMP_STATE[$c]="ok"; else DUMP_STATE[$c]="failed"; pkg_mark apps "$f" errors dump_failed; fi
         rmdir "$DUMP_DIR" 2>/dev/null       # nothing came of it (the last good dump comes along at the swap)
     done < <(cfg_names dump)
     return 0
@@ -2102,7 +2107,7 @@ run_sqlite_copies() {
         if [[ -f "$old" && ! -L "$old" && -z "$(find "$hp" "$hp-wal" -newer "$old" 2>/dev/null)" ]]; then
             SQ_STATE[$key]="unchanged"; log "  SQLite '$c' ${p##*/}: unchanged since the last copy"; continue
         fi
-        [[ "$out" != *"'"* ]] && mkdir -p "${out%/*}" || { SQ_STATE[$key]="failed"; warn "SQLite '$c' ${p##*/}: no place for the copy"; pkg_mark apps "$f" warnings; continue; }
+        [[ "$out" != *"'"* ]] && mkdir -p "${out%/*}" || { SQ_STATE[$key]="failed"; warn "SQLite '$c' ${p##*/}: no place for the copy"; pkg_mark apps "$f" warnings sqlite_failed; continue; }
         log "  SQLite '$c' ${p##*/} ..."
         if timeout "$SQ_TIMEOUT" sqlite3 "file:$(uri_escape "$hp")?mode=ro" ".backup '$out'" >/dev/null 2>>"$LOG_FILE" && [[ -s "$out" ]]; then
             media_sqlite_check "$c" "$(media_kind "${CT_IMAGE[$c]}")" "$out"; r="$SQ_CHECK_OUT"
@@ -2112,14 +2117,14 @@ run_sqlite_copies() {
                 SQ_CHECK[$key]="unchecked"; log "    (Unraid's sqlite3 can't check it - the server's own SQLite extensions: $r)"
             else
                 SQ_STATE[$key]="failed"; rm -f "$out"
-                warn "SQLite copy of '$c' ${p##*/} fails its check ($r) - the package keeps its last copy"; pkg_mark apps "$f" warnings; continue
+                warn "SQLite copy of '$c' ${p##*/} fails its check ($r) - the package keeps its last copy"; pkg_mark apps "$f" warnings sqlite_failed; continue
             fi
             SQ_STATE[$key]="ok"; DUMP_FILE_CT[apps/$f/db/$file]="$c"
             sz="$(stat -c %s "$out" 2>/dev/null)"
             log "    OK: $(human "${sz:-0}")$([[ "${SQ_CHECK[$key]}" == "ok" ]] && echo ', checked')$([[ "${SQ_CHECK[$key]}" == "ok" && "$SQ_CHECK_BY" == "plex" ]] && echo " by Plex's own SQLite")"
         else
             SQ_STATE[$key]="failed"; rm -f "$out" "$out-journal"
-            warn "SQLite copy of '$c' ${p##*/} failed or took longer than ${SQ_TIMEOUT} s - the package keeps its last copy"; pkg_mark apps "$f" warnings
+            warn "SQLite copy of '$c' ${p##*/} failed or took longer than ${SQ_TIMEOUT} s - the package keeps its last copy"; pkg_mark apps "$f" warnings sqlite_failed
         fi
     done
     return 0
@@ -2233,9 +2238,11 @@ declare -A PKG_FILE_RUN=()                   # "<package>/<path>" -> the run a k
 PKG_WRITTEN_BYTES=0                          # what this run wrote into the packages (kept files not counted)
 PKG_OLD_RUNS=0; PKG_OLD_ACTION=""            # run folders of engines before 2.18: how many, removed | would_remove | kept
 
-pkg_mark() { # pkg_mark <sub> <folder> <ok|warnings|errors>  - only ever gets worse
+declare -A PKG_WHY=()                        # 2.99.12: per package why it isn't «ok», codes (its manifest's `why`, the office's pk.why.<code>)
+pkg_mark() { # pkg_mark <sub> <folder> <ok|warnings|errors> [<why>]  - only ever gets worse
     local k="$1/$2" now
     [[ "$1" == "." ]] && k="$2"
+    [[ -z "${4:-}" || " ${PKG_WHY[$k]:-} " == *" $4 "* ]] || PKG_WHY[$k]+="${PKG_WHY[$k]:+ }$4"
     now="${PKG_RESULT[$k]:-ok}"
     case "$3" in
         errors)   PKG_RESULT[$k]="errors" ;;
@@ -2470,7 +2477,7 @@ pkg_app_static() {
     mkdir -p "$A"
     mapfile -t cts < <(sed '/^$/d' <<<"${PKG_APP_MEMBERS[$f]}")
     if ! docker inspect "${cts[@]}" >"$A/.inspect.json" 2>>"$LOG_FILE"; then
-        warn "App '${PKG_APP_NAME[$f]}': docker inspect failed"; pkg_mark apps "$f" warnings
+        warn "App '${PKG_APP_NAME[$f]}': docker inspect failed"; pkg_mark apps "$f" warnings inspect_failed
         jq -e 'type == "array"' "$A/.inspect.json" >/dev/null 2>&1 || echo '[]' >"$A/.inspect.json"
     fi
     mapfile -t ids < <(jq -r '.[].Image' "$A/.inspect.json" 2>/dev/null | sort -u)
@@ -2478,7 +2485,7 @@ pkg_app_static() {
         | jq -c '[.[] | {id: .Id, tags: (.RepoTags // []), digests: (.RepoDigests // [])}]' >"$A/.images.json" 2>/dev/null
     jq -e 'type == "array"' "$A/.images.json" >/dev/null 2>&1 || echo '[]' >"$A/.images.json"
     for c in "${cts[@]}"; do
-        [[ -n "${PKG_TPL[$c]:-}" ]] && { cp -a "${PKG_TPL[$c]}" "$A/" 2>>"$LOG_FILE" || { warn "App '${PKG_APP_NAME[$f]}': template ${PKG_TPL[$c]} not copied"; pkg_mark apps "$f" warnings; }; }
+        [[ -n "${PKG_TPL[$c]:-}" ]] && { cp -a "${PKG_TPL[$c]}" "$A/" 2>>"$LOG_FILE" || { warn "App '${PKG_APP_NAME[$f]}': template ${PKG_TPL[$c]} not copied"; pkg_mark apps "$f" warnings template_failed; }; }
     done
     if [[ "${PKG_APP_TYPE[$f]}" == "compose" ]]; then
         p="${PKG_APP_NAME[$f]}"; wd="${PKG_PROJ_WD[$p]:-}"
@@ -2496,8 +2503,8 @@ pkg_app_static() {
         done
         pkg_build_files "$f" "$p" "$wd" "$cm" "$A"
         if [[ ! -d "$A/compose" && ! -d "$A/compose-files" ]]; then
-            warn "App '$p': no compose files found (neither in the Compose Manager nor where docker compose read them)"
-            pkg_mark apps "$f" warnings
+            warn_code package_no_compose "App '$p': no compose files found (neither in the Compose Manager nor where docker compose read them)" name="$p"
+            pkg_mark apps "$f" warnings no_compose
         fi
     fi
     # the apps' own backups (since 2.19): named in the manifest, for the restore help
@@ -2540,7 +2547,7 @@ pkg_vm() {
     nv="$(sed -n 's:.*<nvram[^>]*>\([^<]*\)</nvram>.*:\1:p' "$V/$f.xml" | head -1)"
     if [[ -n "$nv" ]]; then
         if [[ -f "$nv" ]]; then mkdir -p "$V/nvram" && cp -a "$nv" "$V/nvram/" 2>>"$LOG_FILE"
-        else warn "VM '$n': its NVRAM $nv is missing"; pkg_mark vms "$f" warnings; fi
+        else warn "VM '$n': its NVRAM $nv is missing"; pkg_mark vms "$f" warnings nvram_missing; fi
         if [[ -n "$uuid" ]]; then
             for x in "$Q/nvram/$uuid"S*; do [[ -f "$x" ]] && { mkdir -p "$V/nvram"; cp -a "$x" "$V/nvram/" 2>>"$LOG_FILE"; }; done
         fi
@@ -3176,11 +3183,11 @@ pkg_commit_apps() {
             --arg cm "${PKG_APP_CM[$f]:-}" --arg wd "${PKG_PROJ_WD[${PKG_APP_NAME[$f]}]:-}" --arg cfgs "${PKG_PROJ_CFG[${PKG_APP_NAME[$f]}]:-}" \
             --slurpfile ins "$new/.inspect.json" --slurpfile img "$new/.images.json" \
             --argjson files "$files" --argjson dumps "${dumps:-[]}" --argjson nc "${nc:-[]}" --argjson tpls "$tpls" \
-            --argjson sq "${sq:-[]}" --argjson own "$own" \
+            --argjson sq "${sq:-[]}" --argjson own "$own" --arg why "${PKG_WHY[apps/$f]:-}" \
             --argjson dirs "$(app_own_dirs "$f" | sed -E 's#^/mnt/[^/]+/##' | jq -R 'select(length > 0)' | jq -sc . 2>/dev/null || echo '[]')" '
             ($img[0] // []) as $images |
             {interface: 1, engine: $engine, kind: "app", type: $type, name: $name, folder: $folder, run: $run, time: $time,
-             host: $host, result: $result,
+             host: $host, result: $result, why: ($why | split(" ") | map(select(length > 0))),
              compose: (if $type == "compose" then {project: $name, manager_dir: (if $cm == "" then null else ($cm | split("/") | last) end),
                        manager_path: (if $cm == "" then null else $cm end), working_dir: $wd,
                        config_files: ($cfgs | split(",") | map(select(length > 0)))} else null end),
@@ -3227,9 +3234,9 @@ pkg_commit_rest() {
         meta="${PKG_VM_META[$f]:-}"; [[ -n "$meta" ]] || meta='{}'
         jq -n --arg engine "$UB_VERSION" --arg name "${PKG_VM_NAME[$f]}" --arg folder "$f" --arg run "$TS" --argjson time "$STARTED_AT" \
             --arg host "$(hostname -s 2>/dev/null)" --arg result "${PKG_RESULT[vms/$f]:-ok}" --argjson meta "$meta" \
-            --argjson files "$files" --arg xml "$f.xml" \
+            --argjson files "$files" --arg xml "$f.xml" --arg why "${PKG_WHY[vms/$f]:-}" \
             '{interface: 1, engine: $engine, kind: "vm", name: $name, folder: $folder, run: $run, time: $time, host: $host,
-              result: $result, xml: $xml} + $meta + {files: $files}' >"$new/manifest.json" 2>>"$LOG_FILE" \
+              result: $result, why: ($why | split(" ") | map(select(length > 0))), xml: $xml} + $meta + {files: $files}' >"$new/manifest.json" 2>>"$LOG_FILE" \
             || { warn "VM '${PKG_VM_NAME[$f]}': manifest.json not written"; pkg_mark vms "$f" warnings; }
         pkg_inside_vm "$f" "$new"               # 2.43: its package also inside its own dataset (the VM is shut down or held here)
         pkg_swap vms "$f" && pkg_count "vms/$f" "$old" 0

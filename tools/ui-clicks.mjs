@@ -2205,6 +2205,13 @@ async function usbWizard(browser) {
       res.tested++;
       if (own.length !== 1 || !/Backup Plus/.test(own[0])) fail(`${at}: the office's disks to pick (${JSON.stringify(own)})`);
       await page.click(lastBtn);
+      // … asked what is to happen first (2.0.4): taking it over with its backups chosen, erasing it behind that
+      await waitDlg(/What should happen to it/);
+      const ask = await page.evaluate(() => [...document.querySelectorAll('#sso-dialog input[name=bk-tw-uso]')].map((r) => [r.checked, r.closest('label').innerText.split('\n')[0]]));
+      res.tested++;
+      if (JSON.stringify(ask) !== JSON.stringify([[true, 'Take it over with all that is on it'], [false, 'Erase it and set it up anew']])) fail(`${at}: the office's own disk - taking it over isn't first and chosen (${JSON.stringify(ask)})`);
+      await page.click('#sso-dialog input[name=bk-tw-uso] >> nth=1');
+      await page.click(lastBtn);
       await waitDlg(/What will be formatted/);
       const du = await dlg();
       res.tested++;

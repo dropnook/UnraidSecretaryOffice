@@ -1,6 +1,11 @@
 #!/bin/bash
 ###############################################################################
-# unraid-backup - setup.sh                        Version 2.99.11 - 2026-12-23
+# unraid-backup - setup.sh                        Version 2.99.12 - 2026-12-24
+#   2.99.12 --apply writes decisions, no proposals: a share or VM that is new and named by no decision stays new - no section is
+#        written, said once (hints share_open, vm_open). Up to 2.99.11 it was taken in as setup.sh would propose it, a share offsite
+#        too: one made after the plan, and one the user had left out in the office's dialog. A share that goes offsite for the first
+#        time: the folders of such a new app or VM are not recorded with the others (share_open_dirs). A Nextcloud set up before
+#        whose occ doesn't answer (paused, just starting) keeps its settings. The live test's error names the restart
 #   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
@@ -1066,7 +1071,7 @@ share_details() { # editing one share in detail
         say "  Location:    $(inv_locnames "$s")  ($(share_method "$s"), ${INV_LAYOUT[$s]:-})"
         say "  Mode:        $(pget "share|$s|mode")"
         say "  Method:      $(pget "share|$s|method" auto)"
-        say "  ZFS retention:      $(pget "share|$s|retention" "$(pget "zfs|retention")")  (daily weekly monthly)"
+        say "  ZFS retention:      $(pget "share|$s|retention" "$(pget "zfs|retention")")  (newest weekly monthly)"
         say "  Kopia retention:    $(pget "share|$s|kopia_retention" "like all shares")  (latest hourly daily weekly monthly annual)"
         say "  Kopia ignores:"; plist "share|$s|kopia_ignore" | sed 's/^/                 /' | while IFS= read -r x; do say "$x"; done
         if [[ -n "${INV_CHILDREN[$s]:-}" ]]; then
@@ -1186,6 +1191,8 @@ kopia_copies() {
     return 1
 }
 
+declare -A SH_OPEN=() VM_OPEN=()      # 2.99.12: new and not among --apply's decisions: no section is written, it stays new
+
 step_shares() {
     hdr "Shares"
     explain <<'TXT'
@@ -1257,6 +1264,12 @@ TXT
             if is_yes "$KOPIA_ENABLED" && [[ "$(old "kopia|enabled" yes)" == "no" && "$(pget "share|$s|mode")" == "snapshot" ]]; then
                 pset "share|$s|mode" kopia; why "$s" kopia_on "" "Kopia newly switched on"
             fi
+        elif [[ "$MODE" == "apply" ]] && inv_has_share "$s" && [[ "$s" != "$(pget "general|dumps_share")" ]]; then
+            # 2.99.12: --apply writes decisions, no proposals: a share none came along for (left open in the office's dialog, or
+            # made after the plan) stays new, like a container does - until now it was taken in as proposed, offsite too
+            SH_OPEN[$s]=1; why "$s" open "" "new - nothing decided yet"
+            pset "share|$s|mode" off
+            hint_as share_open "Share '$s' is new and nothing was decided about it - it stays out of the backup until you do" share "$s"
         else
             share_propose "$s"
             pset "share|$s|mode" "$PROP_MODE"
@@ -1403,8 +1416,32 @@ TXT
 # VM was set up before and is only local: then it stays local with it, nothing waits (KEPT_RULES). In a data share every
 # folder goes with the share: nothing is recorded, a record from up to 2.36 stays as it is (never a change of its
 # own). Never wakes a disk: a share whose part sleeps keeps its record, or gets its first one later.
+# share_open_dirs <share>  -> (2.99.12) the top-level folders of the share that belong only to a new app or VM no decision of this --apply
+# names, one per line: the first record takes in every folder that is there, and theirs went offsite with the share, unasked
+share_open_dirs() {
+    local s="$1" f c n t src r
+    local -a known=()
+    local -A open=() decided=()
+    [[ "$MODE" == "apply" ]] || return 0
+    mapfile -t known < <(old_list "docker|known")
+    while IFS='|' read -r f c; do
+        [[ -n "$f" ]] || continue
+        if [[ -z "${OLD[docker|known]+x}" || "$c" == "$KOPIA_CONTAINER" ]] || in_list "$c" "${known[@]}"; then decided[$f]=1; else open[$f]=1; fi
+    done < <(appdata_suggestions "$s")
+    for n in "${VM_NAMES[@]}"; do
+        while IFS='|' read -r t src _; do
+            [[ -n "$t" && -n "$src" ]] && r="$(path_share "$src")" || continue
+            [[ "${r%%|*}" == "$s" && "${r#*|}" == */* ]] || continue
+            f="${r#*|}"; f="${f%%/*}"
+            if old_has "vm|$n"; then decided[$f]=1; else open[$f]=1; fi
+        done <<<"${VM_DISKS[$n]:-}"
+    done
+    for f in "${!open[@]}"; do [[ -n "${decided[$f]:-}" ]] || printf '%s\n' "$f"; done | LC_ALL=C sort
+}
 share_known_all() {
     local s n x k l b
+    local -a left=()
+    local -A first=()
     new_local_state_load
     for s in "${SH[@]}"; do
         k="share|$s|kopia_known"
@@ -1415,6 +1452,7 @@ share_known_all() {
         # a data share: what settings.ini has stays as it is (taken over above; read, never acted on)
         share_app "$s" || continue
         share_top_live "$s"
+        left=(); [[ -n "${P[$k]+x}" ]] || mapfile -t left < <(share_open_dirs "$s")
         if [[ -n "${P[$k]+x}" ]] && grep -Fxq '*' <<<"$(plist "$k")"; then
             :       # a collection: every folder goes, new ones too (by hand: list folders instead)
         elif [[ -n "${P[$k]+x}" ]]; then
@@ -1425,15 +1463,19 @@ share_known_all() {
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
             unset 'P[$k]'
+            share_open_rules "$s" "${left[@]}"
             hint_as share_asleep "Share '$s': a disk of it sleeps - which of its folders go to Kopia is recorded at a setup when it is awake (until then every folder goes there, new ones too)" share "$s"
         elif (( ${#SK_DIRS[@]} > UB_KNOWN_MAX )); then
             # very many folders at its top: a collection (films, photos) - a new folder there is the collection growing
             P[$k]="*"
+            share_open_rules "$s" "${left[@]}"
             hint_as share_collection "Share '$s': ${#SK_DIRS[@]} folders at its top - a collection: every folder goes to Kopia, new ones too (kopia_known = *; list folders instead to have new ones wait)" \
                 share "$s" n "${#SK_DIRS[@]}"
         else
-            # the first record: what is there and not left out goes to Kopia (as it did so far)
-            P[$k]="$(for n in "${SK_DIRS[@]}"; do share_rules_hide "$s" "$n" || printf '/%s/\n' "$n"; done)"
+            # the first record: what is there and not left out goes to Kopia (as it did so far) - but not what belongs to a new app
+            # or VM alone that nothing was decided about: it waits, said below (new_folder_local)
+            P[$k]="$(for n in "${SK_DIRS[@]}"; do share_rules_hide "$s" "$n" || in_list "$n" "${left[@]}" || printf '/%s/\n' "$n"; done)"
+            first[$s]="$(printf '%s\n' "${left[@]}")"
             local nk; nk="$(plist "$k" | wc -l)"; nk="${nk//[!0-9]/}"
             hint_as share_recorded "Share '$s': $nk folder(s) recorded that go to Kopia - folders that appear later and belong to no app or VM, or to a new one, stay local until you decide" \
                 share "$s" n "$nk"
@@ -1441,6 +1483,14 @@ share_known_all() {
     done
     _apply_P
     new_local_scan_live
+    # a folder left out of the first record waits by itself - but not one whose new app also uses a folder that goes (top_owner_offsite
+    # counts the app as offsite then, and its own folder went along): a rule for that one
+    for s in "${!first[@]}"; do
+        mapfile -t left < <(while IFS= read -r n; do
+            [[ -n "$n" ]] && ! printf '%s\n' "${NEW_LIST[@]}" | grep -q -F -- "$s"$'\x1f'"$n"$'\x1f' && printf '%s\n' "$n"; done <<<"${first[$s]}")
+        share_open_rules "$s" "${left[@]}"
+    done
+    (( ${#first[@]} == 0 )) || { _apply_P; new_local_scan_live; }
     (( ${#NEW_LIST[@]} )) || return 0
     if interactive; then
         sub "New folders - only in the local snapshots so far"
@@ -1460,6 +1510,17 @@ share_known_all() {
         hint_as new_folder_local "Share '$s': the new folder '$n'${b:+ ($(human "$b"))} stays local until you decide - Kopia leaves it out" \
             share "$s" folder "$n" size "${b:+$(human "$b")}"
     done
+}
+
+# share_open_rules <share> <folder...>  -> the same where no record holds them back (every folder goes: a disk asleep, a collection): a rule each
+share_open_rules() {
+    local s="$1" n list=""
+    shift
+    for n in "$@"; do
+        [[ -n "$n" ]] && ! share_rules_hide "$s" "$n" || continue
+        plist_add "share|$s|kopia_ignore" "/$(new_rule_name "$n")/"; list+="${list:+, }$n"
+    done
+    [[ -z "$list" ]] || hint_as folders_open "Share '$s': $list - new, and nothing was decided about it: it stays local, a rule leaves it out of Kopia" share "$s" list "$list"
 }
 
 declare -A NC_GROUP=()     # Nextcloud container -> the other containers of the same instance
@@ -1717,6 +1778,10 @@ TXT
         elif [[ "${VM_STATE[$n]}" != "running" ]]; then why="shut_off"
         else why="no_agent"; fi
         VM_WHY[$n]="$why"
+        if [[ "$MODE" == "apply" && "$why" != "previous" ]]; then      # 2.99.12: nothing decided (step_shares) - it stays new, not held
+            VM_OPEN[$n]=1; why="new"
+            hint_as vm_open "VM '$n' is new and nothing was decided about it - it stays as it is until you do" vm "$n"
+        fi
         pinit "vm|$n|mode" "snapshot"
         case "$why" in
             agent|channel) prep="freeze" ;;
@@ -1916,12 +1981,15 @@ TXT
         for t in /var/www/html/occ /app/www/public/occ /config/www/nextcloud/occ /var/www/nextcloud/occ; do
             docker exec "$n" test -f "$t" 2>/dev/null && { occ="$t"; break; }
         done
+        # 2.99.12: set up before and no answer now (paused, just starting, being updated): as when it is stopped - it stays as stored
+        [[ -z "$occ" ]] && old_has "nextcloud|$n" && { kept+=( "$n" ); continue; }
         [[ -z "$occ" ]] && { hint_as nextcloud_no_occ "'$n' looks like Nextcloud but has no occ - skipped" name "$n"; continue; }
-        found=1
         u="$(docker exec "$n" stat -c %U "$occ" 2>/dev/null)"; [[ -z "$u" || "$u" == root || "$u" == UNKNOWN ]] && u="www-data"
         id="$(docker exec -u "$u" "$n" php "$occ" config:system:get instanceid 2>/dev/null | tr -d '\r')"
+        [[ -z "$id" ]] && old_has "nextcloud|$n" && { kept+=( "$n" ); continue; }
         # where it keeps the files (for the office's warning when that share is backed up less than the app)
         NC_DATA[$n]="$(docker exec -u "$u" "$n" php "$occ" config:system:get datadirectory 2>/dev/null | tr -d '\r' | head -1)"
+        found=1
         g="${id:-?$n}"
         [[ -z "${members[$g]:-}" ]] && groups+=( "$g" )
         members[$g]+="${members[$g]:+ }$n"
@@ -1993,9 +2061,11 @@ nc_kept() {
         for o in ${NC_GROUP[$n]}; do in_list "$o" "$@" && [[ -z "${seen[$o]:-}" && "$o" != "$n" ]] && m+=( "$o" ); done
         val="continue"
         for o in "${m[@]}"; do seen[$o]=1; [[ "${P[nextcloud|$o|preexisting_maintenance]}" == "continue" ]] || val="abort"; done
-        NC_ROWS+=( "${m[*]}"$'\x1f'""$'\x1f'"$val"$'\x1f'"false" )
+        NC_ROWS+=( "${m[*]}"$'\x1f'""$'\x1f'"$val"$'\x1f'"$( [[ "${CT_RUNNING[$n]:-}" == "true" ]] && echo true || echo false)" )
         names="$(printf '%s + ' "${m[@]}")"; names="${names% + }"
         if o="$(down_ct "$n")"; then down_say "$o"; continue; fi        # its stack brought down: said once for the stack
+        # running, only not answering (2.99.12): said as that
+        [[ "${CT_RUNNING[$n]:-}" != "true" ]] || { hint_as nextcloud_silent "$names: runs, but occ doesn't answer right now (paused, or just starting) - nothing checked, its settings stay as they are" name "$names"; continue; }
         hint_as stopped_kept "$names: not running right now - checked when it runs; its settings stay as they are" name "$names"
     done
     return 0
@@ -2057,7 +2127,7 @@ TXT
     done
     say "  Bases: $(for b in "${INV_BASES[@]}"; do printf '%s(%s) ' "$b" "${INV_BASE_FS[$b]}"; done)"
     if (( havez )); then
-        ask "  Keep local ZFS snapshots: daily weekly monthly" "$(pget "zfs|retention")"
+        ask "  Keep local ZFS snapshots: newest weekly monthly" "$(pget "zfs|retention")"
         [[ "$REPLY" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] && pset "zfs|retention" "$REPLY"
         ask "  Prefix of the ZFS snapshots" "$(pget "general|snap_prefix")"
         snap_prefix_ok "$REPLY" && pset "general|snap_prefix" "$REPLY"
@@ -2437,7 +2507,7 @@ TXT
     kopia_probe_propagation; local pr=$?; KOPIA_PROBE=$pr
     case $pr in
         0) ok_as kopia_probe_ok "Live test: a new mount under $MOUNT_ROOT appears in the container at once" root "$MOUNT_ROOT" ;;
-        1) KOPIA_FAIL="probe"; bad_as kopia_probe_unseen "Live test: the container does NOT see new mounts under $MOUNT_ROOT - re-create the container after changing the template?" root "$MOUNT_ROOT"; return 1 ;;
+        1) KOPIA_FAIL="probe"; bad_as kopia_probe_unseen "Live test: the container does NOT see new mounts under $MOUNT_ROOT - restart it (something was mounted over its folders since it started, as installing Unassigned Devices does); if it stays so, re-create it" root "$MOUNT_ROOT"; return 1 ;;
         *) wrn_as kopia_probe_failed "Live test not possible (the tmpfs mount under $MOUNT_ROOT failed)" root "$MOUNT_ROOT" ;;
     esac
 
@@ -2615,7 +2685,7 @@ settings_render() {
         fi
         echo
         echo "[zfs]"
-        w_c "Local ZFS snapshots: daily weekly monthly (can be overridden per share)"
+        w_c "Local ZFS snapshots: newest weekly monthly (can be overridden per share)"
         w_kv retention "$(pget zfs\|retention)"
         echo
         echo "[btrfs]"
@@ -2703,13 +2773,14 @@ settings_render() {
             [[ -z "$n" ]] && continue
             # a VM that is gone drops out - unless the VM service is off (then nobody knows)
             [[ "$VM_SERVICE" == "yes" ]] && ! in_list "$n" "${VM_NAMES[@]}" && continue
+            [[ -n "${VM_OPEN[$n]:-}" ]] && continue
             if [[ "$first_vm" == "yes" ]]; then
                 first_vm="no"
                 echo
                 echo "# --- VMs ----------------------------------------------------------------------"
                 w_c "mode       snapshot = in its share's snapshot, off = its own dataset left out"
                 w_c "prepare    freeze (guest agent) | pause | shutdown | none - for the seconds of the snapshot"
-                w_c "retention  own local ZFS retention 'daily weekly monthly' (only with a dataset of its own)"
+                w_c "retention  own local ZFS retention 'newest weekly monthly' (only with a dataset of its own)"
             fi
             echo
             echo "[vm \"$n\"]"
@@ -2751,7 +2822,7 @@ settings_render() {
         echo
         echo "# --- Shares -------------------------------------------------------------------"
         w_c "mode             kopia = snapshot + Kopia, snapshot = local snapshot only, off = nothing"
-        w_c "retention        local ZFS snapshots 'daily weekly monthly'"
+        w_c "retention        local ZFS snapshots 'newest weekly monthly'"
         w_c "kopia_retention  Kopia retention of its own 'latest hourly daily weekly monthly annual'"
         w_c "                 (missing = as in [kopia]; single values may also be 'inherit')"
         w_c "method           auto | live  (live = without a snapshot: bind /mnt/user/<share> read-only)"
@@ -2764,6 +2835,7 @@ settings_render() {
         for s in "${SH[@]}"; do
             [[ "${WHY[$s]:-}" == "no longer exists"* ]] && continue
             share_name_ok "$s" || continue
+            [[ -n "${SH_OPEN[$s]:-}" ]] && continue
             echo
             echo "[share \"$s\"]"
             w_kv mode "$(pget "share|$s|mode")"

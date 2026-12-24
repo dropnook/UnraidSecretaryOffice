@@ -315,6 +315,7 @@ p.bk-tw-why{margin:2px 0 0; font-size:12.5px; color:var(--ink2)}
 #sso .bk-orphans-list label{overflow-wrap:anywhere}
 #sso .bk-gone p{margin:0 0 8px}
 #sso .bk-gone .shortlist{margin:0; background:var(--surface)}
+#sso .bk-firstout .shortlist{max-height:none; background:var(--surface)}   /* what leaves the house: the whole list, never in a scroll of its own */
 #sso .bk-gone .shortlist li{align-items:center; font-family:inherit}
 #sso .field small.bk-place-warn{color:var(--warn)}
 #sso .field small.bk-place-info{color:var(--muted)}
