@@ -1173,6 +1173,10 @@ function testWatchmanDisksBtrfs(): void
 function testWatchmanDisksRound(): void
 {
     $now = strtotime('2026-12-24 12:00:00');
+    same('watch disks: what a device is called - its name, its number, the letter it had, or that nobody knows it: never a bare «?»',
+        ['tank2', 'Unknown device (no. 2)', 'Unknown device (was called sdi1)', 'Unknown device', 'Unbekanntes Gerät'],
+        [watchmanDisksName(['name' => 'tank2'], 'en'), watchmanDisksName(['name' => '', 'nr' => 2], 'en'), watchmanDisksName(['name' => '', 'former' => 'sdi1'], 'en'),
+         watchmanDisksName(['name' => ''], 'en'), watchmanDisksName(['name' => ''], 'de')]);
     $tmp = sys_get_temp_dir() . '/office-tests-watchdiskround-' . getmypid();
     [$src, $day] = ["$tmp/src", "$tmp/data/watchman"];
     foreach (["$src/plugins", "$src/extra", "$src/ssh/root", "$tmp/data"] as $d) {

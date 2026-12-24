@@ -218,8 +218,7 @@ function watchmanDisksPool(array &$look, array $mem, array $there, array $disks,
         return false;
     }
     $look['built'][$key] = array_intersect_key($is, ['n' => 1, 'bad' => 1, 'old' => 1]) + array_diff_key($was, ['fell' => 1]);
-    $look['members']["$key:shrunk"] = $row($left, 'shrunk', 'REMOVED') + ['gone' => (bool) array_filter($left, fn (array $w) => $w['id'] !== '' && !in_array($w['id'], $there, true))]
-        + (count($left) === 1 && $left[0]['n'] === '' ? ['former' => '?'] : []);
+    $look['members']["$key:shrunk"] = $row($left, 'shrunk', 'REMOVED') + ['gone' => (bool) array_filter($left, fn (array $w) => $w['id'] !== '' && !in_array($w['id'], $there, true))];
     return false;
 }
 
@@ -631,7 +630,8 @@ function watchmanDisksName(array $p, ?string $lang): string
     if ($lang === null) {
         return '';
     }
-    return isset($p['nr']) ? officeNotifyText('', 'disk.unknown_nr', ['nr' => (int) $p['nr']], $lang) : officeNotifyText('', 'disk.unknown', ['dev' => (string) ($p['former'] ?? '?')], $lang);
+    return isset($p['nr']) ? officeNotifyText('', 'disk.unknown_nr', ['nr' => (int) $p['nr']], $lang)
+        : (($p['former'] ?? '') !== '' ? officeNotifyText('', 'disk.unknown', ['dev' => (string) $p['former']], $lang) : officeNotifyText('', 'disk.unknown_any', [], $lang));
 }
 
 /** An entry's words; `reserve` and what is a sentence of its own in words of $lang (null: the page writes it itself) */
