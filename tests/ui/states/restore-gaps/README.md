@@ -54,3 +54,11 @@ testRestoreGapsPage (tests/restoregaps.js) holds the same rules without a browse
       --want restore.vm.all_replaces --want restore.vm.all_button --want restore.vm.all_2_text
     bash tools/ui-clicks.sh --states tests/ui/states/restore-gaps/partner-pulled --only restore
     bash tools/ui-clicks.sh --states tests/ui/states/restore-gaps/libvirt-off --only restore
+
+- `old-server/restore.json` (2.0.4) — a server set up after a move: what the old one had and never came back, line by line
+  above the steps of «Onto a new server» (one ticked off), said in his overview; and a fetched appdata with a folder that belongs
+  to no app of the last package.
+
+    node tools/scenarios/page.mjs --states tests/ui/states/restore-gaps/old-server restore/move --lang en,de --clean \
+      --want restore.old.title --want restore.old.text --want restore.notice.old_left --want restore.noapp.title
+    bash tools/ui-clicks.sh --states tests/ui/states/restore-gaps/old-server --only restore

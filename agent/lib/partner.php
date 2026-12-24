@@ -2996,10 +2996,51 @@ function partnerOldKept(string $id): array
     return array_values($out);
 }
 
-/** RAM: the pair began to fetch this earlier copy and hasn't got it whole yet (the door touches it, and takes it away at the end) */
+/**
+ * The pair began to fetch this earlier copy and hasn't got it whole yet (the door touches it, and takes it away at the end). Beside
+ * pairs.json since 2.0.4: in RAM it was gone with a restart of this server, and with it the day in which the copy stays.
+ */
 function partnerFetchMark(string $id, string $unit): string
 {
-    return partnerRunDir() . "/$id.fetch-" . str_replace(':', '-', $unit);
+    return partnerDir() . "/$id.fetch-" . str_replace(':', '-', $unit);
+}
+
+/**
+ * Within a day of that? A mark ahead of now (a clock that was wrong when it was set) keeps the copy as well, its day beginning now - so it
+ * ends, too. The door before 2.0.4 kept the mark in RAM: that one counts as before.
+ */
+function partnerFetchOpen(string $id, string $unit): bool
+{
+    foreach ([$file = partnerFetchMark($id, $unit), partnerRunDir() . '/' . basename($file)] as $f) {
+        clearstatcache(true, $f);
+        $at = (int) @filemtime($f);
+        if ($at > time() + 60) {
+            @touch($f);
+            return true;
+        }
+        if (time() - $at < 86400) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Fetched whole: no mark of it is left, also not the one a door before 2.0.4 set in RAM (an update in the middle of the fetch) */
+function partnerFetchDone(string $id, string $unit): void
+{
+    $file = partnerFetchMark($id, $unit);
+    @unlink($file);
+    @unlink(partnerRunDir() . '/' . basename($file));
+}
+
+/** Marks nobody came back for: gone after a week (the door, when it sets one) */
+function partnerFetchSweep(): void
+{
+    foreach (glob(partnerDir() . '/*.fetch-*') ?: [] as $f) {
+        if (preg_match('/^[0-9a-f]{8}\.fetch-[^\/]{1,120}\.old-\d{8}-\d{4}(?:-[1-9]\d{0,2})?$/D', basename($f)) && !is_link($f) && time() - (int) @filemtime($f) > 7 * 86400) {
+            @unlink($f);
+        }
+    }
 }
 
 /**
@@ -3048,7 +3089,7 @@ function partner_aside_letgo(array $r): array
     foreach ($chosen as $a) {
         $ds = $a['dataset'];
         clearstatcache();
-        if ($ticket !== null || $fetching || time() - (int) @filemtime(partnerFetchMark($id, "{$a['unit']}.old-{$a['stamp']}")) < 86400) {
+        if ($ticket !== null || $fetching || partnerFetchOpen($id, "{$a['unit']}.old-{$a['stamp']}")) {
             $kept[] = ['dataset' => $ds, 'unit' => $a['unit']] + ($ticket !== null ? ['why' => 'ticket', 'server' => $ticket['name'], 'until' => $ticket['expires']] : ['why' => 'fetch']);
             continue;
         }

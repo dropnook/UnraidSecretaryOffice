@@ -226,7 +226,7 @@ How he works:
 <a name="restore-files"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-files-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-files-light.png" alt="Mr. Restori&#x27;s «Files in it…»: a snapshot chosen, a holiday folder of family videos with its folders and files, two files ticked for «Restore…»"></picture></a>
 
 **The flash** has a tile of its own: when its archive was made, how big it is, where it is kept.
-*Download…* hands you the archive after a dialog that says what it holds (the licence key, password hashes).
+*Download…* hands you the archive after a dialog that says what it holds (the Unraid licence key, password hashes).
 
 **Kept for <partner>** shows what this server keeps of a partner office, with a filter bar like every list (words, kind, «only with
 apps or VMs»). *Start here…* first makes an independent copy on the same pool; the partner's copy stays as it is.
@@ -253,6 +253,8 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 - **Result:** each app and VM gets a **certificate**: which level is proven, from which copy, when.
 - It wakes no disk, never runs during a parity check, ends before the next backup and cleans up after itself.
 - What it left unchecked comes first next time.
+- It doesn't check copies on a USB disk or another extra target, nor those at a partner; the section names yours. Whether they
+  come back shows only a restore: bring something small back from there now and then.
 - The package of an app that is gone is named. *Into the storeroom* on Mr. Backupsy's page puts it away.
 
 <a name="restore-drill"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-light.png" alt="Mr. Restori: the drill passed — the level per app, the databases played back"></picture></a>
@@ -264,11 +266,11 @@ When a server is gone or replaced, Mr. Restori's *Onto a new server* is the whol
 **Print it on the old server while it still runs:** it has your own values in every command. Passwords and keys aren't
 on it, they belong in your password manager. This is the same way with example values:
 
-1. **Unraid and the licence** — Unraid's own job. From the flash archive take only single pieces
-   (a plugin's settings, the go file, User Scripts), never super.dat, the licence key or network.cfg blindly.
+1. **Unraid and the Unraid licence** — Unraid's own job. From the flash archive take only single pieces
+   (a plugin's settings, the go file, User Scripts), never super.dat, the Unraid licence key or network.cfg blindly.
 2. **Docker and the first shares.** Create `UnraidSecretaryOffice`, `appdata` and, if you had VMs, `domains` under *Shares →
    Add Share*, spelled exactly like this. Did your apps use a Docker network of their own? Then set *Settings → Docker →
-   Preserve user defined networks* to *Yes* first, else Unraid removes it whenever Docker stops or starts. Then switch Docker on.
+   Preserve user defined networks* to *Yes* first (it shows only in the *Advanced View*), else Unraid removes it whenever Docker stops or starts. Then switch Docker on.
 3. **Get the backup place back.** It holds your apps' templates and database dumps, your VMs' definitions and your shares'
    settings. From a partner office you install the office first, then at the Team Lead's *Start from a partner's copy…*.
    From Kopia you fetch it before you install the office:
@@ -307,7 +309,8 @@ on it, they belong in your password manager. This is the same way with example v
    Docker network if it had one (without it Unraid puts the container on *None*, without a word; he gives the command, except for
    one whose addresses are your LAN's: that was probably macvlan or ipvlan, make it as that again), then the template, then the
    first start. Then the VMs: switch the VM service on (*Settings → VM Manager*), then the disks, then the definition.
-   Mr. Restori's rows have the commands.
+   Mr. Restori's rows have the commands. A folder in a fetched `appdata` that belongs to no app of the last backup (an app you
+   had stopped using, say) is named too, with the way to its place.
    Never bring `appdata` back as a whole: the new folders of Kopia and the office are in there too.
 6. **Only now the backup.** Give Kopia its old path to read from again, with the same *Container Path* as before
    (`/uso` ← `/mnt/addons/UnraidSecretaryOffice/snapshots`, *Read Only - Slave*). Is something you still need not back
@@ -322,6 +325,8 @@ on it, they belong in your password manager. This is the same way with example v
    With only a partner left it also names the shares that never were at the partner, and where they lay last.
    An app or VM at a partner is only its own dataset: a second folder, a share it only uses (your media) and datasets
    inside it aren't in that copy. The section names them too, and says so where it can't know.
+   After your first setup here the list stays at the top of *Onto a new server*, line by line, until you tick it off. It then also
+   names what had a copy and isn't on this server yet, and says beside each line what is here already.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices
@@ -339,7 +344,7 @@ Two Unraid servers with the office — yours and a friend's or family member's �
 - The level **local + partner** per share and VM in Mr. Backupsy's setup says what goes.
 - **The backup place goes along:** with the first share or VM for a partner, the setup sets the backup place to *local + partner*
   too, and says so there and before *Apply*. It holds the packages, dumps and server settings, and the flash archive when you
-  keep one there (the licence key, password hashes). Set it back to *local* if you don't want that: with *Apply* he keeps to it,
+  keep one there (the Unraid licence key, password hashes). Set it back to *local* if you don't want that: with *Apply* he keeps to it,
   per partner. The whole share goes. If it holds other things than the backup place, he asks and sends nothing by himself.
 - Settings saved earlier stay as they are. When shares go to a partner and the backup place doesn't, or can't, his page says so.
 - A database has its package only in the backup place. Without it the partner has that database's data, but no dump or template.

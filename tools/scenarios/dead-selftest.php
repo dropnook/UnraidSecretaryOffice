@@ -613,6 +613,8 @@ if ($want('guards')) {
     $b = $fresh(); room(ENTER); [$c, $o] = room(['leave'], ['SB_CRASH' => 'Plex']); $d = differ($b, world()); ok($c === 0 && $d === '' && str_contains($o, 'Plex had stopped again'), "an app that falls over after its start is started again (exit $c)", "$d\n$o"); $drop();
     // a worker's file vanished meanwhile, and the USB disk was written to: seen, not passed over
     $fresh(); room(ENTER); unlink(sb('/tmp/uso-other-worker/suite.php')); [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'suite.php is missing'), 'a file missing in /tmp is red', $o); $drop();
+    // Unraid's search index is made anew whenever somebody opens a page: changed, or gone, it is no difference
+    $fresh(); w('/tmp/gui.search/searchResults.json', 'a'); room(ENTER); w('/tmp/gui.search/searchResults.json', 'another'); w('/tmp/gui.search/more', 'x'); [$c, $o] = room(['leave']); ok($c === 0 && !str_contains($o, 'gui.search'), "Unraid's search index changed: not red (exit $c)", $o); $drop();
     $fresh(); room(ENTER); file_put_contents(sb('/sys/block/sde/stat'), "1 2 3 4 5 6 701 8\n"); [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'USB_1 written'), 'a write to the USB disk is red', $o); $drop();
     $fresh(); room(ENTER); $f = glob(sb('/store/*/copy'))[0]; file_put_contents(sb('/mnt/disk1/.uso-dead/park/photos/p'), 'q'); [$c, $o] = room(['leave']); ok($c === 3 && str_contains($o, 'disk1/photos') && sb_load()['docker'] === false, 'data changed in the park: red, and Docker stays off', $o); $drop();
     // the copy of the script on the flash is enough
@@ -1050,6 +1052,12 @@ if ($want('result')) {
             $put("$R/repo/docs/GUIDE.md", 'y'); [$e] = $take(); ok($e === 0, 'but with other docs'); $put("$R/repo/docs/GUIDE.md", 'x');
         }
         ok(!glob("$R/tmp/uso-dead-compose.*") || $play === 'cut', 'the binary is gone from the Mac');
+    }
+    // «leave --accept» reaches the room's own command (2.0.4: it was dropped on the way), a refused one ends at once; anything else is no call
+    $put("$R/bin/ssh", "#!/bin/sh\nfor c; do :; done\necho \"\$c\" >> $R/calls\ncase \"\$PLAY \$c\" in 'refused '*'dead-room.php leave'*) exit 2 ;; esac\ncat > /dev/null < /dev/null; exit 0\n", 0755);
+    foreach ([['', [], 0, 'leave;', 1], ['', ['--accept'], 0, 'leave --accept;', 1], ['refused', ['--accept'], 3, 'leave --accept;', 1], ['', ['--force'], 2, 'leave', 0]] as [$play, $how, $code, $text, $n]) {
+        @unlink("$R/calls"); [$c, $o] = run_real([...$env($play), 'bash', "$R/repo/tools/scenarios/dead.sh", 'leave', ...$how]);
+        $said = substr_count((string) @file_get_contents("$R/calls"), "dead-room.php $text"); ok($c === $code && $said === $n, 'dead.sh leave ' . implode(' ', $how) . " $play (exit $c, $said calls)", $o . (string) @file_get_contents("$R/calls"));
     }
     // the legs with the USB disk: where it is, is the file «where»; the command that moves it is a stand-in, each server sees it only when it is there
     $put("$R/bin/ssh", <<<SH

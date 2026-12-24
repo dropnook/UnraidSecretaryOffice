@@ -443,7 +443,8 @@ function list_tmp(string $file): int
 function tmp_missing(string $file): array
 {
     $out = [];
-    $own = '~^(emhttp(/|$)|plugins(/|$)|notifications(/|$)|usod|php|sess_|uso-scenarios\.lock$|uso-dead|user\.scripts|fix\.common|dynamix|\.s\.|tmux-|community\.applications(/|$))~';
+    // gui.search: Unraid's index of its own page search, made anew whenever somebody opens a page (2.0.3: an open tab made a release red)
+    $own = '~^(emhttp(/|$)|plugins(/|$)|gui\.search(/|$)|notifications(/|$)|usod|php|sess_|uso-scenarios\.lock$|uso-dead|user\.scripts|fix\.common|dynamix|\.s\.|tmux-|community\.applications(/|$))~';
     $grows = '~(\.lock|\.pid|\.log|\.out)$~';           // must be there, may have changed
     foreach (gzfile(p($file)) ?: [] as $l) {
         [$mode, $size, $mtime, $path] = explode(' ', rtrim($l, "\n"), 4);

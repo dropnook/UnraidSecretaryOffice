@@ -15,7 +15,8 @@
 #   dead.sh vm-disk              once: the disk of the VM that boots, fetched from Alpine's site and prepared on the old server
 #   dead.sh look                 may it start? on both servers; changes nothing but a folder of its own in /tmp, removed again
 #   dead.sh status               what is open on both servers
-#   dead.sh leave                both servers back as before, after whatever was cut off
+#   dead.sh leave [--accept]     both servers back as before, after whatever was cut off. --accept: a person looked at what
+#                                «leave» found different in the room and it is fine - the journal there is closed
 #   dead.sh check <run folder>   the verdict once more from what a run kept
 #   dead.sh runs                 where the runs are kept (for tools/release.sh)
 #   dead.sh selftest             without a server: php dead-selftest.php
@@ -56,7 +57,7 @@ keep_result() {     # <exit code> <what>: the one line a release step believes. 
 }
 
 # what must happen at the end, whatever happened before: the room first (a whole server is parked), then the old one
-open_room='' open_old='' open_target='' open_disk='' locks='' compose=''
+open_room='' open_old='' open_target='' open_disk='' locks='' compose='' accept=''
 leg=s3 r_leg=s3 disk_move='' disk_serial='' disk_gb='' mover=''
 finish() {
     local rc=$? bad=''
@@ -83,8 +84,9 @@ finish() {
 leave_room() {
     local i rc=3
     for ((i = 0; i < 30; i++)); do
-        on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $LEAVE leave; else echo 'no journal: nothing is parked'; fi"; rc=$?
+        on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $LEAVE leave$accept; else echo 'no journal: nothing is parked'; fi"; rc=$?
         ((rc == 0)) && { open_room=''; return 0; }
+        [[ -n $accept && $rc == 2 ]] && break            # refused: nobody has looked yet - «dead.sh leave» first
         case $rc in 255|2) sleep 20 ;; *) break ;; esac  # the connection broke, or an enter that outlived its connection is still at work
     done
     return 1
@@ -421,6 +423,7 @@ case ${1:-} in
         say "$NEW:"; on "$NEW" "if [ -f $JROOM/dead-room.php ]; then php $JROOM/dead-room.php status; else echo 'nothing is parked'; fi"
         say "$OLD:"; on "$OLD" "if [ -d /boot/config/plugins/uso-dead-old ]; then ls -l /boot/config/plugins/uso-dead-old; else echo 'nothing is open'; fi" ;;
     leave)
+        case ${2:-} in '') ;; --accept) accept=' --accept' ;; *) end 2 "leave takes --accept or nothing" ;; esac
         locks_take old new
         open_room=1
         room_tools && LEAVE=$ROOMDIR/dead-room.php
