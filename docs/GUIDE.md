@@ -663,8 +663,10 @@ repaired, formatted or changed, no disk is read out or woken, no notification is
 - **In an emergency** a board stands at the top: what you leave alone now, what is at stake, the safe next step, and the way to
   Unraid's *Diagnostics*. The words are the same as the Night Watchman's. A pool may show an old state: that is said, never
   which disk has it.
-- **«That I don't know»:** advice only for situations that were tried on a real server. An array disk Unraid has disabled
-  isn't one of them yet: change nothing, save the diagnostics, ask in the Unraid forum.
+- **A dead disk Unraid shows green:** without a valid parity Unraid takes no disk out of service. A disk with errors and nothing to protect
+  it is red here, whatever colour it has on the Main page.
+- **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
+  diagnostics, ask in the Unraid forum.
 - **Sleeping disks** show what was seen when they were last awake, with the date. Which shares lie on a disk is looked up at most
   once a day while it is awake anyway, once an hour while the page is open.
 - **The operating table**, the second tab, is still empty. It shows what is meant to come one day (rescuing a sick disk onto an empty one,

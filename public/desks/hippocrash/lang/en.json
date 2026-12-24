@@ -84,7 +84,7 @@
   "case.disabled": "{name} has failed. Your data is still there",
   "case.unbuilt": "{name}: the rebuild is not finished",
   "case.parity_off": "{name} has failed. Your files are not affected",
-  "case.overrun": "{name}: more disks have failed than parity carries",
+  "case.overrun": "{name}: more failures than parity carries",
   "case.exposed": "{name} has errors, and nothing protects it",
   "case.parity_gone": "{name} is no longer there. Your files are not affected",
   "case.unknown": "{name}: that I do not know",

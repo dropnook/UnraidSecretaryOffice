@@ -134,9 +134,13 @@ function hippoPatients(array $f): array
             $out[] = hippoPatient($f, $name, 'pool', $d, $places);
         }
     }
-    // those that stand out first, where a wrong hand costs data (no calm board) before the others; the rest as Unraid lists them (usort is stable)
-    $at = fn (array $p): int => $p['verdict'] === 'bad' && !array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && empty($c['board']['calm'])) ? 1
-        : 2 * (int) array_search($p['verdict'], ['bad', 'look', 'wait', $p['verdict']], true);
+    // those that stand out first: a dead disk Unraid shows green, then where a wrong hand costs data (no calm board); the rest as Unraid lists them (usort is stable)
+    $at = fn (array $p): int => match (true) {
+        $p['verdict'] !== 'bad' => 3 + (int) array_search($p['verdict'], ['look', 'wait', $p['verdict']], true),
+        in_array('exposed', array_column($p['cases'], 'sit'), true) => 0,
+        (bool) array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && empty($c['board']['calm'])) => 1,
+        default => 2,
+    };
     usort($out, fn (array $a, array $b): int => $at($a) <=> $at($b));
     return $out;
 }

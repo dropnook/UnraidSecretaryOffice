@@ -84,7 +84,7 @@
   "case.disabled": "{name} est tombé en panne. Tes données sont encore là",
   "case.unbuilt": "{name} : la reconstruction n'est pas terminée",
   "case.parity_off": "{name} est tombé en panne. Tes fichiers ne sont pas touchés",
-  "case.overrun": "{name} : plus de disques sont en panne que la parité n'en supporte",
+  "case.overrun": "{name} : plus de pannes que la parité n'en supporte",
   "case.exposed": "{name} a des erreurs, et rien ne le protège",
   "case.parity_gone": "{name} n'est plus là. Tes fichiers ne sont pas touchés",
   "case.unknown": "{name} : cela, je ne le connais pas",

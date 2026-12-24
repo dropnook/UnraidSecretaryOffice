@@ -230,7 +230,7 @@ function testHippoGreenButDead(): void
     $p = $step('array-two-out', 1800);
     same('hippo green: then disk1 dies: Unraid says DISK_OK, green, «Mounted» — red here, first look at cables and power', [['bad', ['exposed'], 'all', 'parity_off'], ['overrun', 'always'], 'DISK_OK'],
         [hippoSum($p['disk1']), $first($p['disk1']), diskstateIni('array-two-out')['disk1']['status']]);
-    same('hippo green: … it comes before the parity disk: there a wrong hand costs data', ['disk1', 'parity'], array_keys($p));
+    same('hippo green: … it comes first, and nobody is sent to rebuild the parity now', [['disk1', 'parity'], ['overrun'], ['overrun', 'always']], [array_keys($p), array_column($p['parity']['cases'], 'sit'), $first($p['parity'])]);
     $p = $step('array-too-many', 2700);
     same('hippo green: the array doesn\'t start any more: both said, though nothing else is examined', ['toomany', ['bad', ['overrun']], ['bad', ['overrun']]], [$lab->facts['phase'], array_slice(hippoSum($p['disk1']), 0, 2), array_slice(hippoSum($p['parity']), 0, 2)]);
     $p = $step('array-without-parity', 3600);

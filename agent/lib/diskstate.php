@@ -703,10 +703,11 @@ const DISKSTATE_DISABLED = ['DISK_DSBL', 'DISK_NP_DSBL'];
  * What an array or parity disk is that failed — or null: it works, it is being built, it can't be mounted (diskstateUnmountable()), or nobody
  * knows this state. $disks: disks.ini by name, $building: waBuilding(). Not yet recorded: `unknown` stands for it (diskstateArrayTried())
  *   disabled    a data disk Unraid took out of service, its content computed from parity
- *   unbuilt     its rebuild was stopped before the end: the content still comes from parity (recorded: every file read right) — only while no other
- *               disk of the array shows a fault: then nobody knows whether to go on
+ *   unbuilt     its rebuild was stopped before the end: the content still comes from parity (recorded: every file read right)
+ *               Both send to a rebuild, so only while no other disk of the array shows a fault: with one, nobody knows whether to go on
  *   parity_off  a parity disk out of service
- *   overrun     more disks out than parity carries (Unraid doesn't start the array then: ERROR:TOO_MANY_MISSING_DISKS)
+ *   overrun     more out than parity carries (Unraid doesn't start the array then: ERROR:TOO_MANY_MISSING_DISKS) — or one out, and one that isn't protected
+ *               any more has errors
  *   exposed     a data disk with errors while nothing protects it. UNRAID SHOWS IT GREEN: without a valid parity it never takes a dead disk out of
  *               service — recorded: DISK_OK, green, «Mounted», nothing on it readable any more, only numErrors grew (from 0 at every array start)
  */
@@ -722,17 +723,21 @@ function diskstateArrayDisk(string $name, array $disks, array $building = []): ?
     if (($off || in_array($status, ['DISK_INVALID', 'DISK_NP_MISSING'], true)) && $a['works'] < count($a['emulated'])) {
         return 'overrun';
     }
+    $exposed = fn (array $x): bool => ($x['type'] ?? '') === 'Data' && ($x['status'] ?? '') === 'DISK_OK' && ($x['fsStatus'] ?? '') === 'Mounted' && (int) ($x['numErrors'] ?? 0) > 0 && !$a['left'];
+    if ($exposed($d)) {
+        return 'exposed';
+    }
+    if ($off && array_filter($disks, $exposed)) {
+        return 'overrun';                   // the disk that should be computed from, or protected, has errors itself: nobody is sent to a rebuild
+    }
     if ($d['type'] === 'Parity') {
         return $off ? 'parity_off' : null;
     }
-    if (($d['fsStatus'] ?? '') !== 'Mounted') {
+    $faults = array_filter($disks, fn (array $x, $n): bool => (string) $n !== $name && in_array($x['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($x) && (($x['status'] ?? '') !== 'DISK_OK' || (int) ($x['numErrors'] ?? 0) > 0), ARRAY_FILTER_USE_BOTH);
+    if (($d['fsStatus'] ?? '') !== 'Mounted' || $faults) {
         return null;
     }
-    if ($status === 'DISK_OK') {
-        return (int) ($d['numErrors'] ?? 0) > 0 && !$a['left'] ? 'exposed' : null;
-    }
-    $others = array_filter($disks, fn (array $x, $n): bool => (string) $n !== $name && in_array($x['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($x) && (($x['status'] ?? '') !== 'DISK_OK' || (int) ($x['numErrors'] ?? 0) > 0), ARRAY_FILTER_USE_BOTH);
-    return $off ? 'disabled' : ($status === 'DISK_INVALID' && !$others ? 'unbuilt' : null);
+    return $off ? 'disabled' : ($status === 'DISK_INVALID' ? 'unbuilt' : null);
 }
 
 /** Its situation as far as it was recorded; else unknown */

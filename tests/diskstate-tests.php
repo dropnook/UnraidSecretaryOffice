@@ -468,6 +468,9 @@ function testDiskstateArrayDisk(): void
     $half = ['disk1' => ['status' => 'DISK_INVALID', 'numErrors' => '7']];
     same('array disk: a rebuild stopped before its end: go on — but not when another disk shows a fault: then nobody knows', ['unbuilt', null, null, null],
         [$is('disk1', $half), $is('disk1', $half + ['disk2' => ['numErrors' => '1']]), $is('disk1', $half + ['parity' => ['numErrors' => '1']]), $is('disk1', $half + ['disk2' => ['status' => 'DISK_WRONG']])]);
+    same('array disk: one is out and the one it is computed from, or that parity should protect, has errors: nobody is sent to a rebuild', ['overrun', 'overrun', null, null],
+        [$is('disk1', ['disk1' => $off, 'disk2' => ['numErrors' => '3']]), $is('parity', ['parity' => $off, 'disk2' => ['numErrors' => '3']]), $is('disk1', ['disk1' => $off, 'parity' => ['numErrors' => '3']]),
+         $is('disk1', ['disk1' => $off, 'disk2' => ['numErrors' => '3'], 'parity2' => $ok('Parity')])]);
     $err = ['disk1' => ['numErrors' => '20']];
     same('array disk: green in Unraid, with errors: only parity makes that harmless — disabled parity, none at all, one that carries another disk already, one being built', [null, 'exposed', 'exposed', 'exposed', 'exposed'],
         [$is('disk1', $err), $is('disk1', $err + ['parity' => $off]), diskstateArrayDisk('disk1', array_diff_key(array_replace_recursive($all, $err), ['parity' => 1])), $is('disk1', $err + ['disk2' => $gone]), $is('disk1', $err, ['parity' => ['what' => 'parity']])]);

@@ -84,7 +84,7 @@
   "case.disabled": "{name} si è guastato. I tuoi dati ci sono ancora",
   "case.unbuilt": "{name}: la ricostruzione non è finita",
   "case.parity_off": "{name} si è guastato. I tuoi file non sono toccati",
-  "case.overrun": "{name}: si sono guastati più dischi di quanti la parità ne regga",
+  "case.overrun": "{name}: più guasti di quanti la parità ne regga",
   "case.exposed": "{name} ha errori, e nulla lo protegge",
   "case.parity_gone": "{name} non c'è più. I tuoi file non sono toccati",
   "case.unknown": "{name}: questo non lo conosco",

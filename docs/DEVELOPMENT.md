@@ -1351,12 +1351,15 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   hippocrash-loss.php reckons the loss, both pure (tests/hippocrash-tests.php on tests/fixtures/diskstate/). **One judgement with the Night Watchman:** the look and its memory are
   agent/lib/disklook.php; while he works here his memory is used through `diskLookKnown()` (what the user answered him counts), else the desk's own
   (hippocrash-memory.json: `diskRemember()`; a `split` nobody answered ends after `HIPPO_SPLIT` days: what ran on so long counts). **He knows only what 2.0.4 knows and
-  what was recorded;** everything else Unraid or ZFS reports is the situation `unknown` (`disk.stop.unknown`): an array disk whose status isn't DISK_OK (never recorded on a
-  server: add the recording and a board in diskstate.php before he says more), a pool without a disk, ZFS counting errors on a device that works or knowing of damaged files
+  what was recorded;** everything else Unraid or ZFS reports is the situation `unknown` (`disk.stop.unknown`): an array disk in a state that isn't in
+  `DISKSTATE_ARRAY_TRIED` (each entry names its recording in unraid.json, `testDiskstateArrayDisk`; not recorded: two parity disks, a failure during a rebuild, truly broken sectors), a pool without a disk, ZFS counting errors on a device that works or knowing of damaged files
   (`diskstateZfsErrors()`). **The boards are the office's** (`diskstateBoard()`); `DISKSTATE_PARTS` says per sentence whether it forbids, explains or is a step, so his page puts «leave
   alone» and «next step» apart without a second text (`testDiskstateParts`: as many letters as sentences in all five languages; a name goes in after the text was taken apart). His own
   sentences (`board.crc|wear|reads`, `HIPPO_PARTS`) are for counters alone. **Growth, never the count** (`hippoCount()`: steps of 30 days per serial or btrfs device; a value that fell starts
-  anew; a clean scrub ends btrfs'). Verdicts: bad, look, wait, unseen, asleep, ok — never «healthy» (`testHippoWords`). **Loss:** `one` none | all | gone | held (failed, computed from parity; `last`:
+  anew; a clean scrub ends btrfs'). **An array disk that fails** (`diskstateArrayDisk()`, recorded on uso-test4, 7.4.1, 2026-12-24): `disabled`, `unbuilt` (a rebuild stopped before its end) — both only while no other array disk
+  shows a fault, for they send to a rebuild —, `parity_off`, `overrun`, and `exposed`: **without a valid parity Unraid leaves a dead disk DISK_OK, green and Mounted, only `numErrors` grows** (from 0 at every array start:
+  `hippoErrors()` adds the runs up). Started without its failed disk, a data place has no device, id or idSb left (`diskstateAssigned()`: DISK_NP_DSBL on a data place is never an empty one; 2.0.4 counted it so and
+  promised one more failure). A parity disk that was there within 30 days and isn't any more: `parity_gone`. Verdicts: bad, look, wait, unseen, asleep, ok — never «healthy» (`testHippoWords`). **Loss:** `one` none | all | gone | held (failed, computed from parity; `last`:
   one failure more takes it) | unknown, `why` a code (lang `loss.why.*`), null and unread are `unknown`, never a protection. Shares: `is_dir` and one entry of the top folders of an awake disk (an empty
   folder is no loss), by a process of its own (`job hippocrash-map`, ended after `HIPPO_MAP_WAIT` s: a dying disk may hold it, never the agent), once a day by himself, once an hour with his page open;
   never on a disk that can't be mounted, has errors, is computed from parity (that would wake the others) or lies in a left-out place; hippocrash-map.json, an entry of another disk

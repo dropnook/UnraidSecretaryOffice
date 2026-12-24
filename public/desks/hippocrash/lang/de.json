@@ -84,7 +84,7 @@
   "case.disabled": "{name} ist ausgefallen. Deine Daten sind noch da",
   "case.unbuilt": "{name}: Der Wiederaufbau ist nicht fertig",
   "case.parity_off": "{name} ist ausgefallen. Deine Dateien sind nicht betroffen",
-  "case.overrun": "{name}: Es sind mehr Disks ausgefallen, als die Parität trägt",
+  "case.overrun": "{name}: Mehr Ausfälle, als die Parität trägt",
   "case.exposed": "{name} macht Fehler, und nichts schützt sie",
   "case.parity_gone": "{name} ist nicht mehr da. Deine Dateien sind nicht betroffen",
   "case.unknown": "{name}: Das kenne ich nicht",
