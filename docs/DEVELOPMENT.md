@@ -1307,10 +1307,17 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   itself: **with OpenZFS 2.4 a device that fails while in use is FAULTED under a mirror and a pool that both stay ONLINE** (only one missing
   at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
   copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
-  letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs from /sys/fs/btrfs (RAM): `missing`; back but
+  letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs: its chunks and what it is doing from /sys/fs/btrfs (RAM), its
+  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). **Never read below /sys/fs/btrfs/<uuid>/devinfo/**: after a
+  missing device was removed, Linux up to 6.18 at least leaves its folder there without what it stands for, and one read is a kernel oops that kills the reader
+  and may keep the array from stopping (2026-12-24; `testNothingReadsDevinfo` watches all our code; not `btrfs filesystem show <uuid>` either: it reads
+  every disk when it doesn't find the UUID). `missing`; back but
   behind (`returned`: the kernel shows nothing of it, only who saw it missing knows) until a scrub begun after that found nothing at all — a read-only one
   writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
-  while `exclusive_operation` says that the user replaces or removes one. Reserve = built for minus failed, over data, special and dedup, btrfs over
+  while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
+  raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
+  device and its place removed, all looks healthy after that. So a pool that bears less than before because a device left it is told (`shrunk`,
+  `watchmanDisksShrunk()`, memory `built`): an alert when the disk isn't connected any more, else a warning. Reserve = built for minus failed, over data, special and dedup, btrfs over
   every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
   `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
   and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
@@ -1319,7 +1326,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
   drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
-  (`tolerates` now, `plan` as built, `out` what failed, null = not known) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
+  (`tolerates` now, `plan` as built, `out` what failed, null = not known, `unread` = asleep or no answer) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
   counts the disks), both on agent/lib/diskstate.php. **Her tour on schedule** (1.78, off by default): job `cleanup`
   (`job.sh cleanup` → `job cleanup-tour-due`, a mark in RAM); her tick (`clScheduledTick()`) tours as «Tour» does —
   `whereTour(false)`, then `clScan(false, true, true)`, never with wake: what sleeps is left out and named
