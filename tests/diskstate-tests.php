@@ -447,6 +447,14 @@ function testWatchmanDisksUnmount(): void
         return $w2b->round(diskstateIni('xfs-sb-gone', ['fsType' => 'luks:xfs', 'luksState' => '2', 'id' => 'K', 'idSb' => 'K']), $now + 600);
     })());
 
+    // broken, told; the user tries another type and takes it back: as bad as it was before, no second telling
+    $w2c = new WatchDisks("$tmp/2c");
+    $w2c->round(diskstateIni('xfs-ok'), $now);
+    $w2c->round(diskstateIni('xfs-sb-gone'), $now + 300);
+    $w2c->book[array_key_last($w2c->book)]['told'] = $now + 310;
+    same('watch disks: broken, another type tried and taken back: one entry, told once', [[[], ['hw_unmount_retyped!']], [[], ['hw_unmount_lost!']], $now + 310],
+        [$w2c->round(diskstateIni('xfs-sb-gone', ['fsType' => 'btrfs']), $now + 1200), $w2c->round(diskstateIni('xfs-sb-gone'), $now + 1500), $w2c->last()['told'] ?? null]);
+
     // a data disk fails, its emulated content can't be mounted, the user rebuilds it all the same: the new disk holds the old one's data
     $w3 = new WatchDisks("$tmp/3");
     $bad = 'Unmountable: wrong or no file system';
@@ -458,6 +466,10 @@ function testWatchmanDisksUnmount(): void
     same('watch disks: … being rebuilt onto a new one', [[], ['hw_unmount_emulated!']], $w3->round(watchDisksIni(array_replace_recursive($new, ['disk1' => ['status' => 'DISK_INVALID']])), $now + 600));
     same('watch disks: … rebuilt: the new disk is not «new»: a disk ran at this place', [[], ['hw_unmount_lost_place!']], $w3->round(watchDisksIni($new), $now + 900));
     check('watch disks: … and nothing says that formatting is right for a new disk', str_contains($w3->words(), "Don't format disk1") && str_contains($w3->words(), 'A new disk isn\'t empty either'), $w3->words());
+    // hired while it is emulated: he never saw it mounted, and still knows after the rebuild that the new one holds its data
+    $w3b = new WatchDisks("$tmp/3b");
+    $w3b->round(watchDisksIni(['disk1' => ['fsStatus' => $bad, 'device' => '', 'id' => '', 'idSb' => $old, 'status' => 'DISK_NP_DSBL']]), $now);
+    same('watch disks: his first look at an emulated one, then rebuilt: not «new» either', [[], ['hw_unmount_lost_place!']], $w3b->round(watchDisksIni($new), $now + 900));
     // the same at his very first look (the update): what else knows that something ran there
     foreach (['the engine saw it mounted' => [['disk1' => ['ids' => [], 'by' => 'mounted']], watchDisksIni($new), 'hw_unmount_lost_place!'],
               'the engine never saw it mounted' => [['disk1' => ['ids' => [], 'by' => 'status']], watchDisksIni($new), null],
