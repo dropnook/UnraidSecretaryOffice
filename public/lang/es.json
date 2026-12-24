@@ -71,6 +71,7 @@
   "disk.stop.errors": "En ⟦Main⟧ no lo desasignes ({name}). Primero mira si todo lo importante de {pool} tiene una copia de seguridad; si no, cópialo ahora a otro sitio. Luego revisa cable y corriente.",
   "disk.stop.checksums": "En ⟦Main⟧ no lo desasignes ({name}). Primero mira si todo lo importante de {pool} tiene una copia de seguridad; si no, cópialo ahora a otro sitio. Luego pulsa ⟦Scrub⟧ en la página de {pool} en Unraid: dice si pudo corregir los errores.",
   "disk.stop.filling": "El pool {pool} se está rellenando o modificando ahora. Espera a que termine. Hasta entonces no desconectes ni reemplaces nada.",
+  "disk.stop.unknown": "Para esto no tengo un consejo probado, así que no adivino. No cambies nada: no formatees, no reemplaces, no quites nada, nada de ⟦New Config⟧. Pregunta en el foro de Unraid, con el diagnóstico de Unraid.",
   "disk.stop.always": "Y siempre: guarda el diagnóstico de Unraid (en ⟦Tools⟧) antes de reiniciar o apagar el servidor y, en caso de duda, pregunta primero en el foro de Unraid.",
   "disk.fs_encrypted": "{fs}, cifrado",
   "disk.unknown": "Dispositivo desconocido (antes se llamaba {dev})",

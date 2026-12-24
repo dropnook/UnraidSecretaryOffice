@@ -1330,12 +1330,12 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
   raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
   device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told
-  (`shrunk`, `watchmanDisksPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
+  (`shrunk`, `diskLookPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
   by the serial (a ZFS half left alone takes its mirror's guid). **He never says which disk is the old one, and never sends anybody to erase one** (the review of 2.0.4): the
   one that is missing may just as well hold the newer files (a half fails, the other goes on for days, and at the next start it is that one that is missing). `split` — «may show an old
   state», the only thing said of the pool then — when its generation (ZFS: the status' `txg`, the last change of its make-up) is more than `DISKSTATE_SLACK` below the highest seen, when it runs only on
   disks that had missed something without one that hadn't, or when a member is missing though its disk is connected; until such a disk is back or the user answers. A btrfs that can't be mounted
-  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `watchmanDisksOld()`; whoever is a member again is off the
+  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `diskLookOld()`; whoever is a member again is off the
   list), keep all, ask. `idle`: a disk in a pool's place, green in Unraid, and not in the file system (a replace btrfs gave up, a device it wouldn't add). Reserve = built for minus failed, over data, special and dedup, btrfs over
   every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
   `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed

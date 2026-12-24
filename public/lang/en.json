@@ -71,6 +71,7 @@
   "disk.stop.errors": "Don't unassign it on ⟦Main⟧ ({name}). First see that everything important on {pool} has a backup, else copy it elsewhere now. Then check cable and power.",
   "disk.stop.checksums": "Don't unassign it on ⟦Main⟧ ({name}). First see that everything important on {pool} has a backup, else copy it elsewhere now. Then press ⟦Scrub⟧ on Unraid's page of {pool}: it says whether it could mend the errors.",
   "disk.stop.filling": "The pool {pool} is being filled or changed right now. Wait until that is done. Until then unplug nothing and replace nothing.",
+  "disk.stop.unknown": "I have no tested advice for this, so I don't guess. Change nothing: format nothing, replace nothing, remove nothing, no ⟦New Config⟧. Ask in the Unraid forum, with Unraid's diagnostics.",
   "disk.stop.always": "And always: save Unraid's diagnostics (under ⟦Tools⟧) before you restart the server or switch it off, and when in doubt ask in the Unraid forum first.",
   "disk.fs_encrypted": "{fs}, encrypted",
   "disk.unknown": "Unknown device (was called {dev})",

@@ -316,7 +316,8 @@ function testDiskstateUnmountable(): void
         array_map(fn ($c) => diskstateReady(parse_ini_string(diskstateFixture('unraid', $c)['var'])), ['maint', 'xfs-sb-gone', 'missing-stopped']));
     same('diskstate: a changed type ripens in ten minutes, a disk nobody knows in a day', [0, 1, 0, 1, 2],
         [diskstateRank('retyped', 0), diskstateRank('retyped', 600), diskstateRank('unsure', 86399), diskstateRank('unsure', 86400), diskstateRank('lost', 0)]);
-    $code = (string) file_get_contents(dirname(__DIR__) . '/agent/lib/diskstate.php') . file_get_contents(dirname(__DIR__) . '/agent/desks/watchman-disks.php');
+    $code = (string) file_get_contents(dirname(__DIR__) . '/agent/lib/diskstate.php') 
+        . file_get_contents(dirname(__DIR__) . '/agent/lib/disklook.php') . file_get_contents(dirname(__DIR__) . '/agent/desks/watchman-disks.php');
     check('diskstate: no disk is ever read for it', !preg_match('#\'(?:dd|blkid|head|od)\'|/dev/\$|fopen\(#', $code));
 }
 
@@ -402,8 +403,50 @@ function testDiskstateBoards(): void
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
-        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
+        ['title', 'title_calm'], $keys(['sit' => 'unknown']) ?? [], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
         ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => [...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], ...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true]) ?? []], array_keys(DISKSTATE_RANK)))));
+}
+
+/**
+ * What a sentence says (DISKSTATE_PARTS): one letter each, in every language — so «leave alone» and «next step» can stand apart on a page
+ * without a second version of any text; and what is taken apart is, put together again, the text itself
+ */
+function testDiskstateParts(): void
+{
+    $texts = fn (string $l): array => array_filter(langFile(OFFICE_WEB . "/lang/$l.json"), fn ($k) => str_starts_with($k, 'disk.stop.') && !str_starts_with($k, 'disk.stop.title'), ARRAY_FILTER_USE_KEY);
+    same('board parts: every sentence of the boards has its letters, and none too many', [],
+        [...array_diff(array_map(fn ($k) => substr($k, 10), array_keys($texts('en'))), array_keys(DISKSTATE_PARTS)), ...array_diff(array_keys(DISKSTATE_PARTS), array_map(fn ($k) => substr($k, 10), array_keys($texts('en'))))]);
+    $wrong = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        foreach ($texts($l) as $k => $text) {
+            if (count(preg_split('/(?<=[.!?])\s+/u', $text) ?: []) !== strlen(DISKSTATE_PARTS[substr($k, 10)] ?? '')) {
+                $wrong[] = "$l $k";
+            }
+        }
+    }
+    same('board parts: as many sentences as letters in all five languages', [], $wrong);
+    // the letters say what the sentences say: a prohibition is one, a step none
+    $no = $yes = [];
+    foreach ($texts('de') as $k => $text) {
+        foreach (preg_split('/(?<=[.!?])\s+/u', $text) ?: [] as $i => $s) {
+            $forbids = preg_match('/\b(?:nicht|nichts|keine?|noch nicht)\b/iu', $s) === 1;
+            if (DISKSTATE_PARTS[substr($k, 10)][$i] === 'n' ? !$forbids && !preg_match('/nur richtig|formatiert alle|löscht|Erst drücken|abziehen/u', $s) : false) {
+                $no[] = "$k $i";
+            }
+            if (DISKSTATE_PARTS[substr($k, 10)][$i] === 'w' && preg_match('/\b(?:prüfen|zuweisen|drücken|stoppen|sichern|wegkopieren)\b/u', $s)) {
+                $yes[] = "$k $i";
+            }
+        }
+    }
+    same('board parts: what is said to be left alone is a prohibition, what only explains asks for nothing', [[], []], [$no, $yes]);
+    foreach (array_keys(DISKSTATE_RANK) as $sit) {
+        foreach (['xfs', 'zfs', 'btrfs'] as $fs) {
+            $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'id' => 'S']);
+            $letters = $b === null ? 's' : implode('', array_column(diskstateBoardParts($b), 1));
+            check("board parts: $sit ($fs): always a next step", str_contains($letters, 's'));
+        }
+    }
+    same('board parts: what nobody has tested: change nothing, ask', [[['unknown', 'wns'], ['always', 's']], false], [diskstateBoardParts(diskstateBoard(['sit' => 'unknown'])), diskstateBoard(['sit' => 'unknown'])['calm']]);
 }
 
 function testDiskstateArray(): void
@@ -496,7 +539,7 @@ final class WatchDisks
         @unlink("{$this->tmp}/asked");
         $paths = ['disk_state' => true, 'var_ini' => "{$this->tmp}/var.ini", 'disks_ini' => "{$this->tmp}/disks.ini", 'zpool' => "{$this->tmp}/zpool", 'btrfs' => "{$this->tmp}/btrfs",
                   'sys_btrfs' => "{$this->tmp}/sys", 'btrfs_scrubs' => "{$this->tmp}/scrubs", 'engine' => "{$this->tmp}/engine", 'devs_ini' => "{$this->tmp}/devs.ini"];
-        $look = watchmanDisksLook($paths, watchmanDisksMem($this->st['disks'] ?? null), $now);
+        $look = diskLook($paths, diskLookMem($this->st['disks'] ?? null), $now);
         $this->asked = is_file("{$this->tmp}/asked") ? file("{$this->tmp}/asked", FILE_IGNORE_NEW_LINES) : [];
         return [watchmanDisksCompare($this->book, $this->st, $look, $now, $fresh), $this->open()];
     }
@@ -1103,10 +1146,10 @@ function testWatchmanDisksBtrfs(): void
     $l->btrfs('three-live-back');
     $l->round($b, $now);
     same('watch btrfs: a device with failed writes: the reserve isn\'t known until a scrub finds nothing', [null, 1],
-        [diskstateBtrfsOf("$tmp/l/sys", $uuid, watchmanDisksMem($l->st['disks'])['clean'])['left'], (function () use ($l, $b, $now, $tmp, $uuid): ?int {
+        [diskstateBtrfsOf("$tmp/l/sys", $uuid, diskLookMem($l->st['disks'])['clean'])['left'], (function () use ($l, $b, $now, $tmp, $uuid): ?int {
             $l->btrfs('three-live-back-scrubbed', 'live-back-scrubbed', $now + 100);
             $l->round($b, $now + 300);
-            return diskstateBtrfsOf("$tmp/l/sys", $uuid, watchmanDisksMem($l->st['disks'])['clean'])['left'];
+            return diskstateBtrfsOf("$tmp/l/sys", $uuid, diskLookMem($l->st['disks'])['clean'])['left'];
         })()]);
 
     // recorded: one half missing at Unraid's array start — it makes the mirror «single», removes the device and its place, and all looks well

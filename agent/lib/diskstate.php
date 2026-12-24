@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /*
  * What state a disk or a pool is in, and what must not be done now (2.0.4). Shared: the Night Watchman tells it
- * (watchman-disks.php), Ms. Dustdevil's «Where is what» counts its reserve with it (where.php). Read only: Unraid's own
+ * (watchman-disks.php), Dr. Hippocrash explains it, Ms. Dustdevil's «Where is what» counts its reserve with it (where.php). Read only: Unraid's own
  * disks.ini (RAM), `zpool status -j` and `btrfs device stats` of awake pools, /sys/fs/btrfs (RAM). Never a repair, never a command that changes.
  *
  * What it rests on (nothing here is a guess; recorded on Unraid 7.4.0 and 7.4.1, 2026-12-23/24, tests/fixtures/diskstate/):
@@ -94,7 +94,19 @@ const DISKSTATE_RANK = [
  *   array     a rebuild copies what parity has, damaged files too — …/file-systems/; without parity a replaced disk is empty
  *   checksums a scrub names the damaged files — btrfs-scrub (above)
  *   filling   replacing while a resilver runs: wait for it — openzfs zpool-replace(8)
+ *   unknown   from the rule: what is in none of these isn't advised on (Dr. Hippocrash alone shows it; the Night Watchman tells only what he knows).
+ *             ⟦New Config⟧ and ⟦Format⟧ are named because they can't be taken back (above)
  */
+/**
+ * Which sentence of a text says what: n what to leave alone, s a step, w what is so (why). One letter a sentence, in every language alike
+ * (testDiskstateParts) — so that a page can put «leave alone» and «next step» apart without a second version of any board
+ */
+const DISKSTATE_PARTS = [
+    'lost' => 'nn', 'check' => 's', 'parts' => 's', 'ask' => 's', 'emptied' => 'n', 'emulated' => 'nns', 'unsure' => 'nn', 'format' => 'n', 'format_only' => 'n',
+    'retyped' => 'ns', 'locked' => 'nsn', 'bare' => 'ns', 'last' => 'nsss', 'reserve' => 'ss', 'btrfs' => 'nss', 'shrunk' => 'nnnssss', 'shrunk_zfs' => 'nssss',
+    'split' => 'swns', 'old' => 'ws', 'idle' => 'sns', 'returned' => 'wsss', 'gone' => 'nss', 'log' => 'wws', 'array' => 'snns', 'errors' => 'nss', 'checksums' => 'nss',
+    'filling' => 'wsn', 'unknown' => 'wns', 'hands' => 'ss', 'hands_all' => 's', 'hands_unknown' => 'sss', 'start' => 'ssss', 'zero' => 's', 'scrub' => 's', 'always' => 's',
+];
 const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling', 'idle'];       // how to go on, not «stop»: nothing is one click from being lost
 
 /**
@@ -126,7 +138,7 @@ function diskstateBoard(array $p): ?array
         'unsure'    => [['unsure'], ['format', 'format_only']],
         'retyped'   => [['retyped'], ['format', 'format_only']],
         'locked'    => [['locked'], ['format']],
-        'bare', 'returned', 'checksums', 'filling', 'split', 'idle' => [[$board], []],
+        'bare', 'returned', 'checksums', 'filling', 'split', 'idle', 'unknown' => [[$board], []],
         'gone'      => [['gone'], ['hands_all', 'start']],
         // without a second copy a scrub mends nothing and only strains the disk
         'errors'    => [($p['left'] ?? null) === 0 ? ['errors'] : ['errors', 'scrub'], $hands],
@@ -144,6 +156,17 @@ function diskstateBoardText(array $p, array $params, string $lang): string
     $b = diskstateBoard($p);
     $t = fn (string $k): string => officeNotifyText('', "disk.stop.$k", $params, $lang);
     return $b === null ? '' : $t($b['calm'] ? 'title_calm' : 'title') . "\n" . implode(' ', array_map($t, [...$b['say'], ...$b['more']]));
+}
+
+/**
+ * A board's sentences by what they say, for a page that puts them apart: its keys in their order, each with its letters (DISKSTATE_PARTS)
+ *
+ * @param array{calm: bool, say: list<string>, more: list<string>} $board
+ * @return list<array{0: string, 1: string}>
+ */
+function diskstateBoardParts(array $board): array
+{
+    return array_map(fn (string $k): array => [$k, DISKSTATE_PARTS[$k]], [...$board['say'], ...$board['more']]);
 }
 
 /** How bad a situation is after $age seconds: a type just changed is the user's own doing, a disk nobody saw mounted most often a new one */
@@ -448,6 +471,37 @@ function diskstateZfsPaths(mixed $json, bool $all = false): array
                     $walk($v);
                 }
             }
+        }
+    }
+    return $out;
+}
+
+/**
+ * What ZFS counts on devices that work, and damaged files, by pool: devs — «cache2» as Unraid calls it (or the device) => true, one whose
+ * read, write or checksum errors aren't 0 (since the pool was imported or `zpool clear`) · files: how many damaged files or blocks ZFS
+ * knows of. A device that failed is told by its state, not by its counters. Only pools with something to say
+ *
+ * @return array<string, array{files: int, devs: list<string>}>
+ */
+function diskstateZfsErrors(mixed $json, array $disks): array
+{
+    $out = [];
+    foreach (is_array($json) && is_array($json['pools'] ?? null) ? $json['pools'] : [] as $pool => $p) {
+        $devs = [];
+        $walk = function (array $v) use (&$walk, &$devs, $disks): void {
+            $kids = array_filter(is_array($v['vdevs'] ?? null) ? $v['vdevs'] : [], 'is_array');
+            array_map($walk, $kids);
+            if (!$kids && in_array($v['state'] ?? '', ['ONLINE', 'AVAIL', 'INUSE'], true)
+                && array_filter(['read_errors', 'write_errors', 'checksum_errors'], fn (string $k): bool => !in_array((string) ($v[$k] ?? '0'), ['', '0', '-'], true))) {
+                $devs[] = diskstateDisk((string) ($v['path'] ?? ''), $disks)['n'] ?? basename((string) ($v['path'] ?? $v['name'] ?? ''));
+            }
+        };
+        foreach (['vdevs', ...array_keys(DISKSTATE_SECTIONS)] as $section) {
+            array_map($walk, array_filter(is_array($p[$section] ?? null) ? $p[$section] : [], 'is_array'));
+        }
+        $files = (int) ($p['error_count'] ?? 0);
+        if ($devs || $files > 0) {
+            $out[(string) $pool] = ['files' => $files, 'devs' => array_values(array_unique($devs))];
         }
     }
     return $out;
