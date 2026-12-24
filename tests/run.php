@@ -52938,11 +52938,14 @@ JS);
     $names = fn (array $f): array => [...$f, 'shares' => array_column($f['shares'], 'name')];
     same('move guide page: here — the shares to create (never the flash), what has no copy outside (Kopia set but never copied counts as none; the backup place never listed), the VMs without one',
         ['known' => true, 'shares' => ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains'], 'paths' => ['UnraidSecretaryOffice'],
-         'kopia' => true, 'asSet' => null, 'flash' => 'offsite', 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['here']));
+         'kopia' => true, 'asSet' => null, 'flash' => 'offsite', 'lostShares' => ['Filme', 'uso-only'], 'partShares' => [], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'], 'had' => [], 'usbShares' => [], 'usbVms' => [], 'usbApps' => [], 'unasked' => ['shares' => [], 'vms' => []]], $names($r['here']));
     same('move guide page: a new server with the gone one\'s place — its shares as set there, Kopia and a partner kept, a ticket\'s unit kept, «as set» with its host and time; a share of which only VMs went out isn\'t «empty»',
         ['known' => true, 'shares' => ['appdata', 'domains', 'Filme', 'nextcloud', 'media', 'UnraidSecretaryOffice'], 'first' => ['UnraidSecretaryOffice', 'appdata', 'domains', 'nextcloud'],
          'paths' => ['UnraidSecretaryOffice'], 'kopia' => true, 'asSet' => ['name' => 'Tower', 'when' => 1793191117], 'flash' => 'offsite',
-         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'], 'usbShares' => [], 'usbVms' => [], 'usbApps' => []], $names($r['new']));
+         'lostShares' => ['Filme'], 'partShares' => [['name' => 'domains', 'units' => ['agent', 'own']]], 'unsure' => [], 'inside' => [], 'lostVms' => ['plain'],
+         // what had a copy, and who says so: the settings, or a ticket that names a share its answer said nothing of (never «there»)
+         'had' => [['id' => 'share:appdata', 'how' => 'set', 'names' => []], ['id' => 'share:nextcloud', 'how' => 'set', 'names' => []], ['id' => 'share:media', 'how' => 'ask', 'names' => ['USOTest4']],
+                   ...array_map(fn ($n) => ['id' => "vm:$n", 'how' => 'set', 'names' => []], ['agent', 'nc', 'own'])], 'usbShares' => [], 'usbVms' => [], 'usbApps' => [], 'unasked' => ['shares' => [], 'vms' => []]], $names($r['new']));
     same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
     $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];

@@ -3776,10 +3776,14 @@ function moveFactsBy(asked, count) {
   const inside = (useHere ? lie.flatMap(ran) : copy.gaps(lie)).filter((d) => !other(d) && !keptWhole.has(d.split('/')[0]));
   const open = new Map([...copy.open].filter(([n]) => lost.includes(n)));
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
-  // 2.0.4: what had a copy, for the list that stays after the set-up (oldLeft()): {id, how, names} - `at` a partner that answered and said so, `usb` only on a
+  // 2.0.4: what had a copy, for the list that stays after the set-up (oldLeft()): {id, how, names} - `at` a partner that answered and said so, `ask` one that didn't, `usb` only on a
   // USB disk, `set` by the settings alone (what really arrived nobody here knows). Not an app's or a VM's package of an earlier run, nor Kopia itself
-  const holders = (units) => [...new Set(tickets().filter((p) => p.looked !== null && (p.units || []).some((u) => units.includes(u.unit) && ((u.snaps || []).length || oldNewest(u)))).map((p) => p.name))];
-  const hadOf = (id, units, out) => { const names = holders(units); return { id, how: names.length ? 'at' : out ? 'set' : 'usb', names }; };
+  const holders = (units, test) => [...new Set(tickets().filter((p) => p.looked !== null && (p.units || []).some((u) => units.includes(u.unit) && test(u))).map((p) => p.name))];
+  const seen = (u) => (u.snaps || []).length > 0 || !!oldNewest(u);
+  const hadOf = (id, units, out) => {
+    const names = holders(units, seen), ask = names.length ? [] : holders(units, (u) => u.known !== true);        // (its ticket names it, its answer didn't)
+    return { id, how: names.length ? 'at' : ask.length ? 'ask' : out ? 'set' : 'usb', names: names.length ? names : ask };
+  };
   const ofUnit = (kind, u) => [`${kind}:${u.name}`, ...dirsOf(u).filter((f) => f.own_ds !== true).map((f) => `share:${f.share}`)];
   const had = useHere ? [] : [...names.filter((n) => !places.includes(n) && byName.has(n) && (shareKept(byName.get(n)) || shareUsb(byName.get(n)))).map((n) => hadOf(`share:${n}`, [`share:${n}`], shareKept(byName.get(n)))),
     ...apps().filter((a) => !a.stale && !a.offsite_kopia && (a.folders || []).some((f) => folderKept(f) || folderUsb(f))).map((a) => hadOf(`app:${a.name}`, ofUnit('app', { ...a, shares: [] }), a.folders.some((f) => folderKept(f)))),
