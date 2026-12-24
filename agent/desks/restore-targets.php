@@ -206,10 +206,10 @@ function rstReading(string $key): bool
     return (is_array($held) && $held['key'] === $key) || (rsRunningJob() !== null && rstJobUses($key));
 }
 
-/** 2.0.4: this server's own disk of plain files, a target no more - the retention that comes back with it, [days, weeks, months, copies of each VM] */
+/** 2.0.4: this server's own disk of plain files, a target no more - the retention that comes back with it, [days, weeks, months, copies of each VM]; null: asked first */
 function rstKeepWas(?array $m, array $d, array $ctx): ?array
 {
-    $was = $m !== null && $m['mode'] === 'files' && $d['whose'] === 'mine' ? backupTargetKeepWas((string) $m['id'], $d['fs_uuid'], (string) $m['folder'], $ctx) : null;
+    $was = $m !== null && $m['mode'] === 'files' ? backupTargetKeepWas($m, (string) $d['whose'], $d['fs_uuid'], $ctx) : null;
     return $was === null ? null : array_map('intval', [...explode(' ', $was['keep']), $was['keep_vms']]);
 }
 

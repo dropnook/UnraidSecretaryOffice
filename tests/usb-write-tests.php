@@ -1222,7 +1222,118 @@ function testUsbWriteKeepAsked(): void
     $put('bbbb-0009');                       // another disk's: not this one's
     $r = $w->night();
     same('usb write: ... said, or another disk\'s question: the retention deletes as always', ['ok', true, false], [$r['result'], count($w->unit('Shares/Fotos')['states']) <= 2, str_contains($r['out'], 'not confirmed yet')], $w->log);
+    // N4: every warning about its room says that first - low, tight, full, and a unit too big for it
+    $ways = function (string $out): array {
+        preg_match_all('/^item (target_\w+) .* ask=(\w*)$/m', $out, $m, PREG_SET_ORDER);
+        return array_map(fn ($x) => [$x[1], $x[2]], $m);
+    };
+    $free = (int) $w->disk('echo $(( $(stat -f -c "%a*%S" .) ))');
+    foreach (['low' => [$free - 60000000, 60, 'target_files_low'], 'tight' => [(int) ($free / 1.5), 1, 'target_files_tight'], 'full' => [$free + 20000000, 1, 'target_full']] as $what => [$room, $pct, $code]) {
+        foreach (['aaaa-0001' => 'yes'] + ($what === 'low' ? ['bbbb-0009' => ''] : []) as $uuid => $ask) {
+            $put($uuid);
+            @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/told.json');
+            $w->src('head -c ' . ($what === 'low' ? 10 : 200000000) . ' /dev/urandom >big');
+            $r = $w->night('', ['UB_FILES_ROOM' => $what === 'low' ? 10000000 : $room, 'UB_TGT_MIN_FREE_PCT' => $what === 'low' ? 95 : 1]);
+            same("usb write: ... the disk $what, its retention " . ($ask ? 'not said yet: the warning says so first' : 'said: as always'), [[$code, $ask], $ask === 'yes'],
+                [$ways($r['out'])[0] ?? null, str_contains($r['out'], 'First set how long its states stay')], $r['out'] . $w->log);
+        }
+    }
     $w->close('usb write: the retention not said yet');
+}
+
+/**
+ * 2.0.4 (review N1): what a disk loses when it comes back. This server writes it with few states and takes it out of its targets; another one
+ * takes it over and keeps far more; this one takes it back - Mr. Restori's own click on the real disk each time, then the engine: no state
+ * goes until the retention is said, also when the target never left targets.ini. A disk nobody else wrote to: its old numbers, which delete
+ */
+function testUsbWriteKeepBack(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: a disk taken back - not run here ($no)", true);
+        return;
+    }
+    $saved = $GLOBALS['rs'];
+    $writer = $GLOBALS['backupFilesWriter'] ?? null;
+    $GLOBALS['backupFilesWriter'] = true;
+    try {
+        foreach (['another server had it meanwhile' => [true, false], 'another server had it, the target never left here' => [true, true], 'nobody else wrote there' => [false, false]] as $what => [$other, $stays]) {
+            $w = new UsbWrite('keepback', 400, ['keep' => '9 0 0']);
+            $t = $w->t;
+            foreach (['usb/data/restore', 'usb/root', 'usb/looks'] as $d) {
+                mkdir("$t/$d", 0700, true);
+            }
+            file_put_contents("$t/usb/none.ini", '');
+            $dev = basename($w->dev);
+            $GLOBALS['rs'] = array_merge($saved, ['data' => "$t/usb/data/restore", 'job_file' => "$t/usb/data/restore-job.json", 'targets_file' => "$t/data/targets.ini", 'target_ctx' => ['root' => "$t/usb/root", 'look_root' => "$t/usb/looks",
+                'uuid_dir' => "$t/by-uuid", 'var_ini' => "$t/var.ini", 'state' => "$t/data/state", 'disks_ini' => "$t/usb/none.ini", 'devs_ini' => "$t/usb/none.ini",
+                'lsblk' => (string) json_encode(['blockdevices' => [['name' => 'sdx', 'path' => '/dev/sdx', 'type' => 'disk', 'tran' => 'usb', 'size' => 4000000000000, 'rm' => false, 'model' => 'Elements', 'serial' => 'S9',
+                    'children' => [['name' => $dev, 'path' => $w->dev, 'type' => 'part', 'fstype' => 'xfs', 'label' => 'USO-7e57', 'uuid' => 'aaaa-0001', 'mountpoint' => null]]]]])]]);
+            $ctx = $GLOBALS['rs']['target_ctx'];
+            unset($GLOBALS['rs']['target_open'], $GLOBALS['rs']['target_keep'], $GLOBALS['rs']['files_held'], $GLOBALS['rs']['files_seen'], $GLOBALS['rs']['files_req']);
+            $adopt = function (): mixed {
+                clearstatcache(true);
+                try {
+                    return rsfAdopt(['disk' => 'aaaa-0001', 'confirm' => true, 'how' => 'replace', 'name' => 'Open disk'])['keep_ask'];
+                } catch (Problem $p) {
+                    return $p->key;
+                } finally {
+                    rsfReleaseAll();
+                }
+            };
+            $nights = function (int $n) use ($w): array {
+                for ($r = []; $n > 0; $n--) {
+                    $w->src('date +%N >a');
+                    $r = $w->night();
+                }
+                return $r;
+            };
+            $be = function (string $guid, string $from, string $to) use ($t): void {          // the other server: its id, its notes
+                file_put_contents("$t/var.ini", "mdState=\"STARTED\"\nfsState=\"Started\"\nregGUID=\"$guid\"\n");
+                rename("$t/data/state", "$t/data/state-$from");
+                is_dir("$t/data/state-$to") ? rename("$t/data/state-$to", "$t/data/state") : mkdir("$t/data/state", 0755);
+            };
+            $nights($other ? 1 : 2);
+            $w->target(['keep' => '1 0 0', 'keep_vms' => '2']);
+            if (!$stays) {
+                backupTargetKeepNote(UsbWrite::ID, backupReadTargets("$t/data/targets.ini")[UsbWrite::ID], $ctx);
+                backupTargetDrop(UsbWrite::ID, "$t/data/targets.ini");
+            }
+            $b = null;
+            if ($other) {
+                $mine = (string) file_get_contents("$t/data/targets.ini");
+                $be('9999-5678-abcd-0123456789AB', 'a', 'b');
+                file_put_contents("$t/data/targets.ini", '');
+                $b = $adopt();
+                backupTargetKeepAsked(UsbWrite::ID, 'aaaa-0001', $ctx, false);
+                $w->target(['keep' => '30 0 0']);
+                $nights(2);
+                $be('1234-5678-abcd-0123456789AB', 'b', 'a');
+                file_put_contents("$t/data/targets.ini", $mine);
+            }
+            $s = $w->sums();
+            $asked = $adopt();
+            $r = $nights(1);
+            $now = count($w->unit('Shares/Fotos')['states']);
+            if ($other) {
+                same("usb write back: $what - asked, the next run writes and deletes nothing", [true, 3, true, 'ok', 4], [$b, count($s), $asked, $r['result'], $now], $w->log);
+                $w->same("usb write back: $what", $s);
+                backupTargetKeepAsked(UsbWrite::ID, 'aaaa-0001', $ctx, false);
+                $w->target(['keep' => '1 0 0']);
+                $nights(1);
+                same("usb write back: $what - … said, the retention deletes again", true, count($w->unit('Shares/Fotos')['states']) <= 2, $w->log);
+            } else {
+                same("usb write back: $what - its old numbers, unasked, and the next run deletes by them", [2, false, 'ok', true], [count($s), $asked, $r['result'], $now <= 2], $w->log . json_encode($now));
+            }
+            $w->close("usb write back: $what");
+        }
+    } finally {
+        rsfReleaseAll();
+        $GLOBALS['rs'] = $saved;
+        $GLOBALS['backupFilesWriter'] = $writer;
+        if ($writer === null) {
+            unset($GLOBALS['backupFilesWriter']);
+        }
+    }
 }
 
 /** 2.99.12: while a state is cloned the room is looked at as well - a tree of long names and links takes more than was reckoned */

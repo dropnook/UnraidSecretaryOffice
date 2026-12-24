@@ -835,9 +835,10 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
   left open** («Leave out» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
   2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
-  share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`); its drift is a note, and after 30 days
+  share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`) — in one that went out
+  before without a record of its folders it goes on (`wentOut()`, `share_went_out`); its drift is a note, and after 30 days
   one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
-  (`listKeep()`), never the list as a whole. **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
+  (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
   starts Kopia.** **«Is everything protected?» goes by results, never settings alone**: a row
@@ -2240,8 +2241,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsTargetPlaces()` makes it his backup place where this server has none; the flash's archive in it counts (`flashMode()`)
   and can be downloaded (`apiFlashFile()`, only below `<office's share>/restore/<id>-place-<time>`).
   **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
-  the folder goes on (2.0.4: with the retention this server had for it, `backupTargetKeepWas()`: removed.json, states.json; not
-  known = no run deletes a state there until it is said, `keep-ask.json`, `backupTargetKeepAsked()`) and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
+  the folder goes on (2.0.4: with the retention this server had for it, `backupTargetKeepWas()`: removed.json, states.json — only
+  on a disk whose marker names this server and that no other wrote to since, `backupTargetUntouched()`: the marker's token is in
+  session.json; else no run deletes a state there until it is said, `keep-ask.json`, `backupTargetKeepAsked()`, also for a target
+  of this server's another one had taken over) and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
   that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`; the last 16), `beside`: a folder of its own (a
   folder of that name that holds something is somebody's: `<name>-<4 hex>`; that one too: `restore_files_beside_taken`), the
   old one never this server's and from then on reached by hand only. targets.ini first (its bytes kept for the way
@@ -2464,8 +2467,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
     names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
     (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
-  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone); what doesn't fit is named in one warning for the disk (`files_tight_say`: `target_files_tight {id, name, free, missed, room, gone, frozen}`), never an error for each unit (`target_files_no_room` stays for a unit too big for a disk that isn't tight); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
-    `target_files_low {id, name, free, size, full, gone, frozen}`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
+  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone); what doesn't fit is named in one warning for the disk (`files_tight_say`: `target_files_tight`), never an error for each unit (`target_files_no_room` stays for a unit too big for a disk that isn't tight); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
+    `target_files_low`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
     rsync's «No space left» can be lost on a full disk (3.5.2 then only says «Broken pipe»): an rsync that broke off with less than `UB_FILES_ROOM` or 16 MB free did not fit. No room for the copy's record: the same; «no space» from a `sync` is a lost write (`target_files_sync`).
   * **«That's intended…»:** `backup.sh --part-accept=<key>` (`--part-undo=<key>` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`, `no_settings`, `not_missing`, `write`).
     `empty:<share or share/folder>`: emptied or deleted on purpose. Only for what the last run that reached it held as `empty` or `gone` (the path is `last.value` in `states.json`) and that still has nothing in it. `gone`: nowhere any more, and nobody said so — the share when nothing of it is left on any pool or disk (one yes for its own copy and for all that lay in it), else the app's or VM's folder. An app goes on without it, a share that is nowhere gets no state (`left_out`); out of the setup, nobody asks. Of `empty` the empty state is then made; of a share it carries `confirmed` with its own `seq`, so the older states age as ever. Over once
@@ -2538,10 +2541,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `disk_missing`, `empty`, `gone`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `stage`, `writer` (`part_missing` from `parts.sh` stands only in `states.json`: the run has said it); `target_files_incomplete {…the same}` — why `stopped`, `changed`,
     `sync`, `stuck`, `unreadable`, `unreadable_many`, `hidden_many`, `hidden`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
     (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
-    `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
-    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
-    `target_files_tight {id, name, free, missed, room, gone, frozen}` (nearly full: what no longer fitted in this run, 2.99.12),
-    `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
+    `target_files_no_room {id, name, unit, need, free, room, gone, frozen, ask}` (bytes; `gone`, `frozen`: units that could go; `ask=yes`, 2.99.12: taken over and its retention not said yet, so nothing is deleted there — the first way out); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
+    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go), `ask`,
+    `target_files_tight {id, name, free, missed, room, gone, frozen, ask}` (nearly full: what no longer fitted in this run, 2.99.12),
+    `target_files_low {id, name, free, size, full, gone, frozen, ask}` (said once; `full`: below that nothing new is begun).
   * **A disk refused by its marker after the mount** (both modes, `target_storage_open`, 2.99.6): `target_other_server {id, name}`
     (a warning: a new USB stick here, or another server took it over), errors `target_wrong_disk {id, name}` (another target's
     marker, another mode or folder, or this server's folder is no folder there), `target_no_marker {id, name}`, `target_disk_silent

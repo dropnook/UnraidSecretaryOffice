@@ -1460,8 +1460,16 @@ function testUsbFilesRestoreKeep(): void
 {
     $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufkeep-' . getmypid();
     $states = fn (array $more = []): string => (string) json_encode($more + ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'keep' => '30 12 24', 'keep_vms' => 5, 'units' => []]);
-    // what lies in state/target-<id>, whose mark, the answer => [keep, keep_vms, asked, the found row's keep]
+    // the disk's token as this server's last run there noted it (session.json); another one on the disk: somebody else wrote there since
+    $ours = str_repeat('b2', 8);
+    $session = ['session.json' => (string) json_encode(['v' => 1, 'fs_uuid' => UF_UUID, 'run' => 'r', 'open' => false, 'unclean' => [], 'disks' => [str_repeat('a1', 8) => ['run' => 'r', 'open' => false, 'unclean' => [], 'tokens' => [$ours], 'seen' => 1]]])];
+    $known = ['states.json' => $states(), 'removed.json' => $states()];
+    // what lies in state/target-<id>, whose mark, the answer => [keep, keep_vms, asked, the found row's keep], the token on the disk
     $cases = [
+        'N1: this server\'s mark, but another server wrote there meanwhile' => [$known, true, 'replace', [null, null, true, null], str_repeat('c3', 8)],
+        'N1: another server took it over and kept its states longer - this one takes it back' => [$known, false, 'replace', [null, null, true, null], str_repeat('c3', 8)],
+        'N1: another server took it over and has not written yet - its word all the same' => [$known, false, 'replace', [null, null, true, null]],
+        'N1: no note of who wrote there last' => [['session.json' => '{}'] + $known, true, 'replace', [null, null, true, null]],
         'its last run here' => [['states.json' => $states()], true, 'replace', ['30 12 24', '5', false, [30, 12, 24, 5]]],
         'the numbers changed after that run: as they were when it was removed' => [['states.json' => $states(), 'removed.json' => $states(['keep' => '60 0 0', 'keep_vms' => 9])], true, 'replace', ['60 0 0', '9', false, [60, 0, 0, 9]]],
         'another disk\'s list under the same id' => [['states.json' => $states(['fs_uuid' => 'bbbb-9999'])], true, 'replace', [null, null, true, null]],
@@ -1472,19 +1480,18 @@ function testUsbFilesRestoreKeep(): void
         'another server\'s, beside it (a new folder)' => [[], false, 'beside', [null, null, false, null]],
     ];
     $base = $tmp;
-    foreach ($cases as $what => [$files, $mine, $how, $want]) {
+    foreach ($cases as $what => $case) {
+        [$files, $mine, $how, $want] = $case;
         $tmp = $base . '-' . substr(md5($what), 0, 6);           // a folder of its own each: PHP keeps the paths it resolved for two minutes
         exec('rm -rf ' . escapeshellarg($tmp));
         $w = ufWorld($tmp, false);
         $had = array_intersect_key($GLOBALS, array_flip(['backupFilesWriter', 'formatCtx', 'formatDir']));
         $GLOBALS['backupFilesWriter'] = true;
         try {
-            if ($mine) {
-                $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
-                file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['server_id' => (string) targetServerId($w['ctx'])] + $m));
-            }
+            $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
+            file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['token' => $case[4] ?? $ours] + ($mine ? ['server_id' => (string) targetServerId($w['ctx'])] : []) + $m));
             @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
-            foreach ($files as $f => $text) {
+            foreach ($files + $session as $f => $text) {
                 file_put_contents("$tmp/state/target-" . UF_ID . "/$f", $text);
             }
             rstLook();
@@ -1512,16 +1519,43 @@ function testUsbFilesRestoreKeep(): void
             $w['stop']();
         }
     }
+    // a target that never left targets.ini, its mark another server's: a new USB stick here - its numbers go on, nobody is asked; another
+    // server had taken it over and written there - asked as well
+    foreach (['a new USB stick here' => [$ours, false], 'another server had it and wrote there' => [str_repeat('c3', 8), true]] as $what => [$token, $asks]) {
+        $tmp = $base . '-' . substr(md5($what), 0, 6);
+        exec('rm -rf ' . escapeshellarg($tmp));
+        $w = ufWorld($tmp);
+        $writer = $GLOBALS['backupFilesWriter'] ?? null;
+        $GLOBALS['backupFilesWriter'] = true;
+        try {
+            $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
+            file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['token' => $token, 'server_id' => str_repeat('f', 16), 'server_name' => 'OldBox'] + $m));
+            @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+            file_put_contents("$tmp/state/target-" . UF_ID . '/session.json', $session['session.json']);
+            $r = $w['try'](fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => 'replace']));
+            $t = backupReadTargets("$tmp/targets.ini")[UF_ID] ?? [];
+            same("usb files keep: this server's own target taken back, $what - whether it is asked, its numbers as they were", [$asks, '7 4 6', $asks],
+                [$r['keep_ask'] ?? null, $t['keep'] ?? null, backupTargetFiles(UF_ID, $t, null, $w['ctx'])['keep_ask'] ?? null], json_encode($r));
+        } finally {
+            $GLOBALS['backupFilesWriter'] = $writer;
+            if ($writer === null) {
+                unset($GLOBALS['backupFilesWriter']);
+            }
+            $w['stop']();
+        }
+    }
     $tmp = $base;
     // taken out of the targets: the retention is noted beside its states; a second question about nothing never
     $ctx = ['state' => "$tmp/state"];
     exec('rm -rf ' . escapeshellarg($tmp));
     mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+    file_put_contents("$tmp/state/target-" . UF_ID . '/session.json', $session['session.json']);
+    $keepWas = fn (string $uuid, string $folder = 'Tower') => backupTargetKeepWas(['id' => UF_ID, 'folder' => $folder, 'disk_id' => str_repeat('a1', 8), 'token' => $ours], 'mine', $uuid, $ctx);
     $t = ['mode' => 'files', 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'keep' => '30 12 24', 'keep_vms' => '5'];
     backupTargetKeepNote(UF_ID, $t, $ctx);
     same('usb files keep: noted when the target is removed, the default as its numbers too; for this disk and folder alone', [['keep' => '30 12 24', 'keep_vms' => '5'], null, null, ['keep' => TARGET_KEEP, 'keep_vms' => (string) TARGET_KEEP_VMS]],
-        [backupTargetKeepWas(UF_ID, strtoupper(UF_UUID), 'Tower', $ctx), backupTargetKeepWas(UF_ID, 'bbbb-9999', 'Tower', $ctx), backupTargetKeepWas(UF_ID, UF_UUID, 'Other', $ctx),
-         (function () use ($t, $ctx) { backupTargetKeepNote(UF_ID, array_diff_key($t, ['keep' => 1, 'keep_vms' => 1]), $ctx); return backupTargetKeepWas(UF_ID, UF_UUID, 'Tower', $ctx); })()]);
+        [$keepWas(strtoupper(UF_UUID)), $keepWas('bbbb-9999'), $keepWas(UF_UUID, 'Other'),
+         (function () use ($t, $ctx, $keepWas) { backupTargetKeepNote(UF_ID, array_diff_key($t, ['keep' => 1, 'keep_vms' => 1]), $ctx); return $keepWas(UF_UUID); })()]);
     exec('rm -rf ' . escapeshellarg($tmp));
     check('usb files keep: … by the removing itself, before the section goes', (bool) preg_match('/backupTargetKeepNote\(\$id, \$t, \$ctx\);[^\n]*\n\s*if \(!backupTargetDrop\(/', (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php')));
     // the words: no promise beyond what holds
@@ -1530,7 +1564,13 @@ function testUsbFilesRestoreKeep(): void
         check("usb files keep: the dialog names the retention, or that nothing goes until it is said ($l)", !str_contains((string) $j['uf.adopt_back_text'], $never) && isset($j['uf.adopt_keep'], $j['uf.adopt_keep_ask'], $j['uf.adopted_ask'])
             && !array_filter(['{days}', '{weeks}', '{months}', '{vms}'], fn ($x) => !str_contains($j['uf.adopt_keep'], $x)));
     }
+    // N4: nothing is deleted, so the disk fills up - said in the dialog, whichever way it comes over, and in the target's row
+    foreach (['en' => 'fills up with every backup', 'de' => 'mit jedem Backup', 'it' => 'a ogni backup', 'fr' => 'à chaque sauvegarde', 'es' => 'con cada copia'] as $l => $fills) {
+        $j = langFile(OFFICE_WEB . "/desks/restore/lang/$l.json") + langFile(OFFICE_WEB . "/desks/backup/lang/$l.json");
+        same("usb files keep: … and that the disk fills up until then ($l)", [], array_values(array_filter(['uf.adopt_keep_ask', 'uf.adopt_replace_hint', 'uf.adopt_own_keep', 'targets.keep_ask'], fn ($k) => !str_contains((string) ($j[$k] ?? ''), $fills))));
+    }
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    check('usb files keep: … the own target with another server\'s mark too', str_contains($js, "if (f.own) body.appendChild(el('p', '', T('uf.adopt_own_keep')));"));
     check('usb files keep: … before the click', strpos($js, "T('uf.adopt_keep'") > 0 && strpos($js, "T('uf.adopt_keep'") < strpos($js, '`${ID}.files_adopt`'));
 }
 

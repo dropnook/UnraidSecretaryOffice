@@ -2647,6 +2647,8 @@ function filesAdoptDialog(f) {
   if (!f.own && !back) body.appendChild(ways);
   // 2.0.4: how long its states stay from now on, before the click - as it was here, else nothing goes until the user has said it
   if (back) body.appendChild(el('p', '', Array.isArray(f.keep) ? T('uf.adopt_keep', { days: f.keep[0], weeks: f.keep[1], months: f.keep[2], vms: f.keep[3] }) : T('uf.adopt_keep_ask')));
+  // this server's own target with another server's mark: its numbers stay, unless that server wrote there (rsfAdopt()) - only the disk tells
+  if (f.own) body.appendChild(el('p', '', T('uf.adopt_own_keep')));
   const lab = el('label', 'rs-ok');
   const ok = el('input');
   ok.type = 'checkbox';

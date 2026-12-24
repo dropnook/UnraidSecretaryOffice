@@ -1783,13 +1783,16 @@ function backupTargetStates(string $id, array $t, array $ctx = []): ?array
  * 2.0.4: how long the states on a disk of plain files stayed, for the moment it is taken up again - its section left targets.ini
  * with the target, and with it 30 days would have become the 7 of the default: the next run deletes before it copies. As it was
  * when the target was removed (removed.json, backupTargetKeepNote()), else as the engine's last run there had it (states.json) -
- * of this very disk and folder only. Null: not known, or nobody confirmed it so far (backupTargetKeepAsked()).
+ * of this very disk and folder only, and only while the disk was this server's all along (N1): its mark ($marker, $whose) names this
+ * server, and nobody else wrote there since (backupTargetUntouched()). Null: not known, or nobody confirmed it so far
+ * (backupTargetKeepAsked()).
  *
  * @return ?array{keep: string, keep_vms: string}
  */
-function backupTargetKeepWas(string $id, string $uuid, string $folder, array $ctx = []): ?array
+function backupTargetKeepWas(array $marker, string $whose, string $uuid, array $ctx = []): ?array
 {
-    if (backupTargetKeepAsked($id, $uuid, $ctx)) {
+    [$id, $folder] = [(string) $marker['id'], (string) $marker['folder']];
+    if ($whose !== 'mine' || backupTargetKeepAsked($id, $uuid, $ctx) || !backupTargetUntouched($marker, $uuid, $ctx)) {
         return null;
     }
     foreach (['removed.json', 'states.json'] as $file) {
@@ -1800,6 +1803,18 @@ function backupTargetKeepWas(string $id, string $uuid, string $folder, array $ct
         }
     }
     return null;
+}
+
+/**
+ * Nobody but this server has written to the disk since its own last run there: every run that opens one gives its mark a new token
+ * and notes it on its server (session.json, backup/lib/files.sh files_session_open()). Another server's run leaves a token nobody
+ * here knows - and may have kept its states far longer than this server's numbers say. Not known here counts as written to
+ */
+function backupTargetUntouched(array $marker, string $uuid, array $ctx = []): bool
+{
+    $j = backupTargetNote((string) $marker['id'], 'session.json', $ctx);
+    $tokens = $j !== null && is_string($j['fs_uuid'] ?? null) && strcasecmp($j['fs_uuid'], $uuid) === 0 ? $j['disks'][$marker['disk_id'] ?? '']['tokens'] ?? null : null;
+    return is_string($marker['token'] ?? null) && is_array($tokens) && in_array($marker['token'], $tokens, true);
 }
 
 /** A target of plain files is about to leave targets.ini: its retention beside its states, for backupTargetKeepWas() */

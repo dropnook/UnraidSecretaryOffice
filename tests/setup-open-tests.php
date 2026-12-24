@@ -124,10 +124,10 @@ function testSetupDecideLater(): void
         same('later: «Take none of these» - nothing of them is sent: no share, VM, app, dump, container, no rule for a folder',
             [[], ['kopia', 'c1', 'c2', 'c3'], [], [], ['/kopia/'], ['/c1/', '/c2/', '/c3/'], false],
             [$r['none']['keys'] ?? null, $r['none']['known'] ?? null, $r['none']['run'] ?? null, $r['none']['skip'] ?? null, $r['none']['ignore'] ?? null, $r['none']['folders'] ?? null, $r['none']['dump'] ?? null]);
-        same('later: … they stand under «left open», the changes hold only what is not new (and the rule for the folder of the VM: «domains» has no record of its folders yet)', [array_map(fn ($n) => [$n, true], $new), ['setup.apply_group_later {"n":7}'], ['flash|mode', 'libvirt|mode', 'share|domains|kopia_ignore']],
+        same('later: … they stand under «left open», the changes hold only what is not new (no rule for the folder of the VM either: «domains» goes offsite already)', [array_map(fn ($n) => [$n, true], $new), ['setup.apply_group_later {"n":7}'], ['flash|mode', 'libvirt|mode']],
             [$r['none']['rows'] ?? null, $r['none']['said'] ?? null, $r['none']['changes'] ?? null]);
         same('later: one new share taken in after all - it alone is sent, the rest stays open, nothing saved is missing',
-            [['share|Filme|mode'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/'], ['flash|mode', 'libvirt|mode', 'share|Filme|mode', 'share|domains|kopia_ignore'], []],
+            [['share|Filme|mode'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/'], ['flash|mode', 'libvirt|mode', 'share|Filme|mode'], []],
             [$r['one']['keys'] ?? null, $r['one']['known'] ?? null, $r['one']['ignore'] ?? null, $r['one']['changes'] ?? null, $r['one']['unsaid'] ?? null]);
         same('later: … remembered under each thing\'s own key (an app with the containers it was said of)',
             [['app|stack|decide_later', ['newapp', 'newdb']], ['share|Musik|decide_later', 'yes'], ['share|appdata|folders_later', ['loose']], ['vm|vmnew|decide_later', 'yes']], $r['one']['kept'] ?? null);
@@ -176,6 +176,8 @@ function setupOpenFirstTime(array $r): void
     same('later: … an app the same: the new app\'s folders stay out like those of the apps only local', ['domains' => ['snapshot', []], 'appdata' => ['kopia', ['/c2/', '/c3/', '/newapp/', '/newdb/']],
         'out' => [['appdata', 1000, ['stack', 'c2', 'c3']]], 'how' => [['app:stack:stack', $here]]], $r['firstApp'] ?? null);
     same('later: … the new VM itself raised, then left open: its share goes nowhere, nothing is left behind', ['domains' => ['snapshot', []], 'appdata' => ['snapshot', []], 'out' => null, 'how' => [['vm:vmnew', '']]], $r['firstBack'] ?? null);
+    same('later: … a share that went out so far without a record of its folders keeps the copy of what is left open in it - only one nothing took copies of yet goes for the first time',
+        [['kopia', [], ['']], ['kopia', ['/vmnew/'], [$here]]], $r['went'] ?? null);
     same('later: one new container of a known app left open - its folder is not the app\'s yet, the app\'s own level stays lit; nothing lit for a new app left open',
         ['folder' => ['appdata/c1'], 'lit' => ['setup.level.2'], 'row' => [['app:stack:s1', true], ['app:stack:s1', true]], 'newLit' => []], $r['member'] ?? null);
 }
@@ -193,6 +195,8 @@ function setupOpenLists(array $r): void
     same('later: … a new look that proposes other lists - his part goes onto the new ones', ['ignore' => ['/kopia/', '/logs/', '/newapp/', '/newdb/', '/later/', '/private/'], 'known' => $known, 'partner' => ['bbbbbbbb', 'aaaaaaaa']], $h['look'] ?? null);
     same('later: … a partner that is no more doesn\'t come back with it', [], $h['gone'] ?? null);
     same('later: … a share an app had raised goes back with it, the one he set stays', ['snapshot', 'snapshot'], $h['modes'] ?? null);
+    same('later: … a share an app takes along (its tick), set to «off» or to «offsite» by him before: as it stood; the app that raised it left open itself - his own level again',
+        ['off' => ['snapshot', 'snapshot'], 'out' => ['kopia', 'kopia'], 'left' => ['kopia', 'snapshot']], $h['along'] ?? null);
 }
 
 /** S1, the engine: the first record of a share takes in no folder that belongs only to something new nobody decided about - whatever sent the decisions */
@@ -237,6 +241,7 @@ function setupOpenEngineFirst(): void
         . "[share \"domains\"]\nmode = snapshot\n[share \"appdata\"]\nmode = snapshot\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n");
     $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_DISKS_INI=$tmp/fake/disks.ini UB_NOTIFY_BIN=$tmp/bin/notify UB_MOUNTS_FILE=$tmp/fake/mounts FAKE=$tmp/fake";
     $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
+    $was = (string) file_get_contents("$data/settings.ini");
     $out = $setup('--plan');
     $p = json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true)['P'] ?? [];
     $dec = array_filter($p, fn ($k) => !str_starts_with((string) $k, 'vm|Neu|'), ARRAY_FILTER_USE_KEY);
@@ -244,7 +249,7 @@ function setupOpenEngineFirst(): void
     file_put_contents("$tmp/dec.json", json_encode($dec));
     $out .= $setup("--apply=$tmp/dec.json");
     $ini = (string) @file_get_contents("$data/settings.ini");
-    $of = fn (string $s) => preg_match('/\[share "' . $s . '"\]\n(.*?)(?=\n\[|\z)/s', $ini, $m) && preg_match_all('/^kopia_known = (.*)$/m', $m[1], $k) ? $k[1] : null;
+    $of = function (string $s) use (&$ini): ?array { return preg_match('/\[share "' . $s . '"\]\n(.*?)(?=\n\[|\z)/s', $ini, $m) && preg_match_all('/^kopia_known = (.*)$/m', $m[1], $k) ? $k[1] : null; };
     same('later (engine): two shares go to a target for the first time - recorded without the folder of the new VM and of the new app nobody decided about; one a known app uses too, and one of nobody, go as they did',
         [['/Alt/'], ['/a/', '/both/', '/loose/']], [$of('domains'), $of('appdata')], $out . $ini);
     $said = array_values(array_filter(array_map(fn ($m) => match ($m['code'] ?? '') { 'new_folder_local' => ($m['params']['share'] ?? '') . '/' . ($m['params']['folder'] ?? ''), 'folders_open' => ($m['params']['share'] ?? '') . ': ' . ($m['params']['list'] ?? ''), default => null },
@@ -252,6 +257,12 @@ function setupOpenEngineFirst(): void
     sort($said);
     same('later (engine): … said: they stay here until it is decided; one whose app also uses a folder that goes gets a rule - it would have gone along with it', [['appdata: b', 'domains/Neu'], true],
         [$said, (bool) preg_match('/\[share "appdata"\]\n(?:(?!\n\[).)*?kopia_ignore = \/b\/\n/s', $ini)], $out . $ini);
+    // N2: the same two shares went there before, only without a record: nothing in them loses its copy offsite
+    file_put_contents("$data/settings.ini", preg_replace('/(\[share "(?:domains|appdata)"\]\nmode = )snapshot/', '$1kopia', $was));
+    $out = $setup("--apply=$tmp/dec.json");
+    $ini = (string) @file_get_contents("$data/settings.ini");
+    same('later (engine): shares that went offsite before without a record - the first one takes in what is left open too, no rule holds it back',
+        [['/Alt/', '/Neu/'], ['/a/', '/b/', '/both/', '/loose/'], false], [$of('domains'), $of('appdata'), str_contains($ini, 'kopia_ignore = /b/')], $out . $ini);
     hardeningRm($tmp);
 }
 
