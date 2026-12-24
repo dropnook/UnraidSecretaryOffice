@@ -281,6 +281,10 @@
   "loss.partly": {"one": "{n} recurso guardado solo en parte", "other": "{n} recursos guardados solo en parte"},
   "loss.parity_check": {"one": "La última comprobación de paridad del {when} encontró {n} error. Unraid no dice con seguridad si se corrigió, así que una reconstrucción puede ser incorrecta ahí.", "other": "La última comprobación de paridad del {when} encontró {n} errores. Unraid no dice con seguridad si se corrigieron, así que una reconstrucción puede ser incorrecta ahí."},
   "card.fewer": "funciona con un disco menos desde el {when}",
-  "phase.hung": "Mi última mirada no volvió: un disco o un pool no responde.",
-  "loss.why.doubt_gone": {"one": "No lo sé: {with} ha desaparecido, y la reconstrucción lo necesita.", "other": "No lo sé: {with} han desaparecido, y la reconstrucción los necesita."}
+  "loss.why.doubt_gone": {"one": "No lo sé: {with} ha desaparecido, y la reconstrucción lo necesita.", "other": "No lo sé: {with} han desaparecido, y la reconstrucción los necesita."},
+  "phase.nothing": "Ahora mismo no sé nada de tus discos.",
+  "trouble.failed": "Mi nueva mirada ha fallado.",
+  "trouble.hung": "Mi nueva mirada no volvió: un disco o un pool no responde.",
+  "trouble.as_of": "Lo que pone aquí es la situación del {when}, no la de ahora.",
+  "trouble.unsaved": "Ahora mismo no puedo anotar nada: mi carpeta de datos está llena o solo se puede leer. Lo que pone aquí es de ahora, pero no podré recordarlo."
 }

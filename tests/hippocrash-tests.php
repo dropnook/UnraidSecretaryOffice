@@ -276,14 +276,16 @@ function testHippoReserveNeedsTheOthers(): void
         $why = str_contains($what, 'gone') ? 'doubt_gone' : 'doubt';
         same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; its own files parity still carries", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], ['none', 'parity', []]],
             [$loss($all['disk1']), $loss($all['disk3']), $loss($all['disk2'])]);
-        same("hippo sick: … no file lies on parity, but whether it could be computed anew isn't known", ['none', 'unknown'], [$all['parity']['loss']['one'], $all['parity']['loss']['rebuild']]);
+        same("hippo sick: … nor «nothing» for parity: without it nothing could give back what disk2 can't be read for", ['unknown', $why, ['disk2'], 'unknown'], [...$loss($all['parity']), $all['parity']['loss']['rebuild']]);
         $all = $run(md5($what . 2), $two, $sick);
-        same('hippo sick: … a second parity disk that is free makes up for it', ['none', 'parity', []], $loss($all['disk1']));
+        same('hippo sick: … a second parity disk that is free makes up for it, for parity too', [['none', 'parity', []], ['none', 'parity_spare', []], ['none', 'parity_spare', []]], [$loss($all['disk1']), $loss($all['parity']), $loss($all['parity2'])]);
     }
     $all = $run('two sick', $two, fn (HippoLab $l): array => ['disk2' => ['numErrors' => '9'], 'disk3' => ['numErrors' => '9']]);
-    same('hippo sick: … not for two sick ones', [['unknown', 'doubt', ['disk2', 'disk3']], ['none', 'parity', []]], [$loss($all['disk1']), $loss($all['disk2'])]);
+    same('hippo sick: … not for two sick ones', [['unknown', 'doubt', ['disk2', 'disk3']], ['none', 'parity', []], ['unknown', 'doubt', ['disk2', 'disk3']]], [$loss($all['disk1']), $loss($all['disk2']), $loss($all['parity'])]);
     $all = $run('parity sick', [], $errors('parity'));
-    same('hippo sick: … the parity disk itself shows errors', ['unknown', 'doubt', ['parity']], $loss($all['disk1']));
+    same('hippo sick: … the parity disk itself shows errors: its own failure costs no file', [['unknown', 'doubt', ['parity']], ['none', 'parity_self', []]], [$loss($all['disk1']), $loss($all['parity'])]);
+    $all = $run('both', $two, fn (HippoLab $l): array => ['parity2' => ['numErrors' => '9'], 'disk2' => ['numErrors' => '9']]);
+    same('hippo sick: … one of two parity disks and a data disk are sick: the well parity disk is the only one that counts', ['unknown', 'doubt', ['disk2']], $loss($all['parity']));
     $all = $run('failed', ['disk1' => ['status' => 'DISK_DSBL']], $errors('disk2'));
     same('hippo sick: a disk that failed already hangs on the sick one: not known', ['unknown', 'doubt', ['disk2']], $loss($all['disk1']));
     // «Rebuild» would read it whole: that board isn't shown (nobody has tried it) — also when the array was started since, and Unraid's count stands at 0 again
@@ -357,6 +359,18 @@ function testHippoGoneDevice(): void
     same('hippo gone: … plugged in again it has another letter: still gone for Unraid', ['bad', ['away']], array_slice(hippoSum($lab->look($ini, $now + 1800, $z)['uso204v']), 0, 2));
     $lab->block($all);
     same('hippo gone: … back: over', 'ok', $lab->look($ini, $now + 2700, $z)['uso204v']['verdict']);
+    // a btrfs mirror's half that is gone: errors counted on it don't make it less bad
+    $lab = new HippoLab("$tmp/btrfs");
+    $uuid = $lab->w->btrfs('ok');
+    $b = watchDisksIni(['tank' => ['fsType' => 'btrfs', 'uuid' => $uuid]]);
+    $there = array_values(array_filter(array_map(fn (array $d): string => (string) ($d['device'] ?? ''), $b)));
+    $lab->block($there);
+    $lab->look($b, $now);
+    $lab->block(array_diff($there, ['sdi']));
+    same('hippo gone: a btrfs mirror, one half gone from the server', ['bad', ['away']], array_slice(hippoSum($lab->look($b, $now + 900)['tank']), 0, 2));
+    $lab->w->btrfs('ok', null, 0, ['stats/2' => ['write_io_errs' => 70, 'read_io_errs' => 7]]);
+    $p = $lab->look($b, $now + 1800)['tank'];
+    same('hippo gone: … then its write errors grow: still red, still «gone», and the errors beside it', ['bad', 'away', true], [$p['verdict'], $p['cases'][0]['sit'], in_array('errors', array_column($p['cases'], 'sit'), true)]);
     // parity out, disk1 dead, and nobody read it since: Unraid counts no error
     $ini = array_replace_recursive(array_intersect_key(diskstateIni('array-two-out'), ['parity' => 1, 'parity2' => 1, 'disk1' => 1, 'disk2' => 1]), ['disk1' => ['numErrors' => '0']]);
     $lab = new HippoLab("$tmp/a");
@@ -410,6 +424,201 @@ function testHippoShrunk(): void
     hardeningRm($tmp);
 }
 
+/** The data folder takes nothing — full, or read-only, when its pool dies: the new state comes from RAM, and says that he can't keep it; not even that: he says that he knows nothing */
+function testHippoUnsaved(): void
+{
+    $tmp = hardeningTmp('hippo-unsaved');
+    $lab = new HippoLab("$tmp/lab");
+    $lab->look(watchDisksIni(), time(), watchDisksPool('ok'));
+    $memory = DATA_DIR . '/' . HIPPO_MEMORY;
+    $file = deskFile('hippocrash');
+    $was = is_file($file) ? file_get_contents($file) : null;
+    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
+    $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
+    $staff = $GLOBALS['agentStaffFile'] ?? null;
+    file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1}}');
+    $settings = $GLOBALS['hippoSettings'] ?? null;
+    try {
+        [$GLOBALS['hippoPaths'], $GLOBALS['agentStaffFile'], $GLOBALS['hippoRamFile'], $GLOBALS['hippoMapFile'], $GLOBALS['hippoSettings']] = [$lab->paths(), "$tmp/staff.json", "$tmp/ram.json", "$tmp/map.json", []];
+        array_map(function (string $k): void { $GLOBALS[$k] = null; }, $slots);
+        @unlink($memory);
+        writeAtomic($file, jsonEncode(['v' => 1, 'time' => time() - 5 * 86400, 'patients' => []]));
+        mkdir("$memory/x", 0700, true);         // nothing can take its place: as in a folder that takes nothing
+        $t = time();
+        hippoScan(true);
+        $s = hippoKept();
+        same('hippo unsaved: his memory can\'t be written: the state is the new one all the same, from RAM, and says so', [true, true, true], [$s['time'] >= $t, $s['unsaved'] ?? false, count($s['patients']) > 1]);
+        hippoMapMaybe(true);
+        same('hippo unsaved: … no look into the folders meanwhile: it couldn\'t be kept and would begin again and again', null, $GLOBALS['hippoMap']);
+        $GLOBALS['hippoRamFile'] = "$tmp/none/ram.json";
+        $threw = false;
+        try {
+            hippoScan(true);
+        } catch (RuntimeException) {
+            $threw = true;
+        }
+        check('hippo unsaved: … RAM takes nothing either: the look fails, and with it its process', $threw);
+        $GLOBALS['hippoRamFile'] = "$tmp/ram.json";
+        rmdir("$memory/x");
+        rmdir($memory);
+        hippoScan(true);
+        same('hippo unsaved: … the folder takes it again: kept there, gone from RAM', [false, false, true], [is_file("$tmp/ram.json"), hippoKept()['unsaved'] ?? false, is_file($memory)]);
+        // nothing at all is known
+        unlink($file);
+        $GLOBALS['hippoTrouble'] = 'failed';
+        $GLOBALS['hippoDone'] = hrtime(true);
+        $s = hippoPage(true);
+        same('hippo unsaved: no state at all and a look that failed: «I know nothing», no empty page of a server without disks', ['nothing', 'failed', null], [$s['phase'], $s['trouble'], $s['looked']]);
+        $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
+        check('hippo unsaved: the page: no green «nothing stood out», no green «loses nothing» of a look that failed', str_contains($js, "(trouble() && p.verdict === 'ok') ? 'unseen'") && str_contains($js, "none: live() ? 'ok' : ''") && str_contains($js, 'view.replaceChildren(...troubleNote(), head'));
+    } finally {
+        foreach ($keep as $k => $v) {
+            $GLOBALS[$k] = $v;
+        }
+        $GLOBALS['agentStaffFile'] = $staff;
+        $GLOBALS['hippoSettings'] = $settings;
+        unset($GLOBALS['hippoPaths'], $GLOBALS['hippoRamFile'], $GLOBALS['hippoMapFile']);
+        is_dir($memory) ? array_map('rmdir', array_filter(["$memory/x", $memory], 'is_dir')) : @unlink($memory);
+        $was === null ? @unlink($file) : file_put_contents($file, $was);
+        hardeningRm($tmp);
+    }
+}
+
+/** The Night Watchman is hired after Dr. Hippocrash saw an old state: it doesn't go away with him — he is shown it, and answering there ends it */
+function testHippoLaterWatchman(): void
+{
+    $tmp = hardeningTmp('hippo-later');
+    $now = strtotime('2026-12-24 12:00:00');
+    $sum = fn (HippoLab $l, array $ini, int $t): array => array_slice(hippoSum($l->look($ini, $now + $t)['tank']), 0, 2);
+    foreach (['he looked again before the answer' => true, 'he didn\'t look in between' => false] as $what => $between) {
+        $dir = "$tmp/" . md5($what);
+        $lab = new HippoLab("$dir/lab");
+        $uuid = $lab->w->btrfs('ok', null, 0, ['generation' => '900']);
+        $ini = watchDisksIni(['tank' => ['fsType' => 'btrfs', 'uuid' => $uuid]]);
+        $lab->look($ini, $now);
+        $lab->w->btrfs('ok', null, 0, ['generation' => '400']);
+        $sum($lab, $ini, 900);
+        // he comes, and knows nothing of what was before
+        $w = new WatchDisks("$dir/w");
+        $w->btrfs('ok', null, 0, ['generation' => '400']);
+        $w->round($ini, $now + 1000);
+        $lab->known = diskLookMem($w->st['disks']);
+        same("hippo later: $what: a Night Watchman without that history: the old state stays open", ['bad', ['split']], $sum($lab, $ini, 1200));
+        // as his round really begins: what Dr. Hippocrash has open is shown to him
+        $h = $lab->memory['disks'];
+        @mkdir("$dir/data", 0700, true);
+        file_put_contents("$dir/data/hippocrash-memory.json", json_encode(['disks' => $h]));
+        $w = new WatchDisks("$dir/w2");
+        $w->btrfs('ok', null, 0, ['generation' => '400']);
+        $w->st = ['disks' => ['v' => 1] + array_diff_key(diskLookSeed(diskLookMem(null), "$dir/data", true), ['new' => 1])];
+        same("hippo later: $what: … shown to him at his first round: he books it, so there is a place to answer", ['hw_member_split!'], $w->round($ini, $now + 1300)[1]);
+        $lab->known = diskLookMem($w->st['disks']);
+        $between && same("hippo later: $what: … open for both", ['bad', ['split']], $sum($lab, $ini, 1400));
+        $w->answer($now + 1500);
+        $w->round($ini, $now + 1600);
+        $w->round($ini, $now + 1900);
+        $w->round($ini, $now + 2200);
+        $lab->known = diskLookMem($w->st['disks']);
+        same("hippo later: $what: … answered there: over here too", ['ok', []], $sum($lab, $ini, 2300));
+        $lab->known = null;
+        same("hippo later: $what: … and it stays so when he is let go", ['ok', []], $sum($lab, $ini, 3300));
+    }
+    // he knows the pool himself, or nobody has anything open: his memory is his own
+    $mine = diskLookMem($w->st['disks']);
+    same('hippo later: whatever he saw himself isn\'t touched', $mine, diskLookSeed($mine, "$dir/data", true));
+    same('hippo later: … nor anything while Dr. Hippocrash doesn\'t work here', diskLookMem(null), diskLookSeed(diskLookMem(null), "$dir/data", false));
+    hardeningRm($tmp);
+}
+
+/** A pool got smaller, and that was fine — then ONE MORE disk goes: that is news, whatever was answered before */
+function testHippoOneMoreGone(): void
+{
+    $tmp = hardeningTmp('hippo-more');
+    $now = strtotime('2026-12-24 12:00:00');
+    $day = 86400;
+    $base = watchDisksIni();
+    $names = ['tank', 'tank2', 'tank3', 'tank4'];
+    $dev = ['tank' => 'sdh', 'tank2' => 'sdi', 'tank3' => 'sdj', 'tank4' => 'sdk'];
+    // the pool with these disks: a mirror, or the one left alone
+    $ini = function (array $there) use ($base, $names, $dev): array {
+        $out = $base;
+        foreach ($names as $n) {
+            $d = ['name' => $n, 'device' => $dev[$n], 'id' => "SERIAL-$n", 'idSb' => "SERIAL-$n", 'deviceSb' => "{$dev[$n]}1"] + $base[$n === 'tank' ? 'tank' : 'tank2'];
+            $out[$n] = in_array($n, $there, true) ? $d : WATCH_DISK_GONE + $d;
+        }
+        return $out;
+    };
+    $txg = 1000;
+    $pool = function (array $there) use ($dev, &$txg): array {
+        $leaf = [];
+        foreach ($there as $n) {
+            $leaf[$n] = ['name' => $n, 'vdev_type' => 'disk', 'guid' => '9' . crc32($n), 'path' => "/dev/{$dev[$n]}1", 'state' => 'ONLINE', 'read_errors' => '0', 'write_errors' => '0', 'checksum_errors' => '0'];
+        }
+        $v = count($leaf) === 1 ? $leaf : ['mirror-0' => ['name' => 'mirror-0', 'vdev_type' => 'mirror', 'guid' => '55', 'state' => 'ONLINE', 'vdevs' => $leaf]];
+        return ['tank' => ['name' => 'tank', 'state' => 'ONLINE', 'pool_guid' => '77', 'txg' => (string) (++$txg), 'error_count' => '0', 'vdevs' => ['tank' => ['name' => 'tank', 'vdev_type' => 'root', 'guid' => '77', 'state' => 'ONLINE', 'vdevs' => $v]]]];
+    };
+    $say = function (HippoLab $l, array $there, int $t) use ($ini, $pool, $now): array {
+        $p = $l->look($ini($there), $now + $t, $pool($there))['tank'];
+        return [$p['verdict'], array_column($p['cases'], 'sit'), $p['fewer'] ?? null];
+    };
+    [$four, $three, $two, $one] = [$names, ['tank', 'tank2', 'tank3'], ['tank', 'tank2'], ['tank']];
+    $red = ['bad', ['shrunk'], null];
+    $quiet = fn (int $t): array => ['ok', [], $now + $t];
+
+    // alone: a month without an answer is one
+    $lab = new HippoLab("$tmp/a");
+    $say($lab, $three, 0);
+    same('hippo more: a mirror of three, one goes: red, after a month a quiet line', [$red, $quiet(900)], [$say($lab, $two, 900), (function () use ($say, $lab, $two, $day): array { $say($lab, $two, 31 * $day); return $say($lab, $two, 40 * $day); })()]);
+    same('hippo more: … on day 41 a second one goes: red again, not «running with one disk less»', [$red, $red], [$say($lab, $one, 41 * $day), $say($lab, $one, 41 * $day + 900)]);
+    same('hippo more: … for a month of its own', [$red, $quiet(41 * $day)], [$say($lab, $one, 70 * $day), (function () use ($say, $lab, $one, $day): array { $say($lab, $one, 72 * $day); return $say($lab, $one, 72 * $day + 900); })()]);
+    // the same disk comes back, and goes once more
+    $lab = new HippoLab("$tmp/b");
+    $say($lab, $three, 0);
+    $say($lab, $two, 900);
+    $say($lab, $two, 31 * $day);
+    same('hippo more: the disk comes back: no line; it goes once more: red again (second time)', [$quiet(900), ['ok', [], null], $red], [$say($lab, $two, 32 * $day), $say($lab, $three, 33 * $day), $say($lab, $two, 34 * $day)]);
+    // two wanted, the third not
+    $lab = new HippoLab("$tmp/c");
+    $say($lab, $four, 0);
+    $say($lab, $two, 900);
+    $say($lab, $two, 31 * $day);
+    same('hippo more: two gone and wanted so, the third not', [$quiet(900), $red], [$say($lab, $two, 32 * $day), $say($lab, $one, 33 * $day)]);
+    // one of the two comes back: fewer missing is no news; it goes again: news
+    $lab = new HippoLab("$tmp/d");
+    $say($lab, $four, 0);
+    $say($lab, $two, 900);
+    $say($lab, $two, 31 * $day);
+    $say($lab, $two, 32 * $day);
+    same('hippo more: … one of them comes back: still quiet; and goes again: red', [['ok', []], $red], [array_slice($say($lab, $three, 33 * $day), 0, 2), $say($lab, $two, 34 * $day)]);
+
+    // with the Night Watchman, who was answered: his answer was for the first one
+    $lab = new HippoLab("$tmp/e");
+    $w = new WatchDisks("$tmp/w");
+    $round = function (array $there, int $t) use ($w, $lab, $ini, $pool, $now): void { $w->round($ini($there), $now + $t, $pool($there)); $lab->known = diskLookMem($w->st['disks']); };
+    $round($three, 0);
+    $say($lab, $three, 10);
+    $round($two, 900);
+    $first = $say($lab, $two, 910);
+    $w->answer($now + 1000);
+    $round($two, 1200);
+    same('hippo more: told by the Night Watchman; answered there: quiet at once', [$red, ['ok', []]], [$first, array_slice($say($lab, $two, 1300), 0, 2)]);
+    same('hippo more: … 40 days later a second one goes: red, also before his next round', $red, $say($lab, $one, 41 * $day));
+    $round($one, 41 * $day + 300);
+    same('hippo more: … and after it, where he tells it anew', [$red, 1], [$say($lab, $one, 41 * $day + 400), count(array_filter($w->book, 'watchmanOpen'))]);
+    $w->answer($now + 41 * $day + 500);
+    $round($one, 41 * $day + 600);
+    same('hippo more: … answered too: quiet', ['ok', []], array_slice($say($lab, $one, 41 * $day + 700), 0, 2));
+    // one more that nobody can name: the pool has fewer devices
+    $x = fn (string $id): array => ['members' => ['zfs:77:shrunk' => ['sit' => 'shrunk', 'id' => $id, 'pool' => 'tank']], 'pools' => ['tank'], 'names' => ['tank']];
+    $k = hippoAnswered([], $x('A'), $now, ['tank' => 3]);
+    $k = hippoAnswered($k, $x('A'), $now + 31 * $day, ['tank' => 3]);
+    $anew = hippoAnswered($k, $x('A'), $now + 32 * $day, ['tank' => 2]);
+    $his = ['zfs:77:shrunk' => ['sit' => 'shrunk', 'id' => 'A', 't' => $now, 'ok' => true]];
+    same('hippo more: … one nobody can name: the pool has a device less: begins anew, whatever was answered for fewer', [true, [$now + 32 * $day, false], [$now + 32 * $day, false]],
+        [!empty($k['zfs:77:shrunk']['ok']), array_values(hippoKnown($anew, $his)['zfs:77:shrunk']), array_values(hippoKnown(hippoAnswered($anew, $x('A'), $now + 33 * $day, ['tank' => 0]), $his)['zfs:77:shrunk'])]);
+    hardeningRm($tmp);
+}
+
 /** A copy at a partner without the datasets in the share is not the whole share — said as on every desk, from what the engine sent */
 function testHippoPartner(): void
 {
@@ -455,13 +664,12 @@ function testHippoParityCheck(): void
 function testHippoOwnProcess(): void
 {
     $tmp = hardeningTmp('hippo-own');
-    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoHung'];
+    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
     $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
     $file = deskFile('hippocrash');
     $was = is_file($file) ? file_get_contents($file) : null;
     try {
         array_map(function (string $k): void { $GLOBALS[$k] = null; }, $slots);
-        $GLOBALS['hippoHung'] = false;
         $GLOBALS['hippoCommand'] = ['sh', '-c', 'sleep 30'];
         writeAtomic($file, jsonEncode(['v' => 1, 'time' => 5, 'patients' => []]));
         $t = hrtime(true);
@@ -475,18 +683,29 @@ function testHippoOwnProcess(): void
         $GLOBALS['hippoNext'] = hrtime(true) + 9e12;
         hippoTick(true, true);
         $s = hippoPage(true);
-        check('hippo own: … over its time: left behind, and the page is told that it never came back', $s['hung'] === true && $s['looking'] === false && hrtime(true) - $t < 2e9, json_encode($s));
+        check('hippo own: … over its time: left behind, and the page is told that it never came back', $s['trouble'] === 'hung' && $s['looking'] === false && hrtime(true) - $t < 2e9, json_encode($s));
         runLeftSweep();
-        // one that ends: what is asked for right after it gets what it made
-        $GLOBALS['hippoCommand'] = ['true'];
-        $GLOBALS['hippoDone'] = null;
-        hippoLookStart(true);
-        for ($i = 0; $i < 200 && $GLOBALS['hippoLook'] !== null; $i++) {
-            usleep(10000);
-            hippoReap(true);
-        }
-        $s = hippoPage(true);
-        same('hippo own: … one that came back: no longer hung, and no new one at once', [false, false], [$s['hung'], $s['looking']]);
+        // one that ends: what is asked for right after it gets what it made — or is told that it made nothing
+        $run = function (string $sh, bool $page) use ($file): array {
+            $GLOBALS['hippoCommand'] = ['sh', '-c', $sh];
+            $GLOBALS['hippoDone'] = null;
+            hippoLookStart($page);
+            for ($i = 0; $i < 300 && $GLOBALS['hippoLook'] !== null; $i++) {
+                usleep(10000);
+                hippoReap(true);
+            }
+            $s = hippoPage(true);
+            return [$s['trouble'], $s['looking'], $s['time'] === 5 ? 'old' : 'new'];
+        };
+        $new = 'printf \'{"v":1,"time":%s,"patients":[]}\' "$(date +%s)" > ' . escapeshellarg($file);
+        same('hippo own: … it failed (the data folder full or read-only: no result): the old state is never handed on as a new one', ['failed', false, 'old'], $run('exit 1', true));
+        same('hippo own: … it ended well and left no state newer than its start: failed too', ['failed', false, 'old'], $run('exit 0', true));
+        same('hippo own: … failed a second time: still said', ['failed', false, 'old'], $run('exit 1', true));
+        same('hippo own: … one of his own that had nothing new to write: no trouble', [null, false, 'old'], $run('exit 0', false));
+        same('hippo own: … one that brought a state: no trouble, and no new look at once', [null, false, 'new'], $run($new, true));
+        same('hippo own: … and one that fails after it: said again (second time)', ['failed', false, 'new'], [$run('exit 1', false)[0], false, 'new']);
+        writeAtomic($file, jsonEncode(['v' => 1, 'time' => 5, 'patients' => []]));
+        $GLOBALS['hippoTrouble'] = null;
         $GLOBALS['hippoLook'] = null;
         $GLOBALS['hippoDone'] = null;
         same('hippo own: not hired: nothing is started', [null, 5], [hippoPage(false)['looking'] ? 'started' : null, hippoPage(false)['time']]);
@@ -972,7 +1191,7 @@ function testHippoQuiet(): void
 function testSecondTimeHippo(): void
 {
     $tmp = hardeningTmp('hippo-hang');
-    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoHung'];
+    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
     $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
     try {
         $GLOBALS['hippoCommand'] = ['sleep', '30'];
@@ -1028,7 +1247,8 @@ function testHippoWords(): void
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
     same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
         array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);
-    same('hippo words: every phase, every kind of copy, every counter', [[], [], []], [$miss('phase', ['maintenance', 'stopped', 'starting', 'stopping', 'formatting', 'toomany', 'unread', 'hung']),
+    same('hippo words: every kind of trouble, and when it was', [], $miss('trouble', ['failed', 'hung', 'as_of', 'unsaved']));
+    same('hippo words: every phase, every kind of copy, every counter', [[], [], []], [$miss('phase', ['maintenance', 'stopped', 'starting', 'stopping', 'formatting', 'toomany', 'unread', 'nothing']),
         $miss('saved', array_values(array_diff(HIPPO_SAVED_ORDER, ['unset']))), $miss('attr', [...array_map('strval', array_keys(WA_SMART_GROWS)), 'media'])]);
     // «Careful», no «what you leave alone»: below it stands «Format nothing», and leaving that alone would mean to format. The link at the Night Watchman's promises a card, no explanation
     same('hippo words: the heading over what is forbidden forbids nothing itself; a colleague\'s link names the card', [['Careful', 'Vorsicht', 'Attenzione', 'Attention', 'Cuidado'], []],
@@ -1054,7 +1274,7 @@ function testHippoWords(): void
     foreach ([...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'exposed', 'overrun'] as $sit) {
         foreach (['xfs', 'zfs', 'btrfs'] as $fs) {
             $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'id' => $fs === 'zfs' ? '' : 'S', 'old' => $fs === 'btrfs' ? 'S1' : '']);
-            $b === null || $boards[] = ['name' => "$sit $fs", 'parts' => diskstateBoardParts($b)];
+            $b === null || $boards[] = ['name' => "$sit $fs", 'parts' => diskstateBoardParts($b), 'stop' => $b + ['parts' => array_intersect_key(DISKSTATE_PARTS, array_flip($b['say']))]];
         }
     }
     foreach (HIPPO_PARTS as $k => $letters) {

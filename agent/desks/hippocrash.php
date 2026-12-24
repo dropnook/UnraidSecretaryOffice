@@ -20,6 +20,7 @@ require_once __DIR__ . '/hippocrash-look.php';
 const HIPPO_EVERY = 900;                   // s: a look of his own, so that he knows a disk's history before it fails
 const HIPPO_KEEP  = 6 * 3600;              // s: written down at least so often; in between only when something changed — a data folder on hard disks may sleep
 
+const HIPPO_RAM_MAX = 1 << 20;             // bytes of a state kept in RAM while the data folder takes none (RUNDIR_FILES)
 const HIPPO_AGAIN = 10;                    // s: a page that asks again so soon gets the look just made
 
 $GLOBALS['hippoLook'] = null;              // his look while it runs, a process of its own: {process, until, page}
@@ -27,7 +28,7 @@ $GLOBALS['hippoMap'] = null;               // the look into the disks' folders w
 $GLOBALS['hippoNext'] = null;              // his next look (monotonic)
 $GLOBALS['hippoDone'] = null;              // … the last one's end · hippoMapped: the last start of a look into the folders
 $GLOBALS['hippoMapped'] = null;
-$GLOBALS['hippoHung'] = false;             // the last look never came back
+$GLOBALS['hippoTrouble'] = null;           // the last look: hung — it never came back · failed — it ended without a result · null: it went through
 
 desk('hippocrash', [
     'fit'     => fn (): array => hippoFit(readCfg(disksIniFile(), true)),
@@ -38,7 +39,7 @@ desk('hippocrash', [
         'refresh' => fn (array $r) => ['ok' => true, 'state' => hippoPage()],
     ],
     // let go: his memory and his map go (LETGO_DATA) — not while a look still writes
-    'letgo'   => ['busy' => fn (): ?string => hippoBusy()],
+    'letgo'   => ['busy' => fn (): ?string => hippoBusy(), 'files' => fn (): array => [hippoRamFile()]],
 ]);
 
 /** Why he can't be let go right now (null: he can) */
@@ -53,9 +54,24 @@ function hippoFit(array $disks): array
     return array_filter($disks, fn ($d) => in_array($d['type'] ?? '', ['Data', 'Cache'], true) && diskstateAssigned($d)) ? fit(true, 'yes') : fit(false, 'none');
 }
 
+/** Where a look's state goes while the data folder takes none: full, or read-only — the very moment he is needed. Gone with the next one that could be kept */
+function hippoRamFile(): string
+{
+    return $GLOBALS['hippoRamFile'] ?? RUN_DIR . '/hippocrash.json';
+}
+
+/** The newest state there is; `unsaved`: only RAM has it */
+function hippoKept(): ?array
+{
+    $kept = readJson(deskFile('hippocrash'));
+    $ram = readJson(hippoRamFile());
+    return $ram !== null && (int) ($ram['time'] ?? 0) > (int) ($kept['time'] ?? 0) ? ['unsaved' => true] + $ram : $kept;
+}
+
 /**
  * The page's look: answered at once with the last state — the agent never waits for a disk. `looking`: the new look is under way, the page asks again in a
- * moment · mapping: the look into the folders is · hung: the last look never came back. Null: nothing seen yet
+ * moment · mapping: the look into the folders is · trouble: why the last look brought nothing (hung | failed): then this is an old state, and the page says so. Null: nothing
+ * seen yet
  */
 function hippoPage(?bool $hired = null): ?array
 {
@@ -63,8 +79,8 @@ function hippoPage(?bool $hired = null): ?array
     if ($GLOBALS['hippoLook'] === null && ($hired ?? deskHired('hippocrash')) && ($GLOBALS['hippoDone'] === null || hrtime(true) - $GLOBALS['hippoDone'] > ($GLOBALS['hippoMap'] === null ? HIPPO_AGAIN : 60) * 1000000000)) {
         hippoLookStart(true);
     }
-    $state = readJson(deskFile('hippocrash')) ?? ($GLOBALS['hippoHung'] ? ['v' => 1, 'time' => 0, 'looked' => null, 'phase' => 'hung', 'array' => null, 'tally' => hippoTally([]), 'patients' => []] : null);
-    return $state === null ? null : ['looking' => $GLOBALS['hippoLook'] !== null, 'mapping' => $GLOBALS['hippoMap'] !== null, 'hung' => $GLOBALS['hippoHung']] + $state;
+    $state = hippoKept() ?? ($GLOBALS['hippoTrouble'] !== null ? ['v' => 1, 'time' => 0, 'looked' => null, 'phase' => 'nothing', 'array' => null, 'tally' => hippoTally([]), 'patients' => []] : null);
+    return $state === null ? null : ['looking' => $GLOBALS['hippoLook'] !== null, 'mapping' => $GLOBALS['hippoMap'] !== null, 'trouble' => $GLOBALS['hippoTrouble']] + $state;
 }
 
 /**
@@ -84,20 +100,24 @@ function hippoTick(?bool $running = null, ?bool $hired = null, string $home = DA
     }
 }
 
-/** His two processes: one that is over is let go of and what follows it started, one that hangs on a disk ended — and left behind when even that doesn't help */
+/**
+ * His two processes: one that is over is let go of and what follows it started, one that hangs on a disk ended — and left behind when even that doesn't help. A look that
+ * ended without a result (its exit code, or for his page: no state newer than its start) is no look: said (`trouble`), never an old state shown as if it were new
+ */
 function hippoReap(?bool $hired = null): void
 {
     foreach (['hippoLook', 'hippoMap'] as $slot) {
         if ($GLOBALS[$slot] === null) {
             continue;
         }
-        ['process' => $process, 'until' => $until, 'page' => $page] = $GLOBALS[$slot];
-        $hung = false;
-        if (proc_get_status($process)['running']) {
+        ['process' => $process, 'until' => $until, 'page' => $page, 'at' => $at] = $GLOBALS[$slot];
+        $trouble = null;
+        $status = proc_get_status($process);
+        if ($status['running']) {
             if (hrtime(true) < $until) {
                 continue;
             }
-            $hung = true;
+            $trouble = 'hung';
             proc_terminate($process, 9);
             $GLOBALS['runLeft'][] = $process;               // waiting in the kernel, perhaps: never waited for (runLeftSweep())
             logLine('Dr. Hippocrash: ' . ($slot === 'hippoMap' ? 'the look into the disks\' folders' : 'a look at the disks and pools') . ' took longer than ' . HIPPO_MAP_WAIT . ' s, left behind');
@@ -112,9 +132,13 @@ function hippoReap(?bool $hired = null): void
             }
             continue;
         }
+        if ($trouble === null && ($status['exitcode'] !== 0 || ($page && $works && (int) (hippoKept()['time'] ?? 0) < $at))) {
+            $trouble = 'failed';
+            $GLOBALS['hippoTrouble'] === 'failed' || logLine("Dr. Hippocrash: a look at the disks and pools ended without a result (exit code {$status['exitcode']})");
+        }
         $GLOBALS['hippoDone'] = hrtime(true);
-        $GLOBALS['hippoHung'] = $hung;
-        if ($works && !$hung) {
+        $GLOBALS['hippoTrouble'] = $trouble;
+        if ($works && $trouble === null) {
             hippoMapMaybe($page);
         }
     }
@@ -136,13 +160,13 @@ function hippoHomeAsleep(string $dir, array $asleep, string $shares = WA_SHARES_
 
 /**
  * The look (the job `hippocrash-look`, a process of its own): read, judged, and written down when it is worth it (hippoPrint()) — always for his page. Someone who
- * doesn't work here keeps nothing
+ * doesn't work here keeps nothing. While the data folder takes nothing the state goes to RAM (hippoRamFile()), his memory stays as it was
  */
 function hippoScan(bool $page = false): array
 {
     $t0 = hrtime(true);
     $now = time();
-    $was = readJson(deskFile('hippocrash')) ?? [];
+    $was = hippoKept() ?? [];
     $before = array_column(array_filter(is_array($was['patients'] ?? null) ? $was['patients'] : [], 'is_array'), null, 'name');
     $file = DATA_DIR . '/' . HIPPO_MEMORY;
     [$f, $memory] = hippoFacts(hippoPaths(), hippoMemory(readJson($file)), $before, $now);
@@ -152,8 +176,18 @@ function hippoScan(bool $page = false): array
     $there = (int) (readJson(deskFile('hippocrash'))['time'] ?? 0);
     if (deskHired('hippocrash') && ($there <= $now || $there > time())         // one left behind that comes back late writes over nothing newer
         && ($page || $print !== ($memory['print'] ?? null) || clockPast((int) ($memory['written'] ?? 0), $now) <= $now - HIPPO_KEEP)) {
-        writeAtomic($file, jsonEncode(['print' => $print, 'written' => $now] + $memory));
-        writeAtomic(deskFile('hippocrash'), jsonEncode($state));
+        try {
+            writeAtomic($file, jsonEncode(['print' => $print, 'written' => $now] + $memory));
+            writeAtomic(deskFile('hippocrash'), jsonEncode($state));
+            @unlink(hippoRamFile());
+        } catch (RuntimeException $e) {
+            // the data folder is full or read-only: what he sees now must not be lost with it. Neither: the look failed (hippoReap())
+            $json = jsonEncode($state);
+            if (strlen($json) > HIPPO_RAM_MAX) {
+                throw $e;
+            }
+            writeAtomic(hippoRamFile(), $json, 0600, 0, 0);
+        }
     }
     return $state;
 }
@@ -169,19 +203,24 @@ function hippoPrint(array $patients, array $memory): string
         $still($memory['pools'], ['tolerates', 'plan', 'devices', 'filling'])]));
 }
 
-/** One of his jobs as a process of its own: {process, until, page}, null when it couldn't be started */
+/** One of his jobs as a process of its own: {process, until, page, at: when it began}, null when it couldn't be started */
 function hippoStart(string $job, array $args, bool $page): ?array
 {
     $pipes = [];
+    $at = time();
     $process = @proc_open([...($GLOBALS['hippoCommand'] ?? ['nice', '-n', '10', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', $job]), ...$args],
         [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/');
-    return is_resource($process) ? ['process' => $process, 'until' => hrtime(true) + HIPPO_MAP_WAIT * 1000000000, 'page' => $page] : null;
+    return is_resource($process) ? ['process' => $process, 'until' => hrtime(true) + HIPPO_MAP_WAIT * 1000000000, 'page' => $page, 'at' => $at] : null;
 }
 
 /** $page: his page asked for it */
 function hippoLookStart(bool $page): void
 {
     $GLOBALS['hippoLook'] ??= hippoStart(HIPPO_LOOK_JOB, $page ? ['page'] : [], $page);
+    if ($GLOBALS['hippoLook'] === null) {
+        $GLOBALS['hippoTrouble'] = 'failed';
+        $GLOBALS['hippoDone'] = hrtime(true);
+    }
 }
 
 /** After a look: the look into the folders, where one is due (hippoMapDue()) — from the state just made and Unraid's own files (RAM). Never twice in five minutes */
@@ -190,12 +229,16 @@ function hippoMapMaybe(bool $page, ?array $state = null): void
     if ($GLOBALS['hippoMap'] !== null || ($GLOBALS['hippoMapped'] !== null && hrtime(true) - $GLOBALS['hippoMapped'] < 300 * 1000000000)) {
         return;
     }
+    $state ??= hippoKept();
+    if (!empty($state['unsaved'])) {
+        return;                             // it couldn't be kept either, and would be looked up again and again
+    }
     $paths = hippoPaths();
     $var = readCfg((string) $paths['var_ini']);
     $all = readCfg((string) $paths['disks_ini'], true);
     $disks = array_combine(array_map(fn ($s, $d) => (string) ($d['name'] ?? $s), array_keys($all), $all), $all);
     $asleep = array_map('diskAsleep', $disks);
-    $patients = array_map(fn (array $p): array => ['asleep' => baseAsleep($p['name'], $asleep)] + $p, ($state ?? readJson(deskFile('hippocrash')))['patients'] ?? []);
+    $patients = array_map(fn (array $p): array => ['asleep' => baseAsleep($p['name'], $asleep)] + $p, $state['patients'] ?? []);
     $f = ['now' => time(), 'ready' => diskstateReady($var), 'disks' => $disks, 'parity' => waParity($disks, waBuilding($var, $disks))];
     $due = hippoMapDue($patients, $f, readJson(hippoMapFile()), $page ? HIPPO_MAP_HOUR : HIPPO_MAP_DAY);
     if ($due) {

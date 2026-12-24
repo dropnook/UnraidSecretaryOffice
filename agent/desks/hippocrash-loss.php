@@ -45,7 +45,7 @@ function hippoLoss(array $p, array $f): array
         $l['why'] = 'phase';
     } elseif ($p['kind'] === 'parity') {
         $l = in_array('parity_gone', $sits, true) ? ['one' => 'none', 'why' => 'parity_off_self', 'rebuild' => 'unknown'] : hippoLossParity($p, $par);
-        $l['rebuild'] = $sick && $l['rebuild'] === 'yes' ? 'unknown' : $l['rebuild'];
+        $l = hippoParitySick($l, $sick, $f);
     } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
@@ -62,6 +62,21 @@ function hippoLoss(array $p, array $f): array
     }
     $l['score'] = hippoScore($l);
     return $l;
+}
+
+/**
+ * A parity disk holds no file — but it may be what the files of a sick data disk would have to come from: with no reserve left for those after it, that isn't known.
+ * $sick: the other disks with faults; a sick parity disk is none to count on either
+ */
+function hippoParitySick(array $l, array $sick, array $f): array
+{
+    if (!$sick || $l['one'] !== 'none' || !in_array($l['why'], ['parity_self', 'parity_spare'], true)) {
+        return $l;
+    }
+    $data = array_values(array_filter($sick, fn (string $n): bool => ($f['disks'][$n]['type'] ?? '') === 'Data'));
+    $left = (int) ($l['n'] ?? 0) - (count($sick) - count($data));
+    return $data && $left < count($data) ? ['one' => 'unknown', 'why' => array_diff($data, $f['away'] ?? []) ? 'doubt' : 'doubt_gone', 'rebuild' => 'unknown', 'with' => $data, 'n' => count($data)]
+        : ['rebuild' => 'unknown'] + $l;
 }
 
 /** A loss that counts on a reserve (n: how much of it is left): not known when as many disks it needs show faults themselves */

@@ -281,6 +281,10 @@
   "loss.partly": {"one": "{n} share saved only in part", "other": "{n} shares saved only in part"},
   "loss.parity_check": {"one": "The last parity check on {when} found {n} error. Unraid does not say for sure whether it was corrected, so a rebuild may be wrong there.", "other": "The last parity check on {when} found {n} errors. Unraid does not say for sure whether they were corrected, so a rebuild may be wrong there."},
   "card.fewer": "running with one disk less since {when}",
-  "phase.hung": "My last look never came back: a disk or a pool gives no answer.",
-  "loss.why.doubt_gone": {"one": "I do not know: {with} is gone, and the rebuild needs it.", "other": "I do not know: {with} are gone, and the rebuild needs them."}
+  "loss.why.doubt_gone": {"one": "I do not know: {with} is gone, and the rebuild needs it.", "other": "I do not know: {with} are gone, and the rebuild needs them."},
+  "phase.nothing": "I know nothing about your disks right now.",
+  "trouble.failed": "My new look failed.",
+  "trouble.hung": "My new look never came back: a disk or a pool gives no answer.",
+  "trouble.as_of": "What stands here is how things were on {when}, not now.",
+  "trouble.unsaved": "I cannot write anything down right now: my data folder is full or can only be read. What stands here is from now, but I will not remember it."
 }

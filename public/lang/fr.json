@@ -45,7 +45,7 @@
   "disk.stop.emptied": "Le formatage n'est juste que si tu as vidé {name} toi-même ou si tu l'as installé vide, sans reconstruction.",
   "disk.stop.emulated": "Ne formate pas {name} et ne le reconstruis pas encore : un nouveau disque serait tout aussi illisible. Pas de ⟦New Config⟧ : le contenu n'est peut-être plus que dans la parité. Garde l'ancien disque, il peut être ta deuxième chance.",
   "disk.stop.unsure": "Ne formate pas {name} s'il contenait quelque chose dont tu as encore besoin ou s'il a remplacé un autre disque : il porte alors les données de celui-ci. Le formatage n'est juste que si tu l'as installé vide.",
-  "disk.stop.format": "Attention : le bouton ⟦Format⟧ d'Unraid formate d'un coup tous les disques impossibles à monter, pas un seul.",
+  "disk.stop.format": "Attention : le bouton ⟦Format⟧ d'Unraid formate d'un coup tous les disques impossibles à monter, pas seulement un.",
   "disk.stop.format_only": "Ne clique que si seul {name} y figure.",
   "disk.stop.retyped": "Le formatage efface tout sur {name}. Si ce n'était pas ton intention : arrête l'array, remets le type sur {was} et redémarre l'array.",
   "disk.stop.locked": "Ne formate pas {name} : sans la bonne clé, son contenu est illisible. Arrête l'array et démarre-le avec la bonne clé. Ne coche pas la case « permit reformat ».",

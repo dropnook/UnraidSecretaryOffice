@@ -164,12 +164,34 @@ function diskstateBoard(array $p): ?array
     return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => ['diag', ...$more, ...($board === 'unknown' ? [] : ['always'])]] : null;         // `unknown` sends to the forum itself
 }
 
-/** The board's words in $lang for a notification ('' without a board) */
+/**
+ * The board's words in $lang for a notification ('' without a board): what to leave alone, then the diagnostics, then the steps — taken apart by its letters (DISKSTATE_PARTS)
+ * before the names go in, so that no name is ever cut
+ */
 function diskstateBoardText(array $p, array $params, string $lang): string
 {
     $b = diskstateBoard($p);
-    $t = fn (string $k): string => officeNotifyText('', "disk.stop.$k", $params, $lang);
-    return $b === null ? '' : $t($b['calm'] ? 'title_calm' : 'title') . "\n" . implode(' ', array_map($t, [...$b['say'], ...$b['more']]));
+    if ($b === null) {
+        return '';
+    }
+    $t = fn (string $k, array $with): string => officeNotifyText('', "disk.stop.$k", $with, $lang);
+    $names = array_map('strval', array_keys($params));
+    $hold = array_combine($names, array_map(fn (string $k): string => "\u{1}$k\u{1}", $names));
+    $back = array_combine(array_values($hold), array_map('strval', array_values($params)));
+    $out = [];
+    $diag = in_array('diag', $b['more'], true) ? $t('diag', $params) : '';
+    foreach ($b['say'] as $k) {
+        $parts = preg_split('/(?<=[.!?])\s+/u', $t($k, $hold)) ?: [];
+        foreach ($parts as $i => $s) {
+            if ($diag !== '' && count($parts) === strlen(DISKSTATE_PARTS[$k]) && DISKSTATE_PARTS[$k][$i] === 's') {
+                $out[] = $diag;
+                $diag = '';
+            }
+            $out[] = strtr($s, $back);
+        }
+    }
+    $rest = array_map(fn (string $k): string => $t($k, $params), array_values(array_diff($b['more'], ['diag'])));
+    return $t($b['calm'] ? 'title_calm' : 'title', $params) . "\n" . implode(' ', [...$out, ...($diag !== '' ? [$diag] : []), ...$rest]);
 }
 
 /**

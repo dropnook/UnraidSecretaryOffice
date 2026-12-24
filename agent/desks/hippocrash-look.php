@@ -72,6 +72,11 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
     // judged with the Night Watchman's memory where he works: what the user answered him counts here too
     $known = array_key_exists('known', $paths) ? $paths['known'] : diskLookKnown();
     $judge = $known ?? $own;
+    if ($known !== null) {
+        // … but one who came later can't have answered what he never saw: that old state stays open (diskLookSeed() shows it to him too)
+        $knew = fn (string $p): bool => isset($known['built'][$p]['fell']) || !empty($known['built'][$p]['ans']) || isset($known['known']["$p:split"]);
+        $judge = diskLookTake($judge, $own, array_values(array_filter(diskLookOpen($own), fn (string $p): bool => !$knew($p))));
+    }
     foreach (['io', 'crc'] as $c) {
         $judge[$c] = [];                    // … but growth over HIPPO_DAYS, not since his last round
         foreach ($counts as $k => $steps) {
@@ -101,7 +106,7 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
                 $counts["btrfs:$k:$c"] = $clean !== null && count($steps) > 1 && $clean > $steps[count($steps) - 1][0] ? [[$clean, $v]] : $steps;
             }
         }
-        $own = diskRemember(['known' => hippoAnswered($own['known'], $look, $now)] + array_diff_key($own, ['new' => 1]), $look, $now);
+        $own = diskRemember(['known' => hippoAnswered($own['known'], $look, $now, array_map(fn (array $r): int => empty($r['unread']) ? (int) $r['devices'] : 0, $pools))] + array_diff_key($own, ['new' => 1]), $look, $now);
     }
     foreach ($disks as $section => $d) {
         $name = (string) ($d['name'] ?? $section);
@@ -195,26 +200,48 @@ function hippoCheck(array $var, array $building): ?array
     return $n > 0 && $t > 0 && !$building && num((string) ($var['mdResyncPos'] ?? '0')) === 0 && str_starts_with((string) ($var['mdResyncAction'] ?? ''), 'check') ? ['t' => $t, 'n' => $n] : null;
 }
 
-/** What is known of the pools that shrank or may show an old state, by the look's keys: since when, and whether the user answered it at the Night Watchman's ($his) */
+/** Are all the disks named in $ids («A, B») among those of $answered */
+function hippoCovers(string $answered, string $ids): bool
+{
+    return $answered === $ids || ($answered !== '' && !array_diff(explode(', ', $ids), explode(', ', $answered)));
+}
+
+/**
+ * What is known of the pools that shrank or may show an old state, by the look's keys: since when, and whether it is answered — at the Night Watchman's ($his), or by a
+ * month without an answer. An answer holds for the disks it was given for, never for one more that goes
+ */
 function hippoKnown(array $own, array $his): array
 {
     $out = [];
     foreach ($own + $his as $key => $k) {
-        $t = array_filter([$own[$key]['t'] ?? null, $his[$key]['t'] ?? null], 'is_int');
-        $out[$key] = ['t' => $t ? min($t) : null, 'ok' => !empty($own[$key]['ok']) || !empty($his[$key]['ok'])];
+        $h = $his[$key] ?? null;
+        $same = $h !== null && empty($own[$key]['anew']) && (!isset($own[$key]) || hippoCovers((string) ($h['id'] ?? ''), (string) ($own[$key]['id'] ?? '')));
+        $t = array_filter([$own[$key]['t'] ?? null, $same || !isset($own[$key]) ? $h['t'] ?? null : null], 'is_int');
+        $out[$key] = ['t' => $t ? min($t) : null, 'ok' => !empty($own[$key]['ok']) || ($same && !empty($h['ok']))];
     }
     return array_filter($out, fn (array $k): bool => $k['t'] !== null);
 }
 
-/** Of his own memory's `known`: a pool that shrank or may run on an old state, and since when; gone when it is over. One that shrank counts as wanted after HIPPO_SPLIT days — an old state never */
-function hippoAnswered(array $known, array $look, int $now): array
+/**
+ * Of his own memory's `known`: a pool that shrank or may run on an old state, and since when; gone when it is over. One that shrank counts as wanted after HIPPO_SPLIT days
+ * — an old state never. Another disk gone, or one more (also one nobody can name: the pool has fewer `devices`), begins anew. $devices: pool => how many it has now, 0 not known
+ */
+function hippoAnswered(array $known, array $look, int $now, array $devices = []): array
 {
     $out = [];
     foreach ($look['members'] as $key => $x) {
-        if (in_array($x['sit'], ['split', 'shrunk'], true)) {
-            $t = min((int) ($known[$key]['t'] ?? $now), $now);
-            $out[$key] = ['sit' => $x['sit'], 'id' => (string) $x['id'], 'where' => $x['pool'], 't' => $t, 'rank' => 0] + ($x['sit'] === 'shrunk' && $now - $t >= HIPPO_SPLIT * 86400 ? ['ok' => true] : []);
+        if (!in_array($x['sit'], ['split', 'shrunk'], true)) {
+            continue;
         }
+        $k = $known[$key] ?? null;
+        $n = (int) ($devices[$x['pool']] ?? 0) ?: (int) ($k['devices'] ?? 0);
+        $shrunk = $x['sit'] === 'shrunk';
+        $less = $shrunk && $k !== null && $n < (int) ($k['devices'] ?? 0);
+        $same = $k !== null && (!$shrunk || (hippoCovers((string) ($k['id'] ?? ''), (string) $x['id']) && !$less));
+        $t = $same ? min((int) ($k['t'] ?? $now), $now) : $now;
+        $out[$key] = ['sit' => $x['sit'], 'id' => (string) $x['id'], 'where' => $x['pool'], 't' => $t, 'rank' => 0, 'devices' => $n]
+            + ($shrunk && $now - $t >= HIPPO_SPLIT * 86400 ? ['ok' => true] : [])
+            + ($less && (string) ($k['id'] ?? '') === (string) $x['id'] || ($same && !empty($k['anew'])) ? ['anew' => true] : []);         // the Night Watchman goes by the serial alone: his answer was for fewer
     }
     foreach ($known as $key => $k) {
         if (!isset($out[$key]) && !in_array($k['where'] ?? null, $look['pools'], true) && in_array($k['where'] ?? null, $look['names'], true)) {
@@ -335,7 +362,10 @@ function hippoMapJob(array $places, ?array $paths = null, ?callable $hired = nul
             continue;
         }
         hippoMapKeep($n, ['tried' => time()], $names);
-        hippoMapKeep($n, ['id' => hippoMapId($d), 't' => time()] + hippoMapLook("{$paths['mnt']}/$n", $shares, $apps), $names);
+        $seen = hippoMapLook("{$paths['mnt']}/$n", $shares, $apps);
+        if ($hired === null || $hired()) {
+            hippoMapKeep($n, ['id' => hippoMapId($d), 't' => time()] + $seen, $names);
+        }
     }
     return 0;
 }

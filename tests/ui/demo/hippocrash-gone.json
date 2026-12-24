@@ -110,7 +110,7 @@
             ],
             "smart": {
                 "disk2": {
-                    "read": 1798130445,
+                    "read": 1798131682,
                     "from": 1797343200,
                     "v": [
                         [
@@ -126,10 +126,14 @@
         },
         {
             "loss": {
-                "one": "none",
-                "why": "parity_self",
+                "one": "unknown",
+                "why": "doubt_gone",
                 "rebuild": "unknown",
-                "score": 0
+                "with": [
+                    "disk2"
+                ],
+                "n": 1,
+                "score": 200
             },
             "name": "parity",
             "kind": "parity",
@@ -142,7 +146,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798130445,
+                    "read": 1798131682,
                     "from": 1797343200,
                     "v": [
                         [
@@ -193,7 +197,7 @@
             "cases": [],
             "smart": {
                 "disk1": {
-                    "read": 1798130445,
+                    "read": 1798131682,
                     "from": 1797343200,
                     "v": [
                         [
@@ -237,7 +241,7 @@
             "cases": [],
             "smart": {
                 "disk3": {
-                    "read": 1798130445,
+                    "read": 1798131682,
                     "from": 1797343200,
                     "v": [
                         [

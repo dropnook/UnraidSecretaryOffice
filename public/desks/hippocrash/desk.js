@@ -36,6 +36,7 @@ let view = null;
 let page = '';                     // his two pages: '' the consulting hours, 'table' the operating table
 let again = 0;                     // asks once more while a look is under way
 let asks = 0;                      // … how often it did, for the same state
+let age = 0;                       // s: how old the state was when it was answered, by the server's clock
 const unfolded = new Set();        // the cards and rows opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
@@ -44,14 +45,25 @@ const cases = (p) => (Array.isArray(p.cases) ? p.cases : []);
 const loss = (p) => p.loss || {};
 const tally = () => (state && state.tally) || {};
 const ready = () => !!state && state.phase === 'ready';
+/** His last look brought nothing (hung | failed): what stands here is an old state, and nothing of it may look like news */
+const trouble = () => (state && ['hung', 'failed'].includes(state.trouble) ? state.trouble : '');
+const OLD = 900;                   // s: as often as he looks by himself, and then some
+/** Is this how things stand now: running normally, a look that went through, not long ago */
+const live = () => ready() && !trouble() && age <= OLD;
 
 async function load(fresh) { return Office.loadState(ID, { fresh }, took); }
 function took(j) {
-  if (j.ok && j.state) { if (!state || j.state.time !== state.time) asks = 0; state = j.state; }
+  if (j.ok && j.state) {
+    if (!state || j.state.time !== state.time) asks = 0;
+    // the kept state again, as the web side has it: it doesn't know that the look failed
+    const t = j.state.trouble === undefined && state && j.state.time === state.time ? state.trouble : j.state.trouble;
+    state = { ...j.state, trouble: t };
+    age = typeof j.age === 'number' ? j.age : 0;
+  }
   if (view) render();
   // his looks run beside the agent, which answers at once with the last state: the page asks again until the new one is there
   clearTimeout(again);
-  const going = !state || state.looking || state.mapping || j.stale;
+  const going = !state || state.looking || state.mapping || (j.stale && !trouble());
   if (going && view && Office.agent.running && asks < 90) again = setTimeout(() => { if (view) { asks++; load(true); } }, state && state.mapping && !state.looking ? 4000 : asks < 10 ? 700 : 2500);
 }
 
@@ -263,7 +275,8 @@ function lossText(p) {
   const l = loss(p);
   const key = `loss.why.${l.why || 'unseen'}`;
   const text = T(Office.has(`${ID}.${key}`) ? key : 'loss.why.unseen', { name: p.name, n: Number(l.n) || 0, with: Office.namesSome(l.with) });
-  return [text, l.last ? T('loss.last') : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
+  const then = trouble() && state.looked ? `${Office.sentence(T('card.as_of', { when: when(state.looked) }))}: ` : '';
+  return [then + text, l.last ? T('loss.last') : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
 }
 
 /** What the last parity check found, when that wasn't nothing: a sentence, no alarm */
@@ -360,8 +373,9 @@ const byLoss = () => patients().slice().sort((a, b) => (Number(loss(b).score) ||
 
 const VERDICT = { bad: 'danger', look: 'warn', wait: 'accent', unseen: '', asleep: '', ok: 'ok' };
 function verdictChip(p) {
-  const v = VERDICT[p.verdict] === undefined ? 'unseen' : p.verdict;
-  const c = el('span', `chip ${v === 'ok' && !ready() ? '' : VERDICT[v]}`.trim(), T(`verdict.${v}`));
+  // «nothing stood out» only of a look that went through
+  const v = VERDICT[p.verdict] === undefined || (trouble() && p.verdict === 'ok') ? 'unseen' : p.verdict;
+  const c = el('span', `chip ${v === 'ok' && !live() ? '' : VERDICT[v]}`.trim(), T(`verdict.${v}`));
   c.title = T(`verdict_text.${v}`);
   return c;
 }
@@ -390,7 +404,7 @@ function card(p) {
   }
   if (p.fewer) b.appendChild(el('small', '', T('card.fewer', { when: fmt.date(p.fewer) })));
   b.appendChild(verdictChip(p));
-  if (p.verdict === 'asleep' || p.verdict === 'unseen' || !ready()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
+  if (p.verdict === 'asleep' || p.verdict === 'unseen' || !live()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
   b.onclick = () => { if (on) unfolded.delete(key); else unfolded.add(key); Office.keepInPlace(b, () => sw.render()); };
   return b;
 }
@@ -437,9 +451,9 @@ function tallyText() {
   const k = (what) => (Number(n[what]) > 0 ? T(`tally.${what === 'sleep' ? 'sleep' : what}`, { n: Number(n[what]) }) : '');
   const who = [Number(n.disks) > 0 ? T('count.disks', { n: Number(n.disks) }) : '', Number(n.pools) > 0 ? T('count.pools', { n: Number(n.pools) }) : ''].filter(Boolean).join(', ');
   const what = [k('bad'), k('look'), k('wait'), k('unseen')].filter(Boolean);
-  if (!what.length) what.push(T('tally.ok'));
+  if (!what.length) what.push(T(trouble() ? 'verdict.unseen' : 'tally.ok'));
   // not running normally: this is how it stood then, never how it stands
-  return `${who}: ${[...what, k('sleep')].filter(Boolean).join(', ')}.${!ready() && state && state.looked ? ` ${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : ''}`;
+  return `${who}: ${[...what, k('sleep')].filter(Boolean).join(', ')}.${!live() && state && state.looked ? ` ${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : ''}`;
 }
 
 // ------------------------------------------------------------------ what would I lose
@@ -448,7 +462,7 @@ function lossChip(p) {
   const l = loss(p);
   const empty = l.one === 'all' && Array.isArray(l.shares) && !l.shares.length && !(l.with || []).length;
   const one = empty ? 'empty' : ['none', 'all', 'gone', 'held', 'unknown'].includes(l.one) ? l.one : 'unknown';
-  return el('span', `chip ${{ none: 'ok', all: 'danger', gone: 'danger', held: 'warn' }[one] || ''}`.trim(), T(`loss.chip.${one}`));
+  return el('span', `chip ${{ none: live() ? 'ok' : '', all: 'danger', gone: 'danger', held: 'warn' }[one] || ''}`.trim(), T(`loss.chip.${trouble() && one === 'none' ? 'unknown' : one}`));
 }
 
 function lossSection() {
@@ -518,16 +532,17 @@ const sw = Office.sections({
         const all = patients().filter((p) => ['all', 'gone'].includes(loss(p).one) && !(Array.isArray(loss(p).shares) && !loss(p).shares.length && !(loss(p).with || []).length));
         const open = patients().filter((p) => loss(p).one === 'unknown');
         const worst = byLoss()[0];
-        return Office.stat({ label: T('tile.loss'), value: all.length ? fmt.number(all.length) : open.length ? '–' : '0',
-          sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) + partly(p) > 0), ...a });
+        return Office.stat({ label: T('tile.loss'), value: all.length ? fmt.number(all.length) : open.length || trouble() ? '–' : '0',
+          sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length || trouble() ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) + partly(p) > 0), ...a });
       } },
   ],
 });
 
 function bubbleText() {
   if (!state) return T('bubble.loading');
-  if (!patients().length) return T(ready() ? 'bubble.none' : state.phase === 'hung' ? 'phase.hung' : 'bubble.phase');
+  if (!patients().length) return T(ready() ? 'bubble.none' : state.phase === 'nothing' ? 'phase.nothing' : 'bubble.phase');
   if (!ready()) return T('bubble.phase');
+  if (trouble()) return T('bubble.unseen');          // why and since when stands above it: troubleNote()
   const by = (v) => patients().filter((p) => p.verdict === v);
   const names = (l) => ({ names: Office.namesSome(l.map((p) => p.name)), n: l.length });
   if (by('bad').length) return names(by('bad')).names;
@@ -588,15 +603,23 @@ function tablePage() {
   return out;
 }
 
+/** Above everything: the new look brought nothing, so this is how things were then */
+function troubleNote() {
+  if (!trouble()) return [];
+  const then = state.looked ? T('trouble.as_of', { when: fmt.date(state.looked) }) : T('phase.nothing');
+  return [el('div', 'callout warn', `${T(`trouble.${trouble()}`)} ${then}`)];
+}
+
 function notes() {
   const out = [];
   const note = (text) => out.push(el('div', 'callout', text));
-  if (!ready()) {
+  if (!ready() && state.phase !== 'nothing') {
     const phase = Office.has(`${ID}.phase.${state.phase}`) ? state.phase : 'unread';
     note(`${T(`phase.${phase}`)} ${patients().length ? T(state.looked ? 'phase.as_of' : 'phase.never', { when: fmt.date(state.looked) }) : ''}`.trim());
   }
   const building = (state.array && state.array.building) || {};
-  if (state.hung && state.phase !== 'hung') note(`${T('phase.hung')} ${state.looked ? T('phase.as_of', { when: fmt.date(state.looked) }) : ''}`.trim());
+  if (state.unsaved && !trouble()) note(T('trouble.unsaved'));
+  if (ready() && !trouble() && age > OLD) note(T('phase.as_of', { when: fmt.date(state.looked) }));
   if (ready() && checkText()) note(checkText());
   if (ready()) Object.entries(building).forEach(([name, b]) => { if (b && Office.has(`${ID}.build.${b.what}`)) note(T(`build.${b.what}`, { name, percent: percent(b) })); });
   return out;
@@ -615,7 +638,7 @@ function render() {
   if (!state) { view.replaceChildren(head); return; }
   const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')],
     [T('help.saved'), T('help.saved_text')], [T('help.unknown'), T('help.unknown_text')]]);
-  view.replaceChildren(head, help, ...notes(), ...(patients().length ? [sw.el] : []));
+  view.replaceChildren(...troubleNote(), head, help, ...notes(), ...(patients().length ? [sw.el] : []));
   if (patients().length) sw.render();
 }
 
@@ -645,7 +668,8 @@ Office.desk({
     load(false).then(open);
   },
   unmount() { view = null; clearTimeout(again); },
-  poll() { load(false); },
+  // a state only the agent has (kept in RAM), or none that went through: asked of him, not of the kept file
+  poll() { load(!!trouble() || !!(state && state.unsaved)); },
   agentChanged() { if (view) render(); },
   greetOk: () => true,
   async reception() {

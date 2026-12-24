@@ -382,6 +382,27 @@ function testDiskstateBoards(): void
         $b = diskstateBoard(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]);
         return $b !== null && (($b['more'][0] ?? '') !== 'diag' || (diskstateBoardParts($b)[0][0] ?? '') !== 'diag' || (end($b['more']) !== 'always' && $sit !== 'unknown'));
     })));
+    // … said in one go (a notification): what to leave alone, then the diagnostics, then the first step — a name with a full stop in it cuts nothing
+    $wrong = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $say = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'Nr. 2. X', 'pool' => 'POOL', 'was' => 'XFS', 'old' => 'S1'], $lang);
+        foreach ([...array_keys(DISKSTATE_RANK), 'disabled', 'parity_off', 'overrun', 'exposed'] as $sit) {
+            $p = ['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true, 'id' => 'S'];
+            $b = diskstateBoard($p);
+            if ($b === null) {
+                continue;
+            }
+            $text = explode("\n", diskstateBoardText($p, ['name' => 'Nr. 2. X', 'pool' => 'POOL', 'was' => 'XFS', 'old' => 'S1'], $lang), 2)[1];
+            $letters = implode('', array_map(fn (string $k): string => DISKSTATE_PARTS[$k], $b['say']));
+            $before = explode($say('diag'), $text);
+            $n = count(array_filter(preg_split('/(?<=[.!?])\s+/u', str_replace('Nr. 2. X', 'X', $before[0])) ?: []));
+            $whole = trim((string) preg_replace('/ +/', ' ', implode(' ', $before))) === implode(' ', array_map($say, [...$b['say'], ...array_diff($b['more'], ['diag'])]));
+            if (count($before) !== 2 || !$whole || $n !== (($i = strpos($letters, 's')) === false ? strlen($letters) : $i)) {
+                $wrong[] = "$lang $sit: $text";
+            }
+        }
+    }
+    same('boards: in one go: the diagnostics right before the first step, once, and nothing else moved', [], $wrong);
     same('boards: … ZFS\' half too; a btrfs one must not come back, an array disk is no pool', [['shrunk_zfs', 'diag', 'hands', 'start', 'always'], ['shrunk', 'diag', 'hands', 'always'], ['array', 'diag', 'hands', 'always'], ['errors', 'scrub', 'diag', 'hands', 'always']],
         [$keys(['sit' => 'shrunk', 'fs' => 'zfs', 'id' => 'S']), $keys(['sit' => 'shrunk', 'fs' => 'btrfs', 'id' => 'S']), $keys(['sit' => 'array', 'fs' => 'zfs', 'id' => 'S', 'array' => true]), $keys(['sit' => 'errors', 'fs' => 'btrfs', 'id' => 'S', 'array' => true, 'left' => 1])]);
     check('boards: … with Unraid\'s own words', str_contains(officeNotifyText('', 'disk.stop.start', ['pool' => 'P'], 'en'), 'Missing pool disk') && str_contains($en('start'), 'auto start'), $en('start'));
@@ -701,7 +722,7 @@ function testWatchmanDisksUnmount(): void
         check("watch disks: its words and its board in $lang, nothing left open", str_contains($text, 'uso204v') && str_contains($text, 'XFS') && !preg_match('/\{\w+\}|disk\.stop/', $text) && strlen($text) > 300, $text);
     }
     check('watch disks: an alert: one click from gone', watchmanDisksAlert([$w->last()]));
-    same('watch disks: the page gets the sentences by their keys, only while it is open', [['calm' => false, 'say' => ['lost', 'check', 'emptied'], 'more' => ['diag', 'zero', 'format', 'always']], null],
+    same('watch disks: the page gets the sentences by their keys, only while it is open', [['calm' => false, 'say' => ['lost', 'check', 'emptied'], 'more' => ['diag', 'zero', 'format', 'always'], 'parts' => ['lost' => 'nn', 'check' => 's', 'emptied' => 'n']], null],
         [watchmanDisksBoard($w->last()), watchmanDisksBoard(['noted' => 1] + $w->last())]);
     foreach (DISKSTATE_RANK as $sit => $_) {            // every situation has its words
         check("watch disks: words for $sit", officeNotifyText('watchman', "entry.hw_unmount_$sit") . officeNotifyText('watchman', "entry.hw_member_$sit") !== '');
@@ -887,7 +908,7 @@ function testWatchmanDisksStates(): void
     file_put_contents("$tmp/2/devs.ini", $dev('tank', 'sdh'));
     $w->round(array_replace_recursive($bOnly, ['tank' => $bad]), $now + 93600);
     same('states: … then A leaves and is connected again: only A once belonged to it, not B, which holds the pool', ['SERIAL-tank', ['lost', 'old'], ['diag', 'format', 'always']],
-        [$w->last()['p']['old'], ...array_slice(array_values(watchmanDisksBoard($w->last())), 1)]);
+        [$w->last()['p']['old'], ...array_slice(array_values(watchmanDisksBoard($w->last())), 1, 2)]);
     check('states: … keep all, nothing taken off, nothing formatted', str_contains($w->words(), "Don't format tank") && str_contains($w->words(), 'On SERIAL-tank there may still be another state of tank') && str_contains($w->words(), 'keep all disks') && !str_contains($w->words(), 'take it off'), $w->words());
     $w = new WatchDisks("$tmp/3");
     [$w->st, $w->book] = [$st, $book];
@@ -1036,7 +1057,7 @@ function testWatchmanDisksMember(): void
     $wd = new WatchDisks("$tmp/d");
     $wd->round($ini, $now, $real('unraid-mirror'));
     same('watch member: Unraid went on with one half of a ZFS mirror: told, only the one that left', [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0, true, ['shrunk_zfs', 'diag', 'hands', 'start', 'always']],
-        [...$wd->round($one, $now + 300, $real('unraid-mirror-went-on-with-one')), $wd->last()['p']['name'], $wd->last()['p']['left'], watchmanDisksAlert([$wd->last()]), array_merge(...array_slice(array_values(watchmanDisksBoard($wd->last())), 1))]);
+        [...$wd->round($one, $now + 300, $real('unraid-mirror-went-on-with-one')), $wd->last()['p']['name'], $wd->last()['p']['left'], watchmanDisksAlert([$wd->last()]), array_merge(...array_slice(array_values(watchmanDisksBoard($wd->last())), 1, 2))]);
     foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
         check("watch member: … its words in $lang", str_contains($wd->words($lang), 'tank2') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $wd->words($lang)) && strlen($wd->words($lang)) > 300, $wd->words($lang));
     }

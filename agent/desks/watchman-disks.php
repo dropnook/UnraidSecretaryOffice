@@ -224,10 +224,11 @@ function watchmanDisksVariant(array $e): ?string
     return "{$e['kind']}_$sit";
 }
 
-/** The stop board of an open entry for the page: calm or not, its sentences' keys (public/lang disk.stop.*) — null: none */
+/** The stop board of an open entry for the page: calm or not, its sentences' keys (public/lang disk.stop.*), parts: what each sentence of its own says (DISKSTATE_PARTS) — null: none */
 function watchmanDisksBoard(array $e): ?array
 {
-    return watchmanDisksVariant($e) === null || !watchmanOpen($e) ? null : diskstateBoard((array) $e['p']);
+    $b = watchmanDisksVariant($e) === null || !watchmanOpen($e) ? null : diskstateBoard((array) $e['p']);
+    return $b === null ? null : $b + ['parts' => array_intersect_key(DISKSTATE_PARTS, array_flip($b['say']))];
 }
 
 /** The board under an entry, in words for a notification ('' none) */

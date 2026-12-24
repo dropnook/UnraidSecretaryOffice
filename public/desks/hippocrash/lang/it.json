@@ -141,7 +141,7 @@
   "loss.why.unread": "Non lo so: da {name} non ho avuto risposta.",
   "loss.why.asleep": "Non lo so: {name} dorme, e non l'ho ancora visto sveglio.",
   "loss.why.unmounted": "Non lo so: ciò che è su {name} ora non si può leggere.",
-  "loss.why.parity_off_self": "Nulla. Ma ora non protegge nemmeno nulla.",
+  "loss.why.parity_off_self": "Nulla. Ma in questo momento non protegge nulla.",
   "loss.why.parity_carries": "Tutto ciò che è su {with}: quel contenuto ora viene da questa parità.",
   "loss.why.parity_spare": "Nulla. Sulla parità non ci sono file, e l'altro disco di parità continua a proteggere.",
   "loss.why.parity_self": "Nulla. Sulla parità non ci sono file. Ma finché non è sostituito, nulla protegge gli altri dischi.",
@@ -281,6 +281,10 @@
   "loss.partly": {"one": "{n} condivisione protetta solo in parte", "other": "{n} condivisioni protette solo in parte"},
   "loss.parity_check": {"one": "L'ultimo controllo di parità del {when} ha trovato {n} errore. Unraid non dice con certezza se è stato corretto, quindi lì una ricostruzione può essere sbagliata.", "other": "L'ultimo controllo di parità del {when} ha trovato {n} errori. Unraid non dice con certezza se sono stati corretti, quindi lì una ricostruzione può essere sbagliata."},
   "card.fewer": "gira con un disco in meno dal {when}",
-  "phase.hung": "Il mio ultimo controllo non è tornato: un disco o un pool non risponde.",
-  "loss.why.doubt_gone": {"one": "Non lo so: {with} non c'è più, e la ricostruzione ne ha bisogno.", "other": "Non lo so: {with} non ci sono più, e la ricostruzione ne ha bisogno."}
+  "loss.why.doubt_gone": {"one": "Non lo so: {with} non c'è più, e la ricostruzione ne ha bisogno.", "other": "Non lo so: {with} non ci sono più, e la ricostruzione ne ha bisogno."},
+  "phase.nothing": "In questo momento non so nulla dei tuoi dischi.",
+  "trouble.failed": "Il mio nuovo controllo è fallito.",
+  "trouble.hung": "Il mio nuovo controllo non è tornato: un disco o un pool non risponde.",
+  "trouble.as_of": "Quello che leggi qui è la situazione del {when}, non di adesso.",
+  "trouble.unsaved": "In questo momento non posso scrivere nulla: la mia cartella dei dati è piena o si può solo leggere. Quello che leggi qui è di adesso, ma non posso ricordarmelo."
 }

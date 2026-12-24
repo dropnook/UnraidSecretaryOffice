@@ -21,7 +21,7 @@ declare(strict_types=1);
  *   gens     <zfs or btrfs>:<its id> => the highest generation or transaction seen
  *   built    <zfs or btrfs>:<its id> => {n, plan, m, bad, old, fell}: its name, how many devices it could miss as it was built, which it
  *            had (members' keys), the serials of those that may lack something, of those that left it or were replaced (none of them a member
- *            now), and while it may run on an old state: who had everything and is not part of it
+ *            now), while it may run on an old state `fell`: who had everything and is not part of it, and `ans`: the user answered that once
  *   known    key => {sit, …, ok}: only `ok` counts here — a `split` or `shrunk` pool the user answered: what runs is right from then on
  */
 
@@ -185,13 +185,14 @@ function diskLookPool(array &$look, array $mem, array $there, array $disks, stri
     $look['gens'][$key] = $answered ? $now['gen'] : max($high, $now['gen']);
     if ($fell || $now['apart']) {
         $look['members']["$key:split"] = $row($now['apart'] ?: $absent, 'split', 'SPLIT');
-        $look['built'][$key] = ($fell ? ['fell' => $absent] : []) + array_diff_key($was ?? ['n' => $name, 'plan' => $pool['plan'] ?? 0, 'm' => array_map('strval', array_keys($now['m'])), 'old' => [], 'bad' => []], ['fell' => 1]);
+        $look['built'][$key] = ($fell ? ['fell' => $absent] : []) + array_diff_key($was ?? ['n' => $name, 'plan' => $pool['plan'] ?? 0, 'm' => array_map('strval', array_keys($now['m'])), 'old' => [], 'bad' => []], ['fell' => 1, 'ans' => 1]);
         return true;
     }
+    $ans = $answered || !empty($was['ans']) ? ['ans' => true] : [];
     if ($pool['plan'] === null || $busy) {
         $look['keep'][] = "$key:shrunk";            // being changed, or a layout nobody knows
         if ($was !== null) {
-            $look['built'][$key] = ['bad' => array_values(array_unique([...($was['bad'] ?? []), ...$now['bad']]))] + array_diff_key($was, ['fell' => 1]);       // not filled yet
+            $look['built'][$key] = ['bad' => array_values(array_unique([...($was['bad'] ?? []), ...$now['bad']]))] + $ans + array_diff_key($was, ['fell' => 1]);       // not filled yet
         }
         return false;
     }
@@ -203,10 +204,10 @@ function diskLookPool(array &$look, array $mem, array $there, array $disks, stri
     $old = array_values(array_unique(array_filter([...($was['old'] ?? []), ...array_column($left, 'id'), ...$swapped, ...($answered ? array_column($absent, 'id') : [])])));
     $is = ['n' => $name, 'plan' => $pool['plan'], 'm' => array_map('strval', array_keys($now['m'])), 'bad' => $now['bad'], 'old' => array_slice(array_values(array_diff($old, $ids, $elsewhere)), -DISKLOOK_OLD)];
     if (!$left || $answered || $pool['plan'] >= $was['plan'] || !array_filter($left, fn (array $w) => !in_array($w['id'], $elsewhere, true))) {
-        $look['built'][$key] = $is;                 // as before, more, another layout chosen for the same devices, or the user put them to another use
+        $look['built'][$key] = $is + $ans;          // as before, more, another layout chosen for the same devices, or the user put them to another use
         return false;
     }
-    $look['built'][$key] = array_intersect_key($is, ['n' => 1, 'bad' => 1, 'old' => 1]) + array_diff_key($was, ['fell' => 1]);
+    $look['built'][$key] = array_intersect_key($is, ['n' => 1, 'bad' => 1, 'old' => 1]) + $ans + array_diff_key($was, ['fell' => 1]);
     $look['members']["$key:shrunk"] = $row($left, 'shrunk', 'REMOVED') + ['gone' => (bool) array_filter($left, fn (array $w) => $w['id'] !== '' && !in_array($w['id'], $there, true))];
     return false;
 }
@@ -487,4 +488,40 @@ function diskLookKnown(?string $data = null, ?bool $hired = null): ?array
     }
     $mem = diskLookMem((readJson(($data ?? DATA_DIR) . '/watchman/state.json') ?? [])['disks'] ?? null);
     return isset($mem['new']) ? null : $mem;
+}
+
+/**
+ * Of a memory: the pools that may run on an old state (`split`) by what it saw before, and that nobody answered — «zfs:<guid>», «btrfs:<uuid>»
+ *
+ * @return list<string>
+ */
+function diskLookOpen(array $mem): array
+{
+    $pools = array_map(fn ($key): string => (string) preg_replace('/:split$/D', '', (string) $key), array_keys(array_filter($mem['known'], fn (array $k, $key): bool => ($k['sit'] ?? '') === 'split' && empty($k['ok'])
+        && str_ends_with((string) $key, ':split'), ARRAY_FILTER_USE_BOTH)));
+    return array_values(array_filter($pools, fn (string $p): bool => isset($mem['built'][$p]['fell'])));
+}
+
+/** $mem with what $from saw of these pools before: who comes later sees the same old state, instead of taking it for how it always was */
+function diskLookTake(array $mem, array $from, array $pools): array
+{
+    foreach ($pools as $p) {
+        $mem['built'][$p] = $from['built'][$p];
+        $mem['gens'][$p] = max((int) ($mem['gens'][$p] ?? 0), (int) ($from['gens'][$p] ?? 0));
+        $mem['members'] += array_intersect_key($from['members'], array_flip($from['built'][$p]['m']));
+    }
+    return $mem;
+}
+
+/**
+ * The Night Watchman's memory, before his look: a pool he never saw yet, and that Dr. Hippocrash (if he works here) has open as «may run on an old state». So that hiring
+ * him doesn't make it go away — and there is a place to answer it, for only he takes answers
+ */
+function diskLookSeed(array $mem, ?string $data = null, ?bool $hired = null): array
+{
+    if (!($hired ?? deskHired('hippocrash'))) {
+        return $mem;
+    }
+    $his = diskLookMem((readJson(($data ?? DATA_DIR) . '/hippocrash-memory.json') ?? [])['disks'] ?? null);
+    return diskLookTake($mem, $his, array_values(array_filter(diskLookOpen($his), fn (string $p): bool => !isset($mem['built'][$p]))));
 }

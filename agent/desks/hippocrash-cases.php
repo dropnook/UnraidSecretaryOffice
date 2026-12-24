@@ -185,7 +185,8 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
         default => [],
     };
     foreach ($kind === 'pool' && $f['ready'] ? array_intersect(array_map('strval', array_keys($places)), $f['away'] ?? []) : [] as $n) {
-        if (!in_array($n, array_map(fn (array $c): string => (string) ($c['p']['name'] ?? ''), $p['cases']), true)) {        // ZFS or btrfs says it already
+        // unless ZFS or btrfs says so already — errors counted on it say less: they never take its place
+        if (!in_array($n, array_map(fn (array $c): string => (string) ($c['p']['name'] ?? ''), array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad')), true)) {
             $p['cases'][] = hippoAway($n, diskstateId($places[$n]), $name);
         }
     }

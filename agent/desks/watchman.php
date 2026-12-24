@@ -1724,7 +1724,8 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     $hwLook = isset($paths['hw']) ? watchmanHwLook((array) $paths['hw']) + ['wear' => isset($paths['hw_file']) ? watchmanHwWearLook($paths) : null] : null;
 
     // disks that can't be mounted, pool devices that failed (watchman-disks.php): only with the array started
-    $diskLook = diskLook($paths, diskLookMem($fresh ? null : ($snap['state']['disks'] ?? null)), $now);
+    $diskMem = diskLookMem($fresh ? null : ($snap['state']['disks'] ?? null));
+    $diskLook = isset($paths['disk_state']) ? diskLook($paths, diskLookSeed($diskMem), $now) : null;
 
     return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes, $diskLook,
                                                $office, $paths, $boot, $btime, $netLook, $netPosAt, $netServer, $parity, $kopiaLook, $netContainers, $automounts,

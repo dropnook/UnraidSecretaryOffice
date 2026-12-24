@@ -116,6 +116,8 @@ $out['hippocrash-gone'] = $scene('gone', $asleep, $zfs, $folders, ['before' => $
 $out['hippocrash-sick'] = $scene('sick', array_replace($asleep, ['disk2' => ['numErrors' => '40'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [197 => 24]]]);
 $low = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]);
 $out['hippocrash-oldstate'] = $scene('oldstate', $asleep, $low, $folders, ['before' => $home, 'zfs_before' => $zfs, 'first' => 60, 'steps' => [55 * 86400], 'mid' => [[50 * 86400, $low], [86400, $low]]]);
+// his new look failed: what the page has is five days old (the state's own times move with the pictures: tools/ui-shots)
+$out['hippocrash-failed'] = ['looking' => false, 'mapping' => false, 'trouble' => 'failed'] + $out['hippocrash'];
 $out['hippocrash-unknown'] = $scene('unknown', array_replace($asleep, ['disk1' => ['status' => 'DISK_WRONG'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $sync = ['mdResyncPos' => (string) (3 * TB), 'mdResyncSize' => (string) (8 * TB), 'mdResync' => (string) (8 * TB), 'mdResyncDt' => '10', 'mdResyncDb' => '1800000', 'mdResyncAction' => 'recon D1'];
 $out['hippocrash-rebuild'] = $scene('rebuild', array_replace($home, ['disk1' => ['status' => 'DISK_INVALID', 'id' => 'DEMO-HDD-10TB-D009', 'idSb' => 'DEMO-HDD-10TB-D009'] + $home['disk1']]), $zfs, $folders, ['before' => $home, 'var' => $sync]);

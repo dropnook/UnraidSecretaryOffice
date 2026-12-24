@@ -281,6 +281,10 @@
   "loss.partly": {"one": "{n} partage sauvegardé seulement en partie", "other": "{n} partages sauvegardés seulement en partie"},
   "loss.parity_check": {"one": "Le dernier contrôle de parité du {when} a trouvé {n} erreur. Unraid ne dit pas avec certitude si elle a été corrigée, une reconstruction peut donc être fausse à cet endroit.", "other": "Le dernier contrôle de parité du {when} a trouvé {n} erreurs. Unraid ne dit pas avec certitude si elles ont été corrigées, une reconstruction peut donc être fausse à ces endroits."},
   "card.fewer": "tourne avec un disque de moins depuis le {when}",
-  "phase.hung": "Mon dernier coup d'œil n'est pas revenu : un disque ou un pool ne répond pas.",
-  "loss.why.doubt_gone": {"one": "Je ne sais pas : {with} a disparu, et la reconstruction en a besoin.", "other": "Je ne sais pas : {with} ont disparu, et la reconstruction en a besoin."}
+  "loss.why.doubt_gone": {"one": "Je ne sais pas : {with} a disparu, et la reconstruction en a besoin.", "other": "Je ne sais pas : {with} ont disparu, et la reconstruction en a besoin."},
+  "phase.nothing": "En ce moment, je ne sais rien de tes disques.",
+  "trouble.failed": "Mon nouveau coup d'œil a échoué.",
+  "trouble.hung": "Mon nouveau coup d'œil n'est pas revenu : un disque ou un pool ne répond pas.",
+  "trouble.as_of": "Ce qui est écrit ici est la situation du {when}, pas celle de maintenant.",
+  "trouble.unsaved": "En ce moment, je ne peux rien noter : mon dossier de données est plein ou en lecture seule. Ce qui est écrit ici date de maintenant, mais je ne peux pas le retenir."
 }
