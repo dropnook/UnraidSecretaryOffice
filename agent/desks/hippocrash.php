@@ -157,7 +157,7 @@ function hippoState(array $f, array $was, ?array $folders): array
     $array = array_filter($f['disks'], fn (array $d): bool => in_array($d['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($d));
     $state = ['v' => 1, 'time' => $now, 'looked' => $f['ready'] ? $now : ($was['looked'] ?? null), 'phase' => $f['phase'],
               'array' => $array ? ['parity' => $f['parity'], 'building' => $f['building'] ?: new stdClass()] : null, 'mapping' => false];
-    if (!$f['ready'] && !empty($was['patients']) && ($was['looked'] ?? null) !== null) {
+    if (!$f['ready'] && $f['phase'] !== 'toomany' && !empty($was['patients']) && ($was['looked'] ?? null) !== null) {
         return $state + ['tally' => hippoTally($was['patients']), 'patients' => $was['patients']];
     }
     $patients = hippoPatients($f);

@@ -30,6 +30,9 @@ const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'reads' => 'wss'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
+/** What Unraid's own files (RAM) say, whether a disk sleeps or not: judged anew at every look, never only remembered */
+const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'disabled', 'unbuilt', 'exposed', 'overrun', 'parity_off', 'parity_gone'];
+
 // ===================================================================== counters
 
 /**
@@ -49,6 +52,18 @@ function hippoCount(array $log, int $value, int $now): array
         $log[] = [$now, $value];
     }
     return count($log) > HIPPO_LOG_MAX ? [$log[0], ...array_slice($log, 1 - HIPPO_LOG_MAX)] : $log;
+}
+
+/**
+ * Unraid's count of a disk's errors begins at 0 with every array start: the errors of all runs together, as steps. $raw: its count now, $was: at the
+ * last look (null: never looked — what it has counted by then counts too)
+ *
+ * @return list<array{0: int, 1: int}>
+ */
+function hippoErrors(array $log, int $raw, ?int $was, int $now): array
+{
+    $log = hippoSteps($log, $now) ?: [[$now, 0]];
+    return hippoCount($log, $log[count($log) - 1][1] + ($was === null || $raw < $was ? $raw : $raw - $was), $now);
 }
 
 /** @return list<array{0: int, 1: int}> in exactly their shape, a time ahead put to now, those before the last HIPPO_DAYS but one gone */
@@ -94,7 +109,7 @@ function hippoSmart(?array $s): ?array
  * Every patient, those that need the user first. $f, what hippoFacts() read (or a test made up):
  *   now, ready: is anything to be judged (diskstateReady()) · disks: disks.ini by section · building: waBuilding() · parity: waParity()
  *   look: diskLook()|null · first: since when something can't be mounted · pools: name => waPoolRedundancy()'s row
- *   ids: place => the serial last seen there (a disk Unraid started without has none any more) · smart: place => hippoSmart() · counts: key => steps · before: his patients of the last look, by name
+ *   gone: parity places that had a disk within HIPPO_DAYS and have none => {id, t} · ids: place => the serial last seen there (a disk Unraid started without has none any more) · smart: place => hippoSmart() · counts: key => steps · before: his patients of the last look, by name
  *
  * @return list<array<string, mixed>>
  */
@@ -110,6 +125,8 @@ function hippoPatients(array $f): array
         if (in_array($type, ['Parity', 'Data'], true)) {
             if (diskstateAssigned($d)) {             // else an empty place
                 $out[] = hippoPatient($f, $name, $type === 'Parity' ? 'parity' : 'data', $d, [$name => $d]);
+            } elseif ($type === 'Parity' && $f['ready'] && isset($f['gone'][$name])) {
+                $out[] = hippoParityGone($name, $f['gone'][$name]);
             }
         } elseif ($type === 'Cache' && isset($d['fsStatus']) && !str_contains($name, '~')) {
             // «cache2» is cache's second disk — unless it is a pool of its own, which has a status of its own
@@ -144,10 +161,14 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
 
     // a file system nobody could ask now (it sleeps, or ZFS didn't answer): what was wrong with it stands, as of then
     $seen = $f['ready'] && ($kind === 'parity' || in_array($name, $f['look']['pools'] ?? [], true) || !in_array(diskstatePlain($p['fs']), ['zfs', 'btrfs'], true) || ($d['fsStatus'] ?? '') !== 'Mounted');
-    $p['cases'] = $f['ready'] ? [...hippoLookCases($f, $name, $kind), ...hippoUnknown($f, $name, $kind, $d, $places)] : [];
+    $p['cases'] = match (true) {
+        $f['ready'] => [...hippoLookCases($f, $name, $kind), ...hippoUnknown($f, $name, $kind, $d, $places)],
+        ($f['phase'] ?? '') === 'toomany' && $kind !== 'pool' => hippoUnknown($f, $name, $kind, $d, $places),       // the array doesn't start: that much its disks do say
+        default => [],
+    };
     if (!$seen) {
         foreach ((array) ($was['cases'] ?? []) as $c) {
-            if (isset($c['sit'], $c['level']) && !in_array($c['sit'], ['crc', 'wear', 'reads'], true) && !in_array($c['sit'], array_column($p['cases'], 'sit'), true)) {
+            if (isset($c['sit'], $c['level']) && !in_array($c['sit'], HIPPO_BY_RAM, true) && !in_array($c['sit'], array_column($p['cases'], 'sit'), true)) {
                 $p['cases'][] = ['kept' => $c['kept'] ?? $was['looked'] ?? $now] + $c;
             }
         }
@@ -208,7 +229,12 @@ function hippoUnknown(array $f, string $name, string $kind, array $d, array $pla
     $case = fn (string $level, array $p): array => ['sit' => 'unknown', 'level' => $level, 'p' => ['name' => $name, 'id' => $id] + $p, 'board' => ['calm' => false, 'parts' => diskstateBoardParts($board ?? ['calm' => false, 'say' => [], 'more' => []])]];
     if ($kind !== 'pool') {
         $status = (string) ($d['status'] ?? '');
-        if ($status === 'DISK_OK' || isset($f['building'][$name]) || isset($f['look']['unmount']["disk:$name"])) {
+        if (isset($f['building'][$name]) || isset($f['look']['unmount']["disk:$name"])) {
+            return [];
+        }
+        // known as soon as it was recorded on a real server (DISKSTATE_ARRAY_TRIED). A green disk may be dead: `exposed`
+        $is = diskstateArrayDisk($name, $f['disks'], $f['building']);
+        if ($is === null && ($status === 'DISK_OK' || !$f['ready'])) {
             return [];
         }
         $p = ['what' => 'status', 'status' => $status] + (in_array($name, $f['parity']['emulated'] ?? [], true) ? ['emulated' => true] : []);
@@ -216,8 +242,7 @@ function hippoUnknown(array $f, string $name, string $kind, array $d, array $pla
             $there = array_filter($f['disks'], fn (array $x): bool => in_array($x['type'] ?? '', ['Parity', 'Data'], true) && ($x['device'] ?? '') !== '');
             $p['others'] = array_slice(array_values(array_map(fn (array $x): string => trim(($x['name'] ?? '') . ' ' . diskstateId($x)), $there)), 0, 40);
         }
-        // a disk Unraid took out of service: known as soon as it was recorded on a real server (DISKSTATE_ARRAY_TRIED)
-        $sit = diskstateArrayTried(diskstateArrayDisk($name, $f['disks'], $f['building']), $f['tried'] ?? DISKSTATE_ARRAY_TRIED);
+        $sit = diskstateArrayTried($is, $f['tried'] ?? DISKSTATE_ARRAY_TRIED);
         $known = $sit === 'unknown' ? null : diskstateBoard(['sit' => $sit, 'id' => $id, 'array' => true]);
         return [$known === null ? $case('bad', $p) : ['sit' => $sit, 'level' => 'bad', 'p' => ['name' => $name, 'id' => $id, 'array' => true] + $p, 'board' => ['calm' => $known['calm'], 'parts' => diskstateBoardParts($known)]]];
     }
@@ -249,11 +274,24 @@ function hippoCounters(array $f, string $place, array $d, string $name, string $
     if ($wear || $failing) {
         $case('wear', ['grew' => array_map(fn (array $g): int => $g['n'], $wear), 'failing' => array_slice($failing, 0, 5)] + ($wear ? ['since' => min(array_column($wear, 'since'))] : []));
     }
-    // of a disk that is out of service or being rebuilt they say nothing new
-    if ($f['ready'] && ($n = num((string) ($d['numErrors'] ?? '0'))) > 0 && !in_array($place, $f['parity']['emulated'] ?? [], true)) {
-        $case('reads', ['n' => $n]);
+    // Unraid's own count, which begins at 0 with every array start: what came in HIPPO_DAYS (hippoErrors()). Of a disk that is out of service, or
+    // unprotected with errors (`exposed`), it says nothing new
+    if (($g = $grew('errors')) !== null && $g['n'] > 0 && !in_array($place, $f['parity']['emulated'] ?? [], true) && diskstateArrayDisk($place, $f['disks'], $f['building']) === null) {
+        $case('reads', ['n' => $g['n'], 'since' => $g['since']]);
     }
     return $out;
+}
+
+/**
+ * A parity disk that was here and is not any more: once the array was started without it, Unraid's place looks as if there had never been one
+ * (recorded: no serial, grey). For HIPPO_DAYS, then it is taken as wanted. $was: {id, t: last seen}
+ */
+function hippoParityGone(string $name, array $was): array
+{
+    $board = diskstateBoard(['sit' => 'parity_off', 'id' => $was['id'], 'array' => true]);
+    return ['name' => $name, 'kind' => 'parity', 'size' => null, 'fs' => '', 'id' => $was['id'], 'asleep' => false, 'verdict' => 'look', 'build' => null, 'smart' => [], 'looked' => $was['t'],
+            'cases' => [['sit' => 'parity_gone', 'level' => 'look', 'p' => ['name' => $name, 'id' => $was['id'], 'array' => true, 'since' => $was['t']],
+                         'board' => $board === null ? null : ['calm' => true, 'parts' => diskstateBoardParts($board)]]]];
 }
 
 /** What stands on one disk's SMART reading, for the details: when Unraid read it, the values that aren't 0, what they grew, watched since */

@@ -10,10 +10,8 @@
             "assigned": 1,
             "works": 1,
             "off": [],
-            "emulated": [
-                "disk1"
-            ],
-            "left": 0
+            "emulated": [],
+            "left": 1
         },
         "building": {}
     },
@@ -47,8 +45,7 @@
                         "name": "disk1",
                         "id": "DEMO-HDD-8TB-D001",
                         "what": "status",
-                        "status": "DISK_DSBL",
-                        "emulated": true
+                        "status": "DISK_WRONG"
                     },
                     "board": {
                         "calm": false,
@@ -67,7 +64,7 @@
             ],
             "smart": {
                 "disk1": {
-                    "read": 1798124256,
+                    "read": 1798126188,
                     "from": 1797343200,
                     "v": [
                         [
@@ -75,15 +72,16 @@
                             3,
                             0
                         ]
-                    ]
+                    ],
+                    "none": false
                 }
             },
             "looked": 1798120800,
             "loss": {
-                "one": "held",
-                "why": "emulated",
+                "one": "none",
+                "why": "parity",
                 "rebuild": "yes",
-                "last": true,
+                "n": 1,
                 "at": 1798117200,
                 "shares": [
                     {
@@ -99,7 +97,7 @@
                         "level": "offsite"
                     }
                 ],
-                "score": 260
+                "score": 0
             }
         },
         {
@@ -114,7 +112,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798124256,
+                    "read": 1798126188,
                     "from": 1797343200,
                     "v": [
                         [
@@ -122,18 +120,16 @@
                             3,
                             0
                         ]
-                    ]
+                    ],
+                    "none": false
                 }
             },
             "looked": 1798120800,
             "loss": {
-                "one": "all",
-                "why": "parity_carries",
-                "rebuild": "no",
-                "with": [
-                    "disk1"
-                ],
-                "score": 300
+                "one": "none",
+                "why": "parity_self",
+                "rebuild": "yes",
+                "score": 0
             }
         },
         {
@@ -148,7 +144,7 @@
             "cases": [],
             "smart": {
                 "disk2": {
-                    "read": 1798124256,
+                    "read": 1798126188,
                     "from": 1797343200,
                     "v": [
                         [
@@ -156,17 +152,16 @@
                             3,
                             0
                         ]
-                    ]
+                    ],
+                    "none": false
                 }
             },
             "looked": 1798120800,
             "loss": {
-                "one": "all",
-                "why": "parity_used",
-                "rebuild": "no",
-                "with": [
-                    "disk1"
-                ],
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 1,
                 "at": 1798117200,
                 "shares": [
                     {
@@ -181,7 +176,7 @@
                         "level": "offsite"
                     }
                 ],
-                "score": 301
+                "score": 10
             }
         },
         {
@@ -196,7 +191,7 @@
             "cases": [],
             "smart": {
                 "disk3": {
-                    "read": 1798124256,
+                    "read": 1798126188,
                     "from": 1797343200,
                     "v": [
                         [
@@ -204,17 +199,16 @@
                             3,
                             0
                         ]
-                    ]
+                    ],
+                    "none": false
                 }
             },
             "looked": 1797948000,
             "loss": {
-                "one": "all",
-                "why": "parity_used",
-                "rebuild": "no",
-                "with": [
-                    "disk1"
-                ],
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 1,
                 "at": 1798030800,
                 "shares": [
                     {
@@ -223,7 +217,7 @@
                         "level": "none"
                     }
                 ],
-                "score": 301
+                "score": 10
             }
         },
         {

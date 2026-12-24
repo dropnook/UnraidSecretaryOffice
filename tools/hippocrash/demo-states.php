@@ -102,7 +102,9 @@ $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk
 $dead = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1', 'FAULTED', ['aux' => 'ERR_EXCEEDED'])]) + $pool('downloads', '12', [$dev('sdf1')]);
 $out['hippocrash-pool'] = $scene('pool', $asleep, $dead, $folders, ['before' => $home, 'zfs_before' => $zfs]);
 $out['hippocrash-split'] = $scene('split', $asleep, $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]), $folders, ['before' => $home, 'zfs_before' => $zfs]);
-$out['hippocrash-unknown'] = $scene('unknown', array_replace($asleep, ['disk1' => ['status' => 'DISK_DSBL'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
+$out['hippocrash-disabled'] = $scene('disabled', array_replace($asleep, ['disk1' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
+$out['hippocrash-exposed'] = $scene('exposed', array_replace($asleep, ['parity' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['parity'], 'disk1' => ['numErrors' => '20'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
+$out['hippocrash-unknown'] = $scene('unknown', array_replace($asleep, ['disk1' => ['status' => 'DISK_WRONG'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $sync = ['mdResyncPos' => (string) (3 * TB), 'mdResyncSize' => (string) (8 * TB), 'mdResync' => (string) (8 * TB), 'mdResyncDt' => '10', 'mdResyncDb' => '1800000', 'mdResyncAction' => 'recon D1'];
 $out['hippocrash-rebuild'] = $scene('rebuild', array_replace($home, ['disk1' => ['status' => 'DISK_INVALID', 'id' => 'DEMO-HDD-10TB-D009', 'idSb' => 'DEMO-HDD-10TB-D009'] + $home['disk1']]), $zfs, $folders, ['before' => $home, 'var' => $sync]);
 $out['hippocrash-pools'] = $scene('pools', array_intersect_key($home, ['cache' => 1, 'cache2' => 1, 'downloads' => 1]), $zfs, array_intersect_key($folders, ['cache' => 1, 'downloads' => 1]), ['var' => ['mdState' => 'STOPPED']]);

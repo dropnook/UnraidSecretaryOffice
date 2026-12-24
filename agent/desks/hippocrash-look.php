@@ -9,7 +9,7 @@ declare(strict_types=1);
  * can't be mounted, one computed from parity (reading it would wake all the others) and a pool that stands still aren't looked into at all.
  *
  * What he keeps in the data folder (LETGO_DATA: gone with him):
- *   hippocrash-memory.json  {v, disks: diskLookMem(), counts: key => steps (hippoCount()), read: serial => when, ids: place => serial, pools: name => {t, tolerates, plan, devices, filling}}
+ *   hippocrash-memory.json  {v, disks: diskLookMem(), counts: key => steps (hippoCount()), read: serial => when, raw: serial => Unraid's error count then, ids: place => serial, ids_seen, pools: name => {t, tolerates, plan, devices, filling}}
  *   hippocrash-map.json     {v, roots: disk or pool => {id, t, shares, tops: share => folders, tried}} — written by the job alone
  * Both read in exactly their shape, what they don't know kept, and with an end: a counter not read for DISKLOOK_FORGET, a pool or a place no
  * longer in Unraid (HIPPO_GONE), a `split` that has run on for HIPPO_SPLIT days.
@@ -39,6 +39,7 @@ function hippoPhase(array $var): string
 {
     return match (true) {
         diskstateReady($var) => 'ready',
+        str_starts_with((string) ($var['mdState'] ?? ''), 'ERROR:TOO_MANY_MISSING_DISKS') => 'toomany',
         ($var['startMode'] ?? '') === 'Maintenance' && ($var['fsState'] ?? '') === 'Started' => 'maintenance',
         default => ['Starting' => 'starting', 'Stopping' => 'stopping', 'Stopped' => 'stopped', 'Formatting' => 'formatting', 'Clearing' => 'formatting'][$var['fsState'] ?? ''] ?? 'unread',
     };
@@ -106,6 +107,13 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
         }
         if ($id !== '') {
             $memory['ids'][$name] = $id;
+            $memory['ids_seen'][$name] = $now;
+            if ($ready) {
+                $raw = num((string) ($d['numErrors'] ?? '0'));
+                $counts["smart:$id:errors"] = hippoErrors($counts["smart:$id:errors"] ?? [], $raw, is_int($memory['raw'][$id] ?? null) ? $memory['raw'][$id] : null, $now);
+                $memory['raw'][$id] = $raw;
+                $memory['read'][$id] = $now;
+            }
         }
         $smart[$name] = hippoSmart(waSmart($paths['smart'] . "/$name", []));
         foreach ($id === '' ? [] : ($smart[$name]['v'] ?? []) as $k => $v) {
@@ -115,16 +123,25 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
     }
     $names = array_map(fn ($s, $d) => (string) ($d['name'] ?? $s), array_keys($disks), $disks);
     if ($ready) {
-        $memory['ids'] = array_intersect_key((array) ($memory['ids'] ?? []), array_flip($names));
+        foreach (['ids', 'ids_seen'] as $k) {
+            $memory[$k] = array_intersect_key((array) ($memory[$k] ?? []), array_flip($names));
+        }
         $memory['pools'] = array_filter($memory['pools'], fn (array $x, $n): bool => in_array((string) $n, $names, true) || clockPast((int) ($x['t'] ?? 0), $now) > $now - HIPPO_GONE, ARRAY_FILTER_USE_BOTH);
     }
     $kept = array_filter($memory['pools'], fn (array $x): bool => is_int($x['t'] ?? null) && is_int($x['devices'] ?? null) && array_key_exists('tolerates', $x));
+    $gone = [];
+    foreach ((array) ($memory['ids'] ?? []) as $n => $id) {
+        $t = clockPast((int) ($memory['ids_seen'][$n] ?? 0), $now);
+        if (is_string($id) && $t > $now - HIPPO_DAYS * 86400) {
+            $gone[(string) $n] = ['id' => $id, 't' => $t];
+        }
+    }
     // a disk not read for so long: its counters go
     $read = array_filter((array) ($memory['read'] ?? []), fn ($t): bool => is_int($t) && clockPast($t, $now) > $now - DISKLOOK_FORGET);
-    $memory = ['disks' => ['v' => 1] + array_diff_key($own, ['new' => 1]), 'read' => $read,
+    $memory = ['disks' => ['v' => 1] + array_diff_key($own, ['new' => 1]), 'read' => $read, 'raw' => array_intersect_key((array) ($memory['raw'] ?? []), $read),
                'counts' => array_filter($counts, fn ($k): bool => !preg_match('/^smart:(.+):\w+$/D', (string) $k, $m) || isset($read[$m[1]]), ARRAY_FILTER_USE_KEY)] + $memory;
     return [['now' => $now, 'phase' => $phase, 'ready' => $ready, 'disks' => array_combine($names, $disks), 'building' => $building, 'parity' => waParity($disks, $building), 'look' => $look,
-             'first' => ($known ?? $own)['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];
+             'gone' => $gone, 'first' => ($known ?? $own)['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];
 }
 
 /** Of his own memory's `known`: a pool that shrank or may run on an old state, and since when — answered by itself after HIPPO_SPLIT days; gone when it is over */

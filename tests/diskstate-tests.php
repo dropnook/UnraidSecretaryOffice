@@ -403,7 +403,7 @@ function testDiskstateBoards(): void
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
-        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'id' => 'S1', 'array' => true]) ?? [], ['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun']), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
+        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'id' => 'S1', 'array' => true]) ?? [], ['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun', 'exposed']), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
         ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => [...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], ...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true]) ?? []], array_keys(DISKSTATE_RANK)))));
 }
 
@@ -468,15 +468,18 @@ function testDiskstateArrayDisk(): void
     $half = ['disk1' => ['status' => 'DISK_INVALID', 'numErrors' => '7']];
     same('array disk: a rebuild stopped before its end: go on — but not when another disk shows a fault: then nobody knows', ['unbuilt', null, null, null],
         [$is('disk1', $half), $is('disk1', $half + ['disk2' => ['numErrors' => '1']]), $is('disk1', $half + ['parity' => ['numErrors' => '1']]), $is('disk1', $half + ['disk2' => ['status' => 'DISK_WRONG']])]);
+    $err = ['disk1' => ['numErrors' => '20']];
+    same('array disk: green in Unraid, with errors: only parity makes that harmless — disabled parity, none at all, one that carries another disk already, one being built', [null, 'exposed', 'exposed', 'exposed', 'exposed'],
+        [$is('disk1', $err), $is('disk1', $err + ['parity' => $off]), diskstateArrayDisk('disk1', array_diff_key(array_replace_recursive($all, $err), ['parity' => 1])), $is('disk1', $err + ['disk2' => $gone]), $is('disk1', $err, ['parity' => ['what' => 'parity']])]);
     same('array: a data disk\'s place without any serial is no empty one, an empty one (DISK_NP) is — and only parity\'s second place may be DISK_NP_DSBL and empty', [true, false, false],
         [diskstateAssigned(['type' => 'Data'] + $gone), diskstateAssigned(['type' => 'Data', 'status' => 'DISK_NP'] + $gone), diskstateAssigned(['type' => 'Parity'] + $gone)]);
     $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME'], 'en');
     $keys = fn (string $sit): array => (function () use ($sit): array { $b = diskstateBoard(['sit' => $sit, 'id' => 'S', 'array' => true]); return [...($b['say'] ?? []), ...($b['more'] ?? [])]; })();
-    same('array disk: whoever is sent to a cable switches the server off first and knows the disk; no pool\'s start rule', [['disabled', 'hands', 'always'], ['parity_off', 'hands', 'always'], ['overrun', 'hands_all', 'always']],
-        array_map($keys, ['disabled', 'parity_off', 'overrun']));
+    same('array disk: whoever is sent to a cable switches the server off first and knows the disk; no pool\'s start rule', [['disabled', 'hands', 'always'], ['parity_off', 'hands', 'always'], ['overrun', 'always'], ['overrun', 'always']],
+        array_map($keys, ['disabled', 'parity_off', 'overrun', 'exposed']));
     same('array disk: a stopped rebuild needs no hand at the disks', ['unbuilt', 'always'], $keys('unbuilt'));
     check('array disk: disabled: no New Config, no format, no other disk; first the cable, then the rebuild', preg_match('/^No ⟦?New Config⟧?.*Format nothing and unplug no other disk\..*cable and power.*start the rebuild/us', $en('disabled')) === 1, $en('disabled'));
-    check('array disk: more gone than parity carries: nobody is sent to rebuild, replace or format', preg_match('/Start no rebuild, format nothing, replace nothing/', $en('overrun')) === 1 && !preg_match('/start the rebuild|on a new disk/', $en('overrun')), $en('overrun'));
+    check('array disk: more gone than parity carries: nobody is sent to rebuild, replace or format', preg_match('/Format nothing, replace nothing, rebuild nothing, no ⟦?New Config⟧?\\..*switch the server off.*only when all disks are there.*can be back/us', $en('overrun')) === 1 && !preg_match('/start the rebuild|on a new disk|will be back/', $en('overrun')), $en('overrun'));
     check('array disk: parity: no files on it, but no protection', str_contains($en('parity_off'), 'No files lie on parity') && str_contains($en('parity_off'), 'it protects nothing'));
     same('array disk: not recorded: unknown; recorded: itself', ['unknown', 'unknown', 'disabled'], [diskstateArrayTried('disabled', []), diskstateArrayTried(null, ['disabled' => 'x']), diskstateArrayTried('disabled', ['disabled' => 'x'])]);
     // the whole way on a real server (uso-test4, Unraid 7.4.1, 2026-12-24): it fails while written to, the array is started without it, it is rebuilt, the rebuild is stopped
@@ -489,6 +492,10 @@ function testDiskstateArrayDisk(): void
     same('array disk: recorded: parity carries it, and nothing more — also once the array runs without the disk and its place has no serial any more (2.0.4 said «one more»)', [
         ['DISK_OK', 1, [], 1, null], ['DISK_DSBL', 1, ['disk1'], 0, 'disabled'], ['DISK_NP_DSBL', 1, ['disk1'], 0, 'disabled'], ['DISK_INVALID', 1, ['disk1'], 0, null], ['DISK_INVALID', 1, ['disk1'], 0, 'unbuilt']],
         array_map($at, ['array-ok', 'array-disabled', 'array-without-it', 'array-rebuilding', 'array-rebuild-stopped']));
+    // … then parity first, and disk1 after it: Unraid shows the dead disk green; it doesn't start the array without both; with disk1 attached again everything was back
+    same('array disk: recorded: parity out: the files are untouched, nothing protects them; then a dead disk that stays DISK_OK; the array that doesn\'t start; started again without parity', [
+        ['DISK_DSBL', 0, [], 0, 'parity_off'], ['DISK_OK', 0, [], 0, null], ['DISK_OK', 0, [], 0, 'exposed'], ['DISK_NP_MISSING', 0, ['disk1'], 0, 'overrun'], ['DISK_OK', 0, [], null, null]],
+        [$at('array-parity-out', 'parity'), $at('array-parity-out'), $at('array-two-out'), $at('array-too-many'), $at('array-without-parity')]);
     $wrong = [];
     foreach (DISKSTATE_ARRAY_TRIED as $sit => $case) {
         $is = array_map(fn ($n) => $at($case, (string) $n)[4], array_keys(array_filter(diskstateIni($case), fn ($d) => isset($d['status']))));

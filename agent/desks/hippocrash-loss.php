@@ -34,7 +34,7 @@ function hippoLoss(array $p, array $f): array
     if (!$f['ready']) {
         $l['why'] = 'phase';
     } elseif ($p['kind'] === 'parity') {
-        $l = hippoLossParity($p, $par);
+        $l = in_array('parity_gone', $sits, true) ? ['one' => 'none', 'why' => 'parity_off_self', 'rebuild' => 'unknown'] : hippoLossParity($p, $par);
     } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
