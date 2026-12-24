@@ -27,6 +27,16 @@ function restoreOldWorld(): array
         'server' => ['set' => ['host' => 'OldBox', 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'vm_partners' => (object) [], 'partners' => ['Vault'], 'targets' => [], 'shares' => $shares]]]);
 }
 
+/** … and after this server's own set-up and first run, with his lists ($old: rsoState()) */
+function restoreOldAfter(?array $old, string $host = 'NewBox'): array
+{
+    $s = newServerState(['engine' => ['found' => true, 'settings' => true, 'kopia' => false, 'mount_root' => '/m'], 'host' => $host, 'run_time' => 1766480000, 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'last' => null]], 'old_server' => $old,
+        'place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/p', 'asleep' => false, 'found' => true, 'from' => 'settings', 'snaps' => 0], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'kopia' => null],
+        'server' => ['set' => ['host' => $host, 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'targets' => [], 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'partner' => true], ['name' => 'fresh', 'mode' => 'snapshot', 'partner' => false]]]]]);
+    $s['offsite']['from'] = 'here';
+    return $s;
+}
+
 /** N5: the list outlives this server's own set-up and first run, a ticket that ended before it, and goes line by line */
 function testRestoreOldList(): void
 {
@@ -47,7 +57,8 @@ function testRestoreOldList(): void
         $kept = rsoRead()[0] ?? [];
         same('old server: kept from his look while nothing is set up here - root only; before the set-up the page has it all itself', ['OldBox', 1766460000, null, [], '600', null],
             [$kept['host'] ?? null, $kept['run_time'] ?? null, $kept['used'] ?? null, $kept['done'] ?? null, decoct((int) @fileperms($file) & 0777), $say(false)]);
-        check('old server: … never more than the list asks for (no path of a package, no moment\'s size)', !str_contains(jsonEncode($kept), '/b/apps') && !str_contains(jsonEncode($kept), 'referenced'));
+        same('old server: … never more than the list asks for (no path of a package; of a copy its newest moment, with the size: Z1)', [false, [['name' => 'uso-backup-20261223-0440', 'creation' => 5, 'referenced' => 9]]],
+            [str_contains(jsonEncode($kept), '/b/apps'), $kept['view']['partners'][0]['units'][2]['snaps'] ?? null]);
         // paired anew just before the set-up: the ticket is over, what it had answered still holds
         $ended = $world;
         $ended['partners'][0] = ['ended' => true, 'units' => [], 'living' => 'ffff0000'] + $ended['partners'][0];
@@ -106,7 +117,7 @@ function testRestoreOldList(): void
         $on = $say(true, null, $there)[0];
         rmdir("$tmp/mnt/hazel/docs/a");
         $off = $say(true, null, $there)[0];
-        same('old server: back once is remembered', ['here', ['share:docs'], 'missing', ['share:docs']], [$on['here']['share:docs'], $on['back'], $off['here']['share:docs'], $off['back']]);
+        same('old server: back once is remembered', ['here', ['share:docs'], 'empty', ['share:docs']], [$on['here']['share:docs'], $on['back'], $off['here']['share:docs'], $off['back']]);
 
         // N4: a file that can't be read
         $good = (string) file_get_contents($file);
@@ -130,28 +141,36 @@ function testRestoreOldHere(): void
 {
     $saved = $GLOBALS['rs'] ?? [];
     $tmp = hardeningTmp('restore-old-here');
-    foreach (['hazel/appdata/full/x', 'hazel/appdata/hollow', 'hazel/docs/Fotos/x', 'hazel/docs/Leer', 'disk1/far', 'hazel/void', 'tpl'] as $d) {
+    foreach (['hazel/appdata/full/x', 'hazel/appdata/hollow', 'hazel/docs/Fotos/x', 'hazel/docs/Leer', 'disk1/far', 'hazel/void', 'hazel/shell/.recycle.bin/x', 'hazel/shell/.Trashes', 'hazel/deep/sub', 'tpl'] as $d) {
         @mkdir("$tmp/mnt/$d", 0755, true);
     }
     touch("$tmp/mnt/tpl/my-Tpl.xml");
+    foreach (['shell/.DS_Store', 'shell/._docs', 'shell/THUMBS.DB', 'shell/Desktop.ini', 'deep/.DS_Store', 'deep/sub/.DS_Store', 'appdata/hollow/.DS_Store'] as $n) {
+        touch("$tmp/mnt/hazel/$n");
+    }
     $cfg = fn (string $pool): array => ['shareUseCache' => 'only', 'shareCachePool' => $pool];
-    $ctx = ['fs' => ['hazel' => 'zfs', 'disk1' => 'xfs'], 'asleep' => ['disk1' => true], 'settings' => [], 'shares_ini' => array_fill_keys(['appdata', 'docs', 'void', 'far'], []), 'mnt' => "$tmp/mnt",
-        'cfg' => ['appdata' => $cfg('hazel'), 'docs' => $cfg('hazel'), 'void' => $cfg('hazel'), 'far' => ['shareUseCache' => 'no'], 'gone' => []]];
+    $ctx = ['fs' => ['hazel' => 'zfs', 'disk1' => 'xfs'], 'asleep' => ['disk1' => true], 'settings' => [], 'shares_ini' => array_fill_keys(['appdata', 'docs', 'void', 'far', 'shell', 'deep', 'nofolder'], []), 'mnt' => "$tmp/mnt",
+        'cfg' => ['appdata' => $cfg('hazel'), 'docs' => $cfg('hazel'), 'void' => $cfg('hazel'), 'shell' => $cfg('hazel'), 'deep' => $cfg('hazel'), 'nofolder' => $cfg('hazel'), 'far' => ['shareUseCache' => 'no'], 'gone' => []]];
     $f = fn (string $p): array => ['path' => "/mnt/user/$p", 'share' => explode('/', $p)[0]];
     $app = fn (string $n, array $folders, array $more = []): array => $more + ['name' => $n, 'folders' => array_map($f, $folders), 'shares' => [], 'containers' => [$n], 'templates' => ["my-$n.xml"]];
-    $view = ['server' => ['set' => ['place' => 'packs', 'shares' => array_map(fn ($n) => ['name' => $n] + ($n === 'docs' ? ['ds_in' => ['docs/Fotos', 'docs/Leer']] : []), ['docs', 'void', 'far', 'gone', 'packs', BACKUP_OFFICE_SHARE])]],
-        'apps' => [$app('Runs', ['appdata/full']), $app('Hollow', ['appdata/hollow']), $app('NoMore', ['appdata/full']), $app('Tpl', ['appdata/full']), $app('Two', ['appdata/full', 'far/x']), $app('Bare', []), $app('Half', ['appdata/full', 'appdata/hollow']), $app('Lost', ['appdata/full', 'appdata/nowhere'])],
+    $view = ['server' => ['set' => ['place' => 'packs', 'shares' => array_map(fn ($n) => ['name' => $n] + ($n === 'docs' ? ['ds_in' => ['docs/Fotos', 'docs/Leer']] : []), ['docs', 'void', 'shell', 'deep', 'nofolder', 'far', 'gone', 'packs', BACKUP_OFFICE_SHARE])]],
+        'apps' => [$app('Runs', ['appdata/full']), $app('Hollow', ['appdata/hollow']), $app('NoMore', ['appdata/full']), $app('Tpl', ['appdata/full']), $app('Two', ['appdata/full', 'far/x']), $app('Bare', []), $app('Half', ['appdata/full', 'appdata/hollow']), $app('Lost', ['appdata/full', 'appdata/nowhere']), $app('Both', ['appdata/full', 'appdata/nowhere', 'appdata/hollow']), $app('None', ['appdata/nowhere', 'far/x']), $app('Off', ['appdata/full', 'appdata/nowhere'])],
         'vms' => [['name' => 'Win', 'folders' => []], ['name' => 'Off', 'folders' => []]]];
     try {
-        $now = ['vms' => ['Win' => 'shut off'], 'containers' => ['Runs' => [], 'Hollow' => [], 'Two' => [], 'Bare' => [], 'Half' => [], 'Lost' => []], 'templates' => "$tmp/mnt/tpl"];
-        $h = rsoHere($view, $ctx, $now, $hollow);
-        same('is it here: a share - something in it, empty, a sleeping disk, no such share; never the backup place or the office\'s own', ['share:docs' => 'here', 'share:void' => 'missing', 'share:far' => 'asleep', 'share:gone' => 'missing'],
+        $now = ['vms' => ['Win' => 'shut off'], 'containers' => ['Runs' => [], 'Hollow' => [], 'Two' => [], 'Bare' => [], 'Half' => [], 'Lost' => [], 'Both' => [], 'None' => []], 'templates' => "$tmp/mnt/tpl"];
+        $h = rsoHere($view, $ctx, $now, $hollow, $absent);
+        same('is it here (Z1, Z2): a share - something in it, empty, only what a Mac or Windows leaves behind, that in a folder of it (never looked deeper), no folder yet, a sleeping disk, no such share; never the backup place or the office\'s own', ['share:docs' => 'here', 'share:void' => 'empty', 'share:shell' => 'empty', 'share:deep' => 'here', 'share:nofolder' => 'empty', 'share:far' => 'asleep', 'share:gone' => 'missing'],
             array_filter($h, fn ($k) => str_starts_with($k, 'share:'), ARRAY_FILTER_USE_KEY));
-        same('is it here: a dataset or folder in a share - something in it, or empty', ['here', 'missing'], [$h['inside:docs/Fotos'], $h['inside:docs/Leer']]);
+        same('is it here: a dataset or folder in a share - something in it, or empty', ['here', 'empty'], [$h['inside:docs/Fotos'], $h['inside:docs/Leer']]);
         same('is it here: a VM - defined here or not', ['here', 'missing'], [$h['vm:Win'], $h['vm:Off']]);
-        same('is it here: an app - container and data; an empty folder; data but neither container nor template; the template is enough; one of its folders on a sleeping disk; no folder at all; one folder with data and one empty (test4\'s S3 server: nobody knows whether it always was); one folder not there',
-            ['app:Runs' => 'here', 'app:Hollow' => 'missing', 'app:NoMore' => 'missing', 'app:Tpl' => 'here', 'app:Two' => 'asleep', 'app:Bare' => 'here', 'app:Half' => 'part', 'app:Lost' => 'missing'], array_filter($h, fn ($k) => str_starts_with($k, 'app:'), ARRAY_FILTER_USE_KEY));
-        same('is it here: … the empty one is named', ['app:Half' => ['appdata/hollow']], $hollow);
+        same('is it here: an app - container and data; an empty folder; data but neither container nor template; the template is enough; one of its folders on a sleeping disk; no folder at all; one folder with data and one empty (test4\'s S3 server: nobody knows whether it always was); Z4: one folder not there; both; none there and one asleep; not there, and no container',
+            ['app:Runs' => 'here', 'app:Hollow' => 'missing', 'app:NoMore' => 'missing', 'app:Tpl' => 'here', 'app:Two' => 'asleep', 'app:Bare' => 'here', 'app:Half' => 'part', 'app:Lost' => 'part', 'app:Both' => 'part', 'app:None' => 'asleep', 'app:Off' => 'missing'], array_filter($h, fn ($k) => str_starts_with($k, 'app:'), ARRAY_FILTER_USE_KEY));
+        same('is it here: … the empty one is named, and the one not there', [['app:Half' => ['appdata/hollow'], 'app:Both' => ['appdata/hollow']], ['app:Lost' => ['appdata/nowhere'], 'app:Both' => ['appdata/nowhere']]], [$hollow, $absent]);
+        // Z1: an empty share whose last moment at a partner held something is missing; an earlier one, a small one or one without a size says nothing
+        $at = fn (?int ...$bytes): string => rsoHere(['partners' => array_map(fn ($b, $i) => ['units' => [['unit' => 'share:void', 'snaps' => [['name' => 's', 'creation' => 10 - $i, 'referenced' => $b]]]]], $bytes, array_keys($bytes))] + $view, $ctx, $now)['share:void'];
+        same('is it here Z1: an empty share - its last copy held 5 MB, just 1 MB, less, nobody knows; the newest of two partners\' counts; a copy from before the pairing', ['missing', 'missing', 'empty', 'empty', 'empty', 'missing', 'missing'],
+            [$at(5 << 20), $at(1 << 20), $at((1 << 20) - 1), $at(null), $at(98304, 5 << 20), $at(5 << 20, 98304),
+             rsoHere(['partners' => [['units' => [rsoUnit(['unit' => 'share:void', 'snaps' => [], 'old' => [['stamp' => 'x', 'snaps' => []], ['stamp' => 'y', 'snaps' => [['name' => 's', 'creation' => 3, 'referenced' => 5 << 20]]]]])]]]] + $view, $ctx, $now)['share:void']]);
         $quiet = rsoHere($view, $ctx, ['vms' => null, 'containers' => null] + $now);
         same('is it here: the VM service or Docker doesn\'t answer - not looked, never «missing»; an empty folder is missing all the same', ['asleep', 'asleep', 'here', 'missing'], [$quiet['vm:Off'], $quiet['app:NoMore'], $quiet['app:Tpl'], $quiet['app:Hollow']]);
     } finally {
@@ -176,11 +195,7 @@ function testRestoreOldPage(): void
         $old = rsoState(true, ['fs' => [], 'asleep' => [], 'settings' => [], 'cfg' => [], 'shares_ini' => []], fn () => null, ['vms' => [], 'containers' => [], 'templates' => '/nowhere']);
         $old[0]['here'] = array_replace(array_fill_keys(array_keys($old[0]['here']), 'missing'), $here === ['*'] ? array_fill_keys(array_keys($old[0]['here']), 'here') : $here);
         $old[0] = $more + $old[0];
-        $s = newServerState(['engine' => ['found' => true, 'settings' => true, 'kopia' => false, 'mount_root' => '/m'], 'host' => $host, 'run_time' => 1766480000, 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'last' => null]], 'old_server' => $old,
-            'place' => ['share' => 'UnraidSecretaryOffice', 'base' => '/p', 'asleep' => false, 'found' => true, 'from' => 'settings', 'snaps' => 0], 'targets' => ['rows' => [], 'found' => [], 'unknown' => 0, 'kopia' => null],
-            'server' => ['set' => ['host' => $host, 'kopia' => false, 'place' => 'UnraidSecretaryOffice', 'vm_kopia' => [], 'vm_partner' => [], 'targets' => [], 'shares' => [['name' => 'docs', 'mode' => 'snapshot', 'partner' => true], ['name' => 'fresh', 'mode' => 'snapshot', 'partner' => false]]]]]);
-        $s['offsite']['from'] = 'here';
-        return $s;
+        return restoreOldAfter($old, $host);
     };
     try {
         // the partner never answered the ticket; its units are only what the ticket was given for
@@ -225,7 +240,7 @@ function testRestoreOldPage(): void
             $ids = fn (string $c, string $k = 'rows', int $i = 0): array => array_column($r['states'][$c]['old'][$i][$k] ?? [], 'id');
             $text = fn (string $c): array => array_column($r['states'][$c]['old'][0]['rows'] ?? [], 'text', 'id');
             $move = fn (string $c): string => implode("\n", $r['states'][$c]['move']);
-            $note = fn (string $c): string => implode("\n", array_filter($r['states'][$c]['notices'], fn ($l) => str_contains($l, 'old server')));
+            $note = fn (string $c): string => implode("\n", array_filter($r['states'][$c]['notices'], fn ($l) => str_contains($l, 'still missing here')));
             same('old server page: before the set-up the steps have it; after it and the first run it is still named, also when the new server has the old one\'s name; and what had a copy and isn\'t here (F3)', [[], $all, $all], [$r['states']['before']['old'], $ids('after'), $ids('living')]);
             $facts = $r['states']['before']['facts'];
             same('old server page: … as steps 3 and 7 said before', [['archiv', 'media'], ['domains'], ['docs/Fotos'], ['Half']], [$facts['lostShares'], array_column($facts['partShares'], 'name'), $facts['inside'], $facts['lostVms']]);
@@ -239,7 +254,9 @@ function testRestoreOldPage(): void
             $some = $r['states']['some']['old'][0];
             same('old server page, one rule: only what is surely missing counts - not what is here, nor what sleeps; that is named as not looked', [true, ['share:archiv', 'share:media', 'share:domains', 'inside:docs/Fotos', 'vm:Half', 'share:appdata'], ['App Jellyfin'], true],
                 [str_contains($note('some'), '4 things of the old server OldBox are still missing here'), array_column($some['rows'], 'id'), $some['unlooked'], str_contains($move('some'), 'I haven\'t looked') && substr_count($move('some'), "\nnot looked") === 1], $move('some'));
-            same('old server page: what had a copy and was here once isn\'t «not here yet» again', [], array_values(array_intersect($ids('back'), ['share:docs', 'app:Jellyfin'])));
+            // (2.0.4 Z2, Z5: it went without a word before)
+            same('old server page: what had a copy and was here once isn\'t «not here yet» again - named all the same, folded, never as here', [[], true, false],
+                [array_values(array_intersect($ids('back'), ['share:docs', 'app:Jellyfin'])), str_contains($move('back'), "> 2 were here once and aren't any more\n> - Share docs\n> - App Jellyfin"), str_contains($move('back'), 'have content here already')], $move('back'));
             same('old server page: ticked off - no longer open, folded away', [['share:archiv', 'share:domains', 'vm:Half', 'share:appdata', 'share:docs', 'app:Jellyfin'], true], [$ids('part', 'open'), str_contains($move('part'), '> media: no copy outside OldBox')]);
             check('old server page: everything ticked never sounds like everything back, and is no alarm any more', $note('ticked') === '' && str_contains($move('ticked'), 'That doesn\'t mean everything is back') && !str_contains($move('ticked'), 'Tick everything'), $move('ticked'));
             same('old server page F3: a ticket never answered - not known, never «there»; before the set-up step 7 says so too, and never that everything has a copy', ['Share docs: isn\'t here yet. Whether Vault has a copy isn\'t known, the ticket was never answered', [], true, true, false],
@@ -252,6 +269,118 @@ function testRestoreOldPage(): void
             same('old server page N1: a share and an app of one name - a line each, a tick each', [true, true], [str_contains($w['share:Jellyfin'] ?? '', 'no copy outside'), str_contains($w['app:Jellyfin'] ?? '', 'only on a USB disk')], jsonEncode($w));
             check('old server page N4: a file that can\'t be read is said, with where it lies', str_contains($move('broken'), '/d/old-server.json') && !str_contains($move('after'), '/d/old-server.json'), $move('broken'));
             same('old server page F1: two old servers - a list each, each named in the overview', [2, true, true], [count($r['states']['two']['old']), str_contains($note('two'), 'OldBox'), str_contains($note('two'), 'Older')]);
+        }
+    } finally {
+        $GLOBALS['rs'] = $saved;
+        hardeningRm($tmp);
+    }
+}
+
+/**
+ * The second review of it (Z1-Z5), agent and page together: a tree of folders, his look at it, then the list and the overview. An empty share that is here is
+ * no loss, what a Mac leaves behind is no content, «was at Vault» holds for all of an app, a missing folder isn't a missing app, and nothing goes without a word.
+ */
+function testRestoreOldAgain(): void
+{
+    $saved = $GLOBALS['rs'] ?? [];
+    $tmp = hardeningTmp('restore-old-again');
+    @mkdir("$tmp/data", 0700, true);
+    $GLOBALS['rs'] = ['data' => "$tmp/data", 'state' => null];
+    $n = 0;
+    // the state after the set-up, with this in the shares here («x/»: a folder, else a file) and these containers; $first: a look before it, the tree then
+    $after = function (array $world, array $tree, array $apps = ['Jellyfin'], string $host = 'NewBox', ?array $first = null, array $done = []) use ($tmp, &$n): array {
+        @unlink("$tmp/data/old-server.json");
+        rsoKeep($world);
+        $old = null;
+        foreach ($first === null ? [$tree] : [$first, $tree] as $t) {
+            $mnt = "$tmp/mnt" . ++$n;
+            foreach ($t as $p) {
+                @mkdir("$mnt/hazel/" . (str_ends_with($p, '/') ? $p : dirname($p)), 0755, true);
+                str_ends_with($p, '/') || touch("$mnt/hazel/$p");
+            }
+            $names = array_values(array_unique(array_map(fn ($p) => explode('/', $p)[0], $t)));
+            $old = rsoState(true, ['fs' => ['hazel' => 'zfs'], 'asleep' => [], 'settings' => [], 'shares_ini' => array_fill_keys($names, []), 'cfg' => array_fill_keys($names, ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']), 'mnt' => $mnt],
+                fn () => null, ['vms' => ['Half' => 'running'], 'containers' => array_fill_keys($apps, []), 'templates' => '/nowhere']);
+        }
+        $old[0]['done'] = $done;
+        return restoreOldAfter($old, $host);
+    };
+    $sized = function (array $world, ?int $bytes): array {
+        foreach ($world['partners'][0]['units'] as $i => $u) {
+            $world['partners'][0]['units'][$i]['snaps'][0]['referenced'] = $bytes;
+        }
+        return $world;
+    };
+    try {
+        $world = restoreOldWorld();                 // (without the dataset in docs and the VM that lay there only in part)
+        $world['vms'] = [];
+        $world['apps'][0]['containers'] = [['name' => 'Jellyfin']];
+        foreach ($world['server']['set']['shares'] as $i => $s) {
+            unset($world['server']['set']['shares'][$i]['ds_in']);
+        }
+        $bare = ['appdata/jellyfin/library.db', 'archiv/', 'docs/', 'domains/', 'media/'];
+        // Z3: an app with a second folder in media
+        $f = $world['apps'][0]['folders'][0];
+        $two = $world;
+        $two['apps'][0]['folders'] = [['own_ds' => null] + $f, ['path' => '/mnt/user/media/tv', 'share' => 'media', 'own_ds' => null] + $f];
+        $two['apps'][0]['unit_holds'] = null;
+        $at = $two;
+        $at['partners'][0]['units'] = array_values(array_filter(array_map(fn ($u) => ['unit' => $u['unit'] === 'share:docs' ? 'share:media' : $u['unit']] + $u, $two['partners'][0]['units']), fn ($u) => in_array($u['unit'], ['place', 'share:media'], true)));
+        $whole = $at;
+        $whole['partners'][0]['units'][] = ['unit' => 'share:appdata'] + $at['partners'][0]['units'][1];
+        $set = ['partners' => []] + $two;
+        $set['server']['set'] = ['kopia' => true, 'shares' => array_map(fn ($s) => ['partner' => false, 'partners' => []] + $s, $two['server']['set']['shares'])] + $two['server']['set'];
+        $set['apps'][0]['folders'][1]['taken'] = true;
+        $usb = $set;
+        $usb['server']['set'] = ['kopia' => false, 'targets' => [['id' => UF_ID, 'name' => 'USO-7e57', 'level' => 'usb', 'mode' => 'files']]] + $set['server']['set'];
+        $usb['apps'][0]['folders'][1] = ['taken' => false, 'usb' => ['n' => 1, 'newest' => 5, 'disks' => ['USO-7e57'], 'present' => true]] + $set['apps'][0]['folders'][1];
+        $usb['targets']['rows'] = [['id' => UF_ID, 'key' => 'ro-' . UF_ID, 'name' => 'USO-7e57', 'kind' => 'usb', 'mode' => 'files', 'own' => false, 'server' => 'OldBox', 'list' => ['cut' => false]]];
+        // everything went offsite, the VM too, and all of it is here
+        $off = restoreOldWorld();
+        $off['partners'] = [];
+        $off['apps'] = $world['apps'];
+        $off['server']['set'] = ['kopia' => true, 'vm_kopia' => ['Half'], 'shares' => array_map(fn ($s) => ['mode' => 'kopia', 'partner' => false, 'partners' => []] + $s, $off['server']['set']['shares'])] + $off['server']['set'];
+        $off['apps'][0]['folders'][0]['taken'] = true;
+        $full = ['appdata/jellyfin/library.db', 'archiv/x', 'docs/Fotos/x', 'domains/x', 'media/x'];
+        $every = ['share:appdata', 'share:archiv', 'share:docs', 'share:domains', 'share:media', 'app:Jellyfin', 'vm:Half'];
+        $mac = ['docs/.DS_Store', 'docs/._x', 'docs/.recycle.bin/', 'docs/Thumbs.db'];
+        $cases = ['same' => $after($world, $bare, ['Jellyfin'], 'oldbox'), 'same_had' => $after($sized($world, 5 << 20), $bare, ['Jellyfin'], 'oldbox'), 'other' => $after($world, $bare), 'nosize' => $after($sized($world, null), $bare),
+            'mac' => $after($sized($world, 5 << 20), [...$bare, ...$mac]), 'mac_back' => $after($sized($world, 5 << 20), $bare, ['Jellyfin'], 'NewBox', [...$bare, 'docs/letter.odt']),
+            'at' => $after($at, ['docs/'], []), 'whole' => $after($whole, ['docs/'], []), 'set' => $after($set, ['docs/'], []), 'usb' => $after($usb, ['docs/'], []),
+            'gone' => $after($whole, ['appdata/jellyfin/x', 'docs/']), 'gone_empty' => $after($whole, ['appdata/jellyfin/', 'media/tv/x']),
+            'fold' => $after($off, $full), 'fold_done' => $after($off, $full, ['Jellyfin'], 'NewBox', null, $every)];
+        foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+            $r = newServerNode($tmp, ['states' => $cases], $lang);
+            if ($r === null) {
+                return;
+            }
+            same("old server again ($lang): every word is there", [], $r['missing']);
+            if ($lang !== 'en') {
+                continue;
+            }
+            $text = fn (string $c): array => array_column($r['states'][$c]['old'][0]['rows'] ?? [], 'text', 'id');
+            $move = fn (string $c): string => implode("\n", $r['states'][$c]['move']);
+            $note = fn (string $c): string => implode("\n", array_filter($r['states'][$c]['notices'], fn ($l) => str_contains($l, 'still missing here')));
+            same('old server Z1: the office anew on the very same server, its shares always empty - no alarm, each on the list with its word, never «the old server»',
+                ['', 'archiv: no copy outside OldBox. It is here and empty. If it always was, tick it', 'Share docs: is here and empty. If it always was, tick it', true, false],
+                [$note('same'), $text('same')['share:archiv'] ?? null, $text('same')['share:docs'] ?? null, str_contains($move('same'), 'From OldBox, before the new setup'), str_contains($move('same'), 'old server OldBox')], $move('same'));
+            same('old server Z1: … a share that held something at the partner is missing all the same, in the overview by the same word; no size known - on the list, no alarm',
+                ['One thing from OldBox, before the new setup, is still missing here. It stays on my list until you tick it.', 'Share docs: was at Vault, isn\'t here yet', '', 'Share docs: is here and empty. If it always was, tick it'],
+                [$note('same_had'), $text('same_had')['share:docs'] ?? null, $note('nosize'), $text('nosize')['share:docs'] ?? null]);
+            same('old server Z1: … under another name it is the old server', [true, false], [str_contains($move('other'), 'Still open from the old server OldBox'), str_contains($move('other'), 'before the new setup')]);
+            same('old server Z2: a new share only opened on a Mac - what lay at the partner is still missing', ['Share docs: was at Vault, isn\'t here yet', [], true],
+                [$text('mac')['share:docs'] ?? null, array_values(array_intersect($cases['mac']['old_server'][0]['back'], ['share:docs'])), str_contains($note('mac'), 'One thing of the old server OldBox')], $move('mac'));
+            same('old server Z2: a share with content once and emptied since - no line any more, and named under the list', [false, true], [isset($text('mac_back')['share:docs']), str_contains($move('mac_back'), "> 1 was here once and isn't any more\n> - Share docs")], $move('mac_back'));
+            same('old server Z3: an app of which only one folder lay there - said with that folder: at the partner, by the settings, on a USB disk; all of it there - as before',
+                ['App Jellyfin: isn\'t here yet, was only partly at Vault: media/tv', 'App Jellyfin: was at Vault, isn\'t here yet', 'App Jellyfin: isn\'t here yet. By the settings a copy of only this went offsite or to a partner: media/tv', 'App Jellyfin: isn\'t here yet, only partly on a USB disk: media/tv'],
+                array_map(fn ($c) => $text($c)['app:Jellyfin'] ?? null, ['at', 'whole', 'set', 'usb']));
+            same('old server Z4: a running app without one of its folders - here, with what is missing, no alarm for it; another one empty',
+                ['App Jellyfin: is here, but media/tv is missing', 'App Jellyfin: is here, but nothing lies in appdata/jellyfin. If that was always empty, tick it', false],
+                [$text('gone')['app:Jellyfin'] ?? null, $text('gone_empty')['app:Jellyfin'] ?? null, in_array('missing', array_column(array_filter($r['states']['gone']['old'][0]['rows'], fn ($x) => $x['id'] === 'app:Jellyfin'), 'now'), true)]);
+            same('old server Z5: an app started from its template has content - named under the list, never as the old state', [false, true],
+                [isset($text('same')['app:Jellyfin']), str_contains($move('same'), "have content here already\n> - Share appdata\n> - App Jellyfin\n> Whether it is the old state, I don't know.")], $move('same'));
+            same('old server Z5: only that is left - the list stays with it, a VM as defined and no more, and «Tick everything» closes it', [[], true, true, true, false],
+                [array_keys($text('fold')), str_contains($move('fold'), '> 6 have content here already'), str_contains($move('fold'), "> 1 VM is defined here already\n> - VM Half\n> Whether"), str_contains($move('fold'), '[Tick everything]'), str_contains($move('fold_done'), 'OldBox')], $move('fold') . "\n--\n" . $move('fold_done'));
         }
     } finally {
         $GLOBALS['rs'] = $saved;

@@ -1447,11 +1447,13 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   state (`withOld()` - never a second logic), above the steps, a tick per line (`restore.old_done`). A ticket that ended before the set-up keeps what it
   had answered, a USB disk of plain files taken over since what its list said (`rsoDisksKept()`). A list belongs to one backup of one server (`host` and `run_time`: a
   server replaced twice mostly keeps its name); one in use (`used`) is never replaced by another's, that one comes beside it. **One rule for «is it here
-  again»** (`rsoHere()`), for every kind of line: a share, dataset or folder - something lies in it; a VM - defined; an app - its container or template and something in
-  each of its folders (one there but empty = `part`: Docker makes a missing folder at a container's start, and one that always was empty looks the same - said, no
-  alarm); a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
-  what is here beside it; what had a copy only while it is surely missing, and never again once it was here (`back`). The overview speaks up only for
-  what is surely missing. A ticket its partner never answered proves nothing (`moveFacts()` `unasked`, `had`: `ask`). A file that can't be read is said and put
+  again»** (`rsoHere()`), for every kind of line: a share, dataset or folder - something lies in it (what a Mac, Windows or Samba leaves at its top is nothing: `RSO_LITTER_RE`); a VM - defined; an app - its container or template and something in
+  each of its folders (one empty or not there while another has data = `part`, `hollow`/`absent` name it: Docker makes a missing folder at a container's start, and one
+  that always was empty looks the same - said, no alarm); a share or dataset that is here and empty = `empty`: on the list, no alarm - the office installed anew on the same server
+  has them too -, but `missing` when its last moment at a partner held 1 MB or more (`rsoHeld()`; no size known: `empty`); a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
+  what is here beside it; what had a copy only while it isn't here. Once it was (`back`) it is folded under the list by name (`seen`: nobody knows whether it is the
+  old state), until that is ticked too. An app says «was at X» only when all its folders are there, else which (`paths`). A list whose server has this one's name never says
+  «the old server». The overview speaks up only for what is surely missing. A ticket its partner never answered proves nothing (`moveFacts()` `unasked`, `had`: `ask`). A file that can't be read is said and put
   aside, never written over. `rsoNoApp()`: `no_app` beside a finished fetch of appdata: folders of no app in the last package, without the office's own.
   Printing looks anew first, and prints nothing when no new look came about. Tests: tests/restore-old-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
