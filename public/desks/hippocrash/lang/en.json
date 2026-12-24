@@ -81,6 +81,7 @@
   "case.aside": "{name}, only cache or spare in the pool {pool}, has failed",
   "case.filling": "The pool {pool} is being filled",
   "case.disabled": "{name} has failed. Your data is still there",
+  "case.unbuilt": "{name}: the rebuild is not finished",
   "case.parity_off": "{name} has failed. Your files are not affected",
   "case.overrun": "{name}: more disks have failed than parity carries",
   "case.unknown": "{name}: that I do not know",

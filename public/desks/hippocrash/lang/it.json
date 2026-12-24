@@ -81,6 +81,7 @@
   "case.aside": "{name}, solo cache o riserva nel pool {pool}, si è guastato",
   "case.filling": "Il pool {pool} è in fase di riempimento",
   "case.disabled": "{name} si è guastato. I tuoi dati ci sono ancora",
+  "case.unbuilt": "{name}: la ricostruzione non è finita",
   "case.parity_off": "{name} si è guastato. I tuoi file non sono toccati",
   "case.overrun": "{name}: si sono guastati più dischi di quanti la parità ne regga",
   "case.unknown": "{name}: questo non lo conosco",

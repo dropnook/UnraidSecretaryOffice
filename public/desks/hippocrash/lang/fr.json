@@ -81,6 +81,7 @@
   "case.aside": "{name}, seulement cache ou réserve dans le pool {pool}, est tombé en panne",
   "case.filling": "Le pool {pool} est en cours de remplissage",
   "case.disabled": "{name} est tombé en panne. Tes données sont encore là",
+  "case.unbuilt": "{name} : la reconstruction n'est pas terminée",
   "case.parity_off": "{name} est tombé en panne. Tes fichiers ne sont pas touchés",
   "case.overrun": "{name} : plus de disques sont en panne que la parité n'en supporte",
   "case.unknown": "{name} : cela, je ne le connais pas",

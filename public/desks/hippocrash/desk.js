@@ -108,7 +108,7 @@ function reasons(c, w) {
   if (c.level === 'wait') { /* the board says it */ }
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
-  else if (['unknown', 'disabled', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && c.sit !== 'overrun') say('computed'); }
+  else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); }
   else if (c.sit === 'crc') say('since');
   else if (c.sit === 'wear') {
     const grew = Object.entries(p.grew || {}).map(([a, n]) => `${attr(a)} ${fmt.number(n)}`).join(', ');

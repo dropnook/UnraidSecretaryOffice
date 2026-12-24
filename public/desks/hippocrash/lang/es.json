@@ -81,6 +81,7 @@
   "case.aside": "{name}, solo caché o repuesto en el pool {pool}, ha fallado",
   "case.filling": "El pool {pool} se está rellenando",
   "case.disabled": "{name} ha fallado. Tus datos siguen ahí",
+  "case.unbuilt": "{name}: la reconstrucción no ha terminado",
   "case.parity_off": "{name} ha fallado. Tus archivos no están afectados",
   "case.overrun": "{name}: han fallado más discos de los que la paridad soporta",
   "case.unknown": "{name}: eso no lo conozco",

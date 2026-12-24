@@ -37,7 +37,7 @@ desk('hippocrash', [
 /** Is there anything for him to look after: an array disk or a pool */
 function hippoFit(array $disks): array
 {
-    return array_filter($disks, fn ($d) => in_array($d['type'] ?? '', ['Data', 'Cache'], true) && (($d['device'] ?? '') !== '' || ($d['idSb'] ?? '') !== '')) ? fit(true, 'yes') : fit(false, 'none');
+    return array_filter($disks, fn ($d) => in_array($d['type'] ?? '', ['Data', 'Cache'], true) && diskstateAssigned($d)) ? fit(true, 'yes') : fit(false, 'none');
 }
 
 /**
@@ -129,7 +129,7 @@ function hippoPrint(array $patients, array $memory): string
     $still = fn (array $list, array $keys): array => array_map(fn ($x) => is_array($x) ? array_intersect_key($x, array_flip($keys)) : $x, $list);
     return md5((string) json_encode([
         array_map(fn (array $p): array => [$p['name'], $p['id'], $p['verdict'], array_map(fn (array $c): array => [$c['sit'], $c['level'], array_diff_key($c['p'], ['since' => 1])], $p['cases']), array_diff_key($p['loss'], ['at' => 1, 'kept' => 1])], $patients),
-        $memory['counts'], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']), array_keys($m['first']),
+        $memory['counts'], $memory['ids'] ?? [], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']), array_keys($m['first']),
         $still($memory['pools'], ['tolerates', 'plan', 'devices', 'filling'])]));
 }
 
@@ -154,7 +154,7 @@ function hippoMapStart(array $places): void
 function hippoState(array $f, array $was, ?array $folders): array
 {
     $now = $f['now'];
-    $array = array_filter($f['disks'], fn (array $d): bool => in_array($d['type'] ?? '', ['Data', 'Parity'], true) && (($d['device'] ?? '') !== '' || ($d['idSb'] ?? '') !== ''));
+    $array = array_filter($f['disks'], fn (array $d): bool => in_array($d['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($d));
     $state = ['v' => 1, 'time' => $now, 'looked' => $f['ready'] ? $now : ($was['looked'] ?? null), 'phase' => $f['phase'],
               'array' => $array ? ['parity' => $f['parity'], 'building' => $f['building'] ?: new stdClass()] : null, 'mapping' => false];
     if (!$f['ready'] && !empty($was['patients']) && ($was['looked'] ?? null) !== null) {

@@ -81,6 +81,7 @@
   "case.aside": "{name}, nur Cache oder Ersatz im Pool {pool}, ist ausgefallen",
   "case.filling": "Der Pool {pool} wird gerade aufgefüllt",
   "case.disabled": "{name} ist ausgefallen. Deine Daten sind noch da",
+  "case.unbuilt": "{name}: Der Wiederaufbau ist nicht fertig",
   "case.parity_off": "{name} ist ausgefallen. Deine Dateien sind nicht betroffen",
   "case.overrun": "{name}: Es sind mehr Disks ausgefallen, als die Parität trägt",
   "case.unknown": "{name}: Das kenne ich nicht",
