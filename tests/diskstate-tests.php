@@ -716,6 +716,19 @@ function testWatchmanDisksStates(): void
         $w->round($bOnly, $now + 90000);
         same("states: … and Unraid goes on with it alone ($what): never «don't connect the other again»", ['split'], $sits($w));
     }
+    // nobody saw anything fail (he was away meanwhile): the number alone says it
+    $w = new WatchDisks("$tmp/gen");
+    $w->btrfs('ok', null, 0, ['generation' => '900']);
+    $w->round($ini(), $now);
+    $w->btrfs('unraid-went-on-with-one', null, 0, ['generation' => '410']);
+    $w->round($a, $now + 86400);
+    same('states: both had been well, one runs alone with a smaller generation: may be the old state', [['split'], 'tank2'], [$sits($w), $w->last()['p']['name']]);
+    $w = new WatchDisks("$tmp/gen2");
+    $w->btrfs('ok', null, 0, ['generation' => '900']);
+    $w->round($ini(), $now);
+    $w->btrfs('ok', null, 0, ['generation' => '410']);
+    $w->round($ini(), $now + 86400);
+    same('states: … even with both there', ['split'], $sits($w));
     // … A connected, but not part of what runs (recorded)
     $w = new WatchDisks("$tmp/rec");
     $w->btrfs('ok');
@@ -854,6 +867,10 @@ function testWatchmanDisksStates(): void
         $w->round($za, $now + 86400, $real('unraid-mirror-went-on-with-one', $t2));
         same("states: … and runs alone at the next start, the other missing ($what): never «assign this disk»", [['split'], ['split']], [$sits($w), $board($w)]);
     }
+    $w = new WatchDisks("$tmp/9d");
+    $w->round($zi, $now, $real('unraid-raidz1-assigned-again', 900));
+    $w->round(watchDisksIni(['tank2' => WATCH_DISK_GONE]), $now + 300, $real('unraid-raidz1-one-gone', 57));
+    same('states: ZFS, one switched off and the transaction fell: only that, never «assign it there again»', [['split'], ['split']], [$sits($w), $board($w)]);
     $w = new WatchDisks("$tmp/9c");
     $w->round($zi, $now, $real('unraid-mirror', 24));
     $w->round($zi, $now + 300, $real('unraid-mirror', 60, 'FAULTED'));
