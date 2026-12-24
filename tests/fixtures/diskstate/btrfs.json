@@ -373,5 +373,59 @@
     "generation_errs": 0
    }
   ]
+ },
+ "unraid-old-half-mounted": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "650903552\n",
+  "allocation/metadata/raid1/total_bytes": "268435456\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "devid:1",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/sdf1",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "unraid-replace-gave-up": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "1854668800\n",
+  "allocation/metadata/raid1/total_bytes": "224591872\n",
+  "allocation/system/raid1/total_bytes": "67108864\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/sde1",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "<missing disk>",
+    "devid": 2,
+    "write_io_errs": 58,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 76800,
+    "generation_errs": 0
+   }
+  ]
  }
 }

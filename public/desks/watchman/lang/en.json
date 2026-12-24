@@ -2048,6 +2048,7 @@
   "entry.hw_member_offline": "{name} in the pool {pool} is switched off, by you or by Unraid ({state}). {reserve}",
   "entry.hw_member_returned": "{name} in the pool {pool} is back, but it lacks what was written meanwhile. {reserve}",
   "entry.hw_member_shrunk": "{name} no longer belongs to the pool {pool}. You did that, or Unraid: it takes out a disk that is missing when the array starts. {reserve}",
+  "entry.hw_member_split": "{name} is connected, but the pool {pool} runs without it. The two may hold different states. {reserve}",
   "entry.hw_member_checksums": "{name} in the pool {pool} counts new checksum errors: {grew} more, {errors} in all.",
   "entry.hw_io_pool": "A btrfs on {disk} lacks one of its devices, or it doesn't answer — {n}× that day",
   "reserve.some": {"one": "{n} more device may fail.", "other": "{n} more devices may fail."},

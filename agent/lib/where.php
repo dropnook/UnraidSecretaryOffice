@@ -1971,7 +1971,7 @@ function waHealth(): array
             'checked' => num($var['sbSynced'] ?? '0') ?: null,
             'errors'  => num($var['sbSyncErrs'] ?? '0'),
         ] + waParity($disksIni, $building),
-        'pools'   => waPoolRedundancy($disksIni),
+        'pools'   => waPoolRedundancy($disksIni, known: waPoolsKnown()),
     ];
 }
 
@@ -1991,11 +1991,18 @@ function waParity(array $disks, array $building): array
             'assigned' => $a['slots'], 'works' => $a['works'], 'off' => $a['off'], 'emulated' => $a['emulated'], 'left' => $a['left']];
 }
 
+/** What the Night Watchman remembers of the btrfs devices (his state.json, read only): which were away, and what a clean scrub settled — one rule for both */
+function waPoolsKnown(): array
+{
+    $d = (readJson(DATA_DIR . '/watchman/state.json') ?? [])['disks'] ?? null;
+    return ['clean' => array_filter((array) ($d['clean'] ?? []), 'is_int'), 'away' => array_filter((array) ($d['away'] ?? []), 'is_array')];
+}
+
 /**
  * How many devices each pool can still lose now — what it is built for minus what has failed (agent/lib/diskstate.php), never
  * the layout alone: a mirror with one half gone can lose none. The part that can lose the least counts, special and dedup
  * devices too (without them the pool is gone). Array disks are covered by parity (diskstateArray()). $disks: disks.ini, for
- * the names Unraid gives the devices ($mounts, $sysBtrfs, $zpool, $stats: the tests' stand-ins).
+ * the names Unraid gives the devices ($mounts, $sysBtrfs, $zpool, $stats: the tests' stand-ins; $known: waPoolsKnown()).
  *
  * @return list<array{name: string, fs: string, layout: string, devices: int, tolerates: ?int, plan: ?int, lost: bool, filling: bool,
  *               out: list<array<string, mixed>>}>
@@ -2003,7 +2010,7 @@ function waParity(array $disks, array $building): array
  *   plan: as built · out: what doesn't work, `name` as Unraid calls it — or `former`, the letter a device had that is gone (another
  *   disk may have it by now), `nr` btrfs' number
  */
-function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs', ?string $zpool = null, ?callable $stats = null): array
+function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs', ?string $zpool = null, ?callable $stats = null, array $known = []): array
 {
     $stats ??= fn (string $mount): ?array => diskstateBtrfsStats(bin('btrfs') ?? 'btrfs', $mount, 20);
     $out = [];
@@ -2039,7 +2046,7 @@ function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysB
             continue;
         }
         $asleep = (bool) array_filter(diskstatePlacesOf($x[1], $disks), 'diskAsleep');
-        $fs = diskstateBtrfsWith($fs, $asleep ? null : $stats($m['mount']));
+        $fs = diskstateBtrfsWith($fs, $asleep ? null : $stats($m['mount']), $known['clean'] ?? [], $known['away'] ?? []);
         $bad = array_filter($fs['members'] ?? [], fn ($d, $devid) => $d['missing'] || in_array($devid, $fs['behind'], true), ARRAY_FILTER_USE_BOTH);
         $out[] = ['name' => $x[1], 'fs' => 'btrfs', 'layout' => implode(' + ', $fs['data'] ?: $fs['profiles']), 'devices' => count($fs['members'] ?? $fs['devices']), 'tolerates' => $fs['left'],
                   'plan' => $fs['plan'], 'lost' => false, 'filling' => $fs['busy'],

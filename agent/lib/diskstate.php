@@ -22,7 +22,11 @@ declare(strict_types=1);
  *    otherwise: it doesn't start, and with the devices back all is as it was). A raidz member is switched off (`zpool offline`) and its
  *    place emptied: the disk plugged in again stays out until the user assigns it to its place again, and Unraid fills it from scratch
  *    (`wipefs`, `zpool replace`). A btrfs mirror is made «single» and the device removed (`btrfs balance`, `btrfs device remove missing`),
- *    its place goes from the pool: nothing is missing any more, and nothing is mirrored.
+ *    its place goes from the pool: nothing is missing any more, and nothing is mirrored. THE OLD HALF THEN HOLDS AN OLD STATE under the
+ *    same UUID: only plugged in, the pool is «Unmountable» («cannot import with misplaced devices», ⟦Format⟧ right beside it); assigned to the
+ *    pool again, Unraid mounts the old state, and what was written since is gone from sight — until it is taken off again. A new disk
+ *    in its place makes a mirror again (`wipefs`, `btrfs device add`, `btrfs balance`).
+ *  - Unraid doesn't look whether a btrfs replace went well: one that btrfs gave up (no free chunk) leaves every place green, the device missing.
  */
 
 const DISKSTATE_WAIT = 600;             // the user may be at it: a disk nobody saw mounted gets its quiet line, a changed type its notification after this long
@@ -41,7 +45,7 @@ const DISKSTATE_EMULATED = ['DISK_NP_DSBL', 'DISK_DSBL', 'DISK_DSBL_NEW', 'DISK_
 /** Situation => how bad (3 lost or nearly, 2 one step from it, 1 to fix, 0 a hint; diskstateRank() lets two of them ripen). One that gets worse is told again */
 const DISKSTATE_RANK = [
     'lost' => 2, 'lost_place' => 2, 'emulated' => 2, 'unsure' => 1, 'retyped' => 1, 'locked' => 0,                              // a disk that can't be mounted
-    'gone' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'returned' => 1, 'log' => 1, 'array' => 1, 'errors' => 1, 'checksums' => 1, 'shrunk' => 1,   // a pool's device
+    'gone' => 3, 'split' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'returned' => 1, 'log' => 1, 'array' => 1, 'errors' => 1, 'checksums' => 1, 'shrunk' => 1,   // a pool's device
     'aside' => 0,
 ];
 
@@ -69,7 +73,7 @@ const DISKSTATE_RANK = [
  *   hands     from the rule: the wrong plug pulled without a reserve takes the pool down
  *   btrfs     started without it, or unassigned, Unraid removes it from the pool: recorded (above); one still attached it even erases,
  *             «delete the partition structure» — …/release-notes/6.10.0/
- *   shrunk    recorded (above): the disk added is wiped first (emhttpd: `wipefs`, then `zpool attach`, `btrfs device add -f`)
+ *   shrunk, old, split, stale  recorded (above): never the old half again, neither plugged in nor assigned; a new empty disk makes it a mirror again
  *   returned  recorded (above); files without checksums can't be repaired — btrfs.readthedocs.io/en/latest/btrfs-scrub.html
  *   gone      the missing devices attached again bring the pool back — ZFS-8000-3C, -6X; a suspended one goes on only after
  *             `zpool clear` or a restart — ZFS-8000-HC
@@ -94,13 +98,15 @@ function diskstateBoard(array $p): ?array
     $check = $fs === 'xfs' || ($fs === 'btrfs' && empty($p['cache']));
     // whoever is sent to a cable: which disk it is, by its serial — or, when nobody knows it, which ones it is not
     $hands = ($p['id'] ?? '') !== '' ? 'hands' : 'hands_unknown';
-    $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'aside'], true) ? 'filling' : $sit;
+    $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'split', 'aside'], true) ? 'filling' : $sit;
     [$say, $more] = match ($board) {
-        'lost', 'lost_place' => [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands_all', 'format']],
+        // a disk that left this pool is back and in the way: that, before anything is looked for elsewhere
+        'lost', 'lost_place' => !empty($p['old']) ? [['lost', 'old'], ['hands_all', 'format']] : [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands_all', 'format']],
         'emulated'  => [['emulated', $check ? 'check' : 'ask'], ['format']],
         'unsure'    => [['unsure'], ['format', 'format_only']],
         'retyped'   => [['retyped'], ['format', 'format_only']],
         'locked'    => [['locked'], ['format']],
+        'split' => [[empty($p['old']) ? 'split' : 'stale'], empty($p['old']) ? [] : ['hands_all']],
         'bare', 'returned', 'checksums', 'filling' => [[$board], []],
         'gone'      => [['gone'], ['hands_all']],
         'last', 'reserve', 'log', 'array', 'errors', 'btrfs', 'shrunk' => [[$board], [$hands]],
@@ -443,6 +449,7 @@ function diskstateZfsPaths(mixed $json, bool $all = false): array
  *            written while a device was missing lies as «single» beside «raid1»
  *   busy     a device is being replaced, added, removed or its chunks moved: `op`, the kernel's own word (exclusive_operation)
  *   plan     how many devices it can miss as it is built (null: not known)
+ *   gen      its generation: grows with everything that is written, never falls (0: not told)
  */
 function diskstateBtrfs(string $sys = '/sys/fs/btrfs'): array
 {
@@ -462,7 +469,7 @@ function diskstateBtrfs(string $sys = '/sys/fs/btrfs'): array
         $op = trim((string) @file_get_contents("$dir/exclusive_operation"));
         $profiles = array_map('strval', array_keys($profiles));
         $out[$uuid] = ['uuid' => $uuid, 'fs' => 'btrfs', 'devices' => array_map('basename', glob("$dir/devices/*") ?: []), 'members' => null,
-                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'op' => $op,
+                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'op' => $op, 'gen' => (int) trim((string) @file_get_contents("$dir/generation")),
                        'busy' => !in_array($op, ['', 'none', 'resize', 'swap activate'], true), 'behind' => [],
                        'plan' => $profiles ? diskstateLeast(array_map(fn ($p) => DISKSTATE_PROFILES[$p] ?? null, $profiles)) : null, 'left' => null, 'missing' => null];
     }

@@ -156,6 +156,8 @@ function testDiskstateBtrfs(): void
         'op-balance'      => [['raid1', 'single'], 0, 0, 1, [], true],
         'three-live-back' => [['raid1'], 1, null, 0, [3], false],           // back after a restart, its write errors kept
         'unraid-went-on-with-one' => [['dup', 'single'], 0, 0, 0, [], false],   // a mirror's half missing at the array's start: nothing missing after it, nothing mirrored
+        'unraid-old-half-mounted' => [['raid1'], 1, 0, 1, [], false],           // the old half assigned again: its old state is what is mounted, the newer half «missing»
+        'unraid-replace-gave-up'  => [['raid1'], 1, 0, 1, [], false],           // no room for the replace: Unraid shows both places green
     ];
     foreach ($real as $case => $want) {
         $got = $sum($case);
@@ -309,20 +311,23 @@ function testDiskstateBoards(): void
         [$step('lost', 'xfs', false), $step('lost', 'luks:xfs', true), $step('lost', 'btrfs', false), $step('lost', 'btrfs', true), $step('lost', 'zfs', true), $step('lost', 'zfs', false), $step('lost_place', '', false),
          $step('emulated', 'xfs', false), $step('emulated', 'zfs', false)]);
     // who touches cables hears first how; who must not, isn't sent there
-    same('boards: whoever is sent to a cable switches the server off and knows the disk by its serial', [],
+    same('boards: whoever is sent to a cable, or told to take a disk off, switches the server off and knows the disk by its serial', [],
         array_values(array_filter(array_keys(DISKSTATE_RANK), function (string $sit) use ($keys): bool {
             $k = $keys(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]) ?? [];
             $text = implode(' ', array_map(fn ($x) => officeNotifyText('', "disk.stop.$x", [], 'en'), $k));
-            return (bool) preg_match('/check (?:cable|the cables)|whether cables/i', $text) !== (bool) preg_grep('/^hands/', $k);
+            return (bool) preg_match('/check (?:cable|the cables)|whether cables|or take it off/i', $text) !== (bool) preg_grep('/^hands/', $k);
         })));
     same('boards: … a disk nobody can name: which ones it is not', [['last', 'hands'], ['last', 'hands_unknown'], ['gone', 'hands_all']],
         array_map(fn ($p) => array_slice($keys($p + ['fs' => 'zfs']), 0, 2), [['sit' => 'last', 'id' => 'S1'], ['sit' => 'last', 'id' => ''], ['sit' => 'gone', 'id' => '']]));
     $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME', 'pool' => 'POOL', 'was' => 'WAS'], 'en');
-    foreach (['bare', 'gone', 'filling', 'returned', 'lost', 'lost_place', 'emulated', 'array', 'locked', 'log', 'checksums', 'errors'] as $sit) {
+    foreach (['bare', 'gone', 'split', 'filling', 'returned', 'lost', 'lost_place', 'emulated', 'array', 'locked', 'log', 'checksums', 'errors'] as $sit) {
         $text = implode(' ', array_map($en, $keys(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]) ?? []));
         check("boards: $sit never sends anybody to replace it", !preg_match('/(?<!nothing and |nothing, )(?:,| )replace (?:it|NAME)|(?<!un)assign (?:it|a|NAME)/i', $text), $text);
     }
     check('boards: without a backup the last reserve says what then', str_contains($en('last'), 'else copy it elsewhere now') && strpos($en('last'), 'copy it') < strpos($en('last'), 'assign a new one'));
+    check('boards: a disk that left its pool is never to be used again as it is', str_contains($en('shrunk'), "Don't connect NAME again") && str_contains($en('shrunk'), 'assign a new, empty disk') && !preg_match('/assign (?:it|NAME)/', $en('shrunk')), $en('shrunk'));
+    same('boards: the old half is in the way: that instead of the search for missing disks', [['lost', 'old', 'hands_all', 'format', 'always'], ['lost', 'parts', 'emptied', 'hands_all', 'format', 'always']],
+        [$keys(['sit' => 'lost', 'fs' => 'btrfs', 'cache' => true, 'old' => 'X']), $keys(['sit' => 'lost', 'fs' => 'btrfs', 'cache' => true])]);
     check('boards: a rebuild is no cure for damaged files', str_contains($en('array'), 'not against damaged files'));
     check('boards: a wrong key: not the box that permits a reformat', str_contains($en('locked'), 'permit reformat'));
     check('boards: unsure warns first', strpos($en('unsure'), "Don't format") === 0);
@@ -331,17 +336,17 @@ function testDiskstateBoards(): void
         array_map(fn ($x) => diskstateBoard(['sit' => $x, 'fs' => 'zfs', 'filling' => true])['say'] ?? null, ['last', 'btrfs', 'bare', 'gone']));
     $n = fn (string $t): int => count(array_filter(preg_split('/(?<=[.!?])\s+/u', trim($t)) ?: []));
     foreach (array_keys(DISKSTATE_RANK) as $sit) {
-        foreach (['xfs', 'zfs'] as $fs) {
-            $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs === 'zfs']);
+        foreach ([['xfs', ''], ['zfs', ''], ['btrfs', 'S1']] as [$fs, $old]) {
+            $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'old' => $old]);
             foreach ($b === null ? [] : ['en', 'de', 'it', 'fr', 'es'] as $lang) {
-                $say = implode(' ', array_map(fn ($k) => officeNotifyText('', "disk.stop.$k", ['name' => 'disk3', 'pool' => 'tank', 'was' => 'XFS'], $lang), $b['say']));
+                $say = implode(' ', array_map(fn ($k) => officeNotifyText('', "disk.stop.$k", ['name' => 'disk3', 'pool' => 'tank', 'was' => 'XFS', 'old' => 'S1'], $lang), $b['say']));
                 check("boards: $sit ($fs) in $lang: at most four sentences of its own, nothing left open", $say !== '' && $n($say) <= 4 && !preg_match('/\{\w+\}|⟦|disk\.stop/u', $say), $n($say) . " $say");
             }
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
         ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
-        ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)))));
+        ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)))));
 }
 
 function testDiskstateArray(): void
@@ -394,6 +399,9 @@ function testWherePoolReserve(): void
     $out = $zfs(watchDisksPool('import-missing'), $moved)[0]['out'];
     same('where: a ZFS device that is gone: its old letter only as «was called»', ['name' => '', 'former' => 'sdi1', 'class' => 'data', 'state' => 'UNAVAIL'], $out[0]);
     same('where: one that is there and failed: by Unraid\'s name', ['name' => 'tank2', 'class' => 'data', 'state' => 'FAULTED'], $zfs(watchDisksPool('data-dead'), watchDisksIni())[0]['out'][0]);
+    $btrfs('three-live-back', $ini);
+    $known = fn (array $k): mixed => array_column(waPoolRedundancy($ini, [['fs' => 'btrfs', 'mount' => '/mnt/tank', 'source' => '/dev/dm-0']], "$tmp/sys", '/bin/false', fn () => diskstateBtrfsRead(diskstateStats('three-live-back')), $k), 'tolerates', 'name')['tank'];
+    same('where: failed writes of long ago: not known — until the Night Watchman saw a scrub that found nothing', [null, 1], [$known([]), $known(['clean' => ['6b853aef-85e1-43bc-ac5d-02cab94b6436:3' => 2]])]);
     $silent = waPoolRedundancy($ini, [['fs' => 'btrfs', 'mount' => '/mnt/tank', 'source' => '/dev/dm-0']], "$tmp/sys", '/bin/false', fn () => null);
     same('where: btrfs gives no answer: the same', [null, true, []], (fn ($p) => [$p['tolerates'], $p['unread'] ?? false, $p['out']])(array_column($silent, null, 'name')['tank']));
     same('where: ZFS gives no answer: the pool is there, not checked', [['tank', null, true, []]], array_map(fn ($p) => [$p['name'], $p['tolerates'], $p['unread'] ?? false, $p['out']], $zfs(null, watchDisksIni())));
@@ -714,6 +722,7 @@ function testWatchmanDisksBtrfs(): void
     $w = new WatchDisks($tmp = sys_get_temp_dir() . '/office-tests-watchbtrfs-' . getmypid());
     $uuid = $w->btrfs('ok', null, 0, ['stats/2' => ['write_io_errs' => 5]]);
     $b = watchDisksIni(['tank' => ['fsType' => 'btrfs', 'uuid' => $uuid]]);
+    $g = watchDisksIni(['tank' => ['fsType' => 'btrfs', 'uuid' => $uuid], 'tank2' => WATCH_DISK_GONE]);
     same('watch btrfs: old errors: the count is no news', [[], []], $w->round($b, $now));
     same('watch btrfs: the kernel is asked once a round, by the pool\'s mount', array_fill(0, 2, ['--format json device stats /mnt/tank']), [$w->asked, [$w->round($b, $now + 60), $w->asked][1]]);
     $w->btrfs('live-dead');
@@ -721,7 +730,7 @@ function testWatchmanDisksBtrfs(): void
         [...$w->round($b, $now + 300), $w->last()['p']['grew'], $w->last()['p']['errors'], $w->last()['p']['name'], $w->last()['p']['left']]);
     same('watch btrfs: … still the same count: nothing', [[], ['hw_member_errors!']], $w->round($b, $now + 600));
     $w->btrfs('missing');
-    same('watch btrfs: … missing at the next start', [['hw_member'], ['hw_member_errors!', 'hw_member_btrfs!'], 'tank2'], [...$w->round($b, $now + 900), $w->last()['p']['name']]);
+    same('watch btrfs: … missing at the next start', [['hw_member'], ['hw_member_errors!', 'hw_member_btrfs!'], 'tank2'], [...$w->round($g, $now + 900), $w->last()['p']['name']]);
     check('watch btrfs: … not to be unassigned, the array not started without it', str_contains($w->words(), "Don't unassign tank2 on Main and don't start the array without it"), $w->words());
     // it comes back: nothing in the kernel says that it lacks what was written meanwhile
     $w->btrfs('back');
@@ -751,7 +760,7 @@ function testWatchmanDisksBtrfs(): void
     $r->btrfs('ok');
     $r->round($b, $now);
     $r->btrfs('missing');
-    $r->round($b, $now + 300);
+    $r->round($g, $now + 300);
     $r->btrfs('replacing');
     same('watch btrfs: the user replaces it: told to wait, nothing new', [[], ['hw_member_btrfs!'], true], [...$r->round($n = array_replace_recursive($b, ['tank2' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 600), str_contains($r->words(), 'Wait until that is done')]);
     $r->btrfs('back');
@@ -760,14 +769,14 @@ function testWatchmanDisksBtrfs(): void
     $r2->btrfs('ok');
     $r2->round($b, $now);
     $r2->btrfs('missing');
-    $r2->round($b, $now + 300);
+    $r2->round($g, $now + 300);
     $r2->btrfs('back');
     same('watch btrfs: … replaced between two looks: the serial is another one', [[], []], $r2->round(array_replace_recursive($b, ['tank2' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 600));
     // a replace that was given up: the old disk is back, and as far behind as before
     $r3 = new WatchDisks("$tmp/r3");
     foreach (['ok', 'missing', 'replacing'] as $i => $case) {
         $r3->btrfs($case);
-        $r3->round($b, $now + 300 * $i);
+        $r3->round($case === 'missing' ? $g : $b, $now + 300 * $i);
     }
     $r3->btrfs('back');
     same('watch btrfs: … the replace given up, the old disk back: behind', [['hw_member'], ['hw_member_returned!']], $r3->round($b, $now + 1200));
@@ -822,9 +831,63 @@ function testWatchmanDisksBtrfs(): void
     $x = new WatchDisks("$tmp/two");
     foreach (['ok', 'missing', 'op-balance', 'unraid-went-on-with-one'] as $i => $case) {
         $x->btrfs($case);
-        $last = $x->round($case === 'unraid-went-on-with-one' ? $one : $b, $now + 300 * $i);
+        $last = $x->round(['ok' => $b, 'unraid-went-on-with-one' => $one][$case] ?? $g, $now + 300 * $i);
     }
     same('watch btrfs: … missing, moved together, gone from the pool: one open entry', [['hw_member'], ['hw_member_shrunk!']], $last);
+    // recorded as well: the old half connected again keeps Unraid from mounting the pool; assigned to it again, its old state is mounted
+    $x = new WatchDisks("$tmp/old");
+    $x->btrfs('ok');
+    $x->round($b, $now);
+    $x->btrfs('unraid-went-on-with-one');
+    $x->round($one, $now + 300);
+    $plug = "[\"dev1\"]\nid=\"SERIAL-tank2\"\ndevice=\"sdi\"\n";
+    file_put_contents("$tmp/old/devs.ini", $plug);
+    $lost = array_replace_recursive($one, ['tank' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
+    same('watch btrfs: the old half connected again, the pool can\'t be mounted: told, and that this disk is in the way', [['hw_unmount'], 'lost', 'SERIAL-tank2', ['lost', 'old'], ['hands_all', 'format', 'always']],
+        [$x->round($lost, $now + 600)[0], $x->last()['p']['sit'], $x->last()['p']['old'], ...array_slice(array_values(watchmanDisksBoard($x->last())), 1)]);
+    check('watch btrfs: … don\'t format, take that one off', str_contains($x->words(), "Don't format tank") && str_contains($x->words(), 'Most likely SERIAL-tank2 is in the way') && !str_contains($x->words(), '{'), $x->words());
+    $x->btrfs('unraid-old-half-mounted');
+    same('watch btrfs: … assigned again: the pool runs from the old half without the newer one: the loudest there is', [['hw_member'], ['hw_member_split!'], 'tank', 0, true, [], ['stale'], ['hands_all', 'always']],
+        [...$x->round($b, $now + 900), $x->last()['p']['name'], $x->last()['p']['left'], watchmanDisksAlert([$x->last()]), $x->st['disks']['away'], ...array_slice(array_values(watchmanDisksBoard($x->last())), 1)]);
+    check('watch btrfs: … which one is the old half', str_contains($x->words(), 'an old state is mounted, the newer files are on tank. Stop the array, take the disk SERIAL-tank2 off'), $x->words());
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
+        check("watch btrfs: … its words in $lang", str_contains($x->words($lang), 'tank') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $x->words($lang)) && strlen($x->words($lang)) > 300, $x->words($lang));
+    }
+    file_put_contents("$tmp/old/devs.ini", '');
+    $x->btrfs('unraid-went-on-with-one');
+    same('watch btrfs: … taken off: the pool as before, without a reserve', [['hw_member'], ['hw_member_shrunk!']], $x->round($one, $now + 1200));
+    $x->btrfs('ok');
+    $new = array_replace_recursive($b, ['tank2' => ['id' => 'NEW', 'idSb' => 'NEW']]);
+    same('watch btrfs: … a new disk in its place: a mirror again, all over, nothing to scrub', [[], []], $x->round($new, $now + 1500));
+    file_put_contents("$tmp/old/devs.ini", $plug);
+    $x->round(array_replace_recursive($new, ['tank' => ['fsStatus' => 'Unmountable: wrong or no file system']]), $now + 1800);
+    same('watch btrfs: … and the old half connected once more, much later: he still knows it', 'SERIAL-tank2', $x->last()['p']['old'] ?? null);
+    $y = clone $x;
+    $y->tmp = "$tmp/old";
+    file_put_contents("$tmp/old/devs.ini", '');
+    $y->round(array_replace_recursive($new, ['tank' => ['fsStatus' => 'Unmountable: wrong or no file system'], 'disk1' => ['id' => 'SERIAL-tank2', 'idSb' => 'SERIAL-tank2']]), $now + 2100);
+    same('watch btrfs: … or it has a place of its own by now: emptied for it, not in the way', null, $y->last()['p']['old'] ?? null);
+    // nobody saw a disk leave: the generation that fell says it too; without either, nobody can say which half is the old one
+    foreach (['its generation fell' => [42, 'stale'], 'no sign which' => [11, 'split']] as $what => [$gen, $say]) {
+        $x = new WatchDisks("$tmp/gen$gen");
+        $x->btrfs('ok', null, 0, ['generation' => (string) $gen]);
+        $x->round($b, $now);
+        $x->btrfs('unraid-old-half-mounted', null, 0, ['generation' => '12']);
+        same("watch btrfs: two halves apart, $what", [['hw_member_split!'], [$say]], [$x->round($b, $now + 300)[1], watchmanDisksBoard($x->last())['say']]);
+    }
+    // Unraid doesn't look whether btrfs did the replace: both places green, one device missing
+    $x = new WatchDisks("$tmp/gaveup");
+    $x->btrfs('ok');
+    $x->round($b, $now);
+    $x->btrfs('unraid-replace-gave-up');
+    same('watch btrfs: a replace that btrfs gave up: the device is still missing', [['hw_member'], ['hw_member_btrfs!'], 'SERIAL-tank2'], [...$x->round($new, $now + 300), $x->last()['p']['id']]);
+    // while the kernel remembers the other half it mounts a single device under a made-up UUID: what he knows of the pool goes by its own
+    $x = new WatchDisks("$tmp/temp");
+    $x->btrfs('ok');
+    $own = 'c413cee4-c37c-4667-9d31-4f104d74b245';
+    $x->round(array_replace_recursive($b, ['tank' => ['uuid' => $own, 'deviceSb' => 'dm-0']]), $now);
+    same('watch btrfs: another UUID in /sys than the pool\'s own: known by its own', ["btrfs:$own"], array_keys($x->st['disks']['built']));
+
     // another layout for the same devices is the user's own choice
     $x = new WatchDisks("$tmp/raid0");
     $x->btrfs('ok');

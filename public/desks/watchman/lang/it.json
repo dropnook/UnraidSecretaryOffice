@@ -2048,6 +2048,7 @@
   "entry.hw_member_offline": "{name} nel pool {pool} è disattivato, da te o da Unraid ({state}). {reserve}",
   "entry.hw_member_returned": "{name} nel pool {pool} è tornato, ma non è aggiornato. {reserve}",
   "entry.hw_member_shrunk": "{name} non fa più parte del pool {pool}. Sei stato tu, oppure Unraid: toglie un disco che manca all'avvio dell'array. {reserve}",
+  "entry.hw_member_split": "{name} è collegato, ma il pool {pool} funziona senza di esso. Forse i due contengono stati diversi. {reserve}",
   "entry.hw_member_checksums": "{name} nel pool {pool} conta nuovi errori di checksum: {grew} in più, {errors} in tutto.",
   "entry.hw_io_pool": "A un btrfs su {disk} manca uno dei suoi dispositivi, o non risponde — {n}× quel giorno",
   "reserve.some": {"one": "Il pool sopporta ancora il guasto di {n} dispositivo.", "other": "Il pool sopporta ancora il guasto di {n} dispositivi."},
