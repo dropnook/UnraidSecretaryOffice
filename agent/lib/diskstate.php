@@ -26,6 +26,8 @@ declare(strict_types=1);
  *    same UUID: only plugged in, the pool is «Unmountable» («cannot import with misplaced devices», ⟦Format⟧ right beside it); assigned to the
  *    pool again, Unraid mounts the old state, and what was written since is gone from sight — until it is taken off again. A new disk
  *    in its place makes a mirror again (`wipefs`, `btrfs device add`, `btrfs balance`).
+ *    A ZFS mirror's missing half is taken out as well (`zpool detach`), but its old half does no harm: plugged in it is left alone, assigned
+ *    again Unraid empties it first and fills it from the pool (`wipefs`, `zpool attach`).
  *  - Unraid doesn't look whether a btrfs replace went well: one that btrfs gave up (no free chunk) leaves every place green, the device missing.
  */
 
@@ -73,7 +75,7 @@ const DISKSTATE_RANK = [
  *   hands     from the rule: the wrong plug pulled without a reserve takes the pool down
  *   btrfs     started without it, or unassigned, Unraid removes it from the pool: recorded (above); one still attached it even erases,
  *             «delete the partition structure» — …/release-notes/6.10.0/
- *   shrunk, old, split, stale  recorded (above): never the old half again, neither plugged in nor assigned; a new empty disk makes it a mirror again
+ *   shrunk, shrunk_zfs, old, split, stale  recorded (above): never the old half again, neither plugged in nor assigned; a new empty disk makes it a mirror again
  *   returned  recorded (above); files without checksums can't be repaired — btrfs.readthedocs.io/en/latest/btrfs-scrub.html
  *   gone      the missing devices attached again bring the pool back — ZFS-8000-3C, -6X; a suspended one goes on only after
  *             `zpool clear` or a restart — ZFS-8000-HC
@@ -109,7 +111,8 @@ function diskstateBoard(array $p): ?array
         'split' => [[empty($p['old']) ? 'split' : 'stale'], empty($p['old']) ? [] : ['hands_all']],
         'bare', 'returned', 'checksums', 'filling' => [[$board], []],
         'gone'      => [['gone'], ['hands_all']],
-        'last', 'reserve', 'log', 'array', 'errors', 'btrfs', 'shrunk' => [[$board], [$hands]],
+        'last', 'reserve', 'log', 'array', 'errors', 'btrfs' => [[$board], [$hands]],
+        'shrunk'    => [[$fs === 'zfs' ? 'shrunk_zfs' : 'shrunk'], [$hands]],         // the old half of a btrfs must never come back, a ZFS one may
         default     => [[], []],
     };
     return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => [...$more, 'always']] : null;

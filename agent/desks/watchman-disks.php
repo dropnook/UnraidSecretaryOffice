@@ -126,6 +126,12 @@ function watchmanDisksThere(array $paths, array $disks): array
     return array_values(array_unique(array_filter(array_map('diskstateId', [...array_values(array_filter($disks, fn ($d) => ($d['device'] ?? '') !== '')), ...array_values($devs)]))));
 }
 
+/** The serials of the disks behind these paths (devices that are there: a path of one that is gone may be another's) */
+function watchmanDisksSerials(array $paths, array $disks): array
+{
+    return array_values(array_filter(array_map(fn (string $p): string => (string) (diskstateDisk($p, $disks)['id'] ?? ''), $paths)));
+}
+
 /**
  * A disk that once left this btrfs and is connected again ('' none): it holds the pool's old state under the same UUID. Recorded 2026-12-24,
  * Unraid 7.4.1: with it only plugged in the pool can't be mounted («cannot import with misplaced devices»), assigned to the pool again
@@ -147,9 +153,10 @@ function watchmanDisksOld(array $mem, string $name, array $there, array $disks):
  * A pool that bears less than it did, because a device left it. Unraid does that by itself when a device is missing at the array's start
  * (recorded 2026-12-24, Unraid 7.4.1): a btrfs mirror is made «single» and the device removed, its place goes from the pool — and
  * everything calls itself healthy after that. The user taking one out leaves the same traces: `gone` says whether the disk is still
- * connected to the server. $key: zfs:<guid> or btrfs:<uuid>, $ids: its members' keys now.
+ * connected to the server. $key: zfs:<guid> or btrfs:<uuid>, $ids: its members' keys now, $serials: their disks — a ZFS device left alone takes
+ * the guid its mirror had (recorded), so a disk that is still in the pool never left it.
  */
-function watchmanDisksShrunk(array &$look, array $mem, array $there, string $key, string $name, array $pool, array $ids, bool $busy): void
+function watchmanDisksShrunk(array &$look, array $mem, array $there, string $key, string $name, array $pool, array $ids, array $serials, bool $busy): void
 {
     $was = $mem['built'][$key] ?? null;
     if ($pool['plan'] === null || $busy) {
@@ -157,7 +164,7 @@ function watchmanDisksShrunk(array &$look, array $mem, array $there, string $key
         return;
     }
     $who = fn (string $m): array => ['n' => (string) ($mem['members'][$m]['n'] ?? ''), 'id' => (string) ($mem['members'][$m]['id'] ?? '')];
-    $left = array_values(array_diff($was['m'] ?? [], $ids));
+    $left = array_values(array_filter(array_diff($was['m'] ?? [], $ids), fn (string $m) => $who($m)['id'] === '' || !in_array($who($m)['id'], $serials, true)));
     $old = array_slice(array_values(array_unique(array_filter([...($was['old'] ?? []), ...array_column(array_map($who, $left), 'id')]))), -WATCH_DISKS_OLD);
     if (!$left || $pool['plan'] >= $was['plan']) {
         $look['built'][$key] = ['n' => $name, 'plan' => $pool['plan'], 'm' => $ids, 'old' => $old];     // as before, more, or another layout chosen for the same devices
@@ -235,7 +242,8 @@ function watchmanDisksZfs(array &$look, array $paths, array $disks, array $aslee
             $p['bad'][] = ['guid' => 'pool', 'name' => $name, 'path' => $name, 'state' => $p['state'], 'class' => 'data', 'busy' => false, 'here' => true, 'plan' => null, 'left' => 0, 'bare' => true];
         }
         if (!$array) {
-            watchmanDisksShrunk($look, $mem, $there, "zfs:{$p['guid']}", $name, $p, array_map('strval', array_keys(diskstateZfsPaths(['pools' => [$name => $json['pools'][$name] ?? []]], true))), $p['filling']);
+            $own = diskstateZfsPaths($one = ['pools' => [$name => $json['pools'][$name] ?? []]], true);
+            watchmanDisksShrunk($look, $mem, $there, "zfs:{$p['guid']}", $name, $p, array_map('strval', array_keys($own)), watchmanDisksSerials(diskstateZfsPaths($one), $disks), $p['filling']);
         }
         $nameless = count(array_filter($p['bad'], fn ($m) => !$m['here'] && !isset($mem['members'][$m['guid']])));
         foreach ($p['bad'] as $m) {
@@ -288,11 +296,11 @@ function watchmanDisksBtrfs(array &$look, array $paths, array $disks, array $asl
         $busy = $fs['busy'] && !(str_starts_with($fs['op'], 'balance') && $now - clockPast($since, $now) >= WATCH_DISKS_BALANCE);
         $array = ($d['type'] ?? '') === 'Data';
         $grown = false;
+        $mounted = watchmanDisksSerials(array_filter(array_column($fs['members'], 'path')), $disks);       // the disks it runs from
         if (!$array) {
-            watchmanDisksShrunk($look, $mem, $there, "btrfs:$uuid", $name, $fs, array_map(fn ($devid) => "$uuid:$devid", array_keys($fs['members'])), $busy);
+            watchmanDisksShrunk($look, $mem, $there, "btrfs:$uuid", $name, $fs, array_map(fn ($devid) => "$uuid:$devid", array_keys($fs['members'])), $mounted, $busy);
         }
-        // the disks it runs from: one that had left the pool before, or a generation smaller than it once was — an old state is mounted
-        $mounted = array_values(array_filter(array_map(fn ($m) => $m['path'] === null ? '' : (string) (diskstateDisk($m['path'], $disks)['id'] ?? ''), $fs['members'])));
+        // one of them had left the pool before, or its generation is smaller than it once was: an old state is mounted
         $stale = $mounted && (array_intersect($mounted, $mem['built']["btrfs:$uuid"]['old'] ?? []) || ($fs['gen'] > 0 && $fs['gen'] < (int) ($mem['gens'][$uuid] ?? 0)));
         $keep['gen'][$uuid] = max($fs['gen'], (int) ($mem['gens'][$uuid] ?? 0));
         foreach ($fs['members'] as $devid => $m) {
@@ -524,8 +532,12 @@ function watchmanDisksLogged(array $book, array $p): bool
 /** What an entry calls the device: its name — or, when nobody can name it, that it is unknown and what it was called once ('' without $lang: the page writes it) */
 function watchmanDisksName(array $p, ?string $lang): string
 {
-    if ((string) ($p['name'] ?? '') !== '' || $lang === null) {
-        return (string) ($p['name'] ?? '');
+    if ((string) ($p['name'] ?? '') !== '') {
+        // Unraid calls a pool's first disk like the pool itself: with its serial then
+        return $p['name'] . (($p['pool'] ?? null) === $p['name'] && empty($p['array']) && ($p['id'] ?? '') !== '' ? " ({$p['id']})" : '');
+    }
+    if ($lang === null) {
+        return '';
     }
     return isset($p['nr']) ? officeNotifyText('', 'disk.unknown_nr', ['nr' => (int) $p['nr']], $lang) : officeNotifyText('', 'disk.unknown', ['dev' => (string) ($p['former'] ?? '?')], $lang);
 }

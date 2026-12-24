@@ -2906,5 +2906,234 @@
     "error_count": "0"
    }
   }
+ },
+ "unraid-mirror": {
+  "output_version": {
+   "command": "zpool status",
+   "vers_major": 0,
+   "vers_minor": 1
+  },
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "2291364848519700790",
+    "txg": "24",
+    "spa_version": "5000",
+    "zpl_version": "5",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "2291364848519700790",
+      "class": "normal",
+      "state": "ONLINE",
+      "alloc_space": "101M",
+      "total_space": "1.88G",
+      "def_space": "1.88G",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "13064037116040902365",
+        "class": "normal",
+        "state": "ONLINE",
+        "alloc_space": "101M",
+        "total_space": "1.88G",
+        "def_space": "1.88G",
+        "rep_dev_size": "1.88G",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "sde1": {
+          "name": "sde1",
+          "vdev_type": "disk",
+          "guid": "306077992174022517",
+          "path": "/dev/sde1",
+          "class": "normal",
+          "state": "ONLINE",
+          "rep_dev_size": "1.88G",
+          "phys_space": "2.00G",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0"
+         },
+         "sdf1": {
+          "name": "sdf1",
+          "vdev_type": "disk",
+          "guid": "17549854266861302171",
+          "path": "/dev/sdf1",
+          "class": "normal",
+          "state": "ONLINE",
+          "rep_dev_size": "1.88G",
+          "phys_space": "2.00G",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "unraid-mirror-went-on-with-one": {
+  "output_version": {
+   "command": "zpool status",
+   "vers_major": 0,
+   "vers_minor": 1
+  },
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "2291364848519700790",
+    "txg": "55",
+    "spa_version": "5000",
+    "zpl_version": "5",
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "2291364848519700790",
+      "class": "normal",
+      "state": "ONLINE",
+      "alloc_space": "101M",
+      "total_space": "1.88G",
+      "def_space": "1.88G",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "sde1": {
+        "name": "sde1",
+        "vdev_type": "disk",
+        "guid": "13064037116040902365",
+        "path": "/dev/sde1",
+        "class": "normal",
+        "state": "ONLINE",
+        "alloc_space": "101M",
+        "total_space": "1.88G",
+        "def_space": "1.88G",
+        "rep_dev_size": "1.88G",
+        "phys_space": "2.00G",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "slow_ios": "0"
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
+ },
+ "unraid-mirror-assigned-again": {
+  "output_version": {
+   "command": "zpool status",
+   "vers_major": 0,
+   "vers_minor": 1
+  },
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "2291364848519700790",
+    "txg": "108",
+    "spa_version": "5000",
+    "zpl_version": "5",
+    "scan_stats": {
+     "function": "RESILVER",
+     "state": "FINISHED",
+     "start_time": "Thu Dec 24 07:22:46 CET 2026",
+     "end_time": "Thu Dec 24 07:22:46 CET 2026",
+     "to_examine": "181M",
+     "examined": "181M",
+     "skipped": "204K",
+     "processed": "181M",
+     "errors": "0",
+     "bytes_per_scan": "0B",
+     "pass_start": "1798093366",
+     "scrub_pause": "-",
+     "scrub_spent_paused": "0",
+     "issued_bytes_per_scan": "181M",
+     "issued": "181M"
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "2291364848519700790",
+      "class": "normal",
+      "state": "ONLINE",
+      "alloc_space": "181M",
+      "total_space": "1.88G",
+      "def_space": "1.88G",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "1994878285778584128",
+        "class": "normal",
+        "state": "ONLINE",
+        "alloc_space": "181M",
+        "total_space": "1.88G",
+        "def_space": "1.88G",
+        "rep_dev_size": "1.88G",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "scan_processed": "912K",
+        "vdevs": {
+         "sde1": {
+          "name": "sde1",
+          "vdev_type": "disk",
+          "guid": "13064037116040902365",
+          "path": "/dev/sde1",
+          "class": "normal",
+          "state": "ONLINE",
+          "rep_dev_size": "1.88G",
+          "phys_space": "2.00G",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "slow_ios": "0"
+         },
+         "sdf1": {
+          "name": "sdf1",
+          "vdev_type": "disk",
+          "guid": "14273768898035301522",
+          "path": "/dev/sdf1",
+          "class": "normal",
+          "state": "ONLINE",
+          "rep_dev_size": "1.88G",
+          "phys_space": "2.00G",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0",
+          "scan_processed": "181M",
+          "slow_ios": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
  }
 }

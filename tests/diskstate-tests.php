@@ -101,6 +101,10 @@ function testDiskstateZpool(): void
         // a raidz1 of two whose one disk was missing at Unraid's array start: Unraid switches it off itself
         'unraid-raidz1-one-gone'       => ['raidz1', 1, 0, false, ['last OFFLINE']],
         'unraid-raidz1-assigned-again' => ['raidz1', 1, 1, false, []],
+        // a mirror's half missing at the start is taken out, not switched off: healthy after that, and single
+        'unraid-mirror'                  => ['mirror', 1, 1, false, []],
+        'unraid-mirror-went-on-with-one' => ['single', 0, 0, false, []],
+        'unraid-mirror-assigned-again'   => ['mirror', 1, 1, false, []],
     ];
     foreach ($cases as $case => $want) {
         same("diskstate zfs: $case", $want, $sum(diskstateFixture('zpool', $case)));
@@ -346,7 +350,7 @@ function testDiskstateBoards(): void
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
         ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
-        ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)))));
+        ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => [...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], ...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true]) ?? []], array_keys(DISKSTATE_RANK)))));
 }
 
 function testDiskstateArray(): void
@@ -618,15 +622,31 @@ function testWatchmanDisksMember(): void
         [...$r, str_contains($w->words('en', $w->book[0]), 'Wait until that is done'), str_contains($w->words('en', $w->book[0]), 'check cable')]);
     same('watch member: replaced and filled: over', [[], []], $w->round($ini, $now + 1500, watchDisksPool('replaced')));
 
-    // a mirror's half that failed is taken out of the pool (`zpool detach`): the pool is ONLINE and has one device
+    // recorded: a mirror's half missing at Unraid's array start is taken out (`zpool detach`), the other one takes the mirror's guid
+    $real = fn (string $case): array => json_decode(str_replace(['\\/dev\\/sde1', '\\/dev\\/sdf1'], ['\\/dev\\/sdh1', '\\/dev\\/sdi1'], (string) json_encode(watchDisksPool($case))), true);
+    $one = array_diff_key($ini, ['tank2' => 1]);
     $wd = new WatchDisks("$tmp/d");
-    $wd->round($ini, $now, watchDisksPool('ok'));
-    $wd->round($ini, $now + 300, $dead = watchDisksPool('data-dead'));
-    $half = &$dead['tank']['vdevs']['tank']['vdevs'];
-    $half['uso204-a'] = $half['mirror-0']['vdevs']['uso204-a'];
-    unset($half['mirror-0'], $half);
-    same('watch member: detached: no failed device any more, and no reserve: told', [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0],
-        [...$wd->round($ini, $now + 600, $dead), $wd->last()['p']['name'], $wd->last()['p']['left']]);
+    $wd->round($ini, $now, $real('unraid-mirror'));
+    same('watch member: Unraid went on with one half of a ZFS mirror: told, only the one that left', [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0, true, ['shrunk_zfs', 'hands', 'always']],
+        [...$wd->round($one, $now + 300, $real('unraid-mirror-went-on-with-one')), $wd->last()['p']['name'], $wd->last()['p']['left'], watchmanDisksAlert([$wd->last()]), array_merge(...array_slice(array_values(watchmanDisksBoard($wd->last())), 1))]);
+    foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
+        check("watch member: … its words in $lang", str_contains($wd->words($lang), 'tank2') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $wd->words($lang)) && strlen($wd->words($lang)) > 300, $wd->words($lang));
+    }
+    same('watch member: … assigned again: over', [[], []], $wd->round($ini, $now + 600, $real('unraid-mirror-assigned-again')));
+    // it was told as failed before: that entry ends with this one
+    $wd = new WatchDisks("$tmp/d2");
+    $wd->round($ini, $now, $real('unraid-mirror'));
+    $bad = $real('unraid-mirror');
+    $bad['tank']['vdevs']['tank']['vdevs']['mirror-0']['vdevs']['sdf1']['state'] = 'FAULTED';
+    same('watch member: failed first, taken out at the next start: one open entry after another', [['hw_member_last!'], ['hw_member_shrunk!']],
+        [$wd->round($ini, $now + 300, $bad)[1], $wd->round($one, $now + 600, $real('unraid-mirror-went-on-with-one'))[1]]);
+    // the pool's first disk is called like the pool: which one it is says its serial
+    $wd = new WatchDisks("$tmp/d3");
+    $wd->round($ini, $now, $real('unraid-mirror'));
+    $bad = $real('unraid-mirror');
+    $bad['tank']['vdevs']['tank']['vdevs']['mirror-0']['vdevs']['sde1']['state'] = 'FAULTED';
+    $wd->round($ini, $now + 300, $bad);
+    check('watch member: a disk called like its pool: with its serial', str_contains($wd->words(), 'tank (SERIAL-tank) in the pool tank failed'), $wd->words());
 
     // both halves in trouble: ZFS leaves DEGRADED the one that may hold the only good copy
     $two = watchDisksPool('data-dead');
@@ -849,7 +869,7 @@ function testWatchmanDisksBtrfs(): void
     $x->btrfs('unraid-old-half-mounted');
     same('watch btrfs: … assigned again: the pool runs from the old half without the newer one: the loudest there is', [['hw_member'], ['hw_member_split!'], 'tank', 0, true, [], ['stale'], ['hands_all', 'always']],
         [...$x->round($b, $now + 900), $x->last()['p']['name'], $x->last()['p']['left'], watchmanDisksAlert([$x->last()]), $x->st['disks']['away'], ...array_slice(array_values(watchmanDisksBoard($x->last())), 1)]);
-    check('watch btrfs: … which one is the old half', str_contains($x->words(), 'an old state is mounted, the newer files are on tank. Stop the array, take the disk SERIAL-tank2 off'), $x->words());
+    check('watch btrfs: … which one is the old half', str_contains($x->words(), 'an old state is mounted, the newer files are on tank (SERIAL-tank). Stop the array, take the disk SERIAL-tank2 off'), $x->words());
     foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
         check("watch btrfs: … its words in $lang", str_contains($x->words($lang), 'tank') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $x->words($lang)) && strlen($x->words($lang)) > 300, $x->words($lang));
     }
