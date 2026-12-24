@@ -25,6 +25,7 @@
   "Default spin down delay": "Délai d'arrêt des plateaux",
   "Device": "Périphérique",
   "Disabled": "Désactivé",
+  "Diagnostics": "Diagnostics",
   "Disk Settings": "Paramètres disque",
   "Docker": "Docker",
   "Docker LOG rotation": "Rotation LOG Docker",

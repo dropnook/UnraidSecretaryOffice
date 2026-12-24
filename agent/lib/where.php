@@ -2002,7 +2002,8 @@ function waPoolsKnown(): array
  * How many devices each pool can still lose now — what it is built for minus what has failed (agent/lib/diskstate.php), never
  * the layout alone: a mirror with one half gone can lose none. The part that can lose the least counts, special and dedup
  * devices too (without them the pool is gone). Array disks are covered by parity (diskstateArray()). $disks: disks.ini, for
- * the names Unraid gives the devices ($mounts, $sysBtrfs, $zpool, $stats: the tests' stand-ins; $known: waPoolsKnown()).
+ * the names Unraid gives the devices ($mounts, $sysBtrfs, $zpool, $stats: the tests' stand-ins; $known: waPoolsKnown()). $ask: only these ZFS
+ * pools are asked (null: all) — Unraid's others stand in the list as not looked at.
  *
  * @return list<array{name: string, fs: string, layout: string, devices: int, tolerates: ?int, plan: ?int, lost: bool, filling: bool,
  *               out: list<array<string, mixed>>}>
@@ -2010,12 +2011,12 @@ function waPoolsKnown(): array
  *   plan: as built · out: what doesn't work, `name` as Unraid calls it — or `former`, the letter a device had that is gone (another
  *   disk may have it by now), `nr` btrfs' number
  */
-function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = BTRFS_SYS, ?string $zpool = null, ?callable $stats = null, array $known = []): array
+function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = BTRFS_SYS, ?string $zpool = null, ?callable $stats = null, array $known = [], ?array $ask = null): array
 {
     $stats ??= fn (string $mount): ?array => diskstateBtrfsStats(bin('btrfs') ?? 'btrfs', $mount, 20);
     $out = [];
     $zpool ??= bin('zpool');
-    $zfs = $zpool !== null ? diskstateZpools(diskstateZpoolStatus($zpool, [], 30)) : null;
+    $zfs = $zpool !== null && $ask !== [] ? diskstateZpools(diskstateZpoolStatus($zpool, $ask ?? [], 30)) : null;
     foreach ($zfs ?? [] as $p) {
         if (!$p['devices'] || waArrayDiskPool($p['name'])) {
             continue;
@@ -2025,11 +2026,12 @@ function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysB
                   'plan' => $p['plan'], 'lost' => $p['lost'], 'filling' => $p['filling'],
                   'out' => array_map(fn ($m) => waPoolOut($m['here'] ? $m['path'] : null, $p['name'], $disks, $nameless === 1, $m['path'] ?: $m['name']) + ['class' => $m['class'], 'state' => $m['state']], $p['bad'])];
     }
-    // ZFS gave no answer: its pools by Unraid's list, not looked at — never left out without a word
-    foreach ($zfs === null ? $disks : [] as $section => $d) {
-        if (($d['type'] ?? '') === 'Cache' && in_array($d['fsType'] ?? '', ['zfs', 'luks:zfs'], true) && ($d['fsStatus'] ?? '') === 'Mounted' && !str_contains((string) ($d['name'] ?? $section), '~')) {
-            $out[] = ['name' => (string) ($d['name'] ?? $section), 'fs' => 'zfs', 'layout' => 'zfs', 'devices' => max(1, num($d['devices'] ?? '')), 'tolerates' => null,
-                      'plan' => null, 'lost' => false, 'filling' => false, 'unread' => true, 'out' => []];
+    // ZFS gave no answer, or wasn't asked: its pools by Unraid's list, not looked at — never left out without a word
+    foreach ($zfs === null || $ask !== null ? $disks : [] as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        if (($d['type'] ?? '') === 'Cache' && in_array($d['fsType'] ?? '', ['zfs', 'luks:zfs'], true) && ($d['fsStatus'] ?? '') === 'Mounted' && !str_contains($name, '~') && !isset($zfs[$name])) {
+            $out[] = ['name' => $name, 'fs' => 'zfs', 'layout' => 'zfs', 'devices' => max(1, num($d['devices'] ?? '')), 'tolerates' => null, 'plan' => null, 'lost' => false,
+                      'filling' => false, 'unread' => $ask !== null && array_filter(diskstatePlacesOf($name, $disks), 'diskAsleep') ? 'asleep' : true, 'out' => []];
         }
     }
     // btrfs: what the kernel says of it — /sys: every kind of chunk there is; its devices, asked of an awake pool only: the missing ones,

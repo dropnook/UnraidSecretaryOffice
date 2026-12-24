@@ -60,6 +60,8 @@ const SECOND_TIME = [
     'agent/desks/fanboy.php:told.json'                 => ['holds' => 'as above, from the agent\'s side', 'ends' => 'fanboyUntellOnce(); a restart of the server', 'test' => 'testSecondTimeFanboy'],
     'agent/desks/fanboy-control.php:refused'           => ['holds' => '', 'ends' => 'a write that went through', 'why' => 'counts refused writes; the fan goes to the BIOS and it is said (testFanboyR5Refused)'],
     'agent/desks/fanboy-watch.php:seen|told' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
+    // Dr. Hippocrash
+    'agent/desks/hippocrash-look.php:tried'            => ['holds' => 'his look into the folders of a disk that hung', 'ends' => 'HIPPO_MAP_DAY (an hour while his page is open); a time in the future counts as now', 'test' => 'testSecondTimeHippo'],
     // Ms. Logs, Ms. Dustdevil
     'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],
     'agent/desks/logs-flood.php:tries'                 => ['holds' => '', 'ends' => 'with the case', 'why' => 'counts the tries of `told`'],

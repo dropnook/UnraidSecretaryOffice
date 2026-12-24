@@ -1,0 +1,191 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * «What do I lose if … fails today?» — pure rules on what hippocrash-look.php read. For every disk, parity disk and pool:
+ *
+ *   one      what goes when this disk — for a pool: one of its disks — fails today: none | all (what lies on it) | gone (already) | unknown.
+ *            Reserve is what is left, never how it was built (waParity(), waPoolRedundancy()); not known is `unknown`, never a protection
+ *   why      the reason, a code (lang loss.why.*) · n: how many more a pool bears · with: disks whose files go with it (parity carries them)
+ *   rebuild  yes | no | unknown: can Unraid make it again from the rest — only with every other disk readable
+ *   shares   what lies there, share by share: «at least», never «exactly» — from the last look at the folders while the disk was awake (`at`),
+ *            null: never looked. For a pool: what goes when the whole pool fails
+ *   score    for «worst case first»
+ *
+ * A share's `saved` (hippoSaved()) is what Mr. Backupsy's runs really made (backupProtectionInfo()), and only a copy that doesn't die with the
+ * disk: offsite | partner | usb. `server`: a copy on this server, where isn't looked at · `snapshot`: only local snapshots, on the same pool or
+ * disk — they die with it · none · unset: no backup set up here. Other people's backups he doesn't know.
+ */
+
+const HIPPO_SAVED = ['offsite', 'partner', 'usb'];         // what counts
+const HIPPO_SAVED_ORDER = ['none', 'unset', 'snapshot', 'server', 'usb', 'partner', 'offsite'];     // worst first
+const HIPPO_LESS = 6;                                      // folders named that aren't in a share's backup
+
+/**
+ * The loss of one patient. $f as hippoPatients() takes it, besides: map: place => {t, shares}|null · saved: share => hippoSaved() ·
+ * kept: pool => {t, tolerates, plan, devices}: how a sleeping pool stood when last looked at
+ */
+function hippoLoss(array $p, array $f): array
+{
+    $l = ['one' => 'unknown', 'why' => 'unseen', 'rebuild' => 'unknown'];
+    $sits = array_column($p['cases'], 'sit');
+    $par = $f['parity'];
+    if (!$f['ready']) {
+        $l['why'] = 'phase';
+    } elseif ($p['kind'] === 'parity') {
+        $l = hippoLossParity($p, $par);
+    } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
+        $l['why'] = 'unmounted';
+    } elseif ($p['kind'] === 'data') {
+        $l = hippoLossData($p, $par, $f['building']);
+    } else {
+        $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
+    }
+    $map = $p['kind'] === 'parity' ? null : ($f['map'][$p['name']] ?? null);
+    if ($p['kind'] !== 'parity') {
+        $l['at'] = $map['t'] ?? null;
+        $l['shares'] = $map === null ? null : hippoShares($map['shares'], $f['saved']);
+    }
+    $l['score'] = hippoScore($l);
+    return $l;
+}
+
+/** The shares with how each is saved, the unsaved ones first */
+function hippoShares(array $names, array $saved): array
+{
+    $at = array_flip(HIPPO_SAVED_ORDER);
+    $out = array_map(fn (string $s): array => ['name' => $s] + ($saved[$s] ?? ['kind' => 'unset']), $names);
+    usort($out, fn (array $a, array $b): int => ($at[$a['kind']] ?? 0) <=> ($at[$b['kind']] ?? 0) ?: strnatcasecmp($a['name'], $b['name']));
+    return $out;
+}
+
+/** A parity disk: no files on it — but it may be what an emulated disk is computed from */
+function hippoLossParity(array $p, array $par): array
+{
+    if (in_array($p['name'], $par['off'], true)) {
+        return ['one' => 'none', 'why' => 'parity_off_self', 'rebuild' => 'unknown'];           // it protects nothing right now
+    }
+    $after = $par['works'] - 1 - count($par['emulated']);
+    return match (true) {
+        $after < 0 && $par['emulated'] => ['one' => 'all', 'why' => 'parity_carries', 'rebuild' => 'no', 'with' => $par['emulated']],
+        $after > 0                     => ['one' => 'none', 'why' => 'parity_spare', 'rebuild' => 'yes', 'n' => $after],
+        default                        => ['one' => 'none', 'why' => 'parity_self', 'rebuild' => 'yes'],
+    };
+}
+
+/** An array disk: what parity can still carry */
+function hippoLossData(array $p, array $par, array $building): array
+{
+    $what = $building[$p['name']]['what'] ?? null;
+    if ($what === 'clear') {
+        return ['one' => 'none', 'why' => 'clear', 'rebuild' => 'unknown'];
+    }
+    if (in_array($p['name'], $par['emulated'], true)) {
+        // it failed already: its files are computed from the others as long as parity carries every such disk
+        return $par['works'] >= count($par['emulated']) ? ['one' => 'none', 'why' => $what === 'rebuild' ? 'rebuilding' : 'emulated', 'rebuild' => 'yes'] : ['one' => 'unknown', 'why' => 'too_many', 'rebuild' => 'unknown'];
+    }
+    return match (true) {
+        $par['left'] === null => ['one' => 'all', 'why' => 'no_parity', 'rebuild' => 'no'],
+        $par['left'] > 0      => ['one' => 'none', 'why' => 'parity', 'rebuild' => 'yes', 'n' => $par['left']],
+        $par['works'] > 0     => ['one' => 'all', 'why' => 'parity_used', 'rebuild' => 'no', 'with' => $par['emulated']],
+        default               => ['one' => 'all', 'why' => array_filter($par['off'], fn (string $n): bool => isset($building[$n])) ? 'parity_building' : 'parity_off', 'rebuild' => 'no'],
+    };
+}
+
+/** A pool: what one of its disks more would cost. $row: waPoolRedundancy()'s, $kept: from the last look while it was awake */
+function hippoLossPool(array $p, ?array $row, ?array $kept, array $sits, array $d): array
+{
+    $known = $row !== null && empty($row['unread']);
+    return match (true) {
+        in_array('split', $sits, true)          => ['one' => 'unknown', 'why' => 'split', 'rebuild' => 'unknown'],
+        in_array('gone', $sits, true) || ($known && $row['lost']) => ['one' => 'gone', 'why' => 'stands', 'rebuild' => 'unknown'],
+        ($d['fsStatus'] ?? '') !== 'Mounted'    => ['one' => 'unknown', 'why' => 'unmounted', 'rebuild' => 'unknown'],
+        $known                                  => hippoLossRow($row),
+        $kept !== null && $p['asleep']          => hippoLossRow($kept) + ['kept' => $kept['t']],
+        $row !== null                           => ['one' => 'unknown', 'why' => $p['asleep'] ? 'asleep' : 'unread', 'rebuild' => 'unknown'],
+        // neither ZFS nor btrfs: a file system of one disk
+        in_array(diskstatePlain($p['fs']), ['xfs', 'reiserfs', 'ext4', 'exfat', 'ntfs'], true) => ['one' => 'all', 'why' => 'single', 'rebuild' => 'no'],
+        default                                 => ['one' => 'unknown', 'why' => 'unread', 'rebuild' => 'unknown'],
+    };
+}
+
+/** One row of waPoolRedundancy(), or what was kept of it */
+function hippoLossRow(array $r): array
+{
+    $n = $r['tolerates'];
+    return match (true) {
+        $n === null => ['one' => 'unknown', 'why' => !empty($r['filling']) ? 'filling' : 'behind', 'rebuild' => 'unknown'],
+        $n > 0      => ['one' => 'none', 'why' => 'reserve', 'rebuild' => 'yes', 'n' => $n],
+        default     => ['one' => 'all', 'why' => ($r['plan'] ?? 0) > 0 ? 'reserve_used' : ($r['devices'] > 1 ? 'stripe' : 'single'), 'rebuild' => 'no'],
+    };
+}
+
+/** Worst case first: what is gone, what one failure takes (first where shares have no copy elsewhere), what isn't known, what costs nothing */
+function hippoScore(array $l): int
+{
+    $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'], HIPPO_SAVED, true))));
+    return match ($l['one']) {
+        'gone'    => 400 + $bare,
+        'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare,
+        'unknown' => 200 + $bare,
+        default   => $bare > 0 ? 10 : 0,
+    };
+}
+
+// ===================================================================== how a share is saved
+
+/**
+ * One share: what backupProtectionInfo() says of it, as the question here needs it. at: when the newest good copy that counts was made ·
+ * names: the partners · less: folders in it that aren't in that copy · note, level: for the office's label (Office.backupChip())
+ */
+function hippoSaved(string $share, array $info, ?array $truth, array $less = []): array
+{
+    $good = fn (string $level): int => max([0, ...array_map(fn (array $t): int => (int) ($t['good'][$share] ?? 0), array_values(array_filter((array) ($truth['targets'] ?? []), fn ($t) => is_array($t) && ($t['level'] ?? '') === $level)))]);
+    $main = backupMainProtLevel((array) ($truth['kopia'] ?? []));
+    $time = fn (string $level): int => max($good($level), $main === $level ? (int) ($truth['kopia']['good'][$share] ?? 0) : 0);
+    $partner = 0;
+    foreach ((array) ($truth['partner'] ?? []) as $units) {
+        $u = $units["share:$share"] ?? null;
+        $partner = max($partner, !empty($u['ok']) ? (int) ($u['time'] ?? 0) : 0);
+    }
+    [$kind, $at] = match (true) {
+        $info['level'] === null      => ['unset', 0],
+        in_array($info['level'], ['offsite', 'usb'], true) => [$info['level'], $time($info['level'])],
+        (bool) $info['partners']     => ['partner', $partner],
+        $info['level'] === 'local'   => [$time('local') > 0 ? 'server' : 'snapshot', $time('local')],
+        default                      => ['none', 0],
+    };
+    $note = backupProtectionNote($info);
+    return ['kind' => $kind] + ($at > 0 ? ['at' => $at] : []) + ($kind === 'partner' ? ['names' => array_slice($info['partners'], 0, 5)] : [])
+        + ($less && in_array($kind, HIPPO_SAVED, true) ? ['less' => array_slice($less, 0, HIPPO_LESS), 'less_n' => count($less)] : [])
+        + ['level' => $info['level']] + ($note !== null ? ['note' => $note] : []);
+}
+
+/**
+ * The folders of a share that its copy elsewhere doesn't hold, though the share as a whole counts as saved: those the user's rules leave out
+ * (kopia_ignore, plain folders only), and in a share of apps or VMs those that go nowhere yet ($tops: its folders as last seen)
+ *
+ * @return list<string>
+ */
+function hippoLess(string $share, array $info, array $tops, array $settings, ?array $truth, array $appShares): array
+{
+    $rank = ['none' => 0, 'local' => 1, 'usb' => 2, 'offsite' => 3];
+    $is = $rank[$info['level'] ?? ''] ?? 0;
+    if ($is < 2) {
+        return [];
+    }
+    $out = [];
+    $rules = array_filter((array) ($settings["share|$share"]['kopia_ignore'] ?? []), fn ($r) => trim((string) $r) !== '');
+    foreach ($rules ?: (array) ($settings['kopia']['ignore'] ?? []) as $rule) {        // the general ones for a share without rules of its own
+        $r = trim((string) $rule, '/');
+        if (str_starts_with((string) $rule, '/') && $r !== '' && !preg_match('/[*?\[]/', $r)) {
+            $out[] = $r;
+        }
+    }
+    foreach ($tops as $top) {
+        if (($rank[backupProtectionInfo("/mnt/user/$share/$top", $settings, $appShares, $truth)['level'] ?? ''] ?? 0) < $is) {
+            $out[] = $top;
+        }
+    }
+    return array_values(array_unique($out));
+}

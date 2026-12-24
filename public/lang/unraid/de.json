@@ -25,6 +25,7 @@
   "Default spin down delay": "Standard Datenträger-Ruhezustandsverzögerung",
   "Device": "Datenträger",
   "Disabled": "Deaktiviert",
+  "Diagnostics": "Diagnosedaten",
   "Disk Settings": "Datenträger-Einstellungen",
   "Docker": "Docker",
   "Docker LOG rotation": "Rotation der Docker-Protokolldateien",

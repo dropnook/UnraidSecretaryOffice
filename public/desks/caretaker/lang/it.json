@@ -950,6 +950,7 @@
   "newcomer.title": "Nuovo in segreteria: {name}",
   "bubble.newcomer": "Nuovo in segreteria: ora puoi assumere {name}.",
   "newcomer.fanboy": "Regola le tue ventole in base a ciò che si scalda davvero. Finché non l'hai configurato e non gli hai affidato le ventole non regola nulla — puoi assumerlo nel mio team.",
+  "newcomer.hippocrash": "Il medico dei dischi: una scheda per ogni disco e ogni pool, che cosa perderesti se oggi uno si guastasse e che cosa non fare in caso di emergenza. Guarda soltanto e non cambia nulla.",
   "newcomer.go": "Vai ad assumere",
   "newcomer.away": "Metti via",
   "newcomer.away_title": "La scheda non tornerà — puoi assumere {name} nel team quando vuoi."

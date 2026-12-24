@@ -2082,6 +2082,7 @@
   "entry.hw_member_errors": "{name} en el pool {pool} cuenta errores nuevos: {grew} más, {errors} en total.",
   "reserve.none": "Ya no queda reserva: si falla otro más, los datos pueden perderse.",
   "reserve.unknown": "Cuánta reserva queda no lo sé en este momento.",
+  "to_doctor": "Dr. Hippocrash lo explica",
   "adopt.hw_unmount": "«De acuerdo, esta vez»: solo lo repito si empeora o pasa una segunda vez.",
   "adopt.hw_member": "«De acuerdo, esta vez»: solo lo repito si empeora o pasa una segunda vez.",
   "check.hw_unmount": {"one": "{name} no se puede montar", "other": "{n} discos no se pueden montar, el último: {name}"},

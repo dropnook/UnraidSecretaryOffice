@@ -31,7 +31,7 @@ function testCaretakerNewcomers(): void
         return $d;
     };
     try {
-        same('newcomers: Fanboy is the one so far — the last released version without him for everyone: 1.94.1 (the fix release of 2026-11-20 went out without him too)', ['fanboy' => '1.94.1'], CARETAKER_NEWCOMERS);
+        same('newcomers: Fanboy — the last released version without him for everyone: 1.94.1 (the fix release of 2026-11-20 went out without him too) — and Dr. Hippocrash', ['fanboy' => '1.94.1', 'hippocrash' => '2.0.4'], CARETAKER_NEWCOMERS);
         putenv("OFFICE_NOTIFY_HOME=$h");
         touch("$h/agent.json");
         officeNotifyCfgKeep(officeNotifySettings([]), $h, null);

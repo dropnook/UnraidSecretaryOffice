@@ -950,6 +950,7 @@
   "newcomer.title": "Nouveau au secrétariat : {name}",
   "bubble.newcomer": "Nouveau au secrétariat : tu peux maintenant embaucher {name}.",
   "newcomer.fanboy": "Il règle tes ventilateurs selon ce qui chauffe vraiment. Tant que tu ne l'as pas configuré et ne lui as pas confié les ventilateurs, il ne règle rien — tu peux l'embaucher dans mon équipe.",
+  "newcomer.hippocrash": "Le médecin des disques : une fiche pour chaque disque et chaque pool, ce que tu perdrais si l'un tombait en panne aujourd'hui, et ce qu'il ne faut pas faire en cas d'urgence. Ne fait que regarder et ne change rien.",
   "newcomer.go": "Aller embaucher",
   "newcomer.away": "Ranger",
   "newcomer.away_title": "La carte ne reviendra pas — tu peux embaucher {name} dans l'équipe quand tu veux."

@@ -1,0 +1,275 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Dr. Hippocrash's judgement: pure rules, no server asked (hippocrash-look.php reads it, hippocrash-loss.php says what would be gone).
+ *
+ * He knows only what the office knows and has seen on a real server: the situations of agent/lib/diskstate.php, judged by the one look
+ * all share (agent/lib/disklook.php). Everything else Unraid or ZFS reports is `unknown`: «That I don't know», change nothing, ask. He
+ * never says «healthy» — only that nothing stood out —, never which half of a pool is the old one, and never sends anybody to a repair.
+ *
+ * A patient: an array disk, a parity disk or a pool (its disks under it). Its verdict, the worst of its cases:
+ *   bad     needs the user: a disk or device failed, can't be mounted, or Unraid reports something he doesn't know
+ *   look    a suspicion: counters that GROW (never how high they stand), a device that lacks something, ZFS counting errors
+ *   wait    being built or filled: nothing to do but wait
+ *   unseen  not examined: the array isn't running normally, or ZFS gave no answer · asleep: the disk sleeps, he never wakes one
+ *   ok      nothing stood out
+ * A case: {sit, level, p: what its words need, board: {calm, parts: [[key, letters], …]}|null, kept: since when it is only remembered}. The keys of
+ * a board are the office's (disk.stop.*, diskstateBoardParts()); one that begins with «@» is his own (HIPPO_PARTS, lang board.*).
+ */
+
+require_once __DIR__ . '/../lib/disklook.php';
+
+const HIPPO_DAYS    = 30;                                  // counters: what they grew in so many days
+const HIPPO_LOG_MAX = 40;                                  // steps kept of one counter
+const HIPPO_LEVELS  = ['bad', 'look', 'wait', 'unseen', 'asleep', 'ok'];
+const HIPPO_WEAR    = [5, 187, 197, 198];                  // SMART: the disk itself (docs.unraid.net …/monitor-performance/smart-reports-and-disk-health/)
+const HIPPO_CRC     = 199;                                 // SMART: on the way to the disk (docs.unraid.net …/diagnostics/udma-crc-errors/)
+/** His own sentences, by what they say (as DISKSTATE_PARTS) */
+const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'reads' => 'wss'];
+/** What a device that failed in this way asks for: a suspicion, not a hand */
+const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
+
+// ===================================================================== counters
+
+/**
+ * A counter's steps [[time, value], …] with today's value: the first one is what it grew from. A value that fell is another counter (a new
+ * firmware, a reset): it starts anew. Steps older than HIPPO_DAYS go, the last of them stays as the start.
+ *
+ * @return list<array{0: int, 1: int}>
+ */
+function hippoCount(array $log, int $value, int $now): array
+{
+    $log = hippoSteps($log, $now);
+    $last = $log[count($log) - 1] ?? null;
+    if ($last === null || $value < $last[1]) {
+        return [[$now, $value]];
+    }
+    if ($value > $last[1]) {
+        $log[] = [$now, $value];
+    }
+    return count($log) > HIPPO_LOG_MAX ? [$log[0], ...array_slice($log, 1 - HIPPO_LOG_MAX)] : $log;
+}
+
+/** @return list<array{0: int, 1: int}> in exactly their shape, a time ahead put to now, those before the last HIPPO_DAYS but one gone */
+function hippoSteps(array $log, int $now): array
+{
+    $log = array_map(fn (array $s): array => [min($s[0], $now), $s[1]], array_values(array_filter($log, fn ($s) => is_array($s) && is_int($s[0] ?? null) && is_int($s[1] ?? null))));
+    while (count($log) > 1 && $log[1][0] <= $now - HIPPO_DAYS * 86400) {
+        array_shift($log);
+    }
+    return $log;
+}
+
+/** What it grew in the last HIPPO_DAYS: n, since the first step · from: watched since · v: its value now — null without a reading */
+function hippoGrew(?array $log, int $now): ?array
+{
+    $log = hippoSteps($log ?? [], $now);
+    return $log ? ['n' => $log[count($log) - 1][1] - $log[0][1], 'since' => $log[1][0] ?? null, 'from' => $log[0][0], 'v' => $log[count($log) - 1][1]] : null;
+}
+
+/** What he follows of one SMART reading (waSmart()): v — the raw values of HIPPO_WEAR and HIPPO_CRC, NVMe's media errors —, failing: what the disk itself says it fails now */
+function hippoSmart(?array $s): ?array
+{
+    if ($s === null) {
+        return null;
+    }
+    $v = [];
+    foreach ((array) ($s['attributes'] ?? []) as $a) {
+        if (in_array($a['id'] ?? null, [...HIPPO_WEAR, HIPPO_CRC], true) && preg_match('/^\s*(\d{1,15})/', (string) ($a['raw'] ?? ''), $m)) {
+            $v[(string) $a['id']] = (int) $m[1];
+        }
+    }
+    if (is_int($s['nvme']['media_errors'] ?? null)) {
+        $v['media'] = $s['nvme']['media_errors'];
+    }
+    $fails = array_filter((array) ($s['problems'] ?? []), fn ($x) => in_array($x['key'] ?? '', ['failing', 'nvme_warning', 'nvme_spare'], true));
+    return ['read' => is_int($s['read'] ?? null) ? $s['read'] : null, 'v' => $v,
+            'failing' => array_values(array_map(fn (array $x): string => (string) ($x['name'] ?? ['nvme_warning' => 'Critical Warning', 'nvme_spare' => 'Available Spare'][$x['key']] ?? $x['key']), $fails))];
+}
+
+// ===================================================================== patients
+
+/**
+ * Every patient, those that need the user first. $f, what hippoFacts() read (or a test made up):
+ *   now, ready: is anything to be judged (diskstateReady()) · disks: disks.ini by section · building: waBuilding() · parity: waParity()
+ *   look: diskLook()|null · first: since when something can't be mounted · pools: name => waPoolRedundancy()'s row
+ *   smart: place => hippoSmart() · counts: key => steps · before: his patients of the last look, by name
+ *
+ * @return list<array<string, mixed>>
+ */
+function hippoPatients(array $f): array
+{
+    $out = [];
+    foreach ($f['disks'] as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        $type = (string) ($d['type'] ?? '');
+        if (!preg_match('/^[\w.~-]{1,64}$/D', $name)) {
+            continue;
+        }
+        if (in_array($type, ['Parity', 'Data'], true)) {
+            if (($d['device'] ?? '') !== '' || ($d['idSb'] ?? '') !== '') {             // else an empty place
+                $out[] = hippoPatient($f, $name, $type === 'Parity' ? 'parity' : 'data', $d, [$name => $d]);
+            }
+        } elseif ($type === 'Cache' && isset($d['fsStatus']) && !str_contains($name, '~')) {
+            // «cache2» is cache's second disk — unless it is a pool of its own, which has a status of its own
+            $places = array_filter(diskstatePlacesOf($name, $f['disks']), fn (array $x, string $n): bool => $n === $name || str_contains($n, '~') || !isset($x['fsStatus']), ARRAY_FILTER_USE_BOTH);
+            $out[] = hippoPatient($f, $name, 'pool', $d, $places);
+        }
+    }
+    $at = array_flip(HIPPO_LEVELS);
+    usort($out, fn (array $a, array $b): int => $at[$a['verdict']] <=> $at[$b['verdict']]);      // stable: Unraid's order within a level
+    return $out;
+}
+
+/** One of them: $places are its disks (itself, or the pool's) */
+function hippoPatient(array $f, string $name, string $kind, array $d, array $places): array
+{
+    $now = $f['now'];
+    $was = $f['before'][$name] ?? null;
+    $asleep = (bool) array_filter($places, 'diskAsleep');
+    $build = $f['building'][$name] ?? null;
+    $row = $f['pools'][$name] ?? null;
+    $size = fn (array $x): ?int => (num((string) ($x['size'] ?? '')) ?: num((string) ($x['sizeSb'] ?? ''))) * 1024 ?: null;
+    $p = ['name' => $name, 'kind' => $kind, 'size' => $kind === 'pool' ? (num((string) ($d['fsSize'] ?? '')) * 1024 ?: null) : $size($d), 'fs' => $kind === 'parity' ? '' : (string) ($d['fsType'] ?? ''),
+          'id' => diskstateId($d), 'asleep' => $asleep, 'verdict' => 'ok', 'build' => $build, 'cases' => []];
+    if ($kind === 'pool') {
+        $p += ['layout' => $row !== null && empty($row['unread']) ? (string) $row['layout'] : (string) ($was['layout'] ?? ''), 'members' => []];
+        foreach ($places as $n => $x) {
+            $p['members'][] = ['name' => (string) $n, 'id' => diskstateId($x), 'size' => $size($x), 'gone' => ($x['device'] ?? '') === '', 'asleep' => diskAsleep($x), 'part' => explode('~', rtrim((string) $n, '0..9'))[1] ?? ''];
+        }
+    }
+    $p['smart'] = array_filter(array_map(fn (string $n) => hippoSmartRow($f, $n, $places[$n]), array_combine(array_map('strval', array_keys($places)), array_map('strval', array_keys($places)))));
+
+    // a file system nobody could ask now (it sleeps, or ZFS didn't answer): what was wrong with it stands, as of then
+    $seen = $f['ready'] && ($kind === 'parity' || in_array($name, $f['look']['pools'] ?? [], true) || !in_array(diskstatePlain($p['fs']), ['zfs', 'btrfs'], true) || ($d['fsStatus'] ?? '') !== 'Mounted');
+    $p['cases'] = $f['ready'] ? [...hippoLookCases($f, $name, $kind), ...hippoUnknown($f, $name, $kind, $d, $places)] : [];
+    if (!$seen) {
+        foreach ((array) ($was['cases'] ?? []) as $c) {
+            if (isset($c['sit'], $c['level']) && !in_array($c['sit'], ['crc', 'wear', 'reads'], true) && !in_array($c['sit'], array_column($p['cases'], 'sit'), true)) {
+                $p['cases'][] = ['kept' => $c['kept'] ?? $was['looked'] ?? $now] + $c;
+            }
+        }
+    }
+    $p['looked'] = $seen && !$asleep ? $now : ($was['looked'] ?? null);
+    foreach ($places as $n => $x) {
+        array_push($p['cases'], ...hippoCounters($f, (string) $n, $x, $name, $kind));
+    }
+    $at = array_flip(HIPPO_LEVELS);
+    usort($p['cases'], fn (array $a, array $b): int => $at[$a['level']] <=> $at[$b['level']]);
+    // nothing can be told: before «nothing stood out», after everything that is known
+    $quiet = match (true) {
+        $build !== null => 'wait',
+        !$f['ready'] => 'unseen',
+        $asleep => 'asleep',
+        !$seen, $kind !== 'parity' && ($d['fsStatus'] ?? '') !== 'Mounted' => 'unseen',
+        default => 'ok',
+    };
+    $worst = $p['cases'][0]['level'] ?? 'ok';
+    $p['verdict'] = $at[$worst] < $at[$quiet] ? $worst : $quiet;
+    return $p;
+}
+
+/** What the one look all share found on this patient (agent/lib/disklook.php), as cases */
+function hippoLookCases(array $f, string $name, string $kind): array
+{
+    $look = $f['look'] ?? ['unmount' => [], 'members' => []];
+    $rows = [];
+    if (($x = $look['unmount']["disk:$name"] ?? null) !== null) {
+        $age = $f['now'] - min($f['now'], (int) ($f['first']["disk:$name|{$x['id']}"] ?? $f['now']));
+        $rows[] = [$x, $age];
+    }
+    $mine = array_filter($look['members'], fn (array $x): bool => ($x['pool'] ?? null) === $name);
+    // a pool that may run on an old state: that alone says what to do (diskstateBoard())
+    $split = in_array('split', array_column($mine, 'sit'), true);
+    foreach ($mine as $x) {
+        $rows[] = [($split && !in_array($x['sit'], ['split', 'gone', 'bare'], true) ? ['split' => true] : []) + $x, 0];
+    }
+    $out = [];
+    foreach ($rows as [$x, $age]) {
+        $p = ['name' => $x['n']] + array_filter(array_diff_key($x, ['n' => 1, 'busy' => 1]), fn ($v) => $v !== false && $v !== []);
+        $board = diskstateBoard($p);
+        $level = match (true) {
+            !empty($x['busy']) || (!empty($x['filling']) && !in_array($x['sit'], ['bare', 'gone', 'split', 'aside'], true)) => 'wait',      // the user is at it, or it is being filled
+            in_array($x['sit'], HIPPO_LOOK, true) => 'look',
+            default => diskstateRank($x['sit'], $age) > 0 ? 'bad' : 'look',
+        };
+        $out[] = ['sit' => $x['sit'], 'level' => $level, 'p' => $p, 'board' => $board === null ? null : ['calm' => $board['calm'], 'parts' => diskstateBoardParts($board)]];
+    }
+    return $out;
+}
+
+/** What Unraid or ZFS reports and none of the known situations is: said as it is, with no advice but to change nothing and ask */
+function hippoUnknown(array $f, string $name, string $kind, array $d, array $places): array
+{
+    $board = diskstateBoard(['sit' => 'unknown']);
+    $case = fn (string $level, array $p): array => ['sit' => 'unknown', 'level' => $level, 'p' => ['name' => $name, 'id' => diskstateId($d)] + $p, 'board' => ['calm' => false, 'parts' => diskstateBoardParts($board ?? ['calm' => false, 'say' => [], 'more' => []])]];
+    if ($kind !== 'pool') {
+        $status = (string) ($d['status'] ?? '');
+        return $status === 'DISK_OK' || isset($f['building'][$name]) || isset($f['look']['unmount']["disk:$name"]) ? []
+            : [$case('bad', ['what' => 'status', 'status' => $status] + (in_array($name, $f['parity']['emulated'] ?? [], true) ? ['emulated' => true] : []))];
+    }
+    if (!array_filter($places, fn (array $x): bool => ($x['device'] ?? '') !== '')) {
+        return [$case('bad', ['what' => 'nodisk'])];
+    }
+    // ZFS counts errors on devices it still works with, or knows of damaged files
+    $z = $f['look']['zfs_errors'][$name] ?? null;
+    return $z === null ? [] : [$case('look', $z['files'] > 0 ? ['what' => 'zfs_files', 'n' => $z['files']] : ['what' => 'zfs_devs', 'devs' => implode(', ', array_slice($z['devs'], 0, 8))])];
+}
+
+/** The counters of one disk that grew, and what the disk itself says it fails, as cases */
+function hippoCounters(array $f, string $place, array $d, string $name, string $kind): array
+{
+    $id = diskstateId($d);
+    $out = [];
+    $case = function (string $sit, array $p) use (&$out, $place, $id, $name, $kind): void {
+        // whoever is sent to a cable: which disk it is, and a pool isn't started without one of its disks (diskstateBoard())
+        $more = [$id !== '' ? 'hands' : 'hands_unknown', ...($kind === 'pool' ? ['start'] : []), 'always'];
+        $out[] = ['sit' => $sit, 'level' => 'look', 'p' => ['name' => $place, 'id' => $id, 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + $p,
+                  'board' => ['calm' => true, 'parts' => [["@$sit", HIPPO_PARTS[$sit]], ...array_map(fn (string $k): array => [$k, DISKSTATE_PARTS[$k]], $more)]]];
+    };
+    $grew = fn (string $k): ?array => $id === '' ? null : hippoGrew($f['counts']["smart:$id:$k"] ?? null, $f['now']);
+    if (($g = $grew((string) HIPPO_CRC)) !== null && $g['n'] > 0) {
+        $case('crc', ['n' => $g['n'], 'since' => $g['since']]);
+    }
+    $wear = array_filter(array_map($grew, array_combine([...array_map('strval', HIPPO_WEAR), 'media'], [...array_map('strval', HIPPO_WEAR), 'media'])), fn (?array $g): bool => $g !== null && $g['n'] > 0);
+    $failing = $f['smart'][$place]['failing'] ?? [];
+    if ($wear || $failing) {
+        $case('wear', ['grew' => array_map(fn (array $g): int => $g['n'], $wear), 'failing' => array_slice($failing, 0, 5)] + ($wear ? ['since' => min(array_column($wear, 'since'))] : []));
+    }
+    if ($f['ready'] && ($n = num((string) ($d['numErrors'] ?? '0'))) > 0) {
+        $case('reads', ['n' => $n]);
+    }
+    return $out;
+}
+
+/** What stands on one disk's SMART reading, for the details: when Unraid read it, the values that aren't 0, what they grew, watched since */
+function hippoSmartRow(array $f, string $place, array $d): ?array
+{
+    $s = $f['smart'][$place] ?? null;
+    $id = diskstateId($d);
+    if ($s === null || $id === '') {
+        return null;
+    }
+    $out = ['read' => $s['read'], 'from' => null, 'v' => []];
+    foreach ($s['v'] as $k => $v) {
+        $g = hippoGrew($f['counts']["smart:$id:$k"] ?? null, $f['now']);
+        $out['from'] = $g !== null ? min($out['from'] ?? $g['from'], $g['from']) : $out['from'];
+        if ($v > 0) {
+            $out['v'][] = [(string) $k, $v, $g['n'] ?? 0];
+        }
+    }
+    return $out;
+}
+
+/** How many there are, by kind and verdict */
+function hippoTally(array $patients): array
+{
+    $n = ['disks' => 0, 'pools' => 0] + array_fill_keys(HIPPO_LEVELS, 0) + ['sleep' => 0];
+    foreach ($patients as $p) {
+        $n[$p['kind'] === 'pool' ? 'pools' : 'disks']++;
+        $n[$p['verdict']]++;
+        $n['sleep'] += $p['asleep'] ? 1 : 0;
+    }
+    return $n;
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<title>Dr. Hippocrash: a disk with a plaster and a stethoscope</title>
+<rect x="8" y="10" width="42" height="48" rx="6" fill="#5B6670"/><circle cx="29" cy="31" r="15" fill="#A9B4BF"/><circle cx="29" cy="31" r="4" fill="#5B6670"/><circle cx="14" cy="52" r="2" fill="#8FE08A"/>
+<g transform="rotate(-32 27 42)"><rect x="12" y="37" width="30" height="11" rx="5.5" fill="#F2C9A1" stroke="#C99866" stroke-width="1.5"/><rect x="21.5" y="37" width="11" height="11" fill="#E0AC7C"/><circle cx="25" cy="40.7" r="1" fill="#8A5E37"/><circle cx="29" cy="40.7" r="1" fill="#8A5E37"/><circle cx="25" cy="44.4" r="1" fill="#8A5E37"/><circle cx="29" cy="44.4" r="1" fill="#8A5E37"/></g>
+<path d="M36 5v9a8 8 0 0 0 16 0V5" fill="none" stroke="#8FA6C4" stroke-width="4" stroke-linecap="round"/><path d="M44 22v12c0 9 12 9 12 0v-2" fill="none" stroke="#8FA6C4" stroke-width="4" stroke-linecap="round"/><circle cx="56" cy="28" r="6" fill="#E8692E" stroke="#8FA6C4" stroke-width="2.5"/>
+</svg>

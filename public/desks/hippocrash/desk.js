@@ -1,0 +1,541 @@
+/* Dr. Hippocrash, the disk doctor: a card for every array disk, parity disk
+   and pool; what would be lost if it failed today, and whether that is saved
+   elsewhere; and when something is wrong, a board at the top in place of the
+   bubble: what to leave alone, what is at stake, the safe next step.
+   The desk only looks: no action, no repair, nothing told to a colleague.
+   The agent part lives in agent/desks/hippocrash*.php; the boards' sentences are
+   the office's own (disk.stop.*, agent/lib/diskstate.php). */
+(() => {
+'use strict';
+
+const ID = 'hippocrash';
+const T = Office.scope(ID);
+const { el, fmt } = Office;
+
+const SHARES_SHOWN = 12;           // shares named before «… and n more»
+const COUNTS = ['offsite', 'partner', 'usb'];      // a copy that doesn't die with the disk
+const FS = { xfs: 'XFS', zfs: 'ZFS', btrfs: 'Btrfs', reiserfs: 'ReiserFS', ntfs: 'NTFS', exfat: 'exFAT' };
+
+let state = null;
+let view = null;
+let chosen = null;                 // the patient whose card is open ('' none; null: not chosen in this visit)
+let again = 0;                     // asks once more while he looks into the folders
+const unfolded = new Set();        // «Details» and the rows opened in this visit
+
+const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
+const find = (name) => patients().find((p) => p.name === name) || null;
+const cases = (p) => (Array.isArray(p.cases) ? p.cases : []);
+const loss = (p) => p.loss || {};
+const tally = () => (state && state.tally) || {};
+const ready = () => !!state && state.phase === 'ready';
+
+async function load(fresh) { return Office.loadState(ID, { fresh }, took); }
+function took(j) {
+  if (j.ok && j.state) state = j.state;
+  if (view) render();
+  // which shares lie where is being looked at right now: the page asks again until it is known
+  clearTimeout(again);
+  if (state && state.mapping && view && Office.agent.running) again = setTimeout(() => { if (view) load(true); }, 4000);
+}
+
+// ------------------------------------------------------------------ words
+
+/** «today 01:47», «yesterday 02:10», a date */
+function when(t) {
+  if (!t) return T('saved.no_time');
+  const key = fmt.dayKey(t);
+  const now = Date.now() / 1000;
+  if (key === fmt.dayKey(now)) return T('saved.today', { time: fmt.time(t) });
+  if (key === fmt.dayKey(now - 86400)) return T('saved.yesterday', { time: fmt.time(t) });
+  return fmt.date(t);
+}
+
+function fsName(raw) {
+  const s = String(raw || '').toLowerCase();
+  const plain = s.replace(/^luks:/, '');
+  const name = FS[plain] || plain;
+  return s.startsWith('luks:') ? Office.t('disk.fs_encrypted', { fs: name }) : name;
+}
+
+/** A disk by its name — with its serial where Unraid calls a pool's first disk like the pool itself —, or that nobody can name it */
+function diskName(p) {
+  if (p.name) return p.name + (p.pool === p.name && !p.array && p.id && p.sit !== 'gone' ? ` (${p.id})` : '');
+  return p.nr !== undefined ? Office.t('disk.unknown_nr', { nr: p.nr }) : p.former ? Office.t('disk.unknown', { dev: p.former }) : Office.t('disk.unknown_any');
+}
+
+/** What a case's words need */
+function params(c) {
+  const p = c.p || {};
+  return { name: diskName(p), pool: p.pool || p.name || '', was: fsName(p.was || p.fs), fs: fsName(p.fs), old: p.old || '', state: p.state || '', status: p.status || '', devs: p.devs || '',
+    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since) };
+}
+
+const FAILED = ['bare', 'last', 'reserve'];
+function title(c) {
+  const key = c.level === 'wait' ? 'filling' : FAILED.includes(c.sit) ? 'failed' : ['lost_place', 'unsure'].includes(c.sit) ? 'lost' : c.sit;
+  return T(`case.${key}`, params(c));
+}
+
+/** What he sees: sentences of his own, then those of the board that only explain */
+function reasons(c, w) {
+  const p = c.p || {};
+  const v = params(c);
+  const out = [];
+  const say = (k) => out.push(T(`why.${k}`, v));
+  if (c.level === 'wait') { /* the board says it */ }
+  else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
+  else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
+  else if (c.sit === 'unknown') { say(p.what || 'status'); if (p.emulated) say('computed'); }
+  else if (c.sit === 'crc') say('since');
+  else if (c.sit === 'wear') {
+    const grew = Object.entries(p.grew || {}).map(([a, n]) => `${attr(a)} ${fmt.number(n)}`).join(', ');
+    if (grew) out.push(T('why.wear', { list: grew }));
+    if (Array.isArray(p.failing) && p.failing.length) out.push(T('why.failing', { names: p.failing.join(', ') }));
+  }
+  if (p.reason) say('reason');
+  out.push(...w);
+  if (c.kept) out.push(T('why.kept', { when: when(c.kept) }));
+  return out;
+}
+
+const attr = (a) => (Office.has(`${ID}.attr.${a}`) ? T(`attr.${a}`) : a);
+
+/**
+ * A board's sentences by what they say: n — leave alone, s — a step, w — why. The agent gives each text's key with a letter a sentence
+ * (agent/lib/diskstate.php DISKSTATE_PARTS); the text is taken apart before the names go in, so no name is ever cut. Sentences of one text that
+ * follow each other stay together. A text that has another number of sentences than letters is shown whole, never cut wrongly.
+ */
+function sentences(c) {
+  const out = { n: [], s: [], w: [] };
+  const v = params(c);
+  const hold = Object.fromEntries(Object.keys(v).map((k) => [k, `\u0001${k}\u0001`]));
+  const fill = (s) => s.replace(/\u0001(\w+)\u0001/g, (m, k) => String(v[k]));
+  ((c.board && c.board.parts) || []).forEach((x) => {
+    if (!Array.isArray(x) || typeof x[0] !== 'string') return;
+    const key = x[0].startsWith('@') ? `${ID}.board.${x[0].slice(1)}` : `disk.stop.${x[0]}`;
+    if (!Office.has(key)) return;
+    const letters = String(x[1] || '');
+    const text = Office.t(key, hold);
+    const parts = text.replace(/([.!?])\s+/g, '$1\u0002').split('\u0002');
+    if (parts.length !== letters.length) { out[letters.startsWith('n') ? 'n' : 's'].push(fill(text)); return; }
+    let last = '';
+    parts.forEach((s, i) => {
+      const k = out[letters[i]] ? letters[i] : 's';
+      if (k === last) out[k][out[k].length - 1] += ` ${fill(s)}`;
+      else out[k].push(fill(s));
+      last = k;
+    });
+  });
+  return out;
+}
+
+// ------------------------------------------------------------------ a case: the board
+
+const list = (items) => { const u = el('ul'); items.forEach((x) => u.appendChild(x.nodeType ? x : el('li', '', x))); return u; };
+
+/** A case in full: what is so, what to leave alone, what is at stake, the next step, the details */
+function caseBox(p, c, top) {
+  const s = sentences(c);
+  const box = el('div', `hc-board ${c.sit === 'unknown' && c.level !== 'bad' ? 'hc-plain' : c.level === 'bad' ? 'hc-red' : 'hc-amber'}`);
+  box.dataset.sit = c.sit;
+  box.appendChild(el(top ? 'h2' : 'h3', 'hc-board-title', title(c)));
+  const why = reasons(c, s.w);
+  if (why.length) box.appendChild(el('p', '', why.join(' ')));
+  if (s.n.length) box.append(el('h4', '', T('board.leave')), list(s.n));
+  if (c.level === 'bad') box.append(el('h4', '', T('board.stake')), stake(p));
+  if (s.s.length) box.append(el('h4', '', T('board.step')), list(s.s));
+  if (c.level === 'bad' || c.sit === 'unknown') {
+    const a = el('a', 'btn small', T('board.diag'));
+    a.href = '/Tools/Diagnostics';
+    const act = el('div', 'hc-act');
+    act.appendChild(a);
+    box.appendChild(act);
+  }
+  const d = caseDetails(p, c);
+  if (d) box.appendChild(d);
+  return box;
+}
+
+/** What is at stake: from the same loss as below, the shares without a copy elsewhere first */
+function stake(p) {
+  const l = loss(p);
+  const items = [lossText(p)];
+  const shares = (Array.isArray(l.shares) ? l.shares : []).slice(0, 6).map((x) => {
+    const li = el('li');
+    li.append(el('b', '', `${x.name}: `), savedText(p, x));
+    return li;
+  });
+  const more = (l.shares || []).length - shares.length;
+  if (l.shares === null || l.shares === undefined) { if (p.kind !== 'parity') items.push(noShares(p)); }
+  return list([...items, ...shares, ...(more > 0 ? [T('loss.more', { n: more })] : [])]);
+}
+
+function caseDetails(p, c) {
+  const q = c.p || {};
+  const rows = [];
+  if (q.id) rows.push([T('detail.id'), q.id]);
+  if (Array.isArray(q.others) && q.others.length) rows.push([T('detail.others'), q.others.join(', ')]);
+  smartRows(p, q.name).forEach((r) => rows.push(r));
+  return rows.length ? fold(`case:${p.name}:${c.sit}:${q.name || ''}`, rows) : null;
+}
+
+function fold(key, rows) {
+  const det = el('details', 'hc-details');
+  det.open = unfolded.has(key);
+  det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
+  const dl = el('dl', 'kv');
+  rows.forEach(([k, v]) => { const dd = el('dd'); if (v && v.nodeType) dd.appendChild(v); else dd.textContent = v; dl.append(el('dt', '', k), dd); });
+  det.append(el('summary', '', T('details')), dl);
+  return det;
+}
+
+/** The SMART values of a patient's disks (of one: name), as Unraid last read them */
+function smartRows(p, name) {
+  const all = p.smart && typeof p.smart === 'object' ? Object.entries(p.smart) : [];
+  return all.filter(([n, s]) => s && (!name || n === name)).map(([n, s]) => {
+    const v = (Array.isArray(s.v) ? s.v : []).map(([a, now, grew]) => T(grew > 0 ? 'smart.grew' : 'smart.value', { what: attr(a), n: now, grew }));
+    const text = [(v.length ? v.join(', ') : T('smart.zero')) + '.', s.from ? T('smart.from', { when: fmt.date(s.from) }) : ''].filter(Boolean).join(' ');
+    return [(all.length > 1 && !name ? `${n}: ` : '') + T('detail.smart', { when: when(s.read) }), text];
+  });
+}
+
+// ------------------------------------------------------------------ the loss
+
+function lossText(p) {
+  const l = loss(p);
+  const key = `loss.why.${l.why || 'unseen'}`;
+  const text = T(Office.has(`${ID}.${key}`) ? key : 'loss.why.unseen', { name: p.name, n: Number(l.n) || 0, with: (Array.isArray(l.with) ? l.with : []).join(', ') });
+  return l.kept ? `${text} ${T('loss.kept', { when: when(l.kept) })}` : text;
+}
+
+function rebuildText(p) {
+  const r = loss(p).rebuild;
+  return T(r === 'yes' ? (p.kind === 'parity' ? 'loss.rebuild_parity' : 'loss.rebuild_yes') : r === 'no' ? 'loss.rebuild_no' : 'loss.rebuild_unknown');
+}
+
+function noShares(p) {
+  const l = loss(p);
+  return T(l.left_out ? 'loss.shares_left_out' : state.mapping && !p.asleep ? 'loss.shares_mapping' : p.asleep ? 'loss.shares_asleep' : 'loss.shares_unknown');
+}
+
+/** How one share is saved, in words; the office's own label beside it says why it is less than set */
+function savedText(p, x) {
+  const box = el('span', `hc-saved ${COUNTS.includes(x.kind) ? 'hc-yes' : 'hc-no'}`);
+  const kind = ['offsite', 'partner', 'usb', 'server', 'snapshot'].includes(x.kind) ? x.kind : 'none';
+  let text = T(`saved.${kind}`, { when: when(x.at), names: (Array.isArray(x.names) ? x.names : []).join(', '), name: p.name });
+  if (Array.isArray(x.less) && x.less.length) {
+    const n = (Number(x.less_n) || 0) - x.less.length;
+    text += `, ${T(n > 0 ? 'saved.less_more' : 'saved.less', { list: x.less.join(', '), n })}`;
+  }
+  box.textContent = text;
+  return box;
+}
+
+/** «What do I lose if … fails today?»: lost, rebuilt, the shares */
+function lossBody(p) {
+  const l = loss(p);
+  const box = el('div', 'hc-loss');
+  const row = (k, v, cls) => {
+    const r = el('div', 'hc-line');
+    const val = el('div', cls || '');
+    if (v && v.nodeType) val.appendChild(v); else val.textContent = v;
+    r.append(el('div', 'hc-key', k), val);
+    box.appendChild(r);
+  };
+  row(T('loss.lost'), lossText(p), l.one === 'all' || l.one === 'gone' ? 'hc-no' : '');
+  row(T('loss.rebuild'), rebuildText(p), l.rebuild === 'no' ? 'hc-no' : '');
+  if (p.kind === 'parity') return box;
+  if (!Array.isArray(l.shares)) { row(T('loss.shares'), noShares(p)); return box; }
+  row(T('loss.shares'), T(l.shares.length ? 'loss.at_least' : 'loss.none_on_it', { when: when(l.at) }));
+  const all = unfolded.has(`shares:${p.name}`);
+  l.shares.slice(0, all ? undefined : SHARES_SHOWN).forEach((x) => {
+    const v = el('span', 'hc-share-val');
+    v.appendChild(savedText(p, x));
+    // the reason why it is less than set, as on every desk (a snapshot alone doesn't count here: only its reason)
+    const chip = x.note && Array.isArray(x.note.why) && (x.note.why.length || (x.note.missed || []).length) ? Office.backupChip(x.level, x.note) : null;
+    if (chip) v.append(' ', chip);
+    row(x.name, v);
+  });
+  if (!all && l.shares.length > SHARES_SHOWN) {
+    const b = el('button', 'btn small plain', T('loss.more', { n: l.shares.length - SHARES_SHOWN }));
+    b.type = 'button';
+    b.onclick = () => { unfolded.add(`shares:${p.name}`); Office.keepInPlace(b, () => sw.render()); };
+    box.appendChild(b);
+  }
+  const links = colleagues();
+  if (links && l.shares.length) box.appendChild(links);
+  return box;
+}
+
+/** The colleagues whose work this is: ordinary links, only to those who work here */
+function colleagues() {
+  const link = (id) => {
+    const d = Office.desks.get(id);
+    if (!d || !d.hired) return null;
+    const a = el('a', '', Office.nameObject(id));
+    a.href = `#/${id}`;
+    return a;
+  };
+  const [backup, restore] = [link('backup'), link('restore')];
+  if (!backup || !restore) return null;
+  const box = el('p', 'hc-links');
+  T('loss.links', { backup: '\u0001', restore: '\u0002' }).split(/([\u0001\u0002])/).forEach((x) => box.append(x === '\u0001' ? backup : x === '\u0002' ? restore : x));
+  return box;
+}
+
+const bare = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []).filter((x) => !COUNTS.includes(x.kind)).length;
+const byLoss = () => patients().slice().sort((a, b) => (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));
+
+// ------------------------------------------------------------------ patients
+
+const VERDICT = { bad: 'danger', look: 'warn', wait: 'accent', unseen: '', asleep: '', ok: 'ok' };
+function verdictChip(p) {
+  const v = VERDICT[p.verdict] === undefined ? 'unseen' : p.verdict;
+  const c = el('span', `chip ${VERDICT[v]}`.trim(), T(`verdict.${v}`));
+  c.title = T(`verdict_text.${v}`);
+  return c;
+}
+
+function subLine(p) {
+  const layout = Office.has(`${ID}.layout.${p.layout}`) ? T(`layout.${p.layout}`) : p.layout || '';
+  return [p.kind === 'parity' ? T('card.parity') : '', p.size ? fmt.size(p.size) : '', p.fs && p.fs !== 'auto' ? fsName(p.fs) : '', layout, p.build ? buildShort(p.build) : ''].filter(Boolean).join(' · ');
+}
+const percent = (b) => fmt.number(Number(b.percent) || 0, 1);
+const buildShort = (b) => T(b.paused ? 'card.paused' : 'card.building', { percent: percent(b) });
+
+function card(p) {
+  const on = p.name === chosen;
+  const b = el('button', 'hc-pt' + (on ? ' hc-on' : ''));
+  b.type = 'button';
+  b.setAttribute('aria-expanded', on ? 'true' : 'false');
+  b.dataset.patient = p.name;
+  b.dataset.verdict = p.verdict;
+  Office.place(`patient:${p.name}`, b);
+  b.append(el('b', '', p.name), el('small', '', subLine(p)));
+  if (p.kind === 'pool' && Array.isArray(p.members) && p.members.length > 1) {
+    const m = el('span', 'hc-members');
+    p.members.forEach((x) => m.appendChild(el('small', x.gone ? 'hc-no' : '', [x.name, x.size ? fmt.size(x.size) : '', x.gone ? T('card.gone') : x.asleep ? T('card.asleep') : ''].filter(Boolean).join(' · '))));
+    b.appendChild(m);
+  }
+  b.appendChild(verdictChip(p));
+  if (p.verdict === 'asleep' || p.verdict === 'unseen' || !ready()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
+  b.onclick = () => { chosen = on ? '' : p.name; Office.keepInPlace(b, () => sw.render()); };
+  return b;
+}
+
+/** Under the open card: what is suspicious, what would be lost, the details */
+function panel(p) {
+  const box = el('div', 'hc-panel');
+  const above = new Set(emergencies().map((x) => x.p.name));
+  if (above.has(p.name)) box.appendChild(el('p', 'hc-above', T('board.above')));
+  cases(p).filter((c) => c.level !== 'bad' || !above.has(p.name)).forEach((c) => box.appendChild(caseBox(p, c, false)));
+  box.append(el('h3', '', T('loss.question', { name: p.name })), lossBody(p));
+  const rows = [];
+  if (p.kind !== 'pool' && p.id) rows.push([T('detail.id'), p.id]);
+  if (p.kind === 'pool') rows.push([T('detail.members'), (p.members || []).map((m) => [m.name, m.id].filter(Boolean).join(' ')).join(', ')]);
+  if (p.fs && p.fs !== 'auto') rows.push([T('detail.fs'), fsName(p.fs)]);
+  if (p.looked) rows.push([T('detail.looked'), when(p.looked)]);
+  smartRows(p).forEach((r) => rows.push(r));
+  if (rows.length) box.appendChild(fold(`patient:${p.name}`, rows));
+  return box;
+}
+
+let bar = null;
+function patientsBar() {
+  bar = bar || Office.filterBar({ key: `${ID}.patients`, label: T('patients.filter'), only: { text: T('patients.only') }, onChange: () => sw.render() });
+  return bar;
+}
+
+function patientsSection() {
+  const s = el('section', 'section');
+  const f = patientsBar().read();
+  s.append(Office.sectionHead(T('patients.title'), tallyText(), { place: 'patients.title' }), bar.el);
+  const grid = el('div', 'hc-pts');
+  const fits = patients().filter((p) => (!f.only || ['bad', 'look', 'wait'].includes(p.verdict))
+    && Office.fits(f.words, [p.name, p.id, subLine(p), T(`verdict.${p.verdict}`), ...(p.members || []).flatMap((m) => [m.name, m.id])]));
+  // the panel takes a line of its own under its card's line; the cards after it fill that line up (desk.css: dense)
+  fits.forEach((p) => { grid.appendChild(card(p)); if (p.name === chosen) grid.appendChild(panel(p)); });
+  s.appendChild(grid);
+  bar.done(fits.length, patients().length, { ...sw.note('patients'), onlyAvail: patients().some((p) => ['bad', 'look', 'wait'].includes(p.verdict)) });
+  return s;
+}
+
+function tallyText() {
+  const n = tally();
+  const k = (what) => (Number(n[what]) > 0 ? T(`tally.${what === 'sleep' ? 'sleep' : what}`, { n: Number(n[what]) }) : '');
+  const who = [Number(n.disks) > 0 ? T('count.disks', { n: Number(n.disks) }) : '', Number(n.pools) > 0 ? T('count.pools', { n: Number(n.pools) }) : ''].filter(Boolean).join(', ');
+  const what = [k('bad'), k('look'), k('wait'), k('unseen')].filter(Boolean);
+  if (!what.length) what.push(T('tally.ok'));
+  return `${who}: ${[...what, k('sleep')].filter(Boolean).join(', ')}.`;
+}
+
+// ------------------------------------------------------------------ what would I lose
+
+function lossChip(p) {
+  const l = loss(p);
+  const empty = l.one === 'all' && Array.isArray(l.shares) && !l.shares.length && !(l.with || []).length;
+  const one = empty ? 'empty' : ['none', 'all', 'gone', 'unknown'].includes(l.one) ? l.one : 'unknown';
+  return el('span', `chip ${{ none: 'ok', all: 'danger', gone: 'danger' }[one] || ''}`.trim(), T(`loss.chip.${one}`));
+}
+
+function lossSection() {
+  const s = el('section', 'section');
+  s.appendChild(Office.sectionHead(T('loss.title'), T('loss.sub'), { place: 'loss.title' }));
+  const table = el('div', 'table');
+  byLoss().forEach((p) => {
+    const key = `loss:${p.name}`;
+    const r = el('div', 'row nocheck unfolds hc-row');
+    Office.place(`loss:${p.name}`, r);
+    const main = el('div', 'row-main');
+    const name = el('button', 'row-name hc-name', p.name);
+    name.type = 'button';
+    const meta = el('div', 'row-meta');
+    meta.append(lossChip(p));
+    const n = bare(p);
+    const saved = (Array.isArray(loss(p).shares) ? loss(p).shares : []).length - n;
+    if (n) meta.appendChild(el('span', 'hc-no', T('loss.bare', { n })));
+    if (saved) meta.appendChild(el('span', '', T('loss.saved', { n: saved })));
+    main.append(name, el('div', 'hc-say', lossText(p)), meta);
+    r.appendChild(main);
+    const set = (open) => {
+      const was = r.querySelector('.row-detail');
+      if (was) was.remove();
+      if (open) { const d = el('div', 'row-detail'); d.appendChild(lossBody(p)); r.appendChild(d); unfolded.add(key); } else unfolded.delete(key);
+      r.classList.toggle('open', open);
+      name.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    r.onclick = (e) => {
+      if (e.target.closest('a, .row-detail, [data-own]') || (e.target.closest('button') && e.target !== name)) return;
+      if (String(window.getSelection && window.getSelection()).length) return;
+      Office.keepInPlace(r, () => set(!unfolded.has(key)));
+    };
+    set(unfolded.has(key));
+    table.appendChild(r);
+  });
+  s.appendChild(table);
+  return s;
+}
+
+// ------------------------------------------------------------------ the page
+
+/** Those that need the user now, worst first as the agent has them: their boards stand in the bubble's place */
+const emergencies = () => patients().filter((p) => p.verdict === 'bad').flatMap((p) => cases(p).filter((c) => c.level === 'bad').slice(0, 2).map((c) => ({ p, c })));
+
+const sw = Office.sections({
+  id: ID,
+  grid: 'stats',
+  default: '',
+  tiles: [
+    { id: 'patients', key: 'tile.patients', section: () => patientsSection(),
+      tile: (a) => Office.stat({ label: T('tile.patients'), value: fmt.number(patients().length), sub: tallyText(), alert: Number(tally().bad) > 0, ...a }) },
+    { id: 'loss', key: 'tile.loss', section: () => lossSection(),
+      tile: (a) => {
+        const all = patients().filter((p) => ['all', 'gone'].includes(loss(p).one) && !(Array.isArray(loss(p).shares) && !loss(p).shares.length && !(loss(p).with || []).length));
+        const open = patients().filter((p) => loss(p).one === 'unknown');
+        const worst = byLoss()[0];
+        return Office.stat({ label: T('tile.loss'), value: all.length ? fmt.number(all.length) : open.length ? '–' : '0',
+          sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) > 0), ...a });
+      } },
+  ],
+});
+
+function bubbleText() {
+  if (!state) return T('bubble.loading');
+  if (!patients().length) return T(ready() ? 'bubble.none' : 'bubble.phase');
+  if (!ready()) return T('bubble.phase');
+  const by = (v) => patients().filter((p) => p.verdict === v);
+  const names = (l) => ({ names: Office.namesSome(l.map((p) => p.name)), n: l.length });
+  if (by('bad').length) return names(by('bad')).names;
+  const look = by('look');
+  if (look.length === 1 && cases(look[0]).every((c) => c.sit === 'crc')) return T('bubble.crc', { name: diskName(cases(look[0])[0].p || {}) });
+  if (look.length) return T('bubble.look', names(look));
+  if (by('wait').length) return T('bubble.wait', names(by('wait')));
+  if (by('unseen').length) return T('bubble.unseen');
+  return T('bubble.ok');
+}
+
+/** The boards in the bubble's place: the first open, the others folded under it */
+function boards(list) {
+  const box = el('div', 'hc-boards');
+  box.appendChild(caseBox(list[0].p, list[0].c, true));
+  const rest = list.slice(1);
+  if (rest.length) {
+    box.appendChild(el('p', 'hc-more', T('board.more', { n: rest.length })));
+    rest.forEach(({ p, c }) => {
+      const key = `board:${p.name}:${c.sit}:${(c.p || {}).name || ''}`;
+      const det = el('details', 'hc-rest');
+      det.open = unfolded.has(key);
+      det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
+      det.append(el('summary', '', title(c)), caseBox(p, c, true));
+      box.appendChild(det);
+    });
+  }
+  return box;
+}
+
+function notes() {
+  const out = [];
+  const note = (text) => out.push(el('div', 'callout', text));
+  if (!ready()) {
+    const phase = Office.has(`${ID}.phase.${state.phase}`) ? state.phase : 'unread';
+    note(`${T(`phase.${phase}`)} ${patients().length ? T(state.looked ? 'phase.as_of' : 'phase.never', { when: fmt.date(state.looked) }) : ''}`.trim());
+  }
+  const building = (state.array && state.array.building) || {};
+  if (ready()) Object.entries(building).forEach(([name, b]) => { if (b && Office.has(`${ID}.build.${b.what}`)) note(T(`build.${b.what}`, { name, percent: percent(b) })); });
+  return out;
+}
+
+function render() {
+  const desk = Office.desks.get(ID);
+  const urgent = state ? emergencies() : [];
+  const { head } = Office.deskHead(desk, { bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
+  if (urgent.length) head.classList.add('hc-urgent');
+  if (!state) { view.replaceChildren(head); return; }
+  const help = Office.pageHelp(ID, ['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => [T(`help.${k}`), T(`help.${k}_text`)]));
+  view.replaceChildren(head, help, ...notes(), ...(patients().length ? [sw.el] : []));
+  if (patients().length) sw.render();
+}
+
+Office.desk({
+  id: ID,
+  mount(root, sub) {
+    view = root;
+    chosen = null;
+    if (bar) bar.reset();
+    // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
+    const m = /^disk\/([\w.~-]{1,64})$/.exec(sub || '');
+    sw.mount(m ? '' : sub);
+    const open = () => {
+      if (!m || !state || !view) return;
+      const p = find(m[1]) || patients().find((x) => (x.members || []).some((y) => y.name === m[1]));
+      if (!p) return;
+      chosen = p.name;
+      if (sw.active() === 'loss') sw.pick('', 'route');
+      render();
+      Office.reveal(`patient:${p.name}`);
+    };
+    render();
+    if (m) Office.subroute('');
+    load(false).then(open);
+  },
+  unmount() { view = null; clearTimeout(again); },
+  poll() { load(false); },
+  agentChanged() { if (view) render(); },
+  greetOk: () => true,
+  async reception() {
+    if (!state) await load(false);
+    if (!state) return null;
+    return { bubble: Number(tally().bad) > 0 ? T('tally.bad', { n: Number(tally().bad) }) + '.' : bubbleText(), facts: patients().length ? [tallyText()] : [] };
+  },
+});
+
+// the places for the search (core.js; places.json lists the same keys): two tiles, two sections, the help; each patient an item
+Office.places(ID, [
+  { kind: 'section', key: 'patients.title', route: `#/${ID}/patients` },
+  { kind: 'section', key: 'loss.title', route: `#/${ID}/loss` },
+  ...['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
+  ...sw.places(),
+]);
+Office.placesFrom(ID, (s) => (Array.isArray(s.patients) ? s.patients : []).filter((p) => p && typeof p.name === 'string')
+  .map((p) => ({ text: p.name, sub: Office.has(`${ID}.verdict.${p.verdict}`) ? T(`verdict.${p.verdict}`) : '', route: `#/${ID}/disk/${p.name}`, anchor: `patient:${p.name}` })));
+})();

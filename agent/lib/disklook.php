@@ -475,3 +475,16 @@ function diskRemember(array $mem, array $look, int $now): array
     $mem['mounted'] = array_filter($mem['mounted'], fn ($m) => clockPast((int) ($m['t'] ?? 0), $now) > $now - DISKLOOK_FORGET);
     return array_map(fn (array $l) => array_slice($l, -DISKLOOK_MAX, null, true), $mem);
 }
+
+/**
+ * The Night Watchman's memory of the disks, read only — as waPoolsKnown() does: for a desk that explains what he tells, so that the two never
+ * judge the same pool differently, and what the user answered him counts. Null: he isn't hired, or hasn't looked yet
+ */
+function diskLookKnown(?string $data = null, ?bool $hired = null): ?array
+{
+    if (!($hired ?? deskHired('watchman'))) {
+        return null;
+    }
+    $mem = diskLookMem((readJson(($data ?? DATA_DIR) . '/watchman/state.json') ?? [])['disks'] ?? null);
+    return isset($mem['new']) ? null : $mem;
+}

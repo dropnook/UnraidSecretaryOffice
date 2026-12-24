@@ -1,0 +1,20 @@
+{
+  "keys": [
+    "help.growth",
+    "help.saved",
+    "help.sleep",
+    "help.unknown",
+    "help.verdicts",
+    "loss.title",
+    "patients.title",
+    "tile.loss",
+    "tile.patients"
+  ],
+  "texts": [
+    "help.growth_text",
+    "help.saved_text",
+    "help.sleep_text",
+    "help.unknown_text",
+    "help.verdicts_text"
+  ]
+}

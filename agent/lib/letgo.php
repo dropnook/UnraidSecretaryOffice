@@ -63,6 +63,7 @@ require_once __DIR__ . '/../../src/staff.php';      // the note of a let-go: one
  * owner, here or in LETGO_DATA_KEPT):
  *   advisor    advisor/ (network.json, installs.json)
  *   cleanup    cleanup/, cleanup-where*.json, cleanup-map/, cleanup-space*.json(l); whereabouts*.json (her files up to 1.30)
+ *   hippocrash hippocrash-memory.json, hippocrash-map.json
  *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache/ and its copies, emby.json*,
  *              emby-update.json)
  *   logs       logs-*.json (her rules, filters, tour, schedule; logs-wakes.json up to 1.95)
@@ -78,6 +79,7 @@ require_once __DIR__ . '/../../src/staff.php';      // the note of a let-go: one
 const LETGO_DATA = [
     'advisor'   => ['advisor'],
     'cleanup'   => ['cleanup', 'whereabouts.json', 'whereabouts-sizes.json'],
+    'hippocrash' => ['hippocrash'],
     'jack'      => ['mediacache', 'gather', 'embycache', 'emby.json', 'emby-update.json'],
     'logs'      => ['logs-'],
     'moverelli' => ['moverelli'],

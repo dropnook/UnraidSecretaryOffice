@@ -1,0 +1,60 @@
+/* Dr. Hippocrash */
+#sso{   /* nested in the office's element, like office.css */
+/* the cards: the open one's panel takes a line of its own under it, the cards after it fill the line before */
+.hc-pts{display:grid; gap:10px; grid-template-columns:repeat(auto-fill, minmax(min(100%, 184px), 1fr)); grid-auto-flow:row dense; align-items:stretch}
+.hc-pt{display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; padding:11px 13px; text-align:left; font:inherit; font-size:13px; line-height:1.4; color:var(--ink);
+  background:var(--surface); border:1px solid var(--line); border-radius:10px; cursor:pointer; box-shadow:var(--shadow)}
+.hc-pt:hover{border-color:var(--line2)}
+.hc-pt:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.hc-pt.hc-on{border-color:var(--accent); background:var(--accent-soft)}
+.hc-pt[data-verdict="bad"]{border-color:var(--danger)}
+.hc-pt[data-verdict="look"]{border-color:var(--warn)}
+.hc-pt b{font-size:14.5px; overflow-wrap:anywhere}
+.hc-pt small{font-size:12.5px; color:var(--ink2); overflow-wrap:anywhere}
+.hc-pt .chip{margin-top:auto}
+.hc-members{display:flex; flex-direction:column; gap:1px; padding-left:8px; margin:2px 0 4px; border-left:2px solid var(--line)}
+.hc-panel{grid-column:1 / -1; min-width:0; display:flex; flex-direction:column; gap:10px; padding:14px 16px; background:var(--surface); border:1px solid var(--accent); border-radius:10px}
+.hc-panel > h3{margin:4px 0 0; font-size:15px}
+.hc-above{margin:0; font-weight:600}
+/* a board: what to leave alone, what is at stake, the next step */
+.hc-board{min-width:0; padding:14px 16px; border:2px solid var(--line2); border-radius:10px; background:var(--surface); color:var(--ink); font-size:14px; line-height:1.5}
+.hc-board.hc-red{border-color:var(--danger); background:var(--danger-soft)}
+.hc-board.hc-amber{border-color:var(--warn); background:var(--warn-soft)}
+.hc-board-title{margin:0 0 4px; font-size:18px; line-height:1.3; overflow-wrap:anywhere}
+h3.hc-board-title{font-size:15px}
+.hc-board p{margin:0; overflow-wrap:anywhere}
+.hc-board h4{margin:12px 0 3px; font-size:13.5px}
+.hc-red h4{color:var(--danger-ink)}
+.hc-amber h4{color:var(--warn-ink)}
+.hc-board ul{margin:0; padding-left:20px}
+.hc-board li{margin:3px 0; overflow-wrap:anywhere}
+.hc-act{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
+.hc-details{margin-top:10px; font-size:13px}
+.hc-details summary, .hc-rest > summary{cursor:pointer; width:max-content; max-width:100%; color:var(--accent-ink)}
+.hc-details dd{overflow-wrap:anywhere}
+/* in the bubble's place: the boards fill it, the bubble's own frame steps back */
+.hc-urgent .bubble{align-self:stretch; background:none; border-color:transparent; box-shadow:none; padding:0}
+.hc-urgent .bubble::after{display:none}
+.hc-boards{display:flex; flex-direction:column; gap:10px; min-width:0}
+.hc-more{margin:4px 0 0; font-weight:600}
+.hc-rest > summary{font-weight:600; font-size:14px}
+.hc-rest > .hc-board{margin-top:8px}
+/* what would be lost: a line each */
+.hc-loss{display:flex; flex-direction:column; min-width:0; font-size:13.5px; line-height:1.5}
+.hc-line{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 2.4fr); gap:4px 14px; padding:7px 0; border-top:1px solid var(--line)}
+.hc-line:first-child{border-top:0}
+.hc-line > div{min-width:0; overflow-wrap:anywhere}
+.hc-key{color:var(--ink2)}
+.hc-loss > .btn{align-self:flex-start; margin-top:6px}
+.hc-links{margin:10px 0 0; font-size:13px; color:var(--ink2)}
+.hc-yes{color:var(--good)}
+.hc-no{color:var(--danger-ink)}
+.row.hc-row{grid-template-columns:minmax(0, 1fr)}
+.hc-name{padding:0; border:0; background:none; font:inherit; font-weight:600; color:inherit; text-align:left; cursor:pointer}
+.hc-name:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.hc-say{font-size:13.5px; overflow-wrap:anywhere}
+@media (max-width:640px){
+  .hc-pts{grid-template-columns:repeat(auto-fill, minmax(min(100%, 148px), 1fr))}
+  .hc-line{grid-template-columns:minmax(0, 1fr)}
+}
+}
