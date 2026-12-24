@@ -30,7 +30,7 @@
 #                 takes reports (tools/inbox-health.sh: the Worker's /api/health open, no problems - else red; no answer:
 #                 a note, no stop)
 #    2 clone      on main, nothing uncommitted, main == origin/main; the tag v<x.y.z> not taken yet
-#    3 notes      <notes_dir>/release-<x.y.z>-notes.md exists and isn't empty
+#    3 notes      <notes_dir>/release-<x.y.z>-notes.md exists and isn't empty, and has 80 words at most
 #    4 bump       OFFICE_VERSION (src/bootstrap.php) == AGENT_VERSION (agent/agent.php), both older than x.y.z;
 #                 both set to x.y.z
 #    5 build      bash plugin/build.sh <x.y.z> passes on the Mac (what the Action runs: versions, the .plg's max)
@@ -332,6 +332,8 @@ fi
 step 3 notes
 if [[ ! -s "$notes" ]]; then
     red "release notes missing or empty: $notes"
+elif (( $(wc -w < "$notes") > 80 )); then           # they had grown from 65 to 421 words in five releases, with the rule written down (the owner, 2026-12-24)
+    red "release notes too long: $(wc -w < "$notes" | tr -d ' ') words, 80 at most - $notes"
 else
     ok "$notes ($(wc -l < "$notes" | tr -d ' ') lines; first: $(grep -m1 . "$notes" | cut -c1-80))"
 fi

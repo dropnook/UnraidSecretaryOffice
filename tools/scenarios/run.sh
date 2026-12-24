@@ -282,8 +282,17 @@ mac_check() {
                 fetch_c "$b" "$work/$i/states"
                 got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" --clean ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
                 code=$?
+                again=''
+                # 2026-12-24: node itself died on a Mac under load, no word about the page: once more like page_text, the
+                # first try's output kept beside the report. A page that says something wrong is red at once, as before
+                if ((code != 0)) && ! grep -qE 'FAIL|did not draw|error|no tag' <<<"$got"; then
+                    printf '%s\n' "$got" > "$local_dir/$n.page-crash-$i.txt"
+                    again=" (the second try: node ended with $code before it said anything, $n.page-crash-$i.txt)"
+                    got=$(node "$here/page.mjs" --states "$work/$i/states" "$a" --lang "$c" --clean ${popts[@]+"${popts[@]}"} 2>&1 >/dev/null)
+                    code=$?
+                fi
                 ((code == 0)) && ok=1
-                if ((ok)); then detail="page $a ($c) clean"
+                if ((ok)); then detail="page $a ($c) clean$again"
                 else
                     why=$(grep -E 'FAIL|did not draw|error|no tag' <<<"$got" | head -4 | sed 's/^page [^ ]* //' | tr '\n' ';')
                     # 2026-12-06: twice red with an empty reason under load (page.mjs ended otherwise): its last lines and exit code
