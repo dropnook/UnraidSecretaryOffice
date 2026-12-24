@@ -36,6 +36,7 @@ h3.hc-board-title{font-size:15px}
 /* in the bubble's place: the boards fill it, the bubble's own frame steps back */
 .hc-urgent .bubble{align-self:stretch; background:none; border-color:transparent; box-shadow:none; padding:0}
 .hc-urgent .bubble::after{display:none}
+@media (max-width:640px){.hc-urgent{padding-top:26px}}      /* a board fills a phone's window: a strip for the wait's wave, which never lies on its words (core.js busySpots()) */
 .hc-boards{display:flex; flex-direction:column; gap:10px; min-width:0}
 .hc-more{margin:4px 0 0; font-weight:600}
 .hc-rest > summary{font-weight:600; font-size:14px}

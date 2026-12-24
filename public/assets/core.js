@@ -264,7 +264,7 @@ function loggedOut(r) {
 // middle - on Ms. Snapshotini's «Tour, reading them too» it looked like a broken button). The control that started it
 // says it alone when it waves itself (.running .spin); else a slim wave at the first free place of: the open dialog's
 // foot (a dialog open: that place only), the top bar beside the messenger or after the desks' tabs, beside the desk
-// head's actions - free = in the window, inside the office, no control, row or words under it -; none free: a small
+// head's actions, in the strip a head leaves above itself - free = in the window, inside the office, no control, row or words under it -; none free: a small
 // pill of its own at the window's bottom right corner, above Unraid's footer, the selection bar and the toasts. Never
 // Unraid's centred logo. Reads that poll or run beside the page (a log being followed, an estimate) stay quiet.
 const QUIET = /\.(read|output|log|estimate|detail|measure|where_refresh|where_measure|space_refresh|staff_order|supporter_code|supporter_claim|lang)$/;
@@ -321,6 +321,12 @@ function busySpots() {
   const acts = [...ROOT.querySelectorAll('#sso-desk .deskhead-actions > *')].filter(busySeen);
   beside(acts[acts.length - 1], 'right');
   beside(acts[0], 'left');
+  // a head that leaves a strip above itself (Dr. Hippocrash's boards fill a phone's window: nothing else is free there)
+  const head = ROOT.querySelector('#sso-desk .deskhead');
+  if (head && head.firstElementChild && busySeen(head)) {
+    const r = head.getBoundingClientRect(), strip = head.firstElementChild.getBoundingClientRect().top - r.top;
+    if (strip >= BUSY_H + 8) out.push({ x: r.right - BUSY_GAP - BUSY_W, y: r.top + (strip - BUSY_H) / 2 });
+  }
   return out;
 }
 /** Nothing of the page under it (a margin around), in the window and the office's own (not Unraid's bar or footer) */
