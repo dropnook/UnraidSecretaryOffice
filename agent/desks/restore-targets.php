@@ -71,7 +71,8 @@ function rstRead(): array
             $out['found'][] = ['fs_uuid' => $f['fs_uuid'], 'label' => $text($f['label'] ?? null), 'model' => $text($f['model'] ?? null), 'size' => (int) ($f['size'] ?? 0),
                 'id' => $hex($f['id'] ?? null, TARGET_ID_RE) ?: null, 'mode' => in_array($f['mode'] ?? null, ['kopia', 'files'], true) ? $f['mode'] : null,
                 'server_name' => $text($f['server_name'] ?? null), 'created' => $text($f['created'] ?? null), 'target_name' => $text($f['target_name'] ?? null),
-                'whose' => in_array($f['whose'] ?? null, ['mine', 'other_server', 'none', 'unknown'], true) ? $f['whose'] : 'none'];
+                'whose' => in_array($f['whose'] ?? null, ['mine', 'other_server', 'none', 'unknown'], true) ? $f['whose'] : 'none',
+                'keep' => is_array($f['keep'] ?? null) && array_is_list($f['keep']) && count($f['keep']) === 4 && !array_filter($f['keep'], fn ($n) => !is_int($n) || $n < 0 || $n > 999) ? $f['keep'] : null];
         }
     }
     // the backup places fetched from a target (review piece 3, S3): noted here, never derived from the journal list
@@ -205,6 +206,13 @@ function rstReading(string $key): bool
     return (is_array($held) && $held['key'] === $key) || (rsRunningJob() !== null && rstJobUses($key));
 }
 
+/** 2.0.4: this server's own disk of plain files, a target no more - the retention that comes back with it, [days, weeks, months, copies of each VM]; null: asked first */
+function rstKeepWas(?array $m, array $d, array $ctx): ?array
+{
+    $was = $m !== null && $m['mode'] === 'files' ? backupTargetKeepWas($m, (string) $d['whose'], $d['fs_uuid'], $ctx) : null;
+    return $was === null ? null : array_map('intval', [...explode(' ', $was['keep']), $was['keep_vms']]);
+}
+
 /**
  * «Look for backup disks» (a click): the USB disks that carry the office's mark, each with whose it is — kept in his
  * note for the page. A disk is mounted read-only without a log replay for the look; nothing on it changes.
@@ -232,7 +240,8 @@ function rstLook(): array
             $whose === '' || targetMarkerWordWrite($id, $whose, $whose === 'other_server' ? $m['server_name'] : '', $ctx);
         }
         $found[] = ['fs_uuid' => $d['fs_uuid'], 'label' => $d['label'], 'model' => $d['model'], 'size' => $d['size'], 'id' => $m['id'] ?? null, 'mode' => $m['mode'] ?? null,
-                    'server_name' => $m['server_name'] ?? '', 'created' => $m['created'] ?? '', 'target_name' => $m['target_name'] ?? '', 'whose' => $d['whose']];
+                    'server_name' => $m['server_name'] ?? '', 'created' => $m['created'] ?? '', 'target_name' => $m['target_name'] ?? '', 'whose' => $d['whose'],
+                    'keep' => rstKeepWas($m, $d, $ctx)];
     }
     rstChange(function (array &$s) use ($found): void {
         $s['found'] = $found;

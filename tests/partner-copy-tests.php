@@ -513,7 +513,7 @@ function testPartnerUnitPage(): void
         same('partner copy page: step 3, word for word', ['These 3 shares are not at Vault. After everything from there is back, they are still empty here:', '- media: no copy outside OldBox', '- photos: no copy outside OldBox', '- vms2: no copy outside OldBox',
             'Of these shares only the following apps and VMs are at Vault, nothing else in them is:', '- domains: Half, One', '- stuff: Two', 'Of these shares I don\'t know what is in the partner\'s copy of these apps and VMs:', '- odd: Which',
             'These folders were ZFS datasets of their own and aren\'t at Vault:', '- appdata/bare', '- appdata/jellyfin/cache', '- docs/Fotos', 'Even with everything back from Vault, these apps and VMs miss data:', '- Jellyfin: appdata/jellyfin/cache, media', '- Two: photos', '- Bare: appdata/bare, media', '- Half: vms2'],
-            $block('ticket', 'These 3 shares are not at Vault. After everything from there is back, they are still empty here:', 'As the old server had it set at its last backup; what really arrived there isn\'t known here.'));
+            $block('ticket', 'These 3 shares are not at Vault. After everything from there is back, they are still empty here:', 'As the old server had it set at its last backup; what really arrived there isn\'t known here. There may still be older copies on a USB disk or offsite.'));
         $s7 = implode("\n", array_slice($r['states']['ticket']['move'], (int) array_search('7. What does not come back', $r['states']['ticket']['move'], true)));
         check('partner copy page: … step 7 never says that media has a copy outside through Jellyfin', !str_contains($s7, 'media: Jellyfin') && str_contains($s7, '- media') && str_contains($s7, '- odd: Which') && str_contains($s7, '- docs/Fotos'), $s7);
         same('partner copy page: Kopia is asked folder by folder - what has a source of its own there is kept, media is not', [['media'], ['domains' => ['Half', 'One'], 'photos' => ['Two'], 'stuff' => ['Two'], 'vms2' => ['Half']], ['odd' => ['Which']], ['appdata/jellyfin/cache', 'docs/Fotos'], []], $facts('offsite'));
@@ -996,7 +996,7 @@ function testPartnerFetchMark(): void
     $z['send_fail'] = true;
     $z['send_sleep'] = 3;
     file_put_contents("$B[bin]/zfs.json", json_encode($z));
-    $mark = "$B[run]/partner/$id.fetch-share-appdata.old-20261005-0331";
+    $mark = "$B[data]/partner/$id.fetch-share-appdata.old-20261005-0331";
     $t = time();
     $r = partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
     clearstatcache();
@@ -1004,9 +1004,11 @@ function testPartnerFetchMark(): void
     $z['send_fail'] = false;
     $z['send_sleep'] = 0;
     file_put_contents("$B[bin]/zfs.json", json_encode($z));
+    $ram = "$B[run]/partner/" . basename($mark);
+    touch($ram);                                    // begun with the door before 2.0.4, updated in the middle
     partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
     clearstatcache();
-    same('partner fetch mark: … fetched whole - gone', false, is_file($mark));
+    same('partner fetch mark: … fetched whole - gone, the one in RAM of the door before 2.0.4 too', [false, false], [is_file($mark), is_file($ram)]);
     hardeningRm($tmp);
 }
 

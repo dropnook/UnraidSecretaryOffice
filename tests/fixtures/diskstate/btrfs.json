@@ -1,0 +1,431 @@
+{
+ "live-dead": {
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/metadata/raid1/total_bytes": "33554432\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/data/raid1/used_bytes": "41943040\n",
+  "allocation/metadata/raid1/used_bytes": "196608\n",
+  "allocation/system/raid1/used_bytes": "16384\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 23,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "missing-written": {
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/data/single/total_bytes": "99614720\n",
+  "allocation/metadata/raid1/total_bytes": "33554432\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/data/raid1/used_bytes": "60817408\n",
+  "allocation/data/single/used_bytes": "85983232\n",
+  "allocation/metadata/raid1/used_bytes": "327680\n",
+  "allocation/system/raid1/used_bytes": "16384\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "devid:2",
+    "devid": 2,
+    "write_io_errs": 11,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "missing": {
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/metadata/raid1/total_bytes": "33554432\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/data/raid1/used_bytes": "41943040\n",
+  "allocation/metadata/raid1/used_bytes": "196608\n",
+  "allocation/system/raid1/used_bytes": "16384\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "devid:2",
+    "devid": 2,
+    "write_io_errs": 11,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "ok": {
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/metadata/raid1/total_bytes": "33554432\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/data/raid1/used_bytes": "20971520\n",
+  "allocation/metadata/raid1/used_bytes": "180224\n",
+  "allocation/system/raid1/used_bytes": "16384\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "away": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/data/single/total_bytes": "50331648\n",
+  "allocation/metadata/raid1/total_bytes": "41943040\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "devid:2",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "back": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "67108864\n",
+  "allocation/data/single/total_bytes": "50331648\n",
+  "allocation/metadata/raid1/total_bytes": "41943040\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "three-live-failed": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "1363935232\n",
+  "allocation/metadata/raid1/total_bytes": "20971520\n",
+  "allocation/system/raid1/total_bytes": "33554432\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-d",
+    "devid": 3,
+    "write_io_errs": 14,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "three-live-back": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "1363935232\n",
+  "allocation/metadata/raid1/total_bytes": "20971520\n",
+  "allocation/system/raid1/total_bytes": "33554432\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-d",
+    "devid": 3,
+    "write_io_errs": 2,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "three-live-back-scrubbed": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "1363935232\n",
+  "allocation/metadata/raid1/total_bytes": "289406976\n",
+  "allocation/system/raid1/total_bytes": "67108864\n",
+  "devices/dm-0": "",
+  "devices/dm-1": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-b",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-d",
+    "devid": 3,
+    "write_io_errs": 2,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 5120,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "replacing": {
+  "exclusive_operation": "device replace\n",
+  "allocation/data/raid1/total_bytes": "3046703104\n",
+  "allocation/metadata/raid1/total_bytes": "268435456\n",
+  "allocation/metadata/single/total_bytes": "268435456\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/system/single/total_bytes": "33554432\n",
+  "devices/dm-0": "",
+  "devices/dm-2": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-c",
+    "devid": 0,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "devid:2",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "op-balance": {
+  "exclusive_operation": "balance\n",
+  "allocation/data/raid1/total_bytes": "1087111168\n",
+  "allocation/data/single/total_bytes": "530841600\n",
+  "allocation/metadata/raid1/total_bytes": "268435456\n",
+  "allocation/metadata/single/total_bytes": "218103808\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "allocation/system/single/total_bytes": "33554432\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/mapper/uso204-a",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "devid:2",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "unraid-went-on-with-one": {
+  "exclusive_operation": "none\n",
+  "allocation/data/single/total_bytes": "436207616\n",
+  "allocation/metadata/dup/total_bytes": "436207616\n",
+  "allocation/system/dup/total_bytes": "33554432\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/sde1",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "unraid-old-half-mounted": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "650903552\n",
+  "allocation/metadata/raid1/total_bytes": "268435456\n",
+  "allocation/system/raid1/total_bytes": "8388608\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "devid:1",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "/dev/sdf1",
+    "devid": 2,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   }
+  ]
+ },
+ "unraid-replace-gave-up": {
+  "exclusive_operation": "none\n",
+  "allocation/data/raid1/total_bytes": "1854668800\n",
+  "allocation/metadata/raid1/total_bytes": "224591872\n",
+  "allocation/system/raid1/total_bytes": "67108864\n",
+  "devices/dm-0": "",
+  "stats": [
+   {
+    "device": "/dev/sde1",
+    "devid": 1,
+    "write_io_errs": 0,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 0,
+    "generation_errs": 0
+   },
+   {
+    "device": "<missing disk>",
+    "devid": 2,
+    "write_io_errs": 58,
+    "read_io_errs": 0,
+    "flush_io_errs": 0,
+    "corruption_errs": 76800,
+    "generation_errs": 0
+   }
+  ]
+ }
+}

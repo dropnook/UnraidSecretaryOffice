@@ -828,7 +828,19 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   storage; why when second best), after a confirmation that shows exactly what Unraid makes (export: Unraid's default,
   no), by Unraid's own «Add Share» (`backupPlaceMake()` → lib/firsthome.php `homeMake()`); refused when the share is there
   or Unraid knew it, the pool unknown or asleep (never woken). Place facts warn, never block. Apply sends only what was chosen and lists exactly what
-  changes; a plan older than settings.ini is refused; a failed plan shows its errors. **Warns about Kopia autostart, never
+  changes; a plan older than settings.ini is refused; **decisions that lack something set up and still there are refused by
+  name** (`setup_incomplete`, `backupSetupMissing()`: setup.sh writes [app], [dump], [nextcloud] and the VMs' own sources from
+  the decisions alone; `dropped` names what goes on purpose, only lines its dialog shows, `setupShown()`; without that field it is a
+  page from before 2.0.4: `stale_page`, a word it has). A stack set up for
+  offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
+  left open** («Leave out» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
+  2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
+  share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`) — in one that went out
+  before without a record of its folders it goes on (`wentOut()`, `share_went_out`); its drift is a note, and after 30 days
+  one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
+  (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
+  their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
+  agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
   starts Kopia.** **«Is everything protected?» goes by results, never settings alone**: a row
   is offsite only with a good Kopia copy and the repository not held (`kopia_held`; storage taking nothing or unreachable:
   said beside it), local only where a run took a snapshot (drift `share_snapshot_no_fs` / the plan's method live: not
@@ -1261,7 +1273,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   done by himself, `by` usb_wake, its own key: `watchmanSignWakes()`; from the `WATCH_SIGN_WAKE_DAY`-th wake of a day
   told as hw_io; only a USB disk's error waits a round for its «online»; the same one error at most `WATCH_SIGN_RESET` s
   after the kernel reset, lost or found the disk's own USB port or a hub above it — `watchmanSignUsbPorts()` from
-  /sys/block — is `by` usb_reset, same key and count; in the watch book both fold as `hw_io_quiet`, never with real errors), watchman-boot.php (F
+  /sys/block — is `by` usb_reset, same key and count; in the watch book both fold as `hw_io_quiet`, never with real errors), watchman-disks.php
+  (2.0.4, next paragraph), watchman-boot.php (F
   flash_boot, ld_preload) and watchnet.php (G net_gateway, net_dns), watchman-vuln.php (A vuln_known, tips unraid_newer (2026-11-28: Unraid's own update check, /tmp/unraidcheck/result.json — releases.unraid.net is never fetched, its site terms forbid automated access),
   software_eol; off until switched on; «maybe» is never an entry since 2026-11-23 — the page's list `vuln.unsure`, a CVE
   record's ADP ranges read when its CNA named none; then NVD's CPE ranges (CVE API 2.0, no key, only the unsure CVEs, 40 a
@@ -1296,8 +1309,44 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `{thing}` names what an entry is about across days and boots (`watchmanRuleThings()`: a sensor, disk, program, port,
   module, device, the CPU, a CVE, a product), `{thing, max_c}` a sensor up to so many °C; asked more clearly: flash_boot,
   ld_preload, net_gateway, vuln_known, hw_mce, hw_ecc, a whole product.
+  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
+  2.4.4 really showed: tests/fixtures/diskstate/). **No disk is ever read for it.** `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never
+  reads it. Its texts are the same for a new empty disk and a broken one, so what counts is what ran there before (`state.json` `disks`: `mounted`
+  by disk id, `places` by name — a rebuilt disk is new and holds the old one's data; at his very first look also the pool's `uuid` and the backup
+  engine's disks-seen.json). Situations: lost, lost_place, emulated (told at once), retyped — another type chosen, encrypted or not: a line, told after
+  `DISKSTATE_WAIT` —, unsure — nobody saw it, nothing ran there: a line after ten minutes, told after a day (`DISKSTATE_UNSURE`) —, locked (a line).
+  A pool whose disk is gone stays his while its section is in disks.ini. `hw_member`: a pool's device that doesn't work, whatever the pool calls
+  itself: **with OpenZFS 2.4 a device that fails while in use is FAULTED under a mirror and a pool that both stay ONLINE** (only one missing
+  at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
+  copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
+  letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs: its chunks and what it is doing from /sys/fs/btrfs (RAM), its
+  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). **Only agent/lib/btrfssys.php reads in /sys/fs/btrfs, and only what is on
+  its lists — never below `<uuid>/devinfo/`**: after a missing device was removed, Linux up to 6.18 at least leaves its folder there without what it stands for, and one read
+  is a kernel oops that kills the reader and may keep the array from stopping (2026-12-24; `testNothingReadsDevinfo` is red for any other place in the code that names the folder;
+  `btrfs filesystem usage` (space.php) reads there by itself, only for devices the kernel still knows; not `btrfs filesystem show <uuid>` either: it reads
+  every disk when it doesn't find the UUID). `missing`; back but
+  behind (`returned`: the kernel shows nothing of it, only who saw it missing knows) until a scrub begun after that found nothing at all — a read-only one
+  writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
+  while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
+  raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
+  device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told
+  (`shrunk`, `watchmanDisksPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
+  by the serial (a ZFS half left alone takes its mirror's guid). **He never says which disk is the old one, and never sends anybody to erase one** (the review of 2.0.4): the
+  one that is missing may just as well hold the newer files (a half fails, the other goes on for days, and at the next start it is that one that is missing). `split` — «may show an old
+  state», the only thing said of the pool then — when its generation (ZFS: the status' `txg`, the last change of its make-up) is more than `DISKSTATE_SLACK` below the highest seen, when it runs only on
+  disks that had missed something without one that hadn't, or when a member is missing though its disk is connected; until such a disk is back or the user answers. A btrfs that can't be mounted
+  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `watchmanDisksOld()`; whoever is a member again is off the
+  list), keep all, ask. `idle`: a disk in a pool's place, green in Unraid, and not in the file system (a replace btrfs gave up, a device it wouldn't add). Reserve = built for minus failed, over data, special and dedup, btrfs over
+  every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
+  `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
+  and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
+  exception. **The stop boards** (`disk.stop.*` in public/lang: the office's own words, any desk may show them; which sentences: `diskstateBoard()`,
+  the page gets them as `stop`): **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
+  disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
-  drill or restore left: only what his journals name). **Her tour on schedule** (1.78, off by default): job `cleanup`
+  drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
+  (`tolerates` now, `plan` as built, `out` what failed, null = not known, `unread` = asleep or no answer) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
+  counts the disks), both on agent/lib/diskstate.php. **Her tour on schedule** (1.78, off by default): job `cleanup`
   (`job.sh cleanup` → `job cleanup-tour-due`, a mark in RAM); her tick (`clScheduledTick()`) tours as «Tour» does —
   `whereTour(false)`, then `clScan(false, true, true)`, never with wake: what sleeps is left out and named
   (`clTourAsleep()`); the last one in `cleanup/schedule.json`; her tile «Schedule» at the end of her rooms
@@ -1440,6 +1489,22 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   list. No record of that run: what other runs knew, as «perhaps», or that it isn't known. `rsKnownDatasets()` joins it with the last run's list for every empty folder on its way back (after a loss the last run knows
   nothing of what was lost). A restore with such a gap ends `warnings` (`RS_GAP_NOTES`).
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
+  **What never came back** (2.0.4; agent/desks/restore-old.php): steps 3 and 7 are made of the old server's settings, and with the first run here those
+  are this server's own. `rsoKeep()` keeps what the page makes the list of (`data/restore/old-server.json`, root only) at each of his looks
+  while nothing was ever set up here (`place.from` settings | packages, as `neverSet()`: with only the settings lost, the place holds this server's own); set
+  up, his state carries it (`old_server`, a list per backup of an old server) and `oldLeft()` makes the same list with the same functions on that
+  state (`withOld()` - never a second logic), above the steps, a tick per line (`restore.old_done`). A ticket that ended before the set-up keeps what it
+  had answered, a USB disk of plain files taken over since what its list said (`rsoDisksKept()`). A list belongs to one backup of one server (`host` and `run_time`: a
+  server replaced twice mostly keeps its name); one in use (`used`) is never replaced by another's, that one comes beside it. **One rule for «is it here
+  again»** (`rsoHere()`), for every kind of line: a share, dataset or folder - something lies in it (what a Mac, Windows or Samba leaves at its top is nothing: `RSO_LITTER_RE`); a VM - defined; an app - its container or template and something in
+  each of its folders (one empty or not there while another has data = `part`, `hollow`/`absent` name it: Docker makes a missing folder at a container's start, and one
+  that always was empty looks the same - said, no alarm); a share or dataset that is here and empty = `empty`: on the list, no alarm - the office installed anew on the same server
+  has them too -, but `missing` when its last moment at a partner held 1 MB or more (`rsoHeld()`; no size known: `empty`); a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
+  what is here beside it; what had a copy only while it isn't here. Once it was (`back`) it is folded under the list by name (`seen`: nobody knows whether it is the
+  old state), until that is ticked too. An app says «was at X» only when all its folders are there, else which (`paths`). A list whose server has this one's name never says
+  «the old server». The overview speaks up only for what is surely missing. A ticket its partner never answered proves nothing (`moveFacts()` `unasked`, `had`: `ask`). A file that can't be read is said and put
+  aside, never written over. `rsoNoApp()`: `no_app` beside a finished fetch of appdata: folders of no app in the last package, without the office's own.
+  Printing looks anew first, and prints nothing when no new look came about. Tests: tests/restore-old-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only
@@ -2229,7 +2294,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsTargetPlaces()` makes it his backup place where this server has none; the flash's archive in it counts (`flashMode()`)
   and can be downloaded (`apiFlashFile()`, only below `<office's share>/restore/<id>-place-<time>`).
   **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
-  the folder goes on and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
+  the folder goes on (2.0.4: with the retention this server had for it, `backupTargetKeepWas()`: removed.json, states.json — only
+  on a disk whose marker names this server and that no other wrote to since, `backupTargetUntouched()`: the marker's token is in
+  session.json; else no run deletes a state there until it is said, `keep-ask.json`, `backupTargetKeepAsked()`, also for a target
+  of this server's another one had taken over) and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
   that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`; the last 16), `beside`: a folder of its own (a
   folder of that name that holds something is somebody's: `<name>-<4 hex>`; that one too: `restore_files_beside_taken`), the
   old one never this server's and from then on reached by hand only. targets.ini first (its bytes kept for the way
@@ -2452,8 +2520,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
     names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
     (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
-  * **Three lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); below twice that the disk is **full**: nothing new is begun (`files_full`); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
-    `target_files_low {id, name, free, size, full, gone, frozen}`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
+  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone); what doesn't fit is named in one warning for the disk (`files_tight_say`: `target_files_tight`), never an error for each unit (`target_files_no_room` stays for a unit too big for a disk that isn't tight); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
+    `target_files_low`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
     rsync's «No space left» can be lost on a full disk (3.5.2 then only says «Broken pipe»): an rsync that broke off with less than `UB_FILES_ROOM` or 16 MB free did not fit. No room for the copy's record: the same; «no space» from a `sync` is a lost write (`target_files_sync`).
   * **«That's intended…»:** `backup.sh --part-accept=<key>` (`--part-undo=<key>` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`, `no_settings`, `not_missing`, `write`).
     `empty:<share or share/folder>`: emptied or deleted on purpose. Only for what the last run that reached it held as `empty` or `gone` (the path is `last.value` in `states.json`) and that still has nothing in it. `gone`: nowhere any more, and nobody said so — the share when nothing of it is left on any pool or disk (one yes for its own copy and for all that lay in it), else the app's or VM's folder. An app goes on without it, a share that is nowhere gets no state (`left_out`); out of the setup, nobody asks. Of `empty` the empty state is then made; of a share it carries `confirmed` with its own `seq`, so the older states age as ever. Over once
@@ -2526,9 +2594,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
     `disk_missing`, `empty`, `gone`, `no_parts`, `part_missing`, `source_changed`, `rule`, `odd`, `other_name`, `stage`, `writer` (`part_missing` from `parts.sh` stands only in `states.json`: the run has said it); `target_files_incomplete {…the same}` — why `stopped`, `changed`,
     `sync`, `stuck`, `unreadable`, `unreadable_many`, `hidden_many`, `hidden`, `not_in_snapshot`, `not_deleted`, `vanished`, `room`, `rsync`, `disk`, `compare`, `clone`, `drop`, `folder`, `record`, `mark`, `links`, `putback`, `name`, `commit`
     (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
-    `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
-    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
-    `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
+    `target_files_no_room {id, name, unit, need, free, room, gone, frozen, ask}` (bytes; `gone`, `frozen`: units that could go; `ask=yes`, 2.99.12: taken over and its retention not said yet, so nothing is deleted there — the first way out); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
+    bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go), `ask`,
+    `target_files_tight {id, name, free, missed, room, gone, frozen, ask}` (nearly full: what no longer fitted in this run, 2.99.12),
+    `target_files_low {id, name, free, size, full, gone, frozen, ask}` (said once; `full`: below that nothing new is begun).
   * **A disk refused by its marker after the mount** (both modes, `target_storage_open`, 2.99.6): `target_other_server {id, name}`
     (a warning: a new USB stick here, or another server took it over), errors `target_wrong_disk {id, name}` (another target's
     marker, another mode or folder, or this server's folder is no folder there), `target_no_marker {id, name}`, `target_disk_silent

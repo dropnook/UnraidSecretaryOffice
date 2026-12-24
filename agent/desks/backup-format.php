@@ -939,6 +939,7 @@ function backupTargetRemove(array $r): array
         if (($t['kind'] ?? '') === 'usb' && targetMountSource(targetMountPoint($id, $ctx), $ctx) !== null && !targetUnmount($id, $ctx)) {
             throw new Problem('target_remove_busy', ['name' => (string) $t['name']]);
         }
+        backupTargetKeepNote($id, $t, $ctx);                 // its retention goes with the section: kept for «Take it up again»
         if (!backupTargetDrop($id, $file) || isset(backupReadTargets($file)[$id])) {
             throw new Problem('target_format_write', ['path' => 'targets.ini']);
         }

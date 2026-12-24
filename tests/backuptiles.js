@@ -628,7 +628,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('truth P1: «Start a backup» with a USB disk - never «nothing goes offsite» over a disk about to be written', [
     hint({}, [U()]), hint({}, [U({ present: false })]), hint({}, [U({ ok: false })]), hint({}, []), hint({}, [U()], 'nokopia', true).endsWith('mode_hint.and_targets {"names":"WD"} mode_hint.stops'),
     hint({}, [U({ mode: 'kopia' })], 'nokopia', true).includes('and_targets'), hint({ kopia_held: { repo: 'r1', time: NOW } }, [U({ mode: 'kopia' })], 'backup', true), hint({ containers: { up: false } }, [U()]).endsWith('{"names":"WD"}'), hint({}, [U()], 'backup', true)],
-    ['mode_hint.backup_targets {"names":"WD"} mode_hint.stops', 'mode_hint.targets_away {"names":"WD"} mode_hint.stops', 'mode_hint.backup_local mode_hint.stops', 'mode_hint.backup_local mode_hint.stops', true, false, 'mode_hint.backup_held mode_hint.and_targets {"names":"WD"} mode_hint.stops', true, 'mode_hint.backup mode_hint.stops']);
+    ['mode_hint.backup_targets {"names":"WD"} mode_hint.stops', 'mode_hint.targets_away {"names":"WD"} mode_hint.stops', 'mode_hint.backup_local_partners {"partners":"Vault"} mode_hint.stops', 'mode_hint.backup_local_partners {"partners":"Vault"} mode_hint.stops', true, false, 'mode_hint.backup_held mode_hint.and_targets {"names":"WD"} mode_hint.stops', true, 'mode_hint.backup mode_hint.stops']);
   // 2026-12-16: a server without a container that would be stopped - nothing stands still, nothing is said of it
   const none = { containers: { ...base().containers, running: 6, stopped: 0 } };
   same('run hint: no container is stopped - no word of containers standing still', [hint(none, [U()]), hint(none, [], 'nokopia', true), hint(none, [], 'backup', true)],
@@ -679,7 +679,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('retention: its tile right after the schedule, its own section (no filter)', [ts.map((t) => t.key).slice(0, 3), r.section, r.filters], [['last', 'schedule', 'retention'], 'retention', null]);
   same('retention: the rule for everything as the value, Kopia\'s six keeps under it, the label «2 units differ», the six named in the tip',
     [r.value, r.sub, r.chip, r.tip],
-    ['setup.tile.u_d {"n":7} · setup.tile.u_w {"n":4} · setup.tile.u_m {"n":6}', ['ret.kopia {"keeps":"7 · 0 · 7 · 4 · 12 · 3"}'], 'ret.differ {"n":2}',
+    ['setup.tile.u_new {"n":7} · setup.tile.u_w {"n":4} · setup.tile.u_m {"n":6}', ['ret.kopia {"keeps":"7 · 0 · 7 · 4 · 12 · 3"}'], 'ret.differ {"n":2}',
       'ret.keeps_tip {"list":"setup.p_latest · setup.p_hourly · setup.p_daily · setup.p_weekly · setup.p_monthly · setup.p_annual"}']);
   same('retention: TILES knows it (route #/backup/retention, place tile.retention)', B.TILES.find(([id]) => id === 'retention'), ['retention', 'tile.retention', 'retention']);
   const tl = B.tileList().find((t) => t.id === 'retention');
@@ -694,7 +694,7 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   const c = (i) => B.retentionCells(rt.units[i]);
   same('retention cells: a share\'s own local rule (label «own»), Kopia inherited quiet with where it comes from, the partner with its copies',
     [c(0).local, c(0).kopia.muted, c(0).kopia.tip, c(0).partner],
-    [{ text: 'setup.tile.u_d {"n":14} · setup.tile.u_w {"n":8} · setup.tile.u_m {"n":12}', own: true, muted: false, tip: 'ret.own_tip' }, true, 'ret.from_global',
+    [{ text: 'setup.tile.u_new {"n":14} · setup.tile.u_w {"n":8} · setup.tile.u_m {"n":12}', own: true, muted: false, tip: 'ret.own_tip' }, true, 'ret.from_global',
       [{ text: 'ret.partner_holds {"name":"Vault","n":9}', tip: `ret.partner_tip {"name":"Vault","when":"rel(${NOW - 900})"}` }]]);
   same('retention cells: Kopia\'s own six', [c(1).kopia.text, c(1).kopia.own], ['3 · 0 · 3 · 2 · 1 · 0', true]);
   same('retention cells: a btrfs share — whole days, not offsite «—»', [c(2).local.text, c(2).local.tip, c(2).kopia.text, c(2).kopia.tip],

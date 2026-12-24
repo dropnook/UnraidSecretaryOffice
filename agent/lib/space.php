@@ -717,7 +717,8 @@ function spaceBuild(array $raw): array
             'width'    => ctype_digit((string) ($cfg['diskFsWidth'] ?? '')) ? (int) $cfg['diskFsWidth'] : null,
             'groups'   => ctype_digit((string) ($cfg['diskFsGroups'] ?? '')) ? (int) $cfg['diskFsGroups'] : null,
             'layout'   => $redund[$name]['layout'] ?? null,
-            'tolerates' => $redund[$name]['tolerates'] ?? null,
+            'tolerates' => $redund[$name]['tolerates'] ?? null,      // now, not as built (`plan`)
+            'plan'     => $redund[$name]['plan'] ?? null,
             'size'     => $size,
             'used'     => $used,
             'free'     => $size !== null && $used !== null ? max(0, $size - $used) : null,

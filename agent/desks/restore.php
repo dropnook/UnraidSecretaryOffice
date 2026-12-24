@@ -99,6 +99,7 @@ require_once __DIR__ . '/restore-targets.php';      // 2.0.0: the backup targets
 require_once __DIR__ . '/restore-fill.php';         // a whole share into an empty share, continued after a break; rsync's exit 23 read by name
 require_once __DIR__ . '/restore-gap.php';          // 2.0.1: an empty folder in a state that is only the place of what isn't in it (a dataset of its own)
 require_once __DIR__ . '/restore-again.php';        // 2.0.1: an app's own Docker networks, and the facts to make a container again that has no template
+require_once __DIR__ . '/restore-old.php';          // 2.0.4: what the gone server had that didn't come back, kept beyond this one's own set-up
 require_once __DIR__ . '/restore-nextcloud.php';    // 2.0.1: a Nextcloud brought back in maintenance mode, switched off once its container runs
 require_once __DIR__ . '/restore-files.php';        // 2.0.0, USB piece F4: a USB disk of plain files read - no Kopia, no password; its states as moments
 
@@ -201,6 +202,7 @@ desk('restore', [
         'drill_start' => fn (array $r) => drillStart($r),
         'drill_set'   => fn (array $r) => drillSet($r),
         'partner_look' => fn (array $r) => rspWantLook(),
+        'old_done'     => fn (array $r) => rsoDone($r),         // a line of the old server's list ticked off, or open again
         'stack_create' => fn (array $r) => rspStackLater(textField($r, 'id'), textField($r, 'name')),   // 1.60.1: «Create the stack now»
         'share_folder' => fn (array $r) => rspShareFolder($r) + ['state' => rsScan()],   // a share off Unraid's list after a put back: its empty folder
     ],
@@ -1607,6 +1609,7 @@ function rsPackagesRead(string $base): array
     $server = readJson("$base/server/run.json");
     $last = is_string($server['run'] ?? null) ? $server['run'] : '';
     $out = ['run' => $last ?: null, 'time' => rsRunTime($last), 'apps' => [], 'vms' => [], 'server' => null, 'flash' => null];
+    $raw = [];
     foreach (['apps', 'vms'] as $sub) {
         foreach (@scandir("$base/$sub") ?: [] as $folder) {
             if ($folder[0] === '.' || !is_dir("$base/$sub/$folder")) {
@@ -1619,6 +1622,15 @@ function rsPackagesRead(string $base): array
             $p = $sub === 'apps' ? rsAppPackage($m, $folder, "$base/$sub/$folder") : rsVmPackage($m, $folder, "$base/$sub/$folder");
             $p['stale'] = $last !== '' && $p['run'] !== '' && strcmp($p['run'], $last) < 0;
             $out[$sub][] = $p;
+            $raw += $sub === 'apps' ? [$p['id'] => $m] : [];
+        }
+    }
+    // 2.0.4: an app whose database is another app (Nextcloud and its MariaDB): its row names whose dump brings that back
+    foreach ($out['apps'] as $i => $a) {
+        foreach ($a['dumps'] ? [] : $out['apps'] as $b) {
+            if ($b['id'] !== $a['id'] && array_filter(array_unique(array_column($b['dumps'], 'container')), fn ($c) => $c !== '' && rspNamesDatabase($raw[$a['id']], $c))) {
+                $out['apps'][$i]['db_in'][] = ['id' => $b['id'], 'name' => $b['name']];
+            }
         }
     }
     if ($server) {
@@ -2115,6 +2127,10 @@ function rsScan(): array
         'flash_backup' => rsFlashBackup($engine),  // how the flash is kept (2026-10-25: its tile, a user couldn't find the archive)
     ];
     $state['targets'] = rstState($state['kopia'], $engine, $settings);     // the backup targets, each from its own files (2.0.0)
+    $vmStates = false;                         // asked once per look, and only when somebody wants to know
+    $vmsHere = function () use (&$vmStates): ?array { return $vmStates = $vmStates === false ? rsVmStates() : $vmStates; };
+    $state['old_server'] = rsoState($engine['settings'], $ctx, $vmsHere);   // set up here: what the gone server had that didn't come back (restore-old.php)
+    $state['old_broken'] = rsoUnreadable();
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
         foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite', 'networks'] as $k) {
@@ -2129,7 +2145,7 @@ function rsScan(): array
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
     $containers = $known ?? [];
     $state['docker'] = houseDockerState();
-    $vmStates = rsVmStates();
+    $vmStates = $vmsHere();
     $kopiaShare = fn (string $share) => $engine['kopia'] && backupSetting($settings, "share|$share", 'mode', 'off') === 'kopia';
     $own = fn (string $kind, string $name) => $engine['kopia'] && backupSetting($settings, "$kind|$name", 'kopia', 'no') === 'yes';
     /*
@@ -2259,8 +2275,10 @@ function rsScan(): array
     $state = rspChipsAnew(rspUnitMark($state, $oldSet ?: rsOldSettings($place['base'] ?? null), $ctx, $oldSet ? null : readJson(rsUbData() . '/state/partner-sent.json')));
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     $state['networks'] = rsaNetworks($pk['apps'] ?? []);
-    $state['restores'] = rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx);
-    return rsWrite(rsfMark($state));
+    $state['restores'] = rsoNoApp(rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx), $state['apps'], $state['vms'], $ctx, null, $state['kopia']['restore']['source'] ?? null);
+    $state = rsfMark($state);
+    rsoKeep($state);
+    return rsWrite($state);
 }
 
 /**
@@ -2553,10 +2571,11 @@ function rsRunMark(?array $h, string $why): bool
 }
 
 /** Whether the VM service runs, and which Docker (its pid and socket), as a stamp: RAM only */
-function rsVmsStamp(): string
+function rsVmsStamp(string $sock = RS_LIBVIRT_SOCK): string
 {
-    clearstatcache(true, RS_LIBVIRT_SOCK);
-    return houseDockerGeneration() . '|' . (file_exists(RS_LIBVIRT_SOCK) ? 'vms' : '-');
+    clearstatcache(true, $sock);
+    // … and which VMs run (2.0.4: a VM stopped and removed stood there as «running» for minutes): libvirt's own notes in RAM
+    return houseDockerGeneration() . '|' . (file_exists($sock) ? 'vms:' . implode(',', array_map('basename', glob(dirname($sock) . '/qemu/*.xml') ?: [])) : '-');
 }
 
 /** Which containers there are, as a stamp: their folders' names (the ids), read again only when the folder's time changed */
@@ -3762,7 +3781,24 @@ function rsPlanFiles(array $r, string $stamp): array
     $mode = in_array($r['mode'] ?? '', ['copy', 'swap'], true) ? (string) $r['mode'] : '';
     $wake = array_key_exists('wake', $r) && boolField($r, 'wake');        // read, never cast: "false" never wakes a disk
     $plan = rsPlanFilesFor($path, is_string($r['snap'] ?? null) ? $r['snap'] : '', $mode, $wake, $owner, $stamp, $ctx, $items);
+    rsPlanWasDataset($plan, $state, $path);
     return ($owner['kind'] ?? '') === 'app' ? rsPlanByHand($plan, $state, (string) $owner['id']) : $plan;
+}
+
+/**
+ * 2.0.4 (the restore tester, 14): the folder was a dataset of its own at the last backup and isn't one here: what goes to its place is an
+ * ordinary folder - said, as from then on it travels with its share and no longer as a unit of its own
+ */
+function rsPlanWasDataset(array &$plan, array $state, string $path): void
+{
+    foreach ([...($state['apps'] ?? []), ...($state['vms'] ?? [])] as $x) {
+        foreach ($x['folders'] ?? [] as $f) {
+            if ($f['path'] === $path && !empty($f['own_ds']) && !rsOwnDataset($f) && $plan['method'] === 'swap' && $plan['steps']) {
+                $plan['notes'][] = ['key' => 'note.files_was_dataset', 'params' => ['path' => $path, 'share' => explode('/', $path)[3]]];
+                return;
+            }
+        }
+    }
 }
 
 /** An app's data comes back, a container of it that came from no template and no compose file doesn't: said in the plan (F39) */

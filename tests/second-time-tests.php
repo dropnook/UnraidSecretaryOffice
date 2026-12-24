@@ -38,6 +38,7 @@ const SECOND_TIME = [
     'agent/desks/restore-partner.php:later'            => ['holds' => 'making a stack a second time', 'ends' => 'with its restore\'s journal', 'why' => 'the user\'s click, once per restore'],
     // Mr. Backupsy
     'agent/desks/backup.php:declined.json'             => ['holds' => 'a proposal the user left out', 'ends' => 'another value proposed; «Propose again»; the share, app or VM is gone', 'test' => 'testSecondTimeDeclined'],
+    'agent/desks/backup.php:told'                      => ['holds' => 'the one word about what is left open for 30 days', 'ends' => 'with its note: decided, gone, or left open anew', 'test' => 'testSetupLeftOpenQuiet'],
     'agent/desks/backup.php:declined-reset.json'       => ['holds' => '', 'ends' => 'the next reset replaces it', 'why' => 'the declined ones put aside at a reset, read by nothing'],
     'agent/desks/backup.php:declined'                  => ['holds' => '', 'ends' => 'with the answer', 'why' => 'the list above, given to the page'],
     'agent/desks/backup.php:seen'                      => ['holds' => '', 'ends' => 'in memory, a stamp', 'why' => 'waits until a file is calm'],
@@ -80,6 +81,8 @@ const SECOND_TIME = [
     // the Night Watchman (2.0.3: his memories are worked on in a task of their own)
     'agent/desks/watchman*.php:fail_ips'               => ['holds' => 'entries about failed logins from an address you answered for', 'ends' => 'far more than its usual day (told); 30 quiet days', 'test' => 'testSecondTimeWatchmanFails'],
     'agent/desks/watchman*.php:notified|told'          => ['holds' => 'the same notification again', 'ends' => 'only kept once sent; a time ahead counts as due', 'test' => 'testSecondTimeWatchman'],
+    'agent/desks/watchman-disks.php:known'             => ['holds' => 'telling again about a disk or a pool device that is broken', 'ends' => 'he sees it healed, gone or another disk in its place; it gets worse', 'test' => 'testSecondTimeWatchmanDisks'],
+    'agent/desks/watchman-disks.php:disks-seen.json'   => ['holds' => '', 'ends' => 'read once, at his very first look', 'why' => 'the backup engine\'s list of what was ever mounted here; what he remembers of a place himself ends with the place (testSecondTimeWatchmanDisks)'],
     'agent/desks/watchman*.php:tries'                  => ['holds' => '', 'ends' => 'with its entry; dropped once told or after OFFICE_NOTIFY_TRIES', 'why' => 'counts the tries of `told`'],
     'agent/desks/watchman*.php:ips'                    => ['holds' => 'the entry «login from a new address»', 'ends' => 'the cap of the list', 'why' => 'finding 5 of 2026-12-23: whether it ends after quiet days is the owner\'s decision, not made yet'],
     'agent/desks/watchman*.php:acks|asked|cve-tried.json|known|muted|no-acks.json|noted|seen|seen.json' => ['holds' => 'entries about what is known, noted or answered', 'ends' => 'a fingerprint, 30 days without it, or the cap', 'why' => 'read to their ends 2026-12-23 (befund: in order)'],

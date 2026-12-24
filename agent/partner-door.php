@@ -901,6 +901,7 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
     }
     $mark = str_contains($unit, '.old-') ? partnerFetchMark($pair['id'], $unit) : null;       // «Let go…» keeps it until it is over there
     if ($mark !== null) {
+        partnerFetchSweep();
         @touch($mark);
     }
     doorSay(['ok' => true, 'size' => $size], true);
@@ -973,7 +974,7 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
         return 1;
     }
     if ($mark !== null) {
-        @unlink($mark);
+        partnerFetchDone($pair['id'], $unit);
     }
     doorLog($callerId, "send-back $unit $snap done in {$seconds} s");
     doorSay(['ok' => true, 'seconds' => $seconds], true);

@@ -134,6 +134,7 @@ require_once __DIR__ . '/watchman-hw.php';           // the hardware (1.96): mac
 require_once __DIR__ . '/watchman-boot.php';         // what runs at the start (1.96): plugin files on the flash, stop, modprobe.d, the start line, ld.so.preload
 require_once __DIR__ . '/watchman-rules.php';        // the user's exceptions and areas switched off (1.96, data/watchman/rules.json)
 require_once __DIR__ . '/watchman-journal.php';      // his history (1.96): what he notes himself, by month (data/watchman/journal/)
+require_once __DIR__ . '/watchman-disks.php';        // disks that can't be mounted, pool devices that failed (2.0.4), with the stop boards of lib/diskstate.php
 require_once __DIR__ . '/watchman-services.php';     // Unraid's own services by name (2.0.3): NFS, SMB, SSH, Telnet, FTP, the web UI, the VMs' network
 require_once __DIR__ . '/watchman-relearn.php';      // «Re-learn this area…», «Re-learn everything…» (1.96 step 17), «Bring back…»
 
@@ -274,6 +275,8 @@ const WATCH_KINDS = [
     'hw_throttle'             => ['hw', false],     // the CPU slowed down for heat more than a minute in an hour: a quiet line
     'hw_kernel'               => ['hw', false],     // the kernel stumbled (tainted): told when it died, met a bad page, a machine check or a stuck CPU (the entry's `important`)
     'hw_wear'                 => ['hw', false],     // a disk's wear and errors from Unraid's SMART reading: told when they mean harm (the entry's `important`), else quiet
+    'hw_unmount'              => ['hw', false],     // a disk or pool that can't be mounted (watchman-disks.php): told but for a changed type, a missing key, one asleep (the entry's `important`)
+    'hw_member'               => ['hw', false],     // a pool's device that failed: told, a cache, a spare or one switched off by hand quiet (the entry's `important`)
     // the server's own router and DNS, without any router log (agent/lib/watchnet.php, 1.96)
     'net_gateway'             => ['net', true],     // the default gateway's address answers with another MAC, two rounds in a row: a new router, or someone posing as it
     'net_dns'                 => ['net', false],    // the server asks other DNS servers (resolv.conf)
@@ -291,6 +294,7 @@ const WATCH_KINDS = [
 const WATCH_KINDS_MORE = [
     'hw_hot', 'hw_io', 'host_oom', 'host_crash', 'host_flood',     // too warm for hours (D), signs in the log (H)
     'hw_mce', 'hw_ecc', 'hw_aer', 'hw_throttle', 'hw_kernel', 'hw_wear',     // the hardware (watchman-hw.php, steps 9–11)
+    'hw_unmount', 'hw_member',     // disks and pools (watchman-disks.php, 2.0.4)
     'flash_boot', 'ld_preload', 'net_gateway', 'net_dns',     // step 13: what runs at the start (watchman-boot.php), the router and DNS (watchnet.php)
     'vuln_known', 'vuln_maybe',     // known vulnerabilities (watchman-vuln.php, steps 15–16)
     'container_plain', 'plugin_version',     // steps 6a: a plain container noted, a plugin's new version
@@ -527,7 +531,9 @@ function watchmanPaths(): array
         'mounts'     => '/proc/mounts',
         'diskstats'  => '/proc/diskstats',
         'sys_xfs'    => '/sys/fs/xfs',
-        'sys_btrfs'  => '/sys/fs/btrfs',
+        'sys_btrfs'  => BTRFS_SYS,
+        'btrfs_scrubs' => '/var/lib/btrfs',                         // what the last scrub of each btrfs found (btrfs-progs' record, RAM)
+        'disk_state' => true,                                       // disks that can't be mounted, pool devices that failed (watchman-disks.php): the day's rounds
         'kstat_zfs'  => '/proc/spl/kstat/zfs',
         'backup_sh'  => BACKUP_SCRIPT_DIR . '/backup.sh',              // the offsite repository's count once a day (watchmanKopiaLook())
         // how secure (watchmanPostureLook())
@@ -1037,7 +1043,7 @@ function watchmanNightPaths(): array
         'sec', 'sec_nfs', 'share_cfg', 'libvirt_sock', 'virsh', 'partner_pairs', 'partner_tickets', 'partner_data',
         'rsyslog_cfg', 'shares_ini', 'parity_log', 'parity_cron', 'pct_dir', 'boot_logs', 'domain_cfg', 'docker_cfg',
         'docker_autostart', 'compose_cfg', 'compose_projects', 'office_runs', 'jack_settings', 'gather_settings', 'mover_pid',
-        'moverelli_status', 'jack_progress', 'hot_disks', 'hw_file', 'unraid_version', 'packages', 'unraid_check']));
+        'moverelli_status', 'jack_progress', 'hot_disks', 'hw_file', 'disk_state', 'unraid_version', 'packages', 'unraid_check']));
 }
 
 /** This server's name as the syslog writes it (short, lower case; '' — not known: every line counts) */
@@ -1717,7 +1723,10 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     // the hardware's counters (watchman-hw.php: /proc and /sys, the day's rounds and the night shift's)
     $hwLook = isset($paths['hw']) ? watchmanHwLook((array) $paths['hw']) + ['wear' => isset($paths['hw_file']) ? watchmanHwWearLook($paths) : null] : null;
 
-    return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes,
+    // disks that can't be mounted, pool devices that failed (watchman-disks.php): only with the array started
+    $diskLook = watchmanDisksLook($paths, watchmanDisksMem($fresh ? null : ($snap['state']['disks'] ?? null)), $now);
+
+    return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes, $diskLook,
                                                $office, $paths, $boot, $btime, $netLook, $netPosAt, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
                                                $hotLook, $hotSet, $signHost, $signDisks, $hwLook,
                                                $vuln, $vulnImagesCache, $vulnFilesCache, $vulnSkip, $relearnEvents): array {
@@ -1914,6 +1923,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             [$hwAdded, $st['hw']] = watchmanHwRound($paths, $hwLook, $boot, $btime, $fresh || isset($relearned['hw']), $now, $book, $set['hw']);
             $added = array_merge($added, $hwAdded);
         }
+        $added = array_merge($added, watchmanDisksCompare($book, $st, $diskLook, $now, $fresh));
         if (!$set['array']['scheduled']) {
             $book = watchmanParityScheduledOut($book);      // his setting (6f): a scheduled check that ended clean leaves no line
         }
@@ -6779,7 +6789,7 @@ function watchmanFlowFs(array $paths): ?array
         }
     }
     $sysXfs = (string) ($paths['sys_xfs'] ?? '/sys/fs/xfs');
-    $sysBtrfs = (string) ($paths['sys_btrfs'] ?? '/sys/fs/btrfs');
+    $sysBtrfs = (string) ($paths['sys_btrfs'] ?? BTRFS_SYS);
     $devRoot = rtrim((string) ($paths['dev_root'] ?? ''), '/');
     $sleep = [];
     foreach ($ini as $section => $v) {
@@ -6816,8 +6826,8 @@ function watchmanFlowFs(array $paths): ?array
             continue;
         }
         $uuid = null;
-        foreach (@scandir($sysBtrfs) ?: [] as $u) {
-            if ($u[0] !== '.' && file_exists("$sysBtrfs/$u/devices/$dev")) {
+        foreach (btrfsSysList('', $sysBtrfs) as $u) {
+            if (in_array($dev, btrfsSysList("$u/devices", $sysBtrfs), true)) {
                 $uuid = $u;
                 break;
             }
@@ -6825,18 +6835,17 @@ function watchmanFlowFs(array $paths): ?array
         if ($uuid === null) {
             continue;
         }
-        $gen = trim((string) @file_get_contents("$sysBtrfs/$uuid/generation", false, null, 0, 32));
-        $op = trim((string) @file_get_contents("$sysBtrfs/$uuid/exclusive_operation", false, null, 0, 64));
+        $gen = btrfsSysText("$uuid/generation", $sysBtrfs);
+        $op = btrfsSysText("$uuid/exclusive_operation", $sysBtrfs);
         $busy = $op !== '' && $op !== 'none';
         if (($v['type'] ?? '') === 'Data') {
             $devs = [(string) ($v['device'] ?? '')];        // an array disk: its own device (Unraid's md counts nothing)
             $copies = 1;
             $busy = $busy || $resync;
         } else {
-            $devs = array_values(array_filter(@scandir("$sysBtrfs/$uuid/devices") ?: [], fn ($d) => $d[0] !== '.'));
-            $profiles = array_filter(@scandir("$sysBtrfs/$uuid/allocation/data") ?: [], fn ($d) => is_dir("$sysBtrfs/$uuid/allocation/data/$d") && $d[0] !== '.');
+            $devs = btrfsSysList("$uuid/devices", $sysBtrfs);
             $copies = 1;
-            foreach ($profiles as $pr) {
+            foreach (btrfsSysList("$uuid/allocation/data", $sysBtrfs) as $pr) {
                 $copies = max($copies, ['raid1' => 2, 'raid10' => 2, 'dup' => 2, 'raid1c3' => 3, 'raid1c4' => 4][$pr] ?? 1);
             }
         }
@@ -10916,6 +10925,7 @@ function watchmanText(array $e, ?string $lang = null): array
         'door_key_moved' => ['name' => (string) ($p['name'] ?? ''), 'ip' => (string) ($p['ip'] ?? '')],
         'door_refused'   => ['name' => (string) ($p['name'] ?? '')],
         'hw_hot'         => watchmanHotText($p),
+        'hw_unmount', 'hw_member' => watchmanDisksText($e, $lang),
         'hw_io', 'host_oom', 'host_crash', 'host_flood' => watchmanSignText($e),
         'vuln_known', 'vuln_maybe' => watchmanVulnText($e),
         'watch'          => isset($p['too_much']) ? watchnetText(['kind' => 'net_too_much', 'p' => $p])
@@ -10952,7 +10962,7 @@ function watchmanEntryVariant(array $e): ?string
     }
     $shape = watchmanFlowShape($e);
     // watchmanHwVariant(): memory or PCIe errors not corrected, the kernel's worst flag, a disk's thing (watchman-hw.php; null for the others)
-    return watchmanHwVariant($e) ?? watchmanHotVariant($e) ?? watchmanSignVariant($e) ?? watchmanBootVariant($e) ?? watchmanVulnVariant($e) ?? watchnetEntryVariant($e) ?? ($shape === null ? null : $e['kind'] . '_' . $shape);
+    return watchmanHwVariant($e) ?? watchmanDisksVariant($e) ?? watchmanHotVariant($e) ?? watchmanSignVariant($e) ?? watchmanBootVariant($e) ?? watchmanVulnVariant($e) ?? watchnetEntryVariant($e) ?? ($shape === null ? null : $e['kind'] . '_' . $shape);
 }
 
 /** A way in, in words: in $lang (notifications, the team lead), or '' — the page writes it itself (door.<what>) */
@@ -11161,7 +11171,8 @@ function watchmanNotifyDue(array &$book, array &$st, int $now, bool $send, ?stri
             }
             continue;
         }
-        $again = (bool) array_filter($new, fn ($i) => isset($book[$i]['again']));     // the same as a serious incident: never held back an hour
+        // never held back an hour: the same as a serious incident; a disk one click from being formatted, a pool without a reserve
+        $again = (bool) array_filter($new, fn ($i) => isset($book[$i]['again']) || watchmanDisksAlert([$book[$i]]));
         if (!$new || (!$again && $now - clockPast((int) ($st['notified'][$kind] ?? 0), $now) < WATCH_NOTIFY_QUIET)) {
             continue;
         }
@@ -11440,6 +11451,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
         if (watchmanSvcOf($e) !== null) {
             $lines[] = '  ' . watchmanSvcHow($e['p'], $lang);        // where Unraid switches it off
         }
+        if (($stop = watchmanDisksStop($e, $lang)) !== '') {
+            $lines[] = $stop;                   // what not to do now, by its situation (lib/diskstate.php)
+        }
     }
     if ($n > 10) {
         $lines[] = officeNotifyText('watchman', 'notify.more', ['n' => $n - 10], $lang);
@@ -11447,13 +11461,18 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
     // the offsite copy emptied: at risk now (Object Lock holds the data only so long) — an alert, and the way back: the
     // Consultant's Object Lock guide (its read-only --point-in-time connection)
     $emptied = $kind === 'kopia_emptied';
+    $risk = $emptied || watchmanDisksAlert($entries);       // a disk one click from being formatted, a pool without a reserve
     // all of them a new user from a known address (1.96): their own words
     $words = $kind === 'login_new_ip' && !array_filter($entries, fn ($e) => empty($e['p']['new_user'])) ? 'login_new_user' : $kind;
     $words = $kind === 'listen_new' && !array_filter($entries, fn ($e) => watchmanSvcOf($e) === null) ? 'listen_svc' : $words;      // only services of Unraid's
+    if ($kind === 'hw_member') {        // nothing failed now: errors that grew, one that is back but behind, one that left its pool or isn't in it, a pool that may run on an old state
+        $sits = array_unique(array_map(fn ($e) => ['checksums' => 'errors'][$e['p']['sit'] ?? ''] ?? ($e['p']['sit'] ?? ''), $entries));
+        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned', 'shrunk', 'split', 'idle'], true) ? 'hw_member_' . end($sits) : $words;
+    }
     return officeNotify(
         officeNotifyText('watchman', "notify.$words", $params, $lang),
         officeNotifyText('watchman', "check.$words", $params, $lang),
-        $emptied ? 'alert' : 'warning',
+        $risk ? 'alert' : 'warning',
         implode("\n", $lines) . "\n\n" . ($emptied ? officeNotifyText('watchman', 'notify.kopia_back', [], $lang) . "\n\n" : '')
             . officeNotifyText('watchman', 'notify.footer', [], $lang),
         officeNotifyLink($emptied ? '#/advisor' : '#/watchman'),
@@ -11540,7 +11559,7 @@ function watchmanPageState(?string $dir = null, ?int $now = null, bool $write = 
                    'tell' => watchmanImportant($e),
                    'attack' => WATCH_ATTACK[$e['kind']] ?? null, 'v' => watchmanEntryVariant($e),
                    'time' => (int) $e['time'], 'last' => (int) $e['last'], 'count' => (int) $e['count'],
-                   'open' => watchmanOpen($e), 't' => watchmanText($e),
+                   'open' => watchmanOpen($e), 't' => watchmanText($e), 'stop' => watchmanDisksBoard($e),
                    'p' => array_filter((array) ($e['p'] ?? []), fn ($k) => !str_starts_with((string) $k, '_'), ARRAY_FILTER_USE_KEY),
                    'noted' => $e['noted'] ?? null, 'by' => $e['by'] ?? null, 'told' => $e['told'] ?? null, 'muted' => $e['muted'] ?? null,
                    'night' => !empty($e['night']), 'serious' => isset($e['serious']), 'again' => isset($e['again']),

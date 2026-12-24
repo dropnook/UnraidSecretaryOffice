@@ -105,12 +105,14 @@ if (!B || typeof B.setupDraftFromPlan !== 'function' || typeof B.setupChangeItem
 }
 
 B.setup.plan = plan;
+/** … with the saved lines it takes out on purpose (2.0.4; a desk.js from before names none, its agent asks for none) */
+const applyBody = () => ({ decisions: B.setupDecisions(), plan_time: plan.time ?? null, ...(B.setupDropped ? { dropped: B.setupDropped() } : {}) });
 if (opt.decisions !== null) {
   // the page's presetChoose(kind) on a setup made anew: the default for every row, then Apply's body (setupDecisions)
   if (!['auto', 'local', 'partner', 'kopia', 'kopia_partner'].includes(opt.decisions)) usage();
   B.setup.choice = { kind: opt.decisions, all: true, items: null };
   B.setupDraftFromPlan();
-  console.log(JSON.stringify({ decisions: B.setupDecisions(), plan_time: plan.time ?? null }));
+  console.log(JSON.stringify(applyBody()));
   process.exit(0);
 }
 if (opt.apply !== null) {
@@ -124,7 +126,7 @@ if (opt.apply !== null) {
     try { v = JSON.parse(v); } catch (e) { /* a plain string */ }
     B.dset(k, v);
   }
-  console.log(JSON.stringify({ decisions: B.setupDecisions(), plan_time: plan.time ?? null }));
+  console.log(JSON.stringify(applyBody()));
   process.exit(0);
 }
 B.setupDraftFromPlan();

@@ -47,7 +47,7 @@ const WATCH_CATS = [
     'lan'       => ['kinds' => ['net_new_device', 'net_spoof', 'net_ips_server', 'net_blocked_from_server', 'net_gateway', 'net_dns'], 'tips' => []],
     'array'     => ['kinds' => ['array_stop', 'array_start', 'server_boot', 'parity_check'], 'tips' => []],
     'vuln'      => ['kinds' => ['vuln_known', 'vuln_maybe'], 'tips' => ['unraid_newer', 'software_eol', 'software_vuln']],   // «Known vulnerabilities» (concept 11 A, watchman-vuln.php)
-    'hw'        => ['kinds' => ['hw_mce', 'hw_ecc', 'hw_aer', 'hw_throttle', 'hw_kernel', 'hw_wear', 'hw_hot', 'hw_io'],
+    'hw'        => ['kinds' => ['hw_mce', 'hw_ecc', 'hw_aer', 'hw_throttle', 'hw_kernel', 'hw_wear', 'hw_hot', 'hw_io', 'hw_unmount', 'hw_member'],
                     'tips' => ['cpu_fault', 'old_microcode']],    // «Hardware» (concept 11 B–E, H): watchman-hw.php (B, C, E), hw_hot (D), hw_io (H)
     'hold'      => ['kinds' => [], 'tips' => []],          // «What holds the array?» (agent/lib/arrayhold.php): no entries, its own look
     'wakes'     => ['kinds' => [], 'tips' => []],          // «Who woke my disks?» (watchman-diskwakes.php): no entries, his wake list

@@ -35,6 +35,7 @@ declare(strict_types=1);
  * comes from state/lock-holder.json (backupLockHolder()).
  */
 
+require_once dirname(__DIR__) . '/lib/where.php';         // waParity(), waPoolRedundancy(): what the array and a pool can lose now (2.0.4)
 require_once dirname(__DIR__) . '/lib/nightorder.php';    // never the same minute as Ms. Moverelli's run; the first one runs, the other waits (shared with her)
 
 const BACKUP_INTERFACE   = 1;
@@ -83,8 +84,9 @@ desk('backup', [
         'log'     => fn (array $r) => backupLog(textField($r, 'log')),
         'setup_plan'  => fn (array $r) => backupSetupPlan(optBool($r, 'measure')),
         'setup_get'   => fn (array $r) => backupSetupGet(),
-        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null),
+        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null, $r['dropped'] ?? null),
         'setup_forget' => fn (array $r) => backupSetupForget(),
+        'ignore_look' => fn (array $r) => backupIgnoreLook($r['units'] ?? null),      // 2.0.4: what new ignore rules take, before Apply (agent/desks/backup-ignore.php)
         'place_make'  => fn (array $r) => backupPlaceMake(optText($r, 'pool')),       // 2026-10-21: the setup's first step - '' the array
         'orphans_look'   => fn (array $r) => backupOrphansLook(),                    // engine 2.51: old Kopia sources of gone units
         'orphans_get'    => fn (array $r) => ['ok' => true, 'orphans' => backupOrphans()],
@@ -141,6 +143,7 @@ desk('backup', [
         backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
+        backupLaterTick();            // 2.0.4: something new left open for 30 days: reminded of once
         backupKopiaCacheTick();       // 2.0.2: Kopia's cache was measured: the partner's row says it
         backupUsbTick();              // 2.0.0: a USB disk plugged in or pulled (sysfs names, once a minute)
     },
@@ -985,14 +988,14 @@ function backupDeclineFile(): string
     return ($GLOBALS['backupDeclineDir'] ?? DATA_DIR . '/backup') . '/declined.json';
 }
 
-/** key => {value, time[, missing: the plan that first didn't find it any more (backupDeclineForget())]}: only entries in exactly that shape */
+/** key => {value, time[, missing: the plan that first didn't find it any more (backupDeclineForget())][, told: reminded of it (backupLaterTick())]}: only entries in exactly that shape */
 function backupDeclined(): array
 {
     $j = readJson(backupDeclineFile());
     $out = [];
     foreach (is_array($j['keys'] ?? null) ? $j['keys'] : [] as $k => $d) {
         if (is_string($k) && preg_match(BACKUP_DECLINE_KEY, $k) && is_array($d) && array_key_exists('value', $d) && backupDeclineValueOk($d['value']) && is_int($d['time'] ?? null)) {
-            $out[$k] = ['value' => $d['value'], 'time' => $d['time']] + (is_int($d['missing'] ?? null) ? ['missing' => $d['missing']] : []);
+            $out[$k] = ['value' => $d['value'], 'time' => $d['time']] + array_filter(['missing' => $d['missing'] ?? null, 'told' => $d['told'] ?? null], 'is_int');
         }
     }
     return $out;
@@ -1049,6 +1052,9 @@ function backupDecline(string $key, mixed $value): array
 function backupDeclineForget(?array $plan = null, array $h = []): array
 {
     $all = backupDeclined();
+    if ($plan !== null && ($still = backupLaterStill($all, $plan)) !== $all) {
+        backupDeclineWrite($all = $still);
+    }
     $of = [];
     foreach ($all as $key => $d) {
         if (preg_match('/^(share|app|vm|dump|nextcloud)\|([^|]+)\|/', $key, $m) && ($plan === null || $d['time'] < (int) ($plan['time'] ?? 0))) {
@@ -1117,6 +1123,109 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
         logLine('Backup: declined proposals forgotten, what they were about is gone: ' . implode(', ', array_keys($gone)));
     }
     return array_map('strval', array_keys($gone));
+}
+
+/**
+ * 2.0.4: a new thing left open in the setup's dialog («Decide later»: share|<name>|decide_later, vm|…, app|… with its new
+ * containers, share|<name>|folders_later with a share's new folders) is left open only while it is new: once settings.ini
+ * knows it - decided here, in another tab, in a terminal - or the folder waits no more, the note ends. Nothing left open
+ * after that plan was made; a share asleep right now says nothing about its folders. The whole list of known containers that 2.0.3
+ * left out (docker|known) still holds for the new ones in it: a name goes with its container - a second one of that name is asked about.
+ *
+ * @param array<string, array{value:mixed, time:int}> $all
+ * @return array<string, array{value:mixed, time:int}>
+ */
+function backupLaterStill(array $all, array $plan): array
+{
+    $o = is_array($plan['O'] ?? null) ? $plan['O'] : [];
+    $rows = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name');
+    $there = ($plan['docker_service'] ?? null) === true ? array_filter(array_column(is_array($plan['containers'] ?? null) ? $plan['containers'] : [], 'name'), 'is_string') : [];
+    foreach ($all as $key => $d) {
+        if ($d['time'] >= (int) ($plan['time'] ?? 0)) {
+            continue;
+        }
+        if ($key === 'docker|known' && $there && is_array($d['value']) && ($open = array_diff($d['value'], (array) ($o['docker|known'] ?? []))) && ($gone = array_diff($open, $there))) {
+            $all[$key]['value'] = array_values(array_diff($d['value'], $gone));
+            if (count($gone) === count($open)) {
+                unset($all[$key]);
+            }
+            continue;
+        }
+        if (!preg_match('/^(share|app|vm)\|([^|]+)\|(decide_later|folders_later)$/D', $key, $m)) {
+            continue;
+        }
+        $value = is_array($d['value']) ? $d['value'] : [];
+        if ($m[3] === 'folders_later') {
+            $row = $rows[$m[2]] ?? null;
+            if (!is_array($row) || !is_array($row['waiting'] ?? null) || !empty($row['pool_asleep'])) {
+                continue;
+            }
+            $value = array_values(array_intersect($value, array_filter(array_column($row['waiting'], 'dir'), 'is_string')));
+            if ($value) {
+                $all[$key]['value'] = $value;
+            } else {
+                unset($all[$key]);
+            }
+        } elseif ($m[1] === 'app' ? !array_diff($value, (array) ($o['docker|known'] ?? [])) : isset($o["$m[1]|$m[2]|mode"])) {
+            unset($all[$key]);
+        }
+    }
+    return $all;
+}
+
+const BACKUP_LATER_EVERY = 3600;             // s between two looks for something left open so long
+const BACKUP_LATER_REMIND = 30 * 86400;     // s after which it is said once
+
+/**
+ * 2.0.4: what the user left open on purpose is no news - the engine keeps quiet about it (left_open_load()). After 30 days one kind
+ * word, a single time for each: noted with it (`told`), so it ends with it - decided meanwhile, gone, or left open anew (then the 30
+ * days begin anew). Only kept once it was sent. $now, $h (settings, send, look: also within the hour) for the tests; the names said
+ *
+ * @return list<string>
+ */
+function backupLaterTick(?int $now = null, ?array $h = null): array
+{
+    static $last = 0.0;
+    $mono = hrtime(true) / 1e9;
+    if ($h === null && $last > 0 && $mono - $last < BACKUP_LATER_EVERY) {
+        return [];
+    }
+    $last = $mono;
+    $now ??= time();
+    $all = backupDeclined();
+    $due = array_filter($all, fn (array $d, string $k): bool => preg_match('/^(share|app|vm)\|[^|]+\|(decide_later|folders_later)$/D', $k) && !isset($d['told']) && $now - $d['time'] >= BACKUP_LATER_REMIND, ARRAY_FILTER_USE_BOTH);
+    if (!$due || !in_array('backup', staffHired($GLOBALS['agentStaffFile'] ?? null), true)) {
+        return [];
+    }
+    // decided since the last look at the server (a terminal, another tab)? Then there is nothing to say
+    $o = [];
+    foreach (backupReadSettings($h['settings'] ?? BACKUP_DATA_DIR . '/settings.ini') as $section => $lines) {
+        foreach ($lines as $key => $values) {
+            $o["$section|$key"] = $values;
+        }
+    }
+    $due = array_intersect_key($due, backupLaterStill($due, ['O' => $o, 'time' => $now + 1]));
+    if (!$due) {
+        return [];
+    }
+    $names = [];
+    foreach ($due as $k => $d) {
+        [, $name, $what] = explode('|', $k);
+        $names = [...$names, ...($what === 'folders_later' && is_array($d['value']) ? array_map(fn (string $f): string => "$name/$f", $d['value']) : [$name])];
+    }
+    $lang = officeNotifyLang();
+    $list = implode(', ', array_slice($names, 0, 8)) . (count($names) > 8 ? ' … (+' . (count($names) - 8) . ')' : '');
+    $sent = ($h['send'] ?? 'officeNotify')(officeNotifyText('backup', 'notify.left_open.subject', [], $lang), officeNotifyText('backup', 'notify.left_open', ['list' => $list], $lang),
+        'normal', '', officeNotifyLink('#/backup/setup'), 'backup', 'left_open');
+    if (!$sent) {
+        return [];
+    }
+    foreach (array_keys($due) as $k) {
+        $all[$k]['told'] = $now;
+    }
+    backupDeclineWrite($all);
+    logLine('Backup: left open for 30 days, said once: ' . implode(', ', $names));
+    return $names;
 }
 
 /**
@@ -2959,6 +3068,8 @@ function backupPackagesRead(string $base): array
                 'run'    => $run,
                 'time'   => $time($run),
                 'result' => $str($m['result'] ?? ''),
+                // engine 2.99.12: why it isn't «ok», as codes (pk.why.<code>) - an older engine's package says none
+                'why'    => array_values(array_filter(array_map($str, (array) ($m['why'] ?? [])), fn ($c) => (bool) preg_match('/^[a-z_]{1,40}$/D', $c))),
                 'stale'  => $stale($run),
                 // the engine's own: its manifest in exactly the engine's shape (interface 1, this kind, this folder) - only
                 // such a package is ever moved aside by the office (backupPackageAside())
@@ -4505,7 +4616,7 @@ function backupSetupGet(): array
     $plan = $replan['plan'];
     if (is_array($plan['shares'] ?? null)) {
         $asleep = sleepingDisks();
-        $place = backupPlaceFacts($plan['shares']);
+        $place = backupPlaceFacts($plan['shares'], var: readCfg('/var/local/emhttp/var.ini'), pools: waPoolRedundancy(readCfg('/var/local/emhttp/disks.ini', true), known: waPoolsKnown()));
         $half = officeOpenFills(DATA_DIR . '/restore', true);      // a whole share's restore under way or broken off: half of it isn't «back»
         foreach ($plan['shares'] as &$share) {
             $share += backupShareTop($share, $asleep);
@@ -4833,12 +4944,15 @@ function backupSetupPairsReplan(?array $plan, array $state, array $sending, ?arr
  *                  only the last state, no earlier nights
  *   secondary      a secondary storage is set: the mover moves the packages between drives
  *   no_redundancy  (info) a pool without mirror/raidz/raid1…, or the array without parity
+ *   no_reserve     (info) built to lose a drive, but can't now: one failed or is being built anew, or its state isn't
+ *                  known (2.0.4: a mirror with one half gone counted as a mirror, a disabled parity disk as parity)
  * `where` names the pool or disk ('' = the array). From the shares' cfg on the flash, Unraid's disks.ini
- * and where the plan found each share's folders — never from the disks themselves. Paths for the tests.
+ * and where the plan found each share's folders — never from the disks themselves. $var: var.ini, what the array
+ * builds; $pools: waPoolRedundancy()'s answer — a pool it doesn't know goes by its layout. Paths for the tests.
  *
  * @return array<string, list<array{code: string, where: string}>>  share name => its warnings
  */
-function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares', string $disksIni = '/var/local/emhttp/disks.ini'): array
+function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares', string $disksIni = '/var/local/emhttp/disks.ini', array $var = [], array $pools = []): array
 {
     $disks = readCfg($disksIni, true);
     $bases = [];
@@ -4857,10 +4971,7 @@ function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares',
             $appdata = $bases[$name];
         }
     }
-    $parity = false;
-    foreach ($disks as $d) {
-        $parity = $parity || (($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '');
-    }
+    $parity = waParity($disks, waBuilding($var, $disks))['left'];      // null: no parity disk
     $fs = fn (string $base) => preg_replace('/^luks:/', '', strtolower((string) ($disks[$base]['fsType'] ?? '')));
     $out = [];
     foreach ($shares as $sh) {
@@ -4882,16 +4993,34 @@ function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares',
         if ($use === 'yes' || $use === 'prefer') {
             $w[] = ['code' => 'secondary', 'where' => (string) ($cfgs[$name]['shareCachePool2'] ?? '')];
         }
-        $single = array_values(array_filter($b['pools'], fn ($p) => isset($disks[$p])
-            && !preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6)/i', (string) ($disks[$p]['fsProfile'] ?? ''))));
-        if ($single) {
-            $w[] = ['code' => 'no_redundancy', 'where' => $single[0]];
-        } elseif ($b['array'] && !$parity && $disks) {
-            $w[] = ['code' => 'no_redundancy', 'where' => ''];
+        $holds = array_map(fn ($p) => backupPoolHolds($p, $disks, $pools), array_combine($b['pools'], $b['pools']));
+        if ($b['array'] && $disks) {
+            $holds[''] = $parity === null ? 'no_redundancy' : ($parity > 0 ? '' : 'no_reserve');
+        }
+        foreach (['no_redundancy', 'no_reserve'] as $code) {             // the first one is enough: a pool before the array
+            $at = array_search($code, $holds, true);
+            if ($at !== false) {
+                $w[] = ['code' => $code, 'where' => (string) $at];
+                break;
+            }
         }
         $out[$name] = $w;
     }
     return $out;
+}
+
+/**
+ * Can the pool lose a drive now? '' yes · no_redundancy: it isn't built for it · no_reserve: it is, but one failed, is being
+ * built anew, or what it holds isn't known. $pools: waPoolRedundancy()'s answer; a pool it says nothing of (not mounted, ZFS
+ * without an answer) goes by Unraid's layout. A pool Unraid has no entry of: '' — nothing is said of it.
+ */
+function backupPoolHolds(string $pool, array $disks, array $pools): string
+{
+    $now = array_values(array_filter($pools, fn ($p) => $p['name'] === $pool && empty($p['unread'])))[0] ?? null;
+    if ($now !== null && ($now['plan'] ?? null) !== null) {
+        return $now['plan'] < 1 ? 'no_redundancy' : (($now['tolerates'] ?? 0) > 0 ? '' : 'no_reserve');
+    }
+    return !isset($disks[$pool]) || preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6)/i', (string) ($disks[$pool]['fsProfile'] ?? '')) ? '' : 'no_redundancy';
 }
 
 /**
@@ -4962,6 +5091,7 @@ function backupPlaceBases(string $locations, array $cfg, array $disks): array
  */
 function backupPlaceOffer(?array $h = null): ?array
 {
+    $live = $h === null;                                 // the tests' server has no pools of its own to ask
     $h ??= homeHost();
     $state = homeShareState(BACKUP_OFFICE_SHARE, $h);
     if ($state === null) {
@@ -4985,9 +5115,10 @@ function backupPlaceOffer(?array $h = null): ?array
     }
     $appdata = array_values(array_filter($appdata));
     $best = null;
+    $reserve = $live ? waPoolRedundancy($disks, known: waPoolsKnown()) : ($h['pools'] ?? []);
     foreach (homePools($h) as $pool) {
         $fs = preg_replace('/^luks:/', '', strtolower((string) ($disks[$pool]['fsType'] ?? '')));
-        $mirror = (bool) preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6|raid10)/i', (string) ($disks[$pool]['fsProfile'] ?? ''));
+        $mirror = isset($disks[$pool]) && backupPoolHolds($pool, $disks, $reserve) === '';
         $rank = [$fs === 'zfs' ? 2 : ($fs === 'btrfs' ? 1 : 0), in_array($pool, $appdata, true) ? 0 : 1, $mirror ? 1 : 0];
         if ($best === null || $rank > $best['rank']) {
             $best = ['rank' => $rank, 'pool' => $pool, 'fs' => $fs, 'mirror' => $mirror];
@@ -5094,9 +5225,9 @@ function backupShareTop(array $share, array $asleep): array
  * keys the plan knows (or per-share/-database keys of things it listed) get
  * through; setup.sh validates the values again before it writes.
  */
-function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null): array
+function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null, mixed $dropped = null): array
 {
-    $dir = backupCheckReady();
+    $dir = ($GLOBALS['backupReady'] ?? 'backupCheckReady')();
     $data = BACKUP_DATA_DIR;
     $plan = readJson("$data/state/setup-plan.json");
     if (!$plan || !is_array($decisions) || !$decisions || array_is_list($decisions) || count($decisions) > 5000) {
@@ -5147,15 +5278,57 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     if (($unit = backupZeroPartner($clean)) !== null) {
         throw new Problem('setup_zero_partner', ['name' => $unit]);
     }
+    // 2.0.4: setup.sh writes the apps, dumps, Nextclouds and the VMs' own Kopia sources from the decisions alone - what is set
+    // up, still there and not among them would leave settings.ini without a word (2026-12-23: 31 sources gone at one decision)
+    if ($left = backupSetupMissing(backupReadSettings("$data/settings.ini"), (array) ($plan['P'] ?? []), $clean, $dropped)) {
+        $names = implode(', ', array_slice($left, 0, 12)) . (count($left) > 12 ? ' … (+' . (count($left) - 12) . ')' : '');
+        if ($dropped === null) {
+            // sent by a page of 2.0.3 and before (it knows no `dropped`), open since before the update: «the page is out of date,
+            // reload it» - in a word that page has, a new key would only be «Error «setup_incomplete»» there
+            throw new Problem('stale_page', ['names' => $names]);
+        }
+        throw new Problem('setup_incomplete', ['names' => $names]);
+    }
     $file = "$data/state/setup-decisions.json";
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
     @unlink(backupPlaceLocalFile());
     if (is_array($placeLocal)) {
         backupPlaceLocalAsk(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
     }
-    backupLaunch(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
+    $test = $GLOBALS['backupLaunchTest'] ?? null;          // the tests' word: nothing is started
+    ($test ?? 'backupLaunch')(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);
     logLine('Backup: setup.sh --apply started via at (' . count($clean) . ' decisions)');
-    return ['ok' => true, 'started' => backupSetupWait(), 'state' => backupScan()];
+    return ['ok' => true, 'started' => $test !== null || backupSetupWait(), 'state' => backupScan()];
+}
+
+/** What setup.sh --apply takes from the decisions alone (decisions_load()): settings.ini's lines of these keys are dropped first */
+const BACKUP_SETUP_WHOLE = '/^(?:(?:dump|nextcloud|app)\|.+\|[a-z_]+|vm\|.+\|(?:kopia|folder|kopia_retention|kopia_ignore))$/D';
+
+/**
+ * The units settings.ini has lines for that these decisions would take out unsaid: a line of BACKUP_SETUP_WHOLE, its unit
+ * still there (the last look, `P`, carries the line on - a gone app's or container's it doesn't), neither among the decisions
+ * nor among `dropped`, the lines whoever sends them takes out on purpose (the page: an app set lower, its dialog lists them).
+ * Everything else of settings.ini stays as it is when no decision names it.
+ *
+ * @param array<string, array<string, list<string>>> $settings backupReadSettings()
+ * @param array<string, mixed> $p the last look's proposals
+ * @param array<string, mixed> $decisions
+ * @return list<string> the units' names, each once
+ */
+function backupSetupMissing(array $settings, array $p, array $decisions, mixed $dropped = null): array
+{
+    $meant = is_array($dropped) ? array_flip(array_filter($dropped, 'is_string')) : [];
+    $left = [];
+    foreach ($settings as $section => $lines) {
+        foreach ($lines as $key => $values) {
+            $k = "$section|$key";
+            if (preg_match(BACKUP_SETUP_WHOLE, $k) && array_filter($values, fn ($v) => trim((string) $v) !== '')
+                && array_key_exists($k, $p) && !array_key_exists($k, $decisions) && !isset($meant[$k])) {
+                $left[explode('|', (string) $section, 2)[1]] = true;
+            }
+        }
+    }
+    return array_map('strval', array_keys($left));
 }
 
 /**

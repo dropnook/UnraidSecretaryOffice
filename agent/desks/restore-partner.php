@@ -32,6 +32,7 @@ require_once dirname(__DIR__) . '/lib/partner.php';
 const RSP_LOOK_EVERY   = 6 * 3600;        // what a partner holds of mine: asked again after this long
 const RSP_RETRY_EVERY  = 1800;            // … after this long when it didn't answer
 const RSP_WANT_EVERY   = 60;              // «Look again»: at most this often
+const RSP_FOLLOW_EVERY = 3;               // while a look is asked for or going on: its end looked for this often
 const RSP_PEEK_MAX     = 120;             // kept moments read for the apps and VMs inside, per look job (newest first)
 const RSP_PEEK_BUDGET  = 600;             // seconds one look job spends on them at most (the rest: the next look)
 const RSP_MOUNT_ROOT   = '/mnt/addons/UnraidSecretaryOffice/restored';
@@ -372,6 +373,8 @@ function rspTick(): void
         $tried = clockPast((int) ($h['tried'] ?? 0), $now);       // asked «in the future» (the clock was ahead): due, never at rest until then
         $age = $now - $tried;
         $asked = $src['kind'] === 'pair' ? min($asked, $tried) : $asked;
+        // 2.0.4 (F9): paired with the same partner since a ticket was last asked - its door has mostly ended the ticket with that
+        $due = $due || ($src['kind'] === 'ticket' && $tried > 0 && rspPairedSince($src, $tried));
         $due = $due || $h === null || $age >= (($h['reachable'] ?? false) ? RSP_LOOK_EVERY : RSP_RETRY_EVERY);
     }
     // a backup run that just sent to a partner: look at once (the partner's list is what «At <partner>» shows — until
@@ -419,7 +422,12 @@ function rspTick(): void
             $recv[] = $p['id'] . ':' . (int) @filemtime($f);
         }
     }
-    $sig = implode(',', $sig) . ($want ? '+' : '') . (rspLooking() ? '*' : '');
+    // 2.0.4: a look asked for or going on - its end seen within seconds, not at the next minute («Look again» stood grey for 70 s)
+    $going = $want || rspLooking();
+    if ($going) {
+        $GLOBALS['rspNext'] = $now + RSP_FOLLOW_EVERY;
+    }
+    $sig = implode(',', $sig) . ($want ? '+' : '') . ($going && !$want ? '*' : '');
     clearstatcache(true, rspPeekFile());
     $recv[] = 'peek:' . (int) @filemtime(rspPeekFile());          // the look job read what the kept moments carry
     $recvSig = implode(',', $recv);
@@ -454,6 +462,17 @@ function rspTicketEnded(array $src, ?array $held): bool
 {
     return $src['kind'] === 'ticket' && ($held['reachable'] ?? null) === false && ($held['looked'] ?? null) !== null
         && in_array($held['why'] ?? null, ['denied', 'no_ticket', 'no_pair', 'ticket_expired'], true);
+}
+
+/** Was this server paired with the ticket's partner (the name, or a host key of its) after that time? */
+function rspPairedSince(array $ticket, int $since): bool
+{
+    foreach (partnerPairs() as $p) {
+        if ($p['paired'] > $since && (strcasecmp($p['name'], $ticket['name']) === 0 || array_intersect((array) $p['host_keys'], (array) ($ticket['pair']['host_keys'] ?? [])))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** The living pairing with the same server as an ended ticket's: its id, null — none (the name, or a host key of its) */
@@ -525,7 +544,7 @@ function rspState(): array
  */
 function rspSnapLacks(array &$ctx, array $state, string $pair, string $unit, string $snap): array
 {
-    $g = $unit === 'place' ? ['names' => [], 'sure' => true, 'maybe' => []] : rspUnitGaps($ctx, $unit, $snap, $state, $pair);
+    $g = rspUnitGaps($ctx, $unit, $snap, $state, $pair);         // the backup place's too (2.0.4): the plan says it, so its row does
     $maybe = $g['sure'] ? $g['maybe'] : $g['names'];
     return ($g['sure'] && $g['names'] ? ['lacks' => $g['names']] : []) + ($maybe ? ['lacks_maybe' => $maybe] : []);
 }
@@ -743,7 +762,7 @@ function rspUnitMark(array $state, array $set, array &$ctx, ?array $sent = null)
  * No list of that run: a dataset the last list has and no record ever named may have been one already - `maybe`. No record either:
  * whatever any run knew, `sure` false.
  *
- * @return array{names: list<string>, sure: bool, when: int, maybe: list<string>}  sure with no names: nothing is missing
+ * @return array{names: list<string>, sure: bool, when: int, maybe: list<string>, maybe_when: int}  sure with no names: nothing is missing
  */
 function rspUnitGaps(array &$ctx, string $unit, string $snap, array $state, ?string $pair = null): array
 {
@@ -806,7 +825,7 @@ function rspUnitGaps(array &$ctx, string $unit, string $snap, array $state, ?str
     }
     $sure = $known && ($names || !$maybe);
     $when = fn (array $list): int => max([0, ...array_map(fn ($t) => rsKnownWhen($ctx, $t, $list), $tops)]);
-    return ['names' => $sure ? $names : $maybe, 'sure' => $sure, 'when' => $sure ? (int) (rsRunTime($run) ?? $listed['time']) : $when($maybe), 'maybe' => $sure ? $maybe : []];
+    return ['names' => $sure ? $names : $maybe, 'sure' => $sure, 'when' => $sure ? (int) (rsRunTime($run) ?? $listed['time']) : $when($maybe), 'maybe' => $sure ? $maybe : [], 'maybe_when' => $when($maybe)];
 }
 
 // ===================================================================== the plan
@@ -1300,7 +1319,7 @@ function rsPlanPartner(array $r, string $stamp): array
     $gctx = ['old_shares' => $state['server']['shares'] ?? null];
     $gaps = rspUnitGaps($gctx, $unit, $snap, $state, $src['kind'] === 'pair' ? $id : null);
     if ($gaps['maybe']) {
-        $plan['notes'][] = ['key' => 'note.partner_gaps_maybe', 'warn' => true, 'params' => ['names' => rsNamesSome($gaps['maybe']), 'when' => max([0, ...array_map(fn ($n) => rsKnownDatasets($gctx)['any'][rspUnitName($unit) . "/$n"] ?? 0, $gaps['maybe'])])]];
+        $plan['notes'][] = ['key' => 'note.partner_gaps_maybe', 'warn' => true, 'params' => ['names' => rsNamesSome($gaps['maybe']), 'when' => $gaps['maybe_when']]];
     }
     if ($gaps['names']) {
         $note = ['key' => $gaps['sure'] ? 'note.partner_gaps' : 'note.partner_gaps_maybe', 'params' => ['names' => rsNamesSome($gaps['names']), 'when' => $gaps['when']]];
@@ -3905,6 +3924,10 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
         $plan['notes'][] = $earlier ? ['key' => 'note.swap_partner_whole', 'warn' => true, 'params' => ['name' => $partner, 'share' => $share]]
             : ['key' => 'note.swap_partner_goes_on', 'params' => ['name' => $partner, 'snap' => $snap]];
     }
+    // 2.0.4: another partner the share goes to: it goes on from what comes in only when its own newest is of the very same run
+    if ($also = rspSwapOthers($pair, $unit, $snap)) {
+        $plan['notes'][] = ['key' => 'note.swap_partner_other', 'warn' => true, 'params' => ['names' => implode(', ', $also), 'share' => $share]];
+    }
     // the share's dataset: its mountpoint where Unraid has it, taken from the pool (a rename moves it along)
     $mp = $fresh ? null : rspDsProp($do, 'mountpoint');
     if (!$fresh && ($mp === null || $mp['value'] !== $live || !($mp['source'] === 'default' || str_starts_with($mp['source'], 'inherited')))) {
@@ -4005,6 +4028,29 @@ function rsPlanPartnerSwap(array $r, string $stamp): array
     $plan['stops'] = $users;
     $plan['downtime'] = $users ? 20 : 0;
     return $plan;
+}
+
+/**
+ * The other partners a share goes to, whose copy can't go on from what is swapped in here: their newest moment is of another run (by his
+ * last look and what the engine sent since; it then sends the share whole there). One without a copy: not named.
+ *
+ * @return list<string>
+ */
+function rspSwapOthers(string $pair, string $unit, string $snap): array
+{
+    $out = [];
+    foreach (partnerPairs() as $p) {
+        if ($p['id'] === $pair || !in_array($unit, partnerSendUnits($p['id']), true)) {
+            continue;
+        }
+        $names = array_column((array) (rspHeld($p['id'])['units'][$unit] ?? []), 'name');
+        $sent = (readJson(rsUbData() . '/state/partner-sent.json') ?? [])[$p['id']][$unit]['snap'] ?? null;
+        $names = [...$names, ...(is_string($sent) && preg_match(PARTNER_SNAP_RE, $sent) ? [$sent] : [])];
+        if ($names && max($names) !== $snap) {
+            $out[] = $p['name'];
+        }
+    }
+    return $out;
 }
 
 /** The pull's read-only mount let go (it becomes the share); its undo mounts it again */

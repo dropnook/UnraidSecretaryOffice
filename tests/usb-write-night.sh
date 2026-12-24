@@ -74,3 +74,4 @@ else
     target_files_phase "$ID"
 fi
 for i in "${WARN_ITEMS[@]}"; do printf 'item %s\n' "${i//$'\x1f'/ }"; done
+echo "errors=${ERRORS:-0} warnings=${WARNINGS:-0}"

@@ -26,7 +26,7 @@
 
 # shellcheck disable=SC2034   # many variables are only used in the scripts
 
-UB_VERSION="2.99.11"
+UB_VERSION="2.99.12"
 UB_NAME="unraid-backup"
 UB_USER_SCRIPT="unraid-secretary-office_backup"   # the User Scripts entry setup.sh offers outside the plugin (was unraid-backup)
 # What the office creates in numbers is named uso-... (Unraid Secretary Office); places keep the long
@@ -518,21 +518,26 @@ ub_files_unit() {
 # the way out of a full disk - and the code of its own words where one code says two things (target_full_files, target_yanked_files,
 # target_files_held_writer, target_files_suspect_part, target_files_no_room_unknown)
 ub_files_item() {
-    local kv k v s l w i
+    local kv k v s l w i most
     local -A p=()
     for kv in "${args[@]}"; do p[${kv%%=*}]="${kv#*=}"; done
-    for k in gone frozen; do
+    for k in gone frozen missed; do
         [[ -n "${p[$k]:-}" && "$c" != target_files_suspect ]] || continue
-        v="${p[$k]}"; l=""; i=0
+        v="${p[$k]}"; l=""; i=0; most=3; [[ "$k" != missed ]] || most=8
         for s in Shares/ Apps/ VMs/ Flash; do v="${v//, $s/$'\n'$s}"; done
-        while IFS= read -r w; do i=$((i+1)); (( i <= 3 )) && l+="${l:+, }$(ub_files_unit "$w")"; done <<<"$v"
-        (( i <= 3 )) || l+=" …"
+        while IFS= read -r w; do i=$((i+1)); (( i <= most )) && l+="${l:+, }$(ub_files_unit "$w")"; done <<<"$v"
+        (( i <= most )) || l+=" …"
         p[$k]="$l"
     done
-    case "$c" in target_full|target_files_no_room|target_files_low)
+    case "$c" in target_full|target_files_no_room|target_files_tight|target_files_low)
         if [[ -n "${p[gone]:-}" ]]; then p[way]="$(ub_say files_way_gone "gone=${p[gone]}")"
         elif [[ -n "${p[frozen]:-}" ]]; then p[way]="$(ub_say files_way_frozen "frozen=${p[frozen]}")"
-        else p[way]="$(ub_say files_way)"; fi ;;
+        else p[way]="$(ub_say files_way)"; fi
+        # (2.99.12) taken over and its retention not said yet: that comes first - and alone, where nothing else on it can go
+        if [[ "${p[ask]:-}" == "yes" ]] && s="$(ub_say files_way_ask)"; then [[ -n "${p[gone]:-}${p[frozen]:-}" ]] && p[way]="$s ${p[way]}" || p[way]="$s"; fi
+        # (2.99.12) what always stays free - «it needs 4.7 GB, 5.1 GB are free» explains nothing without it -, and what a full disk did not get
+        if [[ "$c" != target_files_low ]] && is_uint "${p[room]:-}" && (( p[room] > 0 )) && s="$(ub_say files_room_kept "room=$(human_sp "${p[room]}")")"; then p[way]="$s ${p[way]}"; fi
+        if [[ -n "${p[missed]:-}" ]] && s="$(ub_say files_missed "missed=${p[missed]}")"; then p[way]="$s ${p[way]}"; fi ;;
     esac
     [[ -z "${p[unit]:-}" ]] || p[unit]="$(ub_files_unit "${p[unit]}")"
     if [[ -n "${p[last]+x}" ]]; then
@@ -858,7 +863,7 @@ cfg_validate() {
     [[ "$(cfg "general|snap_prefix")" == uso-usb-* ]] && CFG_ERRORS+=( "general|snap_prefix = '$(cfg "general|snap_prefix")' is invalid (uso-usb- belongs to the USB targets' copies)" )
     _val "general|mount_root"    "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
     _val "general|view_root"     "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
-    _val "zfs|retention"         '^[0-9]+ [0-9]+ [0-9]+$'   "three numbers: daily weekly monthly"
+    _val "zfs|retention"         '^[0-9]+ [0-9]+ [0-9]+$'   "three numbers: newest weekly monthly"
     _val "btrfs|keep_days"       '^[0-9]+$'                 "number"
     _val "btrfs|min_free_gb"     '^[0-9]+$'                 "number"
     _val "btrfs|snapshot_all"    '^(yes|no)$'               "yes/no"
@@ -4375,14 +4380,36 @@ declare -ga DRIFT=() DRIFT_CODE=() DRIFT_PARAMS=()
 declare -gA SKIP_KOPIA=()
 # drift_add <level> <text> <code> [value] [key=value]...
 #   every call names a code (tests/run.php testDriftCodes checks it, and that the office has words for it)
+#   DRIFT_LEFT (2.99.12): the thing the next ones speak of was left open on purpose (left_open_load) - what would warn is a note then
+DRIFT_LEFT=""
 drift_add() {
     local p="" kv
+    [[ -z "$DRIFT_LEFT" || "$1" != "warn" ]] || set -- info "$2 (left open in the setup)" "${@:3}"
     for kv in "${@:5}"; do p+="${p:+$'\x1f'}$kv"; done
     DRIFT+=( "$1|$2" ); DRIFT_CODE+=( "${3:-}"$'\x1f'"${4:-}" ); DRIFT_PARAMS+=( "$p" )
 }
 
+# What the user left open on purpose in the office's setup («Leave out», 2.99.12): the page keeps it among the declined proposals, in the
+# office's data folder - read here, never written. A new thing said to stay open is no news: a note for the page, no warning after every
+# Apply and every week. One nobody said anything about warns as before
+UB_DECLINED="${UB_DECLINED:-$(dirname "$UB_DATA")/backup/declined.json}"
+declare -gA LEFT_SHARE=() LEFT_CT=()
+left_open_load() {
+    local t n
+    LEFT_SHARE=(); LEFT_CT=()
+    [[ -f "$UB_DECLINED" && ! -L "$UB_DECLINED" && "$(stat -c %s -- "$UB_DECLINED" 2>/dev/null)" =~ ^[0-9]{1,6}$ ]] && ub_root_only "$UB_DECLINED" || return 0
+    while IFS=$'\x1f' read -r t n; do
+        case "$t" in share) [[ -z "$n" ]] || LEFT_SHARE[$n]=1 ;; ct) [[ -z "$n" ]] || LEFT_CT[$n]=1 ;; esac
+    done < <(jq -r '.keys | objects | to_entries[] | (.key | split("|")) as $k | .value.value as $v
+        | if ($k | length) == 3 and $k[0] == "share" and ($k[2] == "decide_later" or $k[2] == "mode") then ["share", $k[1]]
+          elif (($k | length) == 3 and $k[0] == "app" and $k[2] == "decide_later") or .key == "docker|known" then ($v | arrays | .[] | strings | ["ct", .])
+          else empty end | select(all(.[]; test("[\u0000-\u001f]") | not)) | join("\u001f")' "$UB_DECLINED" 2>/dev/null)
+    return 0
+}
+
 drift_check_shares() {
     local s mode meth id loc_now loc_cfg o
+    left_open_load
     local -A cfg_has=() missing_by_id=() renamed=()
     while IFS= read -r s; do [[ -n "$s" ]] && cfg_has[$s]=1; done < <(cfg_names share)
 
@@ -4406,8 +4433,10 @@ drift_check_shares() {
             continue
         fi
         matches_any "$s" "${DRIFT_IGNORE[@]}" && continue
+        DRIFT_LEFT="${LEFT_SHARE[$s]:-}"                                # left open on purpose: a note
         drift_add warn "New share '$s' ($(inv_locnames "$s")${INV_GB[$s]:+, ${INV_GB[$s]} GB}) - not in settings.ini, not backed up" \
             share_new "" name="$s" locations="$(inv_locnames "$s")" bytes="${INV_BYTES[$s]:-}"
+        DRIFT_LEFT=""
     done
 
     # Deleted or empty
@@ -4466,10 +4495,12 @@ drift_check_shares() {
 
 drift_check_containers() {
     local n t img
+    left_open_load
     local -A known=() referenced=()
     for n in "${DOCKER_KNOWN[@]}"; do known[$n]=1; done
     for n in "${CT_NAMES[@]}"; do
         img="${CT_IMAGE[$n]}"
+        DRIFT_LEFT="${LEFT_CT[$n]:-}"                                   # left open on purpose: a note
         if [[ -z "${known[$n]:-}" ]]; then
             # since 2.21 a new container keeps running in a run until the user decided (section 11)
             t="$(ct_db_type "$n")"
@@ -4488,6 +4519,7 @@ drift_check_containers() {
                 ct_volumes "" name="$n" volumes="$(cut -d'|' -f1 <<<"${CT_VOLUMES[$n]}" | paste -sd, - | sed 's/,/, /g')"
         fi
     done
+    DRIFT_LEFT=""
     # 2.75: Docker switched off - no container is listed, none is gone (nobody knows)
     [[ "${DOCKER_SERVICE:-yes}" == "no" ]] && return 0
     for n in $(cfg_names dump) $(cfg_names nextcloud) "${DOCKER_NO_STOP[@]}" "${DOCKER_SKIP[@]}"; do

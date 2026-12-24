@@ -776,11 +776,13 @@ check_inv_backup_after() {
     return 1
 }
 # the codes of the last run's warnings: the engine's drift codes, its coded warnings (warning_items, engine 2.42) and its
-# WARNING lines' first words (a check may read the log — the office itself never does)
+# WARNING lines' first words (a check may read the log — the office itself never does). Not the base's own: Tower's stack
+# immich-new is made without compose files (apps.sh) - said since ever, with a code since engine 2.99.12
 _ck_warning_codes() {
     local st=$UB/state/status.json log
     {
-        jq -r '[.drift[]?, .differences[]?, .warning_items[]?] | .[] | objects | (.code // empty)' "$st" 2>/dev/null   # (.drift is counts)
+        jq -r '[.drift[]?, .differences[]?, .warning_items[]?] | .[] | objects
+            | select((.code == "package_no_compose" and (.params.name // "") == "immich-new") | not) | (.code // empty)' "$st" 2>/dev/null   # (.drift is counts)
         log=$UB/logs/run-$(jq -r '.run // ""' "$st").log
         grep -oE 'WARNING[: ]+\[?[a-z_]+' "$log" 2>/dev/null | sed -E 's/WARNING[: ]+\[?//'
     } | sort -u

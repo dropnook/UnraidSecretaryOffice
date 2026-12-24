@@ -219,6 +219,11 @@ function watchmanSignsCompare(array &$book, array &$st, array $signs, string $ho
                 if ($d['disk'] === null && array_filter($expected, fn ($x) => $x['dev'] === $d['dev'] && $t >= $x['from'] && $t <= $x['to'] + WATCH_SIGN_YANK_GRACE)) {
                     break;                  // a backup target's USB disk, pulled in its step: said by Mr. Backupsy, no failing disk
                 }
+                if (($s['sign'] ?? null) === 'btrfs_pool') {
+                    // a device of this btrfs is gone or was mended: one of Unraid's is told by its device (watchman-disks.php), another by the file system
+                    $new = $d['disk'] === null && watchmanSignBump($book, 'hw_io', "hw_io:{$d['dev']}:$day:pool", $t, 1, $d + ['pool' => true], $line);
+                    break;
+                }
                 if (($s['sign'] ?? null) === 'io' && preg_match(WATCH_SIGN_WAKE_LINE, $line)) {
                     $wakes[] = ['dev' => $d['dev'], 'disk' => $d['disk'], 't' => $t, 'line' => $line];
                     break;                  // maybe a USB disk waking up: decided with the «online» lines, below
@@ -335,13 +340,14 @@ function watchmanSignText(array $e): array
     };
 }
 
-/** Its words' shape: the connection table full (entry.host_flood_table), a USB disk waking up (entry.hw_io_wake) or reset (entry.hw_io_reset) */
+/** Its words' shape: the connection table full (entry.host_flood_table), a btrfs without one of its devices (entry.hw_io_pool), a USB disk waking up (entry.hw_io_wake) or reset (entry.hw_io_reset) */
 function watchmanSignVariant(array $e): ?string
 {
     return match (true) {
         ($e['kind'] ?? '') === 'host_flood' && array_key_exists('port', (array) ($e['p'] ?? [])) && $e['p']['port'] === null => 'host_flood_table',
         ($e['kind'] ?? '') === 'hw_io' && ($e['p']['wake'] ?? null) === true && ($e['p']['reset'] ?? null) === true          => 'hw_io_reset',
         ($e['kind'] ?? '') === 'hw_io' && ($e['p']['wake'] ?? null) === true                                                 => 'hw_io_wake',
+        ($e['kind'] ?? '') === 'hw_io' && ($e['p']['pool'] ?? null) === true                                                 => 'hw_io_pool',
         default => null,
     };
 }
