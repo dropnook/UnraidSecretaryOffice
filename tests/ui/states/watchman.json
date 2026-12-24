@@ -38,7 +38,7 @@
    "id": "wd000000001",
    "kind": "hw_unmount",
    "group": "hw",
-   "tell": false,
+   "tell": true,
    "attack": null,
    "v": "hw_unmount_lost",
    "time": 1791562874,
@@ -57,7 +57,8 @@
     "sit": "lost",
     "reason": "wrong or no file system",
     "fs": "xfs",
-    "was": "xfs"
+    "was": "xfs",
+    "cache": false
    },
    "noted": null,
    "by": null,
@@ -69,13 +70,24 @@
    "rule": null,
    "lasts": false,
    "tile": "hw",
-   "important": true
+   "stop": {
+    "calm": false,
+    "say": [
+     "lost",
+     "check",
+     "emptied"
+    ],
+    "more": [
+     "format",
+     "always"
+    ]
+   }
   },
   {
-   "id": "wd000000002",
+   "id": "wd000000010",
    "kind": "hw_member",
    "group": "hw",
-   "tell": false,
+   "tell": true,
    "attack": null,
    "v": "hw_member_last",
    "time": 1791562814,
@@ -83,25 +95,30 @@
    "count": 1,
    "open": true,
    "t": {
-    "name": "cache2",
+    "name": "",
     "fs": "ZFS",
     "was": "",
     "reason": "",
-    "pool": "cache",
-    "state": "FAULTED",
+    "pool": "daten",
+    "state": "UNAVAIL",
     "grew": 0,
     "errors": 0,
     "reserve": ""
    },
    "p": {
-    "pool": "cache",
-    "name": "cache2",
-    "id": "Samsung_SSD_870_EVO_2TB_S6P000002",
+    "name": "",
+    "id": "",
+    "pool": "daten",
     "sit": "last",
-    "state": "FAULTED",
+    "state": "UNAVAIL",
     "class": "data",
     "left": 0,
-    "fs": "zfs"
+    "fs": "zfs",
+    "former": "sdi1",
+    "others": [
+     "daten WDC_WD40EFRX_WCC4E0000001",
+     "daten3 WDC_WD40EFRX_WCC4E0000003"
+    ]
    },
    "noted": null,
    "by": null,
@@ -113,7 +130,16 @@
    "rule": null,
    "lasts": false,
    "tile": "hw",
-   "important": true
+   "stop": {
+    "calm": false,
+    "say": [
+     "last"
+    ],
+    "more": [
+     "hands",
+     "always"
+    ]
+   }
   },
   {
    "id": "w1a2b3c4d5e",

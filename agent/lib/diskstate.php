@@ -74,7 +74,7 @@ const DISKSTATE_RANK = [
 const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling'];       // how to go on, not «stop»: nothing is one click from being lost
 
 /**
- * The board of an entry ($p: sit, fs, was, cache …), or null: nothing to stop (a cache or spare lost). `say` its own sentences,
+ * The board of an entry ($p: sit, id, fs, was, cache …), or null: nothing to stop (a cache or spare lost). `say` its own sentences,
  * `more` the shared ones, each a key below disk.stop.
  *
  * @return array{calm: bool, say: list<string>, more: list<string>}|null
@@ -85,15 +85,18 @@ function diskstateBoard(array $p): ?array
     $fs = diskstatePlain((string) ($p['was'] ?? '') ?: (string) ($p['fs'] ?? ''));
     // XFS and an array disk's btrfs can be checked on the disk's page; ZFS can't, a pool of several is looked at for its disks first
     $check = $fs === 'xfs' || ($fs === 'btrfs' && empty($p['cache']));
+    // whoever is sent to a cable: which disk it is, by its serial — or, when nobody knows it, which ones it is not
+    $hands = ($p['id'] ?? '') !== '' ? 'hands' : 'hands_unknown';
     $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'aside'], true) ? 'filling' : $sit;
     [$say, $more] = match ($board) {
-        'lost', 'lost_place' => [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands', 'format']],
+        'lost', 'lost_place' => [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands_all', 'format']],
         'emulated'  => [['emulated', $check ? 'check' : 'ask'], ['format']],
         'unsure'    => [['unsure'], ['format', 'format_only']],
         'retyped'   => [['retyped'], ['format', 'format_only']],
         'locked'    => [['locked'], ['format']],
         'bare', 'returned', 'checksums', 'filling' => [[$board], []],
-        'last', 'reserve', 'log', 'array', 'errors', 'gone', 'btrfs' => [[$board], ['hands']],
+        'gone'      => [['gone'], ['hands_all']],
+        'last', 'reserve', 'log', 'array', 'errors', 'btrfs' => [[$board], [$hands]],
         default     => [[], []],
     };
     return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => [...$more, 'always']] : null;

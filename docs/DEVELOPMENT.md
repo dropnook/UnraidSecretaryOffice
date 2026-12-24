@@ -1297,20 +1297,26 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `{thing}` names what an entry is about across days and boots (`watchmanRuleThings()`: a sensor, disk, program, port,
   module, device, the CPU, a CVE, a product), `{thing, max_c}` a sensor up to so many °C; asked more clearly: flash_boot,
   ld_preload, net_gateway, vuln_known, hw_mce, hw_ecc, a whole product.
-  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4.0 and OpenZFS
-  2.4.4 really showed: tests/fixtures/diskstate/). `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never reads it. Its two texts are the
-  same for a new empty disk and a broken one, so what counts is what was there before: `state.json` `disks.mounted` (disk id => file system,
-  every round), and for a disk nobody saw mounted one look at a few places of a MiB each (`diskstateContent()`: awake only, once, `blank` remembered).
-  Situations: lost, emulated (told), unsure and unread (told after `DISKSTATE_WAIT`), retyped — another type chosen than it ran with —, locked,
-  asleep (quiet lines), new and blank (nothing). `hw_member`: a pool's device that doesn't work, whatever the pool calls itself: **with OpenZFS 2.4 a
-  device that fails while in use is FAULTED under a mirror and a pool that both stay ONLINE** (only one missing at the import makes them
-  DEGRADED), and Unraid's own status leaves special devices out. btrfs from /sys/fs/btrfs (RAM): `missing`, and growth of the error counters
-  (`:errors`, quiet when hw_io told it from the log). Reserve = built for minus failed, over data, special and dedup, btrfs over every kind of chunk there
-  is (`single` beside `raid1` after a degraded write); null = not known: a resilver runs (the device being filled is ONLINE and nothing names it). Judged only while
-  `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and told again when it gets worse, healed and
-  broken again (`disks.known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
-  exception. **The stop boards** (`disk.stop.<situation>` in public/lang: the office's own words, any desk may show them) — one text a situation, its
-  source named at `DISKSTATE_STOP`; a new sentence there needs one.
+  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
+  2.4.4 really showed: tests/fixtures/diskstate/). **No disk is ever read for it.** `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never
+  reads it. Its texts are the same for a new empty disk and a broken one, so what counts is what ran there before (`state.json` `disks`: `mounted`
+  by disk id, `places` by name — a rebuilt disk is new and holds the old one's data; at his very first look also the pool's `uuid` and the backup
+  engine's disks-seen.json). Situations: lost, lost_place, emulated (told at once), retyped — another type chosen, encrypted or not: a line, told after
+  `DISKSTATE_WAIT` —, unsure — nobody saw it, nothing ran there: a line after ten minutes, told after a day (`DISKSTATE_UNSURE`) —, locked (a line).
+  A pool whose disk is gone stays his while its section is in disks.ini. `hw_member`: a pool's device that doesn't work, whatever the pool calls
+  itself: **with OpenZFS 2.4 a device that fails while in use is FAULTED under a mirror and a pool that both stay ONLINE** (only one missing
+  at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
+  copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
+  letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs from /sys/fs/btrfs (RAM): `missing`; back but
+  behind (`returned`: the kernel shows nothing of it, only who saw it missing knows) until a scrub begun after that found nothing at all — a read-only one
+  writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
+  while `exclusive_operation` says that the user replaces or removes one. Reserve = built for minus failed, over data, special and dedup, btrfs over
+  every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
+  `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
+  and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
+  exception. **The stop boards** (`disk.stop.*` in public/lang: the office's own words, any desk may show them; which sentences: `diskstateBoard()`,
+  the page gets them as `stop`): **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
+  disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
   drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
   (`tolerates` now, `plan` as built, `out` what failed, null = not known) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only

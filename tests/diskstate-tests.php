@@ -225,8 +225,10 @@ function testDiskstateBoards(): void
         array_values(array_filter(array_keys(DISKSTATE_RANK), function (string $sit) use ($keys): bool {
             $k = $keys(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]) ?? [];
             $text = implode(' ', array_map(fn ($x) => officeNotifyText('', "disk.stop.$x", [], 'en'), $k));
-            return (bool) preg_match('/check (?:cable|the cables)|whether cables/i', $text) !== in_array('hands', $k, true);
+            return (bool) preg_match('/check (?:cable|the cables)|whether cables/i', $text) !== (bool) preg_grep('/^hands/', $k);
         })));
+    same('boards: … a disk nobody can name: which ones it is not', [['last', 'hands'], ['last', 'hands_unknown'], ['gone', 'hands_all']],
+        array_map(fn ($p) => array_slice($keys($p + ['fs' => 'zfs']), 0, 2), [['sit' => 'last', 'id' => 'S1'], ['sit' => 'last', 'id' => ''], ['sit' => 'gone', 'id' => '']]));
     $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME', 'pool' => 'POOL', 'was' => 'WAS'], 'en');
     foreach (['bare', 'gone', 'filling', 'returned', 'lost', 'lost_place', 'emulated', 'array', 'locked', 'log', 'checksums', 'errors'] as $sit) {
         $text = implode(' ', array_map($en, $keys(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]) ?? []));
@@ -245,12 +247,12 @@ function testDiskstateBoards(): void
             $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs === 'zfs']);
             foreach ($b === null ? [] : ['en', 'de', 'it', 'fr', 'es'] as $lang) {
                 $say = implode(' ', array_map(fn ($k) => officeNotifyText('', "disk.stop.$k", ['name' => 'disk3', 'pool' => 'tank', 'was' => 'XFS'], $lang), $b['say']));
-                check("boards: $sit ($fs) in $lang: at most five short sentences, nothing left open", $say !== '' && $n($say) <= 5 && !preg_match('/\{\w+\}|⟦|disk\.stop/u', $say), $n($say) . " $say");
+                check("boards: $sit ($fs) in $lang: at most four sentences of its own, nothing left open", $say !== '' && $n($say) <= 4 && !preg_match('/\{\w+\}|⟦|disk\.stop/u', $say), $n($say) . " $say");
             }
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
-        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
+        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
         ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)))));
 }
 
@@ -532,7 +534,7 @@ function testWatchmanDisksMember(): void
     $text = $wn->words('en', $wn->book[0]);
     same('watch member: gone before his first look: an unknown device, its letter only as «was called»', ['', 'sdi1', ['tank SERIAL-tank', 'tank2 SERIAL-tank2']],
         [$wn->book[0]['p']['name'], $wn->book[0]['p']['former'], $wn->book[0]['p']['others']]);
-    check('watch member: … nowhere the bare letter, that is a healthy disk today', str_contains($text, 'unknown device (was called sdi1)') && !preg_match('/(?<!was called )sdi1/', $text), $text);
+    check('watch member: … nowhere the bare letter, that is a healthy disk today', str_contains($text, 'Unknown device (was called sdi1)') && str_contains($text, 'Which disk it is I don\'t know') && !preg_match('/(?<!was called )sdi1/', $text), $text);
     $wo = new WatchDisks("$tmp/o");
     $one = $missing;
     unset($one['tank']['l2cache'], $one['tank']['spares']);

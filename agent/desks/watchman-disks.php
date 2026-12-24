@@ -101,6 +101,7 @@ function watchmanDisksLook(array $paths, array $mem, ?int $now = null): ?array
         $sit = diskstateUnmountable($d, $was, $place);
         if ($sit !== null) {
             $look['unmount']["disk:$name"] = ['n' => $name, 'id' => $id, 'sit' => $sit, 'fs' => $fs, 'was' => (string) (($was ?? $place)['fs'] ?? ''), 'cache' => $pool,
+                'others' => $pool ? watchmanDisksOthers($name, $disks) : [],
                 'reason' => mb_substr(trim((string) preg_replace('/^Unmountable:?/', '', $status)), 0, 80)];
         }
     }
@@ -309,7 +310,7 @@ function watchmanDisksCompare(array &$book, array &$st, ?array $look, int $now, 
         if ($x['sit'] === 'unsure' && $now - $first < DISKSTATE_WAIT && ($mem['known'][$key]['id'] ?? null) !== $x['id']) {
             continue;                           // assigned a moment ago, perhaps: the user is at it
         }
-        $added[] = watchmanDisksNote($book, $mem, 'hw_unmount', $key, ['name' => $x['n']] + array_diff_key($x, ['n' => 1]), $x['n'], $now, $now - $first);
+        $added[] = watchmanDisksNote($book, $mem, 'hw_unmount', $key, ['name' => $x['n']] + array_filter(array_diff_key($x, ['n' => 1]), fn ($v) => $v !== false && $v !== []), $x['n'], $now, $now - $first);
     }
     foreach ($look['members'] as $key => $x) {
         $is[$key] = true;
