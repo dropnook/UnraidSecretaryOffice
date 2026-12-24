@@ -1,0 +1,116 @@
+{
+    "v": 1,
+    "time": 1798120800,
+    "looked": 1798120800,
+    "phase": "ready",
+    "array": null,
+    "tally": {
+        "disks": 0,
+        "pools": 2,
+        "bad": 0,
+        "look": 0,
+        "wait": 0,
+        "unseen": 0,
+        "asleep": 0,
+        "ok": 2,
+        "sleep": 0
+    },
+    "patients": [
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "domains",
+                        "kind": "snapshot",
+                        "level": "local"
+                    },
+                    {
+                        "name": "appdata",
+                        "kind": "offsite",
+                        "at": 1798073220,
+                        "less": [
+                            "neue-app"
+                        ],
+                        "less_n": 1,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "cache",
+            "kind": "pool",
+            "size": 2000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-2TB-C001",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "mirror",
+            "members": [
+                {
+                    "name": "cache",
+                    "id": "DEMO-NVME-2TB-C001",
+                    "size": 2000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "cache2",
+                    "id": "DEMO-NVME-2TB-C002",
+                    "size": 2000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "all",
+                "why": "single",
+                "rebuild": "no",
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Downloads",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 301
+            },
+            "name": "downloads",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-SSD-4TB-L001",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "single",
+            "members": [
+                {
+                    "name": "downloads",
+                    "id": "DEMO-SSD-4TB-L001",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        }
+    ],
+    "duration_ms": 140
+}

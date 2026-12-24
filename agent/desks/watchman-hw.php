@@ -584,7 +584,7 @@ function watchmanHwMicrocode(?array $cpu): string
  */
 const WATCH_HW_WEAR_DAYS  = 90;             // a point a day per disk, this many days
 const WATCH_HW_WEAR_GREW  = 30;             // «+12 in 30 days»
-const WATCH_HW_WEAR_ATA   = [5 => true, 187 => true, 188 => true, 197 => true, 198 => true, 199 => false];     // grows: told / quiet (199)
+const WATCH_HW_WEAR_ATA   = WA_SMART_GROWS;     // grows: told / quiet (199)
 const WATCH_HW_WEAR_USED  = [90, 100];      // the life used reaching these: a quiet line
 const WATCH_HW_WEAR_QUIET = 86400;          // a quiet line of a disk once a day
 // the attributes' names as smartctl writes them (the same in every language)

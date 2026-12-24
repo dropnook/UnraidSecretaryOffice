@@ -2082,6 +2082,7 @@
   "entry.hw_member_errors": "{name} dans le pool {pool} compte de nouvelles erreurs : {grew} de plus, {errors} en tout.",
   "reserve.none": "Il n'y a plus de réserve : si un autre tombe en panne, les données peuvent être perdues.",
   "reserve.unknown": "Combien de réserve il reste, je ne le sais pas pour l'instant.",
+  "to_doctor": "Voir la fiche chez Dr. Hippocrash",
   "adopt.hw_unmount": "« D'accord, pour cette fois » : je ne le redis que si cela empire ou arrive une deuxième fois.",
   "adopt.hw_member": "« D'accord, pour cette fois » : je ne le redis que si cela empire ou arrive une deuxième fois.",
   "check.hw_unmount": {"one": "{name} ne peut pas être monté", "other": "{n} disques ne peuvent pas être montés, le dernier : {name}"},

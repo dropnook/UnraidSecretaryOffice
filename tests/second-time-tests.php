@@ -60,6 +60,8 @@ const SECOND_TIME = [
     'agent/desks/fanboy.php:told.json'                 => ['holds' => 'as above, from the agent\'s side', 'ends' => 'fanboyUntellOnce(); a restart of the server', 'test' => 'testSecondTimeFanboy'],
     'agent/desks/fanboy-control.php:refused'           => ['holds' => '', 'ends' => 'a write that went through', 'why' => 'counts refused writes; the fan goes to the BIOS and it is said (testFanboyR5Refused)'],
     'agent/desks/fanboy-watch.php:seen|told' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
+    // Dr. Hippocrash
+    'agent/desks/hippocrash-look.php:tried'            => ['holds' => 'his look into the folders of a disk that hung', 'ends' => 'HIPPO_MAP_DAY (an hour while his page is open); a time in the future counts as now', 'test' => 'testSecondTimeHippo'],
     // Ms. Logs, Ms. Dustdevil
     'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],
     'agent/desks/logs-flood.php:tries'                 => ['holds' => '', 'ends' => 'with the case', 'why' => 'counts the tries of `told`'],
@@ -82,7 +84,8 @@ const SECOND_TIME = [
     'agent/desks/watchman*.php:fail_ips'               => ['holds' => 'entries about failed logins from an address you answered for', 'ends' => 'far more than its usual day (told); 30 quiet days', 'test' => 'testSecondTimeWatchmanFails'],
     'agent/desks/watchman*.php:notified|told'          => ['holds' => 'the same notification again', 'ends' => 'only kept once sent; a time ahead counts as due', 'test' => 'testSecondTimeWatchman'],
     'agent/desks/watchman-disks.php:known'             => ['holds' => 'telling again about a disk or a pool device that is broken', 'ends' => 'he sees it healed, gone or another disk in its place; it gets worse', 'test' => 'testSecondTimeWatchmanDisks'],
-    'agent/desks/watchman-disks.php:disks-seen.json'   => ['holds' => '', 'ends' => 'read once, at his very first look', 'why' => 'the backup engine\'s list of what was ever mounted here; what he remembers of a place himself ends with the place (testSecondTimeWatchmanDisks)'],
+    'agent/lib/disklook.php:seen'                      => ['holds' => '', 'ends' => 'with the look', 'why' => 'the devices it found, by name'],
+    'agent/lib/disklook.php:disks-seen.json'           => ['holds' => '', 'ends' => 'read once, at his very first look', 'why' => 'the backup engine\'s list of what was ever mounted here; what he remembers of a place himself ends with the place (testSecondTimeWatchmanDisks)'],
     'agent/desks/watchman*.php:tries'                  => ['holds' => '', 'ends' => 'with its entry; dropped once told or after OFFICE_NOTIFY_TRIES', 'why' => 'counts the tries of `told`'],
     'agent/desks/watchman*.php:ips'                    => ['holds' => 'the entry «login from a new address»', 'ends' => 'the cap of the list', 'why' => 'finding 5 of 2026-12-23: whether it ends after quiet days is the owner\'s decision, not made yet'],
     'agent/desks/watchman*.php:acks|asked|cve-tried.json|known|muted|no-acks.json|noted|seen|seen.json' => ['holds' => 'entries about what is known, noted or answered', 'ends' => 'a fingerprint, 30 days without it, or the cap', 'why' => 'read to their ends 2026-12-23 (befund: in order)'],

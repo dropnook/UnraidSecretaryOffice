@@ -2398,6 +2398,8 @@ function entryRow(e, owner) {
   main.append(name, meta);
   const stop = e.open ? stopBoard(e) : null;      // what not to do now: seen without unfolding
   if (stop) main.appendChild(stop);
+  const doctor = e.open ? doctorLink(e) : null;
+  if (doctor) main.appendChild(doctor);
   r.appendChild(main);
   if (e.open) {
     const acts = el('div', 'wm-entry-acts');
@@ -2452,7 +2454,7 @@ function entryRow(e, owner) {
 
 /**
  * The stop board of a disk that can't be mounted or a pool's device that failed: the agent says which sentences (e.stop:
- * {calm, say, more}, keys of the office's own disk.stop.*; agent/lib/diskstate.php says where each comes from). Null: nothing to stop
+ * {calm, say, more, parts}, keys of the office's own disk.stop.*; agent/lib/diskstate.php says where each comes from). Null: nothing to stop
  */
 function stopBoard(e) {
   const s = e.stop;
@@ -2460,11 +2462,43 @@ function stopBoard(e) {
   const params = entryParams(e);
   const line = (k) => (Office.has(`disk.stop.${k}`) ? Office.t(`disk.stop.${k}`, params) : '');
   const box = el('div', 'notice wm-stop' + (s.calm ? ' info' : ''));
-  box.append(el('strong', '', Office.t(s.calm ? 'disk.stop.title_calm' : 'disk.stop.title')), el('div', '', s.say.map(line).filter(Boolean).join(' ')));
+  const [own, diag] = stopWords(s, params, s.more.includes('diag') ? line('diag') : '');
+  box.append(el('strong', '', Office.t(s.calm ? 'disk.stop.title_calm' : 'disk.stop.title')), el('div', '', own));
   // the button that formats all of them at once: a line of its own, as loud as the rest
   const format = s.more.filter((k) => k.startsWith('format')).map(line).filter(Boolean).join(' ');
   if (format) box.appendChild(el('div', 'wm-stop-format', format));
-  box.appendChild(el('div', 'wm-stop-more', s.more.filter((k) => !k.startsWith('format')).map(line).filter(Boolean).join(' ')));
+  box.appendChild(el('div', 'wm-stop-more', [diag, ...s.more.filter((k) => !k.startsWith('format') && k !== 'diag').map(line)].filter(Boolean).join(' ')));
+  return box;
+}
+
+/**
+ * A board's own sentences, the diagnostics right before its first step (parts: a letter a sentence, n leave alone, s a step, w why), and the diagnostics when they
+ * found no place there. A text is taken apart before the names go in: no name is ever cut
+ */
+function stopWords(s, params, diag) {
+  const hold = Object.fromEntries(Object.keys(params).map((k) => [k, `\u0001${k}\u0001`]));
+  const out = [];
+  s.say.filter((k) => Office.has(`disk.stop.${k}`)).forEach((k) => {
+    const parts = Office.t(`disk.stop.${k}`, hold).replace(/([.!?])\s+/g, '$1\u0002').split('\u0002');
+    const letters = String((s.parts || {})[k] || '');
+    parts.forEach((x, i) => {
+      if (diag && letters.length === parts.length && letters[i] === 's') { out.push(diag); diag = ''; }
+      out.push(x.replace(/\u0001(\w+)\u0001/g, (m, n) => String(params[n])));
+    });
+  });
+  return [out.join(' '), diag];
+}
+
+/** An entry about one of Unraid's disks or pools: a link to its card at Dr. Hippocrash, who explains it — nothing more, and only while hired */
+function doctorLink(e) {
+  const p = e.p || {};
+  const name = { hw_unmount: p.name, hw_member: p.pool, hw_wear: p.name, hw_io: p.disk }[e.kind];
+  const d = Office.desks.get('hippocrash');
+  if (!d || !d.hired || typeof name !== 'string' || !/^[\w.~-]{1,64}$/.test(name)) return null;
+  const box = el('div', 'wm-doctor');
+  const a = el('a', '', T('to_doctor'));
+  a.href = `#/hippocrash/disk/${name}`;
+  box.appendChild(a);
   return box;
 }
 

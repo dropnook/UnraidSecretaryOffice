@@ -2082,6 +2082,7 @@
   "entry.hw_member_errors": "{name} im Pool {pool} zählt neue Fehler: {grew} mehr, {errors} insgesamt.",
   "reserve.none": "Reserve gibt es keine mehr: Fällt noch ein Gerät aus, können die Daten weg sein.",
   "reserve.unknown": "Wie viel Reserve bleibt, weiss ich gerade nicht.",
+  "to_doctor": "Karte bei Dr. Hippocrash ansehen",
   "adopt.hw_unmount": "«In Ordnung, dieses Mal»: Ich sage es erst wieder, wenn es schlimmer wird oder ein zweites Mal passiert.",
   "adopt.hw_member": "«In Ordnung, dieses Mal»: Ich sage es erst wieder, wenn es schlimmer wird oder ein zweites Mal passiert.",
   "check.hw_unmount": {"one": "{name} lässt sich nicht einhängen", "other": "{n} Disks lassen sich nicht einhängen, zuletzt: {name}"},

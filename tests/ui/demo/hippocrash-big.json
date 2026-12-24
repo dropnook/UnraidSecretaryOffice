@@ -1,0 +1,2028 @@
+{
+    "v": 1,
+    "time": 1798120800,
+    "looked": 1798120800,
+    "phase": "ready",
+    "array": {
+        "parity": {
+            "slots": 2,
+            "present": 2,
+            "assigned": 2,
+            "works": 2,
+            "off": [],
+            "emulated": [],
+            "left": 2
+        },
+        "building": {},
+        "check": null
+    },
+    "tally": {
+        "disks": 26,
+        "pools": 6,
+        "bad": 0,
+        "look": 2,
+        "wait": 0,
+        "unseen": 0,
+        "asleep": 8,
+        "ok": 22,
+        "sleep": 8
+    },
+    "patients": [
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk7",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D007",
+            "asleep": false,
+            "verdict": "look",
+            "build": null,
+            "cases": [
+                {
+                    "sit": "crc",
+                    "level": "look",
+                    "p": {
+                        "name": "disk7",
+                        "id": "DEMO-HDD-18TB-D007",
+                        "pool": "disk7",
+                        "array": true,
+                        "n": 18,
+                        "since": 1797948000
+                    },
+                    "board": {
+                        "calm": true,
+                        "parts": [
+                            [
+                                "diag",
+                                "s"
+                            ],
+                            [
+                                "@crc",
+                                "wnss"
+                            ],
+                            [
+                                "hands",
+                                "ss"
+                            ],
+                            [
+                                "always",
+                                "s"
+                            ]
+                        ]
+                    }
+                }
+            ],
+            "smart": {
+                "disk7": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            21,
+                            18
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk14",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D014",
+            "asleep": false,
+            "verdict": "look",
+            "build": null,
+            "cases": [
+                {
+                    "sit": "wear",
+                    "level": "look",
+                    "p": {
+                        "name": "disk14",
+                        "id": "DEMO-HDD-18TB-D014",
+                        "pool": "disk14",
+                        "array": true,
+                        "grew": {
+                            "5": 12,
+                            "197": 8
+                        },
+                        "pending": {
+                            "197": 8
+                        },
+                        "failing": [],
+                        "since": 1797948000
+                    },
+                    "board": {
+                        "calm": true,
+                        "parts": [
+                            [
+                                "diag",
+                                "s"
+                            ],
+                            [
+                                "@wear",
+                                "wss"
+                            ],
+                            [
+                                "hands",
+                                "ss"
+                            ],
+                            [
+                                "always",
+                                "s"
+                            ]
+                        ]
+                    }
+                }
+            ],
+            "smart": {
+                "disk14": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "5",
+                            12,
+                            12
+                        ],
+                        [
+                            "197",
+                            8,
+                            8
+                        ],
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "rebuild": "unknown",
+                "one": "none",
+                "why": "parity_spare",
+                "n": 1,
+                "score": 0
+            },
+            "name": "parity",
+            "kind": "parity",
+            "size": 18000000000000,
+            "fs": "",
+            "id": "DEMO-HDD-18TB-P001",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "parity": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "rebuild": "unknown",
+                "one": "none",
+                "why": "parity_spare",
+                "n": 1,
+                "score": 0
+            },
+            "name": "parity2",
+            "kind": "parity",
+            "size": 18000000000000,
+            "fs": "",
+            "id": "DEMO-HDD-18TB-P002",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "parity2": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk1",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D001",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk1": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk2",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D002",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk2": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798030800,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk3",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D003",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk3": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk4",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D004",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk4": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk5",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D005",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk5": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk6",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D006",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk6": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 0
+            },
+            "name": "disk8",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D008",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk8": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk9",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D009",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk9": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk10",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D010",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk10": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk11",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D011",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk11": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk12",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D012",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk12": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk13",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D013",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk13": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk15",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D015",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk15": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 0
+            },
+            "name": "disk16",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D016",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk16": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk17",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D017",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk17": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk18",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D018",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk18": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk19",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D019",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk19": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk20",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D020",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk20": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Schule",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk21",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D021",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk21": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Archiv",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk22",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D022",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk22": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Hoerbuecher",
+                        "kind": "none",
+                        "level": "none"
+                    },
+                    {
+                        "name": "Familienfilme",
+                        "kind": "partner",
+                        "at": 1798075200,
+                        "names": [
+                            "Ferienhaus"
+                        ],
+                        "less": [
+                            "Rohmaterial"
+                        ],
+                        "less_n": 1,
+                        "level": "local",
+                        "note": {
+                            "set": "local",
+                            "why": [],
+                            "since": null,
+                            "partners": [
+                                "Ferienhaus"
+                            ],
+                            "missed": [],
+                            "lacks": [
+                                {
+                                    "name": "Ferienhaus",
+                                    "list": [
+                                        "Rohmaterial"
+                                    ]
+                                }
+                            ]
+                        }
+                    },
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Musik",
+                        "kind": "offsite",
+                        "at": 1798073940,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "disk23",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D023",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk23": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "parity",
+                "rebuild": "yes",
+                "n": 2,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Dokumente",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    },
+                    {
+                        "name": "Familienfotos",
+                        "kind": "offsite",
+                        "at": 1798073880,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 0
+            },
+            "name": "disk24",
+            "kind": "data",
+            "size": 18000000000000,
+            "fs": "xfs",
+            "id": "DEMO-HDD-18TB-D024",
+            "asleep": true,
+            "verdict": "asleep",
+            "build": null,
+            "cases": [],
+            "smart": {
+                "disk24": {
+                    "read": 1798131682,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1797948000
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "appdata",
+                        "kind": "offsite",
+                        "at": 1798073220,
+                        "less": [
+                            "neue-app"
+                        ],
+                        "less_n": 1,
+                        "level": "offsite"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "cache",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-C01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "mirror",
+            "members": [
+                {
+                    "name": "cache",
+                    "id": "DEMO-NVME-4TB-C01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "cache2",
+                    "id": "DEMO-NVME-4TB-C02",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "system",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "apps",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-A01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "mirror",
+            "members": [
+                {
+                    "name": "apps",
+                    "id": "DEMO-NVME-4TB-A01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "apps2",
+                    "id": "DEMO-NVME-4TB-A02",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "domains",
+                        "kind": "snapshot",
+                        "level": "local"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "vms",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-V01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "mirror",
+            "members": [
+                {
+                    "name": "vms",
+                    "id": "DEMO-NVME-4TB-V01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "vms2",
+                    "id": "DEMO-NVME-4TB-V02",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Familienserien",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "media",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-M01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "raidz1",
+            "members": [
+                {
+                    "name": "media",
+                    "id": "DEMO-NVME-4TB-M01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "media2",
+                    "id": "DEMO-NVME-4TB-M02",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "media3",
+                    "id": "DEMO-NVME-4TB-M03",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "all",
+                "why": "single",
+                "rebuild": "no",
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "Downloads",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 301
+            },
+            "name": "downloads",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-D01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "single",
+            "members": [
+                {
+                    "name": "downloads",
+                    "id": "DEMO-NVME-4TB-D01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        },
+        {
+            "loss": {
+                "one": "none",
+                "why": "reserve",
+                "rebuild": "yes",
+                "n": 1,
+                "at": 1798117200,
+                "shares": [
+                    {
+                        "name": "UnraidSecretaryOffice",
+                        "kind": "none",
+                        "level": "none"
+                    }
+                ],
+                "score": 10
+            },
+            "name": "backup",
+            "kind": "pool",
+            "size": 4000000000000,
+            "fs": "zfs",
+            "id": "DEMO-NVME-4TB-B01",
+            "asleep": false,
+            "verdict": "ok",
+            "build": null,
+            "cases": [],
+            "layout": "raidz1",
+            "members": [
+                {
+                    "name": "backup",
+                    "id": "DEMO-NVME-4TB-B01",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "backup2",
+                    "id": "DEMO-NVME-4TB-B02",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "backup3",
+                    "id": "DEMO-NVME-4TB-B03",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                },
+                {
+                    "name": "backup4",
+                    "id": "DEMO-NVME-4TB-B04",
+                    "size": 4000000000000,
+                    "gone": false,
+                    "asleep": false,
+                    "part": ""
+                }
+            ],
+            "smart": [],
+            "looked": 1798120800
+        }
+    ],
+    "duration_ms": 140
+}

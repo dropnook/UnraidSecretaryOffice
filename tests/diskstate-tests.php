@@ -316,7 +316,8 @@ function testDiskstateUnmountable(): void
         array_map(fn ($c) => diskstateReady(parse_ini_string(diskstateFixture('unraid', $c)['var'])), ['maint', 'xfs-sb-gone', 'missing-stopped']));
     same('diskstate: a changed type ripens in ten minutes, a disk nobody knows in a day', [0, 1, 0, 1, 2],
         [diskstateRank('retyped', 0), diskstateRank('retyped', 600), diskstateRank('unsure', 86399), diskstateRank('unsure', 86400), diskstateRank('lost', 0)]);
-    $code = (string) file_get_contents(dirname(__DIR__) . '/agent/lib/diskstate.php') . file_get_contents(dirname(__DIR__) . '/agent/desks/watchman-disks.php');
+    $code = (string) file_get_contents(dirname(__DIR__) . '/agent/lib/diskstate.php') 
+        . file_get_contents(dirname(__DIR__) . '/agent/lib/disklook.php') . file_get_contents(dirname(__DIR__) . '/agent/desks/watchman-disks.php');
     check('diskstate: no disk is ever read for it', !preg_match('#\'(?:dd|blkid|head|od)\'|/dev/\$|fopen\(#', $code));
 }
 
@@ -344,22 +345,22 @@ function testDiskstateBoards(): void
             $text = implode(' ', array_map(fn ($x) => officeNotifyText('', "disk.stop.$x", [], 'en'), $k));
             return (bool) preg_match('/check (?:cable|the cables)|whether cables|take it off/i', $text) !== (bool) preg_grep('/^hands/', $k);
         })));
-    same('boards: … a disk nobody can name: which ones it is not', [['last', 'hands'], ['last', 'hands_unknown'], ['gone', 'hands_all']],
-        array_map(fn ($p) => array_slice($keys($p + ['fs' => 'zfs']), 0, 2), [['sit' => 'last', 'id' => 'S1'], ['sit' => 'last', 'id' => ''], ['sit' => 'gone', 'id' => '']]));
+    same('boards: … a disk nobody can name: which ones it is not', [['last', 'diag', 'hands'], ['last', 'diag', 'hands_unknown'], ['gone', 'diag', 'hands_all']],
+        array_map(fn ($p) => array_slice($keys($p + ['fs' => 'zfs']), 0, 3), [['sit' => 'last', 'id' => 'S1'], ['sit' => 'last', 'id' => ''], ['sit' => 'gone', 'id' => '']]));
     $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME', 'pool' => 'POOL', 'was' => 'WAS'], 'en');
     foreach (['bare', 'gone', 'split', 'filling', 'returned', 'lost', 'lost_place', 'emulated', 'array', 'locked', 'log', 'checksums', 'errors'] as $sit) {
         $text = implode(' ', array_map($en, $keys(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]) ?? []));
         check("boards: $sit never sends anybody to replace it", !preg_match('/(?<!nothing and |nothing, )(?:,| )replace (?:it|NAME)|(?<!un)assign (?:it|a|NAME)\b/i', $text), $text);
     }
     check('boards: without a backup the last reserve says what then', str_contains($en('last'), 'else copy it elsewhere now') && strpos($en('last'), 'copy it') < strpos($en('last'), 'assign it there again') && str_starts_with($en('last'), 'Unplug no other disk of POOL.'));
-    same('boards: a disk that once belonged to the pool is connected: that instead of the search for missing disks, nobody sent to unplug', [['lost', 'old', 'format', 'always'], ['lost', 'parts', 'emptied', 'hands_all', 'start', 'format', 'always']],
+    same('boards: a disk that once belonged to the pool is connected: that instead of the search for missing disks, nobody sent to unplug', [['lost', 'old', 'diag', 'format', 'always'], ['lost', 'parts', 'emptied', 'diag', 'hands_all', 'start', 'format', 'always']],
         [$keys(['sit' => 'lost', 'fs' => 'btrfs', 'cache' => true, 'old' => 'X']), $keys(['sit' => 'lost', 'fs' => 'btrfs', 'cache' => true])]);
     // THE RULE of the second review: which disk holds the older state is never known here — none is called the old one, none is to be erased,
     // and whoever is told to take one off is told to keep it. In every language
     $all = fn (string $lang): array => array_map(fn (string $k): string => officeNotifyText('', $k, ['name' => 'NAME', 'pool' => 'POOL', 'was' => 'WAS', 'old' => 'OLD'], $lang),
         array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')));
     foreach (['en' => ['~(?<!don\'t )(?<!never )\b(?:erase|wipe|empty|clear) (?:it|NAME|OLD|the disk)\b(?! and fills)~i', '~\btake (?:it|NAME|OLD) off\b~i', '~\bkeep it\b~i', '~\b(?:NAME|OLD)\b[^.:]*\b(?:is|holds|has) (?:an? |the )?old~i'],
-              'de' => ['~\b(?:NAME|OLD|sie|die Disk) (?:löschen|leeren)\b~iu', '~(?<!nichts )(?<!andere )(?<!denen )(?<!POOL )\babziehen\b~iu', '~\baufheben\b~iu', '~\b(?:NAME|OLD)\b[^.:]*\b(?:ist|trägt|hat)\b[^.:]*\balte[rn]?\b~iu'],
+              'de' => ['~\b(?:NAME|OLD|sie|die Disk) (?:löschen|leeren)\b~iu', '~(?<!nichts )(?<!keine andere Disk )(?<!andere )(?<!denen )(?<!POOL )\babziehen\b~iu', '~\baufheben\b~iu', '~\b(?:NAME|OLD)\b[^.:]*\b(?:ist|trägt|hat)\b[^.:]*\balte[rn]?\b~iu'],
               'it' => ['~(?<!non )\b(?:cancella|svuota)(?:lo| NAME| OLD)\b~iu', '~(?<!non )\bstaccalo\b~iu', '~\bconservalo\b~iu', '~\b(?:NAME|OLD)\b[^.:]*\bstato vecchio~iu'],
               'fr' => ['~\b(?:efface|vide)-le\b~iu', '~\bdébranche-le\b~iu', '~\bgarde-le\b~iu', '~\b(?:NAME|OLD)\b[^.:]*\bancien état~iu'],
               'es' => ['~\b(?:bórralo|vacíalo)\b~iu', '~\bdesconéctalo\b~iu', '~\bguárdalo\b~iu', '~\b(?:NAME|OLD)\b[^.:]*\bestado antiguo~iu']] as $lang => [$erase, $off, $hold, $named]) {
@@ -377,10 +378,35 @@ function testDiskstateBoards(): void
         $at = array_key_first(preg_grep('/^hands/', $k) ?: []);
         return $at !== null && ($k[$at + 1] ?? '') !== 'start';
     })));
-    same('boards: … ZFS\' half too; a btrfs one must not come back, an array disk is no pool', [['shrunk_zfs', 'hands', 'start', 'always'], ['shrunk', 'hands', 'always'], ['array', 'hands', 'always'], ['errors', 'scrub', 'hands', 'always']],
+    same('boards: the diagnostics before anything that switches the server off or restarts it — in every board, for the Night Watchman too', [], array_values(array_filter([...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun', 'exposed'], function (string $sit) use ($keys): bool {
+        $b = diskstateBoard(['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true]);
+        return $b !== null && (($b['more'][0] ?? '') !== 'diag' || (diskstateBoardParts($b)[0][0] ?? '') !== 'diag' || (end($b['more']) !== 'always' && $sit !== 'unknown'));
+    })));
+    // … said in one go (a notification): what to leave alone, then the diagnostics, then the first step — a name with a full stop in it cuts nothing
+    $wrong = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $say = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'Nr. 2. X', 'pool' => 'POOL', 'was' => 'XFS', 'old' => 'S1'], $lang);
+        foreach ([...array_keys(DISKSTATE_RANK), 'disabled', 'parity_off', 'overrun', 'exposed'] as $sit) {
+            $p = ['sit' => $sit, 'fs' => 'zfs', 'was' => 'zfs', 'cache' => true, 'id' => 'S'];
+            $b = diskstateBoard($p);
+            if ($b === null) {
+                continue;
+            }
+            $text = explode("\n", diskstateBoardText($p, ['name' => 'Nr. 2. X', 'pool' => 'POOL', 'was' => 'XFS', 'old' => 'S1'], $lang), 2)[1];
+            $letters = implode('', array_map(fn (string $k): string => DISKSTATE_PARTS[$k], $b['say']));
+            $before = explode($say('diag'), $text);
+            $n = count(array_filter(preg_split('/(?<=[.!?])\s+/u', str_replace('Nr. 2. X', 'X', $before[0])) ?: []));
+            $whole = trim((string) preg_replace('/ +/', ' ', implode(' ', $before))) === implode(' ', array_map($say, [...$b['say'], ...array_diff($b['more'], ['diag'])]));
+            if (count($before) !== 2 || !$whole || $n !== (($i = strpos($letters, 's')) === false ? strlen($letters) : $i)) {
+                $wrong[] = "$lang $sit: $text";
+            }
+        }
+    }
+    same('boards: in one go: the diagnostics right before the first step, once, and nothing else moved', [], $wrong);
+    same('boards: … ZFS\' half too; a btrfs one must not come back, an array disk is no pool', [['shrunk_zfs', 'diag', 'hands', 'start', 'always'], ['shrunk', 'diag', 'hands', 'always'], ['array', 'diag', 'hands', 'always'], ['errors', 'scrub', 'diag', 'hands', 'always']],
         [$keys(['sit' => 'shrunk', 'fs' => 'zfs', 'id' => 'S']), $keys(['sit' => 'shrunk', 'fs' => 'btrfs', 'id' => 'S']), $keys(['sit' => 'array', 'fs' => 'zfs', 'id' => 'S', 'array' => true]), $keys(['sit' => 'errors', 'fs' => 'btrfs', 'id' => 'S', 'array' => true, 'left' => 1])]);
     check('boards: … with Unraid\'s own words', str_contains(officeNotifyText('', 'disk.stop.start', ['pool' => 'P'], 'en'), 'Missing pool disk') && str_contains($en('start'), 'auto start'), $en('start'));
-    same('boards: errors where nothing has a second copy: no scrub without end', [['errors', 'hands', 'start', 'always'], ['errors', 'scrub', 'hands', 'start', 'always']],
+    same('boards: errors where nothing has a second copy: no scrub without end', [['errors', 'diag', 'hands', 'start', 'always'], ['errors', 'scrub', 'diag', 'hands', 'start', 'always']],
         [$keys(['sit' => 'errors', 'fs' => 'btrfs', 'id' => 'S', 'left' => 0]), $keys(['sit' => 'errors', 'fs' => 'btrfs', 'id' => 'S', 'left' => null])]);
     check('boards: what is emulated: no New Config', str_contains($en('emulated'), 'No New Config: the content may be in parity only'), $en('emulated'));
     same('boards: after a check of XFS: Zero Log only after asking', [true, false], [in_array('zero', $keys(['sit' => 'lost', 'fs' => 'xfs']), true), in_array('zero', $keys(['sit' => 'lost', 'fs' => 'btrfs']), true)]);
@@ -402,8 +428,128 @@ function testDiskstateBoards(): void
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
-        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
+        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'id' => 'S1', 'array' => true]) ?? [], ['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun', 'exposed']), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
         ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => [...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], ...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true]) ?? []], array_keys(DISKSTATE_RANK)))));
+}
+
+/**
+ * What a sentence says (DISKSTATE_PARTS): one letter each, in every language — so «leave alone» and «next step» can stand apart on a page
+ * without a second version of any text; and what is taken apart is, put together again, the text itself
+ */
+function testDiskstateParts(): void
+{
+    $texts = fn (string $l): array => array_filter(langFile(OFFICE_WEB . "/lang/$l.json"), fn ($k) => str_starts_with($k, 'disk.stop.') && !str_starts_with($k, 'disk.stop.title'), ARRAY_FILTER_USE_KEY);
+    same('board parts: every sentence of the boards has its letters, and none too many', [],
+        [...array_diff(array_map(fn ($k) => substr($k, 10), array_keys($texts('en'))), array_keys(DISKSTATE_PARTS)), ...array_diff(array_keys(DISKSTATE_PARTS), array_map(fn ($k) => substr($k, 10), array_keys($texts('en'))))]);
+    $wrong = [];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+        foreach ($texts($l) as $k => $text) {
+            if (count(preg_split('/(?<=[.!?])\s+/u', $text) ?: []) !== strlen(DISKSTATE_PARTS[substr($k, 10)] ?? '')) {
+                $wrong[] = "$l $k";
+            }
+        }
+    }
+    same('board parts: as many sentences as letters in all five languages', [], $wrong);
+    // the letters say what the sentences say: a prohibition is one, a step none
+    $no = $yes = [];
+    foreach ($texts('de') as $k => $text) {
+        foreach (preg_split('/(?<=[.!?])\s+/u', $text) ?: [] as $i => $s) {
+            $forbids = preg_match('/\b(?:nicht|nichts|keine?|noch nicht)\b/iu', $s) === 1;
+            if (DISKSTATE_PARTS[substr($k, 10)][$i] === 'n' ? !$forbids && !preg_match('/nur richtig|formatiert alle|löscht|Erst drücken|abziehen/u', $s) : false) {
+                $no[] = "$k $i";
+            }
+            if (DISKSTATE_PARTS[substr($k, 10)][$i] === 'w' && preg_match('/\b(?:prüfen|zuweisen|drücken|stoppen|sichern|wegkopieren)\b/u', $s)) {
+                $yes[] = "$k $i";
+            }
+        }
+    }
+    same('board parts: what is said to be left alone is a prohibition, what only explains asks for nothing', [[], []], [$no, $yes]);
+    foreach (array_keys(DISKSTATE_RANK) as $sit) {
+        foreach (['xfs', 'zfs', 'btrfs'] as $fs) {
+            $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'id' => 'S']);
+            $letters = $b === null ? 's' : implode('', array_column(diskstateBoardParts($b), 1));
+            check("board parts: $sit ($fs): always a next step", str_contains($letters, 's'));
+        }
+    }
+    same('board parts: what nobody has tested: change nothing, ask', [[['diag', 's'], ['unknown', 'wns']], false], [diskstateBoardParts(diskstateBoard(['sit' => 'unknown'])), diskstateBoard(['sit' => 'unknown'])['calm']]);
+}
+
+/**
+ * An array disk Unraid took out of service: which situation it is, its board — and that nobody is told so before it was recorded on a real
+ * server: every situation in DISKSTATE_ARRAY_TRIED names its case in unraid.json, and that very case gives it
+ */
+function testDiskstateArrayDisk(): void
+{
+    $ok = fn (string $type, array $more = []): array => $more + ['type' => $type, 'status' => 'DISK_OK', 'device' => 'sdb', 'idSb' => 'S', 'fsStatus' => 'Mounted'];
+    $all = ['parity' => $ok('Parity'), 'disk1' => $ok('Data'), 'disk2' => $ok('Data')];
+    // $fresh: errors that came between two looks, or a disk that is gone · $faults: errors lately, sectors it can't read
+    $is = fn (string $name, array $over, array $building = [], array $fresh = [], array $faults = []): ?string => diskstateArrayDisk($name, array_replace_recursive($all, $over), $building, $fresh, $faults);
+    $off = ['status' => 'DISK_DSBL'];
+    $gone = ['status' => 'DISK_NP_DSBL', 'device' => '', 'idSb' => ''];
+    $p2 = ['parity2' => $ok('Parity')];
+    same('array disk: disabled, its content computed; started without it; parity; more out than parity carries', ['disabled', 'disabled', 'parity_off', 'overrun', 'overrun', 'overrun'],
+        [$is('disk1', ['disk1' => $off]), $is('disk1', ['disk1' => $gone]), $is('parity', ['parity' => $off]), $is('disk1', ['disk1' => $off, 'disk2' => $gone]), $is('disk1', ['disk1' => $off, 'parity' => $off]), $is('parity', ['disk1' => $off, 'parity' => $off])]);
+    same('array disk: works; the empty second parity place; another state; a pool\'s; one whose content can\'t be mounted (its board is `emulated`); being rebuilt', [null, null, null, null, null, null],
+        [$is('disk1', []), $is('parity2', ['parity2' => ['type' => 'Parity'] + $gone]), $is('disk1', ['disk1' => ['status' => 'DISK_WRONG']]), $is('disk1', ['disk1' => ['type' => 'Cache'] + $off]),
+         $is('disk1', ['disk1' => $off + ['fsStatus' => 'Unmountable: wrong or no file system']]), $is('disk1', ['disk1' => ['status' => 'DISK_INVALID']], ['disk1' => ['what' => 'rebuild']])]);
+    $half = ['disk1' => ['status' => 'DISK_INVALID', 'numErrors' => '7']];
+    same('array disk: a board that sends to a rebuild only while every other disk is well: a stopped rebuild, a disabled disk, parity — whatever is wrong with the other', array_fill(0, 3, ['unknown', 'unknown', 'unknown']),
+        array_map(fn (array $x): array => [$is($x[0], $x[1], [], [], ['disk2']), $is($x[0], $x[1], [], [], [$x[0] === 'parity' ? 'disk1' : 'parity']), $is($x[0], $x[1] + ['disk2' => ['status' => 'DISK_WRONG']])], [['disk1', $half], ['disk1', ['disk1' => $off]], ['parity', ['parity' => $off]]]));
+    same('array disk: … its own errors, the ones that threw it out, are none of another', ['unbuilt', 'disabled'], [$is('disk1', $half, [], [], ['disk1']), $is('disk1', ['disk1' => $off], [], ['disk1'], ['disk1'])]);
+    same('array disk: two parity disks, one of them out together with a data disk: not recorded — the same for both, and never «build the parity anew» beside «replace nothing»', ['unknown', 'unknown', null],
+        [$is('disk1', $p2 + ['disk1' => $off, 'parity' => $off]), $is('parity', $p2 + ['disk1' => $off, 'parity' => $off]), $is('parity2', $p2 + ['disk1' => $off, 'parity' => $off])]);
+    same('array disk: … two data disks out with two parity disks, both parity disks out', ['unknown', 'unknown', 'unknown'], [$is('disk1', $p2 + ['disk1' => $off, 'disk2' => $off]), $is('disk2', $p2 + ['disk1' => $off, 'disk2' => $off]), $is('parity', ['parity' => $off, 'parity2' => $off + $ok('Parity')])]);
+    // green in Unraid, and errors coming
+    $err = ['disk1' => ['numErrors' => '20']];
+    same('array disk: errors coming, green in Unraid: only a reserve makes that harmless — disabled parity, none at all, one that carries another disk already', [null, 'exposed', 'exposed', 'exposed'],
+        [$is('disk1', $err, [], ['disk1']), $is('disk1', $err + ['parity' => $off], [], ['disk1']), diskstateArrayDisk('disk1', array_diff_key(array_replace_recursive($all, $err), ['parity' => 1]), [], ['disk1']), $is('disk1', $err + ['disk2' => $gone], [], ['disk1'])]);
+    same('array disk: … an old count that doesn\'t move is none, however bare the disk is', [null, null], [$is('disk1', $err + ['parity' => $off], [], [], ['disk1']), diskstateArrayDisk('disk1', array_diff_key(array_replace_recursive($all, $err), ['parity' => 1]), [], [], ['disk1'])]);
+    same('array disk: … whoever is out beside it has no board of its own: first the one with the errors', ['beside', 'beside'], [$is('parity', $err + ['parity' => $off], [], ['disk1']), $is('disk2', $err + ['disk2' => $gone], [], ['disk1'])]);
+    // while Unraid is building: nobody has tried it — alike for the one with the errors and the one being built
+    $sync = ['disk2' => ['what' => 'rebuild']];
+    $re = ['disk2' => ['status' => 'DISK_INVALID']];
+    same('array disk: errors coming on one disk while another is rebuilt, or parity is built: unknown for both, never «switch the server off», never «just wait»', [['unknown', 'unknown', null], ['unknown', 'unknown', null]],
+        [[$is('disk1', $err + $re, $sync, ['disk1']), $is('disk2', $err + $re, $sync, ['disk1']), $is('parity', $err + $re, $sync, ['disk1'])],
+         [$is('disk1', $err, ['parity' => ['what' => 'parity']], ['disk1']), $is('parity', $err, ['parity' => ['what' => 'parity']], ['disk1']), $is('disk2', $err, ['parity' => ['what' => 'parity']], ['disk1'])]]);
+    same('array disk: … an old count is no reason to alarm anybody then', [null, null], [$is('disk1', $err + $re, $sync, [], ['disk1']), $is('disk2', $err + $re, $sync, [], ['disk1'])]);
+    same('array disk: … one that fails then', ['unknown', 'unknown'], [$is('disk1', ['disk1' => $off] + $re, $sync), $is('disk2', ['disk1' => $off] + $re, $sync)]);
+    same('array disk: … a new disk being cleared changes nothing for the others while parity has a reserve', [null, 'unknown'], [$is('disk1', $err, ['disk2' => ['what' => 'clear']], ['disk1']), $is('disk1', $err + ['parity' => $off], ['disk2' => ['what' => 'clear']], ['disk1'])]);
+    same('array: a data disk\'s place without any serial is no empty one, an empty one (DISK_NP) is — and only parity\'s second place may be DISK_NP_DSBL and empty', [true, false, false],
+        [diskstateAssigned(['type' => 'Data'] + $gone), diskstateAssigned(['type' => 'Data', 'status' => 'DISK_NP'] + $gone), diskstateAssigned(['type' => 'Parity'] + $gone)]);
+    $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME'], 'en');
+    $keys = fn (string $sit): array => (function () use ($sit): array { $b = diskstateBoard(['sit' => $sit, 'id' => 'S', 'array' => true]); return [...($b['say'] ?? []), ...($b['more'] ?? [])]; })();
+    same('array disk: whoever is sent to a cable switches the server off first and knows the disk; no pool\'s start rule', [['disabled', 'diag', 'hands', 'always'], ['parity_off', 'diag', 'hands', 'always'], ['overrun', 'diag', 'always'], ['exposed', 'diag', 'always']],
+        array_map($keys, ['disabled', 'parity_off', 'overrun', 'exposed']));
+    same('array disk: a stopped rebuild needs no hand at the disks', ['unbuilt', 'diag', 'always'], $keys('unbuilt'));
+    check('array disk: disabled: no New Config, no format, no other disk; first look whether all is there, then onto a new disk, the old one kept; the same one only after the long test',
+        preg_match('/^No ⟦?New Config⟧?.*Format nothing and unplug no other disk\\. First look on NAME whether everything is there.*don\'t rebuild, ask.*onto a new disk\\. Keep the old one.*same disk only if the long SMART test runs through/us', $en('disabled')) === 1, $en('disabled'));
+    check('array disk: more gone than parity carries: nobody is sent to rebuild, replace, assign or format, nor to a start that would rebuild', preg_match('/Format nothing, assign or replace nothing, rebuild nothing, no ⟦?New Config⟧?\\..*switch the server off.*only when all disks are there.*announces «Data-Rebuild» for the start, don\'t start.*can be back.*switch auto start back on/us', $en('overrun')) === 1
+        && !preg_match('/start the rebuild|on a new disk|will be back/', $en('overrun')), $en('overrun'));
+    check('array disk: errors and no protection: the server stays on until what matters is copied away', preg_match('/^Format nothing, assign or replace nothing.*Don\'t switch the server off yet.*can still be opened\\. If so, copy away now what has no backup.*Once all is saved or nothing can be read any more.*then switch the server off/us', $en('exposed')) === 1, $en('exposed'));
+    check('array disk: parity: no files on it, but no protection', str_contains($en('parity_off'), 'No files lie on parity') && str_contains($en('parity_off'), 'it protects nothing'));
+    same('array disk: not recorded: unknown; recorded: itself', ['unknown', 'unknown', 'disabled'], [diskstateArrayTried('disabled', []), diskstateArrayTried(null, ['disabled' => 'x']), diskstateArrayTried('disabled', ['disabled' => 'x'])]);
+    // the whole way on a real server (uso-test4, Unraid 7.4.1, 2026-12-24): it fails while written to, the array is started without it, it is rebuilt, the rebuild is stopped
+    $at = function (string $case, string $name = 'disk1', array $fresh = []): array {
+        $ini = diskstateIni($case);
+        $building = waBuilding(parse_ini_string(diskstateFixture('unraid', $case)['var']), $ini);
+        $a = waParity($ini, $building);
+        return [$ini[$name]['status'], $a['works'], $a['emulated'], $a['left'], diskstateArrayDisk($name, $ini, $building, $fresh)];
+    };
+    same('array disk: recorded: parity carries it, and nothing more — also once the array runs without the disk and its place has no serial any more (2.0.4 said «one more»)', [
+        ['DISK_OK', 1, [], 1, null], ['DISK_DSBL', 1, ['disk1'], 0, 'disabled'], ['DISK_NP_DSBL', 1, ['disk1'], 0, 'disabled'], ['DISK_INVALID', 1, ['disk1'], 0, null], ['DISK_INVALID', 1, ['disk1'], 0, 'unbuilt']],
+        array_map($at, ['array-ok', 'array-disabled', 'array-without-it', 'array-rebuilding', 'array-rebuild-stopped']));
+    // … then parity first, and disk1 after it: Unraid shows the dead disk green; it doesn't start the array without both; with disk1 attached again everything was back
+    same('array disk: recorded: parity out: the files are untouched, nothing protects them; then a dead disk that stays DISK_OK; the array that doesn\'t start; started again without parity', [
+        ['DISK_DSBL', 0, [], 0, 'parity_off'], ['DISK_OK', 0, [], 0, null], ['DISK_OK', 0, [], 0, 'exposed'], ['DISK_NP_MISSING', 0, ['disk1'], 0, 'overrun'], ['DISK_OK', 0, [], null, null]],
+        [$at('array-parity-out', 'parity'), $at('array-parity-out'), $at('array-two-out', 'disk1', ['disk1']), $at('array-too-many'), $at('array-without-parity')]);
+    $wrong = [];
+    foreach (DISKSTATE_ARRAY_TRIED as $sit => $case) {
+        $is = array_map(fn ($n) => $at($case, (string) $n, $case === 'array-two-out' ? ['disk1'] : [])[4], array_keys(array_filter(diskstateIni($case), fn ($d) => isset($d['status']))));
+        if (!in_array($sit, $is, true)) {
+            $wrong[$sit] = $is;
+        }
+    }
+    same('array disk: whatever he knows was recorded, and the recording gives it', [], $wrong);
 }
 
 function testDiskstateArray(): void
@@ -496,7 +642,7 @@ final class WatchDisks
         @unlink("{$this->tmp}/asked");
         $paths = ['disk_state' => true, 'var_ini' => "{$this->tmp}/var.ini", 'disks_ini' => "{$this->tmp}/disks.ini", 'zpool' => "{$this->tmp}/zpool", 'btrfs' => "{$this->tmp}/btrfs",
                   'sys_btrfs' => "{$this->tmp}/sys", 'btrfs_scrubs' => "{$this->tmp}/scrubs", 'engine' => "{$this->tmp}/engine", 'devs_ini' => "{$this->tmp}/devs.ini"];
-        $look = watchmanDisksLook($paths, watchmanDisksMem($this->st['disks'] ?? null), $now);
+        $look = diskLook($paths, diskLookMem($this->st['disks'] ?? null), $now);
         $this->asked = is_file("{$this->tmp}/asked") ? file("{$this->tmp}/asked", FILE_IGNORE_NEW_LINES) : [];
         return [watchmanDisksCompare($this->book, $this->st, $look, $now, $fresh), $this->open()];
     }
@@ -576,7 +722,7 @@ function testWatchmanDisksUnmount(): void
         check("watch disks: its words and its board in $lang, nothing left open", str_contains($text, 'uso204v') && str_contains($text, 'XFS') && !preg_match('/\{\w+\}|disk\.stop/', $text) && strlen($text) > 300, $text);
     }
     check('watch disks: an alert: one click from gone', watchmanDisksAlert([$w->last()]));
-    same('watch disks: the page gets the sentences by their keys, only while it is open', [['calm' => false, 'say' => ['lost', 'check', 'emptied'], 'more' => ['zero', 'format', 'always']], null],
+    same('watch disks: the page gets the sentences by their keys, only while it is open', [['calm' => false, 'say' => ['lost', 'check', 'emptied'], 'more' => ['diag', 'zero', 'format', 'always'], 'parts' => ['lost' => 'nn', 'check' => 's', 'emptied' => 'n']], null],
         [watchmanDisksBoard($w->last()), watchmanDisksBoard(['noted' => 1] + $w->last())]);
     foreach (DISKSTATE_RANK as $sit => $_) {            // every situation has its words
         check("watch disks: words for $sit", officeNotifyText('watchman', "entry.hw_unmount_$sit") . officeNotifyText('watchman', "entry.hw_member_$sit") !== '');
@@ -761,8 +907,8 @@ function testWatchmanDisksStates(): void
     $w->round($bOnly, $now + 90000);
     file_put_contents("$tmp/2/devs.ini", $dev('tank', 'sdh'));
     $w->round(array_replace_recursive($bOnly, ['tank' => $bad]), $now + 93600);
-    same('states: … then A leaves and is connected again: only A once belonged to it, not B, which holds the pool', ['SERIAL-tank', ['lost', 'old'], ['format', 'always']],
-        [$w->last()['p']['old'], ...array_slice(array_values(watchmanDisksBoard($w->last())), 1)]);
+    same('states: … then A leaves and is connected again: only A once belonged to it, not B, which holds the pool', ['SERIAL-tank', ['lost', 'old'], ['diag', 'format', 'always']],
+        [$w->last()['p']['old'], ...array_slice(array_values(watchmanDisksBoard($w->last())), 1, 2)]);
     check('states: … keep all, nothing taken off, nothing formatted', str_contains($w->words(), "Don't format tank") && str_contains($w->words(), 'On SERIAL-tank there may still be another state of tank') && str_contains($w->words(), 'keep all disks') && !str_contains($w->words(), 'take it off'), $w->words());
     $w = new WatchDisks("$tmp/3");
     [$w->st, $w->book] = [$st, $book];
@@ -910,8 +1056,8 @@ function testWatchmanDisksMember(): void
     $one = array_diff_key($ini, ['tank2' => 1]);
     $wd = new WatchDisks("$tmp/d");
     $wd->round($ini, $now, $real('unraid-mirror'));
-    same('watch member: Unraid went on with one half of a ZFS mirror: told, only the one that left', [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0, true, ['shrunk_zfs', 'hands', 'start', 'always']],
-        [...$wd->round($one, $now + 300, $real('unraid-mirror-went-on-with-one')), $wd->last()['p']['name'], $wd->last()['p']['left'], watchmanDisksAlert([$wd->last()]), array_merge(...array_slice(array_values(watchmanDisksBoard($wd->last())), 1))]);
+    same('watch member: Unraid went on with one half of a ZFS mirror: told, only the one that left', [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0, true, ['shrunk_zfs', 'diag', 'hands', 'start', 'always']],
+        [...$wd->round($one, $now + 300, $real('unraid-mirror-went-on-with-one')), $wd->last()['p']['name'], $wd->last()['p']['left'], watchmanDisksAlert([$wd->last()]), array_merge(...array_slice(array_values(watchmanDisksBoard($wd->last())), 1, 2))]);
     foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
         check("watch member: … its words in $lang", str_contains($wd->words($lang), 'tank2') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $wd->words($lang)) && strlen($wd->words($lang)) > 300, $wd->words($lang));
     }
@@ -1103,10 +1249,10 @@ function testWatchmanDisksBtrfs(): void
     $l->btrfs('three-live-back');
     $l->round($b, $now);
     same('watch btrfs: a device with failed writes: the reserve isn\'t known until a scrub finds nothing', [null, 1],
-        [diskstateBtrfsOf("$tmp/l/sys", $uuid, watchmanDisksMem($l->st['disks'])['clean'])['left'], (function () use ($l, $b, $now, $tmp, $uuid): ?int {
+        [diskstateBtrfsOf("$tmp/l/sys", $uuid, diskLookMem($l->st['disks'])['clean'])['left'], (function () use ($l, $b, $now, $tmp, $uuid): ?int {
             $l->btrfs('three-live-back-scrubbed', 'live-back-scrubbed', $now + 100);
             $l->round($b, $now + 300);
-            return diskstateBtrfsOf("$tmp/l/sys", $uuid, watchmanDisksMem($l->st['disks'])['clean'])['left'];
+            return diskstateBtrfsOf("$tmp/l/sys", $uuid, diskLookMem($l->st['disks'])['clean'])['left'];
         })()]);
 
     // recorded: one half missing at Unraid's array start — it makes the mirror «single», removes the device and its place, and all looks well
@@ -1203,7 +1349,7 @@ function testWatchmanDisksRound(): void
     $lang = officeNotifyLang();
     same('watch disks round: booked and told, one notification', [['hw_unmount'], [['kind' => 'hw_unmount', 'n' => 1, 'sent' => true]], 1], [$r['added'], $r['told'], count($calls())]);
     check('watch disks round: … an alert, with the board of its situation', str_contains($calls()[0] ?? '', '|-i|alert|')
-        && !array_filter(['lost', 'check', 'emptied', 'format', 'always'], fn ($k) => !str_contains($calls()[0] ?? '', officeNotifyText('', "disk.stop.$k", ['name' => 'uso204v'], $lang))), $calls()[0] ?? '');
+        && !array_filter(['lost', 'check', 'emptied', 'diag', 'format', 'always'], fn ($k) => !str_contains($calls()[0] ?? '', officeNotifyText('', "disk.stop.$k", ['name' => 'uso204v'], $lang))), $calls()[0] ?? '');
     $round('xfs-ok', $now + 600);
     $r = $round('xfs-sb-gone', $now + 900);
     same('watch disks round: healed and broken again within the hour: told at once, not after it', [['hw_unmount'], 2], [$r['added'], count($calls())]);

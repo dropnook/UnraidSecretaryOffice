@@ -25,6 +25,7 @@
   "Default spin down delay": "Retardo por defecto para poner discos en reposo",
   "Device": "Dispositivo",
   "Disabled": "Deshabilitado",
+  "Diagnostics": "Diagnóstico",
   "Disk Settings": "Ajustes de Disco",
   "Docker": "Docker",
   "Docker LOG rotation": "Rotación del registro de Docker",

@@ -98,6 +98,7 @@ data/
 ├── restore/, restore-drill/   Mr. Restori's journals, the drill's runs, certificates and its record of throwaways
 ├── mediacache/, gather/   Jack Streamer's tools: their settings, lists and status files (embycache.before-1.65.0: the old one, kept)
 ├── moverelli/             Ms. Moverelli's Smart Mover: smart_mover.ini, excludes/, its log and status, her runs
+├── hippocrash-memory.json, hippocrash-map.json   what Dr. Hippocrash saw of the disks before, which shares lie where
 └── advisor/, caretaker/, cleanup/, snapshot/, watchman/   the desks' own folders
 ```
 
@@ -692,7 +693,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
 `nightorder.php`, `poollevel.php`) and links (`#/<desk>`) — each must work on its own. Entry tests: `testSnapshot*`, `testPlanGone`,
 `testSleepingPools`, `testBackup*`, `testSetup*`, `testJack*`, `testMoverelli*`, `testNight*`, `testPoolLevel`, `testHireNeeds`,
 `testLogs*`, `testWatchman*`, `testParityWhy`, `testCleanup*`, `testWhere*`, `testHiddenStoreroom`, `testAdvisor*`,
-`testRestore*`, `testCaretaker*`, `testAckContent`, `testPartner*`, `testFanboy*` (part `fanboy`), `testAlwaysOn*` (part `alwayson`).
+`testRestore*`, `testHippo*`, `testCaretaker*`, `testAckContent`, `testPartner*`, `testFanboy*` (part `fanboy`), `testAlwaysOn*` (part `alwayson`).
 
 * **`snapshot` — Ms. Snapshotini.** ZFS/btrfs/VM snapshots and plans (lib/snapshotplans.php, `uso-plan-<plan>-…`; retention
   touches only those, never the engine's; plans read only via `snapPlans()`; a gone target is no failure). Lists awake ZFS pools
@@ -1309,7 +1310,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `{thing}` names what an entry is about across days and boots (`watchmanRuleThings()`: a sensor, disk, program, port,
   module, device, the CPU, a CVE, a product), `{thing, max_c}` a sensor up to so many °C; asked more clearly: flash_boot,
   ld_preload, net_gateway, vuln_known, hw_mce, hw_ecc, a whole product.
-  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
+  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, the look and its memory in `agent/lib/disklook.php` (2.1.0, shared with Dr. Hippocrash), tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
   2.4.4 really showed: tests/fixtures/diskstate/). **No disk is ever read for it.** `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never
   reads it. Its texts are the same for a new empty disk and a broken one, so what counts is what ran there before (`state.json` `disks`: `mounted`
   by disk id, `places` by name — a rebuilt disk is new and holds the old one's data; at his very first look also the pool's `uuid` and the backup
@@ -1330,19 +1331,46 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
   raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
   device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told
-  (`shrunk`, `watchmanDisksPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
+  (`shrunk`, `diskLookPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
   by the serial (a ZFS half left alone takes its mirror's guid). **He never says which disk is the old one, and never sends anybody to erase one** (the review of 2.0.4): the
   one that is missing may just as well hold the newer files (a half fails, the other goes on for days, and at the next start it is that one that is missing). `split` — «may show an old
   state», the only thing said of the pool then — when its generation (ZFS: the status' `txg`, the last change of its make-up) is more than `DISKSTATE_SLACK` below the highest seen, when it runs only on
   disks that had missed something without one that hadn't, or when a member is missing though its disk is connected; until such a disk is back or the user answers. A btrfs that can't be mounted
-  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `watchmanDisksOld()`; whoever is a member again is off the
+  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `diskLookOld()`; whoever is a member again is off the
   list), keep all, ask. `idle`: a disk in a pool's place, green in Unraid, and not in the file system (a replace btrfs gave up, a device it wouldn't add). Reserve = built for minus failed, over data, special and dedup, btrfs over
   every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
   `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
   and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
   exception. **The stop boards** (`disk.stop.*` in public/lang: the office's own words, any desk may show them; which sentences: `diskstateBoard()`,
-  the page gets them as `stop`): **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
+  the page gets them as `stop`): the diagnostics (`disk.stop.diag`) right before the first step (`diskstateBoardText()`, his page's `stopWords()`); **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
   disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
+* **`hippocrash` — Dr. Hippocrash** (2.1.0; the same name in all five languages, without Mr. or Ms.; first stage «consultation»). Two pages from the start
+  (the owner, 2026-12-24): the operating table (`#/hippocrash/table`) is empty and says so — «no operation is planned» —, below it what is meant to come (`OPERATIONS` in desk.js, one list: an operation that comes gets its `act` there), every
+  card marked «comes later», no date, no button; what is never done; what to do in an emergency today. **Reads only: no action but `refresh`, no notification, no finding, no job for a colleague; a colleague is a plain link.** hippocrash-look.php reads
+  (disks.ini, var.ini, Unraid's own SMART readings, `diskLook()`, `waPoolRedundancy(…, known:, ask:)` — awake ZFS pools only), hippocrash-cases.php judges and
+  hippocrash-loss.php reckons the loss, both pure (tests/hippocrash-tests.php on tests/fixtures/diskstate/). **One judgement with the Night Watchman:** the look and its memory are
+  agent/lib/disklook.php; while he works here his memory is used through `diskLookKnown()` (what the user answered him counts), else the desk's own
+  (hippocrash-memory.json: `diskRemember()`). **An answer** at the Night Watchman's is read through disklook.php alone (`hippoKnown()`): a pool that `shrunk` is then a quiet line on its card
+  (`fewer`: «running with one disk less since …»), without an answer after `HIPPO_SPLIT` days — an answer holds for the disks it was given for: another one gone, or one more, begins anew (`hippoCovers()`, `hippoAnswered()`); a `split` — «may show an old state» — **never goes by itself**: red, after `HIPPO_SPLIT` days yellow with
+  its date and a board of its own (`@split_old`), until it is answered or a disk that had everything is back. A Night Watchman hired later is shown it at his first look (`diskLookSeed()`: only he takes answers; `ans` in his memory says that he got one), and until then the desk's own memory counts. **He knows only what 2.0.4 knows and
+  what was recorded;** everything else Unraid or ZFS reports is the situation `unknown` (`disk.stop.unknown`): an array disk in a state that isn't in
+  `DISKSTATE_ARRAY_TRIED` (each entry names its recording in unraid.json, `testDiskstateArrayDisk`; not recorded: two parity disks, trouble while something is being built, truly broken sectors: `unknown`, the same on every card it concerns), a pool without a disk, ZFS counting errors on a device that works or knowing of damaged files
+  (`diskstateZfsErrors()`). **The boards are the office's** (`diskstateBoard()`); `DISKSTATE_PARTS` says per sentence whether it forbids, explains or is a step, so his page puts «leave
+  alone» and «next step» apart without a second text (`testDiskstateParts`: as many letters as sentences in all five languages; a name goes in after the text was taken apart). His own
+  sentences (`board.*`, `HIPPO_PARTS`) are for counters and the old state alone; the diagnostics are the first step of every board (`disk.stop.diag`, `diskstateBoardParts()`). **Growth, never the count** (`hippoCount()`: steps of 30 days per serial or btrfs device; a value that fell starts
+  anew; a clean scrub ends btrfs'; the list is `WA_SMART_GROWS` in agent/lib/where.php, the Night Watchman's too) — but sectors a disk can't read right now (`HIPPO_PENDING`: 197, 198) are a suspicion at any number. Unraid's own count at his first look
+  is «since the array was last started», never «in 30 days» (`found`). **An array disk that fails** (`diskstateArrayDisk()`, recorded on uso-test4, 7.4.1, 2026-12-24): `disabled`, `unbuilt` (a rebuild stopped before its end), `parity_off` — all three only while no other array disk
+  shows a fault (`hippoFaults()`), for they send to a rebuild —, `overrun`, and `exposed`: **without a reserve Unraid leaves a dead disk DISK_OK, green and Mounted, only `numErrors` grows** (from 0 at every array start:
+  `hippoErrors()` adds the runs up). `exposed` only for errors that came between two looks since the array was started (`fresh`, for `HIPPO_FRESH`) or a disk that is gone — an old count never turns anybody red —, and never while Unraid is
+  building; whoever is out beside it is `beside` and has no board of its own. **Gone:** `disks.ini` still names a device that /sys/class/block no longer has (`hippoGoneDevices()`): never «nothing stood out». Started without its failed disk, a data place has no device, id or idSb left (`diskstateAssigned()`: DISK_NP_DSBL on a data place is never an empty one; 2.0.4 counted it so and
+  promised one more failure). A parity disk that was there within 30 days and isn't any more: `parity_gone`. Verdicts: bad, look, wait, unseen, asleep, ok — never «healthy» (`testHippoWords`). **Loss:** `one` none | all | gone | held (failed, computed from parity; `last`:
+  one failure more takes it) | unknown, `why` a code (lang `loss.why.*`), null and unread are `unknown`, never a protection — nor is a reserve that needs a disk with faults: with as many of them as there is spare reserve it is `unknown` (`hippoLossSick()`, `doubt`; parity itself: `hippoParitySick()`; pools: `hippoPoolFaults()`). Shares: `is_dir` and one entry of the top folders of an awake disk (an empty
+  folder is no loss), by a process of its own (`job hippocrash-map`, ended after `HIPPO_MAP_WAIT` s: a dying disk may hold it, never the agent), once a day, once an hour with his page open only where no disk spins (a look must never be what keeps one awake);
+  never on a disk that can't be mounted, has errors, is computed from parity (that would wake the others) or lies in a left-out place; hippocrash-map.json, an entry of another disk
+  doesn't hold (`hippoMapNow()`). Saved: `backupProtectionInfo()` with the copy's own time; local snapshots and copies on this server don't count, folders the copy doesn't hold are named (`less`: `hippoLess()`, at a partner `lacks`) and such a share is not saved whole (`hippoWhole()`). **The look is a process of its own** (`job hippocrash-look`): `refresh` answers at once with the
+  last state and `looking`, the page asks again; one that takes longer than `HIPPO_MAP_WAIT` s is left behind (`trouble`: hung), one that ends without a result — its exit code, or for the page no state newer than its start — is `failed`: the page then says
+  so above everything, and nothing on it is green. A data folder that is full or read-only: the state goes to RAM (`hippoRamFile()`, `unsaved`), his memory stays as it was; a pool that gave no answer isn't asked twice in one look. The agent never waits for a disk.
+  Demo states come from his own code: `php tools/hippocrash/demo-states.php` in a copy on a test server.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
   drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
   (`tolerates` now, `plan` as built, `out` what failed, null = not known, `unread` = asleep or no answer) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
@@ -1968,6 +1996,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
 | a ZFS hold | Hold · held · Release hold | Schützen · geschützt · Schutz aufheben | Proteggi · protetto · Togli la protezione | Protéger · protégé · Lever la protection | Proteger · protegida · Quitar la protección |
 | a small coloured mark on a row or card (the UI's «chip»; never the word chip in a text) | label | das Schildchen | l'etichetta | l'étiquette | la etiqueta |
 | the Night Watchman's area · its light · «always okay» · a threshold or switch · his second page · his history | area · light · exception · setting · Setup · history | der Bereich · die Ampel · die Ausnahme · die Einstellung · die Einrichtung · der Verlauf | l'area · il semaforo · l'eccezione · l'impostazione · Impostazioni · la cronologia | la zone · le feu · l'exception · le réglage · Réglages · l'historique | el área · el semáforo · la excepción · el ajuste · Ajustes · el historial |
+| Dr. Hippocrash's verdicts (never «healthy») · his page | needs you · suspicion · being built · not examined · nothing stood out · Patients · What would I lose? | braucht dich · Verdacht · im Aufbau · nicht untersucht · nichts Auffälliges · Patienten · Was verliere ich? | ha bisogno di te · sospetto · in costruzione · non visitato · nulla di particolare · Pazienti · Che cosa perderei? | a besoin de toi · soupçon · en construction · non examiné · rien à signaler · Patients · Que perdrais-je ? | te necesita · sospecha · en construcción · sin examinar · nada llamativo · Pacientes · ¿Qué perdería? |
 | thank-you levels | a coffee for the team · a round for everyone · cake for the whole office · a pay rise and the donations | ein Kaffee fürs Team · eine Runde für alle · Kuchen fürs ganze Büro (deliberately) · Lohnerhöhung und Spenden | un caffè per il team · un giro per tutti · una torta per tutta la segreteria · un aumento e le donazioni | un café pour l'équipe · une tournée pour tout le monde · du gâteau pour tout le secrétariat · une augmentation et les dons | un café para el equipo · una ronda para todos · pastel para toda la secretaría · un aumento de sueldo y las donaciones |
 | share · disk · /boot · Docker template · a log · dataset · Emby's key | share · disk · the flash (a physical stick stays a stick) · template · log · dataset · API key | der Share · die Disk (not Platte) · der Flash · das Template (not Vorlage) · das Protokoll (not Log) · das Dataset · der API-Schlüssel | la condivisione · il disco · l'unità flash · il template · il log (registro = watch book) · il dataset · la chiave API | le partage · le disque · la flash · le modèle · le journal · le dataset · la clé API | el recurso compartido · el disco · el flash · la plantilla · el registro · el dataset · la clave API |
 | Unraid's bell · user → makers · menu item | notifications · report · Report a problem or a wish… | die Benachrichtigungen (one sent: eine Meldung) · die Rückmeldung · Problem oder Wunsch mitteilen… | le notifiche · la segnalazione · Segnala un problema o un desiderio… | les notifications · le signalement · Signaler un problème ou un souhait… | las notificaciones · el comentario · Contar un problema o un deseo… |

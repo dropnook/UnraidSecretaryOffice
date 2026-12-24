@@ -950,6 +950,7 @@
   "newcomer.title": "Nuevo en la secretaría: {name}",
   "bubble.newcomer": "Nuevo en la secretaría: ya puedes contratar {name}.",
   "newcomer.fanboy": "Regula tus ventiladores según lo que de verdad se calienta. Hasta que lo configures y le entregues los ventiladores no regula nada — puedes contratarlo en mi equipo.",
+  "newcomer.hippocrash": "El médico de los discos: una ficha para cada disco y cada pool, qué perderías si hoy fallara uno y qué no hacer en una emergencia. Solo mira y no cambia nada.",
   "newcomer.go": "Ir a contratar",
   "newcomer.away": "Quitar",
   "newcomer.away_title": "La tarjeta no volverá — puedes contratar {name} en el equipo cuando quieras."
