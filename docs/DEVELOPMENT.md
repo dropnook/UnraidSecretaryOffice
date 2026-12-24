@@ -1448,7 +1448,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   had answered, a USB disk of plain files taken over since what its list said (`rsoDisksKept()`). A list belongs to one backup of one server (`host` and `run_time`: a
   server replaced twice mostly keeps its name); one in use (`used`) is never replaced by another's, that one comes beside it. **One rule for «is it here
   again»** (`rsoHere()`), for every kind of line: a share, dataset or folder - something lies in it; a VM - defined; an app - its container or template and something in
-  each of its folders; a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
+  each of its folders (one there but empty = `part`: Docker makes a missing folder at a container's start, and one that always was empty looks the same - said, no
+  alarm); a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
   what is here beside it; what had a copy only while it is surely missing, and never again once it was here (`back`). The overview speaks up only for
   what is surely missing. A ticket its partner never answered proves nothing (`moveFacts()` `unasked`, `had`: `ask`). A file that can't be read is said and put
   aside, never written over. `rsoNoApp()`: `no_app` beside a finished fetch of appdata: folders of no app in the last package, without the office's own.
