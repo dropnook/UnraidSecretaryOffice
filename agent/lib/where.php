@@ -2010,7 +2010,7 @@ function waPoolsKnown(): array
  *   plan: as built · out: what doesn't work, `name` as Unraid calls it — or `former`, the letter a device had that is gone (another
  *   disk may have it by now), `nr` btrfs' number
  */
-function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = '/sys/fs/btrfs', ?string $zpool = null, ?callable $stats = null, array $known = []): array
+function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysBtrfs = BTRFS_SYS, ?string $zpool = null, ?callable $stats = null, array $known = []): array
 {
     $stats ??= fn (string $mount): ?array => diskstateBtrfsStats(bin('btrfs') ?? 'btrfs', $mount, 20);
     $out = [];

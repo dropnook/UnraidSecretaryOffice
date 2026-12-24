@@ -61,6 +61,7 @@
   "Migratable": "Migrable",
   "Minimum free space": "Espacio mínimo disponible en disco",
   "Mirror syslog to flash": "Duplicar registro syslog en la memoria Flash",
+  "Missing pool disk": "Disco faltante de Pool",
   "Move now": "Usar Mover",
   "Mover action": "Acción Mover",
   "Mover Progress": "Mover Progress",
@@ -72,6 +73,7 @@
   "Network Settings": "Ajustes de Red",
   "Network Type": "Tipo de red",
   "Never": "Nunca",
+  "New Config": "Nueva Configuración",
   "NFS Security Settings": "Opciones de Seguridad NFS",
   "No": "No",
   "None": "Ninguno",
@@ -133,5 +135,6 @@
   "VMs": "VMs",
   "VPN Manager": "Ajustes de VPN",
   "WebUI": "Interfaz Web",
-  "Yes": "Sí"
+  "Yes": "Sí",
+  "Zero Log": "Registro cero"
 }

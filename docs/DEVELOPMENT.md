@@ -1308,20 +1308,23 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
   copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
   letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs: its chunks and what it is doing from /sys/fs/btrfs (RAM), its
-  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). **Never read below /sys/fs/btrfs/<uuid>/devinfo/**: after a
-  missing device was removed, Linux up to 6.18 at least leaves its folder there without what it stands for, and one read is a kernel oops that kills the reader
-  and may keep the array from stopping (2026-12-24; `testNothingReadsDevinfo` watches all our code; not `btrfs filesystem show <uuid>` either: it reads
+  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). **Only agent/lib/btrfssys.php reads in /sys/fs/btrfs, and only what is on
+  its lists — never below `<uuid>/devinfo/`**: after a missing device was removed, Linux up to 6.18 at least leaves its folder there without what it stands for, and one read
+  is a kernel oops that kills the reader and may keep the array from stopping (2026-12-24; `testNothingReadsDevinfo` is red for any other place in the code that names the folder;
+  `btrfs filesystem usage` (space.php) reads there by itself, only for devices the kernel still knows; not `btrfs filesystem show <uuid>` either: it reads
   every disk when it doesn't find the UUID). `missing`; back but
   behind (`returned`: the kernel shows nothing of it, only who saw it missing knows) until a scrub begun after that found nothing at all — a read-only one
   writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
   while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
   raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
-  device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told (`shrunk`,
-  `watchmanDisksShrunk()`, memory `built`): an alert when the disk isn't connected any more, else a warning (who left goes by
-  the serial: a ZFS half left alone takes its mirror's guid). **btrfs' old half must never come back** (recorded): only plugged in, the pool is «Unmountable» («cannot import with
-  misplaced devices») — his board names the disk in the way (`old`, by `watchmanDisksOld()`) —; assigned to the pool again, Unraid mounts its old state and the newer files are
-  out of sight: `split`, a member missing although its disk is connected, and `stale` when the mounted disk had left the pool before or the generation
-  (/sys/fs/btrfs/<uuid>/generation) fell. ZFS' old half does no harm: left alone, or wiped and filled when assigned. Unraid doesn't notice a btrfs replace that gave up. Reserve = built for minus failed, over data, special and dedup, btrfs over
+  device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told
+  (`shrunk`, `watchmanDisksPool()`, memory `built`): an alert when the disk isn't connected any more, else a warning, nothing when each of them has another place in Unraid; who left goes
+  by the serial (a ZFS half left alone takes its mirror's guid). **He never says which disk is the old one, and never sends anybody to erase one** (the review of 2.0.4): the
+  one that is missing may just as well hold the newer files (a half fails, the other goes on for days, and at the next start it is that one that is missing). `split` — «may show an old
+  state», the only thing said of the pool then — when its generation (ZFS: the status' `txg`, the last change of its make-up) is more than `DISKSTATE_SLACK` below the highest seen, when it runs only on
+  disks that had missed something without one that hadn't, or when a member is missing though its disk is connected; until such a disk is back or the user answers. A btrfs that can't be mounted
+  while a disk that once belonged to it is connected (recorded: «cannot import with misplaced devices»): its board names that disk (`old`, `watchmanDisksOld()`; whoever is a member again is off the
+  list), keep all, ask. `idle`: a disk in a pool's place, green in Unraid, and not in the file system (a replace btrfs gave up, a device it wouldn't add). Reserve = built for minus failed, over data, special and dedup, btrfs over
   every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
   `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
   and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an

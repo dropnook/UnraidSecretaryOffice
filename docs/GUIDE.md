@@ -525,7 +525,9 @@ When you hire him he learns what is normal. Then he walks his round every five m
 - Disks and pools that fail: a disk Unraid can't mount («Unmountable») where something ran before, and a device of a pool that
   failed — also when the pool still calls itself ONLINE —, or that came back to a btrfs pool without what was written meanwhile.
   And a disk Unraid took out of its pool: it does that by itself when one is missing at the array's start, and the pool looks
-  healthy after that, without a reserve. A btrfs pool that shows an old state, because such a disk was connected again, is an alert.
+  healthy after that, without a reserve. When a pool may show an old state, because newer files may lie on a disk that isn't part
+  of it right now, he says so and what to leave alone; which disk has the newer files he can't tell. And a disk Unraid shows green
+  in a pool's place that isn't part of its file system.
   He says what failed and how much reserve is left, once, and with it a board: what to leave alone now (Unraid's *Format* takes
   all unmountable disks at once), then the next step. A new disk is a quiet line, and a word only after a day. A lost cache or
   spare is a quiet line. He reads no disk for it and repairs nothing. He doesn't look at an internal boot pool, nor at pools
