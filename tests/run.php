@@ -52950,7 +52950,9 @@ function testRestoreMoveGuide(): void
     $openHere = $here;                                 // 2.0.4: a new share left open in Mr. Backupsy's setup has no section, and one a partner alone still keeps
     $openHere['shares_back'][] = ['name' => 'Neu', 'mode' => 'off', 'protection' => 'none', 'protection_note' => null, 'at_partner' => []];
     $openHere['shares_back'][] = ['name' => 'Weg', 'mode' => 'off', 'protection' => 'none', 'protection_note' => null, 'at_partner' => [['name' => 'USOTest4', 'unit' => 'share:Weg']]];
-    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'openHere' => $openHere, 'new' => $new, 'old' => $old, 'usbHere' => $usbHere, 'usbNew' => $usbNew, 'offNew' => $offNew, 'noNew' => $noNew]));
+    // … and a brand-new server, nothing set up and nothing of the old one here: only the shares Unraid was just given
+    $bare = ['shares' => [], 'partners' => [], 'vms' => [], 'engine' => ['kopia' => false], 'shares_back' => array_map(fn ($n) => ['name' => $n, 'mode' => 'off', 'protection' => 'none', 'protection_note' => null, 'at_partner' => []], ['appdata', 'domains', 'system'])] + $here;
+    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'openHere' => $openHere, 'bare' => $bare, 'new' => $new, 'old' => $old, 'usbHere' => $usbHere, 'usbNew' => $usbNew, 'offNew' => $offNew, 'noNew' => $noNew]));
     file_put_contents("$tmp/t.js", <<<'JS'
 const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
@@ -52986,6 +52988,8 @@ JS);
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
     same('move guide page (2.0.4): here — a share left open in the setup has no copy outside and is among those to create; one a partner keeps is no gap',
         [['Filme', 'uso-only', 'Neu'], ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice', 'Neu', 'Weg']], [$r['openHere']['lostShares'], array_column($r['openHere']['shares'], 'name')]);
+    same('move guide page (2.0.4): … a new server where nothing is set up yet knows of no copies, whatever shares it has - step 3 asks for a USB disk then', [false, [], []],
+        [$r['bare']['known'], $r['bare']['shares'], $r['bare']['lostShares']]);
     $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];
     same('move guide page (2.0.0): here — a share and a VM whose only copy outside is on a USB disk are never «no copy outside»: named apart',
         [['Filme'], [], ['uso-only'], ['plain']], $usb($r['usbHere']));
