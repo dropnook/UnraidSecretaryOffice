@@ -1410,6 +1410,7 @@
   "old.had_usb": "{name}: only on a USB disk, isn't here yet",
   "old.had_set": "{name}: by the settings a copy went offsite or to a partner, isn't here yet",
   "old.had_ask": "{name}: isn't here yet. Whether {partner} has a copy isn't known, the ticket was never answered",
+  "old.had_part": "{name}: is here, but nothing lies in {paths}. If that was always empty, tick it",
   "old.stays": "The list stays until you have ticked everything.",
   "old.broken": "I can't read the old server's list as a whole any more, lines of it are missing: {path}",
   "old.all": "Tick everything",

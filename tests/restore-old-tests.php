@@ -140,17 +140,18 @@ function testRestoreOldHere(): void
     $f = fn (string $p): array => ['path' => "/mnt/user/$p", 'share' => explode('/', $p)[0]];
     $app = fn (string $n, array $folders, array $more = []): array => $more + ['name' => $n, 'folders' => array_map($f, $folders), 'shares' => [], 'containers' => [$n], 'templates' => ["my-$n.xml"]];
     $view = ['server' => ['set' => ['place' => 'packs', 'shares' => array_map(fn ($n) => ['name' => $n] + ($n === 'docs' ? ['ds_in' => ['docs/Fotos', 'docs/Leer']] : []), ['docs', 'void', 'far', 'gone', 'packs', BACKUP_OFFICE_SHARE])]],
-        'apps' => [$app('Runs', ['appdata/full']), $app('Hollow', ['appdata/hollow']), $app('NoMore', ['appdata/full']), $app('Tpl', ['appdata/full']), $app('Two', ['appdata/full', 'far/x']), $app('Bare', [])],
+        'apps' => [$app('Runs', ['appdata/full']), $app('Hollow', ['appdata/hollow']), $app('NoMore', ['appdata/full']), $app('Tpl', ['appdata/full']), $app('Two', ['appdata/full', 'far/x']), $app('Bare', []), $app('Half', ['appdata/full', 'appdata/hollow']), $app('Lost', ['appdata/full', 'appdata/nowhere'])],
         'vms' => [['name' => 'Win', 'folders' => []], ['name' => 'Off', 'folders' => []]]];
     try {
-        $now = ['vms' => ['Win' => 'shut off'], 'containers' => ['Runs' => [], 'Hollow' => [], 'Two' => [], 'Bare' => []], 'templates' => "$tmp/mnt/tpl"];
-        $h = rsoHere($view, $ctx, $now);
+        $now = ['vms' => ['Win' => 'shut off'], 'containers' => ['Runs' => [], 'Hollow' => [], 'Two' => [], 'Bare' => [], 'Half' => [], 'Lost' => []], 'templates' => "$tmp/mnt/tpl"];
+        $h = rsoHere($view, $ctx, $now, $hollow);
         same('is it here: a share - something in it, empty, a sleeping disk, no such share; never the backup place or the office\'s own', ['share:docs' => 'here', 'share:void' => 'missing', 'share:far' => 'asleep', 'share:gone' => 'missing'],
             array_filter($h, fn ($k) => str_starts_with($k, 'share:'), ARRAY_FILTER_USE_KEY));
         same('is it here: a dataset or folder in a share - something in it, or empty', ['here', 'missing'], [$h['inside:docs/Fotos'], $h['inside:docs/Leer']]);
         same('is it here: a VM - defined here or not', ['here', 'missing'], [$h['vm:Win'], $h['vm:Off']]);
-        same('is it here: an app - container and data; an empty folder; data but neither container nor template; the template is enough; one of its folders on a sleeping disk; no folder at all',
-            ['app:Runs' => 'here', 'app:Hollow' => 'missing', 'app:NoMore' => 'missing', 'app:Tpl' => 'here', 'app:Two' => 'asleep', 'app:Bare' => 'here'], array_filter($h, fn ($k) => str_starts_with($k, 'app:'), ARRAY_FILTER_USE_KEY));
+        same('is it here: an app - container and data; an empty folder; data but neither container nor template; the template is enough; one of its folders on a sleeping disk; no folder at all; one folder with data and one empty (test4\'s S3 server: nobody knows whether it always was); one folder not there',
+            ['app:Runs' => 'here', 'app:Hollow' => 'missing', 'app:NoMore' => 'missing', 'app:Tpl' => 'here', 'app:Two' => 'asleep', 'app:Bare' => 'here', 'app:Half' => 'part', 'app:Lost' => 'missing'], array_filter($h, fn ($k) => str_starts_with($k, 'app:'), ARRAY_FILTER_USE_KEY));
+        same('is it here: … the empty one is named', ['app:Half' => ['appdata/hollow']], $hollow);
         $quiet = rsoHere($view, $ctx, ['vms' => null, 'containers' => null] + $now);
         same('is it here: the VM service or Docker doesn\'t answer - not looked, never «missing»; an empty folder is missing all the same', ['asleep', 'asleep', 'here', 'missing'], [$quiet['vm:Off'], $quiet['app:NoMore'], $quiet['app:Tpl'], $quiet['app:Hollow']]);
     } finally {
@@ -211,7 +212,7 @@ function testRestoreOldPage(): void
         $two['old_server'][] = ['id' => 'aaaaaaaaaaaa', 'host' => 'Older'] + $two['old_server'][0];
         $cases = ['before' => $world, 'before_silent' => $silent, 'after' => $after($world), 'living' => $living, 'full' => $after($world, ['*'], [], 'OldBox'), 'some' => $after($world, ['share:docs' => 'here', 'app:Jellyfin' => 'asleep', 'vm:Half' => 'here', 'share:archiv' => 'asleep']),
             'back' => $after($world, [], ['back' => ['share:docs', 'app:Jellyfin']]), 'ticked' => $after($world, [], ['done' => $all]), 'part' => $after($world, [], ['done' => ['share:media', 'inside:docs/Fotos']]), 'silent' => $after($silent), 'disk' => $after($disk), 'taken' => $afterTaken,
-            'twins' => $after($twins), 'broken' => $broken, 'two' => $two];
+            'hollow' => $after($world, ['app:Jellyfin' => 'part', 'share:docs' => 'here'], ['hollow' => ['app:Jellyfin' => ['appdata/jellyfin']]]), 'twins' => $after($twins), 'broken' => $broken, 'two' => $two];
         foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
             $r = newServerNode($tmp, ['states' => $cases], $lang);
             if ($r === null) {
@@ -243,6 +244,8 @@ function testRestoreOldPage(): void
             check('old server page: everything ticked never sounds like everything back, and is no alarm any more', $note('ticked') === '' && str_contains($move('ticked'), 'That doesn\'t mean everything is back') && !str_contains($move('ticked'), 'Tick everything'), $move('ticked'));
             same('old server page F3: a ticket never answered - not known, never «there»; before the set-up step 7 says so too, and never that everything has a copy', ['Share docs: isn\'t here yet. Whether Vault has a copy isn\'t known, the ticket was never answered', [], true, true, false],
                 [$text('silent')['share:docs'] ?? null, array_values(array_filter($text('silent'), fn ($x) => str_contains($x, 'was at Vault'))), str_contains($move('before_silent'), 'Whether Vault has a copy of these isn\'t known yet'), str_contains($move('before_silent'), "\n- docs"), str_contains($move('before_silent'), 'Every share and VM')], $move('before_silent'));
+            same('old server page, one rule: an app with an empty folder - on the list with that folder, no alarm for it', ['App Jellyfin: is here, but nothing lies in appdata/jellyfin. If that was always empty, tick it', true],
+                [$text('hollow')['app:Jellyfin'] ?? null, str_contains($note('hollow'), '6 things of the old server OldBox')], $note('hollow'));
             $d = $text('taken');
             same('old server page W1: a USB disk taken over before the set-up - what its list said still holds: archiv is on it, media never was', ['Share archiv: only on a USB disk, isn\'t here yet', 'media: no copy outside OldBox', $text('disk')], [$d['share:archiv'] ?? null, $d['share:media'] ?? null, $d]);
             $w = $text('twins');

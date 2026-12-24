@@ -1410,6 +1410,7 @@
   "old.had_usb": "{name}: solo en un disco USB, aquí aún no está",
   "old.had_set": "{name}: según los ajustes una copia salía fuera de casa o a un socio, aquí aún no está",
   "old.had_ask": "{name}: aquí aún no está. No se sabe si {partner} tiene una copia: el ticket nunca tuvo respuesta",
+  "old.had_part": "{name}: está aquí, pero en {paths} no hay nada. Si siempre estuvo vacío, márcalo",
   "old.stays": "La lista se queda hasta que lo hayas marcado todo.",
   "old.broken": "Ya no puedo leer entera la lista del servidor antiguo, faltan líneas: {path}",
   "old.all": "Marcar todo",

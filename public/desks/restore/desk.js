@@ -3519,7 +3519,7 @@ function withOld(o, fn) {
 }
 /**
  * One old server's lines, each once: {id (agent: RSO_ID_RE), text, now, had, done}. `now`, by the agent's one rule for all of them (rsoHere()): here ·
- * missing · asleep (not looked: neither). Two kinds: what lay in no copy (at the partner whose ticket is here, or outside at all) - it stays
+ * missing · asleep (not looked: neither) · part (an app with one of its folders empty: maybe it always was). Two kinds: what lay in no copy (at the partner whose ticket is here, or outside at all) - it stays
  * until it is ticked; and what had a copy (`had`) - only while it is surely not here, and never again once it was (`back`).
  */
 function oldLeft(o) {
@@ -3537,13 +3537,14 @@ function oldLeft(o) {
     // … and what had a copy: where, only as far as somebody said so
     f.had.forEach((x) => {
       if (out.has(x.id) || back.includes(x.id) || at(x.id) === 'here') return;
-      out.set(x.id, { id: x.id, had: true, now: at(x.id), text: T(`old.had_${x.how}`, { name: unitLabel(x.id), partner: andList(x.names) }) });
+      out.set(x.id, { id: x.id, had: true, now: at(x.id), text: at(x.id) === 'part' ? T('old.had_part', { name: unitLabel(x.id), paths: andList((o.hollow || {})[x.id] || []) })
+        : T(`old.had_${x.how}`, { name: unitLabel(x.id), partner: andList(x.names) }) });
     });
     return [...out.values()];
   });
   rows.forEach((x) => { x.done = (o.done || []).includes(x.id); });
   // (had a copy, and its disk sleeps here: named apart, nothing to tick)
-  const shown = rows.filter((x) => !x.had || x.now === 'missing');
+  const shown = rows.filter((x) => !x.had || ['missing', 'part'].includes(x.now));
   return { list: o.id, host: o.host || '?', when: o.when, rows: shown, open: shown.filter((x) => !x.done), unlooked: rows.filter((x) => x.had && x.now === 'asleep').map((x) => unitLabel(x.id)) };
 }
 async function oldTick(list, ids, on) {
@@ -3567,7 +3568,7 @@ function oldBlock(l) {
       tick.disabled = !Office.agent.running;
       tick.onchange = () => { tick.disabled = true; oldTick(l.list, [x.id], tick.checked); };
       row.append(tick, el('span', '', x.text));
-      if (x.now !== 'missing') row.append(' ', chip(T(x.now === 'asleep' ? 'old.unlooked' : /^(share|inside):/.test(x.id) ? 'old.here' : 'old.here_unit'), 'quiet', T(x.now === 'asleep' ? 'old.unlooked_hint' : 'old.here_hint')));
+      if (['here', 'asleep'].includes(x.now)) row.append(' ', chip(T(x.now === 'asleep' ? 'old.unlooked' : /^(share|inside):/.test(x.id) ? 'old.here' : 'old.here_unit'), 'quiet', T(x.now === 'asleep' ? 'old.unlooked_hint' : 'old.here_hint')));
       box.appendChild(row);
     });
     return box;

@@ -1410,6 +1410,7 @@
   "old.had_usb": "{name}: nur auf einer USB-Disk, ist hier noch nicht",
   "old.had_set": "{name}: nach den Einstellungen ging eine Kopie ausser Haus oder zu einem Partner, ist hier noch nicht",
   "old.had_ask": "{name}: ist hier noch nicht. Ob bei {partner} eine Kopie liegt, ist nicht bekannt: Auf das Ticket kam nie eine Antwort",
+  "old.had_part": "{name}: ist hier, aber in {paths} liegt nichts. War das schon immer leer, hak es ab",
   "old.stays": "Die Liste bleibt stehen, bis du alles abgehakt hast.",
   "old.broken": "Die Liste vom alten Server kann ich nicht mehr ganz lesen, es fehlen Zeilen: {path}",
   "old.all": "Alles abhaken",

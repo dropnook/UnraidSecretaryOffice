@@ -1410,6 +1410,7 @@
   "old.had_usb": "{name} : seulement sur un disque USB, pas encore ici",
   "old.had_set": "{name} : d'après les réglages, une copie partait hors site ou chez un partenaire, pas encore ici",
   "old.had_ask": "{name} : pas encore ici. On ne sait pas si {partner} en a une copie : le ticket n'a jamais reçu de réponse",
+  "old.had_part": "{name} : est ici, mais il n'y a rien dans {paths}. Si c'était toujours vide, coche-le",
   "old.stays": "La liste reste jusqu'à ce que tu aies tout coché.",
   "old.broken": "Je ne peux plus lire en entier la liste de l'ancien serveur, il manque des lignes : {path}",
   "old.all": "Tout cocher",

@@ -1410,6 +1410,7 @@
   "old.had_usb": "{name}: solo su un disco USB, qui non c'è ancora",
   "old.had_set": "{name}: secondo le impostazioni una copia andava fuori sede o a un partner, qui non c'è ancora",
   "old.had_ask": "{name}: qui non c'è ancora. Se {partner} ne abbia una copia non si sa: al ticket non è mai arrivata risposta",
+  "old.had_part": "{name}: è qui, ma in {paths} non c'è niente. Se era sempre vuoto, spuntalo",
   "old.stays": "L'elenco resta finché non hai spuntato tutto.",
   "old.broken": "Non riesco più a leggere per intero l'elenco del vecchio server, mancano delle righe: {path}",
   "old.all": "Spunta tutto",
