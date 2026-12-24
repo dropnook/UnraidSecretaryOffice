@@ -74,6 +74,7 @@ function testRestoreOldList(): void
             rsoKeep(['place' => ['from' => $from] + $world['place'], 'run_time' => 1766490000, 'server' => ['set' => ['host' => 'NewBox'] + $world['server']['set']]] + $world);
         }
         same('old server F1: this server\'s own settings lost - never taken for an old server\'s, the list stays as it is', [[$id, 'OldBox']], array_map(fn ($l) => [$l['id'], $l['host']], rsoRead()));
+        $GLOBALS['rs']['state'] = ['old_server' => [$st], 'engine' => ['settings' => true]];         // (without one he would look at this very server)
         rsoDone(['list' => $id, 'ids' => ['share:media'], 'on' => true]);
         rsoKeep(['run_time' => 1766490000] + $world);
         same('old server F1: another backup later, of the same name too (a server replaced twice) - a list of its own with no tick, beside the one in use', [[1766490000, [], false], [1766460000, ['share:media'], true]],
