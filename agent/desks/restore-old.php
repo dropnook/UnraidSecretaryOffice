@@ -248,8 +248,8 @@ function rsoPath(string $rel, array &$ctx, ?bool &$empty = null): string
  * same: neither «here» nor surely missing, $hollow names it.
  *
  * @param array{vms: ?array, containers: ?array, templates: string} $now the VMs and containers here by name (null: not known), the templates' folder
- * @param array<string, list<string>>|null $hollow id => the empty folders (<share>/<folder>) of an app that is `part`
- * @param-out array<string, list<string>> $hollow
+ * @param array<list<string>>|null $hollow id => the empty folders (<share>/<folder>) of an app that is `part`
+ * @param-out array<list<string>> $hollow
  * @return array<string, string> id => here | missing | asleep | part
  */
 function rsoHere(array $view, array $ctx, array $now, ?array &$hollow = null): array
