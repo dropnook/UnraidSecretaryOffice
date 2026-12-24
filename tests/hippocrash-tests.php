@@ -230,6 +230,7 @@ function testHippoGreenButDead(): void
     $p = $step('array-two-out', 1800);
     same('hippo green: then disk1 dies: Unraid says DISK_OK, green, «Mounted» — red here, first look at cables and power', [['bad', ['exposed'], 'all', 'parity_off'], ['overrun', 'always'], 'DISK_OK'],
         [hippoSum($p['disk1']), $first($p['disk1']), diskstateIni('array-two-out')['disk1']['status']]);
+    same('hippo green: … it comes before the parity disk: there a wrong hand costs data', ['disk1', 'parity'], array_keys($p));
     $p = $step('array-too-many', 2700);
     same('hippo green: the array doesn\'t start any more: both said, though nothing else is examined', ['toomany', ['bad', ['overrun']], ['bad', ['overrun']]], [$lab->facts['phase'], array_slice(hippoSum($p['disk1']), 0, 2), array_slice(hippoSum($p['parity']), 0, 2)]);
     $p = $step('array-without-parity', 3600);
@@ -424,6 +425,8 @@ function testHippoLoss(): void
         [hippoSum($all['disk2']), hippoSum($all['disk1']), $all['disk2']['build']['percent']]);
     $all = (new HippoLab("$tmp/clear"))->look(array_replace_recursive($ini, ['disk2' => ['status' => 'DISK_NEW', 'fsStatus' => '-']]), $now, [], ['mdResyncAction' => 'clear'] + $sync);
     same('hippo loss: a new disk being cleared: nothing on it yet', ['wait', [], 'none', 'clear'], hippoSum($all['disk2']));
+    $r = $run('strange', ['disk2' => ['status' => 'DISK_WRONG']]);
+    same('hippo loss: a disk in a state nobody knows: what parity still carries isn\'t known for any of them', [['unknown', 'strange', 'unknown', ['disk2']], ['unknown', 'strange', 'unknown', ['disk2']]], [$r['disk1'], $r['disk2']]);
     // worst case first
     $sc = fn (array $l): float => hippoScore($l + ['shares' => null]);
     $bare = [['name' => 'a', 'kind' => 'none']];
@@ -708,7 +711,7 @@ function testHippoWords(): void
     same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'overrun', 'filling', ...array_keys(HIPPO_PARTS)])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
-        'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
+        'strange', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
     same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
         array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);

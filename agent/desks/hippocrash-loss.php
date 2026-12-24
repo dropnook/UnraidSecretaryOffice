@@ -38,7 +38,7 @@ function hippoLoss(array $p, array $f): array
     } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
-        $l = hippoLossData($p, $par, $f['building']);
+        $l = hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building']));
     } else {
         $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
     }
@@ -74,12 +74,22 @@ function hippoLossParity(array $p, array $par): array
     };
 }
 
-/** An array disk: what parity can still carry */
-function hippoLossData(array $p, array $par, array $building): array
+/** The array's data disks in a state that says nothing about parity (neither well nor computed from it), by name */
+function hippoStrange(array $disks, array $building): array
+{
+    return array_values(array_map(fn (array $d): string => (string) ($d['name'] ?? ''), array_filter($disks, fn (array $d): bool => ($d['type'] ?? '') === 'Data' && diskstateAssigned($d)
+        && !in_array($d['status'] ?? '', ['DISK_OK', ...DISKSTATE_EMULATED], true) && !isset($building[$d['name'] ?? '']))));
+}
+
+/** An array disk: what parity can still carry. $strange: disks in a state nobody knows */
+function hippoLossData(array $p, array $par, array $building, array $strange = []): array
 {
     $what = $building[$p['name']]['what'] ?? null;
     if ($what === 'clear') {
         return ['one' => 'none', 'why' => 'clear', 'rebuild' => 'unknown'];
+    }
+    if ($strange) {
+        return ['one' => 'unknown', 'why' => 'strange', 'rebuild' => 'unknown', 'with' => $strange];       // what parity still carries then, nobody knows
     }
     if (in_array($p['name'], $par['emulated'], true)) {
         // it failed already: its files are computed from the others as long as parity carries every such disk

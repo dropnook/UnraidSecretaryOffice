@@ -136,6 +136,7 @@
   "loss.lost": "Perso",
   "loss.rebuild": "Ricostruzione",
   "loss.shares": "Condivisioni su di esso",
+  "loss.why.strange": "Non lo so: Unraid segnala per {with} qualcosa che non conosco.",
   "loss.why.phase": "Lo so solo quando l'array funziona normalmente.",
   "loss.why.unread": "Non lo so: da {name} non ho avuto risposta.",
   "loss.why.asleep": "Non lo so: {name} dorme, e non l'ho ancora visto sveglio.",

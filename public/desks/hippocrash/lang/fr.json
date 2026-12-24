@@ -136,6 +136,7 @@
   "loss.lost": "Perdu",
   "loss.rebuild": "Reconstruction",
   "loss.shares": "Partages dessus",
+  "loss.why.strange": "Je ne sais pas : Unraid signale pour {with} quelque chose que je ne connais pas.",
   "loss.why.phase": "Je ne le sais que lorsque l'array fonctionne normalement.",
   "loss.why.unread": "Je ne sais pas : je n'ai pas eu de réponse de {name}.",
   "loss.why.asleep": "Je ne sais pas : {name} dort, et je ne l'ai pas encore vu éveillé.",
