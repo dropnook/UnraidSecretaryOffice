@@ -33,10 +33,16 @@ const LOGSIGNS = [
     'xfs_io'       => ['re' => '/XFS \((?<thing>[a-z][a-z0-9]{1,15})\): metadata I\/O error /',
                        'kind' => 'hw_io', 'src' => 'fs/xfs/xfs_buf.c'],
     // T:fs/btrfs/messages.c — «BTRFS error (device <dev>): …», «BTRFS critical (device …)», «BTRFS: error (device <dev>) in …»
-    // «(device …)» is the one the file system is mounted by: in a pool of several another one may be failing. Its counters' own
-    // line names it — «BTRFS error (device sdf1): bdev /dev/sdg1 errs: wr 10, rd 0, …» (volumes.c) —, that one counts then; what
-    // comes with it («error writing primary super block to device 2», disk-io.c) is left out (seen on 7.4.0, 2.0.4)
-    'btrfs'        => ['re' => '/(?J)BTRFS(?: error| critical|: error) \(device (?:[a-z0-9-]{1,32}\): bdev \/dev\/(?:mapper\/)?(?<thing>[a-z][a-z0-9]{1,15}) errs: |(?<thing>[a-z][a-z0-9]{1,15})(?:\)(?!: (?:bdev \S+ errs: |error writing primary super block))|[ :]))/',
+    // «(device …)» is the one the file system is mounted by: in a pool of several another one may be failing. Lines that name the
+    // disk themselves come first (Linux 6.18: volumes.c, scrub.c; seen on 7.4.x, 2.0.4) — «BTRFS error (device sdf1 state EA): bdev
+    // /dev/sdg1 errs: wr 10, …», «… scrub: unable to fixup (regular) error at logical N on dev /dev/sdg1 physical M»
+    'btrfs_dev'    => ['re' => '/BTRFS(?: error| critical) \(device [^)]{1,48}\): (?:bdev \/dev\/(?:mapper\/)?(?<thing>[a-z][a-z0-9]{1,15}) errs: |scrub: unable to fixup .{0,80} on dev \/dev\/(?:mapper\/)?(?<other>[a-z][a-z0-9]{1,15}) )/',
+                       'kind' => 'hw_io', 'src' => 'fs/btrfs/volumes.c'],
+    // … that a device is gone, or what the lines above and the counters say as well: the file system, never a disk (`btrfs_pool`:
+    // for a pool of Unraid's the Night Watchman tells it by its device, watchman-disks.php)
+    'btrfs_pool'   => ['re' => '/BTRFS(?: error| critical) \(device (?<thing>[a-z][a-z0-9-]{1,15})[^)]{0,32}\): (?:bdev <missing disk> errs: |devid \d+ uuid \S+ is missing|error writing primary super block|scrub: fixed up error )/',
+                       'kind' => 'hw_io', 'src' => 'fs/btrfs/volumes.c'],
+    'btrfs'        => ['re' => '/BTRFS(?: error| critical|: error) \(device (?<thing>[a-z][a-z0-9]{1,15})(?:\)|[ :])/',
                        'kind' => 'hw_io', 'src' => 'fs/btrfs/messages.c'],
     // T:fs/ext4/super.c — «EXT4-fs error (device <dev>): <func>:<line>: …»
     'ext4'         => ['re' => '/EXT4-fs error \(device (?<thing>[a-z][a-z0-9]{1,15})\)/',
@@ -85,7 +91,7 @@ function logsignsMatch(string $line): ?array
     }
     foreach (LOGSIGNS as $id => $s) {
         if (preg_match($s['re'], $line, $m)) {
-            return ['sign' => $id, 'kind' => $s['kind'], 'thing' => (string) ($m['thing'] ?? ''), 'line' => logsignsClean($line)];
+            return ['sign' => $id, 'kind' => $s['kind'], 'thing' => (string) (($m['thing'] ?? '') ?: ($m['other'] ?? '')), 'line' => logsignsClean($line)];
         }
     }
     return null;

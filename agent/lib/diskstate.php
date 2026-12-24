@@ -6,16 +6,22 @@ declare(strict_types=1);
  * (watchman-disks.php), Ms. Dustdevil's «Where is what» counts its reserve with it (where.php). Read only: Unraid's own
  * disks.ini (RAM), `zpool status -j` of awake pools, /sys/fs/btrfs (RAM). Never a repair, never a command that changes.
  *
- * What it rests on (nothing here is a guess; recorded on Tower, Unraid 7.4.0, 2026-12-23, tests/fixtures/diskstate/):
- *  - Unraid's `monitor` never reads fsStatus: an unmountable disk is told by nobody. Its words are «Unmountable: unsupported
- *    or no file system» (type auto) and «Unmountable: wrong or no file system» (a type is chosen) — for a brand-new empty
- *    disk exactly the same two as for a broken one: the words can't tell them apart, only what was there before can.
+ * What it rests on (nothing here is a guess; recorded on Unraid 7.4.0 and 7.4.1, 2026-12-23/24, tests/fixtures/diskstate/):
+ *  - Unraid's `monitor` never reads fsStatus: an unmountable disk is told by nobody. Its words are the same for a brand-new empty
+ *    disk and a broken one («unsupported or no file system», «wrong or no file system»): only what was there before tells them apart.
+ *    The disk itself is never read for it: a dying one stays untouched, a sleeping one asleep.
+ *  - Unraid's ⟦Format⟧ is ONE button for every unmountable disk and pool at once (ArrayOperation.page, `unmountable_mask`).
  *  - OpenZFS 2.4 leaves the pool and its mirror ONLINE when a device failed while in use (FAULTED, too many errors); only
  *    a device missing at the import makes them DEGRADED. So a pool's state says nothing about its members.
- *  - While a resilver runs, a device being filled is ONLINE and nothing names it: the reserve isn't known then.
+ *  - OpenZFS calls a device DEGRADED instead of FAULTED when it may hold the only good copy (vdev.c, vdev_fault()).
+ *  - While a resilver or a rebuild runs, a device being filled is ONLINE and nothing names it: the reserve isn't known then.
+ *  - btrfs: a device that dies while in use is not `missing`, only its write errors grow; one that was away and is back has no
+ *    trace at all, all its counters 0 — and lacks what was written meanwhile until a scrub has repaired it. A read-only scrub
+ *    says «corrected» too: only one that finds nothing any more proves it.
  */
 
-const DISKSTATE_WAIT = 600;             // an unmountable disk he never saw mounted: told once it stays so this long (the user is at it)
+const DISKSTATE_WAIT = 600;             // the user may be at it: a disk nobody saw mounted gets its quiet line, a changed type its notification after this long
+const DISKSTATE_UNSURE = 86400;         // … and such a disk is told once it stays so for a day
 
 /** ZFS: the status' sections beside the pool's own tree => what they are here */
 const DISKSTATE_SECTIONS = ['special' => 'special', 'dedup' => 'dedup', 'logs' => 'log', 'l2cache' => 'cache', 'spares' => 'spare'];
@@ -27,56 +33,98 @@ const DISKSTATE_PROFILES = ['single' => 0, 'dup' => 0, 'raid0' => 0, 'raid1' => 
 /** A data disk Unraid emulates from parity (its own is gone, disabled or being rebuilt) */
 const DISKSTATE_EMULATED = ['DISK_NP_DSBL', 'DISK_DSBL', 'DISK_DSBL_NEW', 'DISK_INVALID', 'DISK_NP_MISSING'];
 
-/** Situation => how bad (3 lost or nearly, 2 one step from it, 1 to fix, 0 a hint). One that gets worse is told again */
+/** Situation => how bad (3 lost or nearly, 2 one step from it, 1 to fix, 0 a hint; diskstateRank() lets two of them ripen). One that gets worse is told again */
 const DISKSTATE_RANK = [
-    'lost' => 2, 'emulated' => 2, 'unsure' => 1, 'unread' => 1, 'asleep' => 0, 'retyped' => 0, 'locked' => 0,                     // a disk that can't be mounted
-    'gone' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'log' => 1, 'array' => 1, 'errors' => 1,  // a pool's device
-    'aside' => 0, 'offline' => 0,
+    'lost' => 2, 'lost_place' => 2, 'emulated' => 2, 'unsure' => 1, 'retyped' => 1, 'locked' => 0,                              // a disk that can't be mounted
+    'gone' => 3, 'bare' => 2, 'last' => 2, 'btrfs' => 2, 'reserve' => 1, 'returned' => 1, 'log' => 1, 'array' => 1, 'errors' => 1, 'checksums' => 1,   // a pool's device
+    'aside' => 0,
 ];
 
 /*
- * The stop boards: one text a situation (public/lang/<code>.json, `disk.stop.<situation>`: the office's own words, so that
- * another desk can show them too), never one for all. Where each one comes from:
- *   lost      «Never format an unmountable disk through the WebGUI!» — docs.unraid.net …/troubleshooting/common-issues/data-recovery/
+ * The stop boards (public/lang/<code>.json, `disk.stop.*`: the office's own words, so that another desk can show them too): per
+ * situation its own sentences, then what several share. THE RULE: whoever does literally what a board says never loses
+ * data. First what to leave alone, then the next step. Where each sentence comes from:
+ *   lost      «Never format an unmountable disk through the WebGUI!» — docs.unraid.net …/troubleshooting/common-issues/data-recovery/;
+ *             a rebuilt disk holds the old one's data (…/array/replacing-disks-in-array/)
+ *   check     ⟦Check⟧ on the disk's page, in maintenance mode only, its option preset to look and change nothing (-n, --readonly):
+ *             DeviceInfo.page, for XFS and btrfs · parts  ZFS has no such check, a pool lacks a disk more often than it is broken:
+ *             openzfs.github.io/openzfs-docs/msg/ZFS-8000-3C, -6X
+ *   emptied   a new drive «will show as unmountable until you format it» — …/manage-storage/file-systems/
+ *   format    «will create a file system in all Unmountable disks» — ArrayOperation.page (one button, a mask of all of them)
  *   emulated  «If you try to rebuild using an unmountable emulated drive, the new drive will also become unmountable», «Keep the
- *             original disk intact» — docs.unraid.net …/manage-storage/array/replacing-disks-in-array/
- *   unsure    a new drive «will show as unmountable until you format it» / «Do not format an unmountable drive unless you are
- *             okay with losing all the data on it» — docs.unraid.net …/manage-storage/file-systems/
+ *             original disk intact» — …/array/replacing-disks-in-array/
+ *   unsure    «Do not format an unmountable drive unless you are okay with losing all the data on it» — …/file-systems/
  *   retyped   changing the type erases all data — the same page; set back to the old type it mounts again (Tower, 2026-12-23)
- *   locked    without its key an encrypted disk can't be opened — docs.unraid.net …/secure-your-server/securing-your-data/
- *   bare      «if any disk fails, you lose everything» (stripe) — docs.unraid.net …/optimize-storage/zfs-storage/
- *   last, reserve  «it might be due to bad connections, power issues, or a temporary glitch» — replacing-disks-in-array (above)
+ *   locked    without its key an encrypted disk can't be opened — …/secure-your-server/securing-your-data/; the box «permit
+ *             reformat» stands beside a wrong key: ArrayOperation.page
+ *   bare      a device ZFS leaves DEGRADED may hold «the only valid copy of the data» — openzfs vdev.c, vdev_fault(); a stripe: «if any
+ *             disk fails, you lose everything» — …/optimize-storage/zfs-storage/
+ *   last, reserve  first the cause, then the replacement — openzfs.github.io/openzfs-docs/msg/ZFS-8000-9P
+ *   hands     from the rule: the wrong plug pulled without a reserve takes the pool down
  *   btrfs     a device unassigned while still attached: «upon array Start we will erase the LUKS header on the device if present
- *             and delete the partition structure» — docs.unraid.net …/release-notes/6.10.0/
- *   gone      the missing devices attached again bring the pool back — openzfs.github.io/openzfs-docs/msg/ZFS-8000-3C, -6X
+ *             and delete the partition structure» — …/release-notes/6.10.0/
+ *   returned  recorded (above); files without checksums can't be repaired — btrfs.readthedocs.io/en/latest/btrfs-scrub.html
+ *   gone      the missing devices attached again bring the pool back — ZFS-8000-3C, -6X; a suspended one goes on only after
+ *             `zpool clear` or a restart — ZFS-8000-HC
  *   log       «The pool still imports, but sync write performance drops» — zfs-storage (above)
- *   array     an array disk is replaced by Unraid (replacing-disks-in-array), a pool of one device has no replica of its own
+ *   array     a rebuild copies what parity has, damaged files too — …/file-systems/; without parity a replaced disk is empty
+ *   checksums a scrub names the damaged files — btrfs-scrub (above)
+ *   filling   replacing while a resilver runs: wait for it — openzfs zpool-replace(8)
  */
-const DISKSTATE_STOP = ['lost', 'emulated', 'unsure', 'retyped', 'locked', 'bare', 'last', 'reserve', 'btrfs', 'gone', 'log', 'array', 'errors'];
+const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling'];       // how to go on, not «stop»: nothing is one click from being lost
 
-/** Boards that say how to go on, not «stop»: nothing is one click from being lost */
-const DISKSTATE_CALM = ['retyped', 'reserve', 'log', 'array', 'errors'];
-
-/** The board of a situation, or null: nothing to stop (a cache or spare lost, a device switched off by hand) */
-function diskstateStop(string $situation): ?string
+/**
+ * The board of an entry ($p: sit, fs, was, cache …), or null: nothing to stop (a cache or spare lost). `say` its own sentences,
+ * `more` the shared ones, each a key below disk.stop.
+ *
+ * @return array{calm: bool, say: list<string>, more: list<string>}|null
+ */
+function diskstateBoard(array $p): ?array
 {
-    $s = in_array($situation, ['asleep', 'unread'], true) ? 'unsure' : $situation;
-    return in_array($s, DISKSTATE_STOP, true) ? $s : null;
+    $sit = (string) ($p['sit'] ?? '');
+    $fs = diskstatePlain((string) ($p['was'] ?? '') ?: (string) ($p['fs'] ?? ''));
+    // XFS and an array disk's btrfs can be checked on the disk's page; ZFS can't, a pool of several is looked at for its disks first
+    $check = $fs === 'xfs' || ($fs === 'btrfs' && empty($p['cache']));
+    $board = !empty($p['filling']) && !in_array($sit, ['bare', 'gone', 'aside'], true) ? 'filling' : $sit;
+    [$say, $more] = match ($board) {
+        'lost', 'lost_place' => [['lost', $check ? 'check' : 'parts', 'emptied'], $check ? ['format'] : ['hands', 'format']],
+        'emulated'  => [['emulated', $check ? 'check' : 'ask'], ['format']],
+        'unsure'    => [['unsure'], ['format', 'format_only']],
+        'retyped'   => [['retyped'], ['format', 'format_only']],
+        'locked'    => [['locked'], ['format']],
+        'bare', 'returned', 'checksums', 'filling' => [[$board], []],
+        'last', 'reserve', 'log', 'array', 'errors', 'gone', 'btrfs' => [[$board], ['hands']],
+        default     => [[], []],
+    };
+    return $say ? ['calm' => in_array($board, DISKSTATE_CALM, true), 'say' => $say, 'more' => [...$more, 'always']] : null;
 }
 
-/** The board's words in $lang for a notification: its own text and what always holds ('' without a board) */
-function diskstateStopText(string $situation, array $params, string $lang): string
+/** The board's words in $lang for a notification ('' without a board) */
+function diskstateBoardText(array $p, array $params, string $lang): string
 {
-    $s = diskstateStop($situation);
-    return $s === null ? '' : officeNotifyText('', in_array($s, DISKSTATE_CALM, true) ? 'disk.stop.title_calm' : 'disk.stop.title', [], $lang) . "\n" . officeNotifyText('', "disk.stop.$s", $params, $lang) . ' '
-        . officeNotifyText('', 'disk.stop.always', [], $lang);
+    $b = diskstateBoard($p);
+    $t = fn (string $k): string => officeNotifyText('', "disk.stop.$k", $params, $lang);
+    return $b === null ? '' : $t($b['calm'] ? 'title_calm' : 'title') . "\n" . implode(' ', array_map($t, [...$b['say'], ...$b['more']]));
 }
 
-/** A file system's name as people write it */
-function diskstateFs(string $fs): string
+/** How bad a situation is after $age seconds: a type just changed is the user's own doing, a disk nobody saw mounted most often a new one */
+function diskstateRank(string $sit, int $age): int
 {
-    $fs = (string) preg_replace('/^luks:/', '', strtolower($fs));
-    return ['xfs' => 'XFS', 'zfs' => 'ZFS', 'btrfs' => 'Btrfs', 'reiserfs' => 'ReiserFS', 'ntfs' => 'NTFS', 'exfat' => 'exFAT'][$fs] ?? $fs;
+    return ($sit === 'retyped' && $age < DISKSTATE_WAIT) || ($sit === 'unsure' && $age < DISKSTATE_UNSURE) ? 0 : DISKSTATE_RANK[$sit];
+}
+
+/** A file system without its encryption */
+function diskstatePlain(string $fs): string
+{
+    return (string) preg_replace('/^luks:/', '', strtolower($fs));
+}
+
+/** A file system's name as people write it, encrypted ones said so in $lang (null: the page says it) */
+function diskstateFs(string $fs, ?string $lang = null): string
+{
+    $plain = diskstatePlain($fs);
+    $name = ['xfs' => 'XFS', 'zfs' => 'ZFS', 'btrfs' => 'Btrfs', 'reiserfs' => 'ReiserFS', 'ntfs' => 'NTFS', 'exfat' => 'exFAT'][$plain] ?? $plain;
+    return $lang !== null && str_starts_with(strtolower($fs), 'luks:') ? officeNotifyText('', 'disk.fs_encrypted', ['fs' => $name], $lang) : $name;
 }
 
 // ===================================================================== a disk that can't be mounted
@@ -95,78 +143,27 @@ function diskstateId(array $d): string
 }
 
 /**
- * What an unmountable disk is, or null: nothing to tell (it isn't unmountable, or it is new and empty: formatting is what
- * comes next). $was: how it was seen mounted here ({fs}), null never. $content(): only asked when nobody ever saw it mounted
- * — blank, data, asleep or unread (diskstateContent()).
+ * What an unmountable disk is, or null: it isn't unmountable. $was: how this very disk was seen mounted here ({fs}); $place: what
+ * ran at its place before ({fs}; '' not known), null nothing ever did. A disk that replaced another one may hold its data (a
+ * rebuild): at a place with a history it is never taken for a new one.
  */
-function diskstateUnmountable(array $d, ?array $was, callable $content): ?string
+function diskstateUnmountable(array $d, ?array $was, ?array $place): ?string
 {
-    $status = (string) ($d['fsStatus'] ?? '');
-    if (!str_starts_with($status, 'Unmountable')) {
+    if (!str_starts_with((string) ($d['fsStatus'] ?? ''), 'Unmountable')) {
         return null;
     }
-    if (in_array((string) ($d['luksState'] ?? '0'), ['2', '3'], true) || stripos($status, 'encryption key') !== false) {
+    if (in_array((string) ($d['luksState'] ?? '0'), ['2', '3'], true) || stripos((string) $d['fsStatus'], 'encryption key') !== false) {
         return 'locked';                    // no key, or a wrong one
     }
     if (($d['type'] ?? '') === 'Data' && in_array((string) ($d['status'] ?? ''), DISKSTATE_EMULATED, true)) {
         return 'emulated';
     }
     if ($was !== null) {
-        // the user chose another file system for it: that is how a disk is reformatted
-        $plain = fn (string $fs): string => (string) preg_replace('/^luks:/', '', $fs);
-        [$old, $new] = [$plain((string) ($was['fs'] ?? '')), $plain((string) ($d['fsType'] ?? ''))];
+        // the user chose another type for it, encrypted or not: that is how a disk is reformatted
+        [$old, $new] = [strtolower((string) ($was['fs'] ?? '')), strtolower((string) ($d['fsType'] ?? ''))];
         return $old !== '' && $new !== '' && $new !== 'auto' && $new !== $old ? 'retyped' : 'lost';
     }
-    return match ($content()) {
-        'blank'  => null,
-        'asleep' => 'asleep',
-        'unread' => 'unread',
-        default  => 'unsure',
-    };
-}
-
-/** Where a file system leaves traces: its start, btrfs' second superblock (64 MiB), XFS' groups (quarters; every TiB on a big disk), ZFS' labels at the end */
-function diskstatePlaces(int $size): array
-{
-    $mb = 1048576;
-    $at = [0, 64 * $mb - $mb / 2, 1024 * 1024 * $mb - $mb / 2, $size - $mb];
-    foreach ([1, 2, 3] as $q) {
-        $at[] = intdiv($size, 4) * $q - $mb / 2;
-    }
-    $at = array_values(array_unique(array_map(fn ($o) => intdiv((int) $o, 4096) * 4096, array_filter($at, fn ($o) => $o >= 0 && $o + $mb <= $size))));
-    sort($at);
-    return $at;
-}
-
-/**
- * Is there anything on this disk? A few places of a MiB each, once per disk: 'blank' (all zeros), 'data', 'unread' (an error,
- * no device), 'asleep' (never woken to look). $read(device, offset, length): its bytes, null when it couldn't.
- */
-function diskstateContent(array $d, ?callable $read = null, string $sys = '/sys/class/block'): string
-{
-    if (diskAsleep($d)) {
-        return 'asleep';
-    }
-    $dev = (string) ($d['deviceSb'] ?? '') ?: (string) ($d['device'] ?? '');       // the partition; a disk without one: itself
-    $sectors = preg_match('#^[A-Za-z0-9_-]{1,32}$#D', $dev) ? trim((string) @file_get_contents("$sys/$dev/size")) : '';
-    if (!ctype_digit($sectors) || (int) $sectors < 1) {
-        return 'unread';
-    }
-    $read ??= function (string $dev, int $at, int $len): ?string {
-        [$exit, $out] = run(['dd', "if=/dev/$dev", 'bs=1M', "skip=$at", "count=$len", 'iflag=skip_bytes,count_bytes,fullblock', 'status=none'], 20);
-        return $exit === 0 ? $out : null;
-    };
-    $size = (int) $sectors * 512;
-    foreach (diskstatePlaces($size) ?: [0] as $at) {
-        $bytes = $read($dev, $at, min(1048576, $size - $at));
-        if ($bytes === null || $bytes === '') {
-            return 'unread';
-        }
-        if (trim($bytes, "\0") !== '') {
-            return 'data';
-        }
-    }
-    return 'blank';
+    return $place !== null ? 'lost_place' : 'unsure';
 }
 
 // ===================================================================== ZFS
@@ -209,10 +206,14 @@ function diskstateZpoolText(string $text): array
             $config = false;
         } elseif (!$config && preg_match('/^\s*state: (\S+)/', $line, $m)) {
             $pools[$name]['state'] = $m[1];
-        } elseif (!$config && preg_match('/^\s*scan: resilver in progress/', $line)) {
+        } elseif (!$config && preg_match('/^\s*(?:scan: )?resilver (?:\(\S+\) )?in progress/', $line)) {     // «resilver (mirror-0) in progress»: a rebuild
             $pools[$name]['scan_stats'] = ['function' => 'RESILVER', 'state' => 'SCANNING'];
         } elseif ($config && preg_match('/^\t( *)(\S+)\s*(\S*)(.*)$/', $line, $m) && $m[2] !== 'NAME') {
-            $rows[$name][] = ['depth' => intdiv(strlen($m[1]), 2), 'name' => $m[2], 'state' => $m[3], 'was' => preg_match('#\bwas (/\S+)#', $m[4], $w) ? $w[1] : null];
+            if (str_contains($m[4], '(awaiting resilver)')) {
+                $pools[$name]['scan_stats'] = ['function' => 'RESILVER', 'state' => 'SCANNING'];
+            }
+            $rows[$name][] = ['depth' => intdiv(strlen($m[1]), 2), 'name' => $m[2], 'state' => $m[3], 'was' => preg_match('#\bwas (/\S+)#', $m[4], $w) ? $w[1] : null,
+                              'aux' => str_contains($m[4], 'too many errors') ? 'ERR_EXCEEDED' : (str_contains($m[4], 'external device fault') ? 'EXTERNAL' : '')];
         }
     }
     foreach ($rows as $pool => $list) {
@@ -230,7 +231,7 @@ function diskstateZpoolText(string $text): array
 /**
  * The rows at $depth with those under them, by name
  *
- * @param list<array{depth: int, name: string, state: string, was: ?string}> $rows
+ * @param list<array{depth: int, name: string, state: string, was: ?string, aux: string}> $rows
  * @return array<string, array>
  */
 function diskstateTextTree(array $rows, int $depth): array
@@ -243,7 +244,7 @@ function diskstateTextTree(array $rows, int $depth): array
         $type = preg_match('/^(mirror|raidz|draid|replacing|spare|indirect)(?:\d\S*)?-\d+$/', $r['name'], $t) ? $t[1] : 'disk';
         $path = $r['was'] ?? $r['name'];
         $out[$r['name']] = ['name' => $r['name'], 'vdev_type' => $type, 'state' => $r['state']] + ($kids ? ['vdevs' => $kids] : ['guid' => $path, 'path' => $path])
-            + ($r['was'] !== null ? ['not_present' => '1'] : []);
+            + ($r['was'] !== null ? ['not_present' => '1'] : []) + ($r['aux'] !== '' ? ['aux' => $r['aux']] : []);
     }
     return $out;
 }
@@ -252,9 +253,10 @@ function diskstateTextTree(array $rows, int $depth): array
  * `zpool status -j` read: per pool its groups with what they can still lose, and the devices that don't work.
  *   plan  what the layout is built to lose, left  what it can lose now (plan minus what failed; null: not known), of the
  *   group that can lose the least among DISKSTATE_NEEDED; lost: one of them lost more than it can
- *   filling  a resilver runs · layout, devices: the data groups in words, as before
- *   bad   list of {guid, name, path, state, class, busy, here, plan, left}: busy — being replaced right now (or a spare stands in),
- *         here — the device itself is attached (else its path may be another disk's by now)
+ *   filling  a resilver or a rebuild runs, or a device waits for one · layout, devices: the data groups in words, as before
+ *   bad   list of {guid, name, path, state, class, busy, here, plan, left, bare}: busy — being replaced right now (or a spare stands
+ *         in), here — the device itself is attached (else its path may be another disk's by now), bare — in its group nothing may
+ *         be replaced or pulled: what is still readable there may be the only copy
  *
  * @return array<string, array>|null  null: not a status
  */
@@ -269,7 +271,7 @@ function diskstateZpools(mixed $json): ?array
         if (!is_array($root)) {
             continue;
         }
-        $filling = ($p['scan_stats']['function'] ?? '') === 'RESILVER' && ($p['scan_stats']['state'] ?? '') === 'SCANNING';
+        $filling = diskstateFilling($p);
         $groups = [];
         foreach ((array) ($root['vdevs'] ?? []) as $vname => $v) {
             if (is_array($v)) {
@@ -293,10 +295,23 @@ function diskstateZpools(mixed $json): ?array
             'layout' => diskstateLayout(array_column($data, 'type')), 'devices' => array_sum(array_column($data, 'n')),
             'plan' => diskstateLeast(array_column($need, 'plan')), 'left' => diskstateLeast(array_column($need, 'left')),
             'lost' => in_array($state, ['SUSPENDED', 'UNAVAIL', 'CANT_OPEN', 'FAULTED'], true) || in_array(true, array_column($need, 'lost'), true),
-            'bad' => array_merge(...array_map(fn ($g) => array_map(fn ($m) => $m + ['plan' => $g['plan'], 'left' => $g['left']], $g['bad']), $groups ?: [['bad' => []]])),
+            'bad' => array_merge(...array_map(fn ($g) => array_map(fn ($m) => $m + ['plan' => $g['plan'], 'left' => $g['left'], 'bare' => $g['bare']], $g['bad']), $groups ?: [['bad' => []]])),
         ];
     }
     return $out;
+}
+
+/** Is a device of this pool being filled, or waiting for it (`zpool replace -s`: scan_stats.rebuild_stats; resilver_deferred: zpool_main.c)? */
+function diskstateFilling(array $pool): bool
+{
+    $on = ($pool['scan_stats']['function'] ?? '') === 'RESILVER' && ($pool['scan_stats']['state'] ?? '') === 'SCANNING';
+    foreach (is_array($pool['scan_stats']['rebuild_stats'] ?? null) ? $pool['scan_stats']['rebuild_stats'] : [] as $r) {
+        $on = $on || (is_array($r) && ($r['state'] ?? '') === 'ACTIVE');
+    }
+    array_walk_recursive($pool, function (mixed $v, int|string $k) use (&$on): void {
+        $on = $on || ($k === 'resilver_deferred' && !in_array($v, [false, 0, '0', '', 'false'], true));
+    });
+    return $on;
 }
 
 /** The least of them: 0 is certain with an unknown beside it, anything else isn't (null) */
@@ -342,6 +357,8 @@ function diskstateZfsGroup(string $class, string $name, array $v, bool $filling)
         'class' => $class, 'type' => $kind, 'n' => $n, 'plan' => $plan,
         'left' => $filling && $left !== 0 ? null : $left,        // one of them is being filled and nothing says which
         'lost' => $plan !== null && $out > $plan,
+        // built without a second copy, or ZFS leaves one DEGRADED where nothing else may fail: it may hold the only good copy
+        'bare' => $plan === 0 || ($plan !== null && ($out + $weak > $plan || ($weak > 0 && $left === 0))),
         'bad'  => array_merge(...array_map(fn ($m) => $m['bad'], $members ?: [['bad' => []]])),
     ];
 }
@@ -355,7 +372,9 @@ function diskstateZfsMember(array $v, string $class, bool $filling): array
         $ok = in_array($state, ['ONLINE', 'AVAIL', 'INUSE'], true);
         return ['ok' => $ok, 'weak' => $state === 'DEGRADED', 'bad' => $ok ? [] : [[
             'guid' => (string) ($v['guid'] ?? '') ?: (string) ($v['path'] ?? $v['name'] ?? ''), 'name' => (string) ($v['name'] ?? ''), 'path' => (string) ($v['path'] ?? ''),
-            'state' => $state, 'class' => $class, 'busy' => false, 'here' => $state !== 'UNAVAIL' && $state !== 'REMOVED' && empty($v['not_present'])]]];
+            'state' => $state, 'class' => $class, 'busy' => false,
+            // only one ZFS still talks to: OFFLINE may be a disk long gone (Unraid sets it so itself when one is missing), its letter given to another
+            'here' => $state === 'DEGRADED' || ($state === 'FAULTED' && in_array($v['aux'] ?? '', ['ERR_EXCEEDED', 'EXTERNAL'], true) && empty($v['not_present']))]]];
     }
     $list = array_map(fn ($k) => diskstateZfsMember($k, $class, $filling), $kids);
     // a spare that stepped in counts once it is filled; a new disk replacing an old one never (the pair goes when it is done)
@@ -394,11 +413,19 @@ function diskstateZfsPaths(mixed $json): array
 
 /**
  * Every btrfs the kernel has mounted, from /sys/fs/btrfs (RAM: no command, no disk woken), by its UUID:
- *   devices  the block devices · members  devid => {missing, errors (all five counters together, null: not told)}
+ *   devices  the block devices · members  devid => {missing, io: write, read and flush errors, lag: write and flush errors
+ *            alone, crc: checksum and generation errors; null: not told}
  *   profiles the kinds of chunks there really are, data, metadata and system together (data: only the data's) — new data
- *            written while a device was missing lies as «single» beside «raid1» · plan, left (null: not known), missing: how many devices
+ *            written while a device was missing lies as «single» beside «raid1»
+ *   busy     a device is being replaced, added, removed or its chunks moved: `op`, the kernel's own word (exclusive_operation)
+ *   behind   the devids that may lack what was written: writes to them failed (more than $clean says a clean scrub left behind) or
+ *            they were away ($away) — the one rule for both
+ *   plan, left (null: not known), missing: how many devices
+ *
+ * @param array<string, int>   $clean  "<uuid>:<devid>" => its write and flush errors when a scrub last found nothing
+ * @param array<string, mixed> $away   "<uuid>:<devid>" => …: was missing, no clean scrub since
  */
-function diskstateBtrfs(string $sys = '/sys/fs/btrfs'): array
+function diskstateBtrfs(string $sys = '/sys/fs/btrfs', array $clean = [], array $away = []): array
 {
     $out = [];
     foreach (array_slice(glob("$sys/*", GLOB_ONLYDIR) ?: [], 0, 200) as $dir) {
@@ -413,20 +440,33 @@ function diskstateBtrfs(string $sys = '/sys/fs/btrfs'): array
                 $data += in_array(basename(dirname($a)), ['data', 'mixed'], true) ? [basename($a) => true] : [];
             }
         }
-        $members = [];
+        $op = trim((string) @file_get_contents("$dir/exclusive_operation"));
+        $busy = !in_array($op, ['', 'none', 'resize', 'swap activate'], true);
+        $members = $behind = [];
         foreach (glob("$dir/devinfo/*", GLOB_ONLYDIR) ?: [] as $m) {
-            $stats = (string) @file_get_contents("$m/error_stats");
-            $members[(int) basename($m)] = [
-                'missing' => trim((string) @file_get_contents("$m/missing")) === '1',
-                'errors'  => preg_match_all('/^\w+_errs (\d+)$/m', $stats, $n) ? array_sum(array_map('intval', $n[1])) : null,
-            ];
+            $devid = (int) basename($m);
+            if (trim((string) @file_get_contents("$m/replace_target")) === '1') {
+                $busy = true;               // the new device while a replace runs (devid 0): none of the members yet
+                continue;
+            }
+            $n = preg_match_all('/^(write|read|flush|corruption|generation)_errs (\d+)$/m', (string) @file_get_contents("$m/error_stats"), $x)
+                ? array_combine($x[1], array_map('intval', $x[2])) : null;
+            $sum = fn (string ...$k): ?int => $n === null ? null : array_sum(array_intersect_key($n, array_flip($k)));
+            $members[$devid] = ['missing' => trim((string) @file_get_contents("$m/missing")) === '1', 'io' => $sum('write', 'read', 'flush'),
+                                'lag' => $sum('write', 'flush'), 'crc' => $sum('corruption', 'generation')];
+            if (!$members[$devid]['missing'] && (isset($away["$uuid:$devid"]) || (int) $members[$devid]['lag'] > (int) ($clean["$uuid:$devid"] ?? 0))) {
+                $behind[] = $devid;
+            }
         }
         ksort($members);
+        sort($behind);
         $profiles = array_map('strval', array_keys($profiles));
         $missing = count(array_filter($members, fn ($m) => $m['missing']));
         $plan = $profiles && $members ? diskstateLeast(array_map(fn ($p) => DISKSTATE_PROFILES[$p] ?? null, $profiles)) : null;
+        $left = $plan === null ? null : max(0, $plan - $missing);
         $out[$uuid] = ['uuid' => $uuid, 'fs' => 'btrfs', 'devices' => array_map('basename', glob("$dir/devices/*") ?: []), 'members' => $members,
-                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'plan' => $plan, 'left' => $plan === null ? null : max(0, $plan - $missing), 'missing' => $missing];
+                       'profiles' => $profiles, 'data' => array_map('strval', array_keys($data)), 'op' => $op, 'busy' => $busy, 'behind' => $behind,
+                       'plan' => $plan, 'left' => $left && ($behind || $busy) ? null : $left, 'missing' => $missing];
     }
     return $out;
 }
@@ -437,19 +477,42 @@ function diskstateBtrfsPaths(string $show): array
     return preg_match_all('#^\s*devid\s+(\d+)\s.*\spath\s+(/dev/\S+)\s*$#m', $show, $m) ? array_combine(array_map('intval', $m[1]), $m[2]) : [];
 }
 
+/**
+ * When the last scrub of this btrfs began, if it went to its end and found nothing on any device; null otherwise (none, running,
+ * stopped, anything found). From btrfs-progs' own record (a file in RAM, gone with a restart). «corrected_errors» is no proof: a
+ * read-only scrub writes the very same line as one that repaired (recorded) — the next one that finds nothing is.
+ */
+function diskstateScrubClean(string $uuid, string $dir = '/var/lib/btrfs'): ?int
+{
+    $lines = preg_match('/^[0-9a-f-]{36}$/D', $uuid) ? preg_grep('/^' . $uuid . ':\d+\|/', explode("\n", (string) @file_get_contents("$dir/scrub.status.$uuid"))) : [];
+    $from = null;
+    foreach ($lines ?: [] as $line) {
+        preg_match_all('/([a-z_]+):(\d+)/', substr($line, (int) strpos($line, '|')), $m);
+        $v = array_combine($m[1], array_map('intval', $m[2]));
+        $found = array_sum(array_intersect_key($v, array_flip(['read_errors', 'csum_errors', 'verify_errors', 'super_errors', 'malloc_errors', 'uncorrectable_errors', 'corrected_errors'])));
+        if (($v['finished'] ?? 0) !== 1 || ($v['canceled'] ?? 1) !== 0 || $found > 0 || empty($v['t_start'])) {
+            return null;
+        }
+        $from = min($from ?? $v['t_start'], $v['t_start']);
+    }
+    return $from;
+}
+
 // ===================================================================== a pool's device that failed
 
-/** What a failed device means for its pool — the key of its words and of its board (DISKSTATE_RANK) */
-function diskstateMember(array $m, array $pool, bool $array): string
+/**
+ * What a failed device means for its pool — the key of its words and of its board (DISKSTATE_RANK). $array: how many disks the
+ * array can still lose when it is an array disk's own pool of one (null: no working parity), false for a pool.
+ */
+function diskstateMember(array $m, array $pool, int|false|null $array = false): string
 {
     return match (true) {
         in_array($m['class'], ['cache', 'spare'], true) => 'aside',
-        $m['state'] === 'OFFLINE'     => 'offline',         // only ever by hand (`zpool offline`)
-        $array                        => 'array',
+        $array !== false && (int) $array > 0 => 'array',        // parity can rebuild it; without, it is one copy like any other
         $m['class'] === 'log'         => 'log',
         !empty($pool['lost'])         => 'gone',
         ($pool['fs'] ?? '') === 'btrfs' => 'btrfs',
-        $m['plan'] === 0              => 'bare',
+        !empty($m['bare'])            => 'bare',
         ($m['left'] ?? 0) === 0       => 'last',
         default                       => 'reserve',
     };
@@ -471,11 +534,31 @@ function diskstateDisk(string $path, array $disks): ?array
     return null;
 }
 
+/** The places Unraid keeps for this pool (tank, tank2, tank~special …): name => its section */
+function diskstatePlacesOf(string $pool, array $disks): array
+{
+    $out = [];
+    foreach ($disks as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        if (($d['type'] ?? '') === 'Cache' && preg_match('/^' . preg_quote($pool, '/') . '(?:~[a-z]+)?\d*$/D', $name)) {
+            $out[$name] = $d;
+        }
+    }
+    return $out;
+}
+
+/** The pool's one empty place, or null when none or several are: whose disk is gone when nobody knows its serial */
+function diskstateEmptyPlace(string $pool, array $disks): ?string
+{
+    $empty = array_keys(array_filter(diskstatePlacesOf($pool, $disks), fn ($d) => ($d['device'] ?? '') === ''));
+    return count($empty) === 1 ? (string) $empty[0] : null;
+}
+
 // ===================================================================== the array
 
 /**
  * What the array can lose now, from disks.ini: parity counts only when it works (DISK_OK) — not one disabled, invalid, missing or
- * being built —, and each data disk that is emulated uses one up. slots: parity disks assigned · works · off: those that
+ * being built —, and each data disk that is emulated uses one up. slots: parity disks assigned (never the empty second place) · works · off: those that
  * don't work, by name · emulated: data disks without their own disk · left: null without a parity disk assigned.
  */
 function diskstateArray(array $disks, array $building = []): array

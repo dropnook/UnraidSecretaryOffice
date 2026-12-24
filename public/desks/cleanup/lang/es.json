@@ -1621,6 +1621,9 @@
     "other": "pueden fallar {n}"
   },
   "where.pool_unprotected": "sin redundancia: si falla un dispositivo, los datos se pierden",
+  "where.array_none_left_emulated": "ahora mismo sin reserva: si falla otro disco, se pierden los datos de ambos, también los del calculado",
+  "where.pool_behind": "quizá no al día: {names}",
+  "where.pool_unread": "ahora mismo sin comprobar: ZFS no ha respondido",
   "where.parity_works": {"one": "{n} de {slots} protege", "other": "{n} de {slots} protegen"},
   "where.parity_off": {"one": "{names} no protege ahora mismo: desactivado, no válido o aún en construcción", "other": "{names} no protegen ahora mismo: desactivados, no válidos o aún en construcción"},
   "where.parity_emulated": {"one": "{names} se calcula a partir de la paridad", "other": "{names} se calculan a partir de la paridad"},

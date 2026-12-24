@@ -11,6 +11,7 @@
 .wm-stop{margin:6px 0 2px; max-width:760px; cursor:auto}
 .notice.wm-stop.info{color:var(--ink)}
 .wm-stop strong{display:block; margin-bottom:2px}
+.wm-stop-format{margin-top:4px; font-weight:600}
 .wm-stop-more{margin-top:4px; color:var(--ink2)}
 .wm-flags{display:inline-flex; flex-wrap:wrap; gap:4px; vertical-align:middle}
 .wm-flag{font-family:var(--mono); font-size:11.5px; line-height:1.5; padding:0 6px; border-radius:4px; background:var(--surface2); color:var(--ink2); overflow-wrap:anywhere}

@@ -532,6 +532,7 @@ function watchmanPaths(): array
         'diskstats'  => '/proc/diskstats',
         'sys_xfs'    => '/sys/fs/xfs',
         'sys_btrfs'  => '/sys/fs/btrfs',
+        'btrfs_scrubs' => '/var/lib/btrfs',                         // what the last scrub of each btrfs found (btrfs-progs' record, RAM)
         'disk_state' => true,                                       // disks that can't be mounted, pool devices that failed (watchman-disks.php): the day's rounds
         'kstat_zfs'  => '/proc/spl/kstat/zfs',
         'backup_sh'  => BACKUP_SCRIPT_DIR . '/backup.sh',              // the offsite repository's count once a day (watchmanKopiaLook())
@@ -1723,7 +1724,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
     $hwLook = isset($paths['hw']) ? watchmanHwLook((array) $paths['hw']) + ['wear' => isset($paths['hw_file']) ? watchmanHwWearLook($paths) : null] : null;
 
     // disks that can't be mounted, pool devices that failed (watchman-disks.php): only with the array started
-    $diskLook = watchmanDisksLook($paths, watchmanDisksMem($snap['state']['disks'] ?? null));
+    $diskLook = watchmanDisksLook($paths, watchmanDisksMem($fresh ? null : ($snap['state']['disks'] ?? null)), $now);
 
     return watchmanLocked($dir, function () use ($dir, $hired, $now, $fresh, $events, $pos, $read, $seen, $notify, $acks, $t0, $look, $facts, $snapKnown, $snapRes, $diskLook,
                                                $office, $paths, $boot, $btime, $netLook, $netPosAt, $netServer, $parity, $kopiaLook, $netContainers, $automounts,
@@ -11465,7 +11466,10 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
     // all of them a new user from a known address (1.96): their own words
     $words = $kind === 'login_new_ip' && !array_filter($entries, fn ($e) => empty($e['p']['new_user'])) ? 'login_new_user' : $kind;
     $words = $kind === 'listen_new' && !array_filter($entries, fn ($e) => watchmanSvcOf($e) === null) ? 'listen_svc' : $words;      // only services of Unraid's
-    $words = $kind === 'hw_member' && !array_filter($entries, fn ($e) => ($e['p']['sit'] ?? '') !== 'errors') ? 'hw_member_errors' : $words;      // nothing failed yet
+    if ($kind === 'hw_member') {        // nothing failed: errors that grew, or one that is back but behind
+        $sits = array_unique(array_map(fn ($e) => ['checksums' => 'errors'][$e['p']['sit'] ?? ''] ?? ($e['p']['sit'] ?? ''), $entries));
+        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned'], true) ? 'hw_member_' . end($sits) : $words;
+    }
     return officeNotify(
         officeNotifyText('watchman', "notify.$words", $params, $lang),
         officeNotifyText('watchman', "check.$words", $params, $lang),
@@ -11556,7 +11560,7 @@ function watchmanPageState(?string $dir = null, ?int $now = null, bool $write = 
                    'tell' => watchmanImportant($e),
                    'attack' => WATCH_ATTACK[$e['kind']] ?? null, 'v' => watchmanEntryVariant($e),
                    'time' => (int) $e['time'], 'last' => (int) $e['last'], 'count' => (int) $e['count'],
-                   'open' => watchmanOpen($e), 't' => watchmanText($e),
+                   'open' => watchmanOpen($e), 't' => watchmanText($e), 'stop' => watchmanDisksBoard($e),
                    'p' => array_filter((array) ($e['p'] ?? []), fn ($k) => !str_starts_with((string) $k, '_'), ARRAY_FILTER_USE_KEY),
                    'noted' => $e['noted'] ?? null, 'by' => $e['by'] ?? null, 'told' => $e['told'] ?? null, 'muted' => $e['muted'] ?? null,
                    'night' => !empty($e['night']), 'serious' => isset($e['serious']), 'again' => isset($e['again']),

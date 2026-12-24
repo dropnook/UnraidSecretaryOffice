@@ -2643,5 +2643,88 @@
     "error_count": "0"
    }
   }
+ },
+ "rebuild-active": {
+  "pools": {
+   "uso204": {
+    "name": "uso204",
+    "state": "ONLINE",
+    "pool_guid": "10580336504161652150",
+    "status": "One or more devices is currently being resilvered.  The pool will\n\tcontinue to function, possibly in a degraded state.\n",
+    "action": "Wait for the resilver to complete.\n",
+    "scan_stats": {
+     "rebuild_stats": {
+      "mirror-0": {
+       "name": "mirror-0",
+       "vdev_type": "mirror",
+       "guid": "12461829934818738088",
+       "class": "normal",
+       "state": "ACTIVE",
+       "start_time": "Thu Dec 24 00:57:59 CET 2026",
+       "end_time": "-",
+       "scan_time": "41ms",
+       "scanned": "255M",
+       "issued": "255M",
+       "rebuilt": "130M",
+       "to_scan": "1.17G",
+       "errors": "0",
+       "pass_time": "48ms",
+       "pass_scanned": "255M",
+       "pass_issued": "255M",
+       "pass_skipped": "0B"
+      }
+     }
+    },
+    "vdevs": {
+     "uso204": {
+      "name": "uso204",
+      "vdev_type": "root",
+      "guid": "10580336504161652150",
+      "class": "normal",
+      "state": "ONLINE",
+      "read_errors": "0",
+      "write_errors": "0",
+      "checksum_errors": "0",
+      "vdevs": {
+       "mirror-0": {
+        "name": "mirror-0",
+        "vdev_type": "mirror",
+        "guid": "12461829934818738088",
+        "class": "normal",
+        "state": "ONLINE",
+        "read_errors": "0",
+        "write_errors": "0",
+        "checksum_errors": "0",
+        "vdevs": {
+         "uso204-c": {
+          "name": "uso204-c",
+          "vdev_type": "disk",
+          "guid": "7583016999880214086",
+          "path": "/dev/mapper/uso204-c",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         },
+         "uso204-d": {
+          "name": "uso204-d",
+          "vdev_type": "disk",
+          "guid": "5136758633952274414",
+          "path": "/dev/mapper/uso204-d",
+          "class": "normal",
+          "state": "ONLINE",
+          "read_errors": "0",
+          "write_errors": "0",
+          "checksum_errors": "0"
+         }
+        }
+       }
+      }
+     }
+    },
+    "error_count": "0"
+   }
+  }
  }
 }

@@ -2571,7 +2571,7 @@ function findings() {
     const off = h.parity.off || [];        // there, and protecting nothing (2.0.4)
     if (off.length) f.push({ text: T('where.find.parity_off', { n: off.length, names: off.join(', ') }), go: () => pick('disks') });
   // built with a reserve that is used up, and built without one: two things (an older agent names no `plan`)
-  const worn = (h.pools || []).filter((p) => p.tolerates === 0 && (p.plan > 0 || p.lost || (p.out || []).some((d) => ['data', 'special', 'dedup'].includes(d.class))));
+  const worn = (h.pools || []).filter((p) => p.tolerates === 0 && (p.plan > 0 || p.lost || (p.out || []).some((d) => ['data', 'special', 'dedup'].includes(d.class) && d.state !== 'BEHIND')));
   if (worn.length) f.push({ text: T('where.find.pool_worn', { n: worn.length, names: worn.map((p) => p.name).join(', ') }), go: () => pick('disks') });
   const bare = (h.pools || []).filter((p) => p.tolerates === 0 && !worn.includes(p));
   if (bare.length) f.push({ text: T('where.find.pool_unprotected', { n: bare.length, names: bare.map((p) => p.name).join(', ') }), go: () => pick('disks') });
@@ -4024,19 +4024,23 @@ function disks(body) {
 function arrayProtection(p) {
   if (p.works === undefined) return p.present ? T('where.parity_present', { n: p.present, slots: p.slots }) : el('span', 'clw-bad', T('where.parity_none'));      // an older agent
   if (p.left === null) return el('span', 'clw-bad', T('where.parity_none'));
-  const all = [T('where.parity_works', { n: p.works, slots: p.slots }), p.off.length ? T('where.parity_off', { n: p.off.length, names: p.off.join(', ') }) : '',
+  const all = [T('where.parity_works', { n: p.works, slots: p.assigned }), p.off.length ? T('where.parity_off', { n: p.off.length, names: p.off.join(', ') }) : '',
     p.emulated.length ? T('where.parity_emulated', { n: p.emulated.length, names: p.emulated.join(', ') }) : '',
-    p.left > 0 ? T('where.array_left', { n: p.left }) : T('where.array_none_left')].filter(Boolean).join(' · ');
+    p.left > 0 ? T('where.array_left', { n: p.left }) : T(p.emulated.length ? 'where.array_none_left_emulated' : 'where.array_none_left')].filter(Boolean).join(' · ');
   return p.left > 0 && !p.off.length && !p.emulated.length ? all : el('span', 'clw-bad', all);
 }
 
 /** "mirror · 2 devices — 1 may fail", or red: none may any more, or it was never built for it (agent: waPoolRedundancy()) */
 function poolProtection(p) {
-  const out = (p.out || []).map((d) => `${d.name} (${d.state})`);
-  const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}${out.length ? ` · ${T('where.pool_out', { names: out.join(', ') })}` : ''}`;
+  const name = (d) => d.name || (d.nr !== undefined ? Office.t('disk.unknown_nr', { nr: d.nr }) : Office.t('disk.unknown', { dev: d.former || '?' }));       // its old letter is never said as its name
+  const behind = (p.out || []).filter((d) => d.state === 'BEHIND').map(name);         // back, or its writes failed: there, but maybe not up to date
+  const out = (p.out || []).filter((d) => d.state !== 'BEHIND').map((d) => `${name(d)} (${d.state})`);
+  const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}${out.length ? ` · ${T('where.pool_out', { names: out.join(', ') })}` : ''}${
+    behind.length ? ` · ${T('where.pool_behind', { names: behind.join(', ') })}` : ''}`;
+  if (p.unread) return `${p.layout} — ${T('where.pool_unread')}`;
   if (p.lost) return el('span', 'clw-bad', `${what} — ${T('where.pool_stands')}`);
   if (p.tolerates > 0) return `${what} — ${T('where.pool_tolerates', { n: p.tolerates })}`;
-  if (p.tolerates === null) return `${what} — ${T(p.filling ? 'where.pool_filling' : 'where.pool_unknown')}`;
+  if (p.tolerates === null) return el('span', behind.length ? 'clw-bad' : '', `${what} — ${T(p.filling ? 'where.pool_filling' : 'where.pool_unknown')}`);
   return el('span', 'clw-bad', `${what} — ${T(p.plan > 0 || out.length ? 'where.pool_none_left' : 'where.pool_unprotected')}`);
 }
 

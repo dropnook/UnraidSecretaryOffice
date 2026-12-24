@@ -2451,21 +2451,31 @@ function entryRow(e, owner) {
 }
 
 /**
- * The stop board of a disk that can't be mounted or a pool's device that failed: one text a situation, the office's own
- * words (disk.stop.*; agent/lib/diskstate.php says which and where each comes from). Null: nothing to stop
+ * The stop board of a disk that can't be mounted or a pool's device that failed: the agent says which sentences (e.stop:
+ * {calm, say, more}, keys of the office's own disk.stop.*; agent/lib/diskstate.php says where each comes from). Null: nothing to stop
  */
-const STOP_AS = { asleep: 'unsure', unread: 'unsure' };
-const STOP_CALM = ['retyped', 'reserve', 'log', 'array', 'errors'];       // how to go on, not «stop» (agent: DISKSTATE_CALM)
 function stopBoard(e) {
-  if (e.kind !== 'hw_unmount' && e.kind !== 'hw_member') return null;
-  const sit = String((e.p || {}).sit || '');
-  const key = `disk.stop.${STOP_AS[sit] || sit}`;
-  if (!Office.has(key)) return null;
-  const calm = STOP_CALM.includes(sit);
-  const box = el('div', 'notice wm-stop' + (calm ? ' info' : ''));
-  box.append(el('strong', '', Office.t(calm ? 'disk.stop.title_calm' : 'disk.stop.title')), el('div', '', Office.t(key, entryParams(e))), el('div', 'wm-stop-more', Office.t('disk.stop.always')));
+  const s = e.stop;
+  if (!s || !Array.isArray(s.say) || !Array.isArray(s.more)) return null;
+  const params = entryParams(e);
+  const line = (k) => (Office.has(`disk.stop.${k}`) ? Office.t(`disk.stop.${k}`, params) : '');
+  const box = el('div', 'notice wm-stop' + (s.calm ? ' info' : ''));
+  box.append(el('strong', '', Office.t(s.calm ? 'disk.stop.title_calm' : 'disk.stop.title')), el('div', '', s.say.map(line).filter(Boolean).join(' ')));
+  // the button that formats all of them at once: a line of its own, as loud as the rest
+  const format = s.more.filter((k) => k.startsWith('format')).map(line).filter(Boolean).join(' ');
+  if (format) box.appendChild(el('div', 'wm-stop-format', format));
+  box.appendChild(el('div', 'wm-stop-more', s.more.filter((k) => !k.startsWith('format')).map(line).filter(Boolean).join(' ')));
   return box;
 }
+
+/** A disk by its name — or that nobody can name it, and what it was called once (agent: watchmanDisksName()) */
+function diskName(p) {
+  if (p.name) return p.name;
+  return p.nr !== undefined ? Office.t('disk.unknown_nr', { nr: p.nr }) : Office.t('disk.unknown', { dev: p.former || '?' });
+}
+
+/** A file system as people write it, encrypted ones said so (agent: diskstateFs()) */
+const fsName = (raw, plain) => (String(raw || '').startsWith('luks:') ? Office.t('disk.fs_encrypted', { fs: plain }) : plain);
 
 /** The entry's nearest MITRE ATT&CK technique: a quiet chip with its explanation — no link out (2026-10-09:
  * a click opened nothing inside Unraid's page, and a link out is one more thing that can break) */
@@ -2496,7 +2506,10 @@ function entryParams(e) {
     Object.assign(t, { ips: c('login_addresses', 'ips'), containers: c('containers', 'containers'), plugins: c('plugins', 'plugins'), shares: c('shares', 'shares') });
   }
   if (e.kind === 'proc_odd') t.where = p.where || T('where.host');
-  if (e.kind === 'hw_member') t.reserve = p.left === null || p.left === undefined ? T('reserve.unknown') : p.left > 0 ? T('reserve.some', { n: p.left }) : T('reserve.none');
+  if (e.kind === 'hw_unmount' || e.kind === 'hw_member') {
+    Object.assign(t, { name: diskName(p), fs: fsName(p.fs, t.fs), was: fsName(p.was, t.was) });
+    t.reserve = p.left === null || p.left === undefined ? T('reserve.unknown') : p.left > 0 ? T('reserve.some', { n: p.left }) : T('reserve.none');
+  }
   if (e.kind === 'door_new') t.door = doorWords(p);
   if (e.kind === 'listen_new' && p.svc) {
     t.svc = ['telnet', 'web'].includes(p.svc) && p.port ? T('svc_at', { svc: svcName(p), port: String(p.port) }) : svcName(p);
@@ -2734,6 +2747,8 @@ function details(e) {
     // a disk that can't be mounted, a pool's device that failed (agent: watchman-disks.php): which one, in Unraid's and ZFS' words
     add(T('detail.disk'), p.name, true);
     add(T('detail.serial'), p.id, true);
+    if (p.former) add(T('detail.former'), T('detail.former_text', { dev: p.former }));
+    if (Array.isArray(p.others) && p.others.length) add(T('detail.others'), lines(p.others));
     if (p.pool) add(T('detail.pool'), p.pool, true);
     if (p.reason) add(T('detail.unraid_says'), `Unmountable: ${p.reason}`, true);
     if (p.state) add(T('detail.disk_state'), p.state, true);

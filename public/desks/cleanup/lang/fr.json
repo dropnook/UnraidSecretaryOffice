@@ -1621,6 +1621,9 @@
     "other": "{n} peuvent tomber en panne"
   },
   "where.pool_unprotected": "pas de redondance : si un périphérique tombe en panne, les données sont perdues",
+  "where.array_none_left_emulated": "pas de réserve en ce moment : si un autre disque tombe en panne, les données des deux sont perdues, celles du disque calculé aussi",
+  "where.pool_behind": "peut-être pas à jour : {names}",
+  "where.pool_unread": "pas vérifié pour l'instant : ZFS n'a pas répondu",
   "where.parity_works": {"one": "{n} sur {slots} protège", "other": "{n} sur {slots} protègent"},
   "where.parity_off": {"one": "{names} ne protège pas en ce moment : désactivé, non valide ou encore en construction", "other": "{names} ne protègent pas en ce moment : désactivés, non valides ou encore en construction"},
   "where.parity_emulated": {"one": "{names} est calculé à partir de la parité", "other": "{names} sont calculés à partir de la parité"},

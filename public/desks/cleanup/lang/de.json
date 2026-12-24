@@ -1621,6 +1621,9 @@
     "other": "{n} dürfen ausfallen"
   },
   "where.pool_unprotected": "keine Redundanz: fällt ein Gerät aus, sind die Daten weg",
+  "where.array_none_left_emulated": "gerade keine Reserve: Fällt noch eine Disk aus, sind die Daten von beiden weg, auch die der berechneten",
+  "where.pool_behind": "vielleicht nicht auf dem Stand: {names}",
+  "where.pool_unread": "gerade nicht geprüft: ZFS hat nicht geantwortet",
   "where.parity_works": {"one": "{n} von {slots} schützt", "other": "{n} von {slots} schützen"},
   "where.parity_off": {"one": "{names} schützt gerade nicht: deaktiviert, ungültig oder noch im Aufbau", "other": "{names} schützen gerade nicht: deaktiviert, ungültig oder noch im Aufbau"},
   "where.parity_emulated": {"one": "{names} wird aus der Parität berechnet", "other": "{names} werden aus der Parität berechnet"},
