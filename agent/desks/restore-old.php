@@ -218,7 +218,7 @@ function rsoIds(array $view): array
 
 /**
  * Does something lie in <share>[/<folder>] here? here | missing (also: there and empty, then $empty) | asleep (a part of it sleeps, the others have
- * nothing: not looked, never woken). RSO_LITTER_RE at its top counts as nothing: a share opened once in the Finder didn't come back by that.
+ * nothing: not looked, never woken; or its pool isn't mounted). RSO_LITTER_RE at its top counts as nothing: a share opened once in the Finder didn't come back by that.
  *
  * @param-out bool $empty
  */
@@ -229,9 +229,13 @@ function rsoPath(string $rel, array &$ctx, ?bool &$empty = null): string
     if (rsShareNow($share, $ctx)['state'] === 'missing') {
         return 'missing';
     }
+    $bases = rsShareBases($share, $ctx);
+    if (!$bases) {
+        return 'asleep';                            // its pool isn't mounted (or there is none of that name): nothing to look at, so never «empty»
+    }
     $empty = $rel === $share;                       // (a share Unraid has, with no folder on any disk yet, is there and empty)
     $asleep = false;
-    foreach (rsShareBases($share, $ctx) as $base) {
+    foreach ($bases as $base) {
         if (baseAsleep((string) $base, $ctx['asleep'] ?? [])) {
             $asleep = true;
         } elseif (rsDirHasEntries($dir = ($ctx['mnt'] ?? '/mnt') . "/$base/$rel", fn (string $n): bool => preg_match(RSO_LITTER_RE, $n) === 1)) {

@@ -312,6 +312,11 @@ function testRestoreOldAgain(): void
         return $world;
     };
     try {
+        // its pool isn't mounted, or there is none of that name: nobody looked - never «here and empty», which would be ticked off
+        $off = ['fs' => ['maple' => 'zfs'], 'asleep' => [], 'settings' => [], 'shares_ini' => ['docs' => []], 'cfg' => ['docs' => ['shareUseCache' => 'only', 'shareCachePool' => 'hazel']], 'mnt' => "$tmp/none"];
+        $on = ['fs' => ['hazel' => 'zfs']] + $off;
+        same('old server: a share whose pool isn\'t mounted is not looked at, never empty; mounted and nothing on it - empty',
+            [['asleep', false], ['asleep', false], ['missing', true]], [[rsoPath('docs', $off, $e), $e], [rsoPath('docs/a', $off, $e), $e], [rsoPath('docs', $on, $e), $e]]);
         $world = restoreOldWorld();                 // (without the dataset in docs and the VM that lay there only in part)
         $world['vms'] = [];
         $world['apps'][0]['containers'] = [['name' => 'Jellyfin']];
