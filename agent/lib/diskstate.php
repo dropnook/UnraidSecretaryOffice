@@ -112,7 +112,7 @@ const DISKSTATE_PARTS = [
     'lost' => 'nn', 'check' => 's', 'parts' => 's', 'ask' => 's', 'emptied' => 'n', 'emulated' => 'nns', 'unsure' => 'nn', 'format' => 'n', 'format_only' => 'n',
     'retyped' => 'ns', 'locked' => 'nsn', 'bare' => 'ns', 'last' => 'nsss', 'reserve' => 'ss', 'btrfs' => 'nss', 'shrunk' => 'nnnssss', 'shrunk_zfs' => 'nssss',
     'split' => 'swns', 'old' => 'ws', 'idle' => 'sns', 'returned' => 'wsss', 'gone' => 'nss', 'log' => 'wws', 'array' => 'snns', 'errors' => 'nss', 'checksums' => 'nss',
-    'filling' => 'wsn', 'disabled' => 'nnss', 'unbuilt' => 'wns', 'parity_off' => 'wnss', 'overrun' => 'nnssws', 'unknown' => 'wns', 'hands' => 'ss', 'hands_all' => 's', 'hands_unknown' => 'sss', 'start' => 'ssss', 'zero' => 's', 'scrub' => 's', 'always' => 's',
+    'filling' => 'wsn', 'disabled' => 'nnss', 'unbuilt' => 'wns', 'parity_off' => 'wnss', 'overrun' => 'nnssss', 'unknown' => 'wns', 'hands' => 'ss', 'hands_all' => 's', 'hands_unknown' => 'sss', 'start' => 'ssss', 'zero' => 's', 'scrub' => 's', 'always' => 's',
 ];
 const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling', 'idle', 'parity_off', 'unbuilt'];       // how to go on, not «stop»: nothing is one click from being lost
 
