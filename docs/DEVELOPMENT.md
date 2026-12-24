@@ -1316,8 +1316,12 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
   while `exclusive_operation` says that the user replaces or removes one. **What Unraid does itself at an array start without a pool device** (recorded, 7.4.1):
   raidz: `zpool offline`, its place emptied — plugged in again it stays out until it is assigned again, then wiped and filled anew; btrfs mirror: made «single», the
-  device and its place removed, all looks healthy after that. So a pool that bears less than before because a device left it is told (`shrunk`,
-  `watchmanDisksShrunk()`, memory `built`): an alert when the disk isn't connected any more, else a warning. Reserve = built for minus failed, over data, special and dedup, btrfs over
+  device and its place removed; ZFS mirror: `zpool detach` — all looks healthy after that. So a pool that bears less than before because a device left it is told (`shrunk`,
+  `watchmanDisksShrunk()`, memory `built`): an alert when the disk isn't connected any more, else a warning (who left goes by
+  the serial: a ZFS half left alone takes its mirror's guid). **btrfs' old half must never come back** (recorded): only plugged in, the pool is «Unmountable» («cannot import with
+  misplaced devices») — his board names the disk in the way (`old`, by `watchmanDisksOld()`) —; assigned to the pool again, Unraid mounts its old state and the newer files are
+  out of sight: `split`, a member missing although its disk is connected, and `stale` when the mounted disk had left the pool before or the generation
+  (/sys/fs/btrfs/<uuid>/generation) fell. ZFS' old half does no harm: left alone, or wiped and filled when assigned. Unraid doesn't notice a btrfs replace that gave up. Reserve = built for minus failed, over data, special and dedup, btrfs over
   every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
   `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
   and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
