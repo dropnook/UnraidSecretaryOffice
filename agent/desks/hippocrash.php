@@ -48,9 +48,9 @@ function hippoFit(array $disks): array
 
 /**
  * Every pass (cheap: a time compared, a process asked). While he works here, a look every HIPPO_EVERY s; the look into the folders, once it is
- * over, read back at once. One that hangs on a disk is ended — and left behind when even that doesn't help
+ * over, read back at once. One that hangs on a disk is ended — and left behind when even that doesn't help. The parameters: the tests'
  */
-function hippoTick(?bool $running = null, ?bool $hired = null): void
+function hippoTick(?bool $running = null, ?bool $hired = null, string $home = DATA_DIR, ?array $asleep = null, ?callable $look = null): void
 {
     if ($GLOBALS['hippoMap'] !== null) {
         ['process' => $process, 'until' => $until] = $GLOBALS['hippoMap'];
@@ -75,8 +75,8 @@ function hippoTick(?bool $running = null, ?bool $hired = null): void
         return;
     }
     $GLOBALS['hippoNext'] = hrtime(true) + HIPPO_EVERY * 1000000000;
-    if (($running ?? arrayRunning()) && ($hired ?? deskHired('hippocrash')) && !hippoHomeAsleep(DATA_DIR, sleepingDisks())) {
-        hippoScan();
+    if (($running ?? arrayRunning()) && ($hired ?? deskHired('hippocrash')) && !hippoHomeAsleep($home, $asleep ?? sleepingDisks())) {
+        ($look ?? hippoScan(...))();
     }
 }
 

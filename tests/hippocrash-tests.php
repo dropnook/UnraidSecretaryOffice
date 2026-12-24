@@ -356,6 +356,15 @@ function testHippoSmart(): void
     // another disk in the same place has counters of its own
     $lab->smart('disk1', [5 => 90, 197 => 90, 199 => 900]);
     same('hippo smart: another disk in its place: watched anew', 'ok', $lab->look(array_replace_recursive($ini, ['disk1' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 38 * 86400)['disk1']['verdict']);
+    // a disk that reports none of these counters (a virtual one, SAS) is not one whose counters stand at 0
+    $row = function (string $dir, array $raw) use ($tmp, $ini, $now): array {
+        $lab = new HippoLab("$tmp/$dir");
+        $lab->smart('disk1', $raw);
+        $s = $lab->look($ini, $now)['disk1']['smart']['disk1'];
+        return [$s['none'], $s['v']];
+    };
+    same('hippo smart: none of the counters reported; all of them 0', [[true, []], [false, []]], [$row('none', [9 => 100]), $row('zero', [5 => 0, 197 => 0, 199 => 0])]);
+    check('hippo smart: … and the page tells them apart', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js'), "T(s.none ? 'smart.none' : 'smart.zero')"));
     $pool = new HippoLab("$tmp/pool");
     $pool->smart('tank2', [199 => 1]);
     $pool->look(watchDisksIni(), $now, watchDisksPool('ok'));
@@ -653,6 +662,19 @@ function testHippoQuiet(): void
     same('hippo quiet: the data folder\'s own disks count, no others', [false, false, true, false, true, true, false],
         [$sleep('/mnt/cache/appdata/x', ['disk1' => false, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['cache' => false, 'cache2' => true]),
          $sleep('/mnt/user/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/user/appdata/x', ['cache' => true]), $sleep('/mnt/user/arr/x', ['disk1' => true, 'cache' => false]), $sleep('/tmp/x', ['disk1' => true])]);
+    // … and his own look every HIPPO_EVERY s asks that first
+    $keep = [$GLOBALS['hippoMap'], $GLOBALS['hippoNext']];
+    $GLOBALS['hippoMap'] = null;
+    $looks = function (bool $running, bool $hired, bool $asleep): int {
+        $n = 0;
+        $GLOBALS['hippoNext'] = 0;
+        for ($i = 0; $i < 2; $i++) {
+            hippoTick($running, $hired, '/mnt/cache/appdata/x', ['cache' => $asleep], function () use (&$n): void { $n++; });
+        }
+        return $n;
+    };
+    same('hippo quiet: two passes of the agent: one look; none while the data folder sleeps, the array stands or he isn\'t hired', [1, 0, 0, 0], [$looks(true, true, false), $looks(true, true, true), $looks(false, true, false), $looks(true, false, false)]);
+    [$GLOBALS['hippoMap'], $GLOBALS['hippoNext']] = $keep;
     hardeningRm($tmp);
 }
 
