@@ -1471,7 +1471,9 @@ function testUsbFilesRestoreKeep(): void
         'another server\'s, replaced' => [[], false, 'replace', [null, null, true, null]],
         'another server\'s, beside it (a new folder)' => [[], false, 'beside', [null, null, false, null]],
     ];
+    $base = $tmp;
     foreach ($cases as $what => [$files, $mine, $how, $want]) {
+        $tmp = $base . '-' . substr(md5($what), 0, 6);           // a folder of its own each: PHP keeps the paths it resolved for two minutes
         exec('rm -rf ' . escapeshellarg($tmp));
         $w = ufWorld($tmp, false);
         $had = array_intersect_key($GLOBALS, array_flip(['backupFilesWriter', 'formatCtx', 'formatDir']));
@@ -1510,6 +1512,7 @@ function testUsbFilesRestoreKeep(): void
             $w['stop']();
         }
     }
+    $tmp = $base;
     // taken out of the targets: the retention is noted beside its states; a second question about nothing never
     $ctx = ['state' => "$tmp/state"];
     exec('rm -rf ' . escapeshellarg($tmp));

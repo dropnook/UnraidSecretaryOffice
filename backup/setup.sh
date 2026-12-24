@@ -1441,6 +1441,7 @@ share_open_dirs() {
 share_known_all() {
     local s n x k l b
     local -a left=()
+    local -A first=()
     new_local_state_load
     for s in "${SH[@]}"; do
         k="share|$s|kopia_known"
@@ -1474,6 +1475,7 @@ share_known_all() {
             # the first record: what is there and not left out goes to Kopia (as it did so far) - but not what belongs to a new app
             # or VM alone that nothing was decided about: it waits, said below (new_folder_local)
             P[$k]="$(for n in "${SK_DIRS[@]}"; do share_rules_hide "$s" "$n" || in_list "$n" "${left[@]}" || printf '/%s/\n' "$n"; done)"
+            first[$s]="$(printf '%s\n' "${left[@]}")"
             local nk; nk="$(plist "$k" | wc -l)"; nk="${nk//[!0-9]/}"
             hint_as share_recorded "Share '$s': $nk folder(s) recorded that go to Kopia - folders that appear later and belong to no app or VM, or to a new one, stay local until you decide" \
                 share "$s" n "$nk"
@@ -1481,6 +1483,14 @@ share_known_all() {
     done
     _apply_P
     new_local_scan_live
+    # a folder left out of the first record waits by itself - but not one whose new app also uses a folder that goes (top_owner_offsite
+    # counts the app as offsite then, and its own folder went along): a rule for that one
+    for s in "${!first[@]}"; do
+        mapfile -t left < <(while IFS= read -r n; do
+            [[ -n "$n" ]] && ! printf '%s\n' "${NEW_LIST[@]}" | grep -q -F -- "$s"$'\x1f'"$n"$'\x1f' && printf '%s\n' "$n"; done <<<"${first[$s]}")
+        share_open_rules "$s" "${left[@]}"
+    done
+    (( ${#first[@]} == 0 )) || { _apply_P; new_local_scan_live; }
     (( ${#NEW_LIST[@]} )) || return 0
     if interactive; then
         sub "New folders - only in the local snapshots so far"

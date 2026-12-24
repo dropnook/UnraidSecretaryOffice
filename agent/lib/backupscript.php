@@ -1811,7 +1811,7 @@ function backupTargetKeepNote(string $id, array $t, array $ctx = []): void
     }
     writeAtomic("$dir/removed.json", jsonEncode(['v' => 1, 'id' => $id, 'fs_uuid' => (string) ($t['fs_uuid'] ?? ''), 'folder' => (string) ($t['folder'] ?? ''),
         'keep' => preg_match(TARGET_KEEP_RE, (string) ($t['keep'] ?? '')) ? $t['keep'] : TARGET_KEEP,
-        'keep_vms' => preg_match(TARGET_KEEP_VMS_RE, (string) ($t['keep_vms'] ?? '')) ? (int) $t['keep_vms'] : TARGET_KEEP_VMS, 'time' => time()]) . "\n", 0600);
+        'keep_vms' => preg_match(TARGET_KEEP_VMS_RE, (string) ($t['keep_vms'] ?? '')) ? (int) $t['keep_vms'] : TARGET_KEEP_VMS, 'time' => time()]) . "\n", 0600, 0, 0);
 }
 
 /**
@@ -1825,7 +1825,7 @@ function backupTargetKeepAsked(string $id, string $uuid, array $ctx = [], ?bool 
         if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
             throw new RuntimeException("$dir could not be made");
         }
-        writeAtomic("$dir/keep-ask.json", jsonEncode(['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'time' => time()]) . "\n", 0600);
+        writeAtomic("$dir/keep-ask.json", jsonEncode(['v' => 1, 'id' => $id, 'fs_uuid' => $uuid, 'time' => time()]) . "\n", 0600, 0, 0);
         return true;
     }
     if ($on === false) {

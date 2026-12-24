@@ -206,7 +206,7 @@ if (b.laterSet) {
   for (let i = 0; i < 90; i++) { const n = `s${String(i).padStart(2, '0')}`; many.shares.push(sh(n)); many.O[`share|${n}|mode`] = 'snapshot'; many.P[`share|${n}|mode`] = 'snapshot'; }
   open(many); for (let i = 0; i < 90; i++) b.dset(`share|s${String(i).padStart(2, '0')}|mode`, 'kopia');
   S.levels['vm:vm1'] = 1; b.setupDerive(); b.setupApply();
-  out.many = { more: dialogRows().filter((t) => t.startsWith('setup.apply_more')), dropped: b.setupDropped ? b.setupDropped() : null, unsaid: unsaid(),
+  out.many = { more: dialogRows().filter((t) => t.startsWith('setup.apply_more')), dropped: b.setupDropped ? b.setupDropped() : null, unsaid: unsaid(), others: b.setupShown ? b.setupShown().rows.filter((k) => !/\|s\d\d\|/.test(k)) : null,
     vm: dialogRows().filter((t) => t.startsWith(b.changeLabel('vm|vm1|kopia'))).length };
 }
 
@@ -233,7 +233,7 @@ if (b.firstOut) {
   // a waiting folder of nobody, a new VM in a share that goes already, the backup place with what lies in it
   const wait = plan(); wait.shares.find((s) => s.name === 'domains').waiting = [{ dir: 'vmnew', bytes: 10 }]; open(wait); ['share:Filme', 'share:Musik', 'app:stack:stack'].forEach((k) => b.laterSet(k, true));
   b.waitSet(b.waitingFolders().find((w) => w.dir === 'loose'), 'kopia'); lift('vm:vmnew');
-  out.outMore = b.firstOut().rows.map((r) => [r.name.replace(/ \{.*"name":"([^"]+)".*/, ' $1'), r.bytes]);
+  out.outMore = (b.firstOut() || { rows: [] }).rows.map((r) => [r.name.replace(/ \{.*"name":"([^"]+)".*/, ' $1'), r.bytes]);
   const place = plan(); place.O['share|Place|mode'] = 'snapshot'; place.P['share|Place|mode'] = 'kopia'; open(place);
   const said = () => all(b.firstOutBox(), (n) => n.tag === 'li').map((n) => n.text).filter((t) => t.startsWith('Place'));
   out.outPlace = said(); b.dset('flash|mode', 'off'); out.outPlace.push(...said());

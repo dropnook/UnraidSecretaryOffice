@@ -107,7 +107,7 @@ function testSetupIncomplete(): void
     same('setup incomplete (page): … set lower by the user: the dialog shows each line that goes, though the app counts as new - and only those are named as taken out',
         ['level' => 1, 'kopia' => null, 'unsaid' => [], 'dropped' => ['app|immich|folder', 'app|immich|kopia', 'app|immich|kopia_retention'], 'rows' => [true, true, true]], $r['lowerNew'] ?? null);
     same('setup incomplete (page): ninety changes - the rest is counted, and a line that goes is among the listed',
-        ['more' => ['setup.apply_more {"n":15}'], 'dropped' => ['vm|vm1|folder', 'vm|vm1|kopia'], 'unsaid' => [], 'vm' => 1], $r['many'] ?? null);
+        ['more' => ['setup.apply_more {"n":16}'], 'dropped' => ['vm|vm1|folder', 'vm|vm1|kopia'], 'unsaid' => [], 'others' => ['vm|vm1|folder', 'vm|vm1|kopia', 'dump|newdb|type', 'flash|mode', 'libvirt|mode', 'share|domains|mode'], 'vm' => 1], $r['many'] ?? null);
 }
 
 /** K2: what is new can be left open on its own row - nothing of it is sent, and it stays so until it is decided */
@@ -124,10 +124,10 @@ function testSetupDecideLater(): void
         same('later: «Take none of these» - nothing of them is sent: no share, VM, app, dump, container, no rule for a folder',
             [[], ['kopia', 'c1', 'c2', 'c3'], [], [], ['/kopia/'], ['/c1/', '/c2/', '/c3/'], false],
             [$r['none']['keys'] ?? null, $r['none']['known'] ?? null, $r['none']['run'] ?? null, $r['none']['skip'] ?? null, $r['none']['ignore'] ?? null, $r['none']['folders'] ?? null, $r['none']['dump'] ?? null]);
-        same('later: … they stand under «left open», the changes hold only what is not new', [array_map(fn ($n) => [$n, true], $new), ['setup.apply_group_later {"n":7}'], ['flash|mode', 'libvirt|mode']],
+        same('later: … they stand under «left open», the changes hold only what is not new (and the rule for the folder of the VM: «domains» has no record of its folders yet)', [array_map(fn ($n) => [$n, true], $new), ['setup.apply_group_later {"n":7}'], ['flash|mode', 'libvirt|mode', 'share|domains|kopia_ignore']],
             [$r['none']['rows'] ?? null, $r['none']['said'] ?? null, $r['none']['changes'] ?? null]);
         same('later: one new share taken in after all - it alone is sent, the rest stays open, nothing saved is missing',
-            [['share|Filme|mode'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/'], ['flash|mode', 'libvirt|mode', 'share|Filme|mode'], []],
+            [['share|Filme|mode'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/'], ['flash|mode', 'libvirt|mode', 'share|Filme|mode', 'share|domains|kopia_ignore'], []],
             [$r['one']['keys'] ?? null, $r['one']['known'] ?? null, $r['one']['ignore'] ?? null, $r['one']['changes'] ?? null, $r['one']['unsaid'] ?? null]);
         same('later: … remembered under each thing\'s own key (an app with the containers it was said of)',
             [['app|stack|decide_later', ['newapp', 'newdb']], ['share|Musik|decide_later', 'yes'], ['share|appdata|folders_later', ['loose']], ['vm|vmnew|decide_later', 'yes']], $r['one']['kept'] ?? null);
@@ -210,7 +210,7 @@ function setupOpenEngineFirst(): void
         @symlink("$pool/$n", "$mnt/user/$n");
     }
     file_put_contents("$tmp/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"/mnt/user/appdata/\"\n");
-    file_put_contents("$tmp/boot/config/domain.cfg", "DOMAINDIR=\"/mnt/user/domains/\"\n");
+    file_put_contents("$tmp/boot/config/domain.cfg", "SERVICE=\"enable\"\nDOMAINDIR=\"/mnt/user/domains/\"\n");
     foreach (['Alt', 'Neu'] as $n) {
         file_put_contents("$pool/domains/$n/vdisk1.img", $n);
     }
@@ -219,7 +219,7 @@ function setupOpenEngineFirst(): void
         'Mounts' => array_map(fn ($d) => ['Type' => 'bind', 'Source' => "$mnt/user/appdata/$d", 'Destination' => "/$d", 'RW' => true], $dirs)];
     file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('a', ['a', 'both']), $ct('b', ['b', 'both'])]));
     $stub('docker', 'case "$1" in info) exit 0 ;; version) echo 29.0 ;; ps) printf "id1\nid2\n" ;; inspect) [[ "$2" == -f ]] && { echo true; exit 0; }; cat "$FAKE/inspect.json" ;; exec) exit 1 ;; esac; exit 0');
-    $stub('virsh', 'case "$1" in list) echo Alt; echo Neu ;; domstate) echo "shut off" ;; dominfo) echo "Autostart:      disable" ;; dumpxml) echo "<domain><devices><disk type=\'file\' device=\'disk\'><source file=\'' . $mnt . '/user/domains/$2/vdisk1.img\'/><target dev=\'hdc\'/></disk></devices></domain>" ;; esac; exit 0');
+    $stub('virsh', 'case "$1" in list) echo Alt; echo Neu ;; domstate) echo "shut off" ;; dominfo) echo "Autostart:      disable" ;; dumpxml) echo "<domain><devices></devices></domain>" ;; domblklist) echo "file disk hdc ' . $mnt . '/user/domains/${@: -1}/vdisk1.img" ;; esac; exit 0');
     $stub('zfs', '[[ "$*" == *"-t filesystem"* ]] && cat "$FAKE/zfs.txt"; exit 0');
     $stub('mountpoint', '[[ "${@: -1}" == */user ]]');
     foreach (['mount' => 'mkdir -p "${@: -1}"', 'umount' => 'exit 0', 'notify' => 'exit 0'] as $n => $s) {
@@ -247,10 +247,11 @@ function setupOpenEngineFirst(): void
     $of = fn (string $s) => preg_match('/\[share "' . $s . '"\]\n(.*?)(?=\n\[|\z)/s', $ini, $m) && preg_match_all('/^kopia_known = (.*)$/m', $m[1], $k) ? $k[1] : null;
     same('later (engine): two shares go to a target for the first time - recorded without the folder of the new VM and of the new app nobody decided about; one a known app uses too, and one of nobody, go as they did',
         [['/Alt/'], ['/a/', '/both/', '/loose/']], [$of('domains'), $of('appdata')], $out . $ini);
-    $said = array_values(array_filter(array_map(fn ($m) => ($m['code'] ?? '') === 'new_folder_local' ? ($m['params']['share'] ?? '') . '/' . ($m['params']['folder'] ?? '') : null,
+    $said = array_values(array_filter(array_map(fn ($m) => match ($m['code'] ?? '') { 'new_folder_local' => ($m['params']['share'] ?? '') . '/' . ($m['params']['folder'] ?? ''), 'folders_open' => ($m['params']['share'] ?? '') . ': ' . ($m['params']['list'] ?? ''), default => null },
         json_decode((string) @file_get_contents("$data/state/setup-status.json"), true)['messages'] ?? [])));
     sort($said);
-    same('later (engine): … said: they stay here until it is decided', ['appdata/b', 'domains/Neu'], $said, $out);
+    same('later (engine): … said: they stay here until it is decided; one whose app also uses a folder that goes gets a rule - it would have gone along with it', [['appdata: b', 'domains/Neu'], true],
+        [$said, (bool) preg_match('/\[share "appdata"\]\n(?:(?!\n\[).)*?kopia_ignore = \/b\/\n/s', $ini)], $out . $ini);
     hardeningRm($tmp);
 }
 
