@@ -531,7 +531,7 @@ function watchmanPaths(): array
         'mounts'     => '/proc/mounts',
         'diskstats'  => '/proc/diskstats',
         'sys_xfs'    => '/sys/fs/xfs',
-        'sys_btrfs'  => '/sys/fs/btrfs',
+        'sys_btrfs'  => BTRFS_SYS,
         'btrfs_scrubs' => '/var/lib/btrfs',                         // what the last scrub of each btrfs found (btrfs-progs' record, RAM)
         'disk_state' => true,                                       // disks that can't be mounted, pool devices that failed (watchman-disks.php): the day's rounds
         'kstat_zfs'  => '/proc/spl/kstat/zfs',
@@ -6789,7 +6789,7 @@ function watchmanFlowFs(array $paths): ?array
         }
     }
     $sysXfs = (string) ($paths['sys_xfs'] ?? '/sys/fs/xfs');
-    $sysBtrfs = (string) ($paths['sys_btrfs'] ?? '/sys/fs/btrfs');
+    $sysBtrfs = (string) ($paths['sys_btrfs'] ?? BTRFS_SYS);
     $devRoot = rtrim((string) ($paths['dev_root'] ?? ''), '/');
     $sleep = [];
     foreach ($ini as $section => $v) {
@@ -6826,8 +6826,8 @@ function watchmanFlowFs(array $paths): ?array
             continue;
         }
         $uuid = null;
-        foreach (@scandir($sysBtrfs) ?: [] as $u) {
-            if ($u[0] !== '.' && file_exists("$sysBtrfs/$u/devices/$dev")) {
+        foreach (btrfsSysList('', $sysBtrfs) as $u) {
+            if (in_array($dev, btrfsSysList("$u/devices", $sysBtrfs), true)) {
                 $uuid = $u;
                 break;
             }
@@ -6835,18 +6835,17 @@ function watchmanFlowFs(array $paths): ?array
         if ($uuid === null) {
             continue;
         }
-        $gen = trim((string) @file_get_contents("$sysBtrfs/$uuid/generation", false, null, 0, 32));
-        $op = trim((string) @file_get_contents("$sysBtrfs/$uuid/exclusive_operation", false, null, 0, 64));
+        $gen = btrfsSysText("$uuid/generation", $sysBtrfs);
+        $op = btrfsSysText("$uuid/exclusive_operation", $sysBtrfs);
         $busy = $op !== '' && $op !== 'none';
         if (($v['type'] ?? '') === 'Data') {
             $devs = [(string) ($v['device'] ?? '')];        // an array disk: its own device (Unraid's md counts nothing)
             $copies = 1;
             $busy = $busy || $resync;
         } else {
-            $devs = array_values(array_filter(@scandir("$sysBtrfs/$uuid/devices") ?: [], fn ($d) => $d[0] !== '.'));
-            $profiles = array_filter(@scandir("$sysBtrfs/$uuid/allocation/data") ?: [], fn ($d) => is_dir("$sysBtrfs/$uuid/allocation/data/$d") && $d[0] !== '.');
+            $devs = btrfsSysList("$uuid/devices", $sysBtrfs);
             $copies = 1;
-            foreach ($profiles as $pr) {
+            foreach (btrfsSysList("$uuid/allocation/data", $sysBtrfs) as $pr) {
                 $copies = max($copies, ['raid1' => 2, 'raid10' => 2, 'dup' => 2, 'raid1c3' => 3, 'raid1c4' => 4][$pr] ?? 1);
             }
         }
@@ -11466,9 +11465,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
     // all of them a new user from a known address (1.96): their own words
     $words = $kind === 'login_new_ip' && !array_filter($entries, fn ($e) => empty($e['p']['new_user'])) ? 'login_new_user' : $kind;
     $words = $kind === 'listen_new' && !array_filter($entries, fn ($e) => watchmanSvcOf($e) === null) ? 'listen_svc' : $words;      // only services of Unraid's
-    if ($kind === 'hw_member') {        // nothing failed now: errors that grew, one that is back but behind, one that left its pool
+    if ($kind === 'hw_member') {        // nothing failed now: errors that grew, one that is back but behind, one that left its pool or isn't in it, a pool that may run on an old state
         $sits = array_unique(array_map(fn ($e) => ['checksums' => 'errors'][$e['p']['sit'] ?? ''] ?? ($e['p']['sit'] ?? ''), $entries));
-        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned', 'shrunk'], true) ? 'hw_member_' . end($sits) : $words;
+        $words = count($sits) === 1 && in_array(end($sits), ['errors', 'returned', 'shrunk', 'split', 'idle'], true) ? 'hw_member_' . end($sits) : $words;
     }
     return officeNotify(
         officeNotifyText('watchman', "notify.$words", $params, $lang),

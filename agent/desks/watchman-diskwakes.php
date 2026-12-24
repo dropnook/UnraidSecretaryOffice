@@ -1159,8 +1159,8 @@ function watchmanWakeBtrfsGen(string $mount, ?string $proc = null, ?string $sys 
     if (!preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $dev)) {
         return null;
     }
-    foreach (glob("$sys/fs/btrfs/*/devices/$dev", GLOB_NOSORT) ?: [] as $link) {
-        $g = trim((string) @file_get_contents(dirname($link, 2) . '/generation'));
+    foreach (btrfsSysList('', "$sys/fs/btrfs") as $uuid) {
+        $g = in_array($dev, btrfsSysList("$uuid/devices", "$sys/fs/btrfs"), true) ? btrfsSysText("$uuid/generation", "$sys/fs/btrfs") : '';
         if (ctype_digit($g)) {
             return (int) $g;
         }

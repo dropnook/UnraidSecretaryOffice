@@ -49,7 +49,9 @@
     "name": "disk3",
     "fs": "XFS",
     "was": "XFS",
-    "reason": "wrong or no file system"
+    "reason": "wrong or no file system",
+    "pool": "disk3",
+    "old": ""
    },
    "p": {
     "name": "disk3",
@@ -78,6 +80,7 @@
      "emptied"
     ],
     "more": [
+     "zero",
      "format",
      "always"
     ]
@@ -103,7 +106,8 @@
     "state": "UNAVAIL",
     "grew": 0,
     "errors": 0,
-    "reserve": ""
+    "reserve": "",
+    "old": ""
    },
    "p": {
     "name": "",
@@ -137,6 +141,7 @@
     ],
     "more": [
      "hands_unknown",
+     "start",
      "always"
     ]
    }
