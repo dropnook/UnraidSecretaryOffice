@@ -3712,8 +3712,9 @@ function openFolders() {
 }
 /** A folder's owner with nothing decided of it (or not of what uses this folder): it waits with it */
 const ownerLater = (key, dir) => isLater(key) && (key.startsWith('vm:') || setup.model.apps.some((a) => 'app:' + a.id === key && (!decidedCts(a).length || a.folders.some((f) => dir === `${f.share}/${f.dir}` && openOnly(a, f)))));
-/** A share that went offsite before this Apply: set to it, and something took copies (setup.sh share_went_out()) */
-const wentOut = (share) => { const O = (setup.plan.have_settings && setup.plan.O) || {}; return O[`share|${share}|mode`] === 'kopia' && ((O['kopia|enabled'] || 'yes') === 'yes' || extraTargets().some((t) => t.ok !== false)); };
+/** A share that went offsite before this Apply: set to it, and something took copies (setup.sh share_went_out()). A target alone doesn't count when
+ *  «main» is switched on with this Apply (N5): what lay on a USB disk so far would go to the cloud for the first time, unasked */
+const wentOut = (share) => { const O = (setup.plan.have_settings && setup.plan.O) || {}; return O[`share|${share}|mode`] === 'kopia' && ((O['kopia|enabled'] || 'yes') === 'yes' || (dget('kopia|enabled') !== 'yes' && extraTargets().some((t) => t.ok !== false))); };
 /**
  * … of them those in a share Kopia gets with this Apply for the first time: a rule keeps each here (setupDerive()). Never in one that
  * went out so far without a record of its folders (N2): what lies there has its copy offsite, and «Leave out» takes none away

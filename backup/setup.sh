@@ -1441,11 +1441,15 @@ share_open_dirs() {
     for f in "${!open[@]}"; do [[ -n "${decided[$f]:-}" ]] || printf '%s\n' "$f"; done | LC_ALL=C sort
 }
 # share_went_out <share>  -> 0: it went offsite before this --apply: set to it (WAS_OUT, decisions_load), and something took copies - «main»
-# as it was, or a target (whole: one that still waits for its repository took none)
+# as it was, or a target (whole: one that still waits for its repository took none). Not a target when «main» is switched on with this
+# --apply: what lay on a USB disk so far would go to the cloud for the first time, and nobody was asked (N5)
 declare -A WAS_OUT=(); WAS_MAIN=""
 share_went_out() {
     [[ -n "${WAS_OUT[$1]:-}" ]] || return 1
-    is_yes "$WAS_MAIN" || { setup_targets; (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )); }
+    is_yes "$WAS_MAIN" && return 0
+    is_yes "$KOPIA_ENABLED" && return 1
+    setup_targets
+    (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 ))
 }
 share_known_all() {
     local s n x k l b

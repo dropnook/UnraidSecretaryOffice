@@ -180,6 +180,8 @@ function setupOpenFirstTime(array $r): void
     same('later: … the new VM itself raised, then left open: its share goes nowhere, nothing is left behind', ['domains' => ['snapshot', []], 'appdata' => ['snapshot', []], 'out' => null, 'how' => [['vm:vmnew', '']]], $r['firstBack'] ?? null);
     same('later: … a share that went out so far without a record of its folders keeps the copy of what is left open in it - only one nothing took copies of yet goes for the first time',
         [['kopia', [], ['']], ['kopia', ['/vmnew/'], [$here]]], $r['went'] ?? null);
+    same('later: … only a USB disk took copies so far - «offsite» switched on with this Apply is the first time to the cloud, what is left open stays here; not switched on - it goes on as it did',
+        [['kopia', ['/vmnew/'], [$here]], ['kopia', [], ['']]], $r['usb'] ?? null);
     same('later: one new container of a known app left open - its folder is not the app\'s yet, the app\'s own level stays lit; nothing lit for a new app left open',
         ['folder' => ['appdata/c1'], 'lit' => ['setup.level.2'], 'row' => [['app:stack:s1', true], ['app:stack:s1', true]], 'newLit' => []], $r['member'] ?? null);
 }
@@ -265,6 +267,13 @@ function setupOpenEngineFirst(): void
     $ini = (string) @file_get_contents("$data/settings.ini");
     same('later (engine): shares that went offsite before without a record - the first one takes in what is left open too, no rule holds it back',
         [['/Alt/', '/Neu/'], ['/a/', '/b/', '/both/', '/loose/'], false], [$of('domains'), $of('appdata'), str_contains($ini, 'kopia_ignore = /b/')], $out . $ini);
+    // N5: … but only to the USB disk so far, and «main» is switched on now: to the cloud for the first time, so as in the first case
+    file_put_contents("$data/settings.ini", preg_replace('/(\[share "(?:domains|appdata)"\]\nmode = )snapshot/', '$1kopia', $was));
+    file_put_contents("$tmp/dec.json", json_encode(['kopia|enabled' => 'yes'] + $dec));
+    $out = $setup("--apply=$tmp/dec.json");
+    $ini = (string) @file_get_contents("$data/settings.ini");
+    same('later (engine): … only a USB disk took them so far and «offsite» is switched on now - what is left open stays here',
+        [['/Alt/'], ['/a/', '/both/', '/loose/'], true, true], [$of('domains'), $of('appdata'), str_contains($ini, 'kopia_ignore = /b/'), preg_match('/^\[kopia\]\n(?:[^\[\n].*\n)*?enabled = yes$/m', $ini) === 1], $out . $ini);
     hardeningRm($tmp);
 }
 

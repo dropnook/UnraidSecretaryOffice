@@ -162,13 +162,16 @@ if (b.laterSet) {
   open(); b.laterSet('app:stack:stack', true); out.member.newLit = lit('app:stack:stack');
   // N2: a share that went out so far without a record of its folders - what lies in it goes on, left open or not. Set to it while nothing
   // took copies, it goes for the first time after all
-  const went = (main) => {
+  const went = (main, usb = false, now = 'yes') => {
     const p = plan(); [p.O, p.P].forEach((x) => { x['kopia|enabled'] = main; });
-    open(p); b.dset('kopia|enabled', 'yes'); b.setupDerive(); b.laterSet('vm:vmnew', true);
+    open(p); if (usb) b.setState({ settings: { kopia_enabled: main === 'yes', dumps_share: 'Place' }, shares: [], items: [], targets: [{ id: 'a0000001', name: 'WD', kind: 'usb', mode: 'files', ok: true }], truth: {} });
+    b.dset('kopia|enabled', now); b.setupDerive(); b.laterSet('vm:vmnew', true);
     const d = b.setupDecisions();
     return [d['share|domains|mode'], d['share|domains|kopia_ignore'] || [], b.setupNewRows().filter((r) => r.key === 'vm:vmnew').map((r) => r.how)];
   };
   out.went = [went('yes'), went('no')];
+  // N5: only a USB disk took it so far - with «main» switched on now it goes to the cloud for the first time; without, it goes on as it did
+  out.usb = [went('no', true), went('no', true, 'no')];
 }
 
 // ---- S3: what the user changed in a list stays, whatever is proposed for the rest of it
