@@ -4616,7 +4616,7 @@ function backupSetupGet(): array
     $plan = $replan['plan'];
     if (is_array($plan['shares'] ?? null)) {
         $asleep = sleepingDisks();
-        $place = backupPlaceFacts($plan['shares'], var: readCfg('/var/local/emhttp/var.ini'), pools: waPoolRedundancy(readCfg('/var/local/emhttp/disks.ini', true)));
+        $place = backupPlaceFacts($plan['shares'], var: readCfg('/var/local/emhttp/var.ini'), pools: waPoolRedundancy(readCfg('/var/local/emhttp/disks.ini', true), known: waPoolsKnown()));
         $half = officeOpenFills(DATA_DIR . '/restore', true);      // a whole share's restore under way or broken off: half of it isn't «back»
         foreach ($plan['shares'] as &$share) {
             $share += backupShareTop($share, $asleep);
@@ -5115,7 +5115,7 @@ function backupPlaceOffer(?array $h = null): ?array
     }
     $appdata = array_values(array_filter($appdata));
     $best = null;
-    $reserve = $live ? waPoolRedundancy($disks) : ($h['pools'] ?? []);
+    $reserve = $live ? waPoolRedundancy($disks, known: waPoolsKnown()) : ($h['pools'] ?? []);
     foreach (homePools($h) as $pool) {
         $fs = preg_replace('/^luks:/', '', strtolower((string) ($disks[$pool]['fsType'] ?? '')));
         $mirror = isset($disks[$pool]) && backupPoolHolds($pool, $disks, $reserve) === '';
