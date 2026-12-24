@@ -635,8 +635,9 @@ function bubbleText(pg) {
     // a warning without a code of its own (an older engine, a plain warn line): which one, its log says - never left unnamed (B12)
     // (Nextcloud's open folder and what no snapshot can hold have their own callouts)
     if (last.result === 'warnings' && !lines.length && !filesItems(last).length && !gap && !(last.warning_items || []).some((w) => w && ['nc_datadir_readable', 'partner_left'].includes(w.code))) out.push(T('bubble.warn_in_log'));
-    // 2.0.4: «I know, thanks» took the callout away - then nothing else says why the last backup ended with a warning
-    else if (last.result === 'warnings' && !lines.length && !leftNew() && 'partner_left' in state && leftLines(last).length) out.push(T('bubble.left_known', { what: leftLines(last).join(' · ') }));
+    // 2.0.4: «I know, thanks» took the callout away - then nothing else says why the last backup ended with a warning. Only when it was the run's
+    // one reason: what a partner lacks stands in every run, also in one that had its warning for something else
+    else if (last.result === 'warnings' && !leftNew() && 'partner_left' in state && onlyLeft(last) && leftLines(last).length) out.push(T('bubble.left_known', { what: leftLines(last).join(' · ') }));
     if (asleepUnits(last)) out.push(T('bubble.asleep_left', { n: asleepUnits(last), pools: (last.asleep.pools || []).join(', ') }));
     if (state.kopia_held) out.push(T('bubble.kopia_held'));
     else if (kopiaStuck()) out.push(T('bubble.kopia_stuck', { when: fmt.date(kopiaStuck().since) }));
@@ -1279,6 +1280,8 @@ function partnerApplyText(p) {
  */
 const leftPaths = (p) => [...new Set((Array.isArray(p.left) ? p.left : []).map((x) => x.path))];
 const leftLines = (r) => ((r && r.partner) || []).filter((p) => leftPaths(p).length).map((p) => T('partner.left_line', { name: p.name, list: namesSome(leftPaths(p)) }));
+/** Was that the run's only warning? (one without a code of its own counts too: then there are more warnings than items) */
+const onlyLeft = (r) => { const w = r.warning_items || []; return w.length > 0 && w.every((x) => x && x.code === 'partner_left') && (r.warnings || 0) <= w.length; };
 /** Is there something among it nobody said «I know, thanks» to? (the overview's callout) */
 const leftNew = () => !!(state && state.partner_left && (state.partner_left.partners || []).length);
 /** Its newest word on that: its last answer, or - when the last run found it full after that - the numbers of that run */

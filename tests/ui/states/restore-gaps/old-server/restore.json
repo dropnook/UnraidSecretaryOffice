@@ -1704,9 +1704,14 @@
     {
      "name": "speedtest-tracker",
      "here": true
+    },
+    {
+     "name": "Rezepte",
+     "here": null
     }
    ],
-   "swapped_by": null
+   "swapped_by": null,
+   "no_app_more": 2000
   },
   {
    "id": "20261007-000716-cdcc",
@@ -2135,213 +2140,262 @@
   ],
   "flash": "tar"
  },
- "old_server": {
-  "host": "FamilienServer",
-  "when": 1791387900,
-  "done": [
-   "share:speedtest"
-  ],
-  "view": {
-   "server": {
-    "set": {
-     "host": "FamilienServer",
-     "place": "UnraidSecretaryOffice",
-     "kopia": false,
-     "shares": [
-      {
-       "name": "appdata",
-       "mode": "snapshot",
-       "partner": true,
-       "partners": [
+ "old_server": [
+  {
+   "id": "0a1b2c3d4e5f",
+   "host": "FamilienServer",
+   "when": 1791387900,
+   "done": [
+    "share:speedtest"
+   ],
+   "back": [
+    "share:appdata"
+   ],
+   "here": {
+    "share:appdata": "here",
+    "share:domains": "here",
+    "share:Familienfilme": "here",
+    "share:Familienserien": "missing",
+    "share:nextcloud": "missing",
+    "share:photos": "asleep",
+    "share:speedtest": "missing",
+    "app:EmbyServer": "here",
+    "app:Notizen": "missing",
+    "vm:Debian_VM": "here",
+    "inside:appdata/immich": "missing",
+    "inside:photos/Scans": "asleep"
+   },
+   "view": {
+    "server": {
+     "set": {
+      "host": "FamilienServer",
+      "place": "UnraidSecretaryOffice",
+      "kopia": false,
+      "shares": [
+       {
+        "name": "appdata",
+        "mode": "snapshot",
+        "partner": true,
+        "partners": [
+         "PartnerNAS"
+        ],
+        "ds_in": [
+         "appdata/immich"
+        ]
+       },
+       {
+        "name": "domains",
+        "mode": "snapshot",
+        "partner": false,
+        "partners": []
+       },
+       {
+        "name": "Familienfilme",
+        "mode": "off",
+        "partner": false,
+        "partners": []
+       },
+       {
+        "name": "Familienserien",
+        "mode": "off",
+        "partner": false,
+        "partners": []
+       },
+       {
+        "name": "nextcloud",
+        "mode": "snapshot",
+        "partner": true,
+        "partners": [
+         "PartnerNAS"
+        ]
+       },
+       {
+        "name": "photos",
+        "mode": "snapshot",
+        "partner": true,
+        "partners": [
+         "PartnerNAS"
+        ],
+        "ds_in": [
+         "photos/Scans"
+        ]
+       },
+       {
+        "name": "speedtest",
+        "mode": "snapshot",
+        "partner": false,
+        "partners": []
+       }
+      ],
+      "vm_partner": [
+       "Debian_VM"
+      ],
+      "vm_partners": {
+       "Debian_VM": [
         "PartnerNAS"
-       ],
-       "ds_in": [
-        "appdata/immich"
        ]
       },
-      {
-       "name": "domains",
-       "mode": "snapshot",
-       "partner": false,
-       "partners": []
-      },
-      {
-       "name": "Familienfilme",
-       "mode": "off",
-       "partner": false,
-       "partners": []
-      },
-      {
-       "name": "Familienserien",
-       "mode": "off",
-       "partner": false,
-       "partners": []
-      },
-      {
-       "name": "nextcloud",
-       "mode": "snapshot",
-       "partner": true,
-       "partners": [
-        "PartnerNAS"
-       ]
-      },
-      {
-       "name": "photos",
-       "mode": "snapshot",
-       "partner": true,
-       "partners": [
-        "PartnerNAS"
-       ],
-       "ds_in": [
-        "photos/Scans"
-       ]
-      },
-      {
-       "name": "speedtest",
-       "mode": "snapshot",
-       "partner": false,
-       "partners": []
-      }
-     ],
-     "vm_partner": [
-      "Debian_VM"
-     ],
-     "vm_partners": {
-      "Debian_VM": [
+      "partners": [
        "PartnerNAS"
-      ]
+      ],
+      "vm_kopia": [],
+      "targets": []
+     }
+    },
+    "place": {
+     "share": "UnraidSecretaryOffice"
+    },
+    "run_time": 1791387900,
+    "apps": [
+     {
+      "id": "EmbyServer",
+      "name": "EmbyServer",
+      "folders": [
+       {
+        "path": "/mnt/user/appdata/EmbyServer",
+        "share": "appdata",
+        "whole": false
+       }
+      ],
+      "shares": [
+       {
+        "path": "/mnt/user/Familienfilme",
+        "share": "Familienfilme",
+        "whole": true
+       }
+      ],
+      "unit_holds": null,
+      "unit_ds": null,
+      "containers": [
+       "EmbyServer"
+      ],
+      "templates": [
+       "my-EmbyServer.xml"
+      ],
+      "stale": false
      },
-     "partners": [
-      "PartnerNAS"
-     ],
-     "vm_kopia": [],
-     "targets": []
+     {
+      "id": "Fotobuch",
+      "name": "Notizen",
+      "folders": [
+       {
+        "path": "/mnt/user/appdata/notizen",
+        "share": "appdata",
+        "whole": false
+       }
+      ],
+      "shares": [],
+      "unit_holds": null,
+      "unit_ds": null,
+      "containers": [
+       "Notizen"
+      ],
+      "templates": [
+       "my-Notizen.xml"
+      ],
+      "stale": false
+     }
+    ],
+    "vms": [
+     {
+      "id": "Debian_VM",
+      "name": "Debian_VM",
+      "disks_else": false,
+      "folders": [
+       {
+        "path": "/mnt/user/domains/Debian_VM",
+        "share": "domains",
+        "whole": false,
+        "own_ds": true
+       }
+      ],
+      "shares": [],
+      "unit_holds": [
+       "/mnt/user/domains/Debian_VM"
+      ],
+      "unit_ds": "/mnt/user/domains/Debian_VM"
+     }
+    ],
+    "partners": [
+     {
+      "id": "7f3e9a10",
+      "name": "PartnerNAS",
+      "kind": "ticket",
+      "of": "FamilienServer",
+      "expires": 1792067897,
+      "looked": 1791549497,
+      "reachable": true,
+      "why": null,
+      "looking": false,
+      "units": [
+       {
+        "unit": "place",
+        "known": true,
+        "why": null,
+        "newest": 1791400000,
+        "snaps": [
+         {
+          "name": "uso-backup-20261007-1945",
+          "creation": 1791400000
+         }
+        ]
+       },
+       {
+        "unit": "share:appdata",
+        "known": true,
+        "why": null,
+        "newest": 1791400000,
+        "snaps": [
+         {
+          "name": "uso-backup-20261007-1945",
+          "creation": 1791400000
+         }
+        ]
+       },
+       {
+        "unit": "share:nextcloud",
+        "known": true,
+        "why": null,
+        "newest": 1791400000,
+        "snaps": [
+         {
+          "name": "uso-backup-20261007-1945",
+          "creation": 1791400000
+         }
+        ]
+       },
+       {
+        "unit": "share:photos",
+        "known": true,
+        "why": null,
+        "newest": 1791400000,
+        "snaps": [
+         {
+          "name": "uso-backup-20261007-1945",
+          "creation": 1791400000
+         }
+        ]
+       },
+       {
+        "unit": "vm:Debian_VM",
+        "known": true,
+        "why": null,
+        "newest": 1791400000,
+        "snaps": [
+         {
+          "name": "uso-backup-20261007-1945",
+          "creation": 1791400000
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "targets": {
+     "rows": []
     }
-   },
-   "place": {
-    "share": "UnraidSecretaryOffice"
-   },
-   "run_time": 1791387900,
-   "apps": [
-    {
-     "id": "EmbyServer",
-     "name": "EmbyServer",
-     "folders": [
-      {
-       "path": "/mnt/user/appdata/EmbyServer",
-       "share": "appdata",
-       "whole": false
-      }
-     ],
-     "shares": [
-      {
-       "path": "/mnt/user/Familienfilme",
-       "share": "Familienfilme",
-       "whole": true
-      }
-     ],
-     "unit_holds": null,
-     "unit_ds": null
-    }
-   ],
-   "vms": [
-    {
-     "id": "Debian_VM",
-     "name": "Debian_VM",
-     "disks_else": false,
-     "folders": [
-      {
-       "path": "/mnt/user/domains/Debian_VM",
-       "share": "domains",
-       "whole": false,
-       "own_ds": true
-      }
-     ],
-     "shares": [],
-     "unit_holds": [
-      "/mnt/user/domains/Debian_VM"
-     ],
-     "unit_ds": "/mnt/user/domains/Debian_VM"
-    }
-   ],
-   "partners": [
-    {
-     "id": "7f3e9a10",
-     "name": "PartnerNAS",
-     "kind": "ticket",
-     "of": "FamilienServer",
-     "expires": 1792067897,
-     "looked": 1791549497,
-     "reachable": true,
-     "why": null,
-     "looking": false,
-     "units": [
-      {
-       "unit": "place",
-       "known": true,
-       "why": null,
-       "newest": 1791400000,
-       "snaps": [
-        {
-         "name": "uso-backup-20261007-1945",
-         "creation": 1791400000
-        }
-       ]
-      },
-      {
-       "unit": "share:appdata",
-       "known": true,
-       "why": null,
-       "newest": 1791400000,
-       "snaps": [
-        {
-         "name": "uso-backup-20261007-1945",
-         "creation": 1791400000
-        }
-       ]
-      },
-      {
-       "unit": "share:nextcloud",
-       "known": true,
-       "why": null,
-       "newest": 1791400000,
-       "snaps": [
-        {
-         "name": "uso-backup-20261007-1945",
-         "creation": 1791400000
-        }
-       ]
-      },
-      {
-       "unit": "share:photos",
-       "known": true,
-       "why": null,
-       "newest": 1791400000,
-       "snaps": [
-        {
-         "name": "uso-backup-20261007-1945",
-         "creation": 1791400000
-        }
-       ]
-      },
-      {
-       "unit": "vm:Debian_VM",
-       "known": true,
-       "why": null,
-       "newest": 1791400000,
-       "snaps": [
-        {
-         "name": "uso-backup-20261007-1945",
-         "creation": 1791400000
-        }
-       ]
-      }
-     ]
-    }
-   ],
-   "targets": {
-    "rows": []
    }
   }
- }
+ ],
+ "old_broken": null
 }

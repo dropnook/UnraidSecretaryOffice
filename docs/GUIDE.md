@@ -301,7 +301,8 @@ on it, they belong in your password manager. This is the same way with example v
    With only a partner left it also names the shares that never were at the partner, and where they lay last.
    An app or VM at a partner is only its own dataset: a second folder, a share it only uses (your media) and datasets
    inside it aren't in that copy. The section names them too, and says so where it can't know.
-   After your first setup here the list stays at the top of *Onto a new server*, line by line, until you tick it off.
+   After your first setup here the list stays at the top of *Onto a new server*, line by line, until you tick it off. It then also
+   names what had a copy and isn't on this server yet, and says beside each line what is here already.
    ACLs and extended attributes aren't in Kopia. Did you set some yourself? Then set them again.
 
 ## Partner offices

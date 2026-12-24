@@ -974,7 +974,7 @@ function doorSendBack(array $pair, string $callerId, string $unit, ?string $snap
         return 1;
     }
     if ($mark !== null) {
-        @unlink($mark);
+        partnerFetchDone($pair['id'], $unit);
     }
     doorLog($callerId, "send-back $unit $snap done in {$seconds} s");
     doorSay(['ok' => true, 'seconds' => $seconds], true);

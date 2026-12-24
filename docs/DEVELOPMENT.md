@@ -1442,10 +1442,17 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   A name ZFS refuses blocks with the command that makes the folder (`rsZfsName()`, F8). Tests: tests/restore-gone-tests.php.
   **What never came back** (2.0.4; agent/desks/restore-old.php): steps 3 and 7 are made of the old server's settings, and with the first run here those
   are this server's own. `rsoKeep()` keeps what the page makes the list of (`data/restore/old-server.json`, root only) at each of his looks
-  while nothing is set up; set up, his state carries it (`old_server`) and `oldLeft()` makes the same list with the same functions on that
+  while nothing was ever set up here (`place.from` settings | packages, as `neverSet()`: with only the settings lost, the place holds this server's own); set
+  up, his state carries it (`old_server`, a list per backup of an old server) and `oldLeft()` makes the same list with the same functions on that
   state (`withOld()` - never a second logic), above the steps, a tick per line (`restore.old_done`). A ticket that ended before the set-up keeps what it
-  had answered. The ticks belong to one backup of one server (`host` and `run_time`: a server replaced twice mostly keeps its name). `rsoNoApp()`: `no_app`
-  beside a finished fetch of appdata: folders of no app in the last package. Printing looks anew first. Tests: tests/restore-old-tests.php.
+  had answered, a USB disk of plain files taken over since what its list said (`rsoDisksKept()`). A list belongs to one backup of one server (`host` and `run_time`: a
+  server replaced twice mostly keeps its name); one in use (`used`) is never replaced by another's, that one comes beside it. **One rule for «is it here
+  again»** (`rsoHere()`), for every kind of line: a share, dataset or folder - something lies in it; a VM - defined; an app - its container or template and something in
+  each of its folders; a disk asleep, Docker or the VM service silent = `asleep`: not looked, neither here nor missing. What lay in no copy stands there until ticked, with
+  what is here beside it; what had a copy only while it is surely missing, and never again once it was here (`back`). The overview speaks up only for
+  what is surely missing. A ticket its partner never answered proves nothing (`moveFacts()` `unasked`, `had`: `ask`). A file that can't be read is said and put
+  aside, never written over. `rsoNoApp()`: `no_app` beside a finished fetch of appdata: folders of no app in the last package, without the office's own.
+  Printing looks anew first, and prints nothing when no new look came about. Tests: tests/restore-old-tests.php.
   **Shares and Kopia paths** (agent/desks/restore-paths.php): every share is a row (never
   the office's share or the backup place), step 4 with the share as owner; one path out of Kopia goes into a folder of its own
   in the restore folder first (`kopia show <root>/<path>` to browse, one directory per request, never in the tick; only

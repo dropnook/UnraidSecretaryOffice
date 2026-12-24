@@ -3025,6 +3025,14 @@ function partnerFetchOpen(string $id, string $unit): bool
     return false;
 }
 
+/** Fetched whole: no mark of it is left, also not the one a door before 2.0.4 set in RAM (an update in the middle of the fetch) */
+function partnerFetchDone(string $id, string $unit): void
+{
+    $file = partnerFetchMark($id, $unit);
+    @unlink($file);
+    @unlink(partnerRunDir() . '/' . basename($file));
+}
+
 /** Marks nobody came back for: gone after a week (the door, when it sets one) */
 function partnerFetchSweep(): void
 {

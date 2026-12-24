@@ -567,14 +567,15 @@ function notices() {
   if (e.found && state.place.base && state.place.from && !['settings', 'packages'].includes(state.place.from)) callout(T('notice.settings_gone', { path: state.place.base }), true);
   if (state.place.target) callout(T('notice.place_target', { name: state.place.target.name, from: placeFrom(state.place.target), when: date(state.place.target.time), path: state.place.base }), false);
   if (state.place.partner) callout(T('notice.place_partner', { name: state.place.partner.name, when: date(state.place.partner.time), path: state.place.base }), false);
-  // 2.0.4 (N5): set up here, and something of the old server never came back - until it is ticked off. Not said up here when all of it is a
-  // share with something in it (the office installed anew on the very same server: nothing is gone there); the list itself stays
-  const left = oldLeft();
-  if (left && left.open.some((x) => !x.full)) {
-    const p = el('p', 'callout', T('notice.old_left', { name: left.host, n: left.open.length }));
+  // 2.0.4 (N5): set up here, and something of the old server is surely not here - until it is ticked off. What is here, or wasn't looked at,
+  // is no alarm (the office installed anew on the very same server: nothing is gone there); the list itself stays
+  oldServers().map(oldLeft).forEach((l) => {
+    const n = l.open.filter((x) => x.now === 'missing').length;
+    if (!n) return;
+    const p = el('p', 'callout', T('notice.old_left', { name: l.host, n }));
     p.append(' ', button(T('move.title'), 'small', () => openSection('move')));
     out.push(p);
-  }
+  });
   // a restore going on: no banner — its run card stands in the row's place (placeRunCard())
   if (!runningJob() && otherHolder()) callout(T('notice.busy_' + otherHolder()), true);
   return out;
@@ -1415,7 +1416,7 @@ function placesPart(r, list = placesBack(r)) {
  * names it. In the entry of that fetch all of them; under the apps and in step 5 (`open`) only those that aren't here yet
  */
 function noAppPart(r, open = false) {
-  const list = ((r && r.no_app) || []).filter((x) => !open || !x.here);
+  const list = ((r && r.no_app) || []).filter((x) => !open || x.here === false);          // (null: its disk sleeps here - not looked, so not «not here»)
   const t = (r && r.target) || {};
   if (!list.length || r.putback || r.swapped_by) return null;
   const share = r.kind === 'partner' ? String(t.unit).slice(6) : String(t.source);
@@ -1429,7 +1430,7 @@ function noAppPart(r, open = false) {
     main.appendChild(el('div', 'row-name text', x.name));
     const meta = el('div', 'row-meta');
     meta.appendChild(copyCode(`/mnt/user/${share}/${x.name}`));
-    if (x.here) meta.appendChild(chip(T('old.here'), 'quiet', T('noapp.here_hint')));
+    if (x.here !== false) meta.appendChild(x.here ? chip(T('old.here'), 'quiet', T('noapp.here_hint')) : chip(T('old.unlooked'), 'quiet', T('old.unlooked_hint')));
     main.appendChild(meta);
     row.appendChild(main);
     const right = el('div', 'rs-right');
@@ -1438,6 +1439,7 @@ function noAppPart(r, open = false) {
     box.appendChild(row);
   });
   part.appendChild(box);
+  if (r.no_app_more) part.appendChild(el('p', 'role', T('noapp.more', { share, max: r.no_app_more })));
   return part;
 }
 /** ... of every fetch still there, each folder once: from the newest that has it */
@@ -3425,7 +3427,7 @@ function keptSection(p) {
 function notAtTicket() {
   // set up here: the old server's list has its own place then (oldLeft()) - whose settings lie in the place says no name for sure,
   // the new server mostly has the old one's
-  if (state.old_server) return null;
+  if (engine().settings === true && oldServers().length) return null;
   const set = (state.server && state.server.set) || null;
   const given = tickets();
   // whose settings lie in the place? After this server's own first backup they are its own, not the gone one's any more (R9)
@@ -3500,12 +3502,13 @@ function copiesHold(there) {
 }
 
 /**
- * 2.0.4 (N5): what the gone server had that didn't come back, after this server's own set-up. The agent kept what steps 3 and 7 were
- * made of (state.old_server, restore-old.php); the same code makes the same list of it here, whatever lies in the backup place now.
+ * 2.0.4 (N5): what the gone server had that isn't here again, after this server's own set-up. The agent kept what steps 3 and 7 were
+ * made of (state.old_server, restore-old.php: a list per backup of an old server); the same code makes the same list of it here, whatever
+ * lies in the backup place now.
  */
-function withOld(fn) {
-  const o = state.old_server, now = state;
-  if (!o || !o.view) return null;
+const oldServers = () => (state && Array.isArray(state.old_server) ? state.old_server : []).filter((o) => o && o.view);
+function withOld(o, fn) {
+  const now = state;
   const set = o.view.server.set, same = (p) => String(p.of || '').toLowerCase() === String(set.host || '').toLowerCase();
   // a ticket that still lets this server in: what it answered since counts too
   const live = tickets().filter((p) => p.looked !== null && same(p));
@@ -3514,37 +3517,44 @@ function withOld(fn) {
     offsite: { from: 'packages', place: {}, shares: [], maps: {} } };
   try { return fn(); } finally { state = now; }
 }
-/** Its lines, each once: {id (agent: RSO_ID_RE), text, share, full: something lies in that share here, done}; null: this server never was a new one, or isn't set up yet */
-function oldLeft() {
-  const o = state.old_server;
-  const rows = withOld(() => {
+/**
+ * One old server's lines, each once: {id (agent: RSO_ID_RE), text, now, had, done}. `now`, by the agent's one rule for all of them (rsoHere()): here ·
+ * missing · asleep (not looked: neither). Two kinds: what lay in no copy (at the partner whose ticket is here, or outside at all) - it stays
+ * until it is ticked; and what had a copy (`had`) - only while it is surely not here, and never again once it was (`back`).
+ */
+function oldLeft(o) {
+  const at = (id) => (o.here || {})[id] || 'asleep', back = o.back || [];
+  const rows = withOld(o, () => {
     const f = moveFacts(), n = notAtTicket(), of = o.host || '?', out = new Map();
-    const add = (id, text, share) => { if (!out.has(id)) out.set(id, { id, text, share: share || null, done: (o.done || []).includes(id) }); };
-    const names = (list) => list.map((x) => x.units.join(', '));
-    if (n) n.shares.forEach((x) => add(`share:${x.name}`, layText(x, n.of), x.name));
-    f.lostShares.forEach((x) => add(`share:${x}`, T('move.t_lay_none', { share: x, of }), x));
-    const part = [...(n ? n.part : []), ...f.partShares], open = [...(n ? n.unsure : []), ...f.unsure];
-    names(part).forEach((list, i) => add(`share:${part[i].name}`, T('old.part', { share: part[i].name, names: list }), part[i].name));
-    names(open).forEach((list, i) => add(`share:${open[i].name}`, T('old.unsure', { share: open[i].name, names: list }), open[i].name));
+    const add = (id, text) => { if (!out.has(id)) out.set(id, { id, text, now: at(id) }); };
+    const each = (list, key) => list.forEach((x) => add(`share:${x.name}`, T(key, { share: x.name, names: x.units.join(', ') })));
+    if (n) n.shares.forEach((x) => add(`share:${x.name}`, layText(x, n.of)));
+    f.lostShares.forEach((x) => add(`share:${x}`, T('move.t_lay_none', { share: x, of })));
+    each([...(n ? n.part : []), ...f.partShares], 'old.part');
+    each([...(n ? n.unsure : []), ...f.unsure], 'old.unsure');
     [...(n ? n.inside : []), ...f.inside].forEach((x) => add(`inside:${x}`, T('old.inside', { path: x })));
     f.lostVms.forEach((x) => add(`vm:${x}`, T('old.vm', { name: x })));
-    [...f.usbShares, ...f.usbApps, ...f.usbVms].forEach((x) => { if (!out.has(`share:${x}`)) add(`usb:${x}`, T('old.usb', { name: x }), f.usbShares.includes(x) ? x : null); });
+    // … and what had a copy: where, only as far as somebody said so
+    f.had.forEach((x) => {
+      if (out.has(x.id) || back.includes(x.id) || at(x.id) === 'here') return;
+      out.set(x.id, { id: x.id, had: true, now: at(x.id), text: T(`old.had_${x.how}`, { name: unitLabel(x.id), partner: andList(x.names) }) });
+    });
     return [...out.values()];
   });
-  if (!rows) return null;
-  rows.forEach((x) => { x.full = !!x.share && sharesBack().some((s) => s.name === x.share && s.state === 'data'); });
-  return { host: o.host || '?', when: o.when, rows, open: rows.filter((x) => !x.done) };
+  rows.forEach((x) => { x.done = (o.done || []).includes(x.id); });
+  // (had a copy, and its disk sleeps here: named apart, nothing to tick)
+  const shown = rows.filter((x) => !x.had || x.now === 'missing');
+  return { list: o.id, host: o.host || '?', when: o.when, rows: shown, open: shown.filter((x) => !x.done), unlooked: rows.filter((x) => x.had && x.now === 'asleep').map((x) => unitLabel(x.id)) };
 }
-async function oldTick(ids, on) {
-  const j = await Office.api.post(`${ID}.old_done`, { ids, on });
+async function oldTick(list, ids, on) {
+  const j = await Office.api.post(`${ID}.old_done`, { list, ids, on });
   if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
   else if (j.state) state = j.state;
   render();
 }
-/** The list on «Onto a new server», above the steps: a tick per line, the ticked ones folded away and open again with a click */
-function oldBlock() {
-  const l = oldLeft();
-  if (!l || !l.rows.length) return null;
+/** A list on «Onto a new server», above the steps: a tick per line, the ticked ones folded away and open again with a click */
+function oldBlock(l) {
+  if (!l.rows.length && !l.unlooked.length) return null;
   const part = el('div', 'rs-old');
   part.appendChild(el('div', 'rs-part-title', T('old.title', { name: l.host })));
   const lines = (list) => {
@@ -3555,23 +3565,26 @@ function oldBlock() {
       tick.type = 'checkbox';
       tick.checked = x.done;
       tick.disabled = !Office.agent.running;
-      tick.onchange = () => { tick.disabled = true; oldTick([x.id], tick.checked); };
+      tick.onchange = () => { tick.disabled = true; oldTick(l.list, [x.id], tick.checked); };
       row.append(tick, el('span', '', x.text));
-      if (x.full) row.append(' ', chip(T('old.here'), 'quiet', T('old.here_hint', { share: x.share })));
+      if (x.now !== 'missing') row.append(' ', chip(T(x.now === 'asleep' ? 'old.unlooked' : /^(share|inside):/.test(x.id) ? 'old.here' : 'old.here_unit'), 'quiet', T(x.now === 'asleep' ? 'old.unlooked_hint' : 'old.here_hint')));
       box.appendChild(row);
     });
     return box;
   };
+  const lost = l.open.filter((x) => !x.had), had = l.open.filter((x) => x.had);
+  if (lost.length) part.append(el('p', 'callout', T('old.text', { name: l.host, when: date(l.when) })), lines(lost));
+  if (had.length) part.append(el('p', 'callout', T('old.had_text', { name: l.host })), lines(had));
   if (l.open.length) {
-    part.append(el('p', 'callout', T('old.text', { name: l.host, when: date(l.when) })), lines(l.open));
-    const all = button(T('old.all'), 'small plain', () => oldTick(l.open.map((x) => x.id), true));
+    const all = button(T('old.all'), 'small plain', () => oldTick(l.list, l.open.map((x) => x.id), true));
     all.disabled = !Office.agent.running;
     const act = el('div', 'rs-act');
     act.appendChild(all);
-    part.appendChild(act);
-  } else part.appendChild(el('p', 'role', T('old.none')));
+    part.append(el('p', 'role', T('old.stays')), act);
+  } else if (l.rows.length) part.appendChild(el('p', 'role', T('old.none')));
+  if (l.unlooked.length) part.appendChild(el('p', 'role', T('old.unlooked_list', { names: andList(l.unlooked) })));
   const done = l.rows.filter((x) => x.done);
-  if (done.length) part.appendChild(fold('move:old_done', T('old.done', { n: done.length }), lines(done)));
+  if (done.length) part.appendChild(fold(`move:old_done:${l.list}`, T('old.done', { n: done.length }), lines(done)));
   return part;
 }
 
@@ -3675,7 +3688,7 @@ const kopiaBackFacts = () => {
  * What this server's shares and VMs leave on a new one. Here (settings of its own): what its backups made — a share, an
  * app's folder or a VM comes back when a copy lives outside (offsite after a Kopia copy, a partner's newest copy, or what a
  * partner keeps of it). On a new server with the gone one's backup place (no settings here): as that server had them set
- * (state.server.set, each folder's `offsite`) — settings, said so; a restore ticket's units count as kept.
+ * (state.server.set, each folder's `offsite`) — settings, said so; a restore ticket's units count as kept once its partner answered (before that: `unasked`).
  *   known      false: nothing is known of the old server — then nothing may be said to be lost, nor that everything is safe
  *   shares     every share, with its storage as it was · first: the ones step 2 creates, the office's own and those an app
  *              or VM gets data back into (and appdata: Kopia lives there) · paths: those of them Kopia writes into
@@ -3685,12 +3698,27 @@ const kopiaBackFacts = () => {
  *   usbShares, usbVms, usbApps (2.0.0): their only copy outside the server's own pools is on a USB disk (here: the level «USB
  *              disk» a run made; on a new server: what went offsite there while only a USB disk took copies) — never «lost»,
  *              and never called safe: the disk stood beside the server. usbApps: only those whose share isn't there as a whole
+ *   unasked    {shares, vms}: only at a partner that never answered its ticket - whether it has them, nobody knows · had: what had a copy, {id, how, names}
  *   flash      where the flash as a source of its own (snapshot mode) goes: offsite | usb | null
  * On a new server every place that took copies got the same: whatever went offsite (the agent's `taken`, the engine's rule), and
  * «main» counts as one of them. A USB disk of plain files connected here is not asked by the settings but by its own list (`usb`).
  * The backup place and the office's own share are step 3, never in the lists of what is lost.
  */
 function moveFacts() {
+  // a ticket the partner never answered (2.0.4): its units are what it was given for, nobody has seen them there. Nothing is said to be lost
+  // for that, and nothing to be there: `unasked`, what would have no copy without them
+  const asked = tickets().filter((p) => p.looked === null).flatMap((p) => (p.units || []).map((u) => u.unit));
+  const f = moveFactsBy(asked, true);
+  if (!asked.length) return { ...f, unasked: { shares: [], vms: [] } };
+  const sure = moveFactsBy(asked, false);
+  const of = (x) => [...x.lostShares, ...x.partShares.map((y) => y.name)];
+  const shares = of(sure).filter((n) => !of(f).includes(n)), vmsOut = sure.lostVms.filter((n) => !f.lostVms.includes(n));
+  const open = new Set([...shares.map((n) => `share:${n}`), ...vmsOut.map((n) => `vm:${n}`), ...f.had.filter((x) => !sure.had.some((y) => y.id === x.id)).map((x) => x.id)]);
+  const who = [...new Set(tickets().filter((p) => p.looked === null).map((p) => p.name))];
+  return { ...f, unasked: { shares, vms: vmsOut }, had: f.had.map((x) => (open.has(x.id) ? { ...x, how: 'ask', names: who } : sure.had.find((y) => y.id === x.id) || x)) };
+}
+/** $asked: the units of tickets nobody answered yet, $count: as if they were there */
+function moveFactsBy(asked, count) {
   const o = offsite();
   const here = (state.shares || []).filter((x) => !x.flash);
   const set = (state.server && state.server.set) || null;
@@ -3709,8 +3737,10 @@ function moveFacts() {
   const went = (f, vm) => (f.taken === undefined ? (!vm && (f.offsite || []).length > 0) || (byName.get(f.share) || {}).mode === 'kopia' : f.taken === true);
   // the units a partner has: a ticket's (not one it was asked for and has nothing of) and what the settings sent; here: what the partners named
   const there = new Set(useHere ? [...apps(), ...vms(), ...sharesBack()].flatMap((x) => (x.at_partner || []).map((c) => c.unit))
-    : [...tickets().flatMap((p) => (p.units || []).filter((u) => u.known !== true || (u.snaps || []).length || oldNewest(u)).map((u) => u.unit)), ...set.shares.filter((x) => bySettings(set, x.partner, x.partners)).map((x) => `share:${x.name}`),
-      ...(set.vm_partner || []).filter((n) => bySettings(set, true, (set.vm_partners || {})[n])).map((n) => `vm:${n}`)]);
+    : [...tickets().filter((p) => p.looked !== null).flatMap((p) => (p.units || []).filter((u) => u.known !== true || (u.snaps || []).length || oldNewest(u)).map((u) => u.unit)),
+      ...[...set.shares.filter((x) => bySettings(set, x.partner, x.partners)).map((x) => `share:${x.name}`),
+        ...(set.vm_partner || []).filter((n) => bySettings(set, true, (set.vm_partners || {})[n])).map((n) => `vm:${n}`)].filter((u) => !asked.includes(u)),
+      ...(count ? asked : [])]);
   const copy = copiesHold(there);
   const atPartner = (x) => !!x && there.has(`share:${x.name}`);
   const shareKept = useHere ? (x) => !!x && (byKopia(x) || noted(x)) : (x) => !!x && ((x.mode === 'kopia' && offSet) || atPartner(x));
@@ -3746,6 +3776,14 @@ function moveFacts() {
   const inside = (useHere ? lie.flatMap(ran) : copy.gaps(lie)).filter((d) => !other(d) && !keptWhole.has(d.split('/')[0]));
   const open = new Map([...copy.open].filter(([n]) => lost.includes(n)));
   const sorted = (list) => [...list].filter((n) => n && !places.includes(n)).sort((a, b) => a.localeCompare(b));
+  // 2.0.4: what had a copy, for the list that stays after the set-up (oldLeft()): {id, how, names} - `at` a partner that answered and said so, `usb` only on a
+  // USB disk, `set` by the settings alone (what really arrived nobody here knows). Not an app's or a VM's package of an earlier run, nor Kopia itself
+  const holders = (units) => [...new Set(tickets().filter((p) => p.looked !== null && (p.units || []).some((u) => units.includes(u.unit) && ((u.snaps || []).length || oldNewest(u)))).map((p) => p.name))];
+  const hadOf = (id, units, out) => { const names = holders(units); return { id, how: names.length ? 'at' : out ? 'set' : 'usb', names }; };
+  const ofUnit = (kind, u) => [`${kind}:${u.name}`, ...dirsOf(u).filter((f) => f.own_ds !== true).map((f) => `share:${f.share}`)];
+  const had = useHere ? [] : [...names.filter((n) => !places.includes(n) && byName.has(n) && (shareKept(byName.get(n)) || shareUsb(byName.get(n)))).map((n) => hadOf(`share:${n}`, [`share:${n}`], shareKept(byName.get(n)))),
+    ...apps().filter((a) => !a.stale && !a.offsite_kopia && (a.folders || []).some((f) => folderKept(f) || folderUsb(f))).map((a) => hadOf(`app:${a.name}`, ofUnit('app', { ...a, shares: [] }), a.folders.some((f) => folderKept(f)))),
+    ...vms().filter((v) => !v.stale && (vmAll(v) || vmUsb(v))).map((v) => hadOf(`vm:${v.name}`, ofUnit('vm', v), vmAll(v)))];
   const stores = new Map((o.shares || []).map((x) => [x.name, x]));
   return {
     known: names.length > 0,
@@ -3757,7 +3795,7 @@ function moveFacts() {
       : (useHere ? (state.flash_backup || {}).protection === 'usb' : old.some((t) => t.level === 'usb')) ? 'usb' : null,
     lostShares: lost.filter((n) => !inShare(n).length && !open.has(n)), partShares: lost.filter((n) => inShare(n).length && !open.has(n)).map((n) => ({ name: n, units: inShare(n) })),
     unsure: [...open].map(([n, list]) => ({ name: n, units: [...new Set([...inShare(n), ...list])] })), inside,
-    lostVms: vms().filter((v) => !vmAll(v) && !vmUsb(v)).map((v) => v.name),
+    lostVms: vms().filter((v) => !vmAll(v) && !vmUsb(v)).map((v) => v.name), had,
     usbShares: out.filter((n) => shareUsb(byName.get(n))), usbVms: vms().filter(vmUsb).map((v) => v.name),
     usbApps: apps().filter((a) => appUsb(a).some((f) => lost.includes(f.share) || f.own_ds === true)).map((a) => a.name),
   };
@@ -3772,14 +3810,18 @@ function moveFacts() {
 function moveSection() {
   // 2.0.4 (N3): paper is for the day this server is gone - never printed from an older look (a page open since before the last backup)
   const print = button(looking ? T('move.print_look') : T('move.print'), 'small plain', async () => {
-    const at = view;
+    const at = view, began = Date.now();
     looking = true;
     openSection('move');
     if (view) render();
-    await load(true);
+    const j = await load(true);
     if (view !== at) return;                       // gone to another page meanwhile
     openSection('move');
-    setTimeout(() => window.print(), 100);
+    // (`age`: by the server's clock. The agent busy or away: the answer is the last look he kept - that one is no paper to keep)
+    if (j && j.ok && typeof j.age === 'number' && j.age <= (Date.now() - began) / 1000 + 15) { setTimeout(() => window.print(), 100); return; }
+    const say = el('div');
+    say.append(el('p', '', T('move.print_old', { when: state && state.time ? fmt.date(state.time, true) : '?' })), el('p', '', T(Office.agent.running ? 'move.print_busy' : 'move.print_away')));
+    Office.dialog({ title: T('move.print_not'), body: say, buttons: [{ text: Office.t('common.close') }] });
   });
   print.disabled = looking;
   const s = sectionBox(T('move.title'), T(engine().settings === false ? 'move.sub_new' : 'move.sub'), print, { place: 'move.title' });
@@ -3831,8 +3873,8 @@ function moveSection() {
   const kopiaWay = diskWay && (!filesWay || kdisks.length > 0 || targets().rows.some((x) => !x.own && x.mode !== 'files'));
   const onlyHere = here && (how === 'local' || (how === 'off' && !kb.last)) && !placeAt.length && !placeMaybe.length && !disks.length;       // no copy of the backup place outside
 
-  const oldOnes = oldBlock();
-  if (oldOnes) box.appendChild(oldOnes);
+  oldServers().map(oldLeft).forEach((l, i) => { const b = i && !l.open.length ? null : oldBlock(l); if (b) box.appendChild(b); });
+  if (state.old_broken) box.appendChild(el('p', 'callout warn', T('old.broken', { path: state.old_broken })));
   if (!f.known && !byDisk) box.appendChild(el('p', 'callout', T('move.unknown')));
   else if (isBack) box.appendChild(el('p', 'callout', T(f.kopia && !byDisk ? 'move.back' : 'move.back_no_kopia', { name: old })));
 
@@ -3885,13 +3927,15 @@ function moveSection() {
   step(T('move.s6'), (guide || others.length) && !byDisk ? [role('move.s6_path', { root: kb.root || Office.t('kback.ph_root'), host: '/mnt/addons/UnraidSecretaryOffice/snapshots' }), role('move.s6_root'), role('move.s6_go')] : role('move.s6_go_only'));
 
   const usbOnly = [...f.usbShares, ...f.usbApps, ...f.usbVms];
-  const lost = f.lostShares.length + f.partShares.length + f.unsure.length + f.inside.length + f.lostVms.length + usbOnly.length;
+  const unasked = [...f.unasked.shares, ...f.unasked.vms];
+  const lost = f.lostShares.length + f.partShares.length + f.unsure.length + f.inside.length + f.lostVms.length + usbOnly.length + unasked.length;
   step(T('move.s7'), !f.known ? role('move.s7_unknown') : [
     !lost && !onlyOlds.length && !(notAtTicket() || { shares: [] }).shares.length ? role('move.s7_none', { name: old }) : null,
     f.lostShares.length ? [role('move.s7_shares', { name: old }), list(f.lostShares)] : null,
     notAtBlock(true),
     f.partShares.length ? [role('move.s7_part'), list(f.partShares.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     onlyOlds.length ? [role('move.only_old'), list(onlyOlds.map((x) => x.text))] : null,
+    unasked.length ? [role('move.unasked', { names: andList([...new Set(tickets().filter((p) => p.looked === null).map((p) => p.name))]) }), list(unasked)] : null,
     f.unsure.length ? [role('move.unsure'), list(f.unsure.map((x) => T('move.s7_part_row', { share: x.name, names: x.units.join(', ') })))] : null,
     f.inside.length ? [role('move.s7_inside', { name: old }), list(f.inside)] : null,
     f.lostVms.length ? [role('move.s7_vms', { name: old }), list(f.lostVms)] : null,
@@ -5639,7 +5683,7 @@ Office.placesFrom(ID, (s, part) => {
 // tests/run.php runs the databases tile's logic and the preview's sizes under node
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.restore = { setState: (s) => { state = s; }, greetOk, shareFromKopia, kopiaFetched, dbGroups, dbName, dbRequest, earlierOf, tileLine, sizesDone, sizesWanted, sizesLost, entriesField,
-    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, oldLeft, noAppPart, noAppParts, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers, momentLabel, followAsk,
+    noPackagesText, noPackages, bootSnapsPart, placesBack, placesPart, placesFor, netsBlock, againBlock, moveNets, ownBlock, notAtTicket, notAtBlock, oldServers, oldLeft, noAppPart, noAppParts, copiesHold, ticketBlock, appFirst, packageBlock, swapPart, swappable, vmAllFold, putbackHint, kopiaBlock, partnerPart, partnerSection, partnerMoments, newerNote, shareMeta, fetchLead, atPartnerChip, ownerPlaces, setJob: (j) => { job = j; }, appMeta, vmMeta, setLooking: (x) => { looking = x; }, runCardData, runCard, shortStep, liveJob, runCardShort, bubbleText, snapsChip, moveFacts, silentMinutes, drillHelpers, momentLabel, followAsk,
     moveSection, notices, kopiaSection, appDetail, vmDetail, shareDetail, previewView, stepText, foundText, targetsSection, filesStatesDialog };
 }
 })();

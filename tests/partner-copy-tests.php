@@ -1004,9 +1004,11 @@ function testPartnerFetchMark(): void
     $z['send_fail'] = false;
     $z['send_sleep'] = 0;
     file_put_contents("$B[bin]/zfs.json", json_encode($z));
+    $ram = "$B[run]/partner/" . basename($mark);
+    touch($ram);                                    // begun with the door before 2.0.4, updated in the middle
     partnerTestDoor($B, 'send-back share:appdata.old-20261005-0331 uso-backup-20261004-0200', '', $id);
     clearstatcache();
-    same('partner fetch mark: … fetched whole - gone', false, is_file($mark));
+    same('partner fetch mark: … fetched whole - gone, the one in RAM of the door before 2.0.4 too', [false, false], [is_file($mark), is_file($ram)]);
     hardeningRm($tmp);
 }
 

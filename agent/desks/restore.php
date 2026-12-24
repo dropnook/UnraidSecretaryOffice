@@ -2127,7 +2127,10 @@ function rsScan(): array
         'flash_backup' => rsFlashBackup($engine),  // how the flash is kept (2026-10-25: its tile, a user couldn't find the archive)
     ];
     $state['targets'] = rstState($state['kopia'], $engine, $settings);     // the backup targets, each from its own files (2.0.0)
-    $state['old_server'] = rsoState($engine['settings']);                   // set up here: what the gone server had that didn't come back (restore-old.php)
+    $vmStates = false;                         // asked once per look, and only when somebody wants to know
+    $vmsHere = function () use (&$vmStates): ?array { return $vmStates = $vmStates === false ? rsVmStates() : $vmStates; };
+    $state['old_server'] = rsoState($engine['settings'], $ctx, $vmsHere);   // set up here: what the gone server had that didn't come back (restore-old.php)
+    $state['old_broken'] = rsoUnreadable();
     if ($place['asleep']) {
         // the backup place's disk sleeps: what was read before
         foreach (['apps', 'vms', 'server', 'flash', 'run', 'run_time', 'shares', 'shares_back', 'offsite', 'networks'] as $k) {
@@ -2142,7 +2145,7 @@ function rsScan(): array
     $known = houseContainersKnown();          // null: Docker didn't answer — an app is «unknown», never «gone» (T12)
     $containers = $known ?? [];
     $state['docker'] = houseDockerState();
-    $vmStates = rsVmStates();
+    $vmStates = $vmsHere();
     $kopiaShare = fn (string $share) => $engine['kopia'] && backupSetting($settings, "share|$share", 'mode', 'off') === 'kopia';
     $own = fn (string $kind, string $name) => $engine['kopia'] && backupSetting($settings, "$kind|$name", 'kopia', 'no') === 'yes';
     /*
@@ -2272,7 +2275,7 @@ function rsScan(): array
     $state = rspChipsAnew(rspUnitMark($state, $oldSet ?: rsOldSettings($place['base'] ?? null), $ctx, $oldSet ? null : readJson(rsUbData() . '/state/partner-sent.json')));
     rsKeptWrite($ctx['zfs_kept']);          // again, with what held each folder he located (rsLocate: `held`)
     $state['networks'] = rsaNetworks($pk['apps'] ?? []);
-    $state['restores'] = rsoNoApp(rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx), $state['apps'], $state['vms'], $ctx);
+    $state['restores'] = rsoNoApp(rsKopiaHolds($state['restores'], $state['apps'], $state['vms'], $ctx), $state['apps'], $state['vms'], $ctx, null, $state['kopia']['restore']['source'] ?? null);
     $state = rsfMark($state);
     rsoKeep($state);
     return rsWrite($state);
