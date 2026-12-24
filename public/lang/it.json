@@ -74,6 +74,7 @@
   "disk.stop.always": "E sempre: salva la diagnostica di Unraid (in ⟦Tools⟧) prima di riavviare o spegnere il server e, nel dubbio, chiedi prima nel forum di Unraid.",
   "disk.fs_encrypted": "{fs}, cifrato",
   "disk.unknown": "Dispositivo sconosciuto (prima si chiamava {dev})",
+  "disk.unknown_any": "Dispositivo sconosciuto",
   "disk.unknown_nr": "Dispositivo sconosciuto (n. {nr})",
   "common.copy": "Copia",
   "common.copy_path": "Copia percorso",

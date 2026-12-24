@@ -4032,7 +4032,7 @@ function arrayProtection(p) {
 
 /** "mirror · 2 devices — 1 may fail", or red: none may any more, or it was never built for it (agent: waPoolRedundancy()) */
 function poolProtection(p) {
-  const name = (d) => d.name || (d.nr !== undefined ? Office.t('disk.unknown_nr', { nr: d.nr }) : Office.t('disk.unknown', { dev: d.former || '?' }));       // its old letter is never said as its name
+  const name = (d) => d.name || (d.nr !== undefined ? Office.t('disk.unknown_nr', { nr: d.nr }) : (d.former ? Office.t('disk.unknown', { dev: d.former }) : Office.t('disk.unknown_any')));       // its old letter is never said as its name
   const behind = (p.out || []).filter((d) => d.state === 'BEHIND').map(name);         // back, or its writes failed: there, but maybe not up to date
   const out = (p.out || []).filter((d) => d.state !== 'BEHIND').map((d) => `${name(d)} (${d.state})`);
   const what = `${p.fs === 'btrfs' ? 'btrfs ' : ''}${p.layout} · ${T('where.devices_n', { n: p.devices })}${out.length ? ` · ${T('where.pool_out', { names: out.join(', ') })}` : ''}${

@@ -2471,7 +2471,7 @@ function stopBoard(e) {
 /** A disk by its name — or that nobody can name it, and what it was called once (agent: watchmanDisksName()) */
 function diskName(p) {
   if (p.name) return p.name + (p.pool === p.name && !p.array && p.id ? ` (${p.id})` : '');      // Unraid calls a pool's first disk like the pool itself
-  return p.nr !== undefined ? Office.t('disk.unknown_nr', { nr: p.nr }) : Office.t('disk.unknown', { dev: p.former || '?' });
+  return p.nr !== undefined ? Office.t('disk.unknown_nr', { nr: p.nr }) : (p.former ? Office.t('disk.unknown', { dev: p.former }) : Office.t('disk.unknown_any'));
 }
 
 /** A file system as people write it, encrypted ones said so (agent: diskstateFs()) */
