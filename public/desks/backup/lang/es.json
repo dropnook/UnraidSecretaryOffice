@@ -2478,6 +2478,7 @@
   "warn_code.target_files_no_room_unknown": "{unit} ya no cabe en el disco USB {name}: quedan {free} libres. {way}",
   "notify_item.target_files_low": "el disco USB {name} se está llenando, {free} libres",
   "warn_code.target_files_tight": "El disco USB {name} está casi lleno: quedan libres {free}. {way}",
+  "notify_item.target_files_tight": "el disco USB {name} está casi lleno, no se copió todo",
   "warn_code.target_files_low": "El disco USB {name} se está llenando: quedan {free} de {size} libres. {way}",
   "notify_item.target_files_sync": "el disco USB {name} no aceptó datos",
   "warn_code.target_files_sync": "El disco USB {name} no aceptó datos. La próxima copia vuelve a comprobar los estados nuevos. Revisa el cable y el puerto; si no, cambia el disco.",

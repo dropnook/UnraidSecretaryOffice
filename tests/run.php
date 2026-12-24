@@ -21305,7 +21305,7 @@ JS;
     same('default: the new rows name the keys they own (share|fresh|, vm|vmnew|)', true,
         in_array('share|fresh|', $n['owns'] ?? [], true) && in_array('vm|vmnew|', $n['owns'] ?? [], true));
     check('default: … the dialog leaves them out of the changes and offers the proposal on the new row',
-        str_contains($js, "const changes = items.filter((x) => x.kind === 'key' && !ownOf(x.id)).map((x) => x.id);")
+        str_contains($js, "const all = items.filter((x) => (x.kind === 'key' && !ownOf(x.id)) ||")
         && str_contains($js, 'no.onclick = () => again(key, !later);') && str_contains($js, 'const again = (key, on) => { laterSet(key, on); renderSetup(); setupApply(); };'));
     same('default: kopia stored while Kopia is off - never switched on: the new things local', [[1, 1], 'no', ['snapshot', 'off', 'snapshot', 'snapshot', 'snapshot']],
         [$n['kopiaOff']['levels'], $n['kopiaOff']['kopia'], $n['kopiaOff']['modes']]);
@@ -51456,7 +51456,7 @@ JS);
             [$r['list'] ?? null, $r['known'] ?? null, $r['mark'] ?? null]);
         $bjs2 = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
         check('apply dialog marks: a gone app «−», every new thing on the server «+», a value «old → new» without a mark',
-            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "li.append(diffMark('add'), name);")
+            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "if (!later) li.append(diffMark('add'));\n        li.append(name);")
             && str_contains($bjs2, "          : valueChange(saved[k], view[k], k)));"));
         same('apply dialog marks: a value that goes «old → removed», one that comes «none → new» (the word coloured like − and +), else «old → new»',
             [['common.yes ', 'bk-diff gone:→ setup.value_gone'], ['bk-diff add:setup.value_none →', ' 3'], ['7 → 30']], $r['value'] ?? null);

@@ -2457,6 +2457,7 @@
   "warn_code.target_files_no_room_unknown": "{unit} no longer fits on the USB disk {name}: {free} are free. {way}",
   "notify_item.target_files_low": "USB disk {name} is filling up, {free} free",
   "warn_code.target_files_tight": "The USB disk {name} is nearly full: {free} are free. {way}",
+  "notify_item.target_files_tight": "USB disk {name} is nearly full, not everything copied",
   "warn_code.target_files_low": "The USB disk {name} is filling up: {free} of {size} are free. {way}",
   "notify_item.target_files_sync": "USB disk {name} did not take data",
   "warn_code.target_files_sync": "The USB disk {name} did not take some data. The next backup checks the new states again. Check cable and port, otherwise replace the disk.",

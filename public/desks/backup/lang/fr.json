@@ -2478,6 +2478,7 @@
   "warn_code.target_files_no_room_unknown": "{unit} ne tient plus sur le disque USB {name} : {free} sont libres. {way}",
   "notify_item.target_files_low": "le disque USB {name} se remplit, {free} libres",
   "warn_code.target_files_tight": "Le disque USB {name} est presque plein : {free} sont libres. {way}",
+  "notify_item.target_files_tight": "le disque USB {name} est presque plein, tout n'a pas été copié",
   "warn_code.target_files_low": "Le disque USB {name} se remplit : {free} sur {size} sont libres. {way}",
   "notify_item.target_files_sync": "le disque USB {name} n'a pas accepté des données",
   "warn_code.target_files_sync": "Le disque USB {name} n'a pas accepté des données. La prochaine sauvegarde revérifie les nouveaux états. Vérifie le câble et le port, sinon remplace le disque.",
