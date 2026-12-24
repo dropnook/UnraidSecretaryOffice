@@ -3454,7 +3454,7 @@ function setupDropped(sent = setupDecisions(), shown = setupShown().shown) {
 const APPLY_LINES = 80;          // so many changes in the dialog, the rest counted - a line that goes is always among them
 /**
  * The changes the dialog lists one by one: {rows: the keys in their order, more: how many it only counts, shown: every key it speaks
- * of}. What is new on the server stands in its own group below, with its proposal (Benj 2026-10-12: «Share Schule» was in both) - but a
+ * of}. What is new on the server stands in its own group below, with its proposal (the owner, 2026-10-12: a new share was in both) - but a
  * saved line that goes is said here, whoever it belongs to: a stack whose containers all got new names counts as new, and its
  * saved offsite copy would have ended without a word (2.0.4)
  */
