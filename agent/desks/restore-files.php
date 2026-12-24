@@ -1697,11 +1697,14 @@ function rsfAdopt(array $r): array
         clearstatcache(true, $ini);
         $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
         // 2.0.4: its folder goes on - with the retention it had here, else no run deletes a state until the user says one (the next run
-        // deletes before it copies: 30 days would have become the default's 7)
-        $keep = !$own && $how === 'replace' ? backupTargetKeepWas($id, $uuid, $folder, $ctx) : null;
-        if (!$own) {
+        // deletes before it copies: 30 days would have become the default's 7). N1: only on a disk that was this server's all along -
+        // another server that wrote there meanwhile may have kept its states far longer. So too for a target that never left
+        // targets.ini and that another server had taken over; one whose own server only got a new USB stick keeps its numbers, unasked
+        $keep = !$own && $how === 'replace' ? backupTargetKeepWas($now, (string) $disk['whose'], $uuid, $ctx) : null;
+        $ask = $how === 'replace' && ($own ? !backupTargetUntouched($now, $uuid, $ctx) : $keep === null);
+        if (!$own || $ask) {
             try {
-                backupTargetKeepAsked($id, $uuid, $ctx, $how === 'replace' && $keep === null);
+                backupTargetKeepAsked($id, $uuid, $ctx, $ask);
             } catch (RuntimeException $e) {
                 logLine("Mr. Restori: target $id - " . $e->getMessage() . ' - nothing taken over');
                 throw new Problem('target_adopt_write', ['path' => "state/target-$id"]);

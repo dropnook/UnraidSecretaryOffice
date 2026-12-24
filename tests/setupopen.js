@@ -160,6 +160,15 @@ if (b.laterSet) {
   const lit = (key) => all(b.levelPick(key), (n) => n.tag === 'button' && n.cls === 'on').map((n) => n.text);
   out.member = { folder: b.setupDecisions()['app|s1|folder'], lit: lit('app:stack:s1'), row: b.setupNewRows().filter((r) => /c1x/.test(r.name)).map((r) => [r.key, !!r.later]) };
   open(); b.laterSet('app:stack:stack', true); out.member.newLit = lit('app:stack:stack');
+  // N2: a share that went out so far without a record of its folders - what lies in it goes on, left open or not. Set to it while nothing
+  // took copies, it goes for the first time after all
+  const went = (main) => {
+    const p = plan(); [p.O, p.P].forEach((x) => { x['kopia|enabled'] = main; });
+    open(p); b.dset('kopia|enabled', 'yes'); b.setupDerive(); b.laterSet('vm:vmnew', true);
+    const d = b.setupDecisions();
+    return [d['share|domains|mode'], d['share|domains|kopia_ignore'] || [], b.setupNewRows().filter((r) => r.key === 'vm:vmnew').map((r) => r.how)];
+  };
+  out.went = [went('yes'), went('no')];
 }
 
 // ---- S3: what the user changed in a list stays, whatever is proposed for the rest of it
@@ -188,6 +197,16 @@ if (b.laterSet) {
   // a mode an app had raised its share to goes with the app's level, one the user set himself stays
   open(local(plan())); b.dset('share|docs|mode', 'snapshot'); lift('app:stack:stack'); b.laterSet('app:stack:stack', true);
   out.his.modes = ['share|appdata|mode', 'share|docs|mode'].map((k) => b.setupDecisions()[k]);
+  // N3: … also one an app «takes along» (its tick), whichever way the user set it, and beneath the level a new app had raised it to
+  const docs = (was, mine, app, left) => {
+    const p = plan(); [p.O, p.P].forEach((x) => { x['share|docs|mode'] = was; });
+    ['c1', 'newapp'].forEach((n) => p.containers.find((c) => c.name === n).binds.push({ share: 'docs', path: 'x', rw: true }));
+    open(p); b.dset('share|docs|mode', mine);
+    S.levels['app:ct:c1'] = 1; S.levels['app:stack:stack'] = 2; S.deps.add(`${app}|docs`); b.setupDerive();
+    const before = b.setupDecisions()['share|docs|mode']; b.laterSet(left, true);
+    return [before, b.setupDecisions()['share|docs|mode']];
+  };
+  out.his.along = { off: docs('kopia', 'off', 'ct:c1', 'share:Musik'), out: docs('snapshot', 'kopia', 'ct:c1', 'share:Musik'), left: docs('kopia', 'snapshot', 'stack:stack', 'app:stack:stack') };
 }
 
 // ---- S4: a stack set up for offsite, all its containers with new names

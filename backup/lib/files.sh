@@ -886,6 +886,8 @@ files_keep_asked() {
     [[ -f "$f" ]] && jq -e --arg u "${TGT[$FL_ID|fs_uuid]:-}" 'if type == "object" and (.fs_uuid | type) == "string" then (.fs_uuid | ascii_downcase) == ($u | ascii_downcase) else true end' "$f" >/dev/null 2>&1
     case $? in 0) return 0 ;; 1) return 1 ;; *) [[ -f "$f" ]] ;; esac
 }
+# files_ask_say - the first way out of a disk that fills up while nobody has said how long its states stay: said before the others (`ask`)
+files_ask_say() { ! files_keep_asked || printf '%s' " First set how long its states stay (Mr. Backupsy, the target's row): until then no run deletes an old one, so it fills up."; }
 # files_prune [<unit dir>] - what earlier runs left half deleted, then the retention; of every unit, also of those no longer
 # backed up. A room that is short never shortens it
 files_prune() {
@@ -2740,20 +2742,20 @@ files_still() {
 # files_low_say - at the end of a step that got through: the disk is low. Once for each disk (told.json, «low»: {<disk id>: since}), again only after it
 # had a tenth more than the line in between
 files_low_say() {
-    local f="$UB_STATE/target-$FL_ID/told.json" name="${TGT[$FL_ID|name]:-$FL_ID}" old="" new="" gone frozen t="" t2
+    local f="$UB_STATE/target-$FL_ID/told.json" name="${TGT[$FL_ID|name]:-$FL_ID}" old="" new="" gone frozen t="" t2 ask
     [[ -z "$FL_DISK_NEW" ]] || return 0                    # its id isn't on the disk yet
     [[ -f "$f" && ! -L "$f" ]] && old="$(jq -c 'if type == "object" then . else {} end' "$f" 2>/dev/null)"
     [[ -n "$old" ]] || old='{}'
     if files_still files_low; then
         jq -e --arg d "$FL_DISK" '(.low | type) == "object" and .low[$d] != null' <<<"$old" >/dev/null 2>&1 && return 0
         new="$(jq -c --arg d "$FL_DISK" --argjson now "$(date +%s)" '.low = ((.low | if type == "object" then . else {} end) + {($d): $now})' <<<"$old")"
-        gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+        gone="$(files_old_units)"; frozen="$(files_frozen_units)"; ask="$(files_ask_say)"
         [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
         [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
         t2="The copies go on; below $(human "$(( 2 * UB_FILES_ROOM ))") only what is known to fit is begun, below $(human "$(files_full_line)") nothing."
         (( FL_AVAIL >= 2 * UB_FILES_ROOM )) || t2="This run's copies are on it; the next run copies only what still fits, unless the states that go by then free room."
-        warn_code target_files_low "The USB disk '$name' is getting full: $(human "$FL_AVAIL") of $(human "$FL_SIZE") are free. $t2$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk (said once)" \
-            id="$FL_ID" name="$name" free="$FL_AVAIL" size="$FL_SIZE" full="$(files_full_line)" gone="$gone" frozen="$frozen"
+        warn_code target_files_low "The USB disk '$name' is getting full: $(human "$FL_AVAIL") of $(human "$FL_SIZE") are free. $t2$ask$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk (said once)" \
+            id="$FL_ID" name="$name" free="$FL_AVAIL" size="$FL_SIZE" full="$(files_full_line)" gone="$gone" frozen="$frozen" ask="${ask:+yes}"
     elif (( FL_LOW > 0 && FL_AVAIL > FL_LOW + FL_LOW / 10 )); then
         new="$(jq -c --arg d "$FL_DISK" 'if (.low | type) == "object" then del(.low[$d]) | if .low == {} then del(.low) else . end else . end' <<<"$old")"
     fi
@@ -2802,7 +2804,7 @@ files_need() {
 # files_no_room - the unit did not fit: its unfinished copy deleted, the room asked again (FL_GIVE empty: the others go on), said. 1: meanwhile
 # the disk is gone or does not answer, that is the reason now (FU_FAIL)
 files_no_room() {
-    local name="${TGT[$FL_ID|name]:-$FL_ID}" t="" need gone frozen older=""
+    local name="${TGT[$FL_ID|name]:-$FL_ID}" t="" need gone frozen older="" ask
     if [[ "$FL_GIVE" == "full" ]]; then
         FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"
         if files_unfinished_drop "$FU_DIR"; then FL_GIVE=""; files_look "$FU_DIR"; FL_GIVE="${FL_GIVE:-full}"; fi
@@ -2821,11 +2823,11 @@ files_no_room() {
         log "  $FU_KEY: does not fit on the disk - $need, $(human "$FL_AVAIL") are free, and $(human "$UB_FILES_ROOM") always stay free.$older"
         return 0
     fi
-    gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+    gone="$(files_old_units)"; frozen="$(files_frozen_units)"; ask="$(files_ask_say)"
     [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
     [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
-    err_code target_files_no_room "Target '$name': $FU_KEY does not fit on the disk - $need, $(human "$FL_AVAIL") are free, and $(human "$UB_FILES_ROOM") always stay free.$older The others are copied as long as there is room.$t Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
-        id="$FL_ID" name="$name" unit="$FU_DIR" need="$FU_NEED" free="$FL_AVAIL" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen"
+    err_code target_files_no_room "Target '$name': $FU_KEY does not fit on the disk - $need, $(human "$FL_AVAIL") are free, and $(human "$UB_FILES_ROOM") always stay free.$older The others are copied as long as there is room.$ask$t Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
+        id="$FL_ID" name="$name" unit="$FU_DIR" need="$FU_NEED" free="$FL_AVAIL" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen" ask="${ask:+yes}"
     return 0
 }
 files_frozen_units() { jq -r '[.[] | select(any(.states[]; .frozen)) | .dir] | join(", ")' "$FL_TMP/units.json" 2>/dev/null; }
@@ -2847,7 +2849,7 @@ files_unfinished_drop() {
 # files_full_say - the disk is full, with what can go: what is no longer backed up, then the frozen states. The office never
 # shortens the retention on its own
 files_full_say() { # [<units that got no copy in this run>]
-    local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t="" missed="${1:-}"
+    local id="$FL_ID" name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t="" missed="${1:-}" ask
     [[ -z "${TGT_DISK[$id|full_said]:-}" ]] || return 0
     TGT_DISK[$id|full_said]=1
     gone="$(files_old_units)"
@@ -2855,19 +2857,20 @@ files_full_say() { # [<units that got no copy in this run>]
     [[ -z "$gone" ]] || t+=". No longer backed up and still on it: $gone"
     [[ -z "$frozen" ]] || t+=". Kept because of a loss nobody confirmed: the older states of $frozen"
     [[ -z "$missed" ]] || t=". Not copied in this run: $missed$t"
-    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free, $(human "$UB_FILES_ROOM") always stay free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t. Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
-        id="$id" name="$name" free="$TGT_FREE_GB" mode=files gone="$gone" frozen="$frozen" missed="$missed" room="$UB_FILES_ROOM"
+    ask="$(files_ask_say)"
+    warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free, $(human "$UB_FILES_ROOM") always stay free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t.$ask Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
+        id="$id" name="$name" free="$TGT_FREE_GB" mode=files gone="$gone" frozen="$frozen" missed="$missed" room="$UB_FILES_ROOM" ask="${ask:+yes}"
 }
 # files_tight_say - the disk is nearly full and the step went on: what no longer fitted, in one warning for the disk. 1: nothing to say
 FL_TIGHT=""
 files_tight_say() {
-    local name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t=""
+    local name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t="" ask
     [[ -n "$FL_TIGHT" ]] || return 1
-    gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+    gone="$(files_old_units)"; frozen="$(files_frozen_units)"; ask="$(files_ask_say)"
     [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
     [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
-    warn_code target_files_tight "The USB disk '$name' is nearly full ($(human "$FL_AVAIL") free, $(human "$UB_FILES_ROOM") always stay free). Not copied in this run, it no longer fits: $FL_TIGHT. Its older states stay.$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
-        id="$FL_ID" name="$name" free="$FL_AVAIL" missed="$FL_TIGHT" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen"
+    warn_code target_files_tight "The USB disk '$name' is nearly full ($(human "$FL_AVAIL") free, $(human "$UB_FILES_ROOM") always stay free). Not copied in this run, it no longer fits: $FL_TIGHT. Its older states stay.$ask$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
+        id="$FL_ID" name="$name" free="$FL_AVAIL" missed="$FL_TIGHT" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen" ask="${ask:+yes}"
 }
 # files_configured -> the units (their folders on the disk) settings.ini wants copied, whether there tonight or not: a share whose
 # pool sleeps or did not come up is still backed up

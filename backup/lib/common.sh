@@ -533,6 +533,8 @@ ub_files_item() {
         if [[ -n "${p[gone]:-}" ]]; then p[way]="$(ub_say files_way_gone "gone=${p[gone]}")"
         elif [[ -n "${p[frozen]:-}" ]]; then p[way]="$(ub_say files_way_frozen "frozen=${p[frozen]}")"
         else p[way]="$(ub_say files_way)"; fi
+        # (2.99.12) taken over and its retention not said yet: that comes first - and alone, where nothing else on it can go
+        if [[ "${p[ask]:-}" == "yes" ]] && s="$(ub_say files_way_ask)"; then [[ -n "${p[gone]:-}${p[frozen]:-}" ]] && p[way]="$s ${p[way]}" || p[way]="$s"; fi
         # (2.99.12) what always stays free - «it needs 4.7 GB, 5.1 GB are free» explains nothing without it -, and what a full disk did not get
         if [[ "$c" != target_files_low ]] && is_uint "${p[room]:-}" && (( p[room] > 0 )) && s="$(ub_say files_room_kept "room=$(human_sp "${p[room]}")")"; then p[way]="$s ${p[way]}"; fi
         if [[ -n "${p[missed]:-}" ]] && s="$(ub_say files_missed "missed=${p[missed]}")"; then p[way]="$s ${p[way]}"; fi ;;

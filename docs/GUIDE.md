@@ -83,6 +83,8 @@ The steps, as Mr. Backupsy's page shows them:
 - A new folder in a data share goes with its share. A new folder in appdata or domains follows its app or VM.
 - A new share is not backed up at all, not even locally, until you decide. It waits in the setup, marked «new».
 - A new app or VM, or a folder of none, is only in the local snapshots of the share it lies in, and waits there too.
+  One exception: a new app that shares a folder with another app. When `appdata` itself goes offsite and that folder
+  with it, the new app's own folder goes too.
 - *Apply* shows each new thing with *Leave out*: then it stays open, and you can take in one new share alone. What you
   left open warns no more; after 30 days Mr. Backupsy reminds you once.
 - A new container keeps running during the run; a new VM is not held.

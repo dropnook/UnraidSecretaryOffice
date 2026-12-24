@@ -4,8 +4,9 @@
 #   2.99.12 --apply writes decisions, no proposals: a share or VM that is new and named by no decision stays new - no section is
 #        written, said once (hints share_open, vm_open). Up to 2.99.11 it was taken in as setup.sh would propose it, a share offsite
 #        too: one made after the plan, and one the user had left out in the office's dialog. A share that goes offsite for the first
-#        time: the folders of such a new app or VM are not recorded with the others (share_open_dirs). A Nextcloud set up before
-#        whose occ doesn't answer (paused, just starting) keeps its settings. The live test's error names the restart
+#        time: the folders of such a new app or VM are not recorded with the others (share_open_dirs; a share that went there
+#        before loses none). A Nextcloud set up before whose occ doesn't answer (paused, just starting) keeps its settings. The
+#        live test's error names the restart
 #   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
@@ -1417,12 +1418,13 @@ TXT
 # folder goes with the share: nothing is recorded, a record from up to 2.36 stays as it is (never a change of its
 # own). Never wakes a disk: a share whose part sleeps keeps its record, or gets its first one later.
 # share_open_dirs <share>  -> (2.99.12) the top-level folders of the share that belong only to a new app or VM no decision of this --apply
-# names, one per line: the first record takes in every folder that is there, and theirs went offsite with the share, unasked
+# names, one per line: the first record takes in every folder that is there, and theirs went offsite with the share, unasked. None in a
+# share that went offsite before: what lies there has its copy offsite already, and that goes on
 share_open_dirs() {
     local s="$1" f c n t src r
     local -a known=()
     local -A open=() decided=()
-    [[ "$MODE" == "apply" ]] || return 0
+    [[ "$MODE" == "apply" ]] && ! share_went_out "$s" || return 0
     mapfile -t known < <(old_list "docker|known")
     while IFS='|' read -r f c; do
         [[ -n "$f" ]] || continue
@@ -1437,6 +1439,13 @@ share_open_dirs() {
         done <<<"${VM_DISKS[$n]:-}"
     done
     for f in "${!open[@]}"; do [[ -n "${decided[$f]:-}" ]] || printf '%s\n' "$f"; done | LC_ALL=C sort
+}
+# share_went_out <share>  -> 0: it went offsite before this --apply: set to it (WAS_OUT, decisions_load), and something took copies - «main»
+# as it was, or a target (whole: one that still waits for its repository took none)
+declare -A WAS_OUT=(); WAS_MAIN=""
+share_went_out() {
+    [[ -n "${WAS_OUT[$1]:-}" ]] || return 1
+    is_yes "$WAS_MAIN" || { setup_targets; (( ${TGT_KOPIA_N:-0} + ${TGT_FILES_N:-0} > 0 )); }
 }
 share_known_all() {
     local s n x k l b
@@ -3285,6 +3294,9 @@ decisions_load() {
     local f="${UB_DECISIONS:-}" k v sec n=0
     [[ -n "$f" && -r "$f" ]] || { bad_as decisions_missing "Decisions are missing: ${f:-?}" file "${f:-?}"; exit 1; }
     jq -e 'type == "object"' "$f" >/dev/null 2>&1 || { bad_as decisions_bad "The decisions are not a JSON object: $f" file "$f"; exit 1; }
+    # what went offsite so far, before the decisions lie over it (share_went_out)
+    WAS_MAIN="$(old "kopia|enabled" yes)"
+    for k in "${!OLD[@]}"; do [[ "$k" == share\|*\|mode && "${OLD[$k]}" == "kopia" ]] && { sec="${k#share|}"; WAS_OUT[${sec%|mode}]=1; }; done
     # dumps, Nextclouds, apps and the VMs' own Kopia sources count only when they are in the decisions
     for k in "${!OLD[@]}"; do
         [[ "$k" == dump\|* || "$k" == nextcloud\|* || "$k" == app\|* || "$k" =~ ^vm\|.+\|(kopia|folder|kopia_retention|kopia_ignore)$ ]] && unset 'OLD[$k]'

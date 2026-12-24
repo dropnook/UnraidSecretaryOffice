@@ -2374,6 +2374,8 @@ function filesItem(w) {
   };
   if (['target_full', 'target_files_no_room', 'target_files_tight', 'target_files_low'].includes(code)) {
     p.way = p.gone ? T('files_way_gone', { gone: list('gone') }) : p.frozen ? T('files_way_frozen', { frozen: list('frozen') }) : T('files_way');
+    // taken over and its retention not said yet: that comes first - and alone, where nothing else on it can go
+    if (p.ask === 'yes') p.way = p.gone || p.frozen ? `${T('files_way_ask')} ${p.way}` : T('files_way_ask');
     // (engine 2.99.12) what always stays free, and what a full disk did not get in that run
     if (code !== 'target_files_low' && Number(p.room) > 0) p.way = `${T('files_room_kept', { room: fmt.size(Number(p.room)) })} ${p.way}`;
     if (p.missed) p.way = `${T('files_missed', { missed: list('missed', 8) })} ${p.way}`;
@@ -3209,6 +3211,7 @@ function setupDraftFromPlan() {
   setup.itemKeep = {};
   setup.placeAuto = new Set();
   setup.placeWords = new Map();
+  setup.under = new Map();
   if (!setup.plan.have_settings) {
     // a new setup sends nothing to Kopia unasked: every share starts local, the user picks what goes to Kopia
     Object.keys(setup.draft).forEach((k) => { if (/^share\|.+\|mode$/.test(k) && setup.draft[k] === 'kopia') setup.draft[k] = shareLocal(k.slice(6, -5)); });
@@ -3251,6 +3254,7 @@ function setupDraftFromPlan() {
   setup.base = clone(setup.draft);         // what the assistant proposes (with the default), before the user clicks
   setup.baseLevels = { ...setup.levels };
   setup.baseHeld = { ...setup.held };
+  setup.baseUnder = new Map(setup.under);
   setup.baseViaShare = new Set(setup.viaShare);
   setup.baseOwnCfg = new Set(setup.ownCfg);
 }
@@ -3288,17 +3292,28 @@ function setupMigrated() {
  * stays while the app or VM is there
  */
 function setupDraftKeep() {
-  const old = setup.draft && setup.base ? { draft: setup.draft, locks: setup.locks || {}, base: setup.base, levels: setup.levels, held: setup.held,
+  const old = setup.draft && setup.base ? { draft: setup.draft, under: setup.under || new Map(), baseUnder: setup.baseUnder || new Map(), base: setup.base, levels: setup.levels, held: setup.held,
     baseLevels: setup.baseLevels || {}, baseHeld: setup.baseHeld || {}, deps: setup.deps, depsOff: setup.depsOff, depNote: setup.depNote,
     placeAuto: setup.placeAuto || new Set(), placeWords: placeWords(), viaShare: setup.viaShare, baseViaShare: setup.baseViaShare || new Set(), ownCfg: setup.ownCfg, baseOwnCfg: setup.baseOwnCfg || new Set() } : null;
   setupDraftFromPlan();
   if (!old) return;
   const keys = new Set([...Object.keys(old.base), ...Object.keys(old.draft)]);
   let kept = 0;
-  // a share's mode an app or VM in it had set: from its level again below, or not at all - left open, it raises nothing
-  const lockSaid = (k) => { const l = old.locks[(/^share\|(.+)\|mode$/.exec(k) || [])[1]]; return !!l && !l.min; };
+  // a share's mode an app or VM had set (setup.under): from its level again below, or not at all - left open, it raises nothing. What the
+  // user had set there himself stays beneath it (N3)
+  const under = (all, k) => all.get((/^share\|(.+)\|mode$/.exec(k) || [])[1]);
+  const his = (all, of, k) => { const u = under(all, k); return u ? u.own : of[k]; };
   keys.forEach((k) => {
-    if (same(old.base[k], old.draft[k]) || lockSaid(k)) return;
+    if (under(old.under, k)) {
+      const [first, mine] = [his(old.baseUnder, old.base, k), under(old.under, k).own];
+      if (same(first, mine) || !same(first, his(setup.baseUnder, setup.base, k))) return;
+      setup.under.delete(k.slice(6, -5));
+      if (mine === undefined) delete setup.draft[k];
+      else setup.draft[k] = mine;
+      kept++;
+      return;
+    }
+    if (same(old.base[k], old.draft[k])) return;
     const three = [old.base[k], old.draft[k], setup.base[k]];
     if (three.some(Array.isArray) && three.every((v) => v === undefined || Array.isArray(v))) {
       const next = listKeep(k, ...three);
@@ -3697,8 +3712,13 @@ function openFolders() {
 }
 /** A folder's owner with nothing decided of it (or not of what uses this folder): it waits with it */
 const ownerLater = (key, dir) => isLater(key) && (key.startsWith('vm:') || setup.model.apps.some((a) => 'app:' + a.id === key && (!decidedCts(a).length || a.folders.some((f) => dir === `${f.share}/${f.dir}` && openOnly(a, f)))));
-/** … of them those in a share Kopia gets with this Apply for the first time: a rule keeps each here (setupDerive()) */
-const openHere = () => (kopiaCopies() ? openFolders() : []).filter((f) => dget(`share|${f.share}|mode`) === 'kopia' && (setup.plan.O || {})[`share|${f.share}|kopia_known`] === undefined);
+/** A share that went offsite before this Apply: set to it, and something took copies (setup.sh share_went_out()) */
+const wentOut = (share) => { const O = (setup.plan.have_settings && setup.plan.O) || {}; return O[`share|${share}|mode`] === 'kopia' && ((O['kopia|enabled'] || 'yes') === 'yes' || extraTargets().some((t) => t.ok !== false)); };
+/**
+ * … of them those in a share Kopia gets with this Apply for the first time: a rule keeps each here (setupDerive()). Never in one that
+ * went out so far without a record of its folders (N2): what lies there has its copy offsite, and «Leave out» takes none away
+ */
+const openHere = () => (kopiaCopies() ? openFolders() : []).filter((f) => dget(`share|${f.share}|mode`) === 'kopia' && (setup.plan.O || {})[`share|${f.share}|kopia_known`] === undefined && !wentOut(f.share));
 /** A new share really left open: an app or VM taken in that lies in it decides it all the same (setupDerive()) */
 const shareLater = (name) => isLater('share:' + name) && dget(`share|${name}|mode`) === undefined;
 const laterChip = () => chip(T('setup.later_chip'), 'accent', T('setup.later_chip_hint'));
@@ -5764,7 +5784,7 @@ function oldRaiseList(list) {
  * would hold nothing (ownSourceEmpty())}
  */
 function setupTrial(change) {
-  const real = ['draft', 'levels', 'viaShare', 'deps', 'ownCfg', 'locks', 'itemKeep'].map((k) => [k, setup[k]]);
+  const real = ['draft', 'levels', 'viaShare', 'deps', 'ownCfg', 'locks', 'under', 'itemKeep'].map((k) => [k, setup[k]]);
   setup.trial = true;                    // dset() leaves the bar alone
   try {
     setup.draft = JSON.parse(JSON.stringify(setup.draft));
@@ -7200,10 +7220,16 @@ function setupDerive() {
     x.shares.forEach((sh) => want(sh, l, x.name));
   });
   setup.locks = {};
-  need.forEach((n, share) => {
-    setup.locks[share] = n;
-    dset(`share|${share}|mode`, LV[n.lv]);
-  });
+  // a lock writes over the share's mode; what stood there of its own - proposed, or set by the user - is kept beneath (setupDraftKeep())
+  const under = new Map();
+  const lockAt = (share, lock) => {
+    const k = `share|${share}|mode`;
+    const was = under.get(share) || (setup.under || under).get(share);
+    under.set(share, { own: was && was.wrote === dget(k) ? was.own : dget(k), wrote: LV[lock.lv] });
+    setup.locks[share] = lock;
+    dset(k, LV[lock.lv]);
+  };
+  need.forEach((n, share) => lockAt(share, n));
   mins.forEach((who, share) => {
     if (setup.locks[share]) return;
     setup.locks[share] = { lv: 1, why: who, min: true };
@@ -7213,9 +7239,9 @@ function setupDerive() {
   const ds = dget('general|dumps_share', '');
   if (ds && kopiaCopies()
       && Object.keys(setup.draft).some((k) => /^share\|.+\|mode$/.test(k) && k !== `share|${ds}|mode` && setup.draft[k] === 'kopia')) {
-    setup.locks[ds] = { lv: 2, why: [T('setup.lock_pkg')] };
-    dset(`share|${ds}|mode`, 'kopia');
+    lockAt(ds, { lv: 2, why: [T('setup.lock_pkg')] });
   }
+  setup.under = under;
   // the packages keep their history in the backup share's snapshots: at least local (Kopia may be chosen on top)
   if (ds) {
     const lock = setup.locks[ds];
