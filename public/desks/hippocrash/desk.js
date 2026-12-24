@@ -34,7 +34,8 @@ const NEVER = ['format', 'config', 'rebuild', 'assign', 'original'];
 let state = null;
 let view = null;
 let page = '';                     // his two pages: '' the consulting hours, 'table' the operating table
-let again = 0;                     // asks once more while he looks into the folders
+let again = 0;                     // asks once more while a look is under way
+let asks = 0;                      // … how often it did, for the same state
 const unfolded = new Set();        // the cards and rows opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
@@ -46,11 +47,12 @@ const ready = () => !!state && state.phase === 'ready';
 
 async function load(fresh) { return Office.loadState(ID, { fresh }, took); }
 function took(j) {
-  if (j.ok && j.state) state = j.state;
+  if (j.ok && j.state) { if (!state || j.state.time !== state.time) asks = 0; state = j.state; }
   if (view) render();
-  // which shares lie where is being looked at right now: the page asks again until it is known
+  // his looks run beside the agent, which answers at once with the last state: the page asks again until the new one is there
   clearTimeout(again);
-  if (state && state.mapping && view && Office.agent.running) again = setTimeout(() => { if (view) load(true); }, 4000);
+  const going = !state || state.looking || state.mapping || j.stale;
+  if (going && view && Office.agent.running && asks < 90) again = setTimeout(() => { if (view) { asks++; load(true); } }, state && state.mapping && !state.looking ? 4000 : asks < 10 ? 700 : 2500);
 }
 
 // ------------------------------------------------------------------ words
@@ -90,12 +92,14 @@ function diskName(p) {
 function params(c) {
   const p = c.p || {};
   return { name: diskName(p), pool: p.pool || p.name || '', was: fsName(p.was || p.fs), fs: fsName(p.fs), old: p.old || '', state: p.state || '', status: p.status || '', devs: p.devs || '',
-    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since) };
+    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since), with: (Array.isArray(p.with) ? p.with : []).join(', ') };
 }
 
 const FAILED = ['bare', 'last', 'reserve'];
 function title(c) {
-  const key = c.level === 'wait' ? 'filling' : FAILED.includes(c.sit) ? 'failed' : ['lost_place', 'unsure'].includes(c.sit) ? 'lost' : c.sit;
+  const p = c.p || {};
+  const key = c.level === 'wait' ? 'filling' : c.sit === 'split' && p.stale ? 'split_old' : c.sit === 'exposed' && p.gone ? 'exposed_gone'
+    : c.sit === 'reads' && (p.start || p.before) ? (p.start ? 'reads_start' : 'reads_before') : FAILED.includes(c.sit) ? 'failed' : ['lost_place', 'unsure'].includes(c.sit) ? 'lost' : c.sit;
   return T(`case.${key}`, params(c));
 }
 
@@ -108,11 +112,15 @@ function reasons(c, w) {
   if (c.level === 'wait') { /* the board says it */ }
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
-  else if (['exposed', 'parity_gone'].includes(c.sit)) say(c.sit);
-  else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); }
+  else if (c.sit === 'exposed' && p.gone) say('away');
+  else if (['exposed', 'parity_gone', 'away'].includes(c.sit)) say(c.sit);
+  else if (c.sit === 'beside') { say('status'); say('beside'); }
+  else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); if (v.with && p.what !== 'building') say('also'); }
   else if (c.sit === 'crc') say('since');
   else if (c.sit === 'wear') {
     const grew = Object.entries(p.grew || {}).map(([a, n]) => `${attr(a)} ${fmt.number(n)}`).join(', ');
+    const pending = Object.entries(p.pending || {}).map(([a, n]) => `${attr(a)} ${fmt.number(n)}`).join(', ');
+    if (pending) out.push(T('why.pending', { list: pending }));
     if (grew) out.push(T('why.wear', { list: grew }));
     if (Array.isArray(p.failing) && p.failing.length) out.push(T('why.failing', { names: p.failing.join(', ') }));
   }
@@ -167,13 +175,17 @@ function caseBox(p, c, top, flat) {
   if (why.length) box.appendChild(el('p', '', why.join(' ')));
   if (s.n.length) box.append(el('h4', '', T('board.leave')), list(s.n));
   if (c.level === 'bad') box.append(el('h4', '', T('board.stake')), stake(p));
-  if (s.s.length) box.append(el('h4', '', T('board.step')), list(s.s));
-  if (c.level === 'bad' || c.sit === 'unknown') {
-    const a = el('a', 'btn small', T('board.diag'));
-    a.href = '/Tools/Diagnostics';
-    const act = el('div', 'hc-act');
-    act.appendChild(a);
-    box.appendChild(act);
+  if (s.s.length) {
+    const steps = list(s.s);
+    // the diagnostics come first (diskstateBoardParts()), their button right below
+    if (((c.board.parts || [])[0] || [])[0] === 'diag') {
+      const a = el('a', 'btn small', T('board.diag'));
+      a.href = '/Tools/Diagnostics';
+      const act = el('div', 'hc-act');
+      act.appendChild(a);
+      steps.firstChild.appendChild(act);
+    }
+    box.append(el('h4', '', T('board.step')), steps);
   }
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
@@ -249,8 +261,14 @@ function smartRows(p, name) {
 function lossText(p) {
   const l = loss(p);
   const key = `loss.why.${l.why || 'unseen'}`;
-  const text = T(Office.has(`${ID}.${key}`) ? key : 'loss.why.unseen', { name: p.name, n: Number(l.n) || 0, with: (Array.isArray(l.with) ? l.with : []).join(', ') });
+  const text = T(Office.has(`${ID}.${key}`) ? key : 'loss.why.unseen', { name: p.name, n: Number(l.n) || 0, with: Office.namesSome(l.with) });
   return [text, l.last ? T('loss.last') : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
+}
+
+/** What the last parity check found, when that wasn't nothing: a sentence, no alarm */
+function checkText() {
+  const c = state && state.array && state.array.check;
+  return c && Number(c.n) > 0 ? T('loss.parity_check', { n: Number(c.n), when: fmt.date(c.t) }) : '';
 }
 
 function rebuildText(p) {
@@ -263,9 +281,13 @@ function noShares(p) {
   return T(l.left_out ? 'loss.shares_left_out' : state.mapping && !p.asleep ? 'loss.shares_mapping' : p.asleep ? 'loss.shares_asleep' : 'loss.shares_unknown');
 }
 
+/** Does a copy elsewhere hold the share, and all of it */
+const saved = (x) => COUNTS.includes(x.kind);
+const whole = (x) => saved(x) && !(Array.isArray(x.less) && x.less.length);
+
 /** How one share is saved, in words; the office's own label beside it says why it is less than set */
 function savedText(p, x) {
-  const box = el('span', `hc-saved ${COUNTS.includes(x.kind) ? 'hc-yes' : 'hc-no'}`);
+  const box = el('span', `hc-saved ${whole(x) ? 'hc-yes' : saved(x) ? 'hc-part' : 'hc-no'}`);
   const kind = ['offsite', 'partner', 'usb', 'server', 'snapshot'].includes(x.kind) ? x.kind : 'none';
   let text = T(`saved.${kind}`, { when: when(x.at), names: (Array.isArray(x.names) ? x.names : []).join(', '), name: p.name });
   if (Array.isArray(x.less) && x.less.length) {
@@ -328,7 +350,9 @@ function colleagues() {
   return box;
 }
 
-const bare = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []).filter((x) => !COUNTS.includes(x.kind)).length;
+const sharesOf = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []);
+const bare = (p) => sharesOf(p).filter((x) => !saved(x)).length;
+const partly = (p) => sharesOf(p).filter((x) => saved(x) && !whole(x)).length;
 const byLoss = () => patients().slice().sort((a, b) => (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));
 
 // ------------------------------------------------------------------ patients
@@ -363,6 +387,7 @@ function card(p) {
     p.members.forEach((x) => m.appendChild(el('small', x.gone ? 'hc-no' : '', [x.name, x.size ? size(x.size) : '', x.gone ? T('card.gone') : x.asleep ? T('card.asleep') : ''].filter(Boolean).join(' · '))));
     b.appendChild(m);
   }
+  if (p.fewer) b.appendChild(el('small', '', T('card.fewer', { when: fmt.date(p.fewer) })));
   b.appendChild(verdictChip(p));
   if (p.verdict === 'asleep' || p.verdict === 'unseen' || !ready()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
   b.onclick = () => { if (on) unfolded.delete(key); else unfolded.add(key); Office.keepInPlace(b, () => sw.render()); };
@@ -443,9 +468,11 @@ function lossSection() {
     const meta = el('div', 'row-meta');
     meta.append(lossChip(p));
     const n = bare(p);
-    const saved = (Array.isArray(loss(p).shares) ? loss(p).shares : []).length - n;
+    const some = partly(p);
+    const all = sharesOf(p).length - n - some;
     if (n) meta.appendChild(el('span', 'hc-no', T('loss.bare', { n })));
-    if (saved) meta.appendChild(el('span', '', T('loss.saved', { n: saved })));
+    if (some) meta.appendChild(el('span', 'hc-part', T('loss.partly', { n: some })));
+    if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
     main.append(name, el('div', 'hc-say', lossText(p)), meta);
     r.appendChild(main);
     const set = (open) => {
@@ -491,14 +518,14 @@ const sw = Office.sections({
         const open = patients().filter((p) => loss(p).one === 'unknown');
         const worst = byLoss()[0];
         return Office.stat({ label: T('tile.loss'), value: all.length ? fmt.number(all.length) : open.length ? '–' : '0',
-          sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) > 0), ...a });
+          sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) + partly(p) > 0), ...a });
       } },
   ],
 });
 
 function bubbleText() {
   if (!state) return T('bubble.loading');
-  if (!patients().length) return T(ready() ? 'bubble.none' : 'bubble.phase');
+  if (!patients().length) return T(ready() ? 'bubble.none' : state.phase === 'hung' ? 'phase.hung' : 'bubble.phase');
   if (!ready()) return T('bubble.phase');
   const by = (v) => patients().filter((p) => p.verdict === v);
   const names = (l) => ({ names: Office.namesSome(l.map((p) => p.name)), n: l.length });
@@ -568,6 +595,8 @@ function notes() {
     note(`${T(`phase.${phase}`)} ${patients().length ? T(state.looked ? 'phase.as_of' : 'phase.never', { when: fmt.date(state.looked) }) : ''}`.trim());
   }
   const building = (state.array && state.array.building) || {};
+  if (state.hung && state.phase !== 'hung') note(`${T('phase.hung')} ${state.looked ? T('phase.as_of', { when: fmt.date(state.looked) }) : ''}`.trim());
+  if (ready() && checkText()) note(checkText());
   if (ready()) Object.entries(building).forEach(([name, b]) => { if (b && Office.has(`${ID}.build.${b.what}`)) note(T(`build.${b.what}`, { name, percent: percent(b) })); });
   return out;
 }

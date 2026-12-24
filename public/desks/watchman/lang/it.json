@@ -2082,7 +2082,7 @@
   "entry.hw_member_errors": "{name} nel pool {pool} conta nuovi errori: {grew} in più, {errors} in tutto.",
   "reserve.none": "Non c'è più riserva: se se ne guasta un altro, i dati possono andare persi.",
   "reserve.unknown": "Quanta riserva resti, al momento non lo so.",
-  "to_doctor": "Dr. Hippocrash lo spiega",
+  "to_doctor": "Vedi la scheda da Dr. Hippocrash",
   "adopt.hw_unmount": "«Va bene, per questa volta»: lo ripeto solo se peggiora o succede una seconda volta.",
   "adopt.hw_member": "«Va bene, per questa volta»: lo ripeto solo se peggiora o succede una seconda volta.",
   "check.hw_unmount": {"one": "{name} non si può montare", "other": "{n} dischi non si possono montare, l'ultimo: {name}"},

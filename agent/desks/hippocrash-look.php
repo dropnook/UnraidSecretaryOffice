@@ -4,15 +4,16 @@ declare(strict_types=1);
 /*
  * What Dr. Hippocrash reads from the server — the one part of him that knows Unraid's files. He reads only: disks.ini, var.ini and Unraid's
  * own SMART readings (RAM), the look all share at pools and disks (agent/lib/disklook.php: awake pools only, with a time limit), and which
- * shares lie on a disk — the top folders of an AWAKE disk or pool, at most once a day by himself, once an hour while his page is open. That
- * look runs as a process of its own (HIPPO_MAP_JOB): a dying disk may keep whoever reads it waiting for ever, never the agent. A disk that
+ * shares lie on a disk — the top folders of an AWAKE disk or pool, at most once a day, a pool without a spinning disk once an hour while his page is open. Both
+ * looks run as processes of their own (HIPPO_LOOK_JOB, HIPPO_MAP_JOB): a dying disk may keep whoever reads it waiting for ever, never the agent. A disk that
  * can't be mounted, one computed from parity (reading it would wake all the others) and a pool that stands still aren't looked into at all.
  *
  * What he keeps in the data folder (LETGO_DATA: gone with him):
- *   hippocrash-memory.json  {v, disks: diskLookMem(), counts: key => steps (hippoCount()), read: serial => when, raw: serial => Unraid's error count then, ids: place => serial, ids_seen, pools: name => {t, tolerates, plan, devices, filling}}
+ *   hippocrash-memory.json  {v, disks: diskLookMem(), counts: key => steps (hippoCount()), read: serial => when, raw: serial => Unraid's error count then, fresh: serial => when it last grew since the array was
+ *                           started, found: serial => {t, n, over}: what it stood at when he came, ids: place => serial, ids_seen, pools: name => {t, tolerates, plan, devices, filling}}
  *   hippocrash-map.json     {v, roots: disk or pool => {id, t, shares, tops: share => folders, tried}} — written by the job alone
  * Both read in exactly their shape, what they don't know kept, and with an end: a counter not read for DISKLOOK_FORGET, a pool or a place no
- * longer in Unraid (HIPPO_GONE), a `split` that has run on for HIPPO_SPLIT days.
+ * longer in Unraid (HIPPO_GONE), errors that no longer grow (HIPPO_FRESH). Only a pool that may run on an old state never goes by itself.
  */
 
 require_once __DIR__ . '/hippocrash-cases.php';
@@ -21,17 +22,18 @@ require_once __DIR__ . '/hippocrash-loss.php';
 const HIPPO_MEMORY    = 'hippocrash-memory.json';
 const HIPPO_MAP       = 'hippocrash-map.json';
 const HIPPO_MAP_JOB   = 'hippocrash-map';
+const HIPPO_LOOK_JOB  = 'hippocrash-look';
 const HIPPO_MAP_DAY   = 86400;             // by himself: a disk's top folders once a day, and only while it is awake
-const HIPPO_MAP_HOUR  = 3600;              // … while his page is open
-const HIPPO_MAP_WAIT  = 180;               // s: a look that takes longer hangs on a disk: left behind
+const HIPPO_MAP_HOUR  = 3600;              // … while his page is open: only where no disk spins, a look must never be what keeps one awake
+const HIPPO_MAP_WAIT  = 180;               // s: a look (either one) that takes longer hangs on a disk: left behind
 const HIPPO_GONE      = 60 * 86400;        // a place no longer in Unraid is forgotten
-const HIPPO_SPLIT     = 30;                // days: a pool «may run on an old state», nobody answered, and it ran on: what runs counts from then on
+const HIPPO_SPLIT     = 30;                // days: nobody answered. A pool that shrank: taken as wanted, a quiet line · one that may show an old state: yellow instead of red, never gone
 const HIPPO_TOPS      = 300;               // folders of an app share
 
 function hippoPaths(): array
 {
     return $GLOBALS['hippoPaths'] ?? ['disk_state' => true, 'var_ini' => WA_VAR_INI, 'disks_ini' => disksIniFile(), 'devs_ini' => '/var/local/emhttp/devs.ini', 'shares_ini' => WA_SHARES_INI,
-        'zpool' => bin('zpool') ?? 'zpool', 'btrfs' => bin('btrfs') ?? 'btrfs', 'sys_btrfs' => BTRFS_SYS, 'btrfs_scrubs' => '/var/lib/btrfs', 'engine' => BACKUP_DATA_DIR, 'smart' => WA_SMART_DIR, 'mnt' => '/mnt'];
+        'zpool' => bin('zpool') ?? 'zpool', 'btrfs' => bin('btrfs') ?? 'btrfs', 'sys_btrfs' => BTRFS_SYS, 'btrfs_scrubs' => '/var/lib/btrfs', 'engine' => BACKUP_DATA_DIR, 'smart' => WA_SMART_DIR, 'mnt' => '/mnt', 'block' => '/sys/class/block'];
 }
 
 /** What Unraid is at: ready — everything is started and can be judged (diskstateReady()) */
@@ -81,9 +83,11 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
     $look = $ready ? diskLook($paths, $judge, $now) : null;
     $pools = $smart = [];
     if ($look !== null) {
+        // whoever gave no answer just now isn't asked again: that alone could take half a minute a pool
+        $stats = fn (string $mount): ?array => in_array(basename($mount), $look['pools'], true) ? diskstateBtrfsStats((string) $paths['btrfs'], $mount, DISKLOOK_TIMEOUT) : null;
         $zfs = array_values(array_filter($look['pools'], fn (string $n): bool => !waArrayDiskPool($n) && diskstatePlain((string) ($disks[$n]['fsType'] ?? '')) === 'zfs'));
-        $ask = $paths['pools'] ?? fn (array $disks, array $known, array $ask): array => waPoolRedundancy($disks, known: $known, ask: $ask);
-        $pools = array_column($ask($disks, array_intersect_key($judge, ['clean' => 1, 'away' => 1]), $zfs), null, 'name');
+        $ask = $paths['pools'] ?? fn (array $disks, array $known, array $ask, callable $stats): array => waPoolRedundancy($disks, stats: $stats, known: $known, ask: $ask);
+        $pools = array_column($ask($disks, array_intersect_key($judge, ['clean' => 1, 'away' => 1]), $zfs, $stats), null, 'name');
         foreach ($pools as $n => $r) {
             if (empty($r['unread'])) {
                 $memory['pools'][$n] = ['t' => $now, 'tolerates' => $r['tolerates'], 'plan' => $r['plan'], 'devices' => $r['devices'], 'filling' => $r['filling']];
@@ -110,7 +114,17 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
             $memory['ids_seen'][$name] = $now;
             if ($ready) {
                 $raw = num((string) ($d['numErrors'] ?? '0'));
-                $counts["smart:$id:errors"] = hippoErrors($counts["smart:$id:errors"] ?? [], $raw, is_int($memory['raw'][$id] ?? null) ? $memory['raw'][$id] : null, $now);
+                $last = is_int($memory['raw'][$id] ?? null) ? $memory['raw'][$id] : null;
+                $counts["smart:$id:errors"] = hippoErrors($counts["smart:$id:errors"] ?? [], $raw, $last, $now);
+                if ($last === null && $raw > 0) {
+                    $memory['found'][$id] = ['t' => $now, 'n' => $raw];         // when they came nobody knows
+                } elseif ($last !== null && $raw < $last) {
+                    unset($memory['fresh'][$id]);                               // the array was started anew
+                    $memory['found'] = isset($memory['found'][$id]) ? [$id => ['over' => true] + $memory['found'][$id]] + $memory['found'] : $memory['found'] ?? [];
+                }
+                if ($last !== null && $raw !== $last && $raw > 0) {
+                    $memory['fresh'][$id] = $now;
+                }
                 $memory['raw'][$id] = $raw;
                 $memory['read'][$id] = $now;
             }
@@ -136,22 +150,70 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
             $gone[(string) $n] = ['id' => $id, 't' => $t];
         }
     }
+    $memory['fresh'] = array_filter((array) ($memory['fresh'] ?? []), fn ($t): bool => is_int($t) && clockPast($t, $now) > $now - HIPPO_FRESH);
+    $memory['found'] = array_filter((array) ($memory['found'] ?? []), fn ($x): bool => is_array($x) && is_int($x['t'] ?? null) && is_int($x['n'] ?? null) && clockPast($x['t'], $now) > $now - HIPPO_DAYS * 86400);
+    $byId = function (string $k) use ($memory, $disks): array {
+        $out = [];
+        foreach ($disks as $section => $d) {
+            if (($x = $memory[$k][diskstateId($d)] ?? null) !== null && ($d['device'] ?? '') !== '') {
+                $out[(string) ($d['name'] ?? $section)] = $x;
+            }
+        }
+        return $out;
+    };
     // a disk not read for so long: its counters go
     $read = array_filter((array) ($memory['read'] ?? []), fn ($t): bool => is_int($t) && clockPast($t, $now) > $now - DISKLOOK_FORGET);
     $memory = ['disks' => ['v' => 1] + array_diff_key($own, ['new' => 1]), 'read' => $read, 'raw' => array_intersect_key((array) ($memory['raw'] ?? []), $read),
                'counts' => array_filter($counts, fn ($k): bool => !preg_match('/^smart:(.+):\w+$/D', (string) $k, $m) || isset($read[$m[1]]), ARRAY_FILTER_USE_KEY)] + $memory;
     return [['now' => $now, 'phase' => $phase, 'ready' => $ready, 'disks' => array_combine($names, $disks), 'building' => $building, 'parity' => waParity($disks, $building), 'look' => $look,
-             'gone' => $gone, 'first' => ($known ?? $own)['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];
+             'gone' => $gone, 'fresh' => $ready ? array_map('strval', array_keys($byId('fresh'))) : [], 'found' => $byId('found'), 'away' => $ready ? hippoGoneDevices($disks, (string) ($paths['block'] ?? '')) : [],
+             'known' => hippoKnown($own['known'], $known['known'] ?? []), 'check' => hippoCheck($var, $building), 'first' => ($known ?? $own)['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];
 }
 
-/** Of his own memory's `known`: a pool that shrank or may run on an old state, and since when — answered by itself after HIPPO_SPLIT days; gone when it is over */
+/** Places whose device Unraid still names though the server has it no more ($block: /sys/class/block, RAM — nothing is asked, nothing wakes). A disk out of service says so itself */
+function hippoGoneDevices(array $disks, string $block): array
+{
+    if ($block === '' || !(glob("$block/*") ?: [])) {
+        return [];                          // nothing to compare with: nothing is claimed
+    }
+    $out = [];
+    foreach ($disks as $section => $d) {
+        $dev = (string) ($d['device'] ?? '');
+        if (in_array($d['type'] ?? '', ['Parity', 'Data', 'Cache'], true) && preg_match('#^[\w./!-]{1,64}$#D', $dev) && !in_array($d['status'] ?? '', DISKSTATE_DISABLED, true)
+            && !file_exists("$block/" . basename(str_replace('/', '!', $dev)))) {
+            $out[] = (string) ($d['name'] ?? $section);
+        }
+    }
+    return $out;
+}
+
+/** The last parity check, when it found errors: {t, n}. Whether they were corrected Unraid doesn't say here for sure. Null: none, or something runs now */
+function hippoCheck(array $var, array $building): ?array
+{
+    $n = num((string) ($var['sbSyncErrs'] ?? '0'));
+    $t = num((string) ($var['sbSynced2'] ?? '0')) ?: num((string) ($var['sbSynced'] ?? '0'));
+    return $n > 0 && $t > 0 && !$building && num((string) ($var['mdResyncPos'] ?? '0')) === 0 && str_starts_with((string) ($var['mdResyncAction'] ?? ''), 'check') ? ['t' => $t, 'n' => $n] : null;
+}
+
+/** What is known of the pools that shrank or may show an old state, by the look's keys: since when, and whether the user answered it at the Night Watchman's ($his) */
+function hippoKnown(array $own, array $his): array
+{
+    $out = [];
+    foreach ($own + $his as $key => $k) {
+        $t = array_filter([$own[$key]['t'] ?? null, $his[$key]['t'] ?? null], 'is_int');
+        $out[$key] = ['t' => $t ? min($t) : null, 'ok' => !empty($own[$key]['ok']) || !empty($his[$key]['ok'])];
+    }
+    return array_filter($out, fn (array $k): bool => $k['t'] !== null);
+}
+
+/** Of his own memory's `known`: a pool that shrank or may run on an old state, and since when; gone when it is over. One that shrank counts as wanted after HIPPO_SPLIT days — an old state never */
 function hippoAnswered(array $known, array $look, int $now): array
 {
     $out = [];
     foreach ($look['members'] as $key => $x) {
         if (in_array($x['sit'], ['split', 'shrunk'], true)) {
             $t = min((int) ($known[$key]['t'] ?? $now), $now);
-            $out[$key] = ['sit' => $x['sit'], 'id' => (string) $x['id'], 'where' => $x['pool'], 't' => $t, 'rank' => 0] + ($now - $t >= HIPPO_SPLIT * 86400 ? ['ok' => true] : []);
+            $out[$key] = ['sit' => $x['sit'], 'id' => (string) $x['id'], 'where' => $x['pool'], 't' => $t, 'rank' => 0] + ($x['sit'] === 'shrunk' && $now - $t >= HIPPO_SPLIT * 86400 ? ['ok' => true] : []);
         }
     }
     foreach ($known as $key => $k) {
@@ -216,7 +278,8 @@ function hippoMapDue(array $patients, array $f, ?array $map, int $age, ?array $s
         $r = $roots[$n] ?? null;
         $tried = min($f['now'], (int) ($map['roots'][$n]['tried'] ?? 0));
         $last = $r !== null && $r['id'] === hippoMapId($d) ? min($r['t'], $f['now']) : 0;
-        if (max($last, $tried) <= $f['now'] - $age) {
+        $spins = (bool) array_filter($p['kind'] === 'pool' ? diskstatePlacesOf($n, $f['disks']) : [$d], fn (array $x): bool => ($x['rotational'] ?? '1') !== '0');
+        if (max($last, $tried) <= $f['now'] - ($spins ? max($age, HIPPO_MAP_DAY) : $age)) {
             $due[$n] = $tried;
         }
     }
@@ -252,14 +315,17 @@ function hippoMapLook(string $dir, array $shares, array $apps): array
 
 /**
  * The job (`php agent.php job hippocrash-map <place> …`), a process of its own: place after place, each checked again right before — awake,
- * mounted — and written at once, so that one that never answers costs only itself; `tried` before, so that it isn't first in line again.
+ * mounted — and written at once, so that one that never answers costs only itself; `tried` before, so that it isn't first in line again. $hired: does he still work here
  */
-function hippoMapJob(array $places, ?array $paths = null): int
+function hippoMapJob(array $places, ?array $paths = null, ?callable $hired = null): int
 {
     $paths ??= hippoPaths();
     $shares = array_map('strval', array_keys(readCfg((string) $paths['shares_ini'], true)));
     $apps = array_map('strval', array_keys($paths['app_shares'] ?? backupAppShares()));
     foreach (array_slice($places, 0, 200) as $n) {
+        if ($hired !== null && !$hired()) {
+            break;                          // let go meanwhile: nothing of his comes back
+        }
         $disks = readCfg((string) $paths['disks_ini'], true);
         $names = array_map(fn ($s, $d) => (string) ($d['name'] ?? $s), array_keys($disks), $disks);
         $disks = array_combine($names, $disks);

@@ -1825,6 +1825,9 @@ function waExclusive(array $shares, array $roots, array $asleep, array $shareCfg
 
 const WA_SMART_DIR   = '/var/local/emhttp/smart';
 const WA_SMART_BAD   = [5, 187, 197, 198];     // reallocated, uncorrectable, pending, offline uncorrectable
+/** SATA: the raw values that say something when they GROW (true: the disk itself, Backblaze's five forerunners · false: the way to it, the cable). One
+ *  list for the Night Watchman, who tells it, and Dr. Hippocrash, whose card his entry links to */
+const WA_SMART_GROWS = [5 => true, 187 => true, 188 => true, 197 => true, 198 => true, 199 => false];
 const WA_SMART_WATCH = [5, 187, 188, 197, 198, 199];
 
 /**

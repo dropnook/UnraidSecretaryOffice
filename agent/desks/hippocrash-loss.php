@@ -7,14 +7,16 @@ declare(strict_types=1);
  *   one      what goes when this disk — for a pool: one of its disks — fails today: none | all (what lies on it) | gone (already) | held (it failed: its
  *            files are there only because parity computes them; `last`: one failure more and they are gone) | unknown.
  *            Reserve is what is left, never how it was built (waParity(), waPoolRedundancy()); not known is `unknown`, never a protection
- *   why      the reason, a code (lang loss.why.*) · n: how many more a pool bears · with: disks whose files go with it (parity carries them)
+ *            NOR IS A RESERVE THAT NEEDS A SICK DISK: whatever makes up for a failed disk reads the others whole. With as many disks showing faults as
+ *            there is reserve, it is `unknown` (hippoFaults(), hippoPoolFaults())
+ *   why      the reason, a code (lang loss.why.*) · n: how many more a pool bears · with: disks whose files go with it (parity carries them), or those with faults
  *   rebuild  yes | no | unknown: can Unraid make it again from the rest — only with every other disk readable
  *   shares   what lies there, share by share: «at least», never «exactly» — from the last look at the folders while the disk was awake (`at`),
  *            null: never looked. For a pool: what goes when the whole pool fails
  *   score    for «worst case first»
  *
  * A share's `saved` (hippoSaved()) is what Mr. Backupsy's runs really made (backupProtectionInfo()), and only a copy that doesn't die with the
- * disk: offsite | partner | usb. `server`: a copy on this server, where isn't looked at · `snapshot`: only local snapshots, on the same pool or
+ * disk: offsite | partner | usb — and `less`: folders that copy doesn't hold; such a share is not saved whole. `server`: a copy on this server, where isn't looked at · `snapshot`: only local snapshots, on the same pool or
  * disk — they die with it · none · unset: no backup set up here. Other people's backups he doesn't know.
  */
 
@@ -22,8 +24,15 @@ const HIPPO_SAVED = ['offsite', 'partner', 'usb'];         // what counts
 const HIPPO_SAVED_ORDER = ['none', 'unset', 'snapshot', 'server', 'usb', 'partner', 'offsite'];     // worst first
 const HIPPO_LESS = 6;                                      // folders named that aren't in a share's backup
 
+/** The patients, each with its loss. $f: hippoLoss()'s */
+function hippoLosses(array $patients, array $f): array
+{
+    $f['faults'] = $f['ready'] ? hippoFaults($f) : [];
+    return array_map(fn (array $p): array => ['loss' => hippoLoss($p, $f)] + $p, $patients);
+}
+
 /**
- * The loss of one patient. $f as hippoPatients() takes it, besides: map: place => {t, shares}|null · saved: share => hippoSaved() ·
+ * The loss of one patient. $f as hippoPatients() takes it, faults (hippoFaults()), besides: map: place => {t, shares}|null · saved: share => hippoSaved() ·
  * kept: pool => {t, tolerates, plan, devices}: how a sleeping pool stood when last looked at
  */
 function hippoLoss(array $p, array $f): array
@@ -31,16 +40,20 @@ function hippoLoss(array $p, array $f): array
     $l = ['one' => 'unknown', 'why' => 'unseen', 'rebuild' => 'unknown'];
     $sits = array_column($p['cases'], 'sit');
     $par = $f['parity'];
+    $sick = array_values(array_diff($f['faults'] ?? [], [$p['name']]));
     if (!$f['ready']) {
         $l['why'] = 'phase';
     } elseif ($p['kind'] === 'parity') {
         $l = in_array('parity_gone', $sits, true) ? ['one' => 'none', 'why' => 'parity_off_self', 'rebuild' => 'unknown'] : hippoLossParity($p, $par);
+        $l['rebuild'] = $sick && $l['rebuild'] === 'yes' ? 'unknown' : $l['rebuild'];
     } elseif (array_intersect($sits, ['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked'])) {
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
-        $l = hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building']));
+        $l = hippoLossSick(hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building'])), $sick, 'doubt');
     } else {
         $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
+        [$sick, $files] = hippoPoolFaults($p);
+        $l = $files && $l['one'] === 'none' ? ['one' => 'unknown', 'why' => 'damaged', 'rebuild' => 'unknown'] : hippoLossSick($l, $sick, 'doubt_pool');
     }
     $map = $p['kind'] === 'parity' ? null : ($f['map'][$p['name']] ?? null);
     if ($p['kind'] !== 'parity') {
@@ -51,12 +64,46 @@ function hippoLoss(array $p, array $f): array
     return $l;
 }
 
-/** The shares with how each is saved, the unsaved ones first */
+/** A loss that counts on a reserve (n: how much of it is left): not known when as many disks it needs show faults themselves */
+function hippoLossSick(array $l, array $sick, string $why): array
+{
+    $left = $l['one'] === 'none' ? (int) ($l['n'] ?? 0) - 1 : (int) ($l['n'] ?? 0);       // one of it makes up for the disk in question; a `held` one has used its own up
+    if (!$sick || !in_array($l['why'], ['parity', 'reserve', 'emulated', 'rebuilding'], true) || $left >= count($sick)) {
+        return $l;
+    }
+    return ['one' => 'unknown', 'why' => $why, 'rebuild' => 'unknown', 'with' => $sick, 'n' => count($sick)] + array_intersect_key($l, ['kept' => 1]);
+}
+
+/**
+ * A pool's disks that work and show a fault (btrfs' and ZFS' counters, Unraid's, SMART), or are gone, and whether ZFS knows of damaged files
+ *
+ * @return array{0: list<string>, 1: bool}
+ */
+function hippoPoolFaults(array $p): array
+{
+    $names = [];
+    $files = false;
+    foreach ($p['cases'] as $c) {
+        $what = $c['sit'] === 'unknown' ? ($c['p']['what'] ?? '') : '';
+        $files = $files || $what === 'zfs_files';
+        $names = [...$names, ...(in_array($c['sit'], ['errors', 'checksums', 'reads', 'wear', 'away'], true) ? [(string) ($c['p']['name'] ?? '')] : []), ...($what === 'zfs_devs' ? (array) ($c['p']['needed'] ?? []) : [])];
+    }
+    return [array_values(array_unique(array_filter($names, fn ($n): bool => is_string($n) && $n !== ''))), $files];
+}
+
+/** Does a copy elsewhere hold the share whole */
+function hippoWhole(array $s): bool
+{
+    return in_array($s['kind'], HIPPO_SAVED, true) && empty($s['less']);
+}
+
+/** The shares with how each is saved, the unsaved ones first, then those saved only in part */
 function hippoShares(array $names, array $saved): array
 {
-    $at = array_flip(HIPPO_SAVED_ORDER);
+    $order = array_flip(HIPPO_SAVED_ORDER);
+    $at = array_map(fn (array $s): int => ($order[$s['kind']] ?? 0) + (hippoWhole($s) ? 10 : 0), array_map(fn (string $s): array => $saved[$s] ?? ['kind' => 'unset'], array_combine($names, $names)));
     $out = array_map(fn (string $s): array => ['name' => $s] + ($saved[$s] ?? ['kind' => 'unset']), $names);
-    usort($out, fn (array $a, array $b): int => ($at[$a['kind']] ?? 0) <=> ($at[$b['kind']] ?? 0) ?: strnatcasecmp($a['name'], $b['name']));
+    usort($out, fn (array $a, array $b): int => $at[$a['name']] <=> $at[$b['name']] ?: strnatcasecmp($a['name'], $b['name']));
     return $out;
 }
 
@@ -94,7 +141,7 @@ function hippoLossData(array $p, array $par, array $building, array $strange = [
     if (in_array($p['name'], $par['emulated'], true)) {
         // it failed already: its files are computed from the others as long as parity carries every such disk
         // … and with no reserve left (`last`) one failure more takes them
-        return $par['works'] >= count($par['emulated']) ? ['one' => 'held', 'why' => $what === 'rebuild' ? 'rebuilding' : 'emulated', 'rebuild' => 'yes', 'last' => $par['left'] === 0] : ['one' => 'unknown', 'why' => 'too_many', 'rebuild' => 'unknown'];
+        return $par['works'] >= count($par['emulated']) ? ['one' => 'held', 'why' => $what === 'rebuild' ? 'rebuilding' : 'emulated', 'rebuild' => 'yes', 'last' => $par['left'] === 0, 'n' => $par['left']] : ['one' => 'unknown', 'why' => 'too_many', 'rebuild' => 'unknown'];
     }
     return match (true) {
         $par['left'] === null => ['one' => 'all', 'why' => 'no_parity', 'rebuild' => 'no'],
@@ -135,7 +182,7 @@ function hippoLossRow(array $r): array
 /** Worst case first: what is gone, what one failure takes (first where shares have no copy elsewhere), what hangs on parity, what isn't known, what costs nothing */
 function hippoScore(array $l): float
 {
-    $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'], HIPPO_SAVED, true))));
+    $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !hippoWhole($s))));
     return match ($l['one']) {
         'gone'    => 400 + $bare,
         'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare,
@@ -149,7 +196,8 @@ function hippoScore(array $l): float
 
 /**
  * One share: what backupProtectionInfo() says of it, as the question here needs it. at: when the newest good copy that counts was made ·
- * names: the partners · less: folders in it that aren't in that copy · note, level: for the office's label (Office.backupChip())
+ * names: the partners · less: folders in it that aren't in that copy — at a partner the datasets that stayed here (`lacks`, by what the engine sent: the
+ * same as on every desk) · note, level: for the office's label (Office.backupChip())
  */
 function hippoSaved(string $share, array $info, ?array $truth, array $less = []): array
 {
@@ -169,7 +217,15 @@ function hippoSaved(string $share, array $info, ?array $truth, array $less = [])
         default                      => ['none', 0],
     };
     $note = backupProtectionNote($info);
-    return ['kind' => $kind] + ($at > 0 ? ['at' => $at] : []) + ($kind === 'partner' ? ['names' => array_slice($info['partners'], 0, 5)] : [])
+    $names = $info['partners'];
+    if ($kind === 'partner') {
+        $lacks = array_column($info['lacks'] ?? [], 'list', 'name');
+        $whole = array_values(array_diff($names, array_keys($lacks)));
+        // one of them has all of it: he counts alone
+        [$names, $left] = $whole ? [$whole, []] : [$names, array_values(array_unique(array_merge(...array_values($lacks))))];
+        $less = array_values(array_unique([...$left, ...$less]));
+    }
+    return ['kind' => $kind] + ($at > 0 ? ['at' => $at] : []) + ($kind === 'partner' ? ['names' => array_slice($names, 0, 5)] : [])
         + ($less && in_array($kind, HIPPO_SAVED, true) ? ['less' => array_slice($less, 0, HIPPO_LESS), 'less_n' => count($less)] : [])
         + ['level' => $info['level']] + ($note !== null ? ['note' => $note] : []);
 }

@@ -51,6 +51,7 @@ h3.hc-board-title{font-size:15px}
 .hc-links{margin:10px 0 0; font-size:13px; color:var(--ink2)}
 .hc-yes{color:var(--good)}
 .hc-no{color:var(--danger-ink)}
+.hc-part{color:var(--warn-ink)}
 .row.hc-row{grid-template-columns:minmax(0, 1fr)}
 .hc-name{padding:0; border:0; background:none; font:inherit; font-weight:600; color:inherit; text-align:left; cursor:pointer}
 .hc-name:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
