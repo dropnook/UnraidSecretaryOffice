@@ -31,67 +31,6 @@
     },
     "patients": [
         {
-            "name": "parity",
-            "kind": "parity",
-            "size": 14000000000000,
-            "fs": "",
-            "id": "DEMO-HDD-14TB-P001",
-            "asleep": false,
-            "verdict": "bad",
-            "build": null,
-            "cases": [
-                {
-                    "sit": "parity_off",
-                    "level": "bad",
-                    "p": {
-                        "name": "parity",
-                        "id": "DEMO-HDD-14TB-P001",
-                        "array": true,
-                        "what": "status",
-                        "status": "DISK_DSBL"
-                    },
-                    "board": {
-                        "calm": true,
-                        "parts": [
-                            [
-                                "parity_off",
-                                "wnss"
-                            ],
-                            [
-                                "hands",
-                                "ss"
-                            ],
-                            [
-                                "always",
-                                "s"
-                            ]
-                        ]
-                    }
-                }
-            ],
-            "smart": {
-                "parity": {
-                    "read": 1798126188,
-                    "from": 1797343200,
-                    "v": [
-                        [
-                            "199",
-                            3,
-                            0
-                        ]
-                    ],
-                    "none": false
-                }
-            },
-            "looked": 1798120800,
-            "loss": {
-                "one": "none",
-                "why": "parity_off_self",
-                "rebuild": "unknown",
-                "score": 0
-            }
-        },
-        {
             "name": "disk1",
             "kind": "data",
             "size": 8000000000000,
@@ -128,7 +67,7 @@
             ],
             "smart": {
                 "disk1": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -164,6 +103,63 @@
             }
         },
         {
+            "name": "parity",
+            "kind": "parity",
+            "size": 14000000000000,
+            "fs": "",
+            "id": "DEMO-HDD-14TB-P001",
+            "asleep": false,
+            "verdict": "bad",
+            "build": null,
+            "cases": [
+                {
+                    "sit": "overrun",
+                    "level": "bad",
+                    "p": {
+                        "name": "parity",
+                        "id": "DEMO-HDD-14TB-P001",
+                        "array": true,
+                        "what": "status",
+                        "status": "DISK_DSBL"
+                    },
+                    "board": {
+                        "calm": false,
+                        "parts": [
+                            [
+                                "overrun",
+                                "nnssws"
+                            ],
+                            [
+                                "always",
+                                "s"
+                            ]
+                        ]
+                    }
+                }
+            ],
+            "smart": {
+                "parity": {
+                    "read": 1798126399,
+                    "from": 1797343200,
+                    "v": [
+                        [
+                            "199",
+                            3,
+                            0
+                        ]
+                    ],
+                    "none": false
+                }
+            },
+            "looked": 1798120800,
+            "loss": {
+                "one": "none",
+                "why": "parity_off_self",
+                "rebuild": "unknown",
+                "score": 0
+            }
+        },
+        {
             "name": "disk2",
             "kind": "data",
             "size": 8000000000000,
@@ -175,7 +171,7 @@
             "cases": [],
             "smart": {
                 "disk2": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -221,7 +217,7 @@
             "cases": [],
             "smart": {
                 "disk3": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [

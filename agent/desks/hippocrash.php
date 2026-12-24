@@ -31,8 +31,14 @@ desk('hippocrash', [
         'refresh' => fn (array $r) => ['ok' => true, 'state' => hippoScan(page: true)],
     ],
     // let go: his memory and his map go (LETGO_DATA) — not while the look into the folders still writes
-    'letgo'   => ['busy' => fn (): ?string => $GLOBALS['hippoMap'] !== null ? 'hippo_looking' : null],
+    'letgo'   => ['busy' => fn (): ?string => hippoBusy()],
 ]);
+
+/** Why he can't be let go right now (null: he can) */
+function hippoBusy(): ?string
+{
+    return $GLOBALS['hippoMap'] !== null ? 'hippo_looking' : null;
+}
 
 /** Is there anything for him to look after: an array disk or a pool */
 function hippoFit(array $disks): array

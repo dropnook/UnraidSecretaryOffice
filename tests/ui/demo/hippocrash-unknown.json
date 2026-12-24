@@ -64,7 +64,7 @@
             ],
             "smart": {
                 "disk1": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -78,10 +78,12 @@
             },
             "looked": 1798120800,
             "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 1,
+                "one": "unknown",
+                "why": "strange",
+                "rebuild": "unknown",
+                "with": [
+                    "disk1"
+                ],
                 "at": 1798117200,
                 "shares": [
                     {
@@ -97,7 +99,7 @@
                         "level": "offsite"
                     }
                 ],
-                "score": 0
+                "score": 200
             }
         },
         {
@@ -112,7 +114,7 @@
             "cases": [],
             "smart": {
                 "parity": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -144,7 +146,7 @@
             "cases": [],
             "smart": {
                 "disk2": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -158,10 +160,12 @@
             },
             "looked": 1798120800,
             "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 1,
+                "one": "unknown",
+                "why": "strange",
+                "rebuild": "unknown",
+                "with": [
+                    "disk1"
+                ],
                 "at": 1798117200,
                 "shares": [
                     {
@@ -176,7 +180,7 @@
                         "level": "offsite"
                     }
                 ],
-                "score": 10
+                "score": 201
             }
         },
         {
@@ -191,7 +195,7 @@
             "cases": [],
             "smart": {
                 "disk3": {
-                    "read": 1798126188,
+                    "read": 1798126399,
                     "from": 1797343200,
                     "v": [
                         [
@@ -205,10 +209,12 @@
             },
             "looked": 1797948000,
             "loss": {
-                "one": "none",
-                "why": "parity",
-                "rebuild": "yes",
-                "n": 1,
+                "one": "unknown",
+                "why": "strange",
+                "rebuild": "unknown",
+                "with": [
+                    "disk1"
+                ],
                 "at": 1798030800,
                 "shares": [
                     {
@@ -217,7 +223,7 @@
                         "level": "none"
                     }
                 ],
-                "score": 10
+                "score": 201
             }
         },
         {
