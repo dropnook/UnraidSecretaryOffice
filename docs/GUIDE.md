@@ -551,6 +551,12 @@ When you hire him he learns what is normal. Then he walks his round every five m
   (ECC), PCIe errors, the CPU slowing down for heat, the kernel stumbling, a sensor too warm for hours, read or write
   errors in the log, an SSD's wear and a disk's SMART values growing (one point a day, 90 days). A CPU with a known fault
   and old microcode (Intel's 13th/14th Gen) is advice. What a server doesn't count is «not available», never «0 errors».
+- Disks and pools that fail: a disk Unraid can't mount («Unmountable») where something ran before, and a device of a pool that
+  failed — also when the pool still calls itself ONLINE —, or that came back to a btrfs pool without what was written meanwhile.
+  He says what failed and how much reserve is left, once, and with it a board: what to leave alone now (Unraid's *Format* takes
+  all unmountable disks at once), then the next step. A new disk is a quiet line, and a word only after a day. A lost cache or
+  spare is a quiet line. He reads no disk for it and repairs nothing. He doesn't look at an internal boot pool, nor at pools
+  Unraid doesn't manage.
 - Signs in the log: a program ended because the memory was full, a service crashing again and again, a flood of
   connection attempts.
 - What runs at the next start (a plugin file nothing installed, `stop`, modprobe.d, the start line, ld.so.preload) and the

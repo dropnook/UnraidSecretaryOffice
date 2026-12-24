@@ -1272,7 +1272,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   done by himself, `by` usb_wake, its own key: `watchmanSignWakes()`; from the `WATCH_SIGN_WAKE_DAY`-th wake of a day
   told as hw_io; only a USB disk's error waits a round for its «online»; the same one error at most `WATCH_SIGN_RESET` s
   after the kernel reset, lost or found the disk's own USB port or a hub above it — `watchmanSignUsbPorts()` from
-  /sys/block — is `by` usb_reset, same key and count; in the watch book both fold as `hw_io_quiet`, never with real errors), watchman-boot.php (F
+  /sys/block — is `by` usb_reset, same key and count; in the watch book both fold as `hw_io_quiet`, never with real errors), watchman-disks.php
+  (2.0.4, next paragraph), watchman-boot.php (F
   flash_boot, ld_preload) and watchnet.php (G net_gateway, net_dns), watchman-vuln.php (A vuln_known, tips unraid_newer (2026-11-28: Unraid's own update check, /tmp/unraidcheck/result.json — releases.unraid.net is never fetched, its site terms forbid automated access),
   software_eol; off until switched on; «maybe» is never an entry since 2026-11-23 — the page's list `vuln.unsure`, a CVE
   record's ADP ranges read when its CNA named none; then NVD's CPE ranges (CVE API 2.0, no key, only the unsure CVEs, 40 a
@@ -1307,8 +1308,30 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `{thing}` names what an entry is about across days and boots (`watchmanRuleThings()`: a sensor, disk, program, port,
   module, device, the CPU, a CVE, a product), `{thing, max_c}` a sensor up to so many °C; asked more clearly: flash_boot,
   ld_preload, net_gateway, vuln_known, hw_mce, hw_ecc, a whole product.
+  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
+  2.4.4 really showed: tests/fixtures/diskstate/). **No disk is ever read for it.** `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never
+  reads it. Its texts are the same for a new empty disk and a broken one, so what counts is what ran there before (`state.json` `disks`: `mounted`
+  by disk id, `places` by name — a rebuilt disk is new and holds the old one's data; at his very first look also the pool's `uuid` and the backup
+  engine's disks-seen.json). Situations: lost, lost_place, emulated (told at once), retyped — another type chosen, encrypted or not: a line, told after
+  `DISKSTATE_WAIT` —, unsure — nobody saw it, nothing ran there: a line after ten minutes, told after a day (`DISKSTATE_UNSURE`) —, locked (a line).
+  A pool whose disk is gone stays his while its section is in disks.ini. `hw_member`: a pool's device that doesn't work, whatever the pool calls
+  itself: **with OpenZFS 2.4 a device that fails while in use is FAULTED under a mirror and a pool that both stay ONLINE** (only one missing
+  at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
+  copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
+  letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs from /sys/fs/btrfs (RAM): `missing`; back but
+  behind (`returned`: the kernel shows nothing of it, only who saw it missing knows) until a scrub begun after that found nothing at all — a read-only one
+  writes «corrected» as well (`diskstateScrubClean()`, /var/lib/btrfs); growth of read/write and of checksum errors (`errors`, `checksums`); nothing new
+  while `exclusive_operation` says that the user replaces or removes one. Reserve = built for minus failed, over data, special and dedup, btrfs over
+  every kind of chunk there is; null = not known: a resilver or rebuild runs, or a btrfs device's writes failed or it was away. Judged only while
+  `diskstateReady()` (started, not maintenance mode); `zpool status -j` of Unraid's awake pools, 15 s. Told once and again when it gets worse than ever, healed
+  and broken again (`known`), at once and as an alert from rank 2 (`DISKSTATE_RANK`); an answer is «this time» (`WATCH_ACK_EVENTS`), never an
+  exception. **The stop boards** (`disk.stop.*` in public/lang: the office's own words, any desk may show them; which sentences: `diskstateBoard()`,
+  the page gets them as `stop`): **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
+  disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
-  drill or restore left: only what his journals name). **Her tour on schedule** (1.78, off by default): job `cleanup`
+  drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
+  (`tolerates` now, `plan` as built, `out` what failed, null = not known) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
+  counts the disks), both on agent/lib/diskstate.php. **Her tour on schedule** (1.78, off by default): job `cleanup`
   (`job.sh cleanup` → `job cleanup-tour-due`, a mark in RAM); her tick (`clScheduledTick()`) tours as «Tour» does —
   `whereTour(false)`, then `clScan(false, true, true)`, never with wake: what sleeps is left out and named
   (`clTourAsleep()`); the last one in `cleanup/schedule.json`; her tile «Schedule» at the end of her rooms

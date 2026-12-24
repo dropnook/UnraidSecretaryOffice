@@ -1,0 +1,511 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * The Night Watchman's disks (2.0.4): what fails and Unraid doesn't say, or not what it means. What a disk's or a pool's
+ * state is lies in agent/lib/diskstate.php (with the stop boards and where they come from); here: when he looks, what he
+ * remembers, what he tells.
+ *
+ *   hw_unmount  a disk or pool of Unraid's that can't be mounted (fsStatus «Unmountable…») — told, with a board: Unraid offers
+ *               ⟦Format⟧ right beside it, one button for all of them. One nobody ever saw mounted, at a place where nothing ran before:
+ *               most often new and empty — a quiet line after ten minutes, told after a day.
+ *   hw_member   a device of a pool that doesn't work, whatever the pool's own state says: ZFS (data, special, dedup, log;
+ *               cache and spare a quiet line), btrfs (missing; back, but behind; its error counters grew) — told once, with what
+ *               reserve is left. Nothing while the user replaces or removes it.
+ *
+ * Only with the array started (never while it starts, stops, formats or runs in maintenance mode: diskstateReady()), the
+ * day's rounds only. Nothing wakes and no disk is read: disks.ini and /sys/fs/btrfs are RAM; `zpool status` and `btrfs filesystem
+ * show` are asked about awake pools only, with a time limit.
+ *
+ * What he remembers, in state.json `disks`:
+ *   mounted  disk id => {n, fs, t}: seen mounted here
+ *   places   disk or pool name => {id, fs, t}: what ran at this place last (a rebuilt disk is new and holds the old one's data).
+ *            Ends when the place is empty or gone from Unraid
+ *   first    key => since when it can't be mounted, or a btrfs is being changed (diskstateRank(), DISKSTATE_WAIT)
+ *   members  a pool device's guid, or <btrfs uuid>:<devid> => {n, id}: its name for when it is gone
+ *   io, crc  <btrfs uuid>:<devid> => its counters at the last look (growth is told, never the count)
+ *   away     <btrfs uuid>:<devid> => {t, back, swap}: was missing — back since when, or being replaced. Ends with a clean scrub
+ *            begun after it came back, or another disk in its place
+ *   clean    <btrfs uuid>:<devid> => its write errors when a scrub found nothing; `scrubs`: <btrfs uuid> => when that one began
+ *   known    key => {sit, id, where, t, rank, ok}: what is broken and booked. Ends when he sees it healed, gone or another disk in its
+ *            place: the next time it breaks is told anew. While it stays broken it is told once — again only when it got worse than ever.
+ */
+
+require_once __DIR__ . '/../lib/diskstate.php';
+require_once __DIR__ . '/../lib/where.php';         // waArrayDiskPool()
+
+const WATCH_DISKS_MAX     = 200;            // entries kept in each of his lists
+const WATCH_DISKS_TIMEOUT = 15;             // seconds for a look at the pools
+const WATCH_DISKS_FORGET  = 400 * 86400;    // a disk not seen mounted for so long
+const WATCH_DISKS_BALANCE = 86400;          // a btrfs moving its chunks may be the user removing a device: a missing one is told after this long all the same
+
+/** His memory in exactly its shape */
+function watchmanDisksMem(mixed $m): array
+{
+    $new = !is_array($m);
+    $m = is_array($m) ? $m : [];
+    $list = fn (string $k, callable $ok): array => array_filter(is_array($m[$k] ?? null) ? $m[$k] : [], $ok);
+    return ['mounted' => $list('mounted', 'is_array'), 'places' => $list('places', 'is_array'), 'first' => $list('first', 'is_int'), 'members' => $list('members', 'is_array'),
+            'io' => $list('io', 'is_int'), 'crc' => $list('crc', 'is_int'), 'away' => $list('away', 'is_array'), 'clean' => $list('clean', 'is_int'), 'scrubs' => $list('scrubs', 'is_int'),
+            'known' => $list('known', fn ($k) => is_array($k) && isset(DISKSTATE_RANK[$k['sit'] ?? '']))] + ($new ? ['new' => ['new' => 1]] : []);
+}
+
+/**
+ * The look (outside the lock): null while there is nothing to judge (the array isn't started, no disks.ini).
+ *   mounted  disk id => {n, fs} · names: every place assigned, a pool's own also without its disk · judged: whose fsStatus says something
+ *   unmount  key => {n, id, sit, reason, fs, was, cache} · history: names whose place had something before, by other records
+ *   pools    the pools looked at · members: key => {pool, sit, …} · seen: guid => {n, id} · btrfs: what to remember of them
+ */
+function watchmanDisksLook(array $paths, array $mem, ?int $now = null): ?array
+{
+    if (!isset($paths['disk_state'], $paths['var_ini'], $paths['disks_ini'])) {
+        return null;
+    }
+    $now ??= time();
+    $disks = readCfg((string) $paths['disks_ini'], true);
+    if (!$disks || !diskstateReady(readCfg((string) $paths['var_ini']))) {
+        return null;
+    }
+    $look = ['mounted' => [], 'names' => [], 'judged' => [], 'unmount' => [], 'history' => [], 'pools' => [], 'members' => [], 'seen' => [],
+             'btrfs' => ['io' => [], 'crc' => [], 'away' => [], 'back' => [], 'keep' => [], 'scrub' => [], 'busy' => []]];
+    // his very first look (the update, hired): the backup engine's list of what was ever mounted here — its names never end, so only then
+    $ever = isset($mem['new'], $paths['engine']) ? (array) (readJson($paths['engine'] . '/state/disks-seen.json')['disks'] ?? []) : [];
+    $asleep = [];
+    foreach ($disks as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        $asleep[$name] = diskAsleep($d);
+        $id = diskstateId($d);
+        $status = (string) ($d['fsStatus'] ?? '');
+        $says = $status === 'Mounted' || str_starts_with($status, 'Unmountable');
+        // a pool stays a place of its own when its (first) disk is gone and with it the serial; a slot of the array without a disk is none
+        $pool = ($d['type'] ?? '') === 'Cache' && isset($d['fsStatus']);
+        if (!in_array($d['type'] ?? '', ['Data', 'Cache'], true) || !preg_match('/^[\w.~-]{1,64}$/D', $name) || ($id === '' && !$says && !$pool)) {
+            continue;
+        }
+        $look['names'][] = $name;
+        if (!$says) {
+            continue;
+        }
+        $look['judged'][] = $name;
+        $fs = (string) ($d['fsType'] ?? '');
+        if ($status === 'Mounted') {
+            $look['mounted'][$id !== '' ? $id : "place:$name"] = ['n' => $name, 'fs' => $fs];
+            continue;
+        }
+        $was = $id !== '' ? $mem['mounted'][$id] ?? null : null;
+        $place = $mem['places'][$name] ?? null;
+        if ($place === null && (($pool && ($d['uuid'] ?? '') !== '') || ($ever[$name]['by'] ?? null) === 'mounted')) {
+            $place = ['id' => '', 'fs' => '', 't' => $now];        // Unraid knows a file system of this pool; the engine saw this place mounted
+            $look['history'][$name] = $place;
+        }
+        $sit = diskstateUnmountable($d, $was, $place);
+        if ($sit !== null) {
+            $look['unmount']["disk:$name"] = ['n' => $name, 'id' => $id, 'sit' => $sit, 'fs' => $fs, 'was' => (string) (($was ?? $place)['fs'] ?? ''), 'cache' => $pool,
+                'others' => $pool ? watchmanDisksOthers($name, $disks) : [],
+                'reason' => mb_substr(trim((string) preg_replace('/^Unmountable:?/', '', $status)), 0, 80)];
+        }
+    }
+    watchmanDisksZfs($look, $paths, $disks, $asleep, $mem);
+    watchmanDisksBtrfs($look, $paths, $disks, $asleep, $mem, $now);
+    return $look;
+}
+
+/**
+ * Who a pool's device is: {n, id}, and for one nobody can name `former`, the letter it had — another disk may have it by now, so
+ * it is never said alone — or `nr`, btrfs' number. $one: it is the only nameless one gone, so the pool's one empty place is its.
+ */
+function watchmanDisksWho(?array $known, string $pool, array $disks, bool $here, string $path, bool $one, ?int $nr = null): array
+{
+    if ($known !== null) {
+        return ['n' => (string) ($known['n'] ?? ''), 'id' => (string) ($known['id'] ?? '')];
+    }
+    if ($here) {
+        return diskstateDisk($path, $disks) ?? ['n' => basename($path), 'id' => ''];
+    }
+    $place = $one ? diskstateEmptyPlace($pool, $disks) : null;
+    return $place !== null ? ['n' => $place, 'id' => ''] : ['n' => '', 'id' => ''] + ($nr !== null ? ['nr' => $nr] : ['former' => basename($path)]);
+}
+
+/** The pool's disks that are there, with their serials: what to tell a nameless one from */
+function watchmanDisksOthers(string $pool, array $disks): array
+{
+    $out = [];
+    foreach (diskstatePlacesOf($pool, $disks) as $name => $d) {
+        if (($d['device'] ?? '') !== '') {
+            $out[] = trim("$name " . diskstateId($d));
+        }
+    }
+    return array_slice($out, 0, 30);
+}
+
+/** The devices of Unraid's awake ZFS pools (a ZFS array disk is a pool of its own, named like the disk) */
+function watchmanDisksZfs(array &$look, array $paths, array $disks, array $asleep, array $mem): void
+{
+    $names = [];
+    foreach ($disks as $section => $d) {
+        $name = explode('~', (string) ($d['name'] ?? $section))[0];         // cache~special: a part of cache
+        if (in_array($d['type'] ?? '', ['Data', 'Cache'], true) && in_array($d['fsType'] ?? '', ['zfs', 'luks:zfs'], true) && !baseAsleep($name, $asleep)
+            && preg_match('/^[A-Za-z][\w.-]{0,63}$/D', $name)) {
+            $names[$name] = true;
+        }
+    }
+    if (!$names) {
+        return;
+    }
+    $zpool = (string) ($paths['zpool'] ?? 'zpool');
+    [$exit, $out] = run([$zpool, 'list', '-H', '-o', 'name'], WATCH_DISKS_TIMEOUT);
+    $names = $exit === 0 ? array_values(array_intersect(array_map('trim', explode("\n", $out)), array_map('strval', array_keys($names)))) : [];
+    if (!$names) {
+        return;
+    }
+    $json = diskstateZpoolStatus($zpool, $names, WATCH_DISKS_TIMEOUT);
+    foreach (diskstateZfsPaths($json) as $guid => $path) {
+        if (($who = diskstateDisk($path, $disks)) !== null) {
+            $look['seen'][(string) $guid] = $who;
+        }
+    }
+    $parity = diskstateArray($disks)['left'];
+    foreach (diskstateZpools($json) ?? [] as $name => $p) {
+        $name = (string) $name;
+        $look['pools'][] = $name;
+        $array = waArrayDiskPool($name);
+        if ($p['lost'] && !array_filter($p['bad'], fn ($m) => in_array($m['class'], DISKSTATE_NEEDED, true))) {
+            // it stands still and every device calls itself ONLINE (recorded: a disk without a second one fails while in use)
+            $p['bad'][] = ['guid' => 'pool', 'name' => $name, 'path' => $name, 'state' => $p['state'], 'class' => 'data', 'busy' => false, 'here' => true, 'plan' => null, 'left' => 0, 'bare' => true];
+        }
+        $nameless = count(array_filter($p['bad'], fn ($m) => !$m['here'] && !isset($mem['members'][$m['guid']])));
+        foreach ($p['bad'] as $m) {
+            $who = watchmanDisksWho($mem['members'][$m['guid']] ?? null, $name, $disks, $m['here'], $m['path'] ?: $m['name'], $nameless === 1);
+            $look['members']["zfs:{$p['guid']}:{$m['guid']}"] = $who + [
+                'pool' => $name, 'fs' => 'zfs', 'sit' => diskstateMember($m, $p, $array ? $parity : false), 'busy' => $m['busy'], 'filling' => $p['filling'],
+                'off' => $m['state'] === 'OFFLINE', 'array' => $array, 'state' => $m['state'], 'class' => $m['class'],
+                // the pool's reserve, not only its group's: another group may have none
+                'left' => $p['lost'] && in_array($m['class'], DISKSTATE_NEEDED, true) ? 0 : $p['left'],
+                'others' => $who['id'] === '' && !$array ? watchmanDisksOthers($name, $disks) : []];
+        }
+    }
+}
+
+/** The devices of Unraid's btrfs pools and array disks: missing, back but behind, or with more errors than at the last look */
+function watchmanDisksBtrfs(array &$look, array $paths, array $disks, array $asleep, array $mem, int $now): void
+{
+    if (!isset($paths['sys_btrfs'])) {
+        return;
+    }
+    $all = diskstateBtrfs((string) $paths['sys_btrfs'], $mem['clean'], $mem['away']);
+    foreach ($disks as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        if (!in_array($d['fsType'] ?? '', ['btrfs', 'luks:btrfs'], true) || ($d['fsStatus'] ?? '') !== 'Mounted' || !preg_match('/^[\w.-]{1,64}$/D', $name)) {
+            continue;
+        }
+        $fs = $all[(string) ($d['uuid'] ?? '')] ?? null;
+        foreach ($fs === null && ($d['deviceSb'] ?? '') !== '' ? $all : [] as $x) {        // an array disk: Unraid names no UUID
+            $fs = in_array($d['deviceSb'], $x['devices'], true) ? $x : $fs;
+        }
+        if ($fs === null) {
+            continue;
+        }
+        $uuid = $fs['uuid'];
+        $look['pools'][] = $name;
+        $awake = !baseAsleep($name, $asleep);
+        $keep = &$look['btrfs'];
+        // the user is replacing or removing a device; moved chunks alone only for a while
+        $since = $mem['first']["op:$uuid"] ?? $now;
+        if ($fs['busy']) {
+            $keep['busy']["op:$uuid"] = $since;
+        }
+        $busy = $fs['busy'] && !(str_starts_with($fs['op'], 'balance') && $now - clockPast($since, $now) >= WATCH_DISKS_BALANCE);
+        $scrub = diskstateScrubClean($uuid, (string) ($paths['btrfs_scrubs'] ?? '/var/lib/btrfs'));
+        // who is who (devid => device isn't in /sys): asked once, and again for one that is back — another disk may have its number now
+        $here = array_filter(array_keys($fs['members']), fn ($devid) => !$fs['members'][$devid]['missing']);
+        $paths2 = [];
+        if ($awake && array_filter($here, fn ($devid) => !isset($mem['members']["$uuid:$devid"]) || isset($mem['away']["$uuid:$devid"]))) {
+            [$exit, $out] = run([(string) ($paths['btrfs'] ?? 'btrfs'), 'filesystem', 'show', $uuid], WATCH_DISKS_TIMEOUT);
+            $paths2 = $exit === 0 ? diskstateBtrfsPaths($out) : [];
+        }
+        $array = ($d['type'] ?? '') === 'Data';
+        $grown = false;
+        foreach ($fs['members'] as $devid => $m) {
+            $key = "$uuid:$devid";
+            $away = $mem['away'][$key] ?? null;
+            $who = isset($paths2[$devid]) ? diskstateDisk($paths2[$devid], $disks) : null;
+            $row = fn (array $who, string $sit, string $state): array => $who + ['pool' => $name, 'fs' => 'btrfs', 'sit' => $sit, 'busy' => $busy, 'filling' => $busy,
+                'off' => false, 'array' => $array, 'state' => $state, 'class' => 'data', 'left' => $fs['left'], 'others' => $who['id'] === '' && !$array ? watchmanDisksOthers($name, $disks) : []];
+            if ($m['missing']) {
+                $keep['away'][$key] = ['t' => $away['t'] ?? $now] + ($busy && !str_starts_with($fs['op'], 'balance') || !empty($away['swap']) ? ['swap' => true] : []);
+                $look['members']["btrfs:$key"] = $row(watchmanDisksWho($mem['members'][$key] ?? null, $name, $disks, false, '', $fs['missing'] === 1, $devid),
+                    diskstateMember(['class' => 'data', 'bare' => false, 'left' => $fs['left']], $fs), 'MISSING');
+                continue;
+            }
+            if ($who !== null) {
+                $look['seen'][$key] = $who;
+            }
+            $named = $who ?? $mem['members'][$key] ?? null;
+            $named = $named !== null ? ['n' => (string) ($named['n'] ?? ''), 'id' => (string) ($named['id'] ?? '')] : ['n' => '', 'id' => '', 'nr' => $devid];
+            if ($away !== null) {
+                $old = (string) ($mem['members'][$key]['id'] ?? '');
+                $back = min((int) ($away['back'] ?? $now), $now);
+                // another serial, or a replace was seen and nobody can say that it is the old one after all (a replace given up)
+                $same = $old !== '' && $old === $named['id'];
+                $replaced = !$same && (($old !== '' && $named['id'] !== '') || !empty($away['swap']));
+                if (!$awake && !isset($away['back'])) {
+                    $keep['keep'][] = "btrfs:$key";         // who is it? told once the pool is awake
+                    $keep['away'][$key] = $away;
+                } elseif (!$replaced && !($scrub !== null && $scrub >= $back)) {
+                    $keep['away'][$key] = ['back' => $back] + $away;
+                    $look['members']["btrfs:$key:back"] = $row($named, 'returned', 'BEHIND');
+                }                                           // else: replaced, or a clean scrub since — it is over
+            }
+            foreach (['io' => 'errors', 'crc' => 'checksums'] as $c => $sit) {
+                if ($m[$c] === null) {
+                    continue;
+                }
+                $keep[$c][$key] = $m[$c];
+                $grew = isset($mem[$c][$key]) ? $m[$c] - (int) $mem[$c][$key] : 0;
+                $grown = $grown || ($c === 'io' && $grew > 0);
+                // a scrub that repairs one that is behind counts every block it mends: that is the cure, not a new fault
+                if ($grew > 0 && !($sit === 'checksums' && in_array($devid, $fs['behind'], true))) {
+                    $look['members']["btrfs:$key:$sit"] = ['busy' => false] + $row($named, $sit, 'ERRORS') + ['grew' => $grew, 'errors' => $m[$c]];
+                }
+            }
+        }
+        if ($scrub !== null && $scrub > (int) ($mem['scrubs'][$uuid] ?? 0) && !$grown) {
+            $keep['scrub'][$uuid] = ['at' => $scrub, 'lag' => array_filter(array_map(fn ($m) => $m['lag'], $fs['members']), 'is_int')];
+        }
+        unset($keep);
+    }
+}
+
+/**
+ * The look against what he knows ($st['disks']): new entries, those that ended closed by himself. Taken over anew he starts
+ * without `known`: a broken disk is never «normal».
+ *
+ * @return list<string>  the kinds booked new
+ */
+function watchmanDisksCompare(array &$book, array &$st, ?array $look, int $now, bool $fresh = false): array
+{
+    if ($look === null) {
+        return [];
+    }
+    $mem = array_diff_key(watchmanDisksMem($st['disks'] ?? null), ['new' => 1]);
+    if ($fresh) {
+        $mem['known'] = [];
+    }
+    $added = [];
+    $is = array_fill_keys($look['btrfs']['keep'], true);
+    foreach ($look['mounted'] as $id => $m) {
+        if (!str_starts_with((string) $id, 'place:')) {
+            $mem['mounted'][$id] = $m + ['t' => $now];
+        }
+        $mem['places'][$m['n']] = ['id' => (string) $id, 'fs' => $m['fs'], 't' => $now];
+    }
+    $mem['places'] += $look['history'];
+    foreach ($look['unmount'] as $key => $x) {
+        $is[$key] = true;
+        $f = "$key|{$x['id']}";
+        $first = $mem['first'][$f] ??= $now;
+        if ($first > $now) {
+            $first = $mem['first'][$f] = $now;       // the clock was ahead then
+        }
+        if ($x['sit'] === 'emulated') {
+            $mem['places'][$x['n']] ??= ['id' => $x['id'], 'fs' => '', 't' => $now];       // what is rebuilt here holds its data
+        }
+        if ($x['sit'] === 'unsure' && $now - $first < DISKSTATE_WAIT && ($mem['known'][$key]['id'] ?? null) !== $x['id']) {
+            continue;                           // assigned a moment ago, perhaps: the user is at it
+        }
+        $added[] = watchmanDisksNote($book, $mem, 'hw_unmount', $key, ['name' => $x['n']] + array_filter(array_diff_key($x, ['n' => 1]), fn ($v) => $v !== false && $v !== []), $x['n'], $now, $now - $first);
+    }
+    foreach ($look['members'] as $key => $x) {
+        $is[$key] = true;
+        if ($x['busy'] && !isset($mem['known'][$key])) {
+            continue;                           // being replaced: the user is at it
+        }
+        $p = ['name' => $x['n']] + array_filter(array_diff_key($x, ['n' => 1, 'busy' => 1]), fn ($v) => $v !== false && $v !== []);
+        if (in_array($x['sit'], ['errors', 'checksums'], true)) {
+            // the kernel's log says the same (hw_io): once is enough; an event — answered, the next growth a day later is a new one, over
+            // (a clean scrub), the next one is new at once
+            $last = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === "hw_member:$key"));
+            $added[] = watchmanHwNote($book, 'hw_member', "hw_member:$key", $p, !watchmanDisksLogged($book, $p), $now, ($last ? end($last)['by'] : null) === 'healed' ? 0 : 86400);
+            continue;
+        }
+        $added[] = watchmanDisksNote($book, $mem, 'hw_member', $key, $p, $x['pool'], $now);
+    }
+    // what is over: he looked, and it is healed, replaced or no longer assigned. Not looked at (asleep, starting, its disk gone): stays
+    foreach ($mem['known'] as $key => $k) {
+        $where = (string) ($k['where'] ?? '');
+        $looked = str_starts_with((string) $key, 'disk:') ? in_array($where, $look['judged'], true) : in_array($where, $look['pools'], true);
+        if (isset($is[$key]) || (!$looked && in_array($where, $look['names'], true))) {
+            continue;
+        }
+        watchmanDisksOver($book, (string) $key, $now);
+        unset($mem['known'][$key]);
+    }
+    // a scrub found nothing on a btrfs: what its devices lacked is there, their old errors are done with
+    foreach ($look['btrfs']['scrub'] as $uuid => $x) {
+        $mem['scrubs'][$uuid] = $x['at'];
+        foreach ($x['lag'] as $devid => $n) {
+            $mem['clean']["$uuid:$devid"] = $n;
+            watchmanDisksOver($book, "btrfs:$uuid:$devid:errors", $now, $x['at']);
+            watchmanDisksOver($book, "btrfs:$uuid:$devid:checksums", $now, $x['at']);
+        }
+    }
+    $uuids = array_unique(array_map(fn ($k) => explode(':', (string) $k)[0], array_keys($look['btrfs']['io'] + $look['btrfs']['away'])));
+    $mem['away'] = array_filter($mem['away'], fn (array $a, string $k) => !in_array(explode(':', $k)[0], $uuids, true) && clockPast((int) ($a['t'] ?? 0), $now) > $now - WATCH_DISKS_FORGET, ARRAY_FILTER_USE_BOTH)
+        + $look['btrfs']['away'];
+    $mem['io'] = array_replace($mem['io'], $look['btrfs']['io']);
+    $mem['crc'] = array_replace($mem['crc'], $look['btrfs']['crc']);
+    $mem['places'] = array_intersect_key($mem['places'], array_flip($look['names']));
+    $mem['first'] = $look['btrfs']['busy'] + array_filter($mem['first'], function (string $f) use ($is, $look): bool {
+        $key = explode('|', $f, 2)[0];
+        $name = substr($key, 5);                // disk:<name>
+        return isset($is[$key]) || (str_starts_with($key, 'disk:') && in_array($name, $look['names'], true) && !in_array($name, $look['judged'], true));
+    }, ARRAY_FILTER_USE_KEY);
+    foreach ($look['seen'] as $guid => $who) {
+        unset($mem['members'][$guid]);          // the newest last
+        $mem['members'][$guid] = $who;
+    }
+    $mem['mounted'] = array_filter($mem['mounted'], fn ($m) => clockPast((int) ($m['t'] ?? 0), $now) > $now - WATCH_DISKS_FORGET);
+    $st['disks'] = ['v' => 1] + array_map(fn (array $l) => array_slice($l, -WATCH_DISKS_MAX, null, true), $mem);
+    return array_values(array_filter($added));
+}
+
+/**
+ * Something broken: booked once, brought up to date while its entry is open. Another disk in its place, or worse than it ever was:
+ * told again (an answered entry stays as it is, a new one comes). $age: since when, for what ripens (diskstateRank()) — an answer
+ * holds for that too.
+ */
+function watchmanDisksNote(array &$book, array &$mem, string $kind, string $key, array $p, string $where, int $now, int $age = PHP_INT_MAX): ?string
+{
+    $rank = diskstateRank($p['sit'], $age);
+    $id = (string) ($p['id'] ?? '');
+    $k = $mem['known'][$key] ?? null;
+    $other = $k !== null && $id !== '' && ($k['id'] ?? '') !== '' && $k['id'] !== $id;       // another disk by now, and broken as well (or rebuilt from the same content)
+    $open = null;
+    $noted = false;
+    foreach ($book as $i => $e) {
+        if (($e['key'] ?? '') !== "$kind:$key") {
+            continue;
+        }
+        if (watchmanOpen($e)) {
+            $open = $i;
+        } elseif ($k !== null && (int) $e['time'] >= (int) $k['t']) {
+            $noted = true;
+        }
+    }
+    // answered: its entry may leave the book after its 90 days, the disk is as broken as before. What only got older is no news then
+    $answered = $k !== null && !$other && ($noted || !empty($k['ok']));
+    $was = $k === null || $other ? -1 : (int) ($k['rank'] ?? 0);
+    $worse = $rank > $was && !($answered && $k['sit'] === $p['sit']);
+    $ok = $answered && !$worse;
+    $mem['known'][$key] = ['sit' => $p['sit'], 'id' => $id !== '' ? $id : (string) ($k['id'] ?? ''), 'where' => $where, 't' => $worse || $k === null ? $now : (int) $k['t'],
+                           'rank' => max($rank, $was)] + ($ok ? ['ok' => true] : []);
+    if ($open !== null) {
+        if (($book[$open]['p'] ?? []) !== $p) {
+            $book[$open]['p'] = $p;
+            $book[$open]['last'] = $now;
+        }
+        if ($worse && $k !== null) {
+            $book[$open]['told'] = null;
+        }
+        if ($rank > 0) {
+            $book[$open]['important'] = true;
+        }
+        $mem['known'][$key]['t'] = min((int) $mem['known'][$key]['t'], (int) $book[$open]['time']);
+        return null;
+    }
+    if ($ok) {
+        return null;                            // answered, and still as it was. Not answered and gone from the book (an older office dropped it): booked again
+    }
+    $e = watchmanEntry($kind, "$kind:$key", $now, $p);
+    if ($rank > 0) {
+        $e['important'] = true;
+    }
+    $book[] = $e;
+    return $kind;
+}
+
+/** Its open entry, closed by himself: it is over ($before: only one that stood when that scrub began) */
+function watchmanDisksOver(array &$book, string $key, int $now, int $before = PHP_INT_MAX): void
+{
+    foreach ($book as $i => $e) {
+        if (in_array($e['key'] ?? '', ["hw_unmount:$key", "hw_member:$key"], true) && watchmanOpen($e) && (int) $e['time'] <= $before) {
+            $book[$i]['noted'] = $now;
+            $book[$i]['by'] = 'healed';
+        }
+    }
+}
+
+/** Does an open entry from the kernel's log (hw_io) tell of this very disk already? */
+function watchmanDisksLogged(array $book, array $p): bool
+{
+    foreach ($book as $e) {
+        if (($e['kind'] ?? '') === 'hw_io' && watchmanOpen($e) && ($p['name'] ?? '') !== '' && ($e['p']['disk'] ?? null) === $p['name']) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ===================================================================== words
+
+/** What an entry calls the device: its name — or, when nobody can name it, that it is unknown and what it was called once ('' without $lang: the page writes it) */
+function watchmanDisksName(array $p, ?string $lang): string
+{
+    if ((string) ($p['name'] ?? '') !== '' || $lang === null) {
+        return (string) ($p['name'] ?? '');
+    }
+    return isset($p['nr']) ? officeNotifyText('', 'disk.unknown_nr', ['nr' => (int) $p['nr']], $lang) : officeNotifyText('', 'disk.unknown', ['dev' => (string) ($p['former'] ?? '?')], $lang);
+}
+
+/** An entry's words; `reserve` and what is a sentence of its own in words of $lang (null: the page writes it itself) */
+function watchmanDisksText(array $e, ?string $lang): array
+{
+    $p = (array) ($e['p'] ?? []);
+    $out = ['name' => watchmanDisksName($p, $lang), 'fs' => diskstateFs((string) ($p['fs'] ?? ''), $lang), 'was' => diskstateFs((string) ($p['was'] ?? ''), $lang),
+            'reason' => (string) ($p['reason'] ?? '')];
+    if (($e['kind'] ?? '') === 'hw_member') {
+        [$k, $n] = watchmanDisksReserve($p);
+        $out += ['pool' => (string) ($p['pool'] ?? ''), 'state' => (string) ($p['state'] ?? ''), 'grew' => (int) ($p['grew'] ?? 0), 'errors' => (int) ($p['errors'] ?? 0),
+                 'reserve' => $lang === null ? '' : officeNotifyText('watchman', $k, ['n' => $n], $lang)];
+    }
+    return $out;
+}
+
+/** The pool's reserve: which words, and how many devices more */
+function watchmanDisksReserve(array $p): array
+{
+    $left = $p['left'] ?? null;
+    return [$left === null ? 'reserve.unknown' : ($left === 0 ? 'reserve.none' : 'reserve.some'), (int) $left];
+}
+
+/** Its words' shape: the situation (entry.hw_unmount_lost, entry.hw_member_last …); switched off, or an array disk: their own */
+function watchmanDisksVariant(array $e): ?string
+{
+    $p = (array) ($e['p'] ?? []);
+    $sit = $p['sit'] ?? null;
+    if (!in_array($e['kind'] ?? '', ['hw_unmount', 'hw_member'], true) || !isset(DISKSTATE_RANK[$sit])) {
+        return null;
+    }
+    if ($e['kind'] === 'hw_member' && in_array($sit, ['last', 'reserve', 'bare', 'gone'], true)) {
+        $sit = !empty($p['array']) ? 'array' : (!empty($p['off']) && $sit !== 'gone' ? 'offline' : $sit);
+    }
+    return "{$e['kind']}_$sit";
+}
+
+/** The stop board of an open entry for the page: calm or not, its sentences' keys (public/lang disk.stop.*) — null: none */
+function watchmanDisksBoard(array $e): ?array
+{
+    return watchmanDisksVariant($e) === null || !watchmanOpen($e) ? null : diskstateBoard((array) $e['p']);
+}
+
+/** The board under an entry, in words for a notification ('' none) */
+function watchmanDisksStop(array $e, string $lang): string
+{
+    return watchmanDisksVariant($e) === null ? '' : diskstateBoardText((array) $e['p'], watchmanDisksText($e, $lang), $lang);
+}
+
+/** At risk now: an alert — data one wrong click or one more failure from being gone */
+function watchmanDisksAlert(array $entries): bool
+{
+    return (bool) array_filter($entries, fn ($e) => watchmanDisksVariant($e) !== null && DISKSTATE_RANK[$e['p']['sit']] >= 2);
+}

@@ -29,9 +29,118 @@
   "net_vpn_login": 1,
   "net_blocked_from_server": 1,
   "net_log_silent": 1,
-  "net_sender_new": 3
+  "net_sender_new": 3,
+  "hw_unmount": 1,
+  "hw_member": 1
  },
  "book": [
+  {
+   "id": "wd000000001",
+   "kind": "hw_unmount",
+   "group": "hw",
+   "tell": true,
+   "attack": null,
+   "v": "hw_unmount_lost",
+   "time": 1791562874,
+   "last": 1791562874,
+   "count": 1,
+   "open": true,
+   "t": {
+    "name": "disk3",
+    "fs": "XFS",
+    "was": "XFS",
+    "reason": "wrong or no file system"
+   },
+   "p": {
+    "name": "disk3",
+    "id": "WDC_WD80EFZX_VK100001Y",
+    "sit": "lost",
+    "reason": "wrong or no file system",
+    "fs": "xfs",
+    "was": "xfs",
+    "cache": false
+   },
+   "noted": null,
+   "by": null,
+   "told": 1791562874,
+   "muted": null,
+   "night": false,
+   "cat": "hw",
+   "offers": [],
+   "rule": null,
+   "lasts": false,
+   "tile": "hw",
+   "stop": {
+    "calm": false,
+    "say": [
+     "lost",
+     "check",
+     "emptied"
+    ],
+    "more": [
+     "format",
+     "always"
+    ]
+   }
+  },
+  {
+   "id": "wd000000010",
+   "kind": "hw_member",
+   "group": "hw",
+   "tell": true,
+   "attack": null,
+   "v": "hw_member_last",
+   "time": 1791562814,
+   "last": 1791562814,
+   "count": 1,
+   "open": true,
+   "t": {
+    "name": "",
+    "fs": "ZFS",
+    "was": "",
+    "reason": "",
+    "pool": "daten",
+    "state": "UNAVAIL",
+    "grew": 0,
+    "errors": 0,
+    "reserve": ""
+   },
+   "p": {
+    "name": "",
+    "id": "",
+    "pool": "daten",
+    "sit": "last",
+    "state": "UNAVAIL",
+    "class": "data",
+    "left": 0,
+    "fs": "zfs",
+    "former": "sdi1",
+    "others": [
+     "daten WDC_WD40EFRX_WCC4E0000001",
+     "daten3 WDC_WD40EFRX_WCC4E0000003"
+    ]
+   },
+   "noted": null,
+   "by": null,
+   "told": 1791562814,
+   "muted": null,
+   "night": false,
+   "cat": "hw",
+   "offers": [],
+   "rule": null,
+   "lasts": false,
+   "tile": "hw",
+   "stop": {
+    "calm": false,
+    "say": [
+     "last"
+    ],
+    "more": [
+     "hands_unknown",
+     "always"
+    ]
+   }
+  },
   {
    "id": "w1a2b3c4d5e",
    "kind": "flow_gone",
@@ -4357,9 +4466,23 @@
     "id": "demo0030",
     "time": 1791505760,
     "from": 1791505752,
-    "disks": ["parity"],
+    "disks": [
+     "parity"
+    ],
     "how": "caught",
-    "who": [{"kind": "office", "prog": "php", "sure": "maybe", "name": "", "desk": "jack", "cmd": "", "by": "", "byname": "", "files": []}],
+    "who": [
+     {
+      "kind": "office",
+      "prog": "php",
+      "sure": "maybe",
+      "name": "",
+      "desk": "jack",
+      "cmd": "",
+      "by": "",
+      "byname": "",
+      "files": []
+     }
+    ],
     "cut": false,
     "named": true,
     "cron": [],

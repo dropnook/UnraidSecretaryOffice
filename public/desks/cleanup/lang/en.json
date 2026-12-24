@@ -1621,6 +1621,22 @@
     "other": "{n} may fail"
   },
   "where.pool_unprotected": "no redundancy: if a device fails, the data is gone",
+  "where.array_none_left_emulated": "no reserve right now: if another disk fails, the data of both is gone, the computed one's too",
+  "where.pool_behind": "may lack what was written: {names}",
+  "where.pool_unread": "not checked right now: ZFS gave no answer",
+  "where.parity_works": {"one": "{n} of {slots} protects", "other": "{n} of {slots} protect"},
+  "where.parity_off": {"one": "{names} protects nothing right now: disabled, not valid or still being built", "other": "{names} protect nothing right now: disabled, not valid or still being built"},
+  "where.parity_emulated": {"one": "{names} is computed from parity", "other": "{names} are computed from parity"},
+  "where.array_left": {"one": "{n} disk may fail", "other": "{n} disks may fail"},
+  "where.array_none_left": "no reserve right now: if a disk fails, what was on it is gone",
+  "where.find.parity_off": {"one": "{names} protects nothing right now", "other": "{names} protect nothing right now"},
+  "where.find.pool_worn": {"one": "{n} pool has lost its reserve ({names})", "other": "{n} pools have lost their reserve ({names})"},
+  "where.pool_out": "not working: {names}",
+  "where.pool_none_left": "no reserve left: if one more fails, the data may be gone",
+  "where.pool_stands": "the pool stands still",
+  "where.pool_filling": "being filled right now: how many may fail isn't known until it is done",
+  "where.pool_unknown": "how many may fail isn't known",
+  "where.space.none_left": "no reserve left",
   "where.find.pool_unprotected": {
     "one": "1 pool without redundancy ({names})",
     "other": "{n} pools without redundancy ({names})"

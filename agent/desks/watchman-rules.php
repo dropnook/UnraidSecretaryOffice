@@ -81,7 +81,8 @@ const WATCH_RULE_ASK    = ['flash_go', 'flash_user', 'flash_password', 'flash_ss
                            'net_ips_server', 'net_log_silent', 'flow_written', 'flow_gone', 'snap_gone', 'snap_hold_released',
                            // 1.96's new abilities (concept 3.3): what runs at the start, a library in every program, the router posing, an
                            // exploited vulnerability that applies here, the CPU's own hardware errors, memory errors
-                           'flash_boot', 'ld_preload', 'net_gateway', 'vuln_known', 'hw_mce', 'hw_ecc'];
+                           'flash_boot', 'ld_preload', 'net_gateway', 'vuln_known', 'hw_mce', 'hw_ecc',
+                           'hw_unmount', 'hw_member'];     // no exception is offered for these two at all (watchmanRuleOffers())
 const WATCH_RULE_PLAIN  = ['login_new_ip', 'smb_client', 'smb_hour', 'container_new', 'container_privileged', 'container_host', 'container_ports',
                            'container_rights', 'container_plain', 'drill_throwaway', 'plugin_new', 'plugin_version', 'flash_extra', 'share_public', 'cron_new', 'cron_file', 'script_new',
                            'script_changed', 'at_job', 'at_userscript', 'at_plugin', 'flow_client', 'flow_container', 'listen_new', 'proc_odd',
@@ -447,7 +448,8 @@ function watchmanRuleOffers(array $e, array $book): array
 {
     $kind = (string) ($e['kind'] ?? '');
     $cat = watchmanCatOf($kind);
-    if ($cat === null || !watchmanOpen($e) || !is_string($e['key'] ?? null) || $e['key'] === '' || strlen($e['key']) > WATCH_RULE_TEXT) {
+    if ($cat === null || !watchmanOpen($e) || !is_string($e['key'] ?? null) || $e['key'] === '' || strlen($e['key']) > WATCH_RULE_TEXT
+        || in_array($kind, ['hw_unmount', 'hw_member'], true)) {        // a broken disk is never «always in order»: the next one in its place would be silent too
         return [];
     }
     $p = (array) ($e['p'] ?? []);
@@ -1045,7 +1047,9 @@ const WATCH_ACK_EVENTS = ['log_cleared', 'door_refused', 'snap_hold_released', '
                           'net_router_reboot', 'net_log_silent', 'net_sender_new', 'net_new_device', 'net_router_config', 'array_stop', 'array_start',
                           'server_boot', 'parity_check', 'drill_throwaway', 'partner_paired', 'at_userscript', 'at_plugin', 'smb_hour',
                           // a fault in root's crontab (doubled lines, the office's own there): fixed and back is news again
-                          'cron_twice', 'cron_office'];
+                          'cron_twice', 'cron_office',
+                          // a disk that can't be mounted, a pool's device that failed: repaired and broken again is news again (watchman-disks.php)
+                          'hw_unmount', 'hw_member'];
 // the words of an entry kept with its answer (what its line and «take back» need), nothing else
 const WATCH_KNOWN_KEEP = ['ip', 'name', 'file', 'user', 'fp', 'share', 'proto', 'series', 'id', 'job', 'key', 'mac', 'what', 'admin', 'sig', 'dir',
                           'source', 'tokens', 'users', 'services', 'machine', 'peak', 'line', '_h', 'device', 'svc', 'keys', 'port'];
