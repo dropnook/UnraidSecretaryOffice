@@ -112,13 +112,102 @@ if (b.laterSet) {
   // the backup place's own share and a share an app taken in lies in can't be left open on their own
   const home = plan(); delete home.O['share|Place|mode']; open(home);
   out.place = b.setupNewRows().filter((r) => /Place/.test(r.name)).map((r) => r.key);
-  // declined before 2.0.4: [docker] known alone - its new app is taken in with its row all the same, never half
-  open({ ...plan(), declined: { 'docker|known': { value: ['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'], time: 1 }, 'share|Musik|mode': { value: b.setup.draft['share|Musik|mode'] || 'off', time: 1 } } });
-  out.old = { known: b.setupDecisions()['docker|known'], musik: rows().find(([n]) => /Musik/.test(n)) };
+  // declined in 2.0.3: the whole proposed list of [docker] known (and no_stop) - what it was said of stays open, until taken in on its row
+  const whole = ['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'];
+  open({ ...plan(), declined: { 'docker|known': { value: whole, time: 1 }, 'docker|no_stop': { value: ['newapp', 'newdb'], time: 1 }, 'share|Musik|mode': { value: 'off', time: 1 } } });
+  out.old = { ...lists(), dump: 'dump|newdb|type' in b.setupDecisions(), rows: rows().filter(([n]) => /Musik|stack/.test(n)), docker: changes().filter((k) => /^docker/.test(k)) };
+  b.laterSet('app:stack:stack', false);
+  out.oldTaken = { known: b.setupDecisions()['docker|known'], kept: Object.keys(S.plan.declined).sort() };
+  // … no_stop alone declined there: taken in, but stopped for the snapshot like any other
+  open({ ...plan(), declined: { 'docker|no_stop': { value: ['newapp', 'newdb'], time: 1 } } });
+  out.oldStop = [b.setupDecisions()['docker|known'].length, b.setupDecisions()['docker|no_stop']];
   // a default for everything decides what was left open too
   open({ ...plan(), declined });
   b.presetChoose('local', false);
   out.preset = rows().filter(([, l]) => l).length;
+}
+
+// ---- S1: a share that goes to Kopia for the first time, and something new in it left open
+const local = (p) => {              // «domains» and «appdata» only local so far, with what lies in them
+  [p.O, p.P].forEach((x) => { ['app|c1', 'app|c2', 'app|c3', 'vm|vm1'].forEach((k) => ['kopia', 'folder', 'kopia_retention'].forEach((y) => delete x[`${k}|${y}`])); x['share|domains|mode'] = 'snapshot'; x['share|appdata|mode'] = 'snapshot'; delete x['share|appdata|kopia_known']; x['share|appdata|kopia_ignore'] = []; });
+  p.shares.find((s) => s.name === 'appdata').waiting = [];
+  return p;
+};
+const lift = (key) => { S.levels[key] = 2; b.setupDerive(); };
+const firstTime = (steps) => {
+  open(local(plan())); steps.forEach((f) => f());
+  const d = b.setupDecisions();
+  const f = b.firstOut();
+  return { domains: [d['share|domains|mode'], d['share|domains|kopia_ignore'] || []], appdata: [d['share|appdata|mode'], d['share|appdata|kopia_ignore'] || []],
+    out: f ? f.rows.map((r) => [r.name, r.bytes, r.without]) : null, how: b.setupNewRows().filter((r) => r.later && !r.owned).map((r) => [r.key, r.how]) };
+};
+if (b.laterSet) {
+  out.firstVm = firstTime([() => lift('vm:vm1'), () => b.laterSet('vm:vmnew', true)]);
+  out.firstVm2 = firstTime([() => b.laterSet('vm:vmnew', true), () => lift('vm:vm1')]);
+  out.firstApp = firstTime([() => lift('app:ct:c1'), () => b.laterSet('app:stack:stack', true)]);
+  // the new VM itself had been raised, its share with it - left open again, nothing goes
+  out.firstBack = firstTime([() => lift('vm:vmnew'), () => b.laterSet('vm:vmnew', true)]);
+  // a known app got one new container, left open: its folder isn't the app's yet
+  const member = plan(); member.containers.find((c) => c.name === 'c1').project = 's1'; member.containers.push(ct('c1x', 'new', { project: 's1' })); member.P['docker|known'].push('c1x');
+  ['O', 'P'].forEach((x) => { Object.keys(member[x]).filter((k) => k.startsWith('app|c1|')).forEach((k) => { member[x][k.replace('app|c1|', 'app|s1|')] = member[x][k]; delete member[x][k]; }); });
+  member.shares.find((s) => s.name === 'appdata').waiting.push({ dir: 'c1x', bytes: 3 });
+  open(member); b.laterSet('app:stack:s1', true);
+  const lit = (key) => all(b.levelPick(key), (n) => n.tag === 'button' && n.cls === 'on').map((n) => n.text);
+  out.member = { folder: b.setupDecisions()['app|s1|folder'], lit: lit('app:stack:s1'), row: b.setupNewRows().filter((r) => /c1x/.test(r.name)).map((r) => [r.key, !!r.later]) };
+  open(); b.laterSet('app:stack:stack', true); out.member.newLit = lit('app:stack:stack');
+}
+
+// ---- S3: what the user changed in a list stays, whatever is proposed for the rest of it
+if (b.laterSet) {
+  const pals = [{ id: 'aaaaaaaa', name: 'Pal', address: '10.0.0.2' }, { id: 'bbbbbbbb', name: 'Two', address: '10.0.0.3' }];
+  const withPals = (p) => { p.partners = pals; p.shares.forEach((s) => { s.partner_ok = true; }); [p.O, p.P].forEach((x) => { x['partner|aaaaaaaa|name'] = 'Pal'; x['partner|bbbbbbbb|name'] = 'Two'; }); return p; };
+  const his = () => { const d = b.setupDecisions(); return { ignore: d['share|appdata|kopia_ignore'], known: d['share|appdata|kopia_known'], partner: d['share|docs|partner'] || [] }; };
+  open(withPals(plan()));
+  b.dset('share|appdata|kopia_ignore', [...b.setup.draft['share|appdata|kopia_ignore'].filter((x) => x !== '/kopia/'), '/private/']);
+  b.waitSet(b.waitingFolders().find((w) => w.dir === 'loose'), 'kopia');
+  b.dset('share|docs|partner', ['aaaaaaaa']);
+  out.his = { before: his() };
+  b.setupApply(); buttonOf('setup.decline', '"name":"stack"').onclick(); out.his.left = his();
+  buttonOf('setup.later_take', '"name":"stack"').onclick(); out.his.taken = his();
+  buttonOf('setup.later_all').onclick(); out.his.none = his();
+  // … a new look with other proposals for the same lists: one more new app, a rule and a partner proposed anew; one partner gone
+  open(withPals(plan()));
+  b.dset('share|appdata|kopia_ignore', [...b.setup.draft['share|appdata|kopia_ignore'], '/private/']);
+  b.waitSet(b.waitingFolders().find((w) => w.dir === 'loose'), 'kopia');
+  b.dset('share|docs|partner', ['aaaaaaaa']);
+  const next = withPals({ ...plan(), time: 5000 });
+  next.containers.push(ct('later', 'new')); next.P['docker|known'].push('later'); next.shares.find((s) => s.name === 'appdata').waiting.push({ dir: 'later', bytes: 1 });
+  next.P['share|appdata|kopia_ignore'] = ['/kopia/', '/logs/']; next.P['share|docs|partner'] = ['bbbbbbbb'];
+  S.plan = next; b.setupDraftKeep(); out.his.look = his();
+  const gone = withPals({ ...plan(), time: 6000 }); gone.partners = [pals[1]]; S.plan = gone; b.setupDraftKeep(); out.his.gone = his().partner;
+  // a mode an app had raised its share to goes with the app's level, one the user set himself stays
+  open(local(plan())); b.dset('share|docs|mode', 'snapshot'); lift('app:stack:stack'); b.laterSet('app:stack:stack', true);
+  out.his.modes = ['share|appdata|mode', 'share|docs|mode'].map((k) => b.setupDecisions()[k]);
+}
+
+// ---- S4: a stack set up for offsite, all its containers with new names
+{
+  const p = plan();
+  [p.O, p.P].forEach((x) => { x['app|immich|kopia'] = 'yes'; x['app|immich|folder'] = ['appdata/immich']; x['app|immich|kopia_retention'] = '3 0 3 0 0 0'; });
+  p.O['share|appdata|kopia_known'].push('/immich/'); p.P['share|appdata|kopia_known'].push('/immich/');
+  p.containers.push(ct('immich-server-1', 'new', { project: 'immich', binds: [{ share: 'appdata', path: 'immich', rw: true }] })); p.P['docker|known'].push('immich-server-1');
+  open(p);
+  const seen = () => dialogRows().filter((t) => t.includes('immich'));
+  const state = () => ({ level: S.levels['app:stack:immich'], kopia: b.setupDecisions()['app|immich|kopia'] || null, unsaid: unsaid(), dropped: b.setupDropped ? b.setupDropped() : null });
+  b.setupApply();
+  out.renamed = { ...state(), said: seen().length };
+  S.levels['app:stack:immich'] = 1; b.setupDerive(); b.setupApply();
+  // what is handed over as taken out on purpose is what the dialog shows as going, line by line
+  out.lowerNew = { ...state(), rows: ['kopia', 'folder', 'kopia_retention'].map((k) => dialogRows().some((t) => t.startsWith(b.changeLabel(`app|immich|${k}`)))) };
+  open({ ...p, P: { ...p.P, 'general|preset_new': 'local' }, O: { ...p.O, 'general|preset_new': 'local' } });
+  out.renamedPreset = state().level;
+  // more changes than the dialog lists: the rest is counted, a line that goes is always among the listed
+  const many = plan();
+  for (let i = 0; i < 90; i++) { const n = `s${String(i).padStart(2, '0')}`; many.shares.push(sh(n)); many.O[`share|${n}|mode`] = 'snapshot'; many.P[`share|${n}|mode`] = 'snapshot'; }
+  open(many); for (let i = 0; i < 90; i++) b.dset(`share|s${String(i).padStart(2, '0')}|mode`, 'kopia');
+  S.levels['vm:vm1'] = 1; b.setupDerive(); b.setupApply();
+  out.many = { more: dialogRows().filter((t) => t.startsWith('setup.apply_more')), dropped: b.setupDropped ? b.setupDropped() : null, unsaid: unsaid(),
+    vm: dialogRows().filter((t) => t.startsWith(b.changeLabel('vm|vm1|kopia'))).length };
 }
 
 // ---- M9: a USB disk took everything so far, «main» is switched on
@@ -141,6 +230,18 @@ if (b.firstOut) {
   const p = plan(); p.O['share|docs|mode'] = 'snapshot'; p.P['share|docs|mode'] = 'snapshot'; open(p);
   b.dset('share|docs|mode', 'kopia');
   out.outOne = b.firstOut().rows.map((r) => [r.name, r.bytes]);
+  // a waiting folder of nobody, a new VM in a share that goes already, the backup place with what lies in it
+  const wait = plan(); wait.shares.find((s) => s.name === 'domains').waiting = [{ dir: 'vmnew', bytes: 10 }]; open(wait); ['share:Filme', 'share:Musik', 'app:stack:stack'].forEach((k) => b.laterSet(k, true));
+  b.waitSet(b.waitingFolders().find((w) => w.dir === 'loose'), 'kopia'); lift('vm:vmnew');
+  out.outMore = b.firstOut().rows.map((r) => [r.name.replace(/ \{.*"name":"([^"]+)".*/, ' $1'), r.bytes]);
+  const place = plan(); place.O['share|Place|mode'] = 'snapshot'; place.P['share|Place|mode'] = 'kopia'; open(place);
+  const said = () => all(b.firstOutBox(), (n) => n.tag === 'li').map((n) => n.text).filter((t) => t.startsWith('Place'));
+  out.outPlace = said(); b.dset('flash|mode', 'off'); out.outPlace.push(...said());
+  // … and at a partner: each new one with its size
+  const pal = plan(); pal.partners = [{ id: 'aaaaaaaa', name: 'Pal', address: '10.0.0.2' }]; pal.shares.forEach((s) => { s.partner_ok = true; }); [pal.O, pal.P].forEach((x) => { x['partner|aaaaaaaa|name'] = 'Pal'; });
+  pal.O['share|docs|partner'] = ['aaaaaaaa']; pal.P['share|docs|partner'] = ['aaaaaaaa']; open(pal);
+  b.dset('share|domains|partner', ['aaaaaaaa']); b.dset('share|Musik|partner', ['aaaaaaaa']); b.dset('share|Musik|mode', 'kopia');
+  out.partnerSize = b.partnerApplyLines().map(([, how]) => how);
 }
 
 // ---- M7: the rules that are new, for the agent to count; its answer in words
@@ -156,6 +257,12 @@ if (b.newIgnores) {
   const say = (x, y) => b.ignoreLines([x], [y]).map((l) => [l.text.split(' ')[0], l.warn, l.text.split(' ').filter((w) => /^setup\./.test(w)).length]);
   out.ignoreSay = [say(u, r(2013, 1300, 2010, 100)), say(u, r(2013, 1300, 20, 1250)), say(u, r(100, 100, 100, 100)), say(u, r(100, 100, 3, 3)), say(u, r(0, 0, 0, 0)), say({ ...u, all: true }, r(100, 100, 3, 3)),
     say(u, r(0, 0, 0, 0, { asleep: ['disk1'] })), say(u, r(100, 100, 3, 3, { part: true, unread: ['!x'] }))];
+  // one rule for everything on a server of many shares: what nobody looked at is counted, never passed over
+  const many = plan(); for (let i = 0; i < 70; i++) { many.shares.push(sh(`x${i}`)); many.O[`share|x${i}|mode`] = 'kopia'; many.P[`share|x${i}|mode`] = 'kopia'; }
+  open(many); b.dset('kopia|ignore', ['*.bak', '*.iso']);
+  const all74 = b.newIgnores(b.setupSaved(), b.setupApplyChanges(b.setupSaved()).view);
+  const answer = all74.slice(0, 60).map((x, i) => r(100, 100, 3, 3, i === 0 ? { asleep: ['disk1'] } : i === 1 ? { part: true } : i === 2 ? { unread: ['*.iso'] } : {}));
+  out.unseen = [all74.length, b.ignoreLines(all74, answer).map((l) => l.text.replace(/,"list".*/, ''))];
 }
 
 // ---- M15: a backup disk of the office's in «Add target…»

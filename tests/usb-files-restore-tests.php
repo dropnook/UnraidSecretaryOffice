@@ -1453,6 +1453,85 @@ function testUsbFilesRestoreAdopt(): void
 }
 
 /**
+ * 2.0.4 (review S2): a disk taken up again keeps the retention it had - its section left targets.ini with the target, the default would
+ * have counted, and the next run deletes before it copies. Not known here: nothing is deleted until the user says it
+ */
+function testUsbFilesRestoreKeep(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-ufkeep-' . getmypid();
+    $states = fn (array $more = []): string => (string) json_encode($more + ['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'keep' => '30 12 24', 'keep_vms' => 5, 'units' => []]);
+    // what lies in state/target-<id>, whose mark, the answer => [keep, keep_vms, asked, the found row's keep]
+    $cases = [
+        'its last run here' => [['states.json' => $states()], true, 'replace', ['30 12 24', '5', false, [30, 12, 24, 5]]],
+        'the numbers changed after that run: as they were when it was removed' => [['states.json' => $states(), 'removed.json' => $states(['keep' => '60 0 0', 'keep_vms' => 9])], true, 'replace', ['60 0 0', '9', false, [60, 0, 0, 9]]],
+        'another disk\'s list under the same id' => [['states.json' => $states(['fs_uuid' => 'bbbb-9999'])], true, 'replace', [null, null, true, null]],
+        'a list of another shape' => [['states.json' => $states(['keep' => '0 0 0'])], true, 'replace', [null, null, true, null]],
+        'taken over before and never said' => [['states.json' => $states(['keep' => '7 4 6', 'keep_vms' => 2]), 'keep-ask.json' => (string) json_encode(['v' => 1, 'id' => UF_ID, 'fs_uuid' => UF_UUID, 'time' => 1])], true, 'replace', [null, null, true, null]],
+        'nothing known' => [[], true, 'replace', [null, null, true, null]],
+        'another server\'s, replaced' => [[], false, 'replace', [null, null, true, null]],
+        'another server\'s, beside it (a new folder)' => [[], false, 'beside', [null, null, false, null]],
+    ];
+    foreach ($cases as $what => [$files, $mine, $how, $want]) {
+        exec('rm -rf ' . escapeshellarg($tmp));
+        $w = ufWorld($tmp, false);
+        $had = array_intersect_key($GLOBALS, array_flip(['backupFilesWriter', 'formatCtx', 'formatDir']));
+        $GLOBALS['backupFilesWriter'] = true;
+        try {
+            if ($mine) {
+                $m = (array) json_decode((string) file_get_contents("$tmp/disk/" . TARGET_MARKER), true);
+                file_put_contents("$tmp/disk/" . TARGET_MARKER, json_encode(['server_id' => (string) targetServerId($w['ctx'])] + $m));
+            }
+            @mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+            foreach ($files as $f => $text) {
+                file_put_contents("$tmp/state/target-" . UF_ID . "/$f", $text);
+            }
+            rstLook();
+            $found = rstRead()['found'][0]['keep'] ?? null;
+            $r = $w['try'](fn () => rsfAdopt(['disk' => UF_UUID, 'confirm' => true, 'how' => $how, 'name' => 'USB Keller']));
+            $t = backupReadTargets("$tmp/targets.ini")[UF_ID] ?? [];
+            same("usb files keep: $what - the retention it has now, whether it is asked first, what the dialog says before", $want,
+                [$t['keep'] ?? null, $t['keep_vms'] ?? null, backupTargetKeepAsked(UF_ID, UF_UUID, $w['ctx']), $found], json_encode([$r, $t]));
+            if ($want[2]) {
+                $row = backupTargetFiles(UF_ID, $t, null, $w['ctx']);
+                $GLOBALS['formatCtx'] = $w['ctx'] + ['targets_file' => "$tmp/targets.ini"];
+                $GLOBALS['formatDir'] = "$tmp/journal";
+                $said = $w['try'](fn () => backupTargetKeep(['id' => UF_ID, 'days' => 14, 'weeks' => 2, 'months' => 0, 'vms' => 3]));
+                $now = backupReadTargets("$tmp/targets.ini")[UF_ID] ?? [];
+                same("usb files keep: $what - his page asks; said there, it counts and the question is gone", [true, true, '14 2 0', '3', false],
+                    [$row['keep_ask'], is_array($said), $now['keep'] ?? null, $now['keep_vms'] ?? null, backupTargetFiles(UF_ID, $now, null, $w['ctx'])['keep_ask']], json_encode($said));
+            }
+        } finally {
+            foreach (['backupFilesWriter', 'formatCtx', 'formatDir'] as $k) {
+                unset($GLOBALS[$k]);
+            }
+            foreach ($had as $k => $v) {
+                $GLOBALS[$k] = $v;
+            }
+            $w['stop']();
+        }
+    }
+    // taken out of the targets: the retention is noted beside its states; a second question about nothing never
+    $ctx = ['state' => "$tmp/state"];
+    exec('rm -rf ' . escapeshellarg($tmp));
+    mkdir("$tmp/state/target-" . UF_ID, 0700, true);
+    $t = ['mode' => 'files', 'fs_uuid' => UF_UUID, 'folder' => 'Tower', 'keep' => '30 12 24', 'keep_vms' => '5'];
+    backupTargetKeepNote(UF_ID, $t, $ctx);
+    same('usb files keep: noted when the target is removed, the default as its numbers too; for this disk and folder alone', [['keep' => '30 12 24', 'keep_vms' => '5'], null, null, ['keep' => TARGET_KEEP, 'keep_vms' => (string) TARGET_KEEP_VMS]],
+        [backupTargetKeepWas(UF_ID, strtoupper(UF_UUID), 'Tower', $ctx), backupTargetKeepWas(UF_ID, 'bbbb-9999', 'Tower', $ctx), backupTargetKeepWas(UF_ID, UF_UUID, 'Other', $ctx),
+         (function () use ($t, $ctx) { backupTargetKeepNote(UF_ID, array_diff_key($t, ['keep' => 1, 'keep_vms' => 1]), $ctx); return backupTargetKeepWas(UF_ID, UF_UUID, 'Tower', $ctx); })()]);
+    exec('rm -rf ' . escapeshellarg($tmp));
+    check('usb files keep: … by the removing itself, before the section goes', (bool) preg_match('/backupTargetKeepNote\(\$id, \$t, \$ctx\);[^\n]*\n\s*if \(!backupTargetDrop\(/', (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php')));
+    // the words: no promise beyond what holds
+    foreach (['en' => 'all states stay', 'de' => 'alle Stände bleiben', 'it' => 'tutti gli stati restano', 'fr' => 'tous les états restent', 'es' => 'todos los estados se quedan'] as $l => $never) {
+        $j = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/restore/lang/$l.json"), true);
+        check("usb files keep: the dialog names the retention, or that nothing goes until it is said ($l)", !str_contains((string) $j['uf.adopt_back_text'], $never) && isset($j['uf.adopt_keep'], $j['uf.adopt_keep_ask'], $j['uf.adopted_ask'])
+            && !array_filter(['{days}', '{weeks}', '{months}', '{vms}'], fn ($x) => !str_contains($j['uf.adopt_keep'], $x)));
+    }
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/restore/desk.js');
+    check('usb files keep: … before the click', strpos($js, "T('uf.adopt_keep'") > 0 && strpos($js, "T('uf.adopt_keep'") < strpos($js, '`${ID}.files_adopt`'));
+}
+
+/**
  * Review M1: the flash stick died and the data folder stayed - this server's id is a new one, and its own disk's marker names
  * the old one. Read where it is listed, read-only as the old server's, nothing written; said as both causes; taken over only on
  * the user's word and only as a replacement: the marker gets the new id with the old one as heir_of, targets.ini stays as it

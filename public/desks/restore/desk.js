@@ -2645,6 +2645,8 @@ function filesAdoptDialog(f) {
     ways.appendChild(l);
   });
   if (!f.own && !back) body.appendChild(ways);
+  // 2.0.4: how long its states stay from now on, before the click - as it was here, else nothing goes until the user has said it
+  if (back) body.appendChild(el('p', '', Array.isArray(f.keep) ? T('uf.adopt_keep', { days: f.keep[0], weeks: f.keep[1], months: f.keep[2], vms: f.keep[3] }) : T('uf.adopt_keep_ask')));
   const lab = el('label', 'rs-ok');
   const ok = el('input');
   ok.type = 'checkbox';
@@ -2660,7 +2662,7 @@ function filesAdoptDialog(f) {
         if (!ok.checked) { ok.focus(); return false; }
         const j = await Office.api.post(`${ID}.files_adopt`, { disk: f.fs_uuid, confirm: true, how, ...(back && f.target_name ? { name: f.target_name } : {}) });
         if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
-        Office.toast(T(f.own ? 'tg.adopted_own' : 'tg.adopted', { name: j.name }));
+        Office.toast(T(j.keep_ask ? 'uf.adopted_ask' : f.own ? 'tg.adopted_own' : 'tg.adopted', { name: j.name }));
         await load(true);
         return true;
       } },

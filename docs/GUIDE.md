@@ -83,7 +83,8 @@ The steps, as Mr. Backupsy's page shows them:
 - A new folder in a data share goes with its share. A new folder in appdata or domains follows its app or VM.
 - A new share is not backed up at all, not even locally, until you decide. It waits in the setup, marked «new».
 - A new app or VM, or a folder of none, is only in the local snapshots of the share it lies in, and waits there too.
-- *Apply* shows each new thing with *Don't take it*: then it stays open, and you can take in one new share alone.
+- *Apply* shows each new thing with *Don't take it*: then it stays open, and you can take in one new share alone. What you
+  left open warns no more; after 30 days Mr. Backupsy reminds you once.
 - A new container keeps running during the run; a new VM is not held.
 
 **An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
@@ -143,7 +144,8 @@ no file is on it. Delete its partitions on a PC, or on the server:
 6. In the office click *Look again*. It may still say that the disk isn't blank; its own formatting comes next anyway.
 
 **A disk that was a target before** needs none of this. *Add target…* recognises it and offers to *take it up again* with
-everything on it; erasing it is the second choice.
+everything on it; erasing it is the second choice. Its retention comes back with it. Where the server doesn't know it, no
+backup deletes an old state on the disk until you set one, in the setup at this target.
 
 **A disk with plain files that fills up** keeps taking what still fits: small changes go on, a share that doesn't fit is named.
 2 GB always stay free on it.

@@ -1696,7 +1696,18 @@ function rsfAdopt(array $r): array
         $ini = $file ?? backupTargetsFile();
         clearstatcache(true, $ini);
         $before = is_file($ini) && !is_link($ini) ? @file_get_contents($ini) : null;      // targets.ini as it was: the way back
-        if (!$own && !backupTargetSet($id, ['kind' => 'usb', 'mode' => 'files', 'name' => $name, 'fs_uuid' => $uuid, 'folder' => $folder, 'created' => date('Y-m-d\TH:i')], $file)) {
+        // 2.0.4: its folder goes on - with the retention it had here, else no run deletes a state until the user says one (the next run
+        // deletes before it copies: 30 days would have become the default's 7)
+        $keep = !$own && $how === 'replace' ? backupTargetKeepWas($id, $uuid, $folder, $ctx) : null;
+        if (!$own) {
+            try {
+                backupTargetKeepAsked($id, $uuid, $ctx, $how === 'replace' && $keep === null);
+            } catch (RuntimeException $e) {
+                logLine("Mr. Restori: target $id - " . $e->getMessage() . ' - nothing taken over');
+                throw new Problem('target_adopt_write', ['path' => "state/target-$id"]);
+            }
+        }
+        if (!$own && !backupTargetSet($id, ['kind' => 'usb', 'mode' => 'files', 'name' => $name, 'fs_uuid' => $uuid, 'folder' => $folder, 'created' => date('Y-m-d\TH:i')] + ($keep ?? []), $file)) {
             throw new Problem('target_adopt_write', ['path' => 'targets.ini']);
         }
         try {
@@ -1741,7 +1752,8 @@ function rsfAdopt(array $r): array
     rstChange(function (array &$s) use ($uuid): void {
         $s['found'] = array_values(array_filter($s['found'], fn ($f) => $f['fs_uuid'] !== $uuid));
     });
-    return ['ok' => true, 'target' => $id, 'name' => $name, 'from' => (string) $marker['server_name'], 'how' => $how, 'folder' => $folder];
+    return ['ok' => true, 'target' => $id, 'name' => $name, 'from' => (string) $marker['server_name'], 'how' => $how, 'folder' => $folder,
+            'keep_ask' => backupTargetKeepAsked($id, $uuid, $ctx)];
 }
 
 // ===================================================================== an app, a stack or a VM in one go (USB piece F5)

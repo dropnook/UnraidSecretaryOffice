@@ -38,6 +38,7 @@ const SECOND_TIME = [
     'agent/desks/restore-partner.php:later'            => ['holds' => 'making a stack a second time', 'ends' => 'with its restore\'s journal', 'why' => 'the user\'s click, once per restore'],
     // Mr. Backupsy
     'agent/desks/backup.php:declined.json'             => ['holds' => 'a proposal the user left out', 'ends' => 'another value proposed; «Propose again»; the share, app or VM is gone', 'test' => 'testSecondTimeDeclined'],
+    'agent/desks/backup.php:told'                      => ['holds' => 'the one word about what is left open for 30 days', 'ends' => 'with its note: decided, gone, or left open anew', 'test' => 'testSetupLeftOpenQuiet'],
     'agent/desks/backup.php:declined-reset.json'       => ['holds' => '', 'ends' => 'the next reset replaces it', 'why' => 'the declined ones put aside at a reset, read by nothing'],
     'agent/desks/backup.php:declined'                  => ['holds' => '', 'ends' => 'with the answer', 'why' => 'the list above, given to the page'],
     'agent/desks/backup.php:seen'                      => ['holds' => '', 'ends' => 'in memory, a stamp', 'why' => 'waits until a file is calm'],

@@ -1195,6 +1195,60 @@ function testUsbWriteFull(): void
     $w->close('usb write: full');
 }
 
+/** 2.99.12 (review S2): a disk taken over whose retention nobody has said yet - no state of it is deleted, whatever the numbers; said, then as always */
+function testUsbWriteKeepAsked(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the retention not said yet - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('keepask', 400, ['keep' => '9 0 0']);
+    foreach ([1, 2, 3] as $i) {
+        $w->src("echo $i >a");
+        $w->night();
+    }
+    $s = $w->sums();
+    $ask = "{$w->t}/data/state/target-" . UsbWrite::ID . '/keep-ask.json';
+    $put = fn (string $uuid) => file_put_contents($ask, json_encode(['v' => 1, 'id' => UsbWrite::ID, 'fs_uuid' => $uuid, 'time' => 1]));
+    $w->target(['keep' => '1 0 0']);
+    $put('AAAA-0001');
+    $w->src('echo 4 >a');
+    $r = $w->night();
+    same('usb write: taken over, nobody has said how long its states stay - a new state, none deleted, said in the log', ['ok', 4, true], [$r['result'], count($w->unit('Shares/Fotos')['states']), str_contains($r['out'], 'its retention is not confirmed yet')], $w->log);
+    $w->same('usb write: ... the retention not said yet', $s);
+    file_put_contents($ask, 'half a fi');
+    $r = $w->night();
+    same('usb write: ... a question that can\'t be read is one', ['ok', 5], [$r['result'], count($w->unit('Shares/Fotos')['states'])], $w->log);
+    $put('bbbb-0009');                       // another disk's: not this one's
+    $r = $w->night();
+    same('usb write: ... said, or another disk\'s question: the retention deletes as always', ['ok', true, false], [$r['result'], count($w->unit('Shares/Fotos')['states']) <= 2, str_contains($r['out'], 'not confirmed yet')], $w->log);
+    $w->close('usb write: the retention not said yet');
+}
+
+/** 2.99.12: while a state is cloned the room is looked at as well - a tree of long names and links takes more than was reckoned */
+function testUsbWriteCloneRoom(): void
+{
+    if (($no = usbWriteNeeds()) !== '') {
+        check("usb write: the room while cloning - not run here ($no)", true);
+        return;
+    }
+    $w = new UsbWrite('cloneroom', 400, ['keep' => '9 0 0']);
+    $w->src('head -c 1000000 /dev/urandom >a; echo 1 >n');
+    $w->night();
+    $s = $w->sums();
+    $w->src('echo 2 >n');
+    // a clone that takes 20 MB a second more than anybody reckoned; about 310 MB are free on such a disk, 200 always stay
+    $grow = 'cp() { if [[ "$*" == *--reflink=always*" -T "* ]]; then command cp "$@" || return 1; local i; for i in {1..12}; do head -c 20000000 /dev/urandom >"${@: -1}/fill$i" || return 1; sleep 1; done; echo end >"$T/clone-end"; else command cp "$@"; fi; }';
+    $r = $w->night($grow, ['UB_FILES_ROOM' => 200000000, 'UB_TGT_MIN_FREE_PCT' => 1]);
+    same('usb write: a clone that takes more than was reckoned - ended while the room that always stays free is still there, not at its end; no new state, the unfinished one gone',
+        ['failed', 'yes', ['target_files_no_room'], false, 1, []], [$r['result'], $r['why'], $r['codes'], is_file("{$w->t}/clone-end"), count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
+    $w->same('usb write: ... the room while cloning', $s);
+    @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/noroom.json');
+    $r = $w->night();
+    same('usb write: ... the next night as always', ['ok', ''], [$r['result'], $w->diff("Shares/Fotos/{$r['state']}", 'maple/Fotos')], $w->log);
+    $w->close('usb write: the room while cloning');
+}
+
 /** .uso-reserve: deleted by the user, something else of that name; counted in the room whether it is there or not; said in the disk's own text */
 function testUsbWriteReserve(): void
 {

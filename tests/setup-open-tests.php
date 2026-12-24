@@ -52,13 +52,15 @@ function testSetupIncomplete(): void
         $GLOBALS['backupReady'] = fn (): string => '/engine';
         $GLOBALS['backupLaunchTest'] = function (array $a) use (&$ran): void { $ran[] = $a; };
         $file = "$data/state/setup-decisions.json";
-        $ask = function (array $decisions, mixed $dropped = null) use (&$ran, $file): string {
+        $was = null;
+        $ask = function (array $decisions, mixed $dropped = []) use (&$ran, $file, &$was): string {
             $ran = [];
             @unlink($file);
             try {
                 backupSetupApply($decisions, 2000, null, $dropped);
                 return 'ok ' . count($ran);
             } catch (Problem $e) {
+                $was = $e;
                 return $e->key . ' ' . ($e->params['names'] ?? '') . ' ' . count($ran) . (is_file($file) ? ' written' : '');
             }
         };
@@ -70,6 +72,12 @@ function testSetupIncomplete(): void
         same('setup incomplete: the app set lower on the page, its lines named as taken out - goes', 'ok 1', $ask($less, ['app|c1|kopia', 'app|c1|folder', 'dump|mariadb|type']));
         same('setup incomplete: … one of them not named - refused for that one', 'setup_incomplete mariadb 0', $ask($less, ['app|c1|kopia', 'app|c1|folder']));
         same('setup incomplete: `dropped` of another shape says nothing', 'setup_incomplete c1, mariadb 0', $ask($less, 'app|c1|kopia'));
+        // W2: a page opened before the update knows no `dropped` - and no words for a new error: it shows «Error «<key>» <detail>»
+        same('setup incomplete: a page from before the update - refused too, nothing written', 'setup_page_old c1, mariadb 0', $ask($less, null));
+        $words = array_map(fn ($l) => (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true)['errors.setup_page_old'] ?? ''), ['en', 'de', 'it', 'fr', 'es']);
+        check('setup incomplete: … it says so in a whole sentence of its own, in the office\'s language', count(array_unique(array_filter($words))) === 5 && in_array($was->params['detail'] ?? null, $words, true) && !str_contains((string) $was->params['detail'], '{'), (string) ($was->params['detail'] ?? ''));
+        check('setup incomplete: … the German one is the sentence meant', ($words[1] ?? '') === 'Diese Seite ist noch von vor dem Update. Lade sie neu und übernimm dann nochmals; es wurde nichts geändert.');
+        same('setup incomplete: … such a page that leaves nothing out goes on as before', 'ok 1', $ask($p, null));
         same('setup incomplete: a share left out keeps its line in settings.ini (setup.sh lays the rest over it) - no reason to refuse', 'ok 1', $ask(array_diff_key($p, ['share|docs|mode' => 1])));
         unlink("$data/settings.ini");
         same('setup incomplete: the first setup has nothing to lose', 'ok 1', $ask(['share|Filme|mode' => 'snapshot']));
@@ -93,7 +101,15 @@ function testSetupIncomplete(): void
     same('setup incomplete (page): two apps and a VM set lower - what goes is named line by line, nothing is missing unsaid',
         ['dropped' => ['app|c1|folder', 'app|c1|kopia', 'app|c1|kopia_retention', 'app|c2|folder', 'app|c2|kopia', 'dump|c2|type', 'vm|vm1|folder', 'vm|vm1|kopia'], 'unsaid' => []], $r['lowered']);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
-    check('setup incomplete (page): refused, it looks again', str_contains($js, "j.error.key === 'setup_incomplete') { setupPlan(false, true); return true; }"));
+    check('setup incomplete (page): refused, it looks again', str_contains($js, "['setup_incomplete', 'setup_page_old'].includes(j.error.key)) { setupPlan(false, true); return true; }"));
+    // a stack set up for offsite whose containers all got new names counts as new: never lowered by itself, and what goes is shown
+    same('setup incomplete (page): a stack set up for offsite, every container with a new name - it stays offsite, nothing is missing, nothing named as taken out',
+        ['level' => 2, 'kopia' => 'yes', 'unsaid' => [], 'dropped' => [], 'said' => 1], $r['renamed'] ?? null);
+    same('setup incomplete (page): … nor does a default for new things lower it', 2, $r['renamedPreset'] ?? null);
+    same('setup incomplete (page): … set lower by the user: the dialog shows each line that goes, though the app counts as new - and only those are named as taken out',
+        ['level' => 1, 'kopia' => null, 'unsaid' => [], 'dropped' => ['app|immich|folder', 'app|immich|kopia', 'app|immich|kopia_retention'], 'rows' => [true, true, true]], $r['lowerNew'] ?? null);
+    same('setup incomplete (page): ninety changes - the rest is counted, and a line that goes is among the listed',
+        ['more' => ['setup.apply_more {"n":15}'], 'dropped' => ['vm|vm1|folder', 'vm|vm1|kopia'], 'unsaid' => [], 'vm' => 1], $r['many'] ?? null);
 }
 
 /** K2: what is new can be left open on its own row - nothing of it is sent, and it stays so until it is decided */
@@ -101,6 +117,7 @@ function testSetupDecideLater(): void
 {
     // the engine: --apply writes decisions, no proposals
     setupOpenEngineCheck();
+    setupOpenEngineFirst();
     $r = setupOpenPage();
     if ($r) {
         $new = ['setup.new_vm vmnew', 'setup.new_app stack', 'setup.new_share Filme', 'setup.new_share Musik', 'appdata/newapp', 'appdata/newdb', 'appdata/loose'];
@@ -123,9 +140,14 @@ function testSetupDecideLater(): void
             [['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'], 'postgres', ['share|Musik|decide_later', 'share|appdata|folders_later', 'vm|vmnew|decide_later'], 3],
             [$r['taken']['known'] ?? null, $r['taken']['dump'] ?? null, $r['taken']['kept'] ?? null, count(array_filter($r['taken']['rows'] ?? [], fn ($x) => $x[1]))]);
         same('later: the backup place\'s own share can\'t be left open', [null], $r['place'] ?? null);
-        same('later: declined before 2.0.4 - the list of known containers alone: its new app is taken in whole; a new share\'s mode: the share is left open, as the engine takes it now',
-            [['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'], ['setup.new_share Musik', true]], [$r['old']['known'] ?? null, $r['old']['musik'] ?? null]);
+        same('later: declined in 2.0.3, the whole list of known containers - the new app it was said of stays open after the update, nothing of it is sent or listed; a new share\'s mode the same',
+            [['kopia', 'c1', 'c2', 'c3'], [], false, [['setup.new_app stack', true], ['setup.new_share Musik', true]], []],
+            [$r['old']['known'] ?? null, $r['old']['run'] ?? null, $r['old']['dump'] ?? null, $r['old']['rows'] ?? null, $r['old']['docker'] ?? null]);
+        same('later: … taken in on its row - whole, and the old notes are gone', [['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'], ['share|Musik|mode']], [$r['oldTaken']['known'] ?? null, $r['oldTaken']['kept'] ?? null]);
+        same('later: … only «keeps running» declined there - known, and stopped for the snapshot like any other', [6, []], $r['oldStop'] ?? null);
         same('later: a default chosen for everything decides them too', 0, $r['preset'] ?? null);
+        setupOpenFirstTime($r);
+        setupOpenLists($r);
     }
 
     // the notes end with what they are about - the second time the same name is new, it is asked again
@@ -138,7 +160,182 @@ function testSetupDecideLater(): void
     same('later (agent): once settings.ini knows it the note goes - a share, a VM, an app whose containers are all known; a folder that waits no more; not one said after that look, not a sleeping share\'s',
         ['share|Musik|decide_later', 'app|a|decide_later', 'share|appdata|folders_later', 'share|asleep|folders_later', 'share|fresh|decide_later', 'general|keep_logs'], array_keys($left));
     same('later (agent): … of a share\'s folders only the ones still waiting stay', ['y'], $left['share|appdata|folders_later']['value'] ?? null);
+    // 2.0.3's whole list: what it was said of holds while that container is there - a second one of the name is asked about
+    $known = fn (array $now, array $o = ['old']) => backupLaterStill(['docker|known' => ['value' => ['old', 'n1', 'n2'], 'time' => 100]], ['time' => 200, 'docker_service' => true, 'O' => ['docker|known' => $o],
+        'containers' => array_map(fn ($n) => ['name' => $n], $now)])['docker|known']['value'] ?? null;
+    same('later (agent): the list of known containers 2.0.3 left out - a container gone, its name goes; none left, the note goes; Docker without an answer says nothing; one known now stays in it',
+        [['old', 'n1', 'n2'], ['old', 'n1'], null, ['old', 'n1', 'n2'], ['old', 'n1', 'n2']], [$known(['old', 'n1', 'n2']), $known(['old', 'n1']), $known(['old', 'x']), $known([]), $known(['old', 'n2'], ['old', 'n1'])]);
     check('later (agent): its keys go through «Leave out»\'s own checks', !array_filter(array_keys($all), fn ($k) => !preg_match(BACKUP_DECLINE_KEY, $k)));
+}
+
+/** S1: something new left open in a share that goes to Kopia for the first time stays here - the page writes it down, and says it */
+function setupOpenFirstTime(array $r): void
+{
+    $here = 'setup.later_here';
+    same('later: a VM raised to offsite takes its share there for the first time, the new VM in it left open - its folder stays out, said on its row and in the list of what goes',
+        ['domains' => ['kopia', ['/vmnew/']], 'appdata' => ['snapshot', []], 'out' => [['domains', 400, ['vmnew']]], 'how' => [['vm:vmnew', $here]]], $r['firstVm'] ?? null);
+    same('later: … the other way round, left open first', $r['firstVm'] ?? false, $r['firstVm2'] ?? null);
+    same('later: … an app the same: the new app\'s folders stay out like those of the apps only local', ['domains' => ['snapshot', []], 'appdata' => ['kopia', ['/c2/', '/c3/', '/newapp/', '/newdb/']],
+        'out' => [['appdata', 1000, ['stack', 'c2', 'c3']]], 'how' => [['app:stack:stack', $here]]], $r['firstApp'] ?? null);
+    same('later: … the new VM itself raised, then left open: its share goes nowhere, nothing is left behind', ['domains' => ['snapshot', []], 'appdata' => ['snapshot', []], 'out' => null, 'how' => [['vm:vmnew', '']]], $r['firstBack'] ?? null);
+    same('later: one new container of a known app left open - its folder is not the app\'s yet, the app\'s own level stays lit; nothing lit for a new app left open',
+        ['folder' => ['appdata/c1'], 'lit' => ['setup.level.2'], 'row' => [['app:stack:s1', true], ['app:stack:s1', true]], 'newLit' => []], $r['member'] ?? null);
+}
+
+/** S3: an exception, a folder and a partner the user chose stay, whatever is left open, taken in or proposed anew for the same lists */
+function setupOpenLists(array $r): void
+{
+    $h = $r['his'] ?? [];
+    $known = ['/c1/', '/c2/', '/c3/', '/loose/'];
+    $all = ['ignore' => ['/newapp/', '/newdb/', '/private/'], 'known' => $known, 'partner' => ['aaaaaaaa']];
+    same('later: his exception, the folder he sends, his partner, the rule he took out', $all, $h['before'] ?? null);
+    same('later: … an app of the same share left open - they stay', ['ignore' => ['/private/']] + $all, $h['left'] ?? null);
+    same('later: … taken in after all - they stay', $all, $h['taken'] ?? null);
+    same('later: … everything left open - the folder itself is open then, the rest stays', ['ignore' => ['/private/'], 'known' => array_slice($known, 0, 3), 'partner' => ['aaaaaaaa']], $h['none'] ?? null);
+    same('later: … a new look that proposes other lists - his part goes onto the new ones', ['ignore' => ['/kopia/', '/logs/', '/newapp/', '/newdb/', '/later/', '/private/'], 'known' => $known, 'partner' => ['bbbbbbbb', 'aaaaaaaa']], $h['look'] ?? null);
+    same('later: … a partner that is no more doesn\'t come back with it', [], $h['gone'] ?? null);
+    same('later: … a share an app had raised goes back with it, the one he set stays', ['snapshot', 'snapshot'], $h['modes'] ?? null);
+}
+
+/** S1, the engine: the first record of a share takes in no folder that belongs only to something new nobody decided about - whatever sent the decisions */
+function setupOpenEngineFirst(): void
+{
+    $tmp = hardeningTmp('setup-first');
+    $mnt = "$tmp/mnt";
+    $pool = "$mnt/maple";
+    foreach (["$tmp/bin", "$tmp/fake", "$tmp/data/unraid-backup", "$tmp/boot/config/shares", "$pool/domains/Alt", "$pool/domains/Neu", "$pool/appdata/a", "$pool/appdata/b", "$pool/appdata/both", "$pool/appdata/loose", "$pool/UnraidSecretaryOffice", "$mnt/user"] as $d) {
+        @mkdir($d, 0755, true);
+    }
+    $names = ['domains', 'appdata', 'UnraidSecretaryOffice'];
+    foreach ($names as $n) {
+        touch("$tmp/boot/config/shares/$n.cfg");
+        @symlink("$pool/$n", "$mnt/user/$n");
+    }
+    file_put_contents("$tmp/boot/config/docker.cfg", "DOCKER_APP_CONFIG_PATH=\"/mnt/user/appdata/\"\n");
+    file_put_contents("$tmp/boot/config/domain.cfg", "DOMAINDIR=\"/mnt/user/domains/\"\n");
+    foreach (['Alt', 'Neu'] as $n) {
+        file_put_contents("$pool/domains/$n/vdisk1.img", $n);
+    }
+    $stub = fn (string $n, string $s) => file_put_contents("$tmp/bin/$n", "#!/bin/bash\n$s\n") && chmod("$tmp/bin/$n", 0755);
+    $ct = fn (string $n, array $dirs) => ['Name' => "/$n", 'Id' => "id-$n", 'Config' => ['Image' => $n, 'Env' => [], 'Labels' => new stdClass()], 'State' => ['Running' => true], 'HostConfig' => ['NetworkMode' => 'bridge'],
+        'Mounts' => array_map(fn ($d) => ['Type' => 'bind', 'Source' => "$mnt/user/appdata/$d", 'Destination' => "/$d", 'RW' => true], $dirs)];
+    file_put_contents("$tmp/fake/inspect.json", json_encode([$ct('a', ['a', 'both']), $ct('b', ['b', 'both'])]));
+    $stub('docker', 'case "$1" in info) exit 0 ;; version) echo 29.0 ;; ps) printf "id1\nid2\n" ;; inspect) [[ "$2" == -f ]] && { echo true; exit 0; }; cat "$FAKE/inspect.json" ;; exec) exit 1 ;; esac; exit 0');
+    $stub('virsh', 'case "$1" in list) echo Alt; echo Neu ;; domstate) echo "shut off" ;; dominfo) echo "Autostart:      disable" ;; dumpxml) echo "<domain><devices><disk type=\'file\' device=\'disk\'><source file=\'' . $mnt . '/user/domains/$2/vdisk1.img\'/><target dev=\'hdc\'/></disk></devices></domain>" ;; esac; exit 0');
+    $stub('zfs', '[[ "$*" == *"-t filesystem"* ]] && cat "$FAKE/zfs.txt"; exit 0');
+    $stub('mountpoint', '[[ "${@: -1}" == */user ]]');
+    foreach (['mount' => 'mkdir -p "${@: -1}"', 'umount' => 'exit 0', 'notify' => 'exit 0'] as $n => $s) {
+        $stub($n, $s);
+    }
+    $z = fn ($n, $mp, $ref) => "$n\t$mp\ton\t" . crc32($n) . "\t$ref\t-\n";
+    file_put_contents("$tmp/fake/zfs.txt", $z('maple', $pool, 1) . implode('', array_map(fn ($n) => $z("maple/$n", "$pool/$n", 5000), $names)));
+    file_put_contents("$tmp/fake/mounts", "maple $pool zfs rw 0 0\n" . implode('', array_map(fn ($n) => "maple/$n $pool/$n zfs rw 0 0\n", $names)) . "shfs $mnt/user fuse.shfs rw 0 0\n");
+    file_put_contents("$tmp/fake/disks.ini", "[\"maple\"]\nname=\"maple\"\nspundown=\"0\"\n");
+    $data = "$tmp/data/unraid-backup";
+    // a USB disk of plain files is the target: no Kopia container needed for the folders to be recorded
+    file_put_contents("$data/targets.ini", "[target \"a0000001\"]\nkind = usb\nmode = files\nname = USB\nfs_uuid = aaaa-0001\nfolder = Tower\n");
+    file_put_contents("$data/settings.ini", "[general]\nserver = Test\nmount_root = $mnt/addons/UnraidSecretaryOffice/backup-snapshots\nview_root = $mnt/addons/UnraidSecretaryOffice/btrfs-snap\nsnap_prefix = uso-backup-\n"
+        . "dumps_share = UnraidSecretaryOffice\n[docker]\nstop = all\nknown = a\n[flash]\nmode = off\n[kopia]\nenabled = no\n[vm \"Alt\"]\nmode = snapshot\nprepare = pause\n"
+        . "[share \"domains\"]\nmode = snapshot\n[share \"appdata\"]\nmode = snapshot\n[share \"UnraidSecretaryOffice\"]\nmode = snapshot\n");
+    $env = "export PATH=$tmp/bin:\$PATH UB_DATA=$data UB_MNT=$mnt UB_BOOT=$tmp/boot UB_SHARES_CFG=$tmp/boot/config/shares UB_DISKS_INI=$tmp/fake/disks.ini UB_NOTIFY_BIN=$tmp/bin/notify UB_MOUNTS_FILE=$tmp/fake/mounts FAKE=$tmp/fake";
+    $setup = fn (string $args) => (string) shell_exec('bash -c ' . escapeshellarg("$env UB_SIZE_TIMEOUT=0 UB_EXPLAIN=0; bash " . escapeshellarg(OFFICE_DIR . '/backup/setup.sh') . " $args </dev/null") . ' 2>&1');
+    $out = $setup('--plan');
+    $p = json_decode((string) @file_get_contents("$data/state/setup-plan.json"), true)['P'] ?? [];
+    $dec = array_filter($p, fn ($k) => !str_starts_with((string) $k, 'vm|Neu|'), ARRAY_FILTER_USE_KEY);
+    $dec = ['share|domains|mode' => 'kopia', 'share|appdata|mode' => 'kopia', 'docker|known' => ['a'], 'docker|no_stop' => [], '_retire_sources' => 'no'] + $dec;
+    file_put_contents("$tmp/dec.json", json_encode($dec));
+    $out .= $setup("--apply=$tmp/dec.json");
+    $ini = (string) @file_get_contents("$data/settings.ini");
+    $of = fn (string $s) => preg_match('/\[share "' . $s . '"\]\n(.*?)(?=\n\[|\z)/s', $ini, $m) && preg_match_all('/^kopia_known = (.*)$/m', $m[1], $k) ? $k[1] : null;
+    same('later (engine): two shares go to a target for the first time - recorded without the folder of the new VM and of the new app nobody decided about; one a known app uses too, and one of nobody, go as they did',
+        [['/Alt/'], ['/a/', '/both/', '/loose/']], [$of('domains'), $of('appdata')], $out . $ini);
+    $said = array_values(array_filter(array_map(fn ($m) => ($m['code'] ?? '') === 'new_folder_local' ? ($m['params']['share'] ?? '') . '/' . ($m['params']['folder'] ?? '') : null,
+        json_decode((string) @file_get_contents("$data/state/setup-status.json"), true)['messages'] ?? [])));
+    sort($said);
+    same('later (engine): … said: they stay here until it is decided', ['appdata/b', 'domains/Neu'], $said, $out);
+    hardeningRm($tmp);
+}
+
+/** W1: what was left open on purpose is no news - no warning after every Apply and every week; after 30 days one word, a single time */
+function testSetupLeftOpenQuiet(): void
+{
+    $tmp = hardeningTmp('left-open');
+    foreach (["$tmp/data/unraid-backup/state", "$tmp/data/backup"] as $d) {
+        @mkdir($d, 0700, true);
+    }
+    $note = "$tmp/data/backup/declined.json";
+    $keep = fn (array $keys) => file_put_contents($note, json_encode(['v' => 1, 'keys' => (object) $keys]));
+    $d = fn (mixed $v) => ['value' => $v, 'time' => 1];
+    $lib = escapeshellarg(OFFICE_DIR . '/backup/lib/common.sh');
+    $run = function () use ($tmp, $lib): array {
+        $out = (string) shell_exec('bash -c ' . escapeshellarg("export UB_DATA=$tmp/data/unraid-backup; source $lib >/dev/null 2>&1; "
+            . 'cfg_names() { [[ "$1" == share ]] && echo docs; return 0; }; cfg_has() { return 1; }; cfg() { [[ "$1" == *mode ]] && echo snapshot; return 0; }; is_nextcloud_image() { [[ "$1" == nc ]]; }; ct_db_type() { [[ "$1" == db* ]] && echo postgres; return 0; };'
+            . ' inv_locnames() { echo maple; }; share_deleted_left() { return 1; }; share_mode() { echo snapshot; }; share_method() { echo snap; };'
+            . ' INV_SHARES=(docs Filme Musik); for s in docs Filme Musik; do INV_METHOD[$s]=snap; INV_ID[$s]="$s:1"; done; DOCKER_KNOWN=(old); DRIFT_IGNORE=();'
+            . ' CT_NAMES=(old db1 db2 nc1 vol1); CT_IMAGE=([old]=x [db1]=pg [db2]=pg [nc1]=nc [vol1]=x); CT_VOLUMES=([old]= [db1]= [db2]= [nc1]= [vol1]="v|/v");'
+            . ' drift_check_shares; drift_check_containers; for i in "${!DRIFT[@]}"; do c="${DRIFT_CODE[$i]%%$\'\x1f\'*}"; [[ "$c" == share_has_data ]] || echo "${DRIFT[$i]%%|*} $c $(tr "\037" "\n" <<<"${DRIFT_PARAMS[$i]}" | sed -n "s/^name=//p")"; done; echo "warn=$(drift_count warn) $(drift_fingerprint)"') . ' 2>&1');
+        return array_values(array_filter(explode("\n", trim($out))));
+    };
+    @unlink($note);
+    $first = $run();
+    $want = ['warn share_new Filme', 'warn share_new Musik', 'warn new_database db1', 'warn new_database db2', 'warn new_nextcloud nc1', 'info new_container vol1', 'warn ct_volumes vol1'];
+    same('left open: nobody said anything - two new shares, databases, a Nextcloud and a container with volumes warn as before', [$want, 'warn=6'], [array_slice($first, 0, -1), explode(' ', (string) end($first))[0]], implode("\n", $first));
+    $keep(['share|Filme|decide_later' => $d('yes'), 'app|pg|decide_later' => $d(['db1']), 'docker|known' => $d(['old', 'nc1', 'vol1']), 'general|keep_logs' => $d('3')]);
+    $quiet = $run();
+    same('left open: said to stay open (one share, an app with its containers, and by 2.0.3 the list of known ones) - still named, a note; the others warn on',
+        [['info share_new Filme', 'warn share_new Musik', 'info new_database db1', 'warn new_database db2', 'info new_nextcloud nc1', 'info new_container vol1', 'info ct_volumes vol1'], 'warn=2'],
+        [array_slice($quiet, 0, -1), explode(' ', (string) end($quiet))[0]], implode("\n", $quiet));
+    $keep(['share|Filme|decide_later' => $d('yes'), 'share|Musik|mode' => $d('kopia'), 'app|pg|decide_later' => $d(['db1', 'db2', 'nc1', 'vol1'])]);
+    $none = $run();
+    same('left open: everything new left open - nothing warns: no notification, not after an Apply, not every week', 'warn=0', explode(' ', (string) end($none))[0], implode("\n", $none));
+    file_put_contents($note, '{"keys": [1, "x"], "v": 1}');
+    same('left open: a file of another shape says nothing', array_slice($first, 0, -1), array_slice($run(), 0, -1));
+
+    // the page: the thing stays in the drift list under its own code - and the reminder, once
+    $dir = $GLOBALS['backupDeclineDir'] ?? null;
+    $staff = $GLOBALS['agentStaffFile'] ?? null;
+    $GLOBALS['backupDeclineDir'] = "$tmp/data/backup";
+    $GLOBALS['agentStaffFile'] = "$tmp/staff.json";
+    file_put_contents("$tmp/staff.json", json_encode(['hired' => ['backup' => ['since' => 1]]]));
+    file_put_contents("$tmp/settings.ini", "[docker]\nknown = old\n[share \"docs\"]\nmode = kopia\n[share \"done\"]\nmode = snapshot\n");
+    try {
+        $now = 1000 * 86400;
+        $ago = fn (int $days, mixed $v = 'yes') => ['value' => $v, 'time' => $now - $days * 86400];
+        $sent = [];
+        $ok = true;
+        $tick = function (int $at) use ($tmp, &$sent, &$ok): array {
+            return backupLaterTick($at, ['settings' => "$tmp/settings.ini", 'send' => function (string $s, string $t, string $level) use (&$sent, &$ok): bool { $sent[] = [$t, $level]; return $ok; }]);
+        };
+        $keep(['share|Filme|decide_later' => $ago(31), 'share|Musik|decide_later' => $ago(29), 'share|done|decide_later' => $ago(40), 'app|pg|decide_later' => $ago(35, ['db1', 'db2']),
+            'share|appdata|folders_later' => $ago(33, ['x']), 'general|keep_logs' => $ago(99, '3')]);
+        $ok = false;
+        same('left open: 30 days on, but Unraid takes no notification - not noted as said', [[], false], [$tick($now), isset(backupDeclined()['share|Filme|decide_later']['told'])]);
+        $ok = true;
+        $sent = [];
+        $a = $tick($now);
+        sort($a);
+        same('left open: … said once, all of them in one word: not what is open for 29 days, not what is decided meanwhile, no other declined proposal', [['Filme', 'appdata/x', 'pg'], 1, 'normal'], [$a, count($sent), $sent[0][1] ?? null]);
+        check('left open: … a friendly sentence with the names, in the office\'s language', str_contains($sent[0][0] ?? '', 'Filme') && str_contains($sent[0][0] ?? '', '30') && !str_contains($sent[0][0] ?? '', '{'), $sent[0][0] ?? '');
+        same('left open: … never again for these, not a month later; the one from 29 days then once', [[], ['Musik'], []], [$tick($now + 3600), $tick($now + 32 * 86400), $tick($now + 99 * 86400)]);
+        // the second time: the share is gone, a new one of that name left open - its own 30 days, its own word
+        backupDeclineUndo('share|Filme|decide_later');
+        $all = backupDeclined();
+        $all['share|Filme|decide_later'] = ['value' => 'yes', 'time' => $now + 100 * 86400];
+        backupDeclineWrite($all);
+        same('left open: a second time - left open anew, reminded anew after its own 30 days, once', [[], ['Filme'], []], [$tick($now + 129 * 86400), $tick($now + 131 * 86400), $tick($now + 200 * 86400)]);
+        // left open again by a click on an old one: the note begins anew
+        backupDecline('share|Musik|decide_later', 'yes');
+        check('left open: … said anew by the user - its note begins anew, without the old «told»', !isset(backupDeclined()['share|Musik|decide_later']['told']));
+    } finally {
+        foreach (['backupDeclineDir' => $dir, 'agentStaffFile' => $staff] as $k => $v) {
+            if ($v === null) {
+                unset($GLOBALS[$k]);
+            } else {
+                $GLOBALS[$k] = $v;
+            }
+        }
+        hardeningRm($tmp);
+    }
 }
 
 /** … and the engine leaves it new: a share and a VM no decision names get no section, the next plan calls them new again */
@@ -216,12 +413,16 @@ function testSetupFirstOut(): void
     }
     same('first out: Kopia\'s own repository off - nothing leaves the house', [true, null], [array_key_exists('outOff', $r), $r['outOff'] ?? null]);
     same('first out: a USB disk took everything so far, now the switch: every share going there with its size (a VM\'s disks as Kopia reads them, in their share), the biggest first, and their sum',
-        [[['appdata', 1000, []], ['Place', 1000, []], ['domains', 410, ['vm1']], ['docs', 300, []]], 2710, 0, true],
+        [[['appdata', 1000, []], ['Place', 1000, []], ['domains', 400, ['vm1']], ['docs', 300, []]], 2700, 0, true],
         [$r['outOn']['rows'] ?? null, $r['outOn']['bytes'] ?? null, $r['outOn']['unknown'] ?? null, $r['outOn']['sum'] ?? null]);
     same('first out: … the first thing the dialog before Apply says, each in the list, the sum, how long, the cost, and that there is no choice per target',
         ['callout warn bk-firstout', 'setup.out.title {"n":4}', 4, ['setup.out.title', 'setup.out.sum', 'setup.preset.kopia_time', 'setup.preset.kopia_cost', 'setup.out.keep_all']],
         [$r['outOn']['first'] ?? null, $r['outOn']['title'] ?? null, $r['outOn']['listed'] ?? null, $r['outOn']['said'] ?? null]);
     same('first out: what goes there already is no news; one more share is', [true, null, [['docs', 300]]], [array_key_exists('outSame', $r), $r['outSame'] ?? null, $r['outOne'] ?? null]);
+    same('first out: a waiting folder of nobody sent there, and a new VM in a share that goes there already', [['setup.new_vm vmnew', 20], ['appdata/loose', 7]], $r['outMore'] ?? null);
+    same('first out: the backup place - what lies in it is said, the flash archive only while there is one', ['Place (setup.out.place_flash)', 'Place (setup.out.place)'], $r['outPlace'] ?? null);
+    same('first out: to a partner - each new one with its size, or that it isn\'t measured',
+        ['partner.unit_place (partner.apply_new, 1000 B), docs, domains (partner.apply_new, 50 B), Musik (partner.apply_new, setup.out.unmeasured)'], $r['partnerSize'] ?? null);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('first out: said under the switch too, before anything is applied', str_contains($js, "    const first = firstOutBox();\n    if (first) out.push(first);\n    out.push(el('p', 'callout', T('setup.kopia_recheck')));"));
 }
@@ -238,6 +439,7 @@ function testBackupIgnoreLook(): void
         same('ignore look (page): nearly all files (2010 of 2013) or nearly all bytes - a warning; all; a few - a plain line; none there; a global rule only where it takes much; asleep; a part and a rule nobody can read said too',
             [[['setup.ignore.most', true, 1]], [['setup.ignore.most', true, 1]], [['setup.ignore.all', true, 1]], [['setup.ignore.some', false, 1]], [['setup.ignore.empty', false, 1]], [], [['setup.ignore.asleep', false, 1]], [['setup.ignore.some', false, 3]]],
             $r['ignoreSay'] ?? null);
+        same('ignore look (page): one rule for 74 shares - the 14 nobody asked about and the 3 not (wholly) read are counted, not passed over', [74, ['setup.ignore.unseen {"n":17']], $r['unseen'] ?? null);
         $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
         check('ignore look (page): Apply waits for the count', str_contains($js, 'if (counting && dlg && dlg.buttons) dlg.buttons[1].disabled = true;') && str_contains($js, 'dlg.buttons[1].disabled = false; dlg.fit();'));
     }

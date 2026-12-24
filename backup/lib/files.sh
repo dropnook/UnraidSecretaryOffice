@@ -335,7 +335,8 @@ files_clock() {
 }
 # files_job <what it is> <command ...> - a long command on the disk, waited for in steps of UB_ARRAY_LOOK seconds. Its output in
 # $FL_TMP/out, its errors in $FL_TMP/err. Its exit code; 125 when it was ended here - FL_WHY (and FL_GIVE): yanked, full, stuck, sync.
-# While FL_PHASE is "copy" it also looks at the room and makes the checkpoints
+# While FL_PHASE is "copy" it also looks at the room and makes the checkpoints; while it is "clone" at the room alone (2.99.12: a tree of
+# long names and links takes more than UB_FILES_CLONE for each file - cut off, the unfinished clone goes, the states stay)
 files_job() {
     local what="$1" w got rc=0 moved=-1 m m_at m_look=0 cp_at
     shift
@@ -364,9 +365,10 @@ files_job() {
             if [[ "$m" != "$moved" ]]; then moved="$m"; m_at="$m_look"; fi
             if (( m_look - m_at >= UB_FILES_STALL )); then FL_WHY="stuck"; break; fi
         fi
-        if [[ "$FL_PHASE" == "copy" ]]; then
+        if [[ "$FL_PHASE" == "copy" || "$FL_PHASE" == "clone" ]]; then
             if files_free; then (( FL_AVAIL >= UB_FILES_ROOM )) || { FL_WHY="full"; break; }
             elif [[ -n "$FL_GIVE" ]]; then FL_WHY="$FL_GIVE"; break; fi
+            [[ "$FL_PHASE" == "copy" ]] || continue
             files_cp_look || break
             if [[ -z "$FL_CP_PID" ]] && (( $(files_mono) - cp_at >= UB_FILES_CHECKPOINT )); then cp_at="$(files_mono)"; files_cp_start; fi
         fi
@@ -877,10 +879,17 @@ files_retention() {
     local k="${TGT[$FL_ID|keep]:-$UB_TGT_KEEP} days, weeks, months" v="${TGT[$FL_ID|keep_vms]:-$UB_TGT_KEEP_VMS} full copies"
     case "${1:-}" in VMs/*) printf '%s' "$v" ;; "") printf '%s; of a VM %s' "$k" "$v" ;; *) printf '%s' "$k" ;; esac
 }
+# files_keep_asked - 0: the disk was taken over with states on it, and nobody has said yet how long they stay (state/target-<id>/keep-ask.json
+# {v: 1, fs_uuid}, the office writes it and takes it off with «Retention»; 2.99.12). A file that can't be read counts as asked
+files_keep_asked() {
+    local f="$UB_STATE/target-$FL_ID/keep-ask.json"
+    [[ -f "$f" ]] && jq -e --arg u "${TGT[$FL_ID|fs_uuid]:-}" 'if type == "object" and (.fs_uuid | type) == "string" then (.fs_uuid | ascii_downcase) == ($u | ascii_downcase) else true end' "$f" >/dev/null 2>&1
+    case $? in 0) return 0 ;; 1) return 1 ;; *) [[ -f "$f" ]] ;; esac
+}
 # files_prune [<unit dir>] - what earlier runs left half deleted, then the retention; of every unit, also of those no longer
 # backed up. A room that is short never shortens it
 files_prune() {
-    local dir what n k=0
+    local dir what n k=0 asked=0
     while IFS=$'\t' read -r what dir n; do
         [[ -n "$what" ]] || continue
         [[ -z "${1:-}" || "$dir" == "$1" ]] || continue
@@ -888,11 +897,13 @@ files_prune() {
         case "$what" in
             stale) files_there && files_write _fl_stale "$FL_ROOT/$dir" "$n" ;;
             weg)   files_rm "$dir" "$n" ;;
-            drop)  files_drop "$dir" "$n" && { k=$((k+1)); log_file "  $dir: the state $n deleted (retention: $(files_retention "$dir"))"; } ;;
+            drop)  if files_keep_asked; then asked=$((asked+1)); continue; fi
+                   files_drop "$dir" "$n" && { k=$((k+1)); log_file "  $dir: the state $n deleted (retention: $(files_retention "$dir"))"; } ;;
         esac
     done <<<"$(jq -r '(.[] | .dir as $d | (.stale[] | ["stale", $d, .]), (.weg[] | ["weg", $d, .])), (.[] | .dir as $d | .states | reverse[] | select(.drop) | ["drop", $d, .state])
         | "\(.[0])\t\(.[1])\t\(.[2])"' "$FL_TMP/units.json")"
     (( k == 0 )) || log "  $k old state(s) deleted (retention: $(files_retention "${1:-}"))"
+    (( asked == 0 )) || log "  $asked old state(s) stay: this disk was taken over, and its retention is not confirmed yet - nothing is deleted on it until it is (Mr. Backupsy, the target's row)"
     [[ -z "$FL_GIVE" ]]
 }
 

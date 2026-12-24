@@ -66,7 +66,8 @@ function backupTargetVms(array $units): array
  * text checked): `oldest_unit`/`oldest_copy` - the unit whose newest state is the least recent (0: one that has none yet);
  * `held` - units the last run that reached them left without a new state for a reason the user can answer with «That's
  * intended…»: {unit, code: empty | gone | disk_missing, value, keys: the engine's keys for that answer (`empty:<folder>`,
- * `base:<disk or pool>`)}; `keep` - [days, weeks, months], `keep_vms` - full copies of each VM, `vms` - what those take (backupTargetVms());
+ * `base:<disk or pool>`)}; `keep` - [days, weeks, months], `keep_vms` - full copies of each VM, `keep_ask` - taken over and nobody
+ * confirmed them so far: no run deletes a state (2.0.4); `vms` - what those take (backupTargetVms());
  * `big` - large files of shares that changed in the last states in a row (from BACKUP_BIG_FROM on, the largest first, at most 20): {share, path, size, n}; `size`, `free`, `time` - the disk as the last step left it;
  * `units` - each unit on it (at most 500): {dir, current: still backed up, former: the app's or VM's name its states carry when
  * that isn't the one backed up into this folder now (a VM renamed; the engine's word), or null, former_on: an app or a VM of
@@ -83,7 +84,7 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
     $count = fn ($v): int => is_int($v) && $v > 0 ? $v : 0;
     $out = ['oldest_copy' => is_int($res['oldest_copy'] ?? null) && $res['oldest_copy'] >= 0 ? $res['oldest_copy'] : null,
             'oldest_unit' => backupTargetUnitOk($res['oldest_unit'] ?? null) ? $res['oldest_unit'] : null, 'whole' => ($res['whole'] ?? null) === true, 'held' => [],
-            'keep' => backupTargetKeepNow($t), 'keep_vms' => backupTargetKeepVms($t), 'vms' => null, 'big' => [], 'size' => null, 'free' => null, 'time' => null, 'units' => [], 'forget' => backupTargetForgetNow($id, $ctx)];
+            'keep' => backupTargetKeepNow($t), 'keep_vms' => backupTargetKeepVms($t), 'keep_ask' => backupTargetKeepAsked($id, (string) ($t['fs_uuid'] ?? ''), $ctx), 'vms' => null, 'big' => [], 'size' => null, 'free' => null, 'time' => null, 'units' => [], 'forget' => backupTargetForgetNow($id, $ctx)];
     $j = backupTargetStates($id, $t, $ctx);
     if ($j === null) {
         return $out;
@@ -203,6 +204,7 @@ function backupTargetKeep(array $r): array
     if (!backupTargetSet($id, ['keep' => $keep] + ($vms === null ? [] : ['keep_vms' => (string) $vms]), $ctx['targets_file'] ?? null)) {
         throw new Problem('target_save');
     }
+    backupTargetKeepAsked($id, (string) ($t['fs_uuid'] ?? ''), $ctx, false);         // said now: from the next backup on it counts
     logLine("Mr. Backup: target $id keeps $keep (days weeks months), before: " . implode(' ', backupTargetKeepNow($t))
         . ($vms === null ? '' : "; $vms full copies of each VM, before: " . backupTargetKeepVms($t)));
     return ['ok' => true, 'targets' => backupTargetsAnew($ctx)];

@@ -830,9 +830,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   or Unraid knew it, the pool unknown or asleep (never woken). Place facts warn, never block. Apply sends only what was chosen and lists exactly what
   changes; a plan older than settings.ini is refused; **decisions that lack something set up and still there are refused by
   name** (`setup_incomplete`, `backupSetupMissing()`: setup.sh writes [app], [dump], [nextcloud] and the VMs' own sources from
-  the decisions alone; the page names what it takes out on purpose, `dropped`). **What is new can be left open** («Don't take it»
-  on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`): nothing of it is sent, and the
-  engine leaves it new. **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
+  the decisions alone; `dropped` names what goes on purpose, only lines its dialog shows, `setupShown()`; without that field it is a
+  page from before 2.0.4: `setup_page_old`, the whole sentence in `detail` - it has no words for a new key). A stack set up for
+  offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
+  left open** («Don't take it» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
+  2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
+  share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`); its drift is a note, and after 30 days
+  one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
+  (`listKeep()`), never the list as a whole. **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
   starts Kopia.** **«Is everything protected?» goes by results, never settings alone**: a row
@@ -2235,7 +2240,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `rsTargetPlaces()` makes it his backup place where this server has none; the flash's archive in it counts (`flashMode()`)
   and can be downloaded (`apiFlashFile()`, only below `<office's share>/restore/<id>-place-<time>`).
   **«Take this disk over…»** (`files_adopt`, `rsfAdopt()`): only with the tick AND the question answered — `replace`:
-  the folder goes on and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
+  the folder goes on (2.0.4: with the retention this server had for it, `backupTargetKeepWas()`: removed.json, states.json; not
+  known = no run deletes a state there until it is said, `keep-ask.json`, `backupTargetKeepAsked()`) and the old server's id goes into the marker as `heir_of` (`targetMarkerWrite()`'s `$heirs`; only
   that makes its states this server's: `rsfServers()`, the engine's `FL_IDS`; the last 16), `beside`: a folder of its own (a
   folder of that name that holds something is somebody's: `<name>-<4 hex>`; that one too: `restore_files_beside_taken`), the
   old one never this server's and from then on reached by hand only. targets.ini first (its bytes kept for the way

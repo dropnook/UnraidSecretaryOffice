@@ -3,7 +3,9 @@
 # unraid-backup - setup.sh                        Version 2.99.12 - 2026-12-24
 #   2.99.12 --apply writes decisions, no proposals: a share or VM that is new and named by no decision stays new - no section is
 #        written, said once (hints share_open, vm_open). Up to 2.99.11 it was taken in as setup.sh would propose it, a share offsite
-#        too: one made after the plan, and one the user had left out in the office's dialog. The live test's error names the restart
+#        too: one made after the plan, and one the user had left out in the office's dialog. A share that goes offsite for the first
+#        time: the folders of such a new app or VM are not recorded with the others (share_open_dirs). A Nextcloud set up before
+#        whose occ doesn't answer (paused, just starting) keeps its settings. The live test's error names the restart
 #   2.99.11 Names and numbers are checked when they are read (lib/common.sh num_of, cfg_num)
 #   2.99.10 A dataset inside a VM's own one stays here when the VM goes to a partner: a hint (partner_child_left_vm)
 #   2.99.9 A repository Kopia knows but can't reach is said so (plan kopia.problem unreachable, message kopia_unreachable, --orphans
@@ -1414,8 +1416,31 @@ TXT
 # VM was set up before and is only local: then it stays local with it, nothing waits (KEPT_RULES). In a data share every
 # folder goes with the share: nothing is recorded, a record from up to 2.36 stays as it is (never a change of its
 # own). Never wakes a disk: a share whose part sleeps keeps its record, or gets its first one later.
+# share_open_dirs <share>  -> (2.99.12) the top-level folders of the share that belong only to a new app or VM no decision of this --apply
+# names, one per line: the first record takes in every folder that is there, and theirs went offsite with the share, unasked
+share_open_dirs() {
+    local s="$1" f c n t src r
+    local -a known=()
+    local -A open=() decided=()
+    [[ "$MODE" == "apply" ]] || return 0
+    mapfile -t known < <(old_list "docker|known")
+    while IFS='|' read -r f c; do
+        [[ -n "$f" ]] || continue
+        if [[ -z "${OLD[docker|known]+x}" || "$c" == "$KOPIA_CONTAINER" ]] || in_list "$c" "${known[@]}"; then decided[$f]=1; else open[$f]=1; fi
+    done < <(appdata_suggestions "$s")
+    for n in "${VM_NAMES[@]}"; do
+        while IFS='|' read -r t src _; do
+            [[ -n "$t" && -n "$src" ]] && r="$(path_share "$src")" || continue
+            [[ "${r%%|*}" == "$s" && "${r#*|}" == */* ]] || continue
+            f="${r#*|}"; f="${f%%/*}"
+            if old_has "vm|$n"; then decided[$f]=1; else open[$f]=1; fi
+        done <<<"${VM_DISKS[$n]:-}"
+    done
+    for f in "${!open[@]}"; do [[ -n "${decided[$f]:-}" ]] || printf '%s\n' "$f"; done | LC_ALL=C sort
+}
 share_known_all() {
     local s n x k l b
+    local -a left=()
     new_local_state_load
     for s in "${SH[@]}"; do
         k="share|$s|kopia_known"
@@ -1426,6 +1451,7 @@ share_known_all() {
         # a data share: what settings.ini has stays as it is (taken over above; read, never acted on)
         share_app "$s" || continue
         share_top_live "$s"
+        left=(); [[ -n "${P[$k]+x}" ]] || mapfile -t left < <(share_open_dirs "$s")
         if [[ -n "${P[$k]+x}" ]] && grep -Fxq '*' <<<"$(plist "$k")"; then
             :       # a collection: every folder goes, new ones too (by hand: list folders instead)
         elif [[ -n "${P[$k]+x}" ]]; then
@@ -1436,15 +1462,18 @@ share_known_all() {
             done)"
         elif [[ "$SK_ASLEEP" == "yes" ]]; then
             unset 'P[$k]'
+            share_open_rules "$s" "${left[@]}"
             hint_as share_asleep "Share '$s': a disk of it sleeps - which of its folders go to Kopia is recorded at a setup when it is awake (until then every folder goes there, new ones too)" share "$s"
         elif (( ${#SK_DIRS[@]} > UB_KNOWN_MAX )); then
             # very many folders at its top: a collection (films, photos) - a new folder there is the collection growing
             P[$k]="*"
+            share_open_rules "$s" "${left[@]}"
             hint_as share_collection "Share '$s': ${#SK_DIRS[@]} folders at its top - a collection: every folder goes to Kopia, new ones too (kopia_known = *; list folders instead to have new ones wait)" \
                 share "$s" n "${#SK_DIRS[@]}"
         else
-            # the first record: what is there and not left out goes to Kopia (as it did so far)
-            P[$k]="$(for n in "${SK_DIRS[@]}"; do share_rules_hide "$s" "$n" || printf '/%s/\n' "$n"; done)"
+            # the first record: what is there and not left out goes to Kopia (as it did so far) - but not what belongs to a new app
+            # or VM alone that nothing was decided about: it waits, said below (new_folder_local)
+            P[$k]="$(for n in "${SK_DIRS[@]}"; do share_rules_hide "$s" "$n" || in_list "$n" "${left[@]}" || printf '/%s/\n' "$n"; done)"
             local nk; nk="$(plist "$k" | wc -l)"; nk="${nk//[!0-9]/}"
             hint_as share_recorded "Share '$s': $nk folder(s) recorded that go to Kopia - folders that appear later and belong to no app or VM, or to a new one, stay local until you decide" \
                 share "$s" n "$nk"
@@ -1471,6 +1500,17 @@ share_known_all() {
         hint_as new_folder_local "Share '$s': the new folder '$n'${b:+ ($(human "$b"))} stays local until you decide - Kopia leaves it out" \
             share "$s" folder "$n" size "${b:+$(human "$b")}"
     done
+}
+
+# share_open_rules <share> <folder...>  -> the same where no record holds them back (every folder goes: a disk asleep, a collection): a rule each
+share_open_rules() {
+    local s="$1" n list=""
+    shift
+    for n in "$@"; do
+        [[ -n "$n" ]] && ! share_rules_hide "$s" "$n" || continue
+        plist_add "share|$s|kopia_ignore" "/$(new_rule_name "$n")/"; list+="${list:+, }$n"
+    done
+    [[ -z "$list" ]] || hint_as folders_open "Share '$s': $list - new, and nothing was decided about it: it stays local, a rule leaves it out of Kopia" share "$s" list "$list"
 }
 
 declare -A NC_GROUP=()     # Nextcloud container -> the other containers of the same instance
@@ -1931,12 +1971,15 @@ TXT
         for t in /var/www/html/occ /app/www/public/occ /config/www/nextcloud/occ /var/www/nextcloud/occ; do
             docker exec "$n" test -f "$t" 2>/dev/null && { occ="$t"; break; }
         done
+        # 2.99.12: set up before and no answer now (paused, just starting, being updated): as when it is stopped - it stays as stored
+        [[ -z "$occ" ]] && old_has "nextcloud|$n" && { kept+=( "$n" ); continue; }
         [[ -z "$occ" ]] && { hint_as nextcloud_no_occ "'$n' looks like Nextcloud but has no occ - skipped" name "$n"; continue; }
-        found=1
         u="$(docker exec "$n" stat -c %U "$occ" 2>/dev/null)"; [[ -z "$u" || "$u" == root || "$u" == UNKNOWN ]] && u="www-data"
         id="$(docker exec -u "$u" "$n" php "$occ" config:system:get instanceid 2>/dev/null | tr -d '\r')"
+        [[ -z "$id" ]] && old_has "nextcloud|$n" && { kept+=( "$n" ); continue; }
         # where it keeps the files (for the office's warning when that share is backed up less than the app)
         NC_DATA[$n]="$(docker exec -u "$u" "$n" php "$occ" config:system:get datadirectory 2>/dev/null | tr -d '\r' | head -1)"
+        found=1
         g="${id:-?$n}"
         [[ -z "${members[$g]:-}" ]] && groups+=( "$g" )
         members[$g]+="${members[$g]:+ }$n"
@@ -2008,9 +2051,11 @@ nc_kept() {
         for o in ${NC_GROUP[$n]}; do in_list "$o" "$@" && [[ -z "${seen[$o]:-}" && "$o" != "$n" ]] && m+=( "$o" ); done
         val="continue"
         for o in "${m[@]}"; do seen[$o]=1; [[ "${P[nextcloud|$o|preexisting_maintenance]}" == "continue" ]] || val="abort"; done
-        NC_ROWS+=( "${m[*]}"$'\x1f'""$'\x1f'"$val"$'\x1f'"false" )
+        NC_ROWS+=( "${m[*]}"$'\x1f'""$'\x1f'"$val"$'\x1f'"$( [[ "${CT_RUNNING[$n]:-}" == "true" ]] && echo true || echo false)" )
         names="$(printf '%s + ' "${m[@]}")"; names="${names% + }"
         if o="$(down_ct "$n")"; then down_say "$o"; continue; fi        # its stack brought down: said once for the stack
+        # running, only not answering (2.99.12): said as that
+        [[ "${CT_RUNNING[$n]:-}" != "true" ]] || { hint_as nextcloud_silent "$names: runs, but occ doesn't answer right now (paused, or just starting) - nothing checked, its settings stay as they are" name "$names"; continue; }
         hint_as stopped_kept "$names: not running right now - checked when it runs; its settings stay as they are" name "$names"
     done
     return 0

@@ -142,6 +142,7 @@ desk('backup', [
         backupFirstTick();            // never set up here: packages that come (fetched from offsite) are on his page at once
         backupPartsTick();            // engine 2.87: a part that was missing is back - the page says so without a run
         backupSilentTick();           // a run gone silent: the page's sentence, a hint, one warning
+        backupLaterTick();            // 2.0.4: something new left open for 30 days: reminded of once
         backupKopiaCacheTick();       // 2.0.2: Kopia's cache was measured: the partner's row says it
         backupUsbTick();              // 2.0.0: a USB disk plugged in or pulled (sysfs names, once a minute)
     },
@@ -986,14 +987,14 @@ function backupDeclineFile(): string
     return ($GLOBALS['backupDeclineDir'] ?? DATA_DIR . '/backup') . '/declined.json';
 }
 
-/** key => {value, time[, missing: the plan that first didn't find it any more (backupDeclineForget())]}: only entries in exactly that shape */
+/** key => {value, time[, missing: the plan that first didn't find it any more (backupDeclineForget())][, told: reminded of it (backupLaterTick())]}: only entries in exactly that shape */
 function backupDeclined(): array
 {
     $j = readJson(backupDeclineFile());
     $out = [];
     foreach (is_array($j['keys'] ?? null) ? $j['keys'] : [] as $k => $d) {
         if (is_string($k) && preg_match(BACKUP_DECLINE_KEY, $k) && is_array($d) && array_key_exists('value', $d) && backupDeclineValueOk($d['value']) && is_int($d['time'] ?? null)) {
-            $out[$k] = ['value' => $d['value'], 'time' => $d['time']] + (is_int($d['missing'] ?? null) ? ['missing' => $d['missing']] : []);
+            $out[$k] = ['value' => $d['value'], 'time' => $d['time']] + array_filter(['missing' => $d['missing'] ?? null, 'told' => $d['told'] ?? null], 'is_int');
         }
     }
     return $out;
@@ -1127,7 +1128,8 @@ function backupDeclineForget(?array $plan = null, array $h = []): array
  * 2.0.4: a new thing left open in the setup's dialog («Decide later»: share|<name>|decide_later, vm|…, app|… with its new
  * containers, share|<name>|folders_later with a share's new folders) is left open only while it is new: once settings.ini
  * knows it - decided here, in another tab, in a terminal - or the folder waits no more, the note ends. Nothing left open
- * after that plan was made; a share asleep right now says nothing about its folders.
+ * after that plan was made; a share asleep right now says nothing about its folders. The whole list of known containers that 2.0.3
+ * left out (docker|known) still holds for the new ones in it: a name goes with its container - a second one of that name is asked about.
  *
  * @param array<string, array{value:mixed, time:int}> $all
  * @return array<string, array{value:mixed, time:int}>
@@ -1136,8 +1138,19 @@ function backupLaterStill(array $all, array $plan): array
 {
     $o = is_array($plan['O'] ?? null) ? $plan['O'] : [];
     $rows = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name');
+    $there = ($plan['docker_service'] ?? null) === true ? array_filter(array_column(is_array($plan['containers'] ?? null) ? $plan['containers'] : [], 'name'), 'is_string') : [];
     foreach ($all as $key => $d) {
-        if (!preg_match('/^(share|app|vm)\|([^|]+)\|(decide_later|folders_later)$/D', $key, $m) || $d['time'] >= (int) ($plan['time'] ?? 0)) {
+        if ($d['time'] >= (int) ($plan['time'] ?? 0)) {
+            continue;
+        }
+        if ($key === 'docker|known' && $there && is_array($d['value']) && ($open = array_diff($d['value'], (array) ($o['docker|known'] ?? []))) && ($gone = array_diff($open, $there))) {
+            $all[$key]['value'] = array_values(array_diff($d['value'], $gone));
+            if (count($gone) === count($open)) {
+                unset($all[$key]);
+            }
+            continue;
+        }
+        if (!preg_match('/^(share|app|vm)\|([^|]+)\|(decide_later|folders_later)$/D', $key, $m)) {
             continue;
         }
         $value = is_array($d['value']) ? $d['value'] : [];
@@ -1157,6 +1170,61 @@ function backupLaterStill(array $all, array $plan): array
         }
     }
     return $all;
+}
+
+const BACKUP_LATER_EVERY = 3600;             // s between two looks for something left open so long
+const BACKUP_LATER_REMIND = 30 * 86400;     // s after which it is said once
+
+/**
+ * 2.0.4: what the user left open on purpose is no news - the engine keeps quiet about it (left_open_load()). After 30 days one kind
+ * word, a single time for each: noted with it (`told`), so it ends with it - decided meanwhile, gone, or left open anew (then the 30
+ * days begin anew). Only kept once it was sent. $now, $h (settings, send, look: also within the hour) for the tests; the names said
+ *
+ * @return list<string>
+ */
+function backupLaterTick(?int $now = null, ?array $h = null): array
+{
+    static $last = 0.0;
+    $mono = hrtime(true) / 1e9;
+    if ($h === null && $last > 0 && $mono - $last < BACKUP_LATER_EVERY) {
+        return [];
+    }
+    $last = $mono;
+    $now ??= time();
+    $all = backupDeclined();
+    $due = array_filter($all, fn (array $d, string $k): bool => preg_match('/^(share|app|vm)\|[^|]+\|(decide_later|folders_later)$/D', $k) && !isset($d['told']) && $now - $d['time'] >= BACKUP_LATER_REMIND, ARRAY_FILTER_USE_BOTH);
+    if (!$due || !in_array('backup', staffHired($GLOBALS['agentStaffFile'] ?? null), true)) {
+        return [];
+    }
+    // decided since the last look at the server (a terminal, another tab)? Then there is nothing to say
+    $o = [];
+    foreach (backupReadSettings($h['settings'] ?? BACKUP_DATA_DIR . '/settings.ini') as $section => $lines) {
+        foreach ($lines as $key => $values) {
+            $o["$section|$key"] = $values;
+        }
+    }
+    $due = array_intersect_key($due, backupLaterStill($due, ['O' => $o, 'time' => $now + 1]));
+    if (!$due) {
+        return [];
+    }
+    $names = [];
+    foreach ($due as $k => $d) {
+        [, $name, $what] = explode('|', $k);
+        $names = [...$names, ...($what === 'folders_later' && is_array($d['value']) ? array_map(fn (string $f): string => "$name/$f", $d['value']) : [$name])];
+    }
+    $lang = officeNotifyLang();
+    $list = implode(', ', array_slice($names, 0, 8)) . (count($names) > 8 ? ' … (+' . (count($names) - 8) . ')' : '');
+    $sent = ($h['send'] ?? 'officeNotify')(officeNotifyText('backup', 'notify.left_open.subject', [], $lang), officeNotifyText('backup', 'notify.left_open', ['list' => $list], $lang),
+        'normal', '', officeNotifyLink('#/backup/setup'), 'backup', 'left_open');
+    if (!$sent) {
+        return [];
+    }
+    foreach (array_keys($due) as $k) {
+        $all[$k]['told'] = $now;
+    }
+    backupDeclineWrite($all);
+    logLine('Backup: left open for 30 days, said once: ' . implode(', ', $names));
+    return $names;
 }
 
 /**
@@ -5192,7 +5260,13 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     // 2.0.4: setup.sh writes the apps, dumps, Nextclouds and the VMs' own Kopia sources from the decisions alone - what is set
     // up, still there and not among them would leave settings.ini without a word (2026-12-23: 31 sources gone at one decision)
     if ($left = backupSetupMissing(backupReadSettings("$data/settings.ini"), (array) ($plan['P'] ?? []), $clean, $dropped)) {
-        throw new Problem('setup_incomplete', ['names' => implode(', ', array_slice($left, 0, 12)) . (count($left) > 12 ? ' … (+' . (count($left) - 12) . ')' : '')]);
+        $names = implode(', ', array_slice($left, 0, 12)) . (count($left) > 12 ? ' … (+' . (count($left) - 12) . ')' : '');
+        if ($dropped === null) {
+            // sent by a page of 2.0.3 and before (it knows no `dropped`), open since before the update. It has no words for this
+            // key either and shows «Error «<key>» <detail>» - so the sentence itself goes along, in the office's language
+            throw new Problem('setup_page_old', ['names' => $names, 'detail' => officeNotifyText('backup', 'errors.setup_page_old', [], officeNotifyLang())]);
+        }
+        throw new Problem('setup_incomplete', ['names' => $names]);
     }
     $file = "$data/state/setup-decisions.json";
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
