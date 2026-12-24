@@ -245,10 +245,13 @@ function watchmanDisksBtrfs(array &$look, array $paths, array $disks, array $asl
             if ($away !== null) {
                 $old = (string) ($mem['members'][$key]['id'] ?? '');
                 $back = min((int) ($away['back'] ?? $now), $now);
+                // another serial, or a replace was seen and nobody can say that it is the old one after all (a replace given up)
+                $same = $old !== '' && $old === $named['id'];
+                $replaced = !$same && (($old !== '' && $named['id'] !== '') || !empty($away['swap']));
                 if (!$awake && !isset($away['back'])) {
                     $keep['keep'][] = "btrfs:$key";         // who is it? told once the pool is awake
                     $keep['away'][$key] = $away;
-                } elseif (empty($away['swap']) && ($old === '' || $named['id'] === '' || $old === $named['id']) && !($scrub !== null && $scrub >= $back)) {
+                } elseif (!$replaced && !($scrub !== null && $scrub >= $back)) {
                     $keep['away'][$key] = ['back' => $back] + $away;
                     $look['members']["btrfs:$key:back"] = ['left' => null] + $row($named, 'returned', 'BEHIND');
                 }                                           // else: replaced, or a clean scrub since — it is over
@@ -262,7 +265,7 @@ function watchmanDisksBtrfs(array &$look, array $paths, array $disks, array $asl
                 $grown = $grown || ($c === 'io' && $grew > 0);
                 // a scrub that repairs one that is behind counts every block it mends: that is the cure, not a new fault
                 if ($grew > 0 && !($sit === 'checksums' && in_array($devid, $fs['behind'], true))) {
-                    $look['members']["btrfs:$key:$sit"] = $row($named, $sit, 'ERRORS') + ['grew' => $grew, 'errors' => $m[$c]];
+                    $look['members']["btrfs:$key:$sit"] = ['busy' => false] + $row($named, $sit, 'ERRORS') + ['grew' => $grew, 'errors' => $m[$c]];
                 }
             }
         }
@@ -319,8 +322,10 @@ function watchmanDisksCompare(array &$book, array &$st, ?array $look, int $now, 
         }
         $p = ['name' => $x['n']] + array_filter(array_diff_key($x, ['n' => 1, 'busy' => 1]), fn ($v) => $v !== false && $v !== []);
         if (in_array($x['sit'], ['errors', 'checksums'], true)) {
-            // the kernel's log says the same (hw_io): once is enough; an event — answered, the next growth a day later is a new one
-            $added[] = watchmanHwNote($book, 'hw_member', "hw_member:$key", $p, !watchmanDisksLogged($book, $p), $now, 86400);
+            // the kernel's log says the same (hw_io): once is enough; an event — answered, the next growth a day later is a new one, over
+            // (a clean scrub), the next one is new at once
+            $last = array_values(array_filter($book, fn ($e) => ($e['key'] ?? '') === "hw_member:$key"));
+            $added[] = watchmanHwNote($book, 'hw_member', "hw_member:$key", $p, !watchmanDisksLogged($book, $p), $now, ($last ? end($last)['by'] : null) === 'healed' ? 0 : 86400);
             continue;
         }
         $added[] = watchmanDisksNote($book, $mem, 'hw_member', $key, $p, $x['pool'], $now);

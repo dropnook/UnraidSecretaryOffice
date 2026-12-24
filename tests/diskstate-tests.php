@@ -628,6 +628,9 @@ function testWatchmanDisksBtrfs(): void
     $w->btrfs('back', 'scrub-again', $now + 2100);
     same('watch btrfs: … the next one finds nothing: over, and the errors of before with it', [[], []], $w->round($b, $now + 2400));
 
+    $w->btrfs('back', 'scrub-again', $now + 2100, ['devinfo/2/error_stats' => "write_errs 3\nread_errs 0\nflush_errs 0\ncorruption_errs 0\ngeneration_errs 0"]);
+    same('watch btrfs: … new write errors half an hour later: told, not held back by what is over', [['hw_member'], ['hw_member_errors!'], null], [...$w->round($b, $now + 4200), $w->last()['p']['left']]);
+
     // back, but it is another disk: replaced — nothing to scrub
     $r = new WatchDisks("$tmp/r");
     file_put_contents("$tmp/r/show", $show);
@@ -647,6 +650,22 @@ function testWatchmanDisksBtrfs(): void
     $r2->round($b, $now + 300);
     $r2->btrfs('back');
     same('watch btrfs: … replaced between two looks: the serial is another one', [[], []], $r2->round(array_replace_recursive($b, ['tank2' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 600));
+    // a replace that was given up: the old disk is back, and as far behind as before
+    $r3 = new WatchDisks("$tmp/r3");
+    file_put_contents("$tmp/r3/show", $show);
+    foreach (['ok', 'missing', 'replacing'] as $i => $case) {
+        $r3->btrfs($case);
+        $r3->round($b, $now + 300 * $i);
+    }
+    $r3->btrfs('back');
+    same('watch btrfs: … the replace given up, the old disk back: behind', [['hw_member'], ['hw_member_returned!']], $r3->round($b, $now + 1200));
+    // errors that grow on the disk a replace reads from are told in the middle of it
+    $r4 = new WatchDisks("$tmp/r4");
+    file_put_contents("$tmp/r4/show", $show);
+    $r4->btrfs('replacing');
+    $r4->round($b, $now);
+    $r4->btrfs('replacing', null, 0, ['devinfo/1/error_stats' => "write_errs 0\nread_errs 9\nflush_errs 0\ncorruption_errs 0\ngeneration_errs 0"]);
+    same('watch btrfs: … read errors of the disk it reads from: told, and to wait', [['hw_member'], ['hw_member_errors!'], true], [...$r4->round($b, $now + 300), str_contains($r4->words(), 'Wait until that is done')]);
     // the user replaces or removes one that he never saw missing: no alarm in the middle of it
     foreach (['replacing', 'op-balance'] as $case) {
         $x = new WatchDisks("$tmp/$case");
