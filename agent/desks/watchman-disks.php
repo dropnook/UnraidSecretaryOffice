@@ -253,7 +253,7 @@ function watchmanDisksBtrfs(array &$look, array $paths, array $disks, array $asl
                     $keep['away'][$key] = $away;
                 } elseif (!$replaced && !($scrub !== null && $scrub >= $back)) {
                     $keep['away'][$key] = ['back' => $back] + $away;
-                    $look['members']["btrfs:$key:back"] = ['left' => null] + $row($named, 'returned', 'BEHIND');
+                    $look['members']["btrfs:$key:back"] = $row($named, 'returned', 'BEHIND');
                 }                                           // else: replaced, or a clean scrub since — it is over
             }
             foreach (['io' => 'errors', 'crc' => 'checksums'] as $c => $sit) {

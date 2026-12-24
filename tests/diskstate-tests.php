@@ -614,7 +614,9 @@ function testWatchmanDisksBtrfs(): void
     check('watch btrfs: … not to be unassigned while it is connected', str_contains($w->words(), "Don't unassign it on Main while it is still connected"), $w->words());
     // it comes back: nothing in the kernel says that it lacks what was written meanwhile
     $w->btrfs('back');
-    same('watch btrfs: … back: an entry of its own, the reserve not known', [['hw_member'], ['hw_member_errors!', 'hw_member_returned!'], null], [...$w->round($b, $now + 1200), $w->last()['p']['left']]);
+    same('watch btrfs: … back: an entry of its own; what was written alone meanwhile has no second copy', [['hw_member'], ['hw_member_errors!', 'hw_member_returned!'], 0], [...$w->round($b, $now + 1200), $w->last()['p']['left']]);
+    $w->btrfs('ok');
+    same('watch btrfs: … all of it «raid1»: the reserve isn\'t known', [[], null], [$w->round($b, $now + 1300)[0], $w->last()['p']['left']]);
     foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
         check("watch btrfs: … its words in $lang", str_contains($w->words($lang), 'tank2') && !preg_match('/\{\w+\}|disk\.stop|entry\./', $w->words($lang)), $w->words($lang));
     }
@@ -629,7 +631,7 @@ function testWatchmanDisksBtrfs(): void
     same('watch btrfs: … the next one finds nothing: over, and the errors of before with it', [[], []], $w->round($b, $now + 2400));
 
     $w->btrfs('back', 'scrub-again', $now + 2100, ['devinfo/2/error_stats' => "write_errs 3\nread_errs 0\nflush_errs 0\ncorruption_errs 0\ngeneration_errs 0"]);
-    same('watch btrfs: … new write errors half an hour later: told, not held back by what is over', [['hw_member'], ['hw_member_errors!'], null], [...$w->round($b, $now + 4200), $w->last()['p']['left']]);
+    same('watch btrfs: … new write errors half an hour later: told, not held back by what is over', [['hw_member'], ['hw_member_errors!'], 0], [...$w->round($b, $now + 4200), $w->last()['p']['left']]);
 
     // back, but it is another disk: replaced — nothing to scrub
     $r = new WatchDisks("$tmp/r");
@@ -639,9 +641,9 @@ function testWatchmanDisksBtrfs(): void
     $r->btrfs('missing');
     $r->round($b, $now + 300);
     $r->btrfs('replacing');
-    same('watch btrfs: the user replaces it: told to wait, nothing new', [[], ['hw_member_btrfs!'], true], [...$r->round($b, $now + 600), str_contains($r->words(), 'Wait until that is done')]);
+    same('watch btrfs: the user replaces it: told to wait, nothing new', [[], ['hw_member_btrfs!'], true], [...$r->round($n = array_replace_recursive($b, ['tank2' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 600), str_contains($r->words(), 'Wait until that is done')]);
     $r->btrfs('back');
-    same('watch btrfs: … done: over', [[], []], $r->round($b, $now + 900));
+    same('watch btrfs: … done: over', [[], []], $r->round($n, $now + 900));
     $r2 = new WatchDisks("$tmp/r2");
     file_put_contents("$tmp/r2/show", $show);
     $r2->btrfs('ok');
