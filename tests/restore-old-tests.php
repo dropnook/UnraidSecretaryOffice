@@ -112,6 +112,7 @@ function testRestoreOldList(): void
         $good = (string) file_get_contents($file);
         $j = json_decode($good, true);
         $j['lists'][] = ['id' => 'nonsense'];
+        $j['lists'][0]['used'] = null;                      // (his look has something to note)
         file_put_contents($file, jsonEncode($j));
         same('old server N4: one list of it not in its shape - said, the other one still there, the file not written over by a look', [$file, 1, true], [rsoUnreadable(), count($say() ?? []), str_contains((string) file_get_contents($file), 'nonsense')]);
         file_put_contents($file, '{"v":1,"li');
