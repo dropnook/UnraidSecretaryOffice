@@ -578,3 +578,71 @@ function testSecondTimeHippo(): void
         hardeningRm($tmp);
     }
 }
+
+/** His words: five languages, every code has its text, never «healthy», no name cut when a board is taken apart */
+function testHippoWords(): void
+{
+    $langs = ['en', 'de', 'it', 'fr', 'es'];
+    $l = array_combine($langs, array_map(fn ($c) => langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json"), $langs));
+    same('hippo words: the same name everywhere, without Mr. or Ms.', ['Dr. Hippocrash'], array_values(array_unique(array_merge(array_column($l, 'name'), array_column($l, 'name_object')))));
+    $healthy = ['en' => '/\bhealthy\b/iu', 'de' => '/gesund/iu', 'it' => '/\bsan[oi]\b/iu', 'fr' => '/\bsains?\b|bonne santé/iu', 'es' => '/\bsan[oa]s?\b/iu'];
+    $said = [];
+    foreach ($l as $c => $all) {
+        foreach ($all as $k => $v) {
+            if ($k !== 'help.verdicts_text' && preg_match($healthy[$c], implode(' ', (array) $v))) {        // where he says that he never says it
+                $said[] = "$c $k";
+            }
+        }
+    }
+    same('hippo words: he never calls a disk healthy', [], $said);
+    $de = $l['de'];
+    $miss = fn (string $pre, array $codes): array => array_values(array_filter($codes, fn ($x) => !isset($de["$pre.$x"])));
+    // as desk.js title(): what failed shares a title, so do those that can't be mounted
+    $title = ['bare' => 'failed', 'last' => 'failed', 'reserve' => 'failed', 'lost_place' => 'lost', 'unsure' => 'lost'];
+    same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'filling', ...array_keys(HIPPO_PARTS)])));
+    same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
+    $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
+        'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
+    $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
+    same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
+        array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);
+    same('hippo words: every phase, every kind of copy, every counter', [[], [], []], [$miss('phase', ['maintenance', 'stopped', 'starting', 'stopping', 'formatting', 'unread']),
+        $miss('saved', array_values(array_diff(HIPPO_SAVED_ORDER, ['unset']))), $miss('attr', [...array_map('strval', HIPPO_WEAR), (string) HIPPO_CRC, 'media'])]);
+    $wrong = [];
+    foreach ($l as $c => $all) {
+        foreach (HIPPO_PARTS as $k => $letters) {
+            if (count(preg_split('/(?<=[.!?])\s+/u', (string) ($all["board.$k"] ?? '')) ?: []) !== strlen($letters)) {
+                $wrong[] = "$c $k";
+            }
+        }
+    }
+    same('hippo words: his own sentences: as many as their letters', [], $wrong);
+    // the operating table: planned, and nothing else is claimed
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
+    preg_match_all("/\{ id: '(\w+)', original: '(\w+)', act: null \}/", $js, $o);
+    same('hippo words: the operating table: four operations, none of them there yet, each said when, what, and what happens to the original', [['rescue', 'files', 'repair', 'open'], [], []],
+        [$o[1], array_merge(...array_map(fn ($x) => $miss("op.$x", ['title', 'when', 'what']), $o[1])), $miss('op', array_map(fn ($x) => "original_$x", $o[2]))]);
+    check('hippo words: … every card says «comes later», and there is no button', str_contains($js, "chip: T('op.later')") && !preg_match('/op\\.\w*(?:start|do|go)\b/', $js));
+    check('hippo page: read only: it asks the agent for nothing but its state', !str_contains($js, 'Office.api.post('));
+    // taken apart under node
+    $boards = [];
+    foreach ([...array_keys(DISKSTATE_RANK), 'unknown'] as $sit) {
+        foreach (['xfs', 'zfs', 'btrfs'] as $fs) {
+            $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'id' => $fs === 'zfs' ? '' : 'S', 'old' => $fs === 'btrfs' ? 'S1' : '']);
+            $b === null || $boards[] = ['name' => "$sit $fs", 'parts' => diskstateBoardParts($b)];
+        }
+    }
+    foreach (HIPPO_PARTS as $k => $letters) {
+        $boards[] = ['name' => $k, 'parts' => [["@$k", $letters], ['hands', DISKSTATE_PARTS['hands']], ['always', DISKSTATE_PARTS['always']]]];
+    }
+    if (($node = testsNode()) === '') {
+        check('hippo page: node is missing here - skipped', true);
+        return;
+    }
+    $f = sys_get_temp_dir() . '/office-tests-hippoboards-' . getmypid() . '.json';
+    file_put_contents($f, json_encode($boards));
+    $raw = (string) shell_exec(escapeshellarg($node) . ' ' . escapeshellarg(__DIR__ . '/hippoboards.js') . ' ' . escapeshellarg(OFFICE_WEB) . ' ' . escapeshellarg($f) . ' 2>&1');
+    @unlink($f);
+    $r = json_decode((string) strrchr("\n" . trim($raw), "\n"), true);
+    check('hippo page: the boards taken apart under node', is_array($r) && $r['pass'] > 500 && !$r['fail'], is_array($r) ? json_encode(array_slice($r['fail'], 0, 3)) . " {$r['pass']}" : $raw);
+}

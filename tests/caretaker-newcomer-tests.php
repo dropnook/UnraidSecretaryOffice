@@ -105,6 +105,13 @@ function testCaretakerNewcomers(): void
         same('newcomers: an office that only ever ran the last release without him — told once at the update, from that version (the notice itself: the gate holds a second one of the same words in this test)',
             [['fanboy'], (string) $before, 3000, []],
             [caretakerNewcomersStart($fix, $next, 3000), caretakerNewcomersRead($fix)['fanboy']['from'] ?? null, caretakerNewcomersRead($fix)['fanboy']['told'] ?? null, caretakerNewcomersStart($fix, $next, 3100)]);
+        // Dr. Hippocrash (2.1.0): an office that ran 2.0.4 is told once of him, not of Fanboy again; an office still at 2.0.4: not
+        officeNotifyCfgKeep(officeNotifySettings([]), $h, null);
+        $two = $folder('two', ['2.0.3', '2.0.4'], ['backup' => 1, 'watchman' => 1]);
+        $sent0 = count($calls());
+        same('newcomers: 2.0.4 → 2.1.0: Dr. Hippocrash told once, hired by nobody', [[], ['hippocrash'], [], '2.0.4', 1, [['id' => 'hippocrash', 'since' => 5200]]],
+            [caretakerNewcomersStart($two, '2.0.4', 5100), caretakerNewcomersStart($two, '2.1.0', 5200), caretakerNewcomersStart($two, '2.1.1', 5300), caretakerNewcomersRead($two)['hippocrash']['from'] ?? null, count($calls()) - $sent0,
+             caretakerNewcomersOpen(['backup', 'watchman'], $two)]);
     } finally {
         putenv($homeWas === false ? 'OFFICE_NOTIFY_HOME' : "OFFICE_NOTIFY_HOME=$homeWas");
         fanboyTEnd();

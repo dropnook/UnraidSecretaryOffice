@@ -35,7 +35,7 @@ let state = null;
 let view = null;
 let page = '';                     // his two pages: '' the consulting hours, 'table' the operating table
 let again = 0;                     // asks once more while he looks into the folders
-const unfolded = new Set();        // the cards, rows and «Details» opened in this visit
+const unfolded = new Set();        // the cards and rows opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
 const find = (name) => patients().find((p) => p.name === name) || null;
@@ -214,10 +214,21 @@ function facts(rows) {
   return dl;
 }
 
+/** A fold keeps what the user chose through every redraw (the look every two minutes), for this visit */
+const folds = new Map();
+function keepFold(det, key, open) {
+  det.open = folds.has(key) ? folds.get(key) : open;
+  let shown = det.open;
+  det.addEventListener('toggle', () => {
+    if (det.open === shown) return;          // the page setting it (toggle comes later, for the open it was built with)
+    shown = det.open;
+    folds.set(key, det.open);
+  });
+  return det;
+}
+
 function fold(key, rows) {
-  const det = el('details', 'hc-details');
-  det.open = unfolded.has(key);
-  det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
+  const det = keepFold(el('details', 'hc-details'), key, false);
   det.append(el('summary', '', T('details')), facts(rows));
   return det;
 }
@@ -324,7 +335,7 @@ const byLoss = () => patients().slice().sort((a, b) => (Number(loss(b).score) ||
 const VERDICT = { bad: 'danger', look: 'warn', wait: 'accent', unseen: '', asleep: '', ok: 'ok' };
 function verdictChip(p) {
   const v = VERDICT[p.verdict] === undefined ? 'unseen' : p.verdict;
-  const c = el('span', `chip ${VERDICT[v]}`.trim(), T(`verdict.${v}`));
+  const c = el('span', `chip ${v === 'ok' && !ready() ? '' : VERDICT[v]}`.trim(), T(`verdict.${v}`));
   c.title = T(`verdict_text.${v}`);
   return c;
 }
@@ -400,7 +411,8 @@ function tallyText() {
   const who = [Number(n.disks) > 0 ? T('count.disks', { n: Number(n.disks) }) : '', Number(n.pools) > 0 ? T('count.pools', { n: Number(n.pools) }) : ''].filter(Boolean).join(', ');
   const what = [k('bad'), k('look'), k('wait'), k('unseen')].filter(Boolean);
   if (!what.length) what.push(T('tally.ok'));
-  return `${who}: ${[...what, k('sleep')].filter(Boolean).join(', ')}.`;
+  // not running normally: this is how it stood then, never how it stands
+  return `${who}: ${[...what, k('sleep')].filter(Boolean).join(', ')}.${!ready() && state && state.looked ? ` ${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : ''}`;
 }
 
 // ------------------------------------------------------------------ what would I lose
@@ -470,9 +482,9 @@ const sw = Office.sections({
   grid: 'stats',
   default: '',
   tiles: [
-    { id: 'patients', key: 'tile.patients', section: () => patientsSection(),
+    { id: 'patients', key: 'tile.patients', place: 'tile.patients', section: () => patientsSection(),
       tile: (a) => Office.stat({ label: T('tile.patients'), value: fmt.number(patients().length), sub: tallyText(), alert: Number(tally().bad) > 0, ...a }) },
-    { id: 'loss', key: 'tile.loss', section: () => lossSection(),
+    { id: 'loss', key: 'tile.loss', place: 'tile.loss', section: () => lossSection(),
       tile: (a) => {
         const all = patients().filter((p) => ['all', 'gone'].includes(loss(p).one) && !(Array.isArray(loss(p).shares) && !loss(p).shares.length && !(loss(p).with || []).length));
         const open = patients().filter((p) => loss(p).one === 'unknown');
@@ -506,10 +518,7 @@ function boards(list) {
   if (rest.length) {
     box.appendChild(el('p', 'hc-more', T('board.more', { n: rest.length })));
     rest.forEach(({ p, c }) => {
-      const key = `board:${p.name}:${c.sit}:${(c.p || {}).name || ''}`;
-      const det = el('details', 'hc-rest');
-      det.open = unfolded.has(key);
-      det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
+      const det = keepFold(el('details', 'hc-rest'), `board:${p.name}:${c.sit}:${(c.p || {}).name || ''}`, false);
       det.append(el('summary', '', title(c)), caseBox(p, c, true, true));
       box.appendChild(det);
     });
@@ -541,14 +550,12 @@ function tablePage() {
   }
   const free = el('div', 'hc-free');
   free.append(Office.avatar(ID, true), el('p', '', T('table.empty')), el('small', '', T('table.free')));
-  const section = (key, sub, ...kids) => {
-    const s = el('section', 'section');
-    s.append(Office.sectionHead(T(`${key}.title`), sub, { place: `${key}.title` }), ...kids);
-    return s;
-  };
+  const section = (head, ...kids) => { const s = el('section', 'section'); s.append(head, ...kids); return s; };
   const cards = el('div', 'cards');
   OPERATIONS.forEach((o) => cards.appendChild(operation(o)));
-  out.push(free, section('table', T('table.sub'), cards), section('never', '', list(NEVER.map((k) => T(`never.${k}`)))), section('today', '', el('p', 'hc-today', T('today.text'))));
+  out.push(free, section(Office.sectionHead(T('table.title'), T('table.sub'), { place: 'table.title' }), cards),
+    section(Office.sectionHead(T('never.title'), '', { place: 'never.title' }), list(NEVER.map((k) => T(`never.${k}`)))),
+    section(Office.sectionHead(T('today.title'), '', { place: 'today.title' }), el('p', 'hc-today', T('today.text'))));
   return out;
 }
 
@@ -575,7 +582,8 @@ function render() {
   const { head } = Office.deskHead(desk, { pages, bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
   if (urgent.length) head.classList.add('hc-urgent');
   if (!state) { view.replaceChildren(head); return; }
-  const help = Office.pageHelp(ID, ['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => [T(`help.${k}`), T(`help.${k}_text`)]));
+  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')],
+    [T('help.saved'), T('help.saved_text')], [T('help.unknown'), T('help.unknown_text')]]);
   view.replaceChildren(head, help, ...notes(), ...(patients().length ? [sw.el] : []));
   if (patients().length) sw.render();
 }
@@ -587,6 +595,7 @@ Office.desk({
     page = Office.pageFrom(PAGES(), sub);
     if (page === 'table') { render(); load(false); return; }
     unfolded.clear();
+    folds.clear();
     if (bar) bar.reset();
     // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
     const m = /^disk\/([\w.~-]{1,64})$/.exec(sub || '');
