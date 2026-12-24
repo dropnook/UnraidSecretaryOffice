@@ -4,7 +4,8 @@ declare(strict_types=1);
 /*
  * «What do I lose if … fails today?» — pure rules on what hippocrash-look.php read. For every disk, parity disk and pool:
  *
- *   one      what goes when this disk — for a pool: one of its disks — fails today: none | all (what lies on it) | gone (already) | unknown.
+ *   one      what goes when this disk — for a pool: one of its disks — fails today: none | all (what lies on it) | gone (already) | held (it failed: its
+ *            files are there only because parity computes them; `last`: one failure more and they are gone) | unknown.
  *            Reserve is what is left, never how it was built (waParity(), waPoolRedundancy()); not known is `unknown`, never a protection
  *   why      the reason, a code (lang loss.why.*) · n: how many more a pool bears · with: disks whose files go with it (parity carries them)
  *   rebuild  yes | no | unknown: can Unraid make it again from the rest — only with every other disk readable
@@ -82,7 +83,8 @@ function hippoLossData(array $p, array $par, array $building): array
     }
     if (in_array($p['name'], $par['emulated'], true)) {
         // it failed already: its files are computed from the others as long as parity carries every such disk
-        return $par['works'] >= count($par['emulated']) ? ['one' => 'none', 'why' => $what === 'rebuild' ? 'rebuilding' : 'emulated', 'rebuild' => 'yes'] : ['one' => 'unknown', 'why' => 'too_many', 'rebuild' => 'unknown'];
+        // … and with no reserve left (`last`) one failure more takes them
+        return $par['works'] >= count($par['emulated']) ? ['one' => 'held', 'why' => $what === 'rebuild' ? 'rebuilding' : 'emulated', 'rebuild' => 'yes', 'last' => $par['left'] === 0] : ['one' => 'unknown', 'why' => 'too_many', 'rebuild' => 'unknown'];
     }
     return match (true) {
         $par['left'] === null => ['one' => 'all', 'why' => 'no_parity', 'rebuild' => 'no'],
@@ -120,13 +122,14 @@ function hippoLossRow(array $r): array
     };
 }
 
-/** Worst case first: what is gone, what one failure takes (first where shares have no copy elsewhere), what isn't known, what costs nothing */
-function hippoScore(array $l): int
+/** Worst case first: what is gone, what one failure takes (first where shares have no copy elsewhere), what hangs on parity, what isn't known, what costs nothing */
+function hippoScore(array $l): float
 {
     $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'], HIPPO_SAVED, true))));
     return match ($l['one']) {
         'gone'    => 400 + $bare,
         'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare,
+        'held'    => (!empty($l['last']) ? 260 : 100) + $bare / 100,
         'unknown' => 200 + $bare,
         default   => $bare > 0 ? 10 : 0,
     };

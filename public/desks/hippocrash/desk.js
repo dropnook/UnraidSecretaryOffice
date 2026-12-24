@@ -13,14 +13,15 @@ const T = Office.scope(ID);
 const { el, fmt } = Office;
 
 const SHARES_SHOWN = 12;           // shares named before «… and n more»
+const CALM_SHOWN = 8;              // rows where a failure costs nothing, before «… and n more»
+const STAKES_SHOWN = 6;            // … on a board
 const COUNTS = ['offsite', 'partner', 'usb'];      // a copy that doesn't die with the disk
 const FS = { xfs: 'XFS', zfs: 'ZFS', btrfs: 'Btrfs', reiserfs: 'ReiserFS', ntfs: 'NTFS', exfat: 'exFAT' };
 
 let state = null;
 let view = null;
-let chosen = null;                 // the patient whose card is open ('' none; null: not chosen in this visit)
 let again = 0;                     // asks once more while he looks into the folders
-const unfolded = new Set();        // «Details» and the rows opened in this visit
+const unfolded = new Set();        // the cards, rows and «Details» opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
 const find = (name) => patients().find((p) => p.name === name) || null;
@@ -48,6 +49,14 @@ function when(t) {
   if (key === fmt.dayKey(now)) return T('saved.today', { time: fmt.time(t) });
   if (key === fmt.dayKey(now - 86400)) return T('saved.yesterday', { time: fmt.time(t) });
   return fmt.date(t);
+}
+
+/** A disk's size as it is sold and as Unraid shows it: in steps of 1000 (8 TB) — the office's own fmt.size counts in 1024 */
+function size(bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  const i = Math.max(0, Math.min(Math.floor(Math.log10(Math.max(1, Number(bytes) || 0)) / 3), units.length - 1));
+  const v = (Number(bytes) || 0) / 1000 ** i;
+  return `${fmt.number(v, v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
 function fsName(raw) {
@@ -156,17 +165,18 @@ function caseBox(p, c, top) {
   return box;
 }
 
-/** What is at stake: from the same loss as below, the shares without a copy elsewhere first */
+/** What is at stake: from the same loss as below — the shares without a copy elsewhere first, and when they were seen there */
 function stake(p) {
   const l = loss(p);
-  const items = [lossText(p)];
-  const shares = (Array.isArray(l.shares) ? l.shares : []).slice(0, 6).map((x) => {
-    const li = el('li');
+  const known = Array.isArray(l.shares);
+  const items = l.one === 'unknown' && known ? [] : [lossText(p)];
+  if (p.kind !== 'parity') items.push(known ? T(l.shares.length ? 'loss.at_least' : 'loss.none_on_it', { when: when(l.at) }) : noShares(p));
+  const shares = (known ? l.shares : []).slice(0, STAKES_SHOWN).map((x) => {
+    const li = el('li', 'hc-stake');
     li.append(el('b', '', `${x.name}: `), savedText(p, x));
     return li;
   });
-  const more = (l.shares || []).length - shares.length;
-  if (l.shares === null || l.shares === undefined) { if (p.kind !== 'parity') items.push(noShares(p)); }
+  const more = known ? l.shares.length - shares.length : 0;
   return list([...items, ...shares, ...(more > 0 ? [T('loss.more', { n: more })] : [])]);
 }
 
@@ -205,7 +215,7 @@ function lossText(p) {
   const l = loss(p);
   const key = `loss.why.${l.why || 'unseen'}`;
   const text = T(Office.has(`${ID}.${key}`) ? key : 'loss.why.unseen', { name: p.name, n: Number(l.n) || 0, with: (Array.isArray(l.with) ? l.with : []).join(', ') });
-  return l.kept ? `${text} ${T('loss.kept', { when: when(l.kept) })}` : text;
+  return [text, l.last ? T('loss.last') : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
 }
 
 function rebuildText(p) {
@@ -272,7 +282,7 @@ function colleagues() {
   const link = (id) => {
     const d = Office.desks.get(id);
     if (!d || !d.hired) return null;
-    const a = el('a', '', Office.nameObject(id));
+    const a = el('a', '', Office.t(`${id}.name`));
     a.href = `#/${id}`;
     return a;
   };
@@ -298,14 +308,15 @@ function verdictChip(p) {
 
 function subLine(p) {
   const layout = Office.has(`${ID}.layout.${p.layout}`) ? T(`layout.${p.layout}`) : p.layout || '';
-  return [p.kind === 'parity' ? T('card.parity') : '', p.size ? fmt.size(p.size) : '', p.fs && p.fs !== 'auto' ? fsName(p.fs) : '', layout, p.build ? buildShort(p.build) : ''].filter(Boolean).join(' · ');
+  return [p.kind === 'parity' ? T('card.parity') : '', p.size ? size(p.size) : '', p.fs && p.fs !== 'auto' ? fsName(p.fs) : '', layout, p.build ? buildShort(p.build) : ''].filter(Boolean).join(' · ');
 }
 const percent = (b) => fmt.number(Number(b.percent) || 0, 1);
 const buildShort = (b) => T(b.paused ? 'card.paused' : 'card.building', { percent: percent(b) });
 
 function card(p) {
-  const on = p.name === chosen;
-  const b = el('button', 'hc-pt' + (on ? ' hc-on' : ''));
+  const key = `card:${p.name}`;
+  const on = unfolded.has(key);
+  const b = el('button', 'hc-pt');
   b.type = 'button';
   b.setAttribute('aria-expanded', on ? 'true' : 'false');
   b.dataset.patient = p.name;
@@ -314,12 +325,12 @@ function card(p) {
   b.append(el('b', '', p.name), el('small', '', subLine(p)));
   if (p.kind === 'pool' && Array.isArray(p.members) && p.members.length > 1) {
     const m = el('span', 'hc-members');
-    p.members.forEach((x) => m.appendChild(el('small', x.gone ? 'hc-no' : '', [x.name, x.size ? fmt.size(x.size) : '', x.gone ? T('card.gone') : x.asleep ? T('card.asleep') : ''].filter(Boolean).join(' · '))));
+    p.members.forEach((x) => m.appendChild(el('small', x.gone ? 'hc-no' : '', [x.name, x.size ? size(x.size) : '', x.gone ? T('card.gone') : x.asleep ? T('card.asleep') : ''].filter(Boolean).join(' · '))));
     b.appendChild(m);
   }
   b.appendChild(verdictChip(p));
   if (p.verdict === 'asleep' || p.verdict === 'unseen' || !ready()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
-  b.onclick = () => { chosen = on ? '' : p.name; Office.keepInPlace(b, () => sw.render()); };
+  b.onclick = () => { if (on) unfolded.delete(key); else unfolded.add(key); Office.keepInPlace(b, () => sw.render()); };
   return b;
 }
 
@@ -354,7 +365,7 @@ function patientsSection() {
   const fits = patients().filter((p) => (!f.only || ['bad', 'look', 'wait'].includes(p.verdict))
     && Office.fits(f.words, [p.name, p.id, subLine(p), T(`verdict.${p.verdict}`), ...(p.members || []).flatMap((m) => [m.name, m.id])]));
   // the panel takes a line of its own under its card's line; the cards after it fill that line up (desk.css: dense)
-  fits.forEach((p) => { grid.appendChild(card(p)); if (p.name === chosen) grid.appendChild(panel(p)); });
+  fits.forEach((p) => { grid.appendChild(card(p)); if (unfolded.has(`card:${p.name}`)) grid.appendChild(panel(p)); });
   s.appendChild(grid);
   bar.done(fits.length, patients().length, { ...sw.note('patients'), onlyAvail: patients().some((p) => ['bad', 'look', 'wait'].includes(p.verdict)) });
   return s;
@@ -374,15 +385,19 @@ function tallyText() {
 function lossChip(p) {
   const l = loss(p);
   const empty = l.one === 'all' && Array.isArray(l.shares) && !l.shares.length && !(l.with || []).length;
-  const one = empty ? 'empty' : ['none', 'all', 'gone', 'unknown'].includes(l.one) ? l.one : 'unknown';
-  return el('span', `chip ${{ none: 'ok', all: 'danger', gone: 'danger' }[one] || ''}`.trim(), T(`loss.chip.${one}`));
+  const one = empty ? 'empty' : ['none', 'all', 'gone', 'held', 'unknown'].includes(l.one) ? l.one : 'unknown';
+  return el('span', `chip ${{ none: 'ok', all: 'danger', gone: 'danger', held: 'warn' }[one] || ''}`.trim(), T(`loss.chip.${one}`));
 }
 
 function lossSection() {
   const s = el('section', 'section');
   s.appendChild(Office.sectionHead(T('loss.title'), T('loss.sub'), { place: 'loss.title' }));
   const table = el('div', 'table');
-  byLoss().forEach((p) => {
+  // what costs nothing, on a big server: the first few, the rest on a click
+  const all = byLoss();
+  const calm = all.filter((p) => loss(p).one === 'none');
+  const folded = calm.length > CALM_SHOWN && !unfolded.has('loss:rest') ? new Set(calm.slice(CALM_SHOWN)) : new Set();
+  all.filter((p) => !folded.has(p)).forEach((p) => {
     const key = `loss:${p.name}`;
     const r = el('div', 'row nocheck unfolds hc-row');
     Office.place(`loss:${p.name}`, r);
@@ -413,6 +428,12 @@ function lossSection() {
     table.appendChild(r);
   });
   s.appendChild(table);
+  if (folded.size) {
+    const b = el('button', 'btn small plain hc-restbtn', T('loss.rest', { n: folded.size }));
+    b.type = 'button';
+    b.onclick = () => { unfolded.add('loss:rest'); Office.keepInPlace(table, () => sw.render()); };
+    s.appendChild(b);
+  }
   return s;
 }
 
@@ -500,7 +521,7 @@ Office.desk({
   id: ID,
   mount(root, sub) {
     view = root;
-    chosen = null;
+    unfolded.clear();
     if (bar) bar.reset();
     // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
     const m = /^disk\/([\w.~-]{1,64})$/.exec(sub || '');
@@ -509,7 +530,7 @@ Office.desk({
       if (!m || !state || !view) return;
       const p = find(m[1]) || patients().find((x) => (x.members || []).some((y) => y.name === m[1]));
       if (!p) return;
-      chosen = p.name;
+      unfolded.add(`card:${p.name}`);
       if (sw.active() === 'loss') sw.pick('', 'route');
       render();
       Office.reveal(`patient:${p.name}`);

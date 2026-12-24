@@ -54,7 +54,7 @@ const REPO = path.resolve(HERE, '..');
 const require = createRequire(import.meta.url);
 
 // ------------------------------------------------------------------ the call
-const ROUTES = ['caretaker', 'backup', 'backup/setup', 'restore', 'snapshot', 'cleanup/tidy', 'cleanup/where', 'logs', 'logs/setup', 'watchman', 'watchman/vuln', 'watchman/setup', 'advisor', 'jack', 'jack/setup', 'moverelli', 'moverelli/setup', 'fanboy', 'fanboy/setup'];
+const ROUTES = ['caretaker', 'backup', 'backup/setup', 'restore', 'snapshot', 'cleanup/tidy', 'cleanup/where', 'logs', 'logs/setup', 'watchman', 'watchman/vuln', 'watchman/setup', 'advisor', 'jack', 'jack/setup', 'moverelli', 'moverelli/setup', 'fanboy', 'fanboy/setup', 'hippocrash'];
 const opt = { only: null, themes: ['dark', 'light'], widths: [1440, 375], jobs: 6, verbose: false, perGroup: 5, perPage: 60, states: null };
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i++) {
@@ -2281,7 +2281,7 @@ async function usbWizard(browser) {
 //   - deep in the page, nothing free: the pill in the bottom right corner, in the window, never at the middle;
 //   - a button that waves itself (the disk card's «Tour, reading them too»): no other wave - until it leaves the window;
 //   - the wait over: the mark gone.
-const BUSY_ROUTES = ['snapshot', 'backup', 'restore', 'caretaker', 'cleanup/tidy', 'logs', 'advisor', 'jack', 'moverelli', 'watchman'];   // every desk
+const BUSY_ROUTES = ['snapshot', 'backup', 'restore', 'caretaker', 'cleanup/tidy', 'logs', 'advisor', 'jack', 'moverelli', 'watchman', 'hippocrash'];   // every desk
 async function busyMark(browser) {
   const res = { route: 'busy mark', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
   const t0 = Date.now();

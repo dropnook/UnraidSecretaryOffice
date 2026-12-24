@@ -2398,6 +2398,8 @@ function entryRow(e, owner) {
   main.append(name, meta);
   const stop = e.open ? stopBoard(e) : null;      // what not to do now: seen without unfolding
   if (stop) main.appendChild(stop);
+  const doctor = e.open ? doctorLink(e) : null;
+  if (doctor) main.appendChild(doctor);
   r.appendChild(main);
   if (e.open) {
     const acts = el('div', 'wm-entry-acts');
@@ -2465,6 +2467,19 @@ function stopBoard(e) {
   const format = s.more.filter((k) => k.startsWith('format')).map(line).filter(Boolean).join(' ');
   if (format) box.appendChild(el('div', 'wm-stop-format', format));
   box.appendChild(el('div', 'wm-stop-more', s.more.filter((k) => !k.startsWith('format')).map(line).filter(Boolean).join(' ')));
+  return box;
+}
+
+/** An entry about one of Unraid's disks or pools: a link to its card at Dr. Hippocrash, who explains it — nothing more, and only while hired */
+function doctorLink(e) {
+  const p = e.p || {};
+  const name = { hw_unmount: p.name, hw_member: p.pool, hw_wear: p.name, hw_io: p.disk }[e.kind];
+  const d = Office.desks.get('hippocrash');
+  if (!d || !d.hired || typeof name !== 'string' || !/^[\w.~-]{1,64}$/.test(name)) return null;
+  const box = el('div', 'wm-doctor');
+  const a = el('a', '', T('to_doctor'));
+  a.href = `#/hippocrash/disk/${name}`;
+  box.appendChild(a);
   return box;
 }
 

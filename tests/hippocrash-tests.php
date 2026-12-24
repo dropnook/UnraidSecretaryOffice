@@ -334,7 +334,7 @@ function testHippoLoss(): void
     same('hippo loss: a parity disk that doesn\'t work protects nothing', [['all', 'parity_off', 'no'], ['none', 'parity_off_self', 'unknown']], [$r['disk1'], $r['parity']]);
     $r = $run('one gone', ['disk2' => $gone]);
     same('hippo loss: a disk failed already: the next one takes both, so does the parity disk',
-        [['all', 'parity_used', 'no', ['disk2']], ['none', 'emulated', 'yes'], ['all', 'parity_carries', 'no', ['disk2']]], [$r['disk1'], $r['disk2'], $r['parity']]);
+        [['all', 'parity_used', 'no', ['disk2']], ['held', 'emulated', 'yes'], ['all', 'parity_carries', 'no', ['disk2']]], [$r['disk1'], $r['disk2'], $r['parity']]);
     $r = $run('one gone of two', $two + ['disk2' => $gone]);
     same('hippo loss: … with two parity disks nothing yet', [['none', 'parity', 'yes'], ['none', 'parity_self', 'yes']], [$r['disk1'], $r['parity']]);
     $r = $run('more than parity', ['disk1' => $gone, 'disk2' => $gone]);
@@ -343,15 +343,15 @@ function testHippoLoss(): void
     $r = $run('parity being built', ['parity' => ['status' => 'DISK_INVALID']], $sync);
     same('hippo loss: the first parity sync still runs: no protection yet', ['all', 'parity_building', 'no'], $r['disk1']);
     $all = (new HippoLab("$tmp/rebuild"))->look(array_replace_recursive($ini, ['disk2' => ['status' => 'DISK_INVALID']]), $now, [], ['mdResyncAction' => 'recon D2'] + $sync);
-    same('hippo loss: a rebuild runs: no alarm, it waits; meanwhile another failure would cost both', [['wait', [], 'none', 'rebuilding'], ['ok', [], 'all', 'parity_used'], 10.0],
+    same('hippo loss: a rebuild runs: no alarm, it waits; meanwhile another failure would cost both', [['wait', [], 'held', 'rebuilding'], ['ok', [], 'all', 'parity_used'], 10.0],
         [hippoSum($all['disk2']), hippoSum($all['disk1']), $all['disk2']['build']['percent']]);
     $all = (new HippoLab("$tmp/clear"))->look(array_replace_recursive($ini, ['disk2' => ['status' => 'DISK_NEW', 'fsStatus' => '-']]), $now, [], ['mdResyncAction' => 'clear'] + $sync);
     same('hippo loss: a new disk being cleared: nothing on it yet', ['wait', [], 'none', 'clear'], hippoSum($all['disk2']));
     // worst case first
-    $sc = fn (array $l): int => hippoScore($l + ['shares' => null]);
+    $sc = fn (array $l): float => hippoScore($l + ['shares' => null]);
     $bare = [['name' => 'a', 'kind' => 'none']];
-    check('hippo loss: worst first: gone, lost without a copy, lost with one, unknown, an empty one, unsaved in a pool with reserve, nothing', (function (array $x): bool { $y = $x; rsort($y); return $x === $y && count(array_unique($x)) === 7; })([
-        $sc(['one' => 'gone']), $sc(['one' => 'all', 'shares' => $bare]), $sc(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]]), $sc(['one' => 'unknown']), $sc(['one' => 'all', 'shares' => []]), $sc(['one' => 'none', 'shares' => $bare]), $sc(['one' => 'none'])]));
+    check('hippo loss: worst first: gone, lost without a copy, lost with one, held by the last parity, unknown, an empty one, unsaved in a pool with reserve, nothing', (function (array $x): bool { $y = $x; rsort($y); return $x === $y && count(array_unique($x)) === 8; })([
+        $sc(['one' => 'gone']), $sc(['one' => 'all', 'shares' => $bare]), $sc(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]]), $sc(['one' => 'held', 'last' => true]), $sc(['one' => 'unknown']), $sc(['one' => 'all', 'shares' => []]), $sc(['one' => 'none', 'shares' => $bare]), $sc(['one' => 'none'])]));
     hardeningRm($tmp);
 }
 

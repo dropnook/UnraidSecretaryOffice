@@ -6,7 +6,7 @@
   background:var(--surface); border:1px solid var(--line); border-radius:10px; cursor:pointer; box-shadow:var(--shadow)}
 .hc-pt:hover{border-color:var(--line2)}
 .hc-pt:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
-.hc-pt.hc-on{border-color:var(--accent); background:var(--accent-soft)}
+.hc-pt[aria-expanded="true"]{border-color:var(--accent); background:var(--accent-soft)}
 .hc-pt[data-verdict="bad"]{border-color:var(--danger)}
 .hc-pt[data-verdict="look"]{border-color:var(--warn)}
 .hc-pt b{font-size:14.5px; overflow-wrap:anywhere}
@@ -28,6 +28,7 @@ h3.hc-board-title{font-size:15px}
 .hc-amber h4{color:var(--warn-ink)}
 .hc-board ul{margin:0; padding-left:20px}
 .hc-board li{margin:3px 0; overflow-wrap:anywhere}
+.hc-board li.hc-stake{list-style:none; margin-left:2px}
 .hc-act{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
 .hc-details{margin-top:10px; font-size:13px}
 .hc-details summary, .hc-rest > summary{cursor:pointer; width:max-content; max-width:100%; color:var(--accent-ink)}
@@ -46,6 +47,7 @@ h3.hc-board-title{font-size:15px}
 .hc-line > div{min-width:0; overflow-wrap:anywhere}
 .hc-key{color:var(--ink2)}
 .hc-loss > .btn{align-self:flex-start; margin-top:6px}
+.hc-restbtn{align-self:flex-start}
 .hc-links{margin:10px 0 0; font-size:13px; color:var(--ink2)}
 .hc-yes{color:var(--good)}
 .hc-no{color:var(--danger-ink)}

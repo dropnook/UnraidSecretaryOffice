@@ -117,8 +117,9 @@ function hippoPatients(array $f): array
             $out[] = hippoPatient($f, $name, 'pool', $d, $places);
         }
     }
-    $at = array_flip(HIPPO_LEVELS);
-    usort($out, fn (array $a, array $b): int => $at[$a['verdict']] <=> $at[$b['verdict']]);      // stable: Unraid's order within a level
+    // those that stand out first; the others as Unraid lists them (usort is stable)
+    $at = fn (array $p): int => (int) array_search($p['verdict'], ['bad', 'look', 'wait', $p['verdict']], true);
+    usort($out, fn (array $a, array $b): int => $at($a) <=> $at($b));
     return $out;
 }
 
