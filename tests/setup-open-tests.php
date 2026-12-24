@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * Mr. Backupsy's setup and targets, 2.0.4 - what a play-through on a test server and a slip on a real one had found:
  *   K1   decisions that name only one share dropped every app, dump and VM source from settings.ini, unsaid
- *   K2   «Don't take it» in the apply dialog, and Apply took the new things in all the same
+ *   K2   «Leave out» in the apply dialog, and Apply took the new things in all the same
  *   M9   one tick sent everything off the premises, unlisted
  *   M7   a pattern that takes nearly everything of a share stayed unnoticed
  *   M15  a backup disk taken out and plugged in again could only be erased
@@ -52,15 +52,13 @@ function testSetupIncomplete(): void
         $GLOBALS['backupReady'] = fn (): string => '/engine';
         $GLOBALS['backupLaunchTest'] = function (array $a) use (&$ran): void { $ran[] = $a; };
         $file = "$data/state/setup-decisions.json";
-        $was = null;
-        $ask = function (array $decisions, mixed $dropped = []) use (&$ran, $file, &$was): string {
+        $ask = function (array $decisions, mixed $dropped = []) use (&$ran, $file): string {
             $ran = [];
             @unlink($file);
             try {
                 backupSetupApply($decisions, 2000, null, $dropped);
                 return 'ok ' . count($ran);
             } catch (Problem $e) {
-                $was = $e;
                 return $e->key . ' ' . ($e->params['names'] ?? '') . ' ' . count($ran) . (is_file($file) ? ' written' : '');
             }
         };
@@ -72,11 +70,11 @@ function testSetupIncomplete(): void
         same('setup incomplete: the app set lower on the page, its lines named as taken out - goes', 'ok 1', $ask($less, ['app|c1|kopia', 'app|c1|folder', 'dump|mariadb|type']));
         same('setup incomplete: … one of them not named - refused for that one', 'setup_incomplete mariadb 0', $ask($less, ['app|c1|kopia', 'app|c1|folder']));
         same('setup incomplete: `dropped` of another shape says nothing', 'setup_incomplete c1, mariadb 0', $ask($less, 'app|c1|kopia'));
-        // W2: a page opened before the update knows no `dropped` - and no words for a new error: it shows «Error «<key>» <detail>»
-        same('setup incomplete: a page from before the update - refused too, nothing written', 'setup_page_old c1, mariadb 0', $ask($less, null));
-        $words = array_map(fn ($l) => (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/desks/backup/lang/$l.json"), true)['errors.setup_page_old'] ?? ''), ['en', 'de', 'it', 'fr', 'es']);
-        check('setup incomplete: … it says so in a whole sentence of its own, in the office\'s language', count(array_unique(array_filter($words))) === 5 && in_array($was->params['detail'] ?? null, $words, true) && !str_contains((string) $was->params['detail'], '{'), (string) ($was->params['detail'] ?? ''));
-        check('setup incomplete: … the German one is the sentence meant', ($words[1] ?? '') === 'Diese Seite ist noch von vor dem Update. Lade sie neu und übernimm dann nochmals; es wurde nichts geändert.');
+        // W2: a page opened before the update knows no `dropped` - and has no words for a new key (it says only «Error «<key>»»)
+        same('setup incomplete: a page from before the update - refused too, nothing written, with a key 2.0.3 has words for', 'stale_page c1, mariadb 0', $ask($less, null));
+        $old = ['errors.stale_page'];         // public/lang of 2.0.3, all five: «the page is out of date … Reload it»
+        same('setup incomplete: … said without anything the old page would have to fill in', [], array_values(array_filter(['en', 'de', 'it', 'fr', 'es'],
+            fn ($l) => ($t = (string) (json_decode((string) file_get_contents(OFFICE_WEB . "/lang/$l.json"), true)[$old[0]] ?? '')) === '' || str_contains($t, '{'))));
         same('setup incomplete: … such a page that leaves nothing out goes on as before', 'ok 1', $ask($p, null));
         same('setup incomplete: a share left out keeps its line in settings.ini (setup.sh lays the rest over it) - no reason to refuse', 'ok 1', $ask(array_diff_key($p, ['share|docs|mode' => 1])));
         unlink("$data/settings.ini");
@@ -101,7 +99,7 @@ function testSetupIncomplete(): void
     same('setup incomplete (page): two apps and a VM set lower - what goes is named line by line, nothing is missing unsaid',
         ['dropped' => ['app|c1|folder', 'app|c1|kopia', 'app|c1|kopia_retention', 'app|c2|folder', 'app|c2|kopia', 'dump|c2|type', 'vm|vm1|folder', 'vm|vm1|kopia'], 'unsaid' => []], $r['lowered']);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
-    check('setup incomplete (page): refused, it looks again', str_contains($js, "['setup_incomplete', 'setup_page_old'].includes(j.error.key)) { setupPlan(false, true); return true; }"));
+    check('setup incomplete (page): refused, it looks again', str_contains($js, "j.error.key === 'setup_incomplete') { setupPlan(false, true); return true; }"));
     // a stack set up for offsite whose containers all got new names counts as new: never lowered by itself, and what goes is shown
     same('setup incomplete (page): a stack set up for offsite, every container with a new name - it stays offsite, nothing is missing, nothing named as taken out',
         ['level' => 2, 'kopia' => 'yes', 'unsaid' => [], 'dropped' => [], 'said' => 1], $r['renamed'] ?? null);

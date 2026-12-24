@@ -2814,6 +2814,13 @@ files_no_room() {
     FL_SAID[$FU_DIR]="$(jq -nc --arg run "$TS" --arg v "$FU_NEED" --argjson free "$FL_AVAIL" '{run: $run, result: "failed", code: "no_room", value: $v, free: $free}')"
     need="how much it needs can't be told"; [[ -z "$FU_NEED" ]] || need="it needs up to $(human "$FU_NEED")"
     [[ -z "$FU_N" ]] || older=" Its older states stay."
+    # 2.99.12: on a disk that is tight (or full) anyway it is the disk's matter: one warning for it names them all (files_tight_say,
+    # files_full_say), never an error for each of twenty units
+    if (( FL_SIZE > 0 && FL_AVAIL < 2 * UB_FILES_ROOM )); then
+        FL_TIGHT+="${FL_TIGHT:+, }$FU_DIR"
+        log "  $FU_KEY: does not fit on the disk - $need, $(human "$FL_AVAIL") are free, and $(human "$UB_FILES_ROOM") always stay free.$older"
+        return 0
+    fi
     gone="$(files_old_units)"; frozen="$(files_frozen_units)"
     [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
     [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
@@ -2850,6 +2857,17 @@ files_full_say() { # [<units that got no copy in this run>]
     [[ -z "$missed" ]] || t=". Not copied in this run: $missed$t"
     warn_code target_full "The USB disk '$name' is full ($TGT_FREE_GB GB free, $(human "$UB_FILES_ROOM") always stay free) - nothing more goes there. What is on it stays readable (Mr. Restori)$t. Otherwise fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
         id="$id" name="$name" free="$TGT_FREE_GB" mode=files gone="$gone" frozen="$frozen" missed="$missed" room="$UB_FILES_ROOM"
+}
+# files_tight_say - the disk is nearly full and the step went on: what no longer fitted, in one warning for the disk. 1: nothing to say
+FL_TIGHT=""
+files_tight_say() {
+    local name="${TGT[$FL_ID|name]:-$FL_ID}" gone frozen t=""
+    [[ -n "$FL_TIGHT" ]] || return 1
+    gone="$(files_old_units)"; frozen="$(files_frozen_units)"
+    [[ -z "$gone" ]] || t+=" No longer backed up and still on it: $gone."
+    [[ -z "$frozen" ]] || t+=" Kept because of a loss nobody confirmed: the older states of $frozen."
+    warn_code target_files_tight "The USB disk '$name' is nearly full ($(human "$FL_AVAIL") free, $(human "$UB_FILES_ROOM") always stay free). Not copied in this run, it no longer fits: $FL_TIGHT. Its older states stay.$t More room: fewer states (its days, weeks and months, its copies of each VM) or a bigger disk" \
+        id="$FL_ID" name="$name" free="$FL_AVAIL" missed="$FL_TIGHT" room="$UB_FILES_ROOM" gone="$gone" frozen="$frozen"
 }
 # files_configured -> the units (their folders on the disk) settings.ini wants copied, whether there tonight or not: a share whose
 # pool sleeps or did not come up is still backed up
@@ -3396,7 +3414,7 @@ files_order_plan() {
 # files_open <id> - the target taken, its disk open, everything on it read and judged. 1: nothing may be written there (said, TGT_OK)
 files_open() {
     local id="$1" name="${TGT[$1|name]:-$1}" l
-    FL_GIVE=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0; FL_TAKEN=""; FL_TRUSTED='[]'
+    FL_GIVE=""; FL_TIGHT=""; FL_PID=""; FL_CP_PID=""; FL_PHASE=""; FL_SESSION=""; FL_DOING=""; FL_UNSURE=""; FL_KEPT=""; FL_SIZE=0; FL_AVAIL=0; FL_SAID=(); FL_BEGUN=(); FL_ODD=(); FL_DISK=""; FL_DISK_WAS=""; FL_DISK_OLD=""; FL_DISK_WHY=""; FL_DISK_NEW=""; FL_TOKEN=""; FL_OPENS=0; FL_TAKEN=""; FL_TRUSTED='[]'
     FL_TMP="$(mktemp -d /tmp/uso-files.XXXXXX)" || { FL_TMP=""; TGT_OK[$id]="disk_error"; err "Target '$name': no folder in /tmp - nothing goes there"; return 1; }
     FL_ID="$id"
     if ! files_lock "$id"; then
@@ -3533,7 +3551,7 @@ target_files_phase() {
             warn "The backup place '$DUMPS_SHARE' did not go to $name tonight - a new server could not be set up from it"
             [[ "${TGT_RESULT[$id]}" == "ok" ]] && TGT_RESULT[$id]="warnings"
         fi
-        if [[ -z "$FL_GIVE" ]]; then files_low_say; else files_free; fi
+        if [[ -z "$FL_GIVE" ]]; then files_free; files_tight_say || files_low_say; else files_free; fi
         (( nf == 0 )) && [[ -z "$FL_GIVE" ]] && files_whole && TGT_DISK[$id|whole]=1
         files_states_write
         l="${TGT_DISK[$id|oldest]:-}"

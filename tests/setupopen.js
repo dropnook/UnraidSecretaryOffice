@@ -1,6 +1,6 @@
 /*
  * Mr. Backupsy's setup under node (2.0.4): what falls out is named (setupDropped()), new things can be left open one by one
- * («Don't take it» on their row: laterSet()), what leaves the house for the first time is listed with sizes (firstOut()), new
+ * («Leave out» on their row: laterSet()), what leaves the house for the first time is listed with sizes (firstOut()), new
  * ignore rules are handed over to be counted (newIgnores()), a backup disk plugged in again is taken up before it is erased
  * (twOffice()), and what the table says of a last copy (lastCell()) and of a package's warnings (pkWhy()).
  *

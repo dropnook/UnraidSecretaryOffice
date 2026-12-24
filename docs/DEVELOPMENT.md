@@ -831,9 +831,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   changes; a plan older than settings.ini is refused; **decisions that lack something set up and still there are refused by
   name** (`setup_incomplete`, `backupSetupMissing()`: setup.sh writes [app], [dump], [nextcloud] and the VMs' own sources from
   the decisions alone; `dropped` names what goes on purpose, only lines its dialog shows, `setupShown()`; without that field it is a
-  page from before 2.0.4: `setup_page_old`, the whole sentence in `detail` - it has no words for a new key). A stack set up for
+  page from before 2.0.4: `stale_page`, a word it has). A stack set up for
   offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
-  left open** («Don't take it» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
+  left open** («Leave out» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
   2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
   share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`); its drift is a note, and after 30 days
   one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
@@ -2464,7 +2464,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
   * **A unit that doesn't fit never stops the ones behind it** (`files_no_room`): its unfinished copy goes (a first one only when there are other units), the room is asked again, the next unit follows. `target_files_no_room`
     names it, what it needs (an upper bound: the changed files in full) and what is free. `state/target-<id>/noroom.json` `{<unit>: {need, free, at}}`: tried again when it needs less, with a tenth more room, or after a week
     (`UB_FILES_RETRY`) — not filled to the limit every night. Only a disk that is short without it ends the step (`TGT_OK = full`, `target_full`).
-  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone), the others are `target_files_no_room`; below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
+  * **Four lines on the disk**, after the retention: a copy stops below `UB_FILES_ROOM` (2 GB); a sixteenth above that the disk is **full**: nothing new is begun (`files_full`; `target_full` names the units without a new state, `missed`); below twice `UB_FILES_ROOM` it is **tight** (2.99.12): a unit is begun only when what it needs and the clone of its newest state are known to fit (`files_tight_fits`, asked before the clone); what doesn't fit is named in one warning for the disk (`files_tight_say`: `target_files_tight {id, name, free, missed, room, gone, frozen}`), never an error for each unit (`target_files_no_room` stays for a unit too big for a disk that isn't tight); below 5 % of its size, at most 50 GB, it is **low** (`files_low`):
     `target_files_low {id, name, free, size, full, gone, frozen}`, a warning said once for each disk — again only after it had a tenth more than the line —, the copies go on and the target's result stays `ok`. `[general] min_free_gb` is the backup place's and says nothing about this disk. A Kopia disk keeps its one line (`target_free_low`).
     rsync's «No space left» can be lost on a full disk (3.5.2 then only says «Broken pipe»): an rsync that broke off with less than `UB_FILES_ROOM` or 16 MB free did not fit. No room for the copy's record: the same; «no space» from a `sync` is a lost write (`target_files_sync`).
   * **«That's intended…»:** `backup.sh --part-accept=<key>` (`--part-undo=<key>` takes it back), the same option as for `parts.sh`'s keys; one line of JSON, `{ok: true, key, name}` or `{ok: false, why}` (`key`, `busy`, `no_settings`, `not_missing`, `write`).
@@ -2540,6 +2540,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
     (in `states.json`'s `last.code` also `yanked`, said once for the disk by `target_yanked`, and `no_room`);
     `target_files_no_room {id, name, unit, need, free, room, gone, frozen}` (bytes; `gone`, `frozen`: units that could go); `target_files_sync {id, name}`. Warnings `target_files_missed {id, name, unit, state, n, path}`, `target_files_hidden {id, name, unit, state, n, path}` (folders behind a file, `hidden` above), `target_files_suspect {id, name, unit, state, was, files_before, files,
     bytes_before, bytes, frozen}`, `target_files_undeleted {id, name, unit}` (something old can't be deleted), `target_full` with `mode=files` and `gone`, `frozen` (what could go),
+    `target_files_tight {id, name, free, missed, room, gone, frozen}` (nearly full: what no longer fitted in this run, 2.99.12),
     `target_files_low {id, name, free, size, full, gone, frozen}` (said once; `full`: below that nothing new is begun).
   * **A disk refused by its marker after the mount** (both modes, `target_storage_open`, 2.99.6): `target_other_server {id, name}`
     (a warning: a new USB stick here, or another server took it over), errors `target_wrong_disk {id, name}` (another target's

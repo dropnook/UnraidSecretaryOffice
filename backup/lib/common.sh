@@ -529,7 +529,7 @@ ub_files_item() {
         (( i <= most )) || l+=" …"
         p[$k]="$l"
     done
-    case "$c" in target_full|target_files_no_room|target_files_low)
+    case "$c" in target_full|target_files_no_room|target_files_tight|target_files_low)
         if [[ -n "${p[gone]:-}" ]]; then p[way]="$(ub_say files_way_gone "gone=${p[gone]}")"
         elif [[ -n "${p[frozen]:-}" ]]; then p[way]="$(ub_say files_way_frozen "frozen=${p[frozen]}")"
         else p[way]="$(ub_say files_way)"; fi
@@ -861,7 +861,7 @@ cfg_validate() {
     [[ "$(cfg "general|snap_prefix")" == uso-usb-* ]] && CFG_ERRORS+=( "general|snap_prefix = '$(cfg "general|snap_prefix")' is invalid (uso-usb- belongs to the USB targets' copies)" )
     _val "general|mount_root"    "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
     _val "general|view_root"     "^$UB_MNT/([^/]+|addons/[^/]+/[^/]+)$" "directly under $UB_MNT or $UB_MNT/addons/<name>/"
-    _val "zfs|retention"         '^[0-9]+ [0-9]+ [0-9]+$'   "three numbers: daily weekly monthly"
+    _val "zfs|retention"         '^[0-9]+ [0-9]+ [0-9]+$'   "three numbers: newest weekly monthly"
     _val "btrfs|keep_days"       '^[0-9]+$'                 "number"
     _val "btrfs|min_free_gb"     '^[0-9]+$'                 "number"
     _val "btrfs|snapshot_all"    '^(yes|no)$'               "yes/no"
@@ -4387,7 +4387,7 @@ drift_add() {
     DRIFT+=( "$1|$2" ); DRIFT_CODE+=( "${3:-}"$'\x1f'"${4:-}" ); DRIFT_PARAMS+=( "$p" )
 }
 
-# What the user left open on purpose in the office's setup («Don't take it», 2.99.12): the page keeps it among the declined proposals, in the
+# What the user left open on purpose in the office's setup («Leave out», 2.99.12): the page keeps it among the declined proposals, in the
 # office's data folder - read here, never written. A new thing said to stay open is no news: a note for the page, no warning after every
 # Apply and every week. One nobody said anything about warns as before
 UB_DECLINED="${UB_DECLINED:-$(dirname "$UB_DATA")/backup/declined.json}"

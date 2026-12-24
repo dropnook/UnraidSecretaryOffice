@@ -1241,7 +1241,7 @@ function testUsbWriteCloneRoom(): void
     $grow = 'cp() { if [[ "$*" == *--reflink=always*" -T "* ]]; then command cp "$@" || return 1; local i; for i in {1..12}; do head -c 20000000 /dev/urandom >"${@: -1}/fill$i" || return 1; sleep 1; done; echo end >"$T/clone-end"; else command cp "$@"; fi; }';
     $r = $w->night($grow, ['UB_FILES_ROOM' => 200000000, 'UB_TGT_MIN_FREE_PCT' => 1]);
     same('usb write: a clone that takes more than was reckoned - ended while the room that always stays free is still there, not at its end; no new state, the unfinished one gone',
-        ['failed', 'yes', ['target_files_no_room'], false, 1, []], [$r['result'], $r['why'], $r['codes'], is_file("{$w->t}/clone-end"), count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
+        ['failed', 'yes', ['target_files_tight'], false, 1, []], [$r['result'], $r['why'], $r['codes'], is_file("{$w->t}/clone-end"), count($w->unit('Shares/Fotos')['states']), $w->unit('Shares/Fotos')['rest']], $w->log);
     $w->same('usb write: ... the room while cloning', $s);
     @unlink("{$w->t}/data/state/target-" . UsbWrite::ID . '/noroom.json');
     $r = $w->night();
@@ -1758,9 +1758,9 @@ function testUsbWriteLow(): void
     $w->src('head -c 9000000 /dev/urandom >big; echo tight >a/night');
     $w->src('echo 4 >k', 'maple/Klein');
     $r = $w->night('cp() { echo "cp $*" >>"$T/cps"; command cp "$@"; }', [], $two);
-    same('usb write: … 9 MB that don\'t fit beside a small change: named with what it needs, never begun (no clone of its state, nothing left), the small one copied, the disk not called full',
-        [['target_files_no_room'], 'yes', 'warnings', true, [], '', false, false],
-        [$r['codes'], $r['why'], $r['result'], (bool) preg_match('/item target_files_no_room .*unit=Shares\/Fotos need=9\d{6} free=1\d{7} room=10000000/', $r['out']), $w->unit('Shares/Fotos')['rest'], $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein'),
+    same('usb write: … 9 MB that don\'t fit beside a small change: never begun (no clone of its state, nothing left), the small one copied; one warning for the disk names it, no error',
+        [['target_files_tight'], 'yes', 'warnings', true, [], '', false, false],
+        [$r['codes'], $r['why'], $r['result'], (bool) preg_match('/item target_files_tight .*free=1\d{7} missed=Shares\/Fotos room=10000000/', $r['out']) && str_contains($r['out'], 'errors=0 '), $w->unit('Shares/Fotos')['rest'], $w->diff("Shares/Klein/{$r['state']}", 'maple/Klein'),
          in_array($r['state'], $w->unit('Shares/Fotos')['states'], true), str_contains((string) @file_get_contents("{$w->t}/cps"), 'Shares/Fotos')], $said . $w->log);
     $w->same('usb write: ... tight', $s);
     $w->src('rm big');

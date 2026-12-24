@@ -1071,7 +1071,7 @@ share_details() { # editing one share in detail
         say "  Location:    $(inv_locnames "$s")  ($(share_method "$s"), ${INV_LAYOUT[$s]:-})"
         say "  Mode:        $(pget "share|$s|mode")"
         say "  Method:      $(pget "share|$s|method" auto)"
-        say "  ZFS retention:      $(pget "share|$s|retention" "$(pget "zfs|retention")")  (daily weekly monthly)"
+        say "  ZFS retention:      $(pget "share|$s|retention" "$(pget "zfs|retention")")  (newest weekly monthly)"
         say "  Kopia retention:    $(pget "share|$s|kopia_retention" "like all shares")  (latest hourly daily weekly monthly annual)"
         say "  Kopia ignores:"; plist "share|$s|kopia_ignore" | sed 's/^/                 /' | while IFS= read -r x; do say "$x"; done
         if [[ -n "${INV_CHILDREN[$s]:-}" ]]; then
@@ -2117,7 +2117,7 @@ TXT
     done
     say "  Bases: $(for b in "${INV_BASES[@]}"; do printf '%s(%s) ' "$b" "${INV_BASE_FS[$b]}"; done)"
     if (( havez )); then
-        ask "  Keep local ZFS snapshots: daily weekly monthly" "$(pget "zfs|retention")"
+        ask "  Keep local ZFS snapshots: newest weekly monthly" "$(pget "zfs|retention")"
         [[ "$REPLY" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] && pset "zfs|retention" "$REPLY"
         ask "  Prefix of the ZFS snapshots" "$(pget "general|snap_prefix")"
         snap_prefix_ok "$REPLY" && pset "general|snap_prefix" "$REPLY"
@@ -2675,7 +2675,7 @@ settings_render() {
         fi
         echo
         echo "[zfs]"
-        w_c "Local ZFS snapshots: daily weekly monthly (can be overridden per share)"
+        w_c "Local ZFS snapshots: newest weekly monthly (can be overridden per share)"
         w_kv retention "$(pget zfs\|retention)"
         echo
         echo "[btrfs]"
@@ -2770,7 +2770,7 @@ settings_render() {
                 echo "# --- VMs ----------------------------------------------------------------------"
                 w_c "mode       snapshot = in its share's snapshot, off = its own dataset left out"
                 w_c "prepare    freeze (guest agent) | pause | shutdown | none - for the seconds of the snapshot"
-                w_c "retention  own local ZFS retention 'daily weekly monthly' (only with a dataset of its own)"
+                w_c "retention  own local ZFS retention 'newest weekly monthly' (only with a dataset of its own)"
             fi
             echo
             echo "[vm \"$n\"]"
@@ -2812,7 +2812,7 @@ settings_render() {
         echo
         echo "# --- Shares -------------------------------------------------------------------"
         w_c "mode             kopia = snapshot + Kopia, snapshot = local snapshot only, off = nothing"
-        w_c "retention        local ZFS snapshots 'daily weekly monthly'"
+        w_c "retention        local ZFS snapshots 'newest weekly monthly'"
         w_c "kopia_retention  Kopia retention of its own 'latest hourly daily weekly monthly annual'"
         w_c "                 (missing = as in [kopia]; single values may also be 'inherit')"
         w_c "method           auto | live  (live = without a snapshot: bind /mnt/user/<share> read-only)"

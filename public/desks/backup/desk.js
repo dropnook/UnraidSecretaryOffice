@@ -2367,7 +2367,7 @@ function filesItem(w) {
     const all = (p[k] || '').split(/, (?=(?:Shares|Apps|VMs)\/|Flash)/).filter(Boolean).map(filesUnit);
     return all.slice(0, most).join(', ') + (all.length > most ? ' …' : '');
   };
-  if (['target_full', 'target_files_no_room', 'target_files_low'].includes(code)) {
+  if (['target_full', 'target_files_no_room', 'target_files_tight', 'target_files_low'].includes(code)) {
     p.way = p.gone ? T('files_way_gone', { gone: list('gone') }) : p.frozen ? T('files_way_frozen', { frozen: list('frozen') }) : T('files_way');
     // (engine 2.99.12) what always stays free, and what a full disk did not get in that run
     if (code !== 'target_files_low' && Number(p.room) > 0) p.way = `${T('files_room_kept', { room: fmt.size(Number(p.room)) })} ${p.way}`;
@@ -2415,7 +2415,7 @@ function filesItems(r) {
 const FILES_IN_BUBBLE = 2;
 // what costs data first: missing at the source, not readable there, then what got no new state, then what can wait
 const FILES_RANK = ['target_files_suspect', 'target_files_suspect_part', 'target_files_suspect_again', 'target_files_suspect_back', 'target_files_missed', 'target_files_sync', 'target_files_incomplete', 'target_files_held', 'target_files_held_writer',
-  'target_files_no_room', 'target_files_no_room_unknown', 'target_full_files', 'target_yanked_files', 'target_files_hidden', 'target_files_undeleted', 'target_files_low', 'target_files_twin'];
+  'target_files_no_room', 'target_files_no_room_unknown', 'target_full_files', 'target_files_tight', 'target_yanked_files', 'target_files_hidden', 'target_files_undeleted', 'target_files_low', 'target_files_twin'];
 /** The last run's messages about unencrypted USB disks in that order - without a loss that was confirmed since */
 function filesSaid(r) {
   const rank = (m) => (FILES_RANK.indexOf(m.code) + FILES_RANK.length + 1) % (FILES_RANK.length + 1);       // one not listed: last
@@ -3330,7 +3330,7 @@ function setupDraftKeep() {
 
 /**
  * The user's part of a list - what he added to the proposal and took out of it - on the new proposal (2.0.4: a list was kept or dropped
- * as a whole. One «Don't take it» changes what is proposed for its share's rules, and the exception typed there a minute before was
+ * as a whole. One «Leave out» changes what is proposed for its share's rules, and the exception typed there a minute before was
  * gone: the folder went off the premises). Not his part: a rule or record of a folder an app, a VM or an open folder stands for
  * (its level says it, setupDerive()), and a partner that is no more.
  */
@@ -3575,7 +3575,7 @@ function setupSplit() {
   return { yours: items.filter((x) => x.yours).map((x) => x.id), mine: items.filter((x) => !x.yours).map((x) => x.id) };
 }
 
-/** «Don't take it»: a proposal of mine back to what settings.ini says now (2026-10-10: no way to apply his change
+/** «Leave out»: a proposal of mine back to what settings.ini says now (2026-10-10: no way to apply his change
     without my proposal) — in the draft only; Apply then sends the saved value, the next plan may propose it again */
 function setupDecline(k) {
   if (k.startsWith('partner|')) return;          // a [partner] section mirrors the Team Lead's pairs - never left out
@@ -3591,7 +3591,7 @@ function setupDecline(k) {
 }
 
 // ---- «Decide later» (2.0.4) ----------------------------------------------------------------------------------------------
-// Found on a real server: one new share to take in, everything else to be left as it is - the dialog had «Don't take it» on its
+// Found on a real server: one new share to take in, everything else to be left as it is - the dialog had «Leave out» on its
 // proposals, but the same things stood on under «New on the server», and Apply took them in. A new thing left open keeps
 // nothing in the draft that settings.ini doesn't have (no section, not among the known containers, no rule for its folder),
 // raises no share, and setup.sh leaves it new (engine 2.99.12) - so the overview goes on saying that it waits. Kept with the
@@ -3602,8 +3602,8 @@ const LATER = 'decide_later';
 const LATER_DIRS = 'folders_later';
 const isLater = (key) => !!setup.later && setup.later.has(key);
 /**
- * Declined up to 2.0.3, when a new container was in the list proposed for [docker] known, no_stop or skip and «Don't take it» left out
- * the whole list: the names it was said of. Since 2.0.4 a list's own «Don't take it» never speaks of a new container (setupDecline())
+ * Declined up to 2.0.3, when a new container was in the list proposed for [docker] known, no_stop or skip and «Leave out» left out
+ * the whole list: the names it was said of. Since 2.0.4 a list's own «Leave out» never speaks of a new container (setupDecline())
  */
 const saidNo = (k) => { const v = (((setup.plan && setup.plan.declined) || {})[k] || {}).value; const had = ((setup.plan && setup.plan.O) || {})[k] || []; return Array.isArray(v) ? v.filter((n) => !had.includes(n)) : []; };
 const waitKey = (w) => `wait:${w.share}/${w.dir}`;
@@ -3647,7 +3647,7 @@ function laterStore(key, on) {
   if (of === 'app' && !app) return;
   const k = `${of}|${app ? app.name : name}|`;
   if (on) { declineKeep(k + LATER, app ? newCts(app) : 'yes'); return; }
-  // decided after all - also a single «Don't take it» said of a new thing's own keys
+  // decided after all - also a single «Leave out» said of a new thing's own keys
   Object.keys(setup.plan.declined || {}).filter((x) => (app && !app.isNew ? x === k + LATER : x.startsWith(k) && !x.endsWith('|' + LATER_DIRS))).forEach(declineForget);
   // … and its containers in the lists 2.0.3 left out as a whole; another one's name in them holds on
   if (app) ['docker|known', 'docker|no_stop', 'docker|skip'].filter((x) => saidNo(x).some((n) => newCts(app).includes(n))).forEach((x) => {
@@ -4323,7 +4323,7 @@ function setupApply() {
           // settings.ini changed after this plan was made (another tab, a terminal): look again - what the user
           // chose here stays (setupDraftKeep()), the list is made anew against what is saved now
           if (j.error && j.error.key === 'setup_plan_old') { setupPlan(false, true); return true; }
-          if (j.error && ['setup_incomplete', 'setup_page_old'].includes(j.error.key)) { setupPlan(false, true); return true; }      // a unit is back since that plan
+          if (j.error && j.error.key === 'setup_incomplete') { setupPlan(false, true); return true; }      // a unit is back since that plan
           return false;
         }
         setup.applied = null;

@@ -5262,9 +5262,9 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     if ($left = backupSetupMissing(backupReadSettings("$data/settings.ini"), (array) ($plan['P'] ?? []), $clean, $dropped)) {
         $names = implode(', ', array_slice($left, 0, 12)) . (count($left) > 12 ? ' … (+' . (count($left) - 12) . ')' : '');
         if ($dropped === null) {
-            // sent by a page of 2.0.3 and before (it knows no `dropped`), open since before the update. It has no words for this
-            // key either and shows «Error «<key>» <detail>» - so the sentence itself goes along, in the office's language
-            throw new Problem('setup_page_old', ['names' => $names, 'detail' => officeNotifyText('backup', 'errors.setup_page_old', [], officeNotifyLang())]);
+            // sent by a page of 2.0.3 and before (it knows no `dropped`), open since before the update: «the page is out of date,
+            // reload it» - in a word that page has, a new key would only be «Error «setup_incomplete»» there
+            throw new Problem('stale_page', ['names' => $names]);
         }
         throw new Problem('setup_incomplete', ['names' => $names]);
     }
