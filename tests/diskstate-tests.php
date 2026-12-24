@@ -403,7 +403,7 @@ function testDiskstateBoards(): void
         }
     }
     same('boards: every sentence is used', [], array_values(array_diff(array_map(fn ($k) => substr($k, 10), array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/lang/en.json')), fn ($k) => str_starts_with($k, 'disk.stop.')))),
-        ['title', 'title_calm'], $keys(['sit' => 'unknown']) ?? [], ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
+        ['title', 'title_calm'], ...array_map(fn ($s) => $keys(['sit' => $s, 'id' => 'S1', 'array' => true]) ?? [], ['unknown', 'disabled', 'parity_off', 'overrun']), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'xfs', 'id' => 'S1']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs', 'cache' => true, 'filling' => true]) ?? [], array_keys(DISKSTATE_RANK)),
         ...array_map(fn ($s) => $keys(['sit' => $s, 'fs' => 'zfs']) ?? [], array_keys(DISKSTATE_RANK)), ...array_map(fn ($s) => [...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true, 'old' => 'S1']) ?? [], ...$keys(['sit' => $s, 'fs' => 'btrfs', 'cache' => true]) ?? []], array_keys(DISKSTATE_RANK)))));
 }
 
@@ -447,6 +447,41 @@ function testDiskstateParts(): void
         }
     }
     same('board parts: what nobody has tested: change nothing, ask', [[['unknown', 'wns'], ['always', 's']], false], [diskstateBoardParts(diskstateBoard(['sit' => 'unknown'])), diskstateBoard(['sit' => 'unknown'])['calm']]);
+}
+
+/**
+ * An array disk Unraid took out of service: which situation it is, its board — and that nobody is told so before it was recorded on a real
+ * server: every situation in DISKSTATE_ARRAY_TRIED names its case in unraid.json, and that very case gives it
+ */
+function testDiskstateArrayDisk(): void
+{
+    $d = fn (string $type, string $status, array $more = []): array => $more + ['type' => $type, 'status' => $status, 'device' => 'sdb', 'idSb' => 'S', 'fsStatus' => 'Mounted'];
+    $a = fn (int $works, array $emulated): array => ['works' => $works, 'emulated' => $emulated];
+    $gone = ['device' => ''];
+    same('array disk: disabled, its content computed; its own disk gone; parity; more gone than parity carries', ['disabled', 'disabled', 'parity_off', 'overrun', 'overrun'],
+        [diskstateArrayDisk($d('Data', 'DISK_DSBL'), $a(1, ['disk1'])), diskstateArrayDisk($d('Data', 'DISK_NP_DSBL', $gone), $a(2, ['disk1', 'disk2'])), diskstateArrayDisk($d('Parity', 'DISK_DSBL'), $a(0, [])),
+         diskstateArrayDisk($d('Data', 'DISK_DSBL'), $a(1, ['disk1', 'disk2'])), diskstateArrayDisk($d('Parity', 'DISK_DSBL'), $a(0, ['disk1']))]);
+    same('array disk: works; the empty second parity place; another state; a pool\'s; one whose content can\'t be mounted (its board is `emulated`)', [null, null, null, null, null],
+        [diskstateArrayDisk($d('Data', 'DISK_OK'), $a(1, [])), diskstateArrayDisk($d('Parity', 'DISK_NP_DSBL', $gone + ['idSb' => '']), $a(1, [])), diskstateArrayDisk($d('Data', 'DISK_WRONG'), $a(1, [])),
+         diskstateArrayDisk($d('Cache', 'DISK_DSBL'), $a(1, [])), diskstateArrayDisk($d('Data', 'DISK_DSBL', ['fsStatus' => 'Unmountable: wrong or no file system']), $a(1, ['disk1']))]);
+    $en = fn (string $k): string => officeNotifyText('', "disk.stop.$k", ['name' => 'NAME'], 'en');
+    $keys = fn (string $sit): array => (function () use ($sit): array { $b = diskstateBoard(['sit' => $sit, 'id' => 'S', 'array' => true]); return [...($b['say'] ?? []), ...($b['more'] ?? [])]; })();
+    same('array disk: whoever is sent to a cable switches the server off first and knows the disk; no pool\'s start rule', [['disabled', 'hands', 'always'], ['parity_off', 'hands', 'always'], ['overrun', 'hands_all', 'always']],
+        array_map($keys, ['disabled', 'parity_off', 'overrun']));
+    check('array disk: disabled: no New Config, no format, no other disk; first the cable, then the rebuild', preg_match('/^No ⟦?New Config⟧?.*Format nothing and unplug no other disk\..*cable and power.*start the rebuild/us', $en('disabled')) === 1, $en('disabled'));
+    check('array disk: more gone than parity carries: nobody is sent to rebuild, replace or format', preg_match('/Start no rebuild, format nothing, replace nothing/', $en('overrun')) === 1 && !preg_match('/start the rebuild|on a new disk/', $en('overrun')), $en('overrun'));
+    check('array disk: parity: no files on it, but no protection', str_contains($en('parity_off'), 'No files lie on parity') && str_contains($en('parity_off'), 'it protects nothing'));
+    same('array disk: not recorded: unknown; recorded: itself', ['unknown', 'unknown', 'disabled'], [diskstateArrayTried('disabled', []), diskstateArrayTried(null, ['disabled' => 'x']), diskstateArrayTried('disabled', ['disabled' => 'x'])]);
+    $wrong = [];
+    foreach (DISKSTATE_ARRAY_TRIED as $sit => $case) {
+        $ini = diskstateIni($case);
+        $var = parse_ini_string(diskstateFixture('unraid', $case)['var']);
+        $is = array_filter(array_map(fn (array $x): ?string => diskstateArrayDisk($x, diskstateArray($ini, waBuilding($var, $ini))), $ini));
+        if (!in_array($sit, $is, true)) {
+            $wrong[$sit] = $is;
+        }
+    }
+    same('array disk: whatever he knows was recorded, and the recording gives it', [], $wrong);
 }
 
 function testDiskstateArray(): void

@@ -94,6 +94,11 @@ const DISKSTATE_RANK = [
  *   array     a rebuild copies what parity has, damaged files too — …/file-systems/; without parity a replaced disk is empty
  *   checksums a scrub names the damaged files — btrfs-scrub (above)
  *   filling   replacing while a resilver runs: wait for it — openzfs zpool-replace(8)
+ *   disabled  an array disk that failed while parity carries it: cable and power first, then the rebuild, on a new disk or on the same one — «Replacing
+ *             disks in the array», …/array/replacing-disks-in-array/; ⟦New Config⟧ takes the rebuild away — …/array/array-health-and-maintenance/
+ *   parity_off  the same for a parity disk: no file lies on it
+ *   overrun   more disks gone than parity carries: nothing can be rebuilt from what is there — the same page
+ *             These three only once they were recorded on a real server (DISKSTATE_ARRAY_TRIED); until then: unknown
  *   unknown   from the rule: what is in none of these isn't advised on (Dr. Hippocrash alone shows it; the Night Watchman tells only what he knows).
  *             ⟦New Config⟧ and ⟦Format⟧ are named because they can't be taken back (above)
  */
@@ -105,9 +110,9 @@ const DISKSTATE_PARTS = [
     'lost' => 'nn', 'check' => 's', 'parts' => 's', 'ask' => 's', 'emptied' => 'n', 'emulated' => 'nns', 'unsure' => 'nn', 'format' => 'n', 'format_only' => 'n',
     'retyped' => 'ns', 'locked' => 'nsn', 'bare' => 'ns', 'last' => 'nsss', 'reserve' => 'ss', 'btrfs' => 'nss', 'shrunk' => 'nnnssss', 'shrunk_zfs' => 'nssss',
     'split' => 'swns', 'old' => 'ws', 'idle' => 'sns', 'returned' => 'wsss', 'gone' => 'nss', 'log' => 'wws', 'array' => 'snns', 'errors' => 'nss', 'checksums' => 'nss',
-    'filling' => 'wsn', 'unknown' => 'wns', 'hands' => 'ss', 'hands_all' => 's', 'hands_unknown' => 'sss', 'start' => 'ssss', 'zero' => 's', 'scrub' => 's', 'always' => 's',
+    'filling' => 'wsn', 'disabled' => 'nnss', 'parity_off' => 'wnss', 'overrun' => 'nnws', 'unknown' => 'wns', 'hands' => 'ss', 'hands_all' => 's', 'hands_unknown' => 'sss', 'start' => 'ssss', 'zero' => 's', 'scrub' => 's', 'always' => 's',
 ];
-const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling', 'idle'];       // how to go on, not «stop»: nothing is one click from being lost
+const DISKSTATE_CALM = ['reserve', 'log', 'array', 'errors', 'checksums', 'returned', 'filling', 'idle', 'parity_off'];       // how to go on, not «stop»: nothing is one click from being lost
 
 /**
  * The board of an entry ($p: sit, id, fs, was, cache …), or null: nothing to stop (a cache or spare lost). `say` its own sentences,
@@ -142,7 +147,8 @@ function diskstateBoard(array $p): ?array
         'gone'      => [['gone'], ['hands_all', 'start']],
         // without a second copy a scrub mends nothing and only strains the disk
         'errors'    => [($p['left'] ?? null) === 0 ? ['errors'] : ['errors', 'scrub'], $hands],
-        'last', 'reserve', 'log', 'array', 'btrfs' => [[$board], $hands],
+        'last', 'reserve', 'log', 'array', 'btrfs', 'disabled', 'parity_off' => [[$board], $hands],
+        'overrun'   => [['overrun'], ['hands_all']],
         // a btrfs' other half must not come back at all (no `start`: it would send him to connect it), ZFS' may once everything is seen to be there
         'shrunk'    => $fs === 'zfs' ? [['shrunk_zfs'], $hands] : [['shrunk'], array_slice($hands, 0, 1)],
         default     => [[], []],
@@ -685,6 +691,32 @@ function diskstateEmptyPlace(string $pool, array $disks): ?string
 }
 
 // ===================================================================== the array
+
+/** The situations of an array disk that were recorded on a real server => their case in tests/fixtures/diskstate/unraid.json (testDiskstateArrayDisk). What isn't here is said to be unknown */
+const DISKSTATE_ARRAY_TRIED = [];
+/** Unraid took this disk out of service: disabled, its own disk still there or not */
+const DISKSTATE_DISABLED = ['DISK_DSBL', 'DISK_NP_DSBL'];
+
+/**
+ * What an array or parity disk is that failed — or null: it works, it is being built, it can't be mounted (diskstateUnmountable()), or nobody
+ * knows this state. $array: diskstateArray(). Not yet recorded: `unknown` stands for it (diskstateArrayTried())
+ */
+function diskstateArrayDisk(array $d, array $array): ?string
+{
+    if (!in_array($d['status'] ?? '', DISKSTATE_DISABLED, true) || (($d['device'] ?? '') === '' && ($d['idSb'] ?? '') === '')) {
+        return null;                        // … or the empty second parity place
+    }
+    if (($d['type'] ?? '') === 'Parity') {
+        return $array['works'] < count($array['emulated']) ? 'overrun' : 'parity_off';
+    }
+    return ($d['type'] ?? '') !== 'Data' ? null : ($array['works'] < count($array['emulated']) ? 'overrun' : (($d['fsStatus'] ?? '') === 'Mounted' ? 'disabled' : null));
+}
+
+/** Its situation as far as it was recorded; else unknown */
+function diskstateArrayTried(?string $sit, array $tried = DISKSTATE_ARRAY_TRIED): string
+{
+    return $sit !== null && isset($tried[$sit]) ? $sit : 'unknown';
+}
 
 /**
  * What the array can lose now, from disks.ini: parity counts only when it works (DISK_OK) — not one disabled, invalid, missing or

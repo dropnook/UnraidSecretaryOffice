@@ -207,8 +207,14 @@ function hippoUnknown(array $f, string $name, string $kind, array $d, array $pla
     $case = fn (string $level, array $p): array => ['sit' => 'unknown', 'level' => $level, 'p' => ['name' => $name, 'id' => diskstateId($d)] + $p, 'board' => ['calm' => false, 'parts' => diskstateBoardParts($board ?? ['calm' => false, 'say' => [], 'more' => []])]];
     if ($kind !== 'pool') {
         $status = (string) ($d['status'] ?? '');
-        return $status === 'DISK_OK' || isset($f['building'][$name]) || isset($f['look']['unmount']["disk:$name"]) ? []
-            : [$case('bad', ['what' => 'status', 'status' => $status] + (in_array($name, $f['parity']['emulated'] ?? [], true) ? ['emulated' => true] : []))];
+        if ($status === 'DISK_OK' || isset($f['building'][$name]) || isset($f['look']['unmount']["disk:$name"])) {
+            return [];
+        }
+        $p = ['what' => 'status', 'status' => $status] + (in_array($name, $f['parity']['emulated'] ?? [], true) ? ['emulated' => true] : []);
+        // a disk Unraid took out of service: known as soon as it was recorded on a real server (DISKSTATE_ARRAY_TRIED)
+        $sit = diskstateArrayTried(diskstateArrayDisk($d, $f['parity']), $f['tried'] ?? DISKSTATE_ARRAY_TRIED);
+        $known = $sit === 'unknown' ? null : diskstateBoard(['sit' => $sit, 'id' => diskstateId($d), 'array' => true]);
+        return [$known === null ? $case('bad', $p) : ['sit' => $sit, 'level' => 'bad', 'p' => ['name' => $name, 'id' => diskstateId($d), 'array' => true] + $p, 'board' => ['calm' => $known['calm'], 'parts' => diskstateBoardParts($known)]]];
     }
     if (!array_filter($places, fn (array $x): bool => ($x['device'] ?? '') !== '')) {
         return [$case('bad', ['what' => 'nodisk'])];
@@ -252,7 +258,7 @@ function hippoSmartRow(array $f, string $place, array $d): ?array
     if ($s === null || $id === '') {
         return null;
     }
-    $out = ['read' => $s['read'], 'from' => null, 'v' => []];
+    $out = ['read' => $s['read'], 'from' => null, 'v' => [], 'none' => !$s['v']];         // none: it reports none of them (a virtual disk, SAS)
     foreach ($s['v'] as $k => $v) {
         $g = hippoGrew($f['counts']["smart:$id:$k"] ?? null, $f['now']);
         $out['from'] = $g !== null ? min($out['from'] ?? $g['from'], $g['from']) : $out['from'];

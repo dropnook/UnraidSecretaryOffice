@@ -16,6 +16,7 @@ final class HippoLab
     public array $facts = [];
     public ?array $known = null;                // the Night Watchman's memory (null: he isn't hired)
     public array $saved = [];
+    public ?array $tried = null;                // array disks' situations taken as recorded (null: as the code has them)
 
     public function __construct(public string $tmp)
     {
@@ -45,6 +46,7 @@ final class HippoLab
         [$f, $this->memory] = hippoFacts($this->paths(), hippoMemory(json_decode((string) json_encode($this->memory), true)), $this->before, $now);
         $f['map'] = $map;
         $f['saved'] = $this->saved;
+        $f += $this->tried === null ? [] : ['tried' => $this->tried];
         $out = hippoPatients($f);
         foreach ($out as $i => $p) {
             $out[$i]['loss'] = hippoLoss($p, $f);
@@ -186,12 +188,22 @@ function testHippoUnknown(): void
     $tmp = hardeningTmp('hippo-unknown');
     $now = strtotime('2026-12-24 12:00:00');
     $ini = fn (array $over = []) => array_diff_key(watchDisksIni($over), ['tank' => 1, 'tank2' => 1]);
-    foreach (['DISK_DSBL', 'DISK_NP_DSBL', 'DISK_WRONG', 'DISK_INVALID', 'DISK_SOMETHING_NEW'] as $status) {
+    foreach (['DISK_WRONG', 'DISK_INVALID', 'DISK_SOMETHING_NEW', ...(isset(DISKSTATE_ARRAY_TRIED['disabled']) ? [] : DISKSTATE_DISABLED)] as $status) {
         $p = (new HippoLab("$tmp/$status"))->look($ini(['disk1' => ['status' => $status] + ($status === 'DISK_NP_DSBL' ? ['device' => '', 'id' => ''] : [])]), $now)['disk1'];
         same("hippo unknown: an array disk Unraid calls $status: needs the user, no advice but to change nothing and ask", ['bad', 'unknown', $status, ['unknown', 'always']],
             [$p['verdict'], $p['cases'][0]['sit'], $p['cases'][0]['p']['status'], array_column($p['cases'][0]['board']['parts'], 0)]);
     }
-    same('hippo unknown: … a parity disk too', ['bad', ['unknown']], array_slice(hippoSum((new HippoLab("$tmp/par"))->look($ini(['parity' => ['status' => 'DISK_DSBL']]), $now)['parity']), 0, 2));
+    // once recorded (DISKSTATE_ARRAY_TRIED): the boards of the office
+    $known = function (array $over, string $name) use ($tmp, $ini, $now): array {
+        $lab = new HippoLab("$tmp/" . md5(json_encode($over) . $name));
+        $lab->tried = ['disabled' => 'x', 'parity_off' => 'x', 'overrun' => 'x'];
+        $p = $lab->look($ini($over), $now)[$name];
+        return [$p['verdict'], array_column($p['cases'], 'sit'), $p['cases'][0]['board']['parts'][0][0] ?? null, $p['loss']['one']];
+    };
+    $off = ['status' => 'DISK_DSBL'];
+    same('hippo unknown: … recorded: a disabled disk that parity carries; the parity disk; both at once', [['bad', ['disabled'], 'disabled', 'held'], ['bad', ['parity_off'], 'parity_off', 'none'], ['bad', ['overrun'], 'overrun', 'unknown']],
+        [$known(['disk1' => $off], 'disk1'), $known(['parity' => $off], 'parity'), $known(['disk1' => $off, 'parity' => $off], 'disk1')]);
+    same('hippo unknown: … disabled and its content can\'t be mounted: the board that was there before', ['emulated'], $known(['disk1' => $off + ['fsStatus' => 'Unmountable: wrong or no file system']], 'disk1')[1]);
     // ZFS counts errors on a device that still works: 2.0.4 has no situation for it — «nothing stood out» would be wrong
     $z = watchDisksPool('ok');
     $z['tank']['vdevs']['tank']['vdevs']['mirror-0']['vdevs']['uso204-a']['checksum_errors'] = '1.4K';
@@ -547,6 +559,28 @@ function testHippoDesk(): void
     hardeningRm($tmp);
 }
 
+/** A quiet look writes nothing: a data folder on hard disks may fall asleep — and his own look waits while it sleeps */
+function testHippoQuiet(): void
+{
+    $tmp = hardeningTmp('hippo-quiet');
+    $now = strtotime('2026-12-24 12:00:00');
+    $lab = new HippoLab($tmp);
+    $ini = watchDisksIni();
+    $lab->smart('disk1', [199 => 3]);
+    $print = function (array $ini, int $t, array $z) use ($lab): string { $p = $lab->look($ini, $t, $z); return hippoPrint(array_values($p), $lab->memory); };
+    $a = $print($ini, $now, watchDisksPool('ok'));
+    same('hippo quiet: nothing new in a day of looks: nothing to write', [$a, $a], [$print($ini, $now + 900, watchDisksPool('ok')), $print($ini, $now + 86400, watchDisksPool('ok'))]);
+    $lab->smart('disk1', [199 => 4]);
+    check('hippo quiet: a counter grew, a device failed: written', ($b = $print($ini, $now + 90000, watchDisksPool('ok'))) !== $a && $print($ini, $now + 90900, watchDisksPool('data-dead')) !== $b);
+    file_put_contents("$tmp/appdata.cfg", "shareUseCache=\"prefer\"\nshareCachePool=\"cache\"\n");
+    file_put_contents("$tmp/arr.cfg", "shareUseCache=\"no\"\n");
+    $sleep = fn (string $dir, array $asleep): bool => hippoHomeAsleep($dir, $asleep, $tmp);
+    same('hippo quiet: the data folder\'s own disks count, no others', [false, false, true, false, true, true, false],
+        [$sleep('/mnt/cache/appdata/x', ['disk1' => false, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['cache' => false, 'cache2' => true]),
+         $sleep('/mnt/user/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/user/appdata/x', ['cache' => true]), $sleep('/mnt/user/arr/x', ['disk1' => true, 'cache' => false]), $sleep('/tmp/x', ['disk1' => true])]);
+    hardeningRm($tmp);
+}
+
 /** His look into the folders while it hangs: ended, left behind, tried again later — the agent never waits */
 function testSecondTimeHippo(): void
 {
@@ -599,7 +633,7 @@ function testHippoWords(): void
     $miss = fn (string $pre, array $codes): array => array_values(array_filter($codes, fn ($x) => !isset($de["$pre.$x"])));
     // as desk.js title(): what failed shares a title, so do those that can't be mounted
     $title = ['bare' => 'failed', 'last' => 'failed', 'reserve' => 'failed', 'lost_place' => 'lost', 'unsure' => 'lost'];
-    same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'filling', ...array_keys(HIPPO_PARTS)])));
+    same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'parity_off', 'overrun', 'filling', ...array_keys(HIPPO_PARTS)])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
         'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
@@ -626,7 +660,7 @@ function testHippoWords(): void
     check('hippo page: read only: it asks the agent for nothing but its state', !str_contains($js, 'Office.api.post('));
     // taken apart under node
     $boards = [];
-    foreach ([...array_keys(DISKSTATE_RANK), 'unknown'] as $sit) {
+    foreach ([...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'parity_off', 'overrun'] as $sit) {
         foreach (['xfs', 'zfs', 'btrfs'] as $fs) {
             $b = diskstateBoard(['sit' => $sit, 'fs' => $fs, 'was' => $fs, 'cache' => $fs !== 'xfs', 'id' => $fs === 'zfs' ? '' : 'S', 'old' => $fs === 'btrfs' ? 'S1' : '']);
             $b === null || $boards[] = ['name' => "$sit $fs", 'parts' => diskstateBoardParts($b)];

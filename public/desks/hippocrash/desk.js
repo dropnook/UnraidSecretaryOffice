@@ -108,7 +108,7 @@ function reasons(c, w) {
   if (c.level === 'wait') { /* the board says it */ }
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
-  else if (c.sit === 'unknown') { say(p.what || 'status'); if (p.emulated) say('computed'); }
+  else if (['unknown', 'disabled', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && c.sit !== 'overrun') say('computed'); }
   else if (c.sit === 'crc') say('since');
   else if (c.sit === 'wear') {
     const grew = Object.entries(p.grew || {}).map(([a, n]) => `${attr(a)} ${fmt.number(n)}`).join(', ');
@@ -238,7 +238,7 @@ function smartRows(p, name) {
   const all = p.smart && typeof p.smart === 'object' ? Object.entries(p.smart) : [];
   return all.filter(([n, s]) => s && (!name || n === name)).map(([n, s]) => {
     const v = (Array.isArray(s.v) ? s.v : []).map(([a, now, grew]) => T(grew > 0 ? 'smart.grew' : 'smart.value', { what: attr(a), n: now, grew }));
-    const text = [(v.length ? v.join(', ') : T('smart.zero')) + '.', s.from ? T('smart.from', { when: fmt.date(s.from) }) : ''].filter(Boolean).join(' ');
+    const text = [(v.length ? v.join(', ') : T(s.none ? 'smart.none' : 'smart.zero')) + '.', s.from ? T('smart.from', { when: fmt.date(s.from) }) : ''].filter(Boolean).join(' ');
     return [(all.length > 1 && !name ? `${n}: ` : '') + T('detail.smart', { when: when(s.read) }), text];
   });
 }

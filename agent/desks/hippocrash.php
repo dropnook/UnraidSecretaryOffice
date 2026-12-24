@@ -18,6 +18,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/hippocrash-look.php';
 
 const HIPPO_EVERY = 900;                   // s: a look of his own, so that he knows a disk's history before it fails
+const HIPPO_KEEP  = 6 * 3600;              // s: written down at least so often; in between only when something changed — a data folder on hard disks may sleep
 
 $GLOBALS['hippoMap'] = null;               // the look into the disks' folders while it runs: {process, until}
 $GLOBALS['hippoNext'] = null;              // his next look (monotonic)
@@ -68,13 +69,27 @@ function hippoTick(?bool $running = null, ?bool $hired = null): void
         return;
     }
     $GLOBALS['hippoNext'] = hrtime(true) + HIPPO_EVERY * 1000000000;
-    if (($running ?? arrayRunning()) && ($hired ?? deskHired('hippocrash'))) {
+    if (($running ?? arrayRunning()) && ($hired ?? deskHired('hippocrash')) && !hippoHomeAsleep(DATA_DIR, sleepingDisks())) {
         hippoScan();
     }
 }
 
+/** Does the data folder lie on a sleeping disk? Then his own look waits: what he keeps is read and written there. $shares: the tests' */
+function hippoHomeAsleep(string $dir, array $asleep, string $shares = WA_SHARES_DIR): bool
+{
+    if (!in_array(true, $asleep, true) || !preg_match('#^/mnt/([^/]+)/([^/]+)#', $dir, $m)) {
+        return false;
+    }
+    if (!in_array($m[1], ['user', 'user0'], true)) {
+        return baseAsleep($m[1], $asleep);
+    }
+    $cfg = readCfg("$shares/$m[2].cfg");
+    $pool = in_array($cfg['shareUseCache'] ?? '', ['only', 'prefer', 'yes'], true) ? (string) ($cfg['shareCachePool'] ?? '') : '';
+    return $pool === '' || baseAsleep($pool, $asleep);         // on the array: any of its disks
+}
+
 /**
- * The look: read, judged, written. $page: his page is open (a disk's folders are looked at again after an hour, not only after a day); $map:
+ * The look: read, judged, and written down when it is worth it (hippoPrint()). $page: his page is open (a disk's folders are looked at again after an hour, not only after a day); $map:
  * may the look into the folders start now
  */
 function hippoScan(bool $page = false, bool $map = true): array
@@ -89,16 +104,33 @@ function hippoScan(bool $page = false, bool $map = true): array
     $state = hippoState($f, $was, $folders);
     // someone who doesn't work here keeps nothing
     if (deskHired('hippocrash')) {
-        writeAtomic($file, jsonEncode($memory));
+        $print = hippoPrint($state['patients'], $memory);
+        $write = $page || $GLOBALS['hippoMap'] === null && !$map || $print !== ($memory['print'] ?? null) || clockPast((int) ($memory['written'] ?? 0), $now) <= $now - HIPPO_KEEP;
+        if ($write) {
+            writeAtomic($file, jsonEncode(['print' => $print, 'written' => $now] + $memory));
+        }
         $due = $map && $GLOBALS['hippoMap'] === null ? hippoMapDue($state['patients'], $f, $folders, $page ? HIPPO_MAP_HOUR : HIPPO_MAP_DAY) : [];
         if ($due) {
             hippoMapStart($due);
         }
         $state['mapping'] = $GLOBALS['hippoMap'] !== null;
         $state['duration_ms'] = intdiv(hrtime(true) - $t0, 1000000);
-        writeAtomic(deskFile('hippocrash'), jsonEncode($state));
+        if ($write || $state['mapping']) {
+            writeAtomic(deskFile('hippocrash'), jsonEncode($state));
+        }
     }
     return $state;
+}
+
+/** What makes a look worth writing down: the judgement and what he remembers, without the times that move at every look */
+function hippoPrint(array $patients, array $memory): string
+{
+    $m = $memory['disks'];
+    $still = fn (array $list, array $keys): array => array_map(fn ($x) => is_array($x) ? array_intersect_key($x, array_flip($keys)) : $x, $list);
+    return md5((string) json_encode([
+        array_map(fn (array $p): array => [$p['name'], $p['id'], $p['verdict'], array_map(fn (array $c): array => [$c['sit'], $c['level'], array_diff_key($c['p'], ['since' => 1])], $p['cases']), array_diff_key($p['loss'], ['at' => 1, 'kept' => 1])], $patients),
+        $memory['counts'], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']),
+        $still($memory['pools'], ['tolerates', 'plan', 'devices', 'filling'])]));
 }
 
 /** The look into the folders, as a process of its own */
