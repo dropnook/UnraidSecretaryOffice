@@ -126,6 +126,8 @@ function testSetupDecideLater(): void
             [$r['none']['keys'] ?? null, $r['none']['known'] ?? null, $r['none']['run'] ?? null, $r['none']['skip'] ?? null, $r['none']['ignore'] ?? null, $r['none']['folders'] ?? null, $r['none']['dump'] ?? null]);
         same('later: … they stand under «left open», the changes hold only what is not new (and the rule for the folder of the VM: «domains» has no record of its folders yet)', [array_map(fn ($n) => [$n, true], $new), ['setup.apply_group_later {"n":7}'], ['flash|mode', 'libvirt|mode', 'share|domains|kopia_ignore']],
             [$r['none']['rows'] ?? null, $r['none']['said'] ?? null, $r['none']['changes'] ?? null]);
+        same('later: … nor when settings.ini lacks the empty lists, as setup.sh writes it - no line «containers that keep running» for an app left open',
+            [$r['none']['changes'] ?? null, []], [$r['bare']['changes'] ?? null, $r['bare']['run'] ?? null]);
         same('later: one new share taken in after all - it alone is sent, the rest stays open, nothing saved is missing',
             [['share|Filme|mode'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/'], ['flash|mode', 'libvirt|mode', 'share|Filme|mode', 'share|domains|kopia_ignore'], []],
             [$r['one']['keys'] ?? null, $r['one']['known'] ?? null, $r['one']['ignore'] ?? null, $r['one']['changes'] ?? null, $r['one']['unsaid'] ?? null]);

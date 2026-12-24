@@ -3377,6 +3377,9 @@ function setupSaved() {
   Object.keys(O).forEach((k) => { if (!/^share\|.+\|(id|locations)$/.test(k)) saved[k] = O[k]; });
   // kopia_known (engine 2.21) missing means "not recorded yet" - recording it is a change Apply makes
   Object.keys(P).forEach((k) => { if (!(k in O) && have.has(section(k)) && !/\|kopia_known$/.test(k)) saved[k] = P[k]; });
+  // … but what it proposes for an app left open is nothing saved (setup.sh leaves empty lists out): these lines go without it (setupDerive())
+  const open = new Set((setup.model ? setup.model.apps : []).flatMap((a) => a.members.filter((n) => !decidedCts(a).includes(n))));
+  ['docker|no_stop', 'docker|skip'].forEach((k) => { if (!(k in O) && Array.isArray(saved[k])) saved[k] = saved[k].filter((n) => !open.has(n)); });
   // a key with a default of the engine's own: missing means that default, whatever the plan proposes (asleep_pools
   // missing = wake - a plan's «skip» must show as a change, not as what is saved)
   Object.entries(ENGINE_DEFAULTS).forEach(([k, v]) => { if (!(k in O) && (k in P || k in saved)) saved[k] = v; });

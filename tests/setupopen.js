@@ -93,6 +93,11 @@ out.before = { keys: newKeys(), rows: rows(), changes: changes(), said: all(dial
 if (b.laterSet) {
   buttonOf('setup.later_all').onclick();
   out.none = { keys: newKeys(), ...lists(), changes: changes(), rows: rows(), dump: 'dump|newdb|type' in b.setupDecisions(), said: all(dialog.body, (n) => n.tag === 'p').map((n) => n.text).filter((t) => /apply_group/.test(t)) };
+  // settings.ini as setup.sh writes it: empty lists left out - an app left open changes none of them
+  const bare = plan(); delete bare.O['docker|no_stop']; delete bare.O['docker|skip'];
+  open(bare); b.setupApply(); buttonOf('setup.later_all').onclick();
+  out.bare = { changes: changes(), run: lists().run };
+  open(); b.setupApply(); buttonOf('setup.later_all').onclick();
   buttonOf('setup.later_take', '"name":"Filme"').onclick();
   out.one = { keys: newKeys(), ...lists(), changes: changes(), rows: rows(), unsaid: unsaid(), kept: Object.entries(S.plan.declined).map(([k, d]) => [k, d.value]).sort() };
   // a new plan (a tour, after the Apply): what was left open is still open, the others' choices stay
