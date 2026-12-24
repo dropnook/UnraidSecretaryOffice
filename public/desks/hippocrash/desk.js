@@ -3,6 +3,8 @@
    elsewhere; and when something is wrong, a board at the top in place of the
    bubble: what to leave alone, what is at stake, the safe next step.
    The desk only looks: no action, no repair, nothing told to a colleague.
+   The second page, the operating table, is empty for now: it shows what is
+   planned, each marked «comes later», and what will never be done.
    The agent part lives in agent/desks/hippocrash*.php; the boards' sentences are
    the office's own (disk.stop.*, agent/lib/diskstate.php). */
 (() => {
@@ -18,8 +20,20 @@ const STAKES_SHOWN = 6;            // … on a board
 const COUNTS = ['offsite', 'partner', 'usb'];      // a copy that doesn't die with the disk
 const FS = { xfs: 'XFS', zfs: 'ZFS', btrfs: 'Btrfs', reiserfs: 'ReiserFS', ntfs: 'NTFS', exfat: 'exFAT' };
 
+/* What the operating table is meant for (the plan's stages 3 to 5). NOTHING OF IT IS BUILT: every card says so. An operation that comes gets its
+   `act` here — a function that starts it —, and its card a button in place of «comes later». original: what happens to it — copy: nothing, the
+   work is done on a copy · read: it is only read. */
+const OPERATIONS = [
+  { id: 'rescue', original: 'read', act: null },
+  { id: 'files', original: 'read', act: null },
+  { id: 'repair', original: 'copy', act: null },
+  { id: 'open', original: 'read', act: null },
+];
+const NEVER = ['format', 'config', 'rebuild', 'assign', 'original'];
+
 let state = null;
 let view = null;
+let page = '';                     // his two pages: '' the consulting hours, 'table' the operating table
 let again = 0;                     // asks once more while he looks into the folders
 const unfolded = new Set();        // the cards, rows and «Details» opened in this visit
 
@@ -140,10 +154,10 @@ function sentences(c) {
 
 // ------------------------------------------------------------------ a case: the board
 
-const list = (items) => { const u = el('ul'); items.forEach((x) => u.appendChild(x.nodeType ? x : el('li', '', x))); return u; };
+const list = (items) => { const u = el('ul', 'hc-list'); items.forEach((x) => u.appendChild(x.nodeType ? x : el('li', '', x))); return u; };
 
 /** A case in full: what is so, what to leave alone, what is at stake, the next step, the details */
-function caseBox(p, c, top) {
+function caseBox(p, c, top, flat) {
   const s = sentences(c);
   const box = el('div', `hc-board ${c.sit === 'unknown' && c.level !== 'bad' ? 'hc-plain' : c.level === 'bad' ? 'hc-red' : 'hc-amber'}`);
   box.dataset.sit = c.sit;
@@ -160,7 +174,7 @@ function caseBox(p, c, top) {
     act.appendChild(a);
     box.appendChild(act);
   }
-  const d = caseDetails(p, c);
+  const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
 }
@@ -180,22 +194,31 @@ function stake(p) {
   return list([...items, ...shares, ...(more > 0 ? [T('loss.more', { n: more })] : [])]);
 }
 
-function caseDetails(p, c) {
+/** Which disk it is, by its serial, and what it reports: folded — flat on a board that is folded itself */
+function caseDetails(p, c, flat) {
   const q = c.p || {};
   const rows = [];
   if (q.id) rows.push([T('detail.id'), q.id]);
   if (Array.isArray(q.others) && q.others.length) rows.push([T('detail.others'), q.others.join(', ')]);
   smartRows(p, q.name).forEach((r) => rows.push(r));
-  return rows.length ? fold(`case:${p.name}:${c.sit}:${q.name || ''}`, rows) : null;
+  if (!rows.length) return null;
+  if (!flat) return fold(`case:${p.name}:${c.sit}:${q.name || ''}`, rows);
+  const box = el('div', 'hc-details');
+  box.append(el('h4', '', T('details')), facts(rows));
+  return box;
+}
+
+function facts(rows) {
+  const dl = el('dl', 'kv');
+  rows.forEach(([k, v]) => dl.append(el('dt', '', k), el('dd', '', v)));
+  return dl;
 }
 
 function fold(key, rows) {
   const det = el('details', 'hc-details');
   det.open = unfolded.has(key);
   det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
-  const dl = el('dl', 'kv');
-  rows.forEach(([k, v]) => { const dd = el('dd'); if (v && v.nodeType) dd.appendChild(v); else dd.textContent = v; dl.append(el('dt', '', k), dd); });
-  det.append(el('summary', '', T('details')), dl);
+  det.append(el('summary', '', T('details')), facts(rows));
   return det;
 }
 
@@ -487,11 +510,46 @@ function boards(list) {
       const det = el('details', 'hc-rest');
       det.open = unfolded.has(key);
       det.ontoggle = () => { if (det.open) unfolded.add(key); else unfolded.delete(key); };
-      det.append(el('summary', '', title(c)), caseBox(p, c, true));
+      det.append(el('summary', '', title(c)), caseBox(p, c, true, true));
       box.appendChild(det);
     });
   }
   return box;
+}
+
+// ------------------------------------------------------------------ the operating table
+
+const PAGES = () => [{ id: '', text: T('page.consult') }, { id: 'table', text: T('page.table') }];
+
+function operation(o) {
+  const said = el('dl', 'hc-op');
+  [['when', T(`op.${o.id}.when`)], ['what', T(`op.${o.id}.what`, { obj: Office.lang === 'de' ? Office.nameObject('restore') : Office.t('restore.name') })], ['original', T(`op.original_${o.original}`)]]
+    .forEach(([k, v]) => said.append(el('dt', '', T(`op.${k}`)), el('dd', '', v)));
+  return Office.tile({ name: T(`op.${o.id}.title`), chip: T('op.later'), cls: 'hc-opcard', extra: [said] });
+}
+
+/** The operating table: free — and what it is meant for one day, said as what it is: planned, not there */
+function tablePage() {
+  const out = [];
+  const urgent = emergencies();
+  if (urgent.length) {
+    const c = el('div', 'callout warn', `${T('today.now', { names: Office.namesSome([...new Set(urgent.map((x) => x.p.name))]) })} `);
+    const a = el('a', '', T('today.go'));
+    a.href = `#/${ID}`;
+    c.appendChild(a);
+    out.push(c);
+  }
+  const free = el('div', 'hc-free');
+  free.append(Office.avatar(ID, true), el('p', '', T('table.empty')), el('small', '', T('table.free')));
+  const section = (key, sub, ...kids) => {
+    const s = el('section', 'section');
+    s.append(Office.sectionHead(T(`${key}.title`), sub, { place: `${key}.title` }), ...kids);
+    return s;
+  };
+  const cards = el('div', 'cards');
+  OPERATIONS.forEach((o) => cards.appendChild(operation(o)));
+  out.push(free, section('table', T('table.sub'), cards), section('never', '', list(NEVER.map((k) => T(`never.${k}`)))), section('today', '', el('p', 'hc-today', T('today.text'))));
+  return out;
 }
 
 function notes() {
@@ -509,7 +567,12 @@ function notes() {
 function render() {
   const desk = Office.desks.get(ID);
   const urgent = state ? emergencies() : [];
-  const { head } = Office.deskHead(desk, { bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
+  const pages = { list: PAGES(), current: page };
+  if (page === 'table') {
+    view.replaceChildren(Office.deskHead(desk, { bubble: T('bubble.table'), pages }).head, ...tablePage());
+    return;
+  }
+  const { head } = Office.deskHead(desk, { pages, bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
   if (urgent.length) head.classList.add('hc-urgent');
   if (!state) { view.replaceChildren(head); return; }
   const help = Office.pageHelp(ID, ['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => [T(`help.${k}`), T(`help.${k}_text`)]));
@@ -521,6 +584,8 @@ Office.desk({
   id: ID,
   mount(root, sub) {
     view = root;
+    page = Office.pageFrom(PAGES(), sub);
+    if (page === 'table') { render(); load(false); return; }
     unfolded.clear();
     if (bar) bar.reset();
     // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
@@ -556,6 +621,8 @@ Office.places(ID, [
   { kind: 'section', key: 'loss.title', route: `#/${ID}/loss` },
   ...['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
   ...sw.places(),
+  // the operating table (#/hippocrash/table)
+  ...['table', 'never', 'today'].map((k) => ({ kind: 'section', key: `${k}.title`, route: `#/${ID}/table`, crumb: 'page.table' })),
 ]);
 Office.placesFrom(ID, (s) => (Array.isArray(s.patients) ? s.patients : []).filter((p) => p && typeof p.name === 'string')
   .map((p) => ({ text: p.name, sub: Office.has(`${ID}.verdict.${p.verdict}`) ? T(`verdict.${p.verdict}`) : '', route: `#/${ID}/disk/${p.name}`, anchor: `patient:${p.name}` })));

@@ -6,9 +6,12 @@
     "help.unknown",
     "help.verdicts",
     "loss.title",
+    "never.title",
     "patients.title",
+    "table.title",
     "tile.loss",
-    "tile.patients"
+    "tile.patients",
+    "today.title"
   ],
   "texts": [
     "help.growth_text",

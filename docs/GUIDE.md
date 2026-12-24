@@ -18,6 +18,7 @@ Each desk is one person with one job. Hire only the ones your server needs.
 | 👥 | **The Team Lead** | Suggests whom to hire, lists what is left to do, pairs partner offices. |
 | 📸 | **Ms. Snapshotini** | Every ZFS, btrfs and VM snapshot: create, delete, rename, hold, schedules with a retention. |
 | 🏮 | **The Night Watchman** | Says how securely the server stands, writes down what is different from normal, says who woke your disks. |
+| 🩺 | **Dr. Hippocrash** | A card for every disk and pool: what you would lose if it failed today, and in an emergency what to leave alone. |
 | 🧹 | **Ms. Dustdevil** | Shows how full everything is and clears away what nobody uses, into a storeroom first. |
 | 📝 | **Ms. Protocolli** | Reads every log, counts errors and warnings, says what fills /var/log. |
 | 💼 | **The Consultant** | Installs the tools the office relies on with you, a preview first. |
@@ -645,6 +646,31 @@ over SMB or NFS, the mover, a task. Per disk how often today and in 7 days. He n
 only SSDs and NVMe the tile says there is nothing to watch.
 
 <a name="watchman-book"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/watchman-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/watchman-light.png" alt="The Night Watchman&#x27;s watch book: what was different from normal"></picture></a>
+
+### Dr. Hippocrash
+
+The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocrash explains it. Looks only: nothing is
+repaired, formatted or changed, no disk is read out or woken, no notification is sent.
+
+- **Patients:** a card for every array disk, parity disk and pool, its disks under it. Whatever stands out comes first:
+  *needs you* (something failed), *suspicion* (a counter grew, for example transfer errors: rather the cable than the disk),
+  *being built*, *not examined* (it sleeps, or gave no answer), else *nothing stood out*. Never «healthy»: a disk can fail
+  without a warning.
+- **What would I lose?** For every disk and pool, the worst case first: whether anything is lost if it fails today, whether
+  Unraid can rebuild it, and which shares lie on it, each with its backup: offsite and when, at a partner, on USB, or none.
+  A snapshot on the same pool doesn't count, it goes with the pool. «At least» these shares: whole shares, not single files.
+  Reserve is what is left now, not how the pool was built; what can't be known is said to be unknown.
+- **In an emergency** a board stands at the top: what you leave alone now, what is at stake, the safe next step, and the way to
+  Unraid's *Diagnostics*. The words are the same as the Night Watchman's. A pool may show an old state: that is said, never
+  which disk has it.
+- **«That I don't know»:** advice only for situations that were tried on a real server. An array disk Unraid has disabled
+  isn't one of them yet: change nothing, save the diagnostics, ask in the Unraid forum.
+- **Sleeping disks** show what was seen when they were last awake, with the date. Which shares lie on a disk is looked up at most
+  once a day while it is awake anyway, once an hour while the page is open.
+- **The operating table**, the second tab, is still empty. It shows what is meant to come one day (rescuing a sick disk onto an empty one,
+  listing damaged files, repairing a copy, opening a pool read-only) and what Dr. Hippocrash will never do. Nothing of it is built in yet.
+- Only what Mr. Backupsy's runs made counts as a backup; other backups aren't known here. Counters are compared with the
+  last 30 days, beginning when Dr. Hippocrash is hired.
 
 ### Ms. Dustdevil
 

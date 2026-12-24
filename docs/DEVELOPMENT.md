@@ -98,6 +98,7 @@ data/
 ├── restore/, restore-drill/   Mr. Restori's journals, the drill's runs, certificates and its record of throwaways
 ├── mediacache/, gather/   Jack Streamer's tools: their settings, lists and status files (embycache.before-1.65.0: the old one, kept)
 ├── moverelli/             Ms. Moverelli's Smart Mover: smart_mover.ini, excludes/, its log and status, her runs
+├── hippocrash-memory.json, hippocrash-map.json   what Dr. Hippocrash saw of the disks before, which shares lie where
 └── advisor/, caretaker/, cleanup/, snapshot/, watchman/   the desks' own folders
 ```
 
@@ -692,7 +693,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
 `nightorder.php`, `poollevel.php`) and links (`#/<desk>`) — each must work on its own. Entry tests: `testSnapshot*`, `testPlanGone`,
 `testSleepingPools`, `testBackup*`, `testSetup*`, `testJack*`, `testMoverelli*`, `testNight*`, `testPoolLevel`, `testHireNeeds`,
 `testLogs*`, `testWatchman*`, `testParityWhy`, `testCleanup*`, `testWhere*`, `testHiddenStoreroom`, `testAdvisor*`,
-`testRestore*`, `testCaretaker*`, `testAckContent`, `testPartner*`, `testFanboy*` (part `fanboy`), `testAlwaysOn*` (part `alwayson`).
+`testRestore*`, `testHippo*`, `testCaretaker*`, `testAckContent`, `testPartner*`, `testFanboy*` (part `fanboy`), `testAlwaysOn*` (part `alwayson`).
 
 * **`snapshot` — Ms. Snapshotini.** ZFS/btrfs/VM snapshots and plans (lib/snapshotplans.php, `uso-plan-<plan>-…`; retention
   touches only those, never the engine's; plans read only via `snapPlans()`; a gone target is no failure). Lists awake ZFS pools
@@ -1309,7 +1310,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `{thing}` names what an entry is about across days and boots (`watchmanRuleThings()`: a sensor, disk, program, port,
   module, device, the CPU, a CVE, a product), `{thing, max_c}` a sensor up to so many °C; asked more clearly: flash_boot,
   ld_preload, net_gateway, vuln_known, hw_mce, hw_ecc, a whole product.
-  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
+  **Disks and pools that fail** (2.0.4, watchman-disks.php on `agent/lib/diskstate.php`, the look and its memory in `agent/lib/disklook.php` (2.1.0, shared with Dr. Hippocrash), tests/diskstate-tests.php on what Unraid 7.4 and OpenZFS
   2.4.4 really showed: tests/fixtures/diskstate/). **No disk is ever read for it.** `hw_unmount`: `fsStatus` «Unmountable…» — Unraid's `monitor` never
   reads it. Its texts are the same for a new empty disk and a broken one, so what counts is what ran there before (`state.json` `disks`: `mounted`
   by disk id, `places` by name — a rebuilt disk is new and holds the old one's data; at his very first look also the pool's `uuid` and the backup
@@ -1343,6 +1344,24 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   exception. **The stop boards** (`disk.stop.*` in public/lang: the office's own words, any desk may show them; which sentences: `diskstateBoard()`,
   the page gets them as `stop`): **whoever does literally what one says never loses data** (`testDiskstateBoards`). ⟦Format⟧ is one button for all unmountable
   disks at once — every board near it says so. A new sentence needs its source beside it. Not looked at: an internal boot pool, pools that aren't Unraid's.
+* **`hippocrash` — Dr. Hippocrash** (2.1.0; the same name in all five languages, without Mr. or Ms.; first stage «consultation»). Two pages from the start
+  (the owner, 2026-12-24): the operating table (`#/hippocrash/table`) is empty and says so — «no operation is planned» —, below it what is meant to come (`OPERATIONS` in desk.js, one list: an operation that comes gets its `act` there), every
+  card marked «comes later», no date, no button; what is never done; what to do in an emergency today. **Reads only: no action but `refresh`, no notification, no finding, no job for a colleague; a colleague is a plain link.** hippocrash-look.php reads
+  (disks.ini, var.ini, Unraid's own SMART readings, `diskLook()`, `waPoolRedundancy(…, known:, ask:)` — awake ZFS pools only), hippocrash-cases.php judges and
+  hippocrash-loss.php reckons the loss, both pure (tests/hippocrash-tests.php on tests/fixtures/diskstate/). **One judgement with the Night Watchman:** the look and its memory are
+  agent/lib/disklook.php; while he works here his memory is used through `diskLookKnown()` (what the user answered him counts), else the desk's own
+  (hippocrash-memory.json: `diskRemember()`; a `split` nobody answered ends after `HIPPO_SPLIT` days: what ran on so long counts). **He knows only what 2.0.4 knows and
+  what was recorded;** everything else Unraid or ZFS reports is the situation `unknown` (`disk.stop.unknown`): an array disk whose status isn't DISK_OK (never recorded on a
+  server: add the recording and a board in diskstate.php before he says more), a pool without a disk, ZFS counting errors on a device that works or knowing of damaged files
+  (`diskstateZfsErrors()`). **The boards are the office's** (`diskstateBoard()`); `DISKSTATE_PARTS` says per sentence whether it forbids, explains or is a step, so his page puts «leave
+  alone» and «next step» apart without a second text (`testDiskstateParts`: as many letters as sentences in all five languages; a name goes in after the text was taken apart). His own
+  sentences (`board.crc|wear|reads`, `HIPPO_PARTS`) are for counters alone. **Growth, never the count** (`hippoCount()`: steps of 30 days per serial or btrfs device; a value that fell starts
+  anew; a clean scrub ends btrfs'). Verdicts: bad, look, wait, unseen, asleep, ok — never «healthy» (`testHippoWords`). **Loss:** `one` none | all | gone | held (failed, computed from parity; `last`:
+  one failure more takes it) | unknown, `why` a code (lang `loss.why.*`), null and unread are `unknown`, never a protection. Shares: `is_dir` and one entry of the top folders of an awake disk (an empty
+  folder is no loss), by a process of its own (`job hippocrash-map`, ended after `HIPPO_MAP_WAIT` s: a dying disk may hold it, never the agent), once a day by himself, once an hour with his page open;
+  never on a disk that can't be mounted, has errors, is computed from parity (that would wake the others) or lies in a left-out place; hippocrash-map.json, an entry of another disk
+  doesn't hold (`hippoMapNow()`). Saved: `backupProtectionInfo()` with the copy's own time; local snapshots and copies on this server don't count, folders the copy doesn't hold are named (`hippoLess()`).
+  Demo states come from his own code: `php tools/hippocrash/demo-states.php` in a copy on a test server.
 * **`cleanup` — Ms. Dustdevil.** «Where is what» (operational advice, **never security**; read only) and «Tidying up» (what a
   drill or restore left: only what his journals name). **Reserve is what is left, not how it was built** (2.0.4): `waPoolRedundancy()`
   (`tolerates` now, `plan` as built, `out` what failed, null = not known, `unread` = asleep or no answer) and `waParity()` (`works`, `off`, `emulated`, `left`; `present` only
@@ -1968,6 +1987,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
 | a ZFS hold | Hold · held · Release hold | Schützen · geschützt · Schutz aufheben | Proteggi · protetto · Togli la protezione | Protéger · protégé · Lever la protection | Proteger · protegida · Quitar la protección |
 | a small coloured mark on a row or card (the UI's «chip»; never the word chip in a text) | label | das Schildchen | l'etichetta | l'étiquette | la etiqueta |
 | the Night Watchman's area · its light · «always okay» · a threshold or switch · his second page · his history | area · light · exception · setting · Setup · history | der Bereich · die Ampel · die Ausnahme · die Einstellung · die Einrichtung · der Verlauf | l'area · il semaforo · l'eccezione · l'impostazione · Impostazioni · la cronologia | la zone · le feu · l'exception · le réglage · Réglages · l'historique | el área · el semáforo · la excepción · el ajuste · Ajustes · el historial |
+| Dr. Hippocrash's verdicts (never «healthy») · his page | needs you · suspicion · being built · not examined · nothing stood out · Patients · What would I lose? | braucht dich · Verdacht · im Aufbau · nicht untersucht · nichts Auffälliges · Patienten · Was verliere ich? | ha bisogno di te · sospetto · in costruzione · non visitato · nulla di particolare · Pazienti · Che cosa perderei? | a besoin de toi · soupçon · en construction · non examiné · rien à signaler · Patients · Que perdrais-je ? | te necesita · sospecha · en construcción · sin examinar · nada llamativo · Pacientes · ¿Qué perdería? |
 | thank-you levels | a coffee for the team · a round for everyone · cake for the whole office · a pay rise and the donations | ein Kaffee fürs Team · eine Runde für alle · Kuchen fürs ganze Büro (deliberately) · Lohnerhöhung und Spenden | un caffè per il team · un giro per tutti · una torta per tutta la segreteria · un aumento e le donazioni | un café pour l'équipe · une tournée pour tout le monde · du gâteau pour tout le secrétariat · une augmentation et les dons | un café para el equipo · una ronda para todos · pastel para toda la secretaría · un aumento de sueldo y las donaciones |
 | share · disk · /boot · Docker template · a log · dataset · Emby's key | share · disk · the flash (a physical stick stays a stick) · template · log · dataset · API key | der Share · die Disk (not Platte) · der Flash · das Template (not Vorlage) · das Protokoll (not Log) · das Dataset · der API-Schlüssel | la condivisione · il disco · l'unità flash · il template · il log (registro = watch book) · il dataset · la chiave API | le partage · le disque · la flash · le modèle · le journal · le dataset · la clé API | el recurso compartido · el disco · el flash · la plantilla · el registro · el dataset · la clave API |
 | Unraid's bell · user → makers · menu item | notifications · report · Report a problem or a wish… | die Benachrichtigungen (one sent: eine Meldung) · die Rückmeldung · Problem oder Wunsch mitteilen… | le notifiche · la segnalazione · Segnala un problema o un desiderio… | les notifications · le signalement · Signaler un problème ou un souhait… | las notificaciones · el comentario · Contar un problema o un deseo… |
