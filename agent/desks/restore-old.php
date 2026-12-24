@@ -32,7 +32,11 @@ function rsoFile(): string
     return rsData() . '/old-server.json';
 }
 
-/** The lists kept, the newest first; $broken: there is a file and it can't be read as one of his */
+/**
+ * The lists kept, the newest first; $broken: there is a file and it can't be read as one of his
+ *
+ * @param-out bool $broken
+ */
 function rsoRead(?bool &$broken = null): array
 {
     $file = rsoFile();
