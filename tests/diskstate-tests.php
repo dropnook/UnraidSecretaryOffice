@@ -836,7 +836,7 @@ function testWatchmanDisksBtrfs(): void
         $x->btrfs('unraid-went-on-with-one');
         same("watch btrfs: Unraid went on with one half of the mirror: told, by its name, nothing left ($what)", [['hw_member'], ['hw_member_shrunk!'], 'tank2', 0, $alert],
             [...$x->round($one, $now + 300), $x->last()['p']['name'], $x->last()['p']['left'], watchmanDisksAlert([$x->last()])]);
-        same('watch btrfs: … once', [[], ['hw_member_shrunk!']], $x->round($one, $now + 600));
+        same('watch btrfs: … once, and with btrfs\' own board: the old half never back', [[], ['hw_member_shrunk!'], ['shrunk']], [...$x->round($one, $now + 600), watchmanDisksBoard($x->last())['say']]);
     }
     foreach (['de', 'en', 'it', 'fr', 'es'] as $lang) {
         check("watch btrfs: … its words and its board in $lang", str_contains($x->words($lang), 'tank2') && !preg_match('/\{\w+\}|disk\.stop|entry\.|reserve\./', $x->words($lang)) && strlen($x->words($lang)) > 300, $x->words($lang));
