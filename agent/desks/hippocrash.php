@@ -129,7 +129,7 @@ function hippoPrint(array $patients, array $memory): string
     $still = fn (array $list, array $keys): array => array_map(fn ($x) => is_array($x) ? array_intersect_key($x, array_flip($keys)) : $x, $list);
     return md5((string) json_encode([
         array_map(fn (array $p): array => [$p['name'], $p['id'], $p['verdict'], array_map(fn (array $c): array => [$c['sit'], $c['level'], array_diff_key($c['p'], ['since' => 1])], $p['cases']), array_diff_key($p['loss'], ['at' => 1, 'kept' => 1])], $patients),
-        $memory['counts'], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']),
+        $memory['counts'], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']), array_keys($m['first']),
         $still($memory['pools'], ['tolerates', 'plan', 'devices', 'filling'])]));
 }
 

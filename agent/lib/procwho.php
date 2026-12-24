@@ -24,7 +24,7 @@ const PROCWHO_FILES  = 20;              // files kept per process unless the cal
 // the office's jobs (job.sh <job>, agent.php job <job>) => the desk that does them
 const PROCWHO_OFFICE = ['backup' => 'backup', 'snapshots' => 'snapshot', 'embycache' => 'jack', 'gather' => 'jack',
                         'moverelli' => 'moverelli', 'restore' => 'restore', 'logs' => 'logs', 'cleanup' => 'cleanup',
-                        'watchman' => 'watchman', 'snapshot' => 'snapshot', 'jack' => 'jack'];
+                        'watchman' => 'watchman', 'snapshot' => 'snapshot', 'jack' => 'jack', 'hippocrash' => 'hippocrash'];
 
 /** The processes in /proc, as scandir lists them */
 function procwhoPids(string $proc): array

@@ -388,6 +388,10 @@ function testHippoSaved(): void
     same('hippo saved: an app share offsite: the folders its copy doesn\'t hold are named', ['cache', 'neu'],
         hippoLess('appdata', backupProtectionInfo('/mnt/user/appdata', $s, $apps, $t), ['emby', 'neu'], $s, $t, $apps));
     same('hippo saved: … none are looked for where nothing is saved elsewhere', [], hippoLess('Musik', backupProtectionInfo('/mnt/user/Musik', $s, $apps, $t), ['x'], $s, $t, $apps));
+    $one = fn (string $kind): float => hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => $kind]]]);
+    same('hippo saved: a snapshot on the same pool, a copy on this server, none: as bad as each other; offsite, partner, USB count', [true, true, true, true, false],
+        [$one('snapshot') === $one('none'), $one('server') === $one('none'), $one('offsite') === $one('usb'), $one('partner') === $one('usb'), $one('usb') === $one('none')]);
+    check('hippo saved: … the page counts the same', str_contains((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js'), "const COUNTS = ['" . implode("', '", HIPPO_SAVED) . "'];"));
     same('hippo saved: the unsaved first', ['none', 'snapshot', 'offsite'], array_column(hippoShares(['b', 'a', 'c'], ['a' => ['kind' => 'offsite'], 'b' => ['kind' => 'snapshot'], 'c' => ['kind' => 'none']]), 'kind'));
 }
 
@@ -429,6 +433,8 @@ function testHippoMap(): void
         same('hippo map: … looked at two hours ago: not by himself; with his page open disk1 again, not the one just tried', [[], ['disk1']], [$due([], $fresh), $due([], $fresh, HIPPO_MAP_HOUR)]);
         same('hippo map: … a disk that sleeps, can\'t be mounted, is computed from parity or has read errors: not opened', [[], [], [], []],
             array_map(fn ($o) => array_values(array_intersect($due(['disk1' => $o], []), ['disk1'])), [['spundown' => '1'], ['fsStatus' => 'Unmountable: wrong or no file system'], ['status' => 'DISK_DSBL'], ['numErrors' => '3']]));
+        $lab->look(watchDisksIni(['disk1' => ['status' => 'DISK_INVALID']]), $now, watchDisksPool('ok'), ['mdResyncPos' => '10', 'mdResyncAction' => 'recon D1', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']);
+        same('hippo map: … a disk being rebuilt: it is computed from all the others, reading it would wake them', [], array_values(array_intersect(hippoMapDue(array_values($lab->before), $lab->facts, [], HIPPO_MAP_DAY), ['disk1'])));
         same('hippo map: … a pool that stands still, or whose last disk is in trouble: not opened', [], array_values(array_intersect($due([], [], HIPPO_MAP_DAY, watchDisksPool('stripe-dead')), ['tank'])));
         file_put_contents("$tmp/skip.json", json_encode(['pools' => ['tank'], 'array' => true]));
         same('hippo map: … a place the user left out', [], $due([], []));
@@ -571,7 +577,8 @@ function testHippoQuiet(): void
     $a = $print($ini, $now, watchDisksPool('ok'));
     same('hippo quiet: nothing new in a day of looks: nothing to write', [$a, $a], [$print($ini, $now + 900, watchDisksPool('ok')), $print($ini, $now + 86400, watchDisksPool('ok'))]);
     $lab->smart('disk1', [199 => 4]);
-    check('hippo quiet: a counter grew, a device failed: written', ($b = $print($ini, $now + 90000, watchDisksPool('ok'))) !== $a && $print($ini, $now + 90900, watchDisksPool('data-dead')) !== $b);
+    check('hippo quiet: a counter grew, a device failed: written', ($b = $print($ini, $now + 90000, watchDisksPool('ok'))) !== $a && ($c = $print($ini, $now + 90900, watchDisksPool('data-dead'))) !== $b);
+    same('hippo quiet: … and then nothing new again: the suspicion and the failure as they were', $c, $print($ini, $now + 91800, watchDisksPool('data-dead')));
     file_put_contents("$tmp/appdata.cfg", "shareUseCache=\"prefer\"\nshareCachePool=\"cache\"\n");
     file_put_contents("$tmp/arr.cfg", "shareUseCache=\"no\"\n");
     $sleep = fn (string $dir, array $asleep): bool => hippoHomeAsleep($dir, $asleep, $tmp);
