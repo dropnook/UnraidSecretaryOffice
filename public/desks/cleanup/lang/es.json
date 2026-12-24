@@ -1255,7 +1255,7 @@
   "where.detail.since": "Desde",
   "where.detail.step": "Paso",
   "where.detail.prefix": "Prefijo de instantáneas",
-  "where.detail.retention": "Retención (diaria semanal mensual)",
+  "where.detail.retention": "Retención (más recientes, semanales, mensuales)",
   "where.detail.sources": "Orígenes",
   "where.detail.frequency": "Frecuencia",
   "where.detail.keep_min": "Conservar al menos",

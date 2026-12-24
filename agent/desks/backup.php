@@ -35,6 +35,7 @@ declare(strict_types=1);
  * comes from state/lock-holder.json (backupLockHolder()).
  */
 
+require_once dirname(__DIR__) . '/lib/where.php';         // waParity(), waPoolRedundancy(): what the array and a pool can lose now (2.0.4)
 require_once dirname(__DIR__) . '/lib/nightorder.php';    // never the same minute as Ms. Moverelli's run; the first one runs, the other waits (shared with her)
 
 const BACKUP_INTERFACE   = 1;
@@ -4615,7 +4616,7 @@ function backupSetupGet(): array
     $plan = $replan['plan'];
     if (is_array($plan['shares'] ?? null)) {
         $asleep = sleepingDisks();
-        $place = backupPlaceFacts($plan['shares']);
+        $place = backupPlaceFacts($plan['shares'], var: readCfg('/var/local/emhttp/var.ini'), pools: waPoolRedundancy(readCfg('/var/local/emhttp/disks.ini', true)));
         $half = officeOpenFills(DATA_DIR . '/restore', true);      // a whole share's restore under way or broken off: half of it isn't «back»
         foreach ($plan['shares'] as &$share) {
             $share += backupShareTop($share, $asleep);
@@ -4943,12 +4944,15 @@ function backupSetupPairsReplan(?array $plan, array $state, array $sending, ?arr
  *                  only the last state, no earlier nights
  *   secondary      a secondary storage is set: the mover moves the packages between drives
  *   no_redundancy  (info) a pool without mirror/raidz/raid1…, or the array without parity
+ *   no_reserve     (info) built to lose a drive, but can't now: one failed or is being built anew, or its state isn't
+ *                  known (2.0.4: a mirror with one half gone counted as a mirror, a disabled parity disk as parity)
  * `where` names the pool or disk ('' = the array). From the shares' cfg on the flash, Unraid's disks.ini
- * and where the plan found each share's folders — never from the disks themselves. Paths for the tests.
+ * and where the plan found each share's folders — never from the disks themselves. $var: var.ini, what the array
+ * builds; $pools: waPoolRedundancy()'s answer — a pool it doesn't know goes by its layout. Paths for the tests.
  *
  * @return array<string, list<array{code: string, where: string}>>  share name => its warnings
  */
-function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares', string $disksIni = '/var/local/emhttp/disks.ini'): array
+function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares', string $disksIni = '/var/local/emhttp/disks.ini', array $var = [], array $pools = []): array
 {
     $disks = readCfg($disksIni, true);
     $bases = [];
@@ -4967,10 +4971,7 @@ function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares',
             $appdata = $bases[$name];
         }
     }
-    $parity = false;
-    foreach ($disks as $d) {
-        $parity = $parity || (($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '');
-    }
+    $parity = waParity($disks, waBuilding($var, $disks))['left'];      // null: no parity disk
     $fs = fn (string $base) => preg_replace('/^luks:/', '', strtolower((string) ($disks[$base]['fsType'] ?? '')));
     $out = [];
     foreach ($shares as $sh) {
@@ -4992,16 +4993,34 @@ function backupPlaceFacts(array $shares, string $cfgDir = '/boot/config/shares',
         if ($use === 'yes' || $use === 'prefer') {
             $w[] = ['code' => 'secondary', 'where' => (string) ($cfgs[$name]['shareCachePool2'] ?? '')];
         }
-        $single = array_values(array_filter($b['pools'], fn ($p) => isset($disks[$p])
-            && !preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6)/i', (string) ($disks[$p]['fsProfile'] ?? ''))));
-        if ($single) {
-            $w[] = ['code' => 'no_redundancy', 'where' => $single[0]];
-        } elseif ($b['array'] && !$parity && $disks) {
-            $w[] = ['code' => 'no_redundancy', 'where' => ''];
+        $holds = array_map(fn ($p) => backupPoolHolds($p, $disks, $pools), array_combine($b['pools'], $b['pools']));
+        if ($b['array'] && $disks) {
+            $holds[''] = $parity === null ? 'no_redundancy' : ($parity > 0 ? '' : 'no_reserve');
+        }
+        foreach (['no_redundancy', 'no_reserve'] as $code) {             // the first one is enough: a pool before the array
+            $at = array_search($code, $holds, true);
+            if ($at !== false) {
+                $w[] = ['code' => $code, 'where' => (string) $at];
+                break;
+            }
         }
         $out[$name] = $w;
     }
     return $out;
+}
+
+/**
+ * Can the pool lose a drive now? '' yes · no_redundancy: it isn't built for it · no_reserve: it is, but one failed, is being
+ * built anew, or what it holds isn't known. $pools: waPoolRedundancy()'s answer; a pool it says nothing of (not mounted, ZFS
+ * without an answer) goes by Unraid's layout. A pool Unraid has no entry of: '' — nothing is said of it.
+ */
+function backupPoolHolds(string $pool, array $disks, array $pools): string
+{
+    $now = array_values(array_filter($pools, fn ($p) => $p['name'] === $pool && empty($p['unread'])))[0] ?? null;
+    if ($now !== null && ($now['plan'] ?? null) !== null) {
+        return $now['plan'] < 1 ? 'no_redundancy' : (($now['tolerates'] ?? 0) > 0 ? '' : 'no_reserve');
+    }
+    return !isset($disks[$pool]) || preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6)/i', (string) ($disks[$pool]['fsProfile'] ?? '')) ? '' : 'no_redundancy';
 }
 
 /**
@@ -5072,6 +5091,7 @@ function backupPlaceBases(string $locations, array $cfg, array $disks): array
  */
 function backupPlaceOffer(?array $h = null): ?array
 {
+    $live = $h === null;                                 // the tests' server has no pools of its own to ask
     $h ??= homeHost();
     $state = homeShareState(BACKUP_OFFICE_SHARE, $h);
     if ($state === null) {
@@ -5095,9 +5115,10 @@ function backupPlaceOffer(?array $h = null): ?array
     }
     $appdata = array_values(array_filter($appdata));
     $best = null;
+    $reserve = $live ? waPoolRedundancy($disks) : ($h['pools'] ?? []);
     foreach (homePools($h) as $pool) {
         $fs = preg_replace('/^luks:/', '', strtolower((string) ($disks[$pool]['fsType'] ?? '')));
-        $mirror = (bool) preg_match('/^(mirror|raidz|draid|raid1|raid5|raid6|raid10)/i', (string) ($disks[$pool]['fsProfile'] ?? ''));
+        $mirror = isset($disks[$pool]) && backupPoolHolds($pool, $disks, $reserve) === '';
         $rank = [$fs === 'zfs' ? 2 : ($fs === 'btrfs' ? 1 : 0), in_array($pool, $appdata, true) ? 0 : 1, $mirror ? 1 : 0];
         if ($best === null || $rank > $best['rank']) {
             $best = ['rank' => $rank, 'pool' => $pool, 'fs' => $fs, 'mirror' => $mirror];

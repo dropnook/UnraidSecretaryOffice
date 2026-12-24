@@ -8325,7 +8325,7 @@ function placeOffsite(sh) {
 
 /**
  * What speaks against the share chosen as the backup place (the agent's backupPlaceFacts(): same pool as appdata,
- * no snapshots, a secondary storage, no redundancy) - ONE question decides (owner 2026-10-17): does a copy of the
+ * no snapshots, a secondary storage, no redundancy, none left now) - ONE question decides (owner 2026-10-17): does a copy of the
  * packages go off-site? Yes - the risks are a grey line «just so you know»; no - one yellow line that adds up the
  * reasons that apply and what helps (none: a short «only local»). A secondary storage stays a warning either way (the
  * mover moves the packages - a practical problem). Never red, never blocked: the choice stays the user's.
@@ -8343,6 +8343,9 @@ function placeVerdict(sh, offsite) {
     else if (p.code === 'no_redundancy') {
       reasons.push(p.where ? T('setup.place_why.no_redundancy', { where: p.where }) : T('setup.place_why.no_parity'));
       risk = risk || 'no_redundancy';
+    } else if (p.code === 'no_reserve') {              // built to lose a drive, but not now (2.0.4)
+      reasons.push(T('setup.place_why.no_reserve', { where: p.where || T('setup.place_array') }));
+      risk = risk || 'no_reserve';
     } else if (p.code === 'no_history') reasons.push(p.where ? T('setup.place_why.no_history', { where: p.where }) : T('setup.place_why.no_snapshots'));
   });
   if (offsite) {

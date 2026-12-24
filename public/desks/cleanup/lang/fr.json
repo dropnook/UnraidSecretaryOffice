@@ -1255,7 +1255,7 @@
   "where.detail.since": "Depuis",
   "where.detail.step": "Étape",
   "where.detail.prefix": "Préfixe des snapshots",
-  "where.detail.retention": "Rétention (quotidienne hebdomadaire mensuelle)",
+  "where.detail.retention": "Rétention (plus récents, hebdomadaires, mensuels)",
   "where.detail.sources": "Sources",
   "where.detail.frequency": "Fréquence",
   "where.detail.keep_min": "Garder au moins",

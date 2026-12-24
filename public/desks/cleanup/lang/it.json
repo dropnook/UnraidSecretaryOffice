@@ -1255,7 +1255,7 @@
   "where.detail.since": "Da",
   "where.detail.step": "Passo",
   "where.detail.prefix": "Prefisso degli snapshot",
-  "where.detail.retention": "Conservazione (giornalieri settimanali mensili)",
+  "where.detail.retention": "Conservazione (più recenti, settimanali, mensili)",
   "where.detail.sources": "Origini",
   "where.detail.frequency": "Frequenza",
   "where.detail.keep_min": "Conserva almeno",

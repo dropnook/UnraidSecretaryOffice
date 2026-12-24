@@ -1255,7 +1255,7 @@
   "where.detail.since": "Seit",
   "where.detail.step": "Schritt",
   "where.detail.prefix": "Snapshot-Präfix",
-  "where.detail.retention": "Aufbewahrung (täglich wöchentlich monatlich)",
+  "where.detail.retention": "Aufbewahrung (neueste wöchentliche monatliche)",
   "where.detail.sources": "Quellen",
   "where.detail.frequency": "Häufigkeit",
   "where.detail.keep_min": "Mindestens behalten",

@@ -20762,9 +20762,27 @@ function testBackupPlace(): void
     same('backup place: no cfg, the plan found it on an XFS disk', [$w('no_history', 'disk1'), $w('no_redundancy', '')], $f['legacy'] ?? null);
     same('backup place: the plan says live, the part unknown', [$w('no_history', '')], $f['liveonly'] ?? null);
     check('backup place: odd names never read', !isset($f['../x']) && !isset($f['.hidden']));
-    file_put_contents("$tmp/disks.ini", str_replace("device=\"\"", "device=\"sdb\"", (string) file_get_contents("$tmp/disks.ini")));
+    file_put_contents("$tmp/disks.ini", str_replace("device=\"\"", "device=\"sdb\"\nstatus=\"DISK_OK\"", (string) file_get_contents("$tmp/disks.ini")));
     same('backup place: the array with parity is redundant', [], backupPlaceFacts([$sh('onarray')], "$tmp/shares", "$tmp/disks.ini")['onarray'] ?? null);
     same('backup place: no disks.ini (array stopped) - only what the cfg tells', [$w('secondary', '')], backupPlaceFacts([$sh('isos')], "$tmp/shares", "$tmp/none.ini")['isos'] ?? null);
+    // 2.0.4: built to lose a drive isn't able to lose one now - the array's parity and a pool as they stand
+    $ini = (string) file_get_contents("$tmp/disks.ini");
+    $array = function (string $status, array $var = []) use ($tmp, $ini, $sh): ?array {
+        file_put_contents("$tmp/disks.ini", str_replace('status="DISK_OK"', "name=\"parity\"\nstatus=\"$status\"", $ini));
+        return backupPlaceFacts([$sh('onarray')], "$tmp/shares", "$tmp/disks.ini", $var)['onarray'] ?? null;
+    };
+    same('backup place: parity counts only while it works - fine, disabled, being built',
+        [[], [$w('no_reserve', '')], [$w('no_reserve', '')]],
+        [$array('DISK_OK'), $array('DISK_DSBL'), $array('DISK_INVALID', ['mdResyncPos' => '10', 'mdResyncAction' => 'recon P', 'mdResyncSize' => '100'])]);
+    $pool = fn (?int $plan, ?int $left, array $more = []): ?array => backupPlaceFacts([$sh('newpool', 'fast', 'snap')], "$tmp/shares", "$tmp/disks.ini", [],
+        [$more + ['name' => 'fast', 'plan' => $plan, 'tolerates' => $left]])['newpool'] ?? null;
+    same('backup place: a mirror counts while it can lose a drive - whole, a half gone, being filled (not known), a single drive whatever its layout says',
+        [[], [$w('no_reserve', 'fast')], [$w('no_reserve', 'fast')], [$w('no_redundancy', 'fast')]], [$pool(1, 1), $pool(1, 0), $pool(1, null), $pool(0, 0)]);
+    same('backup place: ZFS gave no answer, a layout nobody knows, another pool\'s answer - Unraid\'s layout says it', [[], [], []],
+        [$pool(null, null, ['unread' => true]), $pool(null, null), $pool(1, 0, ['name' => 'other'])]);
+    same('backup place: a pool and the array hold one share - one line, what never had a reserve first', [$w('no_redundancy', 'cache')],
+        array_values(array_filter(backupPlaceFacts([$sh('isos', 'cache', 'snap')], "$tmp/shares", "$tmp/disks.ini", [], [['name' => 'cache', 'plan' => 0, 'tolerates' => 0]])['isos'] ?? [],
+            fn ($x) => str_starts_with($x['code'], 'no_re'))));
 
     $node = trim((string) shell_exec('command -v node 2>/dev/null')) ?: (is_executable('/usr/local/bin/node') ? '/usr/local/bin/node' : '');
     if ($node === '') {
@@ -52929,7 +52947,10 @@ function testRestoreMoveGuide(): void
     $offNew['server']['set']['targets'][] = ['name' => 'S3', 'level' => 'offsite', 'mode' => 'kopia'];
     $noNew = $usbNew;                                  // … no target at all: mode kopia with «main» off keeps nothing
     $noNew['server']['set']['targets'] = [];
-    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'new' => $new, 'old' => $old, 'usbHere' => $usbHere, 'usbNew' => $usbNew, 'offNew' => $offNew, 'noNew' => $noNew]));
+    $openHere = $here;                                 // 2.0.4: a new share left open in Mr. Backupsy's setup has no section, and one a partner alone still keeps
+    $openHere['shares_back'][] = ['name' => 'Neu', 'mode' => 'off', 'protection' => 'none', 'protection_note' => null, 'at_partner' => []];
+    $openHere['shares_back'][] = ['name' => 'Weg', 'mode' => 'off', 'protection' => 'none', 'protection_note' => null, 'at_partner' => [['name' => 'USOTest4', 'unit' => 'share:Weg']]];
+    file_put_contents("$tmp/in.json", json_encode(['here' => $here, 'openHere' => $openHere, 'new' => $new, 'old' => $old, 'usbHere' => $usbHere, 'usbNew' => $usbNew, 'offNew' => $offNew, 'noNew' => $noNew]));
     file_put_contents("$tmp/t.js", <<<'JS'
 const fs = require('fs');
 globalThis.OFFICE_DESK_TESTS = {};
@@ -52963,6 +52984,8 @@ JS);
                    ...array_map(fn ($n) => ['id' => "vm:$n", 'how' => 'set', 'names' => []], ['agent', 'nc', 'own'])], 'usbShares' => [], 'usbVms' => [], 'usbApps' => [], 'unasked' => ['shares' => [], 'vms' => []]], $names($r['new']));
     same('move guide page: … a VM with an offsite source of its own in a share that is only local is not lost, a plain one is (a state without the list: both, as before)',
         [['plain'], ['plain', 'own']], [$r['new']['lostVms'], $r['old']['lostVms']]);
+    same('move guide page (2.0.4): here — a share left open in the setup has no copy outside and is among those to create; one a partner keeps is no gap',
+        [['Filme', 'uso-only', 'Neu'], ['appdata', 'Filme', 'nextcloud', 'uso-only', 'UnraidSecretaryOffice', 'Neu', 'Weg']], [$r['openHere']['lostShares'], array_column($r['openHere']['shares'], 'name')]);
     $usb = fn (array $f): array => [$f['lostShares'], $f['lostVms'], $f['usbShares'], $f['usbVms']];
     same('move guide page (2.0.0): here — a share and a VM whose only copy outside is on a USB disk are never «no copy outside»: named apart',
         [['Filme'], [], ['uso-only'], ['plain']], $usb($r['usbHere']));
@@ -68748,6 +68771,19 @@ function testNothingDeadly(): void
 }
 
 /**
+ * A test nobody runs is none (2.0.4: two branches grew the same long line of names - a merge that takes one side drops the
+ * other's tests without a word): every function test… of these files stands in $parts, or another test calls it.
+ */
+function testTestsListed(): void
+{
+    $src = implode("\n", array_map(fn ($f) => (string) file_get_contents($f), glob(__DIR__ . '/*.php') ?: []));
+    preg_match_all('/^function (test[A-Z]\w*)\s*\(/m', $src, $defs);
+    $alone = array_values(array_filter($defs[1], fn ($t) => !str_contains($src, "'$t'") && !preg_match('/(?<!function )\b' . $t . '\(/', $src)));
+    same('tests: each one is in the list or called by another', [], $alone);
+    check('tests: … and there are many', count($defs[1]) > 1000, (string) count($defs[1]));
+}
+
+/**
  * No run happens «at night» (the owner, 2026-10-16: a run is on schedule or started by hand — «night» is wrong, above all
  * for Jack Streamer): the texts of the desks that run things or talk about runs carry no night word in any language. Only
  * the Night Watchman keeps the night — his name inside another desk's text is taken out first, and his night shift's own
@@ -82168,7 +82204,8 @@ const out = {
   offsiteSome: b.placeVerdict(some, 'kopia'), offsiteNone: b.placeVerdict(none, 'kopia'), partnerSome: b.placeVerdict(some, { partner: 'Grosseltern' }),
   localSome: b.placeVerdict(some, null), localNone: b.placeVerdict(none, null),
   secLocal: b.placeVerdict(sec, null), secOffsite: b.placeVerdict(sec, 'kopia'),
-  array: b.placeVerdict({ place: [{ code: 'no_redundancy', where: '' }] }, null), live: b.placeVerdict({ method: 'live' }, null), nothing: b.placeVerdict(null, null),
+  array: b.placeVerdict({ place: [{ code: 'no_redundancy', where: '' }] }, null),
+  reserve: b.placeVerdict({ place: [{ code: 'no_reserve', where: 'fast' }] }, null), reserveArray: b.placeVerdict({ place: [{ code: 'no_reserve', where: '' }] }, 'kopia'), live: b.placeVerdict({ method: 'live' }, null), nothing: b.placeVerdict(null, null),
 };
 // the draft decides: Kopia on and the place's share at «local + offsite», or a partner for the place
 b.setup.plan = { shares: [some], partners: [{ id: 'a1b2c3d4', name: 'Grosseltern' }], messages: [] };
@@ -82218,6 +82255,9 @@ JS;
          [['warn' => true, 'text' => 'setup.place_only_here(setup.place_why.no_parity) setup.place_risk.no_redundancy setup.place_help']],
          [['warn' => true, 'text' => 'setup.place_only_here(setup.place_why.no_snapshots) setup.place_help']], []],
         [$r['secLocal'], $r['secOffsite'], $r['array'], $r['live'], $r['nothing']]);
+    same('place verdict: a mirror or parity without a reserve right now - its own words, its own risk',
+        [[['warn' => true, 'text' => 'setup.place_only_here(setup.place_why.no_reserve(fast)) setup.place_risk.no_reserve setup.place_help']],
+         [['warn' => false, 'text' => 'setup.place_info_kopia setup.place_info_reasons(setup.place_why.no_reserve(setup.place_array))']]], [$r['reserve'], $r['reserveArray']]);
     same('place verdict: it follows the draft - local; the share at «local + offsite» with Kopia on; Kopia off; a partner for the place (only a share that can travel)',
         [null, 'kopia', null, ['partner' => 'Grosseltern'], null], [$r['draftLocal'], $r['draftKopia'], $r['draftKopiaOff'], $r['draftPartner'], $r['draftPartnerNotOk']]);
     same('place verdict: a USB disk or another extra target that takes copies - the place goes to it, whatever its share\'s mode; not to one with a problem',
@@ -90008,7 +90048,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testBackupPartnerTotal', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testHostLaunchBytes', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],
-          'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly'],
+          'strings' => ['testStrings', 'testUnraidWords', 'testNoNightWords', 'testNothingDeadly', 'testTestsListed'],
           'fanboy' => ['testFanboyPublic', 'testFanboyMetrics', 'testCaretakerNewcomers', 'testFanboyNoWrite', 'testFanboyDetect', 'testFanboySituations', 'testFanboyIdentity', 'testFanboyReport', 'testFanboyHints', 'testFanboyPage',
                        'testFanboyWrite', 'testFanboyControl', 'testFanboyReadCadence', 'testFanboyAlarms', 'testFanboyForeignConfirm', 'testFanboyChipMissing', 'testFanboyBoards', 'testFanboySteps', 'testFanboyZones',
                        'testFanboyProcesses', 'testFanboyGuardHungLock', 'testFanboyDrivers', 'testFanboyStopScripts', 'testFanboyState',

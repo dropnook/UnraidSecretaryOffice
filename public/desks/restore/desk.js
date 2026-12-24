@@ -3761,7 +3761,8 @@ function moveFactsBy(asked, count) {
   const vmGone = (v) => !useHere && offSet && (set.vm_kopia || []).includes(v.name);        // (all its disks went offsite)
   const vmKept = (v) => (useHere ? (v.at_partner || []).length > 0 : there.has(`vm:${v.name}`)) || vmGone(v) || whole(v, folderKept);
   const places = ['UnraidSecretaryOffice', useHere ? state.place.share : set.place];
-  const names = useHere ? here.map((x) => x.name) : set.shares.map((x) => x.name);
+  // here: the shares set up at Mr. Backupsy's and those he was told to leave open (2.0.4: no section for them - up to then nothing said that they have no copy)
+  const names = useHere ? [...new Set([...here, ...sharesBack()].map((x) => x.name))] : set.shares.map((x) => x.name);
   // what apps and VMs get back, share by share
   const kopiaShares = new Set();
   const keeps = (f) => { if (byKopia(f)) kopiaShares.add(f.share); return true; };
