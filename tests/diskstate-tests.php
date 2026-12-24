@@ -193,8 +193,8 @@ function testDiskstateUnmountable(): void
         same("diskstate unmount: $what", $want, diskstateUnmountable($disk, $was, $place));
     }
     $var = fn (array $o): bool => diskstateReady($o + ['fsState' => 'Started', 'mdState' => 'STARTED', 'startMode' => 'Normal']);
-    same('diskstate: judged only with the array started for real', [true, false, false, false, false, false, false],
-        [$var([]), $var(['startMode' => 'Maintenance']), ...array_map(fn ($s) => $var(['fsState' => $s]), ['Starting', 'Stopping', 'Stopped', 'Formatting']), diskstateReady([])]);
+    same('diskstate: judged only once Unraid has started everything; a server of pools only too', [true, true, false, false, false, false, false, false],
+        [$var([]), $var(['mdState' => 'STOPPED']), $var(['startMode' => 'Maintenance']), ...array_map(fn ($s) => $var(['fsState' => $s]), ['Starting', 'Stopping', 'Stopped', 'Formatting']), diskstateReady([])]);
     same('diskstate: maintenance mode as Unraid writes it', [false, true, false],
         array_map(fn ($c) => diskstateReady(parse_ini_string(diskstateFixture('unraid', $c)['var'])), ['maint', 'xfs-sb-gone', 'missing-stopped']));
     same('diskstate: a changed type ripens in ten minutes, a disk nobody knows in a day', [0, 1, 0, 1, 2],

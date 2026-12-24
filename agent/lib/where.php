@@ -2039,7 +2039,7 @@ function waPoolRedundancy(array $disks = [], ?array $mounts = null, string $sysB
         }
         $bad = array_filter($fs['members'], fn ($d, $devid) => $d['missing'] || in_array($devid, $fs['behind'], true), ARRAY_FILTER_USE_BOTH);
         // which one is it: asked only when one is to be named, and never of a sleeping pool
-        $paths = $bad && $show !== null && !array_filter(diskstatePlacesOf($x[1], $disks), 'diskAsleep') ? diskstateBtrfsPaths($show($fs['uuid'])) : [];
+        $paths = $bad && !array_filter(diskstatePlacesOf($x[1], $disks), 'diskAsleep') ? diskstateBtrfsPaths($show($fs['uuid'])) : [];
         $out[] = ['name' => $x[1], 'fs' => 'btrfs', 'layout' => implode(' + ', $fs['data'] ?: $fs['profiles']), 'devices' => count($fs['members']), 'tolerates' => $fs['left'],
                   'plan' => $fs['plan'], 'lost' => false, 'filling' => $fs['busy'],
                   'out' => array_values(array_map(fn ($devid) => waPoolOut($bad[$devid]['missing'] ? null : ($paths[$devid] ?? null), $x[1], $disks, $fs['missing'] === 1 && $bad[$devid]['missing'], null, $devid)

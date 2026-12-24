@@ -132,10 +132,13 @@ function diskstateFs(string $fs, ?string $lang = null): string
 
 // ===================================================================== a disk that can't be mounted
 
-/** Is anything of disks.ini to be judged now? Only with the array started for real: starting, stopping, formatting and maintenance mode say nothing */
+/**
+ * Is anything of disks.ini to be judged now? Only once Unraid has started everything: starting, stopping, formatting and maintenance
+ * mode say nothing. By fsState alone (recorded: it is «Started» only after the last mount) — a server of pools without an array has it too
+ */
 function diskstateReady(array $var): bool
 {
-    return ($var['fsState'] ?? '') === 'Started' && ($var['mdState'] ?? 'STARTED') === 'STARTED' && ($var['startMode'] ?? 'Normal') !== 'Maintenance';
+    return ($var['fsState'] ?? '') === 'Started' && ($var['startMode'] ?? 'Normal') !== 'Maintenance';
 }
 
 /** A disk's own id: its serial as Unraid writes it — the one it had, for a disk that is gone */

@@ -345,7 +345,8 @@ function watchmanDisksCompare(array &$book, array &$st, ?array $look, int $now, 
         }
     }
     $uuids = array_unique(array_map(fn ($k) => explode(':', (string) $k)[0], array_keys($look['btrfs']['io'] + $look['btrfs']['away'])));
-    $mem['away'] = array_filter($mem['away'], fn (string $k) => !in_array(explode(':', $k)[0], $uuids, true), ARRAY_FILTER_USE_KEY) + $look['btrfs']['away'];
+    $mem['away'] = array_filter($mem['away'], fn (array $a, string $k) => !in_array(explode(':', $k)[0], $uuids, true) && clockPast((int) ($a['t'] ?? 0), $now) > $now - WATCH_DISKS_FORGET, ARRAY_FILTER_USE_BOTH)
+        + $look['btrfs']['away'];
     $mem['io'] = array_replace($mem['io'], $look['btrfs']['io']);
     $mem['crc'] = array_replace($mem['crc'], $look['btrfs']['crc']);
     $mem['places'] = array_intersect_key($mem['places'], array_flip($look['names']));
