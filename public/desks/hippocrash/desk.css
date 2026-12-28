@@ -60,15 +60,145 @@ h3.hc-board-title{font-size:15px}
 /* the operating table: free */
 .hc-free{display:flex; flex-direction:column; align-items:center; gap:4px; padding:22px 16px; text-align:center; border:1px dashed var(--line2); border-radius:10px}
 .hc-free p{margin:6px 0 0; font-size:16px; font-weight:600}
-.hc-free small{color:var(--ink2); font-size:13px}
-.hc-op{display:block; margin:4px 0 0; padding:0; font-size:13px; line-height:1.45}
-.hc-op dt{margin:6px 0 0; padding:0; text-align:left; font-weight:600; color:var(--ink2)}
-.hc-op dd{display:block; margin:0; padding:0}
-.card.hc-opcard{cursor:default}
-.hc-opcard .card-name{white-space:normal; overflow:visible}
-.section > .hc-list{margin:0 2px; font-size:14px; line-height:1.6}
+.hc-free small{color:var(--ink2); font-size:13px; max-width:560px}
+.hc-free .hc-act{justify-content:center}
 .hc-today{margin:0 2px; max-width:900px}
+/* ---------------------------------------------------------------- SMART values */
+/* all disks at a glance: a dot each on one scale */
+.hc-glances{display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr))}
+.hc-glance{display:flex; flex-direction:column; min-width:0; padding:14px 18px 10px; background:var(--surface); border:1px solid var(--line); border-radius:10px}
+.hc-glance-head{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin-bottom:12px}
+.hc-glance-head .hc-val-label{flex:1 0 100%}
+.hc-glance-head b{font-size:20px; font-weight:650; font-variant-numeric:tabular-nums}
+.hc-glance-head small{font-size:13px; color:var(--ink2)}
+.hc-dots{position:relative; margin-top:auto; border-bottom:1px solid var(--line2)}
+.hc-dot{position:absolute; width:10px; height:10px; margin-left:-5px; border-radius:50%; background:color-mix(in srgb, var(--ink2) 75%, var(--surface))}
+.hc-dot-warn{background:var(--warn)}
+.hc-dot-danger{background:var(--danger)}
+.hc-axis{position:relative; height:19px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums}
+.hc-axis span{position:absolute; top:3px; transform:translateX(-50%); white-space:nowrap}
+/* the list: a line a disk, the columns under each other so that they compare */
+.hc-smarts{border-bottom:1px solid var(--line)}
+.hc-sm, .row.hc-row.hc-sm{display:grid; grid-template-columns:minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.05fr) minmax(0, 1.5fr) minmax(0, 1.1fr); gap:6px 26px; padding:14px 14px 14px 16px; align-items:start}
+.hc-sm.hc-sm-head{padding-top:6px; padding-bottom:6px; font-size:12px; color:var(--muted)}
+.row.hc-sm-look{box-shadow:inset 3px 0 0 var(--warn)}
+.row.hc-sm-bad{box-shadow:inset 3px 0 0 var(--danger)}
+.hc-cell{display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; font-size:13.5px; line-height:1.4; overflow-wrap:anywhere}
+.hc-cell small{font-size:12.5px; color:var(--muted)}
+.hc-cell .hc-name{font-size:15px}
+.hc-who .chip{margin-top:3px}
+.hc-whole{white-space:nowrap}
+.hc-main{font-size:14.5px; font-weight:600; font-variant-numeric:tabular-nums}
+.hc-quiet, .hc-main.hc-quiet{font-weight:400; font-size:13.5px; color:var(--muted)}
+.hc-calm{color:var(--ink2)}
+.hc-silent{grid-column:2 / -1}
+.hc-count b{font-weight:650; font-variant-numeric:tabular-nums}
+.hc-count small{color:var(--warn-ink); font-weight:600}
+.hc-sign{display:inline-block; margin-right:5px; font-size:.78em; line-height:1; vertical-align:.08em}
+.hc-sign-look{color:var(--warn)}
+.hc-sign-bad{color:var(--danger)}
+/* a temperature on its scale; the zones are Unraid's own thresholds */
+.hc-scale{position:relative; width:100%; max-width:190px; height:6px; margin:4px 0 3px}
+.hc-scale .hc-zone{position:absolute; top:0; height:100%; background:var(--data); opacity:.55; border-right:2px solid var(--surface); box-sizing:border-box}
+.hc-scale .hc-zone:first-child{border-radius:3px 0 0 3px}
+.hc-scale .hc-zone-warn{background:var(--warn); opacity:.5}
+.hc-scale .hc-zone-bad{background:var(--danger); opacity:.5; border-right:0; border-radius:0 3px 3px 0}
+.hc-mark{position:absolute; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:var(--ink); box-shadow:0 0 0 2px var(--surface)}
+.hc-mark-warn{background:var(--warn)}
+.hc-mark-danger{background:var(--danger)}
+.hc-life{width:100%; max-width:190px; height:6px; margin:4px 0 3px; border-radius:3px; background:color-mix(in srgb, var(--data) 55%, var(--surface)); overflow:hidden}
+.hc-life i{display:block; height:100%; border-radius:3px; background:color-mix(in srgb, var(--ink2) 60%, var(--surface))}
+.hc-life i.hc-life-low{background:var(--danger)}
+/* an open line */
+.row.hc-row > .row-detail{cursor:auto; padding:6px 0 2px; font-size:13.5px; color:var(--ink)}
+.hc-smart{display:flex; flex-direction:column; gap:14px; min-width:0; padding-top:8px}
+.hc-smart > h4, .hc-part-box h4{margin:0; font-size:13.5px}
+.hc-smart p{margin:0}
+.hc-vals{display:grid; gap:10px; grid-template-columns:repeat(auto-fill, minmax(min(100%, 262px), 1fr))}
+.hc-val{display:flex; flex-direction:column; gap:4px; min-width:0; padding:12px 14px; background:var(--bg); border:1px solid var(--line); border-radius:8px}
+.hc-val-look{border-color:var(--warn)}
+.hc-val-label{font-size:12.5px; color:var(--muted)}
+.hc-val-figure{font-size:21px; line-height:1.25; font-weight:650; font-variant-numeric:tabular-nums}
+.hc-val-note{font-size:12.5px; color:var(--ink2)}
+.hc-val-look .hc-val-note{color:var(--warn-ink); font-weight:600}
+.hc-val p{margin:2px 0 0; font-size:12.5px; line-height:1.45; color:var(--ink2)}
+.hc-val .hc-zone{border-right-color:var(--bg)}
+.hc-val .hc-mark{box-shadow:0 0 0 2px var(--bg)}
+.hc-growth{margin:4px 0 2px}
+.hc-growth-plot{position:relative; height:46px}
+.hc-growth-plot svg{display:block; width:100%; height:100%}
+.hc-growth-line{fill:none; stroke:var(--warn); stroke-width:2px; stroke-linejoin:round}
+.hc-growth-base{fill:none; stroke:var(--line2); stroke-width:1px}
+.hc-growth-dot{position:absolute; width:8px; height:8px; margin:-4px 0 0 -4px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 2px var(--bg)}
+.hc-growth-hit{position:absolute; top:0; bottom:0; width:24px; margin-left:-12px; cursor:help}
+.hc-growth figcaption{display:flex; justify-content:space-between; gap:8px; margin-top:3px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums}
+.hc-two{display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items:stretch}
+.hc-part-box{display:flex; flex-direction:column; gap:6px; min-width:0; padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:10px; font-size:13.5px; line-height:1.5}
+.row .hc-part-box{background:var(--bg); border-radius:8px}
+.hc-part-box p{margin:0; color:var(--ink2)}
+.hc-part-box p.hc-main{color:var(--ink)}
+.hc-part-box .hc-act{margin-top:6px}
+.hc-part-box .check{margin:2px 0; color:var(--ink)}
+.hc-warnline, .hc-part-box p.hc-warnline{color:var(--warn-ink); font-weight:600}
+.hc-foot{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; font-size:12.5px; color:var(--muted)}
+.hc-table{max-width:100%; margin-top:8px; overflow-x:auto}
+.hc-table table{border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums}
+.hc-table :is(th, td){padding:4px 18px 4px 0; text-align:left; border-bottom:1px solid var(--line)}
+.hc-table th{font-weight:600; color:var(--muted)}
+/* ---------------------------------------------------------------- the disk file */
+.hc-marks{margin:0; padding:0; list-style:none}
+.hc-marks li{display:flex; gap:9px; margin:4px 0}
+.hc-tick{flex:none; width:15px; font-weight:700; text-align:center}
+.hc-helps .hc-tick{color:var(--good)}
+.hc-nots .hc-tick{color:var(--danger)}
+.hc-files{border-bottom:1px solid var(--line)}
+.row.hc-row.hc-file{grid-template-columns:minmax(0, 1.1fr) minmax(0, 2fr) minmax(0, max-content); gap:4px 26px; padding:11px 14px 11px 16px}
+.hc-serial{font-family:var(--mono); font-size:13px}
+.hc-end{align-items:flex-end}
+.hc-pre{margin:0; max-height:none; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px}
+.hc-details > p{margin:10px 0 4px}
+/* the sheet as it is printed */
+.hc-paper{display:flex; flex-direction:column; gap:12px; min-width:0}
+.hc-paper > .hc-act{margin:0; align-items:center}
+.hc-sheet{max-width:820px; min-width:0; padding:30px 34px; background:var(--surface); border:1px solid var(--line2); border-radius:4px; font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.hc-sheet h1{font-size:21px}
+.hc-sheet h2{margin:24px 0 8px; font-size:16px}
+.hc-sheet h3{margin:18px 0 2px; font-size:14px}
+.hc-sheet p{margin:0 0 6px}
+.hc-sheet .hc-sheet-stop{margin:0 0 10px; padding:9px 12px; border:2px solid var(--danger); border-radius:6px; font-weight:600}
+.hc-sheet table{width:100%; border-collapse:collapse}
+.hc-sheet :is(th, td){padding:6px 14px 6px 0; text-align:left; vertical-align:top; border-bottom:1px solid var(--line)}
+.hc-sheet th{font-size:12.5px; color:var(--muted)}
+.hc-sheet :is(th, td):not(:nth-child(2)){overflow-wrap:normal}
+.hc-sheet ol{margin:0 0 8px; padding-left:22px}
+.hc-sheet li{margin:4px 0}
+.hc-sheet pre{margin:4px 0 0; padding:10px 12px; font:12px/1.5 var(--mono); white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:6px}
+.hc-printer{position:fixed; right:0; bottom:0; width:0; height:0; border:0; visibility:hidden}
+/* ---------------------------------------------------------------- the examination */
+.hc-ask{display:flex; flex-direction:column; gap:8px}
+.hc-ask p{margin:0}
+.hc-time{display:flex; align-items:center; gap:10px; margin:4px 0 12px; font-size:13.5px}
+@media (max-width:900px) and (min-width:641px){
+  .hc-sm, .row.hc-row.hc-sm{grid-template-columns:repeat(3, minmax(0, 1fr))}
+  .hc-sm.hc-sm-head{display:none}
+  .hc-who{grid-column:1 / -1}
+}
 @media (max-width:640px){
+  /* a phone: name and temperature, age and self-test, then the counters in one line */
+  .hc-sm.hc-sm-head{display:none}
+  .row.hc-row.hc-sm{grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:8px 16px; padding:13px 10px 13px 13px}
+  .hc-sm > .hc-counts{display:grid; grid-column:1 / -1; grid-row:3; grid-template-columns:max-content minmax(0, 1fr); gap:2px 8px}
+  .hc-sm > .hc-counts::before{content:attr(data-label) ":"; grid-column:1; grid-row:1; color:var(--muted)}
+  .hc-counts > *{grid-column:2}
+  .hc-sm > .row-detail{grid-row:4}
+  .hc-silent{grid-column:1 / -1}
+  .hc-main{font-size:14px}
+  .hc-wide{display:none}
+  .row.hc-row.hc-file{grid-template-columns:minmax(0, 1fr) minmax(0, max-content); padding:11px 10px 11px 12px}
+  .hc-file > .hc-cell:nth-of-type(2){grid-column:1 / -1; grid-row:2}
+  .hc-sheet{padding:18px 15px}
+  .hc-sheet table{font-size:12.5px}
+  .hc-sheet :is(th, td){padding-right:8px}
   .hc-pts{grid-template-columns:repeat(auto-fill, minmax(min(100%, 148px), 1fr))}
   .hc-line{grid-template-columns:minmax(0, 1fr)}
 }

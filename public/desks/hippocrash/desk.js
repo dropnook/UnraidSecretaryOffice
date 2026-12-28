@@ -2,9 +2,12 @@
    and pool; what would be lost if it failed today, and whether that is saved
    elsewhere; and when something is wrong, a board at the top in place of the
    bubble: what to leave alone, what is at stake, the safe next step.
-   The desk only looks: no action, no repair, nothing told to a colleague.
-   The second page, the operating table, is empty for now: it shows what is
-   planned, each marked «comes later», and what will never be done.
+   He repairs nothing and writes to no disk. By himself he reads from none
+   either: what Unraid has in RAM is shown as it is, everything else — the
+   disk file (partition tables, which disk belongs where), fresh SMART values,
+   the shares' folders — comes from an examination, on a click or on the
+   user's schedule.
+   The second page, the operating table, is empty and says so.
    The agent part lives in agent/desks/hippocrash*.php; the boards' sentences are
    the office's own (disk.stop.*, agent/lib/diskstate.php). */
 (() => {
@@ -19,17 +22,6 @@ const CALM_SHOWN = 8;              // rows where a failure costs nothing, before
 const STAKES_SHOWN = 6;            // … on a board
 const COUNTS = ['offsite', 'partner', 'usb'];      // a copy that doesn't die with the disk
 const FS = { xfs: 'XFS', zfs: 'ZFS', btrfs: 'Btrfs', reiserfs: 'ReiserFS', ntfs: 'NTFS', exfat: 'exFAT' };
-
-/* What the operating table is meant for (the plan's stages 3 to 5). NOTHING OF IT IS BUILT: every card says so. An operation that comes gets its
-   `act` here — a function that starts it —, and its card a button in place of «comes later». original: what happens to it — copy: nothing, the
-   work is done on a copy · read: it is only read. */
-const OPERATIONS = [
-  { id: 'rescue', original: 'read', act: null },
-  { id: 'files', original: 'read', act: null },
-  { id: 'repair', original: 'copy', act: null },
-  { id: 'open', original: 'read', act: null },
-];
-const NEVER = ['format', 'config', 'rebuild', 'assign', 'original'];
 
 let state = null;
 let view = null;
@@ -104,7 +96,7 @@ function diskName(p) {
 function params(c) {
   const p = c.p || {};
   return { name: diskName(p), pool: p.pool || p.name || '', was: fsName(p.was || p.fs), fs: fsName(p.fs), old: p.old || '', state: p.state || '', status: p.status || '', devs: p.devs || '',
-    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since), with: (Array.isArray(p.with) ? p.with : []).join(', ') };
+    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since), seen: fmt.date(p.seen), with: (Array.isArray(p.with) ? p.with : []).join(', ') };
 }
 
 const FAILED = ['bare', 'last', 'reserve'];
@@ -125,7 +117,7 @@ function reasons(c, w) {
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
   else if (c.sit === 'exposed' && p.gone) say('away');
-  else if (['exposed', 'parity_gone', 'away'].includes(c.sit)) say(c.sit);
+  else if (['exposed', 'parity_gone', 'away', 'table_gone', 'table_changed', 'selftest'].includes(c.sit)) say(c.sit);
   else if (c.sit === 'beside') { say('status'); say('beside'); }
   else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); if (v.with && p.what !== 'building') say('also'); }
   else if (c.sit === 'crc') say('since');
@@ -200,6 +192,7 @@ function caseBox(p, c, top, flat) {
     }
     box.append(el('h4', '', T('board.step')), steps);
   }
+  if (c.sit === 'table_changed') box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name })));
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
@@ -292,7 +285,7 @@ function rebuildText(p) {
 
 function noShares(p) {
   const l = loss(p);
-  return T(l.left_out ? 'loss.shares_left_out' : state.mapping && !p.asleep ? 'loss.shares_mapping' : p.asleep ? 'loss.shares_asleep' : 'loss.shares_unknown');
+  return T(l.left_out ? 'loss.shares_left_out' : never() ? 'loss.shares_never' : state.mapping && !p.asleep ? 'loss.shares_mapping' : p.asleep ? 'loss.shares_asleep' : 'loss.shares_unknown');
 }
 
 /** Does a copy elsewhere hold the share, and all of it */
@@ -325,8 +318,16 @@ function lossBody(p) {
   };
   row(T('loss.lost'), lossText(p), l.one === 'all' || l.one === 'gone' ? 'hc-no' : '');
   row(T('loss.rebuild'), rebuildText(p), l.rebuild === 'no' ? 'hc-no' : '');
+  // a replacement's size: one line a disk, a pool's members each by name
+  const mine = smartDisks().filter((d) => (p.kind === 'pool' ? d.pool === p.name : d.name === p.name));
+  mine.forEach((d) => row(mine.length > 1 ? T('need.for', { name: d.name }) : T('need.title'), needText(d.need, d.place)));
   if (p.kind === 'parity') return box;
-  if (!Array.isArray(l.shares)) { row(T('loss.shares'), noShares(p)); return box; }
+  if (!Array.isArray(l.shares)) {
+    const v = el('span', '', `${noShares(p)} `);
+    if (never()) v.appendChild(act(T('exam.now'), examAsk));
+    row(T('loss.shares'), v);
+    return box;
+  }
   row(T('loss.shares'), T(l.shares.length ? 'loss.at_least' : 'loss.none_on_it', { when: when(l.at) }));
   const all = unfolded.has(`shares:${p.name}`);
   l.shares.slice(0, all ? undefined : SHARES_SHOWN).forEach((x) => {
@@ -421,8 +422,14 @@ function panel(p) {
   if (p.kind === 'pool') rows.push([T('detail.members'), (p.members || []).map((m) => [m.name, m.id].filter(Boolean).join(' ')).join(', ')]);
   if (p.fs && p.fs !== 'auto') rows.push([T('detail.fs'), fsName(p.fs)]);
   if (p.looked) rows.push([T('detail.looked'), when(p.looked)]);
-  smartRows(p).forEach((r) => rows.push(r));
   if (rows.length) box.appendChild(fold(`patient:${p.name}`, rows));
+  const its = smartDisks().filter((d) => (p.kind === 'pool' ? d.pool === p.name : d.name === p.name));
+  if (its.length) {
+    const b = el('button', 'btn small plain', T('smart.show', { name: p.name }));
+    b.type = 'button';
+    b.onclick = () => { its.forEach((d) => unfolded.add(`smart:${d.name}`)); sw.pick('smart', 'route'); render(); Office.reveal(`smart:${its[0].name}`); };
+    box.appendChild(el('div', 'hc-act')).appendChild(b);
+  }
   return box;
 }
 
@@ -490,19 +497,7 @@ function lossSection() {
     if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
     main.append(name, el('div', 'hc-say', lossText(p)), meta);
     r.appendChild(main);
-    const set = (open) => {
-      const was = r.querySelector('.row-detail');
-      if (was) was.remove();
-      if (open) { const d = el('div', 'row-detail'); d.appendChild(lossBody(p)); r.appendChild(d); unfolded.add(key); } else unfolded.delete(key);
-      r.classList.toggle('open', open);
-      name.setAttribute('aria-expanded', open ? 'true' : 'false');
-    };
-    r.onclick = (e) => {
-      if (e.target.closest('a, .row-detail, [data-own]') || (e.target.closest('button') && e.target !== name)) return;
-      if (String(window.getSelection && window.getSelection()).length) return;
-      Office.keepInPlace(r, () => set(!unfolded.has(key)));
-    };
-    set(unfolded.has(key));
+    unfolds(r, name, key, () => lossBody(p));
     table.appendChild(r);
   });
   s.appendChild(table);
@@ -512,6 +507,691 @@ function lossSection() {
     b.onclick = () => { unfolded.add('loss:rest'); Office.keepInPlace(table, () => sw.render()); };
     s.appendChild(b);
   }
+  return s;
+}
+
+// ------------------------------------------------------------------ SMART values, in words
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs) {
+  const n = document.createElementNS(SVGNS, tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => n.setAttribute(k, v));
+  return n;
+}
+
+const DAY = 86400;
+const HEAT = [15, 80];             // °C: one scale for every disk, so that the marks under each other compare
+const WINDOW = 30;                 // days a counter's growth is told for (agent: HIPPO_DAYS)
+const smartDisks = () => (state && state.smart && Array.isArray(state.smart.disks) ? state.smart.disks : []).filter((d) => d && typeof d.name === 'string');
+const num = (v) => typeof v === 'number' && Number.isFinite(v);
+const along = (v, [lo, hi]) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+const flagged = (d) => ['bad', 'look'].includes(d.level);
+const silent = (d) => d.why === 'none' || d.why === 'unread';
+
+/** How long it has been switched on: «3,4 Jahre», «5 Monate», «12 Tage» */
+function ageText(hours) {
+  const years = hours / 8766;
+  if (years >= 1) { const v = Math.round(years * 10) / 10; return T('smart.years', { n: v === 1 ? 1 : 2, years: fmt.number(v, 1) }); }
+  const months = Math.floor(hours / 730.5);
+  return months >= 1 ? T('smart.months', { n: months }) : T('smart.days', { n: Math.max(1, Math.round(hours / 24)) });
+}
+const heat = (d) => (!num(d.temp) ? '' : num(d.max) && d.temp >= d.max ? 'danger' : num(d.hot) && d.temp >= d.hot ? 'warn' : '');
+
+/** A mark that never says it by its colour alone: its shape, and the words beside it */
+function sign(level) {
+  const s = el('span', `hc-sign ${level === 'danger' ? 'hc-sign-bad' : 'hc-sign-look'}`, level === 'danger' ? '■' : '▲');
+  s.setAttribute('aria-hidden', 'true');
+  return s;
+}
+
+/** The disk's temperature on the common scale, with Unraid's own thresholds as the scale's zones */
+function heatScale(d) {
+  const s = el('div', 'hc-scale');
+  s.setAttribute('aria-hidden', 'true');
+  const zone = (from, to, cls) => {
+    const z = el('i', cls);
+    z.style.left = `${along(from, HEAT)}%`;
+    z.style.width = `${Math.max(0, along(to, HEAT) - along(from, HEAT))}%`;
+    s.appendChild(z);
+  };
+  const hot = num(d.hot) ? d.hot : HEAT[1], max = num(d.max) ? Math.max(hot, d.max) : HEAT[1];
+  zone(HEAT[0], hot, 'hc-zone');
+  zone(hot, max, 'hc-zone hc-zone-warn');
+  zone(max, HEAT[1], 'hc-zone hc-zone-bad');
+  if (num(d.temp)) { const m = el('b', `hc-mark ${heat(d) ? `hc-mark-${heat(d)}` : ''}`.trim()); m.style.left = `${along(d.temp, HEAT)}%`; s.appendChild(m); }
+  return s;
+}
+
+function lifeBar(percent) {
+  const b = el('div', 'hc-life');
+  b.setAttribute('aria-hidden', 'true');
+  const i = el('i', percent <= 10 ? 'hc-life-low' : '');
+  i.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  b.appendChild(i);
+  return b;
+}
+
+/** For how many days he has followed a disk's counters, at most the window his words speak of */
+const followed = (d) => (d.from ? Math.min(WINDOW, Math.max(1, Math.round((Date.now() / 1000 - d.from) / DAY))) : 0);
+const counters = (d) => (Array.isArray(d.counts) ? d.counts : []).filter((c) => c && num(c.n));
+/** Counters that say something now: growing ones, and sectors it can't read right now (197, 198) at any number */
+const speaks = (c) => c.grew > 0 || (c.n > 0 && ['197', '198'].includes(c.a));
+
+const dayOf = (t) => fmt.date(t).replace(/\s\S+$/, '');
+/** A counter as it grew, a step where it did: only what he saw himself, never a line where nothing was seen */
+function growthChart(c) {
+  const steps = (Array.isArray(c.steps) ? c.steps : []).filter((s) => Array.isArray(s) && num(s[0]) && num(s[1]));
+  if (steps.length < 2 || !(c.grew > 0)) return null;
+  const now = Date.now() / 1000;
+  const t0 = steps[0][0], v0 = steps[0][1], v1 = steps[steps.length - 1][1];
+  const W = 240, H = 46, x = (t) => 3 + ((t - t0) / Math.max(1, now - t0)) * (W - 10), y = (v) => H - 5 - ((v - v0) / Math.max(1, v1 - v0)) * (H - 12);
+  let path = `M${x(t0).toFixed(1)} ${y(v0).toFixed(1)}`;
+  steps.slice(1).forEach(([t, v]) => { path += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`; });
+  path += `H${x(now).toFixed(1)}`;
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', preserveAspectRatio: 'none', 'aria-label': T('smart.chart', { what: attr(c.a), from: fmt.number(v0), to: fmt.number(v1), when: fmt.date(t0) }) });
+  g.append(svg('path', { class: 'hc-growth-base', d: `M3 ${y(v0).toFixed(1)}H${W - 7}`, 'vector-effect': 'non-scaling-stroke' }), svg('path', { class: 'hc-growth-line', d: path, 'vector-effect': 'non-scaling-stroke' }));
+  const plot = el('div', 'hc-growth-plot');
+  const dot = el('b', 'hc-growth-dot');
+  dot.style.left = `${(x(now) / W) * 100}%`;
+  dot.style.top = `${(y(v1) / H) * 100}%`;
+  plot.append(g, dot);
+  // each step can be read: a strip as high as the plot, wider than the line
+  steps.slice(1).forEach(([t, v], i) => {
+    const hit = el('span', 'hc-growth-hit');
+    hit.style.left = `${(x(t) / W) * 100}%`;
+    hit.title = T('smart.step', { when: fmt.date(t), from: fmt.number(steps[i][1]), to: fmt.number(v) });
+    plot.appendChild(hit);
+  });
+  const cap = el('figcaption');
+  cap.append(el('span', '', `${dayOf(t0)}: ${fmt.number(v0)}`), el('span', '', T('smart.today', { n: fmt.number(v1) })));
+  const box = el('figure', 'hc-growth');
+  box.append(plot, cap);
+  return box;
+}
+
+/** One counter in a line of the list: what, how many, how many of them new */
+function countLine(c) {
+  const l = el('span', 'hc-count');
+  if (speaks(c)) l.appendChild(sign(''));
+  l.append(`${Office.sentence(attr(c.a))} `, el('b', '', fmt.number(c.n)));
+  if (c.grew > 0) l.append(' ', el('small', '', T('smart.new', { n: c.grew })));
+  return l;
+}
+
+const TESTS = ['ok', 'failed', 'aborted'];
+const testKind = (x) => T(`test.kind.${x.kind === 'long' ? 'long' : 'short'}`);
+/** The self-test in two short lines */
+function testCell(d) {
+  const x = d.test || {};
+  const box = el('div', 'hc-cell');
+  if (x.run) {
+    const line = el('span', 'hc-main', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
+    line.appendChild(el('span', 'spin'));
+    box.append(line, lifeBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
+  } else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
+  else if (x.last && TESTS.includes(x.last.how)) {
+    const line = el('span', 'hc-main', T(`test.${x.last.how}`));
+    if (x.last.how === 'failed') line.prepend(sign('danger'));
+    box.append(line, el('small', '', [testKind(x.last), x.last.at ? fmt.relative(x.last.at) : ''].filter(Boolean).join(', ')));
+  } else box.append(el('span', 'hc-quiet', T(x.asked ? 'test.never' : 'test.unasked')));
+  return box;
+}
+
+const KINDS = ['hdd', 'ssd', 'nvme', 'usb'];
+const kindText = (d) => [KINDS.includes(d.kind) ? T(`smart.kind.${d.kind}`) : '', d.size ? size(d.size) : ''].filter(Boolean).join(' ');
+
+/** A row that opens on a click anywhere on it but on what acts itself */
+function unfolds(r, name, key, body) {
+  const set = (open) => {
+    const was = r.querySelector('.row-detail');
+    if (was) was.remove();
+    if (open) { const d = el('div', 'row-detail'); d.appendChild(body()); r.appendChild(d); unfolded.add(key); } else unfolded.delete(key);
+    r.classList.toggle('open', open);
+    name.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  r.onclick = (e) => {
+    if (e.target.closest('a, .row-detail, [data-own]') || (e.target.closest('button') && e.target !== name)) return;
+    if (String(window.getSelection && window.getSelection()).length) return;
+    Office.keepInPlace(r, () => set(!unfolded.has(key)));
+  };
+  set(unfolded.has(key));
+}
+
+/** A disk in the list: name, temperature, age, counters, self-test — the whole row opens it */
+function smartRow(d) {
+  const r = el('div', `row nocheck unfolds hc-row hc-sm ${d.level === 'bad' ? 'hc-sm-bad' : d.level === 'look' ? 'hc-sm-look' : ''}`.trim());
+  Office.place(`smart:${d.name}`, r);
+  const cell = (label, ...kids) => { const c = el('div', 'hc-cell'); c.dataset.label = label; c.append(...kids.filter(Boolean)); return c; };
+  const name = el('button', 'row-name hc-name', d.name);
+  name.type = 'button';
+  const who = el('div', 'hc-cell hc-who');
+  const what = el('small', '', d.model ? `${d.model} · ` : '');
+  what.appendChild(el('span', 'hc-whole', kindText(d)));
+  who.append(name, what);
+  if (flagged(d)) { const c = el('span', `chip ${d.level === 'bad' ? 'danger' : 'warn'}`, T(`verdict.${d.level}`)); c.title = T(`verdict_text.${d.level}`); who.appendChild(c); }
+  r.appendChild(who);
+  if (silent(d)) { const c = cell('', el('span', 'hc-quiet', T(`smart.why.${d.why}`))); c.classList.add('hc-silent'); r.appendChild(c); }
+  else {
+    const t = el('span', 'hc-main', num(d.temp) ? `${fmt.number(d.temp)} °C` : T(d.asleep ? 'card.asleep' : 'smart.no_value'));
+    if (!num(d.temp)) t.classList.add('hc-quiet');
+    if (heat(d)) t.prepend(sign(heat(d)));
+    const temp = cell(T('smart.col.temp'), t, num(d.temp) ? heatScale(d) : null, d.asleep && d.read ? el('small', '', T('card.as_of', { when: when(d.read) })) : null);
+    if (num(d.temp) && num(d.hot)) temp.title = T('smart.temp_text', { hot: d.hot, max: d.max });
+    const age = cell(T('smart.col.age'), num(d.hours) ? el('span', 'hc-main', ageText(d.hours)) : el('span', 'hc-main hc-quiet', T('smart.no_value')),
+      num(d.left) ? lifeBar(d.left) : null, num(d.left) ? el('small', '', T('smart.left', { percent: fmt.number(d.left) })) : num(d.hours) ? el('small', '', T('smart.hours', { n: Math.round(d.hours) })) : null);
+    const some = counters(d).filter((c) => c.n > 0).sort((a, b) => speaks(b) - speaks(a));
+    const counts = cell(T('smart.col.counts'), ...(some.length ? some.slice(0, 3).map(countLine) : [el('span', 'hc-calm', T(counters(d).length ? 'smart.all_zero' : 'smart.no_counts'))]));
+    counts.classList.add('hc-counts');
+    if (some.length > 3) counts.appendChild(el('small', '', T('smart.more', { n: some.length - 3 })));
+    const test = testCell(d);
+    test.dataset.label = T('smart.col.test');
+    test.classList.add('hc-test');
+    r.append(temp, age, counts, test);
+  }
+  unfolds(r, name, `smart:${d.name}`, () => smartBody(d));
+  return r;
+}
+
+/** One value: its name, the figure, whether it grows, what it means */
+function valueCard({ label, value, note, text, level, extra }) {
+  const c = el('div', `hc-val ${level ? 'hc-val-look' : ''}`.trim());
+  const v = el('div', 'hc-val-figure', value);
+  if (level) v.prepend(sign(level));
+  c.append(el('div', 'hc-val-label', label), v);
+  if (note) c.appendChild(el('div', 'hc-val-note', note));
+  if (extra) c.appendChild(extra);
+  if (text) c.appendChild(el('p', '', text));
+  return c;
+}
+
+/** The open row: every value in words, the self-test, a replacement's size, all values as Unraid names them */
+function smartBody(d) {
+  const box = el('div', 'hc-smart');
+  const vals = el('div', 'hc-vals');
+  const days = followed(d);
+  const count = (c) => valueCard({ label: Office.sentence(attr(c.a)), value: fmt.number(c.n), level: speaks(c) ? 'warn' : '',
+    note: c.grew > 0 ? T('smart.grew_days', { n: days, grew: fmt.number(c.grew) }) : days ? T('smart.same_days', { n: days }) : '',
+    extra: growthChart(c), text: T(Office.has(`${ID}.attr_text.${c.a}`) ? `attr_text.${c.a}` : 'attr_text.other') });
+  if (!silent(d)) {
+    const loud = counters(d).filter(speaks);
+    loud.forEach((c) => vals.appendChild(count(c)));
+    if (num(d.temp)) vals.appendChild(valueCard({ label: T('smart.col.temp'), value: `${fmt.number(d.temp)} °C`, level: heat(d), extra: heatScale(d), text: num(d.hot) ? T('smart.temp_text', { hot: d.hot, max: d.max }) : '' }));
+    if (num(d.left)) vals.appendChild(valueCard({ label: T('smart.left_title'), value: `${fmt.number(d.left)} %`, level: d.left <= 10 ? 'warn' : '', extra: lifeBar(d.left), text: T('smart.left_text') }));
+    if (num(d.written)) vals.appendChild(valueCard({ label: T('smart.written_title'), value: size(d.written), text: T('smart.written_text') }));
+    if (num(d.hours)) vals.appendChild(valueCard({ label: T('smart.age_title'), value: ageText(d.hours), note: T('smart.hours', { n: Math.round(d.hours) }), text: T('smart.age_text') }));
+    counters(d).filter((c) => !loud.includes(c)).forEach((c) => vals.appendChild(count(c)));
+    box.appendChild(vals);
+  } else box.appendChild(el('p', '', T(`smart.why_text.${d.why}`)));
+  const two = el('div', 'hc-two');
+  two.append(testBox(d), needBox(d));
+  box.appendChild(two);
+  const rows = Array.isArray(d.rows) ? d.rows.filter(Array.isArray) : [];
+  if (rows.length) {
+    const det = keepFold(el('details', 'hc-details'), `smartall:${d.name}`, false);
+    det.append(el('summary', '', T('smart.all', { n: rows.length })), allValues(rows));
+    box.appendChild(det);
+  }
+  const foot = el('div', 'hc-foot');
+  foot.append(el('span', '', d.read ? T('smart.read', { when: when(d.read) }) : T('smart.never_read')));
+  if (!silent(d)) foot.appendChild(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => send('read', { disk: d.name })));
+  box.appendChild(foot);
+  return box;
+}
+
+/** Unraid's own table: its names, the raw value — for those who know them */
+function allValues(rows) {
+  const wrap = el('div', 'hc-table');
+  const table = el('table');
+  const line = (cells, tag) => { const tr = el('tr'); cells.forEach((x, i) => tr.appendChild(el(tag, i > 2 ? 'hc-wide' : i === 2 ? 'hc-raw' : '', String(x ?? '')))); return tr; };
+  table.append(line(['nr', 'name', 'raw', 'value', 'worst', 'limit'].map((k) => T(`smart.table.${k}`)), 'th'), ...rows.map((x) => line(x.slice(0, 6), 'td')));
+  wrap.appendChild(table);
+  return wrap;
+}
+
+// ------------------------------------------------------------------ self-test, replacement
+
+/** A button whose work the agent does: off while he is away */
+function act(text, fn, cls = 'small plain') {
+  const b = el('button', `btn ${cls}`.trim(), text);
+  b.type = 'button';
+  b.disabled = !Office.agent.running;
+  b.onclick = fn;
+  return b;
+}
+
+/** To the agent, from a fresh state; his answer is drawn at once */
+async function send(action, params) {
+  if (!(await Office.freshState(ID))) return false;
+  const j = await Office.api.post(`${ID}.${action}`, params || {});
+  if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
+  if (j.state) took(j);
+  return true;
+}
+
+const lasts = (m) => (m >= 90 ? T('test.hours', { n: Math.round(m / 60) }) : T('test.minutes', { n: Math.max(1, Math.round(m)) }));
+const NOT_NOW = ['parity', 'building', 'stopped'];
+
+function testBox(d) {
+  const x = d.test || {};
+  const box = el('div', 'hc-part-box');
+  box.appendChild(el('h4', '', T('test.title')));
+  const p = (key, params, cls = '') => box.appendChild(el('p', cls, T(key, params)));
+  if (x.can === false) { p('test.cannot_text'); return box; }
+  if (x.run) {
+    const line = p('test.running_text', { kind: testKind(x.run), percent: fmt.number(Number(x.run.percent) || 0) }, 'hc-main');
+    line.append(' ', el('span', 'spin'));
+    box.append(lifeBar(Number(x.run.percent) || 0));
+    if (x.run.end) p('test.until', { when: Office.scheduleWhen(x.run.end) });
+    if (x.run.kind === 'long' && x.sleepy) p('test.sleepy');
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('test.stop'), () => send('test_stop', { disk: d.name })));
+    return box;
+  }
+  if (x.last && TESTS.includes(x.last.how)) {
+    const line = p(`test.last_${x.last.how}`, { kind: testKind(x.last), when: x.last.at ? when(x.last.at) : T('saved.no_time') }, 'hc-main');
+    if (x.last.how === 'failed') line.prepend(sign('danger'));
+    p(`test.${x.last.how}_text`);
+  } else p(x.asked ? 'test.never_text' : 'test.unasked_text');
+  if (NOT_NOW.includes(x.no)) { p(`test.no.${x.no}`); return box; }
+  if (flagged(d)) p('test.first_backup', {}, 'hc-warnline');
+  p('test.about');
+  if (d.asleep) p('test.wakes', { name: d.name });
+  if (x.long && x.sleepy) p('test.sleepy');
+  const row = el('div', 'hc-act');
+  row.append(act(T('test.start_short', { time: lasts(Number(x.short) || 2) }), () => send('test', { disk: d.name, kind: 'short' })));
+  if (x.long) row.append(act(T('test.start_long', { time: lasts(Number(x.long)) }), () => send('test', { disk: d.name, kind: 'long' })));
+  box.appendChild(row);
+  return box;
+}
+
+/** How big a replacement has to be, to the byte: from the disk's own size, never a guess */
+function needText(n, place) {
+  if (!n || !num(n.min)) return T('need.unknown');
+  return [T('need.min', { min: size(n.min), bytes: fmt.number(n.min) }), place === 'parity' ? T('need.parity') : num(n.max) ? T('need.max', { max: size(n.max) }) : ''].filter(Boolean).join(' ');
+}
+function needBox(d) {
+  const box = el('div', 'hc-part-box');
+  const known = d.need && num(d.need.min);
+  box.append(el('h4', '', T('need.title')), el('p', 'hc-main', known ? T('need.short', { min: size(d.need.min) }) : T('need.unknown')));
+  if (known) box.append(el('p', '', needText(d.need, d.place)), el('p', '', T('need.why')));
+  return box;
+}
+
+// ------------------------------------------------------------------ the list, and all of them at a glance
+
+/** All disks on one scale, a dot each, those of about the same value above each other: which is the odd one */
+function dots(some, value, range, words, level) {
+  const BINS = 32, STEP = 12;
+  const plot = el('div', 'hc-dots');
+  const stacks = new Map();
+  some.slice().sort((a, b) => value(a) - value(b)).forEach((d) => {
+    const bin = Math.min(BINS - 1, Math.floor((along(value(d), range) / 100) * BINS));
+    const n = stacks.get(bin) || 0;
+    stacks.set(bin, n + 1);
+    const mark = level ? level(d) : '';
+    const b = el('b', `hc-dot ${mark ? `hc-dot-${mark}` : ''}`.trim());
+    b.style.left = `${((bin + 0.5) / BINS) * 100}%`;
+    b.style.bottom = `${n * STEP + 2}px`;
+    b.title = words(d);
+    plot.appendChild(b);
+  });
+  plot.style.height = `${Math.max(1, ...stacks.values()) * STEP + 4}px`;
+  return plot;
+}
+
+function glance(title, big, sub, plot, scale) {
+  const c = el('div', 'hc-glance');
+  const head = el('div', 'hc-glance-head');
+  head.append(el('span', 'hc-val-label', title), el('b', '', big), el('small', '', sub));
+  const axis = el('div', 'hc-axis');
+  axis.setAttribute('aria-hidden', 'true');
+  scale.forEach(([p, text]) => { const s = el('span', '', text); s.style.left = `${p}%`; axis.appendChild(s); });
+  c.append(head, plot, axis);
+  return c;
+}
+
+function glances() {
+  const warm = smartDisks().filter((d) => num(d.temp));
+  const old = smartDisks().filter((d) => num(d.hours));
+  const row = el('div', 'hc-glances');
+  if (warm.length > 1) {
+    const top = warm.reduce((a, b) => (b.temp > a.temp ? b : a));
+    const low = Math.min(...warm.map((d) => d.temp));
+    row.appendChild(glance(T('smart.col.temp'), low === top.temp ? `${top.temp} °C` : T('smart.span', { from: low, to: top.temp }), T('smart.warmest', { name: top.name }),
+      dots(warm, (d) => d.temp, HEAT, (d) => `${d.name}: ${fmt.number(d.temp)} °C`, heat), [20, 30, 40, 50, 60, 70].map((c) => [along(c, HEAT), `${c}°`])));
+  }
+  if (old.length > 1) {
+    const top = old.reduce((a, b) => (b.hours > a.hours ? b : a));
+    const end = Math.max(6, Math.ceil(top.hours / 8766 / 2) * 2);
+    row.appendChild(glance(T('smart.col.age'), T('smart.up_to', { age: ageText(top.hours) }), T('smart.oldest', { name: top.name }),
+      dots(old, (d) => d.hours / 8766, [0, end], (d) => `${d.name}: ${ageText(d.hours)}`), Array.from({ length: end / 2 }, (x, i) => [along((i + 1) * 2, [0, end]), T('smart.axis_years', { n: (i + 1) * 2 })])));
+  }
+  return row.childNodes.length ? row : null;
+}
+
+const PLACE = { parity: 0, data: 1, pool: 2 };
+const LEVEL = { bad: 0, look: 1 };
+const byNotice = (a, b) => (LEVEL[a.level] ?? 2) - (LEVEL[b.level] ?? 2) || (PLACE[a.place] ?? 3) - (PLACE[b.place] ?? 3);
+
+let smartFilter = null;
+function smartBar() {
+  smartFilter = smartFilter || Office.filterBar({ key: `${ID}.smart`, label: T('patients.filter'), only: { text: T('patients.only') }, onChange: () => sw.render() });
+  return smartFilter;
+}
+
+function smartSection() {
+  const s = el('section', 'section');
+  const f = smartBar().read();
+  s.appendChild(Office.sectionHead(T('smart.title'), T('smart.sub'), { place: 'smart.title' }));
+  if (!smartDisks().length) { s.appendChild(el('p', 'hc-today', T('smart.nothing'))); return s; }
+  const g = glances();
+  if (g) s.appendChild(g);
+  s.appendChild(smartFilter.el);
+  const table = el('div', 'table hc-smarts');
+  const head = el('div', 'hc-sm hc-sm-head');
+  head.setAttribute('aria-hidden', 'true');
+  ['disk', 'temp', 'age', 'counts', 'test'].forEach((k) => head.appendChild(el('span', '', T(`smart.col.${k}`))));
+  table.appendChild(head);
+  const fits = smartDisks().filter((d) => (!f.only || flagged(d)) && Office.fits(f.words, [d.name, d.model, d.serial, kindText(d)])).sort(byNotice);
+  fits.forEach((d) => table.appendChild(smartRow(d)));
+  s.appendChild(table);
+  smartFilter.done(fits.length, smartDisks().length, { ...sw.note('smart'), onlyAvail: smartDisks().some(flagged) });
+  return s;
+}
+
+// ------------------------------------------------------------------ the disk file
+
+const file = () => (state && state.file && typeof state.file === 'object' ? state.file : {});
+const filed = () => (Array.isArray(file().disks) ? file().disks : []).filter((d) => d && typeof d.name === 'string');
+const held = () => filed().filter((d) => d.at);
+const LABEL = { gpt: 'GPT', mbr: 'MBR' };
+
+/** A disk's place: «Parität», «Disk 3», «Pool cache, 2 von 3» */
+function placeText(d) {
+  if (d.place === 'parity') return d.nr > 1 ? T('file.place.parity_n', { n: d.nr }) : T('card.parity');
+  if (d.place === 'data') return T('file.place.data', { n: d.nr });
+  return d.of > 1 ? T('file.place.pool_n', { pool: d.pool, n: d.nr, of: d.of }) : T('file.place.pool', { pool: d.pool });
+}
+
+function fileChip(d) {
+  const [cls, key] = !d.at ? ['', 'none'] : d.state === 'gone' ? ['danger', 'gone'] : d.state === 'changed' ? ['warn', 'changed'] : ['ok', 'ok'];
+  const c = el('span', `chip ${cls}`.trim(), T(`file.state.${key}`));
+  c.title = T(`file.state_text.${key}`);
+  return c;
+}
+
+function fileRow(d) {
+  const r = el('div', 'row nocheck unfolds hc-row hc-file');
+  Office.place(`file:${d.name}`, r);
+  const where = el('div', 'hc-cell');
+  const name = el('button', 'row-name hc-name', placeText(d));
+  name.type = 'button';
+  where.append(name, el('small', '', [size(d.size), d.fs ? fsName(d.fs) : ''].filter(Boolean).join(' · ')));
+  const which = el('div', 'hc-cell');
+  which.append(el('span', 'hc-serial', d.id || '–'), el('small', '', d.at ? T(d.asleep ? 'file.slept' : 'file.checked', { when: when(d.at) }) : T('file.never')));
+  const st = el('div', 'hc-cell hc-end');
+  st.appendChild(fileChip(d));
+  if (d.head) st.appendChild(el('small', '', T('heads.kept')));
+  r.append(where, which, st);
+  unfolds(r, name, `file:${d.name}`, () => fileBody(d));
+  return r;
+}
+
+function fileBody(d) {
+  const box = el('div', 'hc-smart');
+  if (!d.at) { box.appendChild(el('p', '', T('file.none_text'))); return box; }
+  if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', T('file.gone_text', { when: when(d.at) })));
+  if (d.state === 'changed') {
+    box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.at) })));
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
+  }
+  const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
+  if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
+  if (d.uuid) rows.push(['UUID', d.uuid]);
+  if (d.luks) rows.push([T('heads.title'), d.head ? T('heads.row_kept', { when: when(d.head) }) : T('heads.row_none')]);
+  box.append(facts(rows), el('h4', '', T('file.table', { kind: LABEL[d.label] || '–' })), el('pre', 'code hc-pre', d.table || '–'));
+  const older = (Array.isArray(d.was) ? d.was : []).filter((x) => x && x.t);
+  if (older.length) {
+    const det = keepFold(el('details', 'hc-details'), `was:${d.name}`, d.state === 'changed');
+    det.appendChild(el('summary', '', T('file.older', { n: older.length })));
+    older.forEach((x) => det.append(el('p', '', T('card.as_of', { when: fmt.date(x.t) })), el('pre', 'code hc-pre', x.table || '–')));
+    box.appendChild(det);
+  }
+  return box;
+}
+
+/** What it is good for and what it isn't, side by side: the limit stands where the help stands */
+function fileUse() {
+  const two = el('div', 'hc-two');
+  const part = (title, keys, cls, mark) => {
+    const b = el('div', `hc-part-box ${cls}`);
+    const u = el('ul', 'hc-marks');
+    keys.forEach((k) => { const li = el('li'); const m = el('span', 'hc-tick', mark); m.setAttribute('aria-hidden', 'true'); li.append(m, el('span', '', T(k))); u.appendChild(li); });
+    b.append(el('h4', '', title), u);
+    return b;
+  };
+  two.append(part(T('file.helps'), ['file.helps_table', 'file.helps_mark', 'file.helps_place'], 'hc-helps', '✓'), part(T('file.not'), ['file.not_format', 'file.not_dead'], 'hc-nots', '✕'));
+  return two;
+}
+
+/** The switch for the headers of encrypted disks: off unless the user wants it, the reasons for and against beside it */
+function headsBox() {
+  const h = file().heads || {};
+  const n = Number(h.n) || 0;
+  const box = el('div', 'hc-part-box');
+  box.appendChild(el('h4', '', T('heads.title')));
+  if (!n && !h.on) { box.appendChild(el('p', '', T('heads.none'))); return box; }
+  const label = el('label', 'check');
+  const cb = el('input');
+  cb.type = 'checkbox';
+  cb.checked = !!h.on;
+  cb.disabled = !Office.agent.running;
+  cb.onchange = () => { const want = cb.checked; cb.checked = !want; headsAsk(want); };
+  const words = el('span', '', T('heads.switch'));
+  words.appendChild(el('small', '', !h.on ? T('heads.off') : h.at ? T('heads.on', { when: when(h.at) }) : T('heads.on_none')));
+  label.append(cb, words);
+  box.append(label, el('p', '', T('heads.why')), el('p', '', T('heads.risk')));
+  return box;
+}
+function headsAsk(on) {
+  Office.dialog({ title: T(on ? 'heads.ask_on' : 'heads.ask_off'), body: T(on ? 'heads.ask_on_text' : 'heads.ask_off_text'),
+    buttons: [{ text: Office.t('common.cancel') }, { text: T(on ? 'heads.do_on' : 'heads.do_off'), kind: on ? '' : 'danger', act: () => send('heads', { on }) }] });
+}
+
+/** Where the file itself lies — and that it dies with the disk it lies on */
+function homeBox() {
+  const box = el('div', 'hc-part-box');
+  const h = file().home || {};
+  box.append(el('h4', '', T('home.title')), el('p', '', T('home.text')));
+  if (h.on) box.appendChild(el('p', '', T('home.on', { name: h.on })));
+  return box;
+}
+
+let paper = false;                 // the sheet stands in the file's place
+function fileSection() {
+  const s = el('section', 'section');
+  const has = held().length > 0;
+  const turn = has ? act(T(paper ? 'sheet.back' : 'sheet.show'), () => { paper = !paper; sw.render(); }, paper ? 'small plain' : 'small') : null;
+  if (turn) turn.disabled = false;
+  s.appendChild(Office.sectionHead(T('file.title'), T('file.sub'), ...(turn ? [turn] : []), { place: 'file.title' }));
+  if (paper && has) { s.appendChild(sheetPart()); return s; }
+  if (!has) {
+    const e = el('div', 'hc-free');
+    e.append(Office.avatar(ID, true), el('p', '', T('file.empty')), el('small', '', T('file.empty_text')));
+    const row = el('div', 'hc-act');
+    const now = act(T('exam.now'), examAsk, '');
+    if (exam()) now.disabled = true;
+    row.append(now, act(T('exam.plan'), planAsk, 'plain'));
+    e.appendChild(row);
+    s.append(e, fileUse());
+    return s;
+  }
+  const table = el('div', 'table hc-files');
+  const first = { gone: 0, changed: 1 };
+  filed().slice().sort((a, b) => (first[a.state] ?? 2) - (first[b.state] ?? 2)).forEach((d) => table.appendChild(fileRow(d)));
+  const two = el('div', 'hc-two');
+  two.append(headsBox(), homeBox());
+  s.append(fileUse(), el('p', 'hc-today', T('file.writes')), table, two);
+  return s;
+}
+
+// ------------------------------------------------------------------ the sheet: paper for the day the server doesn't start
+
+const byId = (d) => `/dev/disk/by-id/${d.byid || d.id}`;
+/** The sheet as a node: shown on the page, printed and downloaded as it stands here */
+function sheet() {
+  const p = el('article', 'hc-sheet');
+  p.append(el('h1', '', T('sheet.title', { host: Office.config.host || 'Unraid' })), el('p', '', T('sheet.sub', { when: fmt.date(file().at) })),
+    el('h2', '', T('sheet.places')), el('p', 'hc-sheet-stop', T('sheet.parity')));
+  const table = el('table');
+  const line = (cells, tag) => { const tr = el('tr'); cells.forEach((x) => tr.appendChild(el(tag, '', x))); return tr; };
+  table.append(line(['place', 'serial', 'size', 'fs'].map((k) => T(`sheet.col.${k}`)), 'th'));
+  held().forEach((d) => table.append(line([placeText(d), d.id, size(d.size), d.place === 'parity' ? T('sheet.no_fs') : fsName(d.fs)], 'td')));
+  const ol = el('ol');
+  ['s1', 's2', 's3', 's4', 's5'].forEach((k) => ol.appendChild(el('li', '', T(`sheet.${k}`))));
+  p.append(table, el('h2', '', T('sheet.steps')), ol, el('p', '', T('sheet.limit')), el('h2', '', T('sheet.tables')));
+  held().forEach((d) => {
+    const b = el('section', 'hc-sheet-disk');
+    b.append(el('h3', '', `${placeText(d)} · ${d.id}`),
+      el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), LABEL[d.label], T('card.as_of', { when: fmt.date(d.at) })].filter(Boolean).join(' · ')),
+      el('pre', '', `dd if=${byId(d)} of=/boot/${d.name}-vorher.img bs=1M count=1\nsfdisk ${byId(d)} <<'EOF'\n${d.table}\nEOF`));
+    p.appendChild(b);
+  });
+  return p;
+}
+
+const PAPER = 'body{font:11pt/1.45 sans-serif;margin:14mm}h1{font-size:17pt;margin:0}h2{font-size:12.5pt;margin:7mm 0 2mm}h3{font-size:11pt;margin:5mm 0 1mm;overflow-wrap:anywhere}p{margin:0 0 2mm}table{border-collapse:collapse;width:100%}'
+  + 'th,td{text-align:left;padding:1.2mm 3mm 1.2mm 0;border-bottom:1px solid;vertical-align:top;overflow-wrap:anywhere}pre{font:9pt/1.4 monospace;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid;padding:2mm;margin:1mm 0}'
+  + 'li{margin:1mm 0}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}.hc-sheet-disk,tr{break-inside:avoid}';
+/** The sheet as a page of its own: it opens anywhere, without this server */
+function sheetPage() {
+  const d = document.implementation.createHTMLDocument(T('sheet.title', { host: Office.config.host || 'Unraid' }));
+  const meta = d.createElement('meta');
+  meta.setAttribute('charset', 'utf-8');
+  const style = d.createElement('style');
+  style.textContent = PAPER;
+  d.head.prepend(meta);
+  d.head.appendChild(style);
+  d.documentElement.lang = Office.lang;
+  d.body.appendChild(d.importNode(sheet(), true));
+  return `<!doctype html>\n${d.documentElement.outerHTML}`;
+}
+/** Printed from a page of its own: the paper without Unraid's menu around it */
+function sheetPrint() {
+  const f = el('iframe', 'hc-printer');
+  f.setAttribute('aria-hidden', 'true');
+  f.onload = () => { f.contentWindow.onafterprint = () => setTimeout(() => f.remove(), 0); f.contentWindow.focus(); f.contentWindow.print(); };
+  f.srcdoc = sheetPage();
+  document.getElementById('sso').appendChild(f);
+}
+function sheetDownload() {
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([sheetPage()], { type: 'text/html;charset=utf-8' }));
+  a.download = `${T('sheet.file')}-${String(Office.config.host || 'unraid').replace(/[^\w.-]+/g, '_')}-${fmt.dayKey(file().at)}.html`;
+  document.getElementById('sso').appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+function sheetPart() {
+  const box = el('div', 'hc-paper');
+  const row = el('div', 'hc-act');
+  const print = act(T('sheet.print'), sheetPrint, 'small');
+  const down = act(T('sheet.download'), sheetDownload);
+  print.disabled = down.disabled = false;          // nothing of it needs the agent
+  row.append(print, down, el('span', 'hc-quiet', T('sheet.keep')));
+  box.append(row, sheet());
+  return box;
+}
+
+// ------------------------------------------------------------------ the examination: on a click or on the user's schedule
+
+/** Nothing was ever examined: no file, no look into the folders */
+const never = () => !!(state && state.file) && !file().at;
+const exam = () => (file().run && typeof file().run === 'object' ? file().run : null);
+
+function examAsk() {
+  const sleep = smartDisks().filter((d) => d.asleep).map((d) => d.name);
+  const ill = filed().filter((d) => d.skip).map((d) => d.name);
+  const box = el('div', 'hc-ask');
+  box.append(el('p', '', T('exam.ask_text')), list(['exam.what_table', 'exam.what_smart', 'exam.what_shares'].map((k) => T(k))));
+  let wake = true;
+  if (sleep.length) {
+    box.appendChild(el('p', 'callout', T('exam.wakes', { names: sleep.join(', '), n: sleep.length })));
+    const label = el('label', 'check');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.onchange = () => { wake = !cb.checked; };
+    label.append(cb, el('span', '', T('exam.leave_asleep')));
+    box.appendChild(label);
+  }
+  if (ill.length) box.appendChild(el('p', '', T('exam.skips', { names: ill.join(', '), n: ill.length })));
+  Office.dialog({ title: T('exam.ask'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: T('exam.go'), kind: '', act: () => send('examine', { wake }) }] });
+}
+
+/** The user's schedule: off, once a week, once a month, each with its time; sleeping disks are left out unless told otherwise */
+function planAsk() {
+  const sc = file().schedule || {};
+  const m = /^(\d{1,2}) (\d{1,2}) (\*|\d{1,2}) \* (\*|[0-7])$/.exec((sc.enabled && sc.custom) || '');
+  let mode = !m ? 'off' : m[4] !== '*' ? 'week' : m[3] !== '*' ? 'month' : 'off';
+  const two = (n) => String(n).padStart(2, '0');
+  const box = el('div', 'sched-dialog');
+  box.appendChild(el('p', '', T('exam.plan_text')));
+  const pick = (options, value) => { const s = el('select', 'input'); options.forEach(([v, text]) => s.appendChild(new Option(text, v))); s.value = value; return s; };
+  const day = (n) => new Intl.DateTimeFormat(Office.lang, { weekday: 'long' }).format(new Date(2024, 0, 7 + n));
+  const week = pick([1, 2, 3, 4, 5, 6, 0].map((n) => [String(n), day(n)]), m && m[4] !== '*' ? String(Number(m[4]) % 7) : '0');
+  const month = pick(Array.from({ length: 28 }, (x, i) => [String(i + 1), T('exam.day', { n: i + 1 })]), m && m[3] !== '*' ? String(Number(m[3])) : '1');
+  const time = el('input', 'input');
+  time.type = 'time';
+  time.value = m ? `${two(m[2])}:${two(m[1])}` : '14:00';
+  const option = (id, text, field) => {
+    const label = el('label', 'check');
+    const input = el('input');
+    input.type = 'radio';
+    input.name = 'hc-plan';
+    input.checked = mode === id;
+    input.onchange = () => { mode = id; update(); };
+    label.append(input, el('span', '', text));
+    box.appendChild(label);
+    if (field) box.appendChild(el('div', 'sched-field')).appendChild(field);
+  };
+  option('off', T('exam.off'));
+  option('week', T('exam.week'), week);
+  option('month', T('exam.month'), month);
+  const clock = el('label', 'hc-time', T('exam.at'));
+  clock.appendChild(time);
+  const label = el('label', 'check');
+  const wake = el('input');
+  wake.type = 'checkbox';
+  wake.checked = !!file().wake;
+  const words = el('span', '', T('exam.wake'));
+  words.appendChild(el('small', '', T('exam.wake_hint')));
+  label.append(wake, words);
+  box.append(clock, label);
+  const update = () => { week.disabled = mode !== 'week'; month.disabled = mode !== 'month'; time.disabled = wake.disabled = mode === 'off'; };
+  update();
+  Office.dialog({ title: T('exam.plan_title'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: Office.t('office.schedule.save'), kind: '', act: () => {
+    if (mode !== 'off' && !/^\d\d:\d\d$/.test(time.value)) { Office.toast(Office.t('office.schedule.need_time'), true); return false; }
+    const [h, min] = time.value.split(':').map(Number);
+    return send('schedule', { cron: mode === 'off' ? '' : `${min} ${h} ${mode === 'month' ? month.value : '*'} * ${mode === 'week' ? week.value : '*'}`, wake: wake.checked });
+  } }] });
+}
+
+function examSection() {
+  const s = el('section', 'section');
+  const going = exam();
+  const now = act(T('exam.now'), examAsk, 'small');
+  if (going) now.disabled = true;
+  s.appendChild(Office.sectionHead(T('exam.title'), T('exam.sub'), act(T('exam.plan'), planAsk), now, { place: 'exam.title' }));
+  if (going) {
+    const c = el('div', 'callout', `${T('exam.running', { name: going.name || '–', i: Number(going.n) || 1, of: Number(going.of) || 1 })} `);
+    c.appendChild(el('span', 'spin'));
+    s.appendChild(c);
+  }
+  const l = file().last || {};
+  const names = (x) => (Array.isArray(x) ? x : []).filter((n) => typeof n === 'string');
+  const note = (key, some) => (some.length ? T(key, { names: some.join(', '), n: some.length }) : '');
+  s.appendChild(Office.scheduleBox({ schedule: file().schedule, last: file().last, offWords: T('exam.off_words'),
+    notes: [note('exam.slept', names(l.slept)), note('exam.skipped', names(l.skipped)), T('exam.waits')] }));
   return s;
 }
 
@@ -527,6 +1207,13 @@ const sw = Office.sections({
   tiles: [
     { id: 'patients', key: 'tile.patients', place: 'tile.patients', section: () => patientsSection(),
       tile: (a) => Office.stat({ label: T('tile.patients'), value: fmt.number(patients().length), sub: tallyText(), alert: Number(tally().bad) > 0, ...a }) },
+    { id: 'smart', key: 'tile.smart', place: 'tile.smart', section: () => smartSection(),
+      tile: (a) => {
+        const odd = smartDisks().filter(flagged);
+        const quiet = smartDisks().filter(silent).length;
+        return Office.stat({ label: T('tile.smart'), value: smartDisks().length ? fmt.number(odd.length) : '–',
+          sub: [smartDisks().length ? T('smart.tile', { n: odd.length }) : T('smart.nothing'), quiet ? T('smart.tile_silent', { n: quiet }) : ''], alert: odd.length > 0, ...a });
+      } },
     { id: 'loss', key: 'tile.loss', place: 'tile.loss', section: () => lossSection(),
       tile: (a) => {
         const all = patients().filter((p) => ['all', 'gone'].includes(loss(p).one) && !(Array.isArray(loss(p).shares) && !loss(p).shares.length && !(loss(p).with || []).length));
@@ -535,6 +1222,14 @@ const sw = Office.sections({
         return Office.stat({ label: T('tile.loss'), value: all.length ? fmt.number(all.length) : open.length || trouble() ? '–' : '0',
           sub: [all.length ? T('loss.tile_all', { n: all.length }) : T(open.length || trouble() ? 'loss.tile_unknown' : 'loss.tile_none'), all.length && worst ? T('loss.tile_worst', { name: worst.name }) : ''], alert: all.some((p) => bare(p) + partly(p) > 0), ...a });
       } },
+    { id: 'file', key: 'tile.file', place: 'tile.file', section: () => fileSection(),
+      tile: (a) => {
+        const odd = held().filter((d) => ['gone', 'changed'].includes(d.state));
+        return Office.stat({ label: T('tile.file'), value: held().length ? T('file.tile', { n: held().length, of: filed().length }) : '–',
+          sub: odd.length ? T('file.tile_odd', { n: odd.length }) : T(held().length ? 'file.tile_ok' : 'file.empty'), alert: odd.length > 0, ...a });
+      } },
+    { ...Office.scheduleTile(ID, { key: 'tile.exam' }), section: () => examSection(),
+      tile: (a) => Office.scheduleTile(ID, { key: 'tile.exam', schedule: file().schedule || null, last: exam() ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
   ],
 });
 
@@ -574,14 +1269,7 @@ function boards(list) {
 
 const PAGES = () => [{ id: '', text: T('page.consult') }, { id: 'table', text: T('page.table') }];
 
-function operation(o) {
-  const said = el('dl', 'hc-op');
-  [['when', T(`op.${o.id}.when`)], ['what', T(`op.${o.id}.what`, { obj: Office.lang === 'de' ? Office.nameObject('restore') : Office.t('restore.name') })], ['original', T(`op.original_${o.original}`)]]
-    .forEach(([k, v]) => said.append(el('dt', '', T(`op.${k}`)), el('dd', '', v)));
-  return Office.tile({ name: T(`op.${o.id}.title`), chip: T('op.later'), cls: 'hc-opcard', extra: [said] });
-}
-
-/** The operating table: free — and what it is meant for one day, said as what it is: planned, not there */
+/** The operating table: nothing can be done here, and nothing is announced. In an emergency the way to the consulting hours */
 function tablePage() {
   const out = [];
   const urgent = emergencies();
@@ -593,13 +1281,10 @@ function tablePage() {
     out.push(c);
   }
   const free = el('div', 'hc-free');
-  free.append(Office.avatar(ID, true), el('p', '', T('table.empty')), el('small', '', T('table.free')));
-  const section = (head, ...kids) => { const s = el('section', 'section'); s.append(head, ...kids); return s; };
-  const cards = el('div', 'cards');
-  OPERATIONS.forEach((o) => cards.appendChild(operation(o)));
-  out.push(free, section(Office.sectionHead(T('table.title'), T('table.sub'), { place: 'table.title' }), cards),
-    section(Office.sectionHead(T('never.title'), '', { place: 'never.title' }), list(NEVER.map((k) => T(`never.${k}`)))),
-    section(Office.sectionHead(T('today.title'), '', { place: 'today.title' }), el('p', 'hc-today', T('today.text'))));
+  free.append(Office.avatar(ID, true), el('p', '', T('table.empty')));
+  const today = el('section', 'section');
+  today.append(Office.sectionHead(T('today.title'), '', { place: 'today.title' }), el('p', 'hc-today', T('today.text')));
+  out.push(free, today);
   return out;
 }
 
@@ -636,7 +1321,7 @@ function render() {
   const { head } = Office.deskHead(desk, { pages, bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
   if (urgent.length) head.classList.add('hc-urgent');
   if (!state) { view.replaceChildren(head); return; }
-  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')],
+  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')], [T('help.file'), T('help.file_text')],
     [T('help.saved'), T('help.saved_text')], [T('help.unknown'), T('help.unknown_text')]]);
   view.replaceChildren(...troubleNote(), head, help, ...notes(), ...(patients().length ? [sw.el] : []));
   if (patients().length) sw.render();
@@ -651,6 +1336,8 @@ Office.desk({
     unfolded.clear();
     folds.clear();
     if (bar) bar.reset();
+    if (smartFilter) smartFilter.reset();
+    paper = false;
     // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
     const m = /^disk\/([\w.~-]{1,64})$/.exec(sub || '');
     sw.mount(m ? '' : sub);
@@ -682,11 +1369,14 @@ Office.desk({
 // the places for the search (core.js; places.json lists the same keys): two tiles, two sections, the help; each patient an item
 Office.places(ID, [
   { kind: 'section', key: 'patients.title', route: `#/${ID}/patients` },
+  { kind: 'section', key: 'smart.title', route: `#/${ID}/smart` },
   { kind: 'section', key: 'loss.title', route: `#/${ID}/loss` },
-  ...['verdicts', 'growth', 'sleep', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
+  { kind: 'section', key: 'file.title', route: `#/${ID}/file` },
+  { kind: 'section', key: 'exam.title', route: `#/${ID}/schedule` },
+  ...['verdicts', 'growth', 'sleep', 'file', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
   ...sw.places(),
   // the operating table (#/hippocrash/table)
-  ...['table', 'never', 'today'].map((k) => ({ kind: 'section', key: `${k}.title`, route: `#/${ID}/table`, crumb: 'page.table' })),
+  { kind: 'section', key: 'today.title', route: `#/${ID}/table`, crumb: 'page.table' },
 ]);
 Office.placesFrom(ID, (s) => (Array.isArray(s.patients) ? s.patients : []).filter((p) => p && typeof p.name === 'string')
   .map((p) => ({ text: p.name, sub: Office.has(`${ID}.verdict.${p.verdict}`) ? T(`verdict.${p.verdict}`) : '', route: `#/${ID}/disk/${p.name}`, anchor: `patient:${p.name}` })));
