@@ -538,8 +538,10 @@ function testHippoReadsOnly(): void
 {
     $reads = ['dd' => '/^dd if=\S+ bs=\S+ count=\S+ (?:skip=\S+ )?iflag=\S+ status=none$/', 'sfdisk' => '/^sfdisk -d \S+$/', 'wipefs' => '/^wipefs -n -J -O \S+ \S+$/',
               'smartctl' => '/^smartctl (?:-A|-X|-t (?:short|long)|(?:-n standby )?-j -c -l selftest) \{type\} \S+$/'];
-    $bad = array_filter(HIPPO_ASKS, fn (array $w): bool => !preg_match($reads[$w[0]] ?? '/^$/', implode(' ', $w)));
-    same('hippo reads only: every question of his list reads: dd without of=, sfdisk only -d, wipefs only -n, smartctl only values and the disk\'s own self-test', [], $bad);
+    $bad = fn (array $asks): array => array_filter($asks, fn (array $w): bool => !preg_match($reads[$w[0]] ?? '/^$/', implode(' ', $w)));
+    same('hippo reads only: every question of his list reads: dd without of=, sfdisk only -d, wipefs only -n, smartctl only values and the disk\'s own self-test', [], $bad(HIPPO_ASKS));
+    // the check itself, on words that are never run
+    same('hippo reads only: … and one that writes would stand out', 5, count($bad([['dd', 'of=/dev/{dev}', 'bs=1M', 'count={n}', 'iflag=direct', 'status=none'], ['sfdisk', '/dev/{dev}'], ['wipefs', '-a', '/dev/{dev}'], ['smartctl', '-s', 'off', '/dev/{dev}'], ['hdparm', '-y', '/dev/{dev}']])));
     $src = [];
     foreach (glob(OFFICE_DIR . '/agent/desks/hippocrash*.php') ?: [] as $f) {
         $src[basename($f)] = php_strip_whitespace($f);
@@ -554,7 +556,9 @@ function testHippoReadsOnly(): void
     $file = (string) preg_replace('/function hippoSheet\(.*?(?=function hippoSafe\()/s', '', $all);
     preg_match_all('#/dev/(?!null|disk/by-id\')[^\s\'",)]*#', $file, $m);
     same('hippo reads only: outside of his list and the sheet no device is named', ['/dev/{dev}'], array_values(array_unique($m[0])));
-    check('hippo reads only: nothing is written but through the office\'s own writer, into its own files', !preg_match('/\b(?:file_put_contents|fwrite|fputs|ftruncate|copy|rename|symlink|link|chmod|chown)\(/', $all) && !preg_match('/fopen\([^,]+, \'(?!ce\'|r)/', $all) && !preg_match('/\bof=(?!\$PART|\$DISK|\$name|"|\\\\\$)/', $file));
+    $writes = fn (string $all, string $file): bool => preg_match('/\b(?:file_put_contents|fwrite|fputs|ftruncate|copy|rename|symlink|link|chmod|chown)\(/', $all) || preg_match('/fopen\([^,]+, \'(?!ce\'|r)/', $all) || preg_match('/\bof=(?!\$PART|\$DISK|\$name|"|\\\\\$)/', $file);
+    check('hippo reads only: nothing is written but through the office\'s own writer, into its own files', !$writes($all, $file));
+    same('hippo reads only: … a line that did would stand out', [true, true, true], [$writes('file_put_contents("x", "")', ''), $writes("fopen(\$f, 'c+')", ''), $writes('', "'of=/x'")]);
     preg_match_all('/fopen\((\$?\w+(?:\(\))?)/', $all, $m);
     same('hippo reads only: … opened: his locks alone', ['$file', 'hippoExamLock()'], (function (array $l): array { sort($l); return $l; })(array_values(array_unique($m[1]))));
     // asked with a name that is none: not asked
@@ -620,8 +624,18 @@ function testHippoSheet(): void
             symlink((string) bin($cmd), "{$b->tmp}/cmds/$cmd");
         }
         $sh = fn (string $script): string => 'cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg("{$b->tmp}/cmds") . ' HOME=' . escapeshellarg("{$b->tmp}/cmds") . ' /bin/bash --noprofile --norc ' . escapeshellarg($script) . ' 2>/dev/null </dev/null';
-        $do = function (string $disk, string $name, array $blocks) use ($b, $sh): array {
-            $room = "{$b->tmp}/room";
+        $room = "{$b->tmp}/room";
+        // whatever a mistake may have made of a command: one that names a device, the flash or /tmp itself is never run — this may be a real server
+        $run = function (string $text) use ($b, $sh, $room): array {
+            if (preg_match('#/dev/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/boot", "$room/tmp/", "{$b->tmp}/dev/", "{$b->tmp}/heads", "{$b->tmp}/disk1-header"], '', $text))) {
+                return ["refused: $text"];
+            }
+            file_put_contents("{$b->tmp}/x.sh", "$text\n");
+            exec($sh("{$b->tmp}/x.sh"), $out);
+            return $out;
+        };
+        same('hippo sheet: a command that names a real device would never be run here', [true, true, true], array_map(fn (string $t): bool => str_starts_with($run($t)[0] ?? '', 'refused'), ['DISK=/dev/none', 'cd /boot', 'gunzip -f /tmp/none.gz']));
+        $do = function (string $disk, string $name, array $blocks) use ($b, $run, $room): array {
             exec('rm -rf ' . escapeshellarg($room));
             mkdir("$room/boot", 0700, true);
             mkdir("$room/tmp", 0700, true);
@@ -631,12 +645,7 @@ function testHippoSheet(): void
                 $text = strtr($text, ["/dev/disk/by-id/ata-MODEL_SERIAL-$name\n" => "$disk\n", 'cd /boot' => 'cd ' . escapeshellarg("$room/boot"), '/tmp/' => "$room/tmp/", 'blockdev --getsize64' => 'stat -c %s']);
                 // onto a file dd cuts off what is behind; onto a device it can't
                 $text = str_replace('conv=fsync', 'conv=fsync,notrunc', $text);
-                if (preg_match('#/dev/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/boot", "$room/tmp/", "{$b->tmp}/dev/"], '', $text))) {
-                    return ["refused: $text"];
-                }
-                file_put_contents("$room/x.sh", "$vars\n$text\n");
-                $out = [];
-                exec($sh("$room/x.sh"), $out);
+                $out = $run("$vars\n$text");
                 $vars = $vars ?: (preg_match('/^DISK=.*$/m', $text, $m) ? $m[0] : '');
                 array_push($say, ...$out);
             }
@@ -670,13 +679,10 @@ function testHippoSheet(): void
         $f = "{$b->tmp}/dev/part";
         $was = str_repeat('x', 126976) . "\x0c\xb1\xba\0\0\0\0\0" . str_repeat('y', 1000);
         file_put_contents($f, str_repeat('x', 126976) . str_repeat("\0", 8) . str_repeat('y', 1000));
-        file_put_contents("{$b->tmp}/m.sh", 'PART=' . escapeshellarg($f) . "\n" . str_replace('conv=fsync', 'conv=fsync,notrunc', $paper['tank marks mark']) . "\n");
-        exec($sh("{$b->tmp}/m.sh"));
+        $run('PART=' . escapeshellarg($f) . "\n" . str_replace('conv=fsync', 'conv=fsync,notrunc', $paper['tank marks mark']));
         same('hippo sheet: the mark: its very bytes at their place, nothing beside it', md5($was), md5((string) file_get_contents($f)));
         // the header: from the file that is there
-        file_put_contents("{$b->tmp}/h.sh", str_replace('/tmp/disk1-header', "{$b->tmp}/disk1-header", $paper['disk1 head fetch']) . "\n");
-        $out = [];
-        exec($sh("{$b->tmp}/h.sh"), $out);
+        $out = $run(str_replace('/tmp/disk1-header', "{$b->tmp}/disk1-header", $paper['disk1 head fetch']));
         same('hippo sheet: the header laid out: OK, and it is the one of this disk, whole', [['OK'], $u], [$out, hippoHead((string) @file_get_contents("{$b->tmp}/disk1-header"))['uuid'] ?? null]);
         same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["HEADER={$b->tmp}/heads", true, false],
             [strtok($sheets['disk1']['head'][0][1], "\n"), str_starts_with($sheets['disk1']['head'][2][1], 'cryptsetup luksHeaderRestore $PART '), (bool) preg_match('/ -q|--batch-mode/', $sheets['disk1']['head'][2][1])]);
