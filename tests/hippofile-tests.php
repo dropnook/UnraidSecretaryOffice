@@ -923,6 +923,22 @@ function testHippoHeadStays(): void
             $said = $p->getMessage();
         }
         same('hippo head stays: … «That was me» isn\'t taken for it, and changes nothing', ['mark_held', $u], [$said, $b->entry($id)['uuid']]);
+        // the same mark, but the header itself couldn't be read this time: no header is called broken, and still nobody is asked whether it was them
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->exam();
+        $b->write('md1p1', 0, 'XFSB' . str_repeat("\0", 40000));
+        $b->say['md1p1']['start'] = [1, ''];
+        $b->exam();
+        $board = function (array $ini) use ($b): array {
+            $c = array_values(array_filter(array_column($b->lab->look($ini, time(), watchDisksPool('ok')), 'cases', 'name')['disk1'], fn (array $c): bool => in_array($c['sit'], HIPPO_FILE_CASES, true)));
+            return array_map(fn (array $c): array => [$c['sit'], $c['p']['held'] ?? null, implode(' ', array_column($c['board']['parts'], 0))], $c);
+        };
+        same('hippo head stays: … the header not read, another mark: the mark is another, and the board says not to restart, to copy and to ask', [[null, true], [['mark_changed', true, 'diag @mark_held always']]], [array_slice($what(), 0, 2), $board($ini)]);
+        $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
+        same('hippo head stays: … why, on the card instead of «this happens when a disk is formatted anew», in the record where the button would stand', [1, 1],
+            [substr_count($js, "if (p.held) { say('mark_held'); out.push(T('errors.mark_held')); }"), substr_count($js, "if (!d.part && d.held) box.appendChild(el('p', '', T('errors.mark_held')));")]);
+        unset($b->say['md1p1']);
+        $b->exam();
         $words = array_map(fn (string $c): bool => isset(langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json")['errors.mark_held']), ['en', 'de', 'it', 'fr', 'es']);
         same('hippo head stays: … in five languages', array_fill(0, 5, true), $words);
         hippoFileChange(fn (array $f): array => ['disks' => [$id => hippoFileMine($f['disks'][$id])] + $f['disks']] + $f);           // however the record got there
@@ -2282,6 +2298,21 @@ function testHippoFileCases(): void
                     $b->exam();
                     same("hippo file cases: $on: the header behind the missing mark is another disk's: not «only the mark»", 'head_lost', $see($b, $ini)['disk1'][0][0] ?? null);
                     rename("{$b->tmp}/open", "$dm/uuid");
+                }
+                if ($v === 'LUKS1') {
+                    // no checksum covers its header: what no new password changes (here the main key's checksum) tells a broken one from a changed one, if one is kept
+                    foreach ([120 => $keep ? 'head_gone' : 'mark_gone', 217 => 'mark_gone'] as $at => $is) {
+                        $b->write('md1p1', 0, substr_replace($bare, 'x', $at, 1));
+                        $b->exam();
+                        same("hippo file cases: $on: the mark gone and byte $at of the header another: $is", [$is, $good], [$see($b, $ini)['disk1'][0][0] ?? null, $file()]);
+                    }
+                    $b->write('md1p1', 0, $luks);
+                    $b->exam();
+                    same("hippo file cases: $on: … the sum that says so stands in no entry", false, str_contains((string) json_encode($b->entry($id)), '"mk"'));
+                    $f = (string) @file_get_contents(hippoFilePath());
+                    @unlink(hippoFilePath());
+                    same("hippo file cases: $on: … nor in one made out of the flash and the folder", [$keep, false], [isset(hippoFile()['disks'][$id]['head']['core']), str_contains((string) json_encode(hippoFile()), '"mk"')]);
+                    file_put_contents(hippoFilePath(), $f);
                 }
                 if ($keep && $v === 'LUKS2') {
                     $slot = substr_replace($bare, str_repeat("\0", 8192), 40000, 8192);

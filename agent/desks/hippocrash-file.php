@@ -297,7 +297,8 @@ function hippoMarks(array $json, callable $read): ?array
 /**
  * The LUKS header at the beginning of $bytes, or null when it isn't whole (LUKS2: both copies with the right checksum). uuid · bytes: how long header and key slots are ·
  * need: how much more has to be read to say so (then nothing else) · used: [[offset, bytes], …] — the areas in use; what lies between them is nobody's ·
- * v: 1 | 2 · core: the header itself, slots: the key slots in use, as sums. No checksum covers the slots, and in LUKS1 nothing at all
+ * v: 1 | 2 · core: the header itself, slots: the key slots in use, as sums. No checksum covers the slots, and in LUKS1 nothing at all ·
+ * mk (LUKS1): the sum of what no new password changes — cipher, key length, the main key's checksum, uuid
  */
 function hippoHead(string $bytes): ?array
 {
@@ -317,7 +318,7 @@ function hippoHead(string $bytes): ?array
         $end = intdiv($end + 4095, 4096) * 4096;
         $uuid = rtrim(substr($bytes, 168, 40), "\0");
         return $key < 16 || $key > 128 || $end > HIPPO_HEAD_MAX || !hippoUuid($uuid) ? null
-            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 1, 'core' => md5(substr($bytes, 0, 592)), 'slots' => hippoSlotSum($bytes, $used)]);
+            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 1, 'core' => md5(substr($bytes, 0, 592)), 'slots' => hippoSlotSum($bytes, $used), 'mk' => md5(substr($bytes, 8, 200))]);
     }
     $one = $version === 2 ? hippoHeadCopy($bytes, 0) : null;
     return $one === null || isset($one['need']) || (hippoHeadCopy($bytes, $one['size'])['uuid'] ?? null) === $one['uuid'] ? $one : null;
@@ -528,13 +529,14 @@ function hippoHeadKeep(string $id, string $lean): void
     writeAtomic(hippoHeadFile($id), (string) gzencode($lean, 9), 0600, 0, 0);
 }
 
-/** A header that lies in the folder though no entry tells of it (the disk file was lost; the file is called by the serial): its `head` for the entry, null: none, or not a whole one */
-function hippoHeadAgain(string $id): ?array
+/** A header that lies in the folder though no entry tells of it (the disk file was lost; the file is called by the serial): its `head` for the entry, null: none, or not a whole one. $mk: hippoHead()'s, no entry has it */
+function hippoHeadAgain(string $id, ?string &$mk = null): ?array
 {
     $f = hippoHeadFile($id);
     $bytes = is_file($f) ? (string) @gzdecode((string) @file_get_contents($f, false, null, 0, 24 << 20), HIPPO_HEAD_MAX) : '';
     $h = hippoHead($bytes);
-    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1, 'size' => 1]);
+    $mk = $h['mk'] ?? null;
+    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1, 'size' => 1, 'mk' => 1]);
 }
 
 /** The header that was good until now is put aside, for the one after it isn't proved yet; true: exactly this one lies there now. One put aside earlier stays, if nothing proved the one after it either */

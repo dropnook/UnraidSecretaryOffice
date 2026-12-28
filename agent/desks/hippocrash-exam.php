@@ -511,7 +511,8 @@ function hippoReadHead(string $dev, string $sys = '/sys/class/block', array $e =
 function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
 {
     $id = (string) $e['id'];
-    $kept = $keep ? hippoHeadAgain($id) : null;             // out of the file itself: one that can't be read is none
+    $mk = null;
+    $kept = $keep ? hippoHeadAgain($id, $mk) : null;        // out of the file itself: one that can't be read is none
     if ($kept !== null && is_int($e['head']['t'] ?? null)) {
         $kept['t'] = $e['head']['t'];
     }
@@ -521,7 +522,8 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
     $mine = hippoHeadPast(['head' => $kept] + $e, ['open' => $read['open'], 'place' => ''], $head['uuid'] ?? $read['half']['uuid'] ?? null) ? null : $kept;
     $as = fn (?array $head, ?array $half): string => hippoHeadIs($mine, $head, $read['open'], !empty($e['whole']), $since !== null && $since !== hippoBoot() && $read['open'] !== null, $half);
     $is = $as($head, $read['half'] ?? null);
-    if ($is === 'torn' && isset($read['bare']) && $as($read['bare'], null) === 'store') {
+    // LUKS1 has no checksum over its header: what no new password changes has to be the kept one's, else the sheet's block for the header would stop at a header that reads whole again
+    if ($is === 'torn' && isset($read['bare']) && $as($read['bare'], null) === 'store' && ($mine === null || $mk === ($read['bare']['mk'] ?? null))) {
         return ['head' => $kept, 'torn' => null, 'whole' => $now] + $e;
     }
     if ($is !== 'store') {
@@ -545,7 +547,7 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
     if ($kept === null || $kept['sum'] !== $sum) {
         hippoHeadKeep($id, $read['lean']);
     }
-    return ['head' => ['t' => $now, 'sum' => $sum] + array_diff_key($head, ['used' => 1, 'size' => 1])] + $e;
+    return ['head' => ['t' => $now, 'sum' => $sum] + array_diff_key($head, ['used' => 1, 'size' => 1, 'mk' => 1])] + $e;
 }
 
 /**

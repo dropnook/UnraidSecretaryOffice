@@ -30,7 +30,7 @@ const HIPPO_CRC     = 199;                                 // SMART: on the way 
 const HIPPO_PENDING = [197];
 /** His own sentences, by what they say (as DISKSTATE_PARTS). later: instead of cable and power while Unraid is building something in the array */
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
-                       'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
+                       'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
                        'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
@@ -445,7 +445,7 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
             + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : []) + ($sit === 'mark_changed' && !empty($x['held']) ? ['held' => true] : [])
             + ($sit === 'table_lost' && is_int($e['gone']['at'] ?? null) && ($e['psize'] ?? 0) > 0 ? ['at' => $e['gone']['at'], 'bytes' => $e['psize']] : []);
         $calm = $sit === 'head_half' || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept)]];
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']))]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -456,15 +456,16 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
 
 /**
  * The board for what the disk file found, in one order for all of them and for the sheet: leave the server as it is, format nothing — at once the sheet (and the header) to another computer, a copy
- * takes hours and the server may go down in them — then copy what matters away — only then write back. $way: the sheet has blocks for it; without, only the forum helps. $kept: a header is kept
+ * takes hours and the server may go down in them — then copy what matters away — only then write back. $way: the sheet has blocks for it; without, only the forum helps. $kept: a header is kept.
+ * $held: it is open with the header the record knows (hippoHeld()): nobody formatted it, so nobody is asked whether they did
  */
-function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept): array
+function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false): array
 {
     if ($kind === 'parity') {
         return hippoBoard('table_parity', []);
     }
     if (in_array($sit, ['table_changed', 'mark_changed'], true) && !$after) {
-        return hippoBoard($sit, []);
+        return hippoBoard($sit === 'mark_changed' && $held ? 'mark_held' : $sit, []);
     }
     if ($sit === 'head_half') {
         return array_map(fn (string $k): array => ["@$k", HIPPO_PARTS[$k]], [...($kept ? ['head_calm'] : []), 'copy']);

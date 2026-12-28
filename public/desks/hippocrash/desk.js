@@ -214,7 +214,8 @@ function reasons(c, w) {
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
   else if (c.sit === 'exposed' && p.gone) say('away');
   else if (filedCase(c)) {
-    say(c.sit.endsWith('_changed') || p.after === undefined ? (c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit) : `${c.sit}_after`);
+    if (p.held) { say('mark_held'); out.push(T('errors.mark_held')); }
+    else say(c.sit.endsWith('_changed') || p.after === undefined ? (c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit) : `${c.sit}_after`);
     if (p.at && p.bytes) out.push(T('why.partition', { at: fmt.number(p.at), bytes: fmt.number(p.bytes) }));
     if (p.head) say(`and_head_${p.head}`);
     if (p.shut) say('shut');
@@ -1130,7 +1131,8 @@ function fileBody(d) {
   }
   if (d.state === 'mark') {
     box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : `${T('file.mark_text', { when: when(d.since || d.at) })}${d.held ? '' : ` ${T('file.mark_own')}`}`));
-    if (!d.part && !d.held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, true)));
+    if (!d.part && d.held) box.appendChild(el('p', '', T('errors.mark_held')));             // no button: nobody made it anew
+    else if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, true)));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
