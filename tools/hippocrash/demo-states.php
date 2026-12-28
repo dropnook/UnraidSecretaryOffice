@@ -155,6 +155,8 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
         }
         if (in_array($n, $o['luks'] ?? [], true)) {
             $b->write($part, 0, hippoMakeLuks2($uuid($d['id'])));
+            @mkdir("{$lab->tmp}/block/$part/holders/dm-0/dm", 0700, true);           // and it is open
+            file_put_contents("{$lab->tmp}/block/$part/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $uuid($d['id'])) . "-$part\n");
         } elseif (($d['fsType'] ?? '') === 'xfs') {
             $b->write($part, 0, 'XFSB');
             $b->marks[$part] = [[0, 4, $uuid($d['id'])]];
@@ -253,6 +255,11 @@ $out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before
 foreach (['heads' => true, 'heads-off' => false] as $n => $on) {
     $out["hippocrash-$n"] = $scene($n, $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => $on]);
 }
+// an encrypted disk, no header kept: `wipefs` took its marks alone (the way back is on the sheet), or the whole beginning is gone (there is none)
+$out['hippocrash-mark'] = $scene('mark', $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => false, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
+    array_map(fn (int $at) => $b->write('md1p1', $at, str_repeat("\0", 6)), [0, 16384]);
+}]]);
+$out['hippocrash-head-lost'] = $scene('head-lost', $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => false, 'exams' => [27 * 86400 => null, 3 * 3600 => fn (HippoBench $b) => $b->write('md1p1', 0, str_repeat("\0", 40960))]]);
 $out['hippocrash-tests'] = $scene('tests', $asleep, $zfs, $folders, ['before' => $home, 'tests' => ['disk2' => [[2, 0x19, 52268]], 'parity' => [[2, 0x79, 29764, 1953525168]]], 'then' => function (HippoBench $b, array $ini) use ($now, $selftest): void {
     $b->ini($ini);
     $b->say['sdc']['about'] = $selftest($ini['disk1'], []);

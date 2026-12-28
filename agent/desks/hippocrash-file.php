@@ -14,7 +14,7 @@ declare(strict_types=1);
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
  *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
- *    — the header before this one is still there}}
+ *    — the header before this one is still there —, over: the kept header isn't this disk's any more and only waits for the place aside, which is taken (hippoHeadOver())}}
  * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, and <serial>.before.img.gz, the one before it for a while; never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
  * changed): one of the two is there when the other's disk dies.
  *
@@ -28,7 +28,7 @@ const HIPPO_HEADS  = 'hippocrash-heads';
 const HIPPO_GAP    = 32768;                // bytes before the first partition kept with the table: a foreign table's rest in there goes with the way back (Unraid's partitions begin at 32 KiB or later)
 const HIPPO_WAS    = 2;                    // tables kept besides the one that holds: three in all
 /** What of an entry doesn't go to the flash: all about headers, what moves with every examination, what is in doubt */
-const HIPPO_NOT_FLASH = ['seen', 'flash', 'new', 'gone', 'mark', 'head', 'torn', 'whole', 'before'];
+const HIPPO_NOT_FLASH = ['seen', 'flash', 'new', 'gone', 'mark', 'head', 'torn', 'whole', 'before', 'over'];
 const HIPPO_MIB    = 1 << 20;
 const HIPPO_HEAD_MAX = 64 << 20;           // a LUKS header is 2 to 16 MiB
 
@@ -366,6 +366,34 @@ function hippoHeadHalf(string $bytes): ?array
     return null;
 }
 
+/**
+ * What was read of a device with the record's marks put back — in memory only — where nothing but zeros stands by now: just what the sheet's block for a mark would make of it. Null: none is missing, or
+ * something else stands at one of their places. $marks: [[offset, hex], …]; one that lies beyond what was read is left out
+ */
+function hippoMarksBack(string $bytes, array $marks): ?string
+{
+    $back = $bytes;
+    foreach ($marks as $m) {
+        $mark = is_string($m[1] ?? null) ? (string) @hex2bin($m[1]) : '';
+        $at = (int) ($m[0] ?? 0);
+        if ($mark === '' || $at + strlen($mark) > strlen($bytes)) {
+            continue;
+        }
+        $now = substr($bytes, $at, strlen($mark));
+        if ($now !== $mark && trim($now, "\0") !== '') {
+            return null;
+        }
+        $back = substr_replace($back, $mark, $at, strlen($mark));
+    }
+    return $back === $bytes ? null : $back;
+}
+
+/** Is the disk open with the very header its record knows ($open: hippoOpenWith(), RAM)? Then nobody made it anew, whatever stands at its beginning by now: that would have closed it */
+function hippoHeld(array $e, ?string $open): bool
+{
+    return $open !== null && in_array($open, [$e['head']['uuid'] ?? null, $e['uuid'] ?? null], true);
+}
+
 /** The key slots in use, as one sum: no checksum covers them. $used: the areas, the header itself first */
 function hippoSlotSum(string $bytes, array $used): string
 {
@@ -448,20 +476,24 @@ function hippoFileShape(mixed $disks): array
 }
 
 /**
- * The disk file in exactly its shape; whatever the data folder's lacks — it is gone, broken, or was begun anew — from the copy on the flash. Read from there an entry counts as seen now, or the next
+ * The disk file in exactly its shape; whatever the data folder's lacks — it is gone, broken, or was begun anew — from the copy on the flash. $all: disks only the flash knows are taken in whatever the
+ * data folder's looks like (it may have come back from an old backup) — asked before it is written, never for a page or a pass. Read from there an entry counts as seen now, or the next
  * examination would throw it out; a header that still lies in the folder is its disk's again; and the switch for headers isn't known then: as long as any lie there it was on (off deletes them all)
  */
-function hippoFile(): array
+function hippoFile(bool $all = false): array
 {
     $f = readJson(hippoFilePath());
     $f = is_array($f) ? $f : [];
     $disks = hippoFileShape($f['disks'] ?? null);
-    if (!$disks || count($disks) < count((array) ($f['disks'] ?? []))) {
+    $lost = !$disks || count($disks) < count((array) ($f['disks'] ?? []));
+    if ($lost || $all) {
         $flash = array_diff_key(hippoFileShape(readJson(hippoFlashFile())['disks'] ?? null), $disks);
         foreach ($flash as $id => $e) {
             $disks[$id] = ['seen' => time(), 'flash' => true, 'head' => hippoHeadAgain((string) $id),
                            'before' => is_file(hippoHeadFile((string) $id, true)) ? ['t' => (int) @filemtime(hippoHeadFile((string) $id, true)), 'boot' => hippoBoot(), 'sure' => false] : null] + $e;
         }
+    }
+    if ($lost) {
         $f += ['at' => max([0, ...array_map(fn (array $e): int => (int) ($e['table']['t'] ?? 0), $flash)]) ?: null, 'heads' => (bool) glob(hippoHeadsDir() . '/*.img.gz')];
     }
     return ['v' => 1, 'at' => is_int($f['at'] ?? null) ? $f['at'] : null, 'last' => is_array($f['last'] ?? null) ? $f['last'] : null, 'wake' => !empty($f['wake']), 'heads' => !empty($f['heads']), 'disks' => $disks] + $f;
@@ -505,17 +537,14 @@ function hippoHeadAgain(string $id): ?array
     return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1, 'size' => 1]);
 }
 
-/** The header that was good until now is put aside, for the one after it isn't proved yet; false: that didn't work. The one put aside earlier, if nothing proved the one after it either, stays instead */
+/** The header that was good until now is put aside, for the one after it isn't proved yet; true: exactly this one lies there now. One put aside earlier stays, if nothing proved the one after it either */
 function hippoHeadAside(string $id): bool
 {
     $raw = (string) @file_get_contents(hippoHeadFile($id), false, null, 0, 24 << 20);
-    if ($raw === '') {
-        return false;
-    }
-    if (!is_file(hippoHeadFile($id, true))) {
+    if ($raw !== '' && !is_file(hippoHeadFile($id, true))) {
         writeAtomic(hippoHeadFile($id, true), $raw, 0600, 0, 0);
     }
-    return true;
+    return $raw !== '' && @file_get_contents(hippoHeadFile($id, true), false, null, 0, 24 << 20) === $raw;
 }
 
 /** One disk's headers go, for its entry is over — or only the one put aside; without any left the folder too */
@@ -694,7 +723,7 @@ function hippoSheetMarks(array $e): array
 
 /**
  * The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded): laid out — it is this disk's, by its uuid —, what stands there now saved, written back.
- * [] when none is kept, or when a whole header of another disk stands there: what happened then, nobody can say. Fetched first, while the array runs: with the array stopped the data folder's pool
+ * [] when none is kept, when it is over (`over`), or when a whole header of another disk stands there: what happened then, nobody can say. Fetched first, while the array runs: with the array stopped the data folder's pool
  * isn't there. cryptsetup asks and wants a typed YES: left as it is — and always the right answer, for the block has compared before: a header that can still be read must have this uuid AND this
  * main key's checksum. A new password leaves both, `cryptsetup reencrypt` leaves the uuid only, and the old header would then turn every file into noise. cryptsetup writes even when it only reads
  * (LUKS2 with one copy broken: luksUUID, luksDump, isLuks, and luksHeaderRestore before its question, 2.8.8): so it is asked about a copy in /tmp, and about the disk only to write. Then the disk is
@@ -704,7 +733,7 @@ function hippoSheetHead(array $e): array
 {
     $part = hippoSheetPart($e);
     $h = $e['head'] ?? null;
-    if ($part === null || !is_array($h) || !hippoUuid((string) ($h['uuid'] ?? '')) || !empty($e['torn']['other']) || !in_array($e['uuid'] ?? '', ['', $h['uuid']], true)) {
+    if ($part === null || !is_array($h) || !hippoUuid((string) ($h['uuid'] ?? '')) || !empty($e['torn']['other']) || !empty($e['over']) || !in_array($e['uuid'] ?? '', ['', $h['uuid']], true)) {
         return [];
     }
     $base = hippoSheetName($e);

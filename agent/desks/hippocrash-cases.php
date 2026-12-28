@@ -442,7 +442,7 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         $t = match ($of) { 'head' => $e['torn']['t'], 'mark' => $e['mark']['t'], default => $x['state'] === 'gone' ? $e['gone']['t'] ?? null : $e['new']['t'] };
         $p += ($after && $sit !== 'head_half' ? ['after' => true] : []) + (is_int($t) ? ['since' => $t] : [])
             + ['seen' => (int) ($of === 'head' ? $e['head']['t'] ?? 0 : $e['table']['last'] ?? $e['table']['t'] ?? 0)]
-            + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : [])
+            + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : []) + ($sit === 'mark_changed' && !empty($x['held']) ? ['held' => true] : [])
             + ($sit === 'table_lost' && is_int($e['gone']['at'] ?? null) && ($e['psize'] ?? 0) > 0 ? ['at' => $e['gone']['at'], 'bytes' => $e['psize']] : []);
         $calm = $sit === 'head_half' || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
         $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept)]];

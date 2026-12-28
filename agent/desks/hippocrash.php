@@ -142,11 +142,22 @@ function hippoPageNow(array $state): array
     return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
-/** «That was me»: the table on the disk now is the one that holds */
+/** «That was me»: the table on the disk now is the one that holds, or its mark — but never the mark while the disk is open with the header the record knows: then it wasn't made anew */
 function hippoMine(string $place): void
 {
     $id = hippoFileId($place);
-    hippoFileChange(fn (array $f): array => ['disks' => [$id => hippoFileMine($f['disks'][$id])] + $f['disks']] + $f);
+    $paths = hippoPaths();
+    $sys = (string) ($paths['block'] ?? '/sys/class/block');
+    $d = hippoFileDisks(readCfg((string) $paths['disks_ini'], true))[$place] ?? [];
+    $k = hippoKernel(basename((string) ($d['device'] ?? '')), $sys);
+    $data = $k === null ? null : hippoDataPart($place, $d, $k, $sys);
+    $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
+    hippoFileChange(function (array $f) use ($id, $open): array {
+        if (!is_array($f['disks'][$id]['new'] ?? null) && is_array($f['disks'][$id]['mark'] ?? null) && hippoHeld($f['disks'][$id], $open)) {
+            throw new Problem('mark_held');
+        }
+        return ['disks' => [$id => hippoFileMine($f['disks'][$id])] + $f['disks']] + $f;
+    });
     hippoLookStart(true);
 }
 

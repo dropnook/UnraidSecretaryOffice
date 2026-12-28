@@ -300,12 +300,12 @@ function hippoLocked(string $file)
     return $lock !== false ? $lock : throw new RuntimeException("cannot open $file");
 }
 
-/** The disk file changed: read and written under its lock. $flash: hippoFileKeep() */
+/** The disk file changed: read — with what only the flash knows, or writing would lose it there too — and written under its lock. $flash: hippoFileKeep() */
 function hippoFileChange(callable $change, bool $flash = true): array
 {
     $lock = hippoLocked(RUN_DIR . '/hippocrash-file.lock');
     try {
-        $file = $change(hippoFile());
+        $file = $change(hippoFile(true));
         hippoFileKeep($file, $flash);
         return $file;
     } finally {
@@ -435,20 +435,23 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     }
     [$c, $text] = hippoAsk('table', $k['dev']);
     $data = hippoDataPart($name, $d, $k, $sys);
-    [$marks, $uuid] = $data === null ? [[], ''] : hippoReadMarks($data['dev']);
+    // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
+    [$marks, $uuid] = $data === null ? [$d['place'] === 'parity' ? [] : null, ''] : hippoReadMarks($data['dev']);
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
     $luks = $d['crypt'] || $open !== null;
     $nr = $data['nr'] ?? 1;
     $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
-          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
+          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
           'used' => ($k['parts'][$nr]['start'] ?? null), 'mounted' => $d['up'], 'boot' => hippoBoot()];
-    $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys) : null;
+    $was = $luks && $marks !== null ? hippoFile(true)['disks'][$id] ?? [] : [];
+    $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys, in_array($uuid, ['', $was['uuid'] ?? ''], true) ? $was : []) : null;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
         $e = hippoFileTake(is_array($f['disks'][$id] ?? null) ? $f['disks'][$id] : null, $r, time());
-        $e = hippoHeadOver($e, $r, time(), $head['head']['uuid'] ?? $head['half']['uuid'] ?? null);
+        $on = $head['head']['uuid'] ?? $head['half']['uuid'] ?? null;
+        $e = hippoHeadOver($e, $r, time(), $on);
         $e = $head !== null && hippoThere($e, $r['used']) ? hippoHeadTake($e, $head, time(), $f['heads']) : $e;
-        if (is_array($e['before'] ?? null) && $e['before']['t'] <= time() - HIPPO_SPLIT * 86400) {
+        if (hippoAsideOver($e, $r, time(), $on)) {
             hippoHeadDrop($id, true);
             $e['before'] = null;
         }
@@ -474,11 +477,14 @@ function hippoReadMarks(string $dev): array
     return [$marks, $uuid];
 }
 
-/** An encrypted device's header as it stands on the disk: {head: hippoHead()|null, half: hippoHeadHalf() instead, lean, open} — null when the disk didn't answer (then nothing is said about it) */
-function hippoReadHead(string $dev, string $sys = '/sys/class/block'): ?array
+/**
+ * An encrypted device's header as it stands on the disk: {head: hippoHead()|null, half: hippoHeadHalf() instead, bare: it is whole but for the mark — with the one in the record ($e: uuid, marks) in its
+ * place it is the record's own header —, lean, open} — null when the disk didn't answer (then nothing is said about it)
+ */
+function hippoReadHead(string $dev, string $sys = '/sys/class/block', array $e = []): ?array
 {
     $n = 1;
-    $head = $half = null;
+    $head = $half = $bare = null;
     for ($i = 0; $i < 4; $i++) {
         [$exit, $bytes] = hippoAsk('start', $dev, ['n' => $n]);
         if ($exit !== 0 || strlen($bytes) !== $n * HIPPO_MIB) {
@@ -486,20 +492,21 @@ function hippoReadHead(string $dev, string $sys = '/sys/class/block'): ?array
         }
         $head = hippoHead($bytes);
         $half = $head === null ? hippoHeadHalf($bytes) : null;
-        $need = $head['need'] ?? $half['need'] ?? null;
+        $bare = $head === null ? hippoHead(hippoMarksBack($bytes, (array) ($e['marks'] ?? [])) ?? '') : null;
+        $need = $head['need'] ?? $bare['need'] ?? $half['need'] ?? null;
         if ($need === null) {
             break;
         }
         $n = intdiv($need + HIPPO_MIB - 1, HIPPO_MIB);
     }
-    [$head, $half] = array_map(fn (?array $h): ?array => isset($h['need']) ? null : $h, [$head, $half]);
-    return ['head' => $head, 'half' => $half, 'lean' => $head === null ? null : hippoHeadLean($bytes, $head), 'open' => hippoOpenWith($dev, $sys)];
+    [$head, $half, $bare] = array_map(fn (?array $h): ?array => isset($h['need']) ? null : $h, [$head, $half, $bare]);
+    return ['head' => $head, 'half' => $half, 'bare' => ($bare['uuid'] ?? '') === ($e['uuid'] ?? null) ? $bare : null, 'lean' => $head === null ? null : hippoHeadLean($bytes, $head), 'open' => hippoOpenWith($dev, $sys)];
 }
 
 /**
  * A disk's entry with the header just read (hippoReadHead()). Whole and its own: stored — a changed one (a new password) with the one before it put aside until the next good examination; one no
  * checksum speaks for (LUKS1, or only its key slots are others) until the server was started and has opened the disk with it. Else the good one stays, and it is said. $keep: the switch: off he
- * looks all the same, for a broken one is an emergency, and keeps nothing of it
+ * looks all the same, for a broken one is an emergency, and keeps nothing of it. Whole but for its mark: no broken header, the mark is what is missing (`mark`, hippoMarkTake())
  */
 function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
 {
@@ -510,19 +517,27 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
     }
     $head = $read['head'];
     $since = $e['torn']['boot'] ?? null;
-    $is = hippoHeadIs($kept, $head, $read['open'], !empty($e['whole']), $since !== null && $since !== hippoBoot() && $read['open'] !== null, $read['half'] ?? null);
+    // one that is over and only still here because another lies aside (hippoHeadOver()): it says nothing about what is on the disk
+    $mine = hippoHeadPast(['head' => $kept] + $e, ['open' => $read['open'], 'place' => ''], $head['uuid'] ?? $read['half']['uuid'] ?? null) ? null : $kept;
+    $as = fn (?array $head, ?array $half): string => hippoHeadIs($mine, $head, $read['open'], !empty($e['whole']), $since !== null && $since !== hippoBoot() && $read['open'] !== null, $half);
+    $is = $as($head, $read['half'] ?? null);
+    if ($is === 'torn' && isset($read['bare']) && $as($read['bare'], null) === 'store') {
+        return ['head' => $kept, 'torn' => null, 'whole' => $now] + $e;
+    }
     if ($is !== 'store') {
         $torn = $is === 'none' ? null : ['t' => (int) ($e['torn']['t'] ?? $now), 'boot' => $since ?? hippoBoot()] + (in_array($is, ['other', 'half'], true) ? [$is => true] : []);
         return ['head' => $kept, 'torn' => $torn] + ($is === 'half' ? ['whole' => $now] : []) + $e;
     }
     $e = ['torn' => null, 'whole' => $now] + $e;
+    unset($e['over']);
     if (!$keep) {
         return ['head' => null] + $e;
     }
     $sum = md5($read['lean']);
     $same = $kept !== null && [$kept['uuid'], $kept['core'], $kept['slots']] === [$head['uuid'], $head['core'], $head['slots']];
-    if ($kept !== null && !$same && hippoHeadAside($id)) {
-        $e['before'] ??= ['t' => $now, 'boot' => hippoBoot(), 'sure' => $head['v'] === 2 && $kept['core'] !== $head['core']];
+    if ($kept !== null && !$same && (hippoHeadAside($id) || is_file(hippoHeadFile($id, true)))) {
+        // whichever lies there, this one or an older: it stays until a start from now on has proved the one that is on the disk now
+        $e['before'] = ['boot' => hippoBoot(), 'sure' => $head['v'] === 2 && $kept['core'] !== $head['core']] + ($e['before'] ?? ['t' => $now]);
     } elseif ($same && is_array($e['before'] ?? null) && (!empty($e['before']['sure']) || ($read['open'] !== null && ($e['before']['boot'] ?? '') !== hippoBoot()))) {
         hippoHeadDrop($id, true);
         $e['before'] = null;
@@ -534,25 +549,47 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
 }
 
 /**
- * The entry of a disk that isn't encrypted any more: Unraid has a file system mounted on it that needs no key, and its mark is not the header's. Or the record itself goes by another uuid by now (a
- * new table nobody objected to for HIPPO_SPLIT days, «That was me»), whatever Unraid's setting says — and the header on the disk ($read: its uuid) isn't the kept one. Nothing is broken then, and the
- * old header must not go back onto it: it is put aside. In doubt the entry as it was
+ * Is the kept header — or, without one, what is said about the disk's — over? The disk isn't encrypted any more: Unraid has a file system mounted on it that needs no key, and its mark is not the
+ * header's. Or the record itself goes by another uuid by now (a new table nobody objected to for HIPPO_SPLIT days, «That was me»), whatever Unraid's setting says. Once over it stays so (`over`).
+ * Never while the kept header is the one on the disk ($read: that one's uuid), or the disk is open with exactly this one ($r['open']): then it is the good one, whatever lies at the disk's beginning
+ */
+function hippoHeadPast(array $e, array $r, ?string $read): bool
+{
+    $uuid = $e['head']['uuid'] ?? null;
+    if ($uuid !== null && in_array($uuid, [$read, $r['open'] ?? null], true)) {
+        return false;
+    }
+    return $uuid !== null && (!empty($e['over']) || !in_array($e['uuid'] ?? '', ['', $uuid], true))
+        || !empty($r['mounted']) && empty($r['luks']) && $r['place'] !== 'parity' && !in_array($r['uuid'] ?? '', ['', $uuid], true) && ($uuid !== null || !empty($e['torn']) || !empty($e['whole']));
+}
+
+/**
+ * A disk's entry with a header that is over (hippoHeadPast()): nothing is broken then, and the old one must not go back onto the disk — it is put aside. With another one there already it stays where
+ * it is, for either may be the only good one: marked `over`, no alarm, no block on the sheet (hippoSheetHead()), until that place is free. In doubt the entry as it was
  */
 function hippoHeadOver(array $e, array $r, int $now, ?string $read = null): array
 {
-    $uuid = $e['head']['uuid'] ?? null;
-    $past = $uuid !== null && $read !== $uuid && !in_array($e['uuid'] ?? '', ['', $uuid], true);
-    if (!$past && (empty($r['mounted']) || !empty($r['luks']) || $r['place'] === 'parity' || ($r['uuid'] ?? '') === '' || $r['uuid'] === $uuid || $uuid === null && empty($e['torn']) && empty($e['whole']))) {
+    $past = hippoHeadPast($e, $r, $read);
+    unset($e['over']);
+    if (!$past) {
         return $e;
     }
-    if ($uuid !== null) {
-        if (!hippoHeadAside((string) $e['id'])) {
-            return $e;
-        }
+    if (is_array($e['head'] ?? null) && hippoHeadAside((string) $e['id'])) {
         @unlink(hippoHeadFile((string) $e['id']));
-        $e['before'] ??= ['t' => $now, 'boot' => hippoBoot(), 'sure' => false];
+        $e = ['head' => null, 'before' => $e['before'] ?? ['t' => $now, 'boot' => hippoBoot(), 'sure' => false]] + $e;
     }
-    return ['head' => null, 'torn' => null, 'whole' => null] + $e;
+    return ['torn' => null, 'whole' => null] + (is_array($e['head'] ?? null) ? ['over' => true] : []) + $e;
+}
+
+/**
+ * Does the header put aside go by itself? Only when the disk provably works without any: Unraid has mounted what is on it by now, which needs no key, and the server was started since — and not before
+ * HIPPO_SPLIT days. One put aside for a newer header goes in hippoHeadTake(), once that one is proved
+ */
+function hippoAsideOver(array $e, array $r, int $now, ?string $read = null): bool
+{
+    $b = $e['before'] ?? null;
+    return is_array($b) && empty($r['luks']) && $b['t'] <= $now - HIPPO_SPLIT * 86400 && !in_array($b['boot'] ?? '', ['', hippoBoot()], true) && hippoWorksWith($r, $b['boot'])
+        && (($e['head'] ?? null) === null || hippoHeadPast($e, $r, $read));
 }
 
 /** The top folders of every place that is well and awake — or that the user had woken —, each in a process of its own: one that never answers costs only itself */
@@ -723,7 +760,7 @@ function hippoStillRuns(array $e, array $d, array $starts): bool
 /**
  * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed|mark, after: the server doesn't work with it any more, part: of the mark only something is missing, no
  * other one stands there, head: what is wrong with an encrypted disk's header: gone — the good one is kept | lost — it isn't | other — a whole one, another's | half — one of its two copies, the disk still opens | null, open: it is open now, way: {table,
- * marks, head}: has the sheet blocks for it, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
+ * marks, head}: has the sheet blocks for it, held: it is open with the header the record knows — so «That was me» isn't asked about its mark —, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
 {
@@ -734,12 +771,14 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
-        $new = $e !== null && empty($e['torn']['other']) && hippoStranger($e);       // no broken header: something else stands where it was
-        $state = $state === 'mark' && !empty($e['torn']) && !$new ? 'ok' : $state;   // the header says it better: its mark is a part of it
         $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys);
+        $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
+        $held = $e !== null && hippoHeld($e, $open);
+        $new = $e !== null && !$held && empty($e['torn']['other']) && hippoStranger($e);     // no broken header: something else stands where it was
+        $state = $state === 'mark' && !empty($e['torn']) && !$new ? 'ok' : $state;   // the header says it better: its mark is a part of it
         $sheet = $e === null ? [] : hippoSheetOf($e, (string) $name, $d);
         $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
-                                'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
+                                'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'e' => $e, 'd' => $d];
     }
     return $out;
@@ -770,7 +809,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
                     'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
-                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'part' => $x['part'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
+                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'part' => $x['part'], 'held' => $x['held'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['head'], 'lost' => $x['state'] === 'gone' && $t === null ? ['at' => $e['gone']['at'] ?? null, 'bytes' => ($e['psize'] ?? 0) ?: null] : null, 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
                     'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? ''] + hippoSheetOf($e, (string) $name, $d)];

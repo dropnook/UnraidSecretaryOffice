@@ -301,7 +301,7 @@ function caseBox(p, c, top, flat) {
     }
     box.append(el('h4', '', T('board.step')), steps);
   }
-  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
+  if (/_changed$/.test(c.sit) && !(c.p || {}).held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
@@ -1129,8 +1129,8 @@ function fileBody(d) {
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
   }
   if (d.state === 'mark') {
-    box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : T('file.mark_text', { when: when(d.since || d.at) })));
-    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, true)));
+    box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : `${T('file.mark_text', { when: when(d.since || d.at) })}${d.held ? '' : ` ${T('file.mark_own')}`}`));
+    if (!d.part && !d.held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, true)));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
@@ -1272,7 +1272,7 @@ function fileSection() {
  */
 function sheet(copy) {
   const p = el('article', 'hc-sheet');
-  const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', T(`sheet.${k}`, { now: T('exam.now') })))); return ol; };
+  const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', [k].flat().map((x) => T(`sheet.${x}`, { now: T('exam.now') })).join(' ')))); return ol; };
   const loud = (text) => el('p', 'hc-sheet-stop', text);
   p.append(el('h1', '', T('sheet.title', { host: Office.config.host || 'Unraid' })), el('p', '', T('sheet.sub', { when: fmt.date(file().at) })),
     el('h2', '', T('sheet.first')), steps(['f1', 'f2', 'f3', 'f4']),
@@ -1287,7 +1287,7 @@ function sheet(copy) {
   const some = (what) => held().filter((d) => has(d, what));
   const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map((d) => placeName(d));
   if (['table', 'marks', 'head'].some((what) => some(what).length)) {
-    p.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste')), steps(['w1', 'w2', 'w3', 'w4', 'w5']));
+    p.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste')), steps(['w1', 'w2', 'w3', 'w4', some('head').length ? ['w5', 'w5_head'] : 'w5']));
   }
   const part = (what, title, intro) => {
     if (!some(what).length) return;
@@ -1307,11 +1307,14 @@ function sheet(copy) {
     });
   };
   const array = (what, ...keys) => (some(what).some((d) => d.place === 'data') ? keys : []);         // written through md: what that asks of the array, and parity is looked at afterwards
-  part('table', 'sheet.steps', [steps(['t1', 't2', 'open']), el('p', '', T('sheet.limit'))]);
-  part('marks', 'sheet.marks', [steps(['m1', 'm2', ...array('marks', 'a1', 'a2'), 'm3', 'open', ...array('marks', 'm4'), 'm5'])]);
-  part('head', 'sheet.heads', [steps([...array('head', 'a1', 'a2'), 'h1', 'h2', 'h3', 'h4', 'open', ...array('head', 'm4')])]);
-  const without = ['pool', 'other', 'moved', 'parity'].filter((k) => none(k).length);
-  if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join('; ') }))));
+  // an encrypted disk: its mark is the first bytes of its header. Which of the two it is, he says; the mark written before a broken header makes the header's own block stop (testHippoHeadBlock)
+  const both = some('head').some((d) => has(d, 'marks'));
+  part('table', 'sheet.steps', [steps(['t1', 't2', ['open', some('marks').length ? 'not_table' : 'not']]), el('p', '', T('sheet.limit'))]);
+  part('marks', 'sheet.marks', [steps(['m1', ...(both ? ['m0'] : []), 'm2', ...array('marks', 'a1', 'a2'), 'm3', ['open', both ? 'not_marks' : 'not'], ...array('marks', 'm4'), 'm5'])]);
+  part('head', 'sheet.heads', [steps([...(both ? ['h0'] : []), ...array('head', 'a1', 'a2'), 'h1', 'h2', 'h3', ['open', 'not'], 'h4', ...array('head', 'm4')])]);
+  const bare = held().filter((d) => d.sheet && !d.sheet.no && !['table', 'marks', 'head'].some((what) => has(d, what))).map((d) => placeName(d));
+  const without = [...['pool', 'other', 'moved', 'parity'].map((k) => [k, none(k)]), ['way', bare]].filter(([, names]) => names.length);
+  if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map(([k, names]) => el('p', '', T(`sheet.no_${k}`, { names: names.join('; ') }))));
   return p;
 }
 
