@@ -674,16 +674,19 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   diagnostics, ask in the Unraid forum.
 - **The disk record:** which disk belongs in which place, how it is partitioned and the signature its file system is known by. If a partition table is
   wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash can't do that for you: the **sheet** has the commands
-  for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Print it or download it, and keep it somewhere else than on this server.
+  for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep it somewhere else than on this server; each block has a
+  copy button, also in the downloaded file. A block checks for itself that it has the right disk and ends with `OK` or `STOP`. For parity disks and pools of several
+  disks there are no blocks: the sheet says so, with the reason.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
-  - If a table is gone, a board says so: don't restart, don't stop the array, copy away what matters, then the sheet. A table that is gone or different never
-    replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one.
+  - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
+    that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
+    after asking once more.
   - **Header of encrypted disks** (off unless you switch it on): without it an encrypted disk stays shut, even with the right key. But with an old header an old password
     works again, so it is never on the flash drive nor on the sheet. Switching it off deletes the headers.
   - The page says where the record is and whether your backup has it.
 - **The examination** fills the disk record and looks up which shares lie on which disk. It runs when you click *Examine now*, or on a schedule; there is none unless you
   set one. Sleeping disks are left asleep unless you want them woken, disks with a fault are left in peace, and it waits while a backup, a parity check or the mover is
-  running. Until the first one, the page doesn't know which shares lie where.
+  running. You can cancel it: it stops after the disk it is at, and what was read until then stays. Until the first one, the page doesn't know which shares lie where.
 - **Sleeping disks** show what was seen when they were last awake, with the date.
 - **The operating table**, the second tab, is empty: no operations are possible at present. It tells you what to do in an emergency today.
 - Only what Mr. Backupsy's runs made counts as a backup; other backups aren't known here. Counters are compared with the
