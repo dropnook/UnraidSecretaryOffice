@@ -636,8 +636,7 @@ function testNewServerPage(): void
 /**
  * What a shell makes of a text, without anything of it being run: a restricted bash in an empty folder that is its home too and
  * finds nothing but stand-ins; each writes down the words it was called with and what came in on stdin. (In a pipe each
- * has to read the one before it, else they write down side by side, in any order.) A value the user fills in
- * (=<access key>) counts as one word - only where it stands in one piece.
+ * has to read the one before it, else they write down side by side, in any order.)
  */
 function paperWords(string $tmp, string $cmd): array
 {
@@ -650,7 +649,7 @@ function paperWords(string $tmp, string $cmd): array
         }
     }
     @unlink("$tmp/said");
-    file_put_contents("$tmp/p.sh", preg_replace('/=<[^<>\n]*>/', '=VALUE', $cmd) . "\n");
+    file_put_contents("$tmp/p.sh", $cmd . "\n");
     exec('cd ' . escapeshellarg("$tmp/proom") . ' && /usr/bin/env -i PATH=' . escapeshellarg("$tmp/pbin") . ' HOME=' . escapeshellarg("$tmp/proom") . ' SAID=' . escapeshellarg("$tmp/said")
         . ' /bin/bash --noprofile --norc -r ' . escapeshellarg("$tmp/p.sh") . ' 2>&1 >/dev/null </dev/null', $err, $code);
     return [(string) @file_get_contents("$tmp/said"), preg_replace('/^.*?line \d+: /', '', $err), $code];
@@ -706,10 +705,10 @@ function testPaperCommands(): void
     $w = str_repeat('word-', 6);
     $long = "$w $w $w";
     $breaks = ["ls $long", "ls 'a  $long' \"b  $long\" $long", "ls a\\ \\ $w\\ $w\\ $w $long", "ls $long && ls $long | jq $long ; ls $long", "ls $long # said, not run: ls $long", "# ls $long\nls $long", "ls $long \\\n  $long \\\n  $long",
-        "ls \"\$(docker '$long' \"\$(jq \"$long\" $long)\" $long | jq '$long')\"'/x  y' $long", "ls \"\$HOME  \${HOME}\" \$HOME $long $long", "ls $long 2>&1 ; jq <<< \"$long\" $long", "ls\t$long\t$long", "ls '$w\n  $long' $long\nls $long", "ls $w $w --k=<abc key> $long",
+        "ls \"\$(docker '$long' \"\$(jq \"$long\" $long)\" $long | jq '$long')\"'/x  y' $long", "ls \"\$HOME  \${HOME}\" \$HOME $long $long", "ls $long 2>&1 ; jq <<< \"$long\" $long", "ls\t$long\t$long", "ls '$w\n  $long' $long\nls $long",
         "dd $long\nsfdisk $long $long <<'EOF'\n$long  $long\nEOF\nls $long", "sfdisk <<-\"A B\" $long\n\t$long $long\n\tA B\nls $long"];
     $whole = ["ls `docker $long` $long", "ls \$((1 + 2)) $long", "(ls $long; ls $long)", "a=($long $long)", "case x in x) ls $long $long;; esac", "ls \"\$(case x in x) ls \"$long  $long\";; esac)\" $long", "ls '$long $long", "ls \"$long $long", "ls \$'a\\'b' $long $long", "ls \"\${HOME:-$long $long}\"", "ls \$(sfdisk <<A\n$long $long\nA\n)", "sfdisk <<A $long\n$long $long", "ls $long )"];
-    $r = newServerNode($tmp, ['states' => ['old' => $old, 'new' => $new], 'sheets' => $sheets, 'papers' => [...$breaks, ...$whole, "cp /$w$w$w$w$w x"]]);
+    $r = newServerNode($tmp, ['states' => ['old' => $old, 'new' => $new], 'sheets' => $sheets, 'papers' => [...$breaks, ...$whole, "ls $w $w --k=<abc key> $w", "cp /$w$w$w$w$w x"]]);
     if ($r === null) {
         return;
     }
@@ -719,9 +718,11 @@ function testPaperCommands(): void
         check("paper: text $i - broken, and the shell reads the same words", $r['papers'][$i] !== $text && $as[0] !== '' && $as === paperWords($tmp, $r['papers'][$i]), $r['papers'][$i]);
     }
     same('paper: a line ends with « \\» and the next one is indented', "ls $w $w \\\n  $w", $r['papers'][0]);
-    check('paper: a here-document and its command stay as they are, what stands around it is broken', str_contains($r['papers'][13], "\nsfdisk $long $long <<'EOF'\n$long  $long\nEOF\nls $w $w \\\n"));
+    check('paper: a here-document and its command stay as they are, what stands around it is broken', str_contains($r['papers'][12], "\nsfdisk $long $long <<'EOF'\n$long  $long\nEOF\nls $w $w \\\n"));
     same('paper: what isn\'t read for certain isn\'t broken', $whole, array_slice($r['papers'], count($breaks), count($whole)));
     same('paper: a word longer than the line stays in one piece', "cp \\\n  /$w$w$w$w$w \\\n  x", end($r['papers']));
+
+    same('paper: a value to fill in stays in one piece without quotes too', "ls $w $w \\\n  --k=<abc key> $w", $r['papers'][count($breaks) + count($whole)] ?? null);
 
     // every command of the pages and sheets, in every language (the values to fill in are said in it)
     foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
@@ -741,7 +742,7 @@ function testPaperCommands(): void
             if (str_replace(" \\\n  ", ' ', $paper) !== str_replace(" \\\n  ", ' ', $text)) {
                 $silent[] = $paper;
             }
-            if (in_array($where, ['move', 'sheet', 'lost'], true) && $cols($paper) > 76) {
+            if (in_array($where, ['move', 'sheet', 'lost', 'howto'], true) && $cols($paper) > 76) {
                 $wide[] = $paper;
             }
             if (in_array($where, ['move', 'sheet'], true) && $cols($text) > 86) {
@@ -752,13 +753,70 @@ function testPaperCommands(): void
         same("paper ($lang): … nothing but « \\» and the line's end was added", [], $silent);
         same("paper ($lang): … none on the printed sheets is wider than the paper", [], $wide);
         check("paper ($lang): … as the browser broke them until now, the shell reads something else", count($was) >= 3 && !in_array(false, $was, true), json_encode($was));
-        same("paper ($lang): the commands looked at: Mr. Restori's page, his apps and VMs, a share, the sheets, the guide", array_fill(0, 6, true),
-            [isset($seen['move']['docker'], $seen['move']['ls'], $seen['move']['mkdir']), isset($seen['app']['cp'], $seen['app']['mkdir'], $seen['app']['docker']), isset($seen['vm']['cp'], $seen['vm']['mkdir']), isset($seen['share']['docker']), isset($seen['sheet']['docker'], $seen['sheet']['kopia']), isset($seen['lost']['docker'])]);
+        same("paper ($lang): the commands looked at: Mr. Restori's page, his apps and VMs, a share, the sheets, the guide with its Object Lock commands", array_fill(0, 7, true),
+            [isset($seen['move']['docker'], $seen['move']['ls'], $seen['move']['mkdir']), isset($seen['app']['cp'], $seen['app']['mkdir'], $seen['app']['docker']), isset($seen['vm']['cp'], $seen['vm']['mkdir']), isset($seen['share']['docker']), isset($seen['sheet']['docker'], $seen['sheet']['kopia']), isset($seen['lost']['docker']), isset($seen['howto']['docker'], $seen['howto']['kopia'])]);
     }
     // black on white whatever the page looks like (the page itself, its copy buttons and the way back after the print: tools/ui-clicks.mjs)
     $css = (string) file_get_contents(OFFICE_WEB . '/assets/office.css');
     $print = substr($css, (int) strpos($css, '@media print{'), 1800);
     same('paper: in print the office\'s colours are mixed from black on white, over every theme and the theme switch', [], array_values(array_filter(['--text-color:#000 !important', '--background-color:#fff !important', '--mild-background-color:#fff !important', 'color-scheme:light !important'], fn ($x) => !str_contains($print, $x))));
+    exec('rm -rf ' . escapeshellarg($tmp));
+}
+
+/**
+ * The Consultant's connect command, on his sheet and in his Object Lock guide: each value is one word for the shell, whatever is in
+ * it; an ordinary one stands without quotes; a key put in place of the text between them arrives as it is, + / = and $ too
+ */
+function testSheetCommandValues(): void
+{
+    $tmp = hardeningTmp('sheetvalues');
+    $s3 = ['server' => 'Tower', 'time' => 1, 'storage' => 's3', 'provider' => 's3', 'endpoint' => 's3.example.com:9000', 'region' => 'eu-central-1', 'bucket' => 'my-bucket', 'prefix' => 'tower/', 'container' => 'kopia', 'client' => 'root@tower',
+        'sources' => ['host' => '/mnt/addons/UnraidSecretaryOffice/snapshots', 'target' => '/data'], 'lock' => null];
+    $fs = fn (string $path, string $client = 'root@tower'): array => ['storage' => 'filesystem', 'path' => $path, 'path_host' => '/mnt/remotes/nas/kopia', 'client' => $client] + $s3;
+    $odd = '/my repo/it\'s "mine" $HOME `id` $(id) <x>';
+    $sheets = [$s3, ['bucket' => 'a b', 'endpoint' => 'host;x', 'region' => 'r&d', 'prefix' => "it's mine/"] + $s3, $fs('/repo'), $fs('/my repo/kopia'), $fs($odd, "it's me@my host")];
+    $key = 'AK+/=$HOME$(id)"x"';
+    // the calls a text makes, each as its words
+    $calls = function (string $text) use ($tmp): array {
+        [$said, $err] = paperWords($tmp, $text);
+        $of = [];
+        foreach (array_slice(explode('stdin: ', "\n" . $said), 0, -1) as $c) {
+            preg_match_all('/^<(.*)>$/m', $c, $m);
+            $of[] = $m[1];
+        }
+        return $err === [] ? $of : ['error' => $err];
+    };
+    $set = fn (string $user, string $host): array => ['kopia', 'repository', 'set-client', "--username=$user", "--hostname=$host"];
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $lang) {
+        $r = newServerNode($tmp, ['sheets' => $sheets], $lang);
+        if ($r === null) {
+            return;
+        }
+        $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/advisor/lang/$lang.json"), true);
+        $cli = array_values(array_map(fn ($p) => $p[1], array_filter($r['paper'], fn ($p) => $p[0] === 'sheet' && str_starts_with($p[1], 'kopia repository connect'))));
+        same("sheet values ($lang): ordinary values stand as they are, the keys to fill in between single quotes",
+            [5, "kopia repository connect s3 \\\n  --bucket=my-bucket \\\n  --endpoint=s3.example.com:9000 \\\n  --region=eu-central-1 \\\n  --prefix=tower/ \\\n  --access-key='<{$w['kr.access_key']}>' \\\n  --secret-access-key='<{$w['kr.secret_key']}>'\nkopia repository set-client --username=root --hostname=tower",
+             "kopia repository connect filesystem --path=/repo\nkopia repository set-client --username=root --hostname=tower"], [count($cli), $cli[0] ?? null, $cli[2] ?? null]);
+        same("sheet values ($lang): a path with a blank, one with quotes and what else a shell reads - one word each, the user and the host too",
+            [[['kopia', 'repository', 'connect', 'filesystem', '--path=/my repo/kopia'], $set('root', 'tower')], [['kopia', 'repository', 'connect', 'filesystem', "--path=$odd"], $set("it's me", 'my host')]],
+            [$calls($cli[3] ?? ''), $calls($cli[4] ?? '')]);
+        $filled = strtr($cli[1] ?? '', ["<{$w['kr.access_key']}>" => $key, "<{$w['kr.secret_key']}>" => "$key/2"]);
+        same("sheet values ($lang): a bucket, an endpoint, a region and a prefix too; the keys filled in, with + / = and \$ in them, arrive as they are",
+            [['kopia', 'repository', 'connect', 's3', '--bucket=a b', '--endpoint=host;x', '--region=r&d', "--prefix=it's mine/", "--access-key=$key", "--secret-access-key=$key/2"], $set('root', 'tower')], $calls($filled));
+        // his guide: the key in place of whatever stands between < and >
+        $guide = array_values(array_filter($r['paper'], fn ($p) => $p[0] === 'howto' && preg_match('/^(kopia (--config-file=\S+ )?repository|docker exec versitygw) /', $p[1]) === 1 && str_contains($p[1], '<')));
+        $lost = [];
+        foreach ($guide as [, $text, $onPaper]) {
+            $n = preg_match_all('/<[^<>]+>/', $text);
+            foreach ([$text, $onPaper] as $as) {
+                $got = $calls((string) preg_replace_callback('/<[^<>]+>/', fn () => $key, $as));
+                if (count($got) !== 1 || count($got[0] ?? []) !== count($calls($text)[0] ?? []) || count(array_filter($got[0] ?? [], fn ($x) => str_contains($x, $key))) !== $n) {
+                    $lost[] = [$as, $got];
+                }
+            }
+        }
+        same("sheet values ($lang): the guide's four Object Lock commands with values to fill in are commands for the paper, and every value stays one word", [4, []], [count($guide), $lost]);
+    }
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
