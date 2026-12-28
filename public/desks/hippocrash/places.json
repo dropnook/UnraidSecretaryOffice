@@ -4,6 +4,7 @@
     "file.title",
     "help.file",
     "help.growth",
+    "help.home",
     "help.saved",
     "help.sleep",
     "help.unknown",
@@ -21,6 +22,7 @@
   "texts": [
     "help.file_text",
     "help.growth_text",
+    "help.home_text",
     "help.saved_text",
     "help.sleep_text",
     "help.unknown_text",

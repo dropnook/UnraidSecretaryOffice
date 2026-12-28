@@ -473,7 +473,7 @@
   "exam.waits": "Läuft gerade ein Backup, eine Paritätsprüfung oder Unraids Mover, untersuche ich nicht.",
   "loss.shares_never": "Welche Shares darauf liegen, habe ich noch nicht nachgesehen.",
   "help.file": "Was die Disk-Akte kann",
-  "help.file_text": "Am Anfang jeder Disk steht, wo ihre Daten beginnen: die Partitionstabelle. Geht nur sie verloren, sind die Dateien noch da, aber Unraid findet sie nicht mehr. Mit der Tabelle aus der Akte findet es sie wieder. Wurde die Disk neu formatiert, hilft die Akte nicht.",
+  "help.file_text": "Am Anfang jeder Disk steht, wo ihre Daten beginnen: die Partitionstabelle. Geht nur sie verloren, sind die Dateien noch da, aber auf einem Pool findet Unraid sie nach einem Neustart nicht mehr. Array-Disks liefen in Unraid 7.4.1 trotzdem weiter, verlass dich nicht darauf. Mit der Tabelle aus der Akte ist es wieder wie vorher. Wurde die Disk neu formatiert, hilft die Akte nicht.",
   "case.table_gone": "{name}: Die Partitionstabelle ist weg",
   "case.table_changed": "{name}: Die Partitionstabelle ist anders als zuletzt",
   "case.selftest": "{name}: Der Selbsttest hat Fehler gefunden",
@@ -539,5 +539,7 @@
   "home.heads_away": "Köpfe liegen nur im Datenordner, und Herr Backupsi sichert sie mit.",
   "home.heads_partner": "Köpfe liegen nur im Datenordner, und der Partner bekommt sie mit.",
   "help.home": "Warum die Köpfe nicht auf dem Stick liegen",
-  "help.home_text": "In Tabellen und Plätzen steht nichts über deine Dateien, darum liegen sie auch auf dem Stick. Köpfe nicht: Der Stick reist oft weiter, als man denkt, zum Beispiel in die Cloud von Unraid Connect. Der Datenordner reist dorthin, wohin Herr Backupsi seinen Share bringt, auch zu einem Partner. Geht die Disk mit dem Datenordner kaputt, bleibt die Kopie auf dem Stick. Die Köpfe sind dann weg, ausser du hast sie heruntergeladen."
+  "help.home_text": "In Tabellen und Plätzen steht nichts über deine Dateien, darum liegen sie auch auf dem Stick. Köpfe nicht: Der Stick reist oft weiter, als man denkt, zum Beispiel in die Cloud von Unraid Connect. Der Datenordner reist dorthin, wohin Herr Backupsi seinen Share bringt, auch zu einem Partner. Geht die Disk mit dem Datenordner kaputt, bleibt die Kopie auf dem Stick. Die Köpfe sind dann weg, ausser du hast sie heruntergeladen.",
+  "why.table_gone_array": "Nichts neu starten, zuerst das Blatt. Noch läuft alles. In Unraid 7.4.1 überstand eine Array-Disk auch einen Neustart, für andere Versionen weiss ich es nicht.",
+  "sheet.m4": "Liegt die Disk im Array, danach in Unraid eine Paritätsprüfung starten."
 }

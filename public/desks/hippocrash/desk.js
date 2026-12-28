@@ -117,7 +117,7 @@ function reasons(c, w) {
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
   else if (c.sit === 'exposed' && p.gone) say('away');
-  else if (filedCase(c)) say(p.after ? `${c.sit}_after` : c.sit);
+  else if (filedCase(c)) say(p.after ? `${c.sit}_after` : c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit);
   else if (['exposed', 'parity_gone', 'away', 'table_changed', 'selftest'].includes(c.sit)) say(c.sit);
   else if (c.sit === 'beside') { say('status'); say('beside'); }
   else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); if (v.with && p.what !== 'building') say('also'); }
@@ -1095,8 +1095,9 @@ function sheet() {
   };
   p.append(table, el('h2', '', T('sheet.steps')), steps(['s1', 's2', 's3', 's4', 's5', 's6', 's7']), el('p', '', T('sheet.limit')));
   part(held(), 'table', T('sheet.tables'), []);
-  part(held(), 'marks', T('sheet.marks'), [steps(['m1', 'm2', 'm3'])]);
-  part(held(), 'head', T('sheet.heads'), [steps(['h1', 'h2', 'h3'])]);
+  const array = (what) => (held().some((d) => d.place === 'data' && d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length) ? ['m4'] : []);         // written through md: parity is looked at afterwards
+  part(held(), 'marks', T('sheet.marks'), [steps(['m1', 'm2', 'm3', ...array('marks')])]);
+  part(held(), 'head', T('sheet.heads'), [steps(['h1', 'h2', 'h3', ...array('head')])]);
   return p;
 }
 
@@ -1357,7 +1358,7 @@ function render() {
   const { head } = Office.deskHead(desk, { pages, bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
   if (urgent.length) head.classList.add('hc-urgent');
   if (!state) { view.replaceChildren(head); return; }
-  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')], [T('help.file'), T('help.file_text')],
+  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')], [T('help.file'), T('help.file_text')], [T('help.home'), T('help.home_text')],
     [T('help.saved'), T('help.saved_text')], [T('help.unknown'), T('help.unknown_text')]]);
   view.replaceChildren(...troubleNote(), head, help, ...notes(), ...(patients().length ? [sw.el] : []));
   if (patients().length) sw.render();
@@ -1409,7 +1410,7 @@ Office.places(ID, [
   { kind: 'section', key: 'loss.title', route: `#/${ID}/loss` },
   { kind: 'section', key: 'file.title', route: `#/${ID}/file` },
   { kind: 'section', key: 'exam.title', route: `#/${ID}/schedule` },
-  ...['verdicts', 'growth', 'sleep', 'file', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
+  ...['verdicts', 'growth', 'sleep', 'file', 'home', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
   ...sw.places(),
   // the operating table (#/hippocrash/table)
   { kind: 'section', key: 'today.title', route: `#/${ID}/table`, crumb: 'page.table' },

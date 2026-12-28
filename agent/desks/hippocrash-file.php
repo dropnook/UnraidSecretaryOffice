@@ -25,8 +25,6 @@ const HIPPO_GAP    = 32768;                // bytes before the first partition k
 const HIPPO_WAS    = 2;                    // tables kept besides the one that holds: three in all
 const HIPPO_MIB    = 1 << 20;
 const HIPPO_HEAD_MAX = 64 << 20;           // a LUKS header is 2 to 16 MiB
-/** Has the way back for a mark or a header on an ARRAY disk — through its md device, in maintenance mode — been tried on a real server? Until then the sheet has it for pools alone */
-const HIPPO_ARRAY_TRIED = false;
 
 // ===================================================================== a partition table, from raw bytes
 
@@ -462,13 +460,16 @@ function hippoSheetHead(array $e): array
             ['head', "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-kopf"]];
 }
 
-/** The partition a disk's data lies in, as the sheet names it: an array disk's through md, a pool disk's by its serial */
+/**
+ * The partition a disk's data lies in, as the sheet names it: an array disk's through md, so that parity learns of it (tried on Unraid 7.4.1 with the array running: XFS, ZFS, a LUKS header; parity
+ * right afterwards), a pool disk's by its serial
+ */
 function hippoSheetPart(array $e): ?string
 {
     $name = (string) ($e['name'] ?? '');
     return match (true) {
         !preg_match('/^[\w.-]{1,40}$/D', $name) => null,
-        ($e['place'] ?? '') === 'data' => ($GLOBALS['hippoArrayTried'] ?? HIPPO_ARRAY_TRIED) && preg_match('/^md\d{1,2}(?:p1)?$/D', (string) ($e['md'] ?? '')) ? "/dev/{$e['md']}" : null,
+        ($e['place'] ?? '') === 'data' => preg_match('/^md\d{1,2}(?:p1)?$/D', (string) ($e['md'] ?? '')) ? "/dev/{$e['md']}" : null,
         ($e['place'] ?? '') === 'pool' && hippoSafe((string) ($e['byid'] ?? '')) => "/dev/disk/by-id/{$e['byid']}-part" . max(1, (int) ($e['part'] ?? 1)),
         default => null,
     };

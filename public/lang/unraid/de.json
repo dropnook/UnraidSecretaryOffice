@@ -116,6 +116,7 @@
   "Shutdown time-out": "Timeout beim Herunterfahren",
   "SMB Security Settings": "SMB-Sicherheitseinstellungen",
   "SMTP Settings": "SMTP-Einstellungen",
+  "Spin down delay": "Verzögerung beim Herunterfahren",
   "SSH authorized keys": "SSH-autorisierte Schlüssel",
   "Stop": "Stopp",
   "Syslog Server": "Systemprotokoll-Server",

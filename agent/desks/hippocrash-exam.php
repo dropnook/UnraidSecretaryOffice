@@ -552,6 +552,19 @@ function hippoHeadGive(string $place): array
 // ===================================================================== what the page and his judgement get
 
 /**
+ * Does a disk whose table is gone still work? A pool disk does while the kernel remembers its partition. An array disk runs through md, which Unraid tells itself where the data begins: the kernel's
+ * partition is gone at once, the files are not, not even after a restart (Unraid 7.4.1, uso-test4, 2026-12-28: MBR, XFS). A parity disk has no files to go by. $starts: the kernel's partitions
+ */
+function hippoStillRuns(array $e, array $d, array $starts): bool
+{
+    return match ($d['type'] ?? '') {
+        'Data'  => ($d['fsStatus'] ?? '') === 'Mounted',
+        'Cache' => (bool) array_intersect($starts, array_column((array) ($e['table']['parts'] ?? []), 1)),
+        default => false,
+    };
+}
+
+/**
  * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed, after: the server was started since, torn, e: its entry|null}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
@@ -563,7 +576,7 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
-        $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !array_intersect($starts ?? [], array_column((array) ($e['table']['parts'] ?? []), 1)), 'torn' => !empty($e['torn']) && !empty($e['head']), 'e' => $e, 'd' => $d];
+        $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'torn' => !empty($e['torn']) && !empty($e['head']), 'e' => $e, 'd' => $d];
     }
     return $out;
 }

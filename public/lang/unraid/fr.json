@@ -116,6 +116,7 @@
   "Shutdown time-out": "Délais avant l'extinction",
   "SMB Security Settings": "Réglages de sécurité SMB",
   "SMTP Settings": "Paramètres SMTP",
+  "Spin down delay": "Délai d'arrêt des plateaux",
   "SSH authorized keys": "Clés SSH autorisées",
   "Stop": "Arrêter",
   "Syslog Server": "Serveur Syslog",
