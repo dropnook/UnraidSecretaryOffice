@@ -96,7 +96,7 @@ function hippoKept(): ?array
 /**
  * The page's look: answered at once with the last state — the agent never waits for a disk. `looking`: the new look is under way, the page asks again in a
  * moment · mapping: an examination is, or a disk is being asked for its self-test · trouble: why the last look brought nothing (hung | failed): then this is an old state, and the page says so ·
- * file: hippoFilePage() · smart: {disks: hippoSmartView(), each with its `test`}. Null: nothing seen yet
+ * file: hippoFilePage() · smart: {disks: hippoSmartView(), each with its `test`, need: hippoNeedGone()}. Null: nothing seen yet
  */
 function hippoPage(?bool $hired = null): ?array
 {
@@ -125,7 +125,7 @@ function hippoPageNow(array $state): array
         $d = $now[$x['name']]['d'] ?? null;
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
-    return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart]];
+    return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
 /** «That was me»: the table on the disk now is the one that holds */
@@ -287,7 +287,7 @@ function hippoLookStart(bool $page): void
  * What the page gets — from what was read alone:
  *   time · looked: when anything was last judged · phase: hippoPhase()
  *   array: {parity: waParity(), building: name => waBuilding(), check: hippoCheck()}|null without array disks · tally: hippoTally()
- *   patients: hippoPatients(), each with its `loss` (hippoLoss()) · smart: {disks: hippoSmartView()} · home: hippoHome()
+ *   patients: hippoPatients(), each with its `loss` (hippoLoss()) · smart: {disks: hippoSmartView(), need: hippoNeedGone()} · home: hippoHome()
  * While the array isn't running normally the last look stands, as of `looked` — and what he hasn't seen is said to be not examined
  */
 function hippoState(array $f, array $was, ?array $folders): array
@@ -310,7 +310,7 @@ function hippoState(array $f, array $was, ?array $folders): array
         }
     }
     [$settings, $truth, $apps] = hippoBackup();
-    return $state + ['tally' => hippoTally($patients), 'patients' => $patients, 'smart' => ['disks' => hippoSmartView($f, $patients, $f['paths'] ?? hippoPaths())], 'home' => hippoHome($settings, $truth, $apps, $f['disks'])];
+    return $state + ['tally' => hippoTally($patients), 'patients' => $patients, 'smart' => ['disks' => hippoSmartView($f, $patients, $f['paths'] ?? hippoPaths()), 'need' => hippoNeedGone($f)], 'home' => hippoHome($settings, $truth, $apps, $f['disks'])];
 }
 
 /** Mr. Backupsy's settings and what his runs brought, through the shared library: [settings, results|null, the app shares] */

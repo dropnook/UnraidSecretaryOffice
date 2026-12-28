@@ -32,6 +32,7 @@ const HIPPO_ASKS = [
     'table'      => ['sfdisk', '-d', '/dev/{dev}'],
     'marks'      => ['wipefs', '-n', '-J', '-O', 'OFFSET,LENGTH,TYPE,UUID', '/dev/{dev}'],
     'values'     => ['smartctl', '-A', '{type}', '/dev/{dev}'],
+    'calm'       => ['smartctl', '-n', 'standby', '-A', '{type}', '/dev/{dev}'],
     'about'      => ['smartctl', '-j', '-c', '-l', 'selftest', '{type}', '/dev/{dev}'],
     'progress'   => ['smartctl', '-n', 'standby', '-j', '-c', '-l', 'selftest', '{type}', '/dev/{dev}'],
     'test_short' => ['smartctl', '-t', 'short', '{type}', '/dev/{dev}'],
@@ -337,14 +338,11 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
             $last['unsure'][] = $name;
             $last['how'] = 'partly';
-        } elseif (diskAsleep($d) && !$wake) {
+        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null, $wake || $one !== null)) {
             $last['slept'][] = $name;
-        } else {
-            hippoSmartTake($name, $d, $paths, $one !== null);
-            if ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
-                $last['skipped'][] = $name;
-                $last['how'] = 'partly';
-            }
+        } elseif ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
+            $last['skipped'][] = $name;
+            $last['how'] = 'partly';
         }
     }
     if ($one === null) {

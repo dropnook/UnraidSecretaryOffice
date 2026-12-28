@@ -838,15 +838,20 @@ function testHippoSmart(): void
     $lab->smart('disk1', [5 => 90, 188 => 90, 197 => 0, 199 => 900]);
     same('hippo smart: another disk in its place: watched anew', 'ok', $lab->look(array_replace_recursive($ini, ['disk1' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 38 * 86400)['disk1']['verdict']);
     // sectors it can't read right now: any at all, grown or not, for as long as they are there
-    foreach ([197, 198] as $id) {
-        $sick = new HippoLab("$tmp/pending$id");
-        $sick->smart('disk1', [5 => 0, $id => 24]);
-        $sick->look($ini, $now);
-        $p = $sick->look($ini, $now + 90 * 86400)['disk1'];
-        $sick->smart('disk1', [5 => 0, $id => 0]);
-        same("hippo smart: 24 of $id that never grew: places it can't read right now — a suspicion, also after months; written anew: over", [['look', ['wear'], [(string) $id => 24], []], ['ok', []]],
-            [[$p['verdict'], array_column($p['cases'], 'sit'), $p['cases'][0]['p']['pending'] ?? null, $p['cases'][0]['p']['grew'] ?? null], array_slice(hippoSum($sick->look($ini, $now + 91 * 86400)['disk1']), 0, 2)]);
-    }
+    $sick = new HippoLab("$tmp/pending197");
+    $sick->smart('disk1', [5 => 0, 197 => 24]);
+    $sick->look($ini, $now);
+    $p = $sick->look($ini, $now + 90 * 86400)['disk1'];
+    $sick->smart('disk1', [5 => 0, 197 => 0]);
+    same("hippo smart: 24 of 197 that never grew: places it can't read right now — a suspicion, also after months; written anew: over", [['look', ['wear'], ['197' => 24], []], ['ok', []]],
+        [[$p['verdict'], array_column($p['cases'], 'sit'), $p['cases'][0]['p']['pending'] ?? null, $p['cases'][0]['p']['grew'] ?? null], array_slice(hippoSum($sick->look($ini, $now + 91 * 86400)['disk1']), 0, 2)]);
+    // on many disks 198 never goes back, also when nothing is unreadable any more: as all others it is judged by its growth
+    $old = new HippoLab("$tmp/offline198");
+    $old->smart('disk1', [5 => 0, 198 => 24]);
+    $first = $old->look($ini, $now)['disk1']['verdict'];
+    $old->smart('disk1', [5 => 0, 198 => 25]);
+    $p = $old->look($ini, $now + 86400)['disk1'];
+    same('hippo smart: 24 of 198 that stand there: no suspicion for ever; one more: a suspicion; a month later: over', ['ok', ['look', ['198' => 1]], 'ok'], [$first, [$p['verdict'], $p['cases'][0]['p']['grew'] ?? null], $old->look($ini, $now + 33 * 86400)['disk1']['verdict']]);
     // the disk itself says it fails: no alarm while another makes up for it, red where none does — never for parity, no file lies on it
     $fails = "184 End-to-End_Error        0x0032   001   001   097    Old_age   Always   FAILING_NOW 99\n";
     $bare = array_replace_recursive($ini, ['parity' => ['device' => '', 'id' => '', 'idSb' => '', 'status' => 'DISK_NP_DSBL']]);

@@ -122,7 +122,8 @@ function reasons(c, w) {
     if (p.at && p.bytes) out.push(T('why.partition', { at: fmt.number(p.at), bytes: fmt.number(p.bytes) }));
     if (p.head) say(`and_head_${p.head}`);
     if (p.shut) say('shut');
-  } else if (['exposed', 'parity_gone', 'away', 'selftest'].includes(c.sit)) say(c.sit);
+  } else if (c.sit === 'selftest') { say(p.read ? 'selftest_read' : 'selftest'); say('selftest_until'); }
+  else if (['exposed', 'parity_gone', 'away'].includes(c.sit)) say(c.sit);
   else if (c.sit === 'beside') { say('status'); say('beside'); }
   else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); if (v.with && p.what !== 'building') say('also'); }
   else if (c.sit === 'crc') say('since');
@@ -330,7 +331,7 @@ function lossBody(p) {
   row(T('loss.lost'), lossText(p), l.one === 'all' || l.one === 'gone' ? 'hc-no' : '');
   row(T('loss.rebuild'), rebuildText(p), l.rebuild === 'no' ? 'hc-no' : '');
   // a replacement's size: one line a disk, a pool's members each by name
-  const mine = smartDisks().filter((d) => (p.kind === 'pool' ? d.pool === p.name : d.name === p.name));
+  const mine = [...smartDisks(), ...gonePlaces()].filter((d) => (p.kind === 'pool' ? d.pool === p.name : d.name === p.name));
   mine.forEach((d) => row(mine.length > 1 ? T('need.for', { name: d.name }) : T('need.title'), needText(d.need, d.place)));
   if (p.kind === 'parity') return box;
   if (!Array.isArray(l.shares)) {
@@ -534,6 +535,8 @@ const DAY = 86400;
 const HEAT = [15, 80];             // °C: one scale for every disk, so that the marks under each other compare
 const WINDOW = 30;                 // days a counter's growth is told for (agent: HIPPO_DAYS)
 const smartDisks = () => (state && state.smart && Array.isArray(state.smart.disks) ? state.smart.disks : []).filter((d) => d && typeof d.name === 'string');
+/** Places whose disk the server has no more, with how big the next one has to be */
+const gonePlaces = () => (state && state.smart && Array.isArray(state.smart.need) ? state.smart.need : []).filter((d) => d && typeof d.name === 'string');
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const along = (v, [lo, hi]) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
 const flagged = (d) => ['bad', 'look'].includes(d.level);
@@ -546,6 +549,8 @@ function ageText(hours) {
   const months = Math.floor(hours / 730.5);
   return months >= 1 ? T('smart.months', { n: months }) : T('smart.days', { n: Math.max(1, Math.round(hours / 24)) });
 }
+/** From where Unraid warns; of an NVMe without a limit of the user's own it goes by the drive's word, which he doesn't know */
+const heatText = (d) => (num(d.hot) && num(d.max) ? T('smart.temp_text', { hot: d.hot, max: d.max }) : d.kind === 'nvme' ? T('smart.temp_own') : '');
 const heat = (d) => (!num(d.temp) ? '' : num(d.max) && d.temp >= d.max ? 'danger' : num(d.hot) && d.temp >= d.hot ? 'warn' : '');
 
 /** A mark that never says it by its colour alone: its shape, and the words beside it */
@@ -630,6 +635,7 @@ function countLine(c) {
 }
 
 const TESTS = ['ok', 'failed', 'aborted'];
+const tested = (t) => !!t && TESTS.includes(t.how);
 const testKind = (x) => T(`test.kind.${x.kind === 'long' ? 'long' : 'short'}`);
 /** The self-test in two short lines */
 function testCell(d) {
@@ -640,10 +646,11 @@ function testCell(d) {
     line.appendChild(el('span', 'spin'));
     box.append(line, lifeBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
   } else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
-  else if (x.last && TESTS.includes(x.last.how)) {
-    const line = el('span', 'hc-main', T(`test.${x.last.how}`));
-    if (x.last.how === 'failed') line.prepend(sign('danger'));
-    box.append(line, el('small', '', [testKind(x.last), x.last.at ? fmt.relative(x.last.at) : num(x.last.ago) ? T('test.ago', { n: x.last.ago }) : ''].filter(Boolean).join(', ')));
+  else if (tested(x.bad) || tested(x.last)) {
+    const t = tested(x.bad) ? x.bad : x.last;               // one that found errors stands until a thorough one passes
+    const line = el('span', 'hc-main', T(`test.${t.how}`));
+    if (t.how === 'failed') line.prepend(sign('danger'));
+    box.append(line, el('small', '', [testKind(t), t.at ? fmt.relative(t.at) : num(t.ago) ? T('test.ago', { n: t.ago }) : ''].filter(Boolean).join(', ')));
   } else box.append(el('span', 'hc-quiet', T(x.asked ? 'test.never' : 'test.unasked')));
   return box;
 }
@@ -687,7 +694,7 @@ function smartRow(d) {
     if (!num(d.temp)) t.classList.add('hc-quiet');
     if (heat(d)) t.prepend(sign(heat(d)));
     const temp = cell(T('smart.col.temp'), t, num(d.temp) ? heatScale(d) : null, d.asleep && d.read ? el('small', '', T('card.as_of', { when: when(d.read) })) : null);
-    if (num(d.temp) && num(d.hot)) temp.title = T('smart.temp_text', { hot: d.hot, max: d.max });
+    if (num(d.temp)) temp.title = heatText(d);
     const age = cell(T('smart.col.age'), num(d.hours) ? el('span', 'hc-main', ageText(d.hours)) : el('span', 'hc-main hc-quiet', T('smart.no_value')),
       num(d.left) ? lifeBar(d.left) : null, num(d.left) ? el('small', '', T('smart.left', { percent: fmt.number(d.left) })) : num(d.hours) ? el('small', '', T('smart.hours', { n: Math.round(d.hours) })) : null);
     const some = counters(d).filter((c) => c.n > 0).sort((a, b) => speaks(b) - speaks(a));
@@ -726,7 +733,7 @@ function smartBody(d) {
   if (!silent(d)) {
     const loud = counters(d).filter(speaks);
     loud.forEach((c) => vals.appendChild(count(c)));
-    if (num(d.temp)) vals.appendChild(valueCard({ label: T('smart.col.temp'), value: `${fmt.number(d.temp)} °C`, level: heat(d), extra: heatScale(d), text: num(d.hot) ? T('smart.temp_text', { hot: d.hot, max: d.max }) : '' }));
+    if (num(d.temp)) vals.appendChild(valueCard({ label: T('smart.col.temp'), value: `${fmt.number(d.temp)} °C`, level: heat(d), extra: heatScale(d), text: heatText(d) }));
     if (num(d.left)) vals.appendChild(valueCard({ label: T('smart.left_title'), value: `${fmt.number(d.left)} %`, level: d.left <= 10 ? 'warn' : '', extra: lifeBar(d.left), text: T('smart.left_text') }));
     if (num(d.written)) vals.appendChild(valueCard({ label: T('smart.written_title'), value: size(d.written), text: T('smart.written_text') }));
     if (num(d.hours)) vals.appendChild(valueCard({ label: T('smart.age_title'), value: ageText(d.hours), note: T('smart.hours', { n: Math.round(d.hours) }), text: T('smart.age_text') }));
@@ -798,10 +805,16 @@ function testBox(d) {
     return box;
   }
   if (x.refused) p('test.refused', {}, 'hc-warnline');
-  if (x.last && TESTS.includes(x.last.how)) {
-    const line = p(`test.last_${x.last.how}`, { kind: testKind(x.last), when: x.last.at ? when(x.last.at) : num(x.last.ago) ? T('test.ago', { n: x.last.ago }) : T('saved.no_time') }, 'hc-main');
-    if (x.last.how === 'failed') line.prepend(sign('danger'));
-    p(`test.${x.last.how}_text`);
+  if (x.unseen) p('test.unseen', {}, 'hc-warnline');
+  if (tested(x.last) || tested(x.bad)) {
+    [x.last, x.bad].filter(tested).forEach((t) => {
+      const line = p(`test.last_${t.how}`, { kind: testKind(t), when: t.at ? when(t.at) : num(t.ago) ? T('test.ago', { n: t.ago }) : T('saved.no_time') }, 'hc-main');
+      if (t.how !== 'failed') { p(`test.${t.how}_text`); return; }
+      line.prepend(sign('danger'));
+      p(t.what === 'read' ? 'why.selftest_read' : 'why.selftest');
+      p(d.place === 'parity' ? 'board.selftest_parity' : 'board.selftest', { pool: d.pool || d.name });
+      p('why.selftest_until');
+    });
   } else p(x.asked ? 'test.never_text' : 'test.unasked_text');
   if (NOT_NOW.includes(x.no)) { p(`test.no.${x.no}`); return box; }
   if (flagged(d)) p('test.first_backup', {}, 'hc-warnline');

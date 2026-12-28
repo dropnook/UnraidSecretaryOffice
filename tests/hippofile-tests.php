@@ -694,6 +694,14 @@ function testHippoExam(): void
             [preg_grep('/ (?:sdc|md1p1)$/', $b->asked), preg_grep('/ sdh1?$/', $b->asked), hippoFile()['last']['slept'], hippoFile()['last']['skipped']]);
         $b->exam(['wake']);
         same('hippo exam: … the user had it woken: read — the one with errors still not', [true, []], [in_array('start sdc', $b->asked, true), preg_grep('/ sdh1?$/', $b->asked)]);
+        same('hippo exam: … woken on the user\'s word: its values are asked for as they are; an SSD needs no such care', [true, false], [in_array('values sdc', $b->asked, true), in_array('calm sdc', $b->asked, true)]);
+        // it went to sleep by itself: Unraid doesn't know, the disk says so — and nothing else is asked of it
+        $b->ini(array_replace_recursive($ini, ['tank' => ['rotational' => '0']]));
+        $b->say['sdc']['calm'] = [2, "smartctl 7.5\n\nDevice is in STANDBY mode, exit(2)\n"];
+        $was = $b->entry('MODEL_SERIAL-disk1');
+        $b->exam();
+        same('hippo exam: a disk that sleeps on its own account: asked that one thing, not woken, and named', [['calm sdc'], ['disk1'], $was['table'], ['values sdh']], [array_values(preg_grep('/ (?:sdc|md1p1)$/', $b->asked)), hippoFile()['last']['slept'], $b->entry('MODEL_SERIAL-disk1')['table'], array_values(preg_grep('/^(?:calm|values) sdh$/', $b->asked))]);
+        unset($b->say['sdc']);
         $b->ini($ini);
         $b->exam([], [['name' => 'tank', 'cases' => [['sit' => 'last', 'level' => 'bad']]], ['name' => 'disk1', 'cases' => [['sit' => 'table_gone', 'level' => 'bad']]]]);
         same('hippo exam: a red pool: none of its disks; red for what is in the file alone: that one is read', [[], true], [preg_grep('/ sd[hi]1?$/', $b->asked), in_array('start sdc', $b->asked, true)]);
@@ -817,7 +825,7 @@ function testHippoExamWaits(): void
 function testHippoReadsOnly(): void
 {
     $reads = ['dd' => '/^dd if=\S+ bs=\S+ count=\S+ (?:skip=\S+ )?iflag=\S+ status=none$/', 'sfdisk' => '/^sfdisk -d \S+$/', 'wipefs' => '/^wipefs -n -J -O \S+ \S+$/',
-              'smartctl' => '/^smartctl (?:-A|-X|-t (?:short|long)|(?:-n standby )?-j -c -l selftest) \{type\} \S+$/'];
+              'smartctl' => '/^smartctl (?:(?:-n standby )?-A|-X|-t (?:short|long)|(?:-n standby )?-j -c -l selftest) \{type\} \S+$/'];
     $bad = fn (array $asks): array => array_filter($asks, fn (array $w): bool => !preg_match($reads[$w[0]] ?? '/^$/', implode(' ', $w)));
     same('hippo reads only: every question of his list reads: dd without of=, sfdisk only -d, wipefs only -n, smartctl only values and the disk\'s own self-test', [], $bad(HIPPO_ASKS));
     // the check itself, on words that are never run
@@ -1239,7 +1247,7 @@ function testHippoFileCases(): void
         hippoMine('parity');
         same('hippo file cases: … «That was me»: over', [], $see($b, $ini)['parity']);
         // a self-test that failed
-        file_put_contents("{$b->tmp}/tests.json", jsonEncode(['v' => 1, 'disks' => ['MODEL_SERIAL-tank2' => ['asked' => $now, 'last' => ['kind' => 'long', 'how' => 'failed', 'at' => $now]], 'MODEL_SERIAL-parity' => ['asked' => $now, 'last' => ['kind' => 'short', 'how' => 'failed', 'at' => $now]]]]));
+        file_put_contents("{$b->tmp}/tests.json", jsonEncode(['v' => 1, 'disks' => ['MODEL_SERIAL-tank2' => ['asked' => $now, 'last' => ['kind' => 'short', 'how' => 'ok', 'at' => $now], 'bad' => ['kind' => 'long', 'how' => 'failed', 'at' => $now]], 'MODEL_SERIAL-parity' => ['asked' => $now, 'bad' => ['kind' => 'short', 'how' => 'failed', 'at' => $now]]]]));
         $x = $see($b, $ini);
         same('hippo file cases: a self-test found errors: a suspicion; a parity disk\'s board has no files to save', ['diag selftest always', 'diag selftest_parity always'], [end($x['tank'])[3] ?? null, end($x['parity'])[3] ?? null]);
     } finally {
@@ -1407,6 +1415,12 @@ function testHippoSmartView(): void
         $new = hippoHours($b->paths(), 'disk1', 'MODEL_SERIAL-disk1');
         touch($own, $now - 900);
         clearstatcache();
+        // attribute 230 has the name of what is left on many an SSD of WD and SanDisk, and stands at 1 when it is new
+        file_put_contents("$s/tank", $head . $line(9, 'Power_On_Hours', 99, '100') . $line(230, 'Media_Wearout_Indicator', 1, '0x0012001a0012'));
+        file_put_contents("{$b->tmp}/config/smart-one.cfg", "[\"NV_1\"]\nhotTemp=\"66\"\nmaxTemp=\"77\"\n");
+        $w = array_column(hippoSmartView($b->lab->facts, array_values($b->lab->before), $b->paths()), null, 'name');
+        same('hippo smart: Media_Wearout_Indicator as attribute 230: no «1 % left»', null, $w['tank']['left']);
+        same('hippo smart: an NVMe goes by its own limits in Unraid: none is named; with one the user set: that', [[null, null], [66, 77]], [[$v['fast']['hot'], $v['fast']['max']], [$w['fast']['hot'], $w['fast']['max']]]);
         same('hippo smart: the newer reading counts, his own or Unraid\'s', [35100, 35040], [$new, hippoHours($b->paths(), 'disk1', 'MODEL_SERIAL-disk1')]);
         same('hippo smart: hours nobody could believe are none', null, (function () use ($b, $s, $head, $line): ?int { file_put_contents("$s/parity", $head . $line(9, 'Power_On_Hours', 1, '99999999')); return hippoHours($b->paths(), 'parity', 'x'); })());
     } finally {
@@ -1424,6 +1438,18 @@ function testHippoNeed(): void
         ['parity' => ['min' => 10, 'max' => null], 'parity2' => ['min' => 10, 'max' => null], 'disk1' => ['min' => 8, 'max' => 12], 'disk2' => ['min' => 10, 'max' => 12], 'tank' => ['min' => 2, 'max' => null]], hippoNeed($disks, $size));
     $n = hippoNeed($disks, ['disk2' => null] + $size);
     same('hippo need: a data disk isn\'t there: its own not known, nor how big a parity disk has to be', [null, null, ['min' => 8, 'max' => 12]], [$n['disk2'], $n['parity'], $n['disk1']]);
+    // a disk that isn't there: by its record, for that is when somebody wants to know
+    $dead = ['disk2' => ['device' => '', 'id' => '', 'idSb' => 'd', 'status' => 'DISK_NP_DSBL'] + $disks['disk2']] + $disks;
+    $file = ['d' => ['name' => 'disk2', 'place' => 'data', 'size' => 10], 'a' => ['name' => 'parity', 'place' => 'parity', 'size' => 14]];
+    same('hippo need: a dead data disk: its size out of the record, by its serial', ['min' => 10, 'max' => 12], hippoNeed($dead, ['disk2' => null] + $size, $file)['disk2']);
+    $mib = 1048576;
+    $big = array_map(fn (array $k): array => ['size' => $k['size'] * 100 * $mib], $size);
+    $nameless = ['disk2' => ['device' => '', 'id' => '', 'idSb' => '', 'sizeSb' => (string) (1000 * 1024 - 32), 'status' => 'DISK_NP_DSBL'] + $disks['disk2']] + $disks;
+    $was = fn (int $size, string $name = 'disk2'): array => ['d' => ['name' => $name, 'place' => 'data', 'size' => $size * $mib]];
+    same('hippo need: … Unraid has lost its serial: by its place, only while the size Unraid still knows fits; another disk that once stood there isn\'t taken for it', [['min' => 1000 * $mib, 'max' => 1200 * $mib], null, null],
+        [hippoNeed($nameless, ['disk2' => null] + $big, $was(1000))['disk2'], hippoNeed($nameless, ['disk2' => null] + $big, $was(800))['disk2'], hippoNeed($nameless, ['disk2' => null] + $big, $was(1000, 'disk7'))['disk2']]);
+    same('hippo need: a dead parity disk: like the biggest data disk, whether it is there or not; its own size sets no limit any more when nobody knows it', [['min' => 10, 'max' => null], null],
+        (function () use ($disks, $size): array { $n = hippoNeed(['parity' => ['device' => '', 'id' => '', 'idSb' => 'gone', 'status' => 'DISK_NP_DSBL'] + $disks['parity']] + $disks, ['parity' => null] + $size); return [$n['parity'], $n['disk1']['max']]; })());
     same('hippo need: without parity no upper limit', ['min' => 8, 'max' => null], hippoNeed(array_diff_key($disks, ['parity' => 1, 'parity2' => 1]), $size)['disk1']);
 }
 
@@ -1435,9 +1461,13 @@ function testHippoSelftest(): void
         return ['ata_smart_data' => ['self_test' => ['status' => ['value' => $status, 'string' => '…'], 'polling_minutes' => ['short' => 2, 'extended' => 754, 'conveyance' => 5]], 'capabilities' => ['self_tests_supported' => $can]],
                 'ata_smart_self_test_log' => ['standard' => ['revision' => 1, 'table' => array_map($row, $log), 'count' => count($log)]]];
     };
-    same('hippo selftest: ATA, never one: it can, how long it takes', ['can' => true, 'short' => 2, 'long' => 754, 'run' => null, 'last' => null], hippoTestRead($ata(0)));
+    same('hippo selftest: ATA, never one: it can, how long it takes', ['can' => true, 'short' => 2, 'long' => 754, 'run' => null, 'last' => null, 'bad' => null, 'top' => md5('[]')], hippoTestRead($ata(0)));
     same('hippo selftest: … passed; cancelled by the user (1), by a reset (2); errors, with the first place it couldn\'t read', [['short', 'ok', null], ['long', 'aborted', null], ['short', 'aborted', null], ['long', 'failed', 123456]],
         array_map(fn (array $row): array => (fn (array $l): array => [$l['kind'], $l['how'], $l['lba']])(hippoTestRead($ata(0, [$row]))['last']), [[1, 0, 100], [2, 0x19, 100], [1, 0x29, 100], [2, 0x79, 100, 123456]]));
+    same('hippo selftest: … status 7 is a place it couldn\'t read; any other failure is the disk\'s own parts, and isn\'t called that', ['read', null, null], array_map(fn (int $s): ?string => hippoTestRead($ata(0, [[2, $s << 4, 100]]))['last']['what'] ?? null, [7, 4, 3]));
+    $bad = fn (array $log): mixed => (fn (mixed $x): mixed => is_array($x) ? [$x['kind'], $x['hours']] : $x)(hippoTestRead($ata(0, $log))['bad']);
+    same('hippo selftest: … errors found stand until a thorough one passes after them: neither a short nor a cancelled one takes them back', [['long', 100], ['long', 100], false, ['short', 300], null],
+        [$bad([[1, 0, 200], [2, 0x79, 100]]), $bad([[2, 0x19, 200], [2, 0x79, 100]]), $bad([[2, 0, 200], [2, 0x79, 100]]), $bad([[1, 0x79, 300], [2, 0, 200], [2, 0x79, 100]]), $bad([[1, 0, 100]])]);
     same('hippo selftest: … one runs: 100 less what is left of it, and the one before it', [['kind' => 'long', 'percent' => 30], 'ok'], (fn (array $x): array => [$x['run'], $x['last']['how'] ?? null])(hippoTestRead($ata(0xF7, [[2, 0xF7, 200], [1, 0, 100]]))));
     same('hippo selftest: … its own offline collection and a conveyance test are none', null, hippoTestRead($ata(0, [[0, 0, 100], [3, 0, 100]]))['last']);
     same('hippo selftest: … it says that it can\'t; «255 minutes» is no answer', [false, null], [hippoTestRead($ata(0, [], false))['can'], hippoMinutes(255)]);
@@ -1451,7 +1481,7 @@ function testHippoSelftest(): void
 
     // when it was
     $now = 1800000000;
-    $x = fn (?array $last, ?array $run = null): array => ['can' => true, 'short' => 2, 'long' => 754, 'run' => $run, 'last' => $last];
+    $x = fn (?array $last, ?array $run = null): array => ['can' => true, 'short' => 2, 'long' => 754, 'run' => $run, 'last' => $last, 'bad' => ($last['how'] ?? '') === 'failed' ? $last : null, 'top' => md5((string) json_encode($last))];
     $done = ['kind' => 'short', 'how' => 'ok', 'hours' => 100, 'lba' => null];
     $e = hippoTestSeen([], $x($done), 350, $now);
     same('hippo selftest: one from before he came: so many running hours ago, no date', [null, 250], [$e['last']['at'], $e['last']['ago']]);
@@ -1463,6 +1493,17 @@ function testHippoSelftest(): void
     same('hippo selftest: … still that day at the next examination', $now, hippoTestSeen($e, $x($done), 900, $now + 86400)['last']['at']);
     same('hippo selftest: … how far it is never goes back', 50, hippoTestSeen($run, $x(null, ['kind' => 'short', 'percent' => 40]), 100, $now)['run']['percent']);
     same('hippo selftest: the disk lost its log: nothing is claimed', null, hippoTestSeen($e, $x(null), 900, $now)['last']);
+    // the log says what it said before the test: that isn't this one's result, whatever it looks like
+    $same = ['run' => ['kind' => 'short', 'start' => $now - 900, 'percent' => 0, 'expect' => 2, 'top' => $x($done)['top']], 'last' => ['at' => null, 'ago' => 5] + $done];
+    $e = hippoTestSeen($same, $x($done), 100, $now);
+    same('hippo selftest: the disk wrote nothing about it: the one before stays as it was, and it is said', [null, null, true], [$e['run'], $e['last']['at'], $e['unseen'] ?? null]);
+    same('hippo selftest: … a thorough one was begun, the newest line is another short one: not its result', [null, true], (fn (array $e): array => [$e['last']['at'], $e['unseen'] ?? null])(hippoTestSeen(['run' => ['kind' => 'long', 'top' => 'x'] + $same['run']], $x($done), 100, $now)));
+    same('hippo selftest: … said until the next answer', false, isset(hippoTestSeen($e, $x($done), 100, $now + 60)['unseen']));
+    same('hippo selftest: in its first minute a disk may not know of it yet: still running', $same['run']['kind'], hippoTestSeen(['run' => ['start' => $now - 30] + $same['run']] + $same, $x($done), 100, $now)['run']['kind'] ?? null);
+    $sick = ['kind' => 'long', 'how' => 'failed', 'what' => 'read', 'hours' => 90, 'lba' => 7];
+    $e = hippoTestSeen([], $x($sick), 100, $now);
+    same('hippo selftest: errors found: kept, also when the disk forgets its log; a thorough one that passes ends it', [90, 90, null], [$e['bad']['hours'] ?? null, hippoTestSeen($e, $x(null), 100, $now)['bad']['hours'] ?? null, hippoTestSeen($e, ['bad' => false] + $x($done), 100, $now)['bad']]);
+    same('hippo selftest: … the page has it once: as the last one, or as the one before', [null, 90], [hippoTestPage($e, false, null)['bad'], hippoTestPage(hippoTestSeen($e, ['bad' => $sick] + $x($done), 100, $now), false, null)['bad']['hours'] ?? null]);
     // does Unraid put it to sleep in the middle of it
     same('hippo selftest: a disk that falls asleep: by its own delay, else the server\'s; «Never» and SSDs not', [true, false, true, false, false], [hippoSleepy(['spindownDelay' => '30'], ['spindownDelay' => '0']), hippoSleepy(['spindownDelay' => '0'], ['spindownDelay' => '30']),
         hippoSleepy(['spindownDelay' => '-1'], ['spindownDelay' => '15']), hippoSleepy(['spindownDelay' => '-1'], ['spindownDelay' => '0']), hippoSleepy(['rotational' => '0', 'spindownDelay' => '15'], [])]);
@@ -1484,8 +1525,9 @@ function testHippoSelftestRuns(): void
         same('hippo selftest runs: nothing runs: his tick asks nothing', 0, (function (): int { $n = 0; $GLOBALS['hippoTestNext'] = 0; hippoTestTick(function () use (&$n): void { $n++; }); return $n; })());
         $b->say['sdc'] = ['about' => $can(0)];
         same('hippo selftest runs: begun: asked whether it can, then told once', ['about sdc', 'test_long sdc'], $job(['start', 'disk1', 'long'], $now));
-        same('hippo selftest runs: … known, with how long it takes', ['kind' => 'long', 'start' => $now, 'percent' => 0, 'expect' => 600], $of()['run']);
+        same('hippo selftest runs: … known, with how long it takes', ['kind' => 'long', 'start' => $now, 'percent' => 0, 'expect' => 600], array_diff_key($of()['run'], ['top' => 1]));
         same('hippo selftest runs: … now his tick looks', 1, (function (): int { $n = 0; $GLOBALS['hippoTestNext'] = 0; hippoTestTick(function () use (&$n): void { $n++; }); return $n; })());
+        same('hippo selftest runs: … not in its first minute: some disks still tell of the one before then', [], $job(['look'], $now + 30));
         $b->say['sdc'] = ['progress' => $can(0xF6)];
         same('hippo selftest runs: a look: only the disk it runs on, by the question that never wakes one', ['progress sdc'], $job(['look'], $now + 300));
         same('hippo selftest runs: … how far', 40, $of()['run']['percent']);
@@ -1494,6 +1536,16 @@ function testHippoSelftestRuns(): void
         $b->say['sdc'] = ['progress' => $can(0, [['type' => ['value' => 2], 'status' => ['value' => 0x79], 'lifetime_hours' => 10, 'lba' => 5]])];
         $job(['look'], $now + 600);
         same('hippo selftest runs: over: its result with the day, and nothing more is looked at', [['long', 'failed', $now + 600], null, false], [[$of()['last']['kind'], $of()['last']['how'], $of()['last']['at']], $of()['run'], is_file(hippoTesting())]);
+
+        // its log is the old one still: the test that was begun never ran, or left no word
+        $row = ['type' => ['value' => 2], 'status' => ['value' => 0x79], 'lifetime_hours' => 10, 'lba' => 5];
+        $b->say['sdc'] = ['about' => $can(0, [$row]), 'progress' => $can(0, [$row])];
+        $job(['start', 'disk1', 'long'], $now + 620);
+        $job(['look'], $now + 690);
+        same('hippo selftest runs: nothing new in the disk\'s log: no result with today\'s day, and said', [null, $now + 600, true], [$of()['run'], $of()['last']['at'], hippoTestPage($of(), false, null)['unseen']]);
+        $b->ini($ini);
+        same('hippo selftest runs: errors found: a suspicion about the disk, with what it was', [['selftest', 'look', true, $now + 600]], array_values(array_map(fn (array $c): array => [$c['sit'], $c['level'], $c['p']['read'] ?? null, $c['p']['since'] ?? null],
+            array_filter(hippoFiled(['tests' => hippoTests(), 'file' => ['disks' => []]], 'disk1', $ini['disk1'], 'disk1', 'data'), fn (array $c): bool => $c['sit'] === 'selftest'))));
 
         // it won't, it can't, it is stopped
         $b->say['sdc'] = ['about' => $can(0), 'test_short' => [4, '']];

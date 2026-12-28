@@ -27,7 +27,7 @@ const HIPPO_LEVELS  = ['bad', 'look', 'wait', 'unseen', 'asleep', 'ok'];
 const HIPPO_FRESH   = 7 * 86400;                           // an array disk's errors, seen coming: so long they are taken as going on
 const HIPPO_CRC     = 199;                                 // SMART: on the way to the disk (docs.unraid.net …/diagnostics/udma-crc-errors/)
 /** SMART: how many places can't be read RIGHT NOW (they go back to 0 once written anew): any at all is a suspicion, grown or not. All others never go back: only growth says something */
-const HIPPO_PENDING = [197, 198];
+const HIPPO_PENDING = [197];
 /** His own sentences, by what they say (as DISKSTATE_PARTS). later: instead of cable and power while Unraid is building something in the array */
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
@@ -446,9 +446,8 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         $calm = in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
         $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $head === 'gone' || $head === 'other')]];
     }
-    $t = $f['tests'][$p['id']]['last'] ?? null;
-    if (($t['how'] ?? '') === 'failed') {
-        $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []),
+    if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
+        $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
                   'board' => ['calm' => true, 'parts' => hippoBoard($kind === 'parity' ? 'selftest_parity' : 'selftest', [])]];
     }
     return $out;
