@@ -2312,6 +2312,53 @@ function testHippoAfterRestart(): void
             [$x['sheet']['no'], $x['way']['marks'], str_contains((string) json_encode($x['sheet']['marks']), 'N=2 '), [$b->entry($disk)['name'], $b->entry($disk)['md']], $keys($p['disk2']), $good($disk)]);
     });
 
+    // a mirror's half, now alone at a place of the array
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($good, $page): void {
+        $half = 'MODEL_SERIAL-tank2';
+        $was = $good($half);
+        unset($ini['tank2'], $ini['disk1']);
+        $ini['disk2'] = ['name' => 'disk2', 'device' => 'sdi', 'id' => $half, 'idSb' => $half, 'deviceSb' => 'sdi1', 'size' => '65536', 'rotational' => '1', 'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Data', 'transport' => 'ata', 'fsType' => 'zfs',
+            'fsStatus' => 'Unmountable: unsupported or no file system'];
+        $b->md(2, 'sdi', 2048 * 512, HIPPO_T_SIZE - 4096 * 512);
+        $b->marks['md2p1'] = $b->marks['sdi1'];
+        $b->write('md2p1', 126976, str_repeat("\0", 8));
+        $p = $exam($ini);
+        $x = $page($b, $ini, $p)['disk2'];
+        same('hippo restart: a mirror\'s half at a place of the array, shut, its mark gone: no block there either, the forum', ['pool', [[], [], []], ['mark_gone: @format @diag_too @ask'], $was],
+            [$x['sheet']['no'], [$x['sheet']['table'], $x['sheet']['marks'], $x['sheet']['head']], $keys($p['disk2']), $good($half)]);
+        $b->write('md2p1', 126976, "\x0c\xb1\xba\0\0\0\0\0");
+        $ini['disk2']['fsStatus'] = 'Mounted';
+        $x = $page($b, $ini, $exam($ini))['disk2'];
+        same('hippo restart: … it runs there by itself, and was examined: a disk like any other, the blocks are back', [null, 1, true, true], [$x['sheet']['no'], $b->entry($half)['mates'], $x['way']['table'], $x['way']['marks']]);
+    });
+
+    // marks beside the good one, or in the place of one of two: from a shut disk none gets into the record
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam) use ($disk, $wrong): void {
+        $own = '11111111-2222-3333-4444-555555555555';
+        $marks = fn (string $id): array => array_column($b->entry($id)['marks'], 0);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
+        $b->write('md1p1', 8192, 'ALIE');
+        $b->marks['md1p1'] = [[0, 4, $own], [8192, 4, 'aaaaaaaa-0001-4000-8000-000000000001']];
+        $exam($shut);
+        same('hippo restart: a foreign mark beside the good one, the disk shut: the record keeps its own', [0], $marks($disk));
+        $b->write('md1p1', 8192, "\0\0\0\0");
+        $b->write('md1p1', 4096, 'XFSB');
+        $b->marks['md1p1'] = [[0, 4, $own], [4096, 4, $own]];
+        $exam($ini);
+        $two = $marks($disk);
+        $b->write('md1p1', 4096, "\0\0\0\0");
+        $b->write('md1p1', 8192, 'ALIE');
+        $b->marks['md1p1'] = [[0, 4, $own], [8192, 4, 'aaaaaaaa-0001-4000-8000-000000000001']];
+        $exam($shut);
+        same('hippo restart: … two of its own, one gone and a foreign one there instead: both stay', [[0, 4096], [0, 4096]], [$two, $marks($disk)]);
+        // ZFS moves its marks as it writes: a pool that is mounted is taken at its word, as ever
+        $b->write('sdh1', 126976, str_repeat("\0", 8));
+        $b->write('sdh1', 258048, "\x0c\xb1\xba\0\0\0\0\0");
+        $b->marks['sdh1'] = [[258048, 8, '7777777777777777777']];
+        $exam($ini);
+        same('hippo restart: … a mounted ZFS pool whose marks have moved: the new places', [258048], $marks('MODEL_SERIAL-tank'));
+    });
+
     // no mark is in the record: one read on a disk that can't be mounted isn't the good one
     $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam) use ($disk, $wrong): void {
         hippoFileChange(function (array $f) use ($disk): array { $f['disks'][$disk] = ['uuid' => '', 'marks' => []] + $f['disks'][$disk]; return $f; });

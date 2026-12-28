@@ -212,7 +212,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
 
 /**
  * The file system's mark on a disk whose table is the good one, and what of it is taken over: [what belongs to the table, `mark`]. The mark read now replaces the one in the file when it is the same
- * file system's with as many places as before (ZFS moves them as it writes), or another one's the server works with; else the good one stays and the other is kept beside it. Not answered: nothing is said about it
+ * file system's with as many places as before (ZFS moves them as it writes), or another one's the server works with; from a disk that can't be mounted none does; else the good one stays and the other is kept beside it. Not answered: nothing is said about it
  */
 function hippoMarkTake(array $e, array $r, int $now): array
 {
@@ -229,7 +229,7 @@ function hippoMarkTake(array $e, array $r, int $now): array
         return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + $read, $e['mark'] ?? null];
     }
     if ($mine['uuid'] === $read['uuid'] && count($read['marks']) >= count($mine['marks'])) {
-        return [$read, null];
+        return [(empty($r['mounted']) && $mine['marks'] ? ['marks' => $mine['marks']] : []) + $read, null];        // it can't be mounted: what else stands there may be why
     }
     $seen = $e['mark'] ?? null;
     $other = is_array($seen) && ($seen['uuid'] ?? '') === $read['uuid'] && $places((array) ($seen['marks'] ?? [])) === $places($read['marks']) ? $seen
@@ -606,7 +606,7 @@ function hippoStranger(array $e): bool
 /**
  * What the sheet has for the disk at a place today: {no: why nothing is written back onto it, null: something may be · table, marks, head: blocks (hippoSheet…()), [] none}. $d: hippoFileDisks()
  *   parity  no file lies on it, and Unraid builds it anew from the others
- *   pool    its pool has more disks than this one, or had: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
+ *   pool    its pool has more disks than this one, or had, wherever it is now — until it is examined running by itself: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
  *   moved   examined at another place: whoever is there now would be written on, so it is examined first
  *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
  */
@@ -615,7 +615,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
     $no = match (true) {
         $d['place'] === 'parity' => 'parity',
         [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
-        $d['place'] === 'pool' && max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
+        max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
         hippoStranger($e) => 'other',
         default => null,
     };
