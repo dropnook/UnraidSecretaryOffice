@@ -18,6 +18,7 @@ const MISSED_JOBS = [
     'moverelli' => 'Ms. Moverelli\'s scheduled run',
     'cleanup'   => 'Ms. Dustdevil\'s scheduled tour',
     'logs'      => 'Ms. Protocolli\'s scheduled tour',
+    'hippocrash' => 'Dr. Hippocrash\'s scheduled examination',
 ];
 
 /**

@@ -29,12 +29,16 @@ const HIPPO_CRC     = 199;                                 // SMART: on the way 
 /** SMART: how many places can't be read RIGHT NOW (they go back to 0 once written anew): any at all is a suspicion, grown or not. All others never go back: only growth says something */
 const HIPPO_PENDING = [197, 198];
 /** His own sentences, by what they say (as DISKSTATE_PARTS). later: instead of cable and power while Unraid is building something in the array */
-const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss'];
+const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
+                       'table_gone' => 'nnss', 'table_after' => 'nss', 'table_changed' => 'sw', 'head_gone' => 'nss', 'head_after' => 'nss', 'selftest' => 'ss', 'selftest_parity' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
 /** What Unraid's own files (RAM) say, whether a disk sleeps or not: judged anew at every look, never only remembered */
 const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'away', 'disabled', 'unbuilt', 'exposed', 'beside', 'overrun', 'parity_off', 'parity_gone'];
+
+/** What his disk file says (hippocrash-file.php): read in an examination alone */
+const HIPPO_FILE_CASES = ['table_gone', 'table_changed', 'head_gone'];
 
 /** SMART: the disk itself — the same values as the Night Watchman's (docs.unraid.net …/monitor-performance/smart-reports-and-disk-health/) */
 function hippoWear(): array
@@ -122,6 +126,7 @@ function hippoSmart(?array $s): ?array
  *   away: places whose device Unraid still names and the server no longer has · fresh: places whose error count grew since the array was started, within HIPPO_FRESH
  *   found: place => {t, n, over}: errors Unraid had counted before his first look · known: member key => {t, ok}: a pool that shrank or may show an old state, since when, and
  *   whether the user answered · smart: place => hippoSmart() · counts: key => steps · before: his patients of the last look, by name
+ *   file: hippoFileNow() · tests: hippoTests() · boot: this start of the server · kernel: place => hippoKernel()
  *
  * @return list<array<string, mixed>>
  */
@@ -192,14 +197,14 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
     }
     if (!$seen) {
         foreach ((array) ($was['cases'] ?? []) as $c) {
-            if (isset($c['sit'], $c['level']) && !in_array($c['sit'], HIPPO_BY_RAM, true) && !in_array($c['sit'], array_column($p['cases'], 'sit'), true)) {
+            if (isset($c['sit'], $c['level']) && !in_array($c['sit'], [...HIPPO_BY_RAM, ...HIPPO_FILE_CASES, 'selftest'], true) && !in_array($c['sit'], array_column($p['cases'], 'sit'), true)) {
                 $p['cases'][] = ['kept' => $c['kept'] ?? $was['looked'] ?? $now] + $c;
             }
         }
     }
     $p['looked'] = $seen && !$asleep ? $now : ($was['looked'] ?? null);
     foreach ($places as $n => $x) {
-        array_push($p['cases'], ...hippoCounters($f, (string) $n, $x, $name, $kind, $p['cases'], hippoNoReserve($f, $p, $d)));
+        array_push($p['cases'], ...hippoCounters($f, (string) $n, $x, $name, $kind, $p['cases'], hippoNoReserve($f, $p, $d)), ...hippoFiled($f, (string) $n, $x, $name, $kind));
     }
     if ($kind === 'pool' && ($t = hippoFewer($f, $name)) !== null) {
         $p['fewer'] = $t;
@@ -403,6 +408,34 @@ function hippoCounters(array $f, string $place, array $d, string $name, string $
     if ($s['reads'] !== null && $f['ready'] && !in_array($place, $f['parity']['emulated'] ?? [], true) && !array_intersect($sits, ['exposed', 'overrun', 'beside', 'parity_off', 'away'])
         && !($building && in_array('unknown', $sits, true))) {
         $case('reads', array_diff_key($s['reads'], ['v' => 1, 'from' => 1]));
+    }
+    return $out;
+}
+
+/**
+ * What the last examination found on one disk (hippoFileNow(), $f['file']) and its last self-test ($f['tests']): said as long as it is so, whether the disk sleeps or not. Gone: while the server
+ * still runs from the partition it remembers, `after` a start it finds none
+ */
+function hippoFiled(array $f, string $place, array $d, string $name, string $kind): array
+{
+    $x = $f['file'][$place] ?? null;
+    $e = $x['e'] ?? null;
+    $out = [];
+    $p = ['name' => $place, 'id' => diskstateId($d), 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]);
+    if (($x['state'] ?? '') === 'gone') {
+        $out[] = ['sit' => 'table_gone', 'level' => 'bad', 'p' => $p + (!empty($x['after']) ? ['after' => true] : []) + (is_int($e['gone']['t'] ?? null) ? ['since' => $e['gone']['t']] : []),
+                  'board' => ['calm' => false, 'parts' => hippoBoard(!empty($x['after']) ? 'table_after' : 'table_gone', [])]];
+    } elseif (($x['state'] ?? '') === 'changed') {
+        $out[] = ['sit' => 'table_changed', 'level' => 'look', 'p' => $p + ['since' => (int) $e['new']['t'], 'seen' => (int) ($e['table']['last'] ?? $e['table']['t'] ?? 0)], 'board' => ['calm' => true, 'parts' => hippoBoard('table_changed', [])]];
+    }
+    if (!empty($x['torn'])) {
+        $after = ($e['torn']['boot'] ?? '') !== ($f['boot'] ?? '');
+        $out[] = ['sit' => 'head_gone', 'level' => 'bad', 'p' => $p + ($after ? ['after' => true] : []) + ['since' => (int) $e['torn']['t'], 'seen' => (int) $e['head']['t']],
+                  'board' => ['calm' => false, 'parts' => hippoBoard($after ? 'head_after' : 'head_gone', [])]];
+    }
+    $t = $f['tests'][$p['id']]['last'] ?? null;
+    if (($t['how'] ?? '') === 'failed') {
+        $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => $p + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []), 'board' => ['calm' => true, 'parts' => hippoBoard($kind === 'parity' ? 'selftest_parity' : 'selftest', [])]];
     }
     return $out;
 }

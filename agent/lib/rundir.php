@@ -84,6 +84,9 @@ const RUNDIR_FILES = [
     'watchman-hw\.json'           => ['max' => 1 << 20, 'bound' => 'one boot\'s hardware counters: ≤ 16 controllers × 64 modules, 512 PCIe devices; 16 samples of the non-zero ones', 'gone' => 'rewritten every round; a reboot; his let-go'],
     'watchman-wakes\.json|watchman-wake-names\.json' => ['max' => 1 << 20, 'bound' => 'the disks\' sleep (a line each); names for WATCH_WAKE_MAX 1000 wakes', 'gone' => 'rewritten / at its end; the array\'s stop'],
     'hippocrash\.json'            => ['max' => 1 << 20, 'bound' => 'one state of Dr. Hippocrash (HIPPO_RAM_MAX), only while the data folder is full or read-only', 'gone' => 'at his next look that could be kept; his let-go; a reboot'],
+    'hippocrash-(?:exam|file|tests)\.lock|hippocrash-testing' => ['max' => 0, 'bound' => 'his locks and a mark: empty', 'gone' => 'the mark with the last self-test; his let-go; a reboot'],
+    'hippocrash-exam\.json|hippocrash-due' => ['max' => 512, 'bound' => 'two numbers and a disk\'s name; a time', 'gone' => 'at the examination\'s end; read and removed'],
+    'hippocrash-smart/[\w.-]+'     => ['max' => 16384, 'bound' => 'HIPPO_SMART_MAX: one disk\'s SMART values, a file a disk, as Unraid keeps its own', 'gone' => 'rewritten when read anew; his let-go; a reboot'],
     'templates'                   => ['max' => 1 << 20, 'bound' => 'the catalog\'s templates the Consultant prepared (a few KB each)', 'gone' => 'rewritten'],
     'advisor-plugin(?:\.(?:json|out|done))?' => ['max' => 262144, 'bound' => 'one plugin install\'s output (Unraid\'s installer: its lines, read back to the last 32 KB)', 'gone' => 'at the next install'],
     // what 1.94 and earlier wrote there and nobody writes now: removed whenever found (a server in 1.94's crash loop comes out of it by itself)

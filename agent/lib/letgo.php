@@ -47,7 +47,7 @@ declare(strict_types=1);
 
 // the jobs of each desk in the office's cron file (OFFICE_JOBS, agent/lib/house.php)
 const LETGO_CRON_JOBS = ['backup' => ['backup'], 'snapshot' => ['snapshots'], 'jack' => ['embycache', 'gather'], 'moverelli' => ['moverelli'],
-                         'cleanup' => ['cleanup'], 'logs' => ['logs']];
+                         'cleanup' => ['cleanup'], 'logs' => ['logs'], 'hippocrash' => ['hippocrash']];
 const LETGO_FLASH = '/boot/config/plugins/' . OFFICE_PLUGIN;
 const LETGO_DAYS  = 7;         // a let-go whose storerooms weren't deleted by then (atd off, the server away): they stay
 
@@ -63,7 +63,7 @@ require_once __DIR__ . '/../../src/staff.php';      // the note of a let-go: one
  * owner, here or in LETGO_DATA_KEPT):
  *   advisor    advisor/ (network.json, installs.json)
  *   cleanup    cleanup/, cleanup-where*.json, cleanup-map/, cleanup-space*.json(l); whereabouts*.json (her files up to 1.30)
- *   hippocrash hippocrash-memory.json, hippocrash-map.json
+ *   hippocrash hippocrash-memory.json, hippocrash-map.json, hippocrash-file.json (its copy on the flash by his part's `files`), hippocrash-tests.json, hippocrash-heads/
  *   jack       mediacache/, gather/; his folder and page state before 1.65 / 1.63 (embycache/ and its copies, emby.json*,
  *              emby-update.json)
  *   logs       logs-*.json (her rules, filters, tour, schedule; logs-wakes.json up to 1.95)
