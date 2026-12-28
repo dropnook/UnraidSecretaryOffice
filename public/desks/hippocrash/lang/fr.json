@@ -548,5 +548,8 @@
   "file.mark_text": "Le disque porte une autre signature que la fiche, remarqué {when}. Si tu l'as reformaté toi-même, appuie sur « C'était moi ».",
   "file.mark_gone": "La signature du système de fichiers manque sur le disque, remarqué {when}. Ne redémarre pas et ne formate rien : la feuille dit comment elle revient.",
   "exam.unsure": {"one": "J'ai laissé {names} de côté : je ne peux pas dire avec certitude de quel disque il s'agit.", "other": "J'ai laissé {names} de côté : je ne peux pas dire avec certitude lequel est lequel."},
-  "errors.heads_left": "Certains en-têtes n'ont pas pu être supprimés. Ils sont encore dans le dossier de données."
+  "errors.heads_left": "Certains en-têtes n'ont pas pu être supprimés. Ils sont encore dans le dossier de données.",
+  "heads.before": "En-tête précédent",
+  "heads.row_before": "remplacé {when}, reste jusqu'à ce que le nouveau ait fait ses preuves",
+  "heads.download_before": "Télécharger l'en-tête précédent"
 }

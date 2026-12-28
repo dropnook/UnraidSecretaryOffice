@@ -51,7 +51,7 @@ desk('hippocrash', [
         'test_stop' => hippoAction(fn (array $r) => hippoTestAsk('stop', textField($r, 'disk'))),
         'heads'     => hippoAction(fn (array $r) => hippoSetHeads(boolField($r, 'on'))),
         'mine'      => hippoAction(fn (array $r) => hippoMine(textField($r, 'disk'))),
-        'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(textField($r, 'disk'))],
+        'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(textField($r, 'disk'), optBool($r, 'before'))],
     ],
     // let go: his memory, his map, his disk file with its headers and his notes on self-tests go (LETGO_DATA), its copy on the flash and what is in RAM — not while anything of his still writes
     'letgo'   => ['busy' => fn (): ?string => hippoBusy(),

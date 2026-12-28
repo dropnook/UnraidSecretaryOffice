@@ -37,11 +37,11 @@ function hippoMakeMbr(int $first, int $count, string $id = 'abcd'): array
 }
 
 /** A LUKS2 header of 1 MiB, both copies with their checksum; a key slot in 32 KiB … 64 KiB, a deleted one's rest behind it */
-function hippoMakeLuks2(string $uuid, string $slot = 'k'): string
+function hippoMakeLuks2(string $uuid, string $slot = 'k', int $seq = 3): string
 {
     $json = (string) json_encode(['keyslots' => ['0' => ['area' => ['type' => 'raw', 'offset' => '32768', 'size' => '32768']]], 'config' => ['json_size' => '12288', 'keyslots_size' => (string) (HIPPO_MIB - 32768)]]);
-    $half = function (string $magic, int $at) use ($uuid, $json): string {
-        $h = str_pad(str_pad($magic . pack('n', 2) . pack('J', 16384) . pack('J', 3), 72, "\0") . str_pad('sha256', 32, "\0") . str_repeat('s', 64) . str_pad($uuid, 40, "\0"), 256, "\0") . pack('J', $at);
+    $half = function (string $magic, int $at) use ($uuid, $json, $seq): string {
+        $h = str_pad(str_pad($magic . pack('n', 2) . pack('J', 16384) . pack('J', $seq), 72, "\0") . str_pad('sha256', 32, "\0") . str_repeat('s', 64) . str_pad($uuid, 40, "\0"), 256, "\0") . pack('J', $at);
         $h = str_pad($h, 4096, "\0") . str_pad($json, 16384 - 4096, "\0");
         return substr_replace($h, str_pad(hash('sha256', $h, true), 64, "\0"), 448, 64);
     };
@@ -453,6 +453,26 @@ function testHippoReview210(): void
         $b->exam();
         same('P2: … not on the flash either: it stays all the same', true, is_file($f));
     }, $luks);
+    $lab(function (HippoBench $b) use ($headed, $d1): void {
+        $f = $headed($b);
+        $good = md5((string) file_get_contents($f));
+        $b->write('md1p1', 40000, str_repeat("\0", 8192));
+        $b->exam();
+        same('P3: a key slot destroyed: the good header stays, and it is said', [$good, true], [md5((string) file_get_contents($f)), is_array($b->entry($d1)['torn'] ?? null)]);
+    }, $luks);
+    $lab(function (HippoBench $b, array $ini) use ($headed, $holder, $d1): void {
+        $headed($b);
+        $b->write('md1p1', 0, str_repeat("\0", 40960));
+        $b->exam();
+        unlink($holder($b) . '/uuid');
+        $b->write('md1p1', 0, 'XFSB');
+        $b->ini(array_replace_recursive($ini, ['disk1' => ['fsType' => 'xfs', 'fsStatus' => 'Unmountable: wrong or no file system']]));
+        $b->exam();
+        same('P5: something without encryption on it, and nothing mounted: still broken, the good header stays', [true, true], [is_array($b->entry($d1)['torn'] ?? null), is_array($b->entry($d1)['head'] ?? null)]);
+        $b->ini(array_replace_recursive($ini, ['disk1' => ['fsType' => 'xfs']]));
+        $b->exam();
+        same('P5: formatted anew without encryption: over, and no header block; the old header is put aside', [null, [], true], [$b->entry($d1)['torn'] ?? null, hippoSheetHead($b->entry($d1)), is_file(hippoHeadFile($d1, true))]);
+    }, $luks);
     $lab(function (HippoBench $b): void {
         $b->marks['sdh1'] = array_map(fn (int $at): array => [$at, 8, '77'], [126976, 389120, 500000, 600000]);
         $b->exam();
@@ -520,11 +540,16 @@ function testHippoHeads(): void
     }
     $l = hippoMakeLuks2($u);
     same('hippo heads: LUKS2 with a byte wrong in either copy, or without its beginning: not whole', [null, null, null], [hippoHead(substr_replace($l, 'x', 5000, 1)), hippoHead(substr_replace($l, 'x', 16384 + 5000, 1)), hippoHead(str_repeat("\0", 4096) . substr($l, 4096))]);
-    $mine = ['uuid' => $u];
-    $strange = ['uuid' => 'ffffffff-1234-1234-1234-123456789abc'];
+    $mine = array_diff_key(hippoHead($l), ['used' => 1]);
+    $strange = ['uuid' => 'ffffffff-1234-1234-1234-123456789abc'] + $mine;
+    $slot = array_diff_key(hippoHead(hippoMakeLuks2($u, 'x')), ['used' => 1]);
+    $newer = array_diff_key(hippoHead(hippoMakeLuks2($u, 'x', 4)), ['used' => 1]);
+    same('hippo heads: a new password changes the header itself, a slot overwritten doesn\'t', [true, true, false, false], [$slot['core'] === $mine['core'], $slot['slots'] !== $mine['slots'], $newer['core'] === $mine['core'], $newer['slots'] === $mine['slots']]);
     same('hippo heads: stored: the first one, the same disk\'s, another one the server has opened the disk with', ['store', 'store', 'store'], [hippoHeadIs(null, $mine, null), hippoHeadIs($mine, $mine, null), hippoHeadIs($mine, $strange, $strange['uuid'])]);
-    same('hippo heads: broken: none where one was, or while the disk is open; a stranger\'s; never one: nothing', ['torn', 'torn', 'torn', 'torn', 'none'],
-        [hippoHeadIs($mine, null, null), hippoHeadIs(null, null, $u), hippoHeadIs($mine, $strange, null), hippoHeadIs(null, $strange, $u), hippoHeadIs(null, null, null)]);
+    same('hippo heads: broken: none where one was, or while the disk is open, or where one was ever seen; only the slots are others — unless the server has opened it with them; never one: nothing', ['torn', 'torn', 'torn', 'torn', 'store', 'none'],
+        [hippoHeadIs($mine, null, null), hippoHeadIs(null, null, $u), hippoHeadIs(null, null, null, true), hippoHeadIs($mine, $slot, $u), hippoHeadIs($mine, $slot, $u, true, true), hippoHeadIs(null, null, null)]);
+    same('hippo heads: a whole one of another disk is never «broken»: the disk closed; open with the good one still; none kept', ['other', 'other', 'other'], [hippoHeadIs($mine, $strange, null), hippoHeadIs($mine, $strange, $u), hippoHeadIs(null, $strange, $u)]);
+    same('hippo heads: … the header itself changed: stored', 'store', hippoHeadIs($mine, $newer, null));
 
     $b = new HippoBench(hardeningTmp('hippo-heads'));
     try {
@@ -535,7 +560,11 @@ function testHippoHeads(): void
         file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $u) . "-md1p1\n");
         $id = 'MODEL_SERIAL-disk1';
         $b->exam();
-        same('hippo heads: the switch is off: no header read for keeping, none kept', [true, null, false], [$b->entry($id)['luks'], $b->entry($id)['head'] ?? null, is_dir("{$b->tmp}/heads")]);
+        same('hippo heads: the switch is off: looked at, nothing of it kept', [true, null, true, false], [$b->entry($id)['luks'], $b->entry($id)['head'] ?? null, is_int($b->entry($id)['whole'] ?? null), is_dir("{$b->tmp}/heads")]);
+        $b->write('md1p1', 0, str_repeat("\0", 40960));
+        $b->exam();
+        same('hippo heads: … broken: known all the same, and still nothing kept', [true, null, false], [is_array($b->entry($id)['torn'] ?? null), $b->entry($id)['head'] ?? null, is_dir("{$b->tmp}/heads")]);
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
         hippoSetHeads(true);
         $b->exam();
         $f = hippoHeadFile($id);
@@ -552,6 +581,58 @@ function testHippoHeads(): void
         $b->write('md1p1', 0, hippoMakeLuks2($u));
         $b->exam();
         same('hippo heads: … written back: over', null, $b->entry($id)['torn']);
+
+        // a new password: the header itself is another one, the one before it stays for a while
+        $kept = fn (bool $before = false): string => is_file(hippoHeadFile($id, $before)) ? substr((string) gzdecode((string) file_get_contents(hippoHeadFile($id, $before))), 32768, 4) : '';
+        $b->write('md1p1', 0, hippoMakeLuks2($u, 'n', 4));
+        $b->exam();
+        same('hippo heads: a new password: the new header, the one before it put aside, both to download', ['nnnn', 'kkkk', null, true], [$kept(), $kept(true), $b->entry($id)['torn'], str_ends_with(hippoHeadGive('disk1', true)['name'], '.before.img.gz')]);
+        $b->exam();
+        same('hippo heads: … examined once more, and it is whole: the old one goes', ['nnnn', '', null], [$kept(), $kept(true), $b->entry($id)['before']]);
+
+        // LUKS1 has no checksum: whether the new one is good shows only once the server has opened the disk with it
+        $b->write('md1p1', 0, hippoMakeLuks1($u));
+        $b->exam();
+        $one = hippoMakeLuks1($u);
+        $b->write('md1p1', 0, substr_replace($one, "\7", 208 + 9, 1));
+        $b->exam();
+        $first = md5_file(hippoHeadFile($id, true));
+        $b->write('md1p1', 0, substr_replace($one, "\5", 208 + 9, 1));
+        $b->exam();
+        $b->exam();
+        same('hippo heads: LUKS1 changed twice, nothing proved yet: the one put aside first stays', [true, $first, false], [$first !== false, md5_file(hippoHeadFile($id, true)), $b->entry($id)['before']['sure']]);
+        $GLOBALS['hippoBoot'] = 'boot-2';
+        $b->exam();
+        same('hippo heads: … the server has started and opened it: it goes', [false, null], [is_file(hippoHeadFile($id, true)), $b->entry($id)['before']]);
+
+        // only the key slots are others: broken — until the server opens the disk with them
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->exam();
+        $b->exam();
+        $b->write('md1p1', 0, hippoMakeLuks2($u, 'x'));
+        $b->exam();
+        same('hippo heads: a key slot overwritten, the header before it whole: the good one stays, and it is said', ['kkkk', true, false], [$kept(), is_array($b->entry($id)['torn']), isset($b->entry($id)['torn']['other'])]);
+        $GLOBALS['hippoBoot'] = 'boot-3';
+        $b->exam();
+        same('hippo heads: … started since, and it opened: that one works; the old one still stays', ['xxxx', 'kkkk', null], [$kept(), $kept(true), $b->entry($id)['torn']]);
+
+        // another disk's header, a whole one
+        $strange = 'ffffffff-1234-1234-1234-123456789abc';
+        $b->write('md1p1', 0, hippoMakeLuks2($strange, 's'));
+        $b->exam();
+        $now = hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1'];
+        same('hippo heads: another\'s header on it, still open with its own: the good one stays, not «broken» but «another»', ['xxxx', true, false], [$kept(), $b->entry($id)['torn']['other'] ?? null, $now['torn']]);
+        file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $strange) . "-md1p1\n");
+        $b->exam();
+        same('hippo heads: … the server opened the disk with that one: the user made it anew', ['ssss', null], [$kept(), $b->entry($id)['torn']]);
+
+        // a header file that can't be read any more is none
+        file_put_contents($f, substr((string) file_get_contents($f), 0, 200));
+        $b->exam();
+        same('hippo heads: the kept file itself broken: stored anew', 'ssss', $kept());
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $u) . "-md1p1\n");
+        $b->exam();
         hippoSetHeads(false);
         same('hippo heads: off again: every one of them goes, the tables stay', [false, null, true], [is_file($f), $b->entry($id)['head'], is_array($b->entry($id)['table'])]);
         $threw = '';
@@ -561,6 +642,7 @@ function testHippoHeads(): void
             $threw = $p->getMessage();
         }
         same('hippo heads: … and there is nothing to download', 'not_there', $threw);
+        same('hippo heads: … nor one put aside', [], glob("{$b->tmp}/heads/*") ?: []);
     } finally {
         $b->close();
     }

@@ -954,8 +954,13 @@ function fileBody(d) {
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
   if (d.uuid) rows.push(['UUID', d.uuid]);
   if (d.luks) rows.push([T('heads.title'), d.head ? T('heads.row_kept', { when: when(d.head) }) : T('heads.row_none')]);
+  if (d.before) rows.push([T('heads.before'), T('heads.row_before', { when: when(d.before) })]);
   box.appendChild(facts(rows));
-  if (d.head) box.appendChild(el('div', 'hc-act')).appendChild(act(T('heads.download'), () => headDownload(d)));
+  if (d.head || d.before) {
+    const row = box.appendChild(el('div', 'hc-act'));
+    if (d.head) row.appendChild(act(T('heads.download'), () => headDownload(d)));
+    if (d.before) row.appendChild(act(T('heads.download_before'), () => headDownload(d, true)));
+  }
   if (stands(d) === 'bare') { box.appendChild(el('p', '', T('file.state_text.bare'))); return box; }
   box.append(el('h4', '', T('file.table', { kind: LABEL[d.label] || '–' })), el('pre', 'code hc-pre', d.table || '–'));
   const older = (Array.isArray(d.was) ? d.was : []).filter((x) => x && x.t);
@@ -968,9 +973,9 @@ function fileBody(d) {
   return box;
 }
 
-/** A header as a file, for a place that isn't this server */
-async function headDownload(d) {
-  const j = await Office.api.post(`${ID}.head`, { disk: d.name });
+/** A header as a file, for a place that isn't this server; before: the one before it */
+async function headDownload(d, before = false) {
+  const j = await Office.api.post(`${ID}.head`, { disk: d.name, before });
   if (!j.ok || !j.file) { Office.toast(Office.errorText(j.error, ID), true); return; }
   save(new Blob([Uint8Array.from(atob(j.file.data), (c) => c.charCodeAt(0))], { type: 'application/gzip' }), j.file.name);
 }

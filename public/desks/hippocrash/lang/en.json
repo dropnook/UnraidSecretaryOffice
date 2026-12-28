@@ -548,5 +548,8 @@
   "file.mark_text": "The disk holds another signature than the record, noticed {when}. If you formatted it anew yourself, press «That was me».",
   "file.mark_gone": "The signature of the file system is missing on the disk, noticed {when}. Do not restart and do not format anything: the sheet says how it comes back.",
   "exam.unsure": {"one": "{names} I left out: I can't say for sure which disk it is.", "other": "{names} I left out: I can't say for sure which disk is which."},
-  "errors.heads_left": "Not all headers could be deleted. They are still in the data folder."
+  "errors.heads_left": "Not all headers could be deleted. They are still in the data folder.",
+  "heads.before": "Previous header",
+  "heads.row_before": "replaced {when}, stays until the new one has proved itself",
+  "heads.download_before": "Download previous header"
 }

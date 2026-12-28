@@ -548,5 +548,8 @@
   "file.mark_text": "Sul disco c'è una firma diversa da quella della scheda, notato {when}. Se l'hai riformattato tu, premi «L'ho fatto io».",
   "file.mark_gone": "Sul disco manca la firma del file system, notato {when}. Non riavviare e non formattare nulla: sul foglio c'è scritto come torna.",
   "exam.unsure": {"one": "{names} l'ho saltato: non so dire con certezza quale disco sia.", "other": "{names} li ho saltati: non so dire con certezza quale disco sia quale."},
-  "errors.heads_left": "Non è stato possibile cancellare tutti gli header. Sono ancora nella cartella dei dati."
+  "errors.heads_left": "Non è stato possibile cancellare tutti gli header. Sono ancora nella cartella dei dati.",
+  "heads.before": "Header precedente",
+  "heads.row_before": "sostituito {when}, resta finché il nuovo non ha dato prova",
+  "heads.download_before": "Scarica l'header precedente"
 }

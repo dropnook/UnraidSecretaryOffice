@@ -548,5 +548,8 @@
   "file.mark_text": "En el disco hay una firma distinta de la de la ficha, visto {when}. Si lo formateaste tú, pulsa «Fui yo».",
   "file.mark_gone": "Falta la firma del sistema de archivos en el disco, visto {when}. No reinicies ni formatees nada: la hoja dice cómo vuelve.",
   "exam.unsure": {"one": "A {names} lo dejé fuera: no puedo decir con seguridad qué disco es.", "other": "A {names} los dejé fuera: no puedo decir con seguridad cuál es cuál."},
-  "errors.heads_left": "No se pudieron borrar todas las cabeceras. Siguen en la carpeta de datos."
+  "errors.heads_left": "No se pudieron borrar todas las cabeceras. Siguen en la carpeta de datos.",
+  "heads.before": "Cabecera anterior",
+  "heads.row_before": "sustituida {when}, se queda hasta que la nueva demuestre que funciona",
+  "heads.download_before": "Descargar la cabecera anterior"
 }

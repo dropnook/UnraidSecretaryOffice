@@ -13,8 +13,9 @@ declare(strict_types=1);
  *    partition its data lies in, psize: how long that is, marks: [[offset, hex], …],
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
- *    head: {t, uuid, bytes} | null, torn: {t, boot} — the header on the disk is broken}}
- * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
+ *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other} — the header on the disk is broken, or whole but another's —, whole: when it was last seen whole, before: {t, boot, sure}
+ *    — the header before this one is still there}}
+ * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, and <serial>.before.img.gz, the one before it for a while; never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
  * changed): one of the two is there when the other's disk dies.
  *
  * ONE RULE: what is good in here is replaced only by something that is whole AND surely belongs there — the same disk's, the same file system's, or on the user's word («That was me»). In doubt the
@@ -295,11 +296,13 @@ function hippoMarks(array $json, callable $read): ?array
 
 /**
  * The LUKS header at the beginning of $bytes, or null when it isn't whole (LUKS2: both copies with the right checksum). uuid · bytes: how long header and key slots are ·
- * need: how much more has to be read to say so (then nothing else) · used: [[offset, bytes], …] — the areas in use; what lies between them is nobody's
+ * need: how much more has to be read to say so (then nothing else) · used: [[offset, bytes], …] — the areas in use; what lies between them is nobody's ·
+ * v: 1 | 2 · core: the header itself, slots: the key slots in use, as sums. No checksum covers the slots, and in LUKS1 nothing at all
  */
 function hippoHead(string $bytes): ?array
 {
     $version = substr($bytes, 0, 6) === "LUKS\xba\xbe" ? unpack('n', substr($bytes, 6, 2) . "\0\0")[1] : 0;
+    $sum = fn (array $used): string => md5(implode('', array_map(fn (array $u): string => substr($bytes, $u[0], $u[1]), array_slice($used, 1))));
     if ($version === 1 && strlen($bytes) >= 592) {
         $key = unpack('N', substr($bytes, 108, 4))[1];
         $used = [[0, 4096]];
@@ -315,7 +318,7 @@ function hippoHead(string $bytes): ?array
         $end = intdiv($end + 4095, 4096) * 4096;
         $uuid = rtrim(substr($bytes, 168, 40), "\0");
         return $key < 16 || $key > 128 || $end > HIPPO_HEAD_MAX || !hippoUuid($uuid) ? null
-            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used]);
+            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 1, 'core' => md5(substr($bytes, 0, 592)), 'slots' => $sum($used)]);
     }
     if ($version !== 2 || strlen($bytes) < 16384) {
         return null;
@@ -349,7 +352,7 @@ function hippoHead(string $bytes): ?array
         }
         $used[] = [$at, $n];
     }
-    return strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used];
+    return strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 2, 'core' => md5(substr($bytes, 0, $size)), 'slots' => $sum($used)];
 }
 
 function hippoUuid(string $s): bool
@@ -368,16 +371,23 @@ function hippoHeadLean(string $bytes, array $head): string
 }
 
 /**
- * What to do with a disk's header: store — it is whole, and the same disk's (or the first one, or the user made the disk anew: the server has opened it with this one, $open: the uuid of the header
- * it is open with, RAM) · torn — it is broken, or another's, while the disk is open or a good one is kept: that one stays · none — the disk has none
+ * What the header just read on a disk is ($head: hippoHead(), null: none that is whole), against the good one in the file ($kept). $open: the uuid of the header the disk is open with (RAM),
+ * $whole: one was seen on it before, $works: the server has been started and opened the disk since this one was first seen
+ *   store  it is whole, and the same disk's — or the first one, or the user made the disk anew: the server has opened it with this one
+ *   torn   there is none any more, or only its key slots are others than in the good one: a new password changes the header itself too
+ *   other  a whole one, but not this disk's: nobody can say what happened
+ *   none   the disk has none, and none was ever seen
  */
-function hippoHeadIs(?array $kept, ?array $head, ?string $open): string
+function hippoHeadIs(?array $kept, ?array $head, ?string $open, bool $whole = false, bool $works = false): string
 {
-    $same = $kept !== null && $head !== null && $kept['uuid'] === $head['uuid'];
+    if ($head === null) {
+        return $kept !== null || $open !== null || $whole ? 'torn' : 'none';
+    }
+    $mine = $open ?? $kept['uuid'] ?? $head['uuid'];
     return match (true) {
-        $head === null => $kept !== null || $open !== null ? 'torn' : 'none',
-        $same, $kept === null && ($open === null || $open === $head['uuid']) => 'store',
-        default => $open !== null && $open === $head['uuid'] ? 'store' : 'torn',
+        $mine !== $head['uuid'] => 'other',
+        $kept !== null && $kept['uuid'] === $head['uuid'] && $kept['core'] === $head['core'] && $kept['slots'] !== $head['slots'] && !$works => 'torn',
+        default => 'store',
     };
 }
 
@@ -399,10 +409,10 @@ function hippoHeadsDir(): string
     return $GLOBALS['hippoHeadsDir'] ?? DATA_DIR . '/' . HIPPO_HEADS;
 }
 
-/** A disk's header, by its serial */
-function hippoHeadFile(string $id): string
+/** A disk's header, by its serial; $before: the one before it */
+function hippoHeadFile(string $id, bool $before = false): string
 {
-    return hippoHeadsDir() . '/' . preg_replace('/[^\w.-]/', '_', $id) . '.img.gz';
+    return hippoHeadsDir() . '/' . preg_replace('/[^\w.-]/', '_', $id) . ($before ? '.before' : '') . '.img.gz';
 }
 
 /** The entries of a disk file that are in their shape: serial => entry */
@@ -424,7 +434,8 @@ function hippoFile(): array
     if (!$disks || count($disks) < count((array) ($f['disks'] ?? []))) {
         $flash = array_diff_key(hippoFileShape(readJson(hippoFlashFile())['disks'] ?? null), $disks);
         foreach ($flash as $id => $e) {
-            $disks[$id] = ['seen' => time(), 'flash' => true, 'head' => hippoHeadAgain((string) $id)] + $e;
+            $disks[$id] = ['seen' => time(), 'flash' => true, 'head' => hippoHeadAgain((string) $id),
+                           'before' => is_file(hippoHeadFile((string) $id, true)) ? ['t' => (int) @filemtime(hippoHeadFile((string) $id, true)), 'boot' => hippoBoot(), 'sure' => false] : null] + $e;
         }
         $f += ['at' => max([0, ...array_map(fn (array $e): int => (int) ($e['table']['t'] ?? 0), $flash)]) ?: null, 'heads' => (bool) glob(hippoHeadsDir() . '/*.img.gz')];
     }
@@ -466,13 +477,27 @@ function hippoHeadAgain(string $id): ?array
     $f = hippoHeadFile($id);
     $bytes = is_file($f) ? (string) @gzdecode((string) @file_get_contents($f, false, null, 0, 24 << 20), HIPPO_HEAD_MAX) : '';
     $h = hippoHead($bytes);
-    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'uuid' => $h['uuid'], 'bytes' => $h['bytes'], 'sum' => md5($bytes)];
+    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1]);
 }
 
-/** One disk's header goes, for its entry is over; without any left the folder too */
-function hippoHeadDrop(string $id): void
+/** The header that was good until now is put aside, for the one after it isn't proved yet; false: that didn't work. The one put aside earlier, if nothing proved the one after it either, stays instead */
+function hippoHeadAside(string $id): bool
 {
-    @unlink(hippoHeadFile($id));
+    $raw = (string) @file_get_contents(hippoHeadFile($id), false, null, 0, 24 << 20);
+    if ($raw === '') {
+        return false;
+    }
+    if (!is_file(hippoHeadFile($id, true))) {
+        writeAtomic(hippoHeadFile($id, true), $raw, 0600, 0, 0);
+    }
+    return true;
+}
+
+/** One disk's headers go, for its entry is over — or only the one put aside; without any left the folder too */
+function hippoHeadDrop(string $id, bool $aside = false): void
+{
+    $aside || @unlink(hippoHeadFile($id));
+    @unlink(hippoHeadFile($id, true));
     @rmdir(hippoHeadsDir());
 }
 

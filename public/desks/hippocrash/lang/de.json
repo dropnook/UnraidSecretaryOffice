@@ -548,5 +548,8 @@
   "file.mark_text": "Auf der Disk steht eine andere Kennung als in der Akte, bemerkt {when}. Hast du sie selbst neu formatiert, drück «Das war ich».",
   "file.mark_gone": "Die Kennung des Dateisystems fehlt auf der Disk, bemerkt {when}. Nicht neu starten und nichts formatieren: Wie sie zurückkommt, steht auf dem Blatt.",
   "exam.unsure": {"one": "{names} liess ich aus: Ich kann nicht sicher sagen, welche Disk das ist.", "other": "{names} liess ich aus: Ich kann nicht sicher sagen, welche Disk welche ist."},
-  "errors.heads_left": "Nicht alle Köpfe liessen sich löschen. Sie liegen noch im Datenordner."
+  "errors.heads_left": "Nicht alle Köpfe liessen sich löschen. Sie liegen noch im Datenordner.",
+  "heads.before": "Vorheriger Kopf",
+  "heads.row_before": "abgelöst {when}, bleibt noch, bis der neue sich bewährt hat",
+  "heads.download_before": "Vorherigen Kopf herunterladen"
 }
