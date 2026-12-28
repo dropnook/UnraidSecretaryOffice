@@ -50,6 +50,7 @@ $home = [
 ];
 $temps = ['parity' => 34, 'disk1' => 33, 'disk2' => 36, 'disk3' => 32, 'cache' => 46, 'cache2' => 44, 'downloads' => 31];
 $hours = ['parity' => 29812, 'disk1' => 41277, 'disk2' => 52340, 'disk3' => 18455, 'cache' => 16920, 'cache2' => 16918, 'downloads' => 24110];
+$crc = ['disk2' => 3, 'disk7' => 3];       // an old cable's, long past
 foreach ($temps as $n => $t) {
     $home[$n]['temp'] = (string) $t;
 }
@@ -125,7 +126,7 @@ $uuid = fn (string $id): string => preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12
  * exams: examinations {seconds ago: what happens to the disks before it (fn (HippoBench)) or null}, none: never examined · luks: encrypted places · heads: the switch · tests: place => its self-tests' log ·
  * then: what happens after the last examination (fn (HippoBench, disks)) · plan: the schedule
  */
-$scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map, $values, $selftest, $settle, $uuid, $hours): array {
+$scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map, $values, $selftest, $settle, $uuid, $hours, $crc): array {
     $b = new HippoBench("$tmp/$name");
     $lab = $b->lab;
     $pools = array_keys($zfs + ($o['zfs_before'] ?? []));
@@ -164,11 +165,11 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
             }
         }
         $b->say[(string) preg_replace('/^(nvme\d+)n1$/D', '$1', $d['device'])]['about'] = $selftest($d, $o['tests'][$n] ?? [[$kind === 'nvme' ? 1 : 2, 0, ($hours[$n] ?? 9000) - 576]]);
-        $usb ? file_put_contents("{$lab->tmp}/smart/$n", "/dev/{$d['device']}: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n") : file_put_contents("{$lab->tmp}/smart/$n", $values($d, [199 => $d['rotational'] === '1' ? 3 : 0]));
+        $usb ? file_put_contents("{$lab->tmp}/smart/$n", "/dev/{$d['device']}: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n") : file_put_contents("{$lab->tmp}/smart/$n", $values($d, [199 => $crc[$n] ?? 0]));
     }
     $lab->look($was, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
     foreach ($o['smart'] ?? [] as $n => $raw) {
-        file_put_contents("{$lab->tmp}/smart/$n", $values($was[$n], $raw + [199 => 3]));
+        file_put_contents("{$lab->tmp}/smart/$n", $values($was[$n], $raw + [199 => $crc[$n] ?? 0]));
     }
     foreach ($o['steps'] ?? [2 * 86400] as $ago) {
         $lab->look($was, $now - $ago, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
@@ -216,8 +217,14 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
     exec('rm -rf ' . escapeshellarg($b->tmp));
     return $state;
 };
+/** What sfdisk says of a made-up disk's table as it is now — without the folder the disk lies in */
+$tells = function (HippoBench $b, string $dev): void {
+    [$out, $code] = [[], 1];
+    exec('sfdisk -d ' . escapeshellarg("{$b->tmp}/dev/$dev") . ' 2>/dev/null', $out, $code);
+    $b->say[$dev]['table'] = [$code, strtr(implode("\n", $out), ["{$b->tmp}/dev/" => '/dev/'])];
+};
 $wipe = fn (string $dev): Closure => fn (HippoBench $b) => $b->write($dev, 0, str_repeat("\0", 32768));
-$asleep = ['disk3' => ['spundown' => '1'] + $home['disk3']] + $home;
+$asleep = ['disk3' => ['spundown' => '1', 'temp' => '*'] + $home['disk3']] + $home;        // Unraid's own sign for a disk that sleeps
 $asleep = array_replace($home, $asleep);
 $out = [];
 
@@ -237,10 +244,11 @@ $out['hippocrash-table'] = $scene('table', $asleep, $zfs, $folders, ['before' =>
 $out['hippocrash-table-array'] = $scene('table-array', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdd')], 'then' => fn (HippoBench $b) => $b->kernel('sdd', [], SOLD[8])]);
 $out['hippocrash-table-after'] = $scene('table-after', array_replace($asleep, ['downloads' => ['fsStatus' => 'Unmountable: unsupported or no file system'] + $home['downloads']]), array_diff_key($zfs, ['downloads' => 1]), $folders,
     ['before' => $home, 'zfs_before' => $zfs, 'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdf')], 'then' => function (HippoBench $b): void { $b->kernel('sdf', [], SOLD[4]); $GLOBALS['hippoBoot'] = 'boot-2'; }]);
-$out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
-    [$start, $end] = hippoMakeGpt([[2048, intdiv(SOLD[4], 512) - 34]], SOLD[4], id: 'another');
+$out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b) use ($tells): void {
+    [$start, $end] = hippoMakeGpt([[2048, 4196351], [4196352, intdiv(SOLD[4], 512) - 34]], SOLD[4], id: 'another');
     $b->write('sdf', 0, substr($start, 0, 32768));
     $b->write('sdf', SOLD[4] - 33 * 512, substr($end, -33 * 512));
+    $tells($b, 'sdf');
 }]]);
 foreach (['heads' => true, 'heads-off' => false] as $n => $on) {
     $out["hippocrash-$n"] = $scene($n, $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => $on]);
@@ -284,9 +292,9 @@ foreach (['cache' => 2, 'apps' => 2, 'vms' => 2, 'media' => 3, 'downloads' => 1,
     $where[$n] = ['cache' => ['appdata'], 'apps' => ['system'], 'vms' => ['domains'], 'media' => ['Familienserien'], 'downloads' => ['Downloads'], 'backup' => ['UnraidSecretaryOffice']][$n];
 }
 foreach ($big as $n => $d) {
-    $big[$n]['temp'] = (string) ((str_starts_with($d['device'], 'nvme') ? 38 : 29) + crc32((string) $n) % 11);
+    $big[$n]['temp'] = $d['spundown'] === '1' ? '*' : (string) ((str_starts_with($d['device'], 'nvme') ? 38 : 29) + crc32((string) $n) % 11);
 }
-$awake = array_map(fn ($d) => ['spundown' => '0'] + $d, $big);
+$awake = array_map(fn ($d) => ['spundown' => '0', 'temp' => $d['temp'] === '*' ? '33' : $d['temp']] + $d, $big);
 $out['hippocrash-big'] = $scene('big', $big, $bigZfs, $where, ['before' => $awake, 'smart' => ['disk7' => [199 => 21], 'disk14' => [5 => 12, 197 => 8]]]);
 
 foreach ($out as $name => $state) {
