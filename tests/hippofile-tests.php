@@ -629,7 +629,7 @@ function testHippoHeads(): void
         $b->write('md1p1', 0, hippoMakeLuks2($strange, 's'));
         $b->exam();
         $now = hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1'];
-        same('hippo heads: another\'s header on it, still open with its own: the good one stays, not «broken» but «another»', ['xxxx', true, false], [$kept(), $b->entry($id)['torn']['other'] ?? null, $now['torn']]);
+        same('hippo heads: another\'s header on it, still open with its own: the good one stays, not «broken» but «another»', ['xxxx', true, 'other'], [$kept(), $b->entry($id)['torn']['other'] ?? null, $now['head']]);
         file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $strange) . "-md1p1\n");
         $b->exam();
         same('hippo heads: … the server opened the disk with that one: the user made it anew', ['ssss', null], [$kept(), $b->entry($id)['torn']]);
@@ -1098,7 +1098,7 @@ function testHippoSheet(): void
             same("hippo sheet ($how): … the header isn't in that folder: STOP", ['STOP'], $says($term([strtr($three[0], ['HEADER=' => 'HEADER=nowhere'])])));
         }
         same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["HEADER={$b->tmp}/heads &&", true, false],
-            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], "\ncryptsetup luksHeaderRestore \$PART "), (bool) preg_match('/ -q|--batch-mode/', $sheets['disk1']['head'][2][1])]);
+            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], "\ncryptsetup luksHeaderRestore \$PART "), (bool) preg_match('/^cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
 
         // every single number typed wrong once, in three ways: never a byte elsewhere, and OK only when all is as it was
         $wrong = function (string $text): array {
@@ -1149,8 +1149,10 @@ function testHippoSheet(): void
             $cut('part-tank', $psize('tank'));
             $say = $term([$text]);
             $now = $sum('part-tank');
-            $here = array_reduce($e4['marks'], fn (string $x, array $m): string => substr_replace($x, str_repeat("\0", strlen($m[1]) / 2), $m[0], strlen($m[1]) / 2), (string) file_get_contents("{$b->tmp}/dev/part-tank"));
-            if (hash('xxh3', $here) !== $hurt || end($say) === 'OK' && $now !== $whole) {
+            foreach ($e4['marks'] as [$at, $hex]) {
+                $b->write('part-tank', $at, str_repeat("\0", intdiv(strlen($hex), 2)));
+            }
+            if ($sum('part-tank') !== $hurt || end($say) === 'OK' && $now !== $whole) {
                 $slip[] = $what;
             }
         }
@@ -1227,7 +1229,7 @@ function testHippoFileCases(): void
         $ends = hippoMakeMbr(64, 100000, 'oth3');
         $b->write('sdb', 0, substr($ends[0], 0, 512));
         $b->exam();
-        same('hippo file cases: another table on a parity disk: a suspicion, not an alarm; there are no files to save', [['table_changed', 'look', false, 'table_parity']], $see($b, $ini)['parity']);
+        same('hippo file cases: another table on a parity disk: a suspicion, not an alarm; there are no files to save', [['table_changed', 'look', false, 'diag table_parity always']], $see($b, $ini)['parity']);
         $page = hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, $now, "{$b->tmp}/lab/block"), [], []);
         same('hippo file cases: … the second disk of a pool with the pool\'s file system, as Unraid names it at the first', ['zfs', 'zfs'], array_column(array_slice($page['disks'], 2), 'fs'));
         same('hippo file cases: … the page shows both', [['parity', 'changed', 1], ['disk1', 'gone', 0], ['tank', 'gone', 0], ['tank2', 'ok', 0]], array_map(fn (array $d): array => [$d['name'], $d['state'], count($d['was'])], $page['disks']));
@@ -1237,7 +1239,7 @@ function testHippoFileCases(): void
         // a self-test that failed
         file_put_contents("{$b->tmp}/tests.json", jsonEncode(['v' => 1, 'disks' => ['MODEL_SERIAL-tank2' => ['asked' => $now, 'last' => ['kind' => 'long', 'how' => 'failed', 'at' => $now]], 'MODEL_SERIAL-parity' => ['asked' => $now, 'last' => ['kind' => 'short', 'how' => 'failed', 'at' => $now]]]]));
         $x = $see($b, $ini);
-        same('hippo file cases: a self-test found errors: a suspicion; a parity disk\'s board has no files to save', ['selftest', 'selftest_parity'], [end($x['tank'])[3] ?? null, end($x['parity'])[3] ?? null]);
+        same('hippo file cases: a self-test found errors: a suspicion; a parity disk\'s board has no files to save', ['diag selftest always', 'diag selftest_parity always'], [end($x['tank'])[3] ?? null, end($x['parity'])[3] ?? null]);
     } finally {
         $b->close();
     }
@@ -1255,14 +1257,14 @@ function testHippoFileCases(): void
         $b->write('md1p1', 0, 'LUKS');
         $b->marks['md1p1'] = [[0, 4, '99999999-2222-3333-4444-555555555555']];
         $b->exam();
-        same('hippo file cases: … another file system\'s stands there: a suspicion, and no way back: it would write over the new one', [['mark_changed', 'look', false, 'mark_changed']], $see($b, $ini)['disk1']);
+        same('hippo file cases: … another file system\'s stands there: a suspicion, and no way back: it would write over the new one', [['mark_changed', 'look', false, 'diag mark_changed always']], $see($b, $ini)['disk1']);
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
         same('hippo file cases: … and it can\'t be mounted: red, ask', [['mark_changed', 'bad', true, 'format diag_too ask']], $see($b, $shut)['disk1']);
         $b->write('md1p1', 0, 'XFSB');
         $b->marks['md1p1'] = [[0, 4, '11111111-2222-3333-4444-555555555555']];
         $b->write('sdc', 0, substr(hippoMakeMbr(64, 100000, 'oth3')[0], 0, 512));
         $b->exam();
-        same('hippo file cases: another table on a data disk that runs: a suspicion', [['table_changed', 'look', false, 'table_changed']], $see($b, $ini)['disk1']);
+        same('hippo file cases: another table on a data disk that runs: a suspicion', [['table_changed', 'look', false, 'diag table_changed always']], $see($b, $ini)['disk1']);
         same('hippo file cases: … not mounted with it: red, and how the earlier one comes back', [['table_changed', 'bad', true, 'format changed_back diag_too always']], $see($b, $shut)['disk1']);
     } finally {
         $b->close();
@@ -1546,10 +1548,9 @@ function testHippoHome(): void
     same('hippo home: … on another one: not', ['disk', false], (fn ($y) => [$y['boot'], $y['same']])($home(['boot' => ['device' => 'sdz1'] + $boot['boot']] + $boot, '/mnt/user/appdata/office')));
     same('hippo home: a share that may lie on the array too, a folder that is none of /mnt: where, isn\'t known', [null, null], [$home($disks, '/mnt/user/data/office')['on'], $home($disks, '/tmp/x')['on']]);
     same('hippo home: written with the pool\'s own path', 'cache', $home($disks, '/mnt/cache/appdata/office')['on']);
-    // the box: never more than four sentences, whatever is true
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     $keys = array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')), fn (string $k): bool => str_starts_with($k, 'home.')));
-    same('hippo home: every sentence of the box is used by the page', [], array_values(array_filter($keys, fn (string $k): bool => !preg_match("/['`]" . preg_quote((string) preg_replace('/^home\.(?:heads_)?|\.(?:stick|disk)$/', '', $k), '/') . "(?:'|\\.\\$\\{)/", $js) && !str_contains($js, "'$k'"))));
+    same('hippo home: every sentence of the box is used by the page', [], array_values(array_filter($keys, fn (string $k): bool => !preg_match("/['`](?:heads_)?" . preg_quote((string) preg_replace('/^home\.(?:heads_)?|\.(?:stick|disk)$/', '', $k), '/') . "(?:'|\\.\\$\\{)/", $js) && !str_contains($js, "'$k'"))));
     hardeningRm($tmp);
 }
 
