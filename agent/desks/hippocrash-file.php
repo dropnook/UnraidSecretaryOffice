@@ -168,6 +168,10 @@ function hippoFileTake(?array $e, array $r, int $now): array
     }
     $sure = !in_array($is, ['gone', 'changed'], true);          // what the disk says of itself is taken over only from one whose table holds
     $keep = array_intersect_key($r, array_flip(['name', 'place', 'pool', 'id', 'byid', 'size', 'sector', 'fs', 'luks', 'md', 'part', 'psize']));
+    if (!$sure && ($e['psize'] ?? 0) > 0) {
+        // where its data lay: the kernel knows no partition any more, or the foreign table's. The sheet writes only onto one of the right size
+        $keep = ['part' => $e['part'], 'psize' => $e['psize']] + ($r['md'] === null && $e['name'] === $r['name'] ? ['md' => $e['md'] ?? null] : []) + $keep;
+    }
     return $keep + ['uuid' => $sure && ($r['uuid'] ?? '') !== '' ? $r['uuid'] : (string) ($e['uuid'] ?? ''), 'marks' => $sure && $r['marks'] ? $r['marks'] : (array) ($e['marks'] ?? []),
                     'seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was] + ($e ?? []);
 }
@@ -398,8 +402,8 @@ function hippoHeadsClear(array $keep = []): int
 // ===================================================================== the sheet
 
 /**
- * The way back for one disk, as blocks of commands for the user's own hands: [[what, commands], …] — save: both ends as they are now · table: the good table, checked · write: back onto the disk ·
- * look: is it the one on this sheet. [] when the disk can't be named for sure or its copy isn't whole. The raw bytes, not `sfdisk <table`: that one asks and may wipe a file system's mark,
+ * The way back for one disk, as blocks of commands for the user's own hands: [[what, commands], …] — save: both ends as they are now · table: the good table laid out, checked · write: back onto the disk
+ * (hippoSheetOnto()) · look: is it the one on this sheet. Every block names its disk itself: one left out must never leave the next with the disk before it. [] when the disk can't be named for sure or its copy isn't whole. The raw bytes, not `sfdisk <table`: that one asks and may wipe a file system's mark,
  * refuses a disk in use, and writes an MBR of Unraid's other than it was. Only by its serial (/dev/disk/by-id), and only onto a disk of exactly this size.
  */
 function hippoSheet(array $e): array
@@ -414,38 +418,49 @@ function hippoSheet(array $e): array
     }
     $blob = (string) base64_decode((string) $t['raw']);
     $keep = intdiv($t['keep'], $sector);
+    $disk = "/dev/disk/by-id/{$e['byid']}";
+    $sum = "echo '" . md5((string) gzdecode($blob)) . "  /tmp/$name' | md5sum -c";
     $lines = [
-        ['save', ["DISK=/dev/disk/by-id/{$e['byid']}", 'cd /boot', "dd if=\$DISK of=$name-start.img bs=1M count=1 conv=excl",
-                  "dd if=\$DISK of=$name-end.img bs=$sector skip=" . intdiv($size - HIPPO_MIB, $sector) . ' conv=excl']],
-        ['table', ["base64 -d > /tmp/$name.gz <<'EOF'", ...str_split(base64_encode($blob), 76), 'EOF', "echo '" . md5($blob) . "  /tmp/$name.gz' | md5sum -c",
-                   "[ \$(blockdev --getsize64 \$DISK) = $size ] && echo OK || echo STOP"]],
-        ['write', ["gunzip -f /tmp/$name.gz", "dd if=/tmp/$name of=\$DISK bs=$sector count=$keep conv=fsync",
-                   ...($t['tail'] === null ? [] : ["dd if=/tmp/$name of=\$DISK bs=$sector skip=$keep seek=" . intdiv($t['tail'], $sector) . ' conv=fsync'])]],
-        ['look', ['sfdisk -d $DISK']],
+        ['save', ["DISK=$disk", 'cd /boot', "dd if=\$DISK of=$name-start.img bs=1M count=1 conv=excl",
+                  "dd if=\$DISK of=$name-end.img bs=$sector skip=" . intdiv($size - HIPPO_MIB, $sector) . ' conv=excl', 'unset DISK']],
+        ['table', ["base64 -d > /tmp/$name.gz <<'EOF'", ...str_split(base64_encode($blob), 76), 'EOF', "gunzip -f /tmp/$name.gz && $sum || echo STOP"]],
+        ['write', [hippoSheetOnto('DISK', $disk, $size, [$sum, "dd if=/tmp/$name of=\$DISK bs=$sector count=$keep conv=fsync",
+                   ...($t['tail'] === null ? [] : ["dd if=/tmp/$name of=\$DISK bs=$sector skip=$keep seek=" . intdiv($t['tail'], $sector) . ' conv=fsync'])])]],
+        ['look', ["DISK=$disk", 'sfdisk -d $DISK', 'unset DISK']],
     ];
     return array_map(fn (array $b): array => [$b[0], implode("\n", $b[1])], $lines);
 }
 
 /**
+ * A block that writes: ONE command, each step only when the one before it went well — the disk named here, of exactly this size, then $do. OK, or STOP; refused before the first step of $do that writes:
+ * nothing was written. Every block forgets its disk at its end: whatever goes wrong with a first line typed by hand, the one of the disk before is never still set
+ */
+function hippoSheetOnto(string $var, string $dev, int $size, array $do): string
+{
+    return implode(" &&\n", ["$var=$dev", "[ \"\$(blockdev --getsize64 \$$var)\" = $size ]", ...$do, "echo OK || echo STOP; unset $var"]);
+}
+
+/**
  * The way back for a file system's mark — for a disk whose table is there and that Unraid still can't mount: what `wipefs` (or a tool like it) deletes, nothing else. On an array disk through the
- * array's own device while the array runs, or parity wouldn't know of it. [] without a mark
+ * array's own device while the array runs, or parity wouldn't know of it. [] without a mark, or when nobody knows how big the partition is
  */
 function hippoSheetMarks(array $e): array
 {
     $part = hippoSheetPart($e);
     $marks = array_values(array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_array($m) && is_int($m[0] ?? null) && is_string($m[1] ?? null) && preg_match('/^(?:[0-9a-f]{2}){1,64}$/D', $m[1])));
-    if ($part === null || !$marks) {
+    $size = (int) ($e['psize'] ?? 0);
+    if ($part === null || !$marks || $size <= 0) {
         return [];
     }
     $name = (string) $e['name'];
-    $last = (int) ($e['psize'] ?? 0) - HIPPO_MIB;
+    $last = $size - HIPPO_MIB;
     $far = max(array_column($marks, 0)) >= HIPPO_MIB;           // ZFS: at the end as well
     if ($far && ($last < HIPPO_MIB || $last % 512)) {
         return [];
     }
     return [['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-part.img bs=1M count=1 conv=excl",
-                ...($far ? ["dd if=\$PART of=$name-part-end.img bs=512 skip=" . intdiv($last, 512) . ' conv=excl'] : [])])],
-            ['mark', implode("\n", array_map(fn (array $m): string => "printf '" . preg_replace('/../', '\\x$0', $m[1]) . "' | dd of=\$PART bs=1 seek={$m[0]} conv=fsync", $marks))]];
+                ...($far ? ["dd if=\$PART of=$name-part-end.img bs=512 skip=" . intdiv($last, 512) . ' conv=excl'] : []), 'unset PART'])],
+            ['mark', hippoSheetOnto('PART', $part, $size, array_map(fn (array $m): string => "printf '" . preg_replace('/../', '\\x$0', $m[1]) . "' | dd of=\$PART bs=1 seek={$m[0]} conv=fsync", $marks))]];
 }
 
 /**
@@ -455,15 +470,16 @@ function hippoSheetMarks(array $e): array
 function hippoSheetHead(array $e): array
 {
     $part = hippoSheetPart($e);
-    if ($part === null || !is_array($e['head'] ?? null)) {
+    $size = (int) ($e['psize'] ?? 0);
+    if ($part === null || !is_array($e['head'] ?? null) || $size <= 0) {
         return [];
     }
     $name = (string) $e['name'];
     $file = hippoHeadFile((string) $e['id']);
     $dir = dirname($file);
-    return [['fetch', implode("\n", ['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), 'gunzip -c "$HEADER/' . basename($file) . "\" > /tmp/$name-header && echo OK"])],
-            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-header.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl'])],
-            ['head', "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-header"]];
+    return [['fetch', implode("\n", ['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), 'gunzip -c "$HEADER/' . basename($file) . "\" > /tmp/$name-header && echo OK || echo STOP"])],
+            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-header.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl', 'unset PART'])],
+            ['head', hippoSheetOnto('PART', $part, $size, ["cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-header"])]];
 }
 
 /**
