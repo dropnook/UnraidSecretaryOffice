@@ -937,8 +937,8 @@ const placeName = (d) => `${mainName(d.name)} (${d.name})`;
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
 const ODD = ['gone', 'changed', 'mark'];
-/** What is wrong with a header: the good one is kept, or isn't, or a whole one of another disk stands there */
-const TORN = { gone: 'heads.torn_text', lost: 'heads.lost_text', other: 'heads.other_text' };
+/** What is wrong with a header: the good one is kept, or isn't, or a whole one of another disk stands there, or one of its two copies is broken */
+const TORN = { gone: 'heads.torn_text', lost: 'heads.lost_text', other: 'heads.other_text', half: 'heads.half_text' };
 const stands = (d) => (!d.at ? 'none' : ODD.includes(d.state) ? d.state : d.state === 'none' ? 'bare' : 'ok');
 function fileChip(d) {
   const key = stands(d);

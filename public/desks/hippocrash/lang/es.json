@@ -501,7 +501,7 @@
   "sheet.m3": "Pega el bloque con el array en marcha. Solo escribe donde no hay más que ceros. Después de OK, para el array y vuelve a iniciarlo.",
   "sheet.heads": "Cuando la cabecera de un disco cifrado está dañada",
   "sheet.h1": "Tras HEADER= debe estar la carpeta del servidor donde se encuentra el archivo con la cabecera. Si lo descargaste, cópialo de nuevo ahí.",
-  "sheet.h2": "Pega los tres bloques con el array en marcha. El último hace una pregunta. Si pone «different UUID» o «already contains»: escribe NO y pregunta en el foro de Unraid. Si no, YES, en mayúsculas.",
+  "sheet.h2": "Pega los tres bloques con el array en marcha. El último comprueba primero que la cabecera corresponde a este disco. Si hace una pregunta: escribe YES, en mayúsculas.",
   "sheet.h3": "Si el disco estaba cerrado, para después el array y vuelve a iniciarlo. Vale la clave de entonces, no una posterior.",
   "errors.exam_runs": "Ya hay un examen en curso. Inténtalo de nuevo después.",
   "errors.exam_start": "No se pudo iniciar. Inténtalo de nuevo.",
@@ -610,5 +610,9 @@
   "why.selftest_until": "Vale hasta que una prueba a fondo salga bien.",
   "test.unseen": "Qué fue de la prueba no lo sé: el disco no anotó nada de ella.",
   "smart.temp_own": "Aquí Unraid se guía por los límites que indica la propia unidad.",
-  "file.not_else": "lo demás que el accidente haya sobrescrito"
+  "file.not_else": "lo demás que el accidente haya sobrescrito",
+  "case.head_half": "{name}: la cabecera del disco cifrado está dañada en parte",
+  "why.head_half": "De las dos copias de la cabecera una está dañada y la otra está entera: es probable que el disco aún se abra.",
+  "board.head_calm": "Descarga la cabecera buena de la ficha de los discos.",
+  "heads.half_text": "En el disco una de las dos copias de la cabecera está dañada, la otra está entera."
 }

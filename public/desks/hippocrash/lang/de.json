@@ -501,7 +501,7 @@
   "sheet.m3": "Den Block einfügen, solange das Array läuft. Er schreibt nur, wo lauter Nullen stehen. Nach OK das Array stoppen und wieder starten.",
   "sheet.heads": "Wenn der Kopf einer verschlüsselten Disk kaputt ist",
   "sheet.h1": "Nach HEADER= muss der Ordner stehen, in dem die Datei mit dem Kopf auf dem Server liegt. Hast du sie heruntergeladen, kopiere sie wieder dorthin.",
-  "sheet.h2": "Die drei Blöcke einfügen, solange das Array läuft. Der letzte stellt eine Frage. Steht darin «different UUID» oder «already contains»: NO tippen und im Unraid-Forum fragen. Sonst YES, in Grossbuchstaben.",
+  "sheet.h2": "Die drei Blöcke einfügen, solange das Array läuft. Der letzte prüft zuerst, ob der Kopf zu dieser Disk passt. Stellt er eine Frage: YES tippen, in Grossbuchstaben.",
   "sheet.h3": "War die Disk zu, danach das Array stoppen und wieder starten. Es gilt der Schlüssel von damals, nicht ein späterer.",
   "errors.exam_runs": "Gerade läuft schon eine Untersuchung. Versuch es danach nochmals.",
   "errors.exam_start": "Das liess sich nicht starten. Versuch es nochmals.",
@@ -610,5 +610,9 @@
   "why.selftest_until": "Das gilt, bis ein gründlicher Test besteht.",
   "test.unseen": "Was aus dem Test wurde, weiss ich nicht: Die Disk hat nichts davon vermerkt.",
   "smart.temp_own": "Unraid richtet sich hier nach den Grenzen, die das Laufwerk selbst nennt.",
-  "file.not_else": "was der Unfall sonst noch überschrieben hat"
+  "file.not_else": "was der Unfall sonst noch überschrieben hat",
+  "case.head_half": "{name}: Der Kopf der verschlüsselten Disk ist angeschlagen",
+  "why.head_half": "Von den zwei Kopien des Kopfs ist eine kaputt, die andere ist ganz: Die Disk geht wahrscheinlich noch auf.",
+  "board.head_calm": "Den guten Kopf aus der Disk-Akte herunterladen.",
+  "heads.half_text": "Auf der Disk ist eine der zwei Kopien des Kopfs kaputt, die andere ist ganz."
 }

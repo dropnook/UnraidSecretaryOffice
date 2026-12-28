@@ -558,6 +558,15 @@ function testHippoHeads(): void
         [hippoHeadIs($mine, null, null), hippoHeadIs(null, null, $u), hippoHeadIs(null, null, null, true), hippoHeadIs($mine, $slot, $u), hippoHeadIs($mine, $slot, $u, true, true), hippoHeadIs(null, null, null)]);
     same('hippo heads: a whole one of another disk is never «broken»: the disk closed; open with the good one still; none kept', ['other', 'other', 'other'], [hippoHeadIs($mine, $strange, null), hippoHeadIs($mine, $strange, $u), hippoHeadIs(null, $strange, $u)]);
     same('hippo heads: … the header itself changed: stored', 'store', hippoHeadIs($mine, $newer, null));
+    // one of LUKS2's two copies broken: the disk still opens
+    $one = [substr_replace($l, 'x', 5000, 1), substr_replace($l, 'x', 16384 + 5000, 1), str_repeat("\0", 4096) . substr($l, 4096)];
+    same('hippo heads: one of the two copies whole: known by it, with the same key slots; both broken, zeros, a LUKS1 without its beginning: none', [[$u, $u, $u], [true, true, true], [null, null, null]],
+        [array_map(fn (string $x): ?string => hippoHeadHalf($x)['uuid'] ?? null, $one), array_map(fn (string $x): bool => hippoHeadHalf($x)['slots'] === $mine['slots'], $one),
+         array_map('hippoHeadHalf', [substr_replace($one[0], 'x', 16384 + 5000, 1), str_repeat("\0", HIPPO_MIB), str_repeat("\0", 4096) . substr(hippoMakeLuks1($u), 4096)])]);
+    $half = hippoHeadHalf($one[0]);
+    same('hippo heads: … no emergency: with the good one kept, without; broken all the same when the key slots are others; another disk\'s stays another\'s', ['half', 'half', 'torn', 'half', 'other', 'other'],
+        [hippoHeadIs($mine, null, $u, true, false, $half), hippoHeadIs(null, null, null, false, false, $half), hippoHeadIs($slot, null, $u, true, false, $half), hippoHeadIs($slot, null, $u, true, true, $half),
+         hippoHeadIs($strange, null, null, true, false, $half), hippoHeadIs(null, null, $strange['uuid'], true, false, $half)]);
 
     $b = new HippoBench(hardeningTmp('hippo-heads'));
     try {
@@ -589,6 +598,15 @@ function testHippoHeads(): void
         $b->write('md1p1', 0, hippoMakeLuks2($u));
         $b->exam();
         same('hippo heads: … written back: over', null, $b->entry($id)['torn']);
+        $b->write('md1p1', 0, str_repeat("\0", 4096));
+        $b->exam();
+        same('hippo heads: only the first of its two copies broken: the good one stays, and it is said as what it is', [$good, true, 'half'],
+            [(string) file_get_contents($f), $b->entry($id)['torn']['half'] ?? null, hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1']['head']]);
+        $b->write('md1p1', 0, str_repeat("\0", 40960));
+        $b->exam();
+        same('hippo heads: … then the second one too: broken', ['gone', false], [hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1']['head'], isset($b->entry($id)['torn']['half'])]);
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->exam();
 
         // a new password: the header itself is another one, the one before it stays for a while
         $kept = fn (bool $before = false): string => is_file(hippoHeadFile($id, $before)) ? substr((string) gzdecode((string) file_get_contents(hippoHeadFile($id, $before))), 32768, 4) : '';
@@ -885,6 +903,20 @@ function testHippoReadsOnly(): void
     same('hippo reads only: … nor a command in backticks, nor one called by its name', [0, 2, 1], [$hidden($all), $hidden('`ls`;'), $hidden("\$f = 'exec';")]);
     preg_match_all('/fopen\((\$?\w+(?:\(\))?)/', $all, $m);
     same('hippo reads only: … opened: his locks alone', ['$file', 'hippoExamLock()'], (function (array $l): array { sort($l); return $l; })(array_values(array_unique($m[1]))));
+    // cryptsetup writes even when it is only asked something: nothing of the plugin starts it, on no disk. It stands in the sheet's text alone, for the user's own hands (what is asked there: testHippoSheet())
+    $crypt = fn (string $code): bool => preg_match('/cryptsetup|luks(?:Open|Dump|UUID|Format|Header|AddKey)|isLuks/i', (string) preg_replace('/function hippoSheetHead\(.*?(?=function hippoSheetPart\()/s', '', $code)) === 1;
+    $found = [];
+    $n = 0;
+    foreach (['agent', 'plugin'] as $dir) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(OFFICE_DIR . "/$dir", FilesystemIterator::SKIP_DOTS)) as $f) {
+            if ($f->isFile() && $f->getSize() < 4 << 20) {
+                $n++;
+                $crypt($f->getExtension() === 'php' ? php_strip_whitespace($f->getPathname()) : (string) file_get_contents($f->getPathname())) && $found[] = $f->getFilename();
+            }
+        }
+    }
+    same('hippo reads only: cryptsetup writes even when it only reads: nothing in the plugin starts it', [true, []], [$n > 50, $found]);
+    same('hippo reads only: … a line that did would stand out', [true, true, false], [$crypt("run(['cryptsetup', 'luksUUID', \$dev]);"), $crypt("\$x = 'isLuks';"), $crypt("function hippoSheetHead(){ 'cryptsetup'; }function hippoSheetPart(){}")]);
     // asked with a name that is none: not asked
     $was = $GLOBALS['hippoAsk'] ?? null;
     $asked = 0;
@@ -942,7 +974,7 @@ function testHippoSheet(): void
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
-            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( for .*^done; done \)/ms'], ['$1', '( … )'], $text);
+            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^done; done|umask .*"\$OLD" \]) \)/ms'], ['$1', '( … )'], $text);
             $l = explode("\n", $bare);
             $last = (string) array_pop($l);
             preg_match_all('/^([A-Z]+)=/m', $bare, $set);
@@ -956,6 +988,15 @@ function testHippoSheet(): void
             }
         }
         same('hippo sheet: every block is one command, names its own disk, checks its size first, says OK or STOP, and forgets the disk again', [], $odd);
+        // cryptsetup writes even when it is only asked something (a LUKS2 header with one broken copy): so it is asked about files alone, and gets the disk only to write the header
+        $asks = function (string $all): array {
+            preg_match_all('/cryptsetup\s+([\w-]+)([^\n|;)]*)/', $all, $m, PREG_SET_ORDER);
+            $l = array_map(fn (array $x): string => $x[1] . (preg_match('/^ (?:\$GOOD-(?:header|now)|\$1)\s*$/D', $x[2]) ? '' : ' the disk'), $m);
+            sort($l);
+            return array_values(array_unique($l));
+        };
+        same('hippo sheet: cryptsetup is asked about the copies in /tmp, and gets the disk itself only to write the header back', ['isLuks', 'luksDump', 'luksHeaderRestore the disk', 'luksUUID'], $asks(implode("\n", $flat)));
+        same('hippo sheet: … one that asks the disk would stand out', ['isLuks the disk', 'luksDump the disk', 'luksUUID the disk'], $asks("cryptsetup luksUUID \$PART\ncryptsetup isLuks /dev/none\n\$(cryptsetup luksDump \"\$PART\" | sed p)"));
 
         // as on the paper: broken by the page's own helper
         $r = newServerNode("{$b->tmp}/lab", ['papers' => array_values($flat)]);
@@ -966,10 +1007,11 @@ function testHippoSheet(): void
         // done by a shell, on a copy of the disk: whatever names a device, the flash, /tmp or the kernel leads into the test's own folder; it finds these commands and no other, and stand-ins for the three
         // that need a real disk — cryptsetup only writes down what it was asked
         mkdir("{$b->tmp}/cmds", 0700);
-        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'head', 'cmp', 'od', 'tr', 'sed', 'date', 'grep'] as $cmd) {
+        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'head', 'cmp', 'od', 'tr', 'sed', 'date', 'grep', 'rm'] as $cmd) {
             symlink((string) bin($cmd), "{$b->tmp}/cmds/$cmd");
         }
-        foreach (['blockdev' => '[ "$1" = --getsize64 ] && [ $# = 2 ] && stat -L -c %s "$2"', 'sfdisk' => 'echo "$@"', 'cryptsetup' => 'if [ "$1" = luksUUID ]; then dd if="$2" bs=1 skip=168 count=36 status=none; else echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; fi'] as $cmd => $does) {
+        foreach (['blockdev' => '[ "$1" = --getsize64 ] && [ $# = 2 ] && stat -L -c %s "$2"', 'sfdisk' => 'echo "$@"', 'cryptsetup' => 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) echo "$@" >> '
+                . escapeshellarg("{$b->tmp}/asked") . ';; esac'] as $cmd => $does) {
             file_put_contents("{$b->tmp}/cmds/$cmd", "#!/bin/bash\n$does\n");
             chmod("{$b->tmp}/cmds/$cmd", 0700);
         }
@@ -1129,10 +1171,13 @@ function testHippoSheet(): void
             $mdstat('MODEL_SERIAL-disk1', 'MODEL_SERIAL-disk2');
             $b->write('part-disk1', 0, 'what is there');
             $say = $term($three);
-            $file = (glob("$room/tmp/disk1-*-header") ?: ['/nonexistent'])[0];
+            $file = "$room/tmp/" . hippoSheetName($b->entry('MODEL_SERIAL-disk1')) . '-header';
             $saved = (string) @file_get_contents((glob("$room/boot/disk1-*-header.img") ?: ['/nonexistent'])[0]);
-            same("hippo sheet ($how): the header laid out, whole, what was there saved, and given back to its partition: OK each time", [['OK', 'OK', 'OK'], $u, "luksHeaderRestore {$b->tmp}/dev/md1p1 --header-backup-file $file", [HIPPO_MIB, 'what is there']],
-                [$says($say), hippoHead((string) @file_get_contents($file))['uuid'] ?? null, trim((string) @file_get_contents("{$b->tmp}/asked")), [strlen($saved), substr($saved, 0, 13)]]);
+            same("hippo sheet ($how): the header laid out, whole, what was there saved, and given back to its partition: OK each time; no copy of it stays in /tmp", [['OK', 'OK', 'OK'], [], "luksHeaderRestore {$b->tmp}/dev/md1p1 --header-backup-file $file", [HIPPO_MIB, 'what is there']],
+                [$says($say), glob("$room/tmp/*"), trim((string) @file_get_contents("{$b->tmp}/asked")), [strlen($saved), substr($saved, 0, 13)]]);
+            same("hippo sheet ($how): … laid out: whole, and for root alone", [['OK'], $u, '0600'], [$says($term([$three[0]])), hippoHead((string) @file_get_contents($file))['uuid'] ?? null, substr(sprintf('%o', (int) @fileperms($file)), -4)]);
+            file_put_contents($file, 'LUKS another');
+            same("hippo sheet ($how): … another file lies there: nothing is saved, nothing asked", [['STOP', 'STOP'], []], [$says($term([$three[1], $three[2]], false)), glob("$room/boot/*")]);
             @unlink("{$b->tmp}/asked");
             $cut('part-disk1', $psize('disk1') - 512);
             same("hippo sheet ($how): … a partition of another size: STOP, cryptsetup is not even asked", [['OK', 'STOP'], false], [$says($term([$three[0], $three[2]])), is_file("{$b->tmp}/asked")]);
@@ -1143,7 +1188,7 @@ function testHippoSheet(): void
             same("hippo sheet ($how): … the header isn't in that folder: STOP", ['STOP'], $says($term([strtr($three[0], ['HEADER=' => 'HEADER=nowhere'])])));
         }
         same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["HEADER={$b->tmp}/heads &&", true, false],
-            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], "\ncryptsetup luksHeaderRestore \$PART "), (bool) preg_match('/^cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
+            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], ") &&\ncryptsetup luksHeaderRestore \$PART "), (bool) preg_match('/^cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
 
         // every single number typed wrong once, in three ways: never a byte elsewhere, and OK only when all is as it was
         $wrong = function (string $text): array {
@@ -1233,6 +1278,99 @@ function testHippoSheet(): void
         // the page: each command marked, broken for the paper on the sheet itself
         $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
         check('hippo sheet: the page marks its commands and breaks them on the sheet, before it is handed over', str_contains($js, "dataset.cmd = '1'") && preg_match('/Office\.paperCommands\(d\.body\);.*?outerHTML/s', $js) === 1);
+    } finally {
+        $b->close();
+    }
+}
+
+/**
+ * The header's way back with the real cryptsetup (Unraid's), on files: the last block compares before it writes, and it asks about a copy, for cryptsetup writes even while it reads. Only `luksHeaderRestore`
+ * itself is a stand-in that notes what it was asked: a person types YES there
+ */
+function testHippoHeadBlock(): void
+{
+    $real = bin('cryptsetup');
+    if ($real === null) {
+        check('hippo head block: no cryptsetup here (Unraid has it): not tried', true);
+        return;
+    }
+    $b = new HippoBench(hardeningTmp('hippo-headblock'));
+    try {
+        $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]);
+        $b->ini($ini);
+        [$dir, $room, $part] = ["{$b->tmp}/cmds", "{$b->tmp}/room", "{$b->tmp}/dev/md1p1"];
+        mkdir($dir, 0700);
+        foreach (['md5sum', 'stat', 'gunzip', 'gzip', 'head', 'sed', 'date', 'grep', 'rm'] as $cmd) {
+            symlink((string) bin($cmd), "$dir/$cmd");
+        }
+        foreach (['blockdev' => 'stat -L -c %s "$2"', 'cryptsetup' => 'echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; [ "$1" = luksHeaderRestore ] || exec ' . escapeshellarg($real) . ' "$@"'] as $cmd => $does) {
+            file_put_contents("$dir/$cmd", "#!/bin/bash\n$does\n");
+            chmod("$dir/$cmd", 0700);
+        }
+        file_put_contents("{$b->tmp}/mdstat", "rdevId.1=MODEL_SERIAL-disk1\n");
+        foreach (['one', 'two'] as $k) {
+            file_put_contents("{$b->tmp}/key-$k", "made up $k");
+        }
+        $quick = '--pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file ' . escapeshellarg("{$b->tmp}/key-one");
+        $img = "{$b->tmp}/made.img";
+        $luks = function (string $words) use ($real, $quick, $img): bool {
+            exec("$real -q " . $words . " $quick " . escapeshellarg($img) . ' 2>/dev/null </dev/null', $out, $code);
+            return $code === 0;
+        };
+        $made = function (string $type, ?string $uuid = null) use ($img, $luks): string {
+            $h = fopen($img, 'w');
+            ftruncate($h, 8 * HIPPO_MIB);
+            fclose($h);
+            return $luks("luksFormat --type $type" . ($type === 'luks2' ? ' --luks2-metadata-size 16k --luks2-keyslots-size 1024k' : '') . ($uuid === null ? '' : " --uuid $uuid")) ? (string) file_get_contents($img, false, null, 0, 4 * HIPPO_MIB) : '';
+        };
+        hippoSetHeads(true);
+        $psize = HIPPO_T_SIZE - 64 * 512;
+        foreach (['luks2', 'luks1'] as $type) {
+            $good = $made($type);
+            file_put_contents($img, $good);
+            $pass = $luks('luksAddKey --new-keyfile ' . escapeshellarg("{$b->tmp}/key-two")) ? (string) file_get_contents($img) : '';
+            $uuid = (string) (hippoHead($good)['uuid'] ?? '');
+            hippoHeadDrop('MODEL_SERIAL-disk1');
+            $b->write('md1p1', 0, $good);
+            $b->exam();
+            $e = $b->entry('MODEL_SERIAL-disk1');
+            same("hippo head block: $type: a header the real cryptsetup made is read and kept, a new password is another header with the same uuid", [36, $uuid, true, true], [strlen($uuid), $e['head']['uuid'] ?? null, $pass !== $good, ($x = hippoHead($pass)['uuid'] ?? null) === $uuid]);
+            $three = array_map(fn (array $x): string => strtr($x[1], ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/' => "{$b->tmp}/dev/", '/proc/mdstat' => "{$b->tmp}/mdstat", '/boot/' => "$room/boot/", '/tmp/' => "$room/tmp/"]), hippoSheetHead($e));
+            $gone = fn (int $at, int $n): string => substr_replace($good, str_repeat("\0", $n), $at, $n);
+            $slot = (int) (hippoHead($good)['used'][1][0] ?? 0);
+            $way = [['OK', 'OK', 'OK'], true, true, []];                    // asked for the disk: only to write · the disk as it was until then · nothing left in /tmp
+            $stop = [['OK', 'OK', 'STOP'], false, true, ['header']];
+            foreach (['as it is' => [$good, $way], 'a new password since' => [$pass, $way], 'its beginning gone' => [$gone(0, 2 * HIPPO_MIB), $way], 'only the key slots gone' => [$gone($slot, 65536), $way], 'its first 4 KiB gone' => [$gone(0, 4096), $way],
+                'the second copy broken' => [$gone(16384, 4096), $way], 'encrypted anew under the same uuid' => [$made($type, $uuid), $stop], 'another disk\'s' => [$made($type), $stop]] as $what => [$bytes, $want]) {
+                exec('rm -rf ' . escapeshellarg($room));
+                mkdir("$room/boot", 0700, true);
+                mkdir("$room/tmp", 0700, true);
+                @unlink("{$b->tmp}/asked");
+                $h = fopen($part, 'w');
+                fwrite($h, $bytes);
+                ftruncate($h, $psize);
+                fclose($h);
+                $was = hash_file('xxh3', $part);
+                $text = implode("\n", $three);
+                if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|(?<![\w$/])/tmp/#', str_replace(["$room/boot/", "$room/tmp/", "{$b->tmp}/"], '', $text)) || count($three) !== 3 || strlen($bytes) !== 4 * HIPPO_MIB) {
+                    check("hippo head block: $type, $what: nothing outside of the test's folder is named", false);
+                    continue;
+                }
+                file_put_contents("{$b->tmp}/x.sh", "$text\n");
+                $out = [];
+                exec('cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg($dir) . ' /bin/bash --noprofile --norc x.sh 2>/dev/null </dev/null', $out);
+                $asked = array_values(preg_grep('#/md1p1#', explode("\n", (string) @file_get_contents("{$b->tmp}/asked"))));
+                same("hippo head block: $type, $what: " . ($want === $way ? 'it fits: given back' : 'STOP, cryptsetup gets no question to ask') . '; asked about the disk before: never', $want,
+                    [array_values(array_intersect($out, ['OK', 'STOP'])), count($asked) === 1 && str_starts_with($asked[0], 'luksHeaderRestore '), hash_file('xxh3', $part) === $was && count($asked) <= 1, array_map(fn (string $f): string => substr((string) strrchr($f, '-'), 1), glob("$room/tmp/*"))]);
+            }
+            // what he says of such a header
+            $is = function (string $bytes) use ($b, $ini): ?string {
+                $b->write('md1p1', 0, $bytes);
+                $b->exam();
+                return hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1']['head'];
+            };
+            same("hippo head block: $type: what he says: its first 4 KiB gone, the key slots gone, all of it gone, whole again", [$type === 'luks2' ? 'half' : 'gone', 'gone', 'gone', null], array_map($is, [$gone(0, 4096), $gone($slot, 65536), $gone(0, 2 * HIPPO_MIB), $good]));
+        }
     } finally {
         $b->close();
     }
@@ -1353,6 +1491,12 @@ function testHippoFileCases(): void
         $b->exam();
         $b->write('md1p1', 0, $zero);
         $b->exam();
+        $b->write('md1p1', 0, substr_replace(hippoMakeLuks2($u), str_repeat("\0", 4096), 0, 4096));
+        $b->exam();
+        $x = $all($b, $ini, $now)['disk1'];
+        same('hippo file cases: … one of its two copies is broken: no alarm, the good one onto another computer and a copy of what matters', [[['head_half', 'look', false, 'head_calm copy']], true], [$see($b, $ini)['disk1'], $x[0]['board']['calm'] ?? null]);
+        $b->write('md1p1', 0, $zero);
+        $b->exam();
         same('hippo file cases: … a good one is kept: header and sheet at once, then copy, only then write back', [['head_gone', 'bad', false, 'stay format head diag_too copy back always']], $see($b, $ini)['disk1']);
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: Wrong encryption key']]);
         rename("$dm/uuid", "{$b->tmp}/open");
@@ -1391,13 +1535,15 @@ function testHippoFileCases(): void
     same('hippo file cases: a pool goes on without this one: its own board says what to do, the cause is a sentence there', [['last', 'bad', 'table', null]], $one($case('table_gone', 'tank2', 'tank'), $case('last', 'tank2', 'tank')));
     same('hippo file cases: … another disk of it is missing: both stand', [['table_gone', 'bad', null, null], ['last', 'bad', null, null]], $one($case('table_gone', 'tank2', 'tank'), $case('last', 'tank', 'tank')));
     same('hippo file cases: … the whole pool is away because of it: a sentence with the cause, as red as it was', [['table_changed', 'bad', null, true]], $one($case('table_changed', 'tank', 'tank', 'look'), $case('gone', 'tank', 'tank')));
+    same('hippo file cases: … one of the header\'s two copies broken is no cause: the advice for what is really wrong stands alone, the disk record says the rest', [[['locked', 'look', null, null]], [['last', 'bad', null, null]], [['head_half', 'look', null, null], ['crc', 'look', null, null]]],
+        [$one($case('head_half', 'disk1', 'disk1', 'look'), $case('locked', 'disk1', 'disk1', 'look')), $one($case('last', 'tank2', 'tank'), $case('head_half', 'tank2', 'tank', 'look')), $one($case('head_half', 'disk1', 'disk1', 'look'), $case('crc', 'disk1', 'disk1', 'look'))]);
     same('hippo file cases: … what has nothing to do with it stays', [['table_gone', 'bad', null, null], ['crc', 'look', null, null]], $one($case('table_gone', 'disk1', 'disk1'), $case('crc', 'disk1', 'disk1', 'look')));
 
     foreach (['en', 'de', 'it', 'fr', 'es'] as $c) {
         $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
         $want = ['why.table_gone_array', 'why.selftest', 'why.shut', 'why.partition', ...array_map(fn ($k) => "why.and_head_$k", ['gone', 'lost', 'other']), ...array_map(fn ($k) => "why.cause_$k", ['table', 'mark', 'head'])];
         foreach (HIPPO_FILE_CASES as $sit) {
-            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') ? [] : ["why.{$sit}_after"])];
+            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || $sit === 'head_half' ? [] : ["why.{$sit}_after"])];
         }
         same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
         // what is only known of one version is said with it, and never as a promise in front of the advice

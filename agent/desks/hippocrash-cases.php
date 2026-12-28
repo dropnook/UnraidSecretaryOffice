@@ -32,15 +32,15 @@ const HIPPO_PENDING = [197];
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
-                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's'];
+                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
 /** What Unraid's own files (RAM) say, whether a disk sleeps or not: judged anew at every look, never only remembered */
 const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'away', 'disabled', 'unbuilt', 'exposed', 'beside', 'overrun', 'parity_off', 'parity_gone'];
 
-/** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · head_other: a whole header, but not this disk's */
-const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other'];
+/** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · head_other: a whole header, but not this disk's · head_half: one of its two copies is broken, the disk still opens */
+const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
 /** What everybody sees of such a disk: it can't be mounted or opened (HIPPO_SHUT), it is missing in its pool (HIPPO_OUT). With the cause known that is a sentence, no advice of its own (hippoOneAdvice()) */
 const HIPPO_SHUT = ['lost', 'lost_place', 'unsure', 'locked', 'gone'];
 const HIPPO_OUT  = ['bare', 'last', 'reserve', 'btrfs', 'returned', 'shrunk'];
@@ -429,6 +429,7 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
     $out = [];
     $p = ['name' => $place, 'id' => diskstateId($d), 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]);
     $head = $x['head'] ?? null;
+    $kept = in_array($head, ['gone', 'other'], true) || $head === 'half' && !empty($e['head']);
     $sit = match ($x['state'] ?? '') {
         'gone'    => ($e['table'] ?? null) === null ? 'table_lost' : 'table_gone',
         'changed' => 'table_changed',
@@ -439,12 +440,12 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         $of = explode('_', $sit)[0];
         $after = $of === 'head' ? empty($x['open']) : (($x['state'] === 'gone') ? !empty($x['after']) : empty($x['d']['up']));
         $t = match ($of) { 'head' => $e['torn']['t'], 'mark' => $e['mark']['t'], default => $x['state'] === 'gone' ? $e['gone']['t'] ?? null : $e['new']['t'] };
-        $p += ($after ? ['after' => true] : []) + (is_int($t) ? ['since' => $t] : [])
+        $p += ($after && $sit !== 'head_half' ? ['after' => true] : []) + (is_int($t) ? ['since' => $t] : [])
             + ['seen' => (int) ($of === 'head' ? $e['head']['t'] ?? 0 : $e['table']['last'] ?? $e['table']['t'] ?? 0)]
-            + ($of !== 'head' && $head !== null ? ['head' => $head] : [])
+            + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : [])
             + ($sit === 'table_lost' && is_int($e['gone']['at'] ?? null) && ($e['psize'] ?? 0) > 0 ? ['at' => $e['gone']['at'], 'bytes' => $e['psize']] : []);
-        $calm = in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $head === 'gone' || $head === 'other')]];
+        $calm = $sit === 'head_half' || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept)]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -465,6 +466,9 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
     if (in_array($sit, ['table_changed', 'mark_changed'], true) && !$after) {
         return hippoBoard($sit, []);
     }
+    if ($sit === 'head_half') {
+        return array_map(fn (string $k): array => ["@$k", HIPPO_PARTS[$k]], [...($kept ? ['head_calm'] : []), 'copy']);
+    }
     $way = $way && $sit !== 'mark_changed';
     $get = match (true) {
         $sit === 'table_changed' && $way => ['changed_back'],
@@ -478,7 +482,7 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
 
 /**
  * One advice a disk, never two that contradict each other. The disk file knows the cause: that a disk can't be mounted or opened (HIPPO_SHUT) becomes a sentence there, for the board of its own says
- * «no repair commands». A pool of several disks that goes on without this one: its board says what to do, the cause becomes a sentence there
+ * «no repair commands». A pool of several disks that goes on without this one: its board says what to do, the cause becomes a sentence there. A header with one good copy is the cause of neither: it steps aside
  */
 function hippoOneAdvice(array $cases): array
 {
@@ -488,6 +492,9 @@ function hippoOneAdvice(array $cases): array
         }
         foreach ($cases as $k => $o) {
             $mine = ($o['p']['name'] ?? '') === $c['p']['name'];
+            if ($c['sit'] === 'head_half' && $mine && in_array($o['sit'], [...HIPPO_OUT, ...HIPPO_SHUT], true)) {
+                unset($cases[$i]);
+            }
             if (isset($cases[$i], $cases[$k]) && $mine && in_array($o['sit'], HIPPO_OUT, true)) {
                 $cases[$k]['p']['cause'] = explode('_', $c['sit'])[0];
                 unset($cases[$i]);

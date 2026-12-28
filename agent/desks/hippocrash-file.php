@@ -13,7 +13,7 @@ declare(strict_types=1);
  *    partition its data lies in, psize: how long that is, marks: [[offset, hex], …],
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
- *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other} — the header on the disk is broken, or whole but another's —, whole: when it was last seen whole, before: {t, boot, sure}
+ *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
  *    — the header before this one is still there}}
  * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, and <serial>.before.img.gz, the one before it for a while; never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
  * changed): one of the two is there when the other's disk dies.
@@ -302,7 +302,6 @@ function hippoMarks(array $json, callable $read): ?array
 function hippoHead(string $bytes): ?array
 {
     $version = substr($bytes, 0, 6) === "LUKS\xba\xbe" ? unpack('n', substr($bytes, 6, 2) . "\0\0")[1] : 0;
-    $sum = fn (array $used): string => md5(implode('', array_map(fn (array $u): string => substr($bytes, $u[0], $u[1]), array_slice($used, 1))));
     if ($version === 1 && strlen($bytes) >= 592) {
         $key = unpack('N', substr($bytes, 108, 4))[1];
         $used = [[0, 4096]];
@@ -318,41 +317,59 @@ function hippoHead(string $bytes): ?array
         $end = intdiv($end + 4095, 4096) * 4096;
         $uuid = rtrim(substr($bytes, 168, 40), "\0");
         return $key < 16 || $key > 128 || $end > HIPPO_HEAD_MAX || !hippoUuid($uuid) ? null
-            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 1, 'core' => md5(substr($bytes, 0, 592)), 'slots' => $sum($used)]);
+            : (strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 1, 'core' => md5(substr($bytes, 0, 592)), 'slots' => hippoSlotSum($bytes, $used)]);
     }
-    if ($version !== 2 || strlen($bytes) < 16384) {
-        return null;
-    }
-    $size = unpack('J', substr($bytes, 8, 8))[1];
-    if ($size < 16384 || $size > 4 * HIPPO_MIB) {
+    $one = $version === 2 ? hippoHeadCopy($bytes, 0) : null;
+    return $one === null || isset($one['need']) || (hippoHeadCopy($bytes, $one['size'])['uuid'] ?? null) === $one['uuid'] ? $one : null;
+}
+
+/** One of a LUKS2 header's two copies, the one that begins at $at: as hippoHead(), size: how long a copy is. Null: that one isn't whole */
+function hippoHeadCopy(string $bytes, int $at): ?array
+{
+    $size = substr($bytes, $at, 8) === ($at === 0 ? "LUKS\xba\xbe" : "SKUL\xba\xbe") . "\0\2" ? unpack('J', substr($bytes, $at + 8, 8) . str_repeat("\0", 8))[1] : 0;
+    if ($size < 16384 || $size > 4 * HIPPO_MIB || $at !== 0 && $at !== $size) {
         return null;
     }
     if (strlen($bytes) < 2 * $size) {
         return ['need' => 2 * $size];
     }
-    $whole = function (int $at, string $magic) use ($bytes, $size): ?string {
-        $h = substr($bytes, $at, $size);
-        $alg = rtrim(substr($h, 72, 32), "\0");
-        return substr($h, 0, 6) === $magic && in_array($alg, ['sha256', 'sha512', 'sha1'], true) && str_starts_with(substr($h, 448, 64), hash($alg, substr_replace($h, str_repeat("\0", 64), 448, 64), true))
-            ? rtrim(substr($h, 168, 40), "\0") : null;
-    };
-    $uuid = $whole(0, "LUKS\xba\xbe");
-    $json = json_decode(rtrim(substr($bytes, 4096, $size - 4096), "\0"), true);
+    $h = substr($bytes, $at, $size);
+    $alg = rtrim(substr($h, 72, 32), "\0");
+    $uuid = rtrim(substr($h, 168, 40), "\0");
+    $json = json_decode(rtrim(substr($h, 4096), "\0"), true);
     $slots = (int) ($json['config']['keyslots_size'] ?? 0);
     $end = 2 * $size + $slots;
-    if ($uuid === null || !hippoUuid($uuid) || $whole($size, "SKUL\xba\xbe") !== $uuid || $slots < 4096 || $end > HIPPO_HEAD_MAX) {
+    if (!in_array($alg, ['sha256', 'sha512', 'sha1'], true) || !str_starts_with(substr($h, 448, 64), hash($alg, substr_replace($h, str_repeat("\0", 64), 448, 64), true))
+        || !hippoUuid($uuid) || $slots < 4096 || $end > HIPPO_HEAD_MAX) {
         return null;
     }
     $used = [[0, 2 * $size]];
     foreach ((array) ($json['keyslots'] ?? []) as $k) {
-        $at = (int) ($k['area']['offset'] ?? 0);
+        $from = (int) ($k['area']['offset'] ?? 0);
         $n = (int) ($k['area']['size'] ?? 0);
-        if ($at < 2 * $size || $n < 1 || $at + $n > $end) {
+        if ($from < 2 * $size || $n < 1 || $from + $n > $end) {
             return null;
         }
-        $used[] = [$at, $n];
+        $used[] = [$from, $n];
     }
-    return strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 2, 'core' => md5(substr($bytes, 0, $size)), 'slots' => $sum($used)];
+    return strlen($bytes) < $end ? ['need' => $end] : ['uuid' => $uuid, 'bytes' => $end, 'used' => $used, 'v' => 2, 'core' => md5($h), 'slots' => hippoSlotSum($bytes, $used), 'size' => $size];
+}
+
+/** A LUKS2 header with only one of its two copies whole, as that one says: such a disk still opens, and opening it makes the other one anew (tried, 2.8.8). Null: none is, or it lies further in than anybody makes it */
+function hippoHeadHalf(string $bytes): ?array
+{
+    foreach ([0, ...array_map(fn (int $i): int => 16384 << $i, range(0, 8))] as $at) {
+        if (($one = hippoHeadCopy($bytes, $at)) !== null) {
+            return $one;
+        }
+    }
+    return null;
+}
+
+/** The key slots in use, as one sum: no checksum covers them. $used: the areas, the header itself first */
+function hippoSlotSum(string $bytes, array $used): string
+{
+    return md5(implode('', array_map(fn (array $u): string => substr($bytes, $u[0], $u[1]), array_slice($used, 1))));
 }
 
 function hippoUuid(string $s): bool
@@ -372,14 +389,22 @@ function hippoHeadLean(string $bytes, array $head): string
 
 /**
  * What the header just read on a disk is ($head: hippoHead(), null: none that is whole), against the good one in the file ($kept). $open: the uuid of the header the disk is open with (RAM),
- * $whole: one was seen on it before, $works: the server has been started and opened the disk since this one was first seen
+ * $whole: one was seen on it before, $works: the server has been started and opened the disk since this one was first seen, $half: hippoHeadHalf(), when there is no whole one
  *   store  it is whole, and the same disk's — or the first one, or the user made the disk anew: the server has opened it with this one
  *   torn   there is none any more, or only its key slots are others than in the good one: a new password changes the header itself too
+ *   half   its own, one of the two copies is broken, the other and the key slots are as they should be: no emergency
  *   other  a whole one, but not this disk's: nobody can say what happened
  *   none   the disk has none, and none was ever seen
  */
-function hippoHeadIs(?array $kept, ?array $head, ?string $open, bool $whole = false, bool $works = false): string
+function hippoHeadIs(?array $kept, ?array $head, ?string $open, bool $whole = false, bool $works = false, ?array $half = null): string
 {
+    if ($head === null && $half !== null) {
+        return match (true) {
+            ($open ?? $kept['uuid'] ?? $half['uuid']) !== $half['uuid'] => 'other',
+            $kept !== null && ($kept['uuid'] !== $half['uuid'] || $kept['slots'] !== $half['slots']) && !$works => 'torn',
+            default => 'half',
+        };
+    }
     if ($head === null) {
         return $kept !== null || $open !== null || $whole ? 'torn' : 'none';
     }
@@ -477,7 +502,7 @@ function hippoHeadAgain(string $id): ?array
     $f = hippoHeadFile($id);
     $bytes = is_file($f) ? (string) @gzdecode((string) @file_get_contents($f, false, null, 0, 24 << 20), HIPPO_HEAD_MAX) : '';
     $h = hippoHead($bytes);
-    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1]);
+    return !isset($h['uuid']) ? null : ['t' => (int) @filemtime($f), 'sum' => md5($bytes)] + array_diff_key($h, ['used' => 1, 'size' => 1]);
 }
 
 /** The header that was good until now is put aside, for the one after it isn't proved yet; false: that didn't work. The one put aside earlier, if nothing proved the one after it either, stays instead */
@@ -612,7 +637,9 @@ function hippoSheetMarks(array $e): array
 /**
  * The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded): laid out — it is this disk's, by its uuid —, what stands there now saved, written back.
  * [] when none is kept, or when a whole header of another disk stands there: what happened then, nobody can say. Fetched first, while the array runs: with the array stopped the data folder's pool
- * isn't there. cryptsetup asks and wants a typed YES: left as it is
+ * isn't there. cryptsetup asks and wants a typed YES: left as it is — and always the right answer, for the block has compared before: a header that can still be read must have this uuid AND this
+ * main key's checksum. A new password leaves both, `cryptsetup reencrypt` leaves the uuid only, and the old header would then turn every file into noise. cryptsetup writes even when it only reads
+ * (LUKS2 with one copy broken: luksUUID, luksDump, isLuks, and luksHeaderRestore before its question, 2.8.8): so it is asked about a copy in /tmp, and about the disk only to write
  */
 function hippoSheetHead(array $e): array
 {
@@ -625,10 +652,19 @@ function hippoSheetHead(array $e): array
     $file = hippoHeadFile((string) $e['id']);
     $dir = dirname($file);
     $good = "GOOD=/tmp/$base";
-    return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), $good, 'gunzip -c "$HEADER/' . basename($file) . '" > $GOOD-header',
-                                     "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]"], 'HEADER GOOD')],
-            ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ -s $GOOD-header ]', 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
-            ['head', hippoSheetRun([...$part, $good, "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]", 'cryptsetup luksHeaderRestore $PART --header-backup-file $GOOD-header'], 'N PART GOOD')]];
+    $mine = "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]";
+    return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), $good, '(umask 077; gunzip -c "$HEADER/' . basename($file) . '" > $GOOD-header)', $mine], 'HEADER GOOD')],
+            ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", $mine, 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
+            ['head', hippoSheetRun([...$part, $good, $mine, <<<'SH'
+                ( umask 077; trap 'rm -f $GOOD-now' EXIT
+                  KEY() {
+                    cryptsetup luksDump $1 | sed -n '/^UUID:/p;/^MK /,/^UUID:/p;/^Digests:/,$p'
+                  }
+                  head -c $(stat -c %s $GOOD-header) $PART > $GOOD-now || exit
+                  OLD=$(KEY $GOOD-header); [[ $OLD = *igest:* ]] || exit
+                  cryptsetup isLuks $GOOD-now
+                  [ $? = 1 ] || [ "$(KEY $GOOD-now)" = "$OLD" ] )
+                SH, 'cryptsetup luksHeaderRestore $PART --header-backup-file $GOOD-header', 'rm -f $GOOD-header'], 'N PART GOOD')]];
 }
 
 /**

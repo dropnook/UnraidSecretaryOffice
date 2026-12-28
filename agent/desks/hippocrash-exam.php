@@ -447,24 +447,26 @@ function hippoReadMarks(string $dev): array
     return [$marks, $uuid];
 }
 
-/** An encrypted device's header as it stands on the disk: {head: hippoHead()|null, lean, open} — null when the disk didn't answer (then nothing is said about it) */
+/** An encrypted device's header as it stands on the disk: {head: hippoHead()|null, half: hippoHeadHalf() instead, lean, open} — null when the disk didn't answer (then nothing is said about it) */
 function hippoReadHead(string $dev, string $sys = '/sys/class/block'): ?array
 {
     $n = 1;
-    $head = null;
+    $head = $half = null;
     for ($i = 0; $i < 4; $i++) {
         [$exit, $bytes] = hippoAsk('start', $dev, ['n' => $n]);
         if ($exit !== 0 || strlen($bytes) !== $n * HIPPO_MIB) {
             return null;
         }
         $head = hippoHead($bytes);
-        if (!isset($head['need'])) {
+        $half = $head === null ? hippoHeadHalf($bytes) : null;
+        $need = $head['need'] ?? $half['need'] ?? null;
+        if ($need === null) {
             break;
         }
-        $n = intdiv($head['need'] + HIPPO_MIB - 1, HIPPO_MIB);
+        $n = intdiv($need + HIPPO_MIB - 1, HIPPO_MIB);
     }
-    $head = isset($head['need']) ? null : $head;
-    return ['head' => $head, 'lean' => $head === null ? null : hippoHeadLean($bytes, $head), 'open' => hippoOpenWith($dev, $sys)];
+    [$head, $half] = array_map(fn (?array $h): ?array => isset($h['need']) ? null : $h, [$head, $half]);
+    return ['head' => $head, 'half' => $half, 'lean' => $head === null ? null : hippoHeadLean($bytes, $head), 'open' => hippoOpenWith($dev, $sys)];
 }
 
 /**
@@ -481,10 +483,10 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
     }
     $head = $read['head'];
     $since = $e['torn']['boot'] ?? null;
-    $is = hippoHeadIs($kept, $head, $read['open'], !empty($e['whole']), $since !== null && $since !== hippoBoot() && $read['open'] !== null);
+    $is = hippoHeadIs($kept, $head, $read['open'], !empty($e['whole']), $since !== null && $since !== hippoBoot() && $read['open'] !== null, $read['half'] ?? null);
     if ($is !== 'store') {
-        $torn = $is === 'none' ? null : ['t' => (int) ($e['torn']['t'] ?? $now), 'boot' => $since ?? hippoBoot()] + ($is === 'other' ? ['other' => true] : []);
-        return ['head' => $kept, 'torn' => $torn] + $e;
+        $torn = $is === 'none' ? null : ['t' => (int) ($e['torn']['t'] ?? $now), 'boot' => $since ?? hippoBoot()] + (in_array($is, ['other', 'half'], true) ? [$is => true] : []);
+        return ['head' => $kept, 'torn' => $torn] + ($is === 'half' ? ['whole' => $now] : []) + $e;
     }
     $e = ['torn' => null, 'whole' => $now] + $e;
     if (!$keep) {
@@ -501,7 +503,7 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
     if ($kept === null || $kept['sum'] !== $sum) {
         hippoHeadKeep($id, $read['lean']);
     }
-    return ['head' => ['t' => $now, 'sum' => $sum] + array_diff_key($head, ['used' => 1])] + $e;
+    return ['head' => ['t' => $now, 'sum' => $sum] + array_diff_key($head, ['used' => 1, 'size' => 1])] + $e;
 }
 
 /**
@@ -690,7 +692,7 @@ function hippoStillRuns(array $e, array $d, array $starts): bool
 
 /**
  * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed|mark, after: the server doesn't work with it any more, part: of the mark only something is missing, no
- * other one stands there, head: what is wrong with an encrypted disk's header: gone — the good one is kept | lost — it isn't | other — a whole one, another's | null, open: it is open now, way: {table,
+ * other one stands there, head: what is wrong with an encrypted disk's header: gone — the good one is kept | lost — it isn't | other — a whole one, another's | half — one of its two copies, the disk still opens | null, open: it is open now, way: {table,
  * marks, head}: has the sheet blocks for it, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
@@ -706,7 +708,7 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys);
         $sheet = $e === null ? [] : hippoSheetOf($e, (string) $name, $d);
         $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
-                                'head' => empty($e['torn']) ? null : (!empty($e['torn']['other']) ? 'other' : (empty($e['head']) ? 'lost' : 'gone')), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
+                                'head' => empty($e['torn']) ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'e' => $e, 'd' => $d];
     }
     return $out;

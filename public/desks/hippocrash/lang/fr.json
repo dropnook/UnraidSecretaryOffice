@@ -501,7 +501,7 @@
   "sheet.m3": "Colle le bloc pendant que l'array tourne. Il n'écrit que là où il n'y a que des zéros. Après OK, arrête l'array et redémarre-le.",
   "sheet.heads": "Quand l'en-tête d'un disque chiffré est abîmé",
   "sheet.h1": "Après HEADER= doit figurer le dossier du serveur où se trouve le fichier de l'en-tête. Si tu l'as téléchargé, recopie-le là.",
-  "sheet.h2": "Colle les trois blocs pendant que l'array tourne. Le dernier pose une question. Si elle contient « different UUID » ou « already contains » : tape NO et demande sur le forum Unraid. Sinon YES, en majuscules.",
+  "sheet.h2": "Colle les trois blocs pendant que l'array tourne. Le dernier vérifie d'abord que l'en-tête va avec ce disque. S'il pose une question : tape YES, en majuscules.",
   "sheet.h3": "Si le disque était fermé, arrête ensuite l'array et redémarre-le. C'est la clé de l'époque qui vaut, pas une plus récente.",
   "errors.exam_runs": "Un examen est déjà en cours. Réessaie après.",
   "errors.exam_start": "Impossible de le lancer. Réessaie.",
@@ -610,5 +610,9 @@
   "why.selftest_until": "Cela vaut jusqu'à ce qu'un test approfondi réussisse.",
   "test.unseen": "Ce que le test est devenu, je ne le sais pas : le disque n'en a rien noté.",
   "smart.temp_own": "Ici, Unraid suit les limites que le disque indique lui-même.",
-  "file.not_else": "ce que l'accident a encore écrasé d'autre"
+  "file.not_else": "ce que l'accident a encore écrasé d'autre",
+  "case.head_half": "{name} : l'en-tête du disque chiffré est abîmé en partie",
+  "why.head_half": "Des deux copies de l'en-tête, l'une est abîmée, l'autre est intacte : le disque s'ouvre sans doute encore.",
+  "board.head_calm": "Télécharge le bon en-tête de la fiche des disques.",
+  "heads.half_text": "Sur le disque, l'une des deux copies de l'en-tête est abîmée, l'autre est intacte."
 }

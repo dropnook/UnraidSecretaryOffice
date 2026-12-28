@@ -501,7 +501,7 @@
   "sheet.m3": "Paste the block while the array is running. It only writes where nothing but zeros stand. After OK stop the array and start it again.",
   "sheet.heads": "When the header of an encrypted disk is broken",
   "sheet.h1": "After HEADER= must stand the folder on the server that holds the file with the header. If you downloaded it, copy it back there.",
-  "sheet.h2": "Paste the three blocks while the array is running. The last one asks a question. If it says «different UUID» or «already contains»: type NO and ask in the Unraid forum. Otherwise YES, in capital letters.",
+  "sheet.h2": "Paste the three blocks while the array is running. The last one first checks that the header fits this disk. If it asks a question: type YES, in capital letters.",
   "sheet.h3": "If the disk was locked, stop the array afterwards and start it again. The key of that time is valid, not a later one.",
   "errors.exam_runs": "An examination is already running. Try again afterwards.",
   "errors.exam_start": "That could not be started. Try again.",
@@ -610,5 +610,9 @@
   "why.selftest_until": "This holds until a thorough test passes.",
   "test.unseen": "What became of the test I do not know: the disk noted nothing about it.",
   "smart.temp_own": "Here Unraid goes by the limits the drive itself names.",
-  "file.not_else": "whatever else the accident overwrote"
+  "file.not_else": "whatever else the accident overwrote",
+  "case.head_half": "{name}: The header of the encrypted disk is damaged in part",
+  "why.head_half": "Of the two copies of the header one is broken, the other is whole: the disk will probably still open.",
+  "board.head_calm": "Download the good header from the disk record.",
+  "heads.half_text": "On the disk one of the two copies of the header is broken, the other is whole."
 }
