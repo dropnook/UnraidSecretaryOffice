@@ -967,12 +967,14 @@ Office.copy = function copy(text) {
  */
 const kbQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 const kbName = (s) => (/^[\w.-]+$/.test(s) ? s : kbQuote(s));          // a container's name needs no quotes
+const kbWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? String(s) : kbQuote(s));      // … nor an ordinary value: only one with something the shell would read
 const kbTarget = (to, maps) => {
   const [share, ...rest] = String(to).split('/');
   return [(maps && maps[share]) || `/restore/${share}`, ...rest].join('/');
 };
 Office.kopiaBack = {
   quote: kbQuote,
+  word: kbWord,
   target: kbTarget,
   source: (o, path) => `${o.client || t('kback.ph_client')}:${o.root === null || o.root === undefined ? t('kback.ph_root') : o.root}/${path}`,
   list: (container) => `docker exec ${kbName(container || 'kopia')} kopia snapshot list --all --max-results 1`,
@@ -1174,7 +1176,8 @@ Office.paperCommands = (root) => {
     const cols = Math.max(1, ...lines.textContent.split('\n').map(paperWidth));
     // (0.65: a letter's width in parts of its size, a little over the widest of --mono - Unraid's bitstream, 0.642)
     lines.style.cssText = `display:block;white-space:pre;font-size:min(1em, calc(100cqi / ${(cols * 0.65).toFixed(2)}))`;
-    n.setAttribute('style', `${before.style || ''};display:block;container-type:inline-size;break-inside:avoid`);       // (written over n.style, Chrome leaves style="" behind)
+    // (its width no longer comes from its text: beside a label in a flex row it takes the whole line. Written over n.style, Chrome leaves style="" behind)
+    n.setAttribute('style', `${before.style || ''};display:block;flex:1 1 100%;align-self:stretch;container-type:inline-size;break-inside:avoid`);
     n.dataset.paper = '1';
     n.replaceChildren(lines);
     return before;

@@ -93,7 +93,7 @@ if (cases.sheets) {
   const a = OFFICE_DESK_TESTS.advisor;
   a.setState({ externals: {} });
   out.lost = lines(mark('lost', a.lostGuide()));
-  out.howto = lines(a.howto('kopia', { there: false, optional: true }));
+  out.howto = lines(mark('howto', a.howto('kopia', { there: false, optional: true })));
   out.sheets = cases.sheets.map((f) => {
     const doc = { head: mk('head'), body: mk('body'), documentElement: mk('html'), createElement: (tag) => mk(tag), open() {}, write() {}, close() {} };
     a.sheetInto({ document: doc, print() {} }, { access_key: 'AK', secret_key: 'SK', password: 'PW' }, f);
