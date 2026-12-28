@@ -609,5 +609,6 @@
   "why.selftest_read": "Le disque a trouvé un endroit qu'il ne peut pas lire.",
   "why.selftest_until": "Cela vaut jusqu'à ce qu'un test approfondi réussisse.",
   "test.unseen": "Ce que le test est devenu, je ne le sais pas : le disque n'en a rien noté.",
-  "smart.temp_own": "Ici, Unraid suit les limites que le disque indique lui-même."
+  "smart.temp_own": "Ici, Unraid suit les limites que le disque indique lui-même.",
+  "file.not_else": "ce que l'accident a encore écrasé d'autre"
 }

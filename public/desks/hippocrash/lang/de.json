@@ -609,5 +609,6 @@
   "why.selftest_read": "Die Disk fand eine Stelle, die sie nicht lesen kann.",
   "why.selftest_until": "Das gilt, bis ein gründlicher Test besteht.",
   "test.unseen": "Was aus dem Test wurde, weiss ich nicht: Die Disk hat nichts davon vermerkt.",
-  "smart.temp_own": "Unraid richtet sich hier nach den Grenzen, die das Laufwerk selbst nennt."
+  "smart.temp_own": "Unraid richtet sich hier nach den Grenzen, die das Laufwerk selbst nennt.",
+  "file.not_else": "was der Unfall sonst noch überschrieben hat"
 }

@@ -609,5 +609,6 @@
   "why.selftest_read": "Il disco ha trovato un punto che non riesce a leggere.",
   "why.selftest_until": "Vale finché un test approfondito non viene superato.",
   "test.unseen": "Che fine abbia fatto il test non lo so: il disco non ne ha annotato nulla.",
-  "smart.temp_own": "Qui Unraid segue i limiti indicati dall'unità stessa."
+  "smart.temp_own": "Qui Unraid segue i limiti indicati dall'unità stessa.",
+  "file.not_else": "ciò che l'incidente ha sovrascritto oltre a questo"
 }

@@ -204,7 +204,7 @@ function caseBox(p, c, top, flat) {
     }
     box.append(el('h4', '', T('board.step')), steps);
   }
-  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name })));
+  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name, id: (c.p || {}).id })));
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
@@ -751,7 +751,7 @@ function smartBody(d) {
   }
   const foot = el('div', 'hc-foot');
   foot.append(el('span', '', d.read ? T('smart.read', { when: when(d.read) }) : T('smart.never_read')));
-  if (!silent(d)) foot.appendChild(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => send('read', { disk: d.name })));
+  if (!silent(d)) foot.appendChild(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => send('read', { disk: d.name, id: d.id })));
   box.appendChild(foot);
   return box;
 }
@@ -801,7 +801,7 @@ function testBox(d) {
     box.append(lifeBar(Number(x.run.percent) || 0));
     if (x.run.end) p('test.until', { when: Office.scheduleWhen(x.run.end) });
     if (x.run.kind === 'long' && x.sleepy) p('test.sleepy');
-    box.appendChild(el('div', 'hc-act')).appendChild(act(T('test.stop'), () => send('test_stop', { disk: d.name })));
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('test.stop'), () => send('test_stop', { disk: d.name, id: d.id })));
     return box;
   }
   if (x.refused) p('test.refused', {}, 'hc-warnline');
@@ -822,7 +822,7 @@ function testBox(d) {
   if (d.asleep) p('test.wakes', { name: d.name });
   if (x.sleepy) p('test.sleepy');
   const row = el('div', 'hc-act');
-  ['short', 'long'].forEach((kind) => row.append(act(num(x[kind]) ? T(`test.start_${kind}`, { time: lasts(x[kind]) }) : T(`test.go_${kind}`), () => send('test', { disk: d.name, kind }))));
+  ['short', 'long'].forEach((kind) => row.append(act(num(x[kind]) ? T(`test.start_${kind}`, { time: lasts(x[kind]) }) : T(`test.go_${kind}`), () => send('test', { disk: d.name, id: d.id, kind }))));
   box.appendChild(row);
   return box;
 }
@@ -972,11 +972,11 @@ function fileBody(d) {
   if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', `${T(d.lost ? 'file.lost_text' : 'file.gone_text', { when: when(d.since || d.at) })} ${way('table')}`));
   if (d.state === 'changed') {
     box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
-    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name, id: d.id })));
   }
   if (d.state === 'mark') {
     box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : T('file.mark_text', { when: when(d.since || d.at) })));
-    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
+    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name, id: d.id })));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
@@ -1004,7 +1004,7 @@ function fileBody(d) {
 
 /** A header as a file, for a place that isn't this server; before: the one before it */
 async function headDownload(d, before = false) {
-  const j = await Office.api.post(`${ID}.head`, { disk: d.name, before });
+  const j = await Office.api.post(`${ID}.head`, { disk: d.name, id: d.id, before });
   if (!j.ok || !j.file) { Office.toast(Office.errorText(j.error, ID), true); return; }
   save(new Blob([Uint8Array.from(atob(j.file.data), (c) => c.charCodeAt(0))], { type: 'application/gzip' }), j.file.name);
 }
@@ -1029,7 +1029,7 @@ function fileUse() {
     return b;
   };
   const has = (what) => !held().length || filed().some((d) => d.way && d.way[what]);          // only what stands on the sheet
-  two.append(part(T('file.helps'), [...(has('table') ? ['file.helps_table'] : []), ...(has('marks') ? ['file.helps_mark'] : []), 'file.helps_place'], 'hc-helps', '✓'), part(T('file.not'), ['file.not_format', 'file.not_dead'], 'hc-nots', '✕'));
+  two.append(part(T('file.helps'), [...(has('table') ? ['file.helps_table'] : []), ...(has('marks') ? ['file.helps_mark'] : []), 'file.helps_place'], 'hc-helps', '✓'), part(T('file.not'), ['file.not_format', 'file.not_else', 'file.not_dead'], 'hc-nots', '✕'));
   return two;
 }
 

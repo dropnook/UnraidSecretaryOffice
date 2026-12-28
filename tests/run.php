@@ -59394,11 +59394,14 @@ function testPlgGuard(): void
         "php $dir/agent/agent.php job moverelli",                               // cron (job.sh's exec)
         "/usr/bin/php $dir/agent/agent.php job snapshot-bulk",                  // Ms. Snapshotini deleting several of hers (hostLaunch)
         "/usr/bin/php $dir/agent/agent.php job backup-format 3c1d9a70",         // Mr. Backupsy formatting a new target's disk (hostLaunch, backup-format.php)
+        "/usr/bin/php $dir/agent/agent.php job hippocrash-exam wake plan",      // Dr. Hippocrash's examination (hippoStart): it writes his disk file, also onto the flash
+        "/usr/bin/php $dir/agent/agent.php job hippocrash-test look",           // … and what he asks a disk about its self-test
     ];
     $free = [
         "php $dir/agent/agent.php run",
         "php $dir/agent/agent.php nightshift",
         "php $dir/agent/agent.php job snapshot-plans",
+        "php $dir/agent/agent.php job hippocrash-exam-due",                     // his cron line: it only says that it is time
         "/usr/bin/php $dir/agent/agent.php job restore-partner-look",
         "/usr/bin/php $dir/agent/agent.php job partner-ping",
         "nice -n 10 /usr/bin/php $dir/agent/agent.php job logs-tour",
@@ -59411,7 +59414,7 @@ function testPlgGuard(): void
     same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
     same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
-    same('plg guard: the busy message names Ms. Snapshotini\'s job and the formatting of a backup disk too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, Ms. Snapshotini deleting several snapshots, or Mr. Backupsy formatting a backup disk.\""));
+    same('plg guard: the busy message names Ms. Snapshotini\'s job and the formatting of a backup disk too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, Ms. Snapshotini deleting several snapshots, Mr. Backupsy formatting a backup disk, or Dr. Hippocrash examining the disks.\""));
     same('plg guard: the scenarios\' base waits with the same pattern', 1,
         substr_count((string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh'), 'JOBS="' . str_replace('$dir', '$P', $line) . '"'));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
@@ -89949,7 +89952,7 @@ SH);
         [true, true, true, true, true, true, 2],
         [isset($desk['actions']['target_disks']), isset($desk['actions']['target_format']), isset($desk['actions']['target_format_job']) && isset($desk['actions']['target_remove']), isset($desk['jobs']['backup-format']),
          str_contains($sh, '"$RUN/format.open"'), (bool) array_filter(array_keys(RUNDIR_FILES), fn ($k) => str_contains((string) $k, 'format\.open')),
-         substr_count($plg, 'moverelli|snapshot-bulk|backup-format)( |')]);
+         substr_count($plg, 'moverelli|snapshot-bulk|backup-format|hippocrash-exam|hippocrash-test)( |')]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup-format.php') . file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php');
     same('format: no writing tool is called but through the job\'s one door (backupFormatTool: the device checked against the handle first), and none in the library',
         [0, 0], [preg_match_all('/run\(\[[^\]]*(wipefs\', \'-a|sgdisk|mkfs)/', $src), preg_match_all('/(sgdisk|mkfs\.|\'-a\')/', (string) file_get_contents(OFFICE_DIR . '/agent/lib/targetdisk.php'))]);

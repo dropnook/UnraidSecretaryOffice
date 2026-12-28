@@ -8,7 +8,7 @@ declare(strict_types=1);
  */
 
 /** What runs, and when something is next: put aside by a test that starts something */
-const HIPPO_T_SLOTS = ['hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble'];
+const HIPPO_T_SLOTS = ['hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'hippoLast'];
 
 /** His look at a made-up server: disks.ini, var.ini, a ZFS status, a btrfs, SMART readings — stand-ins, what was asked is noted */
 final class HippoLab

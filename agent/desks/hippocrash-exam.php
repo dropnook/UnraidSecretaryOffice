@@ -346,8 +346,13 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         }
     }
     if ($one === null) {
-        if ($last['how'] !== 'stopped' && $hired()) {
-            ($folders ?? 'hippoExamFolders')($patients, $wake, fn (string $name) => $say(count($names), count($names), $name));
+        if ($last['how'] !== 'stopped') {
+            // what was left in peace is so under /mnt too, a pool as soon as one of its disks is
+            $all = hippoFileDisks(readCfg((string) $paths['disks_ini'], true));
+            $leave = array_values(array_unique(array_map(fn (string $n): string => (string) ($all[$n]['pool'] ?? $n), [...$last['slept'], ...$last['skipped']])));
+            $holds = fn (): ?string => !$hired() ? 'let_go' : hippoHolds(readCfg((string) $paths['var_ini']), readCfg((string) $paths['disks_ini'], true), $paths['jobs'] ?? null, $paths['mover'] ?? null);
+            $why = ($folders ?? 'hippoExamFolders')($patients, $wake, fn (string $name) => $say(count($names), count($names), $name), $leave, $holds);
+            $last = ($why !== null ? ['how' => 'stopped', 'why' => $why] : []) + $last;
         }
         if ($hired()) {
             $here = array_values(array_map('diskstateId', readCfg((string) $paths['disks_ini'], true)));
@@ -362,6 +367,18 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     }
     @unlink(hippoExamSaid());
     return 0;
+}
+
+/** How an examination ended that couldn't say so itself. The data folder takes nothing any more: said all the same, from the agent's memory, and why */
+function hippoExamLast(array $last): void
+{
+    try {
+        hippoFileChange(fn (array $f): array => ['last' => $last] + $f);
+        $GLOBALS['hippoLast'] = null;
+    } catch (RuntimeException $e) {
+        logLine('Dr. Hippocrash: his disk file could not be written - ' . $e->getMessage());
+        $GLOBALS['hippoLast'] = ['why' => 'write'] + $last;
+    }
 }
 
 /** The disks whose entry is over ($here: the serials Unraid lists now): not seen for HIPPO_FILE_END and not one of this server's any more. Never one of which nobody knows when it was seen */
@@ -508,7 +525,7 @@ function hippoHeadOver(array $e, array $r, int $now): array
 }
 
 /** The top folders of every place that is well and awake — or that the user had woken —, each in a process of its own: one that never answers costs only itself */
-function hippoExamFolders(array $patients, bool $wake, callable $say): void
+function hippoExamFolders(array $patients, bool $wake, callable $say, array $leave = [], ?callable $holds = null, ?callable $run = null): ?string
 {
     $paths = hippoPaths();
     $var = readCfg((string) $paths['var_ini']);
@@ -517,9 +534,17 @@ function hippoExamFolders(array $patients, bool $wake, callable $say): void
     $asleep = array_map('diskAsleep', $disks);
     $patients = array_map(fn (array $p): array => ['asleep' => !$wake && baseAsleep((string) $p['name'], $asleep)] + $p, $patients);
     foreach (hippoMapPlaces($patients, ['ready' => diskstateReady($var), 'disks' => $disks, 'parity' => waParity($disks, waBuilding($var, $disks))]) as $name) {
+        if (in_array($name, $leave, true)) {
+            continue;
+        }
+        if (($why = $holds === null ? null : $holds()) !== null) {
+            return $why;                    // up to HIPPO_MAP_WAIT a place: a backup or a parity check may have begun meanwhile
+        }
         $say($name);
-        run([PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', HIPPO_MAP_JOB, ...($wake ? ['--wake'] : []), $name], HIPPO_MAP_WAIT);
+        $job = [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', HIPPO_MAP_JOB, ...($wake ? ['--wake'] : []), $name];
+        $run !== null ? $run($job) : run($job, HIPPO_MAP_WAIT);
     }
+    return null;
 }
 
 // ===================================================================== started by the user, or on the user's schedule
@@ -584,12 +609,14 @@ function hippoDueTick(?bool $hired = null, ?callable $start = null, ?int $now = 
     $next = $paths['backup_next'] ?? officeJobSchedule('backup')['next'];
     $why = hippoHolds(readCfg((string) $paths['var_ini']), readCfg((string) $paths['disks_ini'], true), $paths['jobs'] ?? null, $paths['mover'] ?? null)
         ?? ($next !== null && $next - $now < HIPPO_DUE_AHEAD ? 'run' : null);
+    // too old, or from the future (the agent was away, the clock was set): never made up for at an hour nobody chose
+    if ($now - $at > HIPPO_DUE_WAIT || $at > $now + 60) {
+        @unlink($mark);
+        logLine('Dr. Hippocrash: the examination on schedule was left out - its turn never came (' . ($why ?? 'late') . ')');
+        hippoExamLast(['at' => $now, 'how' => 'skipped', 'why' => $why ?? 'late', 'slept' => [], 'skipped' => []]);
+        return;
+    }
     if ($why !== null) {
-        if ($now - $at > HIPPO_DUE_WAIT || $at > $now + 60) {
-            @unlink($mark);
-            logLine("Dr. Hippocrash: the examination on schedule was left out - its turn never came ($why)");
-            hippoFileChange(fn (array $f): array => ['last' => ['at' => $now, 'how' => 'skipped', 'why' => $why, 'slept' => [], 'skipped' => []]] + $f);
-        }
         return;
     }
     if ($GLOBALS['hippoExam'] !== null || hippoExamRuns() !== null) {

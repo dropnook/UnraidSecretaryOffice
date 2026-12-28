@@ -34,6 +34,7 @@ $GLOBALS['hippoTest'] = null;
 $GLOBALS['hippoNext'] = null;              // his next look (monotonic) · hippoDone: the last one's end
 $GLOBALS['hippoDone'] = null;
 $GLOBALS['hippoDueNext'] = $GLOBALS['hippoTestNext'] = 0;     // the next try of an examination on schedule, the next look at a self-test
+$GLOBALS['hippoLast'] = null;              // how the last examination ended, while the disk file can't be written: hippoExamLast()
 $GLOBALS['hippoTrouble'] = null;           // the last look: hung — it never came back · failed — it ended without a result · null: it went through
 
 desk('hippocrash', [
@@ -45,13 +46,13 @@ desk('hippocrash', [
     'actions' => [
         'refresh'   => fn (array $r) => ['ok' => true, 'state' => hippoPage()],
         'examine'   => hippoAction(fn (array $r) => hippoExamine(optBool($r, 'wake'))),
-        'read'      => hippoAction(fn (array $r) => hippoExamine(true, textField($r, 'disk'))),
+        'read'      => hippoAction(fn (array $r) => hippoExamine(true, hippoMeant($r))),
         'schedule'  => hippoAction(fn (array $r) => hippoSetSchedule(cronField($r), boolField($r, 'wake'))),
-        'test'      => hippoAction(fn (array $r) => hippoTestAsk('start', textField($r, 'disk'), textField($r, 'kind'))),
-        'test_stop' => hippoAction(fn (array $r) => hippoTestAsk('stop', textField($r, 'disk'))),
+        'test'      => hippoAction(fn (array $r) => hippoTestAsk('start', hippoMeant($r), textField($r, 'kind'))),
+        'test_stop' => hippoAction(fn (array $r) => hippoTestAsk('stop', hippoMeant($r))),
         'heads'     => hippoAction(fn (array $r) => hippoSetHeads(boolField($r, 'on'))),
-        'mine'      => hippoAction(fn (array $r) => hippoMine(textField($r, 'disk'))),
-        'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(textField($r, 'disk'), optBool($r, 'before'))],
+        'mine'      => hippoAction(fn (array $r) => hippoMine(hippoMeant($r))),
+        'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(hippoMeant($r), optBool($r, 'before'))],
     ],
     // let go: his memory, his map, his disk file with its headers and his notes on self-tests go (LETGO_DATA), its copy on the flash and what is in RAM — not while anything of his still writes
     'letgo'   => ['busy' => fn (): ?string => hippoBusy(),
@@ -65,6 +66,17 @@ function hippoAction(callable $do): callable
         $do($r);
         return ['ok' => true, 'state' => hippoPage()];
     };
+}
+
+/** The disk a button was pressed for: its place (disk), as long as the one the page showed there (id: its serial) still is there */
+function hippoMeant(array $r): string
+{
+    $place = textField($r, 'disk');
+    $d = hippoFileDisks(readCfg((string) hippoPaths()['disks_ini'], true))[$place] ?? null;
+    if ($d === null || diskstateId($d) !== textField($r, 'id')) {
+        throw new Problem('not_there');
+    }
+    return $place;
 }
 
 /** Why he can't be let go right now (null: he can) */
@@ -125,6 +137,7 @@ function hippoPageNow(array $state): array
         $d = $now[$x['name']]['d'] ?? null;
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
+    $file['last'] = $GLOBALS['hippoLast'] ?? $file['last'];
     return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
@@ -187,8 +200,10 @@ function hippoReap(?bool $hired = null): void
             if ($trouble !== null || $status['exitcode'] !== 0) {
                 $trouble !== null || logLine("Dr. Hippocrash: $what ended without a result (exit code {$status['exitcode']})");
                 if ($slot === 'hippoExam' && $works) {
-                    hippoFileChange(fn (array $f): array => ['last' => ['at' => time(), 'how' => 'failed', 'slept' => [], 'skipped' => []]] + $f);
+                    hippoExamLast(['at' => time(), 'how' => 'failed', 'slept' => [], 'skipped' => []]);
                 }
+            } elseif ($slot === 'hippoExam') {
+                $GLOBALS['hippoLast'] = null;
             }
             if ($works) {
                 hippoLookStart(true);                       // what lies where, a table that is gone, a test that failed: part of his judgement

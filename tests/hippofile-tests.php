@@ -77,7 +77,7 @@ final class HippoBench
             @mkdir("$tmp/$d", 0700, true);
         }
         $names = ['hippoPaths', 'hippoFile', 'hippoFlashFile', 'hippoHeadsDir', 'hippoTestsFile', 'hippoMapFile', 'hippoRamFile', 'hippoAsk', 'hippoBoot', 'hippoByIdDir', 'hippoSettings', 'hippoTruth', 'hippoAppShares', 'hippoCron',
-                  'hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'agentStaffFile'];
+                  'hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'hippoLast', 'agentStaffFile'];
         foreach ($names as $k) {
             $this->kept[$k] = $GLOBALS[$k] ?? null;
         }
@@ -85,7 +85,7 @@ final class HippoBench
         [$GLOBALS['hippoFile'], $GLOBALS['hippoFlashFile'], $GLOBALS['hippoHeadsDir'], $GLOBALS['hippoTestsFile'], $GLOBALS['hippoMapFile'], $GLOBALS['hippoRamFile']] =
             ["$tmp/file.json", "$tmp/flash/file.json", "$tmp/heads", "$tmp/tests.json", "$tmp/map.json", "$tmp/ram.json"];
         [$GLOBALS['hippoBoot'], $GLOBALS['hippoByIdDir'], $GLOBALS['hippoSettings'], $GLOBALS['hippoTruth'], $GLOBALS['hippoAppShares'], $GLOBALS['hippoCron']] = ['boot-1', "$tmp/byid", [], null, [], "$tmp/office.cron"];
-        foreach (['hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoTrouble'] as $k) {
+        foreach (['hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoTrouble', 'hippoLast'] as $k) {
             $GLOBALS[$k] = null;
         }
         $GLOBALS['hippoDueNext'] = $GLOBALS['hippoTestNext'] = 0;
@@ -188,10 +188,10 @@ final class HippoBench
     }
 
     /** The examination, run through here: its exit code; what was asked stands in $asked */
-    public function exam(array $args = [], array $patients = [], ?callable $hired = null): int
+    public function exam(array $args = [], array $patients = [], ?callable $hired = null, ?callable $folders = null): int
     {
         $this->asked = [];
-        return hippoExamJob($args, $this->paths(), fn (): array => ['patients' => $patients], $hired ?? fn (): bool => true, function (): void { $this->asked[] = 'folders'; });
+        return hippoExamJob($args, $this->paths(), fn (): array => ['patients' => $patients], $hired ?? fn (): bool => true, $folders ?? function (): void { $this->asked[] = 'folders'; });
     }
 
     public function entry(string $id): ?array
@@ -713,6 +713,23 @@ function testHippoExam(): void
         same('hippo exam: a disk that breaks off: its entry as it was, and said', [$was, ['tank'], 'partly'], [$b->entry('MODEL_SERIAL-tank'), hippoFile()['last']['skipped'], hippoFile()['last']['how']]);
         unset($b->say['sdh']);
 
+        // what was left in peace is so under /mnt too, and before every place there it is asked again whether something is in the way
+        $places = ['disk1' => ['name' => 'disk1', 'kind' => 'data', 'verdict' => 'ok', 'cases' => []], 'tank' => ['name' => 'tank', 'kind' => 'pool', 'verdict' => 'ok', 'cases' => []]];
+        $ran = [];
+        $run = function (array $words) use (&$ran): void { $ran[] = end($words); };
+        $b->say['sdi']['start'] = [1, 'half'];
+        $b->exam([], [], null, function (array $patients, bool $wake, callable $say, array $leave, callable $holds) use (&$ran, $places, $run, $b): ?string {
+            $ran[] = $leave;
+            $why = hippoExamFolders($places, $wake, $say, $leave, $holds, $run);
+            $ran[] = $why;
+            $b->ini(hippoBenchServer($b), ['shareMoverActive' => 'yes']);
+            return hippoExamFolders($places, $wake, $say, [], $holds, $run);
+        });
+        same('hippo exam: the second disk of a pool didn\'t answer: nobody looks into its folders either; Unraid\'s mover begins: no further place, and it is said why', [[['tank'], 'disk1', null], ['stopped', 'mover', ['tank2']]],
+            [$ran, [hippoFile()['last']['how'], hippoFile()['last']['why'], hippoFile()['last']['skipped']]]);
+        unset($b->say['sdi']);
+        $b->ini($ini);
+
         // in the middle of it something begins: it ends before the next disk
         $b->open['start sdb'] = fn () => $b->ini($ini, ['mdResyncPos' => '10', 'mdResyncAction' => 'check P', 'mdResync' => '100', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']);
         $b->exam();
@@ -799,6 +816,21 @@ function testHippoExamWaits(): void
         same('hippo waits: a backup begins in ten minutes: not now, and the mark stays', [0, true], [$tick(time()), is_file(hippoDueFile())]);
         same('hippo waits: … its turn never comes: left out after some hours, and the page is told', [0, false, ['skipped', 'run']], [$tick(time() + HIPPO_DUE_WAIT + 60), is_file(hippoDueFile()), [hippoFile()['last']['how'], hippoFile()['last']['why']]]);
         $GLOBALS['hippoPaths'] = $b->paths();
+        $late = function (int $at) use ($tick): array { file_put_contents(hippoDueFile(), (string) $at); return [$tick(time()), is_file(hippoDueFile()), hippoFile()['last']['why'] ?? null]; };
+        same('hippo waits: nothing in the way, but the mark is a day old, or from tomorrow (the agent was away, the clock was set): not made up for at an hour nobody chose', [[0, false, 'late'], [0, false, 'late']], [$late(time() - 86400), $late(time() + 86400)]);
+        // the data folder takes nothing: said from memory, until an examination ends well
+        $kept = $GLOBALS['hippoFile'];
+        file_put_contents("{$b->tmp}/full", '');
+        $GLOBALS['hippoFile'] = "{$b->tmp}/full/file.json";
+        hippoExamLast(['at' => 5, 'how' => 'failed', 'slept' => [], 'skipped' => []]);
+        same('hippo waits: the disk file can\'t be written: nothing thrown in the agent\'s tick, and the page says why', ['failed', 'write', 5], (fn (array $l): array => [$l['how'], $l['why'], $l['at']])(hippoPageNow(['patients' => []])['file']['last']));
+        $GLOBALS['hippoFile'] = $kept;
+        hippoExamLast(['at' => 6, 'how' => 'failed', 'slept' => [], 'skipped' => []]);
+        same('hippo waits: … it can again: the file\'s own word', [null, 6], [$GLOBALS['hippoLast'], hippoPageNow(['patients' => []])['file']['last']['at']]);
+        // a button was pressed for the disk the page showed: another one is at its place now
+        $meant = function (array $r): string { try { return hippoMeant($r); } catch (Problem $p) { return $p->getMessage(); } };
+        same('hippo waits: his buttons are for the disk that was shown, not for whatever is at its place now', ['disk1', 'not_there', 'not_there'],
+            [$meant(['disk' => 'disk1', 'id' => 'MODEL_SERIAL-disk1']), $meant(['disk' => 'disk1', 'id' => 'MODEL_SERIAL-other']), $meant(['disk' => 'disk9', 'id' => 'MODEL_SERIAL-disk1'])]);
         hippoDue();
         $GLOBALS['hippoDueNext'] = 0;
         hippoDueTick(false, function () use (&$began): void { $began[] = 'no'; });
@@ -839,14 +871,18 @@ function testHippoReadsOnly(): void
     preg_match_all('/(?<![\w$>])(run|runAll|exec|shell_exec|system|passthru|popen|proc_open|hostLaunch|hostRun)\(([^;]{0,60})/', $all, $m, PREG_SET_ORDER);
     $calls = array_values(array_unique(array_map(fn (array $x): string => $x[1] . '(' . substr($x[2], 0, 11), $m)));
     sort($calls);
-    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBA', 'run($words, HIP', 'run([PHP_BINARY'], $calls);
+    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBA', 'run($job, HIPPO', 'run($words, HIP'], $calls);
     // the sheet's commands are text for the user; nothing else names a device, and none is opened
     $file = (string) preg_replace('/function hippoSheet\(.*?(?=function hippoSafe\()/s', '', $all);
     preg_match_all('#/dev/(?!null|disk/by-id\')[^\s\'",)]*#', $file, $m);
     same('hippo reads only: outside of his list and the sheet no device is named', ['/dev/{dev}'], array_values(array_unique($m[0])));
-    $writes = fn (string $all, string $file): bool => preg_match('/\b(?:file_put_contents|fwrite|fputs|ftruncate|copy|rename|symlink|link|chmod|chown)\(/', $all) || preg_match('/fopen\([^,]+, \'(?!ce\'|r)/', $all) || preg_match('/\bof=(?!\$PART|\$DISK|\$name|"|\\\\\$)/', $file);
+    $writes = fn (string $all, string $file): bool => preg_match('/\b(?:file_put_contents|fwrite|fputs|fputcsv|ftruncate|copy|rename|symlink|link|chmod|chown|stream_copy_to_stream|pcntl_exec|call_user_func(?:_array)?|eval)\(|\bSpl\w*File/i', $all) || preg_match('/fopen\((?!\$file, \'ce\'\)|hippoExamLock\(\), \'ce\'\))/', $all) || preg_match('/\bof=(?!\$PART|\$DISK|\$name|"|\\\\\$)/', $file);
     check('hippo reads only: nothing is written but through the office\'s own writer, into its own files', !$writes($all, $file));
-    same('hippo reads only: … a line that did would stand out', [true, true, true], [$writes('file_put_contents("x", "")', ''), $writes("fopen(\$f, 'c+')", ''), $writes('', "'of=/x'")]);
+    same('hippo reads only: … a line that did would stand out', array_fill(0, 9, true), [$writes('file_put_contents("x", "")', ''), $writes("fopen(\$f, 'c+')", ''), $writes('', "'of=/x'"), $writes("fopen(\$file, 'r+')", ''), $writes('fopen($file, "ce")', ''),
+        $writes('new SplFileObject($f, $how)', ''), $writes('stream_copy_to_stream($a, $b)', ''), $writes('call_user_func($f)', ''), $writes('pcntl_exec($f)', '')]);
+    // no command in backticks, and no name of a function that starts one as a text a variable could call
+    $hidden = fn (string $code): int => (int) preg_match_all('/`|([\'"])(?:exec|shell_exec|system|passthru|popen|proc_open|pcntl_exec|fopen|fwrite|file_put_contents)\1/i', $code);
+    same('hippo reads only: … nor a command in backticks, nor one called by its name', [0, 2, 1], [$hidden($all), $hidden('`ls`;'), $hidden("\$f = 'exec';")]);
     preg_match_all('/fopen\((\$?\w+(?:\(\))?)/', $all, $m);
     same('hippo reads only: … opened: his locks alone', ['$file', 'hippoExamLock()'], (function (array $l): array { sort($l); return $l; })(array_values(array_unique($m[1]))));
     // asked with a name that is none: not asked

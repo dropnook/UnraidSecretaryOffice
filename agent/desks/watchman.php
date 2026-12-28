@@ -11452,6 +11452,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
         if (watchmanSvcOf($e) !== null) {
             $lines[] = '  ' . watchmanSvcHow($e['p'], $lang);        // where Unraid switches it off
         }
+        if (($first = watchmanDisksFiled($e, $lang)) !== '') {
+            $lines[] = $first;
+        }
         if (($stop = watchmanDisksStop($e, $lang)) !== '') {
             $lines[] = $stop;                   // what not to do now, by its situation (lib/diskstate.php)
         }

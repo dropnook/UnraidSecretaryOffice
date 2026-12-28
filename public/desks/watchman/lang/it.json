@@ -2083,6 +2083,7 @@
   "reserve.none": "Non c'è più riserva: se se ne guasta un altro, i dati possono andare persi.",
   "reserve.unknown": "Quanta riserva resti, al momento non lo so.",
   "to_doctor": "Vedi la scheda da Dr. Hippocrash",
+  "doctor_first": "{name} è nella scheda dei dischi di Dr. Hippocrash: guarda prima lì, poi fai il resto.",
   "adopt.hw_unmount": "«Va bene, per questa volta»: lo ripeto solo se peggiora o succede una seconda volta.",
   "adopt.hw_member": "«Va bene, per questa volta»: lo ripeto solo se peggiora o succede una seconda volta.",
   "check.hw_unmount": {"one": "{name} non si può montare", "other": "{n} dischi non si possono montare, l'ultimo: {name}"},

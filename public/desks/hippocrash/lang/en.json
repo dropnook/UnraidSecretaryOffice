@@ -609,5 +609,6 @@
   "why.selftest_read": "The disk found a place it cannot read.",
   "why.selftest_until": "This holds until a thorough test passes.",
   "test.unseen": "What became of the test I do not know: the disk noted nothing about it.",
-  "smart.temp_own": "Here Unraid goes by the limits the drive itself names."
+  "smart.temp_own": "Here Unraid goes by the limits the drive itself names.",
+  "file.not_else": "whatever else the accident overwrote"
 }
