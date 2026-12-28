@@ -681,9 +681,18 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
     return $out;
 }
 
-/** The disk file as his page shows it (desk.js: file()) */
-function hippoFilePage(array $file, array $now, array $ill, array $home): array
+/** The disk file as his page shows it (desk.js: file()). $all: disks.ini — for `rest`: every other disk that has a place here, missing or without a serial: the sheet names it all the same */
+function hippoFilePage(array $file, array $now, array $ill, array $home, array $all = []): array
 {
+    $rest = [];
+    foreach ($all as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        if (in_array($d['type'] ?? '', ['Parity', 'Data', 'Cache'], true) && !isset($now[$name]) && diskstateAssigned($d)) {
+            $id = diskstateId($d) ?: (string) ($d['idSb'] ?? '');
+            $rest[] = ['name' => $name, 'place' => ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type']], 'id' => $id, 'size' => num((string) (($d['size'] ?? '') ?: ($d['sizeSb'] ?? '0'))) * 1024 ?: null,
+                       'fs' => (string) (($d['fsType'] ?? '') ?: ($file['disks'][$id]['fs'] ?? '')), 'at' => $id === '' ? null : $file['disks'][$id]['seen'] ?? null];
+        }
+    }
     $disks = $of = [];
     foreach ($now as $x) {                      // Unraid names a pool's file system at its first disk only
         $of[$x['d']['pool'] ?? ''] ??= ($x['d']['fsType'] ?? '') ?: null;
@@ -704,7 +713,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home): array
     }
     $heads = array_filter(array_column($disks, 'head'));
     return ['at' => $file['at'], 'run' => hippoExamRuns(), 'schedule' => officeJobSchedule('hippocrash', $GLOBALS['hippoCron'] ?? OFFICE_CRON), 'wake' => $file['wake'], 'last' => $file['last'],
-            'heads' => ['on' => $file['heads'], 'n' => count(array_filter(array_column($disks, 'luks'))), 'at' => $heads ? min($heads) : null], 'home' => $home + ['flash' => is_file(hippoFlashFile())], 'disks' => $disks];
+            'heads' => ['on' => $file['heads'], 'n' => count(array_filter(array_column($disks, 'luks'))), 'at' => $heads ? min($heads) : null], 'home' => $home + ['flash' => is_file(hippoFlashFile())], 'disks' => $disks, 'rest' => $rest];
 }
 
 /**

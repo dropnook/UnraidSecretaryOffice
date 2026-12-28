@@ -138,5 +138,6 @@
   "VPN Manager": "VPN-Manager",
   "WebUI": "WebUI",
   "Yes": "Ja",
-  "Zero Log": "Protokoll überschreiben"
+  "Zero Log": "Protokoll überschreiben",
+  "Write corrections to parity": "Korrekturen auf Parität schreiben"
 }

@@ -905,10 +905,13 @@ function smartSection() {
 const file = () => (state && state.file && typeof state.file === 'object' ? state.file : {});
 const filed = () => (Array.isArray(file().disks) ? file().disks : []).filter((d) => d && typeof d.name === 'string');
 const held = () => filed().filter((d) => d.at);
+/** The other disks that have a place here: missing now, or without a serial */
+const rest = () => (Array.isArray(file().rest) ? file().rest : []).filter((d) => d && typeof d.name === 'string');
 const LABEL = { gpt: 'GPT', mbr: 'MBR' };
 
 /** A place as Unraid's page Main writes it: «Disk 1», «Cache 2», «Parity» — on the sheet, which must be understood there */
 const mainName = (name) => String(name).replace(/(\d+)$/, ' $1').replace(/^./, (c) => c.toUpperCase());
+const placeName = (d) => `${mainName(d.name)} (${d.name})`;
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
 const ODD = ['gone', 'changed', 'mark'];
@@ -1075,39 +1078,52 @@ function fileSection() {
 
 // ------------------------------------------------------------------ the sheet: paper for the day the server doesn't start
 
-/** The sheet as a node: shown on the page, printed and downloaded as it stands here. Its commands are the agent's (hippoSheet()), word for word as they were tried */
+/**
+ * The sheet as a node: shown on the page, printed and downloaded as it stands here. First what holds on any bad day, in the order of his boards; then which disk goes where; then the ways back.
+ * Its commands are the agent's (hippoSheetOf()), word for word as they were tried; a disk it has none for is named with the reason
+ */
 function sheet() {
   const p = el('article', 'hc-sheet');
+  const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', T(`sheet.${k}`, { now: T('exam.now') })))); return ol; };
+  const loud = (text) => el('p', 'hc-sheet-stop', text);
   p.append(el('h1', '', T('sheet.title', { host: Office.config.host || 'Unraid' })), el('p', '', T('sheet.sub', { when: fmt.date(file().at) })),
-    el('h2', '', T('sheet.places')), el('p', 'hc-sheet-stop', T('sheet.parity')));
+    el('h2', '', T('sheet.first')), steps(['f1', 'f2', 'f3', 'f4']),
+    el('h2', '', T('sheet.places')), loud(T('sheet.only_if', { when: fmt.date(file().at) })), el('p', '', T('sheet.parity')));
   const table = el('table');
-  const line = (cells, tag) => { const tr = el('tr'); cells.forEach((x) => tr.appendChild(el(tag, '', x))); return tr; };
+  const line = (cells, tag) => { const tr = el('tr'); cells.forEach((x) => { const c = el(tag); c.append(...[x].flat()); tr.appendChild(c); }); return tr; };
   table.append(line(['place', 'serial', 'size', 'fs'].map((k) => T(`sheet.col.${k}`)), 'th'));
-  held().forEach((d) => table.append(line([`${mainName(d.name)} (${d.name})`, d.id, size(d.size), d.place === 'parity' ? T('sheet.no_fs') : fsName(d.fs)], 'td')));
-  const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', T(`sheet.${k}`)))); return ol; };
-  const blocks = (b, list) => list.forEach(([k, code], i) => {
-    const pre = el('pre', 'code', code);
-    pre.dataset.cmd = '1';                          // on paper broken only between two words of the shell (Office.paperCommands)
-    b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre);
-  });
-  const part = (list, what, title, intro) => {
-    const some = list.filter((d) => d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
-    if (!some.length) return;
-    p.append(el('h2', '', title), ...intro);
-    some.forEach((d) => {
+  [...filed(), ...rest()].forEach((d) => table.append(line([[placeName(d), ...(d.at ? [] : [el('br'), T('sheet.unseen')])], d.id || '–', size(d.size), d.place === 'parity' ? T('sheet.no_fs') : fsName(d.fs)], 'td')));
+  p.append(table);
+
+  const has = (d, what) => !!(d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
+  const some = (what) => held().filter((d) => has(d, what));
+  const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map(placeName);
+  if (['table', 'marks', 'head'].some((what) => some(what).length)) {
+    p.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste')), steps(['w1', 'w2', 'w3', 'w4', 'w5']));
+  }
+  const part = (what, title, intro) => {
+    if (!some(what).length) return;
+    p.append(el('h2', '', T(title)), ...intro);
+    some(what).forEach((d) => {
       const b = el('section', 'hc-sheet-disk');
-      b.append(el('h3', '', `${mainName(d.name)} (${d.name}) · ${d.id}`),
+      b.append(el('h3', '', `${placeName(d)} · ${d.id}`),
         el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), what === 'table' ? LABEL[d.label] : '', T('card.as_of', { when: fmt.date(what === 'head' ? d.head : d.sheet.t || d.at) })].filter(Boolean).join(' · ')));
-      blocks(b, d.sheet[what]);
+      if (what === 'table' && d.state === 'changed') b.append(loud(T('sheet.changed')));
+      d.sheet[what].forEach(([k, code], i) => {
+        const pre = el('pre', 'code', code);
+        pre.dataset.cmd = '1';                          // on paper broken only between two words of the shell (Office.paperCommands)
+        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre);
+      });
       if (what === 'table') b.append(el('h4', '', T('sheet.should')), el('pre', 'code', d.sheet.text));
       p.appendChild(b);
     });
   };
-  p.append(table, el('h2', '', T('sheet.steps')), steps(['s1', 's2', 's3', 's4', 'exists', 's5', 's6', 's7']), el('p', '', T('sheet.limit')));
-  part(held(), 'table', T('sheet.tables'), []);
-  const array = (what) => (held().some((d) => d.place === 'data' && d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length) ? ['m4'] : []);         // written through md: parity is looked at afterwards
-  part(held(), 'marks', T('sheet.marks'), [steps(['m1', 'm2', 'exists', 'm3', ...array('marks')])]);
-  part(held(), 'head', T('sheet.heads'), [steps(['h1', 'exists', 'h2', 'h3', ...array('head')])]);
+  const array = (what) => (some(what).some((d) => d.place === 'data') ? ['m4'] : []);         // written through md: parity is looked at afterwards
+  part('table', 'sheet.steps', [steps(['t1', 't2', 'open']), el('p', '', T('sheet.limit'))]);
+  part('marks', 'sheet.marks', [steps(['m1', 'm2', 'm3', 'open', ...array('marks')])]);
+  part('head', 'sheet.heads', [steps(['h1', 'h2', 'h3', 'h4', 'open', ...array('head')])]);
+  const without = ['pool', 'moved', 'parity'].filter((k) => none(k).length);
+  if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join(', ') }))));
   return p;
 }
 
