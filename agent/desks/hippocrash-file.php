@@ -515,97 +515,136 @@ function hippoHeadsClear(): int
 // ===================================================================== the sheet
 
 /**
- * The way back for one disk, as blocks of commands for the user's own hands: [[what, commands], …] — save: both ends as they are now · table: the good table laid out, checked · write: back onto the disk
- * (hippoSheetOnto()) · look: is it the one on this sheet. Every block names its disk itself: one left out must never leave the next with the disk before it. [] when the disk can't be named for sure or its copy isn't whole. The raw bytes, not `sfdisk <table`: that one asks and may wipe a file system's mark,
- * refuses a disk in use, and writes an MBR of Unraid's other than it was. Only by its serial (/dev/disk/by-id), and only onto a disk of exactly this size.
+ * What the sheet has for the disk at a place today: {no: why nothing is written back onto it, null: something may be · table, marks, head: blocks (hippoSheet…()), [] none}. $d: hippoFileDisks()
+ *   parity  no file lies on it, and Unraid builds it anew from the others
+ *   pool    its pool has more disks than this one, or had: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
+ *   moved   examined at another place: whoever is there now would be written on, so it is examined first
+ */
+function hippoSheetOf(array $e, string $name, array $d): array
+{
+    $no = match (true) {
+        $d['place'] === 'parity' => 'parity',
+        [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
+        $d['place'] === 'pool' && max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
+        default => null,
+    };
+    return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]);
+}
+
+/**
+ * The way back for one disk's table, as blocks of commands for the user's own hands: [[what, commands], …] — table: the good one laid out in two files, both ends · save: what lies on the disk where they
+ * go, onto the flash, and what the disk says of itself today · write · look: compared with the two files. [] when the disk can't be named for sure or its copy isn't whole.
+ *
+ * Every block is ONE command (hippoSheetRun()): it names its disk itself, checks its size, goes on only while all went well, says OK or STOP and forgets the disk again. No number in it says where
+ * something goes or how much: that comes from the files and the disk, so a number typed wrong stops it. The raw bytes, not `sfdisk <table`: that one asks and may wipe a file system's mark, refuses a
+ * disk in use, and writes an MBR of Unraid's other than it was. Only by its serial (/dev/disk/by-id), and only onto a disk of exactly this size.
  */
 function hippoSheet(array $e): array
 {
     $t = $e['table'] ?? null;
     $size = (int) ($e['size'] ?? 0);
     $sector = (int) ($e['sector'] ?? 512);
-    $name = (string) ($e['name'] ?? '');
     $raw = is_array($t) ? hippoTableRaw($t, $size) : null;
-    if ($raw === null || !hippoSafe((string) ($e['byid'] ?? '')) || !preg_match('/^[\w.-]{1,40}$/D', $name) || $size % $sector || $t['keep'] % $sector) {
+    $base = hippoSheetName($e);
+    if ($raw === null || $base === null || !hippoSafe((string) ($e['byid'] ?? '')) || $sector < 512 || $size % $sector || $t['keep'] % $sector) {
         return [];
     }
-    $blob = (string) base64_decode((string) $t['raw']);
-    $keep = intdiv($t['keep'], $sector);
-    $disk = "/dev/disk/by-id/{$e['byid']}";
-    $sum = "echo '" . md5((string) gzdecode($blob)) . "  /tmp/$name' | md5sum -c";
-    $lines = [
-        ['save', ["DISK=$disk", 'cd /boot', "dd if=\$DISK of=$name-start.img bs=1M count=1 conv=excl",
-                  "dd if=\$DISK of=$name-end.img bs=$sector skip=" . intdiv($size - HIPPO_MIB, $sector) . ' conv=excl', 'unset DISK']],
-        ['table', ["base64 -d > /tmp/$name.gz <<'EOF'", ...str_split(base64_encode($blob), 76), 'EOF', "gunzip -f /tmp/$name.gz && $sum || echo STOP"]],
-        ['write', [hippoSheetOnto('DISK', $disk, $size, [$sum, "dd if=/tmp/$name of=\$DISK bs=$sector count=$keep conv=fsync",
-                   ...($t['tail'] === null ? [] : ["dd if=/tmp/$name of=\$DISK bs=$sector skip=$keep seek=" . intdiv($t['tail'], $sector) . ' conv=fsync'])])]],
-        ['look', ["DISK=$disk", 'sfdisk -d $DISK', 'unset DISK']],
+    $ends = array_filter(['start' => $raw[0], 'end' => $raw[1]], fn (string $x): bool => $x !== '');
+    $good = "GOOD=/tmp/$base";
+    $disk = ["DISK=/dev/disk/by-id/{$e['byid']}", $good, "[ \"\$(blockdev --getsize64 \$DISK)\" = $size ]"];
+    $each = fn (callable $f): array => array_map($f, array_keys($ends), $ends);
+    $whole = $each(fn (string $k, string $x): string => "[ \"\$(md5sum < \$GOOD-$k)\" = \"" . md5($x) . '  -" ]');
+    $there = $each(fn (string $k): string => "[ -s \$GOOD-$k ]");
+    $at = isset($ends['end']) ? ['AT=$(( $(blockdev --getsize64 $DISK) - $(stat -c %s $GOOD-end) ))'] : [];
+    $end = fn (string $line): array => $at ? [$line] : [];
+    return [
+        ['table', "$good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . hippoSheetRun($whole, 'GOOD')],
+        ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
+                                ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SAVE AT')],
+        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD AT')],
+        ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD AT')],
     ];
-    return array_map(fn (array $b): array => [$b[0], implode("\n", $b[1])], $lines);
 }
 
-/**
- * A block that writes: ONE command, each step only when the one before it went well — the disk named here, of exactly this size, then $do. OK, or STOP; refused before the first step of $do that writes:
- * nothing was written. Every block forgets its disk at its end: whatever goes wrong with a first line typed by hand, the one of the disk before is never still set
- */
-function hippoSheetOnto(string $var, string $dev, int $size, array $do): string
+/** One command of many steps: each only when the one before it went well; OK — or STOP, and whatever is left isn't done. At its end it forgets what it named ($vars): the next block starts with nothing */
+function hippoSheetRun(array $steps, string $vars): string
 {
-    return implode(" &&\n", ["$var=$dev", "[ \"\$(blockdev --getsize64 \$$var)\" = $size ]", ...$do, "echo OK || echo STOP; unset $var"]);
+    return implode(" &&\n", [...$steps, "echo OK || echo STOP; unset $vars"]);
+}
+
+/** What the files of a disk's blocks are called: its place and the end of its serial — two disks never share one. Null: none that can stand in a command */
+function hippoSheetName(array $e): ?string
+{
+    $name = (string) ($e['name'] ?? '');
+    $end = substr((string) preg_replace('/[^A-Za-z0-9]/', '', (string) ($e['id'] ?? '')), -8);
+    return preg_match('/^[A-Za-z0-9][\w.-]{0,39}$/D', $name) && $end !== '' ? "$name-$end" : null;
 }
 
 /**
  * The way back for a file system's mark — for a disk whose table is there and that Unraid still can't mount: what `wipefs` (or a tool like it) deletes, nothing else. On an array disk through the
- * array's own device while the array runs, or parity wouldn't know of it. [] without a mark, or when nobody knows how big the partition is
+ * array's own device while the array runs, or parity wouldn't know of it. [] without a mark, or when nobody knows how big the partition is. One block: it writes only when nothing but zeros stands at
+ * every one of the places (or the right bytes already), so there is nothing to save before; the places and bytes carry a checksum of their own, and each is read again once it is written
  */
 function hippoSheetMarks(array $e): array
 {
     $part = hippoSheetPart($e);
     $marks = array_values(array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_array($m) && is_int($m[0] ?? null) && is_string($m[1] ?? null) && preg_match('/^(?:[0-9a-f]{2}){1,64}$/D', $m[1])));
-    $size = (int) ($e['psize'] ?? 0);
-    if ($part === null || !$marks || $size <= 0) {
+    if ($part === null || !$marks) {
         return [];
     }
-    $name = (string) $e['name'];
-    $last = $size - HIPPO_MIB;
-    $far = max(array_column($marks, 0)) >= HIPPO_MIB;           // ZFS: at the end as well
-    if ($far && ($last < HIPPO_MIB || $last % 512)) {
-        return [];
-    }
-    return [['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-part.img bs=1M count=1 conv=excl",
-                ...($far ? ["dd if=\$PART of=$name-part-end.img bs=512 skip=" . intdiv($last, 512) . ' conv=excl'] : []), 'unset PART'])],
-            ['mark', hippoSheetOnto('PART', $part, $size, array_map(fn (array $m): string => "printf '" . preg_replace('/../', '\\x$0', $m[1]) . "' | dd of=\$PART bs=1 seek={$m[0]} conv=fsync", $marks))]];
+    $words = array_map(fn (array $m): string => "$m[0]:$m[1]", $marks);
+    $lines = array_map(fn (string $w, int $i): string => $i === 0 ? "MARKS=$w" : "MARKS=\"\$MARKS $w\"", $words, array_keys($words));
+    return [['mark', hippoSheetRun([...$part, ...$lines, '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', <<<'SH'
+        ( for DO in look write; do for M in $MARKS; do
+          AT=${M%:*}; HEX=${M#*:}; LEN=$(( ${#HEX} / 2 ))
+          if [ $DO = write ]; then
+            printf "$(echo $HEX | sed 's/../\\x&/g')" |
+            dd of=$PART bs=64K oflag=seek_bytes seek=$AT conv=fsync status=none || exit
+          fi
+          NOW=$(dd if=$PART iflag=skip_bytes,count_bytes skip=$AT count=$LEN status=none |
+            od -An -v -tx1 | tr -d ' \n')
+          [ "$NOW" = $HEX ] || { [ $DO = look ] && [ ${#NOW} = ${#HEX} ] &&
+            [ -z "${NOW//0/}" ]; } || exit
+        done; done )
+        SH], 'N PART MARKS')]];
 }
 
 /**
- * The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded). [] when none is kept. Fetched first, while the array runs: with the array
- * stopped the data folder's pool isn't there. cryptsetup asks and wants a typed YES: left as it is
+ * The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded): laid out — it is this disk's, by its uuid —, what stands there now saved, written back.
+ * [] when none is kept, or when a whole header of another disk stands there: what happened then, nobody can say. Fetched first, while the array runs: with the array stopped the data folder's pool
+ * isn't there. cryptsetup asks and wants a typed YES: left as it is
  */
 function hippoSheetHead(array $e): array
 {
     $part = hippoSheetPart($e);
-    $size = (int) ($e['psize'] ?? 0);
-    if ($part === null || !is_array($e['head'] ?? null) || $size <= 0) {
+    $h = $e['head'] ?? null;
+    if ($part === null || !is_array($h) || !hippoUuid((string) ($h['uuid'] ?? '')) || !empty($e['torn']['other'])) {
         return [];
     }
-    $name = (string) $e['name'];
+    $base = hippoSheetName($e);
     $file = hippoHeadFile((string) $e['id']);
     $dir = dirname($file);
-    return [['fetch', implode("\n", ['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), 'gunzip -c "$HEADER/' . basename($file) . "\" > /tmp/$name-header && echo OK || echo STOP"])],
-            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-header.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl', 'unset PART'])],
-            ['head', hippoSheetOnto('PART', $part, $size, ["cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-header"])]];
+    $good = "GOOD=/tmp/$base";
+    return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), $good, 'gunzip -c "$HEADER/' . basename($file) . '" > $GOOD-header',
+                                     "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]"], 'HEADER GOOD')],
+            ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ -s $GOOD-header ]', 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
+            ['head', hippoSheetRun([...$part, $good, "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]", 'cryptsetup luksHeaderRestore $PART --header-backup-file $GOOD-header'], 'N PART GOOD')]];
 }
 
 /**
- * The partition a disk's data lies in, as the sheet names it: an array disk's through md, so that parity learns of it (tried on Unraid 7.4.1 with the array running: XFS, ZFS, a LUKS header; parity
- * right afterwards), a pool disk's by its serial
+ * The first steps of a block that goes to the partition a disk's data lies in: it is named and has exactly its size. An array disk's through md, so that parity learns of it (tried on Unraid 7.4.1
+ * with the array running) — and that name belongs to a place, not to a disk: the kernel is asked whether the disk with this serial is there. A pool disk's by its serial. Null: it can't be named for sure
  */
-function hippoSheetPart(array $e): ?string
+function hippoSheetPart(array $e): ?array
 {
-    $name = (string) ($e['name'] ?? '');
+    $size = (int) ($e['psize'] ?? 0);
+    $byid = (string) ($e['byid'] ?? '');
+    $check = "[ \"\$(blockdev --getsize64 \$PART)\" = $size ]";
     return match (true) {
-        !preg_match('/^[\w.-]{1,40}$/D', $name) => null,
-        ($e['place'] ?? '') === 'data' => preg_match('/^md\d{1,2}(?:p1)?$/D', (string) ($e['md'] ?? '')) ? "/dev/{$e['md']}" : null,
-        ($e['place'] ?? '') === 'pool' && hippoSafe((string) ($e['byid'] ?? '')) => "/dev/disk/by-id/{$e['byid']}-part" . max(1, (int) ($e['part'] ?? 1)),
+        $size <= 0 || hippoSheetName($e) === null => null,
+        ($e['place'] ?? '') === 'data' => preg_match('/^md(\d{1,2})(p1)?$/D', (string) ($e['md'] ?? ''), $m) && ($e['name'] ?? '') === "disk$m[1]" && preg_match('/^[\w.:+=-]{4,120}$/D', (string) ($e['id'] ?? ''))
+            ? ["N=$m[1]", 'PART=/dev/md${N}' . ($m[2] ?? ''), "grep -qxF \"rdevId.\$N={$e['id']}\" /proc/mdstat", $check] : null,
+        ($e['place'] ?? '') === 'pool' && hippoSafe($byid) => ["PART=/dev/disk/by-id/$byid-part" . max(1, (int) ($e['part'] ?? 1)), $check],
         default => null,
     };
 }

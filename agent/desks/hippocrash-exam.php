@@ -700,7 +700,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home): array
                     'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'bare' => $x['state'] === 'mark' && !$e['mark']['marks'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['torn'], 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
-                    'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? '', 'table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]];
+                    'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? ''] + hippoSheetOf($e, (string) $name, $d)];
     }
     $heads = array_filter(array_column($disks, 'head'));
     return ['at' => $file['at'], 'run' => hippoExamRuns(), 'schedule' => officeJobSchedule('hippocrash', $GLOBALS['hippoCron'] ?? OFFICE_CRON), 'wake' => $file['wake'], 'last' => $file['last'],
