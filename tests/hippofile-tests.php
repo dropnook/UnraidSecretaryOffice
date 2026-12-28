@@ -903,7 +903,8 @@ function testHippoSheet(): void
             $last = (string) array_pop($l);
             preg_match_all('/^([A-Z]+)=/m', $bare, $set);
             $uses = preg_match('/\$(DISK|PART)\b/', $bare, $m) ? $m[1] : '';
-            $size = array_key_first(preg_grep('/^\[ "\$\(blockdev --getsize64 \$' . ($uses ?: 'X') . '\)" = \d{8,} \] &&$/', $l));
+            $size = $uses === 'DISK' ? (array_search('SIZE=$(blockdev --getsize64 $DISK) &&', $l, true) ?: null) : array_key_first(preg_grep('/^\[ "\$\(blockdev --getsize64 \$PART\)" = \d{8,} \] &&$/', $l));
+            $size = $uses === 'DISK' && preg_match('/^\[ "\$SIZE" = \d{8,} \] &&$/', $l[(int) $size + 1] ?? '') !== 1 ? null : $size;
             $first = array_key_first(array_filter($l, fn (string $x): bool => $uses !== '' && str_contains($x, "\$$uses") && !str_contains($x, 'MARKS')));
             if (preg_match('/^echo OK \|\| echo STOP; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
                 || $uses !== '' && ($size === null || $size !== $first || !in_array($uses, $set[1], true))) {
@@ -1122,6 +1123,7 @@ function testHippoSheet(): void
             [$good, $whole] = [$ends($dev), $sum($dev)];
             $four = array_map(fn (string $k): string => $flat["$name table $k"], ['table', 'save', 'write', 'look']);
             $b->write($dev, ...$blank);
+            $dev === 'sdh' && $b->write($dev, HIPPO_T_SIZE - 33 * 512, str_repeat("\0", 33 * 512));             // both ends hurt: one written and the other not would stand out
             [$bad, $hurt] = [$ends($dev), $sum($dev)];
             [$slip, $tried] = [[], 0];
             foreach ($four as $i => $block) {

@@ -551,18 +551,18 @@ function hippoSheet(array $e): array
     }
     $ends = array_filter(['start' => $raw[0], 'end' => $raw[1]], fn (string $x): bool => $x !== '');
     $good = "GOOD=/tmp/$base";
-    $disk = ["DISK=/dev/disk/by-id/{$e['byid']}", $good, "[ \"\$(blockdev --getsize64 \$DISK)\" = $size ]"];
+    $disk = ["DISK=/dev/disk/by-id/{$e['byid']}", $good, 'SIZE=$(blockdev --getsize64 $DISK)', "[ \"\$SIZE\" = $size ]"];             // asked once: a slip in it stops before anything is written
     $each = fn (callable $f): array => array_map($f, array_keys($ends), $ends);
     $whole = $each(fn (string $k, string $x): string => "[ \"\$(md5sum < \$GOOD-$k)\" = \"" . md5($x) . '  -" ]');
     $there = $each(fn (string $k): string => "[ -s \$GOOD-$k ]");
-    $at = isset($ends['end']) ? ['AT=$(( $(blockdev --getsize64 $DISK) - $(stat -c %s $GOOD-end) ))'] : [];
+    $at = isset($ends['end']) ? ['AT=$(( $SIZE - $(stat -c %s $GOOD-end) ))'] : [];
     $end = fn (string $line): array => $at ? [$line] : [];
     return [
         ['table', "$good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . hippoSheetRun($whole, 'GOOD')],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
-                                ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SAVE AT')],
-        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD AT')],
-        ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD AT')],
+                                ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SIZE SAVE AT')],
+        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD SIZE AT')],
+        ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],
     ];
 }
 
