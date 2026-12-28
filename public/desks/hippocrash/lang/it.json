@@ -373,7 +373,7 @@
   "file.sub": "Quale disco va in quale posto, e com'è suddiviso. Per il giorno in cui qualcosa di questo va perso.",
   "file.tile": "{n} di {of}",
   "file.tile_ok": "dischi nella scheda",
-  "file.tile_odd": {"one": "{n} tabella manca o è diversa", "other": "{n} tabelle mancano o sono diverse"},
+  "file.tile_odd": {"one": "{n} disco non è più come nella scheda", "other": "{n} dischi non sono più come nella scheda"},
   "file.empty": "Ancora nessuna scheda",
   "file.empty_text": "Per questo devo controllare i tuoi dischi una volta. Leggo soltanto, non scrivo su nessuno.",
   "file.helps": "Questo lo riporta la scheda",
@@ -542,5 +542,11 @@
   "help.home": "Perché gli header non stanno sulla chiavetta",
   "help.home_text": "Tabelle e posti non dicono nulla dei tuoi file, per questo stanno anche sulla chiavetta. Gli header no: la chiavetta spesso viaggia più lontano di quanto si pensi, per esempio nel cloud di Unraid Connect. La cartella dei dati va dove il signor Backupsi porta la sua condivisione, anche da un partner. Se si guasta il disco con la cartella dei dati, resta la copia sulla chiavetta. Gli header allora sono persi, a meno che tu li abbia scaricati.",
   "why.table_gone_array": "Non riavviare nulla, prima il foglio. Tutto funziona ancora. In Unraid 7.4.1 un disco dell'array ha superato anche un riavvio, per altre versioni non lo so.",
-  "sheet.m4": "Se il disco è nell'array, avvia poi un controllo di parità in Unraid."
+  "sheet.m4": "Se il disco è nell'array, avvia poi un controllo di parità in Unraid.",
+  "file.state.mark": "firma diversa",
+  "file.state_text.mark": "La firma del file system non è più quella della scheda. Quella buona resta lì.",
+  "file.mark_text": "Sul disco c'è una firma diversa da quella della scheda, notato {when}. Se l'hai riformattato tu, premi «L'ho fatto io».",
+  "file.mark_gone": "Sul disco manca la firma del file system, notato {when}. Non riavviare e non formattare nulla: sul foglio c'è scritto come torna.",
+  "exam.unsure": {"one": "{names} l'ho saltato: non so dire con certezza quale disco sia.", "other": "{names} li ho saltati: non so dire con certezza quale disco sia quale."},
+  "errors.heads_left": "Non è stato possibile cancellare tutti gli header. Sono ancora nella cartella dei dati."
 }

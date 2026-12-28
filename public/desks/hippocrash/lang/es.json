@@ -373,7 +373,7 @@
   "file.sub": "Qué disco va en qué sitio y cómo está dividido. Para el día en que algo de eso se pierda.",
   "file.tile": "{n} de {of}",
   "file.tile_ok": "discos en la ficha",
-  "file.tile_odd": {"one": "{n} tabla falta o es distinta", "other": "{n} tablas faltan o son distintas"},
+  "file.tile_odd": {"one": "{n} disco ya no está como en la ficha", "other": "{n} discos ya no están como en la ficha"},
   "file.empty": "Todavía no hay ficha",
   "file.empty_text": "Para eso tengo que examinar tus discos una vez. Solo leo, no se escribe en ninguno.",
   "file.helps": "Esto lo recupera la ficha",
@@ -542,5 +542,11 @@
   "help.home": "Por qué las cabeceras no están en la memoria USB",
   "help.home_text": "Las tablas y los sitios no dicen nada de tus archivos, por eso también están en la memoria USB. Las cabeceras no: la memoria USB viaja a menudo más lejos de lo que uno cree, por ejemplo a la nube de Unraid Connect. La carpeta de datos viaja adonde el señor Backupsi lleva su recurso compartido, también a un socio. Si se avería el disco con la carpeta de datos, queda la copia en la memoria USB. Las cabeceras se pierden entonces, salvo que las hayas descargado.",
   "why.table_gone_array": "No reinicies nada, primero la hoja. Todo sigue funcionando. En Unraid 7.4.1 un disco del array superó también un reinicio, de otras versiones no lo sé.",
-  "sheet.m4": "Si el disco está en el array, inicia después una comprobación de paridad en Unraid."
+  "sheet.m4": "Si el disco está en el array, inicia después una comprobación de paridad en Unraid.",
+  "file.state.mark": "firma distinta",
+  "file.state_text.mark": "La firma del sistema de archivos ya no es la de la ficha. La buena sigue ahí.",
+  "file.mark_text": "En el disco hay una firma distinta de la de la ficha, visto {when}. Si lo formateaste tú, pulsa «Fui yo».",
+  "file.mark_gone": "Falta la firma del sistema de archivos en el disco, visto {when}. No reinicies ni formatees nada: la hoja dice cómo vuelve.",
+  "exam.unsure": {"one": "A {names} lo dejé fuera: no puedo decir con seguridad qué disco es.", "other": "A {names} los dejé fuera: no puedo decir con seguridad cuál es cuál."},
+  "errors.heads_left": "No se pudieron borrar todas las cabeceras. Siguen en la carpeta de datos."
 }

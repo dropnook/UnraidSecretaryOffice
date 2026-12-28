@@ -373,7 +373,7 @@
   "file.sub": "Which disk belongs on which place, and how it is divided. For the day some of that is lost.",
   "file.tile": "{n} of {of}",
   "file.tile_ok": "disks in the record",
-  "file.tile_odd": {"one": "{n} table is gone or different", "other": "{n} tables are gone or different"},
+  "file.tile_odd": {"one": "{n} disk is no longer as in the record", "other": "{n} disks are no longer as in the record"},
   "file.empty": "No record yet",
   "file.empty_text": "For that I have to examine your disks once. I only read, nothing is written to any of them.",
   "file.helps": "The record brings this back",
@@ -542,5 +542,11 @@
   "help.home": "Why the headers are not on the stick",
   "help.home_text": "Tables and places say nothing about your files, so they are on the stick too. Headers are not: the stick often travels further than one thinks, for example into the cloud of Unraid Connect. The data folder travels wherever Mr. Backupsy takes its share, to a partner too. If the disk with the data folder breaks, the copy on the stick remains. The headers are gone then, unless you downloaded them.",
   "why.table_gone_array": "Do not restart anything, the sheet comes first. Everything still runs. In Unraid 7.4.1 an array disk survived a restart too, for other versions I do not know.",
-  "sheet.m4": "If the disk is in the array, start a parity check in Unraid afterwards."
+  "sheet.m4": "If the disk is in the array, start a parity check in Unraid afterwards.",
+  "file.state.mark": "signature different",
+  "file.state_text.mark": "The signature of the file system is no longer the one in the record. The good one stays there.",
+  "file.mark_text": "The disk holds another signature than the record, noticed {when}. If you formatted it anew yourself, press «That was me».",
+  "file.mark_gone": "The signature of the file system is missing on the disk, noticed {when}. Do not restart and do not format anything: the sheet says how it comes back.",
+  "exam.unsure": {"one": "{names} I left out: I can't say for sure which disk it is.", "other": "{names} I left out: I can't say for sure which disk is which."},
+  "errors.heads_left": "Not all headers could be deleted. They are still in the data folder."
 }

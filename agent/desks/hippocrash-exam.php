@@ -88,11 +88,17 @@ function hippoKernel(string $dev, string $sys = '/sys/class/block'): ?array
     return ['dev' => basename($dir), 'size' => $n('size') * 512, 'sector' => $n('queue/logical_block_size') ?: 512, 'parts' => $parts];
 }
 
-/** The name of a disk below /dev/disk/by-id that stays the same wherever it is plugged in: the one with its serial, the shortest. '' none that could stand in a command */
+/**
+ * The name of a disk below /dev/disk/by-id that stays the same wherever it is plugged in: one that carries its serial, the shortest. '' none does, or none that could stand in a command: then nobody
+ * can say that this device is that disk. $id: as Unraid writes it, model_serial — SAS and SCSI disks have their world wide name behind that, and udev a name of its own for each
+ */
 function hippoById(string $dev, string $id, string $dir = '/dev/disk/by-id'): string
 {
-    $names = array_filter(@scandir($dir) ?: [], fn (string $n): bool => hippoSafe($n) && basename((string) @readlink("$dir/$n")) === $dev);
-    usort($names, fn (string $a, string $b): int => [$id === '' || !str_contains($a, $id), strlen($a), $a] <=> [$id === '' || !str_contains($b, $id), strlen($b), $b]);
+    $last = substr((string) strrchr($id, '_'), 1);
+    $piece = strlen($last) >= 8 ? '/(?<![A-Za-z0-9])' . preg_quote($last, '/') . '(?![A-Za-z0-9])/' : null;
+    $has = fn (string $n): bool => $id !== '' && (str_contains($n, $id) || $piece !== null && preg_match($piece, $n) === 1);
+    $names = array_filter(@scandir($dir) ?: [], fn (string $n): bool => hippoSafe($n) && basename((string) @readlink("$dir/$n")) === $dev && $has($n));
+    usort($names, fn (string $a, string $b): int => [!str_contains($a, $id), strlen($a), $a] <=> [!str_contains($b, $id), strlen($b), $b]);
     return $names[0] ?? '';
 }
 
@@ -133,24 +139,51 @@ function hippoBoot(): string
 // ===================================================================== whom he examines, and when not
 
 /**
- * The disks he has a file on, as Unraid lists them: place => its entry in disks.ini. place: parity | data | pool · pool: the pool's name · up: the server works with it now — its file system is mounted,
- * a pool's disk with its pool, a parity disk in service
+ * The disks he has a file on, as Unraid lists them: place => its entry in disks.ini. place: parity | data | pool · pool: the pool's name, mates: how many disks it has, named: its file system's
+ * uuid as Unraid says it at the pool's first disk, crypt: Unraid takes it for encrypted · up: the server works with it now — its file system is mounted, a pool's disk with its pool, a parity disk
+ * in service · twin: another one says the same serial (many a USB enclosure): which is which nobody knows
  */
 function hippoFileDisks(array $disks): array
 {
-    $out = $up = [];
+    $out = $up = $pools = $mates = $ids = [];
     foreach ($disks as $section => $d) {
-        $up[(string) ($d['name'] ?? $section)] = ($d['fsStatus'] ?? '') === 'Mounted';
+        $name = (string) ($d['name'] ?? $section);
+        $up[$name] = ($d['fsStatus'] ?? '') === 'Mounted';
+        if (($d['type'] ?? '') === 'Cache' && diskstateAssigned($d)) {
+            $pool = hippoPoolOf($name, $disks);
+            $pools[$pool] = $name === $pool ? $d : $pools[$pool] ?? [];
+            $mates[$pool] = ($mates[$pool] ?? 0) + 1;
+        }
+        if (($d['device'] ?? '') !== '') {
+            $ids[] = diskstateId($d);
+        }
     }
+    $twins = array_filter(array_count_values($ids), fn (int $n): bool => $n > 1);
     $kind = ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'];
     foreach ($disks as $section => $d) {
         $name = (string) ($d['name'] ?? $section);
         if (isset($kind[$d['type'] ?? '']) && ($d['device'] ?? '') !== '' && diskstateId($d) !== '' && preg_match('/^[\w.~-]{1,64}$/D', $name)) {
             $pool = $d['type'] === 'Cache' ? hippoPoolOf($name, $disks) : null;
-            $out[$name] = ['place' => $kind[$d['type']], 'pool' => $pool, 'up' => $d['type'] === 'Parity' ? ($d['status'] ?? '') === 'DISK_OK' : !empty($up[$pool ?? $name])] + $d;
+            $of = $pool === null ? $d : $pools[$pool] ?? $d;
+            $out[$name] = ['place' => $kind[$d['type']], 'pool' => $pool, 'mates' => $pool === null ? 1 : max($mates[$pool] ?? 1, num((string) ($of['devicesSb'] ?? '1'))), 'named' => $pool === null ? '' : (string) ($of['uuid'] ?? ''),
+                           'crypt' => str_starts_with((string) (($d['fsType'] ?? '') ?: ($of['fsType'] ?? '')), 'luks:'), 'twin' => isset($twins[diskstateId($d)]),
+                           'up' => $d['type'] === 'Parity' ? ($d['status'] ?? '') === 'DISK_OK' : !empty($up[$pool ?? $name])] + $d;
         }
     }
     return $out;
+}
+
+/** The places whose disk can't be told for sure from what Unraid says: it has no serial, or one that another has as well */
+function hippoUnsure(array $disks): array
+{
+    $all = hippoFileDisks($disks);
+    $out = array_keys(array_filter($all, fn (array $d): bool => $d['twin']));
+    foreach ($disks as $section => $d) {
+        if (in_array($d['type'] ?? '', ['Parity', 'Data', 'Cache'], true) && ($d['device'] ?? '') !== '' && diskstateId($d) === '') {
+            $out[] = (string) ($d['name'] ?? $section);
+        }
+    }
+    return array_map('strval', $out);
 }
 
 /** The pool a place belongs to: «cache2» is cache's second disk, unless it is a pool of its own (it has a file system's status) */
@@ -285,7 +318,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     $state = ($scan ?? fn (): array => hippoScan(true))();          // what is wrong with them, before one is read
     $patients = is_array($state['patients'] ?? null) ? $state['patients'] : [];
     $names = $one !== null ? [$one] : array_map('strval', array_keys(hippoFileDisks(readCfg((string) $paths['disks_ini'], true))));
-    $last = ['at' => time(), 'how' => 'ok', 'slept' => [], 'skipped' => []];
+    $last = ['at' => time(), 'how' => 'ok', 'slept' => [], 'skipped' => [], 'unsure' => $one !== null ? [] : array_values(array_diff(hippoUnsure(readCfg((string) $paths['disks_ini'], true)), $names))];
     foreach ($names as $i => $name) {
         // each of them again right before: an hour may have gone by
         $disks = readCfg((string) $paths['disks_ini'], true);
@@ -301,11 +334,14 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         $say($i + 1, count($names), $name);
         if ($one === null && in_array($name, hippoExamIll($disks, $patients, $sys), true)) {
             $last['skipped'][] = $name;
+        } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
+            $last['unsure'][] = $name;
+            $last['how'] = 'partly';
         } elseif (diskAsleep($d) && !$wake) {
             $last['slept'][] = $name;
         } else {
             hippoSmartTake($name, $d, $paths, $one !== null);
-            if ($one === null && !hippoExamDisk($name, $d, $sys)) {
+            if ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
                 $last['skipped'][] = $name;
                 $last['how'] = 'partly';
             }
@@ -316,9 +352,12 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             ($folders ?? 'hippoExamFolders')($patients, $wake, fn (string $name) => $say(count($names), count($names), $name));
         }
         if ($hired()) {
-            hippoFileChange(function (array $f) use ($last): array {
-                $f['disks'] = array_filter($f['disks'], fn (array $e): bool => clockPast((int) ($e['seen'] ?? 0), time()) > time() - HIPPO_FILE_END);
-                hippoHeadsClear(array_keys(array_filter($f['disks'], fn (array $e): bool => !empty($e['head']))));
+            $here = array_values(array_map('diskstateId', readCfg((string) $paths['disks_ini'], true)));
+            hippoFileChange(function (array $f) use ($last, $here): array {
+                foreach (hippoFileOver($f['disks'], $here, time()) as $id) {
+                    unset($f['disks'][$id]);
+                    hippoHeadDrop($id);
+                }
                 return ['at' => $last['at'], 'last' => ['at' => time()] + $last] + $f;
             });
         }
@@ -327,8 +366,21 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     return 0;
 }
 
-/** One disk read and its entry brought up to date; false: it didn't answer as it should — then nothing of it is written */
-function hippoExamDisk(string $name, array $d, string $sys = '/sys/class/block'): bool
+/** The disks whose entry is over ($here: the serials Unraid lists now): not seen for HIPPO_FILE_END and not one of this server's any more. Never one of which nobody knows when it was seen */
+function hippoFileOver(array $disks, array $here, int $now): array
+{
+    return array_map('strval', array_keys(array_filter($disks, fn (array $e, $id): bool => is_int($e['seen'] ?? null) && $e['seen'] <= $now - HIPPO_FILE_END && !in_array((string) $id, $here, true), ARRAY_FILTER_USE_BOTH)));
+}
+
+/** The name a disk goes into its file by (hippoById()); '' — nobody can say that this device is the disk with this serial: another one has the same, or no name carries it. Nothing is asked for that */
+function hippoSureName(array $d, string $sys = '/sys/class/block'): string
+{
+    $k = $d['twin'] ? null : hippoKernel(basename((string) $d['device']), $sys);
+    return $k === null ? '' : hippoById($k['dev'], diskstateId($d), $GLOBALS['hippoByIdDir'] ?? '/dev/disk/by-id');
+}
+
+/** One disk read and its entry brought up to date; false: it didn't answer as it should — then nothing of it is written. $byid: hippoSureName() */
+function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys/class/block'): bool
 {
     $id = diskstateId($d);
     $k = hippoKernel(basename((string) $d['device']), $sys);
@@ -343,11 +395,12 @@ function hippoExamDisk(string $name, array $d, string $sys = '/sys/class/block')
     [$c, $text] = hippoAsk('table', $k['dev']);
     $data = hippoDataPart($name, $d, $k, $sys);
     [$marks, $uuid] = $data === null ? [[], ''] : hippoReadMarks($data['dev']);
-    $luks = str_starts_with((string) ($d['fsType'] ?? ''), 'luks:') || ($data !== null && hippoOpenWith($data['dev'], $sys) !== null);
+    $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
+    $luks = $d['crypt'] || $open !== null;
     $nr = $data['nr'] ?? 1;
-    $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => $id, 'byid' => hippoById($k['dev'], $id, $GLOBALS['hippoByIdDir'] ?? '/dev/disk/by-id'), 'size' => $k['size'], 'sector' => $k['sector'],
+    $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
-          'uuid' => $uuid, 'marks' => $marks, 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
+          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
           'used' => ($k['parts'][$nr]['start'] ?? null), 'mounted' => $d['up'], 'boot' => hippoBoot()];
     $head = $luks && $data !== null && hippoFile()['heads'] ? hippoReadHead($data['dev'], $sys) : null;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
@@ -360,20 +413,21 @@ function hippoExamDisk(string $name, array $d, string $sys = '/sys/class/block')
     return true;
 }
 
-/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid] */
+/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid]; [null, ''] when it didn't answer well */
 function hippoReadMarks(string $dev): array
 {
     [$exit, $out] = hippoAsk('marks', $dev);
-    $json = $exit === 0 ? json_decode($out, true) : null;
+    $json = $exit !== 0 ? null : (trim($out) === '' ? [] : json_decode($out, true));
     $uuid = '';
     foreach ((array) ($json['signatures'] ?? []) as $s) {
         $uuid = $uuid ?: (is_string($s['uuid'] ?? null) && preg_match('/^[\w-]{4,40}$/D', $s['uuid']) ? $s['uuid'] : '');
     }
-    return [is_array($json) ? hippoMarks($json, function (int $at, int $n) use ($dev): string {
+    $marks = is_array($json) ? hippoMarks($json, function (int $at, int $n) use ($dev): string {
         $from = intdiv($at, 4096) * 4096;
         [$exit, $out] = hippoAsk('spot', $dev, ['n' => 4096, 'at' => $from]);
         return $exit === 0 ? substr($out, $at - $from, $n) : '';
-    }) : [], $uuid];
+    }) : null;
+    return [$marks, $marks === null ? '' : $uuid];
 }
 
 /** An encrypted device's header as it stands on the disk: {head: hippoHead()|null, lean, open} — null when the disk didn't answer (then nothing is said about it) */
@@ -400,7 +454,7 @@ function hippoReadHead(string $dev, string $sys = '/sys/class/block'): ?array
 function hippoHeadTake(array $e, array $read, int $now): array
 {
     $file = hippoHeadFile((string) $e['id']);
-    $kept = is_array($e['head'] ?? null) && is_file($file) ? $e['head'] : null;
+    $kept = is_array($e['head'] ?? null) && is_file($file) ? $e['head'] : hippoHeadAgain((string) $e['id']);
     $is = hippoHeadIs($kept, $read['head'], $read['open']);
     if ($is === 'store') {
         $sum = md5($read['lean']);
@@ -520,7 +574,9 @@ function hippoSetHeads(bool $on): void
 {
     hippoFileChange(function (array $f) use ($on): array {
         if (!$on) {
-            hippoHeadsClear();
+            if (hippoHeadsClear() > 0) {
+                throw new Problem('heads_left');         // «off» would not be true
+            }
             $f['disks'] = array_map(fn (array $e): array => ['head' => null, 'torn' => null] + $e, $f['disks']);
         }
         return ['heads' => $on] + $f;
@@ -565,17 +621,18 @@ function hippoStillRuns(array $e, array $d, array $starts): bool
 }
 
 /**
- * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed, after: the server was started since, torn, e: its entry|null}. $disks: disks.ini
+ * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed|mark, after: the server was started since, torn, e: its entry|null}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
 {
     $boot ??= hippoBoot();
     $out = [];
     foreach (hippoFileDisks($disks) as $name => $d) {
-        $e = $file['disks'][diskstateId($d)] ?? null;
+        $e = $d['twin'] ? null : $file['disks'][diskstateId($d)] ?? null;
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
+        $state = $state === 'mark' && !empty($e['torn']) ? 'ok' : $state;            // the header says it better: its mark is a part of it
         $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'torn' => !empty($e['torn']) && !empty($e['head']), 'e' => $e, 'd' => $d];
     }
     return $out;
@@ -596,8 +653,8 @@ function hippoFilePage(array $file, array $now, array $ill, array $home): array
         $shown = $new ?? $t;
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
-                    'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => $e['seen'] ?? null,
-                    'since' => $x['state'] === 'gone' ? $e['gone']['t'] ?? null : ($new['t'] ?? null), 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
+                    'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
+                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'bare' => $x['state'] === 'mark' && !$e['mark']['marks'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'torn' => $x['torn'], 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
                     'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? '', 'table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]];

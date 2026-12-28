@@ -292,7 +292,7 @@ function testHippoFileKeeps(): void
     $lay = fn (array $x): array => [$x['md'], $x['part'], $x['psize']];
     same('hippo file: … where its data lay stays with it: the table gone, another one there, no device any more', [['md1p1', 1, 65011712], ['md1p1', 1, 65011712]],
         [$lay(hippoFileTake($data, $d(null, ['md' => null, 'psize' => 0]), $now + $day)), $lay(hippoFileTake($data, $d($other, ['md' => 'md1p1', 'part' => 2, 'psize' => 1000]), $now + $day))]);
-    same('hippo file: … on purpose: where it lies now', ['md1p1', 1, 70000000], $lay(hippoFileTake($data, $d($other, ['md' => 'md1p1', 'psize' => 70000000, 'uuid' => '88']), $now + $day)));
+    same('hippo file: … on purpose: where it lies now', ['md1p1', 1, 70000000], $lay(hippoFileTake($data, $d($other, ['md' => 'md1p1', 'psize' => 70000000, 'uuid' => '88', 'named' => '88']), $now + $day)));
     // three in all, none twice
     $m = $good;
     foreach (['b', 'c', 'd', 'c'] as $i => $id) {
@@ -303,12 +303,189 @@ function testHippoFileKeeps(): void
     // on purpose
     $meant = fn (array $ends, array $more, ?array $was = null): string => hippoTableIs($was ?? $e, hippoTable($ends[0], $ends[1], HIPPO_T_SIZE, 512), $r($ends, $more));
     same('hippo file: meant: a new file system mounted from it, another place in Unraid, the partition grown under the same file system', ['meant', 'meant', 'meant'],
-        [$meant($other, ['uuid' => '88']), $meant($other, ['place' => 'data', 'pool' => null]), $meant(hippoMakeGpt([[2048, 129500]], id: 'other'), [])]);
-    same('hippo file: … not meant: the same with nothing mounted; the partition smaller than it was', ['changed', 'changed'], [$meant($other, ['uuid' => '88', 'mounted' => false]), $meant(hippoMakeGpt([[2048, 90000]], id: 'other'), [])]);
+        [$meant($other, ['uuid' => '88', 'named' => '88']), $meant($other, ['place' => 'data', 'pool' => null]), $meant(hippoMakeGpt([[2048, 129500]], id: 'other'), [])]);
+    same('hippo file: … not meant: the same with nothing mounted; the partition smaller than it was', ['changed', 'changed'], [$meant($other, ['uuid' => '88', 'named' => '88', 'mounted' => false]), $meant(hippoMakeGpt([[2048, 90000]], id: 'other'), [])]);
+    same('hippo file: … nor: the pool is mounted, but Unraid names another file system for it (this disk is not part of it); at another place that isn\'t mounted; in another pool that runs without it', ['changed', 'changed', 'changed'],
+        [$meant($other, ['uuid' => '88', 'named' => '77']), $meant($other, ['place' => 'data', 'pool' => null, 'mounted' => false]), $meant($other, ['pool' => 'other', 'uuid' => '88', 'named' => '99'])]);
     same('hippo file: a disk that never had a table and nothing runs from: nothing to say', 'none', hippoTableIs(null, null, ['used' => null] + $r(null)));
     // a half broken copy never takes a whole one's place
     $half = hippoFileTake($e, $r([$a, str_repeat("\0", HIPPO_MIB)]), $now + 2 * $day);
     same('hippo file: the second half on the disk broken: the copy in the file stays whole', $good['table']['raw'], $half['table']['raw']);
+}
+
+/**
+ * The one rule of the disk file: what is good is replaced only by something whole that surely belongs there, or on the user's word — for the file system's mark, for all that goes with a table, for a
+ * disk nobody can tell for sure; and what the data folder lost comes back from the flash
+ */
+function testHippoFileRule(): void
+{
+    $day = 86400;
+    $now = 1800000000;
+    [$a, $z] = hippoMakeGpt([[2048, 129023]]);
+    $r = fn (array $more = [], ?array $ends = null): array => $more + ['name' => 'tank', 'place' => 'pool', 'pool' => 'tank', 'mates' => 1, 'id' => 'S', 'byid' => 'ata-S', 'size' => HIPPO_T_SIZE, 'sector' => 512, 'fs' => 'zfs', 'luks' => false, 'md' => null,
+        'part' => 1, 'psize' => 65011712, 'uuid' => '77', 'named' => '77', 'marks' => [[1000, 'aa'], [2000, 'aa']], 'table' => hippoTable(($ends ?? [$a, $z])[0], ($ends ?? [$a, $z])[1], HIPPO_T_SIZE, 512), 'start' => ($ends ?? [$a, $z])[0], 'end' => ($ends ?? [$a, $z])[1],
+        'text' => 't', 'used' => 1048576, 'mounted' => true, 'boot' => 'boot-1'];
+    $good = hippoFileTake(null, $r(), $now);
+    $has = fn (array $e): array => [$e['uuid'], count($e['marks']), $e['fs'], $e['mark'] === null ? null : $e['mark']['uuid']];
+    same('hippo rule: the first mark', ['77', 2, 'zfs', null], $has($good));
+    same('hippo rule: the same file system with one of its marks gone; with none: the good ones stay, and it is said', [['77', 2, 'zfs', '77'], 'mark', ['77', 2, 'zfs', ''], 'mark'],
+        (function () use ($good, $r, $has, $now, $day): array {
+            $x = hippoFileTake($good, $r(['marks' => [[2000, 'aa']]]), $now + $day);
+            $y = hippoFileTake($good, $r(['marks' => [], 'uuid' => '']), $now + $day);
+            return [$has($x), hippoFileStands($x, [1048576], 'boot-1', $now + $day), $has($y), hippoFileStands($y, [1048576], 'boot-1', $now + $day)];
+        })());
+    $strange = ['uuid' => '88', 'fs' => 'xfs', 'marks' => [[0, 'bb']]];
+    $x = hippoFileTake($good, $r($strange), $now + $day);
+    same('hippo rule: another file system\'s mark while Unraid still names the old one: beside it, not in its place — a year later too, and since the first day', [['77', 2, 'zfs', '88'], ['77', 2, 'zfs', '88'], $now + $day],
+        [$has($x), $has($y = hippoFileTake($x, $r(['boot' => 'boot-2'] + $strange), $now + 365 * $day)), $y['mark']['t']]);
+    same('hippo rule: … Unraid works with that one: it holds; … the good one is back: as if nothing had been', [['88', 1, 'xfs', null], ['77', 2, 'zfs', null]], [$has(hippoFileTake($x, $r(['named' => '88'] + $strange), $now + 2 * $day)), $has(hippoFileTake($x, $r(), $now + 2 * $day))]);
+    same('hippo rule: … «That was me»: it holds', ['88', 1, 'xfs', null], $has(hippoFileMine($x)));
+    same('hippo rule: the disk doesn\'t answer for its marks: nothing is said, nothing given up', [['77', 2, 'zfs', null], 'ok'], [$has($q = hippoFileTake($good, $r(['marks' => null, 'uuid' => '']), $now + $day)), hippoFileStands($q, [1048576], 'boot-1', $now + $day)]);
+    // an array disk: Unraid names no uuid, and «mounted» may still be the file system from before
+    $disk = ['name' => 'disk1', 'place' => 'data', 'pool' => null, 'md' => 'md1p1', 'named' => ''];
+    $data = hippoFileTake(null, $r($disk), $now);
+    $x = hippoFileTake($data, $r($strange + $disk), $now + $day);
+    same('hippo rule: an array disk formatted while it is mounted: beside it — the server was started since and mounted it: it holds; started, not mounted: still not', [['77', 2, 'zfs', '88'], ['88', 1, 'xfs', null], ['77', 2, 'zfs', '88']],
+        [$has($x), $has(hippoFileTake($x, $r(['boot' => 'boot-2'] + $strange + $disk), $now + 2 * $day)), $has(hippoFileTake($x, $r(['boot' => 'boot-2', 'mounted' => false] + $strange + $disk), $now + 2 * $day))]);
+
+    // with a table goes what belongs to it
+    $other = hippoMakeGpt([[2048, 100000]], id: 'other');
+    $x = hippoFileTake($good, $r(['psize' => 50000000, 'byid' => 'usb-S', 'size' => HIPPO_T_SIZE - 4096, 'sector' => 4096] + $strange, $other), $now + $day);
+    same('hippo rule: another table: the size of the partition, the marks, the disk\'s name and size stay those of the good one', [65011712, '77', 2, 'ata-S', HIPPO_T_SIZE, 512], [$x['psize'], $x['uuid'], count($x['marks']), $x['byid'], $x['size'], $x['sector']]);
+    $m = hippoFileMine($x);
+    same('hippo rule: … «That was me»: all of the new one\'s, none of the old one\'s; that stays kept with what belonged to it', [[50000000, '88', 1], ['77', 2, 65011712], false], [[$m['psize'], $m['uuid'], count($m['marks'])], [$m['was'][0]['with']['uuid'], count($m['was'][0]['with']['marks']), $m['was'][0]['with']['psize']], isset($m['table']['with'])]);
+    $l = hippoFileTake($x, $r(['psize' => 50000000] + $strange, $other), $now + 33 * $day);
+    same('hippo rule: … nobody said anything for a month: the same', [50000000, '88', '77'], [$l['psize'], $l['uuid'], $l['was'][0]['with']['uuid'] ?? null]);
+    same('hippo rule: written back, the kernel hasn\'t read it yet: the partition is as big as it was', 65011712, hippoFileTake($good, $r(['psize' => 0]), $now + $day)['psize']);
+    $n = hippoFileTake(null, $r(['table' => null]), $now);
+    same('hippo rule: no table at the very first look, the server still runs: where it began and how long it is, for whoever has to look for it', ['gone', 1048576, 65011712, null], [hippoFileStands($n, [1048576], 'boot-1', $now), $n['gone']['at'], $n['psize'], $n['table']]);
+
+    // whose entry is over
+    $old = ['seen' => $now - HIPPO_FILE_END - 5];
+    same('hippo rule: an entry is over: not seen for so long and gone from the server — not one that is still there, one nobody knows the day of, one from a clock that ran ahead', ['A'],
+        hippoFileOver(['A' => $old, 'B' => $old, 'C' => ['name' => 'x'], 'D' => ['seen' => $now + 900 * $day], 'E' => ['seen' => $now - 5]], ['B'], $now));
+
+    // the device behind a letter is the disk with this serial, or it isn't touched
+    $tmp = hardeningTmp('hippo-byid');
+    foreach (['ata-WDC_X1_ABCD1234' => 'sda', 'wwn-0x5000' => 'sda', 'ata-OTHER_9' => 'sdb', 'scsi-35000c500a1b2c3d4' => 'sdc', 'scsi-SSEAGATE_ST8_ZA1' => 'sdc', 'ata-WDC_X1_ABCD12345' => 'sdd'] as $n => $dev) {
+        symlink("../../$dev", "$tmp/$n");
+    }
+    same('hippo rule: by its serial; another disk\'s name is none; SAS: by its world wide name; a serial that only begins alike is none; no serial: none', ['ata-WDC_X1_ABCD1234', '', 'scsi-35000c500a1b2c3d4', '', ''],
+        [hippoById('sda', 'WDC_X1_ABCD1234', $tmp), hippoById('sdb', 'WDC_X1_ABCD1234', $tmp), hippoById('sdc', 'ST8_ZA1XXXXX_35000c500a1b2c3d4', $tmp), hippoById('sdd', 'MODEL_ABCD1234', $tmp), hippoById('sdb', '', $tmp)]);
+    hardeningRm($tmp);
+    $b = new HippoBench(hardeningTmp('hippo-rule'));
+    try {
+        $ini = hippoBenchServer($b);
+        $b->ini($ini);
+        $b->exam();
+        $was = $b->entry('MODEL_SERIAL-tank');
+        // two disks with one serial, as many a USB enclosure says it, and one without any
+        $b->ini(array_replace_recursive($ini, ['tank2' => ['id' => 'MODEL_SERIAL-tank', 'idSb' => 'MODEL_SERIAL-tank'], 'parity' => ['id' => '', 'idSb' => '']]));
+        $b->exam();
+        same('hippo rule: the same serial twice, or none: read none of them, named, and the entry as it was', [[], ['parity', 'tank', 'tank2'], 'partly', $was],
+            [preg_grep('/ sd[bhi]1?$/', $b->asked), (function (array $l): array { sort($l); return $l; })(hippoFile()['last']['unsure']), hippoFile()['last']['how'], $b->entry('MODEL_SERIAL-tank')]);
+        $twin = readCfg("{$b->tmp}/lab/disks.ini", true);
+        same('hippo rule: … and the page has no file for them', ['none', 'none', 'ok'], array_map(fn (string $n): string => hippoFileNow(hippoFile(), $twin, time(), "{$b->tmp}/lab/block")[$n]['state'], ['tank', 'tank2', 'disk1']));
+        $b->ini($ini);
+        unlink("{$b->tmp}/byid/ata-MODEL_SERIAL-tank");
+        symlink('../../sdh', "{$b->tmp}/byid/ata-ANOTHER_DISK");
+        $b->exam();
+        same('hippo rule: no name with this serial leads to the device: not read, and said', [[], ['tank']], [preg_grep('/ sdh1?$/', $b->asked), hippoFile()['last']['unsure']]);
+
+        // what the data folder lost: from the flash
+        $f = readJson("{$b->tmp}/file.json");
+        unset($f['disks']['MODEL_SERIAL-disk1']['table']['key']);
+        file_put_contents("{$b->tmp}/file.json", jsonEncode($f));
+        same('hippo rule: one entry broken in the data folder: that one from the flash, the others stay', [true, null, true], [is_string($b->entry('MODEL_SERIAL-disk1')['table']['key'] ?? null), $b->entry('MODEL_SERIAL-tank2')['flash'] ?? null, $b->entry('MODEL_SERIAL-disk1')['flash'] ?? null]);
+        file_put_contents("{$b->tmp}/file.json", '{"v":1,"wake":true,"heads":false,"disks":{}}');
+        same('hippo rule: the disk file begun anew, before any examination: what the flash has', [4, true], [count(hippoFile()['disks']), hippoFile()['wake']]);
+        $page = hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block"), [], [])['disks'][1];
+        same('hippo rule: … on the page as of the day of that copy, not as examined now', $b->entry('MODEL_SERIAL-disk1')['table']['t'], $page['at']);
+        $b->exam();
+        same('hippo rule: … examined: an entry like any other', null, $b->entry('MODEL_SERIAL-disk1')['flash'] ?? null);
+    } finally {
+        $b->close();
+    }
+}
+
+/** What the second reviewer built to see good things lost: each on made-up disks, as an examination goes. «P1» …: his numbers (P8 and P9 need a real disk) */
+function testHippoReview210(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $d1 = 'MODEL_SERIAL-disk1';
+    $lab = function (callable $do, array $over = []): void {
+        $b = new HippoBench(hardeningTmp('hippo-review'));
+        try {
+            $ini = hippoBenchServer($b, $over);
+            $b->ini($ini);
+            $do($b, $ini);
+        } finally {
+            $b->close();
+        }
+    };
+    $luks = ['disk1' => ['fsType' => 'luks:xfs']];
+    $holder = fn (HippoBench $b): string => "{$b->tmp}/lab/block/md1p1/holders/dm-0/dm";
+    $headed = function (HippoBench $b) use ($u, $d1, $holder): string {      // disk1 encrypted and open, its header kept
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        @mkdir($holder($b), 0700, true);
+        file_put_contents($holder($b) . '/uuid', 'CRYPT-LUKS2-' . str_replace('-', '', $u) . "-md1p1\n");
+        hippoSetHeads(true);
+        $b->exam();
+        return hippoHeadFile($d1);
+    };
+
+    $lab(function (HippoBench $b, array $ini) use ($d1): void {
+        $b->exam();
+        unlink("{$b->tmp}/file.json");
+        $b->ini(array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]));
+        $b->exam();
+        same('P1: only the flash left, disk1 asleep: its table stays, in both places', [true, true],
+            [is_array($b->entry($d1)['table'] ?? null), isset(readJson("{$b->tmp}/flash/file.json")['disks'][$d1])]);
+    });
+    $lab(function (HippoBench $b, array $ini) use ($headed, $d1): void {
+        $f = $headed($b);
+        file_put_contents("{$b->tmp}/file.json", '{broken');
+        $b->ini(array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]));
+        $b->exam();
+        same('P2: the disk file broken: the header stays, it is its disk\'s again, and the switch is still on', [true, true, true], [is_file($f), is_array($b->entry($d1)['head'] ?? null), hippoFile()['heads']]);
+        unlink("{$b->tmp}/file.json");
+        unlink("{$b->tmp}/flash/file.json");
+        $b->exam();
+        same('P2: … not on the flash either: it stays all the same', true, is_file($f));
+    }, $luks);
+    $lab(function (HippoBench $b): void {
+        $b->marks['sdh1'] = array_map(fn (int $at): array => [$at, 8, '77'], [126976, 389120, 500000, 600000]);
+        $b->exam();
+        $b->marks['sdh1'] = array_slice($b->marks['sdh1'], 2);
+        $b->exam();
+        same('P6: two of four marks gone: all four stay in the file', 4, count($b->entry('MODEL_SERIAL-tank')['marks']));
+    });
+    $lab(function (HippoBench $b): void {
+        $id = 'MODEL_SERIAL-tank';
+        $b->exam();
+        $size = $b->entry($id)['psize'];
+        $b->write('sdh', 0, str_repeat("\0", 17408));
+        $b->kernel('sdh', []);
+        $b->exam();
+        $b->exam();
+        same('P10a: the table gone, examined twice: the size stays', $size, $b->entry($id)['psize']);
+        $b->write('sdh', 0, hippoMakeGpt([[2048, 129023]], id: 'tank')[0]);
+        $b->exam();
+        same('P10: written back, the kernel doesn\'t know it yet: the size stays, the mark\'s blocks too', [$size, true], [$b->entry($id)['psize'], hippoSheetMarks($b->entry($id)) !== []]);
+    });
+    $lab(function (HippoBench $b, array $ini): void {
+        $id = 'MODEL_SERIAL-tank';
+        $b->exam();
+        $b->write('sdh', 0, hippoMakeGpt([[2048, 129023]], id: 'other')[0]);
+        $b->write('sdh', HIPPO_T_SIZE - HIPPO_MIB, hippoMakeGpt([[2048, 129023]], id: 'other')[1]);
+        $b->write('sdh1', 0, 'XFSB');
+        $b->marks['sdh1'] = [[0, 4, '88']];
+        $b->ini(array_replace_recursive($ini, ['tank' => ['fsStatus' => 'Unmountable: wrong or no file system']]));
+        $b->exam();
+        same('P11: another table with another file system: the sheet still has the good one\'s mark', true, str_contains((string) json_encode(hippoSheetMarks($b->entry($id))), '126976'));
+        hippoFileChange(fn (array $f): array => ['disks' => [$id => hippoFileMine($f['disks'][$id])] + $f['disks']] + $f);
+        same('P11: … «That was me»: the sheet doesn\'t offer the old file system\'s mark', false, str_contains((string) json_encode(hippoSheetMarks($b->entry($id))), '126976'));
+    });
 }
 
 /** How a table stands between two examinations: from the kernel's memory, without a disk being asked — and does what is on it still run */

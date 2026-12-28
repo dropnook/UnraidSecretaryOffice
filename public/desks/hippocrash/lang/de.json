@@ -373,7 +373,7 @@
   "file.sub": "Welche Disk auf welchen Platz gehört, und wie sie eingeteilt ist. Für den Tag, an dem etwas davon verloren geht.",
   "file.tile": "{n} von {of}",
   "file.tile_ok": "Disks in der Akte",
-  "file.tile_odd": {"one": "{n} Tabelle ist weg oder anders", "other": "{n} Tabellen sind weg oder anders"},
+  "file.tile_odd": {"one": "{n} Disk ist nicht mehr wie in der Akte", "other": "{n} Disks sind nicht mehr wie in der Akte"},
   "file.empty": "Noch keine Akte",
   "file.empty_text": "Dafür muss ich deine Disks einmal untersuchen. Ich lese nur, geschrieben wird auf keine.",
   "file.helps": "Das bringt die Akte zurück",
@@ -542,5 +542,11 @@
   "help.home": "Warum die Köpfe nicht auf dem Stick liegen",
   "help.home_text": "In Tabellen und Plätzen steht nichts über deine Dateien, darum liegen sie auch auf dem Stick. Köpfe nicht: Der Stick reist oft weiter, als man denkt, zum Beispiel in die Cloud von Unraid Connect. Der Datenordner reist dorthin, wohin Herr Backupsi seinen Share bringt, auch zu einem Partner. Geht die Disk mit dem Datenordner kaputt, bleibt die Kopie auf dem Stick. Die Köpfe sind dann weg, ausser du hast sie heruntergeladen.",
   "why.table_gone_array": "Nichts neu starten, zuerst das Blatt. Noch läuft alles. In Unraid 7.4.1 überstand eine Array-Disk auch einen Neustart, für andere Versionen weiss ich es nicht.",
-  "sheet.m4": "Liegt die Disk im Array, danach in Unraid eine Paritätsprüfung starten."
+  "sheet.m4": "Liegt die Disk im Array, danach in Unraid eine Paritätsprüfung starten.",
+  "file.state.mark": "Kennung anders",
+  "file.state_text.mark": "Die Kennung des Dateisystems ist nicht mehr die aus der Akte. Die gute bleibt dort.",
+  "file.mark_text": "Auf der Disk steht eine andere Kennung als in der Akte, bemerkt {when}. Hast du sie selbst neu formatiert, drück «Das war ich».",
+  "file.mark_gone": "Die Kennung des Dateisystems fehlt auf der Disk, bemerkt {when}. Nicht neu starten und nichts formatieren: Wie sie zurückkommt, steht auf dem Blatt.",
+  "exam.unsure": {"one": "{names} liess ich aus: Ich kann nicht sicher sagen, welche Disk das ist.", "other": "{names} liess ich aus: Ich kann nicht sicher sagen, welche Disk welche ist."},
+  "errors.heads_left": "Nicht alle Köpfe liessen sich löschen. Sie liegen noch im Datenordner."
 }

@@ -373,7 +373,7 @@
   "file.sub": "Quel disque va à quelle place, et comment il est divisé. Pour le jour où une partie de cela se perd.",
   "file.tile": "{n} sur {of}",
   "file.tile_ok": "disques dans la fiche",
-  "file.tile_odd": {"one": "{n} table manque ou est différente", "other": "{n} tables manquent ou sont différentes"},
+  "file.tile_odd": {"one": "{n} disque n'est plus comme dans la fiche", "other": "{n} disques ne sont plus comme dans la fiche"},
   "file.empty": "Pas encore de fiche",
   "file.empty_text": "Pour cela, je dois examiner tes disques une fois. Je ne fais que lire, je n'écris sur aucun.",
   "file.helps": "La fiche ramène ceci",
@@ -542,5 +542,11 @@
   "help.home": "Pourquoi les en-têtes ne sont pas sur la clé USB",
   "help.home_text": "Les tables et les places ne disent rien de tes fichiers, elles sont donc aussi sur la clé USB. Les en-têtes non : la clé voyage souvent plus loin qu'on ne pense, par exemple dans le cloud d'Unraid Connect. Le dossier de données va là où Monsieur Backupsi emmène son partage, aussi chez un partenaire. Si le disque du dossier de données tombe en panne, il reste la copie sur la clé USB. Les en-têtes sont alors perdus, sauf si tu les as téléchargés.",
   "why.table_gone_array": "Ne redémarre rien, d'abord la feuille. Tout fonctionne encore. Avec Unraid 7.4.1, un disque de l'array a aussi survécu à un redémarrage, pour d'autres versions je ne sais pas.",
-  "sheet.m4": "Si le disque est dans l'array, lance ensuite une vérification de parité dans Unraid."
+  "sheet.m4": "Si le disque est dans l'array, lance ensuite une vérification de parité dans Unraid.",
+  "file.state.mark": "signature différente",
+  "file.state_text.mark": "La signature du système de fichiers n'est plus celle de la fiche. La bonne y reste.",
+  "file.mark_text": "Le disque porte une autre signature que la fiche, remarqué {when}. Si tu l'as reformaté toi-même, appuie sur « C'était moi ».",
+  "file.mark_gone": "La signature du système de fichiers manque sur le disque, remarqué {when}. Ne redémarre pas et ne formate rien : la feuille dit comment elle revient.",
+  "exam.unsure": {"one": "J'ai laissé {names} de côté : je ne peux pas dire avec certitude de quel disque il s'agit.", "other": "J'ai laissé {names} de côté : je ne peux pas dire avec certitude lequel est lequel."},
+  "errors.heads_left": "Certains en-têtes n'ont pas pu être supprimés. Ils sont encore dans le dossier de données."
 }

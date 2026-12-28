@@ -911,10 +911,11 @@ const LABEL = { gpt: 'GPT', mbr: 'MBR' };
 const mainName = (name) => String(name).replace(/(\d+)$/, ' $1').replace(/^./, (c) => c.toUpperCase());
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
-const stands = (d) => (!d.at ? 'none' : ['gone', 'changed'].includes(d.state) ? d.state : d.state === 'none' ? 'bare' : 'ok');
+const ODD = ['gone', 'changed', 'mark'];
+const stands = (d) => (!d.at ? 'none' : ODD.includes(d.state) ? d.state : d.state === 'none' ? 'bare' : 'ok');
 function fileChip(d) {
   const key = stands(d);
-  const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', ok: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
+  const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', mark: 'warn', ok: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
   c.title = T(`file.state_text.${key}`);
   return c;
 }
@@ -944,6 +945,10 @@ function fileBody(d) {
   if (d.state === 'changed') {
     box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
+  }
+  if (d.state === 'mark') {
+    box.appendChild(el('p', 'hc-warnline', T(d.bare ? 'file.mark_gone' : 'file.mark_text', { when: when(d.since || d.at) })));
+    if (!d.bare) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
@@ -1055,8 +1060,8 @@ function fileSection() {
     return s;
   }
   const table = el('div', 'table hc-files');
-  const first = { gone: 0, changed: 1 };
-  filed().slice().sort((a, b) => (first[a.state] ?? 2) - (first[b.state] ?? 2)).forEach((d) => table.appendChild(fileRow(d)));
+  const first = (d) => (ODD.includes(d.state) ? ODD.indexOf(d.state) : ODD.length);
+  filed().slice().sort((a, b) => first(a) - first(b)).forEach((d) => table.appendChild(fileRow(d)));
   const two = el('div', 'hc-two');
   two.append(headsBox(), homeBox());
   s.append(fileUse(), el('p', 'hc-today', T('file.writes')), table, two);
@@ -1228,7 +1233,7 @@ function examSection() {
   const names = (x) => (Array.isArray(x) ? x : []).filter((n) => typeof n === 'string');
   const note = (key, some) => (some.length ? T(key, { names: some.join(', '), n: some.length }) : '');
   s.appendChild(Office.scheduleBox({ schedule: file().schedule, last: file().last, offWords: T('exam.off_words'),
-    notes: [note('exam.slept', names(l.slept)), note('exam.skipped', names(l.skipped)), T('exam.waits')] }));
+    notes: [note('exam.slept', names(l.slept)), note('exam.skipped', names(l.skipped)), note('exam.unsure', names(l.unsure)), T('exam.waits')] }));
   return s;
 }
 
@@ -1261,7 +1266,7 @@ const sw = Office.sections({
       } },
     { id: 'file', key: 'tile.file', place: 'tile.file', section: () => fileSection(),
       tile: (a) => {
-        const odd = held().filter((d) => ['gone', 'changed'].includes(d.state));
+        const odd = held().filter((d) => ODD.includes(d.state));
         return Office.stat({ label: T('tile.file'), value: held().length ? T('file.tile', { n: held().length, of: filed().length }) : '–',
           sub: odd.length ? T('file.tile_odd', { n: odd.length }) : T(held().length ? 'file.tile_ok' : 'file.empty'), alert: odd.length > 0, ...a });
       } },
