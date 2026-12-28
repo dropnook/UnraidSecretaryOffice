@@ -290,11 +290,11 @@ $awake = array_map(fn ($d) => ['spundown' => '0'] + $d, $big);
 $out['hippocrash-big'] = $scene('big', $big, $bigZfs, $where, ['before' => $awake, 'smart' => ['disk7' => [199 => 21], 'disk14' => [5 => 12, 197 => 8]]]);
 
 foreach ($out as $name => $state) {
-    file_put_contents("$repo/tests/ui/demo/$name.json", json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    file_put_contents("$repo/tests/ui/demo/$name.json", json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
     echo str_pad($name, 26), ' ', implode(' ', array_map(fn ($p) => "{$p['name']}:{$p['verdict']}" . ($p['cases'] ? '(' . implode(',', array_column($p['cases'], 'sit')) . ')' : '') . "/{$p['loss']['one']}:{$p['loss']['why']}", array_slice($state['patients'], 0, 9))), "\n";
 }
 // the click test: a server where every kind of card, board and row is there to be clicked
 $mix = $scene('mix', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2'], 'disk1' => ['status' => 'DISK_OK'] + $home['disk1']]), $dead, $folders, ['before' => $home, 'zfs_before' => $zfs, 'smart' => ['disk1' => [199 => 9]], 'luks' => ['disk1'], 'heads' => true, 'plan' => '30 14 * * 0',
     'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdf')]]);
-file_put_contents("$repo/tests/ui/states/hippocrash.json", json_encode($mix, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+file_put_contents("$repo/tests/ui/states/hippocrash.json", json_encode($mix, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
 exec('rm -rf ' . escapeshellarg($tmp));
