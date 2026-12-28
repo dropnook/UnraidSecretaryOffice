@@ -731,6 +731,20 @@ function testHippoExam(): void
         same('hippo exam: a disk that breaks off: its entry as it was, and said', [$was, ['tank'], 'partly'], [$b->entry('MODEL_SERIAL-tank'), hippoFile()['last']['skipped'], hippoFile()['last']['how']]);
         unset($b->say['sdh']);
 
+        // «Cancel»: seen before the next disk, never in the middle of one — what was read until then is whole and stays
+        $b->ini($ini);
+        hippoFileChange(fn (array $f): array => ['disks' => array_map(fn (array $e): array => ['seen' => 1] + $e, $f['disks'])] + $f);
+        same('hippo exam: cancel, and none runs: no mark is left lying', false, (function (): bool { hippoExamStop(); return is_file(hippoExamStopped()); })());
+        $seen = null;
+        $b->open['start sdc'] = function () use (&$seen): void { hippoExamStop(); $seen = hippoExamRuns(); };
+        $b->exam();
+        $b->open = [];
+        same('hippo exam: … in the middle of disk1: said at once; that one is read to its end, none after it, no folder either', [true, [true, true], [], false],
+            [$seen['stop'] ?? null, [$b->entry('MODEL_SERIAL-disk1')['seen'] > 1, $b->entry('MODEL_SERIAL-tank')['seen'] === 1], preg_grep('/ sd[hi]1?$/', $b->asked), in_array('folders', $b->asked, true)]);
+        same('hippo exam: … and how it ended; the mark is gone', ['stopped', 'user', false], [hippoFile()['last']['how'], hippoFile()['last']['why'] ?? null, is_file(hippoExamStopped())]);
+        $b->exam();
+        same('hippo exam: … the next one isn\'t held up by it', ['ok', true], [hippoFile()['last']['how'], $b->entry('MODEL_SERIAL-tank')['seen'] > 1]);
+
         // what was left in peace is so under /mnt too, and before every place there it is asked again whether something is in the way
         $places = ['disk1' => ['name' => 'disk1', 'kind' => 'data', 'verdict' => 'ok', 'cases' => []], 'tank' => ['name' => 'tank', 'kind' => 'pool', 'verdict' => 'ok', 'cases' => []]];
         $ran = [];
@@ -814,6 +828,8 @@ function testHippoExamWaits(): void
         foreach (['array', 'parity', 'building', 'mover', 'run'] as $why) {
             check("hippo waits: … the page has a sentence for «{$why}»", isset(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')["errors.not_now_$why"]));
         }
+        // … and for each reason an examination ended early or was left out (last.why; «let_go» is never written: his file goes with him)
+        same('hippo waits: … and why one ended early or never began', [], array_values(array_filter(['array', 'parity', 'building', 'mover', 'run', 'late', 'write', 'user'], fn (string $why): bool => !isset(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')["exam.why.$why"]))));
 
         // the schedule: off until the user sets it
         same('hippo waits: no schedule at first', false, officeJobSchedule('hippocrash', "{$b->tmp}/office.cron")['enabled']);

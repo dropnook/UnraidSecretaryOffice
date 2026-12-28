@@ -46,6 +46,7 @@ desk('hippocrash', [
     'actions' => [
         'refresh'   => fn (array $r) => ['ok' => true, 'state' => hippoPage()],
         'examine'   => hippoAction(fn (array $r) => hippoExamine(optBool($r, 'wake'))),
+        'exam_stop' => hippoAction(fn (array $r) => hippoExamStop()),
         'read'      => hippoAction(fn (array $r) => hippoExamine(true, hippoMeant($r))),
         'schedule'  => hippoAction(fn (array $r) => hippoSetSchedule(cronField($r), boolField($r, 'wake'))),
         'test'      => hippoAction(fn (array $r) => hippoTestAsk('start', hippoMeant($r), textField($r, 'kind'))),
@@ -56,7 +57,7 @@ desk('hippocrash', [
     ],
     // let go: his memory, his map, his disk file with its headers and his notes on self-tests go (LETGO_DATA), its copy on the flash and what is in RAM — not while anything of his still writes
     'letgo'   => ['busy' => fn (): ?string => hippoBusy(),
-                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
+                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoExamStopped(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
 ]);
 
 /** One of his buttons: done, then his page as it is now — his judgement of it is made anew behind it */
@@ -181,6 +182,7 @@ function hippoReap(?bool $hired = null): void
             continue;
         }
         ['process' => $process, 'until' => $until, 'page' => $page, 'at' => $at, 'wait' => $wait] = $GLOBALS[$slot];
+        $one = !empty($GLOBALS[$slot]['one']);              // a disk's values alone: how the last examination ended stays as it is
         $trouble = null;
         $status = proc_get_status($process);
         if ($status['running']) {
@@ -199,7 +201,7 @@ function hippoReap(?bool $hired = null): void
         if ($slot !== 'hippoLook') {
             if ($trouble !== null || $status['exitcode'] !== 0) {
                 $trouble !== null || logLine("Dr. Hippocrash: $what ended without a result (exit code {$status['exitcode']})");
-                if ($slot === 'hippoExam' && $works) {
+                if ($slot === 'hippoExam' && $works && !$one) {
                     hippoExamLast(['at' => time(), 'how' => 'failed', 'slept' => [], 'skipped' => []]);
                 }
             } elseif ($slot === 'hippoExam') {

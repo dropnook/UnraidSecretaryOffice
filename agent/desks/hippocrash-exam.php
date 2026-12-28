@@ -259,14 +259,27 @@ function hippoExamSaid(): string
     return RUN_DIR . '/hippocrash-exam.json';
 }
 
-/** The examination that runs now — also one an agent before this one started: {n, of, name}, null: none */
+/** «Cancel»: a mark in RAM, seen before the next disk and the next folder — whatever has been read until then is whole and stays */
+function hippoExamStopped(): string
+{
+    return RUN_DIR . '/hippocrash-exam-stop';
+}
+
+function hippoExamStop(): void
+{
+    if (hippoExamRuns() !== null) {
+        writeAtomic(hippoExamStopped(), '', 0600, 0, 0);
+    }
+}
+
+/** The examination that runs now — also one an agent before this one started: {n, of, name, one: only a disk's values, stop: the user cancelled it}, null: none */
 function hippoExamRuns(): ?array
 {
     if (!is_file(hippoExamLock()) || !flockHeld(hippoExamLock())) {
         return null;
     }
     $x = readJson(hippoExamSaid()) ?? [];
-    return ['n' => (int) ($x['n'] ?? 0), 'of' => (int) ($x['of'] ?? 0), 'name' => is_string($x['name'] ?? null) ? $x['name'] : ''];
+    return ['n' => (int) ($x['n'] ?? 0), 'of' => (int) ($x['of'] ?? 0), 'name' => is_string($x['name'] ?? null) ? $x['name'] : '', 'one' => !empty($x['one']), 'stop' => is_file(hippoExamStopped())];
 }
 
 /**
@@ -314,7 +327,9 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
         return 0;                           // one runs already: that is the examination
     }
-    $say = fn (int $n, int $of, string $name) => writeAtomic(hippoExamSaid(), jsonEncode(['n' => $n, 'of' => $of, 'name' => $name]), 0600, 0, 0);
+    @unlink(hippoExamStopped());
+    $say = fn (int $n, int $of, string $name) => writeAtomic(hippoExamSaid(), jsonEncode(['n' => $n, 'of' => $of, 'name' => $name, 'one' => $one !== null]), 0600, 0, 0);
+    $user = fn (): ?string => !$hired() ? 'let_go' : (is_file(hippoExamStopped()) ? 'user' : null);
     $say(1, 1, $one ?? '');
     $state = ($scan ?? fn (): array => hippoScan(true))();          // what is wrong with them, before one is read
     $patients = is_array($state['patients'] ?? null) ? $state['patients'] : [];
@@ -323,7 +338,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     foreach ($names as $i => $name) {
         // each of them again right before: an hour may have gone by
         $disks = readCfg((string) $paths['disks_ini'], true);
-        $why = !$hired() ? 'let_go' : ($one !== null ? null : hippoHolds(readCfg((string) $paths['var_ini']), $disks, $paths['jobs'] ?? null, $paths['mover'] ?? null));
+        $why = $user() ?? ($one !== null ? null : hippoHolds(readCfg((string) $paths['var_ini']), $disks, $paths['jobs'] ?? null, $paths['mover'] ?? null));
         if ($why !== null) {
             $last = ['how' => 'stopped', 'why' => $why] + $last;
             break;
@@ -350,7 +365,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             // what was left in peace is so under /mnt too, a pool as soon as one of its disks is
             $all = hippoFileDisks(readCfg((string) $paths['disks_ini'], true));
             $leave = array_values(array_unique(array_map(fn (string $n): string => (string) ($all[$n]['pool'] ?? $n), [...$last['slept'], ...$last['skipped']])));
-            $holds = fn (): ?string => !$hired() ? 'let_go' : hippoHolds(readCfg((string) $paths['var_ini']), readCfg((string) $paths['disks_ini'], true), $paths['jobs'] ?? null, $paths['mover'] ?? null);
+            $holds = fn (): ?string => $user() ?? hippoHolds(readCfg((string) $paths['var_ini']), readCfg((string) $paths['disks_ini'], true), $paths['jobs'] ?? null, $paths['mover'] ?? null);
             $why = ($folders ?? 'hippoExamFolders')($patients, $wake, fn (string $name) => $say(count($names), count($names), $name), $leave, $holds);
             $last = ($why !== null ? ['how' => 'stopped', 'why' => $why] : []) + $last;
         }
@@ -366,6 +381,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         }
     }
     @unlink(hippoExamSaid());
+    @unlink(hippoExamStopped());
     return 0;
 }
 
@@ -575,6 +591,7 @@ function hippoExamStart(array $args): void
     if ($GLOBALS['hippoExam'] === null) {
         throw new Problem('exam_start');
     }
+    $GLOBALS['hippoExam']['one'] = in_array('read', $args, true);
 }
 
 function hippoDueFile(): string
@@ -722,7 +739,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         $name = (string) ($d['name'] ?? $section);
         if (in_array($d['type'] ?? '', ['Parity', 'Data', 'Cache'], true) && !isset($now[$name]) && diskstateAssigned($d)) {
             $id = diskstateId($d) ?: (string) ($d['idSb'] ?? '');
-            $rest[] = ['name' => $name, 'place' => ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type']], 'id' => $id, 'size' => num((string) (($d['size'] ?? '') ?: ($d['sizeSb'] ?? '0'))) * 1024 ?: null,
+            $rest[] = ['name' => $name, 'place' => ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'][$d['type']], 'pool' => $d['type'] === 'Cache' ? hippoPoolOf($name, $all) : null, 'id' => $id, 'size' => num((string) (($d['size'] ?? '') ?: ($d['sizeSb'] ?? '0'))) * 1024 ?: null,
                        'fs' => (string) (($d['fsType'] ?? '') ?: ($file['disks'][$id]['fs'] ?? '')), 'at' => $id === '' ? null : $file['disks'][$id]['seen'] ?? null];
         }
     }
@@ -737,7 +754,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         $new = $x['state'] === 'changed' ? $e['new'] : null;
         $shown = $new ?? $t;
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
-        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
+        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
                     'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
                     'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'part' => $x['part'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['head'], 'lost' => $x['state'] === 'gone' && $t === null ? ['at' => $e['gone']['at'] ?? null, 'bytes' => ($e['psize'] ?? 0) ?: null] : null, 'table' => $shown['text'] ?? '',

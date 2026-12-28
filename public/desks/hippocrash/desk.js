@@ -29,6 +29,7 @@ let page = '';                     // his two pages: '' the consulting hours, 't
 let again = 0;                     // asks once more while a look is under way
 let asks = 0;                      // … how often it did, for the same state
 let age = 0;                       // s: how old the state was when it was answered, by the server's clock
+let begun = null;                  // what the user just asked for: {what: exam | read | test, name, was, seen, ran}, until its end is known
 const unfolded = new Set();        // the cards and rows opened in this visit
 
 const patients = () => (state && Array.isArray(state.patients) ? state.patients : []).filter((p) => p && typeof p.name === 'string');
@@ -52,11 +53,106 @@ function took(j) {
     state = { ...j.state, trouble: t };
     age = typeof j.age === 'number' ? j.age : 0;
   }
+  if (j.ok && j.state) ended(j.state);
   if (view) render();
   // his looks run beside the agent, which answers at once with the last state: the page asks again until the new one is there
   clearTimeout(again);
   const going = !state || state.looking || state.mapping || (j.stale && !trouble());
-  if (going && view && Office.agent.running && asks < 90) again = setTimeout(() => { if (view) { asks++; load(true); } }, state && state.mapping && !state.looking ? 4000 : asks < 10 ? 700 : 2500);
+  if (going && view && Office.agent.running && (asks < 90 || exam())) again = setTimeout(() => { if (view) { asks++; load(true); } }, asks < 10 ? 700 : state && state.mapping && !state.looking ? 4000 : 2500);
+}
+
+// ------------------------------------------------------------------ work the user asked for: seen at once, where it was asked for, until its end
+
+/** An examination or a question to a disk is under way: no second one beside it */
+const busy = () => !!begun || !!(state && state.mapping);
+
+/** Asked for by a click: said on the page before the agent has answered */
+async function begin(what, action, params = {}) {
+  if (busy()) return;
+  begun = { what, name: params.disk || '', was: (smartDisks().find((d) => d.name === params.disk) || {}).read, seen: false, ran: false };
+  asks = 0;
+  if (view) render();
+  if (!(await send(action, params))) { begun = null; if (view) render(); }
+}
+
+/** The agent's answer: still at it, or how it ended — once, as a toast, wherever the page stands now. Only of an answer of his own (a kept state doesn't say whether anything runs) */
+function ended(s) {
+  if (!begun || typeof s.mapping !== 'boolean') return;
+  if (exam()) begun.ran = true;
+  if (s.mapping) { begun.seen = true; return; }
+  if (!begun.seen || s.looking) return;                // … and the look after it, which brings the new values
+  const { what, name, was } = begun;
+  begun = null;
+  if (what === 'exam') {
+    const l = file().last || {};
+    const why = whyText(l);
+    Office.toast(l.how === 'ok' ? T('exam.done') : l.how === 'partly' ? T('exam.done_partly') : `${T(l.how === 'stopped' ? 'exam.ended' : 'exam.failed')} ${why}`.trim(), !['ok', 'partly'].includes(l.how) && l.why !== 'user');
+  } else if (what === 'read') {
+    const d = smartDisks().find((x) => x.name === name);
+    Office.toast(T(d && d.read && d.read !== was ? 'smart.read_done' : 'smart.read_none', { name }), !(d && d.read && d.read !== was));
+  }
+}
+
+/** Why the last examination didn't go through: a sentence for each reason the agent writes */
+const whyText = (l) => (l && l.why && ['stopped', 'skipped', 'failed'].includes(l.how) && Office.has(`${ID}.exam.why.${l.why}`) ? T(`exam.why.${l.why}`) : '');
+
+/** «I am examining …», where it was asked for. one: only the line of this disk's values; null: nothing runs */
+function workLine(one = '') {
+  const e = exam();
+  const mine = begun && begun.what === (one ? 'read' : 'exam') && (!one || begun.name === one);
+  const runs = e && (one ? e.one && e.name === one : !e.one);
+  if (!mine && !runs) return null;
+  const c = el('div', 'callout hc-work running');
+  c.setAttribute('role', 'status');
+  c.append(el('span', 'spin'), el('span', '', runs ? (one ? T('smart.reading', { name: one }) : e.stop ? T('exam.stopping', { name: e.name || '–' }) : T('exam.running', { name: e.name || '–', i: Number(e.n) || 1, of: Number(e.of) || 1 }))
+    : T(begun.ran ? 'exam.ending' : 'exam.beginning')));
+  if (runs && !one) {
+    const b = act(T('exam.stop'), () => { b.disabled = true; send('exam_stop'); });
+    if (e.stop) b.disabled = true;
+    c.appendChild(b);
+  }
+  return c;
+}
+/** The button that begins an examination: off while one runs, and while Unraid isn't in normal operation */
+function examButton(cls) {
+  const b = act(T('exam.now'), examAsk, cls);
+  if (busy() || !ready()) b.disabled = true;
+  if (!ready() && state && Office.has(`${ID}.phase.${state.phase}`)) b.title = T(`phase.${state.phase}`);
+  return b;
+}
+
+// ------------------------------------------------------------------ the keyboard's place
+
+/** Each answer draws the page anew: who works with the keyboard stays on the same control — by its place, its words and its number there */
+const CONTROLS = 'button, a[href], input, select, textarea, summary';
+function focusMark() {
+  const a = document.activeElement;
+  if (!view || !a || !view.contains(a) || !a.matches(CONTROLS)) return null;
+  const home = a.closest('[data-place]');
+  const all = [...(home || view).querySelectorAll(CONTROLS)];
+  return { a, place: home ? home.dataset.place : '', self: a === home, tag: a.tagName, text: a.textContent, i: all.indexOf(a), n: all.filter((x) => x.tagName === a.tagName && x.textContent === a.textContent).indexOf(a) };
+}
+function focusBack(m) {
+  if (!m || !view) return;
+  if (m.a.isConnected && !m.a.disabled) { m.a.focus({ preventScroll: true }); return; }
+  const home = m.place ? [...view.querySelectorAll('[data-place]')].find((x) => x.dataset.place === m.place) : view;
+  if (!home) return;
+  const all = [...home.querySelectorAll(CONTROLS)];
+  const to = m.self ? home : all.filter((x) => x.tagName === m.tag && x.textContent === m.text)[m.n] || (all[m.i] && all[m.i].tagName === m.tag ? all[m.i] : null);
+  const it = to && !to.disabled ? to : all.slice(Math.max(0, m.i)).concat(all).find((x) => !x.disabled);
+  if (it) it.focus({ preventScroll: true });
+}
+/** Drawn anew with the keyboard's place kept: the section alone, or (render()) the page */
+function keepFocus(draw) {
+  const m = focusMark();
+  draw();
+  if (m && !view.contains(document.activeElement)) focusBack(m);
+}
+const redraw = () => keepFocus(() => sw.render());
+/** A dialog gives the keyboard back to where it was opened */
+function ask(o) {
+  const m = focusMark();
+  return Office.dialog({ ...o, onClose: () => focusBack(m) });
 }
 
 // ------------------------------------------------------------------ words
@@ -195,6 +291,7 @@ function caseBox(p, c, top, flat) {
     const steps = list(s.s);
     // the button for the diagnostics right below the step that asks for them
     const diag = steps.children[s.at.diag !== undefined ? s.at.diag : s.at['@diag_too']];
+    toSheet(c, s.at, steps);
     if (diag) {
       const a = el('a', 'btn small', T('board.diag'));
       a.href = '/Tools/Diagnostics';
@@ -204,10 +301,28 @@ function caseBox(p, c, top, flat) {
     }
     box.append(el('h4', '', T('board.step')), steps);
   }
-  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name, id: (c.p || {}).id })));
+  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
+}
+
+/** Right below the step that sends to the disk record: the sheet, the header — before every other button, for that is what to do first */
+function toSheet(c, at, steps) {
+  const p = c.p || {};
+  const d = filed().find((x) => x.name === p.name && (!p.id || x.id === p.id));
+  const first = (...keys) => keys.map((k) => at[k]).find((i) => i !== undefined);
+  const li = steps.children[first('@head', '@head_only', '@head_calm', '@sheet', '@changed_back')];
+  if (!li || !d) return;
+  const row = el('div', 'hc-act');
+  if (first('@head', '@head_only', '@head_calm') !== undefined && d.head) row.appendChild(act(T('heads.download'), () => headDownload(d), 'small'));
+  if (first('@head', '@sheet', '@changed_back') !== undefined) {
+    const b = el('button', 'btn small', T('board.to_sheet'));
+    b.type = 'button';
+    b.onclick = () => { paper = true; sw.pick('file', 'route'); render(); Office.reveal('file.title'); };
+    row.appendChild(b);
+  }
+  if (row.childNodes.length) li.appendChild(row);
 }
 
 /** What is at stake: from the same loss as below — the shares without a copy elsewhere first, and when they were seen there */
@@ -336,7 +451,7 @@ function lossBody(p) {
   if (p.kind === 'parity') return box;
   if (!Array.isArray(l.shares)) {
     const v = el('span', '', `${noShares(p)} `);
-    if (never()) v.appendChild(act(T('exam.now'), examAsk));
+    if (never()) v.appendChild(workLine() || examButton());
     row(T('loss.shares'), v);
     return box;
   }
@@ -353,7 +468,7 @@ function lossBody(p) {
   if (!all && l.shares.length > SHARES_SHOWN) {
     const b = el('button', 'btn small plain', T('loss.more', { n: l.shares.length - SHARES_SHOWN }));
     b.type = 'button';
-    b.onclick = () => { unfolded.add(`shares:${p.name}`); Office.keepInPlace(b, () => sw.render()); };
+    b.onclick = () => { unfolded.add(`shares:${p.name}`); Office.keepInPlace(b, redraw); };
     box.appendChild(b);
   }
   const links = colleagues();
@@ -418,7 +533,7 @@ function card(p) {
   if (p.fewer) b.appendChild(el('small', '', T('card.fewer', { when: fmt.date(p.fewer) })));
   b.appendChild(verdictChip(p));
   if (p.verdict === 'asleep' || p.verdict === 'unseen' || !live()) b.appendChild(el('small', '', p.looked ? T('card.as_of', { when: when(p.looked) }) : T('card.never')));
-  b.onclick = () => { if (on) unfolded.delete(key); else unfolded.add(key); Office.keepInPlace(b, () => sw.render()); };
+  b.onclick = () => { if (on) unfolded.delete(key); else unfolded.add(key); Office.keepInPlace(b, redraw); };
   return b;
 }
 
@@ -507,6 +622,7 @@ function lossSection() {
     if (n) meta.appendChild(el('span', 'hc-no', T('loss.bare', { n })));
     if (some) meta.appendChild(el('span', 'hc-part', T('loss.partly', { n: some })));
     if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
+    if (p.kind !== 'parity' && never()) meta.appendChild(el('span', '', T('loss.not_yet')));
     main.append(name, el('div', 'hc-say', lossText(p)), meta);
     r.appendChild(main);
     unfolds(r, name, key, () => lossBody(p));
@@ -516,7 +632,7 @@ function lossSection() {
   if (folded.size) {
     const b = el('button', 'btn small plain hc-restbtn', T('loss.rest', { n: folded.size }));
     b.type = 'button';
-    b.onclick = () => { unfolded.add('loss:rest'); Office.keepInPlace(table, () => sw.render()); };
+    b.onclick = () => { unfolded.add('loss:rest'); Office.keepInPlace(table, redraw); };
     s.appendChild(b);
   }
   return s;
@@ -642,7 +758,7 @@ function testCell(d) {
   const x = d.test || {};
   const box = el('div', 'hc-cell');
   if (x.run) {
-    const line = el('span', 'hc-main', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
+    const line = el('span', 'hc-main running', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
     line.appendChild(el('span', 'spin'));
     box.append(line, lifeBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
   } else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
@@ -751,7 +867,7 @@ function smartBody(d) {
   }
   const foot = el('div', 'hc-foot');
   foot.append(el('span', '', d.read ? T('smart.read', { when: when(d.read) }) : T('smart.never_read')));
-  if (!silent(d)) foot.appendChild(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => send('read', { disk: d.name, id: d.id })));
+  if (!silent(d)) foot.appendChild(workLine(d.name) || idle(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => begin('read', 'read', { disk: d.name, id: d.id })), true));
   box.appendChild(foot);
   return box;
 }
@@ -777,17 +893,32 @@ function act(text, fn, cls = 'small plain') {
   return b;
 }
 
+/** … and off while something of his runs; reads: also while the array doesn't */
+function idle(b, reads) {
+  if (busy() || (reads && !ready())) b.disabled = true;
+  return b;
+}
+
 /** To the agent, from a fresh state; his answer is drawn at once */
 async function send(action, params) {
   if (!(await Office.freshState(ID))) return false;
   const j = await Office.api.post(`${ID}.${action}`, params || {});
   if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); return false; }
   if (j.state) took(j);
-  return true;
+  return j.ok;
 }
 
 const lasts = (m) => (m >= 90 ? T('test.hours', { n: Math.round(m / 60) }) : T('test.minutes', { n: Math.max(1, Math.round(m)) }));
 const NOT_NOW = ['parity', 'building', 'stopped'];
+
+/** «I am asking …»: a test just begun or cancelled, until the disk has answered */
+function asked(d) {
+  if (!begun || begun.what !== 'test' || begun.name !== d.name) return null;
+  const s = el('span', 'hc-work running');
+  s.setAttribute('role', 'status');
+  s.append(el('span', 'spin'), el('span', '', T('test.asking', { name: d.name })));
+  return s;
+}
 
 function testBox(d) {
   const x = d.test || {};
@@ -797,11 +928,12 @@ function testBox(d) {
   if (x.can === false) { p('test.cannot_text'); return box; }
   if (x.run) {
     const line = p('test.running_text', { kind: testKind(x.run), percent: fmt.number(Number(x.run.percent) || 0) }, 'hc-main');
+    line.classList.add('running');
     line.append(' ', el('span', 'spin'));
     box.append(lifeBar(Number(x.run.percent) || 0));
     if (x.run.end) p('test.until', { when: Office.scheduleWhen(x.run.end) });
     if (x.run.kind === 'long' && x.sleepy) p('test.sleepy');
-    box.appendChild(el('div', 'hc-act')).appendChild(act(T('test.stop'), () => send('test_stop', { disk: d.name, id: d.id })));
+    box.appendChild(el('div', 'hc-act')).appendChild(asked(d) || idle(act(T('test.stop'), () => begin('test', 'test_stop', { disk: d.name, id: d.id }))));
     return box;
   }
   if (x.refused) p('test.refused', {}, 'hc-warnline');
@@ -822,7 +954,8 @@ function testBox(d) {
   if (d.asleep) p('test.wakes', { name: d.name });
   if (x.sleepy) p('test.sleepy');
   const row = el('div', 'hc-act');
-  ['short', 'long'].forEach((kind) => row.append(act(num(x[kind]) ? T(`test.start_${kind}`, { time: lasts(x[kind]) }) : T(`test.go_${kind}`), () => send('test', { disk: d.name, id: d.id, kind }))));
+  if (asked(d)) row.append(asked(d));
+  else ['short', 'long'].forEach((kind) => row.append(idle(act(num(x[kind]) ? T(`test.start_${kind}`, { time: lasts(x[kind]) }) : T(`test.go_${kind}`), () => begin('test', 'test', { disk: d.name, id: d.id, kind })))));
   box.appendChild(row);
   return box;
 }
@@ -906,6 +1039,7 @@ function smartSection() {
   const s = el('section', 'section');
   const f = smartBar().read();
   s.appendChild(Office.sectionHead(T('smart.title'), T('smart.sub'), { place: 'smart.title' }));
+  if (workLine()) s.appendChild(workLine());
   if (!smartDisks().length) { s.appendChild(el('p', 'hc-today', T('smart.nothing'))); return s; }
   const g = glances();
   if (g) s.appendChild(g);
@@ -931,9 +1065,29 @@ const held = () => filed().filter((d) => d.at);
 const rest = () => (Array.isArray(file().rest) ? file().rest : []).filter((d) => d && typeof d.name === 'string');
 const LABEL = { gpt: 'GPT', mbr: 'MBR' };
 
-/** A place as Unraid's page Main writes it: «Disk 1», «Cache 2», «Parity» — on the sheet, which must be understood there */
-const mainName = (name) => String(name).replace(/(\d+)$/, ' $1').replace(/^./, (c) => c.toUpperCase());
-const placeName = (d) => `${mainName(d.name)} (${d.name})`;
+/** A place in words, the same in the record and on the sheet: «Disk 1», «Parity», «Pool cache, 2 of 2». Unraid's own name (disk1) stays in the commands and their files */
+function placeName(d) {
+  const own = String(d.name);
+  const n = (/^(?:disk|parity)(\d+)$/.exec(own) || [])[1];
+  if (d.place === 'data' && n) return T('place.disk', { n });
+  if (d.place === 'parity') return n ? T('place.parity_n', { n }) : T('place.parity');
+  if (d.place !== 'pool' || !d.pool || !own.startsWith(d.pool)) return own;
+  const at = (x) => { const s = String(x.name).slice(d.pool.length); return s === '' ? 1 : /^\d+$/.test(s) ? Number(s) : 0; };
+  const its = [...filed(), ...rest()].filter((x) => x.pool === d.pool && String(x.name).startsWith(d.pool));
+  const of = Math.max(1, Number(d.mates) || 0, its.length, ...its.map(at));
+  if (!at(d)) return T('place.pool', { name: own });             // a pool's special device (cache~log): as Unraid calls it
+  return of > 1 ? T('place.pool_n', { name: d.pool, n: at(d), of }) : T('place.pool', { name: d.pool });
+}
+
+/** What a table says, as people read it: a line a partition. Never a device's letter: tomorrow it is another disk's */
+function tableLines(text) {
+  const out = String(text || '').split('\n').map((l) => /^\/dev\/\S*?(\d+)\s*:\s*(.+)$/.exec(l)).filter(Boolean).map((m) => {
+    const v = Object.fromEntries(m[2].split(',').map((x) => /^\s*(\w+)\s*=\s*(.*?)\s*$/.exec(x)).filter(Boolean).map((x) => [x[1], x[2].replace(/^"|"$/g, '')]));
+    return T(v.uuid ? 'table.line' : 'table.line_plain', { n: m[1], start: v.start || '–', size: v.size || '–', type: v.type || '–', uuid: v.uuid || '' });
+  });
+  return out.length ? out : [T('table.none')];
+}
+const tableBox = (text) => list(tableLines(text));
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
 const ODD = ['gone', 'changed', 'mark'];
@@ -951,7 +1105,7 @@ function fileRow(d) {
   const r = el('div', 'row nocheck unfolds hc-row hc-file');
   Office.place(`file:${d.name}`, r);
   const where = el('div', 'hc-cell');
-  const name = el('button', 'row-name hc-name', d.name);
+  const name = el('button', 'row-name hc-name', placeName(d));
   name.type = 'button';
   where.append(name, el('small', '', [size(d.size), d.fs ? fsName(d.fs) : ''].filter(Boolean).join(' · ')));
   const which = el('div', 'hc-cell');
@@ -972,11 +1126,11 @@ function fileBody(d) {
   if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', `${T(d.lost ? 'file.lost_text' : 'file.gone_text', { when: when(d.since || d.at) })} ${way('table')}`));
   if (d.state === 'changed') {
     box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
-    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name, id: d.id })));
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
   }
   if (d.state === 'mark') {
     box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : T('file.mark_text', { when: when(d.since || d.at) })));
-    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name, id: d.id })));
+    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, true)));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
@@ -991,15 +1145,21 @@ function fileBody(d) {
     if (d.before) row.appendChild(act(T('heads.download_before'), () => headDownload(d, true)));
   }
   if (stands(d) === 'bare') { box.appendChild(el('p', '', T('file.state_text.bare'))); return box; }
-  box.append(el('h4', '', T('file.table', { kind: LABEL[d.label] || '–' })), el('pre', 'code hc-pre', d.table || '–'));
+  box.append(el('h4', '', T('file.table', { kind: LABEL[d.label] || '–' })), tableBox(d.table));
   const older = (Array.isArray(d.was) ? d.was : []).filter((x) => x && x.t);
   if (older.length) {
     const det = keepFold(el('details', 'hc-details'), `was:${d.name}`, d.state === 'changed');
     det.appendChild(el('summary', '', T('file.older', { n: older.length })));
-    older.forEach((x) => det.append(el('p', '', T('card.as_of', { when: fmt.date(x.t) })), el('pre', 'code hc-pre', x.table || '–')));
+    older.forEach((x) => det.append(el('p', '', T('card.as_of', { when: fmt.date(x.t) })), tableBox(x.table)));
     box.appendChild(det);
   }
   return box;
+}
+
+/** «That was me»: asked once more, with what holds from then on */
+function mineAsk(d, mark) {
+  ask({ title: T('mine.ask', { name: d.name }), body: T(mark ? 'mine.mark' : 'mine.table'),
+    buttons: [{ text: Office.t('common.cancel') }, { text: T('file.mine'), kind: '', act: () => send('mine', { disk: d.name, id: d.id }) }] });
 }
 
 /** A header as a file, for a place that isn't this server; before: the one before it */
@@ -1055,7 +1215,7 @@ function headsBox() {
   return box;
 }
 function headsAsk(on) {
-  Office.dialog({ title: T(on ? 'heads.ask_on' : 'heads.ask_off'), body: T(on ? 'heads.ask_on_text' : 'heads.ask_off_text'),
+  ask({ title: T(on ? 'heads.ask_on' : 'heads.ask_off'), body: T(on ? 'heads.ask_on_text' : 'heads.ask_off_text'),
     buttons: [{ text: Office.t('common.cancel') }, { text: T(on ? 'heads.do_on' : 'heads.do_off'), kind: on ? '' : 'danger', act: () => send('heads', { on }) }] });
 }
 
@@ -1073,7 +1233,7 @@ function homeBox() {
   p('print');
   if ((file().heads || {}).on) p(`heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : 'here'}`);
   const inside = filed().filter((d) => d.head && d.pool && d.pool === h.on);
-  if (inside.length) p('heads_inside', { names: inside.map((d) => d.name).join(', '), n: inside.length }).className = 'hc-warnline';
+  if (inside.length) p('heads_inside', { names: inside.map((d) => placeName(d)).join('; '), n: inside.length }).className = 'hc-warnline';
   return box;
 }
 
@@ -1081,17 +1241,16 @@ let paper = false;                 // the sheet stands in the file's place
 function fileSection() {
   const s = el('section', 'section');
   const has = held().length > 0;
-  const turn = has ? act(T(paper ? 'sheet.back' : 'sheet.show'), () => { paper = !paper; sw.render(); }, paper ? 'small plain' : 'small') : null;
+  const turn = has ? act(T(paper ? 'sheet.back' : 'sheet.show'), () => { paper = !paper; redraw(); }, paper ? 'small plain' : 'small') : null;
   if (turn) turn.disabled = false;
   s.appendChild(Office.sectionHead(T('file.title'), T('file.sub'), ...(turn ? [turn] : []), { place: 'file.title' }));
+  if (workLine()) s.appendChild(workLine());
   if (paper && has) { s.appendChild(sheetPart()); return s; }
   if (!has) {
     const e = el('div', 'hc-free');
     e.append(Office.avatar(ID, true), el('p', '', T('file.empty')), el('small', '', T('file.empty_text')));
     const row = el('div', 'hc-act');
-    const now = act(T('exam.now'), examAsk, '');
-    if (exam()) now.disabled = true;
-    row.append(now, act(T('exam.plan'), planAsk, 'plain'));
+    row.append(examButton(''), act(T('exam.plan'), planAsk, 'plain'));
     e.appendChild(row);
     s.append(e, fileUse());
     return s;
@@ -1108,10 +1267,10 @@ function fileSection() {
 // ------------------------------------------------------------------ the sheet: paper for the day the server doesn't start
 
 /**
- * The sheet as a node: shown on the page, printed and downloaded as it stands here. First what holds on any bad day, in the order of his boards; then which disk goes where; then the ways back.
+ * The sheet as a node: shown on the page, printed and downloaded as it stands here. copy(code): a block's copy button, where there is one (never on paper). First what holds on any bad day, in the order of his boards; then which disk goes where; then the ways back.
  * Its commands are the agent's (hippoSheetOf()), word for word as they were tried; a disk it has none for is named with the reason
  */
-function sheet() {
+function sheet(copy) {
   const p = el('article', 'hc-sheet');
   const steps = (keys) => { const ol = el('ol'); keys.forEach((k) => ol.appendChild(el('li', '', T(`sheet.${k}`, { now: T('exam.now') })))); return ol; };
   const loud = (text) => el('p', 'hc-sheet-stop', text);
@@ -1126,7 +1285,7 @@ function sheet() {
 
   const has = (d, what) => !!(d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
   const some = (what) => held().filter((d) => has(d, what));
-  const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map(placeName);
+  const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map((d) => placeName(d));
   if (['table', 'marks', 'head'].some((what) => some(what).length)) {
     p.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste')), steps(['w1', 'w2', 'w3', 'w4', 'w5']));
   }
@@ -1141,9 +1300,9 @@ function sheet() {
       d.sheet[what].forEach(([k, code], i) => {
         const pre = el('pre', 'code', code);
         pre.dataset.cmd = '1';                          // on paper broken only between two words of the shell (Office.paperCommands)
-        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre);
+        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre, ...(copy ? [copy(code)] : []));
       });
-      if (what === 'table') b.append(el('h4', '', T('sheet.should')), el('pre', 'code', d.sheet.text));
+      if (what === 'table') b.append(el('h4', '', T('sheet.should')), tableBox(d.sheet.text));
       p.appendChild(b);
     });
   };
@@ -1152,15 +1311,47 @@ function sheet() {
   part('marks', 'sheet.marks', [steps(['m1', 'm2', 'm3', 'open', ...array('marks')])]);
   part('head', 'sheet.heads', [steps(['h1', 'h2', 'h3', 'h4', 'open', ...array('head')])]);
   const without = ['pool', 'moved', 'parity'].filter((k) => none(k).length);
-  if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join(', ') }))));
+  if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join('; ') }))));
   return p;
 }
 
 const PAPER = '@page{margin:14mm}body{font:11pt/1.45 sans-serif;margin:14mm}@media print{body{margin:0}}h1{font-size:17pt;margin:0}h2{font-size:12.5pt;margin:7mm 0 2mm}h3{font-size:11pt;margin:5mm 0 1mm;overflow-wrap:anywhere}h4{font-size:9.5pt;margin:2.5mm 0 1mm}p{margin:0 0 2mm}'
   + 'table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:1.2mm 3mm 1.2mm 0;border-bottom:1px solid;vertical-align:top;overflow-wrap:anywhere}pre{font:8.5pt/1.4 monospace;white-space:pre-wrap;border:1px solid;padding:2mm;margin:1mm 0}'
-  + 'li{margin:1mm 0}h2,h3,h4,h3+p{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}';
-/** The sheet as a page of its own: it opens anywhere, without this server */
-function sheetPage() {
+  + 'li{margin:1mm 0}h2,h3,h4,h3+p{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}.hc-copy{font:inherit;font-size:10pt;margin-bottom:2mm}@media print{.hc-copy{display:none}}';
+/**
+ * The downloaded sheet's own script: a block's button copies the command as the agent wrote it — by the browser's clipboard, else the old way, else the text is marked for the
+ * user's own Ctrl+C. It asks nobody anything; without scripts the buttons stay hidden
+ */
+const COPY = `document.querySelectorAll('.hc-copy').forEach(function (b) {
+  b.hidden = false;
+  var pre = b.previousElementSibling;
+  function say(text) { var was = b.dataset.name; b.textContent = text; setTimeout(function () { b.textContent = was; }, 2500); }
+  function old() {
+    var t = document.createElement('textarea'), ok = false;
+    t.value = b.dataset.text; t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; document.body.appendChild(t); t.select();
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    t.remove();
+    if (ok) { say(b.dataset.done); return; }
+    var r = document.createRange(), s = getSelection();
+    r.selectNodeContents(pre); s.removeAllRanges(); s.addRange(r); say(b.dataset.mark);
+  }
+  b.onclick = function () { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.text).then(function () { say(b.dataset.done); }, old); else old(); };
+});`;
+function copyLater(code) {
+  const b = el('button', 'hc-copy', Office.t('common.copy'));
+  b.type = 'button';
+  b.hidden = true;
+  Object.assign(b.dataset, { text: code, name: Office.t('common.copy'), done: Office.t('common.copied'), mark: T('sheet.marked') });
+  return b;
+}
+function copyNow(code) {
+  const b = el('button', 'btn small plain hc-copy', Office.t('common.copy'));
+  b.type = 'button';
+  b.onclick = () => Office.copy(code);
+  return b;
+}
+/** The sheet as a page of its own: it opens anywhere, without this server. paper: to be printed at once, without buttons */
+function sheetPage(paper) {
   const d = document.implementation.createHTMLDocument(T('sheet.title', { host: Office.config.host || 'Unraid' }));
   const meta = d.createElement('meta');
   meta.setAttribute('charset', 'utf-8');
@@ -1169,8 +1360,9 @@ function sheetPage() {
   d.head.prepend(meta);
   d.head.appendChild(style);
   d.documentElement.lang = Office.lang;
-  d.body.appendChild(d.importNode(sheet(), true));
+  d.body.appendChild(d.importNode(sheet(paper ? null : copyLater), true));
   Office.paperCommands(d.body);                     // a page of its own: core.js's beforeprint doesn't reach it
+  if (!paper) d.body.appendChild(d.createElement('script')).textContent = COPY;
   return `<!doctype html>\n${d.documentElement.outerHTML}`;
 }
 /** Printed from a page of its own: the paper without Unraid's menu around it */
@@ -1178,7 +1370,7 @@ function sheetPrint() {
   const f = el('iframe', 'hc-printer');
   f.setAttribute('aria-hidden', 'true');
   f.onload = () => { f.contentWindow.onafterprint = () => setTimeout(() => f.remove(), 0); f.contentWindow.focus(); f.contentWindow.print(); };
-  f.srcdoc = sheetPage();
+  f.srcdoc = sheetPage(true);
   document.getElementById('sso').appendChild(f);
 }
 function sheetDownload() {
@@ -1191,7 +1383,7 @@ function sheetPart() {
   const down = act(T('sheet.download'), sheetDownload);
   print.disabled = down.disabled = false;          // nothing of it needs the agent
   row.append(print, down, el('span', 'hc-quiet', T('sheet.keep')));
-  box.append(row, sheet());
+  box.append(row, sheet(copyNow));
   return box;
 }
 
@@ -1217,7 +1409,7 @@ function examAsk() {
     box.appendChild(label);
   }
   if (ill.length) box.appendChild(el('p', '', T('exam.skips', { names: ill.join(', '), n: ill.length })));
-  Office.dialog({ title: T('exam.ask'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: T('exam.go'), kind: '', act: () => send('examine', { wake }) }] });
+  ask({ title: T('exam.ask'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: T('exam.go'), kind: '', act: () => { begin('exam', 'examine', { wake }); } }] });
 }
 
 /** The user's schedule: off, once a week, once a month, each with its time; sleeping disks are left out unless told otherwise */
@@ -1261,7 +1453,7 @@ function planAsk() {
   box.append(clock, label);
   const update = () => { week.disabled = mode !== 'week'; month.disabled = mode !== 'month'; time.disabled = wake.disabled = mode === 'off'; };
   update();
-  Office.dialog({ title: T('exam.plan_title'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: Office.t('office.schedule.save'), kind: '', act: () => {
+  ask({ title: T('exam.plan_title'), body: box, buttons: [{ text: Office.t('common.cancel') }, { text: Office.t('office.schedule.save'), kind: '', act: () => {
     if (mode !== 'off' && !/^\d\d:\d\d$/.test(time.value)) { Office.toast(Office.t('office.schedule.need_time'), true); return false; }
     const [h, min] = time.value.split(':').map(Number);
     return send('schedule', { cron: mode === 'off' ? '' : `${min} ${h} ${mode === 'month' ? month.value : '*'} * ${mode === 'week' ? week.value : '*'}`, wake: wake.checked });
@@ -1270,20 +1462,13 @@ function planAsk() {
 
 function examSection() {
   const s = el('section', 'section');
-  const going = exam();
-  const now = act(T('exam.now'), examAsk, 'small');
-  if (going) now.disabled = true;
-  s.appendChild(Office.sectionHead(T('exam.title'), T('exam.sub'), act(T('exam.plan'), planAsk), now, { place: 'exam.title' }));
-  if (going) {
-    const c = el('div', 'callout', `${T('exam.running', { name: going.name || '–', i: Number(going.n) || 1, of: Number(going.of) || 1 })} `);
-    c.appendChild(el('span', 'spin'));
-    s.appendChild(c);
-  }
+  s.appendChild(Office.sectionHead(T('exam.title'), T('exam.sub'), act(T('exam.plan'), planAsk), examButton('small'), { place: 'exam.title' }));
+  if (workLine()) s.appendChild(workLine());
   const l = file().last || {};
   const names = (x) => (Array.isArray(x) ? x : []).filter((n) => typeof n === 'string');
   const note = (key, some) => (some.length ? T(key, { names: some.join(', '), n: some.length }) : '');
-  s.appendChild(Office.scheduleBox({ schedule: file().schedule, last: file().last, offWords: T('exam.off_words'),
-    notes: [note('exam.slept', names(l.slept)), note('exam.skipped', names(l.skipped)), note('exam.unsure', names(l.unsure)), T('exam.waits')] }));
+  s.appendChild(Office.scheduleBox({ schedule: file().schedule, last: file().last, off: T('tile.exam_off'), offWords: T('exam.off_words'),
+    notes: [whyText(l), note('exam.slept', names(l.slept)), note('exam.skipped', names(l.skipped)), note('exam.unsure', names(l.unsure)), T('exam.waits')] }));
   return s;
 }
 
@@ -1321,7 +1506,7 @@ const sw = Office.sections({
           sub: odd.length ? T('file.tile_odd', { n: odd.length }) : T(held().length ? 'file.tile_ok' : 'file.empty'), alert: odd.length > 0, ...a });
       } },
     { ...Office.scheduleTile(ID, { key: 'tile.exam' }), section: () => examSection(),
-      tile: (a) => Office.scheduleTile(ID, { key: 'tile.exam', schedule: file().schedule || null, last: exam() ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
+      tile: (a) => Office.scheduleTile(ID, { key: 'tile.exam', off: T('tile.exam_off'), schedule: file().schedule || null, last: exam() && !exam().one ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
   ],
 });
 
@@ -1338,7 +1523,7 @@ function bubbleText() {
   if (look.length) return T('bubble.look', names(look));
   if (by('wait').length) return T('bubble.wait', names(by('wait')));
   if (by('unseen').length) return T('bubble.unseen');
-  return T('bubble.ok');
+  return never() ? T('bubble.new', { file: T('tile.file'), button: T('exam.now') }) : T('bubble.ok');
 }
 
 /** The boards in the bubble's place: the first open, the others folded under it */
@@ -1402,7 +1587,8 @@ function notes() {
   return out;
 }
 
-function render() {
+function render() { keepFocus(draw); }
+function draw() {
   const desk = Office.desks.get(ID);
   const urgent = state ? emergencies() : [];
   const pages = { list: PAGES(), current: page };
@@ -1449,7 +1635,7 @@ Office.desk({
   unmount() { view = null; clearTimeout(again); },
   // a state only the agent has (kept in RAM), or none that went through: asked of him, not of the kept file
   poll() { load(!!trouble() || !!(state && state.unsaved)); },
-  agentChanged() { if (view) render(); },
+  agentChanged() { if (!Office.agent.running) begun = null; if (view) render(); },
   greetOk: () => true,
   async reception() {
     if (!state) await load(false);

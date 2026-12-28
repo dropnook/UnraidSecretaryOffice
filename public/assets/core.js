@@ -2668,7 +2668,7 @@ Office.scheduleTile = function scheduleTile(desk, opts) {
       const next = fixed ? Number(o.next) || 0 : on ? Number(sc.next) || 0 : 0;
       // a next time already past (a page left open, a state kept while a disk slept): due, never a time gone by (B14)
       const when = next ? (next < Date.now() / 1000 - 60 ? t('office.schedule.due') : Office.scheduleWhen(next)) : '';
-      const value = o.value || (!on ? t('office.schedule.off') : when || (cron ? Office.fmt.cron(cron) : '–'));
+      const value = o.value || (!on ? o.off || t('office.schedule.off') : when || (cron ? Office.fmt.cron(cron) : '–'));
       const how = o.last && o.last.at && SCHED_HOW.includes(o.last.how) ? o.last.how : '';
       const lines = [o.value ? '' : on ? (fixed ? o.every : next ? Office.fmt.cron(cron) : '') : t('office.schedule.off_sub'),
         Office.scheduleLast(o.last), ...[].concat(o.sub ?? [])].filter((x) => x !== '' && x !== null && x !== undefined && x !== false);
@@ -2692,13 +2692,14 @@ Office.scheduleTile = function scheduleTile(desk, opts) {
  * The schedule tile's section, its usual body: a .box with one row — the schedule in words (or «Off» and the desk's
  * offWords), the next run, the last and how it ended — and the desk's notes under it (what slept, what it never does).
  *   section.appendChild(Office.scheduleBox({ schedule: state.schedule, last, offWords: T('…'), notes: [T('…')] }))
+ * off (here and at the tile): the desk's own word for «Off», where the tile's name isn't «Schedule» — in three languages the word goes by it
  */
 Office.scheduleBox = function scheduleBox(o) {
   const sc = o.schedule || {};
   const box = el('div', 'box');
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
-  main.appendChild(el('div', 'row-name text', sc.enabled ? Office.fmt.cron(sc.custom) : t('office.schedule.off')));
+  main.appendChild(el('div', 'row-name text', sc.enabled ? Office.fmt.cron(sc.custom) : o.off || t('office.schedule.off')));
   const meta = el('div', 'row-meta');
   if (sc.enabled && sc.next) {
     const next = el('span', '', t('office.schedule.next', { when: Office.scheduleWhen(sc.next) }));
