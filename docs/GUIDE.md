@@ -681,6 +681,7 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
     that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
     after asking once more.
+  - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
   - **Header of encrypted disks** (off unless you switch it on): without it an encrypted disk stays shut, even with the right key. But with an old header an old password
     works again, so it is never on the flash drive nor on the sheet. Switching it off deletes the headers.
   - The page says where the record is and whether your backup has it.

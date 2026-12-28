@@ -292,6 +292,8 @@ function caseBox(p, c, top, flat) {
     const steps = list(s.s);
     // the button for the diagnostics right below the step that asks for them
     const diag = steps.children[s.at.diag !== undefined ? s.at.diag : s.at['@diag_too']];
+    const now = steps.children[s.at['@exam_first']];
+    if (now) now.appendChild(el('div', 'hc-act')).appendChild(examButton('small'));
     toSheet(c, s.at, steps);
     if (diag) {
       const a = el('a', 'btn small', T('board.diag'));
@@ -1126,7 +1128,7 @@ function fileBody(d) {
   const way = (what) => (d.place === 'parity' ? T('sheet.no_parity', { names: placeName(d) }) : T(d.way && d.way[what] ? 'file.way' : 'file.no_way'));
   if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', `${T(d.lost ? 'file.lost_text' : 'file.gone_text', { when: when(d.since || d.at) })} ${way('table')}`));
   if (d.state === 'changed') {
-    box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
+    box.appendChild(el('p', 'hc-warnline', T(d.shut ? 'file.changed_shut' : 'file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
   }
   if (d.state === 'mark') {

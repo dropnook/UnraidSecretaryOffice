@@ -139,7 +139,7 @@ function hippoPageNow(array $state): array
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
     $file['last'] = $GLOBALS['hippoLast'] ?? $file['last'];
-    return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
+    return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys, $file['disks']), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
 /** «That was me»: the table on the disk now is the one that holds, or its mark — but never the mark while the disk is open with the header the record knows: then it wasn't made anew */

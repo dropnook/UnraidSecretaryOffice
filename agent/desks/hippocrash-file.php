@@ -12,7 +12,7 @@ declare(strict_types=1);
  *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, part: the number of the
  *    partition its data lies in, psize: how long that is, marks: [[offset, hex], …],
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
- *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
+ *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also shut: it can't be mounted with that one, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
  *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
  *    — the header before this one is still there —, over: the kept header isn't this disk's any more and only waits for the place aside, which is taken (hippoHeadOver())}}
  * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, and <serial>.before.img.gz, the one before it for a while; never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
@@ -20,7 +20,7 @@ declare(strict_types=1);
  *
  * ONE RULE: what is good in here is replaced only by something that is whole AND surely belongs there — the same disk's, the same file system's, or on the user's word («That was me»). In doubt the
  * old one stays, the new one is kept beside it (`gone`, `new`, `mark`), and the page says so. A table nobody said anything about for HIPPO_SPLIT days holds from then on, the one before it kept in
- * `was`. `gone` ends by itself when the server was started since and the kernel knows the partition again.
+ * `was` — but never one the disk can't be mounted with: nothing read on such a disk takes a good one's place. `gone` ends by itself when the server was started since and the kernel knows the partition again.
  */
 
 const HIPPO_FILE   = 'hippocrash-file.json';
@@ -188,8 +188,8 @@ function hippoFileTake(?array $e, array $r, int $now): array
         [$with, $mark] = hippoMarkTake($e, $r, $now);
     } elseif ($is === 'changed') {
         $seen = is_array($new) && ($new['key'] ?? '') === $t['key'];
-        $new = ['t' => $seen ? (int) $new['t'] : $now, 'boot' => $seen ? (string) ($new['boot'] ?? '') : (string) ($r['boot'] ?? ''), 'with' => hippoWith($r)] + $t;
-        if ($new['t'] <= $now - HIPPO_SPLIT * 86400) {                                // nobody said otherwise for so long
+        $new = ['t' => $seen ? (int) $new['t'] : $now, 'boot' => $seen ? (string) ($new['boot'] ?? '') : (string) ($r['boot'] ?? ''), 'with' => hippoWith($r)] + (empty($r['mounted']) ? ['shut' => true] : []) + $t;
+        if (empty($new['shut']) && $new['t'] <= $now - HIPPO_SPLIT * 86400) {                                // nobody said otherwise for so long
             ['table' => $old, 'was' => $was, 'new' => $new, 'mark' => $mark] = $mine = hippoFileMine(['new' => $new] + $e);
             $with = hippoWith($mine);
         }
@@ -201,6 +201,9 @@ function hippoFileTake(?array $e, array $r, int $now): array
         }
     }
     $keep = array_intersect_key($r, array_flip(['name', 'place', 'pool', 'mates', 'id', 'byid', 'size', 'sector'])) + ['md' => $r['md'] ?? (($e['name'] ?? null) === $r['name'] ? $e['md'] ?? null : null)];
+    if (empty($r['mounted'])) {
+        $keep['mates'] = max((int) ($e['mates'] ?? 1), (int) ($r['mates'] ?? 1));           // a mirror's half that stands there alone is still one
+    }
     if (!$sure && ($e['byid'] ?? '') !== '') {
         $keep = array_intersect_key($e, array_flip(['byid', 'size', 'sector'])) + $keep;             // the sheet writes only onto a disk just as it was when all was well
     }
@@ -218,6 +221,9 @@ function hippoMarkTake(array $e, array $r, int $now): array
     if ($read['psize'] <= 0 && $mine['psize'] > 0) {
         $read = ['part' => $mine['part'], 'psize' => $mine['psize']] + $read;        // just written back: the kernel hasn't read the table yet
     }
+    if (empty($r['mounted'])) {
+        $read = ['fs' => $mine['fs'] !== '' ? $mine['fs'] : $read['fs'], 'luks' => $mine['luks'] || $read['luks']] + $read;        // it can't be mounted: Unraid may say «auto» by now
+    }
     $places = fn (array $marks): array => array_column($marks, 0);
     if (($r['marks'] ?? null) === null) {
         return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + $read, $e['mark'] ?? null];
@@ -228,6 +234,9 @@ function hippoMarkTake(array $e, array $r, int $now): array
     $seen = $e['mark'] ?? null;
     $other = is_array($seen) && ($seen['uuid'] ?? '') === $read['uuid'] && $places((array) ($seen['marks'] ?? [])) === $places($read['marks']) ? $seen
         : ['t' => $now, 'boot' => (string) ($r['boot'] ?? '')] + array_diff_key($read, ['part' => 1, 'psize' => 1]);
+    if ($mine['uuid'] === '' && !$mine['marks'] && empty($r['mounted']) && $read['marks']) {
+        return [['uuid' => '', 'marks' => []] + $read, null];                       // none is known, and nothing proves that this is the one: nothing is said about it
+    }
     if ($mine['uuid'] === '' && !$mine['marks'] || $read['marks'] && $mine['uuid'] !== $read['uuid'] && hippoWorksWith($r, $other['boot'])) {
         return [$read, null];
     }
@@ -245,7 +254,7 @@ function hippoFileMine(array $e): array
 {
     if (is_array($e['new'] ?? null)) {
         $with = hippoWith((array) ($e['new']['with'] ?? []));
-        return $with + ['table' => array_diff_key($e['new'], ['with' => 1, 'boot' => 1]), 'was' => hippoWas(is_array($e['table'] ?? null) ? ['with' => hippoWith($e)] + $e['table'] : null, (array) ($e['was'] ?? []), $e['new']),
+        return $with + ['table' => array_diff_key($e['new'], ['with' => 1, 'boot' => 1, 'shut' => 1]), 'was' => hippoWas(is_array($e['table'] ?? null) ? ['with' => hippoWith($e)] + $e['table'] : null, (array) ($e['was'] ?? []), $e['new']),
                         'new' => null, 'mark' => null] + $e;
     }
     return is_array($e['mark'] ?? null) ? array_diff_key(hippoWith($e['mark']), ['part' => 1, 'psize' => 1]) + ['mark' => null] + $e : $e;
@@ -267,7 +276,7 @@ function hippoFileStands(array $e, ?array $kernel, string $boot, int $now): stri
         $back = $table !== null && ($e['gone']['boot'] ?? '') !== $boot && array_intersect($kernel ?? [], array_column((array) $table['parts'], 1));
         return $back ? 'ok' : 'gone';
     }
-    if (is_array($e['new'] ?? null) && clockPast((int) ($e['new']['t'] ?? 0), $now) > $now - HIPPO_SPLIT * 86400) {
+    if (is_array($e['new'] ?? null) && (!empty($e['new']['shut']) || clockPast((int) ($e['new']['t'] ?? 0), $now) > $now - HIPPO_SPLIT * 86400)) {
         return 'changed';
     }
     return $table === null ? 'none' : (is_array($e['mark'] ?? null) ? 'mark' : 'ok');
