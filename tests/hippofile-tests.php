@@ -156,7 +156,10 @@ final class HippoBench
         fclose($h);
         $this->at[$dev] = [$f, 0];
         $this->kernel($dev, $parts, $size, $sector);
-        $byid === '' || @symlink("../../$dev", "{$this->tmp}/byid/$byid");
+        if ($byid !== '') {
+            @unlink("{$this->tmp}/byid/$byid");            // PHP makes a link through one that is there already: outside this folder, in the end in the server's own /
+            symlink("../../$dev", "{$this->tmp}/byid/$byid");
+        }
     }
 
     /** What the kernel knows of a disk (RAM) */
@@ -817,6 +820,8 @@ function testHippoExam(): void
             [$ran, [hippoFile()['last']['how'], hippoFile()['last']['why'], hippoFile()['last']['skipped']]]);
         unset($b->say['sdi']);
         $b->ini($ini);
+        hippoBenchServer($b);
+        same('hippo exam: these tests, the bench set up again and again: no link of theirs outside its own folder', [], array_filter(['sdb', 'sdc', 'sdh', 'sdi'], fn (string $n): bool => is_link(dirname($b->tmp) . "/$n")));
 
         // in the middle of it something begins: it ends before the next disk
         $b->open['start sdb'] = fn () => $b->ini($ini, ['mdResyncPos' => '10', 'mdResyncAction' => 'check P', 'mdResync' => '100', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']);
@@ -917,6 +922,18 @@ function testHippoExamWaits(): void
         $GLOBALS['hippoFile'] = $kept;
         hippoExamLast(['at' => 6, 'how' => 'failed', 'slept' => [], 'skipped' => []]);
         same('hippo waits: … it can again: the file\'s own word', [null, 6], [$GLOBALS['hippoLast'], hippoPageNow(['patients' => []])['file']['last']['at']]);
+        // the process fails: one disk's values alone say nothing about the last examination
+        $GLOBALS['hippoCommand'] = ['sh', '-c', 'exit 1'];
+        $end = function (array $args): bool {
+            hippoExamStart($args);
+            for ($i = 0; $i < 300 && ($GLOBALS['hippoExam'] !== null || $GLOBALS['hippoLook'] !== null); $i++) {
+                usleep(10000);
+                hippoReap(true);
+            }
+            return hippoFile()['last']['at'] === 6;
+        };
+        same('hippo waits: «Read fresh» fails: how the last examination ended stays as it was; a whole one that fails: said', [true, false], [$end(['read', 'disk1']), $end([])]);
+        unset($GLOBALS['hippoCommand']);
         // a button was pressed for the disk the page showed: another one is at its place now
         $meant = function (array $r): string { try { return hippoMeant($r); } catch (Problem $p) { return $p->getMessage(); } };
         same('hippo waits: his buttons are for the disk that was shown, not for whatever is at its place now', ['disk1', 'not_there', 'not_there'],
@@ -1477,7 +1494,7 @@ function testHippoSheetKnown(): void
         [$lay, , $write] = array_column(hippoSheet($e), 1) + ['', '', ''];
         $mine = [...$ends($two), $made('ext4', false, $far), $made('xfs', false, 8192 * 512)];
         $whole = $put($disk, $size, $mine);
-        $put($disk, $size, [...$mine, [0, str_repeat("\0", 17408)]]);           // the copy at the end still tells of both
+        $put($disk, $size, [...$mine, [512, str_repeat("\0", 16896)]]);         // the copy at the end still tells of both, for sfdisk too: it wants the very first sector
         same('hippo known: a second partition the record knows, with another file system in it: goes on', [2, 'OK OK', true], [$e['part'], $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
         $was = $put($disk, $size, [...$ends(hippoMakeGpt([[2048, 6143], [8192, 258047]], $size, id: 'new')), $made('ext4', false, $far), $made('xfs', false, 8192 * 512)]);
         same('hippo known: … the same one in a partition of another size: STOP', ['OK STOP', true], [$run($lay, $write), hash_file('xxh3', $disk) === $was]);
