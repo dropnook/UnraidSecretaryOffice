@@ -392,6 +392,9 @@ function testHippoFileRule(): void
     same('hippo rule: … «That was me»: all of the new one\'s, none of the old one\'s; that stays kept with what belonged to it', [[50000000, '88', 1], ['77', 2, 65011712], false], [[$m['psize'], $m['uuid'], count($m['marks'])], [$m['was'][0]['with']['uuid'], count($m['was'][0]['with']['marks']), $m['was'][0]['with']['psize']], isset($m['table']['with'])]);
     $l = hippoFileTake($x, $r(['psize' => 50000000] + $strange, $other), $now + 33 * $day);
     same('hippo rule: … nobody said anything for a month: the same', [50000000, '88', '77'], [$l['psize'], $l['uuid'], $l['was'][0]['with']['uuid'] ?? null]);
+    $w = hippoFileTake($x, $r(['psize' => 50000000, 'named' => '88', 'boot' => 'boot-2'] + $strange, $other), $now + 2 * $day);
+    same('hippo rule: … Unraid works with it: it holds, and here too the one before stays kept with what belonged to it', [50000000, '88', null, ['77', 2, 65011712]],
+        [$w['psize'], $w['uuid'], $w['new'], [$w['was'][0]['with']['uuid'] ?? null, count($w['was'][0]['with']['marks'] ?? []), $w['was'][0]['with']['psize'] ?? null]]);
     same('hippo rule: written back, the kernel hasn\'t read it yet: the partition is as big as it was', 65011712, hippoFileTake($good, $r(['psize' => 0]), $now + $day)['psize']);
     $n = hippoFileTake(null, $r(['table' => null]), $now);
     same('hippo rule: no table at the very first look, the server still runs: where it began and how long it is, for whoever has to look for it', ['gone', 1048576, 65011712, null], [hippoFileStands($n, [1048576], 'boot-1', $now), $n['gone']['at'], $n['psize'], $n['table']]);
