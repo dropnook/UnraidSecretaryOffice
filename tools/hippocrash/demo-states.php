@@ -232,7 +232,12 @@ $out = [];
 
 $out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *']);
 $out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]]]);
-$out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home]);
+$out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]]]);           // examined since, and nothing is other than in the record
+// the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
+$out['hippocrash-restart'] = $scene('restart', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'then' => function (HippoBench $b): void {
+    $b->write('md2p1', 0, str_repeat("\0", 4));
+    $GLOBALS['hippoBoot'] = 'boot-2';
+}]);
 $dead = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1', 'FAULTED', ['aux' => 'ERR_EXCEEDED'])]) + $pool('downloads', '12', [$dev('sdf1')]);
 $out['hippocrash-pool'] = $scene('pool', $asleep, $dead, $folders, ['before' => $home, 'zfs_before' => $zfs]);
 $out['hippocrash-split'] = $scene('split', $asleep, $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]), $folders, ['before' => $home, 'zfs_before' => $zfs]);

@@ -808,8 +808,8 @@ function testHippoHeads(): void
         $b->close();
     }
 
-    // encrypted once; today another table with XFS in it that Unraid never mounted (it still takes it for encrypted), nobody said a word for a month, and then the mark of that one goes too: the blocks
-    // would find nothing there, and the old header would go over the new file system
+    // encrypted once; today another table with XFS in it that Unraid never mounted (it still takes it for encrypted), nobody said a word for a month — or somebody did —, and then the mark of that one goes
+    // too: the blocks would find nothing there, and the old header would go over the new file system
     foreach (['nobody said a word for a month' => false, '«That was me»' => true] as $how => $said) {
         $b = new HippoBench(hardeningTmp('hippo-heads-over'));
         try {
@@ -835,13 +835,15 @@ function testHippoHeads(): void
             });
             $said && same("hippo heads: $how: at once no block for the old header, before anybody examines", false, $sheet()['head']);
             $b->exam();
-            same("hippo heads: $how: the new one holds, the old header is put aside, nothing is «broken»", [$new, null, null, true, false],
-                [$b->entry($id)['uuid'], $b->entry($id)['head'], $b->entry($id)['torn'], is_file(hippoHeadFile($id, true)), is_file(hippoHeadFile($id))]);
+            $said ? same("hippo heads: $how: the new one holds, the old header is put aside, nothing is «broken»", [$new, null, null, true, false],
+                [$b->entry($id)['uuid'], $b->entry($id)['head'], $b->entry($id)['torn'], is_file(hippoHeadFile($id, true)), is_file(hippoHeadFile($id))])
+                : same("hippo heads: $how: but the disk can't be mounted with it: the earlier one stays the good one, and its header", [$u, $u, null, false, true],
+                [$b->entry($id)['uuid'], $b->entry($id)['head']['uuid'] ?? null, $b->entry($id)['torn'], is_file(hippoHeadFile($id, true)), is_file(hippoHeadFile($id))]);
             $b->write('sdh1', 0, "\0\0\0\0");
             $b->marks['sdh1'] = [];
             $b->exam();
-            same("hippo heads: $how: … its mark gone: the way back for that, none for the old header", ['table' => true, 'marks' => true, 'head' => false], $sheet());
-            same("hippo heads: $how: … whatever file it lies in", [], hippoSheetHead(['head' => ['uuid' => $u]] + $b->entry($id)));
+            same("hippo heads: $how: … its mark gone: " . ($said ? 'the way back for that, none for the old header' : 'nothing of another one stands there any more, the way back to the earlier one'), ['table' => true, 'marks' => true, 'head' => !$said], $sheet());
+            $said && same("hippo heads: $how: … whatever file it lies in", [], hippoSheetHead(['head' => ['uuid' => $u]] + $b->entry($id)));
         } finally {
             $b->close();
         }
@@ -2092,6 +2094,284 @@ function testHippoHeadBlock(): void
     } finally {
         $b->close();
     }
+}
+
+/**
+ * The accident nobody noticed, then a restart: the disk can't be mounted, no examination has seen it since. The examination is the first step on the board, it is not held back by that alone, it finds the
+ * cause — and takes nothing good out of the file, however long the disk stays shut
+ */
+function testHippoAfterRestart(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $disk = 'MODEL_SERIAL-disk1';
+    $wrong = 'Unmountable: wrong or no file system';
+    // examined an hour ago with all well; $do gets: the bench, its disks, look(ini) — his patients with this very look —, exam(ini) — the examination after it, as hippoExamJob() is started —, keys(patient)
+    $lab = function (array $over, callable $do, array $without = [], ?callable $first = null): void {
+        $b = new HippoBench(hardeningTmp('hippo-restart'));
+        try {
+            $ini = array_diff_key(hippoBenchServer($b, $over), array_flip($without));
+            $first === null || $first($b);
+            $b->ini($ini);
+            $zpool = watchDisksPool('ok');
+            $b->lab->look($ini, time() - 7200, $zpool);
+            $b->exam();
+            hippoFileChange(fn (array $f): array => ['disks' => array_map(fn (array $e): array => ['seen' => time() - 3600] + $e, $f['disks'])] + $f);
+            $GLOBALS['hippoBoot'] = 'boot-2';
+            $look = function (array $ini) use ($b, $zpool): array {
+                return array_column($b->lab->look($ini, time(), array_filter($zpool, fn (string $n): bool => ($ini[$n]['fsStatus'] ?? '') === 'Mounted', ARRAY_FILTER_USE_KEY)), null, 'name');
+            };
+            $exam = function (array $ini) use ($b, $look): array {
+                $p = $look($ini);
+                $b->ini($ini);
+                $b->exam([], array_values($p));
+                return $look($ini);
+            };
+            $keys = fn (array $p): array => array_map(fn (array $c): string => $c['sit'] . ': ' . implode(' ', array_column($c['board']['parts'] ?? [], 0)), $p['cases']);
+            $do($b, $ini, $look, $exam, $keys);
+        } finally {
+            $b->close();
+        }
+    };
+    $page = fn (HippoBench $b, array $ini, array $p): array => array_column(hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block"), hippoExamIll($ini, array_values($p), "{$b->tmp}/lab/block", hippoFile()['disks']), [])['disks'], null, 'name');
+    $good = function (string $id): array {
+        $e = hippoFile()['disks'][$id];
+        return ['key' => $e['table']['key'], 'raw' => $e['table']['raw'], 'uuid' => $e['uuid'], 'marks' => $e['marks'], 'fs' => $e['fs'], 'luks' => $e['luks'], 'part' => $e['part'], 'mates' => $e['mates']];
+    };
+    $today = 'lost: diag lost check emptied zero format always';
+
+    // the mark is gone
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($disk, $wrong, $page, $good, $today): void {
+        $was = $good($disk);
+        $b->write('md1p1', 0, "\0\0\0\0");
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
+        $b->asked = [];
+        $p = $look($shut);
+        $x = $page($b, $shut, $p)['disk1'];
+        same('hippo restart: not examined since it can\'t be mounted: that first, before Unraid\'s check, one sentence for the diagnostics, nothing else changed', [str_replace(': diag ', ': @exam_first @diag_too ', $today)], $keys($p['disk1']));
+        same('hippo restart: … nothing was read for that; the examination won\'t leave it out', [[], false], [$b->asked, $x['skip']]);
+        $p = $exam($shut);
+        same('hippo restart: … examined: the record\'s board, the only one, and the sheet has the mark\'s blocks', [['mark_gone: @format @sheet @diag_too always'], true, true], [$keys($p['disk1']), $p['disk1']['cases'][0]['p']['shut'] ?? null, $page($b, $shut, $p)['disk1']['way']['marks']]);
+        same('hippo restart: … read, not left out; the good mark and the good table as they were', [true, [], $was], [in_array('start sdc', $b->asked, true), hippoFile()['last']['skipped'], $good($disk)]);
+        $exam($shut);
+        same('hippo restart: … and after the next one', $was, $good($disk));
+        // Unraid may name no file system for it any more
+        $exam(array_replace_recursive($shut, ['disk1' => ['fsType' => 'auto']]));
+        same('hippo restart: … Unraid says «auto»: the record still knows which file system it was', $was, $good($disk));
+        // written back, and it mounts: over
+        $b->write('md1p1', 0, 'XFSB');
+        same('hippo restart: … written back: nothing', [], $keys($exam($ini)['disk1']));
+    });
+
+    // nothing the record would know better
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($wrong, $today): void {
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
+        $look($shut);
+        same('hippo restart: examined, and nothing is other than in the record: today\'s advice, and no second examination', [$today], $keys($exam($shut)['disk1']));
+        same('hippo restart: … mounted for a while, then shut again: examine it once more', [str_replace(': diag ', ': @exam_first @diag_too ', $today)], (function () use ($b, $ini, $shut, $look, $keys): array {
+            hippoFileChange(fn (array $f): array => ['disks' => array_map(fn (array $e): array => ['seen' => time() - 60] + $e, $f['disks'])] + $f);
+            $look($ini);
+            return $keys($look($shut)['disk1']);
+        })());
+        // whom it leaves out, it isn't recommended for: nobody is sent to a button that does nothing
+        $said = function (array $more) use ($b, $shut, $look): array {
+            $p = $look(array_replace_recursive($shut, ['disk1' => $more]));
+            $b->ini($i = array_replace_recursive($shut, ['disk1' => $more]));
+            $b->exam([], array_values($p));
+            return [str_contains((string) json_encode($p['disk1']['cases']), 'exam_first'), in_array('disk1', hippoFile()['last']['skipped'], true), (bool) preg_grep('/ (?:sdc|md1p1)$/', $b->asked)];
+        };
+        same('hippo restart: … read errors, out of service: left in peace as before, and no word of an examination', [[false, true, false], [false, true, false]], [$said(['numErrors' => '3']), $said(['status' => 'DISK_DSBL'])]);
+        // each reason by itself, whatever else his judgement makes of such a disk
+        $case = ['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => 'disk1', 'id' => 'MODEL_SERIAL-disk1'], 'board' => ['calm' => false, 'parts' => [['diag', 'n'], ['check', 's']]]];
+        $first = function (array $more = [], array $cases = []) use ($b, $shut, $case): bool {
+            $i = array_replace_recursive($shut, ['disk1' => $more]);
+            $f = ['now' => time() + 5, 'shut' => [], 'file' => hippoFileNow(hippoFile(), $i, time(), "{$b->tmp}/lab/block"), 'paths' => ['block' => "{$b->tmp}/lab/block"]];
+            return hippoExamFirst($f, [$case, ...$cases], ['disk1' => $i['disk1']])[0]['board']['parts'][0][0] === '@exam_first';
+        };
+        same('hippo restart: … it alone: the examination first; read errors, out of service, another red case beside it: not', [true, false, false, false], [$first(), $first(['numErrors' => '3']), $first(['status' => 'DISK_DSBL']), $first([], [['sit' => 'wear', 'level' => 'bad'] + $case])]);
+        same('hippo restart: … Unraid\'s own word on a disk', [false, true, true], [hippoExamOut($shut['disk1']), hippoExamOut(['numErrors' => '3'] + $shut['disk1']), hippoExamOut(['status' => 'DISK_DSBL'] + $shut['disk1'])]);
+        exec('mv ' . escapeshellarg("{$b->tmp}/lab/block/sdc") . ' ' . escapeshellarg("{$b->tmp}/sdc-away"));
+        same('hippo restart: … gone from the server: the same', [[false, true, false], false], [$said([]), $first()]);
+    });
+    $shutCase = fn (string $sit, string $level = 'bad'): array => ['sit' => $sit, 'level' => $level];
+    same('hippo restart: what holds an examination back: another red case beside it, reads, a pool that is gone; never what the record says, nor that it can\'t be mounted alone', ['shut', 'shut', 'shut', 'shut', 'ill', 'ill', 'ill', 'ill', null, null],
+        array_map('hippoExamBar', [[$shutCase('lost')], [$shutCase('lost_place')], [$shutCase('unsure')], [$shutCase('locked'), $shutCase('table_gone')], [$shutCase('gone')], [$shutCase('lost'), $shutCase('wear')], [$shutCase('lost'), $shutCase('reads', 'look')],
+            [$shutCase('emulated')], [$shutCase('mark_gone')], [$shutCase('unsure', 'look')]]));
+
+    // the table
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($disk, $wrong, $page, $good): void {
+        $was = $good($disk);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
+        $other = hippoMakeMbr(64, 100000, 'oth3');
+        $b->write('sdc', 0, substr($other[0], 0, 512));
+        same('hippo restart: another table: before the examination nobody can know', true, str_starts_with($keys($look($shut)['disk1'])[0], 'lost: @exam_first '));
+        same('hippo restart: … examined: how the earlier one comes back', ['table_changed: @format @changed_back @diag_too always'], $keys($exam($shut)['disk1']));
+        hippoFileChange(function (array $f) use ($disk): array { $f['disks'][$disk]['new']['t'] -= 40 * 86400; return $f; });
+        $p = $exam($shut);
+        $x = $page($b, $shut, $p)['disk1'];
+        same('hippo restart: … forty days later, the disk still shut: the good table stays the good one, it is still said, and the page promises nothing else', [$was, ['table_changed: @format @changed_back @diag_too always'], ['changed', true, true]],
+            [$good($disk), $keys($p['disk1']), [$x['state'], $x['shut'], $x['way']['table']]]);
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        $b->kernel('sdc', []);
+        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @sheet @diag_too always'], ['table_gone: @format @sheet @diag_too always'], $was],
+            [$keys($look($shut)['disk1']), $keys($exam($shut)['disk1']), $good($disk)]);
+    });
+
+    // an encrypted disk's header, kept or not
+    foreach (['LUKS1' => hippoMakeLuks1($u), 'LUKS2' => hippoMakeLuks2($u)] as $v => $luks) {
+        foreach ([true, false] as $keep) {
+            $on = "$v, " . ($keep ? 'its header kept' : 'none kept');
+            $lab(['disk1' => ['fsType' => 'luks:xfs']], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($disk, $on, $v, $keep, $luks, $page, $good, $u): void {
+                $sum = fn (bool $before = false): ?string => is_file($f = hippoHeadFile($disk, $before)) ? md5((string) file_get_contents($f)) : null;
+                unlink("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid");
+                [$was, $kept] = [$good($disk), $sum()];
+                $b->write('md1p1', 0, str_repeat("\0", 40960));
+                foreach (['Unmountable: Volume not encrypted', 'Unmountable: Wrong encryption key'] as $i => $says) {
+                    $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $says]]);
+                    same("hippo restart: $on: its beginning gone, «{$says}»: the examination first", [true, false], [str_contains($keys($look($shut)['disk1'])[0], ': @exam_first '), $page($b, $shut, $look($shut))['disk1']['skip']]);
+                    if ($i === 0) {
+                        $look($ini);
+                    }
+                }
+                foreach (['luks:xfs', 'auto'] as $fs) {
+                    $shut['disk1']['fsType'] = $fs;
+                    $p = $exam($shut);
+                    same("hippo restart: $on: … examined, Unraid says «{$fs}»: the header is broken; the record's table, mark and header as they were", [[$keep ? 'head_gone: @format @head @diag_too always' : 'head_lost: @format @diag_too @ask'], $was, $kept, null, $keep],
+                        [$keys($p['disk1']), $good($disk), $sum(), $sum(true), $page($b, $shut, $p)['disk1']['way']['head']]);
+                }
+                if (!$keep) {
+                    return;
+                }
+                // a whole header stands there, with the same uuid, and it isn't the kept one: shut, nothing proves it
+                $b->write('md1p1', 0, $v === 'LUKS1' ? substr_replace($luks, "\7", 208 + 9, 1) : hippoMakeLuks2($u, 'x', 4));
+                $exam($shut);
+                $exam($shut);
+                same("hippo restart: $on: … another whole one of the same disk (a new password): not taken while the disk is shut, nothing put aside, nothing said", [$kept, null, null, $was], [$sum(), $sum(true), $b->entry($disk)['torn'], $good($disk)]);
+                if ($v === 'LUKS1') {
+                    $b->write('md1p1', 0, substr_replace($luks, "\7", 120, 1));
+                    same("hippo restart: $on: … one with another main key: another header, said so, no block for it, the kept one stays", [['head_other: @format @head_only @diag_too @ask'], $kept, null], [$keys($exam($shut)['disk1']), $sum(), $sum(true)]);
+                }
+                // it opens with the new one: from then on as ever
+                $b->write('md1p1', 0, $v === 'LUKS1' ? substr_replace($luks, "\7", 208 + 9, 1) : hippoMakeLuks2($u, 'x', 4));
+                file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", "CRYPT-$v-" . str_replace('-', '', $u) . "-md1p1\n");
+                $exam($ini);
+                same("hippo restart: $on: … the disk opens with the new password: now it is taken, the one before it put aside", [true, $kept], [!in_array($sum(), [null, $kept], true), $sum(true)]);
+            }, [], function (HippoBench $b) use ($luks, $v, $u, $keep): void {
+                $b->write('md1p1', 0, $luks);
+                @mkdir("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm", 0700, true);
+                file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", "CRYPT-$v-" . str_replace('-', '', $u) . "-md1p1\n");
+                hippoSetHeads($keep);
+            });
+        }
+    }
+
+    // a ZFS pool of one disk, and a mirror
+    foreach (['one disk' => ['tank2'], 'two disks' => []] as $what => $without) {
+        $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($what, $without, $page, $good): void {
+            $tank = 'MODEL_SERIAL-tank';
+            $was = $good($tank);
+            $b->write('sdh1', 126976, str_repeat("\0", 8));
+            $shut = array_replace_recursive($ini, ['tank' => ['fsStatus' => 'Unmountable: unsupported or no file system']]);
+            $p = $look($shut);
+            same("hippo restart: a ZFS pool of $what, shut, a mark gone: the examination first", [true, false], [str_contains($keys($p['tank'])[0], ': @exam_first '), $page($b, $shut, $p)['tank']['skip']]);
+            $p = $exam($shut);
+            same("hippo restart: … examined: " . ($without ? 'the way back is on the sheet' : 'no block for a mirror, the forum'), [[$without ? 'mark_gone: @format @sheet @diag_too always' : 'mark_gone: @format @diag_too @ask'], (bool) $without, $was],
+                [$keys($p['tank']), $page($b, $shut, $p)['tank']['way']['marks'], $good($tank)]);
+            if (!$without) {
+                unset($shut['tank2']);
+                $p = $exam($shut);
+                same('hippo restart: … its other half not assigned any more: still a mirror\'s half, no block', [2, false], [$b->entry($tank)['mates'], $page($b, $shut, $p)['tank']['way']['marks']]);
+            }
+        }, $without);
+    }
+
+    // another disk at the place, one he has no table of
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($disk, $wrong, $good, $page): void {
+        $was = $good($disk);
+        $b->disk('sdx', hippoMakeMbr(64, 131008, 'frgn'), [[1, 64 * 512, HIPPO_T_SIZE - 64 * 512]], 'ata-MODEL_SERIAL-foreign');
+        $shut = array_replace_recursive($ini, ['disk1' => ['device' => 'sdx', 'id' => 'MODEL_SERIAL-foreign', 'idSb' => 'MODEL_SERIAL-foreign', 'fsStatus' => $wrong]]);
+        $p = $look($shut);
+        same('hippo restart: a foreign disk at the place, not in the record: the board as ever, and the examination leaves it out', [false, true], [str_contains((string) json_encode($p['disk1']['cases']), 'exam_first'), $page($b, $shut, $p)['disk1']['skip']]);
+        $exam($shut);
+        same('hippo restart: … nothing on it is taken for good, and the record of the disk that was there stays', [[], null, $was], [array_values(preg_grep('/ sdx1?$/', $b->asked)), $b->entry('MODEL_SERIAL-foreign'), $good($disk)]);
+    });
+
+    // the same disk at another place
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($disk, $wrong, $good, $page): void {
+        $was = $good($disk);
+        unset($ini['disk1']);
+        $ini['disk2'] = ['name' => 'disk2', 'device' => 'sdc', 'id' => $disk, 'idSb' => $disk, 'deviceSb' => 'sdc1', 'size' => '65536', 'rotational' => '1', 'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Data', 'transport' => 'ata', 'fsType' => 'xfs', 'fsStatus' => $wrong];
+        $b->md(2, 'sdc', 64 * 512, HIPPO_T_SIZE - 64 * 512);
+        $b->marks['md2p1'] = $b->marks['md1p1'];
+        $b->write('md2p1', 0, "\0\0\0\0");
+        $p = $look($ini);
+        $x = $page($b, $ini, $p)['disk2'];
+        same('hippo restart: moved to another place, and shut there: no block yet, the examination first, and it isn\'t left out', ['moved', true, false], [$x['sheet']['no'], str_contains($keys($p['disk2'])[0], ': @exam_first '), $x['skip']]);
+        $p = $exam($ini);
+        $x = $page($b, $ini, $p)['disk2'];
+        same('hippo restart: … examined: a new sheet, for the place it is at now; the good mark and table as they were', [null, true, true, ['disk2', 'md2p1'], ['mark_gone: @format @sheet @diag_too always'], $was],
+            [$x['sheet']['no'], $x['way']['marks'], str_contains((string) json_encode($x['sheet']['marks']), 'N=2 '), [$b->entry($disk)['name'], $b->entry($disk)['md']], $keys($p['disk2']), $good($disk)]);
+    });
+
+    // a mirror's half, now alone at a place of the array
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($good, $page): void {
+        $half = 'MODEL_SERIAL-tank2';
+        $was = $good($half);
+        unset($ini['tank2'], $ini['disk1']);
+        $ini['disk2'] = ['name' => 'disk2', 'device' => 'sdi', 'id' => $half, 'idSb' => $half, 'deviceSb' => 'sdi1', 'size' => '65536', 'rotational' => '1', 'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Data', 'transport' => 'ata', 'fsType' => 'zfs',
+            'fsStatus' => 'Unmountable: unsupported or no file system'];
+        $b->md(2, 'sdi', 2048 * 512, HIPPO_T_SIZE - 4096 * 512);
+        $b->marks['md2p1'] = $b->marks['sdi1'];
+        $b->write('md2p1', 126976, str_repeat("\0", 8));
+        $p = $exam($ini);
+        $x = $page($b, $ini, $p)['disk2'];
+        same('hippo restart: a mirror\'s half at a place of the array, shut, its mark gone: no block there either, the forum', ['pool', [[], [], []], ['mark_gone: @format @diag_too @ask'], $was],
+            [$x['sheet']['no'], [$x['sheet']['table'], $x['sheet']['marks'], $x['sheet']['head']], $keys($p['disk2']), $good($half)]);
+        $b->write('md2p1', 126976, "\x0c\xb1\xba\0\0\0\0\0");
+        $ini['disk2']['fsStatus'] = 'Mounted';
+        $x = $page($b, $ini, $exam($ini))['disk2'];
+        same('hippo restart: … it runs there by itself, and was examined: a disk like any other, the blocks are back', [null, 1, true, true], [$x['sheet']['no'], $b->entry($half)['mates'], $x['way']['table'], $x['way']['marks']]);
+    });
+
+    // marks beside the good one, or in the place of one of two: from a shut disk none gets into the record
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam) use ($disk, $wrong): void {
+        $own = '11111111-2222-3333-4444-555555555555';
+        $marks = fn (string $id): array => array_column($b->entry($id)['marks'], 0);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
+        $b->write('md1p1', 8192, 'ALIE');
+        $b->marks['md1p1'] = [[0, 4, $own], [8192, 4, 'aaaaaaaa-0001-4000-8000-000000000001']];
+        $exam($shut);
+        same('hippo restart: a foreign mark beside the good one, the disk shut: the record keeps its own', [0], $marks($disk));
+        $b->write('md1p1', 8192, "\0\0\0\0");
+        $b->write('md1p1', 4096, 'XFSB');
+        $b->marks['md1p1'] = [[0, 4, $own], [4096, 4, $own]];
+        $exam($ini);
+        $two = $marks($disk);
+        $b->write('md1p1', 4096, "\0\0\0\0");
+        $b->write('md1p1', 8192, 'ALIE');
+        $b->marks['md1p1'] = [[0, 4, $own], [8192, 4, 'aaaaaaaa-0001-4000-8000-000000000001']];
+        $exam($shut);
+        same('hippo restart: … two of its own, one gone and a foreign one there instead: both stay', [[0, 4096], [0, 4096]], [$two, $marks($disk)]);
+        // ZFS moves its marks as it writes: a pool that is mounted is taken at its word, as ever
+        $b->write('sdh1', 126976, str_repeat("\0", 8));
+        $b->write('sdh1', 258048, "\x0c\xb1\xba\0\0\0\0\0");
+        $b->marks['sdh1'] = [[258048, 8, '7777777777777777777']];
+        $exam($ini);
+        same('hippo restart: … a mounted ZFS pool whose marks have moved: the new places', [258048], $marks('MODEL_SERIAL-tank'));
+    });
+
+    // no mark is in the record: one read on a disk that can't be mounted isn't the good one
+    $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam) use ($disk, $wrong): void {
+        hippoFileChange(function (array $f) use ($disk): array { $f['disks'][$disk] = ['uuid' => '', 'marks' => []] + $f['disks'][$disk]; return $f; });
+        $mark = fn (): array => [$b->entry($disk)['uuid'], $b->entry($disk)['marks'], $b->entry($disk)['mark']];
+        $exam(array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]));
+        $a = $mark();
+        $exam($ini);
+        same('hippo restart: no mark in the record, one on a shut disk: not taken for the good one; mounted: taken', [['', [], null], ['11111111-2222-3333-4444-555555555555', [[0, bin2hex('XFSB')]], null]], [$a, $mark()]);
+    });
+
+    // the page: the button under that very step, and the sentence that fits a disk that is shut
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
+    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
 }
 
 /** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */

@@ -32,7 +32,7 @@ const HIPPO_PENDING = [197];
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
-                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's'];
+                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
@@ -41,8 +41,10 @@ const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'away', 'disabled', 'unbuilt', 'ex
 
 /** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · head_other: a whole header, but not this disk's · head_half: one of its two copies is broken, the disk still opens */
 const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
+/** It is there and well as far as anybody knows, and only can't be mounted or opened: an examination may find out why — reading it takes nothing from it (hippoExamBar()) */
+const HIPPO_CLOSED = ['lost', 'lost_place', 'unsure', 'locked'];
 /** What everybody sees of such a disk: it can't be mounted or opened (HIPPO_SHUT), it is missing in its pool (HIPPO_OUT). With the cause known that is a sentence, no advice of its own (hippoOneAdvice()) */
-const HIPPO_SHUT = ['lost', 'lost_place', 'unsure', 'locked', 'gone'];
+const HIPPO_SHUT = [...HIPPO_CLOSED, 'gone'];
 const HIPPO_OUT  = ['bare', 'last', 'reserve', 'btrfs', 'returned', 'shrunk'];
 
 /** SMART: the disk itself — the same values as the Night Watchman's (docs.unraid.net …/monitor-performance/smart-reports-and-disk-health/) */
@@ -215,7 +217,7 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
         $p['fewer'] = $t;
     }
     $at = array_flip(HIPPO_LEVELS);
-    $p['cases'] = hippoOneAdvice($p['cases']);
+    $p['cases'] = hippoExamFirst($f, hippoOneAdvice($p['cases']), $places);
     usort($p['cases'], fn (array $a, array $b): int => $at[$a['level']] <=> $at[$b['level']]);
     // nothing can be told: before «nothing stood out», after everything that is known
     $quiet = match (true) {
@@ -510,6 +512,33 @@ function hippoOneAdvice(array $cases): array
         }
     }
     return array_values($cases);
+}
+
+/**
+ * A disk that can't be mounted or opened, in his file with a good table, and not examined since it is so ($f['shut']): the examination is the first step — it may find the table, the mark or the header gone,
+ * and then another board holds. Not for one the examination leaves out: nobody is sent to a button that does nothing. $places: the patient's disks, as disks.ini has them
+ */
+function hippoExamFirst(array $f, array $cases, array $places): array
+{
+    if (hippoExamBar($cases) === 'ill') {
+        return $cases;
+    }
+    foreach ($cases as $i => $c) {
+        if (!in_array($c['sit'], HIPPO_CLOSED, true) || !is_array($c['board'])) {
+            continue;
+        }
+        $since = (int) ($f['shut']["disk:{$c['p']['name']}|" . ($c['p']['id'] ?? '')] ?? $f['now']);
+        $open = array_filter($places, function (array $d, $n) use ($f, $since): bool {
+            $x = $f['file'][$n] ?? null;
+            return is_array($x['e']['table'] ?? null) && (int) ($x['e']['seen'] ?? 0) < $since && !hippoExamOut($d) && hippoSureName($x['d'], (string) ($f['paths']['block'] ?? '')) !== '';
+        }, ARRAY_FILTER_USE_BOTH);
+        if ($open) {
+            // «before anything else», the office's word for the diagnostics, would be a second first step: his own says the same without it
+            $parts = array_map(fn (array $p): array => $p[0] === 'diag' ? ['@diag_too', HIPPO_PARTS['diag_too']] : $p, $c['board']['parts']);
+            $cases[$i]['board']['parts'] = [['@exam_first', HIPPO_PARTS['exam_first']], ...$parts];
+        }
+    }
+    return $cases;
 }
 
 /**
