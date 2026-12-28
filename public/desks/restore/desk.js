@@ -179,10 +179,12 @@ function sectionBox(title, sub, ...extra) {
   return s;
 }
 
+/** Marks an element whose text is a command: on paper it stands in lines the shell takes (core.js Office.paperCommands) */
+const asCommand = (n) => { n.dataset.cmd = '1'; return n; };
 /** A block of commands with a copy button */
 function codeBlock(text) {
   const wrap = el('div', 'rs-code');
-  wrap.appendChild(el('pre', 'code', text));
+  wrap.appendChild(asCommand(el('pre', 'code', text)));
   wrap.appendChild(button(Office.t('common.copy'), 'small plain', () => Office.copy(text)));
   return wrap;
 }
@@ -1658,7 +1660,7 @@ function shareCommand(name, primary) {
 function oddShare(name, primary) {
   if (unraidTakes(name)) return null;
   const p = el('div', 'role', T('sh.odd_command') + ' ');
-  p.appendChild(copyCode(shareCommand(name, primary)));
+  p.appendChild(asCommand(copyCode(shareCommand(name, primary))));
   return p;
 }
 
@@ -3885,7 +3887,7 @@ function moveSection() {
   const odd = (names) => {
     const n = names.filter((x) => !unraidTakes(x));
     const takes = n.filter(restoriTakes), other = byDisk ? [] : n.filter((x) => !restoriTakes(x));
-    return n.length ? [other.length ? role('move.odd_name', { names: other.join(', ') }) : null, ...(!takes.length ? [] : [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(copyCode(shareCommand(x, shareOf(x).primary))); return p; })])] : null;
+    return n.length ? [other.length ? role('move.odd_name', { names: other.join(', ') }) : null, ...(!takes.length ? [] : [role('move.odd_command', { names: takes.join(', ') }), ...takes.map((x) => { const p = el('div', 'role'); p.appendChild(asCommand(copyCode(shareCommand(x, shareOf(x).primary)))); return p; })])] : null;
   };
   const shareOf = (n) => f.shares.find((x) => x.name === n) || { name: n };
   const old = f.asSet ? f.asSet.name : state.host || '?';

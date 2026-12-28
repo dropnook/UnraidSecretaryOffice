@@ -3482,6 +3482,78 @@ async function newServerCopies(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// 2.1.0: commands on paper (core.js Office.paperCommands): «Onto a new server» printed from the dark and the light page - each command in
+// lines that end with « \» and fit the paper, black on white, the copy button gives the one line all the while, and after the print the
+// page is what it was; the Consultant's sheet has its commands so from the start.
+async function paperPrint(browser) {
+  const res = { route: 'restore', theme: 'on paper', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  // rgb(0, 0, 0) or color(srgb 0.2 0.2 0.2): black to #333
+  const dark = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).every((x) => Number(x) <= (c.startsWith('rgb') ? 51 : 0.2));
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'states', 'restore.json'), 'utf8'));
+  h.setState('restore', { ...base, engine: { ...base.engine, settings: true, kopia: true }, bases: ['cache'], shares: [{ name: 'Fotos Ärger', mode: 'kopia' }],
+    offsite: { ...base.offsite, enabled: true, client: 'root@kopia', root: '/uso', repo: { connected: true, type: 's3' }, container: 'kopia', running: true, shares: [{ name: 'Fotos Ärger', primary: 'cache', secondary: null, on: [] }],
+      place: { share: 'UnraidSecretaryOffice', dir: 'backup', how: 'ok', last: base.time, split: false, parts: [] } } });
+  try {
+    for (const theme of ['dark', 'light']) {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US', colorScheme: theme });
+      await ctx.addInitScript((x) => { window.OFFICE_DESK_TESTS = {}; try { localStorage.setItem('office.theme', x); localStorage.setItem('office.lang', 'en'); } catch (e) { /* none */ } }, theme);
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`${theme}: page error: ${String(e.message).slice(0, 160)}`));
+      await page.goto(`${h.url}#/restore/move`, { waitUntil: 'load' });
+      await page.waitForFunction(() => document.querySelectorAll('#sso-desk [data-cmd]').length > 3, null, { timeout: 8000 });
+      await page.waitForTimeout(500);
+      const v = await page.evaluate(() => {
+        const desk = document.querySelector('#sso-desk'), cmds = [...desk.querySelectorAll('[data-cmd]')], copied = [];
+        const texts = cmds.map((n) => n.textContent), before = desk.innerHTML, copy = Office.copy;
+        const take = () => { Office.copy = (x) => { copied.push(x); }; cmds.forEach((n) => (n.nextElementSibling && n.nextElementSibling.matches('.btn') ? n.nextElementSibling : n).click()); Office.copy = copy; return copied.splice(0); };
+        window.dispatchEvent(new Event('beforeprint'));
+        window.dispatchEvent(new Event('beforeprint'));                      // (some browsers say it twice)
+        const paper = cmds.map((n) => n.textContent), during = take();
+        window.dispatchEvent(new Event('afterprint'));
+        return { texts, paper, during, after: take(), same: desk.innerHTML === before };
+      });
+      res.tested++;
+      if (!v.paper.some((x) => x.includes(' \\\n  ')) || v.paper.some((x, i) => x.split(' \\\n  ').join(' ') !== v.texts[i])) fail(`${theme}: the commands on paper: ${JSON.stringify(v.paper).slice(0, 300)}`);
+      if (v.during.join('\n') !== v.texts.join('\n') || v.after.join('\n') !== v.texts.join('\n')) fail(`${theme}: «Copy» gives something else than the one line: ${JSON.stringify(v.during).slice(0, 200)}`);
+      if (!v.same) fail(`${theme}: after the print the page isn't what it was`);
+      // A4 (718 px between the browser's margins) and a narrow paper: every line inside its box, the letters no bigger than on the page
+      await page.emulateMedia({ media: 'print' });
+      for (const width of [718, 420]) {
+        await page.setViewportSize({ width, height: 1000 });
+        const p = await page.evaluate(() => {
+          window.dispatchEvent(new Event('beforeprint'));
+          const cs = [...document.querySelectorAll('#sso-desk [data-cmd]')], rgb = (n) => getComputedStyle(n).color;
+          const out = { wide: cs.filter((n) => n.firstChild.scrollWidth > n.firstChild.clientWidth).map((n) => n.textContent), size: cs.map((n) => parseFloat(getComputedStyle(n.firstChild).fontSize)),
+            ink: [...new Set([...cs, ...document.querySelectorAll('#sso-desk .kback-title, #sso-desk .rs-step-title, #sso-desk .section-head h2')].map(rgb))], paper: getComputedStyle(document.querySelector('#sso')).backgroundColor,
+            buttons: cs.filter((n) => n.nextElementSibling && n.nextElementSibling.matches('.btn') && n.nextElementSibling.offsetParent).length };
+          window.dispatchEvent(new Event('afterprint'));
+          return out;
+        });
+        res.tested++;
+        if (p.wide.length) fail(`${theme}, paper ${width} px: a line is wider than its box: ${JSON.stringify(p.wide).slice(0, 200)}`);
+        if (width === 718 && Math.min(...p.size) < 11) fail(`${theme}: letters of ${Math.min(...p.size)} px on A4`);
+        if (!p.ink.every(dark) || p.paper !== 'rgb(255, 255, 255)') fail(`${theme}: commands and titles in ${p.ink.join(' / ')} on ${p.paper}`);
+        if (p.buttons) fail(`${theme}: a copy button beside a command on paper`);
+      }
+      const sheet = await page.evaluate(() => {
+        const f = document.body.appendChild(document.createElement('iframe'));
+        OFFICE_DESK_TESTS.advisor.sheetInto(f.contentWindow, { access_key: 'a', secret_key: 'b', password: 'c' }, { server: 'Tower', time: 1, storage: 'filesystem', path: '/repo', client: 'root@kopia', lock: null });
+        return [...f.contentDocument.querySelectorAll('pre')].map((n) => n.textContent);
+      });
+      res.tested++;
+      if (sheet.length !== 2 || !sheet[0].includes('--mode=local \\\n  --no-overwrite-directories')) fail(`${theme}: the Consultant's sheet: ${JSON.stringify(sheet).slice(0, 200)}`);
+      await ctx.close();
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 // The setup's step «Targets» with an unencrypted disk (F6): its retention saved, a loss confirmed (exactly the state shown), the
 // states of a unit nobody backs up any more deleted after a question; Cancel has the focus and sends nothing. Both widths.
 async function usbFilesSetup(browser) {
@@ -4589,6 +4661,7 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await goneShare(browser));
 if (!opt.states && (!opt.only || routes.includes('backup') || routes.includes('restore'))) results.push(await partnerCopy(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await newServerCopies(browser));
+if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await paperPrint(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await fillFlow(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await journalFilter(browser));
