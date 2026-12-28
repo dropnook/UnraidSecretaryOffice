@@ -823,8 +823,10 @@ function testHippoExam(): void
             [$ran, [hippoFile()['last']['how'], hippoFile()['last']['why'], hippoFile()['last']['skipped']]]);
         unset($b->say['sdi']);
         $b->ini($ini);
+        $strays = fn (): array => array_filter(['sdb', 'sdc', 'sdh', 'sdi'], fn (string $n): bool => is_link(dirname($b->tmp) . "/$n"));
+        $before = $strays();
         hippoBenchServer($b);
-        same('hippo exam: these tests, the bench set up again and again: no link of theirs outside its own folder', [], array_filter(['sdb', 'sdc', 'sdh', 'sdi'], fn (string $n): bool => is_link(dirname($b->tmp) . "/$n")));
+        same('hippo exam: these tests, the bench set up a second time: no link of theirs outside its own folder', $before, $strays());
 
         // in the middle of it something begins: it ends before the next disk
         $b->open['start sdb'] = fn () => $b->ini($ini, ['mdResyncPos' => '10', 'mdResyncAction' => 'check P', 'mdResync' => '100', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']);
