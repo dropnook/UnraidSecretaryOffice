@@ -116,6 +116,7 @@
   "Shutdown time-out": "Timeout beim Herunterfahren",
   "SMB Security Settings": "SMB-Sicherheitseinstellungen",
   "SMTP Settings": "SMTP-Einstellungen",
+  "Spin down delay": "Verzögerung beim Herunterfahren",
   "SSH authorized keys": "SSH-autorisierte Schlüssel",
   "Stop": "Stopp",
   "Syslog Server": "Systemprotokoll-Server",
@@ -137,5 +138,6 @@
   "VPN Manager": "VPN-Manager",
   "WebUI": "WebUI",
   "Yes": "Ja",
-  "Zero Log": "Protokoll überschreiben"
+  "Zero Log": "Protokoll überschreiben",
+  "Write corrections to parity": "Korrekturen auf Parität schreiben"
 }

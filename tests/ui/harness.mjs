@@ -156,6 +156,14 @@ function moveTimes(v, delta) {
   const out = {};
   // a time is seconds between 2020 and 2039 (a byte count under such a key - upload.sent - stays clear of that by the demo's choice)
   for (const [k, x] of Object.entries(v)) out[k] = TIME_KEYS.has(k) && typeof x === 'number' && x > 1.58e9 && x < 2.2e9 ? x + delta : moveTimes(x, delta);
+  // «on the 1st at 14:00» stays that, however far the demo is moved: the next one is reckoned anew
+  const at = /^(\d+) (\d+) (\d+) \* \*$/.exec(out.enabled && out.next && out.custom ? out.custom : '');
+  if (at) {
+    const d = new Date(out.next * 1000);
+    d.setDate(1);
+    const on = (m) => Math.floor(new Date(d.getFullYear(), m, Number(at[3]), Number(at[2]), Number(at[1])).getTime() / 1000);
+    out.next = on(d.getMonth()) > Date.now() / 1000 ? on(d.getMonth()) : on(d.getMonth() + 1);
+  }
   return out;
 }
 

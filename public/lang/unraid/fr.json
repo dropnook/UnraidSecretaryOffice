@@ -116,6 +116,7 @@
   "Shutdown time-out": "Délais avant l'extinction",
   "SMB Security Settings": "Réglages de sécurité SMB",
   "SMTP Settings": "Paramètres SMTP",
+  "Spin down delay": "Délai d'arrêt des plateaux",
   "SSH authorized keys": "Clés SSH autorisées",
   "Stop": "Arrêter",
   "Syslog Server": "Serveur Syslog",
@@ -137,5 +138,6 @@
   "VPN Manager": "Gestionnaire de VPN",
   "WebUI": "WebUI",
   "Yes": "Oui",
-  "Zero Log": "Zero Log"
+  "Zero Log": "Zero Log",
+  "Write corrections to parity": "Écrire les corrections vers la parité"
 }

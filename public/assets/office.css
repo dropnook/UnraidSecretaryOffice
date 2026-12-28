@@ -763,10 +763,15 @@
 @media (max-width:767px){
   .kback-code{flex-direction:column; align-items:stretch}
 }
-/* a guide is printed while the old server still runs: no command cut off, the folds open (core.js, beforeprint) */
+/* a guide is printed while the old server still runs: nothing cut off, the folds open, a command broken only where the
+   shell takes it (core.js, beforeprint). Paper is white in every theme: the tokens mix from black on white here, over
+   Unraid's theme, the theme switch and what azure and gray set for their own chips */
 @media print{
+  &{color-scheme:light !important; --text-color:#000 !important; --background-color:#fff !important; --mild-background-color:#fff !important; --title-header-background-color:#fff !important;
+    --danger-ink:color-mix(in srgb, var(--red-800, #e22828) 55%, #000) !important; --warn-ink:color-mix(in srgb, var(--orange-200, #ff9900) 45%, #000) !important; --line:#999 !important; --line2:#777 !important; background:#fff}
+  & summary{color:var(--ink) !important}
   & pre.code{max-height:none; overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere; break-inside:avoid}
-  .kback-code .btn, .toasts, .selbar{display:none}
+  [data-cmd] ~ .btn, .toasts, .selbar{display:none}
   .kback-title{break-after:avoid}
   .kback-table tr, .kback-list li{break-inside:avoid}
 }

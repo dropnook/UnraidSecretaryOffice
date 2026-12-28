@@ -2083,6 +2083,7 @@
   "reserve.none": "There is no reserve left: if one more fails, the data may be gone.",
   "reserve.unknown": "How much reserve is left I don't know right now.",
   "to_doctor": "See the card at Dr. Hippocrash's",
+  "doctor_first": "{name} is in Dr. Hippocrash's disk record: look there first, before you do anything else.",
   "adopt.hw_unmount": "«All right, this time»: I say it again only when it gets worse or happens a second time.",
   "adopt.hw_member": "«All right, this time»: I say it again only when it gets worse or happens a second time.",
   "check.hw_unmount": {"one": "{name} can't be mounted", "other": "{n} disks can't be mounted, the newest: {name}"},

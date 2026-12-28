@@ -18,7 +18,7 @@ Each desk is one person with one job. Hire only the ones your server needs.
 | 👥 | **The Team Lead** | Suggests whom to hire, lists what is left to do, pairs partner offices. |
 | 📸 | **Ms. Snapshotini** | Every ZFS, btrfs and VM snapshot: create, delete, rename, hold, schedules with a retention. |
 | 🏮 | **The Night Watchman** | Says how securely the server stands, writes down what is different from normal, says who woke your disks. |
-| 🩺 | **Dr. Hippocrash** | A card for every disk and pool: what you would lose if it failed today, and in an emergency what to leave alone. |
+| 🩺 | **Dr. Hippocrash** | Your disks in plain words: SMART values, what you would lose if one failed today, a disk record with every partition table, and in an emergency what to leave alone. |
 | 🧹 | **Ms. Dustdevil** | Shows how full everything is and clears away what nobody uses, into a storeroom first. |
 | 📝 | **Ms. Protocolli** | Reads every log, counts errors and warnings, says what fills /var/log. |
 | 💼 | **The Consultant** | Installs the tools the office relies on with you, a preview first. |
@@ -649,13 +649,17 @@ only SSDs and NVMe the tile says there is nothing to watch.
 
 ### Dr. Hippocrash
 
-The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocrash explains it. Looks only: nothing is
-repaired, formatted or changed, no disk is read out or woken, no notification is sent.
+The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocrash explains it. Nothing is repaired,
+formatted or written on a disk, and no notification is sent. A disk is only read when you say so, or on the schedule you set.
 
 - **Patients:** a card for every array disk, parity disk and pool, its disks under it. Whatever stands out comes first:
   *needs you* (something failed), *suspicion* (a counter grew, for example transfer errors: rather the cable than the disk; or the disk
   can't read some places right now), *being built*, *not examined* (it sleeps, or gave no answer), else *nothing stood out*. Never «healthy»: a disk can fail
   without a warning.
+- **SMART values** in words, for all disks at a glance: temperature, age, what is left of an SSD, the counters that matter and whether they
+  grew, the last self-test. The numbers are the ones Unraid reads anyway; no disk is asked for them. Open a disk for every single value, for
+  how large a replacement must be, and for a **self-test**: the disk tests itself, short or thorough, and you can cancel it. If Unraid
+  would put the disk to sleep in the middle of it, the page says so first. Some USB cases let no values or tests through.
 - **What would I lose?** For every disk and pool, the worst case first: whether anything is lost if it fails today, whether
   Unraid can rebuild it, and which shares lie on it, each with its backup: offsite and when, at a partner, on USB, or none.
   A snapshot on the same pool doesn't count, it goes with the pool. «At least» these shares: whole shares, not single files.
@@ -668,10 +672,23 @@ repaired, formatted or changed, no disk is read out or woken, no notification is
   to protect it, or one the server no longer has, is red here, whatever colour it has on the Main page.
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
   diagnostics, ask in the Unraid forum.
-- **Sleeping disks** show what was seen when they were last awake, with the date. Which shares lie on a disk is looked up at most
-  once a day while it is awake anyway; on SSDs once an hour while the page is open.
-- **The operating table**, the second tab, is still empty. It shows what is meant to come one day (rescuing a sick disk onto an empty one,
-  listing damaged files, repairing a copy, opening a pool read-only) and what Dr. Hippocrash will never do. Nothing of it is built in yet.
+- **The disk record:** which disk belongs in which place, how it is partitioned and the signature its file system is known by. If a partition table is
+  wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash can't do that for you: the **sheet** has the commands
+  for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep it somewhere else than on this server; each block has a
+  copy button, also in the downloaded file. A block checks for itself that it has the right disk and ends with `OK` or `STOP`. For parity disks and pools of several
+  disks there are no blocks: the sheet says so, with the reason.
+  - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
+  - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
+    that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
+    after asking once more.
+  - **Header of encrypted disks** (off unless you switch it on): without it an encrypted disk stays shut, even with the right key. But with an old header an old password
+    works again, so it is never on the flash drive nor on the sheet. Switching it off deletes the headers.
+  - The page says where the record is and whether your backup has it.
+- **The examination** fills the disk record and looks up which shares lie on which disk. It runs when you click *Examine now*, or on a schedule; there is none unless you
+  set one. Sleeping disks are left asleep unless you want them woken, disks with a fault are left in peace, and it waits while a backup, a parity check or the mover is
+  running. You can cancel it: it stops after the disk it is at, and what was read until then stays. Until the first one, the page doesn't know which shares lie where.
+- **Sleeping disks** show what was seen when they were last awake, with the date.
+- **The operating table**, the second tab, is empty: no operations are possible at present. It tells you what to do in an emergency today.
 - Only what Mr. Backupsy's runs made counts as a backup; other backups aren't known here. Counters are compared with the
   last 30 days, beginning when Dr. Hippocrash is hired.
 

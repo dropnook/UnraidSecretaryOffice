@@ -237,8 +237,8 @@ function testOfficeAutoUpdate(): void
         $runs = [["/bin/bash", "$dir/backup/backup.sh", '--check'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'restore', '20261008-125107-32f9'],
                  ['php', "$dir/agent/agent.php", 'job', 'embycache'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'moverelli', 'dry', '--office'],
                  ['/bin/bash', "$dir/backup/setup.sh", '--plan'], ['php', "$dir/agent/agent.php", 'job', 'gather'],
-                 ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'backup-format', '5e5e0001']];
-        same('auto update: a run of the office\'s — the .plg\'s own guard (backup, setup, restore, Jack Streamer\'s, Ms. Moverelli\'s, a new target\'s disk being formatted)',
+                 ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'backup-format', '5e5e0001'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'hippocrash-exam', 'wake']];
+        same('auto update: a run of the office\'s — the .plg\'s own guard (backup, setup, restore, Jack Streamer\'s, Ms. Moverelli\'s, a new target\'s disk being formatted, Dr. Hippocrash\'s examination)',
             array_fill(0, count($runs), 'run'), array_map(fn ($a) => $busy([200 => $a]), $runs));
         same('auto update: … the update\'s own job is not one of them (the guard would hold it up itself)', null,
             $busy([200 => ['/usr/bin/php', "$dir/agent/agent.php", 'job', CT_AU_JOB]]));

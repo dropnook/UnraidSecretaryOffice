@@ -7,6 +7,9 @@ declare(strict_types=1);
  * know» (testHippoUnknown).
  */
 
+/** What runs, and when something is next: put aside by a test that starts something */
+const HIPPO_T_SLOTS = ['hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'hippoLast'];
+
 /** His look at a made-up server: disks.ini, var.ini, a ZFS status, a btrfs, SMART readings — stand-ins, what was asked is noted */
 final class HippoLab
 {
@@ -30,6 +33,7 @@ final class HippoLab
         $t = $this->tmp;
         return ['disk_state' => true, 'var_ini' => "$t/var.ini", 'disks_ini' => "$t/disks.ini", 'zpool' => "$t/zpool", 'btrfs' => "$t/btrfs", 'sys_btrfs' => "$t/sys", 'btrfs_scrubs' => "$t/scrubs",
             'engine' => "$t/engine", 'devs_ini' => "$t/devs.ini", 'smart' => "$t/smart", 'mnt' => "$t/mnt", 'shares_ini' => "$t/shares.ini", 'app_shares' => ['appdata' => ['docker']], 'known' => $this->known, 'block' => "$t/block",
+            'config' => "$t/config", 'dynamix' => "$t/dynamix.cfg",
             'pools' => fn (array $disks, array $known, array $ask, callable $stats): array => waPoolRedundancy($disks, array_values(array_map(fn ($d) => ['fs' => 'btrfs', 'mount' => "/mnt/{$d['name']}", 'source' => '/dev/' . basename((glob("$t/sys/*/devices/*") ?: ['none'])[0])],
                 array_filter($disks, fn ($d) => ($d['fsType'] ?? '') === 'btrfs' && ($d['type'] ?? '') === 'Cache'))), "$t/sys", "$t/zpool", $stats, $known, $ask)];
     }
@@ -433,7 +437,7 @@ function testHippoUnsaved(): void
     $memory = DATA_DIR . '/' . HIPPO_MEMORY;
     $file = deskFile('hippocrash');
     $was = is_file($file) ? file_get_contents($file) : null;
-    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
+    $slots = HIPPO_T_SLOTS;
     $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
     $staff = $GLOBALS['agentStaffFile'] ?? null;
     file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1}}');
@@ -448,8 +452,6 @@ function testHippoUnsaved(): void
         hippoScan(true);
         $s = hippoKept();
         same('hippo unsaved: his memory can\'t be written: the state is the new one all the same, from RAM, and says so', [true, true, true], [$s['time'] >= $t, $s['unsaved'] ?? false, count($s['patients']) > 1]);
-        hippoMapMaybe(true);
-        same('hippo unsaved: … no look into the folders meanwhile: it couldn\'t be kept and would begin again and again', null, $GLOBALS['hippoMap']);
         $GLOBALS['hippoRamFile'] = "$tmp/none/ram.json";
         $threw = false;
         try {
@@ -664,7 +666,7 @@ function testHippoParityCheck(): void
 function testHippoOwnProcess(): void
 {
     $tmp = hardeningTmp('hippo-own');
-    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
+    $slots = HIPPO_T_SLOTS;
     $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
     $file = deskFile('hippocrash');
     $was = is_file($file) ? file_get_contents($file) : null;
@@ -836,15 +838,20 @@ function testHippoSmart(): void
     $lab->smart('disk1', [5 => 90, 188 => 90, 197 => 0, 199 => 900]);
     same('hippo smart: another disk in its place: watched anew', 'ok', $lab->look(array_replace_recursive($ini, ['disk1' => ['id' => 'NEW', 'idSb' => 'NEW']]), $now + 38 * 86400)['disk1']['verdict']);
     // sectors it can't read right now: any at all, grown or not, for as long as they are there
-    foreach ([197, 198] as $id) {
-        $sick = new HippoLab("$tmp/pending$id");
-        $sick->smart('disk1', [5 => 0, $id => 24]);
-        $sick->look($ini, $now);
-        $p = $sick->look($ini, $now + 90 * 86400)['disk1'];
-        $sick->smart('disk1', [5 => 0, $id => 0]);
-        same("hippo smart: 24 of $id that never grew: places it can't read right now — a suspicion, also after months; written anew: over", [['look', ['wear'], [(string) $id => 24], []], ['ok', []]],
-            [[$p['verdict'], array_column($p['cases'], 'sit'), $p['cases'][0]['p']['pending'] ?? null, $p['cases'][0]['p']['grew'] ?? null], array_slice(hippoSum($sick->look($ini, $now + 91 * 86400)['disk1']), 0, 2)]);
-    }
+    $sick = new HippoLab("$tmp/pending197");
+    $sick->smart('disk1', [5 => 0, 197 => 24]);
+    $sick->look($ini, $now);
+    $p = $sick->look($ini, $now + 90 * 86400)['disk1'];
+    $sick->smart('disk1', [5 => 0, 197 => 0]);
+    same("hippo smart: 24 of 197 that never grew: places it can't read right now — a suspicion, also after months; written anew: over", [['look', ['wear'], ['197' => 24], []], ['ok', []]],
+        [[$p['verdict'], array_column($p['cases'], 'sit'), $p['cases'][0]['p']['pending'] ?? null, $p['cases'][0]['p']['grew'] ?? null], array_slice(hippoSum($sick->look($ini, $now + 91 * 86400)['disk1']), 0, 2)]);
+    // on many disks 198 never goes back, also when nothing is unreadable any more: as all others it is judged by its growth
+    $old = new HippoLab("$tmp/offline198");
+    $old->smart('disk1', [5 => 0, 198 => 24]);
+    $first = $old->look($ini, $now)['disk1']['verdict'];
+    $old->smart('disk1', [5 => 0, 198 => 25]);
+    $p = $old->look($ini, $now + 86400)['disk1'];
+    same('hippo smart: 24 of 198 that stand there: no suspicion for ever; one more: a suspicion; a month later: over', ['ok', ['look', ['198' => 1]], 'ok'], [$first, [$p['verdict'], $p['cases'][0]['p']['grew'] ?? null], $old->look($ini, $now + 33 * 86400)['disk1']['verdict']]);
     // the disk itself says it fails: no alarm while another makes up for it, red where none does — never for parity, no file lies on it
     $fails = "184 End-to-End_Error        0x0032   001   001   097    Old_age   Always   FAILING_NOW 99\n";
     $bare = array_replace_recursive($ini, ['parity' => ['device' => '', 'id' => '', 'idSb' => '', 'status' => 'DISK_NP_DSBL']]);
@@ -978,7 +985,7 @@ function testHippoSaved(): void
     same('hippo saved: the unsaved first', ['none', 'snapshot', 'offsite'], array_column(hippoShares(['b', 'a', 'c'], ['a' => ['kind' => 'offsite'], 'b' => ['kind' => 'snapshot'], 'c' => ['kind' => 'none']]), 'kind'));
 }
 
-/** Which shares lie where: awake disks only, in a process of its own, once a day; what no longer holds is not said */
+/** Which shares lie where: only in an examination, awake disks only unless the user had them woken, in a process of its own; what no longer holds is not said */
 function testHippoMap(): void
 {
     $tmp = hardeningTmp('hippo-map');
@@ -1006,24 +1013,23 @@ function testHippoMap(): void
         hippoMapJob(['disk1', 'tank'], $lab->paths());
         same('hippo map: a sleeping disk, a pool one of whose disks sleeps: never opened', [], hippoMapRoots(readJson("$tmp/map.json")));
 
-        // when: once a day by himself, awake and well only; the one that hung last goes last
-        $due = fn (array $over, array $m, int $age = HIPPO_MAP_DAY, array $z = []): array => (function () use ($lab, $over, $m, $age, $z, $now): array {
-            $all = array_values($lab->look(watchDisksIni($over), $now, $z ?: watchDisksPool('ok')));
-            return hippoMapDue($all, $lab->facts, $m, $age);
-        })();
-        same('hippo map: due: everything never looked at', ['disk1', 'tank'], (function ($l) { sort($l); return $l; })($due([], [])));
-        $fresh = ['roots' => ['disk1' => ['id' => diskstateId($ini['disk1']), 't' => $now - 7200, 'shares' => []], 'tank' => ['id' => '77', 't' => $now - 7200, 'shares' => [], 'tried' => $now - 100]]];
-        same('hippo map: … looked at two hours ago: not by himself; with his page open neither: they spin, and a look must never be what keeps one awake', [[], []], [$due([], $fresh), $due([], $fresh, HIPPO_MAP_HOUR)]);
-        $ssd = ['disk1' => ['rotational' => '0'], 'tank' => ['rotational' => '0'], 'tank2' => ['rotational' => '0']];
-        same('hippo map: … disks that don\'t spin: with his page open again after an hour — not the one just tried, not a pool with one that spins', [['disk1'], []],
-            [$due($ssd, $fresh, HIPPO_MAP_HOUR), array_values(array_intersect($due(['tank2' => ['rotational' => '1']] + $ssd, ['roots' => ['tank' => ['tried' => 0] + $fresh['roots']['tank']] + $fresh['roots']], HIPPO_MAP_HOUR), ['tank']))]);
-        same('hippo map: … a disk that sleeps, can\'t be mounted, is computed from parity or has read errors: not opened', [[], [], [], []],
-            array_map(fn ($o) => array_values(array_intersect($due(['disk1' => $o], []), ['disk1'])), [['spundown' => '1'], ['fsStatus' => 'Unmountable: wrong or no file system'], ['status' => 'DISK_DSBL'], ['numErrors' => '3']]));
-        $lab->look(watchDisksIni(['disk1' => ['status' => 'DISK_INVALID']]), $now, watchDisksPool('ok'), ['mdResyncPos' => '10', 'mdResyncAction' => 'recon D1', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']);
-        same('hippo map: … a disk being rebuilt: it is computed from all the others, reading it would wake them', [], array_values(array_intersect(hippoMapDue(array_values($lab->before), $lab->facts, [], HIPPO_MAP_DAY), ['disk1'])));
-        same('hippo map: … a pool that stands still, or whose last disk is in trouble: not opened', [], array_values(array_intersect($due([], [], HIPPO_MAP_DAY, watchDisksPool('stripe-dead')), ['tank'])));
+        // … unless the user had them woken for it
+        hippoMapJob(['--wake', 'disk1'], $lab->paths());
+        same('hippo map: … woken by the user\'s word: looked into', ['disk1'], array_keys(hippoMapRoots(readJson("$tmp/map.json"))));
+
+        // whom an examination looks into: whatever is well, awake and mounted
+        $may = function (array $over, array $z = [], array $var = []) use ($lab, $now): array {
+            $l = hippoMapPlaces(array_values($lab->look(watchDisksIni($over), $now, $z ?: watchDisksPool('ok'), $var)), $lab->facts);
+            sort($l);
+            return $l;
+        };
+        same('hippo map: an examination looks into every array disk and pool, never into a parity disk', ['disk1', 'tank'], $may([]));
+        same('hippo map: … a disk that sleeps, can\'t be mounted, is computed from parity or has read errors: not opened', [['tank'], ['tank'], ['tank'], ['tank']],
+            array_map(fn ($o) => $may(['disk1' => $o]), [['spundown' => '1'], ['fsStatus' => 'Unmountable: wrong or no file system'], ['status' => 'DISK_DSBL'], ['numErrors' => '3']]));
+        same('hippo map: … a disk being rebuilt: it is computed from all the others, reading it would wake them', false, in_array('disk1', $may(['disk1' => ['status' => 'DISK_INVALID']], [], ['mdResyncPos' => '10', 'mdResyncAction' => 'recon D1', 'mdResyncSize' => '100', 'mdResyncDt' => '1', 'mdResyncDb' => '1']), true));
+        same('hippo map: … a pool that stands still, or whose last disk is in trouble: not opened', false, in_array('tank', $may([], watchDisksPool('stripe-dead')), true));
         file_put_contents("$tmp/skip.json", json_encode(['pools' => ['tank'], 'array' => true]));
-        same('hippo map: … a place the user left out', [], $due([], []));
+        same('hippo map: … a place the user left out', [], $may([]));
         unlink("$tmp/skip.json");
 
         // does it still hold?
@@ -1111,23 +1117,24 @@ function testHippoBig(): void
     hardeningRm($tmp);
 }
 
-/** He only reads: no notification, no finding, no command that changes, nobody else's data; let go, nothing of his stays */
+/** He only reads: no notification, no finding, nobody else's data (what he asks a disk: testHippoReadsOnly()); let go, nothing of his stays */
 function testHippoDesk(): void
 {
     $d = desks()['hippocrash'] ?? null;
-    check('hippo desk: registered, with one action, and that only looks', $d !== null && array_keys($d['actions']) === ['refresh']);
+    $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
+    same('hippo desk: registered, and what the page can ask for: a look, an examination, its schedule, a self-test, the headers, «That was me»', ['refresh', 'examine', 'exam_stop', 'read', 'schedule', 'test', 'test_stop', 'heads', 'mine', 'head'], array_keys($d['actions'] ?? []));
+    same('hippo desk: … each of them by the page\'s own hand', [], array_values(array_filter(array_diff(array_keys($d['actions'] ?? []), ['refresh']), fn (string $a): bool => !preg_match("/\\b(?:send\\(|begin\\('\\w+', )'$a'|\\$\\{ID\\}\\.$a`/", $js))));
     same('hippo desk: no finding for the Team Lead, no numbers, no night work', [false, false, false], [!empty($d['checks']), !empty($d['metrics']), !empty($d['night'])]);
     $src = '';
     foreach (glob(OFFICE_DIR . '/agent/desks/hippocrash*.php') ?: [] as $f) {
         $src .= php_strip_whitespace($f);
     }
     check('hippo desk: he tells nobody anything', !preg_match('/officeNotify\(|\bfinding\(|OFFICE_NOTIFY/', $src));
-    check('hippo desk: no command of his own but his two looks', substr_count($src, 'proc_open(') === 1 && !preg_match('/\brun(?:All)?\(|\bexec\(|shell_exec|system\(|hostLaunch|\bdd\b|smartctl|\'(?:scrub|online|offline|replace|repair|attach|detach|import|export)\'/', $src));
     check('hippo desk: nobody else\'s files: a colleague\'s only through the shared library', !preg_match('#(?<!BACKUP_)DATA_DIR \. \'/(?!\' \. HIPPO)#', $src) && !preg_match('#(?:watchman|cleanup|restore|snapshot|moverelli|jack|advisor|logs|caretaker)(?:/|-|\.json)#', $src));
     same('hippo desk: he isn\'t among the senders of notifications', false, in_array('hippocrash', OFFICE_NOTIFY_DESKS, true));
-    same('hippo desk: let go: his two files go', ['hippocrash-map.json', 'hippocrash-memory.json'], (function (): array {
+    same('hippo desk: let go: his files go, a neighbour\'s stay', ['hippocrash-file.json', 'hippocrash-map.json', 'hippocrash-memory.json', 'hippocrash-tests.json'], (function (): array {
         $t = hardeningTmp('hippo-letgo');
-        foreach ([HIPPO_MAP, HIPPO_MEMORY, 'hippocrash.json', 'hippo.json', 'watchman.json'] as $f) {
+        foreach ([HIPPO_MAP, HIPPO_MEMORY, HIPPO_FILE, HIPPO_TESTS, 'hippocrash.json', 'hippo.json', 'watchman.json'] as $f) {
             file_put_contents("$t/$f", '{}');
         }
         $l = array_map('basename', letGoDataPaths('hippocrash', $t));
@@ -1143,7 +1150,7 @@ function testHippoDesk(): void
     $files = fn (): array => array_values(array_filter([deskFile('hippocrash'), DATA_DIR . '/' . HIPPO_MEMORY, DATA_DIR . '/' . HIPPO_MAP], 'is_file'));
     $before = $files();
     hippoScan(true);
-    same('hippo desk: not hired: a look leaves nothing behind, and starts no process', [$before, null, null, null], [$files(), hippoPage(), $GLOBALS['hippoLook'], $GLOBALS['hippoMap']]);
+    same('hippo desk: not hired: a look leaves nothing behind, and starts no process', [$before, null, null, null], [$files(), hippoPage(), $GLOBALS['hippoLook'], $GLOBALS['hippoExam']]);
     $GLOBALS['agentStaffFile'] = $staff;
     // introduced once after the update, as every new colleague — and never hires himself
     same('hippo desk: a newcomer from 2.0.4 on, hired by nobody but the user', ['2.0.4', true, false], [CARETAKER_NEWCOMERS['hippocrash'] ?? null, isset(langFile(OFFICE_WEB . '/desks/caretaker/lang/de.json')['newcomer.hippocrash']),
@@ -1172,8 +1179,8 @@ function testHippoQuiet(): void
         [$sleep('/mnt/cache/appdata/x', ['disk1' => false, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/cache/appdata/x', ['cache' => false, 'cache2' => true]),
          $sleep('/mnt/user/appdata/x', ['disk1' => true, 'cache' => false]), $sleep('/mnt/user/appdata/x', ['cache' => true]), $sleep('/mnt/user/arr/x', ['disk1' => true, 'cache' => false]), $sleep('/tmp/x', ['disk1' => true])]);
     // … and his own look every HIPPO_EVERY s asks that first
-    $keep = [$GLOBALS['hippoMap'], $GLOBALS['hippoNext'], $GLOBALS['hippoLook']];
-    $GLOBALS['hippoMap'] = $GLOBALS['hippoLook'] = null;
+    $keep = [$GLOBALS['hippoNext'], $GLOBALS['hippoLook']];
+    $GLOBALS['hippoLook'] = null;
     $looks = function (bool $running, bool $hired, bool $asleep): int {
         $n = 0;
         $GLOBALS['hippoNext'] = 0;
@@ -1183,38 +1190,42 @@ function testHippoQuiet(): void
         return $n;
     };
     same('hippo quiet: two passes of the agent: one look; none while the data folder sleeps, the array stands or he isn\'t hired', [1, 0, 0, 0], [$looks(true, true, false), $looks(true, true, true), $looks(false, true, false), $looks(true, false, false)]);
-    [$GLOBALS['hippoMap'], $GLOBALS['hippoNext'], $GLOBALS['hippoLook']] = $keep;
+    [$GLOBALS['hippoNext'], $GLOBALS['hippoLook']] = $keep;
     hardeningRm($tmp);
 }
 
-/** His look into the folders while it hangs: ended, left behind, tried again later — the agent never waits */
+/** An examination or a question to a disk that hangs: ended, left behind, said — the agent never waits, and the next click begins anew */
 function testSecondTimeHippo(): void
 {
     $tmp = hardeningTmp('hippo-hang');
-    $slots = ['hippoLook', 'hippoMap', 'hippoNext', 'hippoDone', 'hippoMapped', 'hippoTrouble'];
-    $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine($slots, $slots));
+    $keep = array_map(fn (string $k) => $GLOBALS[$k], array_combine(HIPPO_T_SLOTS, HIPPO_T_SLOTS));
+    $was = $GLOBALS['hippoFile'] ?? null;
+    $GLOBALS['hippoFile'] = "$tmp/file.json";
     try {
+        array_map(function (string $k): void { $GLOBALS[$k] = null; }, HIPPO_T_SLOTS);
+        $GLOBALS['hippoNext'] = hrtime(true) + 9e12;
         $GLOBALS['hippoCommand'] = ['sleep', '30'];
-        $GLOBALS['hippoMap'] = hippoStart(HIPPO_MAP_JOB, [], false);
-        $t = hrtime(true);
-        hippoTick(true, false);
-        check('second time, doctor: a look going on: not waited for', $GLOBALS['hippoMap'] !== null && hrtime(true) - $t < 1e8);
-        $GLOBALS['hippoMap']['until'] = 0;
-        hippoTick(true, false);
-        check('second time, doctor: … over its time: let go of, at once', $GLOBALS['hippoMap'] === null && hrtime(true) - $t < 1e9);
+        foreach (['hippoExam' => 'an examination', 'hippoTest' => 'a question about a self-test'] as $slot => $what) {
+            $GLOBALS[$slot] = hippoStart('x', [], false);
+            $t = hrtime(true);
+            hippoReap(false);
+            check("second time, doctor: $what going on: not waited for", $GLOBALS[$slot] !== null && hrtime(true) - $t < 1e8);
+            $GLOBALS[$slot]['until'] = 0;
+            hippoReap($slot === 'hippoExam');
+            check("second time, doctor: … over its time: let go of, at once", $GLOBALS[$slot] === null && hrtime(true) - $t < 1e9);
+        }
+        same('second time, doctor: … the page is told that the examination brought nothing', 'failed', hippoFile()['last']['how'] ?? null);
+        $GLOBALS['hippoLook'] === null || proc_terminate($GLOBALS['hippoLook']['process'], 9);
+        $GLOBALS['hippoLook'] = null;
         runLeftSweep();
-        // `tried`: the place that hung isn't first in line again, and it is looked at again a day later
-        $now = 1800000000;
-        $f = ['now' => $now, 'ready' => true, 'disks' => ['disk1' => ['type' => 'Data', 'id' => 'A', 'fsStatus' => 'Mounted'], 'disk2' => ['type' => 'Data', 'id' => 'B', 'fsStatus' => 'Mounted']], 'parity' => ['emulated' => []]];
-        $p = array_map(fn ($n) => ['name' => $n, 'kind' => 'data', 'asleep' => false, 'cases' => []], ['disk1', 'disk2']);
-        $none = ['shares' => [], 'pools' => [], 'array' => false];
-        $m = ['roots' => ['disk1' => ['tried' => $now - 100]]];
-        same('second time, doctor: a place that hung: not tried again at once; a day later again, last in line; the clock was ahead: not for ever', [['disk2'], ['disk2', 'disk1'], ['disk2']],
-            [hippoMapDue($p, $f, $m, HIPPO_MAP_DAY, $none), hippoMapDue($p, ['now' => $now + 2 * 86400] + $f, $m, HIPPO_MAP_DAY, $none), hippoMapDue($p, $f, ['roots' => ['disk1' => ['tried' => $now + 900 * 86400]]], HIPPO_MAP_DAY, $none)]);
+        // `refused`: a disk that didn't take a self-test is asked again at the next click, and the word goes with the next answer
+        $x = ['can' => true, 'short' => 2, 'long' => 9, 'run' => null, 'last' => null];
+        same('second time, doctor: a self-test the disk refused: forgotten with the next answer', false, isset(hippoTestSeen(['refused' => 5, 'asked' => 5], $x, null, 9)['refused']));
     } finally {
         foreach ($keep as $k => $v) {
             $GLOBALS[$k] = $v;
         }
+        $GLOBALS['hippoFile'] = $was;
         unset($GLOBALS['hippoCommand']);
         hardeningRm($tmp);
     }
@@ -1240,7 +1251,7 @@ function testHippoWords(): void
     $miss = fn (string $pre, array $codes): array => array_values(array_filter($codes, fn ($x) => !isset($de["$pre.$x"])));
     // as desk.js title(): what failed shares a title, so do those that can't be mounted
     $title = ['bare' => 'failed', 'last' => 'failed', 'reserve' => 'failed', 'lost_place' => 'lost', 'unsure' => 'lost'];
-    same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'exposed_gone', 'beside', 'away', 'overrun', 'filling', 'crc', 'wear', 'reads', 'reads_start', 'reads_before', 'split_old'])));
+    same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'exposed_gone', 'beside', 'away', 'overrun', 'filling', 'crc', 'wear', 'reads', 'reads_start', 'reads_before', 'split_old', ...HIPPO_FILE_CASES, 'selftest'])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
         'strange', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
@@ -1262,13 +1273,22 @@ function testHippoWords(): void
         }
     }
     same('hippo words: his own sentences: as many as their letters', [], $wrong);
-    // the operating table: planned, and nothing else is claimed
+    // the operating table: a place, and no promise. Neither his page nor any text of the office announces an operation
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    preg_match_all("/\{ id: '(\w+)', original: '(\w+)', act: null \}/", $js, $o);
-    same('hippo words: the operating table: four operations, none of them there yet, each said when, what, and what happens to the original', [['rescue', 'files', 'repair', 'open'], [], []],
-        [$o[1], array_merge(...array_map(fn ($x) => $miss("op.$x", ['title', 'when', 'what']), $o[1])), $miss('op', array_map(fn ($x) => "original_$x", $o[2]))]);
-    check('hippo words: … every card says «comes later», and there is no button', str_contains($js, "chip: T('op.later')") && !preg_match('/op\\.\w*(?:start|do|go)\b/', $js));
-    check('hippo page: read only: it asks the agent for nothing but its state', !str_contains($js, 'Office.api.post('));
+    same('hippo words: the operating table: one sentence, and what to do in an emergency', [true, true, [], false], [($l['de']['table.empty'] ?? '') === 'Zurzeit sind noch keine Operationen möglich.', isset($de['bubble.table']),
+        array_values(array_filter(array_keys($de), fn (string $k): bool => preg_match('/^(?:op|never)\\./', $k) === 1)), str_contains($js, 'OPERATIONS')]);
+    $later = ['en' => '/comes later|planned|coming soon|will be able/i', 'de' => '/kommt später|geplant|demnächst|bald möglich/iu', 'it' => '/arriverà|in arrivo|previst|più avanti/iu', 'fr' => '/plus tard|prévu|bientôt/iu', 'es' => '/más adelante|previst|próximamente/iu'];
+    $said = [];
+    foreach ($l as $c => $all) {
+        foreach ($all as $k => $v) {
+            preg_match($later[$c], implode(' ', (array) $v)) && $said[] = "$c $k";
+        }
+    }
+    same('hippo words: … nothing is announced', [], $said);
+    same('hippo words: what the page asks the agent for is what he can', [], (function () use ($js): array {
+        preg_match_all('/\bsend\(\'(\w+)\'|api\.post\(`\$\{ID\}\.(\w+)`/', $js, $m);
+        return array_values(array_diff(array_filter([...$m[1], ...$m[2]]), array_keys(desks()['hippocrash']['actions'])));
+    })());
     // taken apart under node
     $boards = [];
     foreach ([...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'exposed', 'overrun'] as $sit) {

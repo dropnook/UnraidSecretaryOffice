@@ -116,6 +116,7 @@
   "Shutdown time-out": "Timeout di spegnimento",
   "SMB Security Settings": "Impostazioni di sicurezza SMB",
   "SMTP Settings": "Impostazioni SMTP",
+  "Spin down delay": "Ritardo Spin Down",
   "SSH authorized keys": "Chiavi SSH autorizzate",
   "Stop": "Ferma",
   "Syslog Server": "Server syslog",
@@ -137,5 +138,6 @@
   "VPN Manager": "VPN",
   "WebUI": "WebUI",
   "Yes": "Sì",
-  "Zero Log": "Nessun Log presente"
+  "Zero Log": "Nessun Log presente",
+  "Write corrections to parity": "Scrivi le correzioni alla parità"
 }

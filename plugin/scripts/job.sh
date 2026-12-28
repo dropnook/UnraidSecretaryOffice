@@ -9,6 +9,7 @@
 #   job.sh moverelli   Ms. Moverelli: a real Smart Mover run (the bundled smartmover/)
 #   job.sh cleanup     Ms. Dustdevil's tour on schedule (a mark in RAM: her agent part tours as a click would)
 #   job.sh logs        Ms. Protocolli's tour on schedule (likewise; a log on a sleeping disk is left out)
+#   job.sh hippocrash  Dr. Hippocrash's examination on the user's schedule (likewise; a sleeping disk is left out unless the user said otherwise)
 #   job.sh watch       is the agent at work? (agent-watch.cron, written by scripts/agent.sh)
 #
 # Only while the array is started (agent.sh's array_started): the office's data
@@ -30,8 +31,8 @@ RUN=/var/run/unraid-secretary-office
 unset XDG_RUNTIME_DIR SSH_CLIENT SSH_CONNECTION SSH_TTY SSH_AUTH_SOCK
 cd / || exit 1
 case "$1" in
-    backup|snapshots|embycache|gather|moverelli|cleanup|logs|watch) ;;
-    *) echo "Usage: bash $0 backup|snapshots|embycache|gather|moverelli|cleanup|logs|watch"; exit 2 ;;
+    backup|snapshots|embycache|gather|moverelli|cleanup|logs|hippocrash|watch) ;;
+    *) echo "Usage: bash $0 backup|snapshots|embycache|gather|moverelli|cleanup|logs|hippocrash|watch"; exit 2 ;;
 esac
 
 # the minute this job last started, in a stamp of its own, read and written under its lock;
@@ -55,7 +56,7 @@ exec 9>&-          # not into the job: it would hold the lock for hours
 job_missed() {
     local m="$RUN/missed-$1" now first="" last="" n=""
     case "$1" in
-        backup|embycache|gather|moverelli|cleanup|logs) ;;
+        backup|embycache|gather|moverelli|cleanup|logs|hippocrash) ;;
         *) return 0 ;;
     esac
     [[ -d "$RUN" && ! -L "$RUN" && ! -L "$m" && ! -L "$m.tmp" ]] || return 0
@@ -86,4 +87,5 @@ case "$1" in
     snapshots) exec php "$DIR/agent/agent.php" job snapshot-plans ;;
     embycache|gather|moverelli) exec php "$DIR/agent/agent.php" job "$1" ;;
     cleanup|logs) exec php "$DIR/agent/agent.php" job "$1-tour-due" ;;
+    hippocrash) exec php "$DIR/agent/agent.php" job hippocrash-exam-due ;;
 esac

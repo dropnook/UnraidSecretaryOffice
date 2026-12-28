@@ -5,6 +5,8 @@
 //   node tests/newserver.js <public folder> <cases.json> [lang]
 //   cases.json: {states: {<name>: <his state>}, commands: [<what Office.kopiaBack.command() gets>],
 //     sheets: [<what the Consultant's recovery sheet knows>]} — the Consultant's Kopia guide and sheets come out of his desk.js
+//     papers: [<any shell text>] — each as Office.paperCommand() puts it on paper. Of every page and sheet: `paper`, its
+//     commands (data-cmd) as [where, the command, on paper], and `plain`, its <pre> that are none
 const fs = require('fs');
 const [pub, casesFile, lang = 'en'] = process.argv.slice(2);
 const json = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -45,9 +47,20 @@ Object.assign(Office, { config: { host: 'NewBox' }, namesSome: (l) => l.join(', 
 const lines = (e, fold = '') => (e == null ? [] : typeof e === 'string' ? [fold + e]
   : [...(e.textContent !== '' && e.tag !== 'button' ? [fold + (e.tag === 'pre' ? '$ ' : e.tag === 'li' ? '- ' : '') + e.textContent] : e.tag === 'button' ? [`${fold}[${e.textContent}]`] : []),
     ...(e.children || []).flatMap((c) => lines(c, fold || (e.tag === 'details' ? '> ' : '')))]);
+/** the elements marked as a command, and the <pre> that aren't */
+const paper = [], plain = [];
+const mark = (where, e) => {
+  if (!e || !e.tag) return e;
+  if (e.dataset.cmd) paper.push([where, e.textContent, Office.paperCommand(e.textContent)]);
+  else if (e.tag === 'pre') plain.push([where, e.textContent]);
+  (e.children || []).forEach((c) => mark(where, c));
+  return e;
+};
+let made = 0;
+Office.paperCommands = () => { made++; };                     // (a sheet puts its own on paper; here its words stay as they are)
 const cases = json(casesFile);
 (async () => {
-const out = { states: {}, commands: (cases.commands || []).map((c) => Office.kopiaBack.command(c)) };
+const out = { states: {}, commands: (cases.commands || []).map((c) => Office.kopiaBack.command(c)), papers: (cases.papers || []).map((x) => Office.paperCommand(x)) };
 for (const [name, st] of Object.entries(cases.states || {})) {
   r.setState(st);
   r.setLooking(!!st.looking);
@@ -55,14 +68,14 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   x.facts = r.moveFacts();
   x.old = r.oldServers ? r.oldServers().map(r.oldLeft) : null;
   x.noApp = r.noAppParts ? { open: r.noAppParts().flatMap((e) => lines(e)), each: (st.restores || []).map((j) => lines(r.noAppPart(j))) } : null;
-  x.move = lines(r.moveSection());
+  x.move = lines(mark('move', r.moveSection()));
   x.bubble = r.bubbleText();
   x.notices = r.notices().flatMap((n) => lines(n));
   x.empty = ['apps', 'vms', 'dbs'].map((k) => r.noPackagesText(k));
   x.tiles = { kopia: r.tileLine('kopia')[0], flash: r.tileLine('flash')[0] };
-  x.kopia = lines(r.kopiaSection());
-  x.apps = Object.fromEntries((st.apps || []).map((a) => [a.name, lines(r.appDetail(a))]));
-  x.vms = Object.fromEntries((st.vms || []).map((v) => [v.name, lines(r.vmDetail(v))]));
+  x.kopia = lines(mark('kopia', r.kopiaSection()));
+  x.apps = Object.fromEntries((st.apps || []).map((a) => [a.name, lines(mark(`app ${a.name}`, r.appDetail(a)))]));
+  x.vms = Object.fromEntries((st.vms || []).map((v) => [v.name, lines(mark(`vm ${v.name}`, r.vmDetail(v)))]));
   x.metas = Object.fromEntries([...(st.apps || []).map((a) => [a.name, lines(r.appMeta(a))]), ...(st.vms || []).map((v) => [v.name, lines(r.vmMeta(v))])]);
   x.usb = { tile: r.tileLine('usb'), section: r.targetsSection ? lines(r.targetsSection()) : [] };
   if (st.ask && r.filesStatesDialog) {                       // «States…» of a USB disk: {target, answer}
@@ -72,21 +85,23 @@ for (const [name, st] of Object.entries(cases.states || {})) {
   }
   if (st.plan) x.plan = { view: lines(r.previewView(st.plan)) };
   if (st.partner_rows) x.partners = st.partners.map((p) => [r.tileLine('partner:' + p.id)[0], lines(r.partnerSection(p))]);
-  x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(r.shareDetail(s))]));
+  x.shares = Object.fromEntries((st.shares_back || []).map((s) => [s.name, lines(mark(`share ${s.name}`, r.shareDetail(s)))]));
 }
 if (cases.sheets) {
   const script = fs.readFileSync(`${pub}/desks/advisor/desk.js`, 'utf8');
   (0, eval)(script);
   const a = OFFICE_DESK_TESTS.advisor;
   a.setState({ externals: {} });
-  out.lost = lines(a.lostGuide());
-  out.howto = lines(a.howto('kopia', { there: false, optional: true }));
+  out.lost = lines(mark('lost', a.lostGuide()));
+  out.howto = lines(mark('howto', a.howto('kopia', { there: false, optional: true })));
   out.sheets = cases.sheets.map((f) => {
     const doc = { head: mk('head'), body: mk('body'), documentElement: mk('html'), createElement: (tag) => mk(tag), open() {}, write() {}, close() {} };
     a.sheetInto({ document: doc, print() {} }, { access_key: 'AK', secret_key: 'SK', password: 'PW' }, f);
-    return lines(doc.body);
+    return lines(mark('sheet', doc.body));
   });
+  out.made = made;
 }
 out.missing = [...missing];
+Object.assign(out, { paper, plain });
 console.log(JSON.stringify(out));
 })();

@@ -470,33 +470,36 @@ function howto(id, x) {
  * Kopia by hand: ransomware protection with S3 Object Lock — what, why, who offers it, how, the price, after an attack;
  * then versitygw as your own S3 server on a second Unraid (the container by hand, TLS, a user and a bucket per repository)
  */
+// (what the user fills in stands in single quotes: only the text between them is replaced, and a key keeps its + / = $)
 const LOCK_COPIES = {
-  create: 'kopia repository create s3 --bucket=<bucket> --endpoint=<endpoint> --access-key=<access key> --secret-access-key=<secret key> --retention-mode=COMPLIANCE --retention-period=30d',
+  create: "kopia repository create s3 --bucket='<bucket>' --endpoint='<endpoint>' --access-key='<access key>' --secret-access-key='<secret key>' --retention-mode=COMPLIANCE --retention-period=30d",
   extend: 'kopia maintenance set --extend-object-locks=true',
   check: 'kopia repository status',
   // after an attack: a second, read-only connection to the moment before it — the nightly one stays as it is
-  pit: 'kopia --config-file=/tmp/before.config repository connect s3 --bucket=<bucket> --endpoint=<endpoint> --access-key=<access key> --secret-access-key=<secret key> --point-in-time=<2026-10-15T03:00:00Z> --readonly',
+  pit: "kopia --config-file=/tmp/before.config repository connect s3 --bucket='<bucket>' --endpoint='<endpoint>' --access-key='<access key>' --secret-access-key='<secret key>' --point-in-time='<2026-10-15T03:00:00Z>' --readonly",
 };
 // on the second server, in Unraid's terminal there: a user who sees only his buckets, his bucket born with Object Lock
-const VGW_ADMIN = 'docker exec versitygw versitygw admin --access <root key> --secret <root secret> --endpoint-url http://<address>:7070';
+const VGW_ADMIN = "docker exec versitygw versitygw admin --access '<root key>' --secret '<root secret>' --endpoint-url 'http://<address>:7070'";
 const VGW_COPIES = {
-  vgw_user: `${VGW_ADMIN} create-user --access <bucket key> --secret <bucket secret> --role user`,
-  vgw_bucket: `${VGW_ADMIN} create-bucket --bucket <bucket> --owner <bucket key> --object-lock-enabled-for-bucket`,
+  vgw_user: `${VGW_ADMIN} create-user --access '<bucket key>' --secret '<bucket secret>' --role user`,
+  vgw_bucket: `${VGW_ADMIN} create-bucket --bucket '<bucket>' --owner '<bucket key>' --object-lock-enabled-for-bucket`,
 };
 /** A guide's paragraphs: the lang keys <prefix>.1, <prefix>.2 … as long as they exist — each a place of its own (the
     search lands on the sentence it met: his places' paras) */
 function paragraphs(box, prefix, params) {
   for (let i = 1; Office.has(`${ID}.${prefix}.${i}`); i++) box.appendChild(Office.place(`${prefix}.${i}`, el('p', 'ad-lock-p', T(`${prefix}.${i}`, params))));
 }
-/** Command lines to copy, each labelled by copy.<prefix>.<key> */
-function copyLines(copies, prefix) {
+/** Command lines to copy, each labelled by copy.<prefix>.<key>; shell: a shell's commands (a router's aren't), broken for one on paper */
+function copyLines(copies, prefix, shell = false) {
   const box = el('div', 'ad-copies');
   Object.entries(copies).forEach(([key, value]) => {
     const line = el('div', 'ad-copy');
     const b = el('button', 'btn small plain', Office.t('common.copy'));
     b.type = 'button';
     b.onclick = () => Office.copy(value);
-    line.append(el('span', 'ad-copy-label', T(`copy.${prefix}.${key}`)), el('code', '', value), b);
+    const code = el('code', '', value);
+    if (shell) code.dataset.cmd = '1';
+    line.append(el('span', 'ad-copy-label', T(`copy.${prefix}.${key}`)), code, b);
     box.appendChild(line);
   });
   return box;
@@ -527,10 +530,10 @@ function lockGuide() {
   const box = el('div', 'ad-lock-guide');
   box.appendChild(Office.place('lock.title', el('div', 'field-title', T('lock.title'))));
   paragraphs(box, 'lock', { days: 30 });
-  box.appendChild(copyLines(LOCK_COPIES, 'lock'));
+  box.appendChild(copyLines(LOCK_COPIES, 'lock', true));
   box.appendChild(Office.place('lock.vgw_title', el('div', 'field-title', T('lock.vgw_title'))));
   paragraphs(box, 'lock.vgw');
-  box.appendChild(copyLines(VGW_COPIES, 'lock'));
+  box.appendChild(copyLines(VGW_COPIES, 'lock', true));
   box.appendChild(callout(T('lock.vgw_warn'), true));
   return box;
 }
@@ -1532,7 +1535,8 @@ function sheetInto(w, form, f) {
   const hostPath = (f.sources && f.sources.host) || '/mnt/addons/UnraidSecretaryOffice/snapshots';
   // the backup place before the office: with this server's own source, into the path from step 2
   const place = mk('li', '', T('sheet.step4'));
-  place.append(mk('pre', '', Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
+  const command = (text) => { const pre = mk('pre', '', text); pre.dataset.cmd = '1'; return pre; };
+  place.append(command(Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
     mk('p', '', T('sheet.step4_other')));
   // a repository on a USB disk: Mr. Restori reads the disk himself once the office is there (step 5) - said where the folder's step stands
   [T('sheet.step1'), T('sheet.step2', { image: f.image || 'ghcr.io/imagegenius/kopia' }),
@@ -1541,13 +1545,16 @@ function sheetInto(w, form, f) {
    s3 && f.lock && f.lock.mode && T('sheet.step_lock', { days: f.lock.days, n: Number(f.lock.days) })].filter(Boolean).forEach((x) => ol.appendChild(typeof x === 'string' ? mk('li', '', x) : x));
   main.appendChild(ol);
   main.appendChild(mk('p', '', T('sheet.cli')));
+  // each value one word for the shell; the keys are the user's to fill in, between the quotes
+  const { quote, word } = Office.kopiaBack;
   const cli = s3
-    ? ['kopia repository connect s3', `--bucket=${f.bucket}`, `--endpoint=${f.endpoint}`, f.region && `--region=${f.region}`, f.prefix && `--prefix=${f.prefix}`,
-       `--access-key=<${T('kr.access_key')}>`, `--secret-access-key=<${T('kr.secret_key')}>`].filter(Boolean).join(' \\\n  ')
-    : `kopia repository connect filesystem --path=${f.path}`;
+    ? ['kopia repository connect s3', `--bucket=${word(f.bucket)}`, `--endpoint=${word(f.endpoint)}`, f.region && `--region=${word(f.region)}`, f.prefix && `--prefix=${word(f.prefix)}`,
+       `--access-key=${quote(`<${T('kr.access_key')}>`)}`, `--secret-access-key=${quote(`<${T('kr.secret_key')}>`)}`].filter(Boolean).join(' \\\n  ')
+    : `kopia repository connect filesystem --path=${word(f.path)}`;
   const client = (f.client || 'root@kopia').split('@');
-  main.appendChild(mk('pre', '', `${cli}\nkopia repository set-client --username=${client[0]} --hostname=${client[1] || 'kopia'}`));
+  main.appendChild(command(`${cli}\nkopia repository set-client --username=${word(client[0])} --hostname=${word(client[1] || 'kopia')}`));
   main.appendChild(mk('p', 'foot', T('sheet.foot', { date })));
+  Office.paperCommands(main);          // from the start: the sheet can outlive the office's window, and its print events with it
   d.body.appendChild(main);
 }
 
@@ -1572,6 +1579,7 @@ pre{margin:0;white-space:pre-wrap;word-break:break-all;background:#f2f2f2;border
 .bar{margin:0 0 14px}
 button{font:inherit;padding:8px 16px;cursor:pointer}
 @media (max-width:520px){body{padding:12px}dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:8px}}
+@media screen{pre{overflow-x:auto}pre span{font-size:inherit !important}}
 @media print{.bar{display:none}body{padding:0}h2{break-after:avoid}dl,li,pre{break-inside:avoid}}
 @page{margin:16mm}
 `;

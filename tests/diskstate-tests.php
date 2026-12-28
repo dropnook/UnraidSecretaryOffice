@@ -714,6 +714,13 @@ function testWatchmanDisksUnmount(): void
     // its superblock destroyed
     same('watch disks: it ran, and can\'t be mounted any more: told at the first look', [['hw_unmount'], ['hw_unmount_lost!']], $w->round(diskstateIni('xfs-sb-gone'), $now + 2400));
     same('watch disks: … once', [[], ['hw_unmount_lost!']], $w->round(diskstateIni('xfs-sb-gone'), $now + 2700));
+    // Dr. Hippocrash's disk file knows it: his card first — the board's check in maintenance mode may be the wrong step when the table is gone
+    $file = hardeningTmp('watch-filed') . '/file.json';
+    file_put_contents($file, json_encode(['disks' => [$w->last()['p']['id'] => ['table' => ['label' => 'gpt']]]]));
+    $first = fn (array $e, string $f, bool $hired): string => watchmanDisksFiled($e, 'en', $f, $hired);
+    same('watch disks: … in Dr. Hippocrash\'s file: his card named first; not hired, no such disk in it, another kind of trouble: no word of it', [true, '', '', ''],
+        [str_contains($first($w->last(), $file, true), "is in Dr. Hippocrash's disk record"), $first($w->last(), $file, false), $first($w->last(), "$file.none", true), $first(array_replace_recursive($w->last(), ['p' => ['sit' => 'locked']]), $file, true)]);
+    hardeningRm(dirname($file));
     same('watch disks: … the array stops, starts, in maintenance mode, formats: nothing new, nothing over', array_fill(0, 4, [[], ['hw_unmount_lost!']]),
         [$w->round(diskstateIni('good-stopped'), $now + 3000, [], ['fsState' => 'Stopped', 'mdState' => 'STOPPED']), $w->round(diskstateIni('xfs-sb-gone', ['fsStatus' => '-']), $now + 3100, [], ['fsState' => 'Starting']),
          $w->round(diskstateIni('maint'), $now + 3200, [], ['startMode' => 'Maintenance']), $w->round(diskstateIni('xfs-sb-gone', ['fsStatus' => 'Formatting']), $now + 3300, [], ['fsState' => 'Formatting'])]);

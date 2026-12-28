@@ -967,12 +967,14 @@ Office.copy = function copy(text) {
  */
 const kbQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 const kbName = (s) => (/^[\w.-]+$/.test(s) ? s : kbQuote(s));          // a container's name needs no quotes
+const kbWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? String(s) : kbQuote(s));      // … nor an ordinary value: only one with something the shell would read
 const kbTarget = (to, maps) => {
   const [share, ...rest] = String(to).split('/');
   return [(maps && maps[share]) || `/restore/${share}`, ...rest].join('/');
 };
 Office.kopiaBack = {
   quote: kbQuote,
+  word: kbWord,
   target: kbTarget,
   source: (o, path) => `${o.client || t('kback.ph_client')}:${o.root === null || o.root === undefined ? t('kback.ph_root') : o.root}/${path}`,
   list: (container) => `docker exec ${kbName(container || 'kopia')} kopia snapshot list --all --max-results 1`,
@@ -984,13 +986,15 @@ Office.kopiaBack = {
     const from = words[3] ? `"$(${kopia} list --json ${kbQuote(words[1])} | jq -r 'map(select(.incomplete | not))[-1].id')"${kbQuote(`/${words[3]}`)}` : kbQuote(words[1]);
     return `${kopia} restore --mode=local --no-overwrite-directories --no-overwrite-files --no-overwrite-symlinks${o.sparse ? ' --write-sparse-files' : ''} ${from} ${kbQuote(words[2])}`;
   },
-  /** A command with its copy button; printed, it wraps */
+  /** A command with its copy button; on paper it stands in lines the shell takes (Office.paperCommands) */
   code(text) {
     const wrap = el('div', 'kback-code');
     const b = el('button', 'btn small plain', t('common.copy'));
     b.type = 'button';
     b.onclick = () => Office.copy(text);
-    wrap.append(el('pre', 'code', text), b);
+    const pre = el('pre', 'code', text);
+    pre.dataset.cmd = '1';
+    wrap.append(pre, b);
     return wrap;
   },
   /** «Something doesn't work?»: what goes wrong at a step, folded, open on paper (data-print-open). fold(key, title, …kids): the desk's own, it keeps what the user chose */
@@ -1055,16 +1059,151 @@ Office.kopiaBack = {
   },
 };
 
-// on paper every fold of a guide is open (data-print-open), afterwards as it was
-let printFolds = [];
+// ------------------------------------------------------------------ commands on paper
+/**
+ * A command on a printed sheet has to work typed off the paper and copied out of the PDF, on a day when no office is there
+ * to show it again. A browser breaks a long line anywhere («--no-» / «overwrite-files») and says nothing of it; so the
+ * office breaks it itself: only in the blanks between two words of the shell, with « \» at the end and the next line
+ * indented. The shell reads the same words.
+ *
+ * paperGaps(s): the runs of blanks [from, to] where that may stand. Never in quotes, after a backslash, in a comment, in a
+ * placeholder («<access key>») or in a here-document and the command it belongs to. Inside «$( … )» the words of the inner
+ * command count, also where quotes stand around it: the shell reads it as a command of its own. What this doesn't read for
+ * certain (backticks, arithmetic, other brackets, a «case», quotes left open): no gap at all, the text stays as it is.
+ */
+const PAPER_COLS = 76;                 // fits A4 and Letter at the sheets' own size; a narrower paper takes smaller letters
+const paperWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 8 : c > '~' ? 2 : 1), 0);        // no Latin letter: up to two wide
+function paperGaps(s) {
+  if (/(^|[\s;&|(])case\s/.test(s)) return [];
+  const gaps = [], open = [], docs = [];
+  let first = 0;                       // the first gap of the command being read
+  let some = false, word = false;      // something stands in this line already; in the middle of a word
+  let i = 0;
+  const at = (re) => { re.lastIndex = i; return re.exec(s); };
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      i++;
+      some = s[i] !== '\n';
+      word = word || some;
+    } else if (open[open.length - 1] === '"') {
+      if (c === '"') open.pop();
+      else if (c === '`' || at(/\$(\(\(|\{(?!\w+\}))/y)) return [];
+      else if (at(/\$\(/y)) { open.push('$('); i++; word = false; }
+    } else if (c === '\n') {
+      some = word = false;
+      if (docs.length) {
+        if (open.length) return [];
+        gaps.length = first;
+        for (const d of docs.splice(0)) {
+          let l;
+          do {
+            if (i >= s.length) return [];
+            const end = s.indexOf('\n', i + 1) < 0 ? s.length : s.indexOf('\n', i + 1);
+            l = s.slice(i + 1, end);
+            i = end;
+          } while ((d.tabs ? l.replace(/^\t+/, '') : l) !== d.end);
+        }
+      }
+      if (!open.length) first = gaps.length;
+    } else if (c === ' ' || c === '\t') {
+      const to = i + at(/[ \t]+/y)[0].length;
+      if (some && to < s.length && !/^\\?\n/.test(s.slice(to, to + 2))) gaps.push([i, to]);
+      word = false;
+      i = to - 1;
+    } else if (c === '#' && !word) {
+      if (open.length) return [];
+      i = (s.indexOf('\n', i) < 0 ? s.length : s.indexOf('\n', i)) - 1;
+    } else if (c === "'") {
+      i = s.indexOf("'", i + 1);
+      if (i < 0) return [];
+      some = word = true;
+    } else if (c === '"') {
+      open.push('"');
+      some = word = true;
+    } else if (c === '`' || c === '(' || at(/\$(['"]|\(\(|\{(?!\w+\}))/y)) return [];
+    else if (at(/\$\(/y)) {
+      open.push('$(');
+      i++;
+      some = true;
+      word = false;
+    } else if (c === ')') {
+      if (open.pop() !== '$(') return [];
+      word = true;
+    } else if (at(/<<(?!<)/y)) {
+      const d = at(/<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\$`\n]+)"|\\?([\w.-]+))(?=[\s;&|<>]|$)/y);
+      if (!d || open.length) return [];
+      docs.push({ tabs: !!d[1], end: d[2] || d[3] || d[4] });
+      i += d[0].length - 1;
+      some = word = true;
+    } else {
+      const m = at(/<<<|<[^\s<>|&;()'"`$\\][^<>|&;()'"`$\\\n]*>/y);
+      if (m) i += m[0].length - 1;
+      some = true;
+      word = m ? m[0] !== '<<<' : !/[;&|<>]/.test(c);
+    }
+  }
+  return open.length || docs.length ? [] : gaps;
+}
+/** The text of a command as it stands on paper: a line that fits stays as it is */
+Office.paperCommand = (text) => {
+  const s = String(text);
+  const gaps = paperGaps(s);
+  let out = '', col = 0, from = 0, gap = '';
+  [...gaps, [s.length, s.length]].forEach(([a, b], k) => {
+    const lines = s.slice(from, a).split('\n');
+    const last = lines.length > 1 || k === gaps.length;                 // the end of its line: no « \» after it
+    if (k && col + paperWidth(gap) + paperWidth(lines[0]) + (last ? 0 : 2) > PAPER_COLS) { gap = ' \\\n  '; col = 2; } else col += paperWidth(gap);
+    out += gap + s.slice(from, a);
+    col = lines.length > 1 ? paperWidth(lines[lines.length - 1]) : col + paperWidth(lines[0]);
+    gap = s.slice(a, b);
+    from = b;
+  });
+  return out;
+};
+/**
+ * Every command below root (an element with data-cmd, its text the command) as it stands on paper; a line that is still too
+ * long - one word of the shell, or a text not broken - gets smaller letters, never a silent break. The styles are the
+ * element's own, so it works in any document, also one written out as HTML. Answer: a function that brings back what was.
+ * A sheet in the office's page: data-cmd is all it needs (beforeprint, below). A sheet with a page of its own (a frame, a
+ * window, a file): this once when it is built - its events would die with the office's window.
+ */
+Office.paperCommands = (root) => {
+  const was = [...root.querySelectorAll('[data-cmd]:not([data-paper])')].map((n) => {
+    const before = { n, kids: [...n.childNodes], style: n.getAttribute('style') };
+    const lines = n.ownerDocument.createElement('span');
+    lines.textContent = Office.paperCommand(n.textContent);
+    const cols = Math.max(1, ...lines.textContent.split('\n').map(paperWidth));
+    // (0.65: a letter's width in parts of its size, a little over the widest of --mono - Unraid's bitstream, 0.642)
+    lines.style.cssText = `display:block;white-space:pre;font-size:min(1em, calc(100cqi / ${(cols * 0.65).toFixed(2)}))`;
+    // (its width no longer comes from its text: beside a label in a flex row it takes the whole line. Written over n.style, Chrome leaves style="" behind)
+    n.setAttribute('style', `${before.style || ''};display:block;flex:1 1 100%;align-self:stretch;container-type:inline-size;break-inside:avoid`);
+    n.dataset.paper = '1';
+    n.replaceChildren(lines);
+    return before;
+  });
+  return () => was.forEach(({ n, kids, style }) => {
+    n.replaceChildren(...kids);
+    if (style === null) n.removeAttribute('style');
+    else n.setAttribute('style', style);
+    delete n.dataset.paper;
+  });
+};
+
+// on paper every fold of a guide is open (data-print-open) and every command in lines of its own (data-cmd), afterwards as it was
+let printFolds = [], printBack = [];
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('beforeprint', () => {
     printFolds = [...printFolds, ...document.querySelectorAll('#sso details[data-print-open]:not([open])')];      // twice in a row: the first ones stay known
     printFolds.forEach((d) => { d.open = true; });
+    const sso = document.getElementById('sso');
+    if (sso) printBack.push(Office.paperCommands(sso));
   });
   window.addEventListener('afterprint', () => {
     printFolds.forEach((d) => { d.open = false; });
     printFolds = [];
+    printBack.forEach((back) => back());
+    printBack = [];
   });
 }
 
@@ -2529,7 +2668,7 @@ Office.scheduleTile = function scheduleTile(desk, opts) {
       const next = fixed ? Number(o.next) || 0 : on ? Number(sc.next) || 0 : 0;
       // a next time already past (a page left open, a state kept while a disk slept): due, never a time gone by (B14)
       const when = next ? (next < Date.now() / 1000 - 60 ? t('office.schedule.due') : Office.scheduleWhen(next)) : '';
-      const value = o.value || (!on ? t('office.schedule.off') : when || (cron ? Office.fmt.cron(cron) : '–'));
+      const value = o.value || (!on ? o.off || t('office.schedule.off') : when || (cron ? Office.fmt.cron(cron) : '–'));
       const how = o.last && o.last.at && SCHED_HOW.includes(o.last.how) ? o.last.how : '';
       const lines = [o.value ? '' : on ? (fixed ? o.every : next ? Office.fmt.cron(cron) : '') : t('office.schedule.off_sub'),
         Office.scheduleLast(o.last), ...[].concat(o.sub ?? [])].filter((x) => x !== '' && x !== null && x !== undefined && x !== false);
@@ -2553,13 +2692,14 @@ Office.scheduleTile = function scheduleTile(desk, opts) {
  * The schedule tile's section, its usual body: a .box with one row — the schedule in words (or «Off» and the desk's
  * offWords), the next run, the last and how it ended — and the desk's notes under it (what slept, what it never does).
  *   section.appendChild(Office.scheduleBox({ schedule: state.schedule, last, offWords: T('…'), notes: [T('…')] }))
+ * off (here and at the tile): the desk's own word for «Off», where the tile's name isn't «Schedule» — in three languages the word goes by it
  */
 Office.scheduleBox = function scheduleBox(o) {
   const sc = o.schedule || {};
   const box = el('div', 'box');
   const row = el('div', 'row nocheck');
   const main = el('div', 'row-main');
-  main.appendChild(el('div', 'row-name text', sc.enabled ? Office.fmt.cron(sc.custom) : t('office.schedule.off')));
+  main.appendChild(el('div', 'row-name text', sc.enabled ? Office.fmt.cron(sc.custom) : o.off || t('office.schedule.off')));
   const meta = el('div', 'row-meta');
   if (sc.enabled && sc.next) {
     const next = el('span', '', t('office.schedule.next', { when: Office.scheduleWhen(sc.next) }));

@@ -187,7 +187,7 @@ only through shared libraries (`backupProtection()`, `finding()`, `partnerlook.p
   never a hand-written cron line; the night run (nightrun.php) and the pool's **one limit X** (poollevel.php); never the backup's
   minute, whoever starts first goes first (nightorder.php).
 * **`logs`, `watchman`, `cleanup`'s «Where is what»: read only.** Only the watchman gives security advice; API keys never shown.
-* **`hippocrash` Dr. Hippocrash:** reads only, wakes nothing, tells nobody (no notification, no finding); knows only the situations of
+* **`hippocrash` Dr. Hippocrash:** writes to no disk, reads one only on a click or the user's schedule (`HIPPO_ASKS`), tells nobody (no notification, no finding); knows only the situations of
   lib/diskstate.php, judged by the one look shared with the watchman (lib/disklook.php), else «That I don't know»; never «healthy»,
   never which half of a pool is old. «I don't know» rather than «nothing»: reserve and backups that aren't known, or need a disk with
   faults, are never a protection. His look is a process of its own: the agent never waits for a disk.

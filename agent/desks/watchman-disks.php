@@ -237,6 +237,20 @@ function watchmanDisksStop(array $e, string $lang): string
     return watchmanDisksVariant($e) === null ? '' : diskstateBoardText((array) $e['p'], watchmanDisksText($e, $lang), $lang);
 }
 
+/**
+ * Dr. Hippocrash (while hired) has the table of a disk that can't be mounted in his file: his card first, before any other step — with the table gone, stopping the array for a check
+ * may be the wrong one. '' : he hasn't, or it is another kind of trouble. $data, $hired: the tests'
+ */
+function watchmanDisksFiled(array $e, string $lang, ?string $data = null, ?bool $hired = null): string
+{
+    $p = (array) ($e['p'] ?? []);
+    if (($e['kind'] ?? '') !== 'hw_unmount' || !in_array($p['sit'] ?? '', ['lost', 'lost_place'], true) || !($hired ?? deskHired('hippocrash'))) {
+        return '';
+    }
+    $file = (readJson($data ?? DATA_DIR . '/hippocrash-file.json') ?? [])['disks'][(string) ($p['id'] ?? '')] ?? null;
+    return is_array($file['table'] ?? null) ? officeNotifyText('watchman', 'doctor_first', ['name' => watchmanDisksName($p, $lang)], $lang) : '';
+}
+
 /** At risk now: an alert — data one wrong click or one more failure from being gone (a pool that shrank: when its disk isn't connected any more) */
 function watchmanDisksAlert(array $entries): bool
 {
