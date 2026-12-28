@@ -513,7 +513,7 @@
   "sheet.m2": "Ayuda tras una entrada borrada, no tras formatear.",
   "sheet.m3": "Introduce los dos bloques mientras el array está en marcha. Después para el array y vuelve a iniciarlo.",
   "sheet.heads": "Cuando la cabecera de un disco cifrado está dañada",
-  "sheet.h1": "Tras KOPF= debe estar dónde se encuentra en el servidor el archivo con la cabecera. Si la descargaste, cópiala de nuevo ahí.",
+  "sheet.h1": "Tras HEADER= debe estar la carpeta del servidor donde se encuentra el archivo con la cabecera. Si lo descargaste, cópialo de nuevo ahí.",
   "sheet.h2": "Introduce los tres bloques mientras el array está en marcha. Tras el bloque 1 debe poner OK. A la pregunta del final escribe YES, en mayúsculas.",
   "sheet.h3": "Si el disco estaba cerrado, para después el array y vuelve a iniciarlo. Vale la clave de entonces, no una posterior.",
   "errors.exam_runs": "Ya hay un examen en curso. Inténtalo de nuevo después.",

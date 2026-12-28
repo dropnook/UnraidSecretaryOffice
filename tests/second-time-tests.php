@@ -61,6 +61,9 @@ const SECOND_TIME = [
     'agent/desks/fanboy-control.php:refused'           => ['holds' => '', 'ends' => 'a write that went through', 'why' => 'counts refused writes; the fan goes to the BIOS and it is said (testFanboyR5Refused)'],
     'agent/desks/fanboy-watch.php:seen|told' => ['holds' => 'telling about a watched fan again', 'ends' => 'it turned for 2 minutes', 'test' => 'testFanboyR6WatchLearn'],
     // Dr. Hippocrash
+    'agent/desks/hippocrash-exam.php:skipped'          => ['holds' => '', 'ends' => 'with the next examination', 'why' => 'whom the last one left in peace, shown'],
+    'agent/desks/hippocrash-file.php:seen'             => ['holds' => '', 'ends' => 'HIPPO_FILE_END without the disk; a time in the future counts as now', 'why' => 'when a disk was last read, shown'],
+    'agent/desks/hippocrash-smart.php:asked'           => ['holds' => '', 'ends' => 'DISKLOOK_FORGET; the next answer', 'why' => 'when a disk was last asked for its self-tests: tells «none yet» from «not looked up yet»'],
     'agent/desks/hippocrash-smart.php:refused'         => ['holds' => '', 'ends' => 'the disk\'s next answer', 'why' => 'shown: the disk didn\'t take the last self-test; the next click asks it anew (testSecondTimeHippo)'],
     // Ms. Logs, Ms. Dustdevil
     'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],

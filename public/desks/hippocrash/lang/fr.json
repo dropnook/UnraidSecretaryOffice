@@ -513,7 +513,7 @@
   "sheet.m2": "Cela aide après une entrée effacée, pas après un formatage.",
   "sheet.m3": "Entre les deux blocs pendant que l'array tourne. Arrête ensuite l'array et redémarre-le.",
   "sheet.heads": "Quand l'en-tête d'un disque chiffré est abîmé",
-  "sheet.h1": "Après KOPF= doit figurer l'endroit du serveur où se trouve le fichier de l'en-tête. Si tu l'as téléchargé, recopie-le là.",
+  "sheet.h1": "Après HEADER= doit figurer le dossier du serveur où se trouve le fichier de l'en-tête. Si tu l'as téléchargé, recopie-le là.",
   "sheet.h2": "Entre les trois blocs pendant que l'array tourne. Après le bloc 1, OK doit apparaître. À la question finale, tape YES, en majuscules.",
   "sheet.h3": "Si le disque était fermé, arrête ensuite l'array et redémarre-le. C'est la clé de l'époque qui vaut, pas une plus récente.",
   "errors.exam_runs": "Un examen est déjà en cours. Réessaie après.",

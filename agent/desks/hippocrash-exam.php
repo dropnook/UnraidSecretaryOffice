@@ -253,13 +253,13 @@ function hippoLocked(string $file)
     return $lock !== false ? $lock : throw new RuntimeException("cannot open $file");
 }
 
-/** The disk file changed: read and written under its lock */
-function hippoFileChange(callable $change): array
+/** The disk file changed: read and written under its lock. $flash: hippoFileKeep() */
+function hippoFileChange(callable $change, bool $flash = true): array
 {
     $lock = hippoLocked(RUN_DIR . '/hippocrash-file.lock');
     try {
         $file = $change(hippoFile());
-        hippoFileKeep($file);
+        hippoFileKeep($file, $flash);
         return $file;
     } finally {
         fclose($lock);
@@ -356,7 +356,7 @@ function hippoExamDisk(string $name, array $d, string $sys = '/sys/class/block')
             $e = hippoHeadTake($e, $head, time());
         }
         return ['disks' => [$id => $e] + $f['disks']] + $f;         // whoever was at this place before keeps its entry: the disk may come back
-    });
+    }, false);                                                      // the flash at the examination's end
     return true;
 }
 

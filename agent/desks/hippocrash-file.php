@@ -152,7 +152,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
     $new = $e['new'] ?? null;
     $gone = null;
     if (in_array($is, ['first', 'meant'], true)) {
-        [$old, $was, $new] = [$t, hippoWas($old, $was), null];
+        [$old, $was, $new] = [$t, hippoWas($old, $was, $t), null];
     } elseif ($is === 'same') {
         // the same table: its bytes anew, but never a whole copy for one whose second half is broken
         $old = ($t['tail'] !== null || $old['tail'] === null ? $t : $old);
@@ -161,7 +161,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
     } elseif ($is === 'changed') {
         $new = ['t' => is_array($new) && ($new['key'] ?? '') === $t['key'] ? (int) $new['t'] : $now] + $t;
         if ($new['t'] <= $now - HIPPO_SPLIT * 86400) {
-            [$old, $was, $new] = [$new, hippoWas($old, $was), null];            // nobody said otherwise for so long
+            [$old, $was, $new] = [$new, hippoWas($old, $was, $new), null];            // nobody said otherwise for so long
         }
     } elseif ($is === 'gone') {
         $gone = ['t' => (int) ($e['gone']['t'] ?? $now), 'boot' => (string) ($r['boot'] ?? '')];
@@ -172,16 +172,16 @@ function hippoFileTake(?array $e, array $r, int $now): array
                     'seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was] + ($e ?? []);
 }
 
-/** The table that held until now goes to the ones before it: HIPPO_WAS of them, none twice */
-function hippoWas(?array $old, array $was): array
+/** The table that held until now goes to the ones before it: HIPPO_WAS of them, none twice, nor the one that holds from now on ($now) */
+function hippoWas(?array $old, array $was, ?array $now): array
 {
-    return $old === null ? $was : array_slice([$old, ...array_values(array_filter($was, fn (array $x): bool => ($x['key'] ?? '') !== $old['key']))], 0, HIPPO_WAS);
+    return $old === null ? $was : array_slice([$old, ...array_values(array_filter($was, fn (array $x): bool => !in_array($x['key'] ?? '', [$old['key'], $now['key'] ?? null], true)))], 0, HIPPO_WAS);
 }
 
 /** «That was me»: the other table is the one that holds now, the one before it stays kept */
 function hippoFileMine(array $e): array
 {
-    return !is_array($e['new'] ?? null) ? $e : ['table' => $e['new'], 'was' => hippoWas($e['table'] ?? null, (array) ($e['was'] ?? [])), 'new' => null] + $e;
+    return !is_array($e['new'] ?? null) ? $e : ['table' => $e['new'], 'was' => hippoWas($e['table'] ?? null, (array) ($e['was'] ?? []), $e['new']), 'new' => null] + $e;
 }
 
 /**
@@ -352,10 +352,14 @@ function hippoFile(): array
     return ['v' => 1, 'at' => is_int($f['at'] ?? null) ? $f['at'] : null, 'last' => is_array($f['last'] ?? null) ? $f['last'] : null, 'wake' => !empty($f['wake']), 'heads' => !empty($f['heads']), 'disks' => $disks] + $f;
 }
 
-/** Written to the data folder, and to the flash what belongs there — only when that changed: a flash drive bears few writes */
-function hippoFileKeep(array $file): void
+/** Written to the data folder, and to the flash what belongs there — only when that changed, and not after every disk of an examination ($flash): a flash drive bears few writes */
+function hippoFileKeep(array $file, bool $flash = true): void
 {
+    ksort($file['disks'], SORT_STRING);         // in whatever order they were read: the same file
     writeAtomic(hippoFilePath(), jsonEncode(['v' => 1, 'disks' => $file['disks'] ?: new stdClass()] + $file), 0600);
+    if (!$flash) {
+        return;
+    }
     $slim = array_map(fn (array $e): array => ['table' => is_array($e['table'] ?? null) ? array_diff_key($e['table'], ['last' => 1]) : null] + array_diff_key($e, ['seen' => 1, 'new' => 1, 'gone' => 1, 'head' => 1, 'torn' => 1]), $file['disks']);
     $json = jsonEncode(['v' => 1, 'disks' => $slim ?: new stdClass()]);
     if ($slim && is_dir(dirname(hippoFlashFile())) && @file_get_contents(hippoFlashFile()) !== $json) {
@@ -411,8 +415,8 @@ function hippoSheet(array $e): array
     $blob = (string) base64_decode((string) $t['raw']);
     $keep = intdiv($t['keep'], $sector);
     $lines = [
-        ['save', ["DISK=/dev/disk/by-id/{$e['byid']}", 'cd /boot', "dd if=\$DISK of=$name-anfang.img bs=1M count=1 conv=excl",
-                  "dd if=\$DISK of=$name-ende.img bs=$sector skip=" . intdiv($size - HIPPO_MIB, $sector) . ' conv=excl']],
+        ['save', ["DISK=/dev/disk/by-id/{$e['byid']}", 'cd /boot', "dd if=\$DISK of=$name-start.img bs=1M count=1 conv=excl",
+                  "dd if=\$DISK of=$name-end.img bs=$sector skip=" . intdiv($size - HIPPO_MIB, $sector) . ' conv=excl']],
         ['table', ["base64 -d > /tmp/$name.gz <<'EOF'", ...str_split(base64_encode($blob), 76), 'EOF', "echo '" . md5($blob) . "  /tmp/$name.gz' | md5sum -c",
                    "[ \$(blockdev --getsize64 \$DISK) = $size ] && echo OK || echo STOP"]],
         ['write', ["gunzip -f /tmp/$name.gz", "dd if=/tmp/$name of=\$DISK bs=$sector count=$keep conv=fsync",
@@ -439,8 +443,8 @@ function hippoSheetMarks(array $e): array
     if ($far && ($last < HIPPO_MIB || $last % 512)) {
         return [];
     }
-    return [['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-teil.img bs=1M count=1 conv=excl",
-                ...($far ? ["dd if=\$PART of=$name-teil-ende.img bs=512 skip=" . intdiv($last, 512) . ' conv=excl'] : [])])],
+    return [['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-part.img bs=1M count=1 conv=excl",
+                ...($far ? ["dd if=\$PART of=$name-part-end.img bs=512 skip=" . intdiv($last, 512) . ' conv=excl'] : [])])],
             ['mark', implode("\n", array_map(fn (array $m): string => "printf '" . preg_replace('/../', '\\x$0', $m[1]) . "' | dd of=\$PART bs=1 seek={$m[0]} conv=fsync", $marks))]];
 }
 
@@ -455,9 +459,11 @@ function hippoSheetHead(array $e): array
         return [];
     }
     $name = (string) $e['name'];
-    return [['fetch', implode("\n", ['KOPF=' . hippoHeadFile((string) $e['id']), "gunzip -c \$KOPF > /tmp/$name-kopf && echo OK"])],
-            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-kopf.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl'])],
-            ['head', "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-kopf"]];
+    $file = hippoHeadFile((string) $e['id']);
+    $dir = dirname($file);
+    return [['fetch', implode("\n", ['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), 'gunzip -c "$HEADER/' . basename($file) . "\" > /tmp/$name-header && echo OK"])],
+            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-header.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl'])],
+            ['head', "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-header"]];
 }
 
 /**

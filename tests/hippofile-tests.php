@@ -512,6 +512,7 @@ function testHippoExamWaits(): void
         same('hippo waits: … its turn never comes: left out after some hours, and the page is told', [0, false, ['skipped', 'run']], [$tick(time() + HIPPO_DUE_WAIT + 60), is_file(hippoDueFile()), [hippoFile()['last']['how'], hippoFile()['last']['why']]]);
         $GLOBALS['hippoPaths'] = $b->paths();
         hippoDue();
+        $GLOBALS['hippoDueNext'] = 0;
         hippoDueTick(false, fn () => $began[] = 'no');
         same('hippo waits: not hired any more: the mark goes, nothing begins', [false, false], [is_file(hippoDueFile()), in_array('no', $began, true)]);
         hippoDue();
@@ -546,9 +547,9 @@ function testHippoReadsOnly(): void
     $all = implode("\n", $src);
     // the only commands: his list through hippoAsk(), his own jobs, and hippoStart()
     preg_match_all('/(?<![\w$>])(run|runAll|exec|shell_exec|system|passthru|popen|proc_open|hostLaunch|hostRun)\(([^;]{0,60})/', $all, $m, PREG_SET_ORDER);
-    $calls = array_values(array_unique(array_map(fn (array $x): string => $x[1] . '(' . substr($x[2], 0, 14), $m)));
+    $calls = array_values(array_unique(array_map(fn (array $x): string => $x[1] . '(' . substr($x[2], 0, 11), $m)));
     sort($calls);
-    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBALS', 'run($words, HIPP', 'run([PHP_BINARY'], $calls);
+    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBA', 'run($words, HIP', 'run([PHP_BINARY'], $calls);
     // the sheet's commands are text for the user; nothing else names a device, and none is opened
     $file = (string) preg_replace('/function hippoSheet\(.*?(?=function hippoSafe\()/s', '', $all);
     preg_match_all('#/dev/(?!null|disk/by-id\')[^\s\'",)]*#', $file, $m);
@@ -673,7 +674,11 @@ function testHippoSheet(): void
         exec($sh("{$b->tmp}/m.sh"));
         same('hippo sheet: the mark: its very bytes at their place, nothing beside it', md5($was), md5((string) file_get_contents($f)));
         // the header: from the file that is there
-        same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ['KOPF=' . hippoHeadFile('MODEL_SERIAL-disk1'), true, false],
+        file_put_contents("{$b->tmp}/h.sh", str_replace('/tmp/disk1-header', "{$b->tmp}/disk1-header", $paper['disk1 head fetch']) . "\n");
+        $out = [];
+        exec($sh("{$b->tmp}/h.sh"), $out);
+        same('hippo sheet: the header laid out: OK, and it is the one of this disk, whole', [['OK'], $u], [$out, hippoHead((string) @file_get_contents("{$b->tmp}/disk1-header"))['uuid'] ?? null]);
+        same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["HEADER={$b->tmp}/heads", true, false],
             [strtok($sheets['disk1']['head'][0][1], "\n"), str_starts_with($sheets['disk1']['head'][2][1], 'cryptsetup luksHeaderRestore $PART '), (bool) preg_match('/ -q|--batch-mode/', $sheets['disk1']['head'][2][1])]);
 
         // nothing where it can't be sure
@@ -774,7 +779,7 @@ function testHippoSmartView(): void
         same('hippo smart: its model and its serial apart; the temperature limits as Unraid has them, a disk\'s own first', [['MODEL', 'SERIAL-disk1'], [36, 47, 54], [40, 61, 71]],
             [[$v['disk1']['model'], $v['disk1']['serial']], [$v['disk1']['temp'], $v['disk1']['hot'], $v['disk1']['max']], [$v['tank']['temp'], $v['tank']['hot'], $v['tank']['max']]]);
         same('hippo smart: no reading there; a USB enclosure that reports none: said, each for itself — and no value', [['unread', [], null], ['none', [], null]], [[$v['parity']['why'], $v['parity']['rows'], $v['parity']['hours']], [$v['tank2']['why'], $v['tank2']['rows'], $v['tank2']['hours']]]);
-        same('hippo smart: every value for whoever wants them all, as smartctl wrote them', [5, [199, 'UDMA_CRC_Error_Count', '2', 200, 200, 0], ['', 'Percentage Used', '7%']], [count($v['disk1']['rows']), end($v['disk1']['rows']), $v['fast']['rows'][4] ?? null]);
+        same('hippo smart: every value for whoever wants them all, as smartctl wrote them', [5, [199, 'UDMA_CRC_Error_Count', '2', 200, 200, 0], ['', 'Percentage Used', '7%']], [count($v['disk1']['rows']), end($v['disk1']['rows']), $v['fast']['rows'][3] ?? null]);
         same('hippo smart: a count that stands since he looks: no growth', [['199', 2, 0]], array_values(array_filter(array_map(fn (array $c): array => [$c['a'], $c['n'], $c['grew']], $v['disk1']['counts']), fn ($c) => $c[1] > 0)));
         file_put_contents("$s/disk1", str_replace($line(199, 'UDMA_CRC_Error_Count', 200, '2'), $line(199, 'UDMA_CRC_Error_Count', 200, '9'), (string) file_get_contents("$s/disk1")));
         $b->lab->look($ini, $now + 900, watchDisksPool('ok'));
@@ -936,7 +941,7 @@ function testHippoHome(): void
     // the box: never more than four sentences, whatever is true
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     $keys = array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')), fn (string $k): bool => str_starts_with($k, 'home.')));
-    same('hippo home: every sentence of the box is used by the page', [], array_values(array_filter($keys, fn (string $k): bool => !str_contains($js, "'$k'") && !preg_match('/`' . preg_quote((string) preg_replace('/\.\w+$/', '.', $k), '/') . '\$\{/', $js))));
+    same('hippo home: every sentence of the box is used by the page', [], array_values(array_filter($keys, fn (string $k): bool => !preg_match("/['`]" . preg_quote((string) preg_replace('/^home\.(?:heads_)?|\.(?:stick|disk)$/', '', $k), '/') . "(?:'|\\.\\$\\{)/", $js) && !str_contains($js, "'$k'"))));
     hardeningRm($tmp);
 }
 

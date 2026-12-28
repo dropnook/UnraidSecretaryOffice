@@ -407,7 +407,8 @@ function hippoTestAsk(string $what, string $name, string $kind = '', ?callable $
     }
     $why = $what === 'start' ? hippoTestNot(readCfg((string) $paths['var_ini']), $all) : null;
     if ($why !== null) {
-        throw new Problem('not_now_' . ($why === 'stopped' ? 'array' : $why));
+        $why = $why === 'stopped' ? 'array' : $why;
+        throw new Problem("not_now_$why");
     }
     ($start ?? 'hippoTestStart')($what === 'start' ? ['start', $name, $kind ?: 'short'] : ['stop', $name]);
 }
