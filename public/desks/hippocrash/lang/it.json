@@ -398,7 +398,7 @@
   "file.none_text": "Questo disco non l'ho mai controllato.",
   "file.gone_text": "Sul disco non c'è più una tabella valida, notato {when}. Sotto c'è l'ultima buona.",
   "file.changed_text": "La tabella precedente l'ho vista l'ultima volta {was}, questa qui {now}.",
-  "file.mine": "Sono stato io",
+  "file.mine": "L'ho fatto io",
   "file.bytes": "Dimensione",
   "file.bytes_n": "{n} byte, settori da {sector}",
   "file.table": "Tabella delle partizioni ({kind})",

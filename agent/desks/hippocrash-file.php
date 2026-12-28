@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Dr. Hippocrash's disk file: what is needed to find a disk's data again after a small accident — which disk belongs on which place, its
  * partition table, the mark its file system is known by, and (only when the user wants it) the header of an encrypted disk. Read in an
  * examination (hippocrash-exam.php), never by himself. HE WRITES TO NO DISK: the way back stands on a sheet for the user's own hands (hippoSheet()),
- * every line of it tried word for word (briefs, lab-disk-akte.md).
+ * every line of it tried word for word (docs/DEVELOPMENT.md, «The lab»).
  *
  * Kept in the data folder (LETGO_DATA: gone with him), hippocrash-file.json:
  *   {v, at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
