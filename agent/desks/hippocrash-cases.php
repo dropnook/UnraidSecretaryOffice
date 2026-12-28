@@ -210,7 +210,9 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
         $p['fewer'] = $t;
     }
     $at = array_flip(HIPPO_LEVELS);
-    usort($p['cases'], fn (array $a, array $b): int => $at[$a['level']] <=> $at[$b['level']]);
+    // «it can't be mounted» after what the disk file knows of it: there stands why, and what brings it back
+    $known = array_intersect(['table_gone', 'head_gone'], array_column($p['cases'], 'sit')) !== [];
+    usort($p['cases'], fn (array $a, array $b): int => [$at[$a['level']], $known && $a['sit'] === 'lost'] <=> [$at[$b['level']], $known && $b['sit'] === 'lost']);
     // nothing can be told: before «nothing stood out», after everything that is known
     $quiet = match (true) {
         $build !== null => 'wait',

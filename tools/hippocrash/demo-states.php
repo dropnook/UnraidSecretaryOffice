@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  *   php tools/hippocrash/demo-states.php        writes them into the copy; the names on its screen
  *
- * Nothing of the server is read: disks.ini, var.ini, ZFS' and SMART's words are made up in a folder of its own.
+ * Nothing of the server is read: disks.ini, var.ini, ZFS' and SMART's words and the disks themselves — empty files as long as a disk, with a table — are made up in a folder of its own.
  */
 
 $repo = dirname(__DIR__, 2);
@@ -23,27 +23,36 @@ define('OFFICE_WEB', "$repo/public");
 require "$repo/agent/agent.php";
 require "$repo/tests/diskstate-tests.php";
 require "$repo/tests/hippocrash-tests.php";
+require "$repo/tests/hippofile-tests.php";
 
 const TB = 976562500;                      // a TB as disks are sold, in Unraid's KB
+/** … and in the bytes such disks really have */
+const SOLD = [2 => 2000398934016, 4 => 4000787030016, 5 => 5000981078016, 8 => 8001563222016, 10 => 10000831348736, 12 => 12000138625024, 14 => 14000519643136, 18 => 18000207937536];
 $now = strtotime('2026-12-24 15:00:00');
 $at = fn (string $t): int => (int) strtotime("2026-12-24 $t");
 
 $disk = fn (string $name, string $dev, string $id, int $tb, array $more = []): array => $more + ['name' => $name, 'device' => $dev, 'id' => $id, 'idSb' => $id, 'size' => (string) ($tb * TB), 'rotational' => '1',
-    'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Data', 'deviceSb' => "{$dev}1", 'fsType' => 'xfs', 'fsStatus' => 'Mounted', 'luksState' => '0', 'uuid' => ''];
+    'spundown' => '0', 'spindownDelay' => '30', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Data', 'deviceSb' => "{$dev}1", 'fsType' => 'xfs', 'fsStatus' => 'Mounted', 'luksState' => '0', 'uuid' => ''];
 $parity = fn (string $name, string $dev, string $id, int $tb, array $more = []): array => $more + ['name' => $name, 'device' => $dev, 'id' => $id, 'idSb' => $id, 'size' => (string) ($tb * TB), 'rotational' => '1',
-    'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Parity'];
+    'spundown' => '0', 'spindownDelay' => '30', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => 'Parity'];
 $ssd = ['rotational' => '0', 'type' => 'Cache', 'fsType' => 'zfs'];
 $second = function (array $d): array { return array_diff_key($d, ['fsStatus' => 1, 'fsType' => 1, 'uuid' => 1]); };
 
 $home = [
-    'parity' => $parity('parity', 'sdb', 'DEMO-HDD-14TB-P001', 14),
-    'disk1' => $disk('disk1', 'sdc', 'DEMO-HDD-8TB-D001', 8),
-    'disk2' => $disk('disk2', 'sdd', 'DEMO-HDD-8TB-D002', 8),
-    'disk3' => $disk('disk3', 'sde', 'DEMO-HDD-12TB-D003', 12),
-    'cache' => $disk('cache', 'nvme0n1', 'DEMO-NVME-2TB-C001', 2, $ssd + ['uuid' => '11', 'fsSize' => (string) (2 * TB)]),
-    'cache2' => $second($disk('cache2', 'nvme1n1', 'DEMO-NVME-2TB-C002', 2, $ssd)),
-    'downloads' => $disk('downloads', 'sdf', 'DEMO-SSD-4TB-L001', 4, $ssd + ['uuid' => '12', 'fsSize' => (string) (4 * TB)]),
+    'parity' => $parity('parity', 'sdb', 'DEMO-HDD-14TB_P001', 14),
+    'disk1' => $disk('disk1', 'sdc', 'DEMO-HDD-8TB_D001', 8),
+    'disk2' => $disk('disk2', 'sdd', 'DEMO-HDD-8TB_D002', 8),
+    'disk3' => $disk('disk3', 'sde', 'DEMO-HDD-12TB_D003', 12),
+    'cache' => $disk('cache', 'nvme0n1', 'DEMO-NVME-2TB_C001', 2, $ssd + ['uuid' => '11', 'fsSize' => (string) (2 * TB)]),
+    'cache2' => $second($disk('cache2', 'nvme1n1', 'DEMO-NVME-2TB_C002', 2, $ssd)),
+    'downloads' => $disk('downloads', 'sdf', 'DEMO-SSD-4TB_L001', 4, $ssd + ['uuid' => '12', 'fsSize' => (string) (4 * TB)]),
+    'reise' => $disk('reise', 'sdg', 'DEMO-USB-5TB_U001', 5, ['type' => 'Cache', 'transport' => 'usb', 'fsSize' => (string) (5 * TB)]),
 ];
+$temps = ['parity' => 34, 'disk1' => 33, 'disk2' => 36, 'disk3' => 32, 'cache' => 46, 'cache2' => 44, 'downloads' => 31];
+$hours = ['parity' => 29812, 'disk1' => 41277, 'disk2' => 52340, 'disk3' => 18455, 'cache' => 16920, 'cache2' => 16918, 'downloads' => 24110];
+foreach ($temps as $n => $t) {
+    $home[$n]['temp'] = (string) $t;
+}
 $dev = fn (string $path, string $state = 'ONLINE', array $more = []): array => ['name' => $path, 'vdev_type' => 'disk', 'guid' => (string) crc32($path), 'path' => "/dev/$path", 'state' => $state, 'read_errors' => '0', 'write_errors' => '0', 'checksum_errors' => '0'] + $more;
 $pool = function (string $name, string $guid, array $devs, string $kind = 'mirror', string $txg = '900') use ($dev): array {
     $leaf = [];
@@ -55,55 +64,163 @@ $pool = function (string $name, string $guid, array $devs, string $kind = 'mirro
 };
 $zfs = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')]) + $pool('downloads', '12', [$dev('sdf1')]);
 
-$folders = ['disk1' => ['Familienfotos', 'Dokumente'], 'disk2' => ['Familienfilme', 'Musik'], 'disk3' => ['Familienserien'], 'cache' => ['appdata', 'domains'], 'downloads' => ['Downloads']];
+$folders = ['disk1' => ['Familienfotos', 'Dokumente'], 'disk2' => ['Familienfilme', 'Musik'], 'disk3' => ['Familienserien'], 'cache' => ['appdata', 'domains'], 'downloads' => ['Downloads'], 'reise' => ['Reisefotos']];
 $map = fn (array $ini, array $folders, int $t): array => ['v' => 1, 'roots' => array_combine(array_keys($folders), array_map(fn ($n, $s) => ['id' => isset($ini[$n]) ? hippoMapId($ini[$n]) : '', 't' => $n === 'disk3' ? $t - 86400 : $t, 'shares' => $s,
     'tops' => $n === 'cache' ? ['appdata' => ['emby', 'paperless', 'neue-app']] : []], array_keys($folders), $folders))];
 
 // what the backups made: photos, documents, music and apps offsite; the films at a partner, without a dataset in them; the VMs only as snapshots; series and downloads nowhere
-$GLOBALS['hippoSettings'] = ['general' => ['dumps_share' => ['UnraidSecretaryOffice']], 'kopia' => ['enabled' => ['yes']], 'share|Familienfotos' => ['mode' => ['kopia']], 'share|Dokumente' => ['mode' => ['kopia']], 'share|Musik' => ['mode' => ['kopia']],
+$GLOBALS['hippoSettings'] = ['general' => ['dumps_share' => ['UnraidSecretaryOffice']], 'kopia' => ['enabled' => ['yes']], 'share|Familienfotos' => ['mode' => ['kopia']], 'share|Dokumente' => ['mode' => ['kopia']], 'share|Musik' => ['mode' => ['kopia']], 'share|Reisefotos' => ['mode' => ['kopia']],
     'partner|0dec0de5' => ['name' => ['Ferienhaus']], 'share|Familienfilme' => ['mode' => ['snapshot'], 'partner' => ['0dec0de5']],
-    'share|appdata' => ['mode' => ['kopia'], 'kopia_known' => ['/emby/', '/paperless/']], 'share|domains' => ['mode' => ['snapshot']]];
+    'share|appdata' => ['mode' => ['kopia'], 'kopia_known' => ['/emby/', '/paperless/']], 'share|domains' => ['mode' => ['snapshot']],
+    'flash' => ['mode' => ['kopia']]];
 $GLOBALS['hippoTruth'] = ['runs' => 40, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'partner' => ['0dec0de5' => ['share:Familienfilme' => ['ok' => true, 'why' => '', 'code' => '', 'time' => $at('02:20:00'), 'left' => ['Familienfilme/Rohmaterial']]]], 'children' => [], 'last_start' => $at('01:30:00'),
-    'kopia' => ['good' => ['Familienfotos' => $at('01:58:00'), 'Dokumente' => $at('01:58:00'), 'Musik' => $at('01:59:00'), 'appdata' => $at('01:47:00')], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null,
+    'kopia' => ['good' => ['flash' => $at('01:41:00'), 'Reisefotos' => $at('01:57:00'), 'Familienfotos' => $at('01:58:00'), 'Dokumente' => $at('01:58:00'), 'Musik' => $at('01:59:00'), 'appdata' => $at('01:47:00')], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null,
         'away' => null, 'storage' => 's3', 'level' => 'offsite']];
 $GLOBALS['hippoAppShares'] = ['appdata' => ['docker']];
 
-/** $o: what the looks before the one that counts saw (before, zfs_before, smart by disk, steps: when), mid: more looks {seconds ago, ZFS}, block: the devices the server has now */
-$scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map): array {
-    $lab = new HippoLab("$tmp/$name");
-    $pools = array_keys($zfs + ($o['zfs_before'] ?? []));
-    file_put_contents("$tmp/$name/zpool", "#!/bin/sh\nif [ \"\$1\" = list ]; then printf '" . implode('\\n', $pools) . "\\n'; exit 0; fi\n[ -s $tmp/$name/status.json ] && cat $tmp/$name/status.json\n");
-    chmod("$tmp/$name/zpool", 0755);
-    $calm = [5 => 0, 187 => 0, 197 => 0, 198 => 0, 199 => 3];
-    foreach ($ini as $n => $d) {
-        if (($d['rotational'] ?? '') === '1') {
-            $lab->smart((string) $n, $calm);
-        }
+/** What Unraid's own reading of a disk says, whole: the raw values in $raw over a calm disk's */
+$values = function (array $d, array $raw = []) use ($hours): string {
+    $n = (string) $d['name'];
+    $seed = crc32($n) % 1000;
+    $h = $hours[$n] ?? 9000 + $seed * 31;
+    $t = (int) ($d['temp'] ?? 35) ?: 35;
+    if (str_starts_with($d['device'], 'nvme')) {
+        $used = $n === 'cache' ? 9 : ($n === 'cache2' ? 8 : 3 + $seed % 20);
+        $units = 100000000 + $seed * 1000003;
+        return "=== START OF SMART DATA SECTION ===\nSMART/Health Information (NVMe Log 0x02)\n" . implode('', array_map(fn ($k, $v) => str_pad("$k:", 36) . "$v\n", array_keys($l = ['Critical Warning' => '0x00', 'Temperature' => "$t Celsius",
+            'Available Spare' => '100%', 'Available Spare Threshold' => '10%', 'Percentage Used' => "$used%", 'Data Units Written' => number_format($units) . ' [' . round($units * 512000 / 1e12) . ' TB]', 'Power On Hours' => number_format($h), 'Unsafe Shutdowns' => 14, 'Media and Data Integrity Errors' => 0]), $l));
     }
-    $lab->look($o['before'] ?? $ini, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
+    $rows = $d['rotational'] === '0'
+        ? [[5, 'Reallocated_Sector_Ct', 0, 100, 10], [9, 'Power_On_Hours', $h, 95, 0], [12, 'Power_Cycle_Count', 44, 99, 0], [187, 'Uncorrectable_Error_Cnt', 0, 100, 0], [194, 'Temperature_Celsius', $t, 69, 0], [197, 'Current_Pending_Sector', 0, 100, 0],
+           [198, 'Offline_Uncorrectable', 0, 100, 0], [199, 'UDMA_CRC_Error_Count', 0, 100, 0], [231, 'SSD_Life_Left', 78, 78, 0], [241, 'Total_LBAs_Written', 804687500000, 99, 0]]
+        : [[1, 'Raw_Read_Error_Rate', 0, 200, 51], [3, 'Spin_Up_Time', 6125, 178, 21], [4, 'Start_Stop_Count', 1204, 99, 0], [5, 'Reallocated_Sector_Ct', 0, 200, 140], [7, 'Seek_Error_Rate', 0, 200, 0], [9, 'Power_On_Hours', $h, 60, 0], [10, 'Spin_Retry_Count', 0, 100, 0],
+           [12, 'Power_Cycle_Count', 61, 100, 0], [187, 'Reported_Uncorrect', 0, 100, 0], [192, 'Power-Off_Retract_Count', 38, 200, 0], [193, 'Load_Cycle_Count', 2466, 200, 0], [194, 'Temperature_Celsius', $t, 116, 0], [197, 'Current_Pending_Sector', 0, 200, 0],
+           [198, 'Offline_Uncorrectable', 0, 100, 0], [199, 'UDMA_CRC_Error_Count', 0, 200, 0]];
+    return "=== START OF READ SMART DATA SECTION ===\nID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE\n"
+        . implode('', array_map(fn (array $a): string => sprintf("%3d %-23s 0x0032   %03d   %03d   %03d    Old_age   Always       -       %d\n", $a[0], $a[1], $a[3], $a[3], $a[4], $raw[$a[0]] ?? $a[2]), $rows));
+};
+/** What a disk says of self-tests: $log: [[1 short | 2 long, how it ended (0 well, 0x79 errors, 0x19 cancelled), its hours, lba?], …], $left: tenths of a running one */
+$selftest = function (array $d, array $log, ?int $left = null): array {
+    if (($d['transport'] ?? '') === 'usb') {
+        return [2, '{"smartctl":{"exit_status":2}}'];
+    }
+    if (str_starts_with($d['device'], 'nvme')) {
+        return [0, (string) json_encode(['nvme_self_test_log' => ['current_self_test_operation' => ['value' => 0], 'table' => array_map(fn (array $x): array => ['self_test_code' => ['value' => $x[0]], 'self_test_result' => ['value' => $x[1] >> 4], 'power_on_hours' => $x[2]], $log)]])];
+    }
+    return [0, (string) json_encode(['ata_smart_data' => ['self_test' => ['status' => ['value' => $left === null ? 0 : 0xF0 + $left], 'polling_minutes' => ['short' => 2, 'extended' => $d['rotational'] === '0' ? 160 : intdiv((int) $d['size'], TB) * 95]], 'capabilities' => ['self_tests_supported' => true]],
+        'ata_smart_self_test_log' => ['standard' => ['table' => array_map(fn (array $x): array => ['type' => ['value' => $x[0]], 'status' => ['value' => $x[1]], 'lifetime_hours' => $x[2]] + (isset($x[3]) ? ['lba' => $x[3]] : []), $log)]]])];
+};
+/** What an examination just wrote as of now, as of $t */
+$settle = function (HippoBench $b, int $t): void {
+    $real = time();
+    $move = function ($v) use (&$move, $real, $t) { return is_array($v) ? array_map($move, $v) : (is_int($v) && abs($v - $real) < 600 ? $v - $real + $t : $v); };
+    foreach (["{$b->tmp}/file.json", "{$b->tmp}/tests.json"] as $f) {
+        ($j = readJson($f)) === null || file_put_contents($f, jsonEncode($move($j)));
+    }
+};
+$uuid = fn (string $id): string => preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/', '$1-$2-$3-$4-$5', md5($id));
+
+/**
+ * $o: what the looks before the one that counts saw (before, zfs_before, smart by disk, steps: when), mid: more looks {seconds ago, ZFS}, away: devices the server has no more ·
+ * exams: examinations {seconds ago: what happens to the disks before it (fn (HippoBench)) or null}, none: never examined · luks: encrypted places · heads: the switch · tests: place => its self-tests' log ·
+ * then: what happens after the last examination (fn (HippoBench, disks)) · plan: the schedule
+ */
+$scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map, $values, $selftest, $settle, $uuid, $hours): array {
+    $b = new HippoBench("$tmp/$name");
+    $lab = $b->lab;
+    $pools = array_keys($zfs + ($o['zfs_before'] ?? []));
+    file_put_contents("{$lab->tmp}/zpool", "#!/bin/sh\nif [ \"\$1\" = list ]; then printf '" . implode('\\n', $pools) . "\\n'; exit 0; fi\n[ -s {$lab->tmp}/status.json ] && cat {$lab->tmp}/status.json\n");
+    chmod("{$lab->tmp}/zpool", 0755);
+    $was = $o['before'] ?? $ini;
+    foreach ($o['luks'] ?? [] as $n) {
+        $was[$n]['fsType'] = $ini[$n]['fsType'] = 'luks:xfs';
+    }
+    // the disks: as long as they are sold, empty but for their table, mark and header. Unraid lays an MBR up to 2 TB, a GPT beyond
+    foreach ($was as $n => $d) {
+        $bytes = SOLD[intdiv((int) $d['size'], TB)];
+        $all = intdiv($bytes, 512);
+        $usb = ($d['transport'] ?? '') === 'usb';
+        $from = $d['rotational'] === '1' ? 64 : 2048;
+        $last = $all - 34;
+        $kind = $usb ? 'usb' : (str_starts_with($d['device'], 'nvme') ? 'nvme' : 'ata');
+        $b->disk($d['device'], $bytes > 2199023255552 ? hippoMakeGpt([[$from, $last]], $bytes, id: $d['id']) : hippoMakeMbr($from, $all - $from, substr(md5($d['id']), 0, 4)), [[1, $from * 512, ($last - $from + 1) * 512]], "$kind-{$d['id']}", $bytes);
+        [$out, $code] = [[], 1];
+        exec('sfdisk -d ' . escapeshellarg("{$b->tmp}/dev/{$d['device']}") . ' 2>/dev/null', $out, $code);
+        $b->say[$d['device']]['table'] = [$code, strtr(implode("\n", $out), ["{$b->tmp}/dev/" => '/dev/'])];
+        $part = $d['device'] . (ctype_digit(substr($d['device'], -1)) ? 'p1' : '1');
+        if (($d['type'] ?? '') === 'Data') {
+            $part = 'md' . substr($n, 4) . 'p1';
+            $b->md((int) substr($n, 4), $d['device'], $from * 512, ($last - $from + 1) * 512);
+        }
+        if (in_array($n, $o['luks'] ?? [], true)) {
+            $b->write($part, 0, hippoMakeLuks2($uuid($d['id'])));
+        } elseif (($d['fsType'] ?? '') === 'xfs') {
+            $b->write($part, 0, 'XFSB');
+            $b->marks[$part] = [[0, 4, $uuid($d['id'])]];
+        } elseif ($d['type'] === 'Cache') {
+            foreach ([258048, 520192] as $at) {
+                $b->write($part, $at, "\x0c\xb1\xba\0\0\0\0\0");
+                $b->marks[$part][] = [$at, 8, (string) (crc32((string) $n) + 1e9)];
+            }
+        }
+        $b->say[(string) preg_replace('/^(nvme\d+)n1$/D', '$1', $d['device'])]['about'] = $selftest($d, $o['tests'][$n] ?? [[$kind === 'nvme' ? 1 : 2, 0, ($hours[$n] ?? 9000) - 576]]);
+        $usb ? file_put_contents("{$lab->tmp}/smart/$n", "/dev/{$d['device']}: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n") : file_put_contents("{$lab->tmp}/smart/$n", $values($d, [199 => $d['rotational'] === '1' ? 3 : 0]));
+    }
+    $lab->look($was, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
     foreach ($o['smart'] ?? [] as $n => $raw) {
-        $lab->smart($n, $raw + $calm);
+        file_put_contents("{$lab->tmp}/smart/$n", $values($was[$n], $raw + [199 => 3]));
     }
     foreach ($o['steps'] ?? [2 * 86400] as $ago) {
-        $lab->look($o['before'] ?? $ini, $now - $ago, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
+        $lab->look($was, $now - $ago, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
     }
     foreach ($o['mid'] ?? [] as [$ago, $seen]) {
         $lab->look($ini, $now - $ago, $seen, $o['var'] ?? []);
     }
-    if (isset($o['block'])) {
-        $lab->block($o['block']);
+    if (isset($o['heads'])) {
+        hippoSetHeads($o['heads']);
     }
-    $was = json_decode((string) json_encode(hippoState($lab->facts, [], $map($ini, $folders, $now - 3600))), true);
+    // the last self-tests he followed himself, 24 days ago
+    foreach ($o['none'] ?? false ? [] : $was as $n => $d) {
+        if ($d['device'] !== '' && ($d['transport'] ?? '') !== 'usb') {
+            $b->ini($was);
+            file_put_contents("{$b->tmp}/tests.json", jsonEncode(['v' => 1, 'disks' => [$d['id'] => ['asked' => time(), 'can' => true, 'run' => ['kind' => 'long', 'start' => $now - 25 * 86400, 'percent' => 10, 'expect' => 500]]] + hippoTests()]));
+            touch(hippoTesting());
+            $ctl = (string) preg_replace('/^(nvme\d+)n1$/D', '$1', $d['device']);
+            $b->say[$ctl]['progress'] = $b->say[$ctl]['about'];
+            hippoTestJob(['look'], $b->paths(), $now - 24 * 86400 + crc32((string) $n) % 5000);
+        }
+    }
+    foreach ($o['none'] ?? false ? [] : ($o['exams'] ?? [27 * 86400 => null, 3 * 3600 => null]) as $ago => $first) {
+        $first === null || $first($b);
+        $b->ini($ago === array_key_last($o['exams'] ?? [3 * 3600 => 1]) ? $ini : $was, $o['var_exam'] ?? []);
+        $b->exam();
+        $settle($b, $now - $ago);
+    }
+    isset($o['then']) && $o['then']($b, $ini);
+    hippoSetSchedule($o['plan'] ?? null, false, "{$b->tmp}/office.cron", false);
+    foreach ($o['away'] ?? [] as $dev) {
+        exec('rm -rf ' . escapeshellarg("{$lab->tmp}/block/$dev"));
+    }
+    $of = json_decode((string) json_encode(hippoState($lab->facts, [], $map($ini, $folders, $now - 3600))), true);
+    foreach ($ini as $n => $d) {              // Unraid read them a quarter of an hour ago, those of a disk that sleeps the day before yesterday
+        is_file("{$lab->tmp}/smart/$n") && touch("{$lab->tmp}/smart/$n", $now - ($d['spundown'] === '1' ? 2 * 86400 : 900));
+    }
     $lab->look($ini, $now, $zfs, $o['var'] ?? []);
-    $state = hippoState($lab->facts, $was, isset($o['folders']) ? $o['folders'] : $map($o['before'] ?? $ini, $folders, $now - 3600));
+    $state = hippoState($lab->facts, $of, !empty($o['none']) ? null : ($o['folders'] ?? $map($o['before'] ?? $ini, $folders, $now - 3600)));
+    [$settings, $truth, $apps] = hippoBackup();
+    $state['home'] = hippoHome($settings, $truth, $apps, $ini, '/mnt/cache/appdata/UnraidSecretaryOffice');         // where most have it; here it is a folder in /tmp
+    $state = ['looking' => false, 'mapping' => false, 'trouble' => null] + hippoPageNow($state) + $state;
     $state['duration_ms'] = 140;
+    @unlink(hippoTesting());
+    exec('rm -rf ' . escapeshellarg($b->tmp));
     return $state;
 };
+$wipe = fn (string $dev): Closure => fn (HippoBench $b) => $b->write($dev, 0, str_repeat("\0", 32768));
 $asleep = ['disk3' => ['spundown' => '1'] + $home['disk3']] + $home;
 $asleep = array_replace($home, $asleep);
 $out = [];
 
-$out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home]);
+$out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *']);
 $out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]]]);
 $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home]);
 $dead = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1', 'FAULTED', ['aux' => 'ERR_EXCEEDED'])]) + $pool('downloads', '12', [$dev('sdf1')]);
@@ -111,39 +228,62 @@ $out['hippocrash-pool'] = $scene('pool', $asleep, $dead, $folders, ['before' => 
 $out['hippocrash-split'] = $scene('split', $asleep, $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]), $folders, ['before' => $home, 'zfs_before' => $zfs]);
 $out['hippocrash-disabled'] = $scene('disabled', array_replace($asleep, ['disk1' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $out['hippocrash-exposed'] = $scene('exposed', array_replace($asleep, ['parity' => ['status' => 'DISK_DSBL', 'numErrors' => '2048'] + $home['parity'], 'disk1' => ['numErrors' => '20'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
-$devs = array_values(array_filter(array_column($home, 'device')));
-$out['hippocrash-gone'] = $scene('gone', $asleep, $zfs, $folders, ['before' => $home, 'block' => array_values(array_diff($devs, ['sdd']))]);
-$out['hippocrash-sick'] = $scene('sick', array_replace($asleep, ['disk2' => ['numErrors' => '40'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [197 => 24]]]);
+$out['hippocrash-gone'] = $scene('gone', $asleep, $zfs, $folders, ['before' => $home, 'away' => ['sdd']]);
+$out['hippocrash-sick'] = $scene('sick', array_replace($asleep, ['disk2' => ['numErrors' => '40', 'temp' => '47'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [5 => 12, 197 => 24]], 'tests' => ['disk2' => [[1, 0x79, 52292, 1953525168]]]]);
+// the disk file and the self-tests
+$out['hippocrash-never'] = $scene('never', $home, $zfs, $folders, ['none' => true]);
+$out['hippocrash-table'] = $scene('table', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdf')]]);
+$out['hippocrash-table-array'] = $scene('table-array', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdd')], 'then' => fn (HippoBench $b) => $b->kernel('sdd', [], SOLD[8])]);
+$out['hippocrash-table-after'] = $scene('table-after', array_replace($asleep, ['downloads' => ['fsStatus' => 'Unmountable: unsupported or no file system'] + $home['downloads']]), array_diff_key($zfs, ['downloads' => 1]), $folders,
+    ['before' => $home, 'zfs_before' => $zfs, 'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdf')], 'then' => function (HippoBench $b): void { $b->kernel('sdf', [], SOLD[4]); $GLOBALS['hippoBoot'] = 'boot-2'; }]);
+$out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
+    [$start, $end] = hippoMakeGpt([[2048, intdiv(SOLD[4], 512) - 34]], SOLD[4], id: 'another');
+    $b->write('sdf', 0, substr($start, 0, 32768));
+    $b->write('sdf', SOLD[4] - 33 * 512, substr($end, -33 * 512));
+}]]);
+foreach (['heads' => true, 'heads-off' => false] as $n => $on) {
+    $out["hippocrash-$n"] = $scene($n, $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => $on]);
+}
+$out['hippocrash-tests'] = $scene('tests', $asleep, $zfs, $folders, ['before' => $home, 'tests' => ['disk2' => [[2, 0x19, 52268]], 'parity' => [[2, 0x79, 29764, 1953525168]]], 'then' => function (HippoBench $b, array $ini) use ($now, $selftest): void {
+    $b->ini($ini);
+    $b->say['sdc']['about'] = $selftest($ini['disk1'], []);
+    hippoTestJob(['start', 'disk1', 'long'], $b->paths(), $now - 5 * 3600);
+    $b->say['sdc']['progress'] = $selftest($ini['disk1'], [], 6);
+    hippoTestJob(['look'], $b->paths(), $now - 60);
+}]);
 $low = $pool('cache', '11', [$dev('nvme0n1p1'), $dev('nvme1n1p1')], 'mirror', '400') + $pool('downloads', '12', [$dev('sdf1')]);
 $out['hippocrash-oldstate'] = $scene('oldstate', $asleep, $low, $folders, ['before' => $home, 'zfs_before' => $zfs, 'first' => 60, 'steps' => [55 * 86400], 'mid' => [[50 * 86400, $low], [86400, $low]]]);
 // his new look failed: what the page has is five days old (the state's own times move with the pictures: tools/ui-shots)
 $out['hippocrash-failed'] = ['looking' => false, 'mapping' => false, 'trouble' => 'failed'] + $out['hippocrash'];
 $out['hippocrash-unknown'] = $scene('unknown', array_replace($asleep, ['disk1' => ['status' => 'DISK_WRONG'] + $home['disk1']]), $zfs, $folders, ['before' => $home]);
 $sync = ['mdResyncPos' => (string) (3 * TB), 'mdResyncSize' => (string) (8 * TB), 'mdResync' => (string) (8 * TB), 'mdResyncDt' => '10', 'mdResyncDb' => '1800000', 'mdResyncAction' => 'recon D1'];
-$out['hippocrash-rebuild'] = $scene('rebuild', array_replace($home, ['disk1' => ['status' => 'DISK_INVALID', 'id' => 'DEMO-HDD-10TB-D009', 'idSb' => 'DEMO-HDD-10TB-D009'] + $home['disk1']]), $zfs, $folders, ['before' => $home, 'var' => $sync]);
+$out['hippocrash-rebuild'] = $scene('rebuild', array_replace($home, ['disk1' => ['status' => 'DISK_INVALID', 'id' => 'DEMO-HDD-10TB_D009', 'idSb' => 'DEMO-HDD-10TB_D009'] + $home['disk1']]), $zfs, $folders, ['before' => $home, 'var' => $sync]);
 $out['hippocrash-pools'] = $scene('pools', array_intersect_key($home, ['cache' => 1, 'cache2' => 1, 'downloads' => 1]), $zfs, array_intersect_key($folders, ['cache' => 1, 'downloads' => 1]), ['var' => ['mdState' => 'STOPPED']]);
 $out['hippocrash-noparity'] = $scene('noparity', array_diff_key($home, ['parity' => 1]), $zfs, $folders);
 $out['hippocrash-stopped'] = $scene('stopped', $home, $zfs, $folders, ['var' => ['fsState' => 'Stopped', 'mdState' => 'STOPPED']]);
 $out['hippocrash-maintenance'] = $scene('maintenance', $home, $zfs, $folders, ['var' => ['startMode' => 'Maintenance']]);
 // a big one: 24 array disks, two parity disks, six pools
-$big = ['parity' => $parity('parity', 'sdb', 'DEMO-HDD-18TB-P001', 18), 'parity2' => $parity('parity2', 'sdba', 'DEMO-HDD-18TB-P002', 18)];
+$big = ['parity' => $parity('parity', 'sdb', 'DEMO-HDD-18TB_P001', 18), 'parity2' => $parity('parity2', 'sdba', 'DEMO-HDD-18TB_P002', 18)];
 $where = [];
 $shares = ['Familienfotos', 'Dokumente', 'Familienfilme', 'Musik', 'Familienserien', 'Schule', 'Archiv', 'Hoerbuecher'];
 for ($i = 1; $i <= 24; $i++) {
-    $big["disk$i"] = $disk("disk$i", 'sdc' . chr(96 + $i), sprintf('DEMO-HDD-18TB-D%03d', $i), 18, $i % 3 === 0 ? ['spundown' => '1'] : []);
+    $big["disk$i"] = $disk("disk$i", 'sdc' . chr(96 + $i), sprintf('DEMO-HDD-18TB_D%03d', $i), 18, $i % 3 === 0 ? ['spundown' => '1'] : []);
     $where["disk$i"] = array_slice([...$shares, ...$shares], $i % 8, 2 + $i % 4);
 }
 $bigZfs = [];
 foreach (['cache' => 2, 'apps' => 2, 'vms' => 2, 'media' => 3, 'downloads' => 1, 'backup' => 4] as $n => $c) {
     $devs = [];
     for ($i = 1; $i <= $c; $i++) {
-        $d = $disk($i === 1 ? $n : "$n$i", 'nvme' . crc32($n) % 100 . $i . 'n1', sprintf('DEMO-NVME-4TB-%s%02d', strtoupper($n[0]), $i), 4, $ssd + ['uuid' => (string) crc32($n), 'fsSize' => (string) (4 * TB)]);
+        $d = $disk($i === 1 ? $n : "$n$i", 'nvme' . crc32($n) % 100 . $i . 'n1', sprintf('DEMO-NVME-4TB_%s%02d', strtoupper($n[0]), $i), 4, $ssd + ['uuid' => (string) crc32($n), 'fsSize' => (string) (4 * TB)]);
         $big[$d['name']] = $i === 1 ? $d : $second($d);
         $devs[] = $dev("{$d['device']}p1");
     }
     $bigZfs += $pool($n, (string) crc32($n), $devs, $c > 2 ? 'raidz' : 'mirror');
     $bigZfs[$n]['vdevs'][$n]['vdevs'] = $c > 2 ? ['raidz1-0' => ['name' => 'raidz1-0'] + reset($bigZfs[$n]['vdevs'][$n]['vdevs'])] : $bigZfs[$n]['vdevs'][$n]['vdevs'];
     $where[$n] = ['cache' => ['appdata'], 'apps' => ['system'], 'vms' => ['domains'], 'media' => ['Familienserien'], 'downloads' => ['Downloads'], 'backup' => ['UnraidSecretaryOffice']][$n];
+}
+foreach ($big as $n => $d) {
+    $big[$n]['temp'] = (string) ((str_starts_with($d['device'], 'nvme') ? 38 : 29) + crc32((string) $n) % 11);
 }
 $awake = array_map(fn ($d) => ['spundown' => '0'] + $d, $big);
 $out['hippocrash-big'] = $scene('big', $big, $bigZfs, $where, ['before' => $awake, 'smart' => ['disk7' => [199 => 21], 'disk14' => [5 => 12, 197 => 8]]]);
@@ -153,6 +293,7 @@ foreach ($out as $name => $state) {
     echo str_pad($name, 26), ' ', implode(' ', array_map(fn ($p) => "{$p['name']}:{$p['verdict']}" . ($p['cases'] ? '(' . implode(',', array_column($p['cases'], 'sit')) . ')' : '') . "/{$p['loss']['one']}:{$p['loss']['why']}", array_slice($state['patients'], 0, 9))), "\n";
 }
 // the click test: a server where every kind of card, board and row is there to be clicked
-$mix = $scene('mix', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2'], 'disk1' => ['status' => 'DISK_OK'] + $home['disk1']]), $dead, $folders, ['before' => $home, 'zfs_before' => $zfs, 'smart' => ['disk1' => [199 => 9]]]);
+$mix = $scene('mix', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2'], 'disk1' => ['status' => 'DISK_OK'] + $home['disk1']]), $dead, $folders, ['before' => $home, 'zfs_before' => $zfs, 'smart' => ['disk1' => [199 => 9]], 'luks' => ['disk1'], 'heads' => true, 'plan' => '30 14 * * 0',
+    'exams' => [27 * 86400 => null, 3 * 3600 => $wipe('sdf')]]);
 file_put_contents("$repo/tests/ui/states/hippocrash.json", json_encode($mix, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
 exec('rm -rf ' . escapeshellarg($tmp));

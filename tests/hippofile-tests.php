@@ -723,6 +723,8 @@ function testHippoFileCases(): void
         $b->kernel('sdc', []);
         same('hippo file cases: an array disk without its table that still runs: red, «do not restart» — examined or not', [['table_gone', 'bad', false, '@table_gone']], $see()['disk1']);
         same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, '@table_after']], $see(['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']])['disk1']);
+        $x = $b->lab->look(array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]), $now + 60, $zpool);
+        same('hippo file cases: … its board first, the one that only says «can\'t be mounted» after it', ['table_gone', 'lost'], array_slice(array_column(array_column($x, 'cases', 'name')['disk1'], 'sit'), 0, 2));
         same('hippo file cases: … asleep: said all the same', 'table_gone', $see(['disk1' => ['spundown' => '1']])['disk1'][0][0] ?? null);
         // another one
         $ends = hippoMakeMbr(64, 100000, 'oth3');
