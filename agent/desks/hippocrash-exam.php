@@ -553,7 +553,7 @@ function hippoHeadGive(string $place): array
 
 /**
  * Does a disk whose table is gone still work? A pool disk does while the kernel remembers its partition. An array disk runs through md, which Unraid tells itself where the data begins: the kernel's
- * partition is gone at once, the files are not, not even after a restart (Unraid 7.4.1, uso-test4, 2026-12-28: MBR, XFS). A parity disk has no files to go by. $starts: the kernel's partitions
+ * partition is gone at once, the files are not, not even after a restart (tried on Unraid 7.4.1, 2026-12-28: MBR with XFS, GPT with btrfs; no other version). A parity disk has no files to go by. $starts: the kernel's partitions
  */
 function hippoStillRuns(array $e, array $d, array $starts): bool
 {

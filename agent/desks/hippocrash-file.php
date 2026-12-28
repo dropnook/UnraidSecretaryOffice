@@ -424,7 +424,7 @@ function hippoSheet(array $e): array
 
 /**
  * The way back for a file system's mark — for a disk whose table is there and that Unraid still can't mount: what `wipefs` (or a tool like it) deletes, nothing else. On an array disk through the
- * array's own device in maintenance mode, or parity wouldn't know of it. [] without a mark
+ * array's own device while the array runs, or parity wouldn't know of it. [] without a mark
  */
 function hippoSheetMarks(array $e): array
 {
