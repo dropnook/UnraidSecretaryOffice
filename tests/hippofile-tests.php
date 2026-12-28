@@ -732,6 +732,7 @@ function testHippoFileCases(): void
         $b->exam();
         same('hippo file cases: another table: a suspicion, not an alarm', [['table_changed', 'look', false, '@table_changed']], $see()['parity']);
         $page = hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, $now, "{$b->tmp}/lab/block"), [], []);
+        same('hippo file cases: … the second disk of a pool with the pool\'s file system, as Unraid names it at the first', ['zfs', 'zfs'], array_column(array_slice($page['disks'], 2), 'fs'));
         same('hippo file cases: … the page shows both', [['parity', 'changed', 1], ['disk1', 'gone', 0], ['tank', 'gone', 0], ['tank2', 'ok', 0]], array_map(fn (array $d): array => [$d['name'], $d['state'], count($d['was'])], $page['disks']));
         hippoMine('parity');
         same('hippo file cases: … «That was me»: over', [], $see()['parity']);

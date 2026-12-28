@@ -310,7 +310,7 @@
                 "id": "DEMO-NVME-2TB_C002",
                 "size": 2000398934016,
                 "sector": 512,
-                "fs": "",
+                "fs": "zfs",
                 "uuid": "1620400317",
                 "label": "mbr",
                 "state": "ok",
@@ -1800,7 +1800,7 @@
             "emulated": [],
             "left": 1
         },
-        "building": {},
+        "building": [],
         "check": null
     },
     "tally": {

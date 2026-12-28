@@ -1101,9 +1101,9 @@ function sheet() {
   return p;
 }
 
-const PAPER = 'body{font:11pt/1.45 sans-serif;margin:14mm}h1{font-size:17pt;margin:0}h2{font-size:12.5pt;margin:7mm 0 2mm}h3{font-size:11pt;margin:5mm 0 1mm;overflow-wrap:anywhere}h4{font-size:9.5pt;margin:2.5mm 0 1mm}p{margin:0 0 2mm}'
+const PAPER = '@page{margin:14mm}body{font:11pt/1.45 sans-serif;margin:14mm}@media print{body{margin:0}}h1{font-size:17pt;margin:0}h2{font-size:12.5pt;margin:7mm 0 2mm}h3{font-size:11pt;margin:5mm 0 1mm;overflow-wrap:anywhere}h4{font-size:9.5pt;margin:2.5mm 0 1mm}p{margin:0 0 2mm}'
   + 'table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:1.2mm 3mm 1.2mm 0;border-bottom:1px solid;vertical-align:top;overflow-wrap:anywhere}pre{font:8.5pt/1.4 monospace;white-space:pre-wrap;border:1px solid;padding:2mm;margin:1mm 0}'
-  + 'li{margin:1mm 0}h2,h3,h4{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}';
+  + 'li{margin:1mm 0}h2,h3,h4,h3+p{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}';
 /** The sheet as a page of its own: it opens anywhere, without this server */
 function sheetPage() {
   const d = document.implementation.createHTMLDocument(T('sheet.title', { host: Office.config.host || 'Unraid' }));

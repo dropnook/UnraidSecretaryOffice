@@ -584,15 +584,19 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
 /** The disk file as his page shows it (desk.js: file()) */
 function hippoFilePage(array $file, array $now, array $ill, array $home): array
 {
-    $disks = [];
+    $disks = $of = [];
+    foreach ($now as $x) {                      // Unraid names a pool's file system at its first disk only
+        $of[$x['d']['pool'] ?? ''] ??= ($x['d']['fsType'] ?? '') ?: null;
+    }
     foreach ($now as $name => $x) {
         ['e' => $e, 'd' => $d] = $x;
+        $fs = (string) ($d['fsType'] ?? '') ?: ($d['pool'] !== null ? (string) $of[$d['pool']] : '');
         $t = $e['table'] ?? null;
         $new = $x['state'] === 'changed' ? $e['new'] : null;
         $shown = $new ?? $t;
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
-                    'fs' => $d['place'] === 'parity' ? '' : (string) ($d['fsType'] ?? ''), 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => $e['seen'] ?? null,
+                    'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => $e['seen'] ?? null,
                     'since' => $x['state'] === 'gone' ? $e['gone']['t'] ?? null : ($new['t'] ?? null), 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'torn' => $x['torn'], 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),

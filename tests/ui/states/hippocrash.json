@@ -129,7 +129,7 @@
                     "head": [
                         [
                             "fetch",
-                            "HEADER=/tmp/hippo-demo-3318127/mix/heads\ngunzip -c \"$HEADER/DEMO-HDD-8TB_D001.img.gz\" > /tmp/disk1-header && echo OK"
+                            "HEADER=/mnt/cache/appdata/UnraidSecretaryOffice/hippocrash-heads\ngunzip -c \"$HEADER/DEMO-HDD-8TB_D001.img.gz\" > /tmp/disk1-header && echo OK"
                         ],
                         [
                             "save",
@@ -314,7 +314,7 @@
                 "id": "DEMO-NVME-2TB_C002",
                 "size": 2000398934016,
                 "sector": 512,
-                "fs": "",
+                "fs": "zfs",
                 "uuid": "1620400317",
                 "label": "mbr",
                 "state": "ok",
@@ -1803,7 +1803,7 @@
             "emulated": [],
             "left": 1
         },
-        "building": {},
+        "building": [],
         "check": null
     },
     "tally": {

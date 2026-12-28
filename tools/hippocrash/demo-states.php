@@ -211,6 +211,7 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
     $state['home'] = hippoHome($settings, $truth, $apps, $ini, '/mnt/cache/appdata/UnraidSecretaryOffice');         // where most have it; here it is a folder in /tmp
     $state = ['looking' => false, 'mapping' => false, 'trouble' => null] + hippoPageNow($state) + $state;
     $state['duration_ms'] = 140;
+    $state = json_decode(str_replace("{$b->tmp}/heads", '/mnt/cache/appdata/UnraidSecretaryOffice/' . HIPPO_HEADS, (string) json_encode($state, JSON_UNESCAPED_SLASHES)), true);
     @unlink(hippoTesting());
     exec('rm -rf ' . escapeshellarg($b->tmp));
     return $state;
