@@ -415,7 +415,7 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     return true;
 }
 
-/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid]; [null, ''] when it didn't answer well */
+/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid]; the marks null when it didn't answer well */
 function hippoReadMarks(string $dev): array
 {
     [$exit, $out] = hippoAsk('marks', $dev);
@@ -429,7 +429,7 @@ function hippoReadMarks(string $dev): array
         [$exit, $out] = hippoAsk('spot', $dev, ['n' => 4096, 'at' => $from]);
         return $exit === 0 ? substr($out, $at - $from, $n) : '';
     }) : null;
-    return [$marks, $marks === null ? '' : $uuid];
+    return [$marks, $uuid];
 }
 
 /** An encrypted device's header as it stands on the disk: {head: hippoHead()|null, lean, open} — null when the disk didn't answer (then nothing is said about it) */
@@ -658,13 +658,15 @@ function hippoStillRuns(array $e, array $d, array $starts): bool
 {
     return match ($d['type'] ?? '') {
         'Data'  => ($d['fsStatus'] ?? '') === 'Mounted',
-        'Cache' => (bool) array_intersect($starts, array_column((array) ($e['table']['parts'] ?? []), 1)),
+        'Cache' => ($parts = array_column((array) ($e['table']['parts'] ?? []), 1)) ? (bool) array_intersect($starts, $parts) : $starts !== [],      // no good table to compare with: any the kernel knows
         default => false,
     };
 }
 
 /**
- * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed|mark, after: the server was started since, torn, e: its entry|null}. $disks: disks.ini
+ * What he can say of every disk's file without reading one: place => {state: none|ok|gone|changed|mark, after: the server doesn't work with it any more, part: of the mark only something is missing, no
+ * other one stands there, head: what is wrong with an encrypted disk's header: gone — the good one is kept | lost — it isn't | other — a whole one, another's | null, open: it is open now, way: {table,
+ * marks, head}: has the sheet blocks for it, e: its entry|null, d: hippoFileDisks()}. $disks: disks.ini
  */
 function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/class/block', ?string $boot = null): array
 {
@@ -676,7 +678,11 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
         $state = $state === 'mark' && !empty($e['torn']) ? 'ok' : $state;            // the header says it better: its mark is a part of it
-        $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'torn' => !empty($e['torn']) && empty($e['torn']['other']) && !empty($e['head']), 'e' => $e, 'd' => $d];
+        $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys);
+        $sheet = $e === null ? [] : hippoSheetOf($e, (string) $name, $d);
+        $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
+                                'head' => empty($e['torn']) ? null : (!empty($e['torn']['other']) ? 'other' : (empty($e['head']) ? 'lost' : 'gone')), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
+                                'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'e' => $e, 'd' => $d];
     }
     return $out;
 }
@@ -706,8 +712,8 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
                     'fs' => $d['place'] === 'parity' ? '' : $fs, 'uuid' => $e['uuid'] ?? '', 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
-                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'bare' => $x['state'] === 'mark' && !$e['mark']['marks'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
-                    'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['torn'], 'table' => $shown['text'] ?? '',
+                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'part' => $x['part'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
+                    'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['head'], 'lost' => $x['state'] === 'gone' && $t === null ? ['at' => $e['gone']['at'] ?? null, 'bytes' => ($e['psize'] ?? 0) ?: null] : null, 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
                     'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? ''] + hippoSheetOf($e, (string) $name, $d)];
     }

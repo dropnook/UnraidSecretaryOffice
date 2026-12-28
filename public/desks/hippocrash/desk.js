@@ -102,7 +102,7 @@ function params(c) {
 const FAILED = ['bare', 'last', 'reserve'];
 function title(c) {
   const p = c.p || {};
-  const key = c.level === 'wait' ? 'filling' : c.sit === 'head_gone' ? 'head_gone' : c.sit === 'split' && p.stale ? 'split_old' : c.sit === 'exposed' && p.gone ? 'exposed_gone'
+  const key = c.level === 'wait' ? 'filling' : c.sit === 'split' && p.stale ? 'split_old' : c.sit === 'exposed' && p.gone ? 'exposed_gone'
     : c.sit === 'reads' && (p.start || p.before) ? (p.start ? 'reads_start' : 'reads_before') : FAILED.includes(c.sit) ? 'failed' : ['lost_place', 'unsure'].includes(c.sit) ? 'lost' : c.sit;
   return T(`case.${key}`, params(c));
 }
@@ -117,8 +117,12 @@ function reasons(c, w) {
   else if (FAILED.includes(c.sit) || ['log', 'array'].includes(c.sit)) say(p.off ? 'offline' : 'state');
   else if (['lost', 'lost_place', 'emulated', 'unsure', 'retyped', 'locked', 'gone', 'shrunk', 'idle', 'aside'].includes(c.sit)) { if (c.sit !== 'lost' || p.was) say(c.sit); }
   else if (c.sit === 'exposed' && p.gone) say('away');
-  else if (filedCase(c)) say(p.after ? `${c.sit}_after` : c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit);
-  else if (['exposed', 'parity_gone', 'away', 'table_changed', 'selftest'].includes(c.sit)) say(c.sit);
+  else if (filedCase(c)) {
+    say(c.sit.endsWith('_changed') || p.after === undefined ? (c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit) : `${c.sit}_after`);
+    if (p.at && p.bytes) out.push(T('why.partition', { at: fmt.number(p.at), bytes: fmt.number(p.bytes) }));
+    if (p.head) say(`and_head_${p.head}`);
+    if (p.shut) say('shut');
+  } else if (['exposed', 'parity_gone', 'away', 'selftest'].includes(c.sit)) say(c.sit);
   else if (c.sit === 'beside') { say('status'); say('beside'); }
   else if (['unknown', 'disabled', 'unbuilt', 'parity_off', 'overrun'].includes(c.sit)) { say(p.what || 'status'); if (p.emulated && !['overrun', 'unbuilt'].includes(c.sit)) say('computed'); if (v.with && p.what !== 'building') say('also'); }
   else if (c.sit === 'crc') say('since');
@@ -129,6 +133,7 @@ function reasons(c, w) {
     if (grew) out.push(T('why.wear', { list: grew }));
     if (Array.isArray(p.failing) && p.failing.length) out.push(T('why.failing', { names: p.failing.join(', ') }));
   }
+  if (p.cause) say(`cause_${p.cause}`);
   if (p.reason) say('reason');
   out.push(...w);
   if (c.kept) out.push(T('why.kept', { when: when(c.kept) }));
@@ -141,9 +146,10 @@ const attr = (a) => (Office.has(`${ID}.attr.${a}`) ? T(`attr.${a}`) : a);
  * A board's sentences by what they say: n — leave alone, s — a step, w — why. The agent gives each text's key with a letter a sentence
  * (agent/lib/diskstate.php DISKSTATE_PARTS); the text is taken apart before the names go in, so no name is ever cut. Sentences of one text that
  * follow each other stay together — but for a long way of steps, one a line. A text that has another number of sentences than letters is shown whole, never cut wrongly.
+ * at: a text's key → which of the steps is its first
  */
 function sentences(c) {
-  const out = { n: [], s: [], w: [] };
+  const out = { n: [], s: [], w: [], at: {} };
   const v = params(c);
   const hold = Object.fromEntries(Object.keys(v).map((k) => [k, `\u0001${k}\u0001`]));
   const fill = (s) => s.replace(/\u0001(\w+)\u0001/g, (m, k) => String(v[k]));
@@ -152,6 +158,7 @@ function sentences(c) {
     const key = x[0].startsWith('@') ? `${ID}.board.${x[0].slice(1)}` : `disk.stop.${x[0]}`;
     if (!Office.has(key)) return;
     const letters = String(x[1] || '');
+    if (letters.includes('s')) out.at[x[0]] = out.s.length;
     const text = Office.t(key, hold);
     const parts = text.replace(/([.!?])\s+/g, '$1\u0002').split('\u0002');
     if (parts.length !== letters.length) { out[letters.startsWith('n') ? 'n' : 's'].push(fill(text)); return; }
@@ -169,7 +176,8 @@ function sentences(c) {
 
 // ------------------------------------------------------------------ a case: the board
 
-const filedCase = (c) => ['table_gone', 'head_gone'].includes(c.sit);
+/** What his disk file says: a table, a file system's mark, a header */
+const filedCase = (c) => /^(?:table|mark|head)_/.test(c.sit);
 const list = (items) => { const u = el('ul', 'hc-list'); items.forEach((x) => u.appendChild(x.nodeType ? x : el('li', '', x))); return u; };
 
 /** A case in full: what is so, what to leave alone, what is at stake, the next step, the details */
@@ -184,17 +192,18 @@ function caseBox(p, c, top, flat) {
   if (c.level === 'bad') box.append(el('h4', '', T('board.stake')), stake(p, c));
   if (s.s.length) {
     const steps = list(s.s);
-    // the diagnostics come first (diskstateBoardParts()), their button right below
-    if (((c.board.parts || [])[0] || [])[0] === 'diag') {
+    // the button for the diagnostics right below the step that asks for them
+    const diag = steps.children[s.at.diag !== undefined ? s.at.diag : s.at['@diag_too']];
+    if (diag) {
       const a = el('a', 'btn small', T('board.diag'));
       a.href = '/Tools/Diagnostics';
       const act = el('div', 'hc-act');
       act.appendChild(a);
-      steps.firstChild.appendChild(act);
+      diag.appendChild(act);
     }
     box.append(el('h4', '', T('board.step')), steps);
   }
-  if (c.sit === 'table_changed') box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name })));
+  if (/_changed$/.test(c.sit)) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: (c.p || {}).name })));
   const d = caseDetails(p, c, flat);
   if (d) box.appendChild(d);
   return box;
@@ -915,11 +924,13 @@ const placeName = (d) => `${mainName(d.name)} (${d.name})`;
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
 const ODD = ['gone', 'changed', 'mark'];
+/** What is wrong with a header: the good one is kept, or isn't, or a whole one of another disk stands there */
+const TORN = { gone: 'heads.torn_text', lost: 'heads.lost_text', other: 'heads.other_text' };
 const stands = (d) => (!d.at ? 'none' : ODD.includes(d.state) ? d.state : d.state === 'none' ? 'bare' : 'ok');
 function fileChip(d) {
   const key = stands(d);
   const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', mark: 'warn', ok: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
-  c.title = T(`file.state_text.${key}`);
+  c.title = T(`file.state_text.${key === 'gone' && d.lost ? 'lost' : key}`);
   return c;
 }
 
@@ -943,20 +954,22 @@ function fileRow(d) {
 function fileBody(d) {
   const box = el('div', 'hc-smart');
   if (!d.at) { box.appendChild(el('p', '', T('file.none_text'))); return box; }
-  if (d.torn) box.appendChild(el('p', 'hc-warnline', T('heads.torn_text')));
-  if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', T('file.gone_text', { when: when(d.since || d.at) })));
+  if (d.torn) box.appendChild(el('p', 'hc-warnline', T(TORN[d.torn] || TORN.gone)));
+  const way = (what) => (d.place === 'parity' ? T('sheet.no_parity', { names: placeName(d) }) : T(d.way && d.way[what] ? 'file.way' : 'file.no_way'));
+  if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', `${T(d.lost ? 'file.lost_text' : 'file.gone_text', { when: when(d.since || d.at) })} ${way('table')}`));
   if (d.state === 'changed') {
     box.appendChild(el('p', 'hc-warnline', T('file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
   }
   if (d.state === 'mark') {
-    box.appendChild(el('p', 'hc-warnline', T(d.bare ? 'file.mark_gone' : 'file.mark_text', { when: when(d.since || d.at) })));
-    if (!d.bare) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
+    box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : T('file.mark_text', { when: when(d.since || d.at) })));
+    if (!d.part) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => send('mine', { disk: d.name })));
   }
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
   if (d.uuid) rows.push(['UUID', d.uuid]);
   if (d.luks) rows.push([T('heads.title'), d.head ? T('heads.row_kept', { when: when(d.head) }) : T('heads.row_none')]);
+  if (d.lost && d.lost.at && d.lost.bytes) rows.push([T('file.partition'), T('file.partition_at', { at: fmt.number(d.lost.at), bytes: fmt.number(d.lost.bytes) })]);
   if (d.before) rows.push([T('heads.before'), T('heads.row_before', { when: when(d.before) })]);
   box.appendChild(facts(rows));
   if (d.head || d.before) {
@@ -1002,8 +1015,8 @@ function fileUse() {
     b.append(el('h4', '', title), u);
     return b;
   };
-  const marks = filed().some((d) => d.sheet && Array.isArray(d.sheet.marks) && d.sheet.marks.length);          // only what stands on the sheet
-  two.append(part(T('file.helps'), ['file.helps_table', ...(marks ? ['file.helps_mark'] : []), 'file.helps_place'], 'hc-helps', '✓'), part(T('file.not'), ['file.not_format', 'file.not_dead'], 'hc-nots', '✕'));
+  const has = (what) => !held().length || filed().some((d) => d.way && d.way[what]);          // only what stands on the sheet
+  two.append(part(T('file.helps'), [...(has('table') ? ['file.helps_table'] : []), ...(has('marks') ? ['file.helps_mark'] : []), 'file.helps_place'], 'hc-helps', '✓'), part(T('file.not'), ['file.not_format', 'file.not_dead'], 'hc-nots', '✕'));
   return two;
 }
 
@@ -1011,7 +1024,7 @@ function fileUse() {
 function headsBox() {
   const h = file().heads || {};
   const n = Number(h.n) || 0;
-  const torn = filed().some((d) => d.torn);
+  const torn = Object.keys(TORN).filter((k) => filed().some((d) => d.torn === k));
   const box = el('div', 'hc-part-box');
   box.appendChild(el('h4', '', T('heads.title')));
   if (!n && !h.on) { box.appendChild(el('p', '', T('heads.none'))); return box; }
@@ -1024,8 +1037,8 @@ function headsBox() {
   const words = el('span', '', T('heads.switch'));
   words.appendChild(el('small', '', !h.on ? T('heads.off') : h.at ? T('heads.on', { when: when(h.at) }) : T('heads.on_none')));
   label.append(cb, words);
-  box.append(label, el('p', '', T('heads.why')), el('p', '', T('heads.risk')));
-  if (torn) box.appendChild(el('p', 'hc-warnline', T('heads.torn_text')));
+  box.append(label, el('p', '', T('heads.why')), el('p', '', T('heads.risk')), ...(h.on ? [el('p', '', T('heads.again'))] : []));
+  torn.forEach((k) => box.appendChild(el('p', 'hc-warnline', T(TORN[k]))));
   return box;
 }
 function headsAsk(on) {
@@ -1033,7 +1046,7 @@ function headsAsk(on) {
     buttons: [{ text: Office.t('common.cancel') }, { text: T(on ? 'heads.do_on' : 'heads.do_off'), kind: on ? '' : 'danger', act: () => send('heads', { on }) }] });
 }
 
-/** Where the file itself lies, and which of its places dies with what: only what is so on this server, four sentences at most (the rest: help.home) */
+/** Where the file itself lies, and which of its places dies with what: only what is so on this server (the rest: help.home). A header on the very disk it opens is locked in with it */
 function homeBox() {
   const box = el('div', 'hc-part-box');
   const h = file().home || {};
@@ -1044,7 +1057,10 @@ function homeBox() {
   if (h.flash && h.same) p('same', { name: h.on });
   else p(`${h.flash ? 'twice' : 'once'}.${boot}`, { folder });
   p(h.flash && h.saved ? `saved.${boot}` : 'unsaved');
+  p('print');
   if ((file().heads || {}).on) p(`heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : 'here'}`);
+  const inside = filed().filter((d) => d.head && d.pool && d.pool === h.on);
+  if (inside.length) p('heads_inside', { names: inside.map((d) => d.name).join(', '), n: inside.length }).className = 'hc-warnline';
   return box;
 }
 

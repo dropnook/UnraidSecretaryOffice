@@ -1190,61 +1190,171 @@ function testHippoSheet(): void
     }
 }
 
-/** What stands in the file: his judgement, its boards, and the page's words for it */
+/** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */
 function testHippoFileCases(): void
 {
     $b = new HippoBench(hardeningTmp('hippo-filecases'));
+    $zpool = watchDisksPool('ok');
+    $now = time();
+    $all = fn (HippoBench $b, array $ini, int $t): array => array_column($b->lab->look($ini, $t, $zpool), 'cases', 'name');
+    $keys = fn (array $c): string => str_replace('@', '', implode(' ', array_column($c['board']['parts'] ?? [], 0)));
+    $see = fn (HippoBench $b, array $ini): array => array_map(fn (array $cases): array => array_map(fn (array $c): array => [$c['sit'], $c['level'], !empty($c['p']['after']), $keys($c)],
+        array_values(array_filter($cases, fn ($c) => in_array($c['sit'], [...HIPPO_FILE_CASES, 'selftest'], true)))), $all($b, $ini, $now));
     try {
         $ini = hippoBenchServer($b);
         $b->ini($ini);
         $b->exam();
-        $now = time();
-        $zpool = watchDisksPool('ok');
-        $see = function (array $over = []) use ($b, $ini, $now, $zpool): array {
-            $x = $b->lab->look(array_replace_recursive($ini, $over), $now, $zpool);
-            return array_map(fn (array $p): array => array_map(fn (array $c): array => [$c['sit'], $c['level'], !empty($c['p']['after']), array_column($c['board']['parts'], 0)[1] ?? null], array_values(array_filter($p['cases'], fn ($c) => in_array($c['sit'], [...HIPPO_FILE_CASES, 'selftest'], true)))), $x);
-        };
-        same('hippo file cases: examined, all well: nothing', [[], [], []], [$see()['parity'], $see()['disk1'], $see()['tank']]);
+        $x = $see($b, $ini);
+        same('hippo file cases: examined, all well: nothing', [[], [], []], [$x['parity'], $x['disk1'], $x['tank']]);
         // wiped while the server runs: the pool's disk goes on from the kernel's memory
         $b->write('sdh', 0, str_repeat("\0", HIPPO_MIB));
-        same('hippo file cases: a table is gone, nobody examined it yet: he can\'t know, and says nothing', [], $see()['tank']);
+        same('hippo file cases: a table is gone, nobody examined it yet: he can\'t know, and says nothing', [], $see($b, $ini)['tank']);
         $b->exam();
-        same('hippo file cases: … examined: red, the server still runs', [['table_gone', 'bad', false, '@table_gone']], $see()['tank']);
+        same('hippo file cases: … examined: red, the server still runs; a pool of two has no way back on the sheet: copy, and ask', [['table_gone', 'bad', false, 'stay format diag_too copy ask']], $see($b, $ini)['tank']);
         $b->kernel('sdh', []);
         $GLOBALS['hippoBoot'] = 'boot-2';
-        same('hippo file cases: … restarted, no partition found: red, and what to do now', [['table_gone', 'bad', true, '@table_after']], $see()['tank']);
+        same('hippo file cases: … restarted, no partition found: red, and what to do now', [['table_gone', 'bad', true, 'format diag_too ask']], $see($b, $ini)['tank']);
         // an array disk: the kernel's partition goes with the table, the disk goes on through md
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo file cases: an array disk without its table that still runs: red, «do not restart» — examined or not', [['table_gone', 'bad', false, '@table_gone']], $see()['disk1']);
-        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, '@table_after']], $see(['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']])['disk1']);
-        $x = $b->lab->look(array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]), $now + 60, $zpool);
-        same('hippo file cases: … its board first, the one that only says «can\'t be mounted» after it', ['table_gone', 'lost'], array_slice(array_column(array_column($x, 'cases', 'name')['disk1'], 'sit'), 0, 2));
-        same('hippo file cases: … asleep: said all the same', 'table_gone', $see(['disk1' => ['spundown' => '1']])['disk1'][0][0] ?? null);
+        same('hippo file cases: an array disk without its table that still runs, examined or not: the sheet at once, then copy, only then write back', [['table_gone', 'bad', false, 'stay format sheet diag_too copy back always']], $see($b, $ini)['disk1']);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
+        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format sheet diag_too always']], $see($b, $shut)['disk1']);
+        $x = $all($b, $shut, $now + 60)['disk1'];
+        same('hippo file cases: … one advice: that it can\'t be mounted is a sentence there, no board of its own', [[], true], [array_values(array_intersect(array_column($x, 'sit'), HIPPO_SHUT)), $x[0]['p']['shut'] ?? null]);
+        same('hippo file cases: … asleep: said all the same', 'table_gone', $see($b, array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]))['disk1'][0][0] ?? null);
         // another one
         $ends = hippoMakeMbr(64, 100000, 'oth3');
         $b->write('sdb', 0, substr($ends[0], 0, 512));
         $b->exam();
-        same('hippo file cases: another table: a suspicion, not an alarm', [['table_changed', 'look', false, '@table_changed']], $see()['parity']);
+        same('hippo file cases: another table on a parity disk: a suspicion, not an alarm; there are no files to save', [['table_changed', 'look', false, 'table_parity']], $see($b, $ini)['parity']);
         $page = hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, $now, "{$b->tmp}/lab/block"), [], []);
         same('hippo file cases: … the second disk of a pool with the pool\'s file system, as Unraid names it at the first', ['zfs', 'zfs'], array_column(array_slice($page['disks'], 2), 'fs'));
         same('hippo file cases: … the page shows both', [['parity', 'changed', 1], ['disk1', 'gone', 0], ['tank', 'gone', 0], ['tank2', 'ok', 0]], array_map(fn (array $d): array => [$d['name'], $d['state'], count($d['was'])], $page['disks']));
+        same('hippo file cases: … and which of them has a way back on the sheet', [false, true, false, false], array_column(array_column($page['disks'], 'way'), 'table'));
         hippoMine('parity');
-        same('hippo file cases: … «That was me»: over', [], $see()['parity']);
+        same('hippo file cases: … «That was me»: over', [], $see($b, $ini)['parity']);
         // a self-test that failed
         file_put_contents("{$b->tmp}/tests.json", jsonEncode(['v' => 1, 'disks' => ['MODEL_SERIAL-tank2' => ['asked' => $now, 'last' => ['kind' => 'long', 'how' => 'failed', 'at' => $now]], 'MODEL_SERIAL-parity' => ['asked' => $now, 'last' => ['kind' => 'short', 'how' => 'failed', 'at' => $now]]]]));
-        $x = $see();
-        same('hippo file cases: a self-test found errors: a suspicion; a parity disk\'s board has no files to save', ['@selftest', '@selftest_parity'], [end($x['tank'])[3] ?? null, end($x['parity'])[3] ?? null]);
-        foreach (['en', 'de', 'it', 'fr', 'es'] as $c) {
-            $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
-            $miss = array_values(array_filter(['why.table_gone', 'why.table_gone_after', 'why.table_gone_array', 'why.table_changed', 'why.head_gone', 'why.head_gone_after', 'why.selftest', 'case.table_gone', 'case.table_changed', 'case.head_gone', 'case.selftest'], fn ($k) => !isset($l[$k])));
-            same("hippo file cases: every one has its title and its reason ($c)", [], $miss);
-            // what is only known of one version is said with it, and never as a promise in front of the advice
-            check("hippo file cases: an array disk's reason begins with the advice, names the version it was tried on, and says that it doesn't know the others ($c)",
-                preg_match('/^[^.]*(?:restart|neu starten|riavviare|redémarre|reinicies)[^.]*\./u', $l['why.table_gone_array']) === 1 && str_contains($l['why.table_gone_array'], '7.4.1') && preg_match('/not know|weiss ich|non lo so|ne sais pas|no lo sé/u', $l['why.table_gone_array']) === 1);
-        }
+        $x = $see($b, $ini);
+        same('hippo file cases: a self-test found errors: a suspicion; a parity disk\'s board has no files to save', ['selftest', 'selftest_parity'], [end($x['tank'])[3] ?? null, end($x['parity'])[3] ?? null]);
     } finally {
         $b->close();
+    }
+
+    // a data disk whose table changed, and its mark
+    $b = new HippoBench(hardeningTmp('hippo-filecases2'));
+    try {
+        $ini = hippoBenchServer($b);
+        $b->ini($ini);
+        $b->exam();
+        $b->marks['md1p1'] = [];
+        $b->write('md1p1', 0, "\0\0\0\0");
+        $b->exam();
+        same('hippo file cases: the file system\'s mark is missing, the disk still mounted: the sheet has the way back', [['mark_gone', 'bad', false, 'stay format sheet diag_too copy back always']], $see($b, $ini)['disk1']);
+        $b->write('md1p1', 0, 'LUKS');
+        $b->marks['md1p1'] = [[0, 4, '99999999-2222-3333-4444-555555555555']];
+        $b->exam();
+        same('hippo file cases: … another file system\'s stands there: a suspicion, and no way back: it would write over the new one', [['mark_changed', 'look', false, 'mark_changed']], $see($b, $ini)['disk1']);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
+        same('hippo file cases: … and it can\'t be mounted: red, ask', [['mark_changed', 'bad', true, 'format diag_too ask']], $see($b, $shut)['disk1']);
+        $b->write('md1p1', 0, 'XFSB');
+        $b->marks['md1p1'] = [[0, 4, '11111111-2222-3333-4444-555555555555']];
+        $b->write('sdc', 0, substr(hippoMakeMbr(64, 100000, 'oth3')[0], 0, 512));
+        $b->exam();
+        same('hippo file cases: another table on a data disk that runs: a suspicion', [['table_changed', 'look', false, 'table_changed']], $see($b, $ini)['disk1']);
+        same('hippo file cases: … not mounted with it: red, and how the earlier one comes back', [['table_changed', 'bad', true, 'format changed_back diag_too always']], $see($b, $shut)['disk1']);
+    } finally {
+        $b->close();
+    }
+
+    // the table was gone before he ever saw the disk
+    $b = new HippoBench(hardeningTmp('hippo-filecases3'));
+    try {
+        $ini = hippoBenchServer($b);
+        $b->ini($ini);
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        $b->exam();
+        $c = array_values(array_filter($all($b, $ini, $now)['disk1'], fn (array $c): bool => $c['sit'] === 'table_lost'))[0] ?? [];
+        same('hippo file cases: gone before he ever saw it: he has no copy, and says so — red, where the partition began and how long it was', ['bad', false, 'stay format diag_too copy ask', 64 * 512, HIPPO_T_SIZE - 64 * 512],
+            [$c['level'] ?? null, !empty($c['p']['after']), $keys($c), $c['p']['at'] ?? null, $c['p']['bytes'] ?? null]);
+        $page = array_column(hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, $now, "{$b->tmp}/lab/block"), [], [])['disks'], null, 'name')['disk1'];
+        same('hippo file cases: … the page too, and it promises no way back', [['at' => 64 * 512, 'bytes' => HIPPO_T_SIZE - 64 * 512], false], [$page['lost'], $page['way']['table']]);
+    } finally {
+        $b->close();
+    }
+
+    // an encrypted disk's header
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $b = new HippoBench(hardeningTmp('hippo-filecases4'));
+    try {
+        $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]);
+        $b->ini($ini);
+        $dm = "{$b->tmp}/lab/block/md1p1/holders/dm-0/dm";
+        @mkdir($dm, 0700, true);
+        file_put_contents("$dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $u) . "-md1p1\n");
+        $zero = str_repeat("\0", 40960);
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->exam();
+        same('hippo file cases: an encrypted disk, all well', [], $see($b, $ini)['disk1']);
+        $b->write('md1p1', 0, $zero);
+        $b->exam();
+        same('hippo file cases: its header is broken and none is kept: red all the same, and no way back', [['head_lost', 'bad', false, 'stay format diag_too copy ask']], $see($b, $ini)['disk1']);
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        hippoSetHeads(true);
+        $b->exam();
+        $b->write('md1p1', 0, $zero);
+        $b->exam();
+        same('hippo file cases: … a good one is kept: header and sheet at once, then copy, only then write back', [['head_gone', 'bad', false, 'stay format head diag_too copy back always']], $see($b, $ini)['disk1']);
+        $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: Wrong encryption key']]);
+        rename("$dm/uuid", "{$b->tmp}/open");
+        same('hippo file cases: … closed: it says so once, whatever Unraid calls it', [['head_gone', 'bad', true, 'format head diag_too always']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … no second board that calls the key wrong', [], array_values(array_intersect(array_column($all($b, $shut, $now + 60)['disk1'], 'sit'), HIPPO_SHUT)));
+        // the table too: one board, the header a sentence in it
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        $b->kernel('sdc', []);
+        $x = $all($b, $shut, $now)['disk1'];
+        same('hippo file cases: … the table is gone as well: one board, the header a sentence there', [['table_gone'], 'gone'], [array_values(array_intersect(array_column($x, 'sit'), HIPPO_FILE_CASES)), $x[0]['p']['head'] ?? null]);
+    } finally {
+        $b->close();
+    }
+    $b = new HippoBench(hardeningTmp('hippo-filecases5'));
+    try {
+        $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]);
+        $b->ini($ini);
+        $dm = "{$b->tmp}/lab/block/md1p1/holders/dm-0/dm";
+        @mkdir($dm, 0700, true);
+        file_put_contents("$dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $u) . "-md1p1\n");
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        hippoSetHeads(true);
+        $b->exam();
+        $b->write('md1p1', 0, hippoMakeLuks2('ffffffff-1234-1234-1234-123456789abc'));
+        $b->exam();
+        same('hippo file cases: a whole header, but another one, while the disk is open with the old: red, and never written over', [['head_other', 'bad', false, 'stay format head_only diag_too copy ask']], $see($b, $ini)['disk1']);
+        @unlink("$dm/uuid");
+        same('hippo file cases: … closed: perhaps the user\'s own doing: a suspicion', [['head_other', 'look', true, 'format head_only diag_too ask']], $see($b, $ini)['disk1']);
+    } finally {
+        $b->close();
+    }
+
+    // one advice a disk
+    $case = fn (string $sit, string $name, string $pool, string $level = 'bad'): array => ['sit' => $sit, 'level' => $level, 'p' => ['name' => $name, 'pool' => $pool], 'board' => ['calm' => $level !== 'bad', 'parts' => []]];
+    $one = fn (array ...$c): array => array_map(fn (array $c): array => [$c['sit'], $c['level'], $c['p']['cause'] ?? null, $c['p']['shut'] ?? null], hippoOneAdvice($c));
+    same('hippo file cases: a pool goes on without this one: its own board says what to do, the cause is a sentence there', [['last', 'bad', 'table', null]], $one($case('table_gone', 'tank2', 'tank'), $case('last', 'tank2', 'tank')));
+    same('hippo file cases: … another disk of it is missing: both stand', [['table_gone', 'bad', null, null], ['last', 'bad', null, null]], $one($case('table_gone', 'tank2', 'tank'), $case('last', 'tank', 'tank')));
+    same('hippo file cases: … the whole pool is away because of it: a sentence with the cause, as red as it was', [['table_changed', 'bad', null, true]], $one($case('table_changed', 'tank', 'tank', 'look'), $case('gone', 'tank', 'tank')));
+    same('hippo file cases: … what has nothing to do with it stays', [['table_gone', 'bad', null, null], ['crc', 'look', null, null]], $one($case('table_gone', 'disk1', 'disk1'), $case('crc', 'disk1', 'disk1', 'look')));
+
+    foreach (['en', 'de', 'it', 'fr', 'es'] as $c) {
+        $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
+        $want = ['why.table_gone_array', 'why.selftest', 'why.shut', 'why.partition', ...array_map(fn ($k) => "why.and_head_$k", ['gone', 'lost', 'other']), ...array_map(fn ($k) => "why.cause_$k", ['table', 'mark', 'head'])];
+        foreach (HIPPO_FILE_CASES as $sit) {
+            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') ? [] : ["why.{$sit}_after"])];
+        }
+        same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
+        // what is only known of one version is said with it, and never as a promise in front of the advice
+        check("hippo file cases: an array disk's reason begins with the advice, names the version it was tried on, and says that it doesn't know the others ($c)",
+            preg_match('/^[^.]*(?:restart|neu starten|riavviare|redémarre|reinicies)[^.]*\./u', $l['why.table_gone_array']) === 1 && str_contains($l['why.table_gone_array'], '7.4.1') && preg_match('/not know|weiss ich|non lo so|ne sais pas|no lo sé/u', $l['why.table_gone_array']) === 1);
     }
 }
 

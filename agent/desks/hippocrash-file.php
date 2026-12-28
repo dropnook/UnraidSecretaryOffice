@@ -209,7 +209,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
 
 /**
  * The file system's mark on a disk whose table is the good one, and what of it is taken over: [what belongs to the table, `mark`]. The mark read now replaces the one in the file when it is the same
- * file system's with none of its places missing, or another one's the server works with; else the good one stays and the other is kept beside it. Not answered: nothing is said about it
+ * file system's with as many places as before (ZFS moves them as it writes), or another one's the server works with; else the good one stays and the other is kept beside it. Not answered: nothing is said about it
  */
 function hippoMarkTake(array $e, array $r, int $now): array
 {
@@ -222,7 +222,7 @@ function hippoMarkTake(array $e, array $r, int $now): array
     if (($r['marks'] ?? null) === null) {
         return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + $read, $e['mark'] ?? null];
     }
-    if ($mine['uuid'] === $read['uuid'] && !array_diff($places($mine['marks']), $places($read['marks']))) {
+    if ($mine['uuid'] === $read['uuid'] && count($read['marks']) >= count($mine['marks'])) {
         return [$read, null];
     }
     $seen = $e['mark'] ?? null;
