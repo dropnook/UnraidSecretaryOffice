@@ -205,6 +205,14 @@ final class HippoBench
         file_put_contents("{$this->tmp}/lab/var.ini", implode('', array_map(fn ($k, $v) => "$k=\"$v\"\n", array_keys($var), $var)));
     }
 
+    /** What wipefs finds on a device: a LUKS header by its own uuid, and nothing else then; else the marks set for it, where there is more than zeros */
+    private function found(string $dev, callable $read): array
+    {
+        $luks = array_filter([0 => "LUKS\xba\xbe", 16384 => "SKUL\xba\xbe"], fn (string $magic, int $at): bool => $read($at, 6)[1] === $magic, ARRAY_FILTER_USE_BOTH);
+        return $luks ? array_map(fn (int $at): array => [$at, 6, rtrim($read($at + 168, 40)[1], "\0")], array_keys($luks))
+            : array_values(array_filter($this->marks[$dev] ?? [], fn (array $m): bool => trim($read($m[0], $m[1])[1], "\0") !== ''));
+    }
+
     public function ask(string $what, string $dev, array $with, array $words): array
     {
         $this->asked[] = "$what $dev";
@@ -218,7 +226,7 @@ final class HippoBench
             'start' => $read(0, (int) ($with['n'] ?? 1) * HIPPO_MIB),
             'spot'  => $read((int) $with['at'], (int) $with['n']),
             'table' => [0, "label: made up\ndevice: /dev/$dev\n"],
-            'marks' => [0, (string) json_encode(['signatures' => array_map(fn (array $m): array => ['offset' => sprintf('0x%x', $m[0]), 'length' => (string) $m[1], 'type' => 'x', 'uuid' => $m[2]], $this->marks[$dev] ?? [])])],
+            'marks' => [0, (string) json_encode(['signatures' => array_map(fn (array $m): array => ['offset' => sprintf('0x%x', $m[0]), 'length' => (string) $m[1], 'type' => 'x', 'uuid' => $m[2]], $this->found($dev, $read))])],
             default => [0, ''],
         };
     }
@@ -522,6 +530,7 @@ function testHippoReview210(): void
     }, $luks);
     $lab(function (HippoBench $b): void {
         $b->marks['sdh1'] = array_map(fn (int $at): array => [$at, 8, '77'], [126976, 389120, 500000, 600000]);
+        array_map(fn (array $m) => $b->write('sdh1', $m[0], "\x0c\xb1\xba\0\0\0\0\0"), $b->marks['sdh1']);
         $b->exam();
         $b->marks['sdh1'] = array_slice($b->marks['sdh1'], 2);
         $b->exam();
@@ -733,6 +742,45 @@ function testHippoHeads(): void
         same('hippo heads: … nor one put aside', [], glob("{$b->tmp}/heads/*") ?: []);
     } finally {
         $b->close();
+    }
+
+    // encrypted once; today another table with XFS in it that Unraid never mounted (it still takes it for encrypted), nobody said a word for a month, and then the mark of that one goes too: the blocks
+    // would find nothing there, and the old header would go over the new file system
+    foreach (['nobody said a word for a month' => false, '«That was me»' => true] as $how => $said) {
+        $b = new HippoBench(hardeningTmp('hippo-heads-over'));
+        try {
+            [$id, $new] = ['MODEL_SERIAL-tank', 'aaaaaaaa-0001-4000-8000-000000000001'];
+            $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'luks:xfs', 'uuid' => '']]);
+            unset($ini['tank2']);
+            $b->ini($ini);
+            $b->write('sdh1', 0, hippoMakeLuks2($u));
+            hippoSetHeads(true);
+            $b->exam();
+            $sheet = fn (): array => array_map(fn ($x): bool => (bool) $x, array_diff_key(hippoSheetOf($b->entry($id), 'tank', hippoFileDisks($ini)['tank']), ['no' => 1]));
+            same("hippo heads: $how: encrypted: all three ways back", ['table' => true, 'marks' => true, 'head' => true], $sheet());
+            $b->disk('sdh', hippoMakeGpt([[8192, 129023]], id: 'new'), [[1, 8192 * 512, 120832 * 512]], "ata-$id");
+            $b->write('sdh1', 0, 'XFSB');
+            $b->marks['sdh1'] = [[0, 4, $new]];
+            $ini['tank']['fsStatus'] = 'Unmountable: wrong or no file system';
+            $b->ini($ini);
+            $b->exam();
+            same("hippo heads: $how: another table, another file system: no way back for any of it", ['table' => false, 'marks' => false, 'head' => false], $sheet());
+            hippoFileChange(function (array $f) use ($id, $said): array {
+                $said ? $f['disks'][$id] = hippoFileMine($f['disks'][$id]) : $f['disks'][$id]['new']['t'] -= 31 * 86400;
+                return $f;
+            });
+            $said && same("hippo heads: $how: at once no block for the old header, before anybody examines", false, $sheet()['head']);
+            $b->exam();
+            same("hippo heads: $how: the new one holds, the old header is put aside, nothing is «broken»", [$new, null, null, true, false],
+                [$b->entry($id)['uuid'], $b->entry($id)['head'], $b->entry($id)['torn'], is_file(hippoHeadFile($id, true)), is_file(hippoHeadFile($id))]);
+            $b->write('sdh1', 0, "\0\0\0\0");
+            $b->marks['sdh1'] = [];
+            $b->exam();
+            same("hippo heads: $how: … its mark gone: the way back for that, none for the old header", ['table' => true, 'marks' => true, 'head' => false], $sheet());
+            same("hippo heads: $how: … whatever file it lies in", [], hippoSheetHead(['head' => ['uuid' => $u]] + $b->entry($id)));
+        } finally {
+            $b->close();
+        }
     }
 }
 
@@ -1041,7 +1089,6 @@ function testHippoSheet(): void
         $u = '12345678-1234-1234-1234-123456789abc';
         $b->ini(hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]));
         $b->write('md1p1', 0, hippoMakeLuks2($u));
-        $b->marks['md1p1'] = [[0, 6, $u]];
         hippoSetHeads(true);
         $b->exam();
         $sheets = [];
@@ -1482,6 +1529,13 @@ function testHippoSheetKnown(): void
         same('hippo known: … this many of each', [30, 110], [count($way), count($wrong)]);
         same('hippo known: … without the question an old btrfs mark would go into a new XFS: its place is zeros there', true, $harm['btrfs, then xfs']);
 
+        // what another system left at the disk's end, long before: no reason to stop — the same thing at its beginning is one
+        [$tail, $bytes] = $made('zfs', false, $size - 262144);              // the last of a whole disk's four labels
+        $whole = $put($disk, $size, [...$mine, [$tail, $bytes]]);
+        exec(escapeshellarg((string) bin('blkid')) . ' -p -s UUID -o value -O 0 -S ' . $size . ' ' . escapeshellarg($disk) . ' 2>/dev/null', $sees);
+        $put($disk, $size, [...$mine, [$tail, $bytes], [0, str_repeat("\0", 32768)]]);
+        same('hippo known: a rest of an old ZFS at the disk\'s end, the table wiped: blkid sees it, the block goes on, and the rest stays as it was', [[hippoMade('zfs')[4]], 'OK OK', true], [$sees, $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
+
         // a partition the record knows besides (a pool beside what the server starts from) has a uuid of its own: no reason to stop. At its own place only
         foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
             @unlink($f);
@@ -1528,6 +1582,7 @@ function testHippoSheetKnown(): void
         $ini['tank']['deviceSb'] = 'sdh1';
         $b->ini($ini);
         $b->marks = ['sdh1' => [[0, 4, 'cccccccc-0001-4000-8000-000000000001']]];
+        $b->write('sdh1', 0, 'XFSB');
         $b->exam();
         same('hippo known: … another table with something of its own in it: none', ['changed', null, $none, 'other'], $says($now()));
         $b->marks = [];
@@ -1579,6 +1634,7 @@ function testHippoHeadBlock(): void
             return $luks("luksFormat --type $type" . ($type === 'luks2' ? ' --luks2-metadata-size 16k --luks2-keyslots-size 1024k' : '') . ($uuid === null ? '' : " --uuid $uuid")) ? (string) file_get_contents($img, false, null, 0, 4 * HIPPO_MIB) : '';
         };
         hippoSetHeads(true);
+        file_put_contents("{$b->tmp}/flash/file.json", '{}');
         $psize = 80 * HIPPO_MIB;                        // blkid looks for ZFS from 64 MiB on
         $b->md(1, 'sdc', 64 * 512, $psize);
         foreach (['luks2', 'luks1'] as $type) {
@@ -1587,6 +1643,8 @@ function testHippoHeadBlock(): void
             $pass = $luks('luksAddKey --new-keyfile ' . escapeshellarg("{$b->tmp}/key-two")) ? (string) file_get_contents($img) : '';
             $uuid = (string) (hippoHead($good)['uuid'] ?? '');
             hippoHeadDrop('MODEL_SERIAL-disk1');
+            array_map('unlink', ["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"]);          // a disk never seen before: what one of the two lost would come back from the other
+            hippoSetHeads(true);
             $b->write('md1p1', 0, $good);
             $b->exam();
             $e = $b->entry('MODEL_SERIAL-disk1');

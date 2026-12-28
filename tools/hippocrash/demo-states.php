@@ -155,7 +155,6 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
         }
         if (in_array($n, $o['luks'] ?? [], true)) {
             $b->write($part, 0, hippoMakeLuks2($uuid($d['id'])));
-            $b->marks[$part] = [[0, 6, $uuid($d['id'])], [16384, 6, $uuid($d['id'])]];          // as wipefs names them
         } elseif (($d['fsType'] ?? '') === 'xfs') {
             $b->write($part, 0, 'XFSB');
             $b->marks[$part] = [[0, 4, $uuid($d['id'])]];

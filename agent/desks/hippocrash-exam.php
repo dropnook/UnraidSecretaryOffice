@@ -446,7 +446,8 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys) : null;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
         $e = hippoFileTake(is_array($f['disks'][$id] ?? null) ? $f['disks'][$id] : null, $r, time());
-        $e = $head === null ? hippoHeadOver($e, $r, time()) : (hippoThere($e, $r['used']) ? hippoHeadTake($e, $head, time(), $f['heads']) : $e);
+        $e = hippoHeadOver($e, $r, time(), $head['head']['uuid'] ?? $head['half']['uuid'] ?? null);
+        $e = $head !== null && hippoThere($e, $r['used']) ? hippoHeadTake($e, $head, time(), $f['heads']) : $e;
         if (is_array($e['before'] ?? null) && $e['before']['t'] <= time() - HIPPO_SPLIT * 86400) {
             hippoHeadDrop($id, true);
             $e['before'] = null;
@@ -533,13 +534,15 @@ function hippoHeadTake(array $e, array $read, int $now, bool $keep): array
 }
 
 /**
- * The entry of a disk that isn't encrypted any more: Unraid has a file system mounted on it that needs no key, and its mark is not the header's. Nothing is broken then, and the old header must not
- * go back onto it: it is put aside. In doubt the entry as it was
+ * The entry of a disk that isn't encrypted any more: Unraid has a file system mounted on it that needs no key, and its mark is not the header's. Or the record itself goes by another uuid by now (a
+ * new table nobody objected to for HIPPO_SPLIT days, «That was me»), whatever Unraid's setting says — and the header on the disk ($read: its uuid) isn't the kept one. Nothing is broken then, and the
+ * old header must not go back onto it: it is put aside. In doubt the entry as it was
  */
-function hippoHeadOver(array $e, array $r, int $now): array
+function hippoHeadOver(array $e, array $r, int $now, ?string $read = null): array
 {
     $uuid = $e['head']['uuid'] ?? null;
-    if (empty($r['mounted']) || !empty($r['luks']) || $r['place'] === 'parity' || ($r['uuid'] ?? '') === '' || $r['uuid'] === $uuid || $uuid === null && empty($e['torn']) && empty($e['whole'])) {
+    $past = $uuid !== null && $read !== $uuid && !in_array($e['uuid'] ?? '', ['', $uuid], true);
+    if (!$past && (empty($r['mounted']) || !empty($r['luks']) || $r['place'] === 'parity' || ($r['uuid'] ?? '') === '' || $r['uuid'] === $uuid || $uuid === null && empty($e['torn']) && empty($e['whole']))) {
         return $e;
     }
     if ($uuid !== null) {

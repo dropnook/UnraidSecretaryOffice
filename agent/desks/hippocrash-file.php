@@ -609,14 +609,15 @@ function hippoSheet(array $e): array
     $there = $each(fn (string $k): string => "[ -s \$GOOD-$k ]");
     $at = isset($ends['end']) ? ['AT=$(( $SIZE - $(stat -c %s $GOOD-end) ))'] : [];
     $end = fn (string $line): array => $at ? [$line] : [];
-    // the disk as a whole, the place its own partition had, and every partition of today's table — but those the record has at that very place stay as they are
+    // the disk itself (its first half: what an old RAID or ZFS left at its end is no reason to stop), the place its own partition had, and every partition of today's table — but those the record has
+    // at that very place stay as they are
     $own = (int) ($e['part'] ?? 1);
     [$mine, $rest] = [[], []];
     foreach ($t['parts'] as [$n, $from, $len]) {
         $place = intdiv($from, $sector) . ':' . intdiv($len, $sector);
         $n === $own ? $mine[] = $place : $rest[] = $place;
     }
-    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  for P in " . implode(' ', ['0:$(( SIZE / S ))', ...$mine]) . " \$(sfdisk -d \$DISK 2>/dev/null |\n"
+    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  for P in " . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(sfdisk -d \$DISK 2>/dev/null |\n"
            . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
     return [
@@ -683,7 +684,7 @@ function hippoSheetHead(array $e): array
 {
     $part = hippoSheetPart($e);
     $h = $e['head'] ?? null;
-    if ($part === null || !is_array($h) || !hippoUuid((string) ($h['uuid'] ?? '')) || !empty($e['torn']['other'])) {
+    if ($part === null || !is_array($h) || !hippoUuid((string) ($h['uuid'] ?? '')) || !empty($e['torn']['other']) || !in_array($e['uuid'] ?? '', ['', $h['uuid']], true)) {
         return [];
     }
     $base = hippoSheetName($e);
