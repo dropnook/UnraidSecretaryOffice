@@ -1020,18 +1020,18 @@ function headsAsk(on) {
     buttons: [{ text: Office.t('common.cancel') }, { text: T(on ? 'heads.do_on' : 'heads.do_off'), kind: on ? '' : 'danger', act: () => send('heads', { on }) }] });
 }
 
-/** Where the file itself lies, and which of its places dies with what: only what is so on this server, four short paragraphs at most */
+/** Where the file itself lies, and which of its places dies with what: only what is so on this server, four sentences at most (the rest: help.home) */
 function homeBox() {
   const box = el('div', 'hc-part-box');
   const h = file().home || {};
-  const heads = !!(file().heads || {}).on;
-  const p = (key, more = '') => box.appendChild(el('p', '', [T(`home.${key}`, { boot: T(`home.boot.${h.boot === 'disk' ? 'disk' : 'stick'}`), name: h.on || '' }), more].filter(Boolean).join(' ')));
+  const boot = h.boot === 'disk' ? 'disk' : 'stick';
+  const folder = h.on ? T('home.folder_on', { name: h.on }) : T('home.folder');
+  const p = (key, vars) => box.appendChild(el('p', '', T(`home.${key}`, vars)));
   box.appendChild(el('h4', '', T('home.title')));
-  if (h.same) p('same');
-  else p(h.flash ? 'twice' : 'once');
-  p(h.saved && h.flash ? 'saved' : 'unsaved');
-  if (heads) p('heads', T(`home.heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : 'here'}`));
-  if (h.on && h.flash && !h.same) p('on', heads ? T('home.on_heads') : '');
+  if (h.flash && h.same) p('same', { name: h.on });
+  else p(`${h.flash ? 'twice' : 'once'}.${boot}`, { folder });
+  p(h.flash && h.saved ? `saved.${boot}` : 'unsaved');
+  if ((file().heads || {}).on) p(`heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : 'here'}`);
   return box;
 }
 

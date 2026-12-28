@@ -12,14 +12,8 @@
   "bubble.loading": "Einen Moment, ich wasche mir die Hände.",
   "bubble.ok": "Mir ist nichts aufgefallen. Von deinen Disks lese ich nur, wenn du es sagst.",
   "bubble.crc": "{name} hustet. Ich tippe auf das Kabel, nicht auf die Lunge.",
-  "bubble.look": {
-    "one": "Bei {names} habe ich einen Verdacht. Mehr dazu unten.",
-    "other": "Bei {names} habe ich einen Verdacht. Mehr dazu unten."
-  },
-  "bubble.wait": {
-    "one": "{names} wird gerade aufgebaut oder aufgefüllt. Da hilft nur Ruhe.",
-    "other": "{names} werden gerade aufgebaut oder aufgefüllt. Da hilft nur Ruhe."
-  },
+  "bubble.look": {"one": "Bei {names} habe ich einen Verdacht. Mehr dazu unten.", "other": "Bei {names} habe ich einen Verdacht. Mehr dazu unten."},
+  "bubble.wait": {"one": "{names} wird gerade aufgebaut oder aufgefüllt. Da hilft nur Ruhe.", "other": "{names} werden gerade aufgebaut oder aufgefüllt. Da hilft nur Ruhe."},
   "bubble.phase": "Ich untersuche gerade nichts: Unraid läuft nicht im normalen Betrieb.",
   "bubble.none": "Ich sehe keine Patienten: Hier gibt es keine Array-Disk und keinen Pool.",
   "bubble.unseen": "Nicht alle haben mir geantwortet. Was ich nicht untersuchen konnte, ist gekennzeichnet.",
@@ -39,34 +33,13 @@
   "patients.only": "nur auffällige",
   "loss.title": "Was verliere ich, wenn heute etwas ausfällt?",
   "loss.sub": "Schlimmster Fall zuerst. Gemeint sind ganze Shares, einzelne Ordner können anders gesichert sein. «Gesichert» heisst: von Herrn Backupsi wirklich gemacht. Andere Backups kenne ich nicht.",
-  "count.disks": {
-    "one": "{n} Disk",
-    "other": "{n} Disks"
-  },
-  "count.pools": {
-    "one": "{n} Pool",
-    "other": "{n} Pools"
-  },
-  "tally.bad": {
-    "one": "{n} braucht dich",
-    "other": "{n} brauchen dich"
-  },
-  "tally.look": {
-    "one": "{n} Verdacht",
-    "other": "{n} mit Verdacht"
-  },
-  "tally.wait": {
-    "one": "{n} im Aufbau",
-    "other": "{n} im Aufbau"
-  },
-  "tally.unseen": {
-    "one": "{n} nicht untersucht",
-    "other": "{n} nicht untersucht"
-  },
-  "tally.sleep": {
-    "one": "{n} schläft",
-    "other": "{n} schlafen"
-  },
+  "count.disks": {"one": "{n} Disk", "other": "{n} Disks"},
+  "count.pools": {"one": "{n} Pool", "other": "{n} Pools"},
+  "tally.bad": {"one": "{n} braucht dich", "other": "{n} brauchen dich"},
+  "tally.look": {"one": "{n} Verdacht", "other": "{n} mit Verdacht"},
+  "tally.wait": {"one": "{n} im Aufbau", "other": "{n} im Aufbau"},
+  "tally.unseen": {"one": "{n} nicht untersucht", "other": "{n} nicht untersucht"},
+  "tally.sleep": {"one": "{n} schläft", "other": "{n} schlafen"},
   "tally.ok": "nichts Auffälliges",
   "verdict.bad": "braucht dich",
   "verdict.look": "Verdacht",
@@ -116,22 +89,10 @@
   "case.parity_gone": "{name} ist nicht mehr da. Deine Dateien sind nicht betroffen",
   "case.unknown": "{name}: Das kenne ich nicht",
   "case.wear": "{name}: Die Disk selbst meldet Probleme",
-  "case.errors": {
-    "one": "{name} im Pool {pool}: {n} neuer Fehler",
-    "other": "{name} im Pool {pool}: {n} neue Fehler"
-  },
-  "case.checksums": {
-    "one": "{name} im Pool {pool}: {n} neuer Prüfsummenfehler",
-    "other": "{name} im Pool {pool}: {n} neue Prüfsummenfehler"
-  },
-  "case.crc": {
-    "one": "{name}: {n} neuer Übertragungsfehler",
-    "other": "{name}: {n} neue Übertragungsfehler"
-  },
-  "case.reads": {
-    "one": "{name}: {n} Fehler in den letzten 30 Tagen",
-    "other": "{name}: {n} Fehler in den letzten 30 Tagen"
-  },
+  "case.errors": {"one": "{name} im Pool {pool}: {n} neuer Fehler", "other": "{name} im Pool {pool}: {n} neue Fehler"},
+  "case.checksums": {"one": "{name} im Pool {pool}: {n} neuer Prüfsummenfehler", "other": "{name} im Pool {pool}: {n} neue Prüfsummenfehler"},
+  "case.crc": {"one": "{name}: {n} neuer Übertragungsfehler", "other": "{name}: {n} neue Übertragungsfehler"},
+  "case.reads": {"one": "{name}: {n} Fehler in den letzten 30 Tagen", "other": "{name}: {n} Fehler in den letzten 30 Tagen"},
   "why.lost": "Hier lief sie schon, mit {was} darauf.",
   "why.lost_place": "An diesem Platz lief schon eine Disk, vielleicht liegen deren Daten darauf.",
   "why.emulated": "Die Disk selbst fehlt oder ist deaktiviert, ihr Inhalt kommt aus der Parität.",
@@ -155,10 +116,7 @@
   "why.failing": "Die Disk warnt selbst: {names}.",
   "why.reason": "Unraid sagt: {reason}",
   "why.kept": "Gesehen am {when}. Jetzt schläft oder schweigt er, darum weiss ich nicht, ob es noch so ist.",
-  "why.zfs_files": {
-    "one": "ZFS kennt {n} beschädigte Stelle in diesem Pool.",
-    "other": "ZFS kennt {n} beschädigte Stellen in diesem Pool."
-  },
+  "why.zfs_files": {"one": "ZFS kennt {n} beschädigte Stelle in diesem Pool.", "other": "ZFS kennt {n} beschädigte Stellen in diesem Pool."},
   "attr.5": "ersetzte Sektoren",
   "attr.187": "nicht korrigierbare Fehler",
   "attr.197": "wartende Sektoren",
@@ -172,10 +130,7 @@
   "board.stake": "Was auf dem Spiel steht",
   "board.step": "Der sichere nächste Schritt",
   "board.diag": "Zu ⟦Diagnostics⟧ in Unraid",
-  "board.more": {
-    "one": "Und {n} weiteres, das dich braucht",
-    "other": "Und {n} weitere, die dich brauchen"
-  },
+  "board.more": {"one": "Und {n} weiteres, das dich braucht", "other": "Und {n} weitere, die dich brauchen"},
   "board.above": "Was zu tun ist, steht oben auf dieser Seite.",
   "loss.question": "Was verliere ich, wenn {name} heute ausfällt?",
   "loss.lost": "Verloren",
@@ -208,10 +163,7 @@
   "loss.why.behind": "Weiss ich nicht: Einer seiner Disks fehlt vielleicht etwas.",
   "loss.why.unseen": "Weiss ich nicht: Von {name} habe ich keine Antwort bekommen.",
   "loss.last": "Fällt jetzt noch eine Disk aus, ist er weg.",
-  "loss.why.reserve": {
-    "one": "Nichts, solange nur {n} Disk ausfällt. Fällt der ganze Pool aus, ist alles darauf weg.",
-    "other": "Nichts, solange höchstens {n} Disks ausfallen. Fällt der ganze Pool aus, ist alles darauf weg."
-  },
+  "loss.why.reserve": {"one": "Nichts, solange nur {n} Disk ausfällt. Fällt der ganze Pool aus, ist alles darauf weg.", "other": "Nichts, solange höchstens {n} Disks ausfallen. Fällt der ganze Pool aus, ist alles darauf weg."},
   "loss.rebuild_yes": "möglich, solange alle anderen Disks lesbar sind",
   "loss.rebuild_parity": "möglich, sie wird neu berechnet",
   "loss.rebuild_no": "nicht möglich",
@@ -223,32 +175,17 @@
   "loss.shares_asleep": "Welche Shares darauf liegen, weiss ich noch nicht: Das schläft gerade.",
   "loss.shares_left_out": "Welche Shares darauf liegen, weiss ich nicht: Du hast diesen Ort bei Frau Putzteufel ausgelassen.",
   "loss.shares_unknown": "Welche Shares darauf liegen, weiss ich nicht: Ich konnte noch nicht nachsehen.",
-  "loss.bare": {
-    "one": "{n} Share ohne Kopie anderswo",
-    "other": "{n} Shares ohne Kopie anderswo"
-  },
-  "loss.saved": {
-    "one": "{n} Share anderswo gesichert",
-    "other": "{n} Shares anderswo gesichert"
-  },
-  "loss.more": {
-    "one": "… und {n} weiterer Share",
-    "other": "… und {n} weitere Shares"
-  },
-  "loss.rest": {
-    "one": "… und {n} weitere Karte, bei der ein Ausfall nichts kostet",
-    "other": "… und {n} weitere Karten, bei denen ein Ausfall nichts kostet"
-  },
+  "loss.bare": {"one": "{n} Share ohne Kopie anderswo", "other": "{n} Shares ohne Kopie anderswo"},
+  "loss.saved": {"one": "{n} Share anderswo gesichert", "other": "{n} Shares anderswo gesichert"},
+  "loss.more": {"one": "… und {n} weiterer Share", "other": "… und {n} weitere Shares"},
+  "loss.rest": {"one": "… und {n} weitere Karte, bei der ein Ausfall nichts kostet", "other": "… und {n} weitere Karten, bei denen ein Ausfall nichts kostet"},
   "loss.chip.none": "kostet nichts",
   "loss.chip.all": "Daten weg",
   "loss.chip.gone": "steht still",
   "loss.chip.held": "hängt an der Parität",
   "loss.chip.unknown": "nicht bekannt",
   "loss.chip.empty": "leer",
-  "loss.tile_all": {
-    "one": "Karte, bei der ein Ausfall Daten kostet",
-    "other": "Karten, bei denen ein Ausfall Daten kostet"
-  },
+  "loss.tile_all": {"one": "Karte, bei der ein Ausfall Daten kostet", "other": "Karten, bei denen ein Ausfall Daten kostet"},
   "loss.tile_none": "Ein einzelner Ausfall kostet nach heutigem Stand nichts",
   "loss.tile_unknown": "Nicht überall bekannt",
   "loss.tile_worst": "Schlimmster Fall: {name}",
@@ -261,10 +198,7 @@
   "saved.none": "in keiner Sicherung",
   "saved.no_time": "Zeit unbekannt",
   "saved.less": "ohne {list}",
-  "saved.less_more": {
-    "one": "ohne {list} und {n} weiteren",
-    "other": "ohne {list} und {n} weitere"
-  },
+  "saved.less_more": {"one": "ohne {list} und {n} weiteren", "other": "ohne {list} und {n} weitere"},
   "saved.today": "heute {time}",
   "saved.yesterday": "gestern {time}",
   "details": "Details",
@@ -301,14 +235,8 @@
   "case.beside": "{name} ist auch ausgefallen",
   "case.away": "{name} ist weg, obwohl Unraid sie noch zeigt",
   "case.split_old": "{pool} läuft seit {since} vielleicht auf einem alten Stand",
-  "case.reads_start": {
-    "one": "{name}: {n} Fehler seit dem letzten Start des Arrays",
-    "other": "{name}: {n} Fehler seit dem letzten Start des Arrays"
-  },
-  "case.reads_before": {
-    "one": "{name}: {n} Fehler vor dem letzten Start des Arrays",
-    "other": "{name}: {n} Fehler vor dem letzten Start des Arrays"
-  },
+  "case.reads_start": {"one": "{name}: {n} Fehler seit dem letzten Start des Arrays", "other": "{name}: {n} Fehler seit dem letzten Start des Arrays"},
+  "case.reads_before": {"one": "{name}: {n} Fehler vor dem letzten Start des Arrays", "other": "{name}: {n} Fehler vor dem letzten Start des Arrays"},
   "why.away": "Unraid nennt für sie noch ein Gerät, das es im Server nicht mehr gibt. Vielleicht hat sie nur den Kontakt verloren.",
   "why.beside": "Zuerst gilt, was bei {with} steht: Das gilt auch hier.",
   "why.building": "Ärger mit {with}, während Unraid gerade etwas aufbaut: Was dann am besten ist, hat hier noch niemand ausprobiert.",
@@ -320,28 +248,13 @@
   "board.later": "Den Server jetzt nicht ausschalten: Unraid baut gerade etwas auf. Zuerst schauen, ob alles Wichtige von {pool} ein Backup hat, sonst jetzt wegkopieren. Um Kabel und Disk geht es danach.",
   "board.later_parity": "Den Server jetzt nicht ausschalten: Unraid baut gerade etwas auf. Um Kabel und Disk geht es danach.",
   "board.split_old": "Neuere Dateien können auf einer seiner Disks liegen, auch auf einer, die nicht mehr dazugehört. Keine davon löschen, formatieren oder zuweisen, bis das geklärt ist. Zuerst schauen, ob in {pool} alles da ist, auch Dateien aus der Zeit um diesen Tag. Fehlt etwas, im Unraid-Forum fragen.",
-  "loss.why.doubt": {
-    "one": "Weiss ich nicht: {with} zeigt Fehler, und der Wiederaufbau braucht sie.",
-    "other": "Weiss ich nicht: {with} zeigen Fehler, und der Wiederaufbau braucht sie."
-  },
-  "loss.why.doubt_pool": {
-    "one": "Weiss ich nicht: {with} zeigt Fehler, und der Pool braucht sie, sobald eine andere ausfällt.",
-    "other": "Weiss ich nicht: {with} zeigen Fehler, und der Pool braucht sie, sobald eine andere ausfällt."
-  },
+  "loss.why.doubt": {"one": "Weiss ich nicht: {with} zeigt Fehler, und der Wiederaufbau braucht sie.", "other": "Weiss ich nicht: {with} zeigen Fehler, und der Wiederaufbau braucht sie."},
+  "loss.why.doubt_pool": {"one": "Weiss ich nicht: {with} zeigt Fehler, und der Pool braucht sie, sobald eine andere ausfällt.", "other": "Weiss ich nicht: {with} zeigen Fehler, und der Pool braucht sie, sobald eine andere ausfällt."},
   "loss.why.damaged": "Weiss ich nicht: ZFS kennt in diesem Pool schon beschädigte Stellen.",
-  "loss.partly": {
-    "one": "{n} Share nur teilweise gesichert",
-    "other": "{n} Shares nur teilweise gesichert"
-  },
-  "loss.parity_check": {
-    "one": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob er berichtigt wurde, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an dieser Stelle falsch sein.",
-    "other": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob sie berichtigt wurden, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an diesen Stellen falsch sein."
-  },
+  "loss.partly": {"one": "{n} Share nur teilweise gesichert", "other": "{n} Shares nur teilweise gesichert"},
+  "loss.parity_check": {"one": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob er berichtigt wurde, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an dieser Stelle falsch sein.", "other": "Die letzte Paritätsprüfung am {when} fand {n} Fehler. Ob sie berichtigt wurden, sagt Unraid nicht sicher, darum kann ein Wiederaufbau an diesen Stellen falsch sein."},
   "card.fewer": "läuft seit {when} mit einer Disk weniger",
-  "loss.why.doubt_gone": {
-    "one": "Weiss ich nicht: {with} ist weg, und der Wiederaufbau braucht sie.",
-    "other": "Weiss ich nicht: {with} sind weg, und der Wiederaufbau braucht sie."
-  },
+  "loss.why.doubt_gone": {"one": "Weiss ich nicht: {with} ist weg, und der Wiederaufbau braucht sie.", "other": "Weiss ich nicht: {with} sind weg, und der Wiederaufbau braucht sie."},
   "phase.nothing": "Ich weiss gerade nichts über deine Disks.",
   "trouble.failed": "Mein neuer Blick ist gescheitert.",
   "trouble.hung": "Mein neuer Blick kam nicht zurück: Eine Disk oder ein Pool antwortet nicht.",
@@ -351,15 +264,9 @@
   "tile.file": "Disk-Akte",
   "tile.exam": "Untersuchung",
   "smart.title": "SMART-Werte",
-  "smart.sub": "Was deine Disks über sich selbst melden, in Worten. Unraid hat es gelesen, ich frage dafür keine Disk.",
-  "smart.tile": {
-    "one": "Disk mit auffälligen Werten",
-    "other": "Disks mit auffälligen Werten"
-  },
-  "smart.tile_silent": {
-    "one": "{n} meldet nichts",
-    "other": "{n} melden nichts"
-  },
+  "smart.sub": "Was deine Disks über sich selbst melden, in Worten. Um das zu zeigen, frage ich keine Disk.",
+  "smart.tile": {"one": "Disk mit auffälligen Werten", "other": "Disks mit auffälligen Werten"},
+  "smart.tile_silent": {"one": "{n} meldet nichts", "other": "{n} melden nichts"},
   "smart.nothing": "Noch keine Werte da",
   "smart.show": "SMART-Werte von {name}",
   "smart.col.disk": "Disk",
@@ -371,22 +278,10 @@
   "smart.kind.ssd": "SSD",
   "smart.kind.nvme": "NVMe",
   "smart.kind.usb": "USB",
-  "smart.years": {
-    "one": "{years} Jahr",
-    "other": "{years} Jahre"
-  },
-  "smart.months": {
-    "one": "{n} Monat",
-    "other": "{n} Monate"
-  },
-  "smart.days": {
-    "one": "{n} Tag",
-    "other": "{n} Tage"
-  },
-  "smart.hours": {
-    "one": "{n} Stunde",
-    "other": "{n} Stunden"
-  },
+  "smart.years": {"one": "{years} Jahr", "other": "{years} Jahre"},
+  "smart.months": {"one": "{n} Monat", "other": "{n} Monate"},
+  "smart.days": {"one": "{n} Tag", "other": "{n} Tage"},
+  "smart.hours": {"one": "{n} Stunde", "other": "{n} Stunden"},
   "smart.axis_years": "{n} J.",
   "smart.span": "{from} bis {to} °C",
   "smart.warmest": "am wärmsten: {name}",
@@ -396,10 +291,7 @@
   "smart.no_counts": "keine Zähler",
   "smart.all_zero": "alle auf 0",
   "smart.new": "{n} neu",
-  "smart.more": {
-    "one": "und {n} weiterer",
-    "other": "und {n} weitere"
-  },
+  "smart.more": {"one": "und {n} weiterer", "other": "und {n} weitere"},
   "smart.why.none": "Diese Disk meldet keine SMART-Werte.",
   "smart.why.unread": "Von dieser Disk habe ich noch keine Werte.",
   "smart.why_text.none": "Das ist bei manchen USB-Gehäusen und in virtuellen Maschinen so. Ob es ihr gut geht, kann ich darum nicht sagen.",
@@ -412,14 +304,8 @@
   "smart.written_text": "So viel wurde bisher auf sie geschrieben.",
   "smart.age_title": "Betriebszeit",
   "smart.age_text": "So lange war sie eingeschaltet. Wann du sie gekauft hast, weiss sie nicht.",
-  "smart.grew_days": {
-    "one": "{grew} neu seit gestern",
-    "other": "{grew} neu in den letzten {n} Tagen"
-  },
-  "smart.same_days": {
-    "one": "seit gestern gleich",
-    "other": "seit {n} Tagen gleich"
-  },
+  "smart.grew_days": {"one": "{grew} neu seit gestern", "other": "{grew} neu in den letzten {n} Tagen"},
+  "smart.same_days": {"one": "seit gestern gleich", "other": "seit {n} Tagen gleich"},
   "smart.chart": "{what}: von {from} am {when} auf {to} heute",
   "smart.step": "{when}: von {from} auf {to}",
   "smart.today": "heute: {n}",
@@ -427,10 +313,7 @@
   "smart.never_read": "Noch nie gelesen",
   "smart.fresh": "Frisch lesen",
   "smart.wake_read": "Wecken und frisch lesen",
-  "smart.all": {
-    "one": "{n} Wert, wie Unraid ihn zeigt",
-    "other": "Alle {n} Werte, wie Unraid sie zeigt"
-  },
+  "smart.all": {"one": "{n} Wert, wie Unraid ihn zeigt", "other": "Alle {n} Werte, wie Unraid sie zeigt"},
   "smart.table.nr": "Nr.",
   "smart.table.name": "Name",
   "smart.table.raw": "Rohwert",
@@ -471,14 +354,8 @@
   "test.first_backup": "Zuerst schauen, ob alles Wichtige darauf ein Backup hat. Ein Test belastet die Disk.",
   "test.wakes": "{name} schläft. Ein Test weckt sie.",
   "test.sleepy": "Schläft die Disk ein, bricht der gründliche Test ab. Setze in Unraid ihre ⟦Spin down delay⟧ so lange auf ⟦Never⟧.",
-  "test.minutes": {
-    "one": "{n} Minute",
-    "other": "{n} Minuten"
-  },
-  "test.hours": {
-    "one": "{n} Stunde",
-    "other": "{n} Stunden"
-  },
+  "test.minutes": {"one": "{n} Minute", "other": "{n} Minuten"},
+  "test.hours": {"one": "{n} Stunde", "other": "{n} Stunden"},
   "test.start_short": "Kurzer Test, etwa {time}",
   "test.start_long": "Gründlicher Test, etwa {time}",
   "test.no.parity": "Jetzt nicht: Unraid prüft gerade die Parität.",
@@ -496,10 +373,7 @@
   "file.sub": "Welche Disk auf welchen Platz gehört, und wie sie eingeteilt ist. Für den Tag, an dem etwas davon verloren geht.",
   "file.tile": "{n} von {of}",
   "file.tile_ok": "Disks in der Akte",
-  "file.tile_odd": {
-    "one": "{n} Tabelle ist weg oder anders",
-    "other": "{n} Tabellen sind weg oder anders"
-  },
+  "file.tile_odd": {"one": "{n} Tabelle ist weg oder anders", "other": "{n} Tabellen sind weg oder anders"},
   "file.empty": "Noch keine Akte",
   "file.empty_text": "Dafür muss ich deine Disks einmal untersuchen. Ich lese nur, geschrieben wird auf keine.",
   "file.helps": "Das bringt die Akte zurück",
@@ -528,10 +402,7 @@
   "file.bytes": "Grösse",
   "file.bytes_n": "{n} Byte, Sektoren zu {sector}",
   "file.table": "Partitionstabelle ({kind})",
-  "file.older": {
-    "one": "{n} frühere Tabelle",
-    "other": "{n} frühere Tabellen"
-  },
+  "file.older": {"one": "{n} frühere Tabelle", "other": "{n} frühere Tabellen"},
   "heads.title": "Kopf verschlüsselter Disks",
   "heads.none": "Hier ist keine Disk verschlüsselt.",
   "heads.switch": "Den Kopf mit aufbewahren",
@@ -591,26 +462,14 @@
   "exam.what_table": "Partitionstabelle und Kennung, für die Disk-Akte",
   "exam.what_smart": "frische SMART-Werte und den letzten Selbsttest",
   "exam.what_shares": "die obersten Ordner, damit ich weiss, welche Shares wo liegen",
-  "exam.wakes": {
-    "one": "{names} schläft und wird dafür geweckt.",
-    "other": "{names} schlafen und werden dafür geweckt."
-  },
+  "exam.wakes": {"one": "{names} schläft und wird dafür geweckt.", "other": "{names} schlafen und werden dafür geweckt."},
   "exam.leave_asleep": "Schlafende auslassen",
-  "exam.skips": {
-    "one": "{names} lasse ich in Ruhe: Etwas stimmt nicht mit ihr.",
-    "other": "{names} lasse ich in Ruhe: Etwas stimmt nicht mit ihnen."
-  },
+  "exam.skips": {"one": "{names} lasse ich in Ruhe: Etwas stimmt nicht mit ihr.", "other": "{names} lasse ich in Ruhe: Etwas stimmt nicht mit ihnen."},
   "exam.go": "Untersuchen",
   "exam.running": "Ich untersuche gerade {name}, {i} von {of}.",
   "exam.off_words": "Ich untersuche nur auf deinen Klick.",
-  "exam.slept": {
-    "one": "{names} schlief und blieb ausgelassen.",
-    "other": "{names} schliefen und blieben ausgelassen."
-  },
-  "exam.skipped": {
-    "one": "{names} liess ich in Ruhe: Etwas stimmt nicht mit ihr.",
-    "other": "{names} liess ich in Ruhe: Etwas stimmt nicht mit ihnen."
-  },
+  "exam.slept": {"one": "{names} schlief und blieb ausgelassen.", "other": "{names} schliefen und blieben ausgelassen."},
+  "exam.skipped": {"one": "{names} liess ich in Ruhe: Etwas stimmt nicht mit ihr.", "other": "{names} liess ich in Ruhe: Etwas stimmt nicht mit ihnen."},
   "exam.waits": "Läuft gerade ein Backup, eine Paritätsprüfung oder Unraids Mover, untersuche ich nicht.",
   "loss.shares_never": "Welche Shares darauf liegen, habe ich noch nicht nachgesehen.",
   "help.file": "Was die Disk-Akte kann",
@@ -636,26 +495,10 @@
   "board.selftest_parity": "Eine Ersatz-Disk bereitlegen.",
   "heads.torn_text": "Der Kopf auf der Disk ist kaputt. Der gute bleibt hier, bis du ihn zurückgeschrieben hast.",
   "heads.download": "Kopf herunterladen",
-  "test.ago": {
-    "one": "vor {n} Betriebsstunde",
-    "other": "vor {n} Betriebsstunden"
-  },
+  "test.ago": {"one": "vor {n} Betriebsstunde", "other": "vor {n} Betriebsstunden"},
   "test.refused": "Die Disk hat den Test nicht angenommen.",
   "test.go_short": "Kurzer Test",
   "test.go_long": "Gründlicher Test",
-  "home.boot.stick": "auf dem Stick",
-  "home.boot.disk": "auf dem Boot-Laufwerk",
-  "home.twice": "Tabellen und Plätze liegen zweimal: im Datenordner und {boot}. Fällt eines aus, hast du das andere.",
-  "home.once": "Die Akte liegt nur im Datenordner. Die Kopie {boot} fehlt.",
-  "home.same": "Der Datenordner und Unraid selbst liegen beide auf {name}. Geht {name} kaputt, ist auch die Akte weg.",
-  "home.saved": "Was {boot} liegt, sichert Herr Backupsi bei jedem Lauf mit. So ist die Akte auch in deinem Backup.",
-  "home.unsaved": "In deinem Backup ist sie hier nicht. Druck das Blatt oder lade es herunter.",
-  "home.heads": "Köpfe liegen nur im Datenordner, denn die Kopie {boot} reist oft weiter, als man denkt, zum Beispiel in die Cloud von Unraid Connect.",
-  "home.heads_here": "In deinem Backup sind sie nicht.",
-  "home.heads_away": "Herr Backupsi sichert sie mit.",
-  "home.heads_partner": "Der Partner bekommt sie mit.",
-  "home.on": "Der Datenordner liegt auf {name}. Geht {name} kaputt, hilft dir die Kopie {boot}.",
-  "home.on_heads": "Die Köpfe sind dann weg: Lade sie vorher herunter.",
   "sheet.s6": "Block 4 zeigt die Tabelle. Sie muss gleich sein wie die darunter.",
   "sheet.s7": "Lief der Server die ganze Zeit weiter, ist jetzt alles gut. Sonst das Array stoppen und wieder starten.",
   "sheet.do.save": "Sichern, was jetzt auf der Disk steht",
@@ -668,11 +511,11 @@
   "sheet.marks": "Wenn nur die Kennung weg ist",
   "sheet.m1": "Nur wenn die Tabelle noch stimmt und Unraid die Disk trotzdem nicht mehr einhängt.",
   "sheet.m2": "Das hilft nach einem gelöschten Eintrag, nicht nach dem Formatieren.",
-  "sheet.m3": "Das Array stoppen, die zwei Blöcke eingeben, das Array starten.",
+  "sheet.m3": "Die zwei Blöcke eingeben, solange das Array läuft. Danach das Array stoppen und wieder starten.",
   "sheet.heads": "Wenn der Kopf einer verschlüsselten Disk kaputt ist",
   "sheet.h1": "Nach KOPF= muss stehen, wo die Datei mit dem Kopf auf dem Server liegt. Hast du sie heruntergeladen, kopiere sie wieder hin.",
-  "sheet.h2": "Danach gilt der Schlüssel von damals, nicht ein späterer.",
-  "sheet.h3": "Das Array stoppen, die zwei Blöcke eingeben, das Array starten.",
+  "sheet.h2": "Die drei Blöcke eingeben, solange das Array läuft. Nach Block 1 muss OK stehen. Auf die Frage am Schluss YES tippen, in Grossbuchstaben.",
+  "sheet.h3": "War die Disk zu, danach das Array stoppen und wieder starten. Es gilt der Schlüssel von damals, nicht ein späterer.",
   "errors.exam_runs": "Gerade läuft schon eine Untersuchung. Versuch es danach nochmals.",
   "errors.exam_start": "Das liess sich nicht starten. Versuch es nochmals.",
   "errors.not_there": "Diese Disk ist nicht mehr da. Lade die Seite neu.",
@@ -680,5 +523,21 @@
   "errors.not_now_building": "Jetzt nicht: Unraid baut gerade etwas auf.",
   "errors.not_now_parity": "Jetzt nicht: Unraid prüft gerade die Parität.",
   "errors.not_now_mover": "Jetzt nicht: Unraids Mover verschiebt gerade Dateien.",
-  "errors.not_now_run": "Jetzt nicht: Im Sekretariat läuft gerade ein Auftrag, zum Beispiel ein Backup."
+  "errors.not_now_run": "Jetzt nicht: Im Sekretariat läuft gerade ein Auftrag, zum Beispiel ein Backup.",
+  "sheet.do.fetch": "Den Kopf bereitlegen",
+  "home.folder": "im Datenordner",
+  "home.folder_on": "im Datenordner auf {name}",
+  "home.twice.stick": "Tabellen und Plätze liegen zweimal: {folder} und auf dem Stick. Fällt eines aus, hast du das andere.",
+  "home.twice.disk": "Tabellen und Plätze liegen zweimal: {folder} und auf dem Boot-Laufwerk. Fällt eines aus, hast du das andere.",
+  "home.once.stick": "Die Akte liegt nur {folder}. Die Kopie auf dem Stick fehlt.",
+  "home.once.disk": "Die Akte liegt nur {folder}. Die Kopie auf dem Boot-Laufwerk fehlt.",
+  "home.same": "Der Datenordner und Unraid selbst liegen beide auf {name}. Geht {name} kaputt, ist auch die Akte weg.",
+  "home.saved.stick": "Herr Backupsi sichert den Stick bei jedem Lauf mit, also auch die Akte.",
+  "home.saved.disk": "Herr Backupsi sichert das Boot-Laufwerk bei jedem Lauf mit, also auch die Akte.",
+  "home.unsaved": "In deinem Backup ist sie nicht: Druck das Blatt oder lade es herunter.",
+  "home.heads_here": "Köpfe liegen nur im Datenordner und in keinem Backup: Lade sie herunter.",
+  "home.heads_away": "Köpfe liegen nur im Datenordner, und Herr Backupsi sichert sie mit.",
+  "home.heads_partner": "Köpfe liegen nur im Datenordner, und der Partner bekommt sie mit.",
+  "help.home": "Warum die Köpfe nicht auf dem Stick liegen",
+  "help.home_text": "In Tabellen und Plätzen steht nichts über deine Dateien, darum liegen sie auch auf dem Stick. Köpfe nicht: Der Stick reist oft weiter, als man denkt, zum Beispiel in die Cloud von Unraid Connect. Der Datenordner reist dorthin, wohin Herr Backupsi seinen Share bringt, auch zu einem Partner. Geht die Disk mit dem Datenordner kaputt, bleibt die Kopie auf dem Stick. Die Köpfe sind dann weg, ausser du hast sie heruntergeladen."
 }

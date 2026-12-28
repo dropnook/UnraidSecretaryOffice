@@ -446,7 +446,10 @@ function hippoSheetMarks(array $e): array
             ['mark', implode("\n", array_map(fn (array $m): string => "printf '" . preg_replace('/../', '\\x$0', $m[1]) . "' | dd of=\$PART bs=1 seek={$m[0]} conv=fsync", $marks))]];
 }
 
-/** The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded). [] when none is kept */
+/**
+ * The way back for the header of an encrypted disk, from the file in the data folder (or the one downloaded). [] when none is kept. Fetched first, while the array runs: with the array
+ * stopped the data folder's pool isn't there. cryptsetup asks and wants a typed YES: left as it is
+ */
 function hippoSheetHead(array $e): array
 {
     $part = hippoSheetPart($e);
@@ -454,9 +457,9 @@ function hippoSheetHead(array $e): array
         return [];
     }
     $name = (string) $e['name'];
-    $file = hippoHeadFile((string) $e['id']);
-    return [['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-kopf.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl'])],
-            ['head', implode("\n", ["KOPF=$file", "gunzip -c \$KOPF > /tmp/$name-kopf", "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-kopf"])]];
+    return [['fetch', implode("\n", ['KOPF=' . hippoHeadFile((string) $e['id']), "gunzip -c \$KOPF > /tmp/$name-kopf && echo OK"])],
+            ['save', implode("\n", ["PART=$part", 'cd /boot', "dd if=\$PART of=$name-kopf.img bs=1M count=" . intdiv((int) $e['head']['bytes'] + HIPPO_MIB - 1, HIPPO_MIB) . ' conv=excl'])],
+            ['head', "cryptsetup luksHeaderRestore \$PART --header-backup-file /tmp/$name-kopf"]];
 }
 
 /** The partition a disk's data lies in, as the sheet names it: an array disk's through md, a pool disk's by its serial */
