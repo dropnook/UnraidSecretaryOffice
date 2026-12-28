@@ -1093,11 +1093,11 @@ function sheet() {
       p.appendChild(b);
     });
   };
-  p.append(table, el('h2', '', T('sheet.steps')), steps(['s1', 's2', 's3', 's4', 's5', 's6', 's7']), el('p', '', T('sheet.limit')));
+  p.append(table, el('h2', '', T('sheet.steps')), steps(['s1', 's2', 's3', 's4', 'exists', 's5', 's6', 's7']), el('p', '', T('sheet.limit')));
   part(held(), 'table', T('sheet.tables'), []);
   const array = (what) => (held().some((d) => d.place === 'data' && d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length) ? ['m4'] : []);         // written through md: parity is looked at afterwards
-  part(held(), 'marks', T('sheet.marks'), [steps(['m1', 'm2', 'm3', ...array('marks')])]);
-  part(held(), 'head', T('sheet.heads'), [steps(['h1', 'h2', 'h3', ...array('head')])]);
+  part(held(), 'marks', T('sheet.marks'), [steps(['m1', 'm2', 'exists', 'm3', ...array('marks')])]);
+  part(held(), 'head', T('sheet.heads'), [steps(['h1', 'exists', 'h2', 'h3', ...array('head')])]);
   return p;
 }
 
