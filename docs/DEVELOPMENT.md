@@ -1566,7 +1566,11 @@ the last 60 history lines only for a source the file has none for. **Onto a new 
   (`keepsHoles()`: on ZFS's 128 KiB blocks Kopia panics and leaves an empty disk). Data before the first start: `firstBack()`, `appFirst()`, the plan's `after.data_first`; never `appdata` as a
   whole, never the Kopia app. `rsFirstTick()` (every 3 s hired, 60 s not) and Mr. Backupsy's `backupFirstTick()` look for
   packages that come, on awake pools and disks only (`backupPlaceStamp()`), and end once he is set up; with packages here he says
-  `setup_after` (to Mr. Restori) instead of `setup`. On paper `data-print-open` opens a fold (core.js, beforeprint). Tests:
+  `setup_after` (to Mr. Restori) instead of `setup`. On paper `data-print-open` opens a fold and an element marked
+  `data-cmd` (its text a command, nothing else) stands in lines a shell takes: broken only between two of its words, with « \» at the
+  end, smaller letters for a word longer than the line (core.js, beforeprint: `Office.paperCommands()`); afterwards the page is as it
+  was, and «Copy» always gives the one line. A sheet with a document of its own (the Consultant's, a file to download) calls
+  `Office.paperCommands(root)` once when it is built. In print the office's colours are mixed from black on white (office.css). Tests:
   tests/newserver-tests.php, tests/newserver.js. **The file
   browser** (agent/desks/restore-browse.php, the restore matrix's gap 4): one folder of a moment per request (never in the tick),
   paged, searched; a link shown, never followed (no folder of the path may be one); a sleeping disk said, with «wake»; picks

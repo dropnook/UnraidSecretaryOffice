@@ -1532,7 +1532,8 @@ function sheetInto(w, form, f) {
   const hostPath = (f.sources && f.sources.host) || '/mnt/addons/UnraidSecretaryOffice/snapshots';
   // the backup place before the office: with this server's own source, into the path from step 2
   const place = mk('li', '', T('sheet.step4'));
-  place.append(mk('pre', '', Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
+  const command = (text) => { const pre = mk('pre', '', text); pre.dataset.cmd = '1'; return pre; };
+  place.append(command(Office.kopiaBack.command({ client: f.client || 'root@kopia', root: target, source: 'UnraidSecretaryOffice', path: 'backup', to: 'UnraidSecretaryOffice/backup' }) || ''),
     mk('p', '', T('sheet.step4_other')));
   // a repository on a USB disk: Mr. Restori reads the disk himself once the office is there (step 5) - said where the folder's step stands
   [T('sheet.step1'), T('sheet.step2', { image: f.image || 'ghcr.io/imagegenius/kopia' }),
@@ -1546,8 +1547,9 @@ function sheetInto(w, form, f) {
        `--access-key=<${T('kr.access_key')}>`, `--secret-access-key=<${T('kr.secret_key')}>`].filter(Boolean).join(' \\\n  ')
     : `kopia repository connect filesystem --path=${f.path}`;
   const client = (f.client || 'root@kopia').split('@');
-  main.appendChild(mk('pre', '', `${cli}\nkopia repository set-client --username=${client[0]} --hostname=${client[1] || 'kopia'}`));
+  main.appendChild(command(`${cli}\nkopia repository set-client --username=${client[0]} --hostname=${client[1] || 'kopia'}`));
   main.appendChild(mk('p', 'foot', T('sheet.foot', { date })));
+  Office.paperCommands(main);          // from the start: the sheet can outlive the office's window, and its print events with it
   d.body.appendChild(main);
 }
 
@@ -1572,6 +1574,7 @@ pre{margin:0;white-space:pre-wrap;word-break:break-all;background:#f2f2f2;border
 .bar{margin:0 0 14px}
 button{font:inherit;padding:8px 16px;cursor:pointer}
 @media (max-width:520px){body{padding:12px}dl{grid-template-columns:minmax(0,1fr);gap:2px}dd{margin-bottom:8px}}
+@media screen{pre{overflow-x:auto}pre span{font-size:inherit !important}}
 @media print{.bar{display:none}body{padding:0}h2{break-after:avoid}dl,li,pre{break-inside:avoid}}
 @page{margin:16mm}
 `;
