@@ -621,18 +621,31 @@ function hippoSheet(array $e): array
            . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
     return [
-        ['table', "$good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . hippoSheetRun($whole, 'GOOD')],
+        ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
                                 ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SIZE SAVE AT')],
-        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD SIZE AT')],
+        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fdatasync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync')], 'DISK GOOD SIZE AT')],
         ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],
     ];
 }
 
-/** One command of many steps: each only when the one before it went well; OK — or STOP, and whatever is left isn't done. At its end it forgets what it named ($vars): the next block starts with nothing */
+/**
+ * One command of many steps: each only when the one before it went well; OK — or STOP, and whatever is left isn't done. At its end it forgets what it named ($vars): the next block starts with nothing.
+ * `if … then`, not «&& echo OK || echo STOP»: after a line lost or doubled a shell calls that nonsense and reads on, and the OK alone would still be said
+ */
 function hippoSheetRun(array $steps, string $vars): string
 {
-    return implode(" &&\n", [...$steps, "echo OK || echo STOP; unset $vars"]);
+    return 'if ' . implode(" &&\n", $steps) . "\nthen echo OK; else echo STOP; fi; unset $vars";
+}
+
+/**
+ * Around what is written onto an array disk through md: parity is written from all disks (`reconstruct`), so that it is right again also where the accident went past the array. Set after every check,
+ * and whatever happens then the way the driver had is back (trap) — it alone knows it and says it to the kernel's log (`mdcmd dump`); found nowhere: Unraid's default. The driver does so only while no
+ * other array disk works, and it spins all of them up: the sheet says it. $in: how far in the lines stand
+ */
+function hippoSheetParity(string $in): string
+{
+    return implode("\n$in", ['mdcmd dump', 'WAS=$(dmesg | sed -n \'s/.*\(md_write_method\)=\([01]\)$/\1 \2/p\' | tail -n 1)', 'trap "mdcmd set ${WAS:-md_write_method}" EXIT; mdcmd set md_write_method 1']);
 }
 
 /** What the files of a disk's blocks are called: its place and the end of its serial — two disks never share one. Null: none that can stand in a command */
@@ -645,32 +658,38 @@ function hippoSheetName(array $e): ?string
 
 /**
  * The way back for a file system's mark — for a disk whose table is there and that Unraid still can't mount: what `wipefs` (or a tool like it) deletes, nothing else. On an array disk through the
- * array's own device while the array runs, or parity wouldn't know of it. [] without a mark, or when nobody knows how big the partition is. One block: it writes only when nothing but zeros stands at
- * every one of the places (or the right bytes already), so there is nothing to save before; the places and bytes carry a checksum of their own, and each is read again once it is written
+ * array's own device while the array runs, or parity wouldn't know of it. [] without a mark or a uuid, or when nobody knows how big the partition is. One block: it writes only when nothing but zeros
+ * stands at every one of the places (or the right bytes already); first it lays onto the flash what stands there (.old: exactly those bytes, for an encrypted disk's keys lie right behind) and what it
+ * will write (.new, read again). The places and bytes carry a checksum of their own, asked after everything else is known; at the end the disk goes by the record's uuid, or it isn't OK
  */
 function hippoSheetMarks(array $e): array
 {
     $part = hippoSheetPart($e);
     $marks = array_values(array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_array($m) && is_int($m[0] ?? null) && is_string($m[1] ?? null) && preg_match('/^(?:[0-9a-f]{2}){1,64}$/D', $m[1])));
     $uuid = hippoSheetUuid($e['uuid'] ?? null);
-    if ($part === null || !$marks || $uuid === null) {
+    if ($part === null || !$marks || (string) $uuid === '') {
         return [];
     }
     $words = array_map(fn (array $m): string => "$m[0]:$m[1]", $marks);
     $lines = array_map(fn (string $w, int $i): string => $i === 0 ? "MARKS=$w" : "MARKS=\"\$MARKS $w\"", $words, array_keys($words));
-    return [['mark', hippoSheetRun([...$part, ...$lines, '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', 'blockdev --flushbufs $PART', hippoSheetKnown($uuid, '$PART', 'false'), <<<'SH'
-        ( for DO in look write; do for M in $MARKS; do
-          AT=${M%:*}; HEX=${M#*:}; LEN=$(( ${#HEX} / 2 ))
-          if [ $DO = write ]; then
-            printf "$(echo $HEX | sed 's/../\\x&/g')" |
-            dd of=$PART bs=64K oflag=seek_bytes seek=$AT conv=fsync status=none || exit
-          fi
-          NOW=$(dd if=$PART iflag=skip_bytes,count_bytes skip=$AT count=$LEN status=none |
-            od -An -v -tx1 | tr -d ' \n')
-          [ "$NOW" = $HEX ] || { [ $DO = look ] && [ ${#NOW} = ${#HEX} ] &&
-            [ -z "${NOW//0/}" ]; } || exit
-        done; done )
-        SH], 'N PART MARKS')]];
+    $parity = ($e['place'] ?? '') === 'data' ? "  if [ \$DO = write ]; then\n    " . hippoSheetParity('    ') . "\n  fi\n" : '';
+    return [['mark', hippoSheetRun([...$part, ...$lines, 'SAVE=/boot/' . hippoSheetName($e) . '-$(date +%Y%m%d-%H%M%S)', 'blockdev --flushbufs $PART', hippoSheetKnown($uuid, '$PART', 'false'),
+        '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', "( for DO in look write; do\n" . $parity . <<<'SH'
+          for K in $MARKS; do
+            AT=${K%:*}; HEX=${K#*:}; LEN=$(( ${#HEX} / 2 ))
+            if [ $DO = look ]; then
+              dd if=$PART of=$SAVE-$AT.old iflag=skip_bytes,count_bytes skip=$AT count=$LEN &&
+              printf "$(echo $HEX | sed 's/../\\x&/g')" > $SAVE-$AT.new &&
+              [ "$(od -An -v -tx1 $SAVE-$AT.new | tr -d ' \n')" = $HEX ] || exit
+            else
+              dd if=$SAVE-$AT.new of=$PART bs=64K oflag=seek_bytes seek=$AT conv=fdatasync || exit
+            fi
+            NOW=$(dd if=$PART iflag=skip_bytes,count_bytes skip=$AT count=$LEN status=none |
+              od -An -v -tx1 | tr -d ' \n')
+            [ "$NOW" = $HEX ] || { [ $DO = look ] && [ ${#NOW} = ${#HEX} ] &&
+              [ -z "${NOW//0/}" ]; } || exit
+          done; done )
+        SH, "[ \"\$(blkid -p -s UUID -o value \$PART)\" = $uuid ]"], 'N PART MARKS SAVE')]];
 }
 
 /**
@@ -678,7 +697,8 @@ function hippoSheetMarks(array $e): array
  * [] when none is kept, or when a whole header of another disk stands there: what happened then, nobody can say. Fetched first, while the array runs: with the array stopped the data folder's pool
  * isn't there. cryptsetup asks and wants a typed YES: left as it is — and always the right answer, for the block has compared before: a header that can still be read must have this uuid AND this
  * main key's checksum. A new password leaves both, `cryptsetup reencrypt` leaves the uuid only, and the old header would then turn every file into noise. cryptsetup writes even when it only reads
- * (LUKS2 with one copy broken: luksUUID, luksDump, isLuks, and luksHeaderRestore before its question, 2.8.8): so it is asked about a copy in /tmp, and about the disk only to write
+ * (LUKS2 with one copy broken: luksUUID, luksDump, isLuks, and luksHeaderRestore before its question, 2.8.8): so it is asked about a copy in /tmp, and about the disk only to write. Then the disk is
+ * compared with the file: without it a lost line would be OK. All but the file's last 4 KiB: for LUKS1 it is rounded up to whole ones, and cryptsetup writes back up to the last key slot only. `zcat`, never `gunzip` with a file's name: one letter wrong there, and it puts the only copy of the header away
  */
 function hippoSheetHead(array $e): array
 {
@@ -692,7 +712,9 @@ function hippoSheetHead(array $e): array
     $dir = dirname($file);
     $good = "GOOD=/tmp/$base";
     $mine = "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]";
-    return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), $good, '(umask 077; gunzip -c "$HEADER/' . basename($file) . '" > $GOOD-header)', $mine], 'HEADER GOOD')],
+    $give = ['cryptsetup luksHeaderRestore $PART --header-backup-file $GOOD-header', 'blockdev --flushbufs $PART'];
+    $give = ($e['place'] ?? '') === 'data' ? ['( ' . hippoSheetParity('  ') . "\n  " . implode(" &&\n  ", $give) . ' )'] : $give;
+    return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : shellQuote($dir)), $good, '(umask 077; zcat "$HEADER/' . basename($file) . '" > $GOOD-header)', $mine], 'HEADER GOOD')],
             ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", $mine, 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
             ['head', hippoSheetRun([...$part, $good, $mine, 'blockdev --flushbufs $PART', hippoSheetKnown($h['uuid'], '$PART', 'false'), <<<'SH'
                 ( umask 077; trap 'rm -f $GOOD-now' EXIT
@@ -703,7 +725,7 @@ function hippoSheetHead(array $e): array
                   OLD=$(KEY $GOOD-header); [[ $OLD = *igest:* ]] || exit
                   cryptsetup isLuks $GOOD-now
                   [ $? = 1 ] || [ "$(KEY $GOOD-now)" = "$OLD" ] )
-                SH, 'cryptsetup luksHeaderRestore $PART --header-backup-file $GOOD-header', 'rm -f $GOOD-header'], 'N PART GOOD')]];
+                SH, ...$give, 'cmp -n $(($(stat -c %s $GOOD-header) - 4096)) $GOOD-header $PART', 'rm -f $GOOD-header'], 'N PART GOOD')]];
 }
 
 /**

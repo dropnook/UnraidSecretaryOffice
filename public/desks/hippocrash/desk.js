@@ -1306,10 +1306,10 @@ function sheet(copy) {
       p.appendChild(b);
     });
   };
-  const array = (what) => (some(what).some((d) => d.place === 'data') ? ['m4'] : []);         // written through md: parity is looked at afterwards
+  const array = (what, ...keys) => (some(what).some((d) => d.place === 'data') ? keys : []);         // written through md: what that asks of the array, and parity is looked at afterwards
   part('table', 'sheet.steps', [steps(['t1', 't2', 'open']), el('p', '', T('sheet.limit'))]);
-  part('marks', 'sheet.marks', [steps(['m1', 'm2', 'm3', 'open', ...array('marks')])]);
-  part('head', 'sheet.heads', [steps(['h1', 'h2', 'h3', 'h4', 'open', ...array('head')])]);
+  part('marks', 'sheet.marks', [steps(['m1', 'm2', ...array('marks', 'a1', 'a2'), 'm3', 'open', ...array('marks', 'm4'), 'm5'])]);
+  part('head', 'sheet.heads', [steps([...array('head', 'a1', 'a2'), 'h1', 'h2', 'h3', 'h4', 'open', ...array('head', 'm4')])]);
   const without = ['pool', 'other', 'moved', 'parity'].filter((k) => none(k).length);
   if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join('; ') }))));
   return p;

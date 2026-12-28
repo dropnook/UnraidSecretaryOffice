@@ -92,6 +92,40 @@ function hippoMade(string $fs, bool $again = false): array
     };
 }
 
+/**
+ * A folder with the commands the sheet's blocks find in a test, and no other: the real ones as links, stand-ins for those that need a real disk or Unraid's driver ($made: others than here). In $tmp:
+ * `way` — how the driver writes parity (mdcmd sets it, and says it to `log`, dmesg's, unless there is a file `quiet`) · `md-asked` — what mdcmd was asked, and `way` whenever cryptsetup writes ·
+ * `asked` — cryptsetup's own words when it is to write a header; it does, into $tmp only — with a file `fail` there it says no. $restore: how it writes, else the file is copied as it is
+ */
+function hippoCommands(string $dir, string $tmp, array $made = [], string $restore = 'dd if="$4" of="$2" conv=notrunc status=none'): void
+{
+    mkdir($dir, 0700);
+    [$t, $ask] = [escapeshellarg($tmp), 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; '
+        . 'luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) exit 1;; esac'];
+    $made += ['blockdev' => HIPPO_T_BLOCKDEV, 'cryptsetup' => $ask,
+              'mdcmd' => "cd $t || exit 1; echo \"\$*\" >> md-asked; case \"\$1 \$2\" in 'dump ') [ -e quiet ] || echo \"[   12.345678] md_write_method=\$(<way)\" >> log;; 'set md_write_method') echo \"\${3:-0}\" > way;; *) exit 1;; esac",
+              'dmesg' => "cd $t && [ -e log ] && echo \"\$(<log)\""];
+    $made['cryptsetup'] = "if [ \"\$1\" = luksHeaderRestore ]; then echo \"\$@\" >> $t/asked; echo \"cryptsetup \$(<$t/way)\" >> $t/md-asked; [ ! -e $t/fail ] || exit 1; case \"\$2\" in $t/*) $restore; exit;; esac; exit 1; fi; "
+        . $made['cryptsetup'];
+    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'zcat'] as $cmd) {
+        isset($made[$cmd]) || symlink((string) bin($cmd), "$dir/$cmd");
+    }
+    foreach ($made as $cmd => $does) {
+        file_put_contents("$dir/$cmd", "#!/bin/bash\n$does\n");
+        chmod("$dir/$cmd", 0700);
+    }
+    file_put_contents("$tmp/way", "0\n");
+    file_put_contents("$tmp/log", "[    1.000000] md_write_method=1\n");              // from long ago: the last one holds
+}
+
+/** Blocks as a terminal takes what is pasted: after a line that makes no sense the shell reads on (a script would end there). Its words, line by line. No terminal is needed, none is touched */
+function hippoPaste(string $text, string $tmp, string $cmds): array
+{
+    file_put_contents("$tmp/x.sh", "$text\n");
+    exec('cd ' . escapeshellarg($tmp) . ' && setsid -w /usr/bin/env -i PATH=' . escapeshellarg($cmds) . ' HOME=' . escapeshellarg($cmds) . ' /bin/bash --noprofile --norc --noediting +o history -i <x.sh 2>/dev/null', $out);
+    return $out;
+}
+
 /** Made-up disks and the server around them; whatever is asked is noted in $asked */
 final class HippoBench
 {
@@ -258,12 +292,12 @@ function hippoBenchServer(HippoBench $b, array $over = []): array
     $b->marks['md1p1'] = [[0, 4, '11111111-2222-3333-4444-555555555555']];
     foreach (['sdh1', 'sdi1'] as $p) {
         $b->write($p, 126976, "\x0c\xb1\xba\0\0\0\0\0");
-        $b->marks[$p] = [[126976, 8, '77']];
+        $b->marks[$p] = [[126976, 8, '7777777777777777777']];
     }
     $d = fn (string $n, string $dev, string $type, array $more = []): array => $more + ['name' => $n, 'device' => $dev, 'id' => "MODEL_SERIAL-$n", 'idSb' => "MODEL_SERIAL-$n", 'deviceSb' => "{$dev}1", 'size' => '65536', 'rotational' => '1',
         'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'type' => $type, 'transport' => 'ata'];
     return array_replace_recursive(['parity' => $d('parity', 'sdb', 'Parity'), 'disk1' => $d('disk1', 'sdc', 'Data', ['fsType' => 'xfs', 'fsStatus' => 'Mounted']),
-        'tank' => $d('tank', 'sdh', 'Cache', ['fsType' => 'zfs', 'fsStatus' => 'Mounted', 'uuid' => '77']), 'tank2' => $d('tank2', 'sdi', 'Cache')], $over);
+        'tank' => $d('tank', 'sdh', 'Cache', ['fsType' => 'zfs', 'fsStatus' => 'Mounted', 'uuid' => '7777777777777777777']), 'tank2' => $d('tank2', 'sdi', 'Cache')], $over);
 }
 
 /** A partition table from its raw bytes: what a kernel would take, nothing else — and the same bytes again out of the file */
@@ -529,7 +563,7 @@ function testHippoReview210(): void
         same('P5: formatted anew without encryption: over, and no header block; the old header is put aside', [null, [], true], [$b->entry($d1)['torn'] ?? null, hippoSheetHead($b->entry($d1)), is_file(hippoHeadFile($d1, true))]);
     }, $luks);
     $lab(function (HippoBench $b): void {
-        $b->marks['sdh1'] = array_map(fn (int $at): array => [$at, 8, '77'], [126976, 389120, 500000, 600000]);
+        $b->marks['sdh1'] = array_map(fn (int $at): array => [$at, 8, '7777777777777777777'], [126976, 389120, 500000, 600000]);
         array_map(fn (array $m) => $b->write('sdh1', $m[0], "\x0c\xb1\xba\0\0\0\0\0"), $b->marks['sdh1']);
         $b->exam();
         $b->marks['sdh1'] = array_slice($b->marks['sdh1'], 2);
@@ -1087,8 +1121,13 @@ function testHippoSheet(): void
     $b = new HippoBench(hardeningTmp('hippo-sheet'));
     try {
         $u = '12345678-1234-1234-1234-123456789abc';
-        $b->ini(hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]));
+        [, $xfs, , , $xu] = hippoMade('xfs');
+        $b->ini(hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs'], 'tank' => ['fsType' => 'xfs', 'uuid' => $xu]]));
         $b->write('md1p1', 0, hippoMakeLuks2($u));
+        foreach (['sdh1', 'sdi1'] as $p) {
+            $b->write($p, 0, $xfs);
+            $b->marks[$p] = [[0, 4, $xu]];
+        }
         hippoSetHeads(true);
         $b->exam();
         $sheets = [];
@@ -1099,8 +1138,8 @@ function testHippoSheet(): void
         same('hippo sheet: a table for each, in four blocks; a mark where there is a file system, in one; a header for the encrypted one, in three', [['table', 'save', 'write', 'look'], [], ['mark'], ['fetch', 'save', 'head']],
             [array_column($sheets['tank']['table'], 0), $sheets['parity']['marks'], array_column($sheets['tank']['marks'], 0), array_column($sheets['disk1']['head'], 0)]);
         $lines = fn (string $t, int $n): array => array_slice(explode("\n", $t), 0, $n);
-        $md = ['N=1 &&', 'PART=/dev/md${N}p1 &&', 'grep -qxF "rdevId.$N=MODEL_SERIAL-disk1" /proc/mdstat &&'];
-        same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
+        $md = ['if N=1 &&', 'PART=/dev/md${N}p1 &&', 'grep -qxF "rdevId.$N=MODEL_SERIAL-disk1" /proc/mdstat &&'];
+        same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['if PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
             [$lines($sheets['disk1']['marks'][0][1], 3), $lines($sheets['disk1']['head'][1][1], 3), $lines($sheets['disk1']['head'][2][1], 3), $lines($sheets['tank']['marks'][0][1], 1)]);
         $all = array_map(fn (array $s): string => implode("\n", array_column($s['table'], 1)), $sheets);
         check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null \|))|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
@@ -1117,15 +1156,17 @@ function testHippoSheet(): void
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
-            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^done; done|umask .*"\$OLD" \]|S=.*^  done) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
-            $l = explode("\n", $bare);
+            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|umask .*"\$OLD" \]|S=.*^  done|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
+            [$if, $l] = [str_starts_with($bare, 'if '), explode("\n", $bare = substr($bare, 3))];
             $last = (string) array_pop($l);
+            $if = $if && !str_ends_with((string) end($l), ' &&');
+            $l[count($l) - 1] .= ' &&';
             preg_match_all('/^([A-Z]+)=/m', $bare, $set);
             $uses = preg_match('/\$(DISK|PART)\b/', $bare, $m) ? $m[1] : '';
             $size = $uses === 'DISK' ? (array_search('SIZE=$(blockdev --getsize64 $DISK) &&', $l, true) ?: null) : array_key_first(preg_grep('/^\[ "\$\(blockdev --getsize64 \$PART\)" = \d{8,} \] &&$/', $l));
             $size = $uses === 'DISK' && preg_match('/^\[ "\$SIZE" = \d{8,} \] &&$/', $l[(int) $size + 1] ?? '') !== 1 ? null : $size;
             $first = array_key_first(array_filter($l, fn (string $x): bool => $uses !== '' && str_contains($x, "\$$uses") && !str_contains($x, 'MARKS')));
-            if (preg_match('/^echo OK \|\| echo STOP; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
+            if (!$if || preg_match('/^then echo OK; else echo STOP; fi; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
                 || $uses !== '' && ($size === null || $size !== $first || !in_array($uses, $set[1], true))) {
                 $odd[] = $which;
             }
@@ -1144,30 +1185,19 @@ function testHippoSheet(): void
         // as on the paper: broken by the page's own helper
         $r = newServerNode("{$b->tmp}/lab", ['papers' => array_values($flat)]);
         $paper = $r === null ? $flat : array_combine(array_keys($flat), $r['papers']);
-        $long = array_filter($paper, fn (string $t): bool => max(array_map('strlen', explode("\n", $t))) > 86);
-        same('hippo sheet: on paper no line is wider than the sheet', [], array_keys($long));
+        $long = array_filter($paper, fn (string $t): bool => max(array_map('strlen', explode("\n", $t))) > 90);
+        same('hippo sheet: on paper no line is much wider than the sheet: its letters get a little smaller, it is never broken anywhere', [], array_keys($long));
 
         // done by a shell, on a copy of the disk: whatever names a device, the flash, /tmp or the kernel leads into the test's own folder; it finds these commands and no other, and stand-ins for the three
         // that need a real disk — cryptsetup only writes down what it was asked
-        mkdir("{$b->tmp}/cmds", 0700);
-        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'head', 'cmp', 'od', 'tr', 'sed', 'date', 'grep', 'rm', 'blkid'] as $cmd) {
-            symlink((string) bin($cmd), "{$b->tmp}/cmds/$cmd");
-        }
-        foreach (['blockdev' => HIPPO_T_BLOCKDEV, 'sfdisk' => 'echo "$@"; exec ' . escapeshellarg((string) bin('sfdisk')) . ' "$@"', 'cryptsetup' => 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) echo "$@" >> '
-                . escapeshellarg("{$b->tmp}/asked") . ';; esac'] as $cmd => $does) {
-            file_put_contents("{$b->tmp}/cmds/$cmd", "#!/bin/bash\n$does\n");
-            chmod("{$b->tmp}/cmds/$cmd", 0700);
-        }
-        $sh = fn (string $script): string => 'cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg("{$b->tmp}/cmds") . ' HOME=' . escapeshellarg("{$b->tmp}/cmds") . ' /bin/bash --noprofile --norc ' . escapeshellarg($script) . ' 2>/dev/null </dev/null';
+        hippoCommands("{$b->tmp}/cmds", $b->tmp, ['sfdisk' => 'echo "$@"; exec ' . escapeshellarg((string) bin('sfdisk')) . ' "$@"']);
         $room = "{$b->tmp}/room";
         // whatever a mistake may have made of a command: one that names something outside of the test's folder is never run — this may be a real server
-        $run = function (string $text) use ($b, $sh, $room): array {
+        $run = function (string $text) use ($b, $room): array {
             if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/boot/", "$room/tmp/", "{$b->tmp}/dev/", "{$b->tmp}/heads", "{$b->tmp}/mdstat"], '', $text))) {
                 return ["refused: $text"];
             }
-            file_put_contents("{$b->tmp}/x.sh", "$text\n");
-            exec($sh("{$b->tmp}/x.sh"), $out);
-            return $out;
+            return hippoPaste($text, $b->tmp, "{$b->tmp}/cmds");
         };
         same('hippo sheet: a command that names a real device would never be run here', [true, true, true], array_map(fn (string $t): bool => str_starts_with($run($t)[0] ?? '', 'refused'), ['DISK=/dev/none', 'cd /boot', 'gunzip -f /tmp/none.gz']));
         $psize = fn (string $n): int => (int) $b->entry("MODEL_SERIAL-$n")['psize'];
@@ -1186,7 +1216,7 @@ function testHippoSheet(): void
                 mkdir("$room/tmp", 0700, true);
             }
             return $run(strtr(implode("\n", $blocks), ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/' => "{$b->tmp}/dev/", '/proc/mdstat' => "{$b->tmp}/mdstat", '/boot/' => "$room/boot/", '/tmp/' => "$room/tmp/",
-                'conv=fsync' => 'conv=fsync,notrunc']));           // onto a file dd cuts off what is behind; onto a device it can't
+                'conv=fdatasync' => 'conv=fdatasync,notrunc']));           // onto a file dd cuts off what is behind; onto a device it can't
         };
         $says = fn (array $say): array => array_values(array_intersect($say, ['OK', 'STOP']));
         $ends = fn (string $dev): array => [(string) file_get_contents("{$b->tmp}/dev/$dev", false, null, 0, HIPPO_MIB), (string) file_get_contents("{$b->tmp}/dev/$dev", false, null, HIPPO_T_SIZE - HIPPO_MIB)];
@@ -1203,8 +1233,9 @@ function testHippoSheet(): void
             ftruncate($h, $size);
             fclose($h);
         };
-        $slips = ['left out' => fn (string $t): string => (string) preg_replace('/^.*\n/', '', $t), 'without its «=»' => fn (string $t): string => (string) preg_replace('/^(\w+)=/', '$1-', $t),
-                  'another word' => fn (string $t): string => (string) preg_replace('/^\w+=/', 'DKSI=', $t)];
+        $slips = ['left out' => fn (string $t): string => (string) preg_replace('/^.*\n/', '', $t), 'without its «=»' => fn (string $t): string => (string) preg_replace('/^(if \w+)=/', '$1-', $t),
+                  'another word' => fn (string $t): string => (string) preg_replace('/^if \w+=/', 'if DKSI=', $t)];
+        $no = fn (string $slip): array => $slip === 'left out' ? [] : ['STOP'];             // without its `if` it is no command at all: neither word («STOP or nothing at all» on the sheet)
         $blank = [0, str_repeat("\0", 17408)];
         foreach (['as on the page' => $flat, 'as on paper' => $paper] as $how => $texts) {
             foreach (['tank' => 'sdh', 'disk1' => 'sdc'] as $name => $dev) {
@@ -1258,7 +1289,7 @@ function testHippoSheet(): void
                 $b->write('sdi', ...$blank);
                 foreach (['after its first block' => [$first[0]], 'after all of them' => $first] as $after => $done) {
                     $say = $term([...$done, $texts['tank2 table table'], $f($texts['tank2 table write'])]);
-                    same("hippo sheet ($how): … the second one's first line $slip, $after of the first disk: STOP, and neither is written on", ['STOP', $sum1, $hurt], [end($say), $sum('sdh'), $sum('sdi')]);
+                    same("hippo sheet ($how): … the second one's first line $slip, $after of the first disk: never OK, and neither is written on", [[...array_fill(0, count($done) + 1, 'OK'), ...$no($slip)], $sum1, $hurt], [$says($say), $sum('sdh'), $sum('sdi')]);
                 }
             }
             $back('sdh', $one);
@@ -1270,36 +1301,37 @@ function testHippoSheet(): void
                 $cut("part-$n", $psize($n === 'disk2' ? 'disk1' : $n));
                 $b->at["part-$n"] = ["{$b->tmp}/dev/part-$n", 0];
             }
-            $b->write('part-tank', 126970, "xxxxxx\x0c\xb1\xba\0\0\0\0\0yyyyyy");
+            $b->write('part-tank', 0, $xfs);
+            $b->write('part-tank2', 0, "\0\0\0\0" . substr($xfs, 4));
             $was = $sum('part-tank');
             $mark = $texts['tank marks mark'];
             same("hippo sheet ($how): the mark: it stands there already: OK, nothing changed", [['OK'], $was], [$says($term([$mark])), $sum('part-tank')]);
-            $b->write('part-tank', 126976, str_repeat("\0", 8));
+            $b->write('part-tank', 0, "\0\0\0\0");
             same("hippo sheet ($how): … gone: OK, its very bytes at their place, nothing beside it", [['OK'], $was], [$says($term([$mark])), $sum('part-tank')]);
-            $b->write('part-tank', 126976, "\0\0\0\0\0\0\0\1");
+            $b->write('part-tank', 0, "\0\0\0\1");
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … something else stands at its place: STOP, nothing written", [['STOP'], $hurt], [$says($term([$mark])), $sum('part-tank')]);
-            $b->write('part-tank', 126976, hex2bin('0cb1ba0000000000'));
             // several places: one of them taken — then none is written
-            $e4 = ['marks' => [[126976, '0cb1ba0000000000'], [389120, '0cb1ba0000000000'], [$psize('tank') - 200000, '0cb1ba00000000ff'], [4096, '58465342']]] + $b->entry('MODEL_SERIAL-tank');
+            $e4 = ['marks' => [[0, '58465342'], [389120, 'a1b2c3d4e5f60718'], [$psize('tank') - 200000, 'a1b2c3d4e5f607ff'], [4096, 'cafecafe']]] + $b->entry('MODEL_SERIAL-tank');
             $many = hippoSheetMarks($e4)[0][1];
+            $b->write('part-tank', 0, "\0\0\0\0");
             $b->write('part-tank', 4096, 'full');
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … four places, the last one taken: STOP, not one of them written", [['STOP'], $hurt], [$says($term([$many])), $sum('part-tank')]);
             $b->write('part-tank', 4096, "\0\0\0\0");
-            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], '0cb1ba00000000ff', 'XFSB'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 8)), file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4)]);
+            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], 'a1b2c3d4e5f607ff', 'cafecafe'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 8)), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4))]);
             $was = $sum('part-tank');
             // another file system's on a partition just as big: never onto the one before
             $other = hippoSheetMarks(['marks' => [[0, bin2hex('XFSB')]]] + $b->entry('MODEL_SERIAL-tank2'))[0][1];
             $empty = $sum('part-tank2');
             foreach ($slips as $slip => $f) {
                 $say = $term([$mark, $f($other)]);
-                same("hippo sheet ($how): … another disk's, its first line $slip: STOP, and neither is written on", ['STOP', $was, $empty], [end($say), $sum('part-tank'), $sum('part-tank2')]);
+                same("hippo sheet ($how): … another disk's, its first line $slip: never OK, and neither is written on", [['OK', ...$no($slip)], $was, $empty], [$says($say), $sum('part-tank'), $sum('part-tank2')]);
             }
             $say = $term([$mark, $other]);
             same("hippo sheet ($how): … onto its own, not onto the one before", ['OK', $was, 'XFSB'], [end($say), $sum('part-tank'), file_get_contents("{$b->tmp}/dev/part-tank2", false, null, 0, 4)]);
             $cut('part-tank', $psize('tank') - 512);
-            $b->write('part-tank', 126976, str_repeat("\0", 8));
+            $b->write('part-tank', 0, "\0\0\0\0");
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … a partition of another size: STOP, nothing written", [['STOP'], $hurt], [$says($term([$mark])), $sum('part-tank')]);
             $mark1 = hippoSheetMarks(['marks' => [[0, bin2hex('XFSB')]]] + $b->entry('MODEL_SERIAL-disk1'))[0][1];
@@ -1326,12 +1358,12 @@ function testHippoSheet(): void
             same("hippo sheet ($how): … a partition of another size: STOP, cryptsetup is not even asked", [['OK', 'STOP'], false], [$says($term([$three[0], $three[2]])), is_file("{$b->tmp}/asked")]);
             foreach ($slips as $slip => $f) {
                 $say = $term([$mark, $f($three[2])]);
-                same("hippo sheet ($how): … its first line $slip: STOP, cryptsetup is not even asked", ['STOP', false], [end($say), is_file("{$b->tmp}/asked")]);
+                same("hippo sheet ($how): … its first line $slip: never OK, cryptsetup is not even asked", [['STOP', ...$no($slip)], false], [$says($say), is_file("{$b->tmp}/asked")]);
             }
             same("hippo sheet ($how): … the header isn't in that folder: STOP", ['STOP'], $says($term([strtr($three[0], ['HEADER=' => 'HEADER=nowhere'])])));
         }
-        same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["HEADER={$b->tmp}/heads &&", true, false],
-            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], ") &&\ncryptsetup luksHeaderRestore \$PART "), (bool) preg_match('/^cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
+        same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["if HEADER={$b->tmp}/heads &&", true, false],
+            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], ") &&\n( mdcmd dump\n"), (bool) preg_match('/^\s*cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
 
         // every single number typed wrong once, in three ways: never a byte elsewhere, and OK only when all is as it was
         $wrong = function (string $text): array {
@@ -1373,15 +1405,18 @@ function testHippoSheet(): void
             same("hippo sheet: $name: every number of the four blocks typed wrong, in three ways: the disk is as it was or whole again, never OK without that", [[], true], [$slip, $tried > 60]);
             $back($dev, $good);
         }
-        $cut('part-tank', 0);
-        $cut('part-tank', $psize('tank'));
+        $fresh = function () use ($cut, $psize, $b, $xfs): void {
+            $cut('part-tank', 0);
+            $cut('part-tank', $psize('tank'));
+            $b->write('part-tank', 0, "\0\0\0\0" . substr($xfs, 4));
+        };
+        $fresh();
         [$hurt, $slip] = [$sum('part-tank'), []];
         $many = hippoSheetMarks($e4)[0][1];
         $term([$many]);
         $whole = $sum('part-tank');
         foreach ($wrong($many) as $what => $text) {
-            $cut('part-tank', 0);
-            $cut('part-tank', $psize('tank'));
+            $fresh();
             $say = $term([$text]);
             $now = $sum('part-tank');
             foreach ($e4['marks'] as [$at, $hex]) {
@@ -1436,12 +1471,7 @@ function testHippoSheetKnown(): void
     $b = new HippoBench(hardeningTmp('hippo-known'));
     try {
         [$cmds, $room, $id] = ["{$b->tmp}/cmds", "{$b->tmp}/room", 'MODEL_SERIAL-tank'];
-        mkdir($cmds, 0700);
-        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'od', 'tr', 'sed', 'grep', 'blkid', 'sfdisk'] as $cmd) {
-            symlink((string) bin($cmd), "$cmds/$cmd");
-        }
-        file_put_contents("$cmds/blockdev", "#!/bin/bash\n" . HIPPO_T_BLOCKDEV . "\n");
-        chmod("$cmds/blockdev", 0700);
+        hippoCommands($cmds, $b->tmp);
         [$size, $far, $psize] = [128 << 20, 2048 * 512, 256000 * 512];
         $all = ['xfs', 'btrfs', 'zfs', 'luks2', 'ext4'];
         $put = function (string $file, int $size, array $what): string {
@@ -1462,13 +1492,12 @@ function testHippoSheetKnown(): void
         $run = function (string ...$blocks) use ($b, $cmds, $room): string {
             exec('rm -rf ' . escapeshellarg($room));
             mkdir("$room/tmp", 0700, true);
-            $text = strtr(implode("\n", $blocks), ['/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", 'conv=fsync' => 'conv=fsync,notrunc']);
+            mkdir("$room/boot", 0700, true);
+            $text = strtr(implode("\n", $blocks), ['/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']);
             if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/"], '', $text))) {
                 return 'refused';
             }
-            file_put_contents("{$b->tmp}/x.sh", "$text\n");
-            exec('cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg($cmds) . ' /bin/bash --noprofile --norc x.sh 2>/dev/null </dev/null', $out);
-            return implode(' ', array_intersect($out, ['OK', 'STOP']));
+            return implode(' ', array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']));
         };
         $known = [];
         foreach ([...$all, 'zfs again', 'luks2 again'] as $w) {
@@ -1515,7 +1544,7 @@ function testHippoSheetKnown(): void
                 $was = $put($part, $psize, [$made($fs, $again)]);
                 $wrong["$old, then $new: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
                 $bare = (string) preg_replace('/^case .*?^  .*?; esac &&\n/ms', '', $mark);
-                $harm["$old, then $new"] = $bare !== $mark && $run($bare) === 'OK' && hash_file('xxh3', $part) !== $was;
+                $harm["$old, then $new"] = $bare !== $mark && $run($bare) !== '' && hash_file('xxh3', $part) !== $was;
                 foreach (['a new table, at the same place' => [...$ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), $made($fs, $again, $far)],
                     'a new table, at another place' => [...$ends(hippoMakeGpt([[8192, 258047]], $size, id: 'new')), $made($fs, $again, 8192 * 512)],
                     'no table left' => [$made($fs, $again, $far)], 'over the whole disk' => [$made($fs, $again)]] as $what => $is) {
@@ -1562,7 +1591,8 @@ function testHippoSheetKnown(): void
         $bad = ['*', 'a)b;c', "x\ny", 'a_bcd', '$(id)', 77, str_repeat('a', 41)];
         same('hippo known: an odd uuid in the record: no block for table or mark, no header by it', [[], [], []], [array_filter($bad, fn ($u): bool => hippoSheet(['uuid' => $u] + $e) !== []), array_filter($bad, fn ($u): bool => hippoSheetMarks(['uuid' => $u] + $e) !== []),
             array_filter($bad, fn ($u): bool => hippoSheetHead(['head' => ['uuid' => $u]] + $e) !== [])]);
-        same('hippo known: … none at all: «nothing», or a table alone', [4, true, false], [count(hippoSheet(['uuid' => ''] + $e)), str_contains(hippoSheetMarks(['uuid' => ''] + $e)[0][1], "  2 | 0) ;; *) false;; esac &&\n"), str_contains(hippoSheet(['uuid' => ''] + $e)[2][1], '*0)')]);
+        same('hippo known: … none at all: the table over nothing, or over another table alone; no mark, for nobody could say afterwards that it is the one', [4, true, []],
+            [count(hippoSheet(['uuid' => ''] + $e)), str_contains(hippoSheet(['uuid' => ''] + $e)[2][1], "  2 | 0) ;; *) exit 1;; esac\n"), hippoSheetMarks(['uuid' => ''] + $e)]);
 
         // the page: something else seen on it: no blocks to paste, and it says why
         $now = fn (): array => hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['tank'];
@@ -1593,9 +1623,132 @@ function testHippoSheetKnown(): void
     }
 }
 
+/** What the lab found in the blocks that write (2026-12-28): a letter wrong, a line lost or twice there may never end in an OK, and the array's parity comes out right */
+function testHippoSheetLines(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-lines'));
+    try {
+        [$cmds, $room] = ["{$b->tmp}/cmds", "{$b->tmp}/room"];
+        $dd = escapeshellarg((string) bin('dd'));
+        $t = escapeshellarg($b->tmp);
+        hippoCommands($cmds, $b->tmp, ['dd' => "case \"\$*\" in *conv=fdatasync*) echo \"dd \$(<$t/way)\" >> $t/md-asked; [ ! -e $t/fail ] || exit 1;; esac; exec $dd \"\$@\""]);
+        $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs'], 'tank' => ['fsType' => 'luks:xfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        $luks = ['disk1' => hippoMade('luks2')[1], 'tank' => hippoMade('luks2', true)[1]];
+        $b->write('md1p1', 0, $luks['disk1']);
+        $b->write('sdh1', 0, $luks['tank']);
+        hippoSetHeads(true);
+        $b->exam();
+        [$all, $kept] = [[], []];
+        foreach (['disk1', 'tank'] as $n) {
+            $e = $b->entry("MODEL_SERIAL-$n");
+            $kept[$n] = (string) gzdecode((string) file_get_contents(hippoHeadFile("MODEL_SERIAL-$n")));            // a deleted key slot's rest is not in it
+            $all[$n] = [...array_column(hippoSheet($e), 1), ...array_column(hippoSheetMarks($e), 1), ...array_column(hippoSheetHead($e), 1)];
+        }
+        same('hippo lines: an encrypted disk in the array and one that is a pool: every block there is', [8, 8], array_map('count', array_values($all)));
+
+        // what one letter or one line less would turn into harm, or into an OK that isn't one: nowhere on the sheet
+        $never = function (string $t): array {
+            $t = (string) preg_replace("/^((?:if GOOD=\S+ &&\n)?base64 -d <<'EOF') \| gunzip > \\\$GOOD-(start|end) &&\$/m", '$1', $t);          // from the sheet's own lines, never a file by its name
+            return array_keys(array_filter(['conv=fsync' => str_contains($t, 'conv=fsync'), 'gunzip' => str_contains($t, 'gunzip'), 'an OK of its own' => (bool) preg_match('/echo OK(?!; else echo STOP; fi;)|(?<!then )echo OK/', $t)]));
+        };
+        same('hippo lines: never conv=fsync (one letter less fills up with zeros), never gunzip with a file (one letter wrong puts the only copy away), never an OK a shell reaches by itself', [[], []],
+            [$never(implode("\n", $all['disk1'])), $never(implode("\n", $all['tank']))]);
+        same('hippo lines: … each of them would stand out', [['conv=fsync'], ['gunzip'], ['an OK of its own'], ['an OK of its own']], array_map($never, ['dd conv=fsync', '(gunzip -c "$HEADER/x" > $GOOD-header)', "x &&\necho OK || echo STOP; unset N", "echo OK; else echo STOP; fi;"]));
+        $sets = fn (array $blocks): array => array_map(fn (string $x): array => [substr_count($x, 'mdcmd'), preg_match_all('/^ +trap "mdcmd set \$\{WAS:-md_write_method\}" EXIT; mdcmd set md_write_method 1$/m', $x)], $blocks);
+        same('hippo lines: parity is written another way only for what goes through md, the mark and the header, and what gives the old way back stands before it; a pool\'s disk: not a word of it',
+            [[[0, 0], [0, 0], [0, 0], [0, 0], [3, 1], [0, 0], [0, 0], [3, 1]], array_fill(0, 8, [0, 0])], [$sets($all['disk1']), $sets($all['tank'])]);
+
+        // done, as pasted into a terminal
+        file_put_contents("{$b->tmp}/mdstat", "rdevId.1=MODEL_SERIAL-disk1\n");
+        $part = ['disk1' => "{$b->tmp}/dev/md1p1", 'tank' => "{$b->tmp}/dev/by-id-ata-MODEL_SERIAL-tank-part1"];
+        $put = function (string $n, string $bytes) use ($b, $part): string {
+            $h = fopen($part[$n], 'w');
+            fwrite($h, $bytes);
+            ftruncate($h, (int) $b->entry("MODEL_SERIAL-$n")['psize']);
+            fclose($h);
+            return (string) hash_file('xxh3', $part[$n]);
+        };
+        $paste = function (array $blocks, string $way = '0') use ($b, $room, $cmds): array {
+            exec('rm -rf ' . escapeshellarg($room));
+            mkdir("$room/boot", 0700, true);
+            mkdir("$room/tmp", 0700, true);
+            file_put_contents("{$b->tmp}/way", "$way\n");
+            @unlink("{$b->tmp}/md-asked");
+            $text = strtr(implode("\n", $blocks), ["{$b->tmp}/" => "{$b->tmp}/", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/' => "{$b->tmp}/dev/", '/proc/mdstat' => "{$b->tmp}/mdstat", '/boot/' => "$room/boot/", '/tmp/' => "$room/tmp/",
+                'conv=fdatasync' => 'conv=fdatasync,notrunc']);
+            if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace("{$b->tmp}/", '', $text))) {
+                return [['refused'], [], ''];
+            }
+            $says = array_values(array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']));
+            return [$says, file("{$b->tmp}/md-asked", FILE_IGNORE_NEW_LINES) ?: [], trim((string) file_get_contents("{$b->tmp}/way"))];
+        };
+        $wiped = fn (string $x): string => substr_replace(substr_replace($x, str_repeat("\0", 6), 0, 6), str_repeat("\0", 6), 16384, 6);
+        $gone = fn (string $x): string => str_repeat("\0", strlen($x));
+        foreach (['0', '1'] as $way) {
+            foreach (['disk1' => fn (string ...$x): array => ['dump', 'set md_write_method 1', ...array_map(fn (string $w): string => "$w 1", $x), "set md_write_method $way"], 'tank' => fn (string ...$x): array => array_map(fn (string $w): string => "$w $way", $x)] as $n => $asks) {
+                [, , , , $mark, $fetch, , $head] = $all[$n];
+                $whole = $put($n, $luks[$n]);
+                $put($n, $wiped($luks[$n]));
+                same("hippo lines: $n, parity written the way «$way»: the mark: OK, whole again; around the writing, and never longer, the array's parity comes from all disks", [[['OK'], $asks('dd', 'dd'), $way], true], [$paste([$mark], $way), hash_file('xxh3', $part[$n]) === $whole]);
+                $files = [];
+                foreach (glob("$room/boot/*") ?: [] as $f) {
+                    $files[] = (string) preg_replace('/^.*-(\d+\.\w+)$/', '$1', $f) . ' ' . bin2hex((string) file_get_contents($f));
+                }
+                same("hippo lines: $n: … on the flash: what stood there and what was written, each as long as the mark — right behind it lie keys", ['0.new ' . bin2hex("LUKS\xba\xbe"), '0.old 000000000000', '16384.new ' . bin2hex("SKUL\xba\xbe"), '16384.old 000000000000'], $files);
+                $was = $put($n, substr_replace($wiped($luks[$n]), 'x', 16384, 1));
+                same("hippo lines: $n: … one of its places taken: STOP, nothing written, parity's way not touched", [[['STOP'], [], $way], true], [$paste([$mark], $way), hash_file('xxh3', $part[$n]) === $was]);
+                $was = $put($n, $wiped($luks[$n]));
+                touch("{$b->tmp}/fail");
+                same("hippo lines: $n: … the disk refuses the write: STOP, and the way is as before", [[['STOP'], $asks('dd'), $way], true], [$paste([$mark], $way), hash_file('xxh3', $part[$n]) === $was]);
+                $whole = $put($n, $kept[$n]);
+                $was = $put($n, $gone($luks[$n]));
+                same("hippo lines: $n: the header, cryptsetup's question answered with no: STOP, and the way is as before", [[['OK', 'STOP'], $asks('cryptsetup'), $way], true], [$paste([$fetch, $head], $way), hash_file('xxh3', $part[$n]) === $was]);
+                unlink("{$b->tmp}/fail");
+                same("hippo lines: $n: … with YES: OK, whole again, the same around it", [[['OK', 'OK'], $asks('cryptsetup'), $way], true], [$paste([$fetch, $head], $way), hash_file('xxh3', $part[$n]) === $whole]);
+            }
+        }
+        touch("{$b->tmp}/quiet");
+        rename("{$b->tmp}/log", "{$b->tmp}/log-kept");
+        $put('disk1', $wiped($luks['disk1']));
+        same('hippo lines: the kernel\'s log says nothing of the way: afterwards Unraid\'s default', [['OK'], ['dump', 'set md_write_method 1', 'dd 1', 'dd 1', 'set md_write_method'], '0'], $paste([$all['disk1'][4]], '1'));
+        unlink("{$b->tmp}/quiet");
+        rename("{$b->tmp}/log-kept", "{$b->tmp}/log");
+
+        // one line lost, or there twice: OK only with everything in its place
+        [$slip, $tried] = [[], 0];
+        [, , , , $mark, $fetch, , $head] = $all['disk1'];
+        foreach (['the mark' => [[], $mark, $wiped, $luks['disk1']], 'the header' => [[$fetch], $head, $gone, $kept['disk1']]] as $what => [$before, $block, $hurt, $is]) {
+            $whole = $put('disk1', $is);
+            $l = explode("\n", $block);
+            foreach ($l as $i => $line) {
+                foreach (['lost' => array_diff_key($l, [$i => 1]), 'twice' => [...array_slice($l, 0, $i + 1), ...array_slice($l, $i)]] as $how => $lines) {
+                    $put('disk1', $hurt($luks['disk1']));
+                    [$says] = $paste([...$before, implode("\n", $lines)]);
+                    $tried++;
+                    if (count(array_keys($says, 'OK', true)) > count($before) && hash_file('xxh3', $part['disk1']) !== $whole || in_array('refused', $says, true)) {
+                        $slip[] = "$what, $how: $line";
+                    }
+                }
+            }
+        }
+        same('hippo lines: each line of the mark\'s and the header\'s block lost once, and twice there: never OK without the whole thing', [[], true], [$slip, $tried > 100]);
+        $was = $put('disk1', $wiped($luks['disk1']));
+        same('hippo lines: a letter less in the loop\'s own word: it has nothing to do, and that is no OK', [['STOP'], true], [$paste([str_replace('for K in $MARKS', 'for K in $MARK', $mark)])[0], hash_file('xxh3', $part['disk1']) === $was]);
+        // the folder of the headers may be called anything: an umlaut, a blank, a quote
+        $GLOBALS['hippoHeadsDir'] = "{$b->tmp}/Köpfe d'ici";
+        rename("{$b->tmp}/heads", $GLOBALS['hippoHeadsDir']);
+        same('hippo lines: the headers lie in a folder with an umlaut, a blank and a quote in its name: found', ['OK'], $paste([hippoSheetHead($b->entry('MODEL_SERIAL-disk1'))[0][1]])[0]);
+        same('hippo lines: a letter less in «fdatasync»: dd doesn\'t know that word: STOP, nothing written', [['STOP'], true], [$paste([str_replace('conv=fdatasync', 'conv=datasync', $mark)])[0], hash_file('xxh3', $part['disk1']) === $was]);
+    } finally {
+        $b->close();
+    }
+}
+
 /**
  * The header's way back with the real cryptsetup (Unraid's), on files: the last block compares before it writes, and it asks about a copy, for cryptsetup writes even while it reads. Only `luksHeaderRestore`
- * itself is a stand-in that notes what it was asked: a person types YES there
+ * itself is noted, and told not to ask (-q): a person types YES there
  */
 function testHippoHeadBlock(): void
 {
@@ -1609,14 +1762,7 @@ function testHippoHeadBlock(): void
         $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]);
         $b->ini($ini);
         [$dir, $room, $part] = ["{$b->tmp}/cmds", "{$b->tmp}/room", "{$b->tmp}/dev/md1p1"];
-        mkdir($dir, 0700);
-        foreach (['md5sum', 'stat', 'gunzip', 'gzip', 'head', 'sed', 'date', 'grep', 'rm', 'blkid'] as $cmd) {
-            symlink((string) bin($cmd), "$dir/$cmd");
-        }
-        foreach (['blockdev' => HIPPO_T_BLOCKDEV, 'cryptsetup' => 'echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; [ "$1" = luksHeaderRestore ] || exec ' . escapeshellarg($real) . ' "$@"'] as $cmd => $does) {
-            file_put_contents("$dir/$cmd", "#!/bin/bash\n$does\n");
-            chmod("$dir/$cmd", 0700);
-        }
+        hippoCommands($dir, $b->tmp, ['cryptsetup' => 'echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; exec ' . escapeshellarg($real) . ' "$@"'], escapeshellarg($real) . ' -q "$@"');
         file_put_contents("{$b->tmp}/mdstat", "rdevId.1=MODEL_SERIAL-disk1\n");
         foreach (['one', 'two'] as $k) {
             file_put_contents("{$b->tmp}/key-$k", "made up $k");
@@ -1652,9 +1798,11 @@ function testHippoHeadBlock(): void
             $three = array_map(fn (array $x): string => strtr($x[1], ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/' => "{$b->tmp}/dev/", '/proc/mdstat' => "{$b->tmp}/mdstat", '/boot/' => "$room/boot/", '/tmp/' => "$room/tmp/"]), hippoSheetHead($e));
             $gone = fn (int $at, int $n): string => substr_replace($good, str_repeat("\0", $n), $at, $n);
             $slot = (int) (hippoHead($good)['used'][1][0] ?? 0);
-            $way = [['OK', 'OK', 'OK'], true, true, []];                    // asked for the disk: only to write · the disk as it was until then · nothing left in /tmp
+            $long = strlen($kept = (string) gzdecode((string) file_get_contents(hippoHeadFile('MODEL_SERIAL-disk1'))));             // what deleted key slots left behind is not in it
+            $noise = implode('', array_map(fn (int $i): string => hash('sha512', "noise $i", true), range(1, 4 * HIPPO_MIB / 64)));
+            $way = [['OK', 'OK', 'OK'], true, true, []];                    // asked for the disk: only to write · the header in its place (LUKS1: up to its last key slot) and nothing behind it, or the disk as it was · nothing left in /tmp
             $stop = [['OK', 'OK', 'STOP'], false, true, ['header']];
-            foreach (['as it is' => [$good, $way], 'a new password since' => [$pass, $way], 'its beginning gone' => [$gone(0, 2 * HIPPO_MIB), $way], 'only the key slots gone' => [$gone($slot, 65536), $way], 'its first 4 KiB gone' => [$gone(0, 4096), $way],
+            foreach (['as it is' => [$good, $way], 'a new password since' => [$pass, $way], 'its beginning gone' => [$gone(0, 2 * HIPPO_MIB), $way], 'only the key slots gone' => [$gone($slot, 65536), $way], 'its first 4 KiB gone' => [$gone(0, 4096), $way], 'noise all over it' => [$noise, $way],
                 'the second copy broken' => [$gone(16384, 4096), $way], 'encrypted anew under the same uuid' => [$made($type, $uuid), $stop], 'another disk\'s' => [$made($type), $stop],
                 ...array_combine(array_map(fn (string $f): string => "formatted since: $f", ['xfs', 'btrfs', 'zfs', 'ext4']), array_map(fn (string $f): array => [str_pad(str_repeat("\0", hippoMade($f)[0]) . hippoMade($f)[1], 4 * HIPPO_MIB, "\0"), $stop], ['xfs', 'btrfs', 'zfs', 'ext4'])),
                 'an xfs that wrote over its beginning only' => [substr_replace($good, str_pad(hippoMade('xfs')[1], 4096, "\0"), 0, 4096), $stop]] as $what => [$bytes, $want]) {
@@ -1672,12 +1820,10 @@ function testHippoHeadBlock(): void
                     check("hippo head block: $type, $what: nothing outside of the test's folder is named", false);
                     continue;
                 }
-                file_put_contents("{$b->tmp}/x.sh", "$text\n");
-                $out = [];
-                exec('cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg($dir) . ' /bin/bash --noprofile --norc x.sh 2>/dev/null </dev/null', $out);
+                $out = hippoPaste($text, $b->tmp, $dir);
                 $asked = array_values(preg_grep('#/md1p1#', explode("\n", (string) @file_get_contents("{$b->tmp}/asked"))));
                 same("hippo head block: $type, $what: " . ($want === $way ? 'it fits: given back' : 'STOP, cryptsetup gets no question to ask') . '; asked about the disk before: never', $want,
-                    [array_values(array_intersect($out, ['OK', 'STOP'])), count($asked) === 1 && str_starts_with($asked[0], 'luksHeaderRestore '), hash_file('xxh3', $part) === $was && count($asked) <= 1, array_map(fn (string $f): string => substr((string) strrchr($f, '-'), 1), glob("$room/tmp/*"))]);
+                    [array_values(array_intersect($out, ['OK', 'STOP'])), count($asked) === 1 && str_starts_with($asked[0], 'luksHeaderRestore '), $want === $way ? file_get_contents($part, false, null, 0, $long - 4096) === substr($kept, 0, $long - 4096) && file_get_contents($part, false, null, $long, 4 * HIPPO_MIB - $long) === substr($bytes, $long) : hash_file('xxh3', $part) === $was && !$asked, array_map(fn (string $f): string => substr((string) strrchr($f, '-'), 1), glob("$room/tmp/*"))]);
             }
             // what he says of such a header
             $is = function (string $bytes) use ($b, $ini): ?string {
