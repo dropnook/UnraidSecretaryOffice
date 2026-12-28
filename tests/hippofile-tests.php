@@ -390,7 +390,13 @@ function testHippoExam(): void
         $ini = hippoBenchServer($b);
         $b->ini($ini);
         same('hippo exam: before the first one: no file', [[], null], [hippoFile()['disks'], hippoFile()['at']]);
+        $early = [];
+        foreach (['sdc', 'sdh', 'sdi'] as $dev) {
+            $b->open["start $dev"] = function () use (&$early, $b): void { $early[] = is_file("{$b->tmp}/flash/file.json"); };
+        }
         $b->exam();
+        $b->open = [];
+        same('hippo exam: the flash is written once, at its end, not after every disk', [[], true], [array_filter($early), $early !== [] && is_file("{$b->tmp}/flash/file.json")]);
         $f = hippoFile();
         same('hippo exam: every disk with its place, an array disk with the device parity sees, all of them with a table', [['parity', null, true], ['data', 'md1p1', true], ['pool', null, true], ['pool', null, true]],
             array_map(fn ($n) => [$f['disks']["MODEL_SERIAL-$n"]['place'], $f['disks']["MODEL_SERIAL-$n"]['md'], is_array($f['disks']["MODEL_SERIAL-$n"]['table'])], ['parity', 'disk1', 'tank', 'tank2']));
@@ -513,7 +519,7 @@ function testHippoExamWaits(): void
         $GLOBALS['hippoPaths'] = $b->paths();
         hippoDue();
         $GLOBALS['hippoDueNext'] = 0;
-        hippoDueTick(false, fn () => $began[] = 'no');
+        hippoDueTick(false, function () use (&$began): void { $began[] = 'no'; });
         same('hippo waits: not hired any more: the mark goes, nothing begins', [false, false], [is_file(hippoDueFile()), in_array('no', $began, true)]);
         hippoDue();
         hippoSetSchedule(null, false, "{$b->tmp}/office.cron", false);
