@@ -498,7 +498,7 @@
   "sheet.marks": "Quand seule la signature a disparu",
   "sheet.m1": "Seulement si la table est encore juste et qu'Unraid ne monte quand même plus le disque.",
   "sheet.m2": "Cela aide après une entrée effacée, pas après un formatage.",
-  "sheet.m3": "Colle le bloc pendant que l'array tourne. Il n'écrit que là où il n'y a que des zéros. Après OK, arrête l'array et redémarre-le.",
+  "sheet.m3": "Colle le bloc pendant que l'array tourne. Il n'écrit que sur des zéros, et jamais là où se trouve un autre système de fichiers. Après OK, arrête l'array et redémarre-le.",
   "sheet.heads": "Quand l'en-tête d'un disque chiffré est abîmé",
   "sheet.h1": "Après HEADER= doit figurer le dossier du serveur où se trouve le fichier de l'en-tête. Si tu l'as téléchargé, recopie-le là.",
   "sheet.h2": "Colle les trois blocs pendant que l'array tourne. Le dernier vérifie d'abord que l'en-tête va avec ce disque. S'il pose une question : tape YES, en majuscules.",
@@ -557,7 +557,7 @@
   "sheet.open": "Ouvre quelques fichiers. Si ça marche, appuie sur « {now} » dans la fiche des disques.",
   "sheet.changed": "Attention : ce disque porte aujourd'hui une autre table, voici la précédente. Si tu as repartitionné le disque toi-même, ne colle rien de ceci.",
   "sheet.without": "Disques sans blocs",
-  "sheet.no_pool": "{names} : les pools de plusieurs disques n'ont pas encore été essayés, il n'y a donc pas de retour ici. Ne réécris rien, surtout si le pool continue sans le disque, et demande sur le forum Unraid.",
+  "sheet.no_pool": "{names} : partie d'un pool de plusieurs disques. Ne réécris rien : au laboratoire, avec btrfs, des fichiers étaient ensuite faux, sans aucune erreur. Demande sur le forum Unraid.",
   "sheet.no_moved": "{names} : déplacé depuis le dernier examen. Examine d'abord à nouveau, puis fais une nouvelle feuille.",
   "sheet.no_parity": "{names} : il n'y a aucun fichier dessus. Si tous les disques de données vont bien, Unraid reconstruit la parité.",
   "sheet.h4": "Quand le disque s'ouvre à nouveau, supprime de /boot le fichier du bloc 2 (…-header.img) : les en-têtes n'ont rien à faire sur la clé.",
@@ -650,5 +650,6 @@
   "test.asking": "Je demande à {name} …",
   "mine.ask": "{name} : c'était toi ?",
   "mine.table": "À partir de maintenant, c'est la table qui est aujourd'hui sur le disque qui compte, aussi sur la feuille. L'ancienne reste dans la fiche.",
-  "mine.mark": "À partir de maintenant, c'est la signature qui est aujourd'hui sur le disque qui compte. Je ne garde pas l'ancienne."
+  "mine.mark": "À partir de maintenant, c'est la signature qui est aujourd'hui sur le disque qui compte. Je ne garde pas l'ancienne.",
+  "sheet.no_other": "{names} : il s'y trouve aujourd'hui autre chose que dans la fiche. Ne réécris rien, cela pourrait l'abîmer. Si ce n'était pas toi, demande sur le forum Unraid."
 }

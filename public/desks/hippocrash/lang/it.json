@@ -498,7 +498,7 @@
   "sheet.marks": "Se è sparita solo la firma",
   "sheet.m1": "Solo se la tabella è ancora giusta e Unraid non monta più il disco lo stesso.",
   "sheet.m2": "Aiuta dopo una voce cancellata, non dopo la formattazione.",
-  "sheet.m3": "Incolla il blocco mentre l'array è attivo. Scrive solo dove ci sono soltanto zeri. Dopo OK ferma l'array e riavvialo.",
+  "sheet.m3": "Incolla il blocco mentre l'array è attivo. Scrive solo su zeri, e mai dove c'è un altro file system. Dopo OK ferma l'array e riavvialo.",
   "sheet.heads": "Se l'header di un disco cifrato è rotto",
   "sheet.h1": "Dopo HEADER= deve esserci la cartella del server in cui si trova il file con l'header. Se l'hai scaricato, ricopialo lì.",
   "sheet.h2": "Incolla i tre blocchi mentre l'array è attivo. L'ultimo controlla prima che l'header sia quello di questo disco. Se fa una domanda: scrivi YES, in maiuscolo.",
@@ -557,7 +557,7 @@
   "sheet.open": "Apri qualche file. Se funziona, premi «{now}» nella scheda dei dischi.",
   "sheet.changed": "Attenzione: oggi su questo disco c'è un'altra tabella, qui c'è quella precedente. Se hai suddiviso tu il disco da capo, non incollare nulla.",
   "sheet.without": "Dischi senza blocchi",
-  "sheet.no_pool": "{names}: i pool con più dischi non sono ancora stati provati, perciò qui non c'è una via di ritorno. Non riscrivere nulla, soprattutto se il pool continua senza il disco, e chiedi nel forum di Unraid.",
+  "sheet.no_pool": "{names}: parte di un pool con più dischi. Non riscrivere nulla: in laboratorio, con btrfs, alcuni file erano poi sbagliati, senza alcun errore. Chiedi nel forum di Unraid.",
   "sheet.no_moved": "{names}: spostato dopo l'ultimo controllo. Prima controlla di nuovo, poi fai un nuovo foglio.",
   "sheet.no_parity": "{names}: non contiene file. Se tutti i dischi dati sono a posto, Unraid ricostruisce la parità.",
   "sheet.h4": "Quando il disco si apre di nuovo, cancella da /boot il file del blocco 2 (…-header.img): gli header non vanno sulla chiavetta.",
@@ -650,5 +650,6 @@
   "test.asking": "Sto chiedendo a {name} …",
   "mine.ask": "{name}: sei stato tu?",
   "mine.table": "Da ora vale la tabella che c'è oggi sul disco, anche sul foglio. La precedente resta nella scheda.",
-  "mine.mark": "Da ora vale la firma che c'è oggi sul disco. La precedente non la conservo."
+  "mine.mark": "Da ora vale la firma che c'è oggi sul disco. La precedente non la conservo.",
+  "sheet.no_other": "{names}: oggi contiene qualcosa di diverso rispetto alla scheda. Non riscrivere nulla, potrebbe danneggiarlo. Se non l'hai fatto tu, chiedi nel forum di Unraid."
 }

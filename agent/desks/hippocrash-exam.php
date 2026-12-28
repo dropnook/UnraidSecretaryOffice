@@ -410,6 +410,16 @@ function hippoSureName(array $d, string $sys = '/sys/class/block'): string
     return $k === null ? '' : hippoById($k['dev'], diskstateId($d), $GLOBALS['hippoByIdDir'] ?? '/dev/disk/by-id');
 }
 
+/**
+ * Was the partition read where the good table has it? $used: where the kernel says it begins. With another table on the disk and the server started since, it begins elsewhere: no header there says nothing
+ * about the disk's own, which may be whole
+ */
+function hippoThere(array $e, ?int $used): bool
+{
+    $at = array_column((array) ($e['table']['parts'] ?? []), 1, 0)[(int) ($e['part'] ?? 1)] ?? null;
+    return $used === null || $at === null || $at === $used;
+}
+
 /** One disk read and its entry brought up to date; false: it didn't answer as it should — then nothing of it is written. $byid: hippoSureName() */
 function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys/class/block'): bool
 {
@@ -436,7 +446,7 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys) : null;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
         $e = hippoFileTake(is_array($f['disks'][$id] ?? null) ? $f['disks'][$id] : null, $r, time());
-        $e = $head !== null ? hippoHeadTake($e, $head, time(), $f['heads']) : hippoHeadOver($e, $r, time());
+        $e = $head === null ? hippoHeadOver($e, $r, time()) : (hippoThere($e, $r['used']) ? hippoHeadTake($e, $head, time(), $f['heads']) : $e);
         if (is_array($e['before'] ?? null) && $e['before']['t'] <= time() - HIPPO_SPLIT * 86400) {
             hippoHeadDrop($id, true);
             $e['before'] = null;
@@ -721,11 +731,12 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
-        $state = $state === 'mark' && !empty($e['torn']) ? 'ok' : $state;            // the header says it better: its mark is a part of it
+        $new = $e !== null && empty($e['torn']['other']) && hippoStranger($e);       // no broken header: something else stands where it was
+        $state = $state === 'mark' && !empty($e['torn']) && !$new ? 'ok' : $state;   // the header says it better: its mark is a part of it
         $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys);
         $sheet = $e === null ? [] : hippoSheetOf($e, (string) $name, $d);
         $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
-                                'head' => empty($e['torn']) ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
+                                'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $data !== null && hippoOpenWith($data['dev'], $sys) !== null,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'e' => $e, 'd' => $d];
     }
     return $out;

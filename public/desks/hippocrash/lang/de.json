@@ -498,7 +498,7 @@
   "sheet.marks": "Wenn nur die Kennung weg ist",
   "sheet.m1": "Nur wenn die Tabelle noch stimmt und Unraid die Disk trotzdem nicht mehr einhängt.",
   "sheet.m2": "Das hilft nach einem gelöschten Eintrag, nicht nach dem Formatieren.",
-  "sheet.m3": "Den Block einfügen, solange das Array läuft. Er schreibt nur, wo lauter Nullen stehen. Nach OK das Array stoppen und wieder starten.",
+  "sheet.m3": "Den Block einfügen, solange das Array läuft. Er schreibt nur auf Nullen und nie, wenn ein anderes Dateisystem darauf steht. Nach OK das Array stoppen und wieder starten.",
   "sheet.heads": "Wenn der Kopf einer verschlüsselten Disk kaputt ist",
   "sheet.h1": "Nach HEADER= muss der Ordner stehen, in dem die Datei mit dem Kopf auf dem Server liegt. Hast du sie heruntergeladen, kopiere sie wieder dorthin.",
   "sheet.h2": "Die drei Blöcke einfügen, solange das Array läuft. Der letzte prüft zuerst, ob der Kopf zu dieser Disk passt. Stellt er eine Frage: YES tippen, in Grossbuchstaben.",
@@ -557,7 +557,7 @@
   "sheet.open": "Ein paar Dateien öffnen. Geht das, in der Disk-Akte «{now}» drücken.",
   "sheet.changed": "Achtung: Auf dieser Disk steht heute eine andere Tabelle, hier ist die frühere. Hast du die Disk selbst neu eingeteilt, nichts davon einfügen.",
   "sheet.without": "Disks ohne Blöcke",
-  "sheet.no_pool": "{names}: Pools aus mehreren Disks sind noch nicht ausprobiert, darum steht hier kein Weg zurück. Nichts zurückschreiben, vor allem wenn der Pool ohne die Disk weiterläuft, und im Unraid-Forum fragen.",
+  "sheet.no_pool": "{names}: Teil eines Pools aus mehreren Disks. Nichts zurückschreiben: Im Labor waren bei btrfs danach Dateien falsch, ohne Fehlermeldung. Im Unraid-Forum fragen.",
   "sheet.no_moved": "{names}: seit der letzten Untersuchung umgezogen. Zuerst neu untersuchen, dann ein neues Blatt machen.",
   "sheet.no_parity": "{names}: Darauf liegen keine Dateien. Sind alle Daten-Disks in Ordnung, baut Unraid die Parität neu auf.",
   "sheet.h4": "Geht die Disk wieder auf, die Datei aus Block 2 (…-header.img) aus /boot löschen: Köpfe gehören nicht auf den Stick.",
@@ -650,5 +650,6 @@
   "test.asking": "Ich frage {name} …",
   "mine.ask": "{name}: Warst du das?",
   "mine.table": "Dann gilt ab jetzt die Tabelle, die heute auf der Disk steht, auch auf dem Blatt. Die frühere bleibt in der Akte.",
-  "mine.mark": "Dann gilt ab jetzt die Kennung, die heute auf der Disk steht. Die frühere bewahre ich nicht auf."
+  "mine.mark": "Dann gilt ab jetzt die Kennung, die heute auf der Disk steht. Die frühere bewahre ich nicht auf.",
+  "sheet.no_other": "{names}: Darauf steht heute etwas anderes als in der Akte. Nichts zurückschreiben, das könnte es beschädigen. Warst du es nicht, im Unraid-Forum fragen."
 }

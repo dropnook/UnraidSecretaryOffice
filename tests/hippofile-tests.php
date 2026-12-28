@@ -11,6 +11,8 @@ declare(strict_types=1);
 $GLOBALS['hippoFlashFile'] = '/nonexistent/hippocrash-file.json';           // never the flash of the server the tests run on
 
 const HIPPO_T_SIZE = 64 << 20;
+/** The three questions the sheet has for blockdev, answered for a file */
+const HIPPO_T_BLOCKDEV = 'case "$#$1" in 2--getsize64) stat -L -c %s "$2";; 2--getss) echo 512;; 2--flushbufs) [ -e "$2" ];; *) exit 1;; esac';
 
 /** A GPT as a tool writes one: [the first MiB, the last MiB]. $parts: [[first sector, last sector], …] */
 function hippoMakeGpt(array $parts, int $size = HIPPO_T_SIZE, int $sector = 512, string $id = 'one'): array
@@ -57,6 +59,37 @@ function hippoMakeLuks1(string $uuid): string
         $h .= pack('NN', $i === 0 ? 0x00AC71F3 : 0x0000DEAD, 1000) . str_repeat("\1", 32) . pack('NN', 8 + 256 * $i, 4000);
     }
     return str_pad(str_pad($h, 4096, "\0") . str_repeat('k', 128000), 8 * 512 + 256 * 512, "\0") . str_repeat('OLD KEY ', 16000) . str_repeat("\0", 2 * HIPPO_MIB);
+}
+
+/**
+ * What the real tools write where blkid knows a file system by it, made in the lab with made-up uuids (mkfs.xfs, mkfs.btrfs, mkfs.ext4; Unraid 7.4.0, 2026-12-28), gzip and base64: [where it stands, its bytes,
+ * its signature's place and length, uuid]. ZFS (four labels, here the first one): written by hand, for a real label names the server it was made on; its uuid is the pool's guid. blkid looks for ZFS only
+ * where there are 64 MiB or more
+ */
+function hippoMade(string $fs, bool $again = false): array
+{
+    [$x, $b, $e] = ['H4sIAAAAAAACA4twC3ZiYBBgAAPGCQzoYBUQMDA6MDRAVUBJdqg0VJihEUo3QdSkgNgsECEHhi1bmRiYGBg4kM3l4eRk5mdgkGSAKYIAW4j5/ncY8AMOND7QTsYuCAYDoNEMr0EMn9zn8Qi3jAJ0AABQxdL9AAIAAA==',
+        'H4sIAAAAAAACA4t/KriJAQ9YBQQMTA4MDRAuEwMDI5jBCJWPd/IISguO9+WA67gMkXIIYMRhpCSYbGACU2xQQbhiAZBeKAayG4EUB5oB3FA6kRlJkBHdAoYGVriBMIwXaLk03Tp93+fVjp0W7HZWG8QwvT4KRjSAJrEnDAywtN2AljIgwkoofEZw0mMC0ogkCtGPnuAQ8hewytPDglEwCkbBKBgFo2AUoIIDkFqTFa2WhfMbLqLx0dWjyR9A48Narg5M6C1a0oADxF42nO68hCpPrjsbKHQnA8Qd7Ljc6XARVX7A3Anp0sC7IdCuDZx/4BIqH92d0PjgoLk7R8EoIBEAAGgAragAEAAA',
+        'H4sIAAAAAAACA/uQzMDAMIGRgUGEgWF9AiPDEyAfyEMABQjewA7hKnUYZTMw/P8f/J4RrA7ChwCYPm4ox0aAgcFJiYEhm4WBYRUQMDA7MDRAlDAz0AYwogtwILH3NPX+8q1yvjlv9aMrO1u5wxmBqnkYEP7i+szIwIKsGeh+xgOkWO/AgBp0CpgOAgIWoKAtI8OwAsr6xKl74//PEJnPwzAKBgr0KXYtBwDBl13TAAQAAA=='];
+    $raw = fn (string $s): string => (string) gzdecode((string) base64_decode($s));
+    if ($fs === 'zfs') {
+        $guid = $again ? 1111111111111111112 : 1111111111111111111;
+        $word = fn (string $s): string => pack('N', strlen($s)) . str_pad($s, (strlen($s) + 3) & ~3, "\0");
+        $pair = function (string $name, int $type, string $value) use ($word): string {
+            $p = $word($name) . pack('NN', $type, 1) . $value;
+            return pack('NN', strlen($p) + 8, strlen($p) + 8) . $p;
+        };
+        $list = "\1\1\0\0" . pack('NN', 0, 1) . $pair('version', 8, pack('J', 5000)) . $pair('name', 9, $word('oak')) . $pair('state', 8, pack('J', 0)) . $pair('txg', 8, pack('J', 4))
+            . $pair('pool_guid', 8, pack('J', $guid)) . $pair('guid', 8, pack('J', 7)) . pack('NN', 0, 0);
+        return [16384, $list, 16384, 16, (string) $guid];
+    }
+    $luks = $again ? 'bbbbbbbb-0004-4000-8000-000000000004' : 'aaaaaaaa-0004-4000-8000-000000000004';
+    return match ($fs) {
+        'xfs'   => [0, $raw($x), 0, 4, 'aaaaaaaa-0001-4000-8000-000000000001'],
+        'btrfs' => [65536, $raw($b), 65600, 8, 'aaaaaaaa-0002-4000-8000-000000000002'],
+        'ext4'  => [1024, $raw($e), 1080, 2, 'aaaaaaaa-0003-4000-8000-000000000003'],
+        'luks2' => [0, hippoMakeLuks2($luks), 0, 6, $luks],
+    };
 }
 
 /** Made-up disks and the server around them; whatever is asked is noted in $asked */
@@ -598,6 +631,29 @@ function testHippoHeads(): void
         $b->write('md1p1', 0, hippoMakeLuks2($u));
         $b->exam();
         same('hippo heads: … written back: over', null, $b->entry($id)['torn']);
+        // another table over it: only where the header should be does «none there» mean anything
+        $file = fn (): array => hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk1'];
+        $table = (string) file_get_contents("{$b->tmp}/dev/sdc", false, null, 0, 512);
+        $b->write('sdc', 0, substr(hippoMakeMbr(2048, 120000, 'else')[0], 0, 512));
+        $b->exam();
+        same('hippo heads: another table over it, the server still knows the old one: the header is looked at where it is', ['gone', null], [$file()['state'], $file()['head']]);
+        $b->kernel('sdc', [[1, 2048 * 512, 120000 * 512]]);
+        $b->md(1, 'sdc', 2048 * 512, 120000 * 512);
+        [$marks, $b->marks['md1p1']] = [$b->marks['md1p1'], []];
+        $b->exam();
+        same('hippo heads: … started since, the partition begins elsewhere: no word of a broken header, the good one stays', ['changed', null, $good], [$file()['state'], $file()['head'], (string) file_get_contents($f)]);
+        $b->write('sdc', 0, $table);
+        $b->kernel('sdc', [[1, 64 * 512, HIPPO_T_SIZE - 64 * 512]]);
+        $b->md(1, 'sdc', 64 * 512, HIPPO_T_SIZE - 64 * 512);
+        $b->write('md1p1', 0, str_repeat("\0", 40960));
+        $b->write('sdc', 0, substr(hippoMakeMbr(2048, 120000, 'else')[0], 0, 512));
+        $b->exam();
+        same('hippo heads: … both gone, table and header, before a start: both are said', ['gone', 'gone'], [$file()['state'], $file()['head']]);
+        $b->marks['md1p1'] = $marks;
+        $b->write('sdc', 0, $table);
+        $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->exam();
+        same('hippo heads: … all of it back', ['ok', null], [$file()['state'], $file()['head']]);
         $b->write('md1p1', 0, str_repeat("\0", 4096));
         $b->exam();
         same('hippo heads: only the first of its two copies broken: the good one stays, and it is said as what it is', [$good, true, 'half'],
@@ -963,6 +1019,7 @@ function testHippoSheet(): void
         $u = '12345678-1234-1234-1234-123456789abc';
         $b->ini(hippoBenchServer($b, ['disk1' => ['fsType' => 'luks:xfs']]));
         $b->write('md1p1', 0, hippoMakeLuks2($u));
+        $b->marks['md1p1'] = [[0, 6, $u]];
         hippoSetHeads(true);
         $b->exam();
         $sheets = [];
@@ -977,7 +1034,7 @@ function testHippoSheet(): void
         same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
             [$lines($sheets['disk1']['marks'][0][1], 3), $lines($sheets['disk1']['head'][1][1], 3), $lines($sheets['disk1']['head'][2][1], 3), $lines($sheets['tank']['marks'][0][1], 1)]);
         $all = array_map(fn (array $s): string => implode("\n", array_column($s['table'], 1)), $sheets);
-        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK;)|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
+        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null \|))|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
 
         $flat = [];
         foreach ($sheets as $n => $s) {
@@ -987,10 +1044,11 @@ function testHippoSheet(): void
                 }
             }
         }
+        same('hippo sheet: nothing in a block but what a terminal takes as it is: no odd character', [], array_keys(preg_grep('/[^\x20-\x7e\n]/', $flat)));
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
-            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^done; done|umask .*"\$OLD" \]) \)/ms'], ['$1', '( … )'], $text);
+            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^done; done|umask .*"\$OLD" \]|S=.*^  done) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
             $l = explode("\n", $bare);
             $last = (string) array_pop($l);
             preg_match_all('/^([A-Z]+)=/m', $bare, $set);
@@ -1023,10 +1081,10 @@ function testHippoSheet(): void
         // done by a shell, on a copy of the disk: whatever names a device, the flash, /tmp or the kernel leads into the test's own folder; it finds these commands and no other, and stand-ins for the three
         // that need a real disk — cryptsetup only writes down what it was asked
         mkdir("{$b->tmp}/cmds", 0700);
-        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'head', 'cmp', 'od', 'tr', 'sed', 'date', 'grep', 'rm'] as $cmd) {
+        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'head', 'cmp', 'od', 'tr', 'sed', 'date', 'grep', 'rm', 'blkid'] as $cmd) {
             symlink((string) bin($cmd), "{$b->tmp}/cmds/$cmd");
         }
-        foreach (['blockdev' => '[ "$1" = --getsize64 ] && [ $# = 2 ] && stat -L -c %s "$2"', 'sfdisk' => 'echo "$@"', 'cryptsetup' => 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) echo "$@" >> '
+        foreach (['blockdev' => HIPPO_T_BLOCKDEV, 'sfdisk' => 'echo "$@"; exec ' . escapeshellarg((string) bin('sfdisk')) . ' "$@"', 'cryptsetup' => 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) echo "$@" >> '
                 . escapeshellarg("{$b->tmp}/asked") . ';; esac'] as $cmd => $does) {
             file_put_contents("{$b->tmp}/cmds/$cmd", "#!/bin/bash\n$does\n");
             chmod("{$b->tmp}/cmds/$cmd", 0700);
@@ -1236,7 +1294,8 @@ function testHippoSheet(): void
                     $say = $term($i === 3 ? [$four[0], $text] : array_replace(array_slice($four, 0, 3), [$i => $text]));
                     $now = $sum($dev);
                     $tried++;
-                    if (!in_array($now, [$hurt, $whole], true) || end($say) === 'OK' && $now !== $whole) {
+                    // a number gone from the pattern (« | 0 »): the shell takes the whole block for nonsense and says neither OK nor STOP — the last word is then the block's before
+                    if (!in_array($now, [$hurt, $whole], true) || count($says($say)) === ($i === 3 ? 2 : 3) && end($say) === 'OK' && $now !== $whole) {
                         $slip[] = "block $i: $what";
                     }
                     $now === $hurt || $back($dev, $bad);
@@ -1300,6 +1359,164 @@ function testHippoSheet(): void
 }
 
 /**
+ * An old sheet, a disk formatted since: before a block writes it asks blkid (the real one) what stands there today, and only what the record knows, or nothing, lets it go on. Every pair of the file systems
+ * Unraid makes, and ext4 — and the accidents the blocks are for, which must still go on. The lab did the same with real file systems, tables and files (docs/DEVELOPMENT.md)
+ */
+function testHippoSheetKnown(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-known'));
+    try {
+        [$cmds, $room, $id] = ["{$b->tmp}/cmds", "{$b->tmp}/room", 'MODEL_SERIAL-tank'];
+        mkdir($cmds, 0700);
+        foreach (['dd', 'base64', 'md5sum', 'stat', 'gunzip', 'gzip', 'od', 'tr', 'sed', 'grep', 'blkid', 'sfdisk'] as $cmd) {
+            symlink((string) bin($cmd), "$cmds/$cmd");
+        }
+        file_put_contents("$cmds/blockdev", "#!/bin/bash\n" . HIPPO_T_BLOCKDEV . "\n");
+        chmod("$cmds/blockdev", 0700);
+        [$size, $far, $psize] = [128 << 20, 2048 * 512, 256000 * 512];
+        $all = ['xfs', 'btrfs', 'zfs', 'luks2', 'ext4'];
+        $put = function (string $file, int $size, array $what): string {
+            @unlink($file);
+            $h = fopen($file, 'c+');
+            ftruncate($h, $size);
+            foreach ($what as [$at, $bytes]) {
+                fseek($h, $at);
+                fwrite($h, $bytes);
+            }
+            fclose($h);
+            return (string) hash_file('xxh3', $file);
+        };
+        $ends = fn (array $e): array => [[0, $e[0]], [$size - HIPPO_MIB, $e[1]]];
+        $made = fn (string $fs, bool $again = false, int $from = 0): array => [$from + hippoMade($fs, $again)[0], hippoMade($fs, $again)[1]];
+        // the disk's own file and its partition's, each as one block needs it
+        [$disk, $part] = ["{$b->tmp}/dev/by-id-ata-$id", "{$b->tmp}/dev/by-id-ata-$id-part1"];
+        $run = function (string ...$blocks) use ($b, $cmds, $room): string {
+            exec('rm -rf ' . escapeshellarg($room));
+            mkdir("$room/tmp", 0700, true);
+            $text = strtr(implode("\n", $blocks), ['/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", 'conv=fsync' => 'conv=fsync,notrunc']);
+            if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/"], '', $text))) {
+                return 'refused';
+            }
+            file_put_contents("{$b->tmp}/x.sh", "$text\n");
+            exec('cd ' . escapeshellarg($b->tmp) . ' && /usr/bin/env -i PATH=' . escapeshellarg($cmds) . ' /bin/bash --noprofile --norc x.sh 2>/dev/null </dev/null', $out);
+            return implode(' ', array_intersect($out, ['OK', 'STOP']));
+        };
+        $known = [];
+        foreach ([...$all, 'zfs again', 'luks2 again'] as $w) {
+            [$fs, $again] = explode(' ', "$w ");
+            $put($part, $psize, [$made($fs, $again !== '')]);
+            exec(escapeshellarg((string) bin('blkid')) . ' -p -s UUID -o value ' . escapeshellarg($part), $known[$w]);
+        }
+        same('hippo known: blkid knows each of the made-up ones by its uuid', array_map(fn (string $w): array => [hippoMade(explode(' ', $w)[0], str_contains($w, ' '))[4]], array_combine(array_keys($known), array_keys($known))), $known);
+
+        $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
+        $x = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'x');
+        [$wrong, $way, $harm] = [[], [], []];
+        foreach ($all as $old) {
+            foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
+                @unlink($f);
+            }
+            $ini = hippoBenchServer($b, ['tank' => ['fsType' => $old === 'luks2' ? 'luks:xfs' : $old, 'uuid' => '']]);
+            unset($ini['tank2']);
+            $b->ini($ini);
+            $b->disk('sdh', $gpt, [[1, $far, $psize]], "ata-$id", $size);
+            [$from, $bytes, $at, $n, $uuid] = hippoMade($old);
+            $b->write('sdh1', $from, $bytes);
+            $b->marks['sdh1'] = [[$at, $n, $uuid], ...($old === 'luks2' ? [[16384, 6, $uuid]] : [])];
+            $b->exam();
+            $e = $b->entry($id);
+            $mark = hippoSheetMarks($e)[0][1] ?? '';
+            [$lay, , $write] = array_column(hippoSheet($e), 1) + ['', '', ''];
+            // what they are for: go on
+            $wiped = [[$at, str_repeat("\0", $n)], ...($old === 'luks2' ? [[16384, str_repeat("\0", 6)]] : [])];
+            $whole = $put($part, $psize, [$made($old)]);
+            $way["$old: its mark, nothing happened"] = [$run($mark), hash_file('xxh3', $part) === $whole];
+            $put($part, $psize, [$made($old), ...$wiped]);
+            $way["$old: its mark wiped"] = [$run($mark), hash_file('xxh3', $part) === $whole];
+            $mine = [...$ends($gpt), $made($old, false, $far)];
+            $whole = $put($disk, $size, $mine);
+            foreach (['nothing happened' => [], 'its beginning wiped' => [[0, str_repeat("\0", 32768)]], 'both ends wiped' => [[0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]],
+                'another table, nothing in it' => [[0, substr($x[0], 0, 17408)], [$size - 16896, substr($x[1], -16896)]]] as $what => $hurt) {
+                $put($disk, $size, [...$mine, ...$hurt]);
+                $way["$old: its table, $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $whole];
+            }
+            // formatted since: not one byte
+            foreach ([...array_diff($all, [$old]), ...array_intersect(["$old again"], array_keys($known))] as $new) {
+                [$fs, $again] = [explode(' ', $new)[0], str_contains($new, ' ')];
+                $was = $put($part, $psize, [$made($fs, $again)]);
+                $wrong["$old, then $new: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
+                $bare = (string) preg_replace('/^case .*?^  .*?; esac &&\n/ms', '', $mark);
+                $harm["$old, then $new"] = $bare !== $mark && $run($bare) === 'OK' && hash_file('xxh3', $part) !== $was;
+                foreach (['a new table, at the same place' => [...$ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), $made($fs, $again, $far)],
+                    'a new table, at another place' => [...$ends(hippoMakeGpt([[8192, 258047]], $size, id: 'new')), $made($fs, $again, 8192 * 512)],
+                    'no table left' => [$made($fs, $again, $far)], 'over the whole disk' => [$made($fs, $again)]] as $what => $is) {
+                    $was = $put($disk, $size, $is);
+                    $wrong["$old, then $new: $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
+                }
+            }
+        }
+        same('hippo known: the accidents the blocks are for: they go on, and all is as it was', [], array_filter($way, fn (array $x): bool => !in_array($x, [['OK', true], ['OK OK', true]], true)));
+        same('hippo known: formatted since, every pair, the mark and the table: STOP, not one byte written', [], array_filter($wrong, fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true)));
+        same('hippo known: … this many of each', [30, 110], [count($way), count($wrong)]);
+        same('hippo known: … without the question an old btrfs mark would go into a new XFS: its place is zeros there', true, $harm['btrfs, then xfs']);
+
+        // a partition the record knows besides (a pool beside what the server starts from) has a uuid of its own: no reason to stop. At its own place only
+        foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
+            @unlink($f);
+        }
+        $b->ini($ini);
+        $two = hippoMakeGpt([[2048, 8191], [8192, 258047]], $size, id: 'two');
+        $b->disk('sdh', $two, [[1, $far, 6144 * 512], [2, 8192 * 512, 249856 * 512]], "ata-$id", $size);
+        $ini['tank']['deviceSb'] = 'sdh2';
+        $b->ini($ini);
+        $b->write('sdh1', ...$made('ext4'));
+        $b->write('sdh2', ...$made('xfs'));
+        $b->marks = ['sdh2' => [[0, 4, hippoMade('xfs')[4]]]] + $b->marks;
+        $b->exam();
+        $e = $b->entry($id);
+        [$lay, , $write] = array_column(hippoSheet($e), 1) + ['', '', ''];
+        $mine = [...$ends($two), $made('ext4', false, $far), $made('xfs', false, 8192 * 512)];
+        $whole = $put($disk, $size, $mine);
+        $put($disk, $size, [...$mine, [0, str_repeat("\0", 17408)]]);           // the copy at the end still tells of both
+        same('hippo known: a second partition the record knows, with another file system in it: goes on', [2, 'OK OK', true], [$e['part'], $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
+        $was = $put($disk, $size, [...$ends(hippoMakeGpt([[2048, 6143], [8192, 258047]], $size, id: 'new')), $made('ext4', false, $far), $made('xfs', false, 8192 * 512)]);
+        same('hippo known: … the same one in a partition of another size: STOP', ['OK STOP', true], [$run($lay, $write), hash_file('xxh3', $disk) === $was]);
+
+        // the uuid gets into a pattern of the shell: letters, digits and lines, else there is no block. Without one: only an empty place will do
+        $bad = ['*', 'a)b;c', "x\ny", 'a_bcd', '$(id)', 77, str_repeat('a', 41)];
+        same('hippo known: an odd uuid in the record: no block for table or mark, no header by it', [[], [], []], [array_filter($bad, fn ($u): bool => hippoSheet(['uuid' => $u] + $e) !== []), array_filter($bad, fn ($u): bool => hippoSheetMarks(['uuid' => $u] + $e) !== []),
+            array_filter($bad, fn ($u): bool => hippoSheetHead(['head' => ['uuid' => $u]] + $e) !== [])]);
+        same('hippo known: … none at all: «nothing», or a table alone', [4, true, false], [count(hippoSheet(['uuid' => ''] + $e)), str_contains(hippoSheetMarks(['uuid' => ''] + $e)[0][1], "  2 | 0) ;; *) false;; esac &&\n"), str_contains(hippoSheet(['uuid' => ''] + $e)[2][1], '*0)')]);
+
+        // the page: something else seen on it: no blocks to paste, and it says why
+        $now = fn (): array => hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['tank'];
+        $says = fn (array $x): array => [$x['state'], $x['head'], $x['way'], hippoSheetOf($x['e'], 'tank', $x['d'])['no']];
+        same('hippo known: the page: as it was: a way back', ['ok', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+        $none = ['table' => false, 'marks' => false, 'head' => false];
+        $ini['tank']['fsStatus'] = 'Unmountable: wrong or no file system';
+        $b->ini($ini);
+        $b->marks['sdh2'] = [[65600, 8, hippoMade('btrfs')[4]]];
+        $b->write('sdh2', ...$made('btrfs'));
+        $b->exam();
+        same('hippo known: … another file system on it: none, for the table neither', ['mark', null, $none, 'other'], $says($now()));
+        $b->marks['sdh2'] = [];
+        $b->exam();
+        same('hippo known: … only its mark gone: there it is again', ['mark', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+        $b->disk('sdh', hippoMakeGpt([[4096, 258047]], $size, id: 'new'), [[1, 4096 * 512, 253952 * 512]], "ata-$id", $size);
+        $ini['tank']['deviceSb'] = 'sdh1';
+        $b->ini($ini);
+        $b->marks = ['sdh1' => [[0, 4, 'cccccccc-0001-4000-8000-000000000001']]];
+        $b->exam();
+        same('hippo known: … another table with something of its own in it: none', ['changed', null, $none, 'other'], $says($now()));
+        $b->marks = [];
+        $b->exam();
+        same('hippo known: … another table and nothing in it: that is the accident', ['changed', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+    } finally {
+        $b->close();
+    }
+}
+
+/**
  * The header's way back with the real cryptsetup (Unraid's), on files: the last block compares before it writes, and it asks about a copy, for cryptsetup writes even while it reads. Only `luksHeaderRestore`
  * itself is a stand-in that notes what it was asked: a person types YES there
  */
@@ -1316,10 +1533,10 @@ function testHippoHeadBlock(): void
         $b->ini($ini);
         [$dir, $room, $part] = ["{$b->tmp}/cmds", "{$b->tmp}/room", "{$b->tmp}/dev/md1p1"];
         mkdir($dir, 0700);
-        foreach (['md5sum', 'stat', 'gunzip', 'gzip', 'head', 'sed', 'date', 'grep', 'rm'] as $cmd) {
+        foreach (['md5sum', 'stat', 'gunzip', 'gzip', 'head', 'sed', 'date', 'grep', 'rm', 'blkid'] as $cmd) {
             symlink((string) bin($cmd), "$dir/$cmd");
         }
-        foreach (['blockdev' => 'stat -L -c %s "$2"', 'cryptsetup' => 'echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; [ "$1" = luksHeaderRestore ] || exec ' . escapeshellarg($real) . ' "$@"'] as $cmd => $does) {
+        foreach (['blockdev' => HIPPO_T_BLOCKDEV, 'cryptsetup' => 'echo "$@" >> ' . escapeshellarg("{$b->tmp}/asked") . '; [ "$1" = luksHeaderRestore ] || exec ' . escapeshellarg($real) . ' "$@"'] as $cmd => $does) {
             file_put_contents("$dir/$cmd", "#!/bin/bash\n$does\n");
             chmod("$dir/$cmd", 0700);
         }
@@ -1340,7 +1557,8 @@ function testHippoHeadBlock(): void
             return $luks("luksFormat --type $type" . ($type === 'luks2' ? ' --luks2-metadata-size 16k --luks2-keyslots-size 1024k' : '') . ($uuid === null ? '' : " --uuid $uuid")) ? (string) file_get_contents($img, false, null, 0, 4 * HIPPO_MIB) : '';
         };
         hippoSetHeads(true);
-        $psize = HIPPO_T_SIZE - 64 * 512;
+        $psize = 80 * HIPPO_MIB;                        // blkid looks for ZFS from 64 MiB on
+        $b->md(1, 'sdc', 64 * 512, $psize);
         foreach (['luks2', 'luks1'] as $type) {
             $good = $made($type);
             file_put_contents($img, $good);
@@ -1357,7 +1575,9 @@ function testHippoHeadBlock(): void
             $way = [['OK', 'OK', 'OK'], true, true, []];                    // asked for the disk: only to write · the disk as it was until then · nothing left in /tmp
             $stop = [['OK', 'OK', 'STOP'], false, true, ['header']];
             foreach (['as it is' => [$good, $way], 'a new password since' => [$pass, $way], 'its beginning gone' => [$gone(0, 2 * HIPPO_MIB), $way], 'only the key slots gone' => [$gone($slot, 65536), $way], 'its first 4 KiB gone' => [$gone(0, 4096), $way],
-                'the second copy broken' => [$gone(16384, 4096), $way], 'encrypted anew under the same uuid' => [$made($type, $uuid), $stop], 'another disk\'s' => [$made($type), $stop]] as $what => [$bytes, $want]) {
+                'the second copy broken' => [$gone(16384, 4096), $way], 'encrypted anew under the same uuid' => [$made($type, $uuid), $stop], 'another disk\'s' => [$made($type), $stop],
+                ...array_combine(array_map(fn (string $f): string => "formatted since: $f", ['xfs', 'btrfs', 'zfs', 'ext4']), array_map(fn (string $f): array => [str_pad(str_repeat("\0", hippoMade($f)[0]) . hippoMade($f)[1], 4 * HIPPO_MIB, "\0"), $stop], ['xfs', 'btrfs', 'zfs', 'ext4'])),
+                'an xfs that wrote over its beginning only' => [substr_replace($good, str_pad(hippoMade('xfs')[1], 4096, "\0"), 0, 4096), $stop]] as $what => [$bytes, $want]) {
                 exec('rm -rf ' . escapeshellarg($room));
                 mkdir("$room/boot", 0700, true);
                 mkdir("$room/tmp", 0700, true);

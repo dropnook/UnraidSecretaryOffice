@@ -498,7 +498,7 @@
   "sheet.marks": "When only the signature is gone",
   "sheet.m1": "Only when the table is still right and Unraid no longer mounts the disk all the same.",
   "sheet.m2": "It helps after a deleted entry, not after formatting.",
-  "sheet.m3": "Paste the block while the array is running. It only writes where nothing but zeros stand. After OK stop the array and start it again.",
+  "sheet.m3": "Paste the block while the array is running. It only writes onto zeros, and never where another file system is. After OK stop the array and start it again.",
   "sheet.heads": "When the header of an encrypted disk is broken",
   "sheet.h1": "After HEADER= must stand the folder on the server that holds the file with the header. If you downloaded it, copy it back there.",
   "sheet.h2": "Paste the three blocks while the array is running. The last one first checks that the header fits this disk. If it asks a question: type YES, in capital letters.",
@@ -557,7 +557,7 @@
   "sheet.open": "Open a few files. If that works, press «{now}» in the disk record.",
   "sheet.changed": "Careful: this disk holds another table today, here is the earlier one. If you laid the disk out anew yourself, paste nothing of this.",
   "sheet.without": "Disks without blocks",
-  "sheet.no_pool": "{names}: pools of several disks have not been tried yet, so there is no way back here. Write nothing back, above all when the pool keeps running without the disk, and ask in the Unraid forum.",
+  "sheet.no_pool": "{names}: part of a pool of several disks. Write nothing back: in the lab some files on btrfs were wrong afterwards, without an error. Ask in the Unraid forum.",
   "sheet.no_moved": "{names}: moved since the last examination. Examine again first, then make a new sheet.",
   "sheet.no_parity": "{names}: no files are on it. If all data disks are fine, Unraid builds parity anew.",
   "sheet.h4": "Once the disk opens again, delete the file of block 2 (…-header.img) from /boot: headers do not belong on the flash drive.",
@@ -650,5 +650,6 @@
   "test.asking": "I am asking {name} …",
   "mine.ask": "{name}: was that you?",
   "mine.table": "From now on the table that is on the disk today is the one that counts, on the sheet too. The earlier one stays in the record.",
-  "mine.mark": "From now on the signature that is on the disk today is the one that counts. I do not keep the earlier one."
+  "mine.mark": "From now on the signature that is on the disk today is the one that counts. I do not keep the earlier one.",
+  "sheet.no_other": "{names}: today something else is on it than in the record. Write nothing back, that could damage it. If it wasn't you, ask in the Unraid forum."
 }

@@ -498,7 +498,7 @@
   "sheet.marks": "Cuando solo falta la firma",
   "sheet.m1": "Solo si la tabla sigue bien y aun así Unraid ya no monta el disco.",
   "sheet.m2": "Ayuda tras una entrada borrada, no tras formatear.",
-  "sheet.m3": "Pega el bloque con el array en marcha. Solo escribe donde no hay más que ceros. Después de OK, para el array y vuelve a iniciarlo.",
+  "sheet.m3": "Pega el bloque con el array en marcha. Solo escribe sobre ceros, y nunca donde hay otro sistema de archivos. Después de OK, para el array y vuelve a iniciarlo.",
   "sheet.heads": "Cuando la cabecera de un disco cifrado está dañada",
   "sheet.h1": "Tras HEADER= debe estar la carpeta del servidor donde se encuentra el archivo con la cabecera. Si lo descargaste, cópialo de nuevo ahí.",
   "sheet.h2": "Pega los tres bloques con el array en marcha. El último comprueba primero que la cabecera corresponde a este disco. Si hace una pregunta: escribe YES, en mayúsculas.",
@@ -557,7 +557,7 @@
   "sheet.open": "Abre algunos archivos. Si funciona, pulsa «{now}» en la ficha de los discos.",
   "sheet.changed": "Atención: hoy este disco tiene otra tabla, aquí está la anterior. Si has particionado tú el disco de nuevo, no pegues nada de esto.",
   "sheet.without": "Discos sin bloques",
-  "sheet.no_pool": "{names}: los pools de varios discos aún no se han probado, por eso aquí no hay camino de vuelta. No vuelvas a escribir nada, sobre todo si el pool sigue sin el disco, y pregunta en el foro de Unraid.",
+  "sheet.no_pool": "{names}: parte de un pool de varios discos. No vuelvas a escribir nada: en el laboratorio, con btrfs, algunos archivos quedaron mal, sin ningún error. Pregunta en el foro de Unraid.",
   "sheet.no_moved": "{names}: cambiado de sitio desde el último examen. Primero examina de nuevo y luego haz una hoja nueva.",
   "sheet.no_parity": "{names}: no contiene archivos. Si todos los discos de datos están bien, Unraid reconstruye la paridad.",
   "sheet.h4": "Cuando el disco vuelva a abrirse, borra de /boot el archivo del bloque 2 (…-header.img): las cabeceras no deben estar en la memoria USB.",
@@ -650,5 +650,6 @@
   "test.asking": "Estoy preguntando a {name} …",
   "mine.ask": "{name}: ¿fuiste tú?",
   "mine.table": "Desde ahora vale la tabla que hay hoy en el disco, también en la hoja. La anterior se queda en la ficha.",
-  "mine.mark": "Desde ahora vale la firma que hay hoy en el disco. La anterior no la guardo."
+  "mine.mark": "Desde ahora vale la firma que hay hoy en el disco. La anterior no la guardo.",
+  "sheet.no_other": "{names}: hoy hay en él algo distinto de lo que dice la ficha. No vuelvas a escribir nada, podría dañarlo. Si no fuiste tú, pregunta en el foro de Unraid."
 }

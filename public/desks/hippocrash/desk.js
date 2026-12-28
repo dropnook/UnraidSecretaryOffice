@@ -1310,7 +1310,7 @@ function sheet(copy) {
   part('table', 'sheet.steps', [steps(['t1', 't2', 'open']), el('p', '', T('sheet.limit'))]);
   part('marks', 'sheet.marks', [steps(['m1', 'm2', 'm3', 'open', ...array('marks')])]);
   part('head', 'sheet.heads', [steps(['h1', 'h2', 'h3', 'h4', 'open', ...array('head')])]);
-  const without = ['pool', 'moved', 'parity'].filter((k) => none(k).length);
+  const without = ['pool', 'other', 'moved', 'parity'].filter((k) => none(k).length);
   if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map((k) => el('p', '', T(`sheet.no_${k}`, { names: none(k).join('; ') }))));
   return p;
 }

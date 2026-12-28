@@ -540,10 +540,35 @@ function hippoHeadsClear(): int
 // ===================================================================== the sheet
 
 /**
+ * The question every block asks before it writes: what stands there today, by blkid's own look (-p: never out of its cache, and it only reads)? Nothing that has a name (exit 2; 0 without a word: a table
+ * alone), or what the record knows by its uuid: go on. Anything else came there since, and a few good bytes of the old one, though they went onto zeros, would break it (an old btrfs mark on a new XFS):
+ * STOP. So do two names at once and every other trouble. $where: what blkid looks at · $no: how this block stops. Before it `blockdev --flushbufs`: a disk and its partition have a cache each, and the
+ * disk's may still show what the partition had before. Word by word as the lab measured it; the uuid stands in the pattern itself, for a line left out would let everything pass
+ */
+function hippoSheetKnown(string $uuid, string $where, string $no): string
+{
+    return "case \$(blkid -p -s UUID -s TYPE -o value $where; echo \$?) in\n  2 | 0" . ($uuid === '' ? '' : " | $uuid*0") . ") ;; *) $no;; esac";
+}
+
+/** The uuid a block may ask for: '' where the record knows none, null for one no pattern of a shell should get to see — then there is no block */
+function hippoSheetUuid(mixed $uuid): ?string
+{
+    return $uuid === null || $uuid === '' ? '' : (is_string($uuid) && preg_match('/^[0-9A-Za-z-]{4,40}$/D', $uuid) ? $uuid : null);
+}
+
+/** Something else has come onto the disk since: what the last examination found there — in the partition of another table, else at the mark's place — goes by a uuid, and it isn't the record's */
+function hippoStranger(array $e): bool
+{
+    $seen = (string) (is_array($e['new'] ?? null) ? $e['new']['with']['uuid'] ?? '' : $e['mark']['uuid'] ?? '');
+    return $seen !== '' && $seen !== (string) ($e['uuid'] ?? '');
+}
+
+/**
  * What the sheet has for the disk at a place today: {no: why nothing is written back onto it, null: something may be · table, marks, head: blocks (hippoSheet…()), [] none}. $d: hippoFileDisks()
  *   parity  no file lies on it, and Unraid builds it anew from the others
  *   pool    its pool has more disks than this one, or had: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
  *   moved   examined at another place: whoever is there now would be written on, so it is examined first
+ *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
  */
 function hippoSheetOf(array $e, string $name, array $d): array
 {
@@ -551,6 +576,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
         $d['place'] === 'parity' => 'parity',
         [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
         $d['place'] === 'pool' && max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
+        hippoStranger($e) => 'other',
         default => null,
     };
     return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]);
@@ -571,7 +597,8 @@ function hippoSheet(array $e): array
     $sector = (int) ($e['sector'] ?? 512);
     $raw = is_array($t) ? hippoTableRaw($t, $size) : null;
     $base = hippoSheetName($e);
-    if ($raw === null || $base === null || !hippoSafe((string) ($e['byid'] ?? '')) || $sector < 512 || $size % $sector || $t['keep'] % $sector) {
+    $uuid = hippoSheetUuid($e['uuid'] ?? null);
+    if ($raw === null || $base === null || $uuid === null || !hippoSafe((string) ($e['byid'] ?? '')) || $sector < 512 || $size % $sector || $t['keep'] % $sector) {
         return [];
     }
     $ends = array_filter(['start' => $raw[0], 'end' => $raw[1]], fn (string $x): bool => $x !== '');
@@ -582,11 +609,21 @@ function hippoSheet(array $e): array
     $there = $each(fn (string $k): string => "[ -s \$GOOD-$k ]");
     $at = isset($ends['end']) ? ['AT=$(( $SIZE - $(stat -c %s $GOOD-end) ))'] : [];
     $end = fn (string $line): array => $at ? [$line] : [];
+    // the disk as a whole, the place its own partition had, and every partition of today's table — but those the record has at that very place stay as they are
+    $own = (int) ($e['part'] ?? 1);
+    [$mine, $rest] = [[], []];
+    foreach ($t['parts'] as [$n, $from, $len]) {
+        $place = intdiv($from, $sector) . ':' . intdiv($len, $sector);
+        $n === $own ? $mine[] = $place : $rest[] = $place;
+    }
+    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  for P in " . implode(' ', ['0:$(( SIZE / S ))', ...$mine]) . " \$(sfdisk -d \$DISK 2>/dev/null |\n"
+           . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
+           . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
     return [
         ['table', "$good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . hippoSheetRun($whole, 'GOOD')],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
                                 ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SIZE SAVE AT')],
-        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD SIZE AT')],
+        ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fsync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fsync')], 'DISK GOOD SIZE AT')],
         ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],
     ];
 }
@@ -614,12 +651,13 @@ function hippoSheetMarks(array $e): array
 {
     $part = hippoSheetPart($e);
     $marks = array_values(array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_array($m) && is_int($m[0] ?? null) && is_string($m[1] ?? null) && preg_match('/^(?:[0-9a-f]{2}){1,64}$/D', $m[1])));
-    if ($part === null || !$marks) {
+    $uuid = hippoSheetUuid($e['uuid'] ?? null);
+    if ($part === null || !$marks || $uuid === null) {
         return [];
     }
     $words = array_map(fn (array $m): string => "$m[0]:$m[1]", $marks);
     $lines = array_map(fn (string $w, int $i): string => $i === 0 ? "MARKS=$w" : "MARKS=\"\$MARKS $w\"", $words, array_keys($words));
-    return [['mark', hippoSheetRun([...$part, ...$lines, '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', <<<'SH'
+    return [['mark', hippoSheetRun([...$part, ...$lines, '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', 'blockdev --flushbufs $PART', hippoSheetKnown($uuid, '$PART', 'false'), <<<'SH'
         ( for DO in look write; do for M in $MARKS; do
           AT=${M%:*}; HEX=${M#*:}; LEN=$(( ${#HEX} / 2 ))
           if [ $DO = write ]; then
@@ -655,7 +693,7 @@ function hippoSheetHead(array $e): array
     $mine = "[ \"\$(cryptsetup luksUUID \$GOOD-header)\" = {$h['uuid']} ]";
     return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : escapeshellarg($dir)), $good, '(umask 077; gunzip -c "$HEADER/' . basename($file) . '" > $GOOD-header)', $mine], 'HEADER GOOD')],
             ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", $mine, 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
-            ['head', hippoSheetRun([...$part, $good, $mine, <<<'SH'
+            ['head', hippoSheetRun([...$part, $good, $mine, 'blockdev --flushbufs $PART', hippoSheetKnown($h['uuid'], '$PART', 'false'), <<<'SH'
                 ( umask 077; trap 'rm -f $GOOD-now' EXIT
                   KEY() {
                     cryptsetup luksDump $1 | sed -n '/^UUID:/p;/^MK /,/^UUID:/p;/^Digests:/,$p'
