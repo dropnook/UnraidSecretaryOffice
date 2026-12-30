@@ -1338,7 +1338,7 @@ function sheet(copy) {
   part('marks', 'sheet.marks', [steps(['m1', ...(both ? ['m0'] : []), 'm2', ...array('marks', 'a1', 'a2'), 'm3', ['open', both ? 'not_marks' : 'not'], ...array('marks', 'm4'), 'm5'])]);
   part('head', 'sheet.heads', [steps([...(both ? ['h0'] : []), ...array('head', 'a1', 'a2'), 'h1', 'h2', 'h3', ['open', 'not'], 'h4', ...array('head', 'm4')])]);
   const bare = held().filter((d) => d.sheet && !d.sheet.no && !['table', 'marks', 'head'].some((what) => has(d, what))).map((d) => placeName(d));
-  const without = [...['pool', 'other', 'moved', 'parity'].map((k) => [k, none(k)]), ['way', bare]].filter(([, names]) => names.length);
+  const without = [...['pool', 'other', 'moved', 'parity'].map((k) => [k, none(k)]), ['way', [...none('way'), ...bare]]].filter(([, names]) => names.length);
   if (without.length) p.append(el('h2', '', T('sheet.without')), ...without.map(([k, names]) => el('p', '', T(`sheet.no_${k}`, { names: names.join('; ') }))));
   return p;
 }

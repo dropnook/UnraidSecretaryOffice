@@ -105,12 +105,13 @@ function hippoById(string $dev, string $id, string $dir = '/dev/disk/by-id'): st
 
 /**
  * Where a disk's data lies: part — the partition's number and start, dev — the device it is read through: an array disk's is the array's own (md), so that what was just written there is seen, and
- * parity learns of a mark written back. Null: a parity disk has no file system, or there is no partition
+ * parity learns of a mark written back. Null: a parity disk has no file system, or there is no partition. $was: its number in the record (0: none). A disk Unraid also starts from has the pool behind its
+ * boot partitions: when Unraid doesn't say on which one (it isn't mounted), the first is not taken for it, only the one the record has
  */
-function hippoDataPart(string $name, array $d, array $kernel, string $sys = '/sys/class/block'): ?array
+function hippoDataPart(string $name, array $d, array $kernel, string $sys = '/sys/class/block', int $was = 0): ?array
 {
     $own = basename((string) ($d['deviceSb'] ?? ''));
-    $nr = array_key_first(array_filter($kernel['parts'], fn (array $p): bool => $p['dev'] === $own)) ?? 1;
+    $nr = array_key_first(array_filter($kernel['parts'], fn (array $p): bool => $p['dev'] === $own)) ?? (empty($d['boots']) ? 1 : $was);
     $p = $kernel['parts'][$nr] ?? null;
     if (($d['type'] ?? '') === 'Data') {
         $n = preg_match('/^disk(\d{1,2})$/D', $name, $m) ? $m[1] : '';
@@ -142,11 +143,12 @@ function hippoBoot(): string
 /**
  * The disks he has a file on, as Unraid lists them: place => its entry in disks.ini. place: parity | data | pool · pool: the pool's name, mates: how many disks it has, named: its file system's
  * uuid as Unraid says it at the pool's first disk, crypt: Unraid takes it for encrypted · up: the server works with it now — its file system is mounted, a pool's disk with its pool, a parity disk
- * in service · twin: another one says the same serial (many a USB enclosure): which is which nobody knows
+ * in service · twin: another one says the same serial (many a USB enclosure): which is which nobody knows · boots: Unraid starts from this disk too (7.3's internal boot): it stands in disks.ini twice,
+ * as the pool's and as «flash» (type Boot), with one serial and one device — that is one disk
  */
 function hippoFileDisks(array $disks): array
 {
-    $out = $up = $pools = $mates = $ids = [];
+    $out = $up = $pools = $mates = $ids = $boots = [];
     foreach ($disks as $section => $d) {
         $name = (string) ($d['name'] ?? $section);
         $up[$name] = ($d['fsStatus'] ?? '') === 'Mounted';
@@ -156,10 +158,12 @@ function hippoFileDisks(array $disks): array
             $mates[$pool] = ($mates[$pool] ?? 0) + 1;
         }
         if (($d['device'] ?? '') !== '') {
-            $ids[] = diskstateId($d);
+            $dev = hippoOnDisk((string) $d['device']);
+            $ids[diskstateId($d)][$dev] = true;
+            $boots += ($d['type'] ?? '') === 'Boot' ? [$dev => true] : [];
         }
     }
-    $twins = array_filter(array_count_values($ids), fn (int $n): bool => $n > 1);
+    $twins = array_filter($ids, fn (array $devs): bool => count($devs) > 1);
     $kind = ['Parity' => 'parity', 'Data' => 'data', 'Cache' => 'pool'];
     foreach ($disks as $section => $d) {
         $name = (string) ($d['name'] ?? $section);
@@ -167,11 +171,17 @@ function hippoFileDisks(array $disks): array
             $pool = $d['type'] === 'Cache' ? hippoPoolOf($name, $disks) : null;
             $of = $pool === null ? $d : $pools[$pool] ?? $d;
             $out[$name] = ['place' => $kind[$d['type']], 'pool' => $pool, 'mates' => $pool === null ? 1 : max($mates[$pool] ?? 1, num((string) ($of['devicesSb'] ?? '1'))), 'named' => $pool === null ? '' : (string) ($of['uuid'] ?? ''),
-                           'crypt' => str_starts_with((string) (($d['fsType'] ?? '') ?: ($of['fsType'] ?? '')), 'luks:'), 'twin' => isset($twins[diskstateId($d)]),
+                           'crypt' => str_starts_with((string) (($d['fsType'] ?? '') ?: ($of['fsType'] ?? '')), 'luks:'), 'twin' => isset($twins[diskstateId($d)]), 'boots' => isset($boots[hippoOnDisk((string) $d['device'])]),
                            'up' => $d['type'] === 'Parity' ? ($d['status'] ?? '') === 'DISK_OK' : !empty($up[$pool ?? $name])] + $d;
         }
     }
     return $out;
+}
+
+/** The disk a device's name belongs to: sde4 is on sde, nvme0n1p1 on nvme0n1 */
+function hippoOnDisk(string $dev): string
+{
+    return (string) preg_replace(['/^(nvme\d+n\d+|mmcblk\d+)p\d+$/D', '/^([a-z]+)\d+$/D'], '$1', $dev);
 }
 
 /** The places whose disk can't be told for sure from what Unraid says: it has no serial, or one that another has as well */
@@ -448,14 +458,14 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
         return false;
     }
     [$c, $text] = hippoAsk('table', $k['dev']);
-    $data = hippoDataPart($name, $d, $k, $sys);
+    $old = hippoFile(true)['disks'][$id] ?? [];
+    $data = hippoDataPart($name, $d, $k, $sys, (int) ($old['part'] ?? 0));
     // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
     [$marks, $uuid] = $data === null ? [$d['place'] === 'parity' ? [] : null, ''] : hippoReadMarks($data['dev']);
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
-    $old = hippoFile(true)['disks'][$id] ?? [];
     $luks = $d['crypt'] || $open !== null || (!$d['up'] && !empty($old['luks']));           // it can't be mounted: Unraid may say «auto» by now
-    $nr = $data['nr'] ?? 1;
-    $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
+    $nr = $data['nr'] ?? (int) ($old['part'] ?? ($d['boots'] ? 0 : 1));         // 0: a disk Unraid starts from too, and never seen where its pool lies
+    $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'boots' => $d['boots'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
           'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
           'used' => ($k['parts'][$nr]['start'] ?? null), 'mounted' => $d['up'], 'boot' => hippoBoot()];
@@ -768,14 +778,14 @@ function hippoHeadGive(string $place, bool $before = false): array
 // ===================================================================== what the page and his judgement get
 
 /**
- * Does a disk whose table is gone still work? A pool disk does while the kernel remembers its partition. An array disk runs through md, which Unraid tells itself where the data begins: the kernel's
+ * Does a disk whose table is gone still work? A pool disk does while the kernel remembers its partition (hippoDataStarts()). An array disk runs through md, which Unraid tells itself where the data begins: the kernel's
  * partition is gone at once, the files are not, not even after a restart (tried on Unraid 7.4.1, 2026-12-28: MBR with XFS, GPT with btrfs; no other version). A parity disk has no files to go by. $starts: the kernel's partitions
  */
 function hippoStillRuns(array $e, array $d, array $starts): bool
 {
     return match ($d['type'] ?? '') {
         'Data'  => ($d['fsStatus'] ?? '') === 'Mounted',
-        'Cache' => ($parts = array_column((array) ($e['table']['parts'] ?? []), 1)) ? (bool) array_intersect($starts, $parts) : $starts !== [],      // no good table to compare with: any the kernel knows
+        'Cache' => ($parts = hippoDataStarts($e)) ? (bool) array_intersect($starts, $parts) : $starts !== [],      // no good table to compare with: any the kernel knows
         default => false,
     };
 }
@@ -794,7 +804,7 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
-        $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys);
+        $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys, (int) ($e['part'] ?? 0));
         $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
         $held = $e !== null && hippoHeld($e, $open);
         $new = $e !== null && !$held && empty($e['torn']['other']) && hippoStranger($e);     // no broken header: something else stands where it was
@@ -856,8 +866,7 @@ function hippoHome(array $settings, ?array $truth, array $apps, array $disks, st
         $on = !in_array($m[1], ['user', 'user0'], true) ? $m[1] : (in_array($cfg['shareUseCache'] ?? '', ['only', 'prefer'], true) ? (string) ($cfg['shareCachePool'] ?? '') ?: null : null);
     }
     $data = $share === null ? null : backupProtectionInfo("/mnt/user/$share" . ($m[3] ?? ''), $settings, $apps, $truth);
-    $whole = fn (string $dev): string => preg_replace(['/^(nvme\d+n\d+|mmcblk\d+)p\d+$/D', '/^([a-z]+)\d+$/D'], '$1', $dev);
-    $boot = array_map(fn (array $d): string => $whole((string) ($d['device'] ?? '')), array_filter($disks, fn (array $d): bool => ($d['type'] ?? '') === 'Boot' && ($d['device'] ?? '') !== ''));
-    $pool = array_map(fn (array $d): string => $whole((string) ($d['device'] ?? '')), $on === null ? [] : diskstatePlacesOf($on, $disks));
+    $boot = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), array_filter($disks, fn (array $d): bool => ($d['type'] ?? '') === 'Boot' && ($d['device'] ?? '') !== ''));
+    $pool = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), $on === null ? [] : diskstatePlacesOf($on, $disks));
     return ['boot' => $boot ? 'disk' : 'stick', 'same' => (bool) array_intersect($boot, $pool), 'saved' => !in_array($flash['level'], [null, 'none'], true), 'on' => $on, 'share' => $share, 'away' => $data !== null && !in_array($data['level'], [null, 'none'], true), 'partners' => array_values($data['partners'] ?? [])];
 }

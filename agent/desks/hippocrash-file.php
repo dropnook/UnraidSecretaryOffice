@@ -9,7 +9,7 @@ declare(strict_types=1);
  *
  * Kept in the data folder (LETGO_DATA: gone with him), hippocrash-file.json:
  *   {v, at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
- *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, part: the number of the
+ *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, boots: Unraid started from this disk too (only then there), part: the number of the
  *    partition its data lies in, psize: how long that is, marks: [[offset, hex], …],
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also shut: it can't be mounted with that one, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
@@ -204,10 +204,13 @@ function hippoFileTake(?array $e, array $r, int $now): array
     if (empty($r['mounted'])) {
         $keep['mates'] = max((int) ($e['mates'] ?? 1), (int) ($r['mates'] ?? 1));           // a mirror's half that stands there alone is still one
     }
+    if (!empty($r['boots']) || (empty($r['mounted']) && !empty($e['boots']))) {
+        $keep['boots'] = true;              // … and a disk Unraid started from still has those partitions
+    }
     if (!$sure && ($e['byid'] ?? '') !== '') {
         $keep = array_intersect_key($e, array_flip(['byid', 'size', 'sector'])) + $keep;             // the sheet writes only onto a disk just as it was when all was well
     }
-    return $keep + $with + ['seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was, 'mark' => $mark] + array_diff_key($e ?? [], ['flash' => 1]);
+    return $keep + $with + ['seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was, 'mark' => $mark] + array_diff_key($e ?? [], ['flash' => 1, 'boots' => 1]);
 }
 
 /**
@@ -260,6 +263,14 @@ function hippoFileMine(array $e): array
     return is_array($e['mark'] ?? null) ? array_diff_key(hippoWith($e['mark']), ['part' => 1, 'psize' => 1]) + ['mark' => null] + $e : $e;
 }
 
+/** Where the partition begins a disk's data lies in, by the good table: a disk Unraid also starts from has others, and those say nothing about the data. Every one, when the record doesn't know which */
+function hippoDataStarts(array $e): array
+{
+    $starts = array_column((array) ($e['table']['parts'] ?? []), 1, 0);
+    $own = $starts[(int) ($e['part'] ?? 1)] ?? null;
+    return $own !== null ? [$own] : array_values($starts);
+}
+
 /**
  * How a disk's table stands NOW, without reading it: none | ok | gone | changed | mark — the table is as it was, the file system's mark isn't. $kernel: where the partitions begin the server knows
  * (RAM), null: the disk isn't there, or nobody can say — a disk whose table the kernel found no partition by, since the server was started, has none any more, examined or not. $boot: this start of
@@ -273,7 +284,7 @@ function hippoFileStands(array $e, ?array $kernel, string $boot, int $now): stri
     }
     if (is_array($e['gone'] ?? null)) {
         // started anew since, and the partition is there again: the kernel read a good table
-        $back = $table !== null && ($e['gone']['boot'] ?? '') !== $boot && array_intersect($kernel ?? [], array_column((array) $table['parts'], 1));
+        $back = $table !== null && ($e['gone']['boot'] ?? '') !== $boot && array_intersect($kernel ?? [], hippoDataStarts($e));
         return $back ? 'ok' : 'gone';
     }
     if (is_array($e['new'] ?? null) && (!empty($e['new']['shut']) || clockPast((int) ($e['new']['t'] ?? 0), $now) > $now - HIPPO_SPLIT * 86400)) {
@@ -609,6 +620,7 @@ function hippoStranger(array $e): bool
  *   pool    its pool has more disks than this one, or had, wherever it is now — until it is examined running by itself: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
  *   moved   examined at another place: whoever is there now would be written on, so it is examined first
  *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
+ *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none)
  */
 function hippoSheetOf(array $e, string $name, array $d): array
 {
@@ -617,6 +629,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
         [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
         max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
         hippoStranger($e) => 'other',
+        !empty($e['boots']) || !empty($d['boots']) => 'way',
         default => null,
     };
     return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]);

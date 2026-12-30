@@ -1689,7 +1689,7 @@ function testHippoSheet(): void
         $order = function (string $line, string ...$keys): bool { $at = array_map(fn (string $k) => strpos($line, "'$k'"), $keys); $up = $at; sort($up); return !in_array(false, $at, true) && $at === $up; };
         same('hippo sheet: the page\'s order: the header after the mark, its copy on the flash deleted only once files opened, and what to do when they don\'t', [true, true, true],
             [$order($part('head'), 'h0', 'h1', 'h2', 'h3', 'open', 'not', 'h4'), $order($part('table'), 'open', 'not_table'), $order($part('marks'), 'm1', 'm0', 'm3', 'open', 'not_marks')]);
-        check('hippo sheet: … a disk with no block and no other reason is named', str_contains($js, "['way', bare]"));
+        check('hippo sheet: … a disk with no block and no other reason is named', str_contains($js, "['way', [...none('way'), ...bare]]"));
         foreach (['en', 'de', 'it', 'fr', 'es'] as $c) {
             $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
             same("hippo sheet: … the downloaded header: where to, and how its name ends; another table holds after so many days ($c)", [true, true, true, true],
@@ -1859,6 +1859,96 @@ function testHippoSheetKnown(): void
     } finally {
         $b->close();
     }
+}
+
+/**
+ * Unraid 7.3's internal boot on a disk whose rest is a pool: disks.ini names it twice, as the pool's and as «flash» (type Boot), with one serial and one device. One disk: it is in the record, by the
+ * partition its pool lies in — the fourth —, and there is no block for it
+ */
+function testHippoBootPool(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $four = [[2048, 4095], [4096, 20479], [20480, 61439], [61440, 129023]];           // BIOS, EFI, the pool Unraid starts from, the user's
+    $parts = array_map(fn (int $i): array => [$i + 1, $four[$i][0] * 512, ($four[$i][1] - $four[$i][0] + 1) * 512], [0, 1, 2, 3]);
+    $places = ['mother' => ['sdh', $u], 'mother2' => ['sdi', '22345678-1234-1234-1234-123456789abc']];
+    foreach (['one disk' => ['mother' => 'flash'], 'a mirror' => ['mother' => 'flash', 'mother2' => 'flash2']] as $what => $names) {
+        $b = new HippoBench(hardeningTmp('hippo-bootpool'));
+        try {
+            $ini = array_diff_key(hippoBenchServer($b), ['tank' => 1, 'tank2' => 1]);
+            $pool = $boot = [];
+            foreach ($names as $name => $flash) {
+                [$dev, $uuid] = $places[$name];
+                $b->disk($dev, hippoMakeGpt($four, id: $name), $parts, "ata-MODEL_SERIAL-$name");
+                $b->write("{$dev}1", 0, 'BIOS');
+                $b->marks["{$dev}1"] = [[0, 4, 'b105-b105']];
+                $b->write("{$dev}4", 0, hippoMakeLuks2($uuid));
+                @mkdir("{$b->tmp}/lab/block/{$dev}4/holders/dm-0/dm", 0700, true);
+                file_put_contents("{$b->tmp}/lab/block/{$dev}4/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $uuid) . "-{$dev}4\n");
+                $same = ['device' => $dev, 'id' => "MODEL_SERIAL-$name", 'idSb' => "MODEL_SERIAL-$name", 'size' => '65536', 'rotational' => '0', 'spundown' => '0', 'status' => 'DISK_OK', 'numErrors' => '0', 'transport' => 'ata'];
+                $boot[$flash] = $same + ['name' => $flash, 'type' => 'Boot', 'fsType' => 'zfs'] + ($flash === 'flash' ? ['fsStatus' => 'Mounted'] : []);
+                $pool[$name] = $same + ['name' => $name, 'type' => 'Cache', 'deviceSb' => "mapper/{$dev}4"] + ($name === 'mother' ? ['fsType' => 'luks:btrfs', 'fsStatus' => 'Mounted', 'uuid' => 'abcdabcd-1111-4000-8000-000000000001'] : []);
+            }
+            $ini += $boot + $pool;                  // «flash» first: nobody says in which order
+            $page = fn (array $ini): array => hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block");
+            $b->ini($ini);
+            hippoSetHeads(true);
+            $b->exam();
+            same("hippo boot pool: $what: in the record, by the partition its pool lies in; its header kept", [[], 'ok', array_fill(0, count($names), [4, true, 4, true, true])],
+                [hippoFile()['last']['unsure'], hippoFile()['last']['how'], array_map(fn (string $n): array => (fn (?array $e): array => [$e['part'] ?? null, $e['boots'] ?? null, count($e['table']['parts'] ?? []), ($e['uuid'] ?? '') === $places[$n][1], is_file(hippoHeadFile("MODEL_SERIAL-$n"))])($b->entry("MODEL_SERIAL-$n")), array_keys($names))]);
+            $x = $page($ini);
+            $none = ['table' => false, 'marks' => false, 'head' => false];
+            $why = count($names) > 1 ? 'pool' : 'way';
+            same("hippo boot pool: … $what: all well, and no block for it, with the reason; the other disks as ever", [['ok', null, $none, $why], true, null], [[$x['mother']['state'], $x['mother']['head'], $x['mother']['way'], hippoSheetOf($x['mother']['e'], 'mother', $x['mother']['d'])['no']],
+                $x['disk1']['way']['table'], hippoSheetOf($x['disk1']['e'], 'disk1', $x['disk1']['d'])['no']]);
+            same("hippo boot pool: … $what: «flash» itself is no place of the record", [], array_intersect(array_keys($x), $names));
+            $was = $b->entry('MODEL_SERIAL-mother');
+            // it isn't mounted, and Unraid doesn't say where it lies: never the first partition, which is what the server starts from
+            $shut = array_replace_recursive($ini, ['mother' => ['deviceSb' => '', 'fsStatus' => 'Unmountable: wrong or no file system']]);
+            $b->ini($shut);
+            $b->exam();
+            $e = $b->entry('MODEL_SERIAL-mother');
+            same("hippo boot pool: … $what: not mounted, its partition not named: looked at where it was, nothing is said, nothing changed", [['ok', null], $was['marks'], $was['uuid'], 4, [], $why],
+                [[$page($shut)['mother']['state'], $page($shut)['mother']['head']], $e['marks'], $e['uuid'], $e['part'], array_values(preg_grep('/ sdh1$/', $b->asked)), hippoSheetOf($e, 'mother', $page($shut)['mother']['d'])['no']]);
+            // the mark of its fourth partition overwritten: said, and the good one stays
+            $b->write('sdh4', 0, str_repeat("\0", 40960));
+            $b->exam();
+            same("hippo boot pool: … $what: its header broken: said, the good one stays, still no block", ['gone', $none, $was['uuid']], [$page($shut)['mother']['head'], $page($shut)['mother']['way'], $b->entry('MODEL_SERIAL-mother')['uuid']]);
+            // only what the server starts from is left in the kernel's memory: its pool doesn't run from that
+            same("hippo boot pool: … $what: the pool runs only while the kernel knows ITS partition", [true, false], array_map(fn (array $at): bool => hippoStillRuns($e, $ini['mother'], $at), [array_column($parts, 1), [$parts[0][1], $parts[2][1]]]));
+            // Unraid starts from a stick again: mounted and examined, it is a disk like any other
+            if (count($names) === 1) {
+                $b->write('sdh4', 0, hippoMakeLuks2($u));
+                $stick = array_diff_key($ini, ['flash' => 1]);
+                $b->ini(array_replace_recursive($stick, ['mother' => ['fsStatus' => 'Unmountable: wrong or no file system']]));
+                $b->exam();
+                $off = $b->entry('MODEL_SERIAL-mother')['boots'] ?? null;
+                $b->ini($stick);
+                $b->exam();
+                same('hippo boot pool: … the server started from a stick, the pool shut: still no block; mounted again and examined: a disk like any other', [true, null, null], [$off, $b->entry('MODEL_SERIAL-mother')['boots'] ?? null, hippoSheetOf($b->entry('MODEL_SERIAL-mother'), 'mother', $page($stick)['mother']['d'])['no']]);
+            }
+        } finally {
+            $b->close();
+        }
+    }
+    // never seen where its pool lies
+    $b = new HippoBench(hardeningTmp('hippo-bootpool'));
+    try {
+        $b->disk('sdh', hippoMakeGpt($four, id: 'm'), $parts, 'ata-MODEL_SERIAL-mother');
+        $d = ['device' => 'sdh', 'id' => 'MODEL_SERIAL-mother', 'idSb' => 'MODEL_SERIAL-mother', 'size' => '65536', 'status' => 'DISK_OK'];
+        $ini = ['flash' => ['name' => 'flash', 'type' => 'Boot', 'fsStatus' => 'Mounted'] + $d, 'mother' => ['name' => 'mother', 'type' => 'Cache', 'fsStatus' => 'Unmountable: wrong or no file system'] + $d];
+        $b->ini($ini);
+        $b->exam();
+        $b->exam();
+        same('hippo boot pool: the first look, shut and its partition not named: its table alone, no partition guessed, also the next time', [0, 4, [], [], 'ok'],
+            [$b->entry('MODEL_SERIAL-mother')['part'], count($b->entry('MODEL_SERIAL-mother')['table']['parts']), $b->entry('MODEL_SERIAL-mother')['marks'], array_values(preg_grep('/ sdh\d/', $b->asked)), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['mother']['state']]);
+    } finally {
+        $b->close();
+    }
+    // one serial and one device is one disk, whatever stands behind the letter; one serial and two devices are two, and nobody knows which is which
+    $two = fn (string $a, string $z): array => hippoUnsure(['flash' => ['name' => 'flash', 'type' => 'Boot', 'device' => $a, 'id' => 'X'], 'mother' => ['name' => 'mother', 'type' => 'Cache', 'device' => $z, 'id' => 'X', 'fsStatus' => 'Mounted']]);
+    same('hippo boot pool: one device: one disk; two devices with one serial: twins as ever', [[], [], [], ['mother'], ['mother']], [$two('sde', 'sde'), $two('nvme0n1p3', 'nvme0n1'), $two('sde3', 'sde'), $two('sde', 'sdf'), $two('nvme0n1', 'nvme1n1')]);
+    same('hippo boot pool: … a device\'s path: the place that names exactly it, not the first with that disk', ['mother', 'flash'],
+        array_map(fn (string $p): ?string => diskstateDisk($p, ['flash' => ['name' => 'flash', 'type' => 'Boot', 'device' => 'sde', 'id' => 'X'], 'mother' => ['name' => 'mother', 'type' => 'Cache', 'device' => 'sde', 'deviceSb' => 'mapper/sde4', 'id' => 'X']])['n'] ?? null, ['/dev/mapper/sde4', '/dev/sde3']));
 }
 
 /** What the lab found in the blocks that write (2026-12-28): a letter wrong, a line lost or twice there may never end in an OK, and the array's parity comes out right */

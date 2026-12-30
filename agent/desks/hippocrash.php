@@ -150,7 +150,7 @@ function hippoMine(string $place): void
     $sys = (string) ($paths['block'] ?? '/sys/class/block');
     $d = hippoFileDisks(readCfg((string) $paths['disks_ini'], true))[$place] ?? [];
     $k = hippoKernel(basename((string) ($d['device'] ?? '')), $sys);
-    $data = $k === null ? null : hippoDataPart($place, $d, $k, $sys);
+    $data = $k === null ? null : hippoDataPart($place, $d, $k, $sys, (int) (hippoFile()['disks'][$id]['part'] ?? 0));
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
     hippoFileChange(function (array $f) use ($id, $open): array {
         if (!is_array($f['disks'][$id]['new'] ?? null) && is_array($f['disks'][$id]['mark'] ?? null) && hippoHeld($f['disks'][$id], $open)) {

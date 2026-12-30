@@ -701,20 +701,28 @@ function diskstateHolds(string $own, array $devices, string $block = '/sys/class
     return str_starts_with($own, 'mapper/') && array_filter($devices, $is) !== [];
 }
 
-/** The disk of Unraid's behind a device's path: {n: cache2, id: its serial}, or null. A path of a device that is gone may be another disk's: never asked for one */
+/**
+ * The disk of Unraid's behind a device's path: {n: cache2, id: its serial}, or null. A path of a device that is gone may be another disk's: never asked for one. Who names exactly this device (deviceSb)
+ * goes first: a disk Unraid starts from too (7.3) stands there twice, as its pool's and as «flash»
+ */
 function diskstateDisk(string $path, array $disks): ?array
 {
     $dev = basename($path);
+    $on = null;
     foreach ($disks as $section => $d) {
         if (($d['device'] ?? '') === '') {
             continue;
         }
         $own = preg_quote((string) $d['device'], '/');           // an encrypted array disk is no part of its own device's name: /dev/mapper/md2p1, by its deviceSb alone
-        if ($dev === basename((string) ($d['deviceSb'] ?? '')) || preg_match('/^' . $own . '(?:' . (preg_match('/\d$/', (string) $d['device']) ? 'p' : '') . '\d+)?$/D', $dev)) {
-            return ['n' => (string) ($d['name'] ?? $section), 'id' => diskstateId($d)];
+        $who = ['n' => (string) ($d['name'] ?? $section), 'id' => diskstateId($d)];
+        if ($dev === basename((string) ($d['deviceSb'] ?? ''))) {
+            return $who;
+        }
+        if ($on === null && preg_match('/^' . $own . '(?:' . (preg_match('/\d$/', (string) $d['device']) ? 'p' : '') . '\d+)?$/D', $dev)) {
+            $on = $who;
         }
     }
-    return null;
+    return $on;
 }
 
 /** The places Unraid keeps for this pool (tank, tank2, tank~special …): name => its section */
