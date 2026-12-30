@@ -640,6 +640,10 @@ function testHippoFileStands(): void
         [hippoFileStands($gone, [32768], 'boot-1', $now), hippoFileStands($gone, [32768], 'boot-2', $now), hippoFileStands($gone, [1048576], 'boot-2', $now)]);
     $new = ['new' => ['t' => $now - 5 * 86400]] + $e;
     same('hippo stands: another one: said — for HIPPO_SPLIT days', ['changed', 'ok'], [hippoFileStands($new, [32768], 'b', $now), hippoFileStands($new, [32768], 'b', $now + 40 * 86400)]);
+    // several partitions: only the one the data lies in says that it is back
+    $four = ['table' => ['parts' => [[1, 32768, 100], [4, 900000, 100]], 'key' => 'k'], 'part' => 4] + $gone;
+    same('hippo stands: found gone, restarted, and only what lies beside the data is there again: still gone; its own partition too: fine; nobody knows which is its own: any', ['gone', 'ok', 'ok'],
+        [hippoFileStands($four, [32768], 'boot-2', $now), hippoFileStands($four, [32768, 900000], 'boot-2', $now), hippoFileStands(['part' => 0] + $four, [32768], 'boot-2', $now)]);
     // proven on 7.4.1: an array disk goes on through md though the kernel's partition is gone, a pool's disk only from the kernel's memory
     $runs = fn (string $type, string $fs, array $starts): bool => hippoStillRuns($e, ['type' => $type, 'fsStatus' => $fs], $starts);
     same('hippo stands: does it still run: an array disk that is mounted, also without the kernel\'s partition; not mounted: no', [true, false], [$runs('Data', 'Mounted', []), $runs('Data', 'Unmountable: wrong or no file system', [])]);
@@ -1919,12 +1923,13 @@ function testHippoBootPool(): void
             if (count($names) === 1) {
                 $b->write('sdh4', 0, hippoMakeLuks2($u));
                 $stick = array_diff_key($ini, ['flash' => 1]);
-                $b->ini(array_replace_recursive($stick, ['mother' => ['fsStatus' => 'Unmountable: wrong or no file system']]));
+                $off = array_replace_recursive($stick, ['mother' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
+                $b->ini($off);
                 $b->exam();
-                $off = $b->entry('MODEL_SERIAL-mother')['boots'] ?? null;
+                $off = (fn (array $x): array => [$x['d']['boots'], $x['e']['boots'] ?? null, $x['way'], hippoSheetOf($x['e'], 'mother', $x['d'])['no']])($page($off)['mother']);
                 $b->ini($stick);
                 $b->exam();
-                same('hippo boot pool: … the server started from a stick, the pool shut: still no block; mounted again and examined: a disk like any other', [true, null, null], [$off, $b->entry('MODEL_SERIAL-mother')['boots'] ?? null, hippoSheetOf($b->entry('MODEL_SERIAL-mother'), 'mother', $page($stick)['mother']['d'])['no']]);
+                same('hippo boot pool: … the server started from a stick, the pool shut: still no block; mounted again and examined: a disk like any other', [[false, true, $none, 'way'], null, null], [$off, $b->entry('MODEL_SERIAL-mother')['boots'] ?? null, hippoSheetOf($b->entry('MODEL_SERIAL-mother'), 'mother', $page($stick)['mother']['d'])['no']]);
             }
         } finally {
             $b->close();
