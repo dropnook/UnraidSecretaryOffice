@@ -727,6 +727,27 @@ function testHippoOwnProcess(): void
     }
 }
 
+/** An encrypted btrfs disk of the array, awake: it is looked at like any other — it never was until 2.1.0 («not examined») — and old errors in its counters are no suspicion */
+function testHippoBtrfsCrypt(): void
+{
+    $now = 1800000000;
+    $lab = new HippoLab($tmp = hardeningTmp('hippo-crypt'));
+    try {
+        $lab->block(['sdb']);
+        WatchDisks::mapper("$tmp/block", ['dm-0' => 'md1p1']);
+        $own = fn (int $n): string => $lab->w->btrfs('unraid-went-on-with-one', null, 0, ['stats/1' => ['device' => '/dev/mapper/md1p1', 'read_io_errs' => $n]]);
+        $ini = watchDisksIni(['disk1' => ['fsType' => 'luks:btrfs', 'luksState' => '1', 'deviceSb' => 'mapper/md1p1', 'device' => 'sdb']]);
+        $see = fn (int $t, array $over = []): array => (fn (array $p): array => [$p['verdict'], $p['looked'], array_column($p['cases'], 'sit')])($lab->look(array_replace_recursive($ini, $over), $t)['disk1']);
+        $own(500);
+        same('hippo btrfs crypt: awake: examined, nothing stood out', ['ok', $now, []], $see($now));
+        same('hippo btrfs crypt: … asleep: as of the last look', ['asleep', $now, []], $see($now + 900, ['disk1' => ['spundown' => '1']]));
+        $own(503);
+        same('hippo btrfs crypt: … its errors grow: a suspicion', ['look', $now + 1800, ['errors']], $see($now + 1800));
+    } finally {
+        hardeningRm($tmp);
+    }
+}
+
 /** What is in none of the known situations is said to be unknown — never guessed */
 function testHippoUnknown(): void
 {

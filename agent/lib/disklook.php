@@ -318,8 +318,8 @@ function diskLookBtrfs(array &$look, array $paths, array $disks, array $asleep, 
             continue;
         }
         $fs = $all[(string) ($d['uuid'] ?? '')] ?? null;
-        foreach ($fs === null && ($d['deviceSb'] ?? '') !== '' ? $all : [] as $x) {        // an array disk: Unraid names no UUID
-            $fs = in_array($d['deviceSb'], $x['devices'], true) ? $x : $fs;
+        foreach ($fs === null ? $all : [] as $x) {        // an array disk: Unraid names no UUID
+            $fs = diskstateHolds((string) ($d['deviceSb'] ?? ''), $x['devices'], (string) ($paths['sys_block'] ?? $paths['block'] ?? '/sys/class/block')) ? $x : $fs;
         }
         if ($fs === null) {
             continue;

@@ -641,7 +641,7 @@ final class WatchDisks
         file_put_contents("{$this->tmp}/engine/state/disks-seen.json", json_encode(['v' => 1, 'disks' => $this->engine ?? new stdClass()]));
         @unlink("{$this->tmp}/asked");
         $paths = ['disk_state' => true, 'var_ini' => "{$this->tmp}/var.ini", 'disks_ini' => "{$this->tmp}/disks.ini", 'zpool' => "{$this->tmp}/zpool", 'btrfs' => "{$this->tmp}/btrfs",
-                  'sys_btrfs' => "{$this->tmp}/sys", 'btrfs_scrubs' => "{$this->tmp}/scrubs", 'engine' => "{$this->tmp}/engine", 'devs_ini' => "{$this->tmp}/devs.ini"];
+                  'sys_btrfs' => "{$this->tmp}/sys", 'btrfs_scrubs' => "{$this->tmp}/scrubs", 'engine' => "{$this->tmp}/engine", 'devs_ini' => "{$this->tmp}/devs.ini", 'sys_block' => "{$this->tmp}/block"];
         $look = diskLook($paths, diskLookMem($this->st['disks'] ?? null), $now);
         $this->asked = is_file("{$this->tmp}/asked") ? file("{$this->tmp}/asked", FILE_IGNORE_NEW_LINES) : [];
         return [watchmanDisksCompare($this->book, $this->st, $look, $now, $fresh), $this->open()];
@@ -654,6 +654,15 @@ final class WatchDisks
         @mkdir("{$this->tmp}/scrubs", 0700, true);
         file_put_contents("{$this->tmp}/scrubs/scrub.status.$uuid", $scrub === null ? '' : preg_replace('/t_start:\d+/', "t_start:$at", diskstateFixture('btrfs-scrub', $scrub)));
         return $uuid;
+    }
+
+    /** What the kernel calls its encrypted devices ($dir: its /sys/class/block): dm-1 => md2p1 */
+    public static function mapper(string $dir, array $names): void
+    {
+        foreach ($names as $dev => $name) {
+            @mkdir("$dir/$dev/dm", 0700, true);
+            file_put_contents("$dir/$dev/dm/name", "$name\n");
+        }
     }
 
     /** Everything open is answered on his page */
@@ -1319,6 +1328,34 @@ function testWatchmanDisksBtrfs(): void
         $x->btrfs('live-dead');
         same("watch btrfs: the log named $what: " . ($told ? 'told' : 'a quiet line'), [['hw_member'], $told], [$x->round($b, $now + 300)[0], !empty($x->last()['important'])]);
     }
+    hardeningRm($tmp);
+}
+
+/**
+ * An encrypted btrfs disk of the array: disks.ini names no uuid and calls it «mapper/md1p1», /sys «dm-0», the tool «/dev/mapper/md1p1» (seen on a real server, 2026-12-30, and on a LUKS2 image). Until
+ * 2.1.0 it was never looked at
+ */
+function testWatchmanDisksBtrfsCrypt(): void
+{
+    $now = strtotime('2026-12-24 12:00:00');
+    $w = new WatchDisks($tmp = hardeningTmp('watchbtrfscrypt'));
+    WatchDisks::mapper("$tmp/block", ['dm-0' => 'md1p1', 'dm-1' => 'md2p1', 'dm-11' => 'md11p1', 'dm-2' => 'sdh1']);
+    $holds = fn (string $own, array $devs): bool => diskstateHolds($own, $devs, "$tmp/block");
+    same('watch btrfs crypt: whose device it is: by the name the kernel has for it, exactly', [true, false, false, false, true, true],
+        [$holds('mapper/md1p1', ['dm-0']), $holds('mapper/md1p1', ['dm-1']), $holds('mapper/md1p1', ['dm-11']), $holds('mapper/md11p1', ['dm-1']), $holds('mapper/md11p1', ['dm-1', 'dm-11']), $holds('mapper/sdh1', ['dm-2'])]);
+    same('watch btrfs crypt: … one that isn\'t encrypted as ever; no name, one nobody knows, a name of the kernel\'s that is none: not', [true, false, false, false, false],
+        [$holds('md1p1', ['md1p1']), $holds('md1p1', ['dm-0']), $holds('', ['', 'dm-0']), $holds('mapper/md1p1', ['dm-7']), $holds('mapper/md1p1', ['../dm-0', 'md1p1'])]);
+
+    $own = fn (array $counts): string => $w->btrfs('unraid-went-on-with-one', null, 0, ['stats/1' => ['device' => '/dev/mapper/md1p1'] + $counts]);
+    $ini = watchDisksIni(['disk1' => ['fsType' => 'luks:btrfs', 'luksState' => '1', 'deviceSb' => 'mapper/md1p1']]);
+    $uuid = $own(['read_io_errs' => 500, 'corruption_errs' => 7]);
+    same('watch btrfs crypt: the first look at a disk with old errors in its counters: no news, whenever they came', [[[], []], ['--format json device stats /mnt/disk1'], ["$uuid:1" => 500], ["$uuid:1" => 7]],
+        [$w->round($ini, $now), array_values(preg_grep('/stats/', $w->asked)), $w->st['disks']['io'], $w->st['disks']['crc']]);
+    same('watch btrfs crypt: … nor at the next one', [[], []], $w->round($ini, $now + 300));
+    $own(['read_io_errs' => 503, 'corruption_errs' => 7]);
+    same('watch btrfs crypt: they grow: told, by Unraid\'s name for it, and by how much', [['hw_member'], ['hw_member_errors!'], 'disk1', 'QEMU_HARDDISK_USO-TS-D1-300', 3, true],
+        [...$w->round($ini, $now + 600), $w->last()['p']['name'], $w->last()['p']['id'], $w->last()['p']['grew'], $w->last()['p']['array']]);
+    same('watch btrfs crypt: … asleep: not asked', [], array_values(preg_grep('/stats/', [$w->round(array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]), $now + 900), $w->asked][1])));
     hardeningRm($tmp);
 }
 

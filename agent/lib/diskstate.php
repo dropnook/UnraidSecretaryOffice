@@ -688,6 +688,19 @@ function diskstateMember(array $m, array $pool, int|false|null $array = false): 
     };
 }
 
+/**
+ * Is a disk one of a btrfs' devices ($devices: diskstateBtrfs())? $own: its deviceSb in disks.ini. An encrypted one stands there by its name, «mapper/md2p1», and in /sys by the kernel's, «dm-1»:
+ * which is which the kernel says itself ($block: /sys/class/block — RAM, nothing woken)
+ */
+function diskstateHolds(string $own, array $devices, string $block = '/sys/class/block'): bool
+{
+    if ($own === '' || in_array($own, $devices, true)) {
+        return $own !== '';
+    }
+    $is = fn (string $dev): bool => preg_match('/^dm-\d{1,6}$/D', $dev) === 1 && 'mapper/' . trim((string) @file_get_contents("$block/$dev/dm/name", false, null, 0, 256)) === $own;
+    return str_starts_with($own, 'mapper/') && array_filter($devices, $is) !== [];
+}
+
 /** The disk of Unraid's behind a device's path: {n: cache2, id: its serial}, or null. A path of a device that is gone may be another disk's: never asked for one */
 function diskstateDisk(string $path, array $disks): ?array
 {
@@ -696,8 +709,8 @@ function diskstateDisk(string $path, array $disks): ?array
         if (($d['device'] ?? '') === '') {
             continue;
         }
-        $own = preg_quote((string) $d['device'], '/');
-        if ($dev === ($d['deviceSb'] ?? '') || preg_match('/^' . $own . '(?:' . (preg_match('/\d$/', (string) $d['device']) ? 'p' : '') . '\d+)?$/D', $dev)) {
+        $own = preg_quote((string) $d['device'], '/');           // an encrypted array disk is no part of its own device's name: /dev/mapper/md2p1, by its deviceSb alone
+        if ($dev === basename((string) ($d['deviceSb'] ?? '')) || preg_match('/^' . $own . '(?:' . (preg_match('/\d$/', (string) $d['device']) ? 'p' : '') . '\d+)?$/D', $dev)) {
             return ['n' => (string) ($d['name'] ?? $section), 'id' => diskstateId($d)];
         }
     }
