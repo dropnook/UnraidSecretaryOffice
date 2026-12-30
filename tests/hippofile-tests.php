@@ -1751,6 +1751,7 @@ function testHippoSheetKnown(): void
 
         $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
         $x = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'x');
+        $two = hippoMakeGpt([[34, 4095], [4096, 258047]], $size, id: 'two of them');
         [$wrong, $way, $harm] = [[], [], []];
         foreach ($all as $old) {
             foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
@@ -1776,7 +1777,8 @@ function testHippoSheetKnown(): void
             $mine = [...$ends($gpt), $made($old, false, $far)];
             $whole = $put($disk, $size, $mine);
             foreach (['nothing happened' => [], 'its beginning wiped' => [[0, str_repeat("\0", 32768)]], 'both ends wiped' => [[0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]],
-                'another table, nothing in it' => [[0, substr($x[0], 0, 17408)], [$size - 16896, substr($x[1], -16896)]]] as $what => $hurt) {
+                'another table, nothing in it' => [[0, substr($x[0], 0, 17408)], [$size - 16896, substr($x[1], -16896)]],
+                'another table of two, nothing in them' => [[0, substr($two[0], 0, 17408)], [$size - 16896, substr($two[1], -16896)]]] as $what => $hurt) {
                 $put($disk, $size, [...$mine, ...$hurt]);
                 $way["$old: its table, $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $whole];
             }
@@ -1789,6 +1791,7 @@ function testHippoSheetKnown(): void
                 $harm["$old, then $new"] = $bare !== $mark && $run($bare) !== '' && hash_file('xxh3', $part) !== $was;
                 foreach (['a new table, at the same place' => [...$ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), $made($fs, $again, $far)],
                     'a new table, at another place' => [...$ends(hippoMakeGpt([[8192, 258047]], $size, id: 'new')), $made($fs, $again, 8192 * 512)],
+                    'a new table of two, in its second, which the record knows nothing of' => [...$ends($two), $made($fs, $again, 4096 * 512)],
                     'no table left' => [$made($fs, $again, $far)], 'over the whole disk' => [$made($fs, $again)]] as $what => $is) {
                     $was = $put($disk, $size, $is);
                     $wrong["$old, then $new: $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
@@ -1797,7 +1800,7 @@ function testHippoSheetKnown(): void
         }
         same('hippo known: the accidents the blocks are for: they go on, and all is as it was', [], array_filter($way, fn (array $x): bool => !in_array($x, [['OK', true], ['OK OK', true]], true)));
         same('hippo known: formatted since, every pair, the mark and the table: STOP, not one byte written', [], array_filter($wrong, fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true)));
-        same('hippo known: … this many of each', [30, 110], [count($way), count($wrong)]);
+        same('hippo known: … this many of each', [35, 132], [count($way), count($wrong)]);
         same('hippo known: … without the question an old btrfs mark would go into a new XFS: its place is zeros there', true, $harm['btrfs, then xfs']);
 
         // what another system left at the disk's end, long before: no reason to stop — the same thing at its beginning is one
@@ -1960,7 +1963,8 @@ function testHippoBootPool(): void
 
 /**
  * A pool's disk of several partitions that is shut, and Unraid names none: the one the record has, while it begins where it did — read, judged and written back there, never at the first by default
- * (until 2.1.0 the sheet then said «-part1» for the fourth one's mark). Laid out anew the number says nothing any more: said to be another table, and no block for a place nobody knows
+ * (until 2.1.0 the sheet then said «-part1» for the fourth one's mark). Laid out anew the number says nothing any more: said to be another table — the way back to the record's stays: its table's block asks
+ * each of today's partitions itself (testHippoSheetKnown())
  */
 function testHippoPartKnown(): void
 {
@@ -2018,8 +2022,8 @@ function testHippoPartKnown(): void
     $new = [
         'one partition, nothing in it' => [[[2048, 129023]], '', ['changed', null, null, $all], 1, ['-part4']],
         'one partition, another file system in it' => [[[2048, 129023]], 'aaaa-1111', ['changed', null, 'other', $none], 1, []],
-        'four, the fourth elsewhere' => [[[2048, 4095], [4096, 20479], [20480, 81919], [81920, 129023]], 'aaaa-1111', ['changed', null, 'way', $none], 0, []],
-        'two' => [[[2048, 40959], [40960, 129023]], '', ['changed', null, 'way', $none], 0, []],
+        'four, the fourth elsewhere' => [[[2048, 4095], [4096, 20479], [20480, 81919], [81920, 129023]], 'aaaa-1111', ['changed', null, null, $all], 0, ['-part4']],
+        'two' => [[[2048, 40959], [40960, 129023]], '', ['changed', null, null, $all], 0, ['-part4']],
     ];
     foreach ($new as $what => [$to, $in, $want, $part, $named]) {
         $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $what, $to, $in, $want, $part, $named, $parts): void {
@@ -2030,7 +2034,7 @@ function testHippoPartKnown(): void
                 $b->write("sdh$n", 0, 'ELSE');
             }
             $x = $exam($shut);
-            same("hippo part: laid out anew, $what: said, never «ok»; a block only where it is known what lies there", [$want, $part, $named], [$says($x), $x['e']['new']['with']['part'], $parts($x)]);
+            same("hippo part: laid out anew, $what: said, never «ok»; the way back is the record's own, unless something else was seen on it", [$want, $part, $named], [$says($x), $x['e']['new']['with']['part'], $parts($x)]);
             same("hippo part: … $what: what the record has stays", [$was['table']['key'], 4, $was['marks'], $was['uuid'], $was['head']], [$x['e']['table']['key'], $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head']]);
             $GLOBALS['hippoBoot'] = 'boot-2';
             same("hippo part: … $what: also after a restart and the next examination", [$want, $part], (fn (array $x): array => [$says($x), $x['e']['new']['with']['part']])($exam($shut)));
@@ -2040,6 +2044,22 @@ function testHippoPartKnown(): void
             $part === 0 && same("hippo part: … $what: … and no block", ['way', false, false, false], [hippoSheetOf($x['e'], 'tank', $x['d'])['no'], ...array_values($x['way'])]);
         });
     }
+
+    // the plain case: a pool of one disk, one partition; a foreign table of two, nothing in them; started anew, shut, no partition named. The way back stays, also when the foreign ones are deleted again
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $u, $all, $parts): void {
+        $b->disk('sdh', hippoMakeGpt([[2048, 129023]], id: 'one'), $lay([[2048, 129023]]), "ata-$id");
+        $b->write('sdh1', 0, hippoMakeLuks2($u));
+        $exam(array_replace_recursive($ini, ['tank' => ['deviceSb' => 'mapper/sdh1']]));
+        $b->disk('sdh', hippoMakeGpt([[34, 4095], [4096, 129023]], id: 'foreign'), $lay([[34, 4095], [4096, 129023]]), "ata-$id");
+        $b->marks = [];
+        $GLOBALS['hippoBoot'] = 'boot-2';
+        $x = $exam($shut);
+        same('hippo part: one partition, a foreign table of two over it, nothing in them: another table, and the way back stays', [['changed', null, null, $all], ['-part1'], 0], [$says($x), $parts($x), $x['e']['new']['with']['part']]);
+        $b->disk('sdh', [str_repeat("\0", HIPPO_MIB), str_repeat("\0", HIPPO_MIB)], [], "ata-$id");
+        foreach (['the foreign ones deleted again' => 'boot-2', 'started anew once more' => 'boot-3'] as $what => $GLOBALS['hippoBoot']) {
+            same("hippo part: … $what: no table at all, the way back stays", [['gone', null, null, $all], ['-part1']], (fn (array $x): array => [$says($x), $parts($x)])($exam($shut)));
+        }
+    }, []);
 
     // nothing in the record yet
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($none, $all, $u, $id): void {

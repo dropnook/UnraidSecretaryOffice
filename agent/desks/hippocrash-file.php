@@ -620,8 +620,8 @@ function hippoStranger(array $e): bool
  *   pool    its pool has more disks than this one, or had, wherever it is now — until it is examined running by itself: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
  *   moved   examined at another place: whoever is there now would be written on, so it is examined first
  *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
- *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none). Or nobody knows in
- *           which partition its data lies, by the good table or by the one there today: then nobody looked whether something of its own lies there
+ *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none). Or the
+ *           record doesn't know in which partition its data lies. Where it would lie by another table seen since is no reason: that is the accident, and the table's block asks each of today's partitions itself
  */
 function hippoSheetOf(array $e, string $name, array $d): array
 {
@@ -630,7 +630,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
         [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
         max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
         hippoStranger($e) => 'other',
-        !empty($e['boots']) || !empty($d['boots']) || (int) ($e['part'] ?? 1) < 1 || (int) ($e['new']['with']['part'] ?? 1) < 1 => 'way',
+        !empty($e['boots']) || !empty($d['boots']) || (int) ($e['part'] ?? 1) < 1 => 'way',
         default => null,
     };
     return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]);
