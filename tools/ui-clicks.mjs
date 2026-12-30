@@ -4408,7 +4408,7 @@ async function fillFlow(browser) {
   return res;
 }
 
-// ------------------------------------------------------------------ Dr. Hippocrash's kept state (nostromo 2026-12-30)
+// ------------------------------------------------------------------ Dr. Hippocrash's kept state (2026-12-30)
 // The kept state (data/hippocrash.json, the web side's) has no disk record, no self-tests and nothing of what runs: only
 // the agent's own answer does (agent/desks/hippocrash.php hippoPageNow()). The page took it as it is, on opening and with
 // each minute's poll: «not looked up yet» for a test that had passed, «No record yet», a running test gone from the page.
