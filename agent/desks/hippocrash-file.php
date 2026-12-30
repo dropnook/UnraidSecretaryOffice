@@ -197,7 +197,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
         $gone = $is === 'gone' ? ['t' => (int) ($e['gone']['t'] ?? $now), 'boot' => (string) ($r['boot'] ?? ''), 'at' => $r['used'] ?? $e['gone']['at'] ?? null] : null;
         if ($old === null) {
             // no good table to go by: whatever is known, and nothing known given up for nothing
-            $with = array_filter(hippoWith($r)) + $with;
+            $with = hippoElsewhere($with, $r) ? $with : array_filter(hippoWith($r)) + $with;
         }
     }
     $keep = array_intersect_key($r, array_flip(['name', 'place', 'pool', 'mates', 'id', 'byid', 'size', 'sector'])) + ['md' => $r['md'] ?? (($e['name'] ?? null) === $r['name'] ? $e['md'] ?? null : null)];
@@ -214,6 +214,15 @@ function hippoFileTake(?array $e, array $r, int $now): array
 }
 
 /**
+ * Was a disk that isn't mounted read in another partition than its data lies in by the record ($mine: hippoWith())? The kernel may still have a foreign table's, or it is at another place in Unraid by
+ * now. That says nothing of the record's: its partition, marks and uuid belong together, and only one the server works with puts others in their place
+ */
+function hippoElsewhere(array $mine, array $r): bool
+{
+    return empty($r['mounted']) && $mine['part'] > 0 && $mine['part'] !== (int) ($r['part'] ?? 1);
+}
+
+/**
  * The file system's mark on a disk whose table is the good one, and what of it is taken over: [what belongs to the table, `mark`]. The mark read now replaces the one in the file when it is the same
  * file system's with as many places as before (ZFS moves them as it writes), or another one's the server works with; from a disk that can't be mounted none does; else the good one stays and the other is kept beside it. Not answered: nothing is said about it
  */
@@ -221,29 +230,31 @@ function hippoMarkTake(array $e, array $r, int $now): array
 {
     $mine = hippoWith($e);
     $read = hippoWith($r);
-    if (($read['psize'] <= 0 && $mine['psize'] > 0) || $read['part'] < 1) {
-        $read = ['part' => $mine['part'], 'psize' => $mine['psize']] + $read;        // just written back: the kernel hasn't read the table yet
+    $place = ['part' => $mine['part'], 'psize' => $mine['psize']];
+    if ($read['psize'] <= 0 && $mine['psize'] > 0) {
+        $read = $place + $read;        // just written back: the kernel hasn't read the table yet
     }
     if (empty($r['mounted'])) {
         $read = ['fs' => $mine['fs'] !== '' ? $mine['fs'] : $read['fs'], 'luks' => $mine['luks'] || $read['luks']] + $read;        // it can't be mounted: Unraid may say «auto» by now
     }
     $places = fn (array $marks): array => array_column($marks, 0);
-    if (($r['marks'] ?? null) === null) {
-        return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + $read, $e['mark'] ?? null];
+    $far = $mine['part'] > 0 && $read['part'] !== $mine['part'];
+    if (($r['marks'] ?? null) === null || hippoElsewhere($mine, $r)) {
+        return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + ($far ? $place : []) + $read, $e['mark'] ?? null];
     }
     if ($mine['uuid'] === $read['uuid'] && count($read['marks']) >= count($mine['marks'])) {
         return [(empty($r['mounted']) && $mine['marks'] ? ['marks' => $mine['marks']] : []) + $read, null];        // it can't be mounted: what else stands there may be why
     }
     $seen = $e['mark'] ?? null;
     $other = is_array($seen) && ($seen['uuid'] ?? '') === $read['uuid'] && $places((array) ($seen['marks'] ?? [])) === $places($read['marks']) ? $seen
-        : ['t' => $now, 'boot' => (string) ($r['boot'] ?? '')] + array_diff_key($read, ['part' => 1, 'psize' => 1]);
+        : ['t' => $now, 'boot' => (string) ($r['boot'] ?? '')] + ($far ? $read : array_diff_key($read, $place));
     if ($mine['uuid'] === '' && !$mine['marks'] && empty($r['mounted']) && $read['marks']) {
         return [['uuid' => '', 'marks' => []] + $read, null];                       // none is known, and nothing proves that this is the one: nothing is said about it
     }
     if ($mine['uuid'] === '' && !$mine['marks'] || $read['marks'] && $mine['uuid'] !== $read['uuid'] && hippoWorksWith($r, $other['boot'])) {
         return [$read, null];
     }
-    return [array_diff_key($mine, ['part' => 1, 'psize' => 1]) + $read, $other];
+    return [array_diff_key($mine, $far ? [] : $place) + $read, $other];         // the marks and where they stand: both the record's, or neither
 }
 
 /** The table that held until now goes to the ones before it: HIPPO_WAS of them, none twice, nor the one that holds from now on ($now) */
@@ -260,7 +271,7 @@ function hippoFileMine(array $e): array
         return $with + ['table' => array_diff_key($e['new'], ['with' => 1, 'boot' => 1, 'shut' => 1]), 'was' => hippoWas(is_array($e['table'] ?? null) ? ['with' => hippoWith($e)] + $e['table'] : null, (array) ($e['was'] ?? []), $e['new']),
                         'new' => null, 'mark' => null] + $e;
     }
-    return is_array($e['mark'] ?? null) ? array_diff_key(hippoWith($e['mark']), ['part' => 1, 'psize' => 1]) + ['mark' => null] + $e : $e;
+    return is_array($e['mark'] ?? null) ? array_diff_key(hippoWith($e['mark']), isset($e['mark']['part']) ? [] : ['part' => 1, 'psize' => 1]) + ['mark' => null] + $e : $e;
 }
 
 /** Where the partition begins a disk's data lies in, by the good table: a disk Unraid also starts from has others, and those say nothing about the data. Every one, when the record doesn't know which */
@@ -793,6 +804,7 @@ function hippoSheetPart(array $e): ?array
     $check = "[ \"\$(blockdev --getsize64 \$PART)\" = $size ]";
     return match (true) {
         $size <= 0 || (int) ($e['part'] ?? 1) < 1 || hippoSheetName($e) === null => null,
+        ($e['place'] ?? '') === 'data' && (int) ($e['part'] ?? 1) !== 1 => null,             // a pool's disk that went into the array: what the record has of it stood in another partition than the array's
         ($e['place'] ?? '') === 'data' => preg_match('/^md(\d{1,2})(p1)?$/D', (string) ($e['md'] ?? ''), $m) && ($e['name'] ?? '') === "disk$m[1]" && preg_match('/^[\w.:+=-]{4,120}$/D', (string) ($e['id'] ?? ''))
             ? ["N=$m[1]", 'PART=/dev/md${N}' . ($m[2] ?? ''), "grep -qxF \"rdevId.\$N={$e['id']}\" /proc/mdstat", $check] : null,
         ($e['place'] ?? '') === 'pool' && hippoSafe($byid) => ["PART=/dev/disk/by-id/$byid-part" . (int) ($e['part'] ?? 1), $check],

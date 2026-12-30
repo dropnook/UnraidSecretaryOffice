@@ -364,6 +364,11 @@ function testHippoFileKeeps(): void
     $y = hippoFileTake($x, $r($other), $now + 31 * $day);
     same('hippo file: … nothing said for less than a month: as it was; for longer: it holds, the good one still kept behind it', [$good['table']['key'], $x['new']['key'], [$good['table']['key']]],
         [$y['table']['key'], ($z = hippoFileTake($y, $r($other), $now + 33 * $day))['table']['key'], array_column($z['was'], 'key')]);
+    // no table ever read, the server ran from its fourth partition: known where that is, whatever the kernel finds later
+    $four = hippoFileTake(null, $r(null, ['part' => 4, 'psize' => 5000]), $now);
+    $lies = fn (array $more): array => (fn (array $x): array => [$x['part'], $x['psize'], $x['uuid'], $x['marks'], $x['fs']])(hippoFileTake($four, $more + $r(null, ['mounted' => false, 'used' => null, 'boot' => 'boot-2']), $now + $day));
+    same('hippo file: no table from the first look on: where the data lay stays, no partition known any more, another one, or the same with nothing left in it', array_fill(0, 3, [4, 5000, '77', [[0, 'aa']], 'zfs']),
+        [$lies(['part' => 0, 'psize' => 0, 'uuid' => '', 'marks' => null, 'fs' => '']), $lies(['part' => 1, 'psize' => 700, 'uuid' => '88', 'marks' => [[9, 'bb']], 'fs' => 'xfs']), $lies(['part' => 4, 'psize' => 5000, 'uuid' => '', 'marks' => [], 'fs' => ''])]);
     // where its data lay: what the kernel makes of a foreign table, or of none, is not it
     $d = fn (?array $ends, array $more): array => $r($ends, $more + ['name' => 'disk1', 'place' => 'data', 'pool' => null, 'part' => 1]);
     $data = hippoFileTake(null, $d(hippoMakeGpt([[2048, 129023]]), ['md' => 'md1p1', 'psize' => 65011712]), $now);
@@ -2061,12 +2066,35 @@ function testHippoPartKnown(): void
         }
     }, []);
 
+    // data in the fourth; a foreign table of one, started anew, examined; the good one written back and examined before the next start: the kernel's first partition is the foreign one still
+    foreach (['begins where the good one\'s first does' => 2048, 'begins elsewhere' => 34] as $what => $at) {
+        $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $four, $all, $parts, $what, $at): void {
+            $was = $b->entry($id);
+            $b->marks = [];
+            $good = (string) file_get_contents("{$b->tmp}/dev/sdh");
+            $ends = hippoMakeGpt([[$at, 129023]], id: 'foreign');
+            $b->write('sdh', 0, $ends[0]);
+            $b->write('sdh', HIPPO_T_SIZE - HIPPO_MIB, $ends[1]);
+            $b->kernel('sdh', $lay([[$at, 129023]]));
+            $GLOBALS['hippoBoot'] = 'boot-2';
+            $exam($shut);
+            $b->write('sdh', 0, $good);
+            $x = $exam($shut);
+            same("hippo part: a foreign table of one that $what, the good one written back, examined before a start: the record's partition, its marks, its blocks", [4, $was['psize'], $was['marks'], [null, $all], ['-part4']],
+                [$x['e']['part'], $x['e']['psize'], $x['e']['marks'], array_slice($says($x), 2), $parts($x)]);
+        });
+    }
+
     // nothing in the record yet
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($none, $all, $u, $id): void {
         $x = $exam($shut);
         same('hippo part: the first look, shut, four partitions and none named: the table alone, no mark, no header, no block', [['ok', null, 'way', $none], 0, [], '', null, []],
             [$says($x), $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head'] ?? null, array_values(preg_grep('/ sdh\d$/', $b->asked))]);
         same('hippo part: … mounted and examined: known, as ever', [['ok', null, null, $all], 4, $u], (fn (array $x): array => [$says($x), $x['e']['part'], $x['e']['uuid']])($exam($ini)));
+    }, []);
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay): void {
+        $b->kernel('sdh', $lay([[2048, 129023]]));
+        same('hippo part: … the kernel still has a foreign table\'s only one: nothing is taken for the disk\'s own', [4, 0, [], ''], (fn (array $e): array => [count($e['table']['parts']), $e['part'], $e['marks'], $e['uuid']])($exam($shut)['e']));
     }, []);
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $u): void {
         $b->disk('sdh', hippoMakeGpt([[2048, 129023]], id: 'one'), $lay([[2048, 129023]]), "ata-$id");
@@ -2079,6 +2107,126 @@ function testHippoPartKnown(): void
     same('hippo part: known only where it begins as in the record; of two tables the one the kernel has; no table: where it was when it went', [4, 4, null, null, 2, 4, 1, null],
         [hippoPartOf($e, [1 => 100, 4 => 900]), hippoPartOf($e, [4 => 900, 5 => 950]), hippoPartOf($e, [4 => 800]), hippoPartOf($e, []), hippoPartOf($e + ['new' => ['parts' => [[1, 100, 1], [2, 500, 1]], 'with' => ['part' => 2]]], [1 => 100, 2 => 500]),
          hippoPartOf($e + ['new' => ['parts' => [[1, 100, 1]], 'with' => ['part' => 1]]], [1 => 100, 4 => 900]), hippoPartOf(['part' => 1, 'table' => null, 'gone' => ['at' => 100]], [1 => 100]), hippoPartOf([], [1 => 100])]);
+}
+
+/**
+ * Where a pool's data lies × what happened to the table × what Unraid names × started anew or not × examined or not — and then the good table written back, examined before the server is started anew
+ * (the kernel still has the foreign partitions) and after. In every row the way back is there and leads to the data's own partition, and at the end the record is as it was
+ */
+function testHippoPartMatrix(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $id = 'MODEL_SERIAL-tank';
+    $lay = fn (array $s): array => array_map(fn (int $i): array => [$i + 1, $s[$i][0] * 512, ($s[$i][1] - $s[$i][0] + 1) * 512], array_keys($s));
+    $bad = [];
+    $rows = 0;
+    foreach ([1 => [[2048, 129023]], 2 => [[2048, 20479], [20480, 129023]], 4 => [[2048, 4095], [4096, 20479], [20480, 61439], [61440, 129023]]] as $n => $good) {
+        $b = new HippoBench(hardeningTmp('hippo-matrix'));
+        try {
+            $ini = array_diff_key(hippoBenchServer($b), ['tank2' => 1]);
+            $b->marks = [];
+            $b->disk('sdh', $table = hippoMakeGpt($good, id: 'good'), $lay($good), "ata-$id");
+            $n > 1 && $b->write('sdh1', 0, 'BIOS');
+            $b->write("sdh$n", 0, hippoMakeLuks2($u));
+            $ini['tank'] = ['deviceSb' => "mapper/sdh$n", 'fsType' => 'luks:btrfs'] + $ini['tank'];
+            hippoSetHeads(true);
+            $b->ini($ini);
+            $b->exam();
+            $file = (string) file_get_contents("{$b->tmp}/file.json");
+            $keep = fn (array $e): array => [$e['part'], $e['psize'], $e['marks'], $e['uuid'], $e['table']['key'], $e['head']['uuid'] ?? null];
+            $was = $keep($b->entry($id));
+            $size = $was[1];
+            $to = function (array $ends, ?array $kernel) use ($b): void {
+                $b->write('sdh', 0, $ends[0]);
+                $b->write('sdh', HIPPO_T_SIZE - HIPPO_MIB, $ends[1]);
+                $kernel === null || $b->kernel('sdh', $kernel);
+            };
+            $empty = [str_repeat("\0", HIPPO_MIB), str_repeat("\0", HIPPO_MIB)];
+            foreach (['zeros' => [], 'a foreign one' => [[2048, 120000]], 'a foreign two' => [[34, 4095], [4096, 129023]]] as $what => $foreign) {
+                foreach (['', "mapper/sdh$n", 'sdh1'] as $sb) {
+                    $shut = array_replace_recursive($ini, ['tank' => ['deviceSb' => $sb, 'fsStatus' => 'Unmountable: wrong or no file system']]);
+                    foreach ([true, false] as $anew) {
+                        foreach ([true, false] as $exam) {
+                            $rows++;
+                            file_put_contents("{$b->tmp}/file.json", $file);
+                            $GLOBALS['hippoBoot'] = 'boot-1';
+                            $to($table, $lay($good));
+                            $b->ini($shut);
+                            $look = function (string $when, bool $exam) use ($b, $id, $n, $shut, $what, $sb, $anew, $size, &$bad): array {
+                                $exam && $b->exam();
+                                $x = hippoFileNow(hippoFile(), $shut, time(), "{$b->tmp}/lab/block")['tank'];
+                                $s = hippoSheetOf($x['e'], 'tank', $x['d']);
+                                preg_match_all('/-part\d+/', (string) json_encode($s), $m);
+                                $is = [$s['no'], $s['table'] !== [], $s['marks'] !== [], $s['head'] !== [], array_values(array_unique($m[0]))];
+                                if ($is !== [null, true, true, true, ["-part$n"]] || $x['e']['psize'] !== $size) {
+                                    $bad["data in $n, $what, «$sb», " . ($anew ? 'started anew' : 'running') . ", $when"] = json_encode([$x['state'], $x['e']['psize'], ...$is]);
+                                }
+                                return $x;
+                            };
+                            $GLOBALS['hippoBoot'] = $anew ? 'boot-2' : 'boot-1';
+                            $to($foreign === [] ? $empty : hippoMakeGpt($foreign, id: 'foreign'), $anew ? $lay($foreign) : null);
+                            $look($exam ? 'examined' : 'not examined', $exam);
+                            $to($table, $anew ? null : $lay($foreign));             // written back; the kernel has the foreign ones, read again before or by the start
+                            $look('written back, ' . ($exam ? 'examined' : 'not examined') . ' before, examined', true);
+                            $GLOBALS['hippoBoot'] = 'boot-3';
+                            $b->kernel('sdh', $lay($good));
+                            $x = $look('… started anew, examined', true);
+                            if ([$x['state'], $x['head'], $keep($x['e'])] !== ['ok', null, $was]) {
+                                $bad["data in $n, $what, «$sb», " . ($anew ? 'started anew' : 'running') . ', at the end' . ($exam ? '' : ', not examined')] = json_encode([$x['state'], $x['head'], $keep($x['e'])]);
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            $b->close();
+        }
+    }
+    same('hippo matrix: in every row the way back leads to the data\'s own partition, and at the end the record is as it was', [108, []], [$rows, $bad]);
+}
+
+/** A pool's disk of four partitions goes into the array: its data lay in the fourth, the array's is the first. What the record has of the fourth is never written there */
+function testHippoPartArray(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $id = 'MODEL_SERIAL-tank';
+    $four = [[2048, 4095], [4096, 20479], [20480, 61439], [61440, 129023]];
+    $b = new HippoBench(hardeningTmp('hippo-partarray'));
+    try {
+        $ini = array_diff_key(hippoBenchServer($b), ['tank2' => 1]);
+        $b->marks = [];
+        $b->disk('sdh', hippoMakeGpt($four, id: 'four'), array_map(fn (int $i): array => [$i + 1, $four[$i][0] * 512, ($four[$i][1] - $four[$i][0] + 1) * 512], [0, 1, 2, 3]), "ata-$id");
+        $b->write('sdh4', 0, hippoMakeLuks2($u));
+        $ini['tank'] = ['deviceSb' => 'mapper/sdh4', 'fsType' => 'luks:btrfs'] + $ini['tank'];
+        hippoSetHeads(true);
+        $b->ini($ini);
+        $b->exam();
+        $was = $b->entry($id);
+        $b->md(3, 'sdh', 2048 * 512, 2048 * 512);
+        $in = array_diff_key($ini, ['tank' => 1]) + ['disk3' => ['name' => 'disk3', 'type' => 'Data', 'deviceSb' => 'md3p1', 'fsStatus' => 'Unmountable: wrong or no file system', 'fsType' => 'auto', 'uuid' => ''] + $ini['tank']];
+        $see = function (array $ini) use ($b): array {
+            $b->ini($ini);
+            $b->exam();
+            $x = hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['disk3'];
+            $s = hippoSheetOf($x['e'], 'disk3', $x['d']);
+            return [$x['e']['part'], $x['e']['uuid'], $s['no'], $s['table'] !== [], $s['marks'], $s['head']];
+        };
+        same('hippo part: into the array, shut: the record is the fourth one\'s still, and no mark and no header of it for the array\'s device', [[4, $u, null, true, [], []], $was['marks'], $was['psize']], [$see($in), $b->entry($id)['marks'], $b->entry($id)['psize']]);
+        // formatted there: seen with the server running, known for sure once it was started with it
+        $b->write('md3p1', 0, 'XFSB');
+        $b->marks['md3p1'] = [[0, 4, '33333333-2222-3333-4444-555555555555']];
+        $on = array_replace_recursive($in, ['disk3' => ['fsStatus' => 'Mounted', 'fsType' => 'xfs']]);
+        same('hippo part: … formatted and mounted there: another mark, and the fourth one\'s still not for the array', [4, $u, 'other', false, [], []], $see($on));
+        $file = hippoFile();
+        hippoMine('disk3');
+        same('hippo part: … «That was me»: the array\'s own partition with its own mark', [1, 2048 * 512, '33333333-2222-3333-4444-555555555555'], [$b->entry($id)['part'], $b->entry($id)['psize'], $b->entry($id)['uuid']]);
+        hippoFileKeep($file);
+        $GLOBALS['hippoBoot'] = 'boot-2';
+        same('hippo part: … or the server started with it: the same', [1, '33333333-2222-3333-4444-555555555555', null, true], array_slice($see($on), 0, 4));
+        same('hippo part: … and its mark\'s block is for the array\'s device', true, str_contains(hippoSheetOf($b->entry($id), 'disk3', hippoFileDisks($on)['disk3'])['marks'][0][1] ?? '', 'PART=/dev/md${N}p1'));
+    } finally {
+        $b->close();
+    }
 }
 
 /** What the lab found in the blocks that write (2026-12-28): a letter wrong, a line lost or twice there may never end in an OK, and the array's parity comes out right */

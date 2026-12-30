@@ -142,6 +142,12 @@ function hippoPartOf(array $e, array $starts): ?int
     return $all ? $new ?? $old : $old ?? $new;
 }
 
+/** Does the kernel ($parts: hippoKernel()) have every partition of the table that is on the disk, just as it says? An MBR's extended one is only its first sectors there. No table: nothing to compare */
+function hippoKernelHas(array $parts, ?array $table): bool
+{
+    return array_filter($table['parts'] ?? [], fn (array $p): bool => ($parts[$p[0]]['start'] ?? null) !== $p[1] || ($parts[$p[0]]['size'] !== $p[2] && $parts[$p[0]]['size'] > 1024)) === [];
+}
+
 /** The uuid of the header an encrypted device is open with right now, null: it isn't open */
 function hippoOpenWith(string $dev, string $sys = '/sys/class/block'): ?string
 {
@@ -480,7 +486,11 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     }
     [$c, $text] = hippoAsk('table', $k['dev']);
     $old = hippoFile(true)['disks'][$id] ?? [];
+    $table = hippoTable($start, $end, $k['size'], $k['sector']);
     $data = hippoDataPart($name, $d, $k, $sys, $old);
+    $used = $k['parts'][$data['nr'] ?? ($d['place'] !== 'pool' ? 1 : 0)]['start'] ?? null;
+    // a table written back, and the server not started since: the kernel's partitions are still the foreign ones, and what stands in those says nothing
+    $data = $d['place'] === 'pool' && !$d['up'] && !hippoKernelHas($k['parts'], $table) ? null : $data;
     // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
     [$marks, $uuid] = $data === null ? [$d['place'] === 'parity' ? [] : null, ''] : hippoReadMarks($data['dev']);
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
@@ -488,8 +498,8 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     $nr = $data['nr'] ?? ($d['place'] !== 'pool' ? 1 : 0);           // 0: a pool's, and nobody knows in which one of its partitions the data lies
     $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'boots' => $d['boots'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
-          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
-          'used' => ($k['parts'][$nr]['start'] ?? null), 'mounted' => $d['up'], 'boot' => hippoBoot()];
+          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => $table, 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
+          'used' => $used, 'mounted' => $d['up'], 'boot' => hippoBoot()];
     $was = $luks && $marks !== null ? $old : [];
     $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys, in_array($uuid, ['', $was['uuid'] ?? ''], true) ? $was : []) : null;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
