@@ -619,7 +619,7 @@
   "heads.again": "Controlla di nuovo dopo ogni nuova password, altrimenti dopo la riscrittura vale di nuovo quella vecchia.",
   "heads.lost_text": "L'header sul disco è rovinato, e non ne ho uno buono.",
   "heads.other_text": "Sul disco c'è un altro header, valido. Quello della scheda resta qui, non dovresti riscriverlo.",
-  "home.print": "Stampa il foglio o scaricalo, di nuovo dopo ogni cambio di dischi: su una nuova chiavetta questa pagina non c'è più.",
+  "home.print": "Stampa il foglio o scaricalo, di nuovo dopo ogni cambio di dischi: se l'array non parte più o la chiavetta è nuova, non raggiungi questa pagina.",
   "home.heads_inside": {"one": "L'header di {names} sta proprio su {names}. Se non si apre più, l'header resta chiuso dentro: scaricalo.", "other": "Gli header di {names} stanno proprio su questi dischi. Se non si aprono più, gli header restano chiusi dentro: scaricali."},
   "why.selftest_read": "Il disco ha trovato un punto che non riesce a leggere.",
   "why.selftest_until": "Vale finché un test approfondito non viene superato.",

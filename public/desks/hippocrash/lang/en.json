@@ -619,7 +619,7 @@
   "heads.again": "Examine again after every new password, or after writing back the old one counts again.",
   "heads.lost_text": "The header on the disk is broken, and I have no good one.",
   "heads.other_text": "The disk holds another, valid header. The one in the record stays here, you should not write it back.",
-  "home.print": "Print the sheet or download it, anew after every change of disks: on a new flash drive this page is gone.",
+  "home.print": "Print the sheet or download it, anew after every change of disks: if the array no longer starts, or the flash drive is new, you can't reach this page.",
   "home.heads_inside": {"one": "The header of {names} lies on {names} itself. If it no longer opens, the header is locked in with it: download it.", "other": "The headers of {names} lie on these very disks. If they no longer open, the headers are locked in with them: download them."},
   "why.selftest_read": "The disk found a place it cannot read.",
   "why.selftest_until": "This holds until a thorough test passes.",

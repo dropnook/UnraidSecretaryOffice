@@ -619,7 +619,7 @@
   "heads.again": "Nach jedem neuen Passwort neu untersuchen, sonst gilt nach dem Zurückschreiben wieder das alte.",
   "heads.lost_text": "Der Kopf auf der Disk ist kaputt, und einen guten habe ich nicht.",
   "heads.other_text": "Auf der Disk steht ein anderer, gültiger Kopf. Der aus der Akte bleibt hier, zurückschreiben solltest du ihn nicht.",
-  "home.print": "Druck das Blatt oder lade es herunter, nach jedem Umbau neu: Auf einem neuen Stick ist diese Seite nicht mehr da.",
+  "home.print": "Druck das Blatt oder lade es herunter, nach jedem Umbau neu: Startet das Array nicht mehr oder ist der Stick neu, erreichst du diese Seite nicht.",
   "home.heads_inside": {"one": "Der Kopf von {names} liegt auf {names} selbst. Geht sie nicht mehr auf, ist er mit eingeschlossen: Lade ihn herunter.", "other": "Die Köpfe von {names} liegen auf genau diesen Disks. Gehen sie nicht mehr auf, sind die Köpfe mit eingeschlossen: Lade sie herunter."},
   "why.selftest_read": "Die Disk fand eine Stelle, die sie nicht lesen kann.",
   "why.selftest_until": "Das gilt, bis ein gründlicher Test besteht.",

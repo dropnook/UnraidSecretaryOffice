@@ -619,7 +619,7 @@
   "heads.again": "Examine à nouveau après chaque nouveau mot de passe, sinon l'ancien vaut à nouveau après la réécriture.",
   "heads.lost_text": "L'en-tête sur le disque est abîmé, et je n'en ai pas de bon.",
   "heads.other_text": "Le disque porte un autre en-tête, valide. Celui de la fiche reste ici, tu ne devrais pas le réécrire.",
-  "home.print": "Imprime la feuille ou télécharge-la, à refaire après chaque changement de disques : sur une nouvelle clé, cette page n'existe plus.",
+  "home.print": "Imprime la feuille ou télécharge-la, à refaire après chaque changement de disques : si l'array ne démarre plus ou si la clé est neuve, cette page n'est plus accessible.",
   "home.heads_inside": {"one": "L'en-tête de {names} se trouve sur {names} même. S'il ne s'ouvre plus, l'en-tête est enfermé dedans : télécharge-le.", "other": "Les en-têtes de {names} se trouvent sur ces mêmes disques. S'ils ne s'ouvrent plus, les en-têtes sont enfermés dedans : télécharge-les."},
   "why.selftest_read": "Le disque a trouvé un endroit qu'il ne peut pas lire.",
   "why.selftest_until": "Cela vaut jusqu'à ce qu'un test approfondi réussisse.",

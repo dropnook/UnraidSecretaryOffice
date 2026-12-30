@@ -619,7 +619,7 @@
   "heads.again": "Examina de nuevo tras cada contraseña nueva; si no, al volver a escribir vale otra vez la antigua.",
   "heads.lost_text": "La cabecera del disco está dañada, y no tengo ninguna buena.",
   "heads.other_text": "En el disco hay otra cabecera, válida. La de la ficha se queda aquí, no deberías volver a escribirla.",
-  "home.print": "Imprime la hoja o descárgala, de nuevo tras cada cambio de discos: en una memoria USB nueva esta página ya no está.",
+  "home.print": "Imprime la hoja o descárgala, de nuevo tras cada cambio de discos: si el array ya no arranca o la memoria USB es nueva, no podrás abrir esta página.",
   "home.heads_inside": {"one": "La cabecera de {names} está en {names} mismo. Si ya no se abre, la cabecera queda encerrada dentro: descárgala.", "other": "Las cabeceras de {names} están en esos mismos discos. Si ya no se abren, quedan encerradas dentro: descárgalas."},
   "why.selftest_read": "El disco encontró un punto que no puede leer.",
   "why.selftest_until": "Vale hasta que una prueba a fondo salga bien.",
