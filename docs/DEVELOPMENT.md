@@ -1322,7 +1322,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   at the import makes them DEGRADED), and Unraid's own status leaves special devices out. DEGRADED where nothing else may fail = maybe the only good
   copy: `bare`, never «replace it». OFFLINE counts like any failure (Unraid sets it itself). A device that is gone is never called by the
   letter it had (`former`; its name from `members`, else the pool's one empty place). btrfs: its chunks and what it is doing from /sys/fs/btrfs (RAM), its
-  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). **Only agent/lib/btrfssys.php reads in /sys/fs/btrfs, and only what is on
+  devices by `btrfs --format json device stats <mount>` (ioctls only, awake pools, once a round). An encrypted disk of the array is «mapper/md2p1» in disks.ini and
+  `dm-1` in /sys: `diskstateHolds()` asks the kernel for the name (never looked at before 2.1.0; what its counters hold at the first look is no news). **Only agent/lib/btrfssys.php reads in /sys/fs/btrfs, and only what is on
   its lists — never below `<uuid>/devinfo/`**: after a missing device was removed, Linux up to 6.18 at least leaves its folder there without what it stands for, and one read
   is a kernel oops that kills the reader and may keep the array from stopping (2026-12-24; `testNothingReadsDevinfo` is red for any other place in the code that names the folder;
   `btrfs filesystem usage` (space.php) reads there by itself, only for devices the kernel still knows; not `btrfs filesystem show <uuid>` either: it reads
