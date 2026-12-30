@@ -50,8 +50,16 @@ const live = () => ready() && !trouble() && age <= OLD;
  */
 const told = (s) => !!s && typeof s.mapping === 'boolean';
 const known = () => !!(state && state.file);
+/** What he last said, now that he is away: the record and the last result of a test stand, what ran then nobody knows any more. A test that ran and no result before it: not known, never «none yet» */
+function resting(s) {
+  const rest = (x) => (x && x.run ? (tested(x.last) || tested(x.bad) ? { ...x, run: null } : undefined) : x);
+  return { ...s, looking: false, mapping: false, file: s.file ? { ...s.file, run: null } : s.file,
+    smart: s.smart && Array.isArray(s.smart.disks) ? { ...s.smart, disks: s.smart.disks.map((d) => ({ ...d, test: rest(d.test) })) } : s.smart };
+}
+const rested = () => { if (!Office.agent.running && told(state)) state = resting(state); };
 /** … a newer kept one keeps what he last said, until he answers again */
-function joined(s, was) {
+function joined(s, last) {
+  const was = Office.agent.running ? last : resting(last);
   const tests = new Map(((was.smart || {}).disks || []).map((d) => [d.id, d.test]));
   return { ...s, looking: was.looking, mapping: was.mapping, file: was.file,
     smart: s.smart && Array.isArray(s.smart.disks) ? { ...s.smart, disks: s.smart.disks.map((d) => ({ test: tests.get(d.id), ...d })) } : s.smart };
@@ -1639,6 +1647,7 @@ Office.desk({
   id: ID,
   mount(root, sub) {
     view = root;
+    rested();                        // he may have fallen out while another desk was open
     page = Office.pageFrom(PAGES(), sub);
     if (page === 'table') { render(); load(false); return; }
     unfolded.clear();
@@ -1665,7 +1674,10 @@ Office.desk({
   unmount() { view = null; clearTimeout(again); },
   // asked of the agent, not of the kept file: only he knows the record, the self-tests and what runs, and he answers at once
   poll() { load(true); },
-  agentChanged() { if (!Office.agent.running) begun = null; if (view) render(); },
+  agentChanged() {
+    if (!Office.agent.running) { begun = null; rested(); }
+    if (view) render();
+  },
   greetOk: () => true,
   async reception() {
     if (!state) await load(false);

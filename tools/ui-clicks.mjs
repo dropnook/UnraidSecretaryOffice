@@ -4415,7 +4415,9 @@ async function fillFlow(browser) {
 // The demo's states are all the agent's. Now, at both widths:
 //   - opened: what the agent knows stands there soon, and before that nothing is claimed;
 //   - the poll, also one that only gets the kept state (the agent busy): all of it stays, the running test too;
-//   - the agent away: a dash, never «none yet».
+//   - the agent away: a dash, never «none yet»;
+//   - he falls out while the page is open and an examination and a self-test run: neither goes on on the page (it said «I am
+//     examining disk1, 2 of 7» for ever), the record and the last results stay; he is back: what really runs is there again.
 async function keptDoctor(browser) {
   const res = { route: 'kept doctor', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
   const t0 = Date.now();
@@ -4462,6 +4464,36 @@ async function keptDoctor(browser) {
         whole(await see(page), when);
         for (const w of await said()) fail(`${when}: «${w}» was claimed`);
       }
+      // he falls out with the page open: told by an answer without a state first, then by one with the kept state
+      const works = { ...JSON.parse(JSON.stringify(full)), looking: true, mapping: true };
+      works.file.run = { n: 2, of: 7, name: 'disk1', one: false, stop: false };
+      const line = en['exam.running'].replace('{name}', 'disk1').replace('{i}', '2').replace('{of}', '7');
+      const poll = async () => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(900); };
+      const runs = async (when, on) => {
+        const { text, tests } = await see(page);
+        const [waves, files] = await page.evaluate(() => [document.querySelectorAll('#sso .hc-work, #sso .hc-sm .running, #sso .hc-sm .spin').length, document.querySelectorAll('.hc-files > *').length]);
+        res.tested++;
+        if (text.includes(line) !== on) fail(`${when}: «${line}» ${on ? 'is missing' : 'still stands there'}`);
+        if (on ? !waves : waves) fail(`${when}: ${waves} signs of work on the page`);
+        if (!files) fail(`${when}: the disk record is gone`);
+        if (tests.length !== asked || !tests.some((t) => t.includes(en['test.ok'])) || tests.some((t) => /\b40\b/.test(t)) !== on) fail(`${when}: the self-tests: ${tests.join(' | ')}`);
+        if (tests.filter((t) => t === '–').length !== (on ? 0 : 1)) fail(`${when}: the test that ran, no result before it: not «–»: ${tests.join(' | ')}`);
+      };
+      onlyKept = false;
+      h.setState('hippocrash', ({ fresh }) => (fresh && !onlyKept ? works : kept));
+      await poll();
+      await runs('at work', true);
+      onlyKept = true;                           // what still comes is the web side's
+      await page.evaluate(() => { Office.setAgent({ running: false }); });
+      h.setAgent({ running: false });
+      await runs('he fell out', false);
+      await poll();
+      await runs('he fell out, the page asked again', false);
+      for (const w of await said()) fail(`he fell out: «${w}» was claimed`);
+      onlyKept = false;
+      h.setAgent(null);
+      await poll();
+      await runs('he is back', true);
       // the agent away: only the kept state
       h.setAgent({ running: false });
       await page.goto('about:blank');
