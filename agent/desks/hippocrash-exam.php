@@ -178,10 +178,10 @@ function hippoFileDisks(array $disks): array
     return $out;
 }
 
-/** The disk a device's name belongs to: sde4 is on sde, nvme0n1p1 on nvme0n1 */
+/** The disk a device's name belongs to: sde4 is on sde, nvme0n1p1 on nvme0n1; a whole disk is its own, mmcblk0 too */
 function hippoOnDisk(string $dev): string
 {
-    return (string) preg_replace(['/^(nvme\d+n\d+|mmcblk\d+)p\d+$/D', '/^([a-z]+)\d+$/D'], '$1', $dev);
+    return (string) preg_replace(['/^(nvme\d+n\d+|mmcblk\d+)p\d+$/D', '/^((?:sd|hd|vd|xvd)[a-z]+)\d+$/D'], '$1', $dev);
 }
 
 /** The places whose disk can't be told for sure from what Unraid says: it has no serial, or one that another has as well */

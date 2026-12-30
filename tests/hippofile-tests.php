@@ -1944,9 +1944,11 @@ function testHippoBootPool(): void
     } finally {
         $b->close();
     }
+    $names = ['sde4' => 'sde', 'sdaa12' => 'sdaa', 'vdb1' => 'vdb', 'nvme0n1p4' => 'nvme0n1', 'nvme10n1p12' => 'nvme10n1', 'mmcblk0p1' => 'mmcblk0', 'sde' => 'sde', 'nvme0n1' => 'nvme0n1', 'mmcblk0' => 'mmcblk0', 'mmcblk1' => 'mmcblk1', 'md1' => 'md1', '' => ''];
+    same('hippo boot pool: the disk a device is on; a whole one is its own', $names, array_combine(array_keys($names), array_map('hippoOnDisk', array_keys($names))));
     // one serial and one device is one disk, whatever stands behind the letter; one serial and two devices are two, and nobody knows which is which
     $two = fn (string $a, string $z): array => hippoUnsure(['flash' => ['name' => 'flash', 'type' => 'Boot', 'device' => $a, 'id' => 'X'], 'mother' => ['name' => 'mother', 'type' => 'Cache', 'device' => $z, 'id' => 'X', 'fsStatus' => 'Mounted']]);
-    same('hippo boot pool: one device: one disk; two devices with one serial: twins as ever', [[], [], [], ['mother'], ['mother']], [$two('sde', 'sde'), $two('nvme0n1p3', 'nvme0n1'), $two('sde3', 'sde'), $two('sde', 'sdf'), $two('nvme0n1', 'nvme1n1')]);
+    same('hippo boot pool: one device: one disk; two devices with one serial: twins as ever', [[], [], [], ['mother'], ['mother'], ['mother']], [$two('sde', 'sde'), $two('nvme0n1p3', 'nvme0n1'), $two('sde3', 'sde'), $two('sde', 'sdf'), $two('nvme0n1', 'nvme1n1'), $two('mmcblk0', 'mmcblk1')]);
     same('hippo boot pool: … a device\'s path: the place that names exactly it, not the first with that disk', ['mother', 'flash'],
         array_map(fn (string $p): ?string => diskstateDisk($p, ['flash' => ['name' => 'flash', 'type' => 'Boot', 'device' => 'sde', 'id' => 'X'], 'mother' => ['name' => 'mother', 'type' => 'Cache', 'device' => 'sde', 'deviceSb' => 'mapper/sde4', 'id' => 'X']])['n'] ?? null, ['/dev/mapper/sde4', '/dev/sde3']));
 }
