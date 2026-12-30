@@ -101,7 +101,7 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
 {
     mkdir($dir, 0700);
     [$t, $ask] = [escapeshellarg($tmp), 'at() { dd if="$1" bs=1 skip=$2 count=$3 status=none; }; case "$1" in luksUUID) at "$2" 168 36;; isLuks) [ "$(at "$2" 0 4)" = LUKS ];; '
-        . 'luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | sed "s/^/ Digest: /";; *) exit 1;; esac'];
+        . 'luksDump) echo "UUID: $(at "$2" 168 36)"; echo Digests:; at "$2" 40 32 | tr "\\000" . | sed "s/^/ Digest: /";; *) exit 1;; esac'];
     $made += ['blockdev' => HIPPO_T_BLOCKDEV, 'cryptsetup' => $ask,
               'mdcmd' => "cd $t || exit 1; echo \"\$*\" >> md-asked; case \"\$1 \$2\" in 'dump ') [ -e quiet ] || echo \"[   12.345678] md_write_method=\$(<way)\" >> log;; 'set md_write_method') echo \"\${3:-0}\" > way;; *) exit 1;; esac",
               'dmesg' => "cd $t && [ -e log ] && echo \"\$(<log)\""];
@@ -128,13 +128,13 @@ function hippoPaste(string $text, string $tmp, string $cmds): array
 
 /**
  * The same through a terminal of its own (pty), with bash's own line editor, as Unraid's terminal has it: each block pasted, and only when it has said its word the next. $end: how the lines end, $marked:
- * the terminal says where the paste begins and ends (bracketed paste). [what each said, whether bash asked for such marks] — '' for a block that said nothing in 20 s
+ * the terminal says where the paste begins and ends (bracketed paste). [what each said, whether bash asked for such marks, what bash itself complained of] — '' for a block that said nothing in 20 s
  */
 function hippoPasteTty(array $blocks, string $tmp, string $cmds, string $end, bool $marked): array
 {
     $p = proc_open(['/usr/bin/env', 'setsid', '-c', '-w', '/usr/bin/env', '-i', "PATH=$cmds", "HOME=$cmds", 'TERM=xterm', 'PS1=ready> ', '/bin/bash', '--noprofile', '--norc', '+o', 'history', '-i'], [['pty'], ['pty'], ['pty']], $io, $tmp);
     if (!is_resource($p)) {
-        return [[], false];
+        return [[], false, []];
     }
     stream_set_blocking($io[0], false);
     $all = '';
@@ -166,7 +166,8 @@ function hippoPasteTty(array $blocks, string $tmp, string $cmds, string $end, bo
     proc_terminate($p, 9);
     array_map('fclose', array_filter($io, 'is_resource'));
     proc_close($p);
-    return [$says, str_contains($all, "\e[?2004h")];
+    preg_match_all('/bash: [^\r\n]*/', $all, $odd);
+    return [$says, str_contains($all, "\e[?2004h"), $odd[0]];
 }
 
 /** Made-up disks and the server around them; whatever is asked is noted in $asked */
@@ -1439,14 +1440,14 @@ function testHippoSheet(): void
             $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|umask .*"\$OLD" \]|S=.*^  done|READS\(\).*?-getsize64 \$PART\)|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
             [$if, $l] = [str_starts_with($bare, 'if '), explode("\n", $bare = substr($bare, 3))];
             $last = (string) array_pop($l);
-            $if = $if && !str_ends_with((string) end($l), ' &&');
-            $l[count($l) - 1] .= ' &&';
+            $if = $if && str_ends_with((string) end($l), '; then');
+            $l[count($l) - 1] = substr((string) end($l), 0, -6) . ' &&';
             preg_match_all('/^([A-Z]+)=/m', $bare, $set);
             $uses = preg_match('/\$(DISK|PART)\b/', $bare, $m) ? $m[1] : '';
             $size = $uses === 'DISK' ? (array_search('SIZE=$(blockdev --getsize64 $DISK) &&', $l, true) ?: null) : array_key_first(preg_grep('/^\[ "\$\(blockdev --getsize64 \$PART\)" = \d{8,} \] &&$/', $l));
             $size = $uses === 'DISK' && preg_match('/^\[ "\$SIZE" = \d{8,} \] &&$/', $l[(int) $size + 1] ?? '') !== 1 ? null : $size;
             $first = array_key_first(array_filter($l, fn (string $x): bool => $uses !== '' && str_contains($x, "\$$uses") && !str_contains($x, 'MARKS')));
-            if (!$if || preg_match('/^then echo OK; else echo STOP; fi; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
+            if (!$if || preg_match('/^echo OK; else echo STOP; fi; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
                 || $uses !== '' && ($size === null || $size !== $first || !in_array($uses, $set[1], true))) {
                 $odd[] = $which;
             }
@@ -1948,8 +1949,8 @@ function testHippoSheetReads(): void
             return (string) hash_file('xxh3', $file);
         };
         // [what it says, not a byte changed]; $tty: through a terminal, [how its lines end, whether the paste is marked]
-        $tty = null;
-        $run = function (string $file, ?int $at, string ...$blocks) use ($b, $cmds, $room, &$tty): array {
+        [$tty, $odd] = [null, []];
+        $run = function (string $file, ?int $at, string ...$blocks) use ($b, $cmds, $room, &$tty, &$odd): array {
             exec('rm -rf ' . escapeshellarg($room));
             mkdir("$room/tmp", 0700, true);
             mkdir("$room/boot", 0700, true);
@@ -1960,7 +1961,11 @@ function testHippoSheetReads(): void
             if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/", "{$b->tmp}/heads"], '', $text))) {
                 return ['refused', false];
             }
-            return [implode(' ', $tty === null ? array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']) : hippoPasteTty($blocks, $b->tmp, $cmds, ...$tty)[0]), hash_file('xxh3', $file) === $was];
+            if ($tty !== null) {
+                [$says, , $more] = hippoPasteTty($blocks, $b->tmp, $cmds, ...$tty);
+                $odd = [...$odd, ...$more];
+            }
+            return [implode(' ', $tty === null ? array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']) : $says), hash_file('xxh3', $file) === $was];
         };
         $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
         $two = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'two');
@@ -2047,7 +2052,7 @@ function testHippoSheetReads(): void
             same("hippo reads: $which: … without the lines that read it would be written", [true, [$which === 'the mark' ? $stop : $ok, false]], [$bare($blocks[$last]) !== $blocks[$last], $run($part, $psize - 4096, ...array_replace($blocks, [$last => $bare($blocks[$last])]))]);
         }
         // pasted into a real terminal: every block of the sheet, whatever ends its lines — CR LF, as a file from Windows has them, gives an empty line after each
-        same('hippo reads: a terminal of the test\'s own: bash asks for marked pastes, as in Unraid\'s', [['OK'], true], hippoPasteTty(["if true &&\n[ 1 = 1 ]\nthen echo OK; else echo STOP; fi"], $b->tmp, $cmds, "\n", true));
+        same('hippo reads: a terminal of the test\'s own: bash asks for marked pastes, as in Unraid\'s, and what it complains of is heard', [[['OK'], true, []], 1], [hippoPasteTty(["if true &&\n[ 1 = 1 ]; then\necho OK; else echo STOP; fi"], $b->tmp, $cmds, "\n", true), count(hippoPasteTty(["none-such\nif true; then\necho OK; else echo STOP; fi"], $b->tmp, $cmds, "\n", true)[2])]);
         [, $save] = array_column(hippoSheet($e), 1) + ['', ''];
         [, $keep] = array_column(hippoSheetHead($e), 1) + ['', ''];
         $wiped = [...$ends($gpt), [$far, $luks], [0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]];
@@ -2064,6 +2069,59 @@ function testHippoSheetReads(): void
             }
         }
         $tty = null;
+        same('hippo reads: … and bash found nothing in them to complain of', [], $odd);
+
+        // every line there twice, over what somebody else has on the disk since: not one byte, whatever the line; and no OK
+        $mbr = str_repeat("\0", 446) . pack('CCCCCCCCVV', 0, 0, 2, 0, 0x83, 0, 0, 0, 2048, 256000) . str_repeat("\0", 48) . "\x55\xaa";
+        $old = hippoTable(str_pad($mbr, HIPPO_MIB, "\0"), str_repeat("\0", HIPPO_MIB), $size, 512);
+        [$layMbr, $saveMbr, $writeMbr, $lookMbr] = array_column(hippoSheet(['table' => hippoTableKeep($old, str_pad($mbr, HIPPO_MIB, "\0"), str_repeat("\0", HIPPO_MIB), $size, '', time())] + $e), 1) + ['', '', '', ''];
+        $xfs = hippoMade('xfs')[1];
+        same('hippo reads: an MBR has no end to write: one line less that writes', [2, 1], [substr_count($write, 'of=$DISK'), substr_count($writeMbr, 'of=$DISK')]);
+        [$slip, $tried] = [[], 0];
+        foreach (['the table' => [$disk, $size, [...$ends($two), [$from, $xfs]], [$lay], $write], 'the table, an MBR' => [$disk, $size, [...$ends($two), [$from, $xfs]], [$layMbr], $writeMbr],
+            'the mark' => [$part, $psize, [[0, $xfs]], [], $mark], 'the header' => [$part, $psize, [[0, $xfs]], [$fetch], $head]] as $what => [$file, $many, $is, $before, $block]) {
+            $put($file, $many, $is);
+            foreach ($l = explode("\n", $block) as $i => $line) {
+                [$says, $same] = $run($file, null, ...[...$before, implode("\n", [...array_slice($l, 0, $i + 1), ...array_slice($l, $i)])]);
+                $tried++;
+                if (!$same || substr_count($says, 'OK') > count($before)) {
+                    $slip[] = "$what: $line: $says";
+                    $put($file, $many, $is);
+                }
+            }
+        }
+        same('hippo reads: each line twice, over a disk that is somebody else\'s: nothing written, no OK', [[], true], [$slip, $tried > 100]);
+        // the last step's line twice, on a disk that isn't the one (another size): its own success is no OK
+        $put($disk, $size + 4096, $ends($gpt));
+        $put($part, $psize + 4096, [[0, $luks]]);
+        $slip = [];
+        foreach (['save' => [$disk, [$lay], $save], 'write' => [$disk, [$lay], $write], 'look' => [$disk, [$lay], $look], 'save, an MBR' => [$disk, [$layMbr], $saveMbr], 'write, an MBR' => [$disk, [$layMbr], $writeMbr], 'look, an MBR' => [$disk, [$layMbr], $lookMbr],
+            'the mark' => [$part, [], $mark], 'the header, save' => [$part, [$fetch], $keep], 'the header' => [$part, [$fetch], $head]] as $what => [$file, $before, $block]) {
+            $l = explode("\n", $block);
+            array_splice($l, count($l) - 1, 0, [$l[count($l) - 2]]);
+            [$says, $same] = $run($file, null, ...[...$before, implode("\n", $l)]);
+            if (!$same || substr_count($says, 'OK') !== count($before)) {
+                $slip[] = "$what: $says";
+            }
+        }
+        same('hippo reads: … the last step\'s line twice, another disk: no block says OK', [], $slip);
+
+        // a table that says more than there is: a bigger disk's, or a GPT's first sector alone (2 TiB for any smaller disk)
+        $entry = fn (int $type, int $first, int $count): string => pack('CCCCCCCCVV', 0, 0, 2, 0, $type, 0, 0, 0, $first, $count);
+        $sector = fn (string ...$x): string => str_pad(str_repeat("\0", 446) . implode('', $x), 510, "\0") . "\x55\xaa";
+        foreach (['a bigger disk\'s MBR' => $sector($entry(0x83, 2048, 1 << 30)), '… its second partition begins behind the end' => $sector($entry(0x83, 2048, 100000), $entry(0x83, 1 << 20, 1 << 20)),
+            '… its second reaches past the end' => $sector($entry(0x83, 2048, 50000), $entry(0x83, 60000, 1 << 30)), 'the first sector of a GPT, 2 TiB' => $sector($entry(0xEE, 1, 0xFFFFFFFF))] as $what => $first) {
+            $bytes = [[$far, $luks], [0, $first]];
+            $whole = $put($disk, $size, [...$bytes, ...$ends($gpt), [$far, $luks]]);
+            $put($disk, $size, $bytes);
+            same("hippo reads: $what: goes on, and all is as it was", ['OK OK', $whole], [$run($disk, null, $lay, $write)[0], hash_file('xxh3', $disk)]);
+        }
+        foreach (['in the second, which reaches past the end' => [$sector($entry(0x83, 2048, 50000), $entry(0x83, 60000, 1 << 30)), $from], 'where the record\'s was, in one that reaches past the end' => [$sector($entry(0x83, 2048, 1 << 30)), $far],
+            'the same, and a GPT\'s first sector' => [$sector($entry(0xEE, 1, 0xFFFFFFFF)), $far]] as $what => [$first, $at]) {
+            $put($disk, $size, [[$at + hippoMade('ext4')[0], hippoMade('ext4')[1]], [0, $first]]);
+            same("hippo reads: … somebody's file system $what: STOP, not one byte written", ['OK STOP', true], $run($disk, null, $lay, $write));
+        }
+
         // a partition smaller than what is read of one: only up to its end
         $put($disk, $size, $ends(hippoMakeGpt([[40, 1999], [2048, 2055]], $size, id: 'small')));
         same('hippo reads: today\'s partitions are tiny: read to their end and no further', ['OK OK', false], $run($disk, null, $lay, $write));
@@ -2456,11 +2514,11 @@ function testHippoSheetLines(): void
         // what one letter or one line less would turn into harm, or into an OK that isn't one: nowhere on the sheet
         $never = function (string $t): array {
             $t = (string) preg_replace("/^((?:if GOOD=\S+ &&\n)?base64 -d <<'EOF') \| gunzip > \\\$GOOD-(start|end) &&\$/m", '$1', $t);          // from the sheet's own lines, never a file by its name
-            return array_keys(array_filter(['conv=fsync' => str_contains($t, 'conv=fsync'), 'gunzip' => str_contains($t, 'gunzip'), 'an OK of its own' => (bool) preg_match('/echo OK(?!; else echo STOP; fi;)|(?<!then )echo OK/', $t)]));
+            return array_keys(array_filter(['conv=fsync' => str_contains($t, 'conv=fsync'), 'gunzip' => str_contains($t, 'gunzip'), 'an OK of its own' => (bool) preg_match('/echo OK(?!; else echo STOP; fi;)|(?<!; then\n)echo OK/', $t)]));
         };
         same('hippo lines: never conv=fsync (one letter less fills up with zeros), never gunzip with a file (one letter wrong puts the only copy away), never an OK a shell reaches by itself', [[], []],
             [$never(implode("\n", $all['disk1'])), $never(implode("\n", $all['tank']))]);
-        same('hippo lines: … each of them would stand out', [['conv=fsync'], ['gunzip'], ['an OK of its own'], ['an OK of its own']], array_map($never, ['dd conv=fsync', '(gunzip -c "$HEADER/x" > $GOOD-header)', "x &&\necho OK || echo STOP; unset N", "echo OK; else echo STOP; fi;"]));
+        same('hippo lines: … each of them would stand out', [['conv=fsync'], ['gunzip'], ['an OK of its own'], ['an OK of its own']], array_map($never, ['dd conv=fsync', '(gunzip -c "$HEADER/x" > $GOOD-header)', "x &&\necho OK || echo STOP; unset N", "x\necho OK; else echo STOP; fi;"]));
         $sets = fn (array $blocks): array => array_map(fn (string $x): array => [substr_count($x, 'mdcmd'), preg_match_all('/^ +trap "mdcmd set \$\{WAS:-md_write_method\}" EXIT; mdcmd set md_write_method 1$/m', $x)], $blocks);
         same('hippo lines: parity is written another way only for what goes through md, the mark and the header, and what gives the old way back stands before it; a pool\'s disk: not a word of it',
             [[[0, 0], [0, 0], [0, 0], [0, 0], [3, 1], [0, 0], [0, 0], [3, 1]], array_fill(0, 8, [0, 0])], [$sets($all['disk1']), $sets($all['tank'])]);

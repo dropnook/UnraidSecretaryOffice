@@ -693,7 +693,8 @@ function hippoSheet(array $e): array
     $end = fn (string $line): array => $at ? [$line] : [];
     // the disk itself (its first half: what an old RAID or ZFS left at its end is no reason to stop), the place its own partition had, and every partition of today's table — but those the record has
     // at that very place stay as they are. Each of them, and the disk's own two ends, must be readable (hippoSheetReads()); and a table
-    // blkid has another name for than sfdisk (or sfdisk none) has partitions nobody asked about. PMBR: what a GPT leaves in the first sector when both its copies are gone
+    // blkid has another name for than sfdisk (or sfdisk none) has partitions nobody asked about. A partition may reach
+    // past the disk's end (a bigger disk's table; a GPT's first sector alone, which says 2 TiB): asked as far as there is a disk. PMBR: what a GPT leaves in the first sector when both its copies are gone
     $own = (int) ($e['part'] ?? 1);
     [$mine, $rest] = [[], []];
     foreach ($t['parts'] as [$n, $from, $len]) {
@@ -705,7 +706,8 @@ function hippoSheet(array $e): array
            . "    '' | PMBR | \"\$(echo \"\$T\" | sed -n 's/^label: //p')\") ;; *) exit 1;; esac\n"
            . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
            . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
-           . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n    READS \$FROM \$LEN || exit\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
+           . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
+           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
     return [
         ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
@@ -718,11 +720,12 @@ function hippoSheet(array $e): array
 /**
  * One command of many steps: each only when the one before it went well; OK — or STOP, and whatever is left isn't done. At its end it forgets what it named ($vars): the next block starts with nothing.
  * A line may end only where an empty one may follow (after &&, |, do, $( …), never with a backslash: pasted with the line ends of Windows every end comes twice, and the backslash takes back the first alone.
+ * The last step's line ends with `; then`: alone at its end that line, there twice, would run once more whatever had failed before it, and its own success would be the OK; so it is no command at all then.
  * `if … then`, not «&& echo OK || echo STOP»: after a line lost or doubled a shell calls that nonsense and reads on, and the OK alone would still be said
  */
 function hippoSheetRun(array $steps, string $vars): string
 {
-    return 'if ' . implode(" &&\n", $steps) . "\nthen echo OK; else echo STOP; fi; unset $vars";
+    return 'if ' . implode(" &&\n", $steps) . "; then\necho OK; else echo STOP; fi; unset $vars";
 }
 
 /**
