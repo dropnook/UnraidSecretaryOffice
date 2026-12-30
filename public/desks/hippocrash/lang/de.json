@@ -562,7 +562,7 @@
   "sheet.w5": "Die Blöcke legen in /boot ab, was vorher auf der Disk stand. Heb diese Dateien auf, bis alles wieder gut ist, und erwähne sie im Forum.",
   "sheet.w5_head": "Die Datei …-header.img nie hochladen.",
   "sheet.t1": "Block 2 zeigt, was heute auf der Disk steht. Ist das eine Einteilung, die du selbst neu gemacht hast: aufhören.",
-  "sheet.t2": "Lief der Server die ganze Zeit weiter, danach nichts neu starten. Sonst den Server neu starten.",
+  "sheet.t2": "Gehen die Dateien der Disk danach auf, nichts weiter tun. Sonst den Server neu starten.",
   "sheet.open": "Ein paar Dateien öffnen. Geht das, in der Disk-Akte «{now}» drücken.",
   "sheet.not_table": "Geht es nicht: nichts formatieren. War die Tabelle weg, weiter unten die Kennung zurückschreiben. Sonst im Unraid-Forum fragen.",
   "sheet.not_marks": "Geht es nicht: nichts formatieren. Ist die Disk verschlüsselt, weiter unten den Kopf zurückschreiben. Sonst im Unraid-Forum fragen.",

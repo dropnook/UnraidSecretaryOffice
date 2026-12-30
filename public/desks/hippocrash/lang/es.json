@@ -562,7 +562,7 @@
   "sheet.w5": "Los bloques dejan en /boot lo que había antes en el disco. Conserva esos archivos hasta que todo vuelva a estar bien y menciónalos en el foro.",
   "sheet.w5_head": "No subas nunca el archivo …-header.img.",
   "sheet.t1": "El bloque 2 muestra lo que hay hoy en el disco. Si es una partición que has hecho tú de nuevo: para.",
-  "sheet.t2": "Si el servidor no se ha parado en ningún momento, después no reinicies nada. Si no, reinicia el servidor.",
+  "sheet.t2": "Si después los archivos del disco se abren, no hay nada más que hacer. Si no, reinicia el servidor.",
   "sheet.open": "Abre algunos archivos. Si funciona, pulsa «{now}» en la ficha de los discos.",
   "sheet.not_table": "Si no funciona: no formatees nada. Si faltaba la tabla, vuelve a escribir la firma más abajo. Si no, pregunta en el foro de Unraid.",
   "sheet.not_marks": "Si no funciona: no formatees nada. Si el disco está cifrado, vuelve a escribir la cabecera más abajo. Si no, pregunta en el foro de Unraid.",

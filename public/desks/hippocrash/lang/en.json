@@ -562,7 +562,7 @@
   "sheet.w5": "The blocks put into /boot what was on the disk before. Keep these files until all is well again, and mention them in the forum.",
   "sheet.w5_head": "Never upload the file …-header.img.",
   "sheet.t1": "Block 2 shows what is on the disk today. If that is a layout you made anew yourself: stop.",
-  "sheet.t2": "If the server kept running all the time, restart nothing afterwards. Otherwise restart the server.",
+  "sheet.t2": "If the disk's files open afterwards, there is nothing more to do. Otherwise restart the server.",
   "sheet.open": "Open a few files. If that works, press «{now}» in the disk record.",
   "sheet.not_table": "If it doesn't: format nothing. If the table was gone, write back the signature further down. Otherwise ask in the Unraid forum.",
   "sheet.not_marks": "If it doesn't: format nothing. If the disk is encrypted, write back the header further down. Otherwise ask in the Unraid forum.",

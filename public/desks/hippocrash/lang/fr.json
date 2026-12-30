@@ -562,7 +562,7 @@
   "sheet.w5": "Les blocs mettent dans /boot ce qui était avant sur le disque. Garde ces fichiers jusqu'à ce que tout aille de nouveau bien, et mentionne-les sur le forum.",
   "sheet.w5_head": "N'envoie jamais le fichier …-header.img à personne.",
   "sheet.t1": "Le bloc 2 montre ce qu'il y a aujourd'hui sur le disque. Si c'est un partitionnement que tu as refait toi-même : arrête.",
-  "sheet.t2": "Si le serveur a tourné tout le temps, ne redémarre rien ensuite. Sinon, redémarre le serveur.",
+  "sheet.t2": "Si les fichiers du disque s'ouvrent ensuite, il n'y a rien de plus à faire. Sinon, redémarre le serveur.",
   "sheet.open": "Ouvre quelques fichiers. Si ça marche, appuie sur « {now} » dans la fiche des disques.",
   "sheet.not_table": "Sinon : ne formate rien. Si la table avait disparu, réécris la signature plus bas. Sinon, demande sur le forum Unraid.",
   "sheet.not_marks": "Sinon : ne formate rien. Si le disque est chiffré, réécris l'en-tête plus bas. Sinon, demande sur le forum Unraid.",
