@@ -260,7 +260,7 @@
   "tile.exam": "Examination",
   "smart.title": "SMART values",
   "smart.sub": "What your disks report about themselves. Click a row to see the single disks. I wake none for this.",
-  "smart.tile": {"one": "disk with conspicuous values", "other": "disks with conspicuous values"},
+  "smart.tile": {"one": "disk that stands out", "other": "disks that stand out"},
   "smart.tile_silent": {"one": "{n} reports nothing", "other": "{n} report nothing"},
   "smart.nothing": "No values yet",
   "smart.show": "SMART values of {name}",
@@ -714,5 +714,8 @@
   "fall.need": "A replacement needs at least {min}.",
   "fall.can": "Unraid can restore its content onto a new disk as long as the others can be read.",
   "fall.also": {"one": "What lies on the other failed disk would come on top.", "other": "What lies on the other failed disks would come on top."},
-  "smart.unread": "No values read yet: {names}"
+  "smart.unread": "No values read yet: {names}",
+  "fall.all_of": "Everything on {names} would be gone",
+  "fall.gap": "Which shares lie on {names} I do not know.",
+  "loss.why.away": "I do not know: {name} is gone. What stands at the top of this page comes first."
 }

@@ -278,7 +278,7 @@ function testHippoReserveNeedsTheOthers(): void
     foreach (['900 new errors' => $errors('disk2'), '800 sectors it can\'t read' => fn (HippoLab $l) => $l->smart('disk2', [5 => 0, 197 => 800]), 'it is gone from the server' => fn (HippoLab $l) => $l->block(['sda', 'sdb', 'sdc', 'sdd', 'sde', 'sdf', 'sdg', 'sdh', 'sdi', 'sdj', 'sdk', 'sdn', 'sdz'])] as $what => $sick) {
         $all = $run(md5($what), [], $sick);
         $why = str_contains($what, 'gone') ? 'doubt_gone' : 'doubt';
-        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; its own files parity still carries", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], ['none', 'parity', []]],
+        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; of itself it is only said that it is gone", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], ['unknown', 'away', []]],
             [$loss($all['disk1']), $loss($all['disk3']), $loss($all['disk2'])]);
         same("hippo sick: … nor «nothing» for parity: without it nothing could give back what disk2 can't be read for", ['unknown', $why, ['disk2'], 'unknown'], [...$loss($all['parity']), $all['parity']['loss']['rebuild']]);
         $all = $run(md5($what . 2), $two, $sick);
@@ -386,7 +386,7 @@ function testHippoGoneDevice(): void
     $lab = new HippoLab("$tmp/works");
     $lab->block(['sda', 'sdd', 'sde']);
     $p = $lab->look($ini, $now + 900);
-    same('hippo gone: … parity works: gone all the same, but not «nothing protects it»; the others can\'t count on parity', [['bad', ['away'], 'none', 'parity'], ['unknown', 'doubt_gone']], [hippoSum($p['disk1']), [$p['disk2']['loss']['one'], $p['disk2']['loss']['why']]]);
+    same('hippo gone: … parity works: gone all the same, but not «nothing protects it»; the others can\'t count on parity', [['bad', ['away'], 'unknown', 'away'], ['unknown', 'doubt_gone']], [hippoSum($p['disk1']), [$p['disk2']['loss']['one'], $p['disk2']['loss']['why']]]);
     $lab = new HippoLab("$tmp/none");
     same('hippo gone: nothing to compare with: nothing is claimed', 'ok', $lab->look($ini, $now)['disk1']['verdict']);
     same('hippo gone: names as the kernel writes them', ['a'], hippoGoneDevices(['a' => ['type' => 'Data', 'device' => 'cciss/c0d1', 'name' => 'a'], 'b' => ['type' => 'Data', 'device' => 'cciss/c0d0', 'name' => 'b'], 'c' => ['type' => 'Flash', 'device' => 'sdq', 'name' => 'c']], (function () use ($tmp): string { @mkdir("$tmp/blk"); touch("$tmp/blk/cciss!c0d0"); return "$tmp/blk"; })()));
@@ -645,7 +645,17 @@ function testHippoPartner(): void
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     check('hippo partner: … the page counts it apart, in another colour than «saved»', str_contains($js, "T('loss.partly', { n: some })") && str_contains($js, "whole(x) ? 'yes' : saved(x) ? 'part' : lost(x) ? 'no' : 'open'"));
     // where he only doesn't know, the page doesn't say that it is lost
-    check('hippo saved: no backup set up here, or only a copy on this server: not known, never «no backup»', str_contains($js, "const lost = (x) => !saved(x) && !['server', 'unset'].includes(x.kind);") && str_contains($js, "filter(lost).length") && !preg_match('/kein(e)? (Backup|Sicherung)/i', (string) (json_decode((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/lang/de.json'), true)['loss.unsure']['one'] ?? 'kein Backup')));
+    check('hippo saved: no backup set up here, or only a copy on this server: not known, never «no backup»', str_contains($js, "const lost = (x) => !saved(x) && !['server', 'unset'].includes(x.kind);") && str_contains($js, "filter(lost).length"));
+    $flat = [];
+    foreach (['de' => 'kein Backup\\.', 'en' => 'no backup\\.', 'fr' => 'aucune sauvegarde\\.', 'es' => 'sin copia', 'it' => 'nessun backup'] as $lang => $no) {
+        $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json"), true);
+        foreach (['loss.unsure', 'fall.open', 'saved.unset', 'saved.server'] as $k) {
+            if (!isset($w[$k]) || preg_match("/^$no|: $no/i", implode("\n", (array) $w[$k]) . '.')) {
+                $flat[] = "$lang $k";
+            }
+        }
+    }
+    same('hippo saved: … in none of the languages', [], $flat);
     $demo = fn (string $of): array => array_column(json_decode((string) file_get_contents(OFFICE_DIR . "/tests/ui/demo/hippocrash-$of.json"), true)['patients'], null, 'name');
     same('hippo loss: a disk whose header is broken: parity gives that back as it is, so nobody promises that nothing is lost', ['unknown', 'filed', ['disk1']], [($l = $demo('head-lost')['disk1']['loss'])['one'], $l['why'], $l['with'] ?? null]);
     check('hippo loss: … while a board says what to be careful with, nothing below it says «put in a new one»', (bool) preg_match("/function replaceText\(p\) \{\n.*\n  if \(cases\(p\)\.some\(\(c\) => c\.level === 'bad'\)\) return \[T\('fall\.board'\)/", $js));
@@ -1283,7 +1293,7 @@ function testHippoWords(): void
     same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'exposed_gone', 'beside', 'away', 'overrun', 'filling', 'crc', 'wear', 'reads', 'reads_start', 'reads_before', 'split_old', ...HIPPO_FILE_CASES, 'selftest'])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
-        'strange', 'filed', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
+        'strange', 'filed', 'away', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
     same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
         array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);

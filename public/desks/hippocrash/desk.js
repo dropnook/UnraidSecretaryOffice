@@ -446,7 +446,7 @@ const tone = (x) => (whole(x) ? 'yes' : saved(x) ? 'part' : lost(x) ? 'no' : 'op
 /** How a share is saved, in words */
 function savedWords(p, x) {
   const kind = [...COUNTS, 'server', 'snapshot', 'unset'].includes(x.kind) ? x.kind : 'none';
-  const text = T(`saved.${kind}`, { when: when(x.at), names: (Array.isArray(x.names) ? x.names : []).join(', '), name: p.name });
+  const text = T(`saved.${kind}`, { when: when(x.at), names: (Array.isArray(x.names) ? x.names : []).join(', '), name: x.on || p.name });
   if (!saved(x) || whole(x)) return text;
   const n = (Number(x.less_n) || x.less.length) - x.less.length;
   return `${text}, ${T(n > 0 ? 'saved.less_more' : 'saved.less', { list: x.less.join(', '), n })}`;
@@ -461,7 +461,7 @@ function fates(p) {
   sharesOf(p).forEach((x) => {
     const chip = lessChip(x);
     // what has something of its own to say stands alone
-    const key = chip || (saved(x) && !whole(x)) ? `one:${x.name}` : `${x.kind}:${(x.names || []).join()}`;
+    const key = chip || (saved(x) && !whole(x)) ? `one:${x.name}` : `${x.kind}:${(x.names || []).join()}:${x.kind === 'snapshot' && x.on ? x.on : ''}`;
     const l = lines.get(key) || { x, chip, names: [], at: [] };
     l.names.push(x.name);
     l.at.push(Number(x.at) || 0);
@@ -494,25 +494,27 @@ function fates(p) {
   return ul;
 }
 
-/** What a failure takes besides: with a disk out of service already, another one costs the content of both. Then the shares of all of them; `gap`: of one of them they aren't known */
+/** What a failure takes besides: with a disk out of service already, another one costs the content of both. Then the shares of all of them, each with where it lies (`on`: its snapshots lie there too); `gap`: the disks of which they aren't known */
 function together(p) {
   const l = loss(p);
   if (l.one !== 'all' || !(l.with || []).length) return p;
-  const lists = [...(p.kind === 'parity' ? [] : [l]), ...l.with.map((n) => loss(find(n) || {}))];
-  const by = new Map(lists.flatMap((x) => (Array.isArray(x.shares) ? x.shares : [])).map((x) => [x.name, x]));
-  const seen = lists.map((x) => Number(x.at) || 0);
-  return { ...p, gap: lists.some((x) => !Array.isArray(x.shares)), loss: { ...l, shares: [...by.values()], at: seen.length && seen.every(Boolean) ? Math.min(...seen) : null } };
+  const lists = [...(p.kind === 'parity' ? [] : [p]), ...l.with.map((n) => find(n) || { name: n })];
+  const by = new Map();
+  lists.forEach((d) => sharesOf(d).forEach((x) => by.set(x.name, { ...x, on: [...((by.get(x.name) || {}).on || []), d.name] })));
+  by.forEach((x) => { x.on = Office.namesSome(x.on); });
+  const seen = lists.map((d) => Number(loss(d).at) || 0);
+  return { ...p, gap: lists.filter((d) => !Array.isArray(loss(d).shares)).map((d) => d.name), loss: { ...l, shares: [...by.values()], at: seen.length && seen.every(Boolean) ? Math.min(...seen) : null } };
 }
 
 /** What the shares of a place come to when all of it is gone: {text, tone}, the worst in front, the rest not kept quiet */
 function toll(p) {
   if (!Array.isArray(loss(p).shares)) return { text: T('fall.all'), tone: 'no' };
-  const n = bare(p), some = partly(p), open = unsure(p);
+  const n = bare(p), some = partly(p), open = unsure(p), gap = p.gap || [];
   const also = (...x) => x.filter(Boolean).join(', ');
   const part = some ? T('loss.partly', { n: some }) : '';
+  if (gap.length) return { text: also(T('fall.all_of', { names: Office.namesSome(gap) }), n ? T('loss.bare', { n }) : '', open ? T('loss.unsure', { n: open }) : '', part), tone: 'no' };
   if (n) return { text: also(T('fall.bare', { n }), open ? T('loss.unsure', { n: open }) : '', part), tone: 'no' };
   if (open) return { text: also(T('fall.open', { n: open }), part), tone: 'open' };
-  if (p.gap) return { text: also(T('smart.open'), part), tone: 'open' };
   if (!sharesOf(p).length) return { text: T('fall.empty'), tone: 'yes' };
   return some ? { text: T('fall.partly', { n: some }), tone: 'part' } : { text: T('fall.saved'), tone: 'yes' };
 }
@@ -550,7 +552,9 @@ function needLine(p) {
 function lossBody(p, listed) {
   const l = loss(p);
   const box = el('div', 'hc-loss');
-  const old = !live() && state.looked && !(listed && trouble()) ? `${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : '';
+  const plain = p.kind !== 'parity' && ((l.one === 'none' && ['reserve', 'parity'].includes(l.why)) || (l.one === 'all' && !(l.with || []).length));
+  // of a look that failed his sentence says it itself
+  const old = !live() && state.looked && !(trouble() && (listed || !plain)) ? `${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : '';
   const kept = [old, l.kept && !listed ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
   const bad = cases(p).some((c) => c.level === 'bad');
   const none = bad ? null : { text: T('fall.nothing'), tone: 'yes' };
@@ -562,7 +566,9 @@ function lossBody(p, listed) {
     const shares = known ? (sharesOf(q).length ? fates(q) : null) : el('p', '', `${noShares(p)} `);
     if (!known && never()) shares.appendChild(workLine() || examButton());
     const at = loss(q).at;
-    return [shares, known && at ? el('p', 'hc-seen', T(sharesOf(q).length ? 'loss.at_least' : 'loss.none_on_it', { when: when(at) })) : null];
+    const gap = known && (q.gap || []).length ? el('p', '', `${T('fall.gap', { names: Office.namesSome(q.gap) })} `) : null;
+    if (gap && never()) gap.appendChild(workLine() || examButton());
+    return [shares, gap, known && at ? el('p', 'hc-seen', T(sharesOf(q).length ? 'loss.at_least' : 'loss.none_on_it', { when: when(at) })) : null];
   };
   if (p.kind === 'parity') {
     const what = T('fall.one', { name: p.name });
@@ -724,7 +730,7 @@ function lossSection() {
   const table = el('div', 'table');
   // what costs nothing, on a big server: the first few, the rest on a click
   const all = byLoss();
-  const calm = all.filter((p) => loss(p).one === 'none');
+  const calm = all.filter((p) => loss(p).one === 'none' && !['bad', 'look'].includes(p.verdict));
   const folded = calm.length > CALM_SHOWN && !unfolded.has('loss:rest') ? new Set(calm.slice(CALM_SHOWN)) : new Set();
   all.filter((p) => !folded.has(p)).forEach((p) => {
     const key = `loss:${p.name}`;
@@ -1156,6 +1162,9 @@ function troubled(g) {
   return [...new Set(all.map((x) => x.name))].map((name) => ({ name, bad: all.some((x) => x.name === name && x.bad) }));
 }
 
+/** The names of all of them, on the whole server: what the tile counts and the filter leaves */
+const notable = () => new Set(groups(smartDisks()).flatMap(troubled).map((x) => x.name));
+
 /** The line of a group: what it is, how warm, whether anything stands out */
 function groupRow(g) {
   const its = g.disks;
@@ -1226,7 +1235,8 @@ function smartSection() {
     ['disk', 'temp', 'use', 'counts', 'test'].forEach((k) => h.appendChild(el('span', '', T(`smart.col.${k}`))));
     return h;
   };
-  const fits = smartDisks().filter((d) => (!f.only || flagged(d)) && Office.fits(f.words, [d.name, d.model, d.serial, kindText(d)])).sort(byNotice);
+  const some = notable();
+  const fits = smartDisks().filter((d) => (!f.only || some.has(d.name)) && Office.fits(f.words, [d.name, d.model, d.serial, kindText(d)])).sort(byNotice);
   // who looks for a disk sees it at once, without its group
   if (f.only || f.words.length) table.append(head(), ...fits.map(smartRow));
   else {
@@ -1239,7 +1249,7 @@ function smartSection() {
     });
   }
   s.appendChild(table);
-  smartFilter.done(fits.length, smartDisks().length, { ...sw.note('smart'), onlyAvail: smartDisks().some(flagged) });
+  smartFilter.done(fits.length, smartDisks().length, { ...sw.note('smart'), onlyAvail: smartDisks().some((d) => some.has(d.name)) });
   return s;
 }
 
@@ -1680,10 +1690,10 @@ const sw = Office.sections({
       tile: (a) => Office.stat({ label: T('tile.patients'), value: fmt.number(patients().length), sub: tallyText(), alert: Number(tally().bad) > 0, ...a }) },
     { id: 'smart', key: 'tile.smart', place: 'tile.smart', section: () => smartSection(),
       tile: (a) => {
-        const odd = smartDisks().filter(flagged);
+        const n = notable().size;
         const quiet = smartDisks().filter(silent).length;
-        return Office.stat({ label: T('tile.smart'), value: smartDisks().length ? fmt.number(odd.length) : '–',
-          sub: [smartDisks().length ? T('smart.tile', { n: odd.length }) : T('smart.nothing'), quiet ? T('smart.tile_silent', { n: quiet }) : ''], alert: odd.length > 0, ...a });
+        return Office.stat({ label: T('tile.smart'), value: smartDisks().length ? fmt.number(n) : '–',
+          sub: [smartDisks().length ? T('smart.tile', { n }) : T('smart.nothing'), quiet ? T('smart.tile_silent', { n: quiet }) : ''], alert: n > 0, ...a });
       } },
     { id: 'loss', key: 'tile.loss', place: 'tile.loss', section: () => lossSection(),
       tile: (a) => {

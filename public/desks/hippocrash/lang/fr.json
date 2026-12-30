@@ -260,7 +260,7 @@
   "tile.exam": "Examen",
   "smart.title": "Valeurs SMART",
   "smart.sub": "Ce que tes disques disent d'eux-mêmes. Clique sur une ligne pour voir chaque disque. Je n'en réveille aucun pour cela.",
-  "smart.tile": {"one": "disque aux valeurs suspectes", "other": "disques aux valeurs suspectes"},
+  "smart.tile": {"one": "disque suspect", "other": "disques suspects"},
   "smart.tile_silent": {"one": "{n} n'indique rien", "other": "{n} n'indiquent rien"},
   "smart.nothing": "Pas encore de valeurs",
   "smart.show": "Valeurs SMART de {name}",
@@ -714,5 +714,8 @@
   "fall.need": "Un disque de remplacement doit faire au moins {min}.",
   "fall.can": "Unraid peut restaurer son contenu sur un nouveau disque tant que les autres sont lisibles.",
   "fall.also": {"one": "S'y ajouterait ce qui se trouve sur l'autre disque en panne.", "other": "S'y ajouterait ce qui se trouve sur les autres disques en panne."},
-  "smart.unread": "Pas encore de valeurs lues : {names}"
+  "smart.unread": "Pas encore de valeurs lues : {names}",
+  "fall.all_of": "Tout ce qui se trouve sur {names} serait perdu",
+  "fall.gap": "Quels partages se trouvent sur {names}, je ne le sais pas.",
+  "loss.why.away": "Je ne sais pas : {name} a disparu. Ce qui est écrit en haut de cette page passe d'abord."
 }

@@ -260,7 +260,7 @@
   "tile.exam": "Untersuchung",
   "smart.title": "SMART-Werte",
   "smart.sub": "Was deine Disks über sich selbst melden. Klick auf eine Zeile, um die einzelnen Disks zu sehen. Dafür wecke ich keine.",
-  "smart.tile": {"one": "Disk mit auffälligen Werten", "other": "Disks mit auffälligen Werten"},
+  "smart.tile": {"one": "auffällige Disk", "other": "auffällige Disks"},
   "smart.tile_silent": {"one": "{n} meldet nichts", "other": "{n} melden nichts"},
   "smart.nothing": "Noch keine Werte da",
   "smart.show": "SMART-Werte von {name}",
@@ -714,5 +714,8 @@
   "fall.need": "Eine Ersatz-Disk braucht mindestens {min}.",
   "fall.can": "Unraid kann ihren Inhalt auf einer neuen Disk wiederherstellen, solange die anderen lesbar sind.",
   "fall.also": {"one": "Dazu käme, was auf der anderen ausgefallenen Disk liegt.", "other": "Dazu käme, was auf den anderen ausgefallenen Disks liegt."},
-  "smart.unread": "Noch keine Werte gelesen: {names}"
+  "smart.unread": "Noch keine Werte gelesen: {names}",
+  "fall.all_of": "Alles auf {names} wäre weg",
+  "fall.gap": "Welche Shares auf {names} liegen, weiss ich nicht.",
+  "loss.why.away": "Weiss ich nicht: {name} ist weg. Zuerst gilt, was oben auf dieser Seite steht."
 }

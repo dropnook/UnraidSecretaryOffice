@@ -52,7 +52,11 @@ function hippoLoss(array $p, array $f): array
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
         $l = hippoLossSick(hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building'])), $sick, array_diff($sick, $f['away'] ?? []) ? 'doubt' : 'doubt_gone');
-        $l = $filed && $l['one'] === 'none' ? ['one' => 'unknown', 'why' => 'filed', 'rebuild' => 'unknown', 'with' => $filed, 'n' => count($filed)] : $l;
+        // gone from the server though Unraid hasn't noticed: it isn't what could fail one day, and nothing is promised of it
+        if (in_array('away', $sits, true) && $l['one'] === 'none') {
+            $l = ['one' => 'unknown', 'why' => 'away', 'rebuild' => 'unknown'];
+        }
+        $l = $filed && in_array($l['one'], ['none', 'held'], true) ? ['one' => 'unknown', 'why' => 'filed', 'rebuild' => 'unknown', 'with' => $filed, 'n' => count($filed)] : $l;
     } else {
         $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
         [$sick, $files] = hippoPoolFaults($p);

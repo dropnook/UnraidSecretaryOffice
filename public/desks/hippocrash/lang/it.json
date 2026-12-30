@@ -260,7 +260,7 @@
   "tile.exam": "Controllo",
   "smart.title": "Valori SMART",
   "smart.sub": "Ciò che i tuoi dischi dicono di sé. Clicca su una riga per vedere i singoli dischi. Per questo non ne sveglio nessuno.",
-  "smart.tile": {"one": "disco con valori sospetti", "other": "dischi con valori sospetti"},
+  "smart.tile": {"one": "disco sospetto", "other": "dischi sospetti"},
   "smart.tile_silent": {"one": "{n} non segnala nulla", "other": "{n} non segnalano nulla"},
   "smart.nothing": "Ancora nessun valore",
   "smart.show": "Valori SMART di {name}",
@@ -714,5 +714,8 @@
   "fall.need": "Un disco di ricambio deve avere almeno {min}.",
   "fall.can": "Unraid può ripristinare il suo contenuto su un disco nuovo finché gli altri sono leggibili.",
   "fall.also": {"one": "Si aggiungerebbe ciò che sta sull'altro disco guasto.", "other": "Si aggiungerebbe ciò che sta sugli altri dischi guasti."},
-  "smart.unread": "Valori non ancora letti: {names}"
+  "smart.unread": "Valori non ancora letti: {names}",
+  "fall.all_of": "Andrebbe perso tutto ciò che sta su {names}",
+  "fall.gap": "Quali condivisioni stanno su {names} non lo so.",
+  "loss.why.away": "Non lo so: {name} non c'è più. Prima vale ciò che sta in cima a questa pagina."
 }

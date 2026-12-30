@@ -260,7 +260,7 @@
   "tile.exam": "Examen",
   "smart.title": "Valores SMART",
   "smart.sub": "Lo que tus discos cuentan de sí mismos. Haz clic en una fila para ver cada disco. Para esto no despierto a ninguno.",
-  "smart.tile": {"one": "disco con valores sospechosos", "other": "discos con valores sospechosos"},
+  "smart.tile": {"one": "disco llamativo", "other": "discos llamativos"},
   "smart.tile_silent": {"one": "{n} no comunica nada", "other": "{n} no comunican nada"},
   "smart.nothing": "Todavía no hay valores",
   "smart.show": "Valores SMART de {name}",
@@ -714,5 +714,8 @@
   "fall.need": "Un disco de repuesto necesita al menos {min}.",
   "fall.can": "Unraid puede restaurar su contenido en un disco nuevo mientras los otros se puedan leer.",
   "fall.also": {"one": "A eso se sumaría lo que hay en el otro disco que ha fallado.", "other": "A eso se sumaría lo que hay en los otros discos que han fallado."},
-  "smart.unread": "Aún sin valores leídos: {names}"
+  "smart.unread": "Aún sin valores leídos: {names}",
+  "fall.all_of": "Se perdería todo lo que hay en {names}",
+  "fall.gap": "Qué recursos compartidos hay en {names}, no lo sé.",
+  "loss.why.away": "No lo sé: {name} ha desaparecido. Primero vale lo que está arriba en esta página."
 }
