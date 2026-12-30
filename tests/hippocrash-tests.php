@@ -642,7 +642,10 @@ function testHippoPartner(): void
     $x = hippoSaved('Fotos', backupProtectionInfo('/mnt/user/Fotos', $set, [], $truth), $truth);
     same('hippo partner: … as the engine reports it', ['partner', 1700, ['Basel'], ['2024', 'Roh'], false], [$x['kind'], $x['at'] ?? null, $x['names'], $x['less'] ?? null, hippoWhole($x)]);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    check('hippo partner: … the page counts it apart, in another colour than «saved»', str_contains($js, "T('loss.partly', { n: some })") && str_contains($js, "whole(x) ? 'hc-yes' : saved(x) ? 'hc-part' : 'hc-no'"));
+    check('hippo partner: … the page counts it apart, in another colour than «saved»', str_contains($js, "T('loss.partly', { n: some })") && str_contains($js, "whole(x) ? 'yes' : saved(x) ? 'part' : lost(x) ? 'no' : 'open'"));
+    // where he only doesn't know, the page doesn't say that it is lost
+    check('hippo saved: no backup set up here, or only a copy on this server: not known, never «no backup»', str_contains($js, "const lost = (x) => !saved(x) && !['server', 'unset'].includes(x.kind);") && str_contains($js, "filter(lost).length") && !preg_match('/kein(e)? (Backup|Sicherung)/i', (string) (json_decode((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/lang/de.json'), true)['loss.unsure']['one'] ?? 'kein Backup')));
+    check('hippo smart: a solid-state disk\'s hours are never shown as its age', str_contains($js, "d.kind === 'hdd' && num(d.hours) ? T('smart.run'") && !str_contains($js, 'smart.col.age'));
 }
 
 /** The last parity check found errors: a sentence, no alarm — not while one runs, not after a rebuild */

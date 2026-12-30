@@ -45,16 +45,28 @@ h3.hc-board-title{font-size:15px}
 .hc-rest > .hc-board{margin-top:8px}
 /* what would be lost: a line each */
 .hc-loss{display:flex; flex-direction:column; min-width:0; font-size:13.5px; line-height:1.5}
-.hc-line{display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 2.4fr); gap:4px 14px; padding:7px 0; border-top:1px solid var(--line)}
-.hc-line:first-child{border-top:0}
-.hc-line > div{min-width:0; overflow-wrap:anywhere}
-.hc-key{color:var(--ink2)}
+.hc-fall{padding:12px 14px; background:var(--bg); border:1px solid var(--line); border-radius:8px}
+.hc-fall + .hc-fall{margin-top:10px}
+.hc-fall p{margin:4px 0 0; color:var(--ink2); overflow-wrap:anywhere}
+.hc-fall p.hc-fall-head{margin:0; font-size:14.5px; color:var(--ink)}
+.hc-fall-head b{font-weight:650}
+.hc-fall p.hc-seen{margin-top:10px; font-size:12.5px; color:var(--muted)}
+.hc-fates{margin:8px 0 0; padding:0; list-style:none}
+.hc-fate{display:flex; gap:9px; padding:5px 0}
+.hc-fate > div{min-width:0; overflow-wrap:anywhere}
+.hc-fate b{font-weight:600; color:var(--ink)}
+.hc-fate small{display:block; margin-top:1px; font-size:12.5px; color:var(--ink2)}
+.hc-fate.hc-yes .hc-tick{color:var(--good)}
+.hc-fate.hc-no .hc-tick{color:var(--danger)}
+.hc-fate.hc-part .hc-tick{color:var(--warn)}
+.hc-fate.hc-open .hc-tick{color:var(--muted)}
 .hc-loss > .btn{align-self:flex-start; margin-top:6px}
 .hc-restbtn{align-self:flex-start}
 .hc-links{margin:10px 0 0; font-size:13px; color:var(--ink2)}
 .hc-yes{color:var(--good)}
 .hc-no{color:var(--danger-ink)}
 .hc-part{color:var(--warn-ink)}
+.hc-open{color:var(--ink2)}
 .row.hc-row{grid-template-columns:minmax(0, 1fr)}
 .hc-name{padding:0; border:0; background:none; font:inherit; font-weight:600; color:inherit; text-align:left; cursor:pointer}
 .hc-name:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
@@ -66,19 +78,9 @@ h3.hc-board-title{font-size:15px}
 .hc-free .hc-act{justify-content:center}
 .hc-today{margin:0 2px; max-width:900px}
 /* ---------------------------------------------------------------- SMART values */
-/* all disks at a glance: a dot each on one scale */
-.hc-glances{display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr))}
-.hc-glance{display:flex; flex-direction:column; min-width:0; padding:14px 18px 10px; background:var(--surface); border:1px solid var(--line); border-radius:10px}
-.hc-glance-head{display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin-bottom:12px}
-.hc-glance-head .hc-val-label{flex:1 0 100%}
-.hc-glance-head b{font-size:20px; font-weight:650; font-variant-numeric:tabular-nums}
-.hc-glance-head small{font-size:13px; color:var(--ink2)}
-.hc-dots{position:relative; margin-top:auto; border-bottom:1px solid var(--line2)}
-.hc-dot{position:absolute; width:10px; height:10px; margin-left:-5px; border-radius:50%; background:color-mix(in srgb, var(--ink2) 75%, var(--surface))}
-.hc-dot-warn{background:var(--warn)}
-.hc-dot-danger{background:var(--danger)}
-.hc-axis{position:relative; height:19px; font-size:11.5px; color:var(--muted); font-variant-numeric:tabular-nums}
-.hc-axis span{position:absolute; top:3px; transform:translateX(-50%); white-space:nowrap}
+/* a line for the array and for each pool; its disks under it, set in */
+.row.hc-row.hc-grp{display:grid; grid-template-columns:minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.6fr); gap:6px 26px; padding:14px 14px 14px 16px; align-items:start; cursor:pointer}
+.hc-in{margin:0 0 10px 16px; padding-left:10px; border-left:2px solid var(--line2)}
 /* the list: a line a disk, the columns under each other so that they compare */
 .hc-smarts{border-bottom:1px solid var(--line)}
 .hc-sm, .row.hc-row.hc-sm{display:grid; grid-template-columns:minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.05fr) minmax(0, 1.5fr) minmax(0, 1.1fr); gap:6px 26px; padding:14px 14px 14px 16px; align-items:start}
@@ -205,6 +207,8 @@ h3.hc-board-title{font-size:15px}
   .hc-sheet table{font-size:12.5px}
   .hc-sheet :is(th, td){padding-right:8px}
   .hc-pts{grid-template-columns:repeat(auto-fill, minmax(min(100%, 148px), 1fr))}
-  .hc-line{grid-template-columns:minmax(0, 1fr)}
+  .row.hc-row.hc-grp{grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); padding:13px 10px 13px 13px}
+  .hc-grp > :first-child{grid-column:1 / -1}
+  .hc-in{margin-left:4px; padding-left:4px}
 }
 }

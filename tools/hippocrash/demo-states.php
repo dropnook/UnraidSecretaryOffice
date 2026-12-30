@@ -73,7 +73,7 @@ $map = fn (array $ini, array $folders, int $t): array => ['v' => 1, 'roots' => a
 $GLOBALS['hippoSettings'] = ['general' => ['dumps_share' => ['UnraidSecretaryOffice']], 'kopia' => ['enabled' => ['yes']], 'share|Familienfotos' => ['mode' => ['kopia']], 'share|Dokumente' => ['mode' => ['kopia']], 'share|Musik' => ['mode' => ['kopia']], 'share|Reisefotos' => ['mode' => ['kopia']],
     'partner|0dec0de5' => ['name' => ['Ferienhaus']], 'share|Familienfilme' => ['mode' => ['snapshot'], 'partner' => ['0dec0de5']],
     'share|appdata' => ['mode' => ['kopia'], 'kopia_known' => ['/emby/', '/paperless/']], 'share|domains' => ['mode' => ['snapshot']],
-    'flash' => ['mode' => ['kopia']]];
+    'flash' => ['mode' => ['snapshot']]];
 $GLOBALS['hippoTruth'] = ['runs' => 40, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'partner' => ['0dec0de5' => ['share:Familienfilme' => ['ok' => true, 'why' => '', 'code' => '', 'time' => $at('02:20:00'), 'left' => ['Familienfilme/Rohmaterial']]]], 'children' => [], 'last_start' => $at('01:30:00'),
     'kopia' => ['good' => ['flash' => $at('01:41:00'), 'Reisefotos' => $at('01:57:00'), 'Familienfotos' => $at('01:58:00'), 'Dokumente' => $at('01:58:00'), 'Musik' => $at('01:59:00'), 'appdata' => $at('01:47:00')], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null,
         'away' => null, 'storage' => 's3', 'level' => 'offsite']];
@@ -122,12 +122,15 @@ $settle = function (HippoBench $b, int $t): void {
 $uuid = fn (string $id): string => preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/', '$1-$2-$3-$4-$5', md5($id));
 
 /**
- * $o: what the looks before the one that counts saw (before, zfs_before, smart by disk, steps: when), mid: more looks {seconds ago, ZFS}, away: devices the server has no more ·
+ * $o: no_backup: Mr. Backupsy has none set up · what the looks before the one that counts saw (before, zfs_before, smart by disk, steps: when), mid: more looks {seconds ago, ZFS}, away: devices the server has no more ·
  * exams: examinations {seconds ago: what happens to the disks before it (fn (HippoBench)) or null}, none: never examined · luks: encrypted places · heads: the switch · tests: place => its self-tests' log ·
  * then: what happens after the last examination (fn (HippoBench, disks)) · plan: the schedule
  */
 $scene = function (string $name, array $ini, array $zfs, array $folders, array $o = []) use ($tmp, $now, $map, $values, $selftest, $settle, $uuid, $hours, $crc): array {
+    static $made = null;
+    $made ??= [$GLOBALS['hippoSettings'], $GLOBALS['hippoTruth'], $GLOBALS['hippoAppShares']];
     $b = new HippoBench("$tmp/$name");
+    [$GLOBALS['hippoSettings'], $GLOBALS['hippoTruth'], $GLOBALS['hippoAppShares']] = !empty($o['no_backup']) ? [[], null, []] : $made;         // the bench starts without any backup
     $lab = $b->lab;
     $pools = array_keys($zfs + ($o['zfs_before'] ?? []));
     file_put_contents("{$lab->tmp}/zpool", "#!/bin/sh\nif [ \"\$1\" = list ]; then printf '" . implode('\\n', $pools) . "\\n'; exit 0; fi\n[ -s {$lab->tmp}/status.json ] && cat {$lab->tmp}/status.json\n");
@@ -231,6 +234,7 @@ $asleep = array_replace($home, $asleep);
 $out = [];
 
 $out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *']);
+$out['hippocrash-nobackup'] = $scene('nobackup', $asleep, $zfs, $folders, ['before' => $home, 'no_backup' => true]);
 $out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]]]);
 $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]]]);           // examined since, and nothing is other than in the record
 // the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
