@@ -278,7 +278,7 @@ function testHippoReserveNeedsTheOthers(): void
     foreach (['900 new errors' => $errors('disk2'), '800 sectors it can\'t read' => fn (HippoLab $l) => $l->smart('disk2', [5 => 0, 197 => 800]), 'it is gone from the server' => fn (HippoLab $l) => $l->block(['sda', 'sdb', 'sdc', 'sdd', 'sde', 'sdf', 'sdg', 'sdh', 'sdi', 'sdj', 'sdk', 'sdn', 'sdz'])] as $what => $sick) {
         $all = $run(md5($what), [], $sick);
         $why = str_contains($what, 'gone') ? 'doubt_gone' : 'doubt';
-        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; of itself it is only said that it is gone", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], ['unknown', 'away', []]],
+        same("hippo sick: one parity disk, disk2 with $what: for every other disk «that I don't know», never «nothing»; its own files parity still carries, unless it is gone", [['unknown', $why, ['disk2']], ['unknown', $why, ['disk2']], $why === 'doubt_gone' ? ['unknown', 'away', []] : ['none', 'parity', []]],
             [$loss($all['disk1']), $loss($all['disk3']), $loss($all['disk2'])]);
         same("hippo sick: … nor «nothing» for parity: without it nothing could give back what disk2 can't be read for", ['unknown', $why, ['disk2'], 'unknown'], [...$loss($all['parity']), $all['parity']['loss']['rebuild']]);
         $all = $run(md5($what . 2), $two, $sick);
