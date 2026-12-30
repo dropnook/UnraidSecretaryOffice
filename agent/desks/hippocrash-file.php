@@ -620,7 +620,7 @@ function hippoSheetKnown(string $uuid, string $where, string $no): string
 function hippoSheetReads(string $dev): string
 {
     return implode("\n", ['READS() {', '    C=$(( $2 < 4194304 ? $2 : 4194304 ))', '    for X in $1 $(( $1 + $2 - C )); do',
-        "      [ \"\$(dd if=$dev bs=1M iflag=direct,skip_bytes,count_bytes skip=\$X count=\$C \\", '        status=none | wc -c)" = $C ] || return 1', '    done', '  }']);
+        '      [ "$(', "      dd if=$dev bs=1M iflag=direct,skip_bytes,count_bytes skip=\$X count=\$C status=none |", '      wc -c)" = $C ] || return 1', '    done', '  }']);
 }
 
 /** … of a partition, as a step of its block: both its ends */
@@ -717,6 +717,7 @@ function hippoSheet(array $e): array
 
 /**
  * One command of many steps: each only when the one before it went well; OK — or STOP, and whatever is left isn't done. At its end it forgets what it named ($vars): the next block starts with nothing.
+ * A line may end only where an empty one may follow (after &&, |, do, $( …), never with a backslash: pasted with the line ends of Windows every end comes twice, and the backslash takes back the first alone.
  * `if … then`, not «&& echo OK || echo STOP»: after a line lost or doubled a shell calls that nonsense and reads on, and the OK alone would still be said
  */
 function hippoSheetRun(array $steps, string $vars): string

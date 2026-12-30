@@ -126,6 +126,49 @@ function hippoPaste(string $text, string $tmp, string $cmds): array
     return $out;
 }
 
+/**
+ * The same through a terminal of its own (pty), with bash's own line editor, as Unraid's terminal has it: each block pasted, and only when it has said its word the next. $end: how the lines end, $marked:
+ * the terminal says where the paste begins and ends (bracketed paste). [what each said, whether bash asked for such marks] — '' for a block that said nothing in 20 s
+ */
+function hippoPasteTty(array $blocks, string $tmp, string $cmds, string $end, bool $marked): array
+{
+    $p = proc_open(['/usr/bin/env', 'setsid', '-c', '-w', '/usr/bin/env', '-i', "PATH=$cmds", "HOME=$cmds", 'TERM=xterm', 'PS1=ready> ', '/bin/bash', '--noprofile', '--norc', '+o', 'history', '-i'], [['pty'], ['pty'], ['pty']], $io, $tmp);
+    if (!is_resource($p)) {
+        return [[], false];
+    }
+    stream_set_blocking($io[0], false);
+    $all = '';
+    $talk = function (string $say, string $until) use ($io, &$all): string {
+        [$heard, $stop] = ['', microtime(true) + 20];
+        while (microtime(true) < $stop) {
+            [$r, $w, $e] = [[$io[0]], $say === '' ? [] : [$io[0]], null];
+            if (!@stream_select($r, $w, $e, 0, 200000)) {
+                continue;
+            }
+            if ($w) {
+                $say = substr($say, max(0, (int) @fwrite($io[0], substr($say, 0, 512))));
+            }
+            $got = $r ? (string) @fread($io[0], 65536) : '';
+            $heard .= $got;
+            $all .= $got;
+            if ($say === '' && preg_match($until, $heard, $m, 0)) {
+                return $m[1];
+            }
+        }
+        return '';
+    };
+    $talk('', '/(ready> )/');
+    $says = [];
+    foreach ($blocks as $text) {
+        $text = str_replace("\n", $end, str_replace('iflag=direct,', 'iflag=', $text));
+        $says[] = $talk($marked ? "\e[200~$text\e[201~\r" : $text . $end, '/(?:^|[\r\n])(OK|STOP)\r?\n(?s:.*)ready> /');
+    }
+    proc_terminate($p, 9);
+    array_map('fclose', array_filter($io, 'is_resource'));
+    proc_close($p);
+    return [$says, str_contains($all, "\e[?2004h")];
+}
+
 /** Made-up disks and the server around them; whatever is asked is noted in $asked */
 final class HippoBench
 {
@@ -1389,6 +1432,7 @@ function testHippoSheet(): void
             }
         }
         same('hippo sheet: nothing in a block but what a terminal takes as it is: no odd character', [], array_keys(preg_grep('/[^\x20-\x7e\n]/', $flat)));
+        same('hippo sheet: no line ends with a backslash: pasted with Windows\' line ends an empty one follows each, and the command would end there', [], array_keys(preg_grep('/\\\\[ \t]*$/m', $flat)));
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
@@ -1903,18 +1947,20 @@ function testHippoSheetReads(): void
             fclose($h);
             return (string) hash_file('xxh3', $file);
         };
-        // [what it says, not a byte changed]
-        $run = function (string $file, ?int $at, string ...$blocks) use ($b, $cmds, $room): array {
+        // [what it says, not a byte changed]; $tty: through a terminal, [how its lines end, whether the paste is marked]
+        $tty = null;
+        $run = function (string $file, ?int $at, string ...$blocks) use ($b, $cmds, $room, &$tty): array {
             exec('rm -rf ' . escapeshellarg($room));
             mkdir("$room/tmp", 0700, true);
             mkdir("$room/boot", 0700, true);
             $at === null ? @unlink("{$b->tmp}/bad") : file_put_contents("{$b->tmp}/bad", "$at\n");
             $was = hash_file('xxh3', $file);
-            $text = strtr(implode("\n", $blocks), ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']);
+            $blocks = array_map(fn (string $x): string => strtr($x, ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']), $blocks);
+            $text = implode("\n", $blocks);
             if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/", "{$b->tmp}/heads"], '', $text))) {
                 return ['refused', false];
             }
-            return [implode(' ', array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP'])), hash_file('xxh3', $file) === $was];
+            return [implode(' ', $tty === null ? array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']) : hippoPasteTty($blocks, $b->tmp, $cmds, ...$tty)[0]), hash_file('xxh3', $file) === $was];
         };
         $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
         $two = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'two');
@@ -2000,6 +2046,24 @@ function testHippoSheetReads(): void
             // the mark's own last question to blkid says STOP then, too late
             same("hippo reads: $which: … without the lines that read it would be written", [true, [$which === 'the mark' ? $stop : $ok, false]], [$bare($blocks[$last]) !== $blocks[$last], $run($part, $psize - 4096, ...array_replace($blocks, [$last => $bare($blocks[$last])]))]);
         }
+        // pasted into a real terminal: every block of the sheet, whatever ends its lines — CR LF, as a file from Windows has them, gives an empty line after each
+        same('hippo reads: a terminal of the test\'s own: bash asks for marked pastes, as in Unraid\'s', [['OK'], true], hippoPasteTty(["if true &&\n[ 1 = 1 ]\nthen echo OK; else echo STOP; fi"], $b->tmp, $cmds, "\n", true));
+        [, $save] = array_column(hippoSheet($e), 1) + ['', ''];
+        [, $keep] = array_column(hippoSheetHead($e), 1) + ['', ''];
+        $wiped = [...$ends($gpt), [$far, $luks], [0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]];
+        foreach (['LF' => "\n", 'CR' => "\r", 'CR LF' => "\r\n"] as $name => $nl) {
+            foreach (['marked' => true, 'as if typed' => false] as $as => $marked) {
+                $tty = [$nl, $marked];
+                foreach (['the table' => [$disk, $size, $wiped, [$lay, $save, $write, $look], $far, 'OK OK STOP STOP'], 'the mark' => [$part, $psize, $gone, [$mark], $psize - 4096, 'STOP'],
+                    'the header' => [$part, $psize, [], [$fetch, $keep, $head], $psize - 4096, 'OK OK STOP']] as $what => [$file, $many, $is, $blocks, $at, $stop]) {
+                    $put($file, $many, $is);
+                    $good = $run($file, null, ...$blocks);
+                    $put($file, $many, $is);
+                    same("hippo reads: in a terminal, lines end with $name, $as: $what: OK; a place that can't be read: STOP, not one byte written", [[implode(' ', array_fill(0, count($blocks), 'OK')), false], [$stop, true]], [$good, $run($file, $at, ...$blocks)]);
+                }
+            }
+        }
+        $tty = null;
         // a partition smaller than what is read of one: only up to its end
         $put($disk, $size, $ends(hippoMakeGpt([[40, 1999], [2048, 2055]], $size, id: 'small')));
         same('hippo reads: today\'s partitions are tiny: read to their end and no further', ['OK OK', false], $run($disk, null, $lay, $write));
