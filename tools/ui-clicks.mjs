@@ -4408,6 +4408,79 @@ async function fillFlow(browser) {
   return res;
 }
 
+// ------------------------------------------------------------------ Dr. Hippocrash's kept state (nostromo 2026-12-30)
+// The kept state (data/hippocrash.json, the web side's) has no disk record, no self-tests and nothing of what runs: only
+// the agent's own answer does (agent/desks/hippocrash.php hippoPageNow()). The page took it as it is, on opening and with
+// each minute's poll: «not looked up yet» for a test that had passed, «No record yet», a running test gone from the page.
+// The demo's states are all the agent's. Now, at both widths:
+//   - opened: what the agent knows stands there soon, and before that nothing is claimed;
+//   - the poll, also one that only gets the kept state (the agent busy): all of it stays, the running test too;
+//   - the agent away: a dash, never «none yet».
+async function keptDoctor(browser) {
+  const res = { route: 'kept doctor', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const read = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', 'hippocrash-tests.json'), 'utf8'));
+  const full = read.state || read;
+  const kept = JSON.parse(JSON.stringify(full));
+  ['looking', 'mapping', 'trouble', 'file', 'unsaved'].forEach((k) => delete kept[k]);
+  kept.smart.disks.forEach((d) => delete d.test);
+  const asked = full.smart.disks.filter((d) => !d.why).length;          // one that doesn't answer has no such cell
+  const h = await startHarness({});
+  const en = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'hippocrash', 'lang', 'en.json'), 'utf8'));
+  const WRONG = [en['test.unasked'], en['file.empty']];
+  const see = (page) => page.evaluate(() => ({ text: document.getElementById('sso').innerText,
+    tests: [...document.querySelectorAll('.hc-sm .hc-test')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()) }));
+  try {
+    for (const width of [1440, 375]) {
+      const fail = (what) => res.fails.push(`${width}: ${what}`);
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`page error: ${String(e.message).slice(0, 160)}`));
+      // every picture the page draws is looked at, not only the last one
+      await page.addInitScript((wrong) => {
+        window.ucSaid = [];
+        new MutationObserver(() => { const t = document.body ? document.body.innerText : ''; wrong.forEach((w) => { if (t.includes(w) && !window.ucSaid.includes(w)) window.ucSaid.push(w); }); })
+          .observe(document, { childList: true, subtree: true });
+      }, WRONG);
+      const said = () => page.evaluate(() => window.ucSaid.splice(0));
+      const whole = (v, when) => {
+        res.tested++;
+        if (v.tests.length !== asked) fail(`${when}: ${v.tests.length} self-tests on the page, not ${asked}`);
+        if (!v.tests.some((t) => t.includes(en['test.ok'])) || !v.tests.some((t) => /\b40\b/.test(t))) fail(`${when}: the passed or the running self-test is missing: ${v.tests.join(' | ')}`);
+      };
+      let onlyKept = false;
+      h.setAgent(null);
+      h.setState('hippocrash', ({ fresh }) => (fresh && !onlyKept ? full : kept));
+      await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+      await page.waitForFunction((ok) => [...document.querySelectorAll('.hc-sm .hc-test')].some((e) => e.innerText.includes(ok)), en['test.ok'], { timeout: 5000 }).catch(() => {});
+      whole(await see(page), 'opened');
+      for (const w of await said()) fail(`opened: «${w}» was claimed`);
+      for (const [when, only] of [['polled', false], ['polled, the agent busy', true]]) {
+        onlyKept = only;
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.waitForTimeout(900);
+        whole(await see(page), when);
+        for (const w of await said()) fail(`${when}: «${w}» was claimed`);
+      }
+      // the agent away: only the kept state
+      h.setAgent({ running: false });
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+      await page.waitForSelector('.hc-sm .hc-test', { timeout: 5000 }).catch(() => fail('the agent away: no disks on the page'));
+      await page.waitForTimeout(300);
+      const away = await see(page);
+      res.tested++;
+      if (!away.tests.length || away.tests.some((t) => t !== '–')) fail(`the agent away: not a dash for every self-test: ${away.tests.join(' | ')}`);
+      for (const w of await said()) fail(`the agent away: «${w}» was claimed`);
+      await ctx.close();
+    }
+  } finally {
+    await h.close();
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ the bars over «Restored» and «At <partner>» (2026-11-20)
 // Twelve records of several kinds and outcomes: the bar over «Restored» like every list — a word, the kind's pick, the
 // state's pick (said in the note line, its × and «Show all» take it away); one VM started from its own row reads
@@ -4668,13 +4741,14 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await usbFiles(browser));
 if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbFilesSetup(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
+if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await keptDoctor(browser));
 await browser.close();
 await harness.close();
 
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
+const ONLY_OF = { 'kept doctor': 'hippocrash', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);

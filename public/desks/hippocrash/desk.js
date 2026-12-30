@@ -44,8 +44,23 @@ const OLD = 900;                   // s: as often as he looks by himself, and th
 /** Is this how things stand now: running normally, a look that went through, not long ago */
 const live = () => ready() && !trouble() && age <= OLD;
 
+/**
+ * What only the agent knows — the disk record, the self-tests, what runs right now — stands in his own answer alone (hippoPageNow()). The kept state, the web side's for the first moment and while he is
+ * away, doesn't have it: then it isn't «none yet», only not known here
+ */
+const told = (s) => !!s && typeof s.mapping === 'boolean';
+const known = () => !!(state && state.file);
+/** … a newer kept one keeps what he last said, until he answers again */
+function joined(s, was) {
+  const tests = new Map(((was.smart || {}).disks || []).map((d) => [d.id, d.test]));
+  return { ...s, looking: was.looking, mapping: was.mapping, file: was.file,
+    smart: s.smart && Array.isArray(s.smart.disks) ? { ...s.smart, disks: s.smart.disks.map((d) => ({ test: tests.get(d.id), ...d })) } : s.smart };
+}
+
 async function load(fresh) { return Office.loadState(ID, { fresh }, took); }
 function took(j) {
+  const half = !!(j.ok && j.state) && !told(j.state);
+  if (half && told(state)) j = { ...j, state: joined(j.state, state) };
   if (j.ok && j.state) {
     if (!state || j.state.time !== state.time) asks = 0;
     // the kept state again, as the web side has it: it doesn't know that the look failed
@@ -57,8 +72,8 @@ function took(j) {
   if (view) render();
   // his looks run beside the agent, which answers at once with the last state: the page asks again until the new one is there
   clearTimeout(again);
-  const going = !state || state.looking || state.mapping || (j.stale && !trouble());
-  if (going && view && Office.agent.running && (asks < 90 || exam())) again = setTimeout(() => { if (view) { asks++; load(true); } }, asks < 10 ? 700 : state && state.mapping && !state.looking ? 4000 : 2500);
+  const going = !state || half || state.looking || state.mapping || (j.stale && !trouble());
+  if (going && view && Office.agent.running && (asks < 90 || exam())) again = setTimeout(() => { if (view) { asks++; load(true); } }, half && !asks ? 50 : asks < 10 ? 700 : state && state.mapping && !state.looking ? 4000 : 2500);
 }
 
 // ------------------------------------------------------------------ work the user asked for: seen at once, where it was asked for, until its end
@@ -756,10 +771,14 @@ function countLine(c) {
 const TESTS = ['ok', 'failed', 'aborted'];
 const tested = (t) => !!t && TESTS.includes(t.how);
 const testKind = (x) => T(`test.kind.${x.kind === 'long' ? 'long' : 'short'}`);
+/** Not known here: the agent's answer is on its way, or he is away */
+const blank = () => (Office.agent.running ? '…' : '–');
+const blankText = () => el('p', 'hc-quiet', Office.t(Office.agent.running ? 'common.loading' : 'agent.away_title'));
 /** The self-test in two short lines */
 function testCell(d) {
   const x = d.test || {};
   const box = el('div', 'hc-cell');
+  if (!d.test) { box.append(el('span', 'hc-quiet', blank())); return box; }
   if (x.run) {
     const line = el('span', 'hc-main running', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
     line.appendChild(el('span', 'spin'));
@@ -928,6 +947,7 @@ function testBox(d) {
   const box = el('div', 'hc-part-box');
   box.appendChild(el('h4', '', T('test.title')));
   const p = (key, params, cls = '') => box.appendChild(el('p', cls, T(key, params)));
+  if (!d.test) { box.appendChild(blankText()); return box; }
   if (x.can === false) { p('test.cannot_text'); return box; }
   if (x.run) {
     const line = p('test.running_text', { kind: testKind(x.run), percent: fmt.number(Number(x.run.percent) || 0) }, 'hc-main');
@@ -1248,6 +1268,7 @@ function fileSection() {
   const turn = has ? act(T(paper ? 'sheet.back' : 'sheet.show'), () => { paper = !paper; redraw(); }, paper ? 'small plain' : 'small') : null;
   if (turn) turn.disabled = false;
   s.appendChild(Office.sectionHead(T('file.title'), T('file.sub'), ...(turn ? [turn] : []), { place: 'file.title' }));
+  if (!known()) { s.appendChild(blankText()); return s; }
   if (workLine()) s.appendChild(workLine());
   if (paper && has) { s.appendChild(sheetPart()); return s; }
   if (!has) {
@@ -1469,6 +1490,7 @@ function planAsk() {
 
 function examSection() {
   const s = el('section', 'section');
+  if (!known()) { s.append(Office.sectionHead(T('exam.title'), T('exam.sub'), { place: 'exam.title' }), blankText()); return s; }
   s.appendChild(Office.sectionHead(T('exam.title'), T('exam.sub'), act(T('exam.plan'), planAsk), examButton('small'), { place: 'exam.title' }));
   if (workLine()) s.appendChild(workLine());
   const l = file().last || {};
@@ -1508,12 +1530,13 @@ const sw = Office.sections({
       } },
     { id: 'file', key: 'tile.file', place: 'tile.file', section: () => fileSection(),
       tile: (a) => {
+        if (!known()) return Office.stat({ label: T('tile.file'), value: blank(), sub: '', ...a });
         const odd = held().filter((d) => ODD.includes(d.state));
         return Office.stat({ label: T('tile.file'), value: held().length ? T('file.tile', { n: held().length, of: filed().length }) : '–',
           sub: odd.length ? T('file.tile_odd', { n: odd.length }) : T(held().length ? 'file.tile_ok' : 'file.empty'), alert: odd.length > 0, ...a });
       } },
     { ...Office.scheduleTile(ID, { key: 'tile.exam' }), section: () => examSection(),
-      tile: (a) => Office.scheduleTile(ID, { key: 'tile.exam', off: T('tile.exam_off'), schedule: file().schedule || null, last: exam() && !exam().one ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
+      tile: (a) => !known() ? Office.stat({ label: T('tile.exam'), value: blank(), sub: '', ...a }) : Office.scheduleTile(ID, { key: 'tile.exam', off: T('tile.exam_off'), schedule: file().schedule || null, last: exam() && !exam().one ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
   ],
 });
 
@@ -1640,8 +1663,8 @@ Office.desk({
     load(false).then(open);
   },
   unmount() { view = null; clearTimeout(again); },
-  // a state only the agent has (kept in RAM), or none that went through: asked of him, not of the kept file
-  poll() { load(!!trouble() || !!(state && state.unsaved)); },
+  // asked of the agent, not of the kept file: only he knows the record, the self-tests and what runs, and he answers at once
+  poll() { load(true); },
   agentChanged() { if (!Office.agent.running) begun = null; if (view) render(); },
   greetOk: () => true,
   async reception() {
