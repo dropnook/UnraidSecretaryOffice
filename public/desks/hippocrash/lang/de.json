@@ -161,7 +161,7 @@
   "loss.why.filling": "Weiss ich nicht: Der Pool wird gerade aufgefüllt oder umgebaut.",
   "loss.why.behind": "Weiss ich nicht: Einer seiner Disks fehlt vielleicht etwas.",
   "loss.why.unseen": "Weiss ich nicht: Von {name} habe ich keine Antwort bekommen.",
-  "loss.last": "Fällt jetzt noch eine Array-Disk aus, hast du davon nur noch, was im Backup ist.",
+  "loss.last": "Fällt jetzt noch eine Array-Disk aus, hast du von den ausgefallenen Disks nur noch, was im Backup ist.",
   "loss.why.reserve": {"one": "Eine seiner Disks darf ausfallen, ohne dass du etwas verlierst.", "other": "{n} seiner Disks dürfen ausfallen, ohne dass du etwas verlierst."},
   "loss.kept": "Stand von {when}: Der Pool schläft.",
   "loss.at_least": "Welche Shares darauf liegen, habe ich zuletzt {when} nachgesehen. Seither können weitere dazugekommen sein.",
@@ -517,7 +517,7 @@
   "home.heads_away": "Die Kopien der Schlüsselbereiche liegen im Datenordner, nicht auf dem Stick. Herr Backupsi sichert sie mit. Lade sie trotzdem herunter, damit du sie auch ohne diesen Server hast.",
   "home.heads_partner": "Die Kopien der Schlüsselbereiche liegen im Datenordner, nicht auf dem Stick. Der Partner bekommt sie mit. Lade sie trotzdem herunter, damit du sie auch ohne diesen Server hast.",
   "help.home": "Warum Kopien der Schlüsselbereiche nicht auf dem Stick liegen",
-  "help.home_text": "Tabellen und Plätze verraten nichts über deine Dateien, darum liegen sie auch auf dem Stick. Schlüsselbereiche nicht: Der Stick reist oft weiter als gedacht, etwa in die Cloud von Unraid Connect. Geht der Datenordner verloren, bleiben nur heruntergeladene Schlüsselbereiche.",
+  "help.home_text": "Tabellen und Plätze verraten nichts über deine Dateien, darum liegen sie auch auf dem Stick. Schlüsselbereiche nicht: Der Stick reist oft weiter als gedacht, etwa in die Cloud von Unraid Connect. Geht der Datenordner verloren, hast du von den Schlüsselbereichen nur noch, was im Backup oder heruntergeladen ist.",
   "why.table_gone_array": "Nichts neu starten. Noch läuft alles. In Unraid 7.4.1 überstand eine Array-Disk auch einen Neustart, für andere Versionen weiss ich es nicht.",
   "sheet.m4": "Liegt die Disk im Array: Erst wenn die Dateien aufgehen, in Unraid die Paritätsprüfung starten, ohne Häkchen bei ⟦Write corrections to parity⟧. 0 Fehler heisst gut. Sonst nichts korrigieren und im Unraid-Forum fragen.",
   "sheet.m5": "Ist alles wieder gut, die Dateien des Blocks (….old und ….new) aus /boot löschen.",
@@ -708,5 +708,11 @@
   "fall.unsure": "Ob sich danach alles wiederherstellen lässt, weiss ich nicht.",
   "home.saved.folder": "Herr Backupsi sichert den Datenordner mit, also auch die Akte.",
   "home.saved.partner": "Der Partner bekommt den Datenordner mit, also auch die Akte.",
-  "fall.head": "{what}:"
+  "fall.head": "{what}:",
+  "loss.why.filed": "Weiss ich nicht: Bei {with} stimmt die Partitionstabelle, die Kennung oder der Schlüsselbereich nicht. Auch die Parität bringt das nicht zurück.",
+  "fall.board": "Setz jetzt noch keine neue ein: Zuerst gilt, was oben auf dieser Seite steht.",
+  "fall.need": "Eine Ersatz-Disk braucht mindestens {min}.",
+  "fall.can": "Unraid kann ihren Inhalt auf einer neuen Disk wiederherstellen, solange die anderen lesbar sind.",
+  "fall.also": {"one": "Dazu käme, was auf der anderen ausgefallenen Disk liegt.", "other": "Dazu käme, was auf den anderen ausgefallenen Disks liegt."},
+  "smart.unread": "Noch keine Werte gelesen: {names}"
 }

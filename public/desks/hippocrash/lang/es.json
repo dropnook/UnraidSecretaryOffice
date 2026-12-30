@@ -161,7 +161,7 @@
   "loss.why.filling": "No lo sé: el pool se está rellenando o modificando ahora.",
   "loss.why.behind": "No lo sé: a uno de sus discos quizá le falte algo.",
   "loss.why.unseen": "No lo sé: no obtuve respuesta de {name}.",
-  "loss.last": "Si ahora falla otro disco del array, de él solo te queda lo que haya en la copia de seguridad.",
+  "loss.last": "Si ahora falla otro disco del array, de los discos que han fallado solo te queda lo que haya en la copia de seguridad.",
   "loss.why.reserve": {"one": "Uno de sus discos puede fallar sin que pierdas nada.", "other": "{n} de sus discos pueden fallar sin que pierdas nada."},
   "loss.kept": "Situación de {when}: el pool duerme.",
   "loss.at_least": "Miré por última vez qué recursos hay en él {when}. Desde entonces pueden haberse añadido más.",
@@ -517,7 +517,7 @@
   "home.heads_away": "Las copias de las cabeceras están en la carpeta de datos, no en la memoria USB. El señor Backupsi también las guarda. Descárgalas igualmente, para tenerlas también sin este servidor.",
   "home.heads_partner": "Las copias de las cabeceras están en la carpeta de datos, no en la memoria USB. El socio también las recibe. Descárgalas igualmente, para tenerlas también sin este servidor.",
   "help.home": "Por qué las copias de las cabeceras no están en la memoria USB",
-  "help.home_text": "Las tablas y los sitios no revelan nada de tus archivos, por eso también están en la memoria USB. Las cabeceras no: la memoria USB viaja a menudo más lejos de lo que uno cree, por ejemplo a la nube de Unraid Connect. Si se avería el disco con la carpeta de datos, solo quedan las cabeceras que hayas descargado.",
+  "help.home_text": "Las tablas y los sitios no revelan nada de tus archivos, por eso también están en la memoria USB. Las cabeceras no: la memoria USB viaja a menudo más lejos de lo que uno cree, por ejemplo a la nube de Unraid Connect. Si se pierde la carpeta de datos, de las cabeceras solo te queda lo que haya en la copia de seguridad o hayas descargado.",
   "why.table_gone_array": "No reinicies nada. De momento todo funciona. En Unraid 7.4.1 un disco del array sobrevivió incluso a un reinicio, para otras versiones no lo sé.",
   "sheet.m4": "Si el disco está en el array: solo cuando los archivos se abran, inicia en Unraid la comprobación de paridad, sin marcar ⟦Write corrections to parity⟧. 0 errores significa bien. Si no, no corrijas nada y pregunta en el foro de Unraid.",
   "sheet.m5": "Cuando todo vuelva a estar bien, borra de /boot los archivos del bloque (….old y ….new).",
@@ -708,5 +708,11 @@
   "smart.rests": {"one": "{names} duerme", "other": "{names} duermen"},
   "smart.testing": "Autotest en curso: {names}",
   "smart.age_text_ssd": "Es lo que ha contado él mismo. Algunos SSD no cuentan los tiempos de reposo: puede ser mucho más viejo.",
-  "fall.head": "{what}:"
+  "fall.head": "{what}:",
+  "loss.why.filed": "No lo sé: la tabla de particiones, la firma o la cabecera de {with} no está como debería. La paridad tampoco lo devuelve.",
+  "fall.board": "No pongas todavía uno nuevo: primero vale lo que está arriba en esta página.",
+  "fall.need": "Un disco de repuesto necesita al menos {min}.",
+  "fall.can": "Unraid puede restaurar su contenido en un disco nuevo mientras los otros se puedan leer.",
+  "fall.also": {"one": "A eso se sumaría lo que hay en el otro disco que ha fallado.", "other": "A eso se sumaría lo que hay en los otros discos que han fallado."},
+  "smart.unread": "Aún sin valores leídos: {names}"
 }

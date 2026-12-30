@@ -161,7 +161,7 @@
   "loss.why.filling": "I do not know: the pool is being filled or changed right now.",
   "loss.why.behind": "I do not know: one of its disks may lack something.",
   "loss.why.unseen": "I do not know: I got no answer from {name}.",
-  "loss.last": "If another array disk fails now, all you have left of it is what is in the backup.",
+  "loss.last": "If another array disk fails now, all you have left of the failed disks is what is in the backup.",
   "loss.why.reserve": {"one": "One of its disks may fail without you losing anything.", "other": "{n} of its disks may fail without you losing anything."},
   "loss.kept": "As of {when}: the pool is asleep.",
   "loss.at_least": "I last looked which shares lie on it {when}. More may have been added since.",
@@ -517,7 +517,7 @@
   "home.heads_away": "The copies of the headers lie in the data folder, not on the flash drive. Mr. Backupsy saves them too. Download them all the same, so you have them without this server as well.",
   "home.heads_partner": "The copies of the headers lie in the data folder, not on the flash drive. The partner gets them too. Download them all the same, so you have them without this server as well.",
   "help.home": "Why copies of the headers are not on the flash drive",
-  "help.home_text": "Tables and places give away nothing about your files, so they are on the stick too. Headers are not: the stick often travels further than one thinks, for example into the cloud of Unraid Connect. If the disk with the data folder breaks, only headers you downloaded remain.",
+  "help.home_text": "Tables and places give away nothing about your files, so they are on the stick too. Headers are not: the stick often travels further than one thinks, for example into the cloud of Unraid Connect. If the data folder is lost, all you have left of the headers is what is in the backup or downloaded.",
   "why.table_gone_array": "Do not restart anything. Everything still runs. In Unraid 7.4.1 an array disk survived even a restart, for other versions I do not know.",
   "sheet.m4": "If the disk is in the array: only once the files open, start the parity check in Unraid, without the tick at ⟦Write corrections to parity⟧. 0 errors means good. Otherwise correct nothing and ask in the Unraid forum.",
   "sheet.m5": "Once all is well again, delete the block's files (….old and ….new) from /boot.",
@@ -708,5 +708,11 @@
   "smart.rests": {"one": "{names} is asleep", "other": "{names} are asleep"},
   "smart.testing": "Self-test running: {names}",
   "smart.age_text_ssd": "That is what it counted itself. Some SSDs leave out times of rest, so it can be much older.",
-  "fall.head": "{what}:"
+  "fall.head": "{what}:",
+  "loss.why.filed": "I do not know: the partition table, the signature or the header of {with} is not as it should be. Parity does not bring that back either.",
+  "fall.board": "Do not put in a new one yet: what stands at the top of this page comes first.",
+  "fall.need": "A replacement needs at least {min}.",
+  "fall.can": "Unraid can restore its content onto a new disk as long as the others can be read.",
+  "fall.also": {"one": "What lies on the other failed disk would come on top.", "other": "What lies on the other failed disks would come on top."},
+  "smart.unread": "No values read yet: {names}"
 }

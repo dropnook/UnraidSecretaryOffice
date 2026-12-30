@@ -3506,6 +3506,9 @@ function testHippoHome(): void
     same('hippo home: Unraid 7.3\'s boot drive on the pool the data folder is on: both copies on one disk', ['disk', true], (fn ($y) => [$y['boot'], $y['same']])($home($boot, '/mnt/user/appdata/office')));
     same('hippo home: … on another one: not', ['disk', false], (fn ($y) => [$y['boot'], $y['same']])($home(['boot' => ['device' => 'sdz1'] + $boot['boot']] + $boot, '/mnt/user/appdata/office')));
     same('hippo home: a share that may lie on the array too, a folder that is none of /mnt: where, isn\'t known', [null, null], [$home($disks, '/mnt/user/data/office')['on'], $home($disks, '/tmp/x')['on']]);
+    $set = fn (string $mode): array => ['general' => ['dumps_share' => ['x']], 'kopia' => ['enabled' => ['yes']], 'share|appdata' => ['mode' => [$mode]]];
+    same('hippo home: only snapshots of the data folder: they lie on the same pool, so it is in no backup; with Kopia it is', [false, true],
+        [$home($disks, '/mnt/user/appdata/office', $set('snapshot'))['away'], $home($disks, '/mnt/user/appdata/office', $set('kopia'))['away']]);
     same('hippo home: written with the pool\'s own path', 'cache', $home($disks, '/mnt/cache/appdata/office')['on']);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     $keys = array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')), fn (string $k): bool => str_starts_with($k, 'home.')));

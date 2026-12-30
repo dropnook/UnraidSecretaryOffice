@@ -472,7 +472,7 @@ function testHippoUnsaved(): void
         $s = hippoPage(true);
         same('hippo unsaved: no state at all and a look that failed: «I know nothing», no empty page of a server without disks', ['nothing', 'failed', null], [$s['phase'], $s['trouble'], $s['looked']]);
         $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-        check('hippo unsaved: the page: no green «nothing stood out», no green «loses nothing» of a look that failed', str_contains($js, "(trouble() && p.verdict === 'ok') ? 'unseen'") && str_contains($js, "none: live() ? 'ok' : ''") && str_contains($js, 'view.replaceChildren(...troubleNote(), head'));
+        check('hippo unsaved: the page: no green «nothing stood out», no green «loses nothing» of a look that failed', str_contains($js, "(trouble() && p.verdict === 'ok') ? 'unseen'") && str_contains($js, "none: live() && !cases(p).some((c) => c.level === 'bad') ? 'ok' : ''") && str_contains($js, 'view.replaceChildren(...troubleNote(), head'));
     } finally {
         foreach ($keep as $k => $v) {
             $GLOBALS[$k] = $v;
@@ -632,7 +632,7 @@ function testHippoPartner(): void
     same('hippo partner: … Thun has all of it: he counts', [['Thun'], null, true], [$y['names'], $y['less'] ?? null, hippoWhole($y)]);
     $z = hippoSaved('Fotos', $info(['Basel', 'Thun'], [['name' => 'Basel', 'list' => ['2024']], ['name' => 'Thun', 'list' => ['2024', 'Roh']]]), $t);
     same('hippo partner: … each lacks something: all of it is named', [['Basel', 'Thun'], ['2024', 'Roh']], [$z['names'], $z['less']]);
-    same('hippo partner: a share saved only in part stands after the unsaved ones, before those saved whole, and weighs like one without a copy', [['none', 'part', 'whole'], true],
+    same('hippo partner: a share saved only in part stands after the unsaved ones, before those saved whole, and weighs less than one without a copy', [['none', 'part', 'whole'], true],
         [array_column(hippoShares(['whole', 'part', 'none'], ['whole' => $y, 'part' => $x, 'none' => ['kind' => 'none']]), 'name'),
          hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) < hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'none']]])
             && hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) > hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]])]);
@@ -646,7 +646,10 @@ function testHippoPartner(): void
     check('hippo partner: … the page counts it apart, in another colour than «saved»', str_contains($js, "T('loss.partly', { n: some })") && str_contains($js, "whole(x) ? 'yes' : saved(x) ? 'part' : lost(x) ? 'no' : 'open'"));
     // where he only doesn't know, the page doesn't say that it is lost
     check('hippo saved: no backup set up here, or only a copy on this server: not known, never «no backup»', str_contains($js, "const lost = (x) => !saved(x) && !['server', 'unset'].includes(x.kind);") && str_contains($js, "filter(lost).length") && !preg_match('/kein(e)? (Backup|Sicherung)/i', (string) (json_decode((string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/lang/de.json'), true)['loss.unsure']['one'] ?? 'kein Backup')));
-    check('hippo smart: a solid-state disk\'s hours are never shown as its age', str_contains($js, "d.kind === 'hdd' && num(d.hours) ? T('smart.run'") && !str_contains($js, 'smart.col.age'));
+    $demo = fn (string $of): array => array_column(json_decode((string) file_get_contents(OFFICE_DIR . "/tests/ui/demo/hippocrash-$of.json"), true)['patients'], null, 'name');
+    same('hippo loss: a disk whose header is broken: parity gives that back as it is, so nobody promises that nothing is lost', ['unknown', 'filed', ['disk1']], [($l = $demo('head-lost')['disk1']['loss'])['one'], $l['why'], $l['with'] ?? null]);
+    check('hippo loss: … while a board says what to be careful with, nothing below it says «put in a new one»', (bool) preg_match("/function replaceText\(p\) \{\n.*\n  if \(cases\(p\)\.some\(\(c\) => c\.level === 'bad'\)\) return \[T\('fall\.board'\)/", $js));
+    check('hippo smart: a solid-state disk\'s hours are never shown as its age', str_contains($js, "turns(d) && num(d.hours) ? T('smart.run'") && !str_contains($js, 'smart.col.age'));
 }
 
 /** The last parity check found errors: a sentence, no alarm — not while one runs, not after a rebuild */
@@ -1280,7 +1283,7 @@ function testHippoWords(): void
     same('hippo words: a title for every situation he can meet', [], $miss('case', array_map(fn ($s) => $title[$s] ?? $s, [...array_keys(DISKSTATE_RANK), 'unknown', 'disabled', 'unbuilt', 'parity_off', 'parity_gone', 'exposed', 'exposed_gone', 'beside', 'away', 'overrun', 'filling', 'crc', 'wear', 'reads', 'reads_start', 'reads_before', 'split_old', ...HIPPO_FILE_CASES, 'selftest'])));
     same('hippo words: … a word for every verdict, and what it means', [[], []], [$miss('verdict', HIPPO_LEVELS), $miss('verdict_text', HIPPO_LEVELS)]);
     $codes = ['phase', 'unseen', 'unmounted', 'unread', 'asleep', 'parity_off_self', 'parity_carries', 'parity_spare', 'parity_self', 'clear', 'emulated', 'rebuilding', 'too_many', 'no_parity', 'parity', 'parity_used', 'parity_building', 'parity_off',
-        'strange', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
+        'strange', 'filed', 'doubt', 'doubt_gone', 'doubt_pool', 'damaged', 'split', 'stands', 'single', 'stripe', 'reserve', 'reserve_used', 'filling', 'behind'];
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/hippocrash-loss.php');
     same('hippo words: every reason for a loss has its sentence, every sentence its reason in the code', [[], [], []], [$miss('loss.why', $codes), array_values(array_filter($codes, fn ($x) => !str_contains($src, "'$x'"))),
         array_values(array_diff(array_map(fn ($k) => substr($k, 9), array_values(array_filter(array_keys($de), fn ($k) => str_starts_with($k, 'loss.why.')))), $codes))]);

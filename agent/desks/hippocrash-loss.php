@@ -41,6 +41,8 @@ function hippoLoss(array $p, array $f): array
     $sits = array_column($p['cases'], 'sit');
     $par = $f['parity'];
     $sick = array_values(array_diff($f['faults'] ?? [], [$p['name']]));
+    // its table, its signature or its header isn't as it should be: parity gives that back as it is, and a pool can't count on that disk
+    $filed = array_values(array_unique(array_map(fn (array $c): string => (string) ($c['p']['name'] ?? ''), array_filter($p['cases'], fn (array $c): bool => $c['level'] === 'bad' && in_array($c['sit'], HIPPO_FILE_CASES, true)))));
     if (!$f['ready']) {
         $l['why'] = 'phase';
     } elseif ($p['kind'] === 'parity') {
@@ -50,10 +52,11 @@ function hippoLoss(array $p, array $f): array
         $l['why'] = 'unmounted';
     } elseif ($p['kind'] === 'data') {
         $l = hippoLossSick(hippoLossData($p, $par, $f['building'], hippoStrange($f['disks'], $f['building'])), $sick, array_diff($sick, $f['away'] ?? []) ? 'doubt' : 'doubt_gone');
+        $l = $filed && $l['one'] === 'none' ? ['one' => 'unknown', 'why' => 'filed', 'rebuild' => 'unknown', 'with' => $filed, 'n' => count($filed)] : $l;
     } else {
         $l = hippoLossPool($p, $f['pools'][$p['name']] ?? null, $f['kept'][$p['name']] ?? null, $sits, $f['disks'][$p['name']] ?? []);
         [$sick, $files] = hippoPoolFaults($p);
-        $l = $files && $l['one'] === 'none' ? ['one' => 'unknown', 'why' => 'damaged', 'rebuild' => 'unknown'] : hippoLossSick($l, $sick, 'doubt_pool');
+        $l = $files && $l['one'] === 'none' ? ['one' => 'unknown', 'why' => 'damaged', 'rebuild' => 'unknown'] : hippoLossSick($l, array_values(array_unique([...$sick, ...$filed])), 'doubt_pool');
     }
     $map = $p['kind'] === 'parity' ? null : ($f['map'][$p['name']] ?? null);
     if ($p['kind'] !== 'parity') {
@@ -197,14 +200,16 @@ function hippoLossRow(array $r): array
 /** Worst case first: what is gone, what one failure takes (first where shares have no copy elsewhere), what hangs on parity, what isn't known, what costs nothing */
 function hippoScore(array $l): float
 {
-    $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !hippoWhole($s))));
-    $none = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'] ?? 'none', HIPPO_SAVED, true)))) / 100;       // no copy at all: before a part of one
+    // a share without any copy weighs, one saved in part tips the scales between two alike
+    $part = count(array_filter($l['shares'] ?? [], fn (array $s): bool => in_array($s['kind'] ?? 'none', HIPPO_SAVED, true) && !hippoWhole($s)));
+    $none = count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'] ?? 'none', HIPPO_SAVED, true)));
+    $bare = min(99, $none) + min(99, $part) / 100;
     return match ($l['one']) {
         'gone'    => 400 + $bare,
-        'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare + $none,
+        'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare,
         'held'    => (!empty($l['last']) ? 260 : 100) + $bare / 100,
         'unknown' => 200 + $bare,
-        default   => $bare > 0 ? 10 + $none : 0,
+        default   => $bare > 0 ? 10 + $bare / 100 : 0,
     };
 }
 

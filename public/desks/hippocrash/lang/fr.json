@@ -161,7 +161,7 @@
   "loss.why.filling": "Je ne sais pas : le pool est en cours de remplissage ou de modification.",
   "loss.why.behind": "Je ne sais pas : il manque peut-être quelque chose à l'un de ses disques.",
   "loss.why.unseen": "Je ne sais pas : je n'ai pas eu de réponse de {name}.",
-  "loss.last": "Si un autre disque de l'array tombe en panne maintenant, il ne t'en reste que ce qui est dans la sauvegarde.",
+  "loss.last": "Si un autre disque de l'array tombe en panne maintenant, il ne te reste des disques en panne que ce qui est dans la sauvegarde.",
   "loss.why.reserve": {"one": "Un de ses disques peut tomber en panne sans que tu perdes quoi que ce soit.", "other": "{n} de ses disques peuvent tomber en panne sans que tu perdes quoi que ce soit."},
   "loss.kept": "Situation de {when} : le pool dort.",
   "loss.at_least": "J'ai regardé quels partages s'y trouvent pour la dernière fois {when}. D'autres ont pu s'ajouter depuis.",
@@ -517,7 +517,7 @@
   "home.heads_away": "Les copies des en-têtes sont dans le dossier de données, pas sur la clé USB. M. Backupsi les sauvegarde aussi. Télécharge-les quand même, pour les avoir aussi sans ce serveur.",
   "home.heads_partner": "Les copies des en-têtes sont dans le dossier de données, pas sur la clé USB. Le partenaire les reçoit aussi. Télécharge-les quand même, pour les avoir aussi sans ce serveur.",
   "help.home": "Pourquoi les copies des en-têtes ne sont pas sur la clé USB",
-  "help.home_text": "Les tables et les places ne révèlent rien de tes fichiers, elles sont donc aussi sur la clé USB. Les en-têtes non : la clé voyage souvent plus loin qu'on ne pense, par exemple dans le cloud d'Unraid Connect. Si le disque du dossier de données tombe en panne, il ne reste que les en-têtes que tu as téléchargés.",
+  "help.home_text": "Les tables et les places ne révèlent rien de tes fichiers, elles sont donc aussi sur la clé USB. Les en-têtes non : la clé voyage souvent plus loin qu'on ne pense, par exemple dans le cloud d'Unraid Connect. Si le dossier de données est perdu, il ne te reste des en-têtes que ce qui est dans la sauvegarde ou téléchargé.",
   "why.table_gone_array": "Ne redémarre rien. Tout fonctionne encore. Sous Unraid 7.4.1, un disque de l'array a même survécu à un redémarrage, pour d'autres versions je ne sais pas.",
   "sheet.m4": "Si le disque est dans l'array : seulement quand les fichiers s'ouvrent, lance dans Unraid le contrôle de parité, sans cocher ⟦Write corrections to parity⟧. 0 erreur, c'est bon. Sinon, ne corrige rien et demande sur le forum Unraid.",
   "sheet.m5": "Quand tout va de nouveau bien, supprime de /boot les fichiers du bloc (….old et ….new).",
@@ -708,5 +708,11 @@
   "smart.rests": {"one": "{names} dort", "other": "{names} dorment"},
   "smart.testing": "Autotest en cours : {names}",
   "smart.age_text_ssd": "C'est ce qu'il a compté lui-même. Certains SSD ne comptent pas les temps de repos : il peut donc être bien plus vieux.",
-  "fall.head": "{what} :"
+  "fall.head": "{what} :",
+  "loss.why.filed": "Je ne sais pas : la table de partitions, la signature ou l'en-tête de {with} n'est pas comme il faut. La parité ne le rend pas non plus.",
+  "fall.board": "N'en mets pas encore un nouveau : ce qui est écrit en haut de cette page passe d'abord.",
+  "fall.need": "Un disque de remplacement doit faire au moins {min}.",
+  "fall.can": "Unraid peut restaurer son contenu sur un nouveau disque tant que les autres sont lisibles.",
+  "fall.also": {"one": "S'y ajouterait ce qui se trouve sur l'autre disque en panne.", "other": "S'y ajouterait ce qui se trouve sur les autres disques en panne."},
+  "smart.unread": "Pas encore de valeurs lues : {names}"
 }

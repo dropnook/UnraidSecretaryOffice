@@ -899,5 +899,5 @@ function hippoHome(array $settings, ?array $truth, array $apps, array $disks, st
     $data = $share === null ? null : backupProtectionInfo("/mnt/user/$share" . ($m[3] ?? ''), $settings, $apps, $truth);
     $boot = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), array_filter($disks, fn (array $d): bool => ($d['type'] ?? '') === 'Boot' && ($d['device'] ?? '') !== ''));
     $pool = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), $on === null ? [] : diskstatePlacesOf($on, $disks));
-    return ['boot' => $boot ? 'disk' : 'stick', 'same' => (bool) array_intersect($boot, $pool), 'saved' => !in_array($flash['level'], [null, 'none'], true), 'on' => $on, 'share' => $share, 'away' => $data !== null && !in_array($data['level'], [null, 'none'], true), 'partners' => array_values($data['partners'] ?? [])];
+    return ['boot' => $boot ? 'disk' : 'stick', 'same' => (bool) array_intersect($boot, $pool), 'saved' => !in_array($flash['level'], [null, 'none'], true), 'on' => $on, 'share' => $share, 'away' => $data !== null && in_array($data['level'], ['offsite', 'usb'], true), 'partners' => array_values($data['partners'] ?? [])];
 }

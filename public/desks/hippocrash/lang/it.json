@@ -161,7 +161,7 @@
   "loss.why.filling": "Non lo so: il pool è in fase di riempimento o modifica.",
   "loss.why.behind": "Non lo so: a uno dei suoi dischi forse manca qualcosa.",
   "loss.why.unseen": "Non lo so: da {name} non ho avuto risposta.",
-  "loss.last": "Se ora si guasta un altro disco dell'array, te ne resta solo ciò che è nel backup.",
+  "loss.last": "Se ora si guasta un altro disco dell'array, dei dischi guasti ti resta solo ciò che è nel backup.",
   "loss.why.reserve": {"one": "Uno dei suoi dischi può guastarsi senza che tu perda nulla.", "other": "{n} dei suoi dischi possono guastarsi senza che tu perda nulla."},
   "loss.kept": "Situazione di {when}: il pool dorme.",
   "loss.at_least": "Ho guardato l'ultima volta quali condivisioni ci sono {when}. Da allora possono essersene aggiunte altre.",
@@ -517,7 +517,7 @@
   "home.heads_away": "Le copie degli header stanno nella cartella dei dati, non sulla chiavetta. Il signor Backupsi le salva. Scaricale comunque, così le hai anche senza questo server.",
   "home.heads_partner": "Le copie degli header stanno nella cartella dei dati, non sulla chiavetta. Il partner le riceve. Scaricale comunque, così le hai anche senza questo server.",
   "help.home": "Perché le copie degli header non stanno sulla chiavetta",
-  "help.home_text": "Tabelle e posti non rivelano nulla dei tuoi file, per questo stanno anche sulla chiavetta. Gli header no: la chiavetta spesso viaggia più lontano di quanto si pensi, per esempio nel cloud di Unraid Connect. Se si guasta il disco con la cartella dei dati, restano solo gli header che hai scaricato.",
+  "help.home_text": "Tabelle e posti non rivelano nulla dei tuoi file, per questo stanno anche sulla chiavetta. Gli header no: la chiavetta spesso viaggia più lontano di quanto si pensi, per esempio nel cloud di Unraid Connect. Se la cartella dei dati va persa, degli header ti resta solo ciò che è nel backup o che hai scaricato.",
   "why.table_gone_array": "Non riavviare nulla. Per ora funziona tutto. In Unraid 7.4.1 un disco dell'array ha superato anche un riavvio, per altre versioni non lo so.",
   "sheet.m4": "Se il disco è nell'array: solo quando i file si aprono, avvia in Unraid il controllo di parità, senza spunta su ⟦Write corrections to parity⟧. 0 errori vuol dire bene. Altrimenti non correggere nulla e chiedi nel forum di Unraid.",
   "sheet.m5": "Quando tutto è di nuovo a posto, cancella da /boot i file del blocco (….old e ….new).",
@@ -708,5 +708,11 @@
   "smart.rests": {"one": "{names} dorme", "other": "{names} dormono"},
   "smart.testing": "Autotest in corso: {names}",
   "smart.age_text_ssd": "È ciò che ha contato lui stesso. Alcuni SSD non contano i tempi di riposo: può quindi essere molto più vecchio.",
-  "fall.head": "{what}:"
+  "fall.head": "{what}:",
+  "loss.why.filed": "Non lo so: la tabella delle partizioni, la firma o l'header di {with} non è come dovrebbe. Nemmeno la parità lo restituisce.",
+  "fall.board": "Non metterne ancora uno nuovo: prima vale ciò che sta in cima a questa pagina.",
+  "fall.need": "Un disco di ricambio deve avere almeno {min}.",
+  "fall.can": "Unraid può ripristinare il suo contenuto su un disco nuovo finché gli altri sono leggibili.",
+  "fall.also": {"one": "Si aggiungerebbe ciò che sta sull'altro disco guasto.", "other": "Si aggiungerebbe ciò che sta sugli altri dischi guasti."},
+  "smart.unread": "Valori non ancora letti: {names}"
 }

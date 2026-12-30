@@ -4456,7 +4456,8 @@ async function keptDoctor(browser) {
       await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
       await page.waitForFunction((ok) => [...document.querySelectorAll('.hc-sm .hc-test')].some((e) => e.innerText.includes(ok)), en['test.ok'], { timeout: 5000 }).catch(() => {});
       // a line for the array and one a pool, the disks under it: all of them opened, and they stay open through every poll
-      for (let i = 0; i < 9 && await page.locator('.hc-grp button[aria-expanded="false"]').count(); i++) await page.locator('.hc-grp button[aria-expanded="false"]').first().click();
+      const openAll = async () => { for (let i = 0; i < 9 && await page.locator('.hc-grp button[aria-expanded="false"]').count(); i++) await page.locator('.hc-grp button[aria-expanded="false"]').first().click(); };
+      await openAll();
       whole(await see(page), 'opened');
       for (const w of await said()) fail(`opened: «${w}» was claimed`);
       for (const [when, only] of [['polled', false], ['polled, the agent busy', true]]) {
@@ -4502,9 +4503,10 @@ async function keptDoctor(browser) {
       await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
       await page.waitForSelector('.hc-sm .hc-test', { timeout: 5000 }).catch(() => fail('the agent away: no disks on the page'));
       await page.waitForTimeout(300);
+      await openAll();
       const away = await see(page);
       res.tested++;
-      if (!away.tests.length || away.tests.some((t) => t !== '–')) fail(`the agent away: not a dash for every self-test: ${away.tests.join(' | ')}`);
+      if (away.tests.length !== asked || away.tests.some((t) => t !== '–')) fail(`the agent away: not a dash for every self-test: ${away.tests.join(' | ')}`);
       for (const w of await said()) fail(`the agent away: «${w}» was claimed`);
       await ctx.close();
     }
