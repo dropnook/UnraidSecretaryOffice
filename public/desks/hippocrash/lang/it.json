@@ -562,7 +562,7 @@
   "sheet.w5": "I blocchi mettono in /boot ciò che c'era prima sul disco. Conserva questi file finché tutto è di nuovo a posto, e parlane nel forum.",
   "sheet.w5_head": "Non caricare mai online il file …-header.img.",
   "sheet.t1": "Il blocco 2 mostra cosa c'è oggi sul disco. Se è una suddivisione che hai rifatto tu: fermati.",
-  "sheet.t2": "Se il server è rimasto sempre acceso, dopo non riavviare nulla. Altrimenti ferma l'array e riavvialo.",
+  "sheet.t2": "Se il server è rimasto sempre acceso, dopo non riavviare nulla. Altrimenti riavvia il server.",
   "sheet.open": "Apri qualche file. Se funziona, premi «{now}» nella scheda dei dischi.",
   "sheet.not_table": "Se non funziona: non formattare nulla. Se mancava la tabella, riscrivi la firma più sotto. Altrimenti chiedi nel forum di Unraid.",
   "sheet.not_marks": "Se non funziona: non formattare nulla. Se il disco è cifrato, riscrivi l'header più sotto. Altrimenti chiedi nel forum di Unraid.",
