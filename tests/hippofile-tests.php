@@ -1958,6 +1958,109 @@ function testHippoBootPool(): void
         array_map(fn (string $p): ?string => diskstateDisk($p, ['flash' => ['name' => 'flash', 'type' => 'Boot', 'device' => 'sde', 'id' => 'X'], 'mother' => ['name' => 'mother', 'type' => 'Cache', 'device' => 'sde', 'deviceSb' => 'mapper/sde4', 'id' => 'X']])['n'] ?? null, ['/dev/mapper/sde4', '/dev/sde3']));
 }
 
+/**
+ * A pool's disk of several partitions that is shut, and Unraid names none: the one the record has, while it begins where it did — read, judged and written back there, never at the first by default
+ * (until 2.1.0 the sheet then said «-part1» for the fourth one's mark). Laid out anew the number says nothing any more: said to be another table, and no block for a place nobody knows
+ */
+function testHippoPartKnown(): void
+{
+    $u = '12345678-1234-1234-1234-123456789abc';
+    $id = 'MODEL_SERIAL-tank';
+    $lay = fn (array $s): array => array_map(fn (int $i): array => [$i + 1, $s[$i][0] * 512, ($s[$i][1] - $s[$i][0] + 1) * 512], array_keys($s));
+    $four = [[2048, 4095], [4096, 20479], [20480, 61439], [61440, 129023]];
+    $lab = function (callable $do, ?array $first = null) use ($u, $id, $lay, $four): void {
+        $b = new HippoBench(hardeningTmp('hippo-part'));
+        try {
+            $ini = array_diff_key(hippoBenchServer($b), ['tank2' => 1]);
+            $b->disk('sdh', hippoMakeGpt($four, id: 'four'), $lay($four), "ata-$id");
+            $b->write('sdh1', 0, 'BIOS');
+            $b->marks = ['sdh1' => [[0, 4, 'b105-b105']]] + $b->marks;
+            $b->write('sdh4', 0, hippoMakeLuks2($u));
+            $ini['tank'] = ['deviceSb' => 'mapper/sdh4', 'fsType' => 'luks:btrfs'] + $ini['tank'];
+            $shut = array_replace_recursive($ini, ['tank' => ['deviceSb' => '', 'fsStatus' => 'Unmountable: wrong or no file system']]);
+            hippoSetHeads(true);
+            $exam = function (array $ini) use ($b): array { $b->ini($ini); $b->exam(); return hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['tank']; };
+            $first === null && $exam($ini);
+            $do($b, $ini, $shut, $exam, fn (array $x): array => (fn (array $s): array => [$x['state'], $x['head'], $s['no'], array_map(fn (string $k): bool => $s[$k] !== [], ['table', 'marks', 'head'])])(hippoSheetOf($x['e'], 'tank', $x['d'])));
+        } finally {
+            $b->close();
+        }
+    };
+    $all = [true, true, true];
+    $none = [false, false, false];
+    $parts = fn (array $x): array => (function (string $s): array { preg_match_all('/-part\d+/', $s, $m); return array_values(array_unique($m[0])); })((string) json_encode(hippoSheetOf($x['e'], 'tank', $x['d'])));
+
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $u, $all, $none, $parts): void {
+        $was = $b->entry($id);
+        foreach (['no name for it' => '', 'its first one named' => 'sdh1', 'a letter of before' => 'sdq4'] as $what => $sb) {
+            $x = $exam(['tank' => ['deviceSb' => $sb] + $shut['tank']] + $shut);
+            same("hippo part: shut, $what: the fourth, as the record has it: nothing is wrong, and the blocks are for that one", [['ok', null, null, $all], ['-part4'], 4, $was['marks'], $was['psize'], []],
+                [$says($x), $parts($x), $x['e']['part'], $x['e']['marks'], $x['e']['psize'], array_values(preg_grep('/ sdh1$/', $b->asked))]);
+        }
+        $b->write('sdh4', 0, str_repeat("\0", 40960));
+        $x = $exam($shut);
+        same('hippo part: … its header broken: said, and the way back leads to the fourth', [['ok', 'gone', null, $all], ['-part4']], [$says($x), $parts($x)]);
+        $b->write('sdh4', 0, hippoMakeLuks2($u));
+        // the server started from this disk when it was examined, and from a stick now
+        hippoFileChange(fn (array $f): array => ['disks' => [$id => ['boots' => true] + $f['disks'][$id]] + $f['disks']] + $f);
+        same('hippo part: a disk Unraid started from, from a stick now, its pool shut: no false alarm, and still no block', ['ok', null, 'way', $none], $says($exam($shut)));
+        same('hippo part: … nor on the page', ['table' => false, 'marks' => false, 'head' => false], $exam($shut)['way']);
+    });
+
+    // its first partition carries no mark at all, as the one a BIOS starts from: looked at by default it read as «the mark is gone», and the block for the fourth one's mark named the first
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($all, $parts): void {
+        $b->marks['sdh1'] = [];
+        $x = $exam($shut);
+        same('hippo part: … beside a first partition without any mark: the same', [['ok', null, null, $all], ['-part4']], [$says($x), $parts($x)]);
+    });
+
+    // laid out anew
+    $new = [
+        'one partition, nothing in it' => [[[2048, 129023]], '', ['changed', null, null, $all], 1, ['-part4']],
+        'one partition, another file system in it' => [[[2048, 129023]], 'aaaa-1111', ['changed', null, 'other', $none], 1, []],
+        'four, the fourth elsewhere' => [[[2048, 4095], [4096, 20479], [20480, 81919], [81920, 129023]], 'aaaa-1111', ['changed', null, 'way', $none], 0, []],
+        'two' => [[[2048, 40959], [40960, 129023]], '', ['changed', null, 'way', $none], 0, []],
+    ];
+    foreach ($new as $what => [$to, $in, $want, $part, $named]) {
+        $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $what, $to, $in, $want, $part, $named, $parts): void {
+            $was = $b->entry($id);
+            $b->disk('sdh', hippoMakeGpt($to, id: 'new'), $lay($to), "ata-$id");
+            $b->marks = array_fill_keys(['sdh1', 'sdh2', 'sdh3', 'sdh4'], $in === '' ? [] : [[0, 4, $in]]) + $b->marks;
+            foreach ($in === '' ? [] : array_column($lay($to), 0) as $n) {
+                $b->write("sdh$n", 0, 'ELSE');
+            }
+            $x = $exam($shut);
+            same("hippo part: laid out anew, $what: said, never «ok»; a block only where it is known what lies there", [$want, $part, $named], [$says($x), $x['e']['new']['with']['part'], $parts($x)]);
+            same("hippo part: … $what: what the record has stays", [$was['table']['key'], 4, $was['marks'], $was['uuid'], $was['head']], [$x['e']['table']['key'], $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head']]);
+            $GLOBALS['hippoBoot'] = 'boot-2';
+            same("hippo part: … $what: also after a restart and the next examination", [$want, $part], (fn (array $x): array => [$says($x), $x['e']['new']['with']['part']])($exam($shut)));
+            hippoMine('tank');
+            $x = hippoFileNow(hippoFile(), $shut, time(), "{$b->tmp}/lab/block")['tank'];
+            same("hippo part: … $what: «That was me»: its own partition or none, no word of the fourth", [$part, []], [$x['e']['part'], array_diff($parts($x), ['-part1'])]);
+            $part === 0 && same("hippo part: … $what: … and no block", ['way', false, false, false], [hippoSheetOf($x['e'], 'tank', $x['d'])['no'], ...array_values($x['way'])]);
+        });
+    }
+
+    // nothing in the record yet
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($none, $all, $u, $id): void {
+        $x = $exam($shut);
+        same('hippo part: the first look, shut, four partitions and none named: the table alone, no mark, no header, no block', [['ok', null, 'way', $none], 0, [], '', null, []],
+            [$says($x), $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head'] ?? null, array_values(preg_grep('/ sdh\d$/', $b->asked))]);
+        same('hippo part: … mounted and examined: known, as ever', [['ok', null, null, $all], 4, $u], (fn (array $x): array => [$says($x), $x['e']['part'], $x['e']['uuid']])($exam($ini)));
+    }, []);
+    $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $u): void {
+        $b->disk('sdh', hippoMakeGpt([[2048, 129023]], id: 'one'), $lay([[2048, 129023]]), "ata-$id");
+        $b->write('sdh1', 0, hippoMakeLuks2($u));
+        same('hippo part: … with a single partition: that one', [1, $u], (fn (array $x): array => [$x['e']['part'], $x['e']['uuid']])($exam($shut)));
+    }, []);
+
+    // the kernel's word against the record's
+    $e = ['part' => 4, 'table' => ['parts' => [[1, 100, 1], [4, 900, 1]]]];
+    same('hippo part: known only where it begins as in the record; of two tables the one the kernel has; no table: where it was when it went', [4, 4, null, null, 2, 4, 1, null],
+        [hippoPartOf($e, [1 => 100, 4 => 900]), hippoPartOf($e, [4 => 900, 5 => 950]), hippoPartOf($e, [4 => 800]), hippoPartOf($e, []), hippoPartOf($e + ['new' => ['parts' => [[1, 100, 1], [2, 500, 1]], 'with' => ['part' => 2]]], [1 => 100, 2 => 500]),
+         hippoPartOf($e + ['new' => ['parts' => [[1, 100, 1]], 'with' => ['part' => 1]]], [1 => 100, 4 => 900]), hippoPartOf(['part' => 1, 'table' => null, 'gone' => ['at' => 100]], [1 => 100]), hippoPartOf([], [1 => 100])]);
+}
+
 /** What the lab found in the blocks that write (2026-12-28): a letter wrong, a line lost or twice there may never end in an OK, and the array's parity comes out right */
 function testHippoSheetLines(): void
 {

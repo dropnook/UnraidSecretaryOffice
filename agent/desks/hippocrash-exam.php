@@ -105,20 +105,41 @@ function hippoById(string $dev, string $id, string $dir = '/dev/disk/by-id'): st
 
 /**
  * Where a disk's data lies: part — the partition's number and start, dev — the device it is read through: an array disk's is the array's own (md), so that what was just written there is seen, and
- * parity learns of a mark written back. Null: a parity disk has no file system, or there is no partition. $was: its number in the record (0: none). A disk Unraid also starts from has the pool behind its
- * boot partitions: when Unraid doesn't say on which one (it isn't mounted), the first is not taken for it, only the one the record has
+ * parity learns of a mark written back. Null: a parity disk has no file system, or there is no partition, or nobody knows which one of several. The array's is always the first. A pool's: while it is
+ * mounted the one Unraid names; else the one the record has ($e: the disk's entry), then the one Unraid names, then the only one there is — never a guess: beside it may lie what the server starts from
  */
-function hippoDataPart(string $name, array $d, array $kernel, string $sys = '/sys/class/block', int $was = 0): ?array
+function hippoDataPart(string $name, array $d, array $kernel, string $sys = '/sys/class/block', array $e = []): ?array
 {
     $own = basename((string) ($d['deviceSb'] ?? ''));
-    $nr = array_key_first(array_filter($kernel['parts'], fn (array $p): bool => $p['dev'] === $own)) ?? (empty($d['boots']) ? 1 : $was);
-    $p = $kernel['parts'][$nr] ?? null;
+    $says = array_key_first(array_filter($kernel['parts'], fn (array $p): bool => $p['dev'] === $own));
+    $has = hippoPartOf($e, array_column(array_map(fn (int $n, array $p): array => [$n, $p['start']], array_keys($kernel['parts']), $kernel['parts']), 1, 0));
+    $only = count($kernel['parts']) === 1 ? array_key_first($kernel['parts']) : null;
+    $nr = ($d['type'] ?? '') === 'Data' ? 1 : (!empty($d['up']) ? $says ?? $has : $has ?? $says) ?? $only;
+    $p = $kernel['parts'][$nr ?? 0] ?? null;
     if (($d['type'] ?? '') === 'Data') {
         $n = preg_match('/^disk(\d{1,2})$/D', $name, $m) ? $m[1] : '';
         $md = array_values(array_filter(["md{$n}p1", "md$n"], fn (string $x): bool => $n !== '' && is_dir("$sys/$x")))[0] ?? null;
         return $md === null ? null : ['nr' => $nr, 'dev' => $md, 'md' => $md, 'size' => num(trim((string) @file_get_contents("$sys/$md/size"))) * 512];
     }
     return ($d['type'] ?? '') !== 'Cache' || $p === null ? null : ['nr' => $nr, 'dev' => $p['dev'], 'md' => null, 'size' => $p['size']];
+}
+
+/**
+ * The number of the partition a disk's data lies in, by its record — only while a partition of that number begins where the record has it ($starts: the kernel's, number => first byte): on a disk laid
+ * out anew the number alone says nothing. Null: the record doesn't know. Another table seen on it (`new`) knows its own: asked first when the kernel has exactly that one
+ */
+function hippoPartOf(array $e, array $starts): ?int
+{
+    $of = function (?array $table, array $with, ?int $gone) use ($starts): array {
+        $lay = array_column((array) ($table['parts'] ?? []), 1, 0);
+        $n = (int) ($with['part'] ?? 0);
+        $at = $lay[$n] ?? ($table === null ? $gone : null);
+        ksort($lay);
+        return [$n > 0 && $at !== null && ($starts[$n] ?? null) === $at ? $n : null, $lay === $starts];
+    };
+    [$old] = $of($e['table'] ?? null, $e, $e['gone']['at'] ?? null);
+    [$new, $all] = is_array($e['new'] ?? null) ? $of($e['new'], (array) ($e['new']['with'] ?? []), null) : [null, false];
+    return $all ? $new ?? $old : $old ?? $new;
 }
 
 /** The uuid of the header an encrypted device is open with right now, null: it isn't open */
@@ -459,12 +480,12 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     }
     [$c, $text] = hippoAsk('table', $k['dev']);
     $old = hippoFile(true)['disks'][$id] ?? [];
-    $data = hippoDataPart($name, $d, $k, $sys, (int) ($old['part'] ?? 0));
+    $data = hippoDataPart($name, $d, $k, $sys, $old);
     // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
     [$marks, $uuid] = $data === null ? [$d['place'] === 'parity' ? [] : null, ''] : hippoReadMarks($data['dev']);
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
     $luks = $d['crypt'] || $open !== null || (!$d['up'] && !empty($old['luks']));           // it can't be mounted: Unraid may say «auto» by now
-    $nr = $data['nr'] ?? (int) ($old['part'] ?? ($d['boots'] ? 0 : 1));         // 0: a disk Unraid starts from too, and never seen where its pool lies
+    $nr = $data['nr'] ?? ($d['place'] !== 'pool' ? 1 : 0);           // 0: a pool's, and nobody knows in which one of its partitions the data lies
     $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'boots' => $d['boots'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
           'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => hippoTable($start, $end, $k['size'], $k['sector']), 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
@@ -804,7 +825,7 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $k = hippoKernel(basename((string) $d['device']), $sys);
         $starts = $k === null || in_array($d['status'] ?? '', ['DISK_NEW', 'DISK_DSBL_NEW'], true) ? null : array_column($k['parts'], 'start');
         $state = $e === null ? 'none' : hippoFileStands($e, $starts, $boot, $now);
-        $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys, (int) ($e['part'] ?? 0));
+        $data = $k === null ? null : hippoDataPart((string) $name, $d, $k, $sys, $e ?? []);
         $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
         $held = $e !== null && hippoHeld($e, $open);
         $new = $e !== null && !$held && empty($e['torn']['other']) && hippoStranger($e);     // no broken header: something else stands where it was

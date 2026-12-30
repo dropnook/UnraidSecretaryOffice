@@ -10,7 +10,7 @@ declare(strict_types=1);
  * Kept in the data folder (LETGO_DATA: gone with him), hippocrash-file.json:
  *   {v, at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
  *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, boots: Unraid started from this disk too (only then there), part: the number of the
- *    partition its data lies in, psize: how long that is, marks: [[offset, hex], …],
+ *    partition its data lies in (0: nobody knows which), psize: how long that is, marks: [[offset, hex], …],
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also shut: it can't be mounted with that one, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
  *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
@@ -175,7 +175,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
     $new = $e['new'] ?? null;
     $gone = null;
     $mark = $e['mark'] ?? null;
-    $with = hippoWith($e ?? []);                // what belongs to the table that holds
+    $with = hippoWith($e ?? ['part' => $r['part'] ?? 1]);                // what belongs to the table that holds
     $sure = !in_array($is, ['gone', 'changed'], true);          // what the disk says of itself is taken over only from one whose table holds
     if (in_array($is, ['first', 'meant'], true)) {
         [$old, $was, $new, $mark] = [$t, hippoWas($old === null ? null : ['with' => $with] + $old, $was, $t), null, null];
@@ -221,7 +221,7 @@ function hippoMarkTake(array $e, array $r, int $now): array
 {
     $mine = hippoWith($e);
     $read = hippoWith($r);
-    if ($read['psize'] <= 0 && $mine['psize'] > 0) {
+    if (($read['psize'] <= 0 && $mine['psize'] > 0) || $read['part'] < 1) {
         $read = ['part' => $mine['part'], 'psize' => $mine['psize']] + $read;        // just written back: the kernel hasn't read the table yet
     }
     if (empty($r['mounted'])) {
@@ -620,7 +620,8 @@ function hippoStranger(array $e): bool
  *   pool    its pool has more disks than this one, or had, wherever it is now — until it is examined running by itself: what happens when an old half comes back isn't proved (docs/DEVELOPMENT.md, «The lab»)
  *   moved   examined at another place: whoever is there now would be written on, so it is examined first
  *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
- *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none)
+ *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none). Or nobody knows in
+ *           which partition its data lies, by the good table or by the one there today: then nobody looked whether something of its own lies there
  */
 function hippoSheetOf(array $e, string $name, array $d): array
 {
@@ -629,7 +630,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
         [$e['name'] ?? '', $e['place'] ?? '', $e['pool'] ?? null] !== [$name, $d['place'], $d['pool']] => 'moved',
         max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
         hippoStranger($e) => 'other',
-        !empty($e['boots']) || !empty($d['boots']) => 'way',
+        !empty($e['boots']) || !empty($d['boots']) || (int) ($e['part'] ?? 1) < 1 || (int) ($e['new']['with']['part'] ?? 1) < 1 => 'way',
         default => null,
     };
     return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]);
@@ -651,7 +652,7 @@ function hippoSheet(array $e): array
     $raw = is_array($t) ? hippoTableRaw($t, $size) : null;
     $base = hippoSheetName($e);
     $uuid = hippoSheetUuid($e['uuid'] ?? null);
-    if ($raw === null || $base === null || $uuid === null || !hippoSafe((string) ($e['byid'] ?? '')) || $sector < 512 || $size % $sector || $t['keep'] % $sector) {
+    if ($raw === null || $base === null || $uuid === null || !hippoSafe((string) ($e['byid'] ?? '')) || $sector < 512 || $size % $sector || $t['keep'] % $sector || (int) ($e['part'] ?? 1) < 1) {
         return [];
     }
     $ends = array_filter(['start' => $raw[0], 'end' => $raw[1]], fn (string $x): bool => $x !== '');
@@ -791,10 +792,10 @@ function hippoSheetPart(array $e): ?array
     $byid = (string) ($e['byid'] ?? '');
     $check = "[ \"\$(blockdev --getsize64 \$PART)\" = $size ]";
     return match (true) {
-        $size <= 0 || hippoSheetName($e) === null => null,
+        $size <= 0 || (int) ($e['part'] ?? 1) < 1 || hippoSheetName($e) === null => null,
         ($e['place'] ?? '') === 'data' => preg_match('/^md(\d{1,2})(p1)?$/D', (string) ($e['md'] ?? ''), $m) && ($e['name'] ?? '') === "disk$m[1]" && preg_match('/^[\w.:+=-]{4,120}$/D', (string) ($e['id'] ?? ''))
             ? ["N=$m[1]", 'PART=/dev/md${N}' . ($m[2] ?? ''), "grep -qxF \"rdevId.\$N={$e['id']}\" /proc/mdstat", $check] : null,
-        ($e['place'] ?? '') === 'pool' && hippoSafe($byid) => ["PART=/dev/disk/by-id/$byid-part" . max(1, (int) ($e['part'] ?? 1)), $check],
+        ($e['place'] ?? '') === 'pool' && hippoSafe($byid) => ["PART=/dev/disk/by-id/$byid-part" . (int) ($e['part'] ?? 1), $check],
         default => null,
     };
 }
