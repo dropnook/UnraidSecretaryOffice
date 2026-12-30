@@ -107,7 +107,7 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
               'dmesg' => "cd $t && [ -e log ] && echo \"\$(<log)\""];
     $made['cryptsetup'] = "if [ \"\$1\" = luksHeaderRestore ]; then echo \"\$@\" >> $t/asked; echo \"cryptsetup \$(<$t/way)\" >> $t/md-asked; [ ! -e $t/fail ] || exit 1; case \"\$2\" in $t/*) $restore; exit;; esac; exit 1; fi; "
         . $made['cryptsetup'];
-    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'zcat'] as $cmd) {
+    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'wc', 'zcat'] as $cmd) {
         isset($made[$cmd]) || symlink((string) bin($cmd), "$dir/$cmd");
     }
     foreach ($made as $cmd => $does) {
@@ -121,7 +121,7 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
 /** Blocks as a terminal takes what is pasted: after a line that makes no sense the shell reads on (a script would end there). Its words, line by line. No terminal is needed, none is touched */
 function hippoPaste(string $text, string $tmp, string $cmds): array
 {
-    file_put_contents("$tmp/x.sh", "$text\n");
+    file_put_contents("$tmp/x.sh", str_replace('iflag=direct,', 'iflag=', $text) . "\n");           // past the cache: not every file system lets a file be read so
     exec('cd ' . escapeshellarg($tmp) . ' && setsid -w /usr/bin/env -i PATH=' . escapeshellarg($cmds) . ' HOME=' . escapeshellarg($cmds) . ' /bin/bash --noprofile --norc --noediting +o history -i <x.sh 2>/dev/null', $out);
     return $out;
 }
@@ -1378,7 +1378,7 @@ function testHippoSheet(): void
         same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['if PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
             [$lines($sheets['disk1']['marks'][0][1], 3), $lines($sheets['disk1']['head'][1][1], 3), $lines($sheets['disk1']['head'][2][1], 3), $lines($sheets['tank']['marks'][0][1], 1)]);
         $all = array_map(fn (array $s): string => implode("\n", array_column($s['table'], 1)), $sheets);
-        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null \|))|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
+        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null\)))|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
 
         $flat = [];
         foreach ($sheets as $n => $s) {
@@ -1392,7 +1392,7 @@ function testHippoSheet(): void
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
-            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|umask .*"\$OLD" \]|S=.*^  done|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
+            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|umask .*"\$OLD" \]|S=.*^  done|READS\(\).*?-getsize64 \$PART\)|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
             [$if, $l] = [str_starts_with($bare, 'if '), explode("\n", $bare = substr($bare, 3))];
             $last = (string) array_pop($l);
             $if = $if && !str_ends_with((string) end($l), ' &&');
@@ -1868,6 +1868,141 @@ function testHippoSheetKnown(): void
         $b->marks = [];
         $b->exam();
         same('hippo known: … another table and nothing in it: that is the accident', ['changed', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+    } finally {
+        $b->close();
+    }
+}
+
+/**
+ * A disk that can't be read everywhere: blkid and sfdisk then say what they say of an empty one (measured with the kernel's own error target, docs/DEVELOPMENT.md «The lab»), so every block tries to read
+ * first. Stand-ins for the three here: one place of 4 KiB (`bad`) that none of them gets to read, or an sfdisk that fails by itself (`mute`)
+ */
+function testHippoSheetReads(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-reads'));
+    try {
+        [$cmds, $room, $id] = ["{$b->tmp}/cmds", "{$b->tmp}/room", 'MODEL_SERIAL-tank'];
+        [$t, $dd, $blkid, $sfdisk] = array_map('escapeshellarg', [$b->tmp, (string) bin('dd'), (string) bin('blkid'), (string) bin('sfdisk')]);
+        $bad = "BAD=-1; [ ! -e $t/bad ] || BAD=\$(<$t/bad)\n";
+        hippoCommands($cmds, $b->tmp, [
+            'dd' => $bad . 'FROM=0; MANY=; for A; do case $A in skip=*) FROM=${A#*=};; count=*) MANY=${A#*=};; esac; done' . "\n"
+                . "if [ \$BAD -ge 0 ] && [ \"\$MANY\" ] && [ \$BAD -ge \$FROM ] && [ \$BAD -lt \$(( FROM + MANY )) ]; then $dd \"\$@\" count=\$(( BAD - FROM )); exit 1; fi; exec $dd \"\$@\"",
+            'blkid' => $bad . 'FROM=0; F="${@: -1}"; MANY=$(stat -L -c %s "$F"); L=; for A; do case $L in -O) FROM=$A;; -S) MANY=$A;; esac; L=$A; done' . "\n"
+                . "I=\$(( BAD - FROM )); if [ \$BAD -ge 0 ] && [ \$I -ge 0 ] && [ \$I -lt \$MANY ] && { [ \$I -lt 2097664 ] || [ \$I -ge \$(( MANY - 1580544 )) ]; }; then exit 2; fi; exec $blkid \"\$@\"",
+            'sfdisk' => $bad . "[ ! -e $t/mute ] || exit 1; I=\$(stat -L -c %s \"\$2\"); if [ \$BAD -ge 0 ] && { [ \$BAD -lt 1048576 ] || [ \$BAD -ge \$(( I - 1048576 )) ]; }; then exit 1; fi; exec $sfdisk \"\$@\""]);
+        [$size, $far, $psize] = [128 << 20, 2048 * 512, 256000 * 512];
+        [$disk, $part] = ["{$b->tmp}/dev/by-id-ata-$id", "{$b->tmp}/dev/by-id-ata-$id-part1"];
+        $put = function (string $file, int $size, array $what): string {
+            @unlink($file);
+            $h = fopen($file, 'c+');
+            ftruncate($h, $size);
+            foreach ($what as [$at, $bytes]) {
+                fseek($h, $at);
+                fwrite($h, $bytes);
+            }
+            fclose($h);
+            return (string) hash_file('xxh3', $file);
+        };
+        // [what it says, not a byte changed]
+        $run = function (string $file, ?int $at, string ...$blocks) use ($b, $cmds, $room): array {
+            exec('rm -rf ' . escapeshellarg($room));
+            mkdir("$room/tmp", 0700, true);
+            mkdir("$room/boot", 0700, true);
+            $at === null ? @unlink("{$b->tmp}/bad") : file_put_contents("{$b->tmp}/bad", "$at\n");
+            $was = hash_file('xxh3', $file);
+            $text = strtr(implode("\n", $blocks), ["{$b->tmp}/heads" => "{$b->tmp}/heads", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']);
+            if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/", "{$b->tmp}/heads"], '', $text))) {
+                return ['refused', false];
+            }
+            return [implode(' ', array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP'])), hash_file('xxh3', $file) === $was];
+        };
+        $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
+        $two = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'two');
+        $ends = fn (array $e): array => [[0, $e[0]], [$size - HIPPO_MIB, $e[1]]];
+        $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'luks:xfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        $b->disk('sdh', $gpt, [[1, $far, $psize]], "ata-$id", $size);
+        [, $luks, , , $uuid] = hippoMade('luks2');
+        $b->write('sdh1', 0, $luks);
+        $b->marks['sdh1'] = [[0, 6, $uuid], [16384, 6, $uuid]];
+        hippoSetHeads(true);
+        $b->exam();
+        $e = $b->entry($id);
+        [$lay, , $write, $look] = array_column(hippoSheet($e), 1) + ['', '', '', ''];
+        $mark = hippoSheetMarks($e)[0][1] ?? '';
+        [$fetch, , $head] = array_column(hippoSheetHead($e), 1) + ['', '', ''];
+        $flag = fn (string $x): int => substr_count($x, ' iflag=direct,skip_bytes,count_bytes ');
+        same('hippo reads: each block that writes reads from the disk itself first, never out of a cache', [1, 1, 1], [$flag($write), $flag($mark), $flag($head)]);
+        // the block as it was: without the lines that read
+        $bare = fn (string $x): string => (string) preg_replace(['/^\( READS\(\).*?\$PART\) \) &&\n/ms', '/^ +READS \$?\w+ \$\w+ \|\| exit\n/m'], '', $x);
+
+        // another table of two, and somebody's file system in the second, which begins at a place that can't be read
+        [$from, $end] = [60000 * 512, 90001 * 512];
+        $put($disk, $size, [...$ends($two), [$from, hippoMade('xfs')[1]]]);
+        same('hippo reads: a new table with a file system in its second partition: STOP, as ever', ['OK STOP', true], $run($disk, null, $lay, $write));
+        $places = ['its very first bytes' => 0, 'behind the table, still in the first 4 MiB' => 3 << 20, 'the end, where the second copy goes' => $size - 4096, 'the last 4 MiB' => $size - (3 << 20),
+                   'where the record\'s partition begins' => $far, 'where the new partition begins' => $from, '… 2 MiB into it' => $from + (2 << 20), '… where it ends' => $end - 4096];
+        foreach ($places as $what => $at) {
+            same("hippo reads: the table: $what can't be read: STOP, not one byte written", ['OK STOP', true], $run($disk, $at, $lay, $write));
+        }
+        same('hippo reads: … without the lines that read it would go on, over that file system', [true, ['OK OK', false]], [$bare($write) !== $write, $run($disk, $from, $lay, $bare($write))]);
+        $put($disk, $size, $ends($two));
+        same('hippo reads: … a place nobody looks at and nothing is written to: no reason to stop', ['OK OK', false], $run($disk, 48 << 20, $lay, $write));
+
+        // everything can be read, and yet sfdisk says nothing
+        touch("{$b->tmp}/mute");
+        $put($disk, $size, $ends($two));
+        same('hippo reads: sfdisk fails, but blkid has a name for a table there: STOP', ['OK STOP', true], $run($disk, null, $lay, $write));
+        // the same with the real sfdisk: a Mac's table, which it doesn't know
+        unlink("{$b->tmp}/mute");
+        $mac = fn (int $first, int $many, string $type): string => str_pad('PM' . pack('nNNN', 0, 2, $first, $many) . str_pad('x', 32, "\0") . str_pad($type, 32, "\0"), 512, "\0");
+        $was = $put($disk, $size, [[0, 'ER' . pack('nN', 512, 262144)], [512, $mac(1, 63, 'Apple_partition_map')], [1024, $mac(60000, 30001, 'Apple_UNIX_SVR2')]]);
+        exec("$blkid -p -s PTTYPE -o value " . escapeshellarg($disk), $sees);
+        exec("$sfdisk -d " . escapeshellarg($disk) . " 2>/dev/null", $dump);
+        same('hippo reads: … a table the real sfdisk doesn\'t know: STOP', [['mac'], [], ['OK STOP', true]], [$sees, $dump, $run($disk, null, $lay, $write)]);
+        // both copies of a GPT gone, its first sector is still there (what a GPT is protected by): the accident
+        $put($disk, $size, [[0, substr($gpt[0], 0, 512)], [$far, $luks]]);
+        same('hippo reads: only a GPT\'s first sector is left: goes on', ['OK OK', false], $run($disk, null, $lay, $write));
+        touch("{$b->tmp}/mute");
+        $put($disk, $size, [[$far, $luks]]);
+        same('hippo reads: sfdisk fails and blkid has no name for it either: the table is gone, and that is the accident', ['OK OK', false], $run($disk, null, $lay, $write));
+        unlink("{$b->tmp}/mute");
+        $put($disk, $size, [[$far, $luks]]);
+        same('hippo reads: … the same with the real sfdisk, and the good table is there again', ['OK OK', true], [$run($disk, null, $lay, $write)[0], file_get_contents($disk, false, null, 0, 17408) === substr($gpt[0], 0, 17408)]);
+
+        // one line of the table's block lost, or there twice: with the last block, which compares, OK only over a disk that is whole again
+        $whole = $put($disk, $size, [...$ends($gpt), [$far, $luks]]);
+        [$l, $slip, $tried] = [explode("\n", $write), [], 0];
+        foreach ($l as $i => $line) {
+            foreach (['lost' => array_diff_key($l, [$i => 1]), 'twice' => [...array_slice($l, 0, $i + 1), ...array_slice($l, $i)]] as $how => $lines) {
+                $put($disk, $size, [...$ends($gpt), [$far, $luks], [0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]]);
+                [$says] = $run($disk, null, $lay, implode("\n", $lines), $look);
+                $tried++;
+                if ($says === 'OK OK OK' && hash_file('xxh3', $disk) !== $whole || $says === 'refused') {
+                    $slip[] = "$how: $line";
+                }
+            }
+        }
+        same('hippo reads: each line of the table\'s block lost once, and twice there: never OK without the whole thing', [[], true], [$slip, $tried > 50]);
+
+        // a mark and a header: zeros at their places, and what else stands there can't be read
+        $gone = [[0, $luks], [0, str_repeat("\0", 6)], [16384, str_repeat("\0", 6)]];
+        foreach (['the mark' => [[$mark], $gone, 'OK', 'STOP'], 'the header' => [[$fetch, $head], [], 'OK OK', 'OK STOP']] as $which => [$blocks, $is, $ok, $stop]) {
+            $put($part, $psize, $is);
+            same("hippo reads: $which: all can be read: OK", [$ok, false], $run($part, null, ...$blocks));
+            foreach (['the first bytes' => 0, '2 MiB in' => 2 << 20, 'the partition\'s end' => $psize - 4096, 'the last 1.5 MiB' => $psize - 1572864] as $what => $at) {
+                $put($part, $psize, $is);
+                same("hippo reads: $which: $what can't be read: STOP, not one byte written", [$stop, true], $run($part, $at, ...$blocks));
+            }
+            $last = array_key_last($blocks);
+            $put($part, $psize, $is);
+            // the mark's own last question to blkid says STOP then, too late
+            same("hippo reads: $which: … without the lines that read it would be written", [true, [$which === 'the mark' ? $stop : $ok, false]], [$bare($blocks[$last]) !== $blocks[$last], $run($part, $psize - 4096, ...array_replace($blocks, [$last => $bare($blocks[$last])]))]);
+        }
+        // a partition smaller than what is read of one: only up to its end
+        $put($disk, $size, $ends(hippoMakeGpt([[40, 1999], [2048, 2055]], $size, id: 'small')));
+        same('hippo reads: today\'s partitions are tiny: read to their end and no further', ['OK OK', false], $run($disk, null, $lay, $write));
     } finally {
         $b->close();
     }
