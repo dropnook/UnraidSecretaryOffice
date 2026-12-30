@@ -4455,6 +4455,8 @@ async function keptDoctor(browser) {
       h.setState('hippocrash', ({ fresh }) => (fresh && !onlyKept ? full : kept));
       await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
       await page.waitForFunction((ok) => [...document.querySelectorAll('.hc-sm .hc-test')].some((e) => e.innerText.includes(ok)), en['test.ok'], { timeout: 5000 }).catch(() => {});
+      // a line for the array and one a pool, the disks under it: all of them opened, and they stay open through every poll
+      for (let i = 0; i < 9 && await page.locator('.hc-grp button[aria-expanded="false"]').count(); i++) await page.locator('.hc-grp button[aria-expanded="false"]').first().click();
       whole(await see(page), 'opened');
       for (const w of await said()) fail(`opened: «${w}» was claimed`);
       for (const [when, only] of [['polled', false], ['polled, the agent busy', true]]) {

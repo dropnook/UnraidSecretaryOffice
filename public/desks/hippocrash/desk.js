@@ -499,7 +499,8 @@ function toll(p) {
   if (!Array.isArray(loss(p).shares)) return { text: T('fall.all'), tone: 'no' };
   if (!sharesOf(p).length) return { text: T('fall.empty'), tone: 'yes' };
   const n = bare(p), some = partly(p), open = unsure(p);
-  if (n) return { text: T('fall.bare', { n }), tone: 'no' };
+  // the worst in front, the rest not kept quiet
+  if (n) return { text: [T('fall.bare', { n }), open ? T('loss.unsure', { n: open }) : '', some ? T('loss.partly', { n: some }) : ''].filter(Boolean).join(', '), tone: 'no' };
   if (open) return { text: T('fall.open', { n: open }), tone: 'open' };
   return some ? { text: T('fall.partly', { n: some }), tone: 'part' } : { text: T('fall.saved'), tone: 'yes' };
 }
@@ -508,7 +509,7 @@ function toll(p) {
 function fall(what, cost, ...kids) {
   const box = el('div', 'hc-fall');
   const head = el('p', 'hc-fall-head');
-  head.append(el('b', '', cost ? `${what}: ` : what));
+  head.append(el('b', '', cost ? `${T('fall.head', { what })} ` : what));
   if (cost) head.append(el('b', `hc-${cost.tone}`, cost.text));
   box.append(head, ...kids.filter(Boolean).map((k) => (k.nodeType ? k : el('p', '', k))));
   return box;
@@ -527,7 +528,7 @@ function replaceText(p) {
 function lossBody(p, listed) {
   const l = loss(p);
   const box = el('div', 'hc-loss');
-  const kept = [trouble() && state.looked ? `${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
+  const kept = listed ? '' : [trouble() && state.looked ? `${Office.sentence(T('card.as_of', { when: when(state.looked) }))}.` : '', l.kept ? T('loss.kept', { when: when(l.kept) }) : ''].filter(Boolean).join(' ');
   const none = { text: T('fall.nothing'), tone: 'yes' };
   const pool = p.kind === 'pool';
   if (p.kind === 'parity') {
@@ -543,7 +544,7 @@ function lossBody(p, listed) {
     box.append(fall(pool ? T('fall.some', { n }) : T('fall.one', { name: p.name }), none, kept, pool ? '' : T('fall.carries'), replaceText(p)),
       fall(T(pool ? 'fall.pool' : 'fall.more', { n }), toll(p), shares, seen));
   } else if (l.one === 'all') {
-    const why = !(l.with || []).length ? [kept, T(`fall.why.${l.why}`)] : listed ? [] : [lossText(p)];
+    const why = !(l.with || []).length ? [kept, listed && l.why !== 'stripe' ? '' : T(`fall.why.${l.why}`)] : listed ? [] : [lossText(p)];
     box.appendChild(fall(T(pool && l.why !== 'single' ? 'fall.any' : 'fall.one', { name: p.name }), toll(p), ...why, shares, seen));
   } else {
     // failed already, or not known: his sentence, then what is at stake
@@ -1263,7 +1264,7 @@ function fileBody(d) {
   const way = (what) => (d.place === 'parity' ? T('sheet.no_parity', { names: placeName(d) }) : T(d.way && d.way[what] ? 'file.way' : 'file.no_way'));
   if (d.state === 'gone') box.appendChild(el('p', 'hc-warnline', `${T(d.lost ? 'file.lost_text' : 'file.gone_text', { when: when(d.since || d.at) })} ${way('table')}`));
   if (d.state === 'changed') {
-    box.appendChild(el('p', 'hc-warnline', T(d.shut ? 'file.changed_shut' : 'file.changed_text', { was: when(d.was_at), now: when(d.since || d.at) })));
+    box.appendChild(el('p', 'hc-warnline', T(d.shut ? 'file.changed_shut' : 'file.changed_text', { was: when(d.was_at), now: when(d.since || d.at), ok: T('file.mine') })));
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
   }
   if (d.state === 'mark') {

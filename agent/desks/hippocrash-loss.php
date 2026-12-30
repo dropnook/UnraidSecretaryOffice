@@ -198,12 +198,13 @@ function hippoLossRow(array $r): array
 function hippoScore(array $l): float
 {
     $bare = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !hippoWhole($s))));
+    $none = min(99, count(array_filter($l['shares'] ?? [], fn (array $s): bool => !in_array($s['kind'] ?? 'none', HIPPO_SAVED, true)))) / 100;       // no copy at all: before a part of one
     return match ($l['one']) {
         'gone'    => 400 + $bare,
-        'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare,
+        'all'     => ($l['shares'] ?? null) === [] && empty($l['with']) ? 150 : 300 + $bare + $none,
         'held'    => (!empty($l['last']) ? 260 : 100) + $bare / 100,
         'unknown' => 200 + $bare,
-        default   => $bare > 0 ? 10 : 0,
+        default   => $bare > 0 ? 10 + $none : 0,
     };
 }
 

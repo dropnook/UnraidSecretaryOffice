@@ -156,7 +156,7 @@ h3.hc-board-title{font-size:15px}
 .hc-helps .hc-tick{color:var(--good)}
 .hc-nots .hc-tick{color:var(--danger)}
 .hc-files{border-bottom:1px solid var(--line)}
-.row.hc-row.hc-file{grid-template-columns:minmax(0, 1.1fr) minmax(0, 2fr) minmax(0, max-content); gap:4px 26px; padding:11px 14px 11px 16px}
+.row.hc-row.hc-file{grid-template-columns:minmax(0, 1.1fr) minmax(0, 2fr) minmax(130px, .6fr); gap:4px 26px; padding:11px 14px 11px 16px}
 .hc-serial{font-family:var(--mono); font-size:13px}
 .hc-end{align-items:flex-end}
 .hc-smart .hc-list, .hc-sheet .hc-list{font-size:13px; overflow-wrap:anywhere}

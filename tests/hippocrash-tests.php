@@ -634,7 +634,8 @@ function testHippoPartner(): void
     same('hippo partner: … each lacks something: all of it is named', [['Basel', 'Thun'], ['2024', 'Roh']], [$z['names'], $z['less']]);
     same('hippo partner: a share saved only in part stands after the unsaved ones, before those saved whole, and weighs like one without a copy', [['none', 'part', 'whole'], true],
         [array_column(hippoShares(['whole', 'part', 'none'], ['whole' => $y, 'part' => $x, 'none' => ['kind' => 'none']]), 'name'),
-         hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) === hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'none']]])]);
+         hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) < hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'none']]])
+            && hippoScore(['one' => 'all', 'shares' => [['name' => 'a'] + $x]]) > hippoScore(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]])]);
     // from the engine's results, by the function every desk uses
     $set = ['general' => ['dumps_share' => ['x']], 'kopia' => ['enabled' => ['no']], 'partner|aabbccdd' => ['name' => ['Basel']], 'share|Fotos' => ['mode' => ['snapshot'], 'partner' => ['aabbccdd']]];
     $truth = ['runs' => 3, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => [], 'last_start' => 900, 'children' => [], 'kopia' => ['good' => [], 'level' => 'offsite'],
@@ -978,6 +979,7 @@ function testHippoLoss(): void
     $bare = [['name' => 'a', 'kind' => 'none']];
     check('hippo loss: worst first: gone, lost without a copy, lost with one, held by the last parity, unknown, an empty one, unsaved in a pool with reserve, nothing', (function (array $x): bool { $y = $x; rsort($y); return $x === $y && count(array_unique($x)) === 8; })([
         $sc(['one' => 'gone']), $sc(['one' => 'all', 'shares' => $bare]), $sc(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]]), $sc(['one' => 'held', 'last' => true]), $sc(['one' => 'unknown']), $sc(['one' => 'all', 'shares' => []]), $sc(['one' => 'none', 'shares' => $bare]), $sc(['one' => 'none'])]));
+    check('hippo loss: … where one failure costs nothing: a share without any backup before one saved in part', $sc(['one' => 'none', 'shares' => $bare]) > $sc(['one' => 'none', 'shares' => [['name' => 'a', 'kind' => 'offsite', 'less' => ['x']]]]));
     hardeningRm($tmp);
 }
 
