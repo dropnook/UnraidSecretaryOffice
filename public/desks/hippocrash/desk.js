@@ -18,7 +18,6 @@ const T = Office.scope(ID);
 const { el, fmt } = Office;
 
 const SHARES_SHOWN = 12;           // shares named before «… and n more»
-const CALM_SHOWN = 8;              // rows where a failure costs nothing, before «… and n more»
 const STAKES_SHOWN = 6;            // … on a board
 const COUNTS = ['offsite', 'partner', 'usb'];      // a copy that doesn't die with the disk
 const FS = { xfs: 'XFS', zfs: 'ZFS', btrfs: 'Btrfs', reiserfs: 'ReiserFS', ntfs: 'NTFS', exfat: 'exFAT' };
@@ -627,7 +626,8 @@ const sharesOf = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []);
 const bare = (p) => sharesOf(p).filter(lost).length;
 const unsure = (p) => sharesOf(p).filter((x) => tone(x) === 'open').length;
 const partly = (p) => sharesOf(p).filter((x) => saved(x) && !whole(x)).length;
-const byLoss = () => patients().slice().sort((a, b) => (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));
+/** Every one of them, the worst loss first; parity, which holds no files, last */
+const byLoss = () => patients().slice().sort((a, b) => (a.kind === 'parity') - (b.kind === 'parity') || (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));
 
 // ------------------------------------------------------------------ patients
 
@@ -735,11 +735,7 @@ function lossSection() {
   const s = el('section', 'section');
   s.appendChild(Office.sectionHead(T('loss.title'), T('loss.sub'), { place: 'loss.title' }));
   const table = el('div', 'table');
-  // what costs nothing, on a big server: the first few, the rest on a click
-  const all = byLoss();
-  const calm = all.filter((p) => loss(p).one === 'none' && !['bad', 'look'].includes(p.verdict));
-  const folded = calm.length > CALM_SHOWN && !unfolded.has('loss:rest') ? new Set(calm.slice(CALM_SHOWN)) : new Set();
-  all.filter((p) => !folded.has(p)).forEach((p) => {
+  byLoss().forEach((p) => {
     const key = `loss:${p.name}`;
     const r = el('div', 'row nocheck unfolds hc-row');
     Office.place(`loss:${p.name}`, r);
@@ -763,12 +759,6 @@ function lossSection() {
     table.appendChild(r);
   });
   s.appendChild(table);
-  if (folded.size) {
-    const b = el('button', 'btn small plain hc-restbtn', T('loss.rest', { n: folded.size }));
-    b.type = 'button';
-    b.onclick = () => { unfolded.add('loss:rest'); Office.keepInPlace(table, redraw); };
-    s.appendChild(b);
-  }
   return s;
 }
 
@@ -1505,10 +1495,11 @@ function fileSection() {
   return s;
 }
 
-// ------------------------------------------------------------------ the sheet: paper for the day the server doesn't start
+// ------------------------------------------------------------------ the sheet: a file for the day the server doesn't start
 
 /**
- * The sheet as a node: shown on the page, printed and downloaded as it stands here. copy(code): a block's copy button, where there is one (never on paper). First what holds on any bad day, in the order of his boards; then which disk goes where; then the ways back.
+ * The sheet as a node: shown on the page and downloaded as it stands here. copy(code): a block's copy button. Printed, or made a PDF of, it has no commands (hc-sheet-file): copied from a PDF hardly one
+ * comes out as it was, and nobody types them. What is left is worth a page of paper: what to do first, and which disk goes where. First what holds on any bad day, in the order of his boards; then which disk goes where; then the ways back.
  * Its commands are the agent's (hippoSheetOf()), word for word as they were tried; a disk it has none for is named with the reason
  */
 function sheet(copy) {
@@ -1527,12 +1518,14 @@ function sheet(copy) {
   const has = (d, what) => !!(d.sheet && Array.isArray(d.sheet[what]) && d.sheet[what].length);
   const some = (what) => held().filter((d) => has(d, what));
   const none = (why) => held().filter((d) => d.sheet && d.sheet.no === why).map((d) => placeName(d));
+  const only = el('div', 'hc-sheet-file');
   if (['table', 'marks', 'head'].some((what) => some(what).length)) {
-    p.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste')), steps(['w1', 'w2', 'w3', 'w4', some('head').length ? ['w5', 'w5_head'] : 'w5']));
+    p.append(el('p', 'hc-sheet-print', T('sheet.on_paper', { copy: Office.t('common.copy') })), only);
+    only.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste', { copy: Office.t('common.copy') })), steps(['w1', 'w2', 'w3', 'w4', some('head').length ? ['w5', 'w5_head'] : 'w5']));
   }
   const part = (what, title, intro) => {
     if (!some(what).length) return;
-    p.append(el('h2', '', T(title)), ...intro);
+    only.append(el('h2', '', T(title)), ...intro);
     some(what).forEach((d) => {
       const b = el('section', 'hc-sheet-disk');
       b.append(el('h3', '', `${placeName(d)} · ${d.id}`),
@@ -1540,11 +1533,11 @@ function sheet(copy) {
       if (what === 'table' && d.state === 'changed') b.append(loud(T('sheet.changed')));
       d.sheet[what].forEach(([k, code], i) => {
         const pre = el('pre', 'code', code);
-        pre.dataset.cmd = '1';                          // on paper broken only between two words of the shell (Office.paperCommands)
-        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre, ...(copy ? [copy(code)] : []));
+        pre.dataset.cmd = '1';                          // in the file broken only between two words of the shell (Office.paperCommands): marked and copied by hand it still is the same command
+        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre, copy(code));
       });
       if (what === 'table') b.append(el('h4', '', T('sheet.should')), tableBox(d.sheet.text));
-      p.appendChild(b);
+      only.appendChild(b);
     });
   };
   const array = (what, ...keys) => (some(what).some((d) => d.place === 'data') ? keys : []);         // written through md: what that asks of the array, and parity is looked at afterwards
@@ -1561,7 +1554,7 @@ function sheet(copy) {
 
 const PAPER = '@page{margin:14mm}body{font:11pt/1.45 sans-serif;margin:14mm}@media print{body{margin:0}}h1{font-size:17pt;margin:0}h2{font-size:12.5pt;margin:7mm 0 2mm}h3{font-size:11pt;margin:5mm 0 1mm;overflow-wrap:anywhere}h4{font-size:9.5pt;margin:2.5mm 0 1mm}p{margin:0 0 2mm}'
   + 'table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:1.2mm 3mm 1.2mm 0;border-bottom:1px solid;vertical-align:top;overflow-wrap:anywhere}pre{font:8.5pt/1.4 monospace;white-space:pre-wrap;border:1px solid;padding:2mm;margin:1mm 0}'
-  + 'li{margin:1mm 0}h2,h3,h4,h3+p{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}.hc-copy{font:inherit;font-size:10pt;margin-bottom:2mm}@media print{.hc-copy{display:none}}';
+  + 'li{margin:1mm 0}h2,h3,h4,h3+p{break-after:avoid}pre,tr{break-inside:avoid}.hc-sheet-stop{border:2px solid;padding:2mm;font-weight:bold}.hc-copy{font:inherit;font-size:10pt;margin-bottom:2mm}.hc-sheet-print{display:none}@media print{.hc-sheet-file{display:none}.hc-sheet-print{display:block}}';
 /**
  * The downloaded sheet's own script: a block's button copies the command as the agent wrote it — by the browser's clipboard, else the old way, else the text is marked for the
  * user's own Ctrl+C. It asks nobody anything; without scripts the buttons stay hidden
@@ -1594,8 +1587,8 @@ function copyNow(code) {
   b.onclick = () => Office.copy(code);
   return b;
 }
-/** The sheet as a page of its own: it opens anywhere, without this server. paper: to be printed at once, without buttons */
-function sheetPage(paper) {
+/** The sheet as a page of its own: it opens anywhere, without this server */
+function sheetPage() {
   const d = document.implementation.createHTMLDocument(T('sheet.title', { host: Office.config.host || 'Unraid' }));
   const meta = d.createElement('meta');
   meta.setAttribute('charset', 'utf-8');
@@ -1604,18 +1597,10 @@ function sheetPage(paper) {
   d.head.prepend(meta);
   d.head.appendChild(style);
   d.documentElement.lang = Office.lang;
-  d.body.appendChild(d.importNode(sheet(paper ? null : copyLater), true));
+  d.body.appendChild(d.importNode(sheet(copyLater), true));
   Office.paperCommands(d.body);                     // a page of its own: core.js's beforeprint doesn't reach it
-  if (!paper) d.body.appendChild(d.createElement('script')).textContent = COPY;
+  d.body.appendChild(d.createElement('script')).textContent = COPY;
   return `<!doctype html>\n${d.documentElement.outerHTML}`;
-}
-/** Printed from a page of its own: the paper without Unraid's menu around it */
-function sheetPrint() {
-  const f = el('iframe', 'hc-printer');
-  f.setAttribute('aria-hidden', 'true');
-  f.onload = () => { f.contentWindow.onafterprint = () => setTimeout(() => f.remove(), 0); f.contentWindow.focus(); f.contentWindow.print(); };
-  f.srcdoc = sheetPage(true);
-  document.getElementById('sso').appendChild(f);
 }
 function sheetDownload() {
   save(new Blob([sheetPage()], { type: 'text/html;charset=utf-8' }), `${T('sheet.file')}-${String(Office.config.host || 'unraid').replace(/[^\w.-]+/g, '_')}-${fmt.dayKey(file().at)}.html`);
@@ -1623,10 +1608,9 @@ function sheetDownload() {
 function sheetPart() {
   const box = el('div', 'hc-paper');
   const row = el('div', 'hc-act');
-  const print = act(T('sheet.print'), sheetPrint, 'small');
-  const down = act(T('sheet.download'), sheetDownload);
-  print.disabled = down.disabled = false;          // nothing of it needs the agent
-  row.append(print, down, el('span', 'hc-quiet', T('sheet.keep')));
+  const down = act(T('sheet.download'), sheetDownload, 'small');
+  down.disabled = false;          // nothing of it needs the agent
+  row.append(down, el('span', 'hc-quiet', T('sheet.keep')));
   box.append(row, sheet(copyNow));
   return box;
 }

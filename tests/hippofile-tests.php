@@ -1738,6 +1738,10 @@ function testHippoSheet(): void
         // the page: each command marked, broken for the paper on the sheet itself
         $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
         check('hippo sheet: the page marks its commands and breaks them on the sheet, before it is handed over', str_contains($js, "dataset.cmd = '1'") && preg_match('/Office\.paperCommands\(d\.body\);.*?outerHTML/s', $js) === 1);
+        $css = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.css');
+        same('hippo sheet: no button prints it, and whoever prints it or makes a PDF gets no command: they stand in the one part both styles leave out there', [false, true, true, 1, true],
+            [str_contains($js, 'print()'), str_contains($js, '@media print{.hc-sheet-file{display:none}'), str_contains($css, '@media print{.hc-sheet-file{display:none}'), substr_count($js, "el('pre', 'code', code)"),
+             preg_match("/only\\.append\\(el\\('h2', '', T\\(title\\)\\).*?el\\('pre', 'code', code\\).*?only\\.appendChild\\(b\\);/s", $js) === 1]);
         // what comes first: an encrypted disk's mark before its header, unless the header is what is broken; the files looked at before the copy goes; after the last OK a word for when it didn't help; a disk without a block is named with the reason
         $part = fn (string $what): string => preg_match("/^  part\\('$what', .*$/m", $js, $m) === 1 ? $m[0] : '';
         $order = function (string $line, string ...$keys): bool { $at = array_map(fn (string $k) => strpos($line, "'$k'"), $keys); $up = $at; sort($up); return !in_array(false, $at, true) && $at === $up; };

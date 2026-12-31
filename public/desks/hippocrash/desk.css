@@ -31,7 +31,7 @@ h3.hc-board-title{font-size:15px}
 .hc-board li{margin:3px 0; overflow-wrap:anywhere}
 .hc-board li.hc-stake{list-style:none; margin-left:2px}
 .hc-act{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
-.hc-act .btn, .hc-restbtn{max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left}      /* a long pool's name on a phone */
+.hc-act .btn{max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left}      /* a long pool's name on a phone */
 .hc-details{margin-top:10px; font-size:13px}
 .hc-details summary, .hc-rest > summary{cursor:pointer; width:max-content; max-width:100%; color:var(--accent-ink)}
 .hc-details dd{overflow-wrap:anywhere}
@@ -61,7 +61,6 @@ h3.hc-board-title{font-size:15px}
 .hc-fate.hc-part .hc-tick{color:var(--warn)}
 .hc-fate.hc-open .hc-tick{color:var(--muted)}
 .hc-loss > .btn{align-self:flex-start; margin-top:6px}
-.hc-restbtn{align-self:flex-start}
 .hc-links{margin:10px 0 0; font-size:13px; color:var(--ink2)}
 .hc-yes{color:var(--good)}
 .hc-no{color:var(--danger-ink)}
@@ -181,11 +180,11 @@ h3.hc-board-title{font-size:15px}
 .hc-sheet th{font-size:12.5px; color:var(--muted)}
 .hc-sheet th, .hc-sheet td:not(:nth-child(2)){overflow-wrap:normal}
 .hc-sheet .hc-copy{margin-top:6px}
-@media print{.hc-sheet .hc-copy{display:none}}
+.hc-sheet-print{display:none}
+@media print{.hc-sheet-file{display:none} .hc-sheet .hc-sheet-print{display:block}}
 .hc-sheet ol{margin:0 0 8px; padding-left:22px}
 .hc-sheet li{margin:4px 0}
 .hc-sheet pre{margin:4px 0 0; padding:10px 12px; font:12px/1.5 var(--mono); white-space:pre-wrap; background:var(--bg); border:1px solid var(--line); border-radius:6px}
-.hc-printer{position:fixed; right:0; bottom:0; width:0; height:0; border:0; visibility:hidden}
 /* ---------------------------------------------------------------- the examination */
 .hc-work{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px}
 .hc-ask{display:flex; flex-direction:column; gap:8px}
