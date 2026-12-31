@@ -5565,7 +5565,7 @@ function clDfDone(string $part, string $text, bool $killed): void
 {
     $r = json_decode($text, true);
     $cache = clCache();
-    if (!$killed && !empty($r['ok']) && is_array($r['data'] ?? null)) {
+    if (!$killed && ($r['ok'] ?? false) && is_array($r['data'] ?? null)) {
         $cache['df'][$part] = $r['data'] + ['at' => time()];
         unset($cache['df_fail'][$part]);
     } else {

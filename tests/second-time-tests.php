@@ -69,6 +69,7 @@ const SECOND_TIME = [
     'agent/desks/logs-flood.php:told'                  => ['holds' => 'the warning «the log is filling up»', 'ends' => 'back under the threshold; not taken by Unraid: tried 3 times', 'test' => 'testSecondTimeLogs'],
     'agent/desks/logs-flood.php:tries'                 => ['holds' => '', 'ends' => 'with the case', 'why' => 'counts the tries of `told`'],
     'agent/desks/logs.php:skip'                        => ['holds' => '', 'ends' => 'with the answer', 'why' => 'folds a repeated line on the page'],
+    'agent/desks/cleanup.php:asked'                    => ['holds' => 'clearing the build cache a second time while one is going on', 'ends' => 'its process ends - also one an earlier agent started: by its pid and start time, never by a clock', 'test' => 'testCleanupBuildCache'],
     'agent/desks/cleanup*.php:noted|seen|skipped'                       => ['holds' => '', 'ends' => 'with its job or look', 'why' => 'what a look found; hidden advice hangs on its content (befund 2026-12-23)'],
     // shared
     'agent/lib/leftovers.php:letgo-tries.json'         => ['holds' => 'more tries at clearing what a let-go left', 'ends' => 'LEFTOVER_LETGO_TRIES or LEFTOVER_LETGO_DAYS; the next click', 'why' => 'not followed to its end'],
