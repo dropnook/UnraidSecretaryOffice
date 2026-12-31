@@ -30,7 +30,7 @@ globalThis.document = { createTextNode: (x) => x };
 globalThis.CSS = { escape: (s) => s };
 globalThis.Office = { scope: (d) => (k, p) => t(`${d}.${k}`, p), t, el, strings, locale: lang, lang, store: () => null, storeJson: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {},
   has: (k) => strings[k] !== undefined, errorText: (e) => 'error ' + e.key, api: { get: async () => ({ ok: true, part: null }) }, agent: { running: true }, fits: () => true, copy: () => {},
-  desks: new Map([['advisor', { hired: true }]]), backupChip: () => null, safeHref: (h) => h, place: (k, n) => n, tile: (o) => o,
+  desks: new Map([['advisor', { hired: true }]]), backupChip: () => null, safeHref: (h) => h, place: (k, n) => n, guideLine: () => null, tile: (o) => o,
   sectionHead: (title, sub, ...x) => { const h = mk('div', 'section-head'); h.append(mk('h2', '', title), mk('div', '', sub), ...x.filter((e) => e && e.tag)); return h; },
   fmt: { size: (b) => b + ' B', number: String, date: (x) => 'D' + x, relative: (x) => 'R' + x, time: (x) => 'T' + x, duration: (x) => x + 's', cron: (c) => c },
   sections: () => ({ el: {}, body: { querySelector: () => null, querySelectorAll: () => [] }, active: () => '', places: () => [], mount: () => false, render() {}, clear() {}, pick() {}, note: () => ({ tile: '' }) }) };
