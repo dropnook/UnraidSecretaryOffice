@@ -5424,6 +5424,7 @@ function setupBarSpec() {
   const busy = setup.status && setup.status.running;
   const discard = { text: T('setup.discard'), kind: 'plain', disabled: (!edits && (fresh || !proposals)) || busy, act: () => {
     if (!edits) Office.store('backup.proposals_dismissed', String(setup.plan.time || ''));   // proposals only: not now
+    setup.no.clear();
     setupDraftFromPlan();
     renderSetup();
   } };
