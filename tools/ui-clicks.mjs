@@ -4748,6 +4748,148 @@ async function handDialog(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+/**
+ * The Night Watchman's placeholder for containers whose names change (desk.js likePanel()): at an open entry his suggestion
+ * stands in a field, what it fits beneath it — the open entries by name, the ones that stay open for more rights, the rights
+ * it allows — anew at every key; what can't be is said while typing and refused by the button, the dialog stays; the agent's
+ * no too. In his setup the same, without an entry it fits no right is allowed; the rule's row shows its rights. Both themes, 1440 and 375 px.
+ */
+async function likeDialog(browser) {
+  const res = { route: 'watchman/setup', theme: 'placeholder', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  const base = JSON.parse(fs.readFileSync(path.join(REPO, 'tests/ui/states/watchman.json'), 'utf8'));
+  const SOCK = '-v /var/run/docker.sock';
+  const one = (i, name, tokens, more) => ({ id: `wc00000000${i}`, kind: 'container_new', group: 'container', tell: true, attack: 'T1610', time: base.time - 600 - i, last: base.time - 600 - i, count: 1, open: true,
+    t: { name, rights: tokens.join(' ') }, p: { name, image: 'example/view', tokens, ...more }, noted: null, by: null, told: base.time, muted: null, night: false, cat: 'container',
+    offers: [{ type: 'like', on: { like: 'nightly-view-*' }, kinds: ['container_new'], rights: tokens, ask: false, covers: 5 },
+      { type: 'key', on: { key: `container_new:${name}` }, kinds: ['container_new'], ask: false, covers: 1 }] });
+  const series = [1, 2, 3, 4, 5].map((i) => one(i, `nightly-view-3f9c2${i}a7-2026123${i % 2}T02150${i}`, [SOCK]));
+  series.push(one(6, 'nightly-view-77aa01cd-20261230T021507', ['--privileged', SOCK], { like: 'nightly-view-*', more: ['--privileged'] }));
+  const rule = { id: 'r0c00000001', cat: 'container', kinds: ['container_new'], on: { like: 'photo-export-*' }, at: base.time - 86400, from: 'hand', note: '', rights: [SOCK, '--device=/dev/dri'], hits: 4, hit: base.time - 300, tile: 'container' };
+  const bare = { ...rule, id: 'r0c00000002', on: { like: 'thumb-job-*' }, rights: [] };
+  const state = { ...base, book: [...series, ...base.book], rules: [...base.rules, rule, bare], hand_names: { ...base.hand_names, container: [...base.hand_names.container, 'nightly-view-server'] } };
+  if (!state.hand.container.includes('like')) state.hand = { ...state.hand, container: [...state.hand.container, 'like'] };
+  h.setState('watchman', state);
+  try {
+    for (const theme of ['dark', 'light']) {
+      for (const width of [1440, 375]) {
+        const at = `placeholder ${theme} ${width}`;
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+        await ctx.addInitScript((t) => { try { localStorage.setItem('office.theme', t); } catch (e) { /* none */ } }, theme);
+        const page = await ctx.newPage();
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+        const look = () => page.evaluate(() => {
+          const box = document.querySelector('#sso .wm-like');
+          const dlg = document.getElementById('sso-dialog').getBoundingClientRect();
+          const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
+          if (!shown(box)) return { open: shown(document.getElementById('sso-dialog')), panel: false };
+          const bad = box.querySelector('.wm-like-bad');
+          return { open: true, panel: true, bad: shown(bad) ? bad.textContent : '', loud: bad.classList.contains('warn'),
+            text: [...box.querySelectorAll('.wm-like-out > p')].map((p) => p.textContent), lists: [...box.querySelectorAll('.wm-like-names')].map((u) => [...u.children].map((x) => x.textContent)),
+            wide: document.documentElement.scrollWidth > innerWidth + 1 || dlg.right > innerWidth + 1 || dlg.left < -1 || box.scrollWidth > box.clientWidth + 1 };
+        });
+        const field = '#sso .wm-like-row input';
+        const press = async () => { await page.click('#sso-dialog-foot button.primary'); await page.waitForTimeout(350); };
+
+        // at an open entry
+        await page.goto(`${h.url}#/watchman/container`, { waitUntil: 'load' });
+        await page.waitForSelector('#sso .wm-entry', { timeout: 15000 }).catch(() => null);
+        await page.waitForTimeout(700);
+        await page.evaluate(() => document.querySelectorAll('#sso .wm-fold-head:not(.open)').forEach((r) => r.click()));      // the series is one folded row
+        // the entry that fits a placeholder but has more rights than it allows says so in its row, before it is unfolded
+        const more = await page.evaluate(() => [...document.querySelectorAll('#sso .wm-like-more')].filter((x) => x.getClientRects().length).map((x) => x.textContent));
+        res.tested++;
+        if (more.length !== 1 || !/nightly-view-\* but has more rights: --privileged/.test(more[0])) fail(`${at}: the entry with more rights than its placeholder allows says so, only that one (${JSON.stringify(more)})`);
+        const got = await page.evaluate((name) => {
+          const row = [...document.querySelectorAll('#sso .wm-entry:not(.wm-fold-head)')].find((r) => r.textContent.includes(name));
+          const btn = row && [...row.querySelectorAll('button')].find((b) => b.textContent.includes('Something like this is always all right'));
+          if (btn) btn.click();
+          return !!btn;
+        }, series[0].p.name);
+        res.tested++;
+        if (!got || !(await page.waitForSelector(field, { timeout: 5000 }).catch(() => null))) { fail(`${at}: no field for a placeholder at the entry (${got})`); await ctx.close(); continue; }
+        let v = await look();
+        res.tested++;
+        if (await page.inputValue(field) !== 'nightly-view-*' || !/Fits 5 open entries/.test(v.text[0] || '') || v.lists[0].length !== 5 || !v.lists[0].includes(series[4].p.name)
+          || v.lists[1].length !== 1 || !v.lists[1][0].includes('--privileged') || !v.text.some((x) => x.includes('allowed') && x.includes(SOCK)) || !v.text.some((x) => x.includes('nightly-view-server')) || v.bad || v.wide) {
+          fail(`${at}: his suggestion, the five it fits by name, the one that stays open and why, the rights, a known one (${JSON.stringify(v)})`);
+        }
+        await page.focus(field);
+        await page.keyboard.press('End');
+        for (const c of ['Backspace', 'x', '*']) await page.keyboard.press(c);
+        v = await look();
+        res.tested++;
+        if (await page.inputValue(field) !== 'nightly-view-x*' || !/doesn't fit this entry/.test(v.bad) || v.text.length || v.wide) fail(`${at}: typed on, the field keeps the cursor and says that it no longer fits (${JSON.stringify(v)})`);
+        for (const [text, why] of [['*', /At least 5/], ['nigh*', /At least 5/], ['nightly-view', /wildcard \* is missing/], ['nightly/view*', /No container can be called that/]]) {
+          await page.fill(field, text);
+          const n = h.posts.length;
+          await press();
+          v = await look();
+          res.tested++;
+          if (!why.test(v.bad || '') || !v.loud || !v.open || v.wide || h.posts.slice(n).some((x) => x.action === 'watchman.rule_add')) fail(`${at}: «${text}» refused with its reason, nothing sent, the dialog stays (${JSON.stringify(v)})`);
+        }
+        await page.fill(field, 'nightly-view-3f9c2*');
+        h.setPost('watchman.rule_add', () => ({ ok: false, error: { key: 'watch_like_changed', params: {} } }));
+        await press();
+        v = await look();
+        res.tested++;
+        if (!v.open || !v.loud || !/changed meanwhile/.test(v.bad)) fail(`${at}: the agent's no is said in the dialog, it stays open (${JSON.stringify(v)})`);
+        h.setPost('watchman.rule_add', () => ({ ok: true, rule: 'r0c00000003', noted: 5 }));
+        const n = h.posts.length;
+        await press();
+        const sent = h.posts.slice(n).filter((x) => x.action === 'watchman.rule_add');
+        v = await look();
+        const said = await page.evaluate(() => document.querySelector('#sso').textContent);
+        res.tested++;
+        if (sent.length !== 1 || sent[0].data.type !== 'like' || sent[0].data.value !== 'nightly-view-3f9c2*' || JSON.stringify(sent[0].data.rights) !== JSON.stringify([SOCK]) || v.open || !/4 more entries/.test(said)) {
+          fail(`${at}: sent once with the name typed and the rights shown; closed, and how many more are done (${JSON.stringify([sent.map((x) => x.data), v, /4 more entries/.test(said)])})`);
+        }
+
+        // his setup: the rules' rows, then by hand
+        await page.goto(`${h.url}#/watchman/setup/container`, { waitUntil: 'load' });
+        const add = '#sso section.wm-setup .wm-setup-acts button:has-text("Add something")';
+        await page.waitForSelector(add, { timeout: 15000 }).catch(() => null);
+        await page.waitForTimeout(600);
+        const rows = await page.$$eval('#sso .wm-rule', (r) => r.map((x) => x.textContent));
+        res.tested++;
+        if (!rows.some((x) => x.includes('photo-export-*') && /Allowed rights:/.test(x) && x.includes('--device=/dev/dri')) || !rows.some((x) => x.includes('thumb-job-*') && /No special rights allowed yet/.test(x))) {
+          fail(`${at}: the rules' rows — the placeholder and the rights it allows, or that it allows none yet (${JSON.stringify(rows)})`);
+        }
+        await page.click(add);
+        await page.waitForSelector('#sso .wm-rule-hand select', { timeout: 5000 }).catch(() => null);
+        const other = await look();
+        await page.selectOption('#sso .wm-rule-hand select >> nth=0', 'container|like');
+        const value = '#sso .wm-rule-hand input.search >> nth=0';
+        const names = await page.evaluate(() => [...document.querySelectorAll(`#${document.querySelector('#sso .wm-rule-hand input.search').getAttribute('list')} option`)].map((o) => o.value));
+        await page.fill(value, 'nightly-view-*');
+        v = await look();
+        res.tested++;
+        if (other.panel || names.join() !== 'nightly-view-*' || !/Fits 6 open entries/.test(v.text[0] || '') || !v.lists[0][0].includes('--privileged') || !v.text.some((x) => x.includes('allowed') && x.includes('--privileged')) || v.wide) {
+          fail(`${at}: in his setup — only at its type, the name suggested, all six with their rights, the one with the most on top, the rights allowed (${JSON.stringify([other.panel, names, v])})`);
+        }
+        await page.fill(value, 'something-else-*');
+        v = await look();
+        res.tested++;
+        if (!/Fits no open entry/.test(v.text[0] || '') || !v.text.some((x) => /allows no special rights yet/.test(x)) || v.lists.length || v.bad) fail(`${at}: it fits no open entry — no special right is allowed, said so (${JSON.stringify(v)})`);
+        const k = h.posts.length;
+        await press();
+        const by = h.posts.slice(k).find((x) => x.action === 'watchman.rule_hand');
+        res.tested++;
+        if (!by || by.data.type !== 'like' || by.data.value !== 'something-else-*' || JSON.stringify(by.data.rights) !== '[]') fail(`${at}: by hand, sent with the rights shown — none (${JSON.stringify(by && by.data)})`);
+        for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+        await ctx.close();
+      }
+    }
+  } catch (e) {
+    fail(String(e.message || e).split('\n')[0].slice(0, 200));
+  }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
 const walks = opt.states ? [] : WALK.filter((d) => !opt.only || routes.includes(d));
 results.push(...await Promise.all(walks.map((d) => routeWalk(browser, harness, d))));
 if (!opt.states && (!opt.only || routes.includes('cleanup/where'))) results.push(await cleanupMap(browser));
@@ -4777,6 +4919,7 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await usbFiles(browser));
 if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbFilesSetup(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
+if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await likeDialog(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await keptDoctor(browser));
 await browser.close();
 await harness.close();
