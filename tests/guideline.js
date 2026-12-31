@@ -15,7 +15,7 @@ globalThis.window = globalThis;
 globalThis.Node = function Node() {};
 globalThis.innerHeight = 800; globalThis.innerWidth = 1200; globalThis.scrollY = 0; globalThis.scrollBy = () => {}; globalThis.scrollTo = () => {};
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-globalThis.navigator = { languages: ['de'], platform: 'Linux' };
+Object.defineProperty(globalThis, 'navigator', { value: { languages: ['de'], platform: 'Linux' }, configurable: true });          // node has one of its own, read-only
 globalThis.history = { replaceState() {} };
 globalThis.location = { hash: '', reload() {}, href: 'https://tower.test/SecretaryOffice', origin: 'https://tower.test' };
 globalThis.document = { getElementById: (id) => (id === 'sso-config' ? { textContent: JSON.stringify(CONFIG) } : mk()), baseURI: 'https://tower.test/',
