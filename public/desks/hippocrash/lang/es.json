@@ -351,8 +351,8 @@
   "test.no.stopped": "Ahora no: el array no está iniciado.",
   "need.title": "Repuesto",
   "need.short": "al menos {min}",
-  "need.min": "Exactamente {bytes} bytes o más.",
-  "need.max": "Como mucho tan grande como el disco de paridad más pequeño, {max}.",
+  "need.min": "Al menos {bytes} bytes.",
+  "need.max": "Más de {max} no es posible: ningún disco de datos puede ser más grande que la paridad.",
   "need.parity": "Tiene que ser tan grande como el mayor disco de datos o más.",
   "need.why": "No todos los discos con el mismo número en la caja son igual de grandes. Compara los bytes.",
   "need.unknown": "No lo sé.",
@@ -717,5 +717,14 @@
   "smart.unread": "Aún sin valores leídos: {names}",
   "fall.all_of": "Se perdería todo lo que hay en {names}",
   "fall.gap": "Qué recursos compartidos hay en {names}, no lo sé.",
-  "loss.why.away": "No lo sé: {name} ha desaparecido. Primero vale lo que está arriba en esta página."
+  "loss.why.away": "No lo sé: {name} ha desaparecido. Primero vale lo que está arriba en esta página.",
+  "need.short_same": "{size}",
+  "need.short_range": "de {min} a {max}",
+  "need.exact": "Exactamente {bytes} bytes.",
+  "fall.put_same": "Pon uno nuevo de {size}.",
+  "fall.put_range": "Pon uno nuevo de {min} a {max}.",
+  "fall.need_same": "Un disco de repuesto necesita {size}.",
+  "fall.need_range": "Un disco de repuesto necesita de {min} a {max}.",
+  "smart.temp_from": "aviso desde {hot} °C",
+  "file.ages": "Esta ficha no caduca con el tiempo. Pídeme otro examen tras un cambio: si has sustituido un disco, lo has formateado de nuevo o lo has puesto en otro sitio."
 }

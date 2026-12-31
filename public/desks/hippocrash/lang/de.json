@@ -351,8 +351,8 @@
   "test.no.stopped": "Jetzt nicht: Das Array läuft nicht.",
   "need.title": "Ersatz",
   "need.short": "mindestens {min}",
-  "need.min": "Genau {bytes} Byte oder mehr.",
-  "need.max": "Höchstens so gross wie die kleinste Parität, {max}.",
+  "need.min": "Mindestens {bytes} Byte.",
+  "need.max": "Grösser als {max} geht nicht: Keine Daten-Disk darf grösser sein als die Parität.",
   "need.parity": "Sie muss so gross sein wie die grösste Daten-Disk oder grösser.",
   "need.why": "Nicht jede Disk mit der gleichen Zahl auf der Schachtel ist gleich gross. Vergleiche die Byte.",
   "need.unknown": "Weiss ich nicht.",
@@ -717,5 +717,14 @@
   "smart.unread": "Noch keine Werte gelesen: {names}",
   "fall.all_of": "Alles auf {names} wäre weg",
   "fall.gap": "Welche Shares auf {names} liegen, weiss ich nicht.",
-  "loss.why.away": "Weiss ich nicht: {name} ist weg. Zuerst gilt, was oben auf dieser Seite steht."
+  "loss.why.away": "Weiss ich nicht: {name} ist weg. Zuerst gilt, was oben auf dieser Seite steht.",
+  "need.short_same": "{size}",
+  "need.short_range": "{min} bis {max}",
+  "need.exact": "Genau {bytes} Byte.",
+  "fall.put_same": "Setz eine neue mit {size} ein.",
+  "fall.put_range": "Setz eine neue mit {min} bis {max} ein.",
+  "fall.need_same": "Eine Ersatz-Disk braucht {size}.",
+  "fall.need_range": "Eine Ersatz-Disk braucht {min} bis {max}.",
+  "smart.temp_from": "Warnung ab {hot} °C",
+  "file.ages": "Die Akte veraltet nicht mit der Zeit. Neu untersuchen musst du nach einem Umbau: wenn du eine Disk ersetzt, neu formatiert oder auf einen anderen Platz gesetzt hast."
 }

@@ -533,19 +533,25 @@ function fall(what, cost, ...kids) {
 function needed(p) {
   const its = [...smartDisks(), ...gonePlaces()].filter((d) => (p.kind === 'pool' ? d.pool === p.name : d.name === p.name));
   const sizes = [...new Set(its.map((d) => (d.need && num(d.need.min) ? d.need.min : 0)))];
-  return { min: sizes.length === 1 ? sizes[0] : 0, max: p.kind === 'data' && its[0] && its[0].need && num(its[0].need.max) ? T('need.max', { max: size(its[0].need.max) }) : '' };
+  return { min: sizes.length === 1 ? sizes[0] : 0, max: p.kind === 'data' && its[0] && its[0].need && num(its[0].need.max) ? its[0].need.max : 0 };
 }
+/** «24 TB», «16 TB to 24 TB» or «at least 8 TB»: never «at least 24 TB» next to «at most 24 TB». key: the sentence, with _same and _range beside it */
+function amount(key, { min, max }) {
+  const to = size(max);
+  return !max || max < min ? T(key, { min: size(min) }) : size(min) === to ? T(`${key}_same`, { size: to }) : T(`${key}_range`, { min: size(min), max: to });
+}
+const limit = (max) => (max ? T('need.max', { max: size(max) }) : '');
 
 /** What to put in its place. While a board says what to be careful with (`bad`), nothing here says «put in a new one»: only how large one has to be, for later */
 function replaceText(p) {
-  const { min, max } = needed(p);
-  if (cases(p).some((c) => c.level === 'bad')) return [T('fall.board'), min ? T('fall.need', { min: size(min) }) : ''].filter(Boolean).join(' ');
-  return [min ? T('fall.put', { min: size(min) }) : T('fall.put_like'), T(p.kind === 'pool' ? 'fall.refill' : 'fall.rebuild'), max].filter(Boolean).join(' ');
+  const n = needed(p);
+  if (cases(p).some((c) => c.level === 'bad')) return [T('fall.board'), n.min ? amount('fall.need', n) : ''].filter(Boolean).join(' ');
+  return [n.min ? amount('fall.put', n) : T('fall.put_like'), T(p.kind === 'pool' ? 'fall.refill' : 'fall.rebuild'), limit(n.max)].filter(Boolean).join(' ');
 }
 /** … where something failed already: how large its replacement has to be */
 function needLine(p) {
-  const { min, max } = needed(p);
-  return min ? [T('fall.need', { min: size(min) }), max].filter(Boolean).join(' ') : '';
+  const n = needed(p);
+  return n.min ? [amount('fall.need', n), limit(n.max)].filter(Boolean).join(' ') : '';
 }
 
 /** «What do I lose if … fails today?»: what can happen, one after the other, and which shares it would take. listed: his sentence stands above it already */
@@ -775,7 +781,7 @@ function svg(tag, attrs) {
 }
 
 const DAY = 86400;
-const HEAT = [15, 80];             // °C: one scale for every disk, so that the marks under each other compare
+const COOL = 15;                   // °C: where a temperature's bar begins; it ends at the disk's own limit
 const WINDOW = 30;                 // days a counter's growth is told for (agent: HIPPO_DAYS)
 const smartDisks = () => (state && state.smart && Array.isArray(state.smart.disks) ? state.smart.disks : []).filter((d) => d && typeof d.name === 'string');
 /** Places whose disk the server has no more, with how big the next one has to be */
@@ -803,32 +809,25 @@ function sign(level) {
   return s;
 }
 
-/** The disk's temperature on the common scale, with Unraid's own thresholds as the scale's zones */
-function heatScale(d) {
-  const s = el('div', 'hc-scale');
-  s.setAttribute('aria-hidden', 'true');
-  const zone = (from, to, cls) => {
-    const z = el('i', cls);
-    z.style.left = `${along(from, HEAT)}%`;
-    z.style.width = `${Math.max(0, along(to, HEAT) - along(from, HEAT))}%`;
-    s.appendChild(z);
-  };
-  const hot = num(d.hot) ? d.hot : HEAT[1], max = num(d.max) ? Math.max(hot, d.max) : HEAT[1];
-  zone(HEAT[0], hot, 'hc-zone');
-  zone(hot, max, 'hc-zone hc-zone-warn');
-  zone(max, HEAT[1], 'hc-zone hc-zone-bad');
-  if (num(d.temp)) { const m = el('b', `hc-mark ${heat(d) ? `hc-mark-${heat(d)}` : ''}`.trim()); m.style.left = `${along(d.temp, HEAT)}%`; s.appendChild(m); }
-  return s;
-}
-
-function lifeBar(percent) {
-  const b = el('div', 'hc-life');
+/** A bar that fills, with nothing on it that looks as if one could move it. tone: ok | warn | danger | '' — no judgement */
+function fillBar(percent, tone) {
+  const b = el('div', 'hc-bar');
   b.setAttribute('aria-hidden', 'true');
-  const i = el('i', percent <= 10 ? 'hc-life-low' : '');
+  const i = el('i', tone ? `hc-bar-${tone}` : '');
   i.style.width = `${Math.max(0, Math.min(100, percent))}%`;
   b.appendChild(i);
   return b;
 }
+/** How near a disk is to its own limit: full is critical, the tinted end is where Unraid warns. Without a limit there is nothing to measure it by: no bar */
+function heatBar(d) {
+  if (!num(d.temp) || !num(d.hot) || !num(d.max) || d.hot <= COOL || d.max < d.hot) return null;
+  const b = fillBar(along(d.temp, [COOL, d.max]), heat(d) || 'ok');
+  const end = el('u');
+  end.style.left = `${along(d.hot, [COOL, d.max])}%`;
+  b.prepend(end);
+  return b;
+}
+const lifeBar = (percent) => fillBar(percent, percent <= 10 ? 'danger' : 'ok');
 
 /** For how many days he has followed a disk's counters, at most the window his words speak of */
 const followed = (d) => (d.from ? Math.min(WINDOW, Math.max(1, Math.round((Date.now() / 1000 - d.from) / DAY))) : 0);
@@ -891,7 +890,7 @@ function testCell(d) {
   if (x.run) {
     const line = el('span', 'hc-main running', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
     line.appendChild(el('span', 'spin'));
-    box.append(line, lifeBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
+    box.append(line, fillBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
   } else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
   else if (tested(x.bad) || tested(x.last)) {
     const t = tested(x.bad) ? x.bad : x.last;               // one that found errors stands until a thorough one passes
@@ -940,8 +939,7 @@ function smartRow(d) {
     const t = el('span', 'hc-main', num(d.temp) ? `${fmt.number(d.temp)} °C` : T(d.asleep ? 'card.asleep' : 'smart.no_value'));
     if (!num(d.temp)) t.classList.add('hc-quiet');
     if (heat(d)) t.prepend(sign(heat(d)));
-    const temp = cell(T('smart.col.temp'), t, num(d.temp) ? heatScale(d) : null, d.asleep && d.read ? el('small', '', T('card.as_of', { when: when(d.read) })) : null);
-    if (num(d.temp)) temp.title = heatText(d);
+    const temp = cell(T('smart.col.temp'), t, heatBar(d), num(d.temp) && num(d.hot) ? el('small', '', T('smart.temp_from', { hot: d.hot })) : null, d.asleep && d.read ? el('small', '', T('card.as_of', { when: when(d.read) })) : null);
     const used = useText(d);
     const age = cell(T('smart.col.use'), el('span', used ? 'hc-main' : 'hc-main hc-quiet', used || T('smart.no_value')), num(d.left) ? lifeBar(d.left) : null);
     const some = counters(d).filter((c) => c.n > 0).sort((a, b) => speaks(b) - speaks(a));
@@ -980,7 +978,7 @@ function smartBody(d) {
   if (!silent(d)) {
     const loud = counters(d).filter(speaks);
     loud.forEach((c) => vals.appendChild(count(c)));
-    if (num(d.temp)) vals.appendChild(valueCard({ label: T('smart.col.temp'), value: `${fmt.number(d.temp)} °C`, level: heat(d), extra: heatScale(d), text: heatText(d) }));
+    if (num(d.temp)) vals.appendChild(valueCard({ label: T('smart.col.temp'), value: `${fmt.number(d.temp)} °C`, level: heat(d), extra: heatBar(d), text: heatText(d) }));
     if (num(d.left)) vals.appendChild(valueCard({ label: T('smart.left_title'), value: `${fmt.number(d.left)} %`, level: d.left <= 10 ? 'warn' : '', extra: lifeBar(d.left), text: T('smart.left_text') }));
     if (num(d.written)) vals.appendChild(valueCard({ label: T('smart.written_title'), value: size(d.written), text: T('smart.written_text') }));
     if (num(d.hours)) vals.appendChild(valueCard(turns(d) ? { label: T('smart.age_title'), value: ageText(d.hours), note: T('smart.hours', { n: Math.round(d.hours) }), text: T('smart.age_text') }
@@ -1063,7 +1061,7 @@ function testBox(d) {
     const line = p('test.running_text', { kind: testKind(x.run), percent: fmt.number(Number(x.run.percent) || 0) }, 'hc-main');
     line.classList.add('running');
     line.append(' ', el('span', 'spin'));
-    box.append(lifeBar(Number(x.run.percent) || 0));
+    box.append(fillBar(Number(x.run.percent) || 0));
     if (x.run.end) p('test.until', { when: Office.scheduleWhen(x.run.end) });
     if (x.run.kind === 'long' && x.sleepy) p('test.sleepy');
     box.appendChild(el('div', 'hc-act')).appendChild(asked(d) || idle(act(T('test.stop'), () => begin('test', 'test_stop', { disk: d.name, id: d.id }))));
@@ -1096,12 +1094,12 @@ function testBox(d) {
 /** How big a replacement has to be, to the byte: from the disk's own size, never a guess */
 function needText(n, place) {
   if (!n || !num(n.min)) return T('need.unknown');
-  return [T('need.min', { min: size(n.min), bytes: fmt.number(n.min) }), place === 'parity' ? T('need.parity') : num(n.max) ? T('need.max', { max: size(n.max) }) : ''].filter(Boolean).join(' ');
+  return [T(n.max === n.min ? 'need.exact' : 'need.min', { bytes: fmt.number(n.min) }), place === 'parity' ? T('need.parity') : limit(n.max)].filter(Boolean).join(' ');
 }
 function needBox(d) {
   const box = el('div', 'hc-part-box');
   const known = d.need && num(d.need.min);
-  box.append(el('h4', '', T('need.title')), el('p', 'hc-main', known ? T('need.short', { min: size(d.need.min) }) : T('need.unknown')));
+  box.append(el('h4', '', T('need.title')), el('p', 'hc-main', known ? amount('need.short', d.need) : T('need.unknown')));
   if (known) box.append(el('p', '', needText(d.need, d.place)), el('p', '', T('need.why')));
   return box;
 }
@@ -1460,7 +1458,7 @@ function fileSection() {
   filed().slice().sort((a, b) => first(a) - first(b)).forEach((d) => table.appendChild(fileRow(d)));
   const two = el('div', 'hc-two');
   two.append(headsBox(), homeBox());
-  s.append(fileUse(), el('p', 'hc-today', T('file.writes')), table, two);
+  s.append(fileUse(), el('p', 'hc-today', T('file.ages')), el('p', 'hc-today', T('file.writes')), table, two);
   return s;
 }
 

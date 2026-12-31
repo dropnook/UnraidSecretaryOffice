@@ -3325,7 +3325,13 @@ function testHippoSmartView(): void
         file_put_contents("{$b->tmp}/config/smart-one.cfg", "[\"NV_1\"]\nhotTemp=\"66\"\nmaxTemp=\"77\"\n");
         $w = array_column(hippoSmartView($b->lab->facts, array_values($b->lab->before), $b->paths()), null, 'name');
         same('hippo smart: Media_Wearout_Indicator as attribute 230: no «1 % left»', null, $w['tank']['left']);
-        same('hippo smart: an NVMe goes by its own limits in Unraid: none is named; with one the user set: that', [[null, null], [66, 77]], [[$v['fast']['hot'], $v['fast']['max']], [$w['fast']['hot'], $w['fast']['max']]]);
+        same('hippo smart: an NVMe goes by its own limits in Unraid: none is named before an examination asked it; with one the user set: that', [[null, null], [66, 77]], [[$v['fast']['hot'], $v['fast']['max']], [$w['fast']['hot'], $w['fast']['max']]]);
+        hippoTestsChange(fn (array $t): array => ['NV_1' => hippoTestSeen([], hippoTestRead(['nvme_composite_temperature_threshold' => ['warning' => 84, 'critical' => 88]]), null, $now)] + $t);
+        $limits = function () use ($b): array { $x = array_column(hippoSmartView($b->lab->facts, array_values($b->lab->before), $b->paths()), null, 'name')['fast']; return [$x['hot'], $x['max']]; };
+        $both = $limits();
+        unlink("{$b->tmp}/config/smart-one.cfg");
+        clearstatcache();
+        same('hippo smart: … it was asked: its own word, as Unraid warns by it — the user\'s limit still comes first', [[66, 77], [84, 88]], [$both, $limits()]);
         same('hippo smart: the newer reading counts, his own or Unraid\'s', [35100, 35040], [$new, hippoHours($b->paths(), 'disk1', 'MODEL_SERIAL-disk1')]);
         same('hippo smart: hours nobody could believe are none', null, (function () use ($b, $s, $head, $line): ?int { file_put_contents("$s/parity", $head . $line(9, 'Power_On_Hours', 1, '99999999')); return hippoHours($b->paths(), 'parity', 'x'); })());
     } finally {
@@ -3366,7 +3372,7 @@ function testHippoSelftest(): void
         return ['ata_smart_data' => ['self_test' => ['status' => ['value' => $status, 'string' => '…'], 'polling_minutes' => ['short' => 2, 'extended' => 754, 'conveyance' => 5]], 'capabilities' => ['self_tests_supported' => $can]],
                 'ata_smart_self_test_log' => ['standard' => ['revision' => 1, 'table' => array_map($row, $log), 'count' => count($log)]]];
     };
-    same('hippo selftest: ATA, never one: it can, how long it takes', ['can' => true, 'short' => 2, 'long' => 754, 'run' => null, 'last' => null, 'bad' => null, 'top' => md5('[]')], hippoTestRead($ata(0)));
+    same('hippo selftest: ATA, never one: it can, how long it takes', ['can' => true, 'heat' => null, 'short' => 2, 'long' => 754, 'run' => null, 'last' => null, 'bad' => null, 'top' => md5('[]')], hippoTestRead($ata(0)));
     same('hippo selftest: … passed; cancelled by the user (1), by a reset (2); errors, with the first place it couldn\'t read', [['short', 'ok', null], ['long', 'aborted', null], ['short', 'aborted', null], ['long', 'failed', 123456]],
         array_map(fn (array $row): array => (fn (array $l): array => [$l['kind'], $l['how'], $l['lba']])(hippoTestRead($ata(0, [$row]))['last']), [[1, 0, 100], [2, 0x19, 100], [1, 0x29, 100], [2, 0x79, 100, 123456]]));
     same('hippo selftest: … status 7 is a place it couldn\'t read; any other failure is the disk\'s own parts, and isn\'t called that', ['read', null, null], array_map(fn (int $s): ?string => hippoTestRead($ata(0, [[2, $s << 4, 100]]))['last']['what'] ?? null, [7, 4, 3]));
@@ -3381,6 +3387,9 @@ function testHippoSelftest(): void
     same('hippo selftest: NVMe: passed; cancelled by a reset; errors with a place; one runs', [['short', 'ok', null], ['long', 'aborted', null], ['long', 'failed', 77], ['kind' => 'short', 'percent' => 40]],
         [...array_map(fn (array $row): array => (fn (array $l): array => [$l['kind'], $l['how'], $l['lba']])(hippoTestRead($nvme(0, 0, [$row]))['last']), [[1, 0, 9], [2, 2, 9], [2, 7, 9, 77]]), hippoTestRead($nvme(1, 40, []))['run']]);
     same('hippo selftest: … an NVMe without them; no answer at all, as from many a USB enclosure', [false, null], [hippoTestRead(['nvme_optional_admin_commands' => ['self_test' => false]])['can'], hippoTestRead(['smartctl' => ['exit_status' => 1]])['can']]);
+    $heat = fn (mixed $w, mixed $c): ?array => hippoTestRead(['nvme_composite_temperature_threshold' => ['warning' => $w, 'critical' => $c]])['heat'];
+    same('hippo selftest: an NVMe\'s own temperature limits, in the same answer; zeros, one missing or the wrong way round: none', [[84, 88], null, null, null, null], [$heat(84, 88), $heat(0, 0), $heat(84, null), $heat(88, 84), hippoTestRead([])['heat']]);
+    same('hippo selftest: … an answer without them doesn\'t take the known ones away', [84, 88], hippoTestSeen(['heat' => [84, 88]], ['can' => true, 'short' => null, 'long' => null, 'run' => null, 'last' => null, 'bad' => null, 'top' => ''], null, 1800000000)['heat']);
     same('hippo selftest: SAS: how long a thorough one takes, and the last one', [true, 100, ['long', 'failed']], (fn (array $x): array => [$x['can'], $x['long'], [$x['last']['kind'], $x['last']['how']]])(hippoTestRead(['scsi_extended_self_test_seconds' => 5999,
         'scsi_self_test_0' => ['code' => ['value' => 2], 'result' => ['value' => 3], 'power_on_time' => ['hours' => 10]]])));
 

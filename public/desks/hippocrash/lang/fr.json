@@ -351,8 +351,8 @@
   "test.no.stopped": "Pas maintenant : l'array n'est pas démarré.",
   "need.title": "Rechange",
   "need.short": "au moins {min}",
-  "need.min": "Exactement {bytes} octets ou plus.",
-  "need.max": "Au plus aussi grand que le plus petit disque de parité, {max}.",
+  "need.min": "Au moins {bytes} octets.",
+  "need.max": "Plus de {max}, ce n'est pas possible : aucun disque de données ne peut être plus grand que la parité.",
   "need.parity": "Il doit être aussi grand que le plus grand disque de données, ou plus.",
   "need.why": "Tous les disques avec le même chiffre sur la boîte n'ont pas la même taille. Compare les octets.",
   "need.unknown": "Je ne sais pas.",
@@ -717,5 +717,14 @@
   "smart.unread": "Pas encore de valeurs lues : {names}",
   "fall.all_of": "Tout ce qui se trouve sur {names} serait perdu",
   "fall.gap": "Quels partages se trouvent sur {names}, je ne le sais pas.",
-  "loss.why.away": "Je ne sais pas : {name} a disparu. Ce qui est écrit en haut de cette page passe d'abord."
+  "loss.why.away": "Je ne sais pas : {name} a disparu. Ce qui est écrit en haut de cette page passe d'abord.",
+  "need.short_same": "{size}",
+  "need.short_range": "{min} à {max}",
+  "need.exact": "Exactement {bytes} octets.",
+  "fall.put_same": "Mets-en un nouveau de {size}.",
+  "fall.put_range": "Mets-en un nouveau de {min} à {max}.",
+  "fall.need_same": "Un disque de remplacement doit faire {size}.",
+  "fall.need_range": "Un disque de remplacement doit faire de {min} à {max}.",
+  "smart.temp_from": "alerte dès {hot} °C",
+  "file.ages": "Cette fiche ne vieillit pas avec le temps. Relance un examen après un changement : si tu as remplacé un disque, l'as reformaté ou mis à une autre place."
 }

@@ -6,7 +6,7 @@ declare(strict_types=1);
  * or his, when an examination or the user had them read since (HIPPO_SMART_OWN, RAM). He judges by hippocrash-cases.php alone: what grows, never how high it stands.
  *
  * A self-test is the disk's own work: he only tells it to begin (a click, never by himself), asks how far it is without waking it, and reads what it wrote into its log. Kept in the data folder
- * (LETGO_DATA), hippocrash-tests.json: {v, disks: serial => {asked, can, short, long: minutes, last: {kind, how, what: read — a place it couldn't read, at | ago: hours of running since, lba}|null, bad: as last,
+ * (LETGO_DATA), hippocrash-tests.json: {v, disks: serial => {asked, can, heat: an NVMe's own limits, [warning, critical] in °C, short, long: minutes, last: {kind, how, what: read — a place it couldn't read, at | ago: hours of running since, lba}|null, bad: as last,
  * the newest that found errors, until a thorough one passes after it, run: {kind, start, percent, expect, top: its log before}|null, open: what became of the last one isn't known yet, refused: it didn't
  * take the last one, unseen: it took it, and wrote nothing about it into its log}}
  */
@@ -137,7 +137,7 @@ function hippoWritten(?array $s): ?int
 
 /**
  * All disks for his overview (desk.js: state.smart), each: name, place, pool, id, model, serial, kind: hdd|ssd|nvme|usb, size · asleep · read, why: null|none — it reports none — |unread · level: bad|look|'' ·
- * temp, hot, max (Unraid's own limits; of an NVMe only those the user set: without them Unraid goes by the drive's own word) · hours, left (%), written (bytes) · from, counts: [{a, n, grew, steps}] · rows: hippoSmartRows() · need: hippoNeed(). $f: hippoFacts(), $patients: hippoPatients()
+ * temp, hot, max (Unraid's own limits; of an NVMe those the user set, else the drive's own word, as Unraid does — null until an examination asked it) · hours, left (%), written (bytes) · from, counts: [{a, n, grew, steps}] · rows: hippoSmartRows() · need: hippoNeed(). $f: hippoFacts(), $patients: hippoPatients()
  */
 function hippoSmartView(array $f, array $patients, array $paths): array
 {
@@ -153,6 +153,7 @@ function hippoSmartView(array $f, array $patients, array $paths): array
     $limit = readCfg($paths['dynamix'] ?? '/boot/config/plugins/dynamix/dynamix.cfg', true)['display'] ?? [];
     $one = readCfg(($paths['config'] ?? '/boot/config') . '/smart-one.cfg', true);
     $need = hippoNeed($f['disks'], $f['kernel'] ?? [], hippoFile()['disks']);
+    $tests = hippoTests();
     $out = [];
     foreach (hippoFileDisks($f['disks']) as $name => $d) {
         $name = (string) $name;
@@ -169,7 +170,7 @@ function hippoSmartView(array $f, array $patients, array $paths): array
         }
         $cut = strrpos($id, '_');
         $kind = match (true) { ($d['transport'] ?? '') === 'usb' => 'usb', ($d['transport'] ?? '') === 'nvme' || str_starts_with((string) $d['device'], 'nvme') => 'nvme', $spins => 'hdd', default => 'ssd' };
-        $warn = fn (string $own, string $all, int $else): ?int => (int) ($one[$id][$own] ?? 0) ?: ($kind === 'nvme' ? null : ((int) ($limit[$spins ? $all : "{$all}ssd"] ?? 0) ?: $else));
+        $warn = fn (string $own, string $all, int $else): ?int => (int) ($one[$id][$own] ?? 0) ?: ($kind === 'nvme' ? $tests[$id]['heat'][$all === 'hot' ? 0 : 1] ?? null : ((int) ($limit[$spins ? $all : "{$all}ssd"] ?? 0) ?: $else));
         $out[] = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => $id, 'model' => str_replace('_', ' ', $cut ? substr($id, 0, $cut) : $id), 'serial' => $cut ? substr($id, $cut + 1) : '',
                   'kind' => $kind, 'size' => $f['kernel'][$name]['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'asleep' => diskAsleep($d), 'read' => $rows ? $s['read'] : null,
                   'why' => $rows ? null : ($text === '' ? 'unread' : 'none'), 'level' => $level[$name] ?? '', 'temp' => ctype_digit((string) ($d['temp'] ?? '')) ? (int) $d['temp'] : null,
@@ -277,13 +278,14 @@ function hippoTestsChange(callable $change): void
 }
 
 /**
- * What a disk says of self-tests (`smartctl -j -c -l selftest`): can: true|false|null — it said nothing one could read · short, long: minutes, null — it doesn't say · run: {kind, percent}|null ·
+ * What a disk says of self-tests (`smartctl -j -c -l selftest`): heat: an NVMe's own limits, in the same answer · can: true|false|null — it said nothing one could read · short, long: minutes, null — it doesn't say · run: {kind, percent}|null ·
  * last: {kind, how: ok|failed|aborted, what: read — it couldn't read a place, hours: its age when it ran, lba}|null · bad: the newest that found errors, false — a thorough one passed after it, null — its log
  * says neither · top: that log, to tell whether anything came to it. ATA, NVMe and SAS, each with its own numbers
  */
 function hippoTestRead(array $j): array
 {
-    $out = ['can' => null, 'short' => null, 'long' => null, 'run' => null];
+    $heat = array_map(fn (string $k): int => (int) ($j['nvme_composite_temperature_threshold'][$k] ?? 0), ['warning', 'critical']);
+    $out = ['can' => null, 'heat' => $heat[0] > 0 && $heat[1] >= $heat[0] && $heat[1] < 200 ? $heat : null, 'short' => null, 'long' => null, 'run' => null];
     $kind = fn (int $type): ?string => [1 => 'short', 2 => 'long'][$type & 0x7f] ?? null;
     $int = fn (mixed $v): ?int => is_int($v) ? $v : null;
     $log = [];                                  // newest first; one that runs is none yet
@@ -349,7 +351,7 @@ function hippoMinutes(mixed $v): ?int
  */
 function hippoTestSeen(array $e, array $x, ?int $hours, int $now, bool $first = true): array
 {
-    $e = ['asked' => $now, 'can' => $x['can'], 'short' => $x['short'] ?? $e['short'] ?? null, 'long' => $x['long'] ?? $e['long'] ?? null] + array_diff_key($e, ['open' => 1, 'refused' => 1, 'unseen' => 1]);
+    $e = ['asked' => $now, 'can' => $x['can'], 'heat' => $x['heat'] ?? $e['heat'] ?? null, 'short' => $x['short'] ?? $e['short'] ?? null, 'long' => $x['long'] ?? $e['long'] ?? null] + array_diff_key($e, ['open' => 1, 'refused' => 1, 'unseen' => 1]);
     $run = $e['run'] ?? null;
     if ($x['run'] === null && $first && is_int($run['start'] ?? null) && $now - $run['start'] < HIPPO_TEST_FIRST) {
         return $e;

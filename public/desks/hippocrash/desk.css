@@ -101,18 +101,13 @@ h3.hc-board-title{font-size:15px}
 .hc-sign{display:inline-block; margin-right:5px; font-size:.78em; line-height:1; vertical-align:.08em}
 .hc-sign-look{color:var(--warn)}
 .hc-sign-bad{color:var(--danger)}
-/* a temperature on its scale; the zones are Unraid's own thresholds */
-.hc-scale{position:relative; width:100%; max-width:190px; height:6px; margin:4px 0 3px}
-.hc-scale .hc-zone{position:absolute; top:0; height:100%; background:var(--data); opacity:.55; border-right:2px solid var(--surface); box-sizing:border-box}
-.hc-scale .hc-zone:first-child{border-radius:3px 0 0 3px}
-.hc-scale .hc-zone-warn{background:var(--warn); opacity:.5}
-.hc-scale .hc-zone-bad{background:var(--danger); opacity:.5; border-right:0; border-radius:0 3px 3px 0}
-.hc-mark{position:absolute; top:50%; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:var(--ink); box-shadow:0 0 0 2px var(--surface)}
-.hc-mark-warn{background:var(--warn)}
-.hc-mark-danger{background:var(--danger)}
-.hc-life{width:100%; max-width:190px; height:6px; margin:4px 0 3px; border-radius:3px; background:color-mix(in srgb, var(--data) 55%, var(--surface)); overflow:hidden}
-.hc-life i{display:block; height:100%; border-radius:3px; background:color-mix(in srgb, var(--ink2) 60%, var(--surface))}
-.hc-life i.hc-life-low{background:var(--danger)}
+/* a bar that fills; `u`: the end of a temperature's, from where Unraid warns */
+.hc-bar{position:relative; width:100%; max-width:190px; height:8px; margin:5px 0 3px; border-radius:4px; background:color-mix(in srgb, var(--ink2) 20%, var(--surface)); overflow:hidden}
+.hc-bar i{position:absolute; left:0; top:0; height:100%; min-width:4px; border-radius:4px; background:color-mix(in srgb, var(--ink2) 60%, var(--surface))}
+.hc-bar u{position:absolute; right:0; top:0; height:100%; background:color-mix(in srgb, var(--warn) 45%, var(--surface))}
+.hc-bar i.hc-bar-ok{background:var(--good)}
+.hc-bar i.hc-bar-warn{background:var(--warn)}
+.hc-bar i.hc-bar-danger{background:var(--danger)}
 /* an open line */
 .row.hc-row > .row-detail{cursor:auto; padding:6px 0 2px; font-size:13.5px; color:var(--ink)}
 .hc-smart{display:flex; flex-direction:column; gap:14px; min-width:0; padding-top:8px}
@@ -126,8 +121,6 @@ h3.hc-board-title{font-size:15px}
 .hc-val-note{font-size:12.5px; color:var(--ink2)}
 .hc-val-look .hc-val-note{color:var(--warn-ink); font-weight:600}
 .hc-val p{margin:2px 0 0; font-size:12.5px; line-height:1.45; color:var(--ink2)}
-.hc-val .hc-zone{border-right-color:var(--bg)}
-.hc-val .hc-mark{box-shadow:0 0 0 2px var(--bg)}
 .hc-growth{margin:4px 0 2px}
 .hc-growth-plot{position:relative; height:46px}
 .hc-growth-plot svg{display:block; width:100%; height:100%}

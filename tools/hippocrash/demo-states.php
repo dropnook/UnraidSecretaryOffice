@@ -106,7 +106,7 @@ $selftest = function (array $d, array $log, ?int $left = null): array {
         return [2, '{"smartctl":{"exit_status":2}}'];
     }
     if (str_starts_with($d['device'], 'nvme')) {
-        return [0, (string) json_encode(['nvme_self_test_log' => ['current_self_test_operation' => ['value' => 0], 'table' => array_map(fn (array $x): array => ['self_test_code' => ['value' => $x[0]], 'self_test_result' => ['value' => $x[1] >> 4], 'power_on_hours' => $x[2]], $log)]])];
+        return [0, (string) json_encode(['nvme_composite_temperature_threshold' => ['warning' => 82, 'critical' => 86], 'nvme_self_test_log' => ['current_self_test_operation' => ['value' => 0], 'table' => array_map(fn (array $x): array => ['self_test_code' => ['value' => $x[0]], 'self_test_result' => ['value' => $x[1] >> 4], 'power_on_hours' => $x[2]], $log)]])];
     }
     return [0, (string) json_encode(['ata_smart_data' => ['self_test' => ['status' => ['value' => $left === null ? 0 : 0xF0 + $left], 'polling_minutes' => ['short' => 2, 'extended' => $d['rotational'] === '0' ? 160 : intdiv((int) $d['size'], TB) * 95]], 'capabilities' => ['self_tests_supported' => true]],
         'ata_smart_self_test_log' => ['standard' => ['table' => array_map(fn (array $x): array => ['type' => ['value' => $x[0]], 'status' => ['value' => $x[1]], 'lifetime_hours' => $x[2]] + (isset($x[3]) ? ['lba' => $x[3]] : []), $log)]]])];

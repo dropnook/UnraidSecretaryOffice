@@ -351,8 +351,8 @@
   "test.no.stopped": "Not now: the array is not started.",
   "need.title": "Replacement",
   "need.short": "at least {min}",
-  "need.min": "Exactly {bytes} bytes or more.",
-  "need.max": "At most as big as the smallest parity disk, {max}.",
+  "need.min": "At least {bytes} bytes.",
+  "need.max": "Bigger than {max} is not possible: no data disk may be bigger than parity.",
   "need.parity": "It has to be as big as the biggest data disk or bigger.",
   "need.why": "Not every disk with the same number on the box is the same size. Compare the bytes.",
   "need.unknown": "I do not know.",
@@ -717,5 +717,14 @@
   "smart.unread": "No values read yet: {names}",
   "fall.all_of": "Everything on {names} would be gone",
   "fall.gap": "Which shares lie on {names} I do not know.",
-  "loss.why.away": "I do not know: {name} is gone. What stands at the top of this page comes first."
+  "loss.why.away": "I do not know: {name} is gone. What stands at the top of this page comes first.",
+  "need.short_same": "{size}",
+  "need.short_range": "{min} to {max}",
+  "need.exact": "Exactly {bytes} bytes.",
+  "fall.put_same": "Put in a new one of {size}.",
+  "fall.put_range": "Put in a new one of {min} to {max}.",
+  "fall.need_same": "A replacement needs {size}.",
+  "fall.need_range": "A replacement needs {min} to {max}.",
+  "smart.temp_from": "warning from {hot} °C",
+  "file.ages": "This record does not go out of date with time. Have me examine again after a change: when you have replaced a disk, formatted it anew or put it in another place."
 }

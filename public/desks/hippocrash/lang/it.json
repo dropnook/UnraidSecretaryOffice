@@ -351,8 +351,8 @@
   "test.no.stopped": "Ora no: l'array non è avviato.",
   "need.title": "Ricambio",
   "need.short": "almeno {min}",
-  "need.min": "Esattamente {bytes} byte o più.",
-  "need.max": "Al massimo grande come il disco di parità più piccolo, {max}.",
+  "need.min": "Almeno {bytes} byte.",
+  "need.max": "Più di {max} non è possibile: nessun disco dati può essere più grande della parità.",
   "need.parity": "Deve essere grande almeno come il disco dati più grande.",
   "need.why": "Non tutti i dischi con lo stesso numero sulla scatola sono grandi uguali. Confronta i byte.",
   "need.unknown": "Non lo so.",
@@ -717,5 +717,14 @@
   "smart.unread": "Valori non ancora letti: {names}",
   "fall.all_of": "Andrebbe perso tutto ciò che sta su {names}",
   "fall.gap": "Quali condivisioni stanno su {names} non lo so.",
-  "loss.why.away": "Non lo so: {name} non c'è più. Prima vale ciò che sta in cima a questa pagina."
+  "loss.why.away": "Non lo so: {name} non c'è più. Prima vale ciò che sta in cima a questa pagina.",
+  "need.short_same": "{size}",
+  "need.short_range": "da {min} a {max}",
+  "need.exact": "Esattamente {bytes} byte.",
+  "fall.put_same": "Mettine uno nuovo da {size}.",
+  "fall.put_range": "Mettine uno nuovo da {min} a {max}.",
+  "fall.need_same": "Un disco di ricambio deve avere {size}.",
+  "fall.need_range": "Un disco di ricambio deve avere da {min} a {max}.",
+  "smart.temp_from": "avviso da {hot} °C",
+  "file.ages": "Questa scheda non invecchia col tempo. Fammi ricontrollare dopo una modifica: se hai sostituito un disco, l'hai riformattato o l'hai messo in un altro posto."
 }
