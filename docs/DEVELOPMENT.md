@@ -1423,7 +1423,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   part «space» (`cleanup-space.json`, action `space_refresh`, the tour brings it too, her tick looks every `SPACE_EVERY` — as a process of its own, `php agent.php job cleanup-space-look`, read back when over)
   and its history `cleanup-space-history.jsonl` (a point a day per pool, the array, data disk and boot device, 400 days);
   read only and only what is awake — disks.ini for a sleeping disk, `zfs list -r` of the awake pools, btrfs usage of an awake
-  pool, `docker system df` at most every 6 h while its place is awake, Ms. Moverelli's split and Ms. Snapshotini's counts from
+  pool, Docker's build cache (below) while its place is awake, Ms. Moverelli's split and Ms. Snapshotini's counts from
   their state files; a share without a ZFS dataset or a du is «not measured» (null, hatched), never 0. Inline SVG. **One treemap, levels by click** (`spaceStage()`, `cl-map-*`): `mapView` null = the shares, each with what its map knows drawn inside (fetched after the first draw, the largest first, in `mapTrees`); inside a share `mapView.path`; every level the same stage, `squarify()` and 3 000 inner rectangles, 360 high at the top, 480 inside, 400 on a phone. Files (never folders, rests or strips) carry a relief: one gradient a stage, a second rectangle over each from 4 units, switch `map_relief` (browser). A share sized by ZFS with snapshots: its content over the walked part, the snapshots a hatched strip by their share of the cell (a walk never sees them, a du's size doesn't hold them). What's inside (agent/lib/wheremap.php): a scan only on the user's click or «Scan all…», after the wake question (action `where_map`; the job `cleanup-map-scan`, one at a time, a child polled by `whereMapTick()`, dropped from the queue at a restart), `cleanup-where-map.json` (part «where-map»: queue, running, per share at, took, nodes, bytes) and `cleanup-map/<share>.json` (`?a=part&desk=cleanup&part=where-map&share=`); lstat only, no symlink, no `.zfs`, no mount but a ZFS child dataset of the share's own; a folder keeps its 48 largest files and 500 largest folders and folds the rest («… n folders and m files», drawn hatched with those counts and its total, never as an empty area; `d` in `r` = folders among them, 0 when a map has none), a file under 1 MB **and** under 0.2 % of the share goes into the rest, at most 30 000 nodes (then the largest alone, by a size floor over the tree; many of one size over it: those ties folded or 24 children a folder, whichever keeps more); the total goes into the sizes store like a du's. «Where is what» never
   paints red what comes back at every start: /etc/cron.d, Docker's own data without volumes carry their source's protection
   (`waCronPlace()`, `waDockerImage()`); «not backed up» only for what a restart loses (lines added to root's crontab, a
@@ -1431,6 +1431,20 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   away:** renames into the hidden `.UnraidSecretaryOffice-trash` on the same filesystem (datasets via `zfs rename`),
   `manifest.json` per run, put back or empty; Docker images/build cache can only be removed; nothing while a backup runs; things
   in use can't be chosen. Old `_…-trash`/`_…-restore` names read for good, never written (`storeroomIn()`, `officeHiddenNow()`).
+  **What Docker says its data takes** (2.1.1, K22; agent/lib/dockerdisk.php, the ONE place that asks): never `docker system df` —
+  it walks every container's layer and every volume, minutes on a server with many layers, and dockerd goes on counting after
+  the asker gave up (measured on 29.8.2: the whole question's CPU, twice when asked again at once). The API is asked per part, `GET /system/df?type=…`
+  (API 1.42 on; both answer shapes read), through `houseDockerApi()` (houseDocker()'s wait and quiet time, B15). **No expensive
+  Docker question repeats itself while nobody looks (Benj, 2026-12-31):** the build cache (quick, Docker's own records) is asked
+  when someone opens or renews her page and after images or the cache were removed — never at the agent's start, from a tick or
+  by her schedule (`clScan(ask:)`, `clBuildAsk()`); images, volumes and containers only on «Ask Docker» in «Storage»
+  (`clDfAsk()`, a process each, one after the other, `CL_DF_WAIT`). **No answer is unknown, never 0:** said, the value before
+  stays with its age, and only a click asks again — not the next visit, not a restart. Offered is what `/build/prune` without
+  `all` takes: not `InUse`, not `Shared` (images hold it too), not BuildKit's `internal`/`frontend`. Cleared in the background
+  (`clPruneBegin()`: a POST to the same socket, not `docker builder prune`, which takes the builder chosen in buildx; the
+  daemon stops soon after the asker goes), once at a time; `RUN_DIR/cleanup-cache-prune.json` lets a new agent see it to its end.
+  Removed images only free their space once the build cache lets go of their layers (`images_gone`): her page says so, with the
+  way to its row, only while there is a build cache; «free» is never claimed, only Docker's own numbers.
   Other desks list storerooms as what they are; **only she writes there.** Her room «On the flash» (share .cfg files) also
   marks a cfg whose pool is gone (`pool_gone` against `/boot/config/pools/*.cfg`; writes fail with ENOMEDIUM) — checks
   `office_share_pool` (required) and `share_pool`; the cfg is never changed by her.
