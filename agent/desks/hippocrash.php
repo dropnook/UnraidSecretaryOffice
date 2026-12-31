@@ -341,21 +341,24 @@ function hippoState(array $f, array $was, ?array $folders): array
             $patients[$i]['loss']['left_out'] = true;           // «Leave these places out»: not looked into
         }
     }
-    [$settings, $truth, $apps] = hippoBackup();
-    return $state + ['tally' => hippoTally($patients), 'patients' => $patients, 'smart' => ['disks' => hippoSmartView($f, $patients, $f['paths'] ?? hippoPaths()), 'need' => hippoNeedGone($f)], 'home' => hippoHome($settings, $truth, $apps, $f['disks'])];
+    [$settings, $truth, $apps, $works] = hippoBackup();
+    return $state + ['tally' => hippoTally($patients), 'patients' => $patients, 'smart' => ['disks' => hippoSmartView($f, $patients, $f['paths'] ?? hippoPaths()), 'need' => hippoNeedGone($f)], 'home' => hippoHome($works ? $settings : [], $truth, $apps, $f['disks'])];
 }
 
-/** Mr. Backupsy's settings and what his runs brought, through the shared library: [settings, results|null, the app shares] */
+/** Mr. Backupsy's settings and what his runs brought, through the shared library: [settings, results|null, the app shares, does he work here (let go, his settings stay for Mr. Restori)] */
 function hippoBackup(): array
 {
     $settings = $GLOBALS['hippoSettings'] ?? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
-    return [$settings, $GLOBALS['hippoTruth'] ?? ($settings ? backupTruth() : null), $GLOBALS['hippoAppShares'] ?? backupAppShares()];
+    return [$settings, $GLOBALS['hippoTruth'] ?? ($settings ? backupTruth() : null), $GLOBALS['hippoAppShares'] ?? backupAppShares(), deskHired('backup')];
 }
 
-/** Every share of the map with how it is saved: Mr. Backupsy's results through the shared library */
+/**
+ * Every share of the map with how it is saved: Mr. Backupsy's results through the shared library. Once he was let go nobody backs up by his settings any more: a copy
+ * from then still counts, with its time — that there is none isn't known, as where he was never set up (`unset`: whoever is on his own may back up in another way)
+ */
 function hippoSavedAll(array $map): array
 {
-    [$settings, $truth, $apps] = hippoBackup();
+    [$settings, $truth, $apps, $works] = hippoBackup();
     $out = [];
     foreach ($map as $r) {
         foreach ($r['shares'] as $share) {
@@ -366,7 +369,8 @@ function hippoSavedAll(array $map): array
     foreach ($out as $share => $x) {
         $share = (string) $share;
         $info = backupProtectionInfo("/mnt/user/$share", $settings, $apps, $truth);
-        $out[$share] = hippoSaved($share, $info, $truth, hippoLess($share, $info, $x['tops'], $settings, $truth, $apps));
+        $saved = hippoSaved($share, $info, $truth, hippoLess($share, $info, $x['tops'], $settings, $truth, $apps));
+        $out[$share] = $works || in_array($saved['kind'], HIPPO_SAVED, true) ? $saved : ['kind' => 'unset', 'level' => null];
     }
     return $out;
 }

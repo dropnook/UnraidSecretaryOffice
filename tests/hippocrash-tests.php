@@ -649,7 +649,7 @@ function testHippoPartner(): void
     $flat = [];
     foreach (['de' => 'kein Backup\\.', 'en' => 'no backup\\.', 'fr' => 'aucune sauvegarde\\.', 'es' => 'sin copia', 'it' => 'nessun backup'] as $lang => $no) {
         $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json"), true);
-        foreach (['loss.unsure', 'fall.open', 'saved.unset', 'saved.server'] as $k) {
+        foreach (['loss.unsure', 'loss.unset', 'fall.open', 'saved.unset', 'saved.server', 'home.unset', 'home.heads_unset'] as $k) {
             if (!isset($w[$k]) || preg_match("/^$no|: $no/i", implode("\n", (array) $w[$k]) . '.')) {
                 $flat[] = "$lang $k";
             }
@@ -994,6 +994,52 @@ function testHippoLoss(): void
         $sc(['one' => 'gone']), $sc(['one' => 'all', 'shares' => $bare]), $sc(['one' => 'all', 'shares' => [['name' => 'a', 'kind' => 'offsite']]]), $sc(['one' => 'held', 'last' => true]), $sc(['one' => 'unknown']), $sc(['one' => 'all', 'shares' => []]), $sc(['one' => 'none', 'shares' => $bare]), $sc(['one' => 'none'])]));
     check('hippo loss: … where one failure costs nothing: a share without any backup before one saved in part', $sc(['one' => 'none', 'shares' => $bare]) > $sc(['one' => 'none', 'shares' => [['name' => 'a', 'kind' => 'offsite', 'less' => ['x']]]]));
     hardeningRm($tmp);
+}
+
+/**
+ * No backup set up at Mr. Backupsy's (2.1.1): whoever backs up in another way is never told that there is none. The same once he was let go: his settings stay
+ * (Mr. Restori finds the backups by them), but nobody backs up by them any more — a copy made elsewhere until then still counts
+ */
+function testHippoUnset(): void
+{
+    $tmp = hardeningTmp('hippo-unset');
+    $names = ['hippoSettings', 'hippoTruth', 'hippoAppShares', 'agentStaffFile'];
+    $keep = array_combine($names, array_map(fn (string $k) => $GLOBALS[$k] ?? null, $names));
+    $set = ['general' => ['dumps_share' => ['x']], 'kopia' => ['enabled' => ['yes']], 'share|Fotos' => ['mode' => ['kopia']], 'share|Musik' => ['mode' => ['snapshot']], 'share|Akten' => ['mode' => ['snapshot']], 'flash' => ['mode' => ['snapshot']]];
+    $truth = ['runs' => 3, 'cleared' => null, 'no_snaps' => [], 'new' => [], 'parts' => [], 'unheld' => [], 'archive_out' => [], 'targets' => ['aa' => ['name' => 'Kiste', 'level' => 'local', 'good' => ['Akten' => 700]]], 'partner' => [], 'last_start' => 900, 'children' => [],
+        'kopia' => ['good' => ['Fotos' => 1000], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null, 'storage' => 's3', 'level' => 'offsite']];
+    $map = ['disk1' => ['t' => 1, 'shares' => ['Fotos', 'Musik', 'Akten', 'Filme'], 'tops' => []]];
+    $kinds = function (array $hired, array $s, ?array $t) use ($map, $tmp): array {
+        file_put_contents("$tmp/staff.json", jsonEncode(['hired' => array_fill_keys($hired, 1)]));
+        [$GLOBALS['hippoSettings'], $GLOBALS['hippoTruth'], $GLOBALS['hippoAppShares'], $GLOBALS['agentStaffFile']] = [$s, $t, [], "$tmp/staff.json"];
+        return array_map(fn (array $x): array => [$x['kind'], $x['at'] ?? null], hippoSavedAll($map));
+    };
+    $unset = ['unset', null];
+    try {
+        $all = ['Fotos' => $unset, 'Musik' => $unset, 'Akten' => $unset, 'Filme' => $unset];
+        same('hippo unset: Mr. Backupsy never set up, whether he works here or not: of no share anything is said', [$all, $all], [$kinds(['hippocrash', 'backup'], [], null), $kinds(['hippocrash'], [], null)]);
+        same('hippo unset: he is set up: what his runs made, and «none» where they made none', ['Fotos' => ['offsite', 1000], 'Musik' => ['snapshot', null], 'Akten' => ['server', 700], 'Filme' => ['none', null]], $kinds(['hippocrash', 'backup'], $set, $truth));
+        same('hippo unset: he was let go, his settings are still there: the copy offsite still counts, with its time; of the others nothing is said', ['Fotos' => ['offsite', 1000]] + $all, $kinds(['hippocrash'], $set, $truth));
+        // the whole state, as the page gets it: where the record lies goes by the same rule
+        $lab = new HippoLab("$tmp/lab");
+        $lab->look(array_diff_key(watchDisksIni(), ['tank' => 1, 'tank2' => 1]), 1700060000);
+        $home = function (array $hired, array $s, ?array $t) use ($kinds, $lab): array {
+            $kinds($hired, $s, $t);
+            return array_intersect_key(hippoState($lab->facts, [], null)['home'], ['saved' => 1, 'unset' => 1]);
+        };
+        same('hippo unset: where the record lies: set up, he saves the stick; let go or never set up: not known', [['saved' => true, 'unset' => false], ['saved' => false, 'unset' => true], ['saved' => false, 'unset' => true]],
+            [$home(['hippocrash', 'backup'], $set, $truth), $home(['hippocrash'], $set, $truth), $home(['hippocrash', 'backup'], [], null)]);
+    } finally {
+        foreach ($keep as $k => $v) {
+            $GLOBALS[$k] = $v;
+        }
+        hardeningRm($tmp);
+    }
+    // the page: said once, without a number (tools/ui-clicks.mjs unsetDoctor() goes through all of it, in five languages)
+    foreach (['de', 'en', 'fr', 'it', 'es'] as $lang) {
+        $w = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json");
+        check("hippo unset: the words ($lang): there, without a number", is_string($w['loss.unset'] ?? null) && !str_contains($w['loss.unset'], '{') && is_string($w['home.unset'] ?? null) && is_string($w['home.heads_unset'] ?? null));
+    }
 }
 
 /** What counts as saved: only a copy that doesn't die with the disk, only from what a run made, with its own time */

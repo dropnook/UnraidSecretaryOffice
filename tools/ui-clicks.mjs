@@ -4517,6 +4517,87 @@ async function keptDoctor(browser) {
   return res;
 }
 
+// ------------------------------------------------------------------ Dr. Hippocrash without Mr. Backupsy (2.1.1)
+// No backup set up at Mr. Backupsy's: whoever backs up in another way never reads that there is none, nor a number that says
+// so. Five languages, the whole page: every tile, every row and card open, the boards, the disk record, its sheet on the page
+// and as the file that is downloaded, the reception and the search. The states are the desk's own (tests/ui/demo), their
+// shares and the record's place as the agent says them then.
+async function unsetDoctor(browser) {
+  const res = { route: 'unset doctor', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({});
+  const state = (name) => {
+    const s = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', `hippocrash-${name}.json`), 'utf8'));
+    s.patients.forEach((p) => { if (Array.isArray(p.loss.shares)) p.loss.shares = p.loss.shares.map((x) => ({ name: x.name, kind: 'unset', level: null })); });
+    [s.home, s.file.home].forEach((x) => Object.assign(x, { saved: false, away: false, partners: [], unset: true }));
+    return s;
+  };
+  const CLAIMS = ['loss.bare', 'loss.unsure', 'loss.partly', 'loss.saved', 'fall.bare', 'fall.partly', 'fall.saved', 'saved.snapshot', 'saved.server', 'saved.offsite', 'saved.partner', 'saved.usb',
+    'home.unsaved', 'home.heads_here', 'home.heads_away', 'home.heads_partner', 'home.saved.stick', 'home.saved.disk', 'home.saved.folder', 'home.saved.partner'];
+  const forms = (v) => (v && typeof v === 'object' ? Object.values(v) : [v]).map((x) => new RegExp(x.split(/\{\w+\}/).map((y) => y.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('[^\\n]{1,60}?'), 'giu'));
+  try {
+    for (const [lang, locale] of [['de', 'de-CH'], ['en', 'en-US'], ['fr', 'fr-CH'], ['it', 'it-CH'], ['es', 'es-ES']]) {
+      const w = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'hippocrash', 'lang', `${lang}.json`), 'utf8'));
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale, acceptDownloads: true });
+      const page = await ctx.newPage();
+      for (const name of ['nobackup', 'emergency', 'heads', 'disabled']) {
+        const fail = (what) => res.fails.push(`${lang}, ${name}: ${what}`);
+        const onError = (e) => fail(`page error: ${String(e.message).slice(0, 160)}`);
+        page.on('pageerror', onError);
+        const s = state(name);
+        h.setState('hippocrash', s);
+        // «would be gone if there is no backup» says it as it is: taken out before the rest is looked at
+        const clean = (text, where) => {
+          res.tested++;
+          const rest = forms(w['fall.open']).reduce((t, r) => t.replace(r, ''), text);
+          for (const k of CLAIMS) for (const r of forms(w[k])) { const m = r.exec(rest); r.lastIndex = 0; if (m) fail(`${where}: ${k}: «${m[0].slice(0, 80)}»`); }
+        };
+        const text = () => page.evaluate(() => document.getElementById('sso').innerText);
+        await page.goto('about:blank');
+        await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+        await page.waitForSelector('.hc-pt', { timeout: 8000 });
+        const shut = page.locator('.hc-pt[aria-expanded="false"], .hc-row .hc-name[aria-expanded="false"]');
+        for (let i = 0; i < 60 && await shut.count(); i++) await shut.first().click();
+        await page.evaluate(() => document.querySelectorAll('#sso details').forEach((d) => { d.open = true; }));
+        clean(await text(), 'the page');
+        const seen = await page.evaluate(() => ({ shares: [...document.querySelectorAll('.hc-saved, .hc-fate small')].map((e) => e.innerText.trim()), red: document.querySelectorAll('.hc-saved.hc-no, .hc-fate.hc-no, .row-meta .hc-no, .hc-fate.hc-yes').length,
+          rows: [...document.querySelectorAll('.hc-row .row-meta .hc-open')].map((e) => e.innerText.trim()) }));
+        const same = (a, b) => a.replace(/\.$/, '').toLowerCase() === b.toLowerCase();
+        res.tested += 3;
+        const odd = seen.shares.filter((x) => !same(x, w['saved.unset']));
+        if (!seen.shares.length || odd.length) fail(`the shares: ${seen.shares.length} said, not «not known»: ${odd.slice(0, 3).join(' | ')}`);
+        if (seen.red) fail(`${seen.red} of them red or ticked off`);
+        const places = s.patients.filter((p) => (p.loss.shares || []).length).length;
+        if (seen.rows.length !== places || seen.rows.some((x) => !same(x, w['loss.unset']))) fail(`«What would I lose?»: not once a line, without a number: ${seen.rows.join(' | ')}`);
+        if (!(await text()).includes(w['home.unset'])) fail('where the record lies: «not known» is missing');
+        if (s.file.heads.on && !(await text()).includes(w['home.heads_unset'])) fail('the headers\' copies: «not known» is missing');
+        // the sheet: on the page, on paper (what a PDF is made of) and as the file
+        await page.locator('button', { hasText: w['sheet.show'] }).first().click();
+        clean(await text(), 'the sheet');
+        await page.emulateMedia({ media: 'print' });
+        clean(await text(), 'the sheet on paper');
+        await page.emulateMedia({ media: null });
+        const [file] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.locator('button').filter({ hasText: new RegExp(`^\\s*${w['sheet.download']}\\s*$`) }).first().click()]);
+        clean(fs.readFileSync(await file.path(), 'utf8').replace(/<[^>]+>/g, ' '), 'the downloaded sheet');
+        // the search, and his card at the reception
+        await page.click('#sso-search');
+        await page.fill('#sso-palette-input', 'disk1');
+        await page.waitForTimeout(150);
+        clean(await page.evaluate(() => document.getElementById('sso-palette').innerText), 'the search');
+        await page.keyboard.press('Escape');
+        await page.goto(`${h.url}#/`, { waitUntil: 'load' });
+        await page.waitForTimeout(500);
+        clean(await text(), 'the reception');
+        page.off('pageerror', onError);
+      }
+      await ctx.close();
+    }
+  } catch (e) { res.fails.push(String(e.message || e).split('\n')[0].slice(0, 300)); }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ the bars over «Restored» and «At <partner>» (2026-11-20)
 // Twelve records of several kinds and outcomes: the bar over «Restored» like every list — a word, the kind's pick, the
 // state's pick (said in the note line, its × and «Show all» take it away); one VM started from its own row reads
@@ -4778,13 +4859,14 @@ if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await
 if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbFilesSetup(browser));
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await handDialog(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await keptDoctor(browser));
+if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await unsetDoctor(browser));
 await browser.close();
 await harness.close();
 
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'kept doctor': 'hippocrash', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
+const ONLY_OF = { 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);

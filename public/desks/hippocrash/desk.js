@@ -512,8 +512,8 @@ function toll(p) {
   const n = bare(p), some = partly(p), open = unsure(p), gap = p.gap || [];
   const also = (...x) => x.filter(Boolean).join(', ');
   const part = some ? T('loss.partly', { n: some }) : '';
-  if (gap.length) return { text: also(T('fall.all_of', { names: Office.namesSome(gap) }), n ? T('loss.bare', { n }) : '', open ? T('loss.unsure', { n: open }) : '', part), tone: 'no' };
-  if (n) return { text: also(T('fall.bare', { n }), open ? T('loss.unsure', { n: open }) : '', part), tone: 'no' };
+  if (gap.length) return { text: also(T('fall.all_of', { names: Office.namesSome(gap) }), n ? T('loss.bare', { n }) : '', unsureText(p), part), tone: 'no' };
+  if (n) return { text: also(T('fall.bare', { n }), unsureText(p), part), tone: 'no' };
   if (open) return { text: also(T('fall.open', { n: open }), part), tone: 'open' };
   if (!sharesOf(p).length) return { text: T('fall.empty'), tone: 'yes' };
   return some ? { text: T('fall.partly', { n: some }), tone: 'part' } : { text: T('fall.saved'), tone: 'yes' };
@@ -602,7 +602,7 @@ function lossBody(p, listed) {
 /** … where nothing is said to be gone: how they are saved, the worst in front */
 function stakes(p) {
   const n = bare(p), open = unsure(p), some = partly(p);
-  const text = [n ? T('loss.bare', { n }) : '', open ? T('loss.unsure', { n: open }) : '', some ? T('loss.partly', { n: some }) : ''].filter(Boolean).join(', ');
+  const text = [n ? T('loss.bare', { n }) : '', unsureText(p), some ? T('loss.partly', { n: some }) : ''].filter(Boolean).join(', ');
   return { text: text || T('fall.saved'), tone: n ? 'no' : open ? 'open' : some ? 'part' : 'yes' };
 }
 
@@ -625,6 +625,8 @@ function colleagues() {
 const sharesOf = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []);
 const bare = (p) => sharesOf(p).filter(lost).length;
 const unsure = (p) => sharesOf(p).filter((x) => tone(x) === 'open').length;
+/** … in words. No backup set up at Mr. Backupsy's: he knows it of none of them, so there is nothing to count */
+const unsureText = (p) => (!unsure(p) ? '' : sharesOf(p).every((x) => x.kind === 'unset') ? T('loss.unset') : T('loss.unsure', { n: unsure(p) }));
 const partly = (p) => sharesOf(p).filter((x) => saved(x) && !whole(x)).length;
 /** Every one of them, the worst loss first; parity, which holds no files, last */
 const byLoss = () => patients().slice().sort((a, b) => (a.kind === 'parity') - (b.kind === 'parity') || (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));
@@ -749,7 +751,7 @@ function lossSection() {
     const open = unsure(p);
     const all = sharesOf(p).length - n - some - open;
     if (n) meta.appendChild(el('span', 'hc-no', T('loss.bare', { n })));
-    if (open) meta.appendChild(el('span', 'hc-open', T('loss.unsure', { n: open })));
+    if (open) meta.appendChild(el('span', 'hc-open', Office.sentence(unsureText(p))));
     if (some) meta.appendChild(el('span', 'hc-part', T('loss.partly', { n: some })));
     if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
     if (p.kind !== 'parity' && never() && !Array.isArray(loss(p).shares)) meta.appendChild(el('span', '', T('loss.not_yet')));
@@ -1562,9 +1564,9 @@ function homeBox() {
   if (h.flash && h.same) p('same', { name: h.on });
   else p(`${h.flash ? 'twice' : 'once'}.${boot}`, { folder });
   // two places, two ways into a backup: with what Unraid starts from, or with the data folder
-  p(h.flash && h.saved ? `saved.${boot}` : (h.partners || []).length ? 'saved.partner' : h.away ? 'saved.folder' : 'unsaved');
+  p(h.flash && h.saved ? `saved.${boot}` : (h.partners || []).length ? 'saved.partner' : h.away ? 'saved.folder' : h.unset ? 'unset' : 'unsaved');
   p('print');
-  if ((file().heads || {}).on && file().heads.at) p(`heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : 'here'}`);
+  if ((file().heads || {}).on && file().heads.at) p(`heads_${(h.partners || []).length ? 'partner' : h.away ? 'away' : h.unset ? 'unset' : 'here'}`);
   const inside = filed().filter((d) => d.head && d.pool && d.pool === h.on);
   if (inside.length) p('heads_inside', { names: inside.map((d) => placeName(d)).join('; '), n: inside.length }).className = 'hc-warnline';
   return box;

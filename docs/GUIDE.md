@@ -668,7 +668,8 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   Only read, from what the server says about itself; no test, no disk is woken. Errors of memory, CPU and cards are the Night Watchman's.
 - **What would I lose?** For every disk and pool, the worst case first. A click shows what can happen, one disk failing and then the whole pool, what each would cost and
   what to do. Under it the shares that would be hit, each with its backup: offsite and as of when, at a partner, on USB, or none.
-  A snapshot on the same pool is no backup, it goes with the pool. Without a backup set up at Mr. Backupsy's it says «unclear», not «none»: other backups aren't known here.
+  A snapshot on the same pool is no backup, it goes with the pool. Without a backup set up at Mr. Backupsy's it says «whether backed up, I do not know»,
+  never «none» and without a number: other backups aren't known here. The same once you let him go; a copy he made elsewhere until then still counts, with its date.
   Reserve is what is left now, not how the pool was built, and a reserve that needs a disk with errors is none to rely on: then it says
   «I do not know». A share a partner has without some of its datasets is saved only in part, and they are named.
 - **In an emergency** a board stands at the top: what to be careful with, what is at stake, the safe next step, and first of all the way to
@@ -690,7 +691,7 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
   - **Header of encrypted disks** (off unless you switch it on): the small area at a disk's start without which it stays shut, even with the right password. A copy belongs to
     the passwords of its day: whoever has the disk, the copy and an old password gets at the data. So it is never on the flash drive nor on the sheet. Switching it off deletes the copies.
-  - The page says where the record is and whether your backup has it.
+  - The page says where the record is and whether your backup has it. Without one set up at Mr. Backupsy's: that this isn't known.
 - **The examination** fills the disk record and looks up which shares lie on which disk. It runs when you click *Examine now*, or on a schedule; there is none unless you
   set one. Sleeping disks are left asleep unless you want them woken, disks with a fault are left in peace, and it waits while a backup, a parity check or the mover is
   running. You can cancel it: it stops after the disk it is at, and what was read until then stays. Until the first one, the page doesn't know which shares lie where.
