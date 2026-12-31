@@ -9553,7 +9553,7 @@ function targetRowNode(r, opts = {}) {
   if (f && f.oldest_unit) meta.appendChild(el('span', '', f.oldest_copy ? T('targets.oldest', { unit: filesUnit(f.oldest_unit), when: fmt.date(f.oldest_copy) }) : T('targets.oldest_none', { unit: filesUnit(f.oldest_unit) })));
   main.appendChild(meta);
   // no room (K24): since when, how much was free, what has no copy there - and the way out
-  if (r.full) main.appendChild(el('div', 'row-meta bk-target-held bk-target-full', `${fullText(r.full)}. ${T(f ? 'files_way' : 'targets.full.way')}`));
+  if (r.full) main.appendChild(el('div', 'row-meta bk-target-held bk-target-full', `${fullText(r.full)}. ${T(f || (r.t && r.t.mode === 'files') ? 'files_way' : 'targets.full.way')}`));
   // … and what its last backup left without a new state until someone says «That's intended…»
   (f && Array.isArray(f.held) ? f.held : []).forEach((h) => {
     const line = el('div', 'row-meta bk-target-held');
@@ -10611,7 +10611,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

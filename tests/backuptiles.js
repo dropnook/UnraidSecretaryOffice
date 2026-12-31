@@ -19,12 +19,13 @@ const path = require('path');
 const deskFile = process.argv[2] || path.join(__dirname, '../public/desks/backup/desk.js');
 const coreFile = process.argv[3] || path.join(__dirname, '../public/assets/core.js');
 globalThis.OFFICE_DESK_TESTS = {};
+const said = [];             // every node's text as it was made (the nodes keep no children)
 let words = null;            // a block that looks at the sentences themselves sets it to a language's texts
 const T = (k, p) => (words ? words(k, p || {}) : k + (p ? ' ' + JSON.stringify(p) : ''));
 globalThis.Office = {
   scope: () => T, t: T, has: () => false, store: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {},
   selbar: () => {},
-  el: (tag, cls, text) => ({ tag, cls, text, dataset: {}, appendChild() {}, append() {} }),
+  el: (tag, cls, text) => { said.push(text || ''); return { tag, cls, text, dataset: {}, appendChild() {}, append() {} }; },
   place: (anchor, node) => { node.place = anchor; return node; },
   stat: (o) => ({ o, dataset: {} }),
   // the office's schedule tile (core.js, tests/sections.js schedule): here what he hands it
@@ -412,6 +413,8 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   same('full target: its row - first in the list, not up to date, last tried', [row.rank, row.current, !!row.full, B.targetLastText(row)], [0, false, true, `targets.last_tried {"when":"rel(${now - 86400})"}`]);
   let tile = B.targetsTile({});
   same('full target: the tile says since when, how much was free, how many parts have no copy - and alerts', [tile.alert, tile.sub.some((x) => x.includes('targets.full.since') && x.includes('targets.full.free') && x.includes('targets.full.none_n'))], [true, true]);
+  const rowText = (d) => { const r = idle(FULL, d); said.length = 0; B.targetRowNode(r); return said.join(' '); };
+  same('full target: ... the way out of plain files says nothing of Kopia, also before their size is known', [{}, { mode: 'kopia' }].map((d) => rowText(d).includes('files_way')), [true, false]);
   row = idle(undefined);
   same('full target: an agent before it - the last step\'s word alone, nothing measured', [!!row.full, row.full && row.full.free, B.startHint().includes('start_hint_first')], [true, null, false]);
   row = idle({ ...FULL, none: [], broke: 'media', free: 0, whole_gb: true, sure: false }, { mode: 'kopia' });
