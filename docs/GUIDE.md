@@ -723,8 +723,12 @@ She knows where everything lies and keeps it in order. She never deletes at once
 - **The treemap:** the shares by size. A click opens a share: every folder and file as a rectangle by size,
   coloured by kind or by age. It only shows; nothing can be deleted from it.
 - **Scans:** the first click on a share scans it. *Scan all…* does every share and asks first when a disk would wake.
+- **Docker's space:** images, volumes and containers are counted only when you click *Ask Docker*: on a server with
+  many layers that takes minutes.
 - **Clearing away:** unused templates, stacks, appdata folders and Docker's leftovers go into a storeroom first.
-  Only images and the build cache, which can be downloaded again, go for good.
+  Only images and the build cache go for good: images can be downloaded again, the cache is built anew.
+- **Docker's build cache:** what `docker build` kept. It can hold the layers of images you deleted, so their space comes
+  free in full only once it goes too. Docker clears it in the background. When Docker doesn't answer, she says so.
 - **Logos** for containers without a picture.
 - **Schedule:** her tour on its own, off until you set it. What sleeps is left out and named.
 - **Leave places out:** under the wake switch at the top. Tick shares, pools or the array and she leaves them alone:

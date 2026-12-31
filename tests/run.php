@@ -45414,11 +45414,6 @@ function testSpace(): void
         [array_map(fn ($f) => [$f['name'], $f['bytes'], $f['source'], $f['containers']], $s['appdata']['folders']),
          array_map(fn ($v) => [$v['name'], count($v['disks']), $v['disks'][0]['bytes'], $v['disks'][0]['allocated']], $s['vms'])]);
     same('space: what slept, named', ['disk2', 'tank'], $s['asleep']);
-    same('space: Docker\'s df — its sizes (powers of 1000), counts, what could go; a unit it doesn\'t know: none',
-        [['size' => 6_300_000_000, 'reclaimable' => 1_200_000_000, 'count' => 9, 'active' => 5], ['size' => 512_500, 'reclaimable' => 0, 'count' => 3, 'active' => 1], null, 0],
-        [($df = spaceDockerDf("{\"Active\":\"5\",\"Reclaimable\":\"1.2GB (19%)\",\"Size\":\"6.3GB\",\"TotalCount\":\"9\",\"Type\":\"Images\"}\n"
-            . "{\"Active\":\"1\",\"Reclaimable\":\"0B (0%)\",\"Size\":\"512.5kB\",\"TotalCount\":\"3\",\"Type\":\"Local Volumes\"}\nnot json\n"))['images'], $df['volumes'],
-         spaceHumanBytes('12 parsecs'), spaceHumanBytes('0B')]);
     same('space: the history keeps each pool, the array, each data disk and the boot device (a pool without a size: none)',
         ['pool:cache', 'pool:fast', 'pool:tank', 'array', 'disk:disk1', 'disk:disk2', 'disk:flash'], array_keys(spaceHistoryPoints($s)));
 
@@ -45466,7 +45461,7 @@ function testSpace(): void
         !preg_match('/\[\'(du|smartctl)\'|bin\(\'(du|smartctl)\'\)|\$zfs, \'(set|destroy|snapshot|rename|create)\'|\$zpool, \'(scrub|set|clear)\'|file_put_contents|unlink\(|rename\(/', $src)
         && substr_count($src, "'nice'") === 1 && str_contains($src, "['nice', '-n', '10', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', SPACE_JOB]")
         && substr_count($src, 'writeAtomic(') === 2 && str_contains($src, "[\$zfs, 'list', '-Hp'"));
-    check('space: zfs list -r only on the awake pools (poolsBySleep), btrfs only on an awake pool, Docker\'s df only while its place is awake',
+    check('space: zfs list -r only on the awake pools (poolsBySleep), btrfs only on an awake pool, Docker\'s build cache only while its place is awake',
         str_contains($src, "poolsBySleep(\$names, \$asleep)['awake']") && str_contains($src, "!baseAsleep((string) \$name, \$asleep)") && str_contains($src, '!$sleeping && file_exists('));
 }
 
@@ -45651,7 +45646,7 @@ function testWhereBuilding(): void
  */
 function testCleanupTick(): void
 {
-    same('cleanup tick: her parts, in order', ['jobs' => 'clJobsTick', 'backup' => 'clBackupFlagTick', 'where' => 'whereJobsTick', 'drill' => 'clDrillCopiesTick',
+    same('cleanup tick: her parts, in order', ['jobs' => 'clJobsTick', 'prune' => 'clPruneTick', 'backup' => 'clBackupFlagTick', 'where' => 'whereJobsTick', 'drill' => 'clDrillCopiesTick',
         'docker' => 'clDockerBackTick', 'scheduled' => 'clScheduledTick', 'space' => 'spaceTick', 'map' => 'whereMapTick'], clTickParts());
     same('cleanup tick: each a function', [], array_keys(array_filter(clTickParts(), fn ($f) => !is_callable($f))));
     $ran = [];
@@ -84952,6 +84947,304 @@ SH);
     exec('rm -rf ' . escapeshellarg($tmp));
 }
 
+/**
+ * What Docker says its data takes (agent/lib/dockerdisk.php, 2.1.1 — K22: a server whose `docker system df` takes minutes
+ * never showed its build cache, «unknown» was written as 0). Both shapes of the API's answer, an empty list (a real 0), and
+ * everything that is no answer: never 0.
+ */
+function testDockerDisk(): void
+{
+    $rec = fn (string $type, int $size, bool $use = false, bool $shared = false): array =>
+        ['ID' => 'x', 'Type' => $type, 'InUse' => $use, 'Shared' => $shared, 'Size' => $size, 'CreatedAt' => '2026-12-31T10:00:00Z', 'LastUsedAt' => null, 'UsageCount' => 1];
+    $items = [$rec('regular', 3_000_000_001), $rec('exec.cachemount', 500), $rec('source.local', 4), $rec('regular', 700, true), $rec('regular', 1_000_000, false, true),
+              $rec('internal', 90), $rec('frontend', 10)];
+    $want = ['size' => 3_001_001_305, 'reclaimable' => 3_000_000_505, 'count' => 7, 'active' => 1, 'offered' => 3, 'shared' => 1_000_000, 'in_use' => 700];
+    $ask = fn (string $part, mixed $j, int $exit = 0, int $code = 200): array => dockerDiskAnswer($part, $exit, $code, is_string($j) ? $j : (string) json_encode($j));
+    same('docker disk: the build cache in bytes — offered is what a prune takes: not what a build uses, what images hold too, BuildKit\'s own',
+        ['ok' => true, 'why' => null, 'data' => $want], $ask('cache', ['BuildCacheUsage' => ['TotalCount' => 7, 'Items' => $items]]));
+    same('docker disk: … the same from the older shape (a list «BuildCache»), and from both side by side', [$want, $want],
+        [$ask('cache', ['BuildCache' => $items])['data'], $ask('cache', ['BuildCache' => $items, 'BuildCacheUsage' => ['TotalCount' => 7]])['data']]);
+    $zero = ['size' => 0, 'reclaimable' => 0, 'count' => 0, 'active' => 0, 'offered' => 0, 'shared' => 0, 'in_use' => 0];
+    same('docker disk: an empty build cache is a real 0 — in every way Docker says it', [$zero, $zero, $zero, $zero],
+        array_map(fn (string $j) => $ask('cache', $j)['data'], ['{"BuildCache":[]}', '{"BuildCache":null}', '{"BuildCacheUsage":{}}', '{"BuildCache":[],"BuildCacheUsage":{}}']));
+    same('docker disk: no answer in time is «slow», one that can\'t be read «answer» — never a number', [['slow', null], ...array_fill(0, 9, ['answer', null])],
+        array_map(fn (array $r) => [$r['why'], $r['data']], [$ask('cache', '', 124, 0), $ask('cache', '', 7, 0), $ask('cache', 'not json'), $ask('cache', ''), $ask('cache', '{}'),
+            $ask('cache', '{"message":"page not found"}', 0, 404), $ask('cache', '{"BuildCache":"many"}'), $ask('cache', '{"BuildCacheUsage":{"TotalCount":9}}'),
+            $ask('cache', '{"BuildCache":[{"Size":"3GB"}]}'), $ask('images', '{"BuildCache":[]}')]));
+    same('docker disk: images, containers, volumes from the new shape (what is 0 is left out)',
+        [['size' => 7920716509, 'reclaimable' => 2643000000, 'count' => 13, 'active' => 7], ['size' => 48400, 'reclaimable' => 0, 'count' => 7, 'active' => 7], ['size' => 0, 'reclaimable' => 0, 'count' => 0, 'active' => 0]],
+        [$ask('images', ['ImageUsage' => ['ActiveCount' => 7, 'TotalCount' => 13, 'TotalSize' => 7920716509, 'Reclaimable' => 2643000000]])['data'],
+         $ask('containers', ['ContainerUsage' => ['ActiveCount' => 7, 'TotalCount' => 7, 'TotalSize' => 48400]])['data'], $ask('volumes', '{"VolumeUsage":{}}')['data']]);
+    same('docker disk: … and from the older one, added up as the docker command does',
+        [['size' => 1000, 'reclaimable' => 500, 'count' => 2, 'active' => 1], ['size' => 70, 'reclaimable' => 20, 'count' => 3, 'active' => 1], ['size' => 9, 'reclaimable' => 4, 'count' => 3, 'active' => 1]],
+        [$ask('images', ['LayersSize' => 1000, 'Images' => [['Size' => 600, 'SharedSize' => 100, 'Containers' => 1], ['Size' => 500, 'SharedSize' => 100, 'Containers' => 0]]])['data'],
+         $ask('containers', ['Containers' => [['SizeRw' => 50, 'State' => 'running'], ['SizeRw' => 20, 'State' => 'exited'], ['State' => 'created']]])['data'],
+         $ask('volumes', ['Volumes' => [['UsageData' => ['Size' => 5, 'RefCount' => 1]], ['UsageData' => ['Size' => 4, 'RefCount' => 0]], ['UsageData' => ['Size' => -1, 'RefCount' => 0]]]])['data']]);
+    // one place asks, one part at a time; `docker system df` nowhere
+    $asks = [];
+    foreach (array_merge(glob(OFFICE_DIR . '/agent/*.php') ?: [], glob(OFFICE_DIR . '/agent/lib/*.php') ?: [], glob(OFFICE_DIR . '/agent/desks/*.php') ?: []) as $file) {
+        $code = php_strip_whitespace($file);        // the comments name it too (Unraid's PHP has no tokenizer)
+        if (str_contains($code, '/system/df') || preg_match("/'system', *'df'|'builder', *'prune'/", $code)) {
+            $asks[] = basename($file);
+        }
+    }
+    same('docker disk: only dockerdisk.php asks Docker\'s system/df, always with a type', [['dockerdisk.php'], '/system/df?type=build-cache&verbose=1'], [$asks, dockerDiskPath('cache')]);
+}
+
+/**
+ * Ms. Dustdevil and Docker's build cache (2.1.1, K22), against a stand-in for dockerd at a socket of its own: who asks
+ * (a page, a click, after a removal — never a tick, her schedule or the agent's start), a time-out and an unreadable answer
+ * are said and never asked again by themselves, the clearing runs in the background, once, and a restart of the agent
+ * leaves nothing hanging; «Storage»'s expensive questions only on a click.
+ */
+function testCleanupBuildCache(): void
+{
+    $tmp = hardeningTmp('buildcache');
+    // dockerd's stand-in: every request noted; answered from ans-<what>; no such file = it stays silent, the line open
+    file_put_contents("$tmp/dockerd.php", <<<'PHP'
+<?php
+$dir = $argv[1];
+$srv = stream_socket_server("unix://$dir/docker.sock");
+$open = [];
+$end = hrtime(true) + 240 * 1e9;
+while (hrtime(true) < $end && is_dir($dir)) {
+    $r = array_merge([$srv], array_column($open, 'c'));
+    $w = $e = null;
+    @stream_select($r, $w, $e, 0, 20000);
+    if (in_array($srv, $r, true) && ($c = @stream_socket_accept($srv, 0))) {
+        $line = explode(' ', (string) fgets($c));
+        $what = str_contains($line[1] ?? '', '/build/prune') ? 'prune' : (preg_match('/type=([a-z-]+)/', $line[1] ?? '', $m) ? $m[1] : 'other');
+        while (trim((string) fgets($c)) !== '');
+        file_put_contents("$dir/asked", "{$line[0]} $what\n", FILE_APPEND);
+        $open[] = ['c' => $c, 'what' => $what];
+    }
+    foreach ($open as $i => $o) {
+        if (is_file("$dir/ans-{$o['what']}")) {
+            [$code, $body] = explode("\n", (string) file_get_contents("$dir/ans-{$o['what']}"), 2);
+            @fwrite($o['c'], "HTTP/1.1 $code X\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n$body");
+            fclose($o['c']);
+            unset($open[$i]);
+        } elseif (in_array($o['c'], $r, true) && feof($o['c'])) {
+            fclose($o['c']);
+            unset($open[$i]);
+        }
+    }
+}
+PHP);
+    $pipes = [];
+    $quiet = ['file', '/dev/null', 'w'];
+    $dockerd = proc_open([PHP_BINARY, "$tmp/dockerd.php", $tmp], [0 => ['file', '/dev/null', 'r'], 1 => $quiet, 2 => $quiet], $pipes);
+    for ($i = 0; $i < 250 && !file_exists("$tmp/docker.sock"); $i++) {
+        usleep(20000);
+    }
+    file_put_contents("$tmp/docker", "#!/bin/sh\necho 29.8.2\n");           // the short look «does Docker answer at all?»: yes
+    chmod("$tmp/docker", 0755);
+    $path = getenv('PATH');
+    putenv("PATH=$tmp:$path");
+    $cacheFile = clCacheFile();
+    $before = is_file($cacheFile) ? file_get_contents($cacheFile) : null;
+    $keep = array_intersect_key($GLOBALS, array_flip(['clJobs', 'clCache', 'clRaw', 'space', 'spaceTried']));
+    unset($GLOBALS['clRaw'], $GLOBALS['houseDockerSilent'], $GLOBALS['clPruneOrphan']);
+    $GLOBALS['houseDockerSock'] = "$tmp/docker.sock";
+    $GLOBALS['clJobs'] = ['queue' => [], 'running' => []];
+    $GLOBALS['clCache'] = ['format' => CL_CACHE_FORMAT, 'flash' => null, 'sizes' => [], 'compose' => [], 'icons' => []];
+    $GLOBALS['space'] = ['time' => time(), 'docker' => ['asleep' => []]];
+    $GLOBALS['spaceFile'] = "$tmp/space.json";
+    @mkdir(RUN_DIR, 0700, true);
+    $answer = fn (string $what, ?string $body, int $code = 200) => $body === null ? @unlink("$tmp/ans-$what") : writeAtomic("$tmp/ans-$what", "$code\n$body");
+    $asked = function () use ($tmp): array {
+        $l = array_values(array_filter(explode("\n", (string) @file_get_contents("$tmp/asked"))));
+        @unlink("$tmp/asked");
+        return $l;
+    };
+    $ticks = function (callable $until): bool {
+        for ($i = 0; $i < 500; $i++) {
+            clJobsTick();
+            clPruneTick();
+            if ($until()) {
+                return true;
+            }
+            usleep(20000);
+        }
+        return false;
+    };
+    $list = (string) json_encode(['BuildCacheUsage' => ['TotalCount' => 2, 'Items' => [['Type' => 'regular', 'Size' => 4_200_000_000], ['Type' => 'regular', 'Size' => 1000, 'Shared' => true]]]]);
+    $row = function (): ?array {
+        $e = clDockerEntries(['docker' => ['ok' => true, 'containers' => [], 'by_id' => [], 'volumes' => []], 'templates' => [], 'stacks' => ['list' => []]], clCache(), fn () => false);
+        return $e ? array_intersect_key($e[0], array_flip(['id', 'bytes', 'total', 'why'])) : null;
+    };
+    try {
+        // no answer in time: said, no 0, no row — and a page opened again doesn't ask again
+        clBuildAsk(false, 1);
+        $s = clBuildState(clCache());
+        same('build cache: no answer in time — «slow», nothing known (never 0), no row', [['GET build-cache'], 'slow', null, null, null],
+            [$asked(), $s['fail']['why'] ?? null, $s['reclaimable'], $s['at'], $row()]);
+        clBuildAsk(false, 1);
+        unset($GLOBALS['clCache']);                // … nor after a restart of the agent (read back from her file)
+        clDockerJobsStart();
+        clBuildAsk(false, 1);
+        same('build cache: after a time-out neither the page nor a restart asks again', [[], 'slow'], [$asked(), clBuildState(clCache())['fail']['why'] ?? null]);
+        $answer('build-cache', $list);
+        clBuildAsk(true, 5);
+        $s = clBuildState(clCache());
+        same('build cache: a click asks again — the numbers in bytes, the failure gone, the row offers what can go',
+            [['GET build-cache'], null, 4_200_000_000, 4_200_001_000, ['id' => 'cache:build', 'bytes' => 4_200_000_000, 'total' => 4_200_001_000, 'why' => null]],
+            [$asked(), $s['fail'], $s['reclaimable'], $s['size'], $row()]);
+        $at = $s['at'];
+        $answer('build-cache', '<html>', 502);
+        clBuildAsk(true, 5);
+        $s = clBuildState(clCache());
+        same('build cache: an answer that can\'t be read — said, what was read before stays with its time', ['answer', 4_200_000_000, $at, 4_200_000_000],
+            [$s['fail']['why'] ?? null, $s['reclaimable'], $s['at'], $row()['bytes'] ?? null]);
+        same('build cache: 2.1.0\'s record (0 for «no answer») counts as never asked', null, clBuildKnown(['build' => ['at' => 1, 'size' => 0, 'reclaimable' => 0]]));
+        $GLOBALS['houseDockerSilent'] = hrtime(true) / 1e9;
+        $asked();
+        clBuildAsk(true, 5);
+        same('build cache: a silent Docker isn\'t asked (the house\'s quiet time)', [], $asked());
+        unset($GLOBALS['houseDockerSilent']);
+
+        // who asks: her page (refresh) and clicks — not a tick, her schedule, the start
+        $answer('build-cache', $list);
+        clBuildAsk(true, 5);
+        $asked();
+        $GLOBALS['clScanStub'] = fn () => ['docker' => ['list' => []]];
+        clTickEach(clTickParts());
+        spaceDockerRead([], [], false);
+        same('build cache: a tick and the look behind it ask Docker nothing', [], $asked());
+        unset($GLOBALS['clScanStub']);
+        $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/cleanup.php');
+        preg_match_all("/'(\\w+)' *=> fn \\(array \\\$r\\) => \\['ok' => true, 'state' => clScan\\([^\\n]*(?:ask: '(\\w+)'|'(click)')\\)\\]/", $src, $m, PREG_SET_ORDER);
+        same('build cache: opening the page asks as «page», «Tour» and «Ask again» as a click', ['refresh page', 'scan click', 'cache_ask click'],
+            array_map(fn ($x) => $x[1] . ' ' . ($x[2] ?: $x[3]), $m));
+        check('build cache: the agent\'s start, Docker coming back and her schedule look without asking', str_contains($src, "        whereMapStart();\n        clScan();\n")
+            && str_contains($src, "(\$scan ?? fn () => clScan(false, true, true))()") && str_contains($src, "(\$scan ?? 'clScan')();") && str_contains($src, "string \$ask = '')"));
+
+        // images removed: said while a build cache could hold their layers
+        same('build cache: no images removed — nothing said about their space', null, clBuildState(clCache())['images_gone']);
+        clImagesGone();
+        check('build cache: images removed — said, as long as the build cache has something to give', is_int(clBuildState(clCache())['images_gone']));
+        $answer('build-cache', '{"BuildCacheUsage":{}}');
+        clBuildAsk(true, 5);
+        same('build cache: … and not without a build cache (an empty one: no row either)', [null, 0, null], [clBuildState(clCache())['images_gone'], clBuildState(clCache())['size'], $row()]);
+
+        // the clearing: in the background, once
+        $answer('build-cache', $list);
+        clBuildAsk(true, 5);
+        $asked();
+        $GLOBALS['clScanStub'] = fn () => ['backup_running' => false, 'docker' => ['list' => [['id' => 'cache:build', 'kind' => 'cache', 'name' => 'build cache', 'category' => 'cache',
+            'bytes' => 4_200_000_000, 'why' => clBuildWhy(clBuildKnown(clCache()), clPruneRun())]]]];
+        $refused = function (): ?string {
+            try {
+                clRemove(['cache:build']);
+                return null;
+            } catch (Problem $e) {
+                return $e->key;
+            }
+        };
+        if (bin('docker')) {
+            $t = hrtime(true);
+            $r = clRemove(['cache:build']);
+            same('build cache: the click answers at once, the clearing waits for its turn in the background', [[['id' => 'cache:build', 'ok' => true, 'started' => true]], true],
+                [$r['results'], (hrtime(true) - $t) / 1e9 < 3]);
+            same('build cache: a second start is refused while it waits', 'cleanup_cache_running', $refused());
+        } else {
+            clPruneBegin(false);
+        }
+        clJobsTick();
+        for ($i = 0, $log = []; $i < 250 && !$log; $i++) {
+            usleep(20000);
+            $log = $asked();
+        }
+        same('build cache: running — Docker told once, at the same socket; the row says so with what is going; a second start refused',
+            [['POST prune'], ['count' => 1, 'bytes' => 4_200_000_000], 'cache_running', false, 'cleanup_cache_running'],
+            [$log, array_diff_key(clBuildState(clCache())['run'] ?? [], ['since' => 1]), $row()['why'] ?? null, clPruneBegin(false)['ok'], clPruneBegin(false)['error']['key'] ?? null]);
+        clBuildAsk(true, 1);
+        same('build cache: nobody asks Docker while it clears', [], $asked());
+
+        // the agent restarts in the middle: the clearing goes on and is seen to its end
+        $job = $GLOBALS['clJobs']['running']['prune:cache'];
+        $GLOBALS['clJobs'] = ['queue' => [], 'running' => []];
+        clDockerJobsStart();
+        same('build cache: a new agent finds it still running, no second start, nothing asked', [1, 'cache_running', false, []],
+            [clPruneRun()['count'] ?? null, $row()['why'] ?? null, clPruneBegin(false)['ok'], $asked()]);
+        $answer('prune', '{"CachesDeleted":["a"],"SpaceReclaimed":4200000000}');
+        $answer('build-cache', '{"BuildCacheUsage":{}}');
+        check('build cache: … its end is seen', $ticks(fn () => clPruneRun() === null));
+        same('build cache: … said to be over without Docker\'s words, asked once what is left, no record kept', ['lost', ['GET build-cache'], 0, false],
+            [clBuildState(clCache())['last']['how'] ?? null, $asked(), clBuildState(clCache())['size'], file_exists(RUN_DIR . '/' . CL_PRUNE_RECORD)]);
+        foreach ($job['procs'] as $p) {
+            proc_close($p);
+        }
+        // … or it went with the agent
+        writeAtomic(RUN_DIR . '/' . CL_PRUNE_RECORD, jsonEncode(['v' => 1, 'pid' => 2, 'start' => 1, 'asked' => time() - 60, 'count' => 5, 'bytes' => 6]));
+        clDockerJobsStart();
+        same('build cache: a clearing that ended with the agent hangs nowhere, and the start asks nothing', [null, 'lost', [], false],
+            [clPruneRun(), clBuildState(clCache())['last']['how'] ?? null, $asked(), file_exists(RUN_DIR . '/' . CL_PRUNE_RECORD)]);
+
+        // to its end: what Docker says it deleted, then asked what is left
+        $answer('build-cache', $list);
+        clBuildAsk(true, 5);
+        clImagesGone();
+        $answer('build-cache', '{"BuildCacheUsage":{}}');
+        $asked();
+        clPruneBegin(false);
+        $ticks(fn () => clPruneRun() === null);
+        $s = clBuildState(clCache());
+        same('build cache: cleared — Docker\'s own count and bytes, asked what is left (a real 0), nothing more to say about the images',
+            [['POST prune', 'GET build-cache'], 'done', 1, 4_200_000_000, 0, null, null], [$asked(), $s['last']['how'] ?? null, $s['last']['count'] ?? null, $s['last']['bytes'] ?? null, $s['size'], $s['images_gone'], $row()]);
+        $answer('prune', '{"message":"a prune operation is already running"}', 409);
+        clPruneBegin(false);
+        $ticks(fn () => clPruneRun() === null);
+        $l = clBuildState(clCache())['last'] ?? [];
+        same('build cache: Docker refuses — said with its words', ['failed', 'a prune operation is already running'], [$l['how'] ?? null, $l['detail'] ?? null]);
+
+        // «Storage»: images, volumes, containers only on a click, one after the other
+        $asked();
+        $GLOBALS['clDfCommand'] = ['/bin/sh', '-c', 'echo x >> ' . escapeshellarg("$tmp/df") . '; echo \'{"ok":true,"why":null,"data":{"size":7,"reclaimable":3,"count":2,"active":1}}\''];
+        $cache = clCache();
+        clSaveCache(['df_asking' => CL_DF_PARTS] + $cache);
+        clDfNext();
+        same('storage: one question at a time, the page is told what is being counted', [['df:images'], CL_DF_PARTS], [array_keys($GLOBALS['clJobs']['queue']), clDfState()['asking']]);
+        $ticks(fn () => clDfState()['asking'] === []);
+        $d = clDfState();
+        same('storage: all three answered, each with its own time, into the page\'s state', [3, [7, 3, 2], true, [], 7],
+            [substr_count((string) @file_get_contents("$tmp/df"), 'x'), [$d['df']['volumes']['size'] ?? null, $d['df']['volumes']['reclaimable'] ?? null, $d['df']['volumes']['count'] ?? null],
+             is_int($d['df']['containers']['at'] ?? null), $d['failed'], readJson("$tmp/space.json")['docker']['df']['images']['size'] ?? null]);
+        clSaveCache(['df_asking' => ['containers']] + clCache());
+        clDfDone('containers', '', true);
+        $d = clDfState();
+        same('storage: one that took too long says so and keeps what it said before; nobody asks it again', ['slow', 7, [], []],
+            [$d['failed']['containers']['why'] ?? null, $d['df']['containers']['size'] ?? null, $d['asking'], array_keys($GLOBALS['clJobs']['queue'])]);
+        clSaveCache(['df_asking' => ['volumes', 'containers']] + clCache());
+        unset($GLOBALS['clCache']);
+        clDockerJobsStart();
+        clTickEach(clTickParts());
+        $d = clDfState();
+        same('storage: a restart cuts the questions — said, not asked again', [['cut', 'cut'], [], [], []],
+            [[$d['failed']['volumes']['why'] ?? null, $d['failed']['containers']['why'] ?? null], $d['asking'], array_keys($GLOBALS['clJobs']['queue'] + $GLOBALS['clJobs']['running']), $asked()]);
+        check('storage: the click is her one way there, never a look, a tick or her tour', substr_count($src, 'clDfAsk()') === 2 && str_contains($src, "'docker_df'     => fn (array \$r) => clDfAsk()")
+            && isset(desks()['cleanup']['jobs'][CL_DF_JOB]) && !str_contains((string) file_get_contents(OFFICE_DIR . '/agent/lib/space.php'), 'clDfNext'));
+        $GLOBALS['space'] = [];
+        $GLOBALS['clCache'] = ['format' => CL_CACHE_FORMAT, 'sizes' => []];
+        $GLOBALS['space'] = ['docker' => ['df' => ['at' => 123, 'images' => ['size' => 5, 'reclaimable' => 1, 'count' => 1, 'active' => 1], 'cache' => ['size' => 0]]]];
+        clDockerJobsStart();
+        same('storage: 2.1.0\'s count stays with its time, its build cache doesn\'t', [5, 123, false], [clDfState()['df']['images']['size'] ?? null, clDfState()['df']['images']['at'] ?? null, isset(clDfState()['df']['cache'])]);
+    } finally {
+        proc_terminate($dockerd, 9);
+        proc_close($dockerd);
+        putenv("PATH=$path");
+        foreach (['clScanStub', 'houseDockerSock', 'houseDockerSilent', 'houseDockerAnswered', 'clPruneOrphan', 'clDfCommand', 'spaceFile', 'clRaw', 'clCache', 'space'] as $k) {
+            unset($GLOBALS[$k]);
+        }
+        foreach ($keep + ['space' => null, 'clJobs' => ['queue' => [], 'running' => []]] as $k => $v) {
+            $GLOBALS[$k] = $v;
+        }
+        @unlink(RUN_DIR . '/' . CL_PRUNE_RECORD);
+        $before === null ? @unlink($cacheFile) : file_put_contents($cacheFile, $before);
+        hardeningRm($tmp);
+    }
+}
+
 /** The scenarios' runner looks how full the test server's pools are before anything on it is touched (from 80 % Ms. Moverelli moves the base's young files too) */
 function testScenarioPoolFull(): void
 {
@@ -90061,7 +90354,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                       'testWatchmanHandMore', 'testWatchmanLikeName', 'testWatchmanLikeWays', 'testWatchmanLikeRounds', 'testWatchmanLikeYear',
                       'testMoverelliFit', 'testMoverelliIni', 'testMoverelliIniTolerant', 'testMoverelliMoveBin', 'testMoverelliRun', 'testMoverelliGates', 'testMoverelliForeign', 'testMoverelliPage', 'testRefusedRowWords', 'testMoverelliImport', 'testNightPlan', 'testNightRun', 'testJackChaos', 'testNightOrder', 'testLetGoStartsNothing', 'testLetGoClears', 'testNightHerPool', 'testNightPicture', 'testMoverelliRunPicture', 'testNightJackCard', 'testNightJackInHerCard', 'testNightSteps', 'testNightReserve', 'testNightSnaps', 'testPoolJackOutside', 'testPoolNonZfs', 'testMoverelliSharesGone', 'testMoverelliTiles', 'testMoverelliSuggestJack', 'testMoverelliUnraid', 'testMoverelliUnraidProgress', 'testMoverelliStop', 'testMoverelliArrayStop', 'testMoverelliPowerCut', 'testMoverelliNothingMoved', 'testMoverelliCardLag', 'testMoverelliCardFile', 'testMoverelliLeftWhy', 'testMoverelliSyncMoved', 'testMoverelliTwins', 'testMoverelliNeverMoves', 'testMoverelliEta', 'testMoverelliPreferDisks', 'testMoverelliTidy', 'testMoverelliShareRoot', 'testMoverelliTrailingSpace', 'testMoverelliFuture', 'testMoverelliLeftCodesPage', 'testOfficeFmtSize', 'testMoverelliIdleRules', 'testMoverelliPageTruth', 'testMoverJackTruthRest', 'testGreetTruth', 'testMoverelliFill', 'testPoolLevel', 'testPoolBytes', 'testStreamerTab', 'testJackRemoveServer', 'testJackSaveReconnect', 'testJackConnectNoChange', 'testJackByWords', 'testStreamerBudget', 'testStreamerReset', 'testStreamerFix3', 'testDialogSeen', 'testStreamerShares', 'testJackYield',
                       'testBackupPackages', 'testBackupFoundAside', 'testBackupKopiaItems', 'testBackupKopiaSplitTags', 'testBackupLayoutRules', 'testBackupPlaceArchives', 'testBackupBaseNamedRules', 'testBackupUnheld', 'testBackupUnheldVms', 'testBackupPlaceLike1992', 'testBackupTargetGlobalRule', 'testBackupKopiaWord', 'testBackupNewLocal', 'testBackupNewLocalOffice', 'testBackupPlace', 'testSetupUnfold', 'testSetupFilter', 'testSetupTiles', 'testSetupFirstPlace', 'testBackupPlaceOffer', 'testSetupAsleepKept', 'testSetupGoneApp', 'testSetupStoppedKept', 'testSetupNoDocker', 'testSetupBom', 'testSetupDupKey', 'testSetupUntrusted', 'testSetupKopiaGone', 'testSetupUsbOnly', 'testSetupDockerOffKeeps', 'testSetupOldUserScript', 'testSetupPoolGone', 'testBackupPresets', 'testBackupSkip', 'testBackupVmOrder', 'testBackupVmWarn', 'testBackupBtrfsBrake', 'testPartnerAtOnce', 'testBackupArrayStop', 'testBackupPruneOwn', 'testBackupKopiaAutostart', 'testBackupKopiaOrder', 'testTargetsIni', 'testTargetsKopiaCalls', 'testBackupTargets', 'testAdvisorTarget', 'testTargetDisk', 'testRestoreTargets', 'testRestoreTargetsFlows', 'testTargetFormat', 'testWatchmanTargetExpected', 'testAgentBackupHooks', 'testBackupRecoverNotes', 'testDataTrust', 'testBackupScheduledUnset', 'testBackupNotifyLang', 'testBackupNotifyItems', 'testNotifyPlain', 'testJackStreamerName', 'testRetentionPartner', 'testOfficeHome', 'testBackupEpipe', 'testBackupPartnerPhase', 'testBackupMountNames', 'testBackupInside', 'testBackupPartnerOffice', 'testBackupReview172', 'testBackupFlashNever', 'testBackupKopiaNever', 'testPartnerEnded', 'testBackupAnewChoice', 'testPartnerStaleName', 'testBackupAsleep', 'testBackupAsleepOffice', 'testIcons', 'testIconSquare', 'testRestore', 'testRestoreJobs', 'testRestoreRunCard', 'testJobStale', 'testJobSilentRuns', 'testNoWallWaits', 'testRestoreVmFit', 'testRestoreVmForeign', 'testRestoreStack', 'testSetupMakeDataset', 'testSetupMakeFolder', 'testRestoreShares', 'testRestoreSnapsHold', 'testRestoreSubvolGap', 'testRestoreTwoParts', 'testRestorePaths', 'testRestoreBrowse', 'testRestoreEntryBrowse', 'testRestoreEntryPick', 'testRestoreEntryInner', 'testRestoreEntryInnerCopy', 'testRestoreNextcloud', 'testRestoreFindings', 'testRestoreDatabases', 'testRestoreDbStopped', 'testRestoreNames', 'testRestoreInUse', 'testRestoreSettled', 'testRestoreUnfinished', 'testRestoreAcls', 'testRestoreFillPlan', 'testRestoreFillFew', 'testRestoreFillContinue', 'testRestoreFillKilled', 'testRestoreFillCheckpoint', 'testRestoreFillSaved', 'testRestoreFillBack', 'testRestoreFillForeignRsync', 'testRestoreFillEmptied', 'testRestoreFillNames', 'testRestoreFillPutback', 'testRestoreMissedRead', 'testRestoreMissed', 'testRestoreFillPage', 'testRestoreGapHistory', 'testRestoreGapFolder', 'testRestoreGapUnlooked', 'testRestoreGapPartner', 'testRestoreGapLive', 'testRestoreGapFill', 'testRestoreGapInside', 'testRestoreGapUsb', 'testRestoreGapTwin', 'testRestoreGapShare', 'testRestoreGapCopy', 'testRestoreShareRoot', 'testRestorePulledPlace', 'testRestoreKopiaHolds', 'testRestoreAppNetworks', 'testRestoreNetTaken', 'testRestoreStackNets', 'testRestoreByHand', 'testRestoreNextcloudLater', 'testRestoreOddShares', 'testRestoreHalfKopia', 'testRestoreGapShareLive', 'testRestoreSizesWait', 'testRestoreNewerAtPartner', 'testRestoreShareRootGid', 'testRestoreTicketEnded', 'testPartnerCopyLacks', 'testPartnerCopySpace', 'testPartnerAskedAfterRun', 'testPartnerOldList', 'testRestorePartnerOld', 'testPartnerOldDoor', 'testPartnerCopyPages', 'testPartnerUnitHolds', 'testPartnerUnitPage', 'testPartnerAppPlace', 'testPartnerSentUnseen', 'testPartnerNumbersChecked', 'testPartnerOnlyOldPage', 'testPartnerReviewSmall', 'testPartnerEveryState', 'testPartnerOlderDoor', 'testPartnerGapsTogether', 'testPartnerCacheStop', 'testPartnerFetchMark', 'testPartnerKeepsAside', 'testPartnerNextcloudGap', 'testUsbFilesRestoreOpen', 'testUsbFilesRestoreStates', 'testUsbFilesRestorePlan', 'testUsbFilesRestoreConnect', 'testUsbFilesPageItems', 'testUsbFilesPageWords', 'testUsbFilesDesk', 'testUsbFilesLevel', 'testUsbFilesWords', 'testUsbFilesRestoreOff', 'testUsbFilesRestorePlace', 'testUsbFilesRestoreAdopt', 'testUsbFilesRestoreKeep', 'testUsbFilesRestoreNewStick', 'testUsbFilesReadHoldBack', 'testUsbFilesStartIso', 'testUsbFilesStartFixedIp', 'testUsbFilesStartTooBig', 'testUsbKopiaAdoptOwn', 'testUsbFilesReadMount', 'testUsbFilesRestoreBadSector', 'testUsbFilesRestoreDiskDead', 'testUsbFilesRestoreDiskHangs', 'testUsbFilesRestoreHeldMount', 'testTargetUnmountWhy', 'testUsbFilesRestoreStallOnce', 'testUsbFilesRestoreCaps', 'testUsbFilesRestoreUnits', 'testRestoreArrayStopWhy', 'testRestoreMeasuring', 'testRestorePutbackDb', 'testRestoreConfigNoTemplate', 'testRestoreDrill', 'testDrillSqliteAppIndex', 'testDrillShareFile', 'testDrillImageData', 'testSnapRead', 'testDrillSnapRead', 'testRenameFree', 'testRestorePartner', 'testRestoreMoveGuide', 'testNewServerOffsite', 'testNewServerCommands', 'testNewServerPage', 'testPaperCommands', 'testSheetCommandValues', 'testNewServerFirstLook', 'testNewServerWords', 'testNewServerDataFirst', 'testNewServerConsultant', 'testNewServerWays', 'testNewServerSetup', 'testNewServerKopiaPath', 'testNewServerAfterRun', 'testNewServerNext', 'testNewServerSurelyBack', 'testRestoreHeldOver', 'testNewServerTried', 'testPartnerTicket', 'testPartnerDoorDocs', 'testPartnerRepair', 'testPartnerStart', 'testWatchmanTicket', 'testPartnerSendBack', 'testWatchmanPartner', 'testWatchmanNet', 'testWatchmanNetIpsFamilies', 'testWatchmanNetMikrotik', 'testSnapshotPartner', 'testSnapshotBusy', 'testSnapshotLanes', 'testSnapshotPartnerCopies', 'testSnapshotBulkJob', 'testWatchmanSnapIntent', 'testSnapshotCover', 'testSnapshotCoverPromise', 'testSnapshotCoverKept', 'testSnapshotCoverLook', 'testSnapshotCoverScan', 'testSnapshotCoverDash', 'testSnapshotCoverPage', 'testSnapshotGoes', 'testSnapshotGoesMany', 'testSnapshotOther', 'testSnapshotWithout', 'testSnapshotNotes', 'testSnapshotPanelScan', 'testSnapshotPanelPage', 'testSnapshotFilesMark', 'testVmOrphans', 'testCleanupPartner', 'testLogsPartner', 'testAdvisor', 'testAdvisorDockerOff', 'testAdvisorInstall', 'testAdvisorOldTemplate', 'testAdvisorRecord', 'testAdvisorObjectLock', 'testAdvisorPartnerGuide', 'testLogsTour', 'testTruthLogsWatch', 'testLogsRules', 'testLogsPlugins', 'testLogsMine', 'testLogsFilters', 'testLogsFiltersPage', 'testWatchWakesPage', 'testWatchmanWakes', 'testWatchmanWakeExpected', 'testWatchmanWakeTrail', 'testMetrics', 'testWatchmanCats', 'testWatchmanTiles', 'testWatchmanScope', 'testWatchmanGreet', 'testWatchmanRules', 'testWatchmanKnown', 'testWatchmanSettings', 'testWatchmanRules6a', 'testWatchmanRules6b', 'testWatchmanRules6c', 'testWatchmanRules6d', 'testWatchmanRules6e', 'testWatchmanRules6f', 'testWatchmanRules6g', 'testWatchmanPurgeRecord', 'testWatchmanGoneNear', 'testWatchmanFrom195', 'testWatchmanRelearn', 'testWatchmanStandRender', 'testWatchmanPageBars', 'testWatchmanRulesNew', 'testWatchmanJournal', 'testWatchmanBookMore', 'testWatchmanVuln', 'testWatchmanVulnRanges', 'testWatchmanVulnPhp', 'testWatchmanVulnNvd', 'testWatchmanVulnBackoff', 'testWatchmanVulnRouters', 'testWatchmanVulnSoftware', 'testWatchmanVulnHonest', 'testWatchmanVulnLetters', 'testWatchmanVulnLook', 'testWatchmanVulnHome', 'testWatchmanVulnAdvisories', 'testWatchmanVulnAdvisoryLines', 'testWatchmanVulnPacing', 'testWatchmanVulnCredits', 'testWatchmanHot', 'testLogsigns', 'testWatchmanSigns', 'testWatchmanUsbWake', 'testWatchmanUsbReset', 'testWatchmanHw', 'testWatchmanCpuFaults', 'testWatchmanWear', 'testWatchmanHwBookMore', 'testWatchman', 'testWatchmanGone', 'testWatchmanSerious', 'testWatchmanTeamLeadOne', 'testWatchmanSeriousUndo', 'testWatchmanAtUserScript', 'testWatchmanSched', 'testWatchmanOffice', 'testWatchmanOwnCron', 'testWatchmanFlow', 'testWatchmanFlowPull', 'testWatchmanFlowGone', 'testWatchmanFlowFiles', 'testWatchmanPosture', 'testWatchmanPrivilegedStopped', 'testWatchmanSnaps', 'testWatchmanHost', 'testWatchmanServices', 'testWatchmanServicesBook', 'testWatchmanServicesUpdate', 'testWatchmanServicesRound', 'testWatchmanOpenRule', 'testSecondTimeWatchman', 'testSecondTimeWatchmanFails', 'testWatchmanServicesMoved', 'testWatchmanStartFiles', 'testWatchmanGateway', 'testWatchmanNight', 'testWatchmanBoot', 'testNightUi', 'testJobGuard', 'testComposeBuilds', 'testUnraidPath', 'testExclusive', 'testWatchmanGoLines', 'testWatchmanFlowSources', 'testWatchmanNetMikrotikBook', 'testAdvisorMikrotikGuide', 'testDashboardJobs', 'testBackupKopiaOrphans', 'testBackupOldSourcesPage', 'testKopiaEmptied', 'testKopiaEmptiedCache', 'testBackupFutureFiles', 'testKopiaLockGuard', 'testBackup74Polish', 'testBackupAppShare', 'testSetupLeftUnsaved', 'testTipNeverKept', 'testSilentControlsMore', 'testBackupAsleepNoMust', 'testSetupUnknownKey', 'testBackupVolumeCache', 'testBackupGonePackage', 'testBackupMovedPackage', 'testSetupApplyHonest', 'testSetupViaShare', 'testSetupPlaceFollows', 'testSetupTravelPicture', 'testBackupTruthProtection', 'testTargetLevels', 'testBackupProtectionRows', 'testBackupTruthShares', 'testBackupResults', 'testRestoreTruthChips', 'testSetupOwnDatasetApply', 'testBackupNcOpen', 'testBackupPausedStopped', 'testSetupSearch', 'testBackupPlaceVerdict', 'testWatchmanFlowGuess', 'testWatchmanGuessMore', 'testBackupLastRunEnded', 'testOffsiteReach', 'testDockerSilent', 'testKopiaHang', 'testKopiaWatch', 'testWatchmanHold', 'testBackupBatchH', 'testBackupRetention', 'testRestoreOldList', 'testRestoreOldHere', 'testRestoreOldPage', 'testRestoreNoApp', 'testRestorePartnerLeftovers', 'testRestoreTesterSmall', 'testRestoreTesterPages', 'testRestoreLicenceWords', 'testDiskstateZpool', 'testDiskstateBtrfs', 'testDiskstateUnmountable', 'testDiskstateArray', 'testDiskstateBoards', 'testDiskstateParts', 'testDiskstateArrayDisk', 'testWherePoolReserve', 'testWatchmanDisksUnmount', 'testWatchmanDisksMember', 'testWatchmanDisksBtrfs', 'testWatchmanDisksBtrfsCrypt', 'testWatchmanDisksRound', 'testSecondTimeWatchmanDisks', 'testRestoreOldAgain', 'testNothingReadsDevinfo', 'testWatchmanDisksStates', 'testHippoCounters', 'testHippoCases', 'testHippoUnmount', 'testHippoUnknown', 'testHippoArrayFails', 'testHippoGreenButDead', 'testHippoReserveNeedsTheOthers', 'testHippoBareArray', 'testHippoGoneDevice', 'testHippoShrunk', 'testHippoPartner', 'testHippoParityCheck', 'testHippoOwnProcess', 'testHippoUnsaved', 'testHippoLaterWatchman', 'testHippoOneMoreGone', 'testHippoBtrfs', 'testHippoBtrfsCrypt', 'testHippoSmart', 'testHippoSleep', 'testHippoLoss', 'testHippoSaved', 'testHippoMap', 'testHippoPhases', 'testHippoBig', 'testHippoDesk', 'testHippoWords', 'testHippoTable', 'testHippoFileKeeps', 'testHippoFileRule', 'testHippoReview210', 'testHippoFileStands', 'testHippoHeads', 'testHippoHeadStays', 'testHippoExam', 'testHippoExamWaits', 'testHippoReadsOnly', 'testHippoSheet', 'testHippoSheetKnown', 'testHippoSheetReads', 'testHippoBootPool', 'testHippoPartKnown', 'testHippoPartMatrix', 'testHippoPartArray', 'testHippoSheetLines', 'testHippoHeadBlock', 'testHippoFileCases', 'testHippoAfterRestart', 'testHippoSmartView', 'testHippoNeed', 'testHippoFree', 'testHippoServer', 'testHippoServerCards', 'testHippoServerPage', 'testHippoSelftest', 'testHippoSelftestRuns', 'testHippoHome', 'testHippoUnset', 'testHippoFileGoes', 'testHippoQuiet', 'testSecondTimeHippo',
-                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testDeskGuideAddress', 'testSearchGuide', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk', 'testLetGoOnlyHere',
+                      'testWhereAfterWatchman', 'testWhereVmStop', 'testWhereVmMigratable', 'testWhereTunables', 'testBackupSparse', 'testWhereTakeOver', 'testWhereDesk', 'testWhereProtectionTruth', 'testWhereCronTruth', 'testWhereMoverAdvice', 'testSpace', 'testWhereMap', 'testCleanupSizesUnknown', 'testArrayStoppedDataDir', 'testWhereBuilding', 'testCleanupTick', 'testDockerDisk', 'testCleanupBuildCache', 'testCleanupJobCap', 'testCleanupJobSameResult', 'testStaffMerged', 'testStaffOrder', 'testHireWith', 'testHireNeeds', 'testMovedDesk', 'testMigrateJackId', 'testMigrateMediaCache', 'testMigrateWakes', 'testSupporter', 'testLeftovers', 'testOfficeLanguage', 'testThemeSwitch', 'testSizeSwitch', 'testApiLook', 'testLookPage', 'testLookOldRun', 'testUpdateNotice', 'testReportDialog', 'testSearchPlaces', 'testDeskGuideAddress', 'testSearchGuide', 'testSearchItems', 'testSearchGuides', 'testApiGzip', 'testFlashDownload', 'testWatchmanApiDoor', 'testCaretakerApi', 'testCaretakerNetworks', 'testSetupMessages', 'testDriftCodes', 'testIconStacks', 'testPartnerPairing', 'testPartnerUsonetSimple', 'testPartnerAddress', 'testPartnerWatch', 'testPartnerGone', 'testPartnerRelease', 'testPartnerUnits', 'testPartnerTolerant', 'testMigrate', 'testBackupReplan', 'testBackupPairsReplan', 'testUnraidTested', 'testCronBack', 'testPlgGuard', 'testCleanEnv', 'testPlgInstall', 'testWatchmanRoundWait', 'testPlgRemove', 'testRemoveLeftovers', 'testLeftoversJackCopy', 'testLeftoversLetGo', 'testRemoveHidden', 'testStoreroomsLetGo', 'testAsidesLetGo', 'testRestoreAsidesLetGo', 'testAsidesRetry', 'testRestoreAsidesLetGoUnfinished', 'testRestoreAsidesLetGoBackups', 'testRestoreAsidesLetGoOlder', 'testAsidesRetryEnds', 'testWatchmanLetGoAsides', 'testRestoreAsidesPutbackWaits', 'testRestoreAsidesLetGoRecord', 'testRestoreAsidesLetGoClick', 'testWatchmanLetGoBusy', 'testRestoreAsidesLetGoKeepUnfinished', 'testWatchmanLetGoExclusive', 'testAsidesRetryNotFound', 'testMoverelliJackGone', 'testWatchmanLetGoRecords', 'testLetGoData', 'testDataKnown', 'testBackupLetGo', 'testBackupAbortAsked', 'testJackSetupFresh', 'testApiGetOffline', 'testSupporterList', 'testReportDialogImages', 'testReportDialogDiagnostics', 'testReportDialogOwnWords', 'testReportDialogDesk', 'testLetGoOnlyHere',
                       'testRestoreReviewPaths', 'testRestoreSharesTick', 'testBackupSharesTick', 'testBackupRunEnded', 'testRestoreGapsPage', 'testRestoreGapsAgent', 'testRestoreGapsSwap', 'testRestoreShareUnlisted', 'testRestoreGapsLibvirt', 'testRestoreReviewJob', 'testRestoreReviewForeign', 'testRestoreReviewPeek',
                       'testFlockShfs', 'testBackupOneMinute', 'testStrictSettings', 'testRestoreClientEcho', 'testWatchBookView', 'testWatchFilter', 'testWatchBookNoteSome', 'testWatchmanAtPlugin', 'testWatchmanAtLeft', 'testWatchmanBootNoise', 'testWatchmanAtOnce', 'testWatchmanAtTold', 'testWatchmanAtWhat', 'testParityWhy', 'testCleanupVolumes', 'testHiddenStoreroom', 'testFilterWords', 'testFilterBar', 'testOfficeJobScheduleNext', 'testBackupTiles', 'testBackupPartnerEta', 'testBackupPartnerTotal', 'testJackLastRunDuringRun', 'testJackListLost', 'testJackPoolTileBudget', 'testJackThemes', 'testSnapPoolSplit', 'testTruthRestPages', 'testSnapArrayDisks', 'testTilesMediaPages', 'testCleanupInUseLocked', 'testCleanupOrphanDatasets', 'testPlaceReadersNoSettings', 'testPlaceNewServer', 'testCleanupSnapOnly', 'testCleanupSnapKept', 'testCleanupDrillCopies', 'testStaleShares', 'testSkipPlaces', 'testCleanupSkipGreeting', 'testCleanupTiles', 'testRestoreTiles', 'testTilesConvention', 'testSections', 'testLights', 'testDeskPages', 'testScheduleTile', 'testTourSchedules', 'testUsoNetPin', 'testUsoNetRule', 'testUsoNetStatus', 'testFanboyLook'],
           'hardening' => ['testRequestTypes', 'testRunDirLeftovers', 'testRunDirCrashLoop', 'testRunDirLink', 'testRunDirBudget', 'testDeskLoadOrder', 'testRunDirAudit', 'testRunDirRunCap', 'testRunDirReport', 'testFirstHome', 'testSafeWrites', 'testAgentRestarted', 'testHeartbeat', 'testDoorbell', 'testAgentClock', 'testAgentZone', 'testAgentZoneChange', 'testHostAtRequeue', 'testHouseDockerSilent', 'testDockerBackLook', 'testDockerGeneration', 'testDockerOffSaid', 'testBackupTruthRest', 'testUncheckedIsNeither', 'testDoneOnlyWhenDone', 'testStaleSaid', 'testDockerGuard', 'testNotifyToldLately', 'testHostLaunchAtd', 'testHostLaunchBytes', 'testCleanupStoreroomDisks', 'testCleanupPurgeEnds', 'testSnapshotRecord', 'testTrashManifest', 'testJackPaths', 'testAnchors', 'testUpdateClean', 'testOfficeReleaseNotes', 'testOfficeAutoUpdate', 'testAdvisorSecrets', 'testSupporterKeys', 'testPartnerDoor', 'testPartnerDoorHead', 'testPartnerQuota', 'testPartnerAside', 'testReport', 'testReportImages', 'testReportDiagnostics', 'testReportSlots', 'testReportDiagScrub', 'testReportStatus', 'testReportWatch', 'testReportInbox', 'testRunnerNames', 'testSnapshotIds', 'testAgentHired', 'testSupporterClaim', 'testUsoNetKeys', 'testUsoNetScript', 'testUsoNetJoin', 'testHostShell', 'testOnlyOfficeCron'],

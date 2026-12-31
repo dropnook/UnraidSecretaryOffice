@@ -9,11 +9,12 @@ declare(strict_types=1);
  *
  * Read only, and only what is awake: disks.ini's numbers (Unraid keeps them without waking a disk — a sleeping disk keeps
  * them and nothing else is asked of it), zpool list / zpool status (in memory) for every pool, zfs list -r for the awake
- * ones only, btrfs filesystem usage for an awake btrfs pool, statvfs of Docker's own file system, `docker system df` at
- * most every SPACE_DOCKER_AGE s and only while what holds Docker's data is awake. Never a du of its own: a share's or a
- * folder's size comes from ZFS (its dataset) or a du the page asked for («where-sizes»), else it is «not measured» (null,
- * never 0). Ms. Moverelli's split of her pool comes from her state (her lib, her numbers), the snapshot counts from Ms.
- * Snapshotini's — their files, never their desks. No SMART call (smartctl wakes disks): temperatures from disks.ini.
+ * ones only, btrfs filesystem usage for an awake btrfs pool, statvfs of Docker's own file system. What Docker counts itself
+ * (images, containers, volumes) takes minutes on some servers: only on the person's click (cleanup.php clDfAsk()), never by a
+ * look. Never a du of its own: a share's or a folder's size comes from ZFS (its dataset) or a du the page asked for
+ * («where-sizes»), else it is «not measured» (null, never 0). Ms. Moverelli's split of her pool comes from her state (her
+ * lib, her numbers), the snapshot counts from Ms. Snapshotini's — their files, never their desks. No SMART call (smartctl
+ * wakes disks): temperatures from disks.ini.
  *
  * spaceRead() gathers (the host), spaceBuild() assembles (pure: the tests give it what spaceRead() would), and
  * spaceHistoryAdd() keeps the history.
@@ -23,7 +24,6 @@ const SPACE_FILE          = 'cleanup-space.json';            // in DATA_DIR: the
 const SPACE_HISTORY_FILE  = 'cleanup-space-history.jsonl';   // in DATA_DIR: one point a day per thing
 const SPACE_HISTORY_DAYS  = 400;
 const SPACE_EVERY         = 6 * 3600;   // her tick looks again when the last look is older (the history fills without a visit)
-const SPACE_DOCKER_AGE    = 6 * 3600;   // `docker system df` walks every layer and volume: at most this often
 const SPACE_DATASETS_MAX  = 300;        // datasets per pool in the part (the biggest; Docker's layers only counted)
 const SPACE_TOP_FOLDERS   = 8;
 const SPACE_POOLS_DIR     = '/boot/config/pools';
@@ -59,8 +59,8 @@ function spaceFresh(int $age): array
 }
 
 /**
- * Her tick (cheap: a time compared, a process asked): once the last look is older than SPACE_EVERY a new one — without
- * Docker's df (that one only with the page) — so the history gets its point a day without a browser. The look runs as a
+ * Her tick (cheap: a time compared, a process asked): once the last look is older than SPACE_EVERY a new one — it asks
+ * Docker nothing — so the history gets its point a day without a browser. The look runs as a
  * process of its own (`zfs list -r` over every pool can take a second on a big server; the tick stays cheap); when it
  * is over, its file is read back. A look that failed waits as long. Ms. Dustdevil let go (or never hired): no look of her
  * own (her page's look still answers once she is hired again), asked again after as long. $running: the array's state,
@@ -78,6 +78,9 @@ function spaceTick(?bool $running = null, ?bool $hired = null): void
         $fresh = readJson(spaceFile());
         if (is_array($fresh) && (int) ($fresh['time'] ?? 0) >= (int) ($GLOBALS['space']['time'] ?? 0)) {
             $GLOBALS['space'] = $fresh;
+            if (is_array($fresh['docker'] ?? null)) {
+                spaceDockerAnew();               // Docker's own count is the agent's: the job may have read it before an answer came
+            }
         }
         return;
     }
@@ -102,7 +105,7 @@ function spaceCommand(): array
     return $GLOBALS['spaceCommand'] ?? ['nice', '-n', '10', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', SPACE_JOB];
 }
 
-/** The job behind her tick: the last look read first (its Docker df stays), then one look without Docker's df, written for the agent to read back */
+/** The job behind her tick: one look that asks Docker nothing, written for the agent to read back */
 function spaceLookJob(): int
 {
     spaceStart();
@@ -110,13 +113,21 @@ function spaceLookJob(): int
     return 0;
 }
 
-/** The look: gathered, assembled, its history point added, written — $awake: every disk was just woken (a tour with «wake») */
+/**
+ * The look: gathered, assembled, its history point added, written — $awake: every disk was just woken (a tour with «wake»),
+ * $docker: someone is at the page, so Docker is asked about its build cache (clBuildAsk())
+ */
 function spaceScan(bool $awake = false, bool $docker = true): array
 {
     $t0 = hrtime(true);
-    $space = spaceBuild(spaceRead($awake, $docker, $GLOBALS['space'] ?? null));
+    $space = spaceBuild(spaceRead($awake, $docker));
     $space['history'] = spaceHistoryAdd(spaceHistoryPoints($space), spaceHistoryFile(), $space['time']);
     $space['duration_ms'] = intdiv(hrtime(true) - $t0, 1000000);
+    return spaceSave($space);
+}
+
+function spaceSave(array $space): array
+{
     $GLOBALS['space'] = $space;
     writeAtomic(spaceFile(), jsonEncode($space));
     return $space;
@@ -126,10 +137,9 @@ function spaceScan(bool $awake = false, bool $docker = true): array
 
 /**
  * What the host says, as text and arrays — spaceBuild()'s input. Nothing here wakes a disk: zfs list only on the awake
- * pools, btrfs only on an awake btrfs pool, Docker's df only while its data's place is awake; $old: the last look (its
- * Docker df kept while young enough, or when $docker is false).
+ * pools, btrfs only on an awake btrfs pool.
  */
-function spaceRead(bool $awake, bool $docker, ?array $old): array
+function spaceRead(bool $awake, bool $docker): array
 {
     $disks = readCfg(disksIniFile(), true);
     $asleep = [];
@@ -208,7 +218,7 @@ function spaceRead(bool $awake, bool $docker, ?array $old): array
         'where'      => ['folders' => $where['folders'] ?? [], 'vms' => $where['vms'] ?? [], 'appdata' => $where['appdata'] ?? null],
         'levels'     => in_array('moverelli', $hired, true) ? spaceLevels(readJson(deskFile('moverelli'))) : null,
         'snapshots'  => spaceSnapCounts(readJson(deskFile('snapshot'))),
-        'docker'     => spaceDockerRead($shares, $asleep, $docker, $old['docker'] ?? null),
+        'docker'     => spaceDockerRead($shares, $asleep, $docker),
     ];
 }
 
@@ -246,11 +256,10 @@ function spaceSnapCounts(?array $state): ?array
 
 /**
  * Docker's own data: where Unraid keeps it (docker.cfg: an image file or a folder), its file system's size and use
- * (statvfs of /var/lib/docker — only while mounted, never the RAM disk under it), and `docker system df` (images,
- * containers' layers, volumes, build cache) — asked at most every SPACE_DOCKER_AGE s and only while every disk its
- * share lies on is awake (its volumes are walked); else the last answer, with its time.
+ * (statvfs of /var/lib/docker — only while mounted, never the RAM disk under it), which of its disks sleep, and what
+ * Docker counted itself, each part with its time (clDfState()). $ask: only the build cache's quick question, for a page.
  */
-function spaceDockerRead(array $shares, array $asleep, bool $ask, ?array $old): ?array
+function spaceDockerRead(array $shares, array $asleep, bool $ask): ?array
 {
     $cfg = readCfg(SPACE_DOCKER_CFG);
     if (($cfg['DOCKER_ENABLED'] ?? 'no') !== 'yes') {
@@ -283,48 +292,22 @@ function spaceDockerRead(array $shares, array $asleep, bool $ask, ?array $old): 
         }
     }
     $sleeping = array_values(array_filter($places, fn ($p) => baseAsleep((string) $p, $asleep)));
-    $df = is_array($old['df'] ?? null) ? $old['df'] : null;
-    $young = $df !== null && time() - (int) ($df['at'] ?? 0) < SPACE_DOCKER_AGE;
-    if ($ask && !$young && !$sleeping && file_exists('/var/run/docker.sock')) {
-        [$exit, $out] = houseDocker(['system', 'df', '--format', '{{json .}}'], 30);
-        if ($exit === 0) {
-            $df = spaceDockerDf($out) + ['at' => time()];
-        }
+    if ($ask && !$sleeping && file_exists($GLOBALS['houseDockerSock'] ?? HOUSE_DOCKER_SOCK) && deskHired('cleanup')) {
+        clBuildAsk(false);
     }
     return ['mode' => ($cfg['DOCKER_IMAGE_TYPE'] ?? '') === 'folder' || str_ends_with($path, '/') ? 'folder' : 'image',
             'path' => $path, 'image_gb' => ctype_digit((string) ($cfg['DOCKER_IMAGE_SIZE'] ?? '')) ? (int) $cfg['DOCKER_IMAGE_SIZE'] : null,
-            'fs' => $fs, 'df' => $df, 'asleep' => $sleeping];
+            'fs' => $fs, 'asleep' => $sleeping] + clDfState();
+}
+
+/** What Docker counted changed (an answer, a question asked or ended): into the last look, for the page */
+function spaceDockerAnew(): ?array
+{
+    $space = $GLOBALS['space'] ?? null;
+    return is_array($space['docker'] ?? null) ? spaceSave(['docker' => clDfState() + $space['docker']] + $space) : $space;
 }
 
 // ===================================================================== parsing (pure)
-
-/** `docker system df --format '{{json .}}'`: {images, containers, volumes, cache: {size, reclaimable, count, active}} */
-function spaceDockerDf(string $text): array
-{
-    $out = [];
-    $keys = ['Images' => 'images', 'Containers' => 'containers', 'Local Volumes' => 'volumes', 'Build Cache' => 'cache'];
-    foreach (explode("\n", $text) as $line) {
-        $j = json_decode(trim($line), true);
-        $k = is_array($j) ? ($keys[$j['Type'] ?? ''] ?? null) : null;
-        if ($k === null) {
-            continue;
-        }
-        $out[$k] = ['size' => spaceHumanBytes((string) ($j['Size'] ?? '')), 'reclaimable' => spaceHumanBytes(preg_replace('/\s*\(.*$/', '', (string) ($j['Reclaimable'] ?? ''))),
-                    'count' => ctype_digit((string) ($j['TotalCount'] ?? '')) ? (int) $j['TotalCount'] : null,
-                    'active' => ctype_digit((string) ($j['Active'] ?? '')) ? (int) $j['Active'] : null];
-    }
-    return $out;
-}
-
-/** Docker's sizes («6.3GB», «512.5kB», «0B» — powers of 1000, its units.HumanSize) in bytes; null when it says none */
-function spaceHumanBytes(string $s): ?int
-{
-    if (!preg_match('/^(\d+(?:\.\d+)?)\s*([kKMGTP]?)B$/D', trim($s), $m)) {
-        return null;
-    }
-    $exp = ['' => 0, 'k' => 1, 'K' => 1, 'M' => 2, 'G' => 3, 'T' => 4, 'P' => 5][$m[2]];
-    return (int) round((float) $m[1] * 1000 ** $exp);
-}
 
 /** zpool list -Hp -o name,size,alloc,free,frag,cap,dedup,health,ashift → {pool: {...}} («-» = null) */
 function spaceZpoolRows(string $text): array

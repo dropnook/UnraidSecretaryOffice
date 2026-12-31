@@ -5,6 +5,7 @@
 .cl-unfold{justify-content:flex-end}
 .cl-info{display:flex; flex-direction:column; gap:4px; margin:0 2px}
 .cl-info p{margin:0}
+.cl-running .spin{display:inline-block; width:1.664em; height:.96em}
 .cl-info .callout{margin:4px 0 0; display:flex; align-items:center; gap:10px; flex-wrap:wrap}
 .cl-lines{white-space:pre-line; overflow-wrap:anywhere}
 .cl-trash-row .row-meta .mono{overflow-wrap:anywhere}

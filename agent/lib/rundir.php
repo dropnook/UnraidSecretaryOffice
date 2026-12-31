@@ -75,6 +75,7 @@ const RUNDIR_FILES = [
         => ['max' => 4096, 'bound' => 'empty, or a pid', 'gone' => 'stay (locks); the wait record at its end'],
     'cleanup-tour\.due|logs-tour\.due' => ['max' => 64, 'bound' => 'a time', 'gone' => 'read and removed'],
     'cleanup-purges\.json'        => ['max' => 32768, 'bound' => 'CL_PURGE_NOTES 32 of Ms. Dustdevil\'s purges: a path and six numbers each (the Night Watchman reads it)', 'gone' => 'rewritten; a line not written for a day; her let-go'],
+    'cleanup-cache-prune\.json'   => ['max' => 512, 'bound' => 'the running clearing of Docker\'s build cache: six numbers', 'gone' => 'at its end; the agent\'s next start; her let-go'],
     'backup-(?:silent|partner-rate|upload|rough|queued|abort|kopia-cache)\.json|backup-queued\.cancel|moverelli-silent\.json'
         => ['max' => 262144, 'bound' => '≤ 80 samples, the looks of one run, one size per Kopia source', 'gone' => 'rewritten per run'],
     'watchman-rules\.json' => ['max' => 262144, 'bound' => 'WATCH_RULES_MAX 300 rules, no notes', 'gone' => 'rewritten on every change'],
