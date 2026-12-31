@@ -51470,7 +51470,7 @@ JS);
             [$r['list'] ?? null, $r['known'] ?? null, $r['mark'] ?? null]);
         $bjs2 = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
         check('apply dialog marks: a gone app «−», every new thing on the server «+», a value «old → new» without a mark',
-            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "if (!later) li.append(diffMark('add'));\n        li.append(name);")
+            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "if (!open && !no) li.append(diffMark('add'));\n        li.append(name);")
             && str_contains($bjs2, "          : valueChange(saved[k], view[k], k)));"));
         same('apply dialog marks: a value that goes «old → removed», one that comes «none → new» (the word coloured like − and +), else «old → new»',
             [['common.yes ', 'bk-diff gone:→ setup.value_gone'], ['bk-diff add:setup.value_none →', ' 3'], ['7 → 30']], $r['value'] ?? null);
