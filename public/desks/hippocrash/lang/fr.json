@@ -672,6 +672,7 @@
   "fall.bare": {"one": "Des données de {n} partage seraient perdues", "other": "Des données de {n} partages seraient perdues"},
   "fall.partly": {"one": "{n} partage n'est qu'en partie dans la sauvegarde", "other": "{n} partages ne sont qu'en partie dans la sauvegarde"},
   "fall.open": {"one": "Des données de {n} partage seraient perdues s'il n'y a pas de sauvegarde", "other": "Des données de {n} partages seraient perdues s'il n'y a pas de sauvegarde"},
+  "fall.unset": "Des données seraient perdues s'il n'y a pas de sauvegarde",
   "fall.saved": "Tous les partages ont une sauvegarde",
   "fall.all": "Tout ce qu'il contient serait perdu",
   "fall.empty": "Aucun partage ne s'y trouve",

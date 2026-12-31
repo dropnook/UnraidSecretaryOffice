@@ -668,6 +668,7 @@
   "fall.bare": {"one": "Daten aus {n} Share wären weg", "other": "Daten aus {n} Shares wären weg"},
   "fall.partly": {"one": "{n} Share ist nur zum Teil im Backup", "other": "{n} Shares sind nur zum Teil im Backup"},
   "fall.open": {"one": "Daten aus {n} Share wären weg, falls es kein Backup gibt", "other": "Daten aus {n} Shares wären weg, falls es kein Backup gibt"},
+  "fall.unset": "Daten wären weg, falls es kein Backup gibt",
   "fall.saved": "Alle Shares haben ein Backup",
   "fall.all": "Alles darauf wäre weg",
   "fall.empty": "Es liegt kein Share darauf",

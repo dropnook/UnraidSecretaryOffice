@@ -672,6 +672,7 @@
   "fall.bare": {"one": "Data of {n} share would be gone", "other": "Data of {n} shares would be gone"},
   "fall.partly": {"one": "{n} share is only partly in the backup", "other": "{n} shares are only partly in the backup"},
   "fall.open": {"one": "Data of {n} share would be gone if there is no backup", "other": "Data of {n} shares would be gone if there is no backup"},
+  "fall.unset": "Data would be gone if there is no backup",
   "fall.saved": "All shares have a backup",
   "fall.all": "Everything on it would be gone",
   "fall.empty": "No share lies on it",

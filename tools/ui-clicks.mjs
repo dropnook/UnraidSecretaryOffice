@@ -4532,7 +4532,7 @@ async function unsetDoctor(browser) {
     [s.home, s.file.home].forEach((x) => Object.assign(x, { saved: false, away: false, partners: [], unset: true }));
     return s;
   };
-  const CLAIMS = ['loss.bare', 'loss.unsure', 'loss.partly', 'loss.saved', 'fall.bare', 'fall.partly', 'fall.saved', 'saved.snapshot', 'saved.server', 'saved.offsite', 'saved.partner', 'saved.usb',
+  const CLAIMS = ['fall.open', 'loss.bare', 'loss.unsure', 'loss.partly', 'loss.saved', 'fall.bare', 'fall.partly', 'fall.saved', 'saved.snapshot', 'saved.server', 'saved.offsite', 'saved.partner', 'saved.usb',
     'home.unsaved', 'home.heads_here', 'home.heads_away', 'home.heads_partner', 'home.saved.stick', 'home.saved.disk', 'home.saved.folder', 'home.saved.partner'];
   const forms = (v) => (v && typeof v === 'object' ? Object.values(v) : [v]).map((x) => new RegExp(x.split(/\{\w+\}/).map((y) => y.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('[^\\n]{1,60}?'), 'giu'));
   try {
@@ -4549,7 +4549,7 @@ async function unsetDoctor(browser) {
         // «would be gone if there is no backup» says it as it is: taken out before the rest is looked at
         const clean = (text, where) => {
           res.tested++;
-          const rest = forms(w['fall.open']).reduce((t, r) => t.replace(r, ''), text);
+          const rest = forms(w['fall.unset']).reduce((t, r) => t.replace(r, ''), text);
           for (const k of CLAIMS) for (const r of forms(w[k])) { const m = r.exec(rest); r.lastIndex = 0; if (m) fail(`${where}: ${k}: «${m[0].slice(0, 80)}»`); }
         };
         const text = () => page.evaluate(() => document.getElementById('sso').innerText);

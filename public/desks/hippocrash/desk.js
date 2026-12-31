@@ -514,7 +514,7 @@ function toll(p) {
   const part = some ? T('loss.partly', { n: some }) : '';
   if (gap.length) return { text: also(T('fall.all_of', { names: Office.namesSome(gap) }), n ? T('loss.bare', { n }) : '', unsureText(p), part), tone: 'no' };
   if (n) return { text: also(T('fall.bare', { n }), unsureText(p), part), tone: 'no' };
-  if (open) return { text: also(T('fall.open', { n: open }), part), tone: 'open' };
+  if (open) return { text: also(noneKnown(p) ? T('fall.unset') : T('fall.open', { n: open }), part), tone: 'open' };
   if (!sharesOf(p).length) return { text: T('fall.empty'), tone: 'yes' };
   return some ? { text: T('fall.partly', { n: some }), tone: 'part' } : { text: T('fall.saved'), tone: 'yes' };
 }
@@ -625,8 +625,10 @@ function colleagues() {
 const sharesOf = (p) => (Array.isArray(loss(p).shares) ? loss(p).shares : []);
 const bare = (p) => sharesOf(p).filter(lost).length;
 const unsure = (p) => sharesOf(p).filter((x) => tone(x) === 'open').length;
-/** … in words. No backup set up at Mr. Backupsy's: he knows it of none of them, so there is nothing to count */
-const unsureText = (p) => (!unsure(p) ? '' : sharesOf(p).every((x) => x.kind === 'unset') ? T('loss.unset') : T('loss.unsure', { n: unsure(p) }));
+/** No backup set up at Mr. Backupsy's: he knows it of none of them, so there is nothing to count */
+const noneKnown = (p) => sharesOf(p).length > 0 && sharesOf(p).every((x) => x.kind === 'unset');
+/** … in words */
+const unsureText = (p) => (!unsure(p) ? '' : noneKnown(p) ? T('loss.unset') : T('loss.unsure', { n: unsure(p) }));
 const partly = (p) => sharesOf(p).filter((x) => saved(x) && !whole(x)).length;
 /** Every one of them, the worst loss first; parity, which holds no files, last */
 const byLoss = () => patients().slice().sort((a, b) => (a.kind === 'parity') - (b.kind === 'parity') || (Number(loss(b).score) || 0) - (Number(loss(a).score) || 0));

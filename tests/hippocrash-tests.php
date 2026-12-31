@@ -649,7 +649,7 @@ function testHippoPartner(): void
     $flat = [];
     foreach (['de' => 'kein Backup\\.', 'en' => 'no backup\\.', 'fr' => 'aucune sauvegarde\\.', 'es' => 'sin copia', 'it' => 'nessun backup'] as $lang => $no) {
         $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json"), true);
-        foreach (['loss.unsure', 'loss.unset', 'fall.open', 'saved.unset', 'saved.server', 'home.unset', 'home.heads_unset'] as $k) {
+        foreach (['loss.unsure', 'loss.unset', 'fall.open', 'fall.unset', 'saved.unset', 'saved.server', 'home.unset', 'home.heads_unset'] as $k) {
             if (!isset($w[$k]) || preg_match("/^$no|: $no/i", implode("\n", (array) $w[$k]) . '.')) {
                 $flat[] = "$lang $k";
             }
@@ -1038,7 +1038,7 @@ function testHippoUnset(): void
     // the page: said once, without a number (tools/ui-clicks.mjs unsetDoctor() goes through all of it, in five languages)
     foreach (['de', 'en', 'fr', 'it', 'es'] as $lang) {
         $w = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json");
-        check("hippo unset: the words ($lang): there, without a number", is_string($w['loss.unset'] ?? null) && !str_contains($w['loss.unset'], '{') && is_string($w['home.unset'] ?? null) && is_string($w['home.heads_unset'] ?? null));
+        check("hippo unset: the words ($lang): there, without a number", is_string($w['loss.unset'] ?? null) && !str_contains($w['loss.unset'], '{') && is_string($w['fall.unset'] ?? null) && !str_contains($w['fall.unset'], '{') && is_string($w['home.unset'] ?? null) && is_string($w['home.heads_unset'] ?? null));
     }
 }
 

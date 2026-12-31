@@ -672,6 +672,7 @@
   "fall.bare": {"one": "Andrebbero persi dati di {n} condivisione", "other": "Andrebbero persi dati di {n} condivisioni"},
   "fall.partly": {"one": "{n} condivisione è solo in parte nel backup", "other": "{n} condivisioni sono solo in parte nel backup"},
   "fall.open": {"one": "Andrebbero persi dati di {n} condivisione, se non c'è un backup", "other": "Andrebbero persi dati di {n} condivisioni, se non c'è un backup"},
+  "fall.unset": "Andrebbero persi dei dati, se non c'è un backup",
   "fall.saved": "Tutte le condivisioni hanno un backup",
   "fall.all": "Andrebbe perso tutto ciò che contiene",
   "fall.empty": "Non contiene nessuna condivisione",

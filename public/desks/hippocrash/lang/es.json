@@ -672,6 +672,7 @@
   "fall.bare": {"one": "Se perderían datos de {n} recurso", "other": "Se perderían datos de {n} recursos"},
   "fall.partly": {"one": "{n} recurso está solo en parte en la copia de seguridad", "other": "{n} recursos están solo en parte en la copia de seguridad"},
   "fall.open": {"one": "Se perderían datos de {n} recurso si no hay copia de seguridad", "other": "Se perderían datos de {n} recursos si no hay copia de seguridad"},
+  "fall.unset": "Se perderían datos si no hay copia de seguridad",
   "fall.saved": "Todos los recursos tienen copia de seguridad",
   "fall.all": "Se perdería todo lo que contiene",
   "fall.empty": "No hay ningún recurso en él",
