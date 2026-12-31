@@ -752,7 +752,7 @@ function lossSection() {
     if (open) meta.appendChild(el('span', 'hc-open', T('loss.unsure', { n: open })));
     if (some) meta.appendChild(el('span', 'hc-part', T('loss.partly', { n: some })));
     if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
-    if (p.kind !== 'parity' && never()) meta.appendChild(el('span', '', T('loss.not_yet')));
+    if (p.kind !== 'parity' && never() && !Array.isArray(loss(p).shares)) meta.appendChild(el('span', '', T('loss.not_yet')));
     main.append(name, el('div', 'hc-say', lossText(p)), meta);
     r.appendChild(withPicture(drawnFor(p), main));
     unfolds(r, name, key, () => lossBody(p, true));
@@ -1293,6 +1293,7 @@ function smartSection() {
 // ------------------------------------------------------------------ the server itself (agent/desks/hippocrash-server.php)
 
 const server = () => (state && state.server && typeof state.server === 'object' ? state.server : null);
+const serverSays = () => { const v = server(); return !!v && !!(v.board || v.cpu || v.ram || cards().length); };
 const cards = () => (server() && Array.isArray(server().cards) ? server().cards : []).filter((c) => c && typeof c.id === 'string');
 /** What is noticeable about it, and the cards that wait for their slot: no fault, never counted as one */
 const wrong = () => (server() && Array.isArray(server().odd) ? server().odd : []);
@@ -1339,7 +1340,7 @@ function cpuRow(c) {
 function ramRow(m) {
   const says = [];
   if (m.modules && m.slots) says.push(T('server.modules', { n: m.modules, of: m.slots }));
-  if (m.speed && !m.slow) says.push(T('server.ram_speed', { speed: String(m.speed) }));
+  if (m.speed) says.push(m.slow ? T('server.ram_slow', { speed: String(m.speed), can: String(m.can) }) : T('server.ram_speed', { speed: String(m.speed) }));
   if (typeof m.ecc === 'boolean') says.push(T(m.ecc ? 'server.ecc' : 'server.no_ecc'));
   const first = [says.join(' ')];
   if (m.test) {
@@ -1350,28 +1351,27 @@ function ramRow(m) {
     det.append(el('summary', '', T('server.test')), steps);
     first.push(det);
   }
-  return Office.place('server.ram', partRow('ram', T('server.ram'), [fmt.size(m.bytes), m.type].filter(Boolean).join(' '), first,
-    m.slow ? T('server.ram_slow', { speed: String(m.speed), can: String(m.can) }) : '', []));
+  return Office.place('server.ram', partRow('ram', T('server.ram'), [fmt.size(m.bytes), m.type].filter(Boolean).join(' '), first, '', []));
 }
 
 function cardRow(c) {
   const names = (c.disks || []).join(', ');
-  const has = c.kind === 'gpu' ? c.slot || c.can : c.now;                  // a graphics card takes its link down by itself: what the slot gives it
+  const has = c.kind === 'gpu' && c.why !== 'below' ? c.slot || c.can : c.now;                  // a graphics card takes its link down by itself: what the slot gives it
   const says = [
     c.kind === 'disk' && names ? T('server.disks', { names }) : '',
-    c.why === 'ok' && has ? T('server.ok', { link: linkText(has) }) : c.why === 'slot' ? T('server.slot', { can: linkText(c.can), slot: linkText(c.slot) }) : c.why === 'asleep' ? T('server.asleep') : !c.can ? T('server.built_in') : '',
+    c.why === 'ok' && has ? T('server.ok', { link: linkText(has) }) : c.why === 'slot' ? T('server.slot', { can: linkText(c.can), slot: linkText(c.slot) }) : c.why === 'below' ? T('server.below', { now: linkText(c.now), slot: linkText(c.slot || c.can) }) : c.why === 'asleep' ? T('server.asleep') : c.built ? T('server.built_in') : '',
     c.tight ? T('server.tight', { n: c.tight.n, need: gb(c.tight.need), have: gb(c.tight.have) }) : '',
   ];
   const less = has && c.can && has.speed < c.can.speed;
-  return Office.place(`server:${c.id}`, partRow(CARD.includes(c.kind) ? c.kind : 'disk', cardTitle(c), c.name || '', says, c.why === 'below' ? T('server.below', { now: linkText(c.now), slot: linkText(c.slot || c.can) }) : '',
-    has ? [el('span', 'hc-main', less ? T('server.of', { now: gb(has.speed), can: gb(c.can.speed) }) : `${gb(has.speed)} GB/s`), c.can ? fillBar((has.speed / c.can.speed) * 100, c.why === 'below' ? 'warn' : less ? '' : 'ok') : null] : []));
+  return Office.place(`server:${c.id}`, partRow(CARD.includes(c.kind) ? c.kind : 'disk', cardTitle(c), c.name || '', says, '',
+    has ? [el('span', 'hc-main', less ? T('server.of', { now: gb(has.speed), can: gb(c.can.speed) }) : `${gb(has.speed)} GB/s`), c.can ? fillBar((has.speed / c.can.speed) * 100, less ? '' : 'ok') : null] : []));
 }
 
 function serverSection() {
   const s = el('section', 'section');
   const v = server();
   s.appendChild(Office.sectionHead(T('server.title'), T('server.sub'), { place: 'server.title' }));
-  if (!v || !(v.board || v.cpu || v.ram || cards().length)) { s.appendChild(el('p', 'hc-today', T('server.nothing'))); return s; }
+  if (!serverSays()) { s.appendChild(el('p', 'hc-today', T(state && state.server === undefined ? 'server.soon' : 'server.nothing'))); return s; }
   if (v.virtual) s.appendChild(el('p', 'hc-today', T('server.virtual')));
   const table = el('div', 'table hc-files');
   table.append(...[v.board && boardRow(v.board), v.cpu && cpuRow(v.cpu), v.ram && ramRow(v.ram)].filter(Boolean));
@@ -1382,7 +1382,7 @@ function serverSection() {
     list.append(...cards().map(cardRow));
     s.appendChild(list);
   }
-  if (!v.virtual) s.appendChild(el('p', 'hc-today hc-quiet', T('server.counted')));
+  if (!v.virtual && (Office.desks.get('watchman') || {}).hired) s.appendChild(el('p', 'hc-today hc-quiet', T('server.counted')));
   return s;
 }
 
@@ -1842,8 +1842,8 @@ const sw = Office.sections({
       tile: (a) => {
         const v = server();
         const n = wrong().length;
-        return Office.stat({ label: T('tile.server'), value: v && !v.virtual ? fmt.number(n) : '–',
-          sub: !v ? T('server.nothing') : v.virtual ? T('server.tile_virtual') : [T('server.tile', { n }), slower().length ? T('server.tile_slot', { n: slower().length }) : ''], alert: n > 0, ...a });
+        return Office.stat({ label: T('tile.server'), value: serverSays() && !v.virtual ? fmt.number(n) : '–',
+          sub: !serverSays() ? T(state && state.server === undefined ? 'server.soon' : 'server.nothing') : v.virtual ? T('server.tile_virtual') : [T('server.tile', { n }), slower().length ? T('server.tile_slot', { n: slower().length }) : ''], alert: n > 0, ...a });
       } },
     { ...Office.scheduleTile(ID, { key: 'tile.exam' }), section: () => examSection(),
       tile: (a) => !known() ? Office.stat({ label: T('tile.exam'), value: blank(), sub: '', ...a }) : Office.scheduleTile(ID, { key: 'tile.exam', off: T('tile.exam_off'), schedule: file().schedule || null, last: exam() && !exam().one ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },

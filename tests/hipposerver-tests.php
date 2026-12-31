@@ -143,15 +143,23 @@ function testHippoServer(): void
             same("hippo server: the board «$maker» «$name»", $want, [$b['name'], $b['bios'], $b['date']]);
         }
         // the battery: nine tenths of 3 V; what can't be a battery's voltage isn't one
-        foreach ([[2700, 2.7, false], [2699, 2.7, true], [2210, 2.21, true], [16, null, false], [4080, null, false]] as [$mv, $volt, $low]) {
+        foreach ([[2700, 2.7, false], [2699, 2.7, true], [2210, 2.21, true], [1610, null, false], [16, null, false], [4080, null, false]] as [$mv, $volt, $low]) {
             $lab->board(battery: $mv);
             $s = $lab->look();
             same("hippo server: the battery at $mv mV", [$volt, $low, $low ? ['battery'] : []], [$s['board']['battery'], $s['board']['low'], $s['odd']]);
         }
+        // two chips that both say Vbat: the one that is wired to it counts, whichever comes first
+        foreach ([[2110, 3104], [3104, 2110]] as [$one, $two]) {
+            $lab->board(battery: $one);
+            $lab->files('hwmon/hwmon10', ['name' => 'it8792', 'in7_label' => 'Vbat', 'in7_input' => $two]);
+            same("hippo server: two chips say $one and $two mV: the battery is the higher one", [3.1, false], [$lab->look()['board']['battery'], $lab->look()['board']['low']]);
+        }
+        hardeningRm("$tmp/a/hwmon/hwmon10");
         $lab->board(battery: 3168);
 
         // the CPU
-        foreach ([['AMD Ryzen 7 5800X 8-Core Processor', 'AMD Ryzen 7 5800X'], ['Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz', 'Intel Xeon E5-2680 v4'], ['Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz', 'Intel Core i5-8500'], ['AMD EPYC 7302P 16-Core Processor', 'AMD EPYC 7302P']] as [$raw, $want]) {
+        foreach ([['AMD Ryzen 7 5800X 8-Core Processor', 'AMD Ryzen 7 5800X'], ['Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz', 'Intel Xeon E5-2680 v4'], ['Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz', 'Intel Core i5-8500'], ['AMD EPYC 7302P 16-Core Processor', 'AMD EPYC 7302P'],
+            ['AMD Opteron(tm) Processor 6376', 'AMD Opteron 6376'], ['AMD FX(tm)-8350 Eight-Core Processor', 'AMD FX-8350'], ['AMD Ryzen 5 5600G with Radeon Graphics', 'AMD Ryzen 5 5600G'], ['Intel(R) N100', 'Intel N100']] as [$raw, $want]) {
             $lab->cpu($raw, 8, 16);
             $c = $lab->look()['cpu'];
             same("hippo server: the CPU «$raw»", [$want, 8, 16], [$c['name'], $c['cores'], $c['threads']]);
@@ -159,6 +167,9 @@ function testHippoServer(): void
         $lab->cpu('AMD Ryzen 7 5800X 8-Core Processor', 8, 16, [58000, 70000], null, driver: 'k10temp');
         $c = $lab->look()['cpu'];
         same('hippo server: AMD\'s driver has 70 °C that are none of the CPU\'s own: no limit, and it counts no braking: nothing said of it', [58, null, null, null, false], [$c['temp'], $c['hot'], $c['max'], $c['braked'], $c['long']]);
+        $lab->cpu('AMD Ryzen Threadripper 1950X 16-Core Processor', 16, 32, [77000], null, driver: 'k10temp');
+        $lab->files('hwmon/hwmon2', ['temp1_label' => 'Tctl', 'temp2_label' => 'Tdie', 'temp2_input' => 50000]);
+        same('hippo server: … where the driver knows how warm it really is, that, not what the fans go by', 50, $lab->look()['cpu']['temp']);
         foreach ([['a short peak', 5000, 86400, 5, false], ['ten minutes in a day', 600000, 86400, 600, true], ['ten minutes in a hundred days', 600000, 8640000, 600, false], ['fifty seconds right after the start', 50000, 300, 50, false]] as [$what, $ms, $up, $secs, $long]) {
             $lab->cpu('Example', 4, 4, braked: [12, $ms], up: $up);
             $s = $lab->look();
@@ -167,11 +178,25 @@ function testHippoServer(): void
         $lab->cpu('Example', 4, 4);
 
         // the memory
-        foreach ([['the profile off', 6000, 4800, 'None', true, false], ['faster than its label says (XMP)', 2133, 3200, 'None', false, false], ['a little below', 3200, 2933, 'Multi-bit ECC', false, true], ['nobody says whether it has ECC', 3200, 3200, 'Unknown', false, null]] as [$what, $can, $speed, $ecc, $slow, $has]) {
+        // slower than its label is said, never called noticeable: mostly the CPU or the board can do no more
+        foreach ([['the profile off, or a CPU that can do no more', 6000, 4800, 'None', true, false], ['faster than its label says (XMP)', 2133, 3200, 'None', false, false], ['a little below', 3200, 2933, 'Multi-bit ECC', false, true], ['nobody says whether it has ECC', 3200, 3200, 'Unknown', false, null]] as [$what, $can, $speed, $ecc, $slow, $has]) {
             $lab->ram([16, 16], 'DDR4', $can, $speed, $ecc, false);
             $s = $lab->look();
-            same("hippo server: memory, $what", [$slow, $has, $speed, $can, false, $slow ? ['ram_slow'] : []], [$s['ram']['slow'], $s['ram']['ecc'], $s['ram']['speed'], $s['ram']['can'], $s['ram']['test'], $s['odd']]);
+            same("hippo server: memory, $what", [$slow, $has, $speed, $can, false, []], [$s['ram']['slow'], $s['ram']['ecc'], $s['ram']['speed'], $s['ram']['can'], $s['ram']['test'], $s['odd']]);
         }
+        $lab->ram([8, 8], 'DDR3', 1600, 800);
+        same('hippo server: memory whose BIOS says the clock instead of the transfers: no speed, nothing slow', [null, false], [$lab->look()['ram']['speed'], $lab->look()['ram']['slow']]);
+        $lab->ram([16, 16], 'DDR4', 3200, 3200, 'Multi-bit ECC');
+        foreach ([[72, true], [64, null]] as [$total, $has]) {
+            file_put_contents("$tmp/a/dmidecode", preg_replace('/Total Width: \d+ bits/', "Total Width: $total bits\n\tData Width: 64 bits", (string) preg_replace('/\n\tData Width: 64 bits/', '', (string) file_get_contents("$tmp/a/dmidecode"))));
+            same("hippo server: the BIOS says ECC, the modules are $total bits wide: " . ($has ? 'they have it' : 'not said'), $has, $lab->look()['ram']['ecc']);
+        }
+        $lab->ram([4, 4, 4, 4], 'LPDDR5', 6400, 6400);
+        file_put_contents("$tmp/a/dmidecode", str_replace('Form Factor: DIMM', 'Form Factor: Row Of Chips', (string) file_get_contents("$tmp/a/dmidecode")));
+        same('hippo server: memory that is soldered on: its size and speed, no modules, no slots', [16 * 1024 ** 3, 'LPDDR5', 0, 0, 6400], array_slice(array_values($lab->look()['ram']), 0, 5));
+        $lab->ram([32, 0]);
+        file_put_contents("$tmp/a/dmidecode", str_replace("\nEOF\n", "\nPhysical Memory Array\n\tUse: Flash Memory\n\tError Correction Type: None\n\nMemory Device\n\tSize: 16 MB\n\tForm Factor: Chip\n\tType: Flash\n\nEOF\n", (string) file_get_contents("$tmp/a/dmidecode")));
+        same('hippo server: the chip the BIOS lies in is no memory of the server', [1, 2, 32 * 1024 ** 3], [$lab->look()['ram']['modules'], $lab->look()['ram']['slots'], $lab->look()['ram']['bytes']]);
         file_put_contents("$tmp/a/dmidecode", "#!/bin/sh\nexit 1\n");
         $m = $lab->look()['ram'];
         same('hippo server: the BIOS says nothing: only how much the kernel has', [true, 0, 0, null, null], [$m['bytes'] > 0, $m['modules'], $m['slots'], $m['speed'], $m['ecc']]);
@@ -223,11 +248,19 @@ function testHippoServerCards(): void
             return [$s['cards'][0]['why'], $s['odd'], $s['cards'][0]['tight'], $s['cards'][0]['slot']];
         };
         $port = ['0000:00:01.0' => [16, 4]];
-        same('hippo cards: an NVMe with two of its four lanes: slower than it has to be, a look', ['below', ['below:0000:09:00.0']], array_slice($one('0x010802', $port, [16, 4], [16, 2]), 0, 2));
-        same('hippo cards: … a controller at a slower speed too', ['below', ['below:0000:09:00.0']], array_slice($one('0x010700', $port, [8, 4], [5, 4]), 0, 2));
-        same('hippo cards: … a slot that gives less and a card that doesn\'t even take that: a look', 'below', $one('0x010802', $port, [32, 4], [8, 4])[0]);
+        same('hippo cards: an NVMe with two of its four lanes: said, but no fault: slots are wired like that', ['below', []], array_slice($one('0x010802', $port, [16, 4], [16, 2]), 0, 2));
+        same('hippo cards: … a controller at a slower speed too', ['below', []], array_slice($one('0x010700', $port, [8, 4], [5, 4]), 0, 2));
+        same('hippo cards: … a slot that gives less and a card that doesn\'t even take that: said', 'below', $one('0x010802', $port, [32, 4], [8, 4])[0]);
         same('hippo cards: a graphics card and a network card take their speed down by themselves: said of none', ['ok', 'ok'], [$one('0x030000', ['0000:00:01.0' => [16, 16]], [16, 16], [2, 16])[0], $one('0x020000', $port, [8, 4], [2, 4])[0]]);
-        same('hippo cards: … a network card with fewer lanes than both can: a look', 'below', $one('0x020000', $port, [8, 4], [8, 1])[0]);
+        same('hippo cards: … a network card with fewer lanes than both can: said', 'below', $one('0x020000', $port, [8, 4], [8, 1])[0]);
+        $lab = new HippoServerLab("$tmp/idle");
+        $lab->card('0000:09:00.0', '0x030000', '0x1def', '0x0003', ['0000:00:01.0' => [16, 16]], [16, 16], [2, 8]);
+        same('hippo cards: … a graphics card on half its lanes: they count, not the speed it has at rest', ['below', ['gen' => '4.0', 'width' => 8, 'speed' => 15.8]], [$lab->look()['cards'][0]['why'], $lab->look()['cards'][0]['now']]);
+        // Radeon and Arc bring a switch of their own: ×16 inside a card of eight lanes, or 2.5 GT/s ×1
+        foreach ([[[16, 16], [16, 16]], [[2, 1], [2, 1]]] as [$max, $now]) {
+            same("hippo cards: a graphics card behind a switch of its own that says ×$max[1]: nothing said of its slot", [null, null], (fn (array $x): array => [$x[0], $x[3]])($one('0x030000', ['0000:00:01.0' => [16, 16], '0000:03:00.0' => [16, 8], '0000:04:00.0' => [16, 16]], $max, $now)));
+        }
+        same('hippo cards: one in a case outside: its cable says nothing true', [null, null], (fn (array $x): array => [$x[0], $x[3]])($one('0x010802', $port, [16, 4], [2, 4], [], ['removable' => 'removable'])));
         same('hippo cards: … a graphics card in a slot of four lanes: held back by it', 'slot', $one('0x030000', $port, [16, 16], [2, 4])[0]);
         same('hippo cards: the narrowest place on the way counts, not only the next one', ['slot', ['gen' => '3.0', 'width' => 4, 'speed' => 3.9]], (fn (array $x): array => [$x[0], $x[3]])($one('0x010802', ['0000:00:01.0' => [8, 4], '0000:03:00.0' => [8, 4], '0000:04:01.0' => [16, 4]], [16, 4], [16, 4])));
         same('hippo cards: a link nobody knows: nothing said of it', [null, []], array_slice($one('0x010802', $port, [16, 4], null), 0, 2));
@@ -241,6 +274,13 @@ function testHippoServerCards(): void
             $lab->card($id, '0x020000', '0x1def', '0x0002', $port, [5, 4], [5, 4]);
         }
         same('hippo cards: a network card with two ports is one card', [['0000:0a:00.0', 'Example 10-Gigabit X540-AT2']], array_map(fn (array $c): array => [$c['id'], $c['name']], $lab->look()['cards']));
+        $lab = new HippoServerLab("$tmp/half");
+        $lab->card('0000:0a:00.0', '0x020000', '0x1def', '0x0002', $port, [5, 4], [5, 4], [], ['power/runtime_status' => 'suspended']);
+        $lab->card('0000:0a:00.1', '0x020000', '0x1def', '0x0002', $port, [5, 4], [5, 4]);
+        same('hippo cards: … one port asleep, the other at work: the card is awake', [['0000:0a:00.0', 'ok', 4]], array_map(fn (array $c): array => [$c['id'], $c['why'], $c['now']['width'] ?? null], $lab->look()['cards']));
+        $lab->card('0000:0a:10.0', '0x020000', '0x1def', '0x0004', $port, [5, 4], [5, 4], [], ['physfn/class' => '0x020000']);
+        $lab->card('0000:00:1f.2', '0x010601', '0x8086', '0x7f62', [], null, null, ['sdx']);
+        same('hippo cards: a share of a card, made for a virtual machine, is none; what is built in says so', [['0000:00:1f.2', true], ['0000:0a:00.0', false]], array_map(fn (array $c): array => [$c['id'], $c['built']], $lab->look(['disk1' => $hdd('sdx')])['cards']));
         $php = (string) file_get_contents(dirname(__DIR__) . '/agent/desks/hippocrash-server.php');
         same('hippo cards: he runs one program for all of it, never one that reads the cards or a disk', [1, ['dmidecode']], [preg_match_all('/\brun\(\[/', $php), preg_match_all('/run\(\[\$p\[\'(\w+)\'\]/', $php, $m) ? $m[1] : []]);
     } finally {

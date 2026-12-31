@@ -664,7 +664,7 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   would put the disk to sleep in the middle of it, the page says so first. Some USB cases let no values or tests through.
 - **The server:** what it is built of and how fast it all runs: the mainboard with its BIOS and battery, the CPU with its temperature and whether heat ever slowed it down, the
   memory (modules, speed, ECC) with the four steps of a memory test, and each card: which disks hang on it, and whether its slot holds it back. A slot slower than its SSD is no
-  fault and isn't counted as one. What stands out: a weak battery, a CPU slowed down for long, memory well below its speed, a card that runs slower than card and slot could.
+  fault and isn't counted as one. What stands out: a weak battery and a CPU slowed down for long. Memory or a card that runs below what it reports is said too, with where that may come from, but not counted as a fault: often the CPU can do no more, or the slot is wired that way.
   Only read, from what the server says about itself; no test, no disk is woken. Errors of memory, CPU and cards are the Night Watchman's.
 - **What would I lose?** For every disk and pool, the worst case first. A click shows what can happen, one disk failing and then the whole pool, what each would cost and
   what to do. Under it the shares that would be hit, each with its backup: offsite and as of when, at a partner, on USB, or none.
