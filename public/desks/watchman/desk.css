@@ -134,6 +134,14 @@
 .wm-vuln-off p{margin:0}
 .wm-hand-row{display:flex; flex-direction:column; gap:4px; margin:0 0 10px}
 .wm-hand-note{margin:0 0 10px; white-space:normal; overflow-wrap:anywhere}      /* what a wide exception means: wraps, never scrolls sideways */
+/* a container's name with a placeholder: what it fits, the names in a list of their own (a long one scrolls, never the page) */
+.wm-like p{margin:0 0 6px; overflow-wrap:anywhere}
+.wm-like-row{margin-top:4px}
+& ul.wm-like-names{margin:0 0 10px; padding:6px 8px; list-style:none; max-height:11em; overflow:auto; background:var(--surface2); border:1px solid var(--line); border-radius:6px}
+.wm-like-names li{margin:1px 0; overflow-wrap:anywhere; font-size:12.5px}
+.wm-like-names .wm-flag{background:var(--surface)}
+.wm-like-more{margin-top:4px; font-size:13px; color:var(--warn); overflow-wrap:anywhere}
+.wm-rule-rights{margin-top:4px; font-size:12.5px; color:var(--ink2); overflow-wrap:anywhere}
 .wm-known-head{align-self:flex-start}
 /* (2026-11-26, round 2) a fold's head may be long («Known serious vulnerabilities from the projects' advisories (11)»):
    it wraps on a phone instead of widening the page */
@@ -163,6 +171,7 @@
 .wm-empty-group .group-arrow{visibility:hidden}
 .wm-flow-note{margin:0; padding:8px 12px 8px 24px; border-top:1px solid var(--line)}
 @media (max-width:640px){
+  & ul.wm-like-names{max-height:7em}          /* the rights it allows stay in view beneath */
   .row.wm-entry, .row.wm-incident{grid-template-columns:minmax(0,1fr)}
   .row.wm-entry > .btn{justify-self:start}
   .wm-entry-acts{justify-content:flex-start}

@@ -31,6 +31,12 @@ globalThis.Office = {
 const file = process.argv[2] || path.join(__dirname, '../public/desks/watchman/desk.js');
 (0, eval)(fs.readFileSync(file, 'utf8'));
 const W = OFFICE_DESK_TESTS.watchman;
+// a placeholder's check and match (2.1.1): the page's answers to the cases the agent's test wrote ({clean: […], fits: [[like, name], …]})
+if (process.argv[3]) {
+  const c = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+  console.log(JSON.stringify({ clean: c.clean.map((v) => { const r = W.likeClean(v); return r.like !== undefined ? r.like : '! ' + r.error.key; }), fits: c.fits.map(([l, n]) => W.likeFits(l, n)) }));
+  process.exit(0);
+}
 
 const out = { pass: 0, fail: [] };
 const same = (name, got, want) => {
@@ -312,5 +318,28 @@ same('fold (H): one quiet, one real — each its own row, the real one in its ow
   [['hw_io_quiet', 'sdy woke up: one read error at its first sector, then Unraid saw the USB disk online'], ['hw_io', 'Read or write errors on sdb in the log']]);
 same('fold (H): only p.wake === true is quiet', [{ wake: 1 }, { wake: 'true' }, {}, undefined].map((p) => W.foldKind({ kind: 'hw_io', p })), ['hw_io', 'hw_io', 'hw_io', 'hw_io']);
 dict = null;
+
+// 2.1.1, a container's name with a placeholder: what the dialogs say of it, from the open entries as the agent sent them
+const SOCK = '-v /var/run/docker.sock';
+const box = (name, tokens, extra) => entry('container_new', at(5, 12, 0), { p: { name, tokens }, offers: [
+  { type: 'like', on: { like: 'nightly-view-*' }, rights: extra && extra.all ? extra.all : tokens, kinds: ['container_new'] }, { type: 'key', on: { key: 'container_new:' + name } }], ...(extra || {}) });
+const likes = [box('nightly-view-1', [SOCK]), box('nightly-view-2', [SOCK]), box('nightly-view-3', ['--privileged', SOCK]), box('nightly-view-4', [SOCK], { open: false }),
+  box('nightly-view-5', ['--privileged'], { kind: 'container_privileged', all: ['--privileged', SOCK] }), box('mailbox', [SOCK]), entry('container_new', at(5, 12, 0), { p: { name: 'nightly-view-old' } })];
+const look = (like, e) => { const r = W.likeLook(like, e); return [r.own, r.rights, r.hits.map((x) => x.name), r.left.map((x) => [x.name, x.more]), r.known]; };
+W.setState({ book: likes, rules: [], hand_names: { container: ['nightly-view-1', 'nightly-view-server', 'plex'] } });
+same('like: at an entry — its rights alone are allowed; the closed one and one the agent makes no offer for are not counted; the others that fit stay open, with what they have more; a known one that fits is named',
+  look('nightly-view-*', likes[0]), [true, [SOCK], ['nightly-view-1', 'nightly-view-2'], [['nightly-view-3', ['--privileged']], ['nightly-view-5', ['--privileged']]], ['nightly-view-server']]);
+same('like: at an entry of a container he knew — all its rights, not only the new one', look('nightly-view-*', likes[4]).slice(0, 4),
+  [true, ['--privileged', SOCK], ['nightly-view-1', 'nightly-view-2', 'nightly-view-3', 'nightly-view-5'], []]);
+same('like: in his setup — the rights of all open entries it fits; none fits — none', [look('nightly-view-*').slice(1, 4), look('photos-*')],
+  [[['--privileged', SOCK], ['nightly-view-1', 'nightly-view-2', 'nightly-view-3', 'nightly-view-5'], []], [false, [], [], [], []]]);
+same('like: typed so that it no longer fits its own entry', look('mailx*', likes[5])[0], false);
+W.setState({ book: likes, rules: [{ id: 'r1', on: { like: 'nightly-view-*' }, rights: ['--privileged'] }, { id: 'r2', on: { like: 'nightly-*' }, rights: ['--pid=host'] }], hand_names: {} });
+same('like: the same placeholder is there already — its rights stay allowed; another one\'s don\'t count', look('nightly-view-*', likes[0]).slice(1, 4),
+  [['--privileged', SOCK], ['nightly-view-1', 'nightly-view-2', 'nightly-view-3', 'nightly-view-5'], []]);
+same('like: the names suggested in his setup — each once; its own words, never the key of an entry', [W.likeGuesses(), W.offerName({ on: { like: 'nightly-view-*' }, kinds: [] })],
+  [['nightly-view-*'], 'watchman.rule.offer.like {"like":"nightly-view-*"}']);
+W.setState({});
+same('like: no state, an older agent\'s without offers — nothing, no error', [W.likeGuesses(), W.likeLook('nightly-view-*').hits], [[], []]);
 
 console.log(JSON.stringify(out));

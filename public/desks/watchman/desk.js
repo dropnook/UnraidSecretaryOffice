@@ -168,6 +168,7 @@ function renderSetup(root) {
     [T('help.setup'), T('help.setup_text')],
     [T('help.setup_off'), T('help.setup_off_text')],
     [T('help.setup_rules'), T('help.setup_rules_text')],
+    [T('help.like'), T('help.like_text')],
   ]));
   if (!state) { root.appendChild(el('p', 'empty', Office.t('common.loading'))); return; }
   const top = el('div', 'wm-setup-top');
@@ -339,7 +340,7 @@ function tileOffAsk(id, off, cb) {
 const handTypes = (id) => ((state && state.hand && state.hand[id]) || []).filter((x) => typeof x === 'string');
 // an example where he knows no names to suggest (invented, never a name from a real server)
 const HAND_EXAMPLE = { net: '192.168.1.0/24', ip: '203.0.113.7', user_net: '192.168.1.0/24', machine: 'LAPTOP', ports: 'plex', rights: 'plex',
-  privileged: 'plex', host: 'plex', new: 'plex', source: 'github.com/someone', script: 'backup', cron_file: 'myplugin/daily.cron', crond: 'myjob',
+  privileged: 'plex', host: 'plex', new: 'plex', like: 'backup-view-*', source: 'github.com/someone', script: 'backup', cron_file: 'myplugin/daily.cron', crond: 'myjob',
   client: '192.168.1.20', client_min: '192.168.1.20', container: 'plex', gone: 'Media', written: 'Media', gone_min: 'Media', written_min: 'Media',
   files_min: 'Media', kept: 'Media', layers: 'Media', disk_gone: 'disk1', disk_written: 'disk1', series: 'zfs-auto-snap_hourly-#',
   series_ds: 'tank/Media', dataset: 'tank/Media', hold: 'tank/Media', extra: 'tool.txz', guest_read: 'Media', guest_write: 'Media', port: '8384',
@@ -459,7 +460,7 @@ function ruleHandDialog(tid, b) {
   const netNot = el('p', 'role', T('rule.ask_net_not'));
   const second = () => HAND_SECOND[typeOf()] || null;
   const choice = () => Array.isArray((second() || [])[2]);
-  const known = () => (HAND_LIST[typeOf()] ? handNames(HAND_LIST[typeOf()], pick.value) : typeOf() === 'cause' ? handNames('cause', pick.value) : []);
+  const known = () => (typeOf() === 'like' ? likeGuesses() : HAND_LIST[typeOf()] ? handNames(HAND_LIST[typeOf()], pick.value) : typeOf() === 'cause' ? handNames('cause', pick.value) : []);
   const sync = () => {
     const t = typeOf();
     const s2 = second();
@@ -508,9 +509,18 @@ function ruleHandDialog(tid, b) {
     const typing = list.some((x) => x.length > v.length && x.toLowerCase().startsWith(low));
     unknown.hidden = !(v && list.length && typeOf() !== 'new' && HAND_FULL.has(HAND_LIST[typeOf()]) && !list.includes(v) && !typing);
   };
-  type.addEventListener('change', () => { sync(); said(); });
+  // a container's name with a placeholder: which open entries it fits and the rights it allows, as he types (likePanel())
+  const like = likePanel(null);
+  let dlg = null;
+  const likeNow = () => {
+    const on = typeOf() === 'like';
+    like.el.hidden = !on;
+    if (on) like.look(value.value);
+    if (dlg) dlg.fit();
+  };
+  type.addEventListener('change', () => { sync(); said(); likeNow(); });
   pick.addEventListener('change', () => { sync(); said(); });
-  value.addEventListener('input', said);
+  value.addEventListener('input', () => { said(); likeNow(); });
   const tr = el('label', 'wm-hand-row');
   tr.append(el('span', '', T('setup.add_type_label')), type);
   const vr = el('label', 'wm-hand-row');
@@ -520,25 +530,30 @@ function ruleHandDialog(tid, b) {
   refused.hidden = true;
   refused.setAttribute('role', 'alert');
   const refuse = (text) => { refused.textContent = text; refused.hidden = false; return false; };
-  body.append(tr, vr, unknown, note, amountRow, userRow, netNot, names, names2, refused);
+  body.append(tr, vr, unknown, note, like.el, amountRow, userRow, netNot, names, names2, refused);
   sync();
   said();
-  Office.dialog({ title: T('setup.add'), body, buttons: [
+  likeNow();
+  dlg = Office.dialog({ title: T('setup.add'), body, buttons: [
     { text: T('rule.add'), kind: 'primary', act: async () => {
       refused.hidden = true;
+      const isLike = typeOf() === 'like';
+      if (isLike && !like.fine()) return false;
       const n = Number(amount.value);
       if (handAmount(typeOf()) && !(Number.isInteger(n) && n >= 1)) return refuse(T('errors.watch_amount_bad'));
       // the second field as the agent takes it: typed, or the choice's value (smb/nfs, a cause's kind)
       const two = !second() ? '' : choice() ? pick.value : user.value.trim();
       b.disabled = true;
       const j = await Office.api.post(`${ID}.rule_hand`, { cat: catOfType(), type: typeOf(), value: value.value.trim(), user: two,
-        ...(handAmount(typeOf()) ? { amount: n } : {}) });      // no `sure` (1.96): the note said what it means
+        ...(handAmount(typeOf()) ? { amount: n } : {}), ...(isLike ? { rights: like.rights() } : {}) });      // no `sure` (1.96): the note said what it means
       b.disabled = false;
+      if (!j.ok && isLike) return like.refused(j.error);
       if (!j.ok) return refuse(Office.errorText(j.error, ID));
       if (j.state) state = j.state;
       if (j.rule) justMade.add(j.rule);
+      if (isLike) mood();             // the open entries it fits are done with it
       renderAt('.wm-setup');
-      Office.toast(T('rule.added'));
+      Office.toast([T('rule.added'), isLike && j.noted ? T('like.noted', { n: j.noted }) : ''].filter(Boolean).join(' '));
       return true;
     } },
     { text: Office.t('common.cancel') },
@@ -547,7 +562,7 @@ function ruleHandDialog(tid, b) {
 
 // ------------------------------------------------------------------ exceptions (1.96, agent/desks/watchman-rules.php)
 const OFFERS = ['key', 'ip', 'net', 'user_net', 'machine', 'source', 'file', 'cmd', 'share', 'disk', 'min', 'kept', 'layers', 'series_ds', 'series', 'hold', 'open',
-  'prog', 'tunnel', 'pair_ip', 'pair_net', 'admin_ip', 'admin_net', 'vpn', 'link', 'sender', 'network', 'thing', 'max_c'];
+  'prog', 'tunnel', 'pair_ip', 'pair_net', 'admin_ip', 'admin_net', 'vpn', 'link', 'sender', 'network', 'thing', 'max_c', 'like'];
 // kinds whose key is «<kind>:<the thing's name>»: an exception for exactly it reads «The ports of plex may change» (6a)
 const KEY_NAMED = ['container_ports', 'container_rights', 'script_changed', 'cron_file', 'flow_client', 'flow_container', 'flash_extra', 'listen_new',
   'container_privileged', 'container_host', 'container_new', 'net_blocked_from_server'];
@@ -581,6 +596,7 @@ const justMade = new Set();     // exceptions made on this visit: «Undo» besid
  */
 function offerName(o, e, here) {
   const on = o.on || {};
+  if (typeof on.like === 'string') return T('rule.offer.like', { like: on.like });      // containers with a changing name (2.1.1)
   // 1.96's new kinds: this thing across days and boots (a sensor, a disk, a program, a CVE …); a sensor up to so many °C
   if (typeof on.thing === 'string') {
     const what = on.thing.split(':')[0];
@@ -634,6 +650,118 @@ function offerName(o, e, here) {
   const what = src ? entryName(src) : '';
   return what ? T('rule.key_of', { what: what.length > 70 ? what.slice(0, 69) + '…' : what }) : T('rule.offer.key');
 }
+/*
+ * A container's name with a placeholder (2.1.1, agent/desks/watchman-like.php): `*` any characters, all else literal — the
+ * same check and the same match as the agent's, so that the page says at once what fits (testWatchmanLikeName compares them).
+ */
+const LIKE_MIN = 5;           // WATCH_LIKE_MIN: fixed characters before the first *
+const LIKE_CHARS = /^[A-Za-z0-9][A-Za-z0-9 _.+()*-]{0,99}$/;
+/** What was typed, as a rule keeps it: {like}, or {error} (its key and params) — the agent's watchmanLikeClean() */
+function likeClean(v) {
+  const like = String(v || '').trim().replace(/\*{2,}/g, '*');
+  const at = like.indexOf('*');
+  if (at < 0) return { error: { key: 'watch_like_star' } };
+  if (at < LIKE_MIN) return { error: { key: 'watch_like_short', params: { min: LIKE_MIN } } };
+  return LIKE_CHARS.test(like) ? { like } : { error: { key: 'watch_like_bad' } };
+}
+/** Does a name fit? — the agent's watchmanLikeMatch() */
+function likeFits(like, name) {
+  const parts = like.split('*');
+  if (parts.length < 2) return like === name;
+  const first = parts.shift();
+  const last = parts.pop();
+  let at = first.length;
+  const end = name.length - last.length;
+  if (end < at || !name.startsWith(first) || !name.endsWith(last)) return false;
+  return parts.every((x) => {
+    const p = name.indexOf(x, at);
+    if (p < 0 || p + x.length > end) return false;
+    at = p + x.length;
+    return true;
+  });
+}
+/** The open entries of containers, each with its name and all its container's rights (the offer the agent made for it) */
+const likeOpen = () => ((state && state.book) || []).filter((e) => e && e.open).map((e) => ({ e, name: String((e.p || {}).name || ''),
+  offer: (Array.isArray(e.offers) ? e.offers : []).find((o) => o && o.type === 'like' && o.on && Array.isArray(o.rights)) })).filter((x) => x.offer);
+/** Names to suggest in his setup: those the agent suggests at the open entries */
+const likeGuesses = () => [...new Set(likeOpen().map((x) => String(x.offer.on.like || '')).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+/**
+ * What a placeholder would do now: the open entries it answers (hits), those it fits that stay open (more rights), the
+ * rights it allows — at an entry all of that container's, in his setup those of every open entry it fits —, the
+ * containers he knows that it fits too. The agent works the rights out again and refuses others than these.
+ */
+function likeLook(like, entry) {
+  const open = likeOpen().filter((x) => likeFits(like, x.name));
+  const rule = ((state && state.rules) || []).find((r) => r && r.on && r.on.like === like);
+  const from = entry ? open.filter((x) => x.e.id === entry.id) : open;
+  const rights = [...new Set([...from.flatMap((x) => x.offer.rights), ...((rule && rule.rights) || [])])].sort();
+  const more = (x) => ((x.e.p || {}).tokens || []).filter((t) => !rights.includes(t));
+  const names = new Set(open.map((x) => x.name));
+  return { rights, own: from.length > 0, hits: open.filter((x) => !more(x).length), left: open.filter((x) => more(x).length).map((x) => ({ ...x, more: more(x) })),
+    known: handNames('container').filter((n) => !names.has(n) && likeFits(like, n)) };
+}
+/**
+ * What the dialogs say of a placeholder beneath its field, anew at every key: how many open entries it fits and their
+ * names, which stay open and why, the rights it allows, whom else it lets through — or what is wrong with it.
+ * {el, look(value), fine(): may it be sent (else it says why), rights(), like(), left(), refused(error)}
+ */
+function likePanel(entry) {
+  const box = el('div', 'wm-like');
+  const bad = el('p', 'role wm-like-bad');
+  bad.setAttribute('role', 'alert');
+  const out = el('div', 'wm-like-out');
+  box.append(el('p', 'role', T('like.hint')), bad, out);
+  let typed = '';
+  let now = null;
+  let error = null;
+  const list = (rows) => {
+    const ul = el('ul', 'wm-like-names');
+    rows.forEach(([name, tokens]) => { const li = el('li', ''); li.append(el('span', 'mono', name)); if (tokens) li.append(' ', flags(tokens)); ul.appendChild(li); });
+    return ul;
+  };
+  const wrong = () => T('errors.' + error.key, error.params);          // not Office.errorText(): half typed is no error of the office's (a report names its last one)
+  const say = (text, loud) => {
+    bad.className = loud ? 'callout warn wm-like-bad' : 'role wm-like-bad';
+    bad.textContent = text;
+    bad.hidden = !text;
+  };
+  const look = (value) => {
+    typed = String(value || '').trim();
+    const c = likeClean(typed);
+    now = null;
+    error = c.error || null;
+    out.replaceChildren();
+    if (!error) {
+      now = { like: c.like, ...likeLook(c.like, entry) };
+      if (entry && !now.own) error = { key: 'watch_like_other', params: { name: (entry.p || {}).name || '' } };
+    }
+    say(error && typed ? wrong() : '');
+    if (error) return;
+    const { hits, left, rights, known } = now;
+    // the names; with their rights only where they aren't all the same, then those with the most on top (never below the list's edge)
+    const mixed = new Set(hits.map((x) => x.offer.rights.join('\n'))).size > 1;
+    if (mixed) hits.sort((a, b) => b.offer.rights.length - a.offer.rights.length);
+    const once = (rows) => [...new Map(rows.map((r) => [r[0] + '\n' + (r[1] || []).join('\n'), r])).values()];
+    if (hits.length) out.append(el('p', '', T('like.hits', { n: hits.length })), list(once(hits.map((x) => [x.name, mixed ? x.offer.rights : null]))));
+    else out.append(el('p', '', T('like.hits_none')));
+    if (rights.length) {
+      const p = el('p', '', T('like.rights') + ' ');
+      p.appendChild(flags(rights));
+      out.append(p);
+    } else out.append(el('p', 'callout', T('like.rights_none')));
+    if (left.length) out.append(el('p', '', T('like.left', { n: left.length })), list(once(left.map((x) => [x.name, x.more]))));
+    if (known.length) out.append(el('p', '', T('like.known', { n: known.length, names: known.slice(0, 8).join(', ') + (known.length > 8 ? ' …' : '') })));
+    out.append(el('p', 'role', T('like.warn')));
+  };
+  return { el: box, look, like: () => (now && !error ? now.like : ''), rights: () => (now ? now.rights : []), left: () => (now ? now.left.length : 0),
+    fine: () => { if (error) say(wrong(), true); return !error; },
+    // the agent's no: what it changed meanwhile is looked at again, the dialog stays with what was typed
+    refused: async (e) => {
+      if (e && ['watch_like_changed', 'watch_gone'].includes(e.key)) { await load(true); look(typed); }
+      say(Office.errorText(e, ID), true);
+      return false;
+    } };
+}
 /**
  * «Such a thing is always in order …» on an open entry (1.96 «einfacher»: one button, before «… always okay» and «more ▾»):
  * a short choice in whole sentences, the narrowest first — under the chosen one what it covers, what not, where it is
@@ -645,12 +773,27 @@ function ruleAsk(e, offers, b) {
   const name = `wm-offer-${e.id}`;
   let chosen = offers[0];
   const why = el('div', 'wm-rule-why');
-  const yes = { text: '', kind: 'primary', act: () => { ruleAdd(e, chosen, b); } };
+  // a name with a placeholder: his suggestion in a field, what it fits beneath it as he types (likePanel())
+  const wild = offers.find((o) => o.type === 'like');
+  const like = wild ? likePanel(e) : null;
+  const field = el('input', 'search');
+  field.type = 'text';
+  field.value = wild ? wild.on.like : '';
+  field.autocomplete = 'off';
+  field.spellcheck = false;
+  const fieldRow = el('label', 'wm-hand-row wm-like-row');
+  fieldRow.append(el('span', '', T('setup.add_value.like')), field);
+  const yes = { text: '', kind: 'primary', act: () => (chosen === wild ? likeAdd(e, wild, like, b) : (ruleAdd(e, chosen, b), true)) };
   const say = () => {
-    const what = offerName(chosen, e, true);
+    const wide = chosen === wild;
+    if (wide) like.look(field.value);
+    const what = !wide ? offerName(chosen, e, true) : like.like() ? T('rule.offer.like', { like: like.like() }) : T('rule.offer.like_pick');
     const n = Math.max(1, Number(chosen.covers) || 1);
-    why.replaceChildren();
-    [T('rule.ask_covers', { what: offerName(chosen, e), n }), chosen.type === 'net' || chosen.type === 'ip' ? T('rule.ask_net_not') : '',
+    // the field stays where it is while he types in it
+    if (wide && fieldRow.parentElement !== why) why.replaceChildren(fieldRow, like.el);
+    while (wide && like.el.nextSibling) like.el.nextSibling.remove();
+    if (!wide) why.replaceChildren();
+    [wide ? '' : T('rule.ask_covers', { what: offerName(chosen, e), n }), chosen.type === 'net' || chosen.type === 'ip' ? T('rule.ask_net_not') : '',
       chosen.ask ? T('rule.ask_serious') : '', e.again ? T('rule.ask_incident') : '',
       (chosen.kinds || []).some((k) => k === 'flow_gone') ? T('rule.ask_must') : '', T('rule.ask_where')]
       .filter(Boolean).forEach((x) => why.appendChild(el('p', chosen.ask && x === T('rule.ask_serious') ? 'callout warn' : '', x)));
@@ -658,19 +801,21 @@ function ruleAsk(e, offers, b) {
     const btn = document.querySelector('#sso-dialog-foot .btn.primary');
     if (btn) btn.textContent = yes.text;
   };
+  let dlg = null;
+  field.addEventListener('input', () => { say(); dlg.fit(); });
   offers.forEach((o, i) => {
     const label = el('label', 'switch wm-offer-pick');
     const r = el('input');
     r.type = 'radio';
     r.name = name;
     r.checked = i === 0;
-    r.onchange = () => { if (r.checked) { chosen = o; say(); } };
-    label.append(r, el('span', '', offerName(o, e, true)));
+    r.onchange = () => { if (r.checked) { chosen = o; say(); if (dlg) dlg.fit(); } };
+    label.append(r, el('span', '', o === wild ? T('rule.offer.like_pick') : offerName(o, e, true)));
     body.appendChild(label);
   });
   body.appendChild(why);
   say();
-  Office.dialog({ title: T('rule.always'), body, cls: 'wm-ask-dialog', buttons: [yes, { text: Office.t('common.cancel') }] });
+  dlg = Office.dialog({ title: T('rule.always'), body, cls: 'wm-ask-dialog', buttons: [yes, { text: Office.t('common.cancel') }] });
   if (b) b.blur();
 }
 async function ruleAdd(e, o, b) {
@@ -691,6 +836,22 @@ async function ruleAdd(e, o, b) {
   const rid = j.rule;
   undoLine(more ? `${T('undo.rule')} ${T('rule.added_more', { n: more })}` : T('undo.rule'),
     () => (rid ? ruleRemove({ id: rid }, true, el('button')) : null));
+}
+/** The placeholder typed at an entry, with the rights the dialog showed; a refusal keeps the dialog open (false) */
+async function likeAdd(e, o, like, b) {
+  if (!like.fine()) return false;
+  if (!(await Office.freshState(ID))) return false;
+  const left = like.left();
+  const j = await Office.api.post(`${ID}.rule_add`, { id: e.id, type: 'like', value: like.like(), rights: like.rights(), sure: !!o.ask });
+  if (!j.ok) return like.refused(j.error);
+  if (j.state) state = j.state;
+  if (j.rule) justMade.add(j.rule);
+  mood();
+  renderKeeping(e.id);
+  const more = Math.max(0, (Number(j.noted) || 1) - 1);
+  undoLine([T('undo.rule'), more ? T('rule.added_more', { n: more }) : '', left ? T('like.stays', { n: left }) : ''].filter(Boolean).join(' '),
+    () => (j.rule ? ruleRemove({ id: j.rule }, true, el('button')) : null));
+  return true;
 }
 /** «Lift» an exception (undo: right after it was made — its entries open again) */
 async function ruleRemove(r, undo, b) {
@@ -912,7 +1073,7 @@ function catRules(id) {
   const bar = listBar('rules.' + id, T('rule.filter_label'));
   box.appendChild(bar.el);
   const rows = el('div', 'box');
-  barRows(bar, list, (r) => [offerName(r), r.note || '', ...Object.values(r.on || {}).map(String)], (r) => {
+  barRows(bar, list, (r) => [offerName(r), r.note || '', ...Object.values(r.on || {}).map(String), ...(r.rights || [])], (r) => {
     const row = el('div', 'row nocheck wm-rule');
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-name text', offerName(r)));
@@ -920,6 +1081,11 @@ function catRules(id) {
     meta.appendChild(el('span', '', T('rule.since', { when: fmt.date(r.at) })));
     meta.appendChild(el('span', '', r.hits ? T('rule.hits', { n: r.hits, when: fmt.relative(r.hit) }) : T('rule.no_hits')));
     main.appendChild(meta);
+    if (r.on && r.on.like) {            // a placeholder: the rights it allows
+      const may = el('div', 'wm-rule-rights', (r.rights || []).length ? T('like.rule_rights') + ' ' : T('like.rule_none'));
+      if ((r.rights || []).length) may.appendChild(flags(r.rights));
+      main.appendChild(may);
+    }
     row.appendChild(main);
     const acts = el('div', 'wm-entry-acts');
     const mk = (undo) => {
@@ -2400,6 +2566,8 @@ function entryRow(e, owner) {
   if (stop) main.appendChild(stop);
   const doctor = e.open ? doctorLink(e) : null;
   if (doctor) main.appendChild(doctor);
+  // a container that fits a placeholder but has more rights than it allows: said at once, never only unfolded
+  if (e.p && e.p.like && Array.isArray(e.p.more)) main.appendChild(el('div', 'wm-like-more', T('like.more', { like: e.p.like, rights: e.p.more.join(' ') })));
   r.appendChild(main);
   if (e.open) {
     const acts = el('div', 'wm-entry-acts');
@@ -2835,6 +3003,7 @@ function details(e) {
     add(T('detail.image'), p.image, true);
   } else if (e.group === 'container') {
     add(T('detail.name'), p.name);
+    if (Array.isArray(p.names)) add(T('detail.like_names'), lines([...p.names].reverse()));      // a placeholder's one line: the last it let through
     add(T('detail.image'), p.image, true);
     add(T('detail.rights'), flags(p.tokens));
   } else if (e.group === 'plugin') {
@@ -4580,6 +4749,7 @@ Office.places(ID, [
   { kind: 'help', key: 'help.setup', text: 'help.setup_text', route: `#/${ID}/setup`, crumb: 'page.setup' },
   { kind: 'help', key: 'help.setup_off', text: 'help.setup_off_text', route: `#/${ID}/setup`, crumb: 'page.setup' },
   { kind: 'help', key: 'help.setup_rules', text: 'help.setup_rules_text', route: `#/${ID}/setup`, crumb: 'page.setup' },
+  { kind: 'help', key: 'help.like', text: 'help.like_text', route: `#/${ID}/setup`, crumb: 'page.setup' },       // a container's name with a placeholder (2.1.1)
   // the same section by the words people search it with (disk wake-ups, spin-up), in every language — its page alone
   { kind: 'section', key: 'search.wakes', route: `#/${ID}/wakes`, anchor: 'search.wakes', text: 'help.wakes_text' },
   ...sw.places(),             // his tiles: the book, how secure, serious incidents, his areas
@@ -4644,6 +4814,7 @@ Office.placesFrom(ID, (s) => {
 
 if (globalThis.OFFICE_DESK_TESTS) {
   globalThis.OFFICE_DESK_TESTS.watchman = { setState: (s) => { state = s; }, greetOk, bookView, entryArea, foldKind, plainWords, entryHay, foldName, entryName,
-    groupFit, fitTally, groupOpen, knownFolds, srcFrom, srcNone, wakesTile, wakesView, causeName, catLevel, holdWaiting, holdTile, tileWaits, tileLevel, entryTile, TILES, TILE_PARTS, TILE_ROUTE, tileSection, handNote, handNames, ipPublic, ackUndo };
+    groupFit, fitTally, groupOpen, knownFolds, srcFrom, srcNone, wakesTile, wakesView, causeName, catLevel, holdWaiting, holdTile, tileWaits, tileLevel, entryTile, TILES, TILE_PARTS, TILE_ROUTE, tileSection, handNote, handNames, ipPublic, ackUndo,
+    likeClean, likeFits, likeLook, likeGuesses, offerName };
 }
 })();
