@@ -17,10 +17,12 @@ declare(strict_types=1);
  *   hippocrash-exam.php   the examination: all he ever asks a disk, and when
  *   hippocrash-file.php   the disk file: partition tables, marks and headers, and the sheet with the way back — pure rules, and where it is kept
  *   hippocrash-smart.php  SMART values, self-tests, how big a replacement has to be
+ *   hippocrash-server.php the server itself: mainboard, CPU, memory, cards
  */
 
 require_once __DIR__ . '/hippocrash-look.php';
 require_once __DIR__ . '/hippocrash-exam.php';
+require_once __DIR__ . '/hippocrash-server.php';
 
 const HIPPO_EVERY = 900;                   // s: a look of his own, so that he knows a disk's history before it fails
 const HIPPO_KEEP  = 6 * 3600;              // s: written down at least so often; in between only when something changed — a data folder on hard disks may sleep
@@ -316,7 +318,7 @@ function hippoLookStart(bool $page): void
  * What the page gets — from what was read alone:
  *   time · looked: when anything was last judged · phase: hippoPhase()
  *   array: {parity: waParity(), building: name => waBuilding(), check: hippoCheck()}|null without array disks · tally: hippoTally()
- *   patients: hippoPatients(), each with its `loss` (hippoLoss()) · smart: {disks: hippoSmartView(), need: hippoNeedGone()} · home: hippoHome()
+ *   patients: hippoPatients(), each with its `loss` (hippoLoss()) · smart: {disks: hippoSmartView(), need: hippoNeedGone()} · home: hippoHome() · server: hippoServer(), also while the array is stopped
  * While the array isn't running normally the last look stands, as of `looked` — and what he hasn't seen is said to be not examined
  */
 function hippoState(array $f, array $was, ?array $folders): array
@@ -324,7 +326,8 @@ function hippoState(array $f, array $was, ?array $folders): array
     $now = $f['now'];
     $array = array_filter($f['disks'], fn (array $d): bool => in_array($d['type'] ?? '', ['Data', 'Parity'], true) && diskstateAssigned($d));
     $state = ['v' => 1, 'time' => $now, 'looked' => $f['ready'] ? $now : ($was['looked'] ?? null), 'phase' => $f['phase'],
-              'array' => $array ? ['parity' => $f['parity'], 'building' => $f['building'] ?: new stdClass(), 'check' => $f['parity']['works'] > 0 ? $f['check'] ?? null : null] : null];
+              'array' => $array ? ['parity' => $f['parity'], 'building' => $f['building'] ?: new stdClass(), 'check' => $f['parity']['works'] > 0 ? $f['check'] ?? null : null] : null,
+              'server' => hippoServer($f['paths'] ?? hippoPaths(), $f['disks'] + hippoFreeDisks($f['paths'] ?? hippoPaths(), $f['disks']))];
     if (!$f['ready'] && $f['phase'] !== 'toomany' && !empty($was['patients']) && ($was['looked'] ?? null) !== null) {
         return $state + ['tally' => hippoTally($was['patients']), 'patients' => $was['patients']] + array_intersect_key($was, ['smart' => 1, 'home' => 1]);
     }

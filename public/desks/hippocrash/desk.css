@@ -162,6 +162,12 @@ h3.hc-board-title{font-size:15px}
 .hc-nots .hc-tick{color:var(--danger)}
 .hc-files{border-bottom:1px solid var(--line)}
 .row.hc-row.hc-file{grid-template-columns:minmax(0, 1.1fr) minmax(0, 2fr) minmax(130px, .6fr); gap:4px 26px; padding:11px 14px 11px 16px}
+.row.hc-row.hc-srv{grid-template-columns:minmax(0, 1.1fr) minmax(0, 2fr) minmax(150px, .7fr); gap:4px 26px; padding:14px 14px 14px 16px; align-items:start}
+.hc-piece{font-size:15px; font-weight:600}
+.hc-says{gap:4px}
+.hc-says p{margin:0}
+.hc-says .hc-list{margin:6px 0 0; padding-left:20px}
+.hc-sub{margin:20px 2px 6px; font-size:14px}
 .hc-serial{font-family:var(--mono); font-size:13px}
 .hc-end{align-items:flex-end}
 .hc-smart .hc-list, .hc-sheet .hc-list{font-size:13px; overflow-wrap:anywhere}
@@ -208,6 +214,8 @@ h3.hc-board-title{font-size:15px}
   .hc-wide{display:none}
   .row.hc-row.hc-file{grid-template-columns:minmax(0, 1fr) minmax(0, max-content); padding:11px 10px 11px 12px}
   .hc-file > .hc-cell:nth-of-type(2){grid-column:1 / -1; grid-row:2}
+  .row.hc-row.hc-srv{grid-template-columns:minmax(0, 1fr); gap:8px; padding:13px 10px 13px 13px}
+  .hc-srv > .hc-cell:nth-of-type(n + 2){padding-left:42px}
   .hc-sheet{padding:18px 15px}
   .hc-sheet table{font-size:12.5px}
   .hc-sheet :is(th, td){padding-right:8px}

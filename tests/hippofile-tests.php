@@ -1341,11 +1341,11 @@ function testHippoReadsOnly(): void
         $src[basename($f)] = php_strip_whitespace($f);
     }
     $all = implode("\n", $src);
-    // the only commands: his list through hippoAsk(), his own jobs, and hippoStart()
+    // the only commands: his list through hippoAsk(), his own jobs, hippoStart(), and dmidecode: what the BIOS wrote into RAM (testHippoServerCards)
     preg_match_all('/(?<![\w$>])(run|runAll|exec|shell_exec|system|passthru|popen|proc_open|hostLaunch|hostRun)\(([^;]{0,60})/', $all, $m, PREG_SET_ORDER);
     $calls = array_values(array_unique(array_map(fn (array $x): string => $x[1] . '(' . substr($x[2], 0, 11), $m)));
     sort($calls);
-    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBA', 'run($job, HIPPO', 'run($words, HIP'], $calls);
+    same('hippo reads only: whatever else he starts are his own jobs', ['proc_open([...($GLOBA', 'run($job, HIPPO', 'run($words, HIP', 'run([$p[\'dmidec'], $calls);
     // the sheet's commands are text for the user; nothing else names a device, and none is opened
     $file = (string) preg_replace('/function hippoSheet\(.*?(?=function hippoSafe\()/s', '', $all);
     preg_match_all('#/dev/(?!null|disk/by-id\')[^\s\'",)]*#', $file, $m);

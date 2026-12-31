@@ -6,16 +6,24 @@
     "help.growth",
     "help.home",
     "help.saved",
+    "help.server",
     "help.sleep",
     "help.unknown",
     "help.verdicts",
     "loss.title",
     "patients.title",
+    "server.board",
+    "server.cards",
+    "server.cpu",
+    "server.ram",
+    "server.test",
+    "server.title",
     "smart.title",
     "tile.exam",
     "tile.file",
     "tile.loss",
     "tile.patients",
+    "tile.server",
     "tile.smart",
     "today.title"
   ],
@@ -24,8 +32,10 @@
     "help.growth_text",
     "help.home_text",
     "help.saved_text",
+    "help.server_text",
     "help.sleep_text",
     "help.unknown_text",
-    "help.verdicts_text"
+    "help.verdicts_text",
+    "server.test_3"
   ]
 }

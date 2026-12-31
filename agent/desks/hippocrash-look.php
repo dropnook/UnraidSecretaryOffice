@@ -31,7 +31,7 @@ const HIPPO_TOPS      = 300;               // folders of an app share
 function hippoPaths(): array
 {
     return $GLOBALS['hippoPaths'] ?? ['disk_state' => true, 'var_ini' => WA_VAR_INI, 'disks_ini' => disksIniFile(), 'devs_ini' => '/var/local/emhttp/devs.ini', 'shares_ini' => WA_SHARES_INI,
-        'zpool' => bin('zpool') ?? 'zpool', 'btrfs' => bin('btrfs') ?? 'btrfs', 'sys_btrfs' => BTRFS_SYS, 'btrfs_scrubs' => '/var/lib/btrfs', 'engine' => BACKUP_DATA_DIR, 'smart' => WA_SMART_DIR, 'mnt' => '/mnt', 'block' => '/sys/class/block'];
+        'zpool' => bin('zpool') ?? 'zpool', 'btrfs' => bin('btrfs') ?? 'btrfs', 'sys_btrfs' => BTRFS_SYS, 'btrfs_scrubs' => '/var/lib/btrfs', 'engine' => BACKUP_DATA_DIR, 'smart' => WA_SMART_DIR, 'mnt' => '/mnt', 'block' => '/sys/class/block', 'server' => hippoServerPaths()];
 }
 
 /**

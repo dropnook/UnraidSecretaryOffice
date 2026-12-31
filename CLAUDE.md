@@ -248,7 +248,7 @@ Full text: docs/DEVELOPMENT.md «UI conventions in full» and «Tiles and lists�
   tile is a place `#/<desk>/<tile>`. `testSections`, `testFilterBar`, `testTilesConvention`, `tools/ui-tiles.sh`.
 * **Remembered per browser** (`Office.store`): choices only — never filter words, «only …» switches or filter tiles.
 * **CSS names** carry the desk's prefix; never reuse an office.css name; never a level/state from data as a bare class.
-* **Search:** ONE `Office.places()` and ONE `Office.placesFrom()` per desk; never a log line, a secret or an unshown path.
+* **Search:** every new tile, section, row or help term is in the search in the same commit, and it lands on it: `Office.places()` + `places.json`, `Office.placesFrom()` (ONE each per desk); never a log line, a secret or an unshown path.
 * **Rows:** the whole row clicks (`.row.unfolds`), every chip its own `title`. **Folding never makes the page jump**
   (`Office.keepInPlace()`); `<details>` via `keepFold()`. Backup protection via `Office.backupChip(level, note)`.
 

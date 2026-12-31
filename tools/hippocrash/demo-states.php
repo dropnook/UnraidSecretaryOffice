@@ -24,6 +24,7 @@ require "$repo/agent/agent.php";
 require "$repo/tests/diskstate-tests.php";
 require "$repo/tests/hippocrash-tests.php";
 require "$repo/tests/hippofile-tests.php";
+require "$repo/tests/hipposerver-tests.php";
 
 const TB = 976562500;                      // a TB as disks are sold, in Unraid's KB
 /** … and in the bytes such disks really have */
@@ -226,6 +227,14 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
         is_file("{$lab->tmp}/smart/$n") && touch("{$lab->tmp}/smart/$n", $now - ($d['spundown'] === '1' ? 2 * 86400 : 900));
     }
     $lab->look($ini, $now, $zfs, $o['var'] ?? []);
+    // the server they are in: the NVMes in slots of their own, the first one's slower than it is; of the others the first two thirds on a controller, the rest on the board
+    $srv = new HippoServerLab("$tmp/$name/server");
+    $all = array_values(array_unique(array_filter(array_column([...array_values($ini), ...array_values($o['free'] ?? [])], 'device'), fn (string $x): bool => $x !== '')));
+    $sata = array_values(array_filter($all, fn (string $x): bool => !str_starts_with($x, 'nvme') && !in_array($x, ['sdg', 'sdi', 'sdj'], true)));
+    $cut = (int) ceil(count($sata) * 2 / 3);
+    $srv->home(array_values(preg_grep('/^nvme/', $all) ?: []), [array_slice($sata, 0, $cut), array_slice($sata, $cut)]);
+    isset($o['server']) && $o['server']($srv);
+    $lab->facts['paths']['server'] = $srv->paths();
     $state = hippoState($lab->facts, $of, !empty($o['none']) ? null : ($o['folders'] ?? $map($o['before'] ?? $ini, $folders, $now - 3600)));
     [$settings, $truth, $apps] = hippoBackup();
     $state['home'] = hippoHome($settings, $truth, $apps, $ini, '/mnt/cache/appdata/UnraidSecretaryOffice');         // where most have it; here it is a folder in /tmp
@@ -255,7 +264,9 @@ $out = [];
 
 $out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *', 'free' => $free]);
 $out['hippocrash-nobackup'] = $scene('nobackup', $asleep, $zfs, $folders, ['before' => $home, 'no_backup' => true]);
-$out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]], 'free' => $free]);
+$out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]], 'free' => $free,
+    // … and its parts: a weak battery, memory below what it can, a network card not all the way in
+    'server' => function (HippoServerLab $s): void { $s->board(battery: 2540); $s->ram([16, 16, 16, 16], 'DDR4', 3200, 2133, 'Multi-bit ECC'); $s->card('0000:08:00.0', '0x020000', '0x1def', '0x0002', ['0000:00:08.0' => [8, 8]], [5, 8], [5, 1]); }]);
 $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]]]);           // examined since, and nothing is other than in the record
 // the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
 $out['hippocrash-restart'] = $scene('restart', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'then' => function (HippoBench $b): void {

@@ -803,6 +803,13 @@ const DRAWN = {
   nvme: [['path', { d: 'M4 10 H27 A2 2 0 0 1 29 12 V14.4 A1.7 1.7 0 0 0 29 17.6 V20 A2 2 0 0 1 27 22 H4 Z', class: 'b' }], ['path', { d: 'M1 11.5 H4 M1 14.5 H4 M1 17.5 H4 M1 20.5 H4', class: 'g' }], ['rect', { x: 7, y: 12.5, width: 6.5, height: 7, rx: 1, class: 'p' }], ['rect', { x: 15, y: 12.5, width: 6.5, height: 7, rx: 1, class: 'p' }], ['circle', { cx: 24.7, cy: 16, r: 1.7, class: 'l' }]],
   usb: [['rect', { x: 6, y: 1.5, width: 20, height: 20, rx: 3, class: 'b' }], ['circle', { cx: 16, cy: 10, r: 5.8, class: 'p' }], ['circle', { cx: 16, cy: 10, r: 1.7, class: 'b' }], ['circle', { cx: 9.8, cy: 18.3, r: 1.5, class: 'l' }], ['path', { d: 'M16 21.5 V25', class: 'a' }], ['rect', { x: 12.5, y: 24.5, width: 7, height: 6, rx: 1, class: 'k' }]],
   stick: [['rect', { x: 11, y: 1.5, width: 10, height: 8.5, rx: 1, class: 'p' }], ['path', { d: 'M14 4.8 V6.8 M18 4.8 V6.8', class: 'h' }], ['rect', { x: 8, y: 9.5, width: 16, height: 21, rx: 3.5, class: 'b' }], ['path', { d: 'M12 15 H20', class: 'a' }], ['circle', { cx: 16, cy: 25, r: 1.8, class: 'l' }]],
+  // the server's own parts (serverSection())
+  board: [['rect', { x: 3, y: 3, width: 26, height: 26, rx: 3, class: 'b' }], ['rect', { x: 7, y: 7, width: 9.5, height: 9.5, rx: 1.2, class: 'p' }], ['rect', { x: 20, y: 7, width: 2.4, height: 11, rx: .8, class: 'p' }], ['rect', { x: 24, y: 7, width: 2.4, height: 11, rx: .8, class: 'p' }], ['path', { d: 'M8 21 H17 M8 25 H14', class: 'a' }], ['circle', { cx: 23.2, cy: 24, r: 2.4, class: 'k' }]],
+  cpu: [['path', { d: 'M11 2.5 V6 M16 2.5 V6 M21 2.5 V6 M11 26 V29.5 M16 26 V29.5 M21 26 V29.5 M2.5 11 H6 M2.5 16 H6 M2.5 21 H6 M26 11 H29.5 M26 16 H29.5 M26 21 H29.5', class: 'g' }], ['rect', { x: 5.5, y: 5.5, width: 21, height: 21, rx: 2.5, class: 'b' }], ['rect', { x: 10, y: 10, width: 12, height: 12, rx: 1.5, class: 'p' }], ['path', { d: 'M13 19 H19', class: 'a' }]],
+  ram: [['path', { d: 'M5 21 V24.5 M9 21 V24.5 M13 21 V24.5 M19 21 V24.5 M23 21 V24.5 M27 21 V24.5', class: 'g' }], ['rect', { x: 2, y: 8.5, width: 28, height: 13, rx: 2, class: 'b' }], ['rect', { x: 5, y: 11.5, width: 4.2, height: 6, rx: .8, class: 'p' }], ['rect', { x: 11, y: 11.5, width: 4.2, height: 6, rx: .8, class: 'p' }], ['rect', { x: 17, y: 11.5, width: 4.2, height: 6, rx: .8, class: 'p' }], ['rect', { x: 23, y: 11.5, width: 4.2, height: 6, rx: .8, class: 'p' }]],
+  disk: [['path', { d: 'M9 23.5 V26.5 M12.5 23.5 V26.5 M16 23.5 V26.5 M19.5 23.5 V26.5', class: 'g' }], ['rect', { x: 1.5, y: 4, width: 3, height: 25, rx: 1, class: 'k' }], ['rect', { x: 4.5, y: 6, width: 25, height: 17.5, rx: 2, class: 'b' }], ['rect', { x: 8, y: 10, width: 9, height: 9, rx: 1, class: 'p' }], ['path', { d: 'M22 11 H26 M22 14.7 H26 M22 18.4 H26', class: 'a' }]],
+  net: [['rect', { x: 4, y: 4, width: 24, height: 24, rx: 3, class: 'b' }], ['path', { d: 'M8.5 9 H23.5 V19 H20 V22.5 H12 V19 H8.5 Z', class: 'p' }], ['path', { d: 'M12.5 9.6 V13 M16 9.6 V13 M19.5 9.6 V13', class: 'g' }]],
+  gpu: [['path', { d: 'M9 23.5 V26.5 M12.5 23.5 V26.5 M16 23.5 V26.5 M19.5 23.5 V26.5', class: 'g' }], ['rect', { x: 1.5, y: 5, width: 3, height: 24, rx: 1, class: 'k' }], ['rect', { x: 4.5, y: 7, width: 26, height: 16.5, rx: 2.5, class: 'b' }], ['circle', { cx: 11.5, cy: 15.2, r: 5, class: 'p' }], ['circle', { cx: 23.5, cy: 15.2, r: 5, class: 'p' }], ['circle', { cx: 11.5, cy: 15.2, r: 1.5, class: 'b' }], ['circle', { cx: 23.5, cy: 15.2, r: 1.5, class: 'b' }]],
 };
 function picture(kind, lamp) {
   const s = svg('svg', { viewBox: '0 0 32 32', class: `hc-kind ${lamp ? `hc-lamp-${lamp}` : ''}`.trim(), 'aria-hidden': 'true' });
@@ -1283,6 +1290,102 @@ function smartSection() {
   return s;
 }
 
+// ------------------------------------------------------------------ the server itself (agent/desks/hippocrash-server.php)
+
+const server = () => (state && state.server && typeof state.server === 'object' ? state.server : null);
+const cards = () => (server() && Array.isArray(server().cards) ? server().cards : []).filter((c) => c && typeof c.id === 'string');
+/** What is noticeable about it, and the cards that wait for their slot: no fault, never counted as one */
+const wrong = () => (server() && Array.isArray(server().odd) ? server().odd : []);
+const slower = () => cards().filter((c) => c.why === 'slot');
+const linkText = (l) => `PCIe ${l.gen} ×${l.width}`;
+const gb = (v) => fmt.number(v, v < 10 ? 1 : 0);
+const CARD = ['nvme', 'disk', 'net', 'gpu'];
+const cardKind = (c) => T(`server.kind.${CARD.includes(c.kind) ? c.kind : 'disk'}`);
+/** An NVMe goes by the name its disk has in Unraid */
+const cardTitle = (c) => (c.kind === 'nvme' && (c.disks || []).length ? c.disks.join(', ') : cardKind(c));
+
+/** One part: what it is · what there is to say · how fast, how warm. says: sentences, warn: the one that needs a look */
+function partRow(pic, title, sub, says, warn, side) {
+  const r = el('div', `row nocheck hc-row hc-srv ${warn ? 'hc-sm-look' : ''}`.trim());
+  const who = el('div', 'hc-cell');
+  who.append(el('span', 'hc-piece', title), el('small', '', sub));
+  const say = el('div', 'hc-cell hc-says');
+  // loud is what is so, not what to do about it: the first sentence
+  const [, loud, more] = /^(.*?[.!?])(?: (\p{Lu}.*))?$/su.exec(warn || '') || [];
+  if (loud) { const p = el('p', 'hc-warnline', loud); p.prepend(sign('warn')); say.appendChild(p); }
+  [more, ...says].filter(Boolean).forEach((x) => say.appendChild(x.nodeType ? x : el('p', '', x)));
+  const end = el('div', 'hc-cell');
+  end.append(...side.filter(Boolean));
+  r.append(withPicture(picture(pic), who), say, end);
+  return r;
+}
+
+function boardRow(b) {
+  const date = b.date ? dayOf(Date.parse(`${b.date}T12:00:00`) / 1000) : '';
+  const volt = num(b.battery) ? `${fmt.number(b.battery, 2)} V` : '';
+  return Office.place('server.board', partRow('board', T('server.board'), b.name, [b.bios ? T(date ? 'server.bios' : 'server.bios_only', { version: b.bios, date }) : ''], b.low ? T('server.battery_low', { volt }) : '',
+    volt ? [el('span', 'hc-main', volt), el('small', '', T(b.low ? 'server.battery_weak' : 'server.battery'))] : []));
+}
+
+function cpuRow(c) {
+  const b = c.braked;
+  const cores = [T('server.cores', { n: c.cores }), c.threads !== c.cores ? T('server.threads', { n: c.threads }) : ''].filter(Boolean).join(', ');
+  const time = b ? fmt.duration(b.s) : '';
+  return Office.place('server.cpu', partRow('cpu', T('server.cpu'), `${c.seats > 1 ? `${c.seats} × ` : ''}${c.name}`,
+    [`${cores}.`, !b || c.long ? '' : b.n ? T('server.braked_short', { time: b.s ? time : fmt.duration(1) }) : T('server.braked_never')], c.long ? T('server.braked_long', { time }) : '',
+    num(c.temp) ? [el('span', 'hc-main', `${fmt.number(c.temp)} °C`), heatBar(c), num(c.max) ? el('small', '', T('server.brakes', { max: c.max })) : null] : []));
+}
+
+function ramRow(m) {
+  const says = [];
+  if (m.modules && m.slots) says.push(T('server.modules', { n: m.modules, of: m.slots }));
+  if (m.speed && !m.slow) says.push(T('server.ram_speed', { speed: String(m.speed) }));
+  if (typeof m.ecc === 'boolean') says.push(T(m.ecc ? 'server.ecc' : 'server.no_ecc'));
+  const first = [says.join(' ')];
+  if (m.test) {
+    const det = keepFold(el('details', 'hc-details'), 'server:test', false);
+    Office.place('server.test', det);
+    const steps = el('ol', 'hc-list');
+    ['1', '2', '3', '4'].forEach((n) => steps.appendChild(el('li', '', T(`server.test_${n}`))));
+    det.append(el('summary', '', T('server.test')), steps);
+    first.push(det);
+  }
+  return Office.place('server.ram', partRow('ram', T('server.ram'), [fmt.size(m.bytes), m.type].filter(Boolean).join(' '), first,
+    m.slow ? T('server.ram_slow', { speed: String(m.speed), can: String(m.can) }) : '', []));
+}
+
+function cardRow(c) {
+  const names = (c.disks || []).join(', ');
+  const has = c.kind === 'gpu' ? c.slot || c.can : c.now;                  // a graphics card takes its link down by itself: what the slot gives it
+  const says = [
+    c.kind === 'disk' && names ? T('server.disks', { names }) : '',
+    c.why === 'ok' && has ? T('server.ok', { link: linkText(has) }) : c.why === 'slot' ? T('server.slot', { can: linkText(c.can), slot: linkText(c.slot) }) : c.why === 'asleep' ? T('server.asleep') : !c.can ? T('server.built_in') : '',
+    c.tight ? T('server.tight', { n: c.tight.n, need: gb(c.tight.need), have: gb(c.tight.have) }) : '',
+  ];
+  const less = has && c.can && has.speed < c.can.speed;
+  return Office.place(`server:${c.id}`, partRow(CARD.includes(c.kind) ? c.kind : 'disk', cardTitle(c), c.name || '', says, c.why === 'below' ? T('server.below', { now: linkText(c.now), slot: linkText(c.slot || c.can) }) : '',
+    has ? [el('span', 'hc-main', less ? T('server.of', { now: gb(has.speed), can: gb(c.can.speed) }) : `${gb(has.speed)} GB/s`), c.can ? fillBar((has.speed / c.can.speed) * 100, c.why === 'below' ? 'warn' : less ? '' : 'ok') : null] : []));
+}
+
+function serverSection() {
+  const s = el('section', 'section');
+  const v = server();
+  s.appendChild(Office.sectionHead(T('server.title'), T('server.sub'), { place: 'server.title' }));
+  if (!v || !(v.board || v.cpu || v.ram || cards().length)) { s.appendChild(el('p', 'hc-today', T('server.nothing'))); return s; }
+  if (v.virtual) s.appendChild(el('p', 'hc-today', T('server.virtual')));
+  const table = el('div', 'table hc-files');
+  table.append(...[v.board && boardRow(v.board), v.cpu && cpuRow(v.cpu), v.ram && ramRow(v.ram)].filter(Boolean));
+  s.appendChild(table);
+  if (cards().length) {
+    s.appendChild(Office.place('server.cards', el('h3', 'hc-sub', T('server.cards'))));
+    const list = el('div', 'table hc-files');
+    list.append(...cards().map(cardRow));
+    s.appendChild(list);
+  }
+  if (!v.virtual) s.appendChild(el('p', 'hc-today hc-quiet', T('server.counted')));
+  return s;
+}
+
 // ------------------------------------------------------------------ the disk file
 
 const file = () => (state && state.file && typeof state.file === 'object' ? state.file : {});
@@ -1735,6 +1838,13 @@ const sw = Office.sections({
         return Office.stat({ label: T('tile.file'), value: held().length ? T('file.tile', { n: held().length, of: filed().length }) : '–',
           sub: odd.length ? T('file.tile_odd', { n: odd.length }) : T(held().length ? 'file.tile_ok' : 'file.empty'), alert: odd.length > 0, ...a });
       } },
+    { id: 'server', key: 'tile.server', place: 'tile.server', section: () => serverSection(),
+      tile: (a) => {
+        const v = server();
+        const n = wrong().length;
+        return Office.stat({ label: T('tile.server'), value: v && !v.virtual ? fmt.number(n) : '–',
+          sub: !v ? T('server.nothing') : v.virtual ? T('server.tile_virtual') : [T('server.tile', { n }), slower().length ? T('server.tile_slot', { n: slower().length }) : ''], alert: n > 0, ...a });
+      } },
     { ...Office.scheduleTile(ID, { key: 'tile.exam' }), section: () => examSection(),
       tile: (a) => !known() ? Office.stat({ label: T('tile.exam'), value: blank(), sub: '', ...a }) : Office.scheduleTile(ID, { key: 'tile.exam', off: T('tile.exam_off'), schedule: file().schedule || null, last: exam() && !exam().one ? { at: Date.now() / 1000, how: 'running' } : file().last }).tile(a) },
   ],
@@ -1829,7 +1939,7 @@ function draw() {
   const { head } = Office.deskHead(desk, { pages, bubble: urgent.length ? boards(urgent) : !state ? bubbleText() : Office.withGreeting(ID, bubbleText()) });
   if (urgent.length) head.classList.add('hc-urgent');
   if (!state) { view.replaceChildren(head); return; }
-  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')], [T('help.file'), T('help.file_text')], [T('help.home'), T('help.home_text')],
+  const help = Office.pageHelp(ID, [[T('help.verdicts'), T('help.verdicts_text')], [T('help.growth'), T('help.growth_text')], [T('help.sleep'), T('help.sleep_text')], [T('help.server'), T('help.server_text')], [T('help.file'), T('help.file_text')], [T('help.home'), T('help.home_text')],
     [T('help.saved'), T('help.saved_text')], [T('help.unknown'), T('help.unknown_text')]]);
   view.replaceChildren(...troubleNote(), head, help, ...notes(), ...(patients().length ? [sw.el] : []));
   if (patients().length) sw.render();
@@ -1848,9 +1958,20 @@ Office.desk({
     if (smartFilter) smartFilter.reset();
     paper = false;
     // #/hippocrash/disk/<name>: a colleague's link to one card (the Night Watchman's); a pool's disk opens its pool
+    // #/hippocrash/smart/<name>: a disk among the SMART values, its group open (the search's)
     const m = /^disk\/([\w.~-]{1,64})$/.exec(sub || '');
-    sw.mount(m ? '' : sub);
+    const one = /^smart\/([\w.~-]{1,64})$/.exec(sub || '');
+    sw.mount(m ? '' : one ? 'smart' : sub);
     const open = () => {
+      if (one && state && view) {
+        const g = groups(smartDisks()).find((x) => x.disks.some((d) => d.name === one[1]));
+        if (!g) return;
+        unfolded.add(`smartg:${g.key}`);
+        unfolded.add(`smart:${one[1]}`);
+        render();
+        Office.reveal(`smart:${one[1]}`);
+        return;
+      }
       if (!m || !state || !view) return;
       const p = find(m[1]) || patients().find((x) => (x.members || []).some((y) => y.name === m[1]));
       if (!p) return;
@@ -1860,7 +1981,7 @@ Office.desk({
       Office.reveal(`patient:${p.name}`);
     };
     render();
-    if (m) Office.subroute('');
+    if (m || one) Office.subroute(m ? '' : 'smart');
     load(false).then(open);
   },
   unmount() { view = null; clearTimeout(again); },
@@ -1885,11 +2006,32 @@ Office.places(ID, [
   { kind: 'section', key: 'loss.title', route: `#/${ID}/loss` },
   { kind: 'section', key: 'file.title', route: `#/${ID}/file` },
   { kind: 'section', key: 'exam.title', route: `#/${ID}/schedule` },
-  ...['verdicts', 'growth', 'sleep', 'file', 'home', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
+  { kind: 'section', key: 'server.title', route: `#/${ID}/server` },
+  { kind: 'section', key: 'server.board', route: `#/${ID}/server`, crumb: 'server.title', shown: () => !!(server() && server().board) },
+  { kind: 'section', key: 'server.cpu', route: `#/${ID}/server`, crumb: 'server.title', shown: () => !!(server() && server().cpu) },
+  { kind: 'section', key: 'server.ram', route: `#/${ID}/server`, crumb: 'server.title', shown: () => !!(server() && server().ram) },
+  { kind: 'section', key: 'server.test', route: `#/${ID}/server`, crumb: 'server.title', text: 'server.test_3', shown: () => !!(server() && server().ram && server().ram.test) },
+  { kind: 'section', key: 'server.cards', route: `#/${ID}/server`, crumb: 'server.title', shown: () => cards().length > 0 },
+  ...['verdicts', 'growth', 'sleep', 'server', 'file', 'home', 'saved', 'unknown'].map((k) => ({ kind: 'help', key: `help.${k}`, text: `help.${k}_text` })),
   ...sw.places(),
   // the operating table (#/hippocrash/table)
   { kind: 'section', key: 'today.title', route: `#/${ID}/table`, crumb: 'page.table' },
 ]);
-Office.placesFrom(ID, (s) => (Array.isArray(s.patients) ? s.patients : []).filter((p) => p && typeof p.name === 'string')
-  .map((p) => ({ text: p.name, sub: Office.has(`${ID}.verdict.${p.verdict}`) ? T(`verdict.${p.verdict}`) : '', route: `#/${ID}/disk/${p.name}`, anchor: `patient:${p.name}` })));
+// … each patient, each disk that is none (a pool's second one, one without a place), what the server is built of
+Office.placesFrom(ID, (s) => {
+  const some = (l) => (Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object');
+  const patient = some(s.patients).filter((p) => typeof p.name === 'string');
+  const disks = some(s.smart && s.smart.disks).filter((d) => typeof d.name === 'string');
+  const what = (d) => (d ? [d.model, d.serial].filter(Boolean).join(' ') : '');
+  const own = (d) => patient.some((p) => p.name === d.name);
+  const v = s.server && typeof s.server === 'object' ? s.server : {};
+  const at = (text, sub, anchor, words) => ({ text, sub, route: `#/${ID}/server`, anchor, words });
+  return [
+    ...patient.map((p) => ({ text: p.name, sub: Office.has(`${ID}.verdict.${p.verdict}`) ? T(`verdict.${p.verdict}`) : '', route: `#/${ID}/disk/${p.name}`, anchor: `patient:${p.name}`, words: what(disks.find((d) => d.name === p.name && d.place !== 'free')) })),
+    ...disks.filter((d) => d.place === 'free' || !own(d)).map((d) => ({ text: d.name, sub: [T('smart.title'), d.model].filter(Boolean).join(' · '), route: `#/${ID}/smart/${d.name}`, anchor: `smart:${d.name}`, words: what(d) })),
+    ...(v.board && v.board.name ? [at(v.board.name, T('server.board'), 'server.board', `BIOS UEFI ${v.board.bios || ''}`)] : []),
+    ...(v.cpu && v.cpu.name ? [at(v.cpu.name, T('server.cpu'), 'server.cpu')] : []),
+    ...some(v.cards).filter((c) => typeof c.id === 'string' && c.name).map((c) => at(c.name, [cardKind(c), ...(c.disks || [])].join(' · '), `server:${c.id}`, `PCIe ${T('server.cards')}`)),
+  ];
+});
 })();
