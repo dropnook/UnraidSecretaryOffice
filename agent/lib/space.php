@@ -11,9 +11,10 @@ declare(strict_types=1);
  * them and nothing else is asked of it), zpool list / zpool status (in memory) for every pool, zfs list -r for the awake
  * ones only, btrfs filesystem usage for an awake btrfs pool, statvfs of Docker's own file system. What Docker counts itself
  * (images, containers, volumes) takes minutes on some servers: only on the person's click (cleanup.php clDfAsk()), never by a
- * look. Never a du of its own: a share's or a folder's size comes from ZFS (its dataset) or a du the page asked for («where-sizes»), else it is «not measured» (null,
- * never 0). Ms. Moverelli's split of her pool comes from her state (her lib, her numbers), the snapshot counts from Ms.
- * Snapshotini's — their files, never their desks. No SMART call (smartctl wakes disks): temperatures from disks.ini.
+ * look. Never a du of its own: a share's or a folder's size comes from ZFS (its dataset) or a du the page asked for
+ * («where-sizes»), else it is «not measured» (null, never 0). Ms. Moverelli's split of her pool comes from her state (her
+ * lib, her numbers), the snapshot counts from Ms. Snapshotini's — their files, never their desks. No SMART call (smartctl
+ * wakes disks): temperatures from disks.ini.
  *
  * spaceRead() gathers (the host), spaceBuild() assembles (pure: the tests give it what spaceRead() would), and
  * spaceHistoryAdd() keeps the history.
@@ -305,8 +306,6 @@ function spaceDockerAnew(): ?array
     $space = $GLOBALS['space'] ?? null;
     return is_array($space['docker'] ?? null) ? spaceSave(['docker' => clDfState() + $space['docker']] + $space) : $space;
 }
-
-// ===================================================================== parsing (pure)
 
 // ===================================================================== parsing (pure)
 
