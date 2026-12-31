@@ -8,9 +8,9 @@
 A whole team supports you in running your Unraid server, right in Unraid's web UI: backups and restore, snapshots, a
 media cache for Emby, Jellyfin and Plex, a smart mover, a night watchman, fan control and every log in one place.
 
-[Product page](https://uso.dropnook.app) · [Full guide](docs/GUIDE.md)
+[Product page](https://uso.dropnook.app) · [Backup guide](https://uso.dropnook.app/backup/) · [Full guide](docs/GUIDE.md)
 
-<a name="team"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/team-dark.webp"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/team-light.webp" alt="The team: the Team Lead, Mr. Backupsy, Mr. Restori, Ms. Snapshotini, Jack Streamer, Ms. Moverelli, the Night Watchman, Ms. Dustdevil, Ms. Protocolli, the Consultant and Fanboy"></picture></a>
+<a name="team"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/team-dark.webp"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/team-light.webp" alt="The team: the Team Lead, Mr. Backupsy, Mr. Restori, Ms. Snapshotini, Jack Streamer, Ms. Moverelli, the Night Watchman, Ms. Dustdevil, Ms. Protocolli, the Consultant, Fanboy and Dr. Hippocrash"></picture></a>
 
 Start with the Team Lead. He looks at your server and suggests whom to hire.
 
@@ -25,6 +25,9 @@ Start with the Team Lead. He looks at your server and suggests whom to hire.
   or the office's own Tailscale node.
 
 <a name="backup-run"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/backup-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/backup-light.png" alt="A backup running"></picture></a>
+
+Which backup helps against what, and how you get everything back when the server is gone: the
+**[backup guide](https://uso.dropnook.app/backup/)** shows it step by step.
 
 ## A fast, tidy pool
 
