@@ -140,6 +140,7 @@
   "common.bubble_away": "El mensajero no está — no me llega nada nuevo. En cuanto vuelva, muestro de nuevo mi puesto.",
   "common.scanned_ago": "analizado {when}",
   "common.page_help": "Cómo leer esta página",
+  "common.guide_link": "Ver la guía (en inglés)",
   "protect.offsite": "fuera de casa",
   "protect.offsite_text": "instantánea local + copia fuera de casa, cifrada con Kopia en tu almacenamiento",
   "protect.local": "solo local",

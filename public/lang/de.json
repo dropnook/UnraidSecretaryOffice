@@ -140,6 +140,7 @@
   "common.bubble_away": "Der Hausbote ist nicht da — mich erreicht nichts Neues. Sobald er zurück ist, zeige ich meinen Platz wieder.",
   "common.scanned_ago": "gelesen {when}",
   "common.page_help": "So liest du diese Seite",
+  "common.guide_link": "Zur Anleitung",
   "protect.offsite": "ausser Haus",
   "protect.offsite_text": "lokaler Snapshot + Kopie ausser Haus, verschlüsselt mit Kopia in deinem Speicher",
   "protect.local": "nur lokal",

@@ -479,6 +479,8 @@ function render() {
     [T('help.journal'), T('help.journal_text')],
     [T('help.drill'), T('help.drill_text')],
   ]));
+  const guide = Office.place('guide', Office.guideLine(T('guide.line')));
+  if (guide) root.appendChild(guide);
   if (!state) { root.appendChild(el('p', 'empty', Office.t('common.loading'))); return; }
   const notes = el('div', 'rs-notices');
   notices().forEach((n) => notes.appendChild(n));
@@ -3871,6 +3873,8 @@ function moveSection() {
   const o = offsite();
   const f = moveFacts();
   const kb = kopiaBackFacts();
+  const readUp = Office.guideLine(T('guide.line_new'), 'k7');          // the public guide's chapter «when the whole server is gone»
+  if (readUp) s.appendChild(readUp);
   const box = el('div', 'box rs-guide');
   const role = (key, params) => el('div', 'role', T(key, params));
   const list = (items) => { const u = el('ul', 'kback-list'); items.forEach((x) => u.appendChild(el('li', '', x))); return u; };
@@ -5693,6 +5697,8 @@ Office.places(ID, [
   ...sw.places(),
   ...[['apps', 'apps'], ['vms', 'vms'], ['shares', 'shares'], ['dbs', 'dbs'], ['kopia', 'kopia'], ['journal', 'journal'], ['move.title', 'move'], ['drill.title', 'drill'], ['flash.title', 'flash']]
     .map(([key, sec]) => ({ kind: 'section', key, route: `#/restore/${sec}` })),
+  // the line to the public backup guide under the head: found by «guide», «3-2-1», «ransomware»
+  { kind: 'guide', key: 'guide.find', text: 'guide.line', anchor: 'guide' },
   // the USB disks: found by «USB», «target», «recovery sheet»
   { kind: 'section', key: 'tg.title', text: 'tg.sub', route: `#/${ID}/usb` },
   ...['tiles', 'row', 'shares', 'dbs', 'package', 'snapshots', 'kopia', 'commands', 'chips', 'restoring', 'journal', 'drill']

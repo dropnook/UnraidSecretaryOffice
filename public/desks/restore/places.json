@@ -4,6 +4,7 @@
     "dbs",
     "drill.title",
     "flash.title",
+    "guide.find",
     "help.chips",
     "help.commands",
     "help.dbs",
@@ -34,6 +35,7 @@
     "vms"
   ],
   "texts": [
+    "guide.line",
     "help.chips_text",
     "help.commands_text",
     "help.dbs_text",

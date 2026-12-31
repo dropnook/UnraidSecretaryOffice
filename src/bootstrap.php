@@ -25,6 +25,11 @@ const OFFICE_SPONSOR_URL = '';
 // OFFICE_FEEDBACK_URL (src/place.php)
 const OFFICE_ISSUES_URL = 'https://github.com/dropnook/UnraidSecretaryOffice/issues';
 const OFFICE_FORUM_URL = 'https://forums.unraid.net/topic/201085-plugin-unraid-secretary-office-uso-backups-restore-snapshots-media-cache-for-embyjellyfinplex-smart-mover-security-watch-and-more/';
+// the public backup guide: which backup helps against what, how to get it back — its address per language, only here. The
+// pages only link to it (core.js Office.guideLine()): the office loads nothing from there. Its chapters: #k1 … #k8 (k7:
+// the whole server is gone). A language without a page of its own opens the English one, and its link says so
+// (common.guide_link): one more here, and those words change with it
+const OFFICE_GUIDE_URLS = ['de' => 'https://uso.dropnook.app/de/backup/', 'en' => 'https://uso.dropnook.app/backup/'];
 // the theme switch at the reception — Automatic (Unraid's theme) · Dark · Light, per browser (an experiment,
 // 2026-10-07): false = nothing of it shows or loads (public/assets/theme-switch.css and .js, the lines in page.php
 // and core.js marked «theme-switch»); CLAUDE.md «Theme switch» says how to remove it for good

@@ -197,6 +197,9 @@ writing, counts too, and says so. For the rest you need a copy elsewhere: a part
 Mr. Restori lists every app, VM and share with what can come back from where, with dates.
 The sources: its package, the local snapshots, the offsite copy (Kopia), a partner office.
 
+At the top a link opens the public [backup guide](https://uso.dropnook.app/backup/): which backup helps against what.
+Mr. Backupsy's *Set up* and *Onto a new server* have one too. It is a plain link, in German or English; the office loads nothing from there.
+
 - **A database, the templates, a VM's configuration:** he first shows exactly what will happen, step by step.
 - **A share** no app uses comes back whole (what is there goes aside first) or folder by folder.
   Into an empty share everything goes straight in, in one copy; what uses the share stops until it is done. If the copy

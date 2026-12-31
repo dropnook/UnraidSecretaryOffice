@@ -49,6 +49,7 @@ function officePageConfig(): array
         'report_images' => reportImageTypes(),   // png, jpeg (webp where GD writes it — else the page makes a WebP a PNG)
         'issues_url' => OFFICE_ISSUES_URL,
         'forum_url' => OFFICE_FORUM_URL,
+        'guide_urls' => OFFICE_GUIDE_URLS,       // the public backup guide (core.js Office.guideLine())
         'supporter' => officeSupporterPage(),     // the supporter key: a thank-you, it unlocks nothing (supporter.php)
         'base'      => officeWebBase(),
         'reception_icon' => officeAsset('assets/reception.svg'),

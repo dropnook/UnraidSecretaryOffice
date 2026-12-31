@@ -2087,6 +2087,8 @@ The same thing has the same word on every desk and text; grammar follows the wor
 * **Show first, then look:** state only via `Office.loadState(id, {fresh, part}, took)`, never `Office.api.get({a:'state'})`;
   only the shown desk looks. **An action on what a page shows** starts with `await Office.freshState(id)` and looks the thing up
   again by id — never acts on a stale list (`office.stale_refused`). `testApiLook`, `testLookPage`.
+* **The public backup guide** (2.1.1): `Office.guideLine(question, chapter)` — a quiet `.guide-line`, text and one ordinary link in a new window (Mr. Backupsy's setup, Mr. Restori's page, his «Onto a new server» with `#k7`). Its address only in
+  `src/bootstrap.php` `OFFICE_GUIDE_URLS`, per language; one without a page of its own opens the English one and `common.guide_link` says so. Nothing is loaded from there; not on paper. The search finds it by `guide.find` (tests/guide-tests.php, tools/ui-clicks.mjs `guideLines()`).
 * **Head:** `Office.deskHead(desk, {bubble, actions, pages})` (no role line), then `Office.pageHelp()` for explanations — not
   repeated legends. **Two tabs = two pages, at most two**; everything else is a section/tile; no crumb, no «← Back».
   `testDeskPages`. **Sections:** `Office.sectionHead(title, explanation, ...extras)`; no explanatory text floating right.

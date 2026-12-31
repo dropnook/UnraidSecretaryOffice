@@ -83437,6 +83437,7 @@ require __DIR__ . '/moverelli-size-tests.php';   // Ms. Moverelli by size, what 
 require __DIR__ . '/engine-names-tests.php';     // names, numbers and markers from elsewhere: checked when they are read (engine 2.99.11)
 require __DIR__ . '/kopia-incomplete-tests.php';  // a Kopia snapshot whose upload broke off is no copy: Kopia's real words (2026-12-17)
 require __DIR__ . '/setup-open-tests.php';       // Mr. Backupsy's setup: nothing falls out unsaid, new things left open, what leaves the house first, what a rule takes (2.0.4)
+require __DIR__ . '/guide-tests.php';            // the line to the public backup guide: one address, a plain link, found by the search (2.1.1)
 require __DIR__ . '/second-time-tests.php';      // «remembered once, never done again» (GitHub #28): the list of what the code remembers, each with its test «second time» (2.0.3)
 
 /**

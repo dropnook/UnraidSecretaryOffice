@@ -458,6 +458,8 @@
   "setup.filter.none": "Rien dans cette étape ne correspond au filtre.",
   "setup.sub_new": "Rien n'est encore configuré — voici ma proposition pour ce serveur. Vérifie-la, modifie-la, puis applique.",
   "setup.sub_have": "Tes réglages actuels, plus ma proposition pour tout ce qui est nouveau. Modifie, puis applique.",
+  "guide.line": "Quelle sauvegarde aide contre quoi ?",
+  "guide.find": "Guide de sauvegarde : règle 3-2-1, protection contre les rançongiciels (ransomware)",
   "setup.bar_sub": "serveur lu {when}",
   "setup.discard": "Abandonner",
   "setup.ch_share": "Partage {share} : {key}",
