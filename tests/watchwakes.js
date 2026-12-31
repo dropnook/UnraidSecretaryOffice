@@ -202,7 +202,7 @@ O.freshState = async () => true;
 const posts = [];
 O.api = { get: async () => ({ ok: true }), post: async (a, d) => { posts.push([a, d]); return { ok: false, error: { key: 'agent_away' } }; } };
 const dialogs = [];
-O.dialog = (d) => { dialogs.push(d); return { buttons: [], close() {} }; };
+O.dialog = (d) => { dialogs.push(d); return { buttons: [], close() {}, fit() {} }; };
 O.menu = () => {};
 const toasts = [];
 O.toast = (text, bad) => { toasts.push([text, !!bad]); };
