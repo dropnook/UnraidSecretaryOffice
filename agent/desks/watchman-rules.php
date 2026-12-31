@@ -22,6 +22,7 @@ declare(strict_types=1);
  * never in the rules' pass): {"series": S} — a series may be thinned everywhere, {"series": S, "dataset": D} — on that
  * dataset (both only while a newer one of it stays); {"dataset": D} — on D snapshots may go altogether (snap_gone) or a hold
  * be released (snap_hold_released). Never a whole pool: D is pool/…
+ * {"like": "nightly-view-*"} with `rights` beside it — containers whose names fit, with these rights at most (2.1.1, watchman-like.php).
  * A rule with `opt` is no «let through» but a threshold where the data flow is judged (6b, watchmanFlowRule()): {"min":
  * <bytes>} or {"files": <n>} — unusual only from this much in the hour; {"kept": false} — what a snapshot still holds
  * doesn't count as gone; {"layers": false} — new Docker image layers don't count as written. Its hit: a round it kept
@@ -152,11 +153,19 @@ function watchmanRuleShaped(mixed $r): ?array
             return null;
         }
     }
+    $rights = null;
+    if (isset($on['like'])) {
+        // a placeholder without the rights it allows, or on anything but containers, lets nothing through
+        $rights = array_diff($r['kinds'], WATCH_LIKE_KINDS) || $opt !== null ? null : watchmanLikeRights($r['rights'] ?? null);
+        if ($rights === null) {
+            return null;
+        }
+    }
     return ['id' => $r['id'], 'cat' => $r['cat'], 'kinds' => array_values(array_unique($r['kinds'])), 'on' => $on, 'at' => $r['at'],
             'from' => is_string($r['from'] ?? null) && (preg_match(WATCH_ID, $r['from']) || $r['from'] === 'hand') ? $r['from'] : 'hand',
             'note' => is_string($r['note'] ?? null) ? mb_substr($r['note'], 0, WATCH_NOTE_MAX) : '']
            + (is_string($r['what'] ?? null) && $r['what'] !== '' && strlen($r['what']) <= WATCH_RULE_TEXT ? ['what' => $r['what']] : [])
-           + ($opt !== null ? ['opt' => $opt] : []);
+           + ($opt !== null ? ['opt' => $opt] : []) + ($rights !== null ? ['rights' => $rights] : []);
 }
 
 /** A threshold's `opt` in exactly one of its shapes, for kinds of the data flow only (and kept/layers only for theirs), else null */
@@ -224,6 +233,7 @@ function watchmanRuleOn(mixed $on): ?array
         ['vpn']         => is_string($on['vpn']) && preg_match(WATCH_RULE_NAME, $on['vpn']) ? ['vpn' => $on['vpn']] : null,
         ['iface', 'sender'] => is_string($on['sender']) && preg_match(WATCH_RULE_SENDER, $on['sender']) && is_string($on['iface']) && preg_match(WATCH_RULE_IFACE, $on['iface'])
                                ? ['sender' => $on['sender'], 'iface' => $on['iface']] : null,
+        ['like']        => watchmanLikeOk($on['like']) ? ['like' => $on['like']] : null,         // containers with changing names (watchman-like.php)
         ['sender']      => is_string($on['sender']) && preg_match(WATCH_RULE_SENDER, $on['sender']) ? ['sender' => $on['sender']] : null,
         ['vm']          => is_string($on['vm']) && preg_match('/^[^\x00-\x1f]{1,200}$/D', $on['vm']) ? ['vm' => $on['vm']] : null,
         ['script']      => is_string($on['script']) && preg_match('#^[^/\x00-\x1f]{1,100}$#D', $on['script']) ? ['script' => $on['script']] : null,
@@ -349,6 +359,11 @@ function watchmanRuleCovers(array $rule, array $e): bool
     if (isset($on['key'])) {
         return watchmanSvcSameKey($e, (string) $on['key']);       // a service of Unraid's: also by its main port (2.0.3)
     }
+    if (isset($on['like'])) {
+        // the name fits, and no right the rule doesn't allow — the line he keeps of a placeholder itself is no container
+        return is_string($p['name'] ?? null) && !isset($p['names']) && watchmanLikeMatch($on['like'], $p['name'])
+            && !array_diff((array) ($p['tokens'] ?? []), $rule['rights'] ?? []);
+    }
     if (isset($on['thing'])) {
         // the thing as the entry names it; a sensor with a limit only while its hottest reading stays within it
         return in_array($on['thing'], watchmanRuleThings($e), true)
@@ -440,11 +455,12 @@ function watchmanRuleAskThis(array $e, array $o): bool
 /**
  * What a click on an open entry may offer — the narrow ones only (concept 3.1); broader ones by hand in his setup. The
  * first is the narrowest that covers more than «I know, thanks» would. Each: {type, on, kinds, ask, covers (open
- * entries it would note, this one too)}. Every kind has `key` (exactly this thing); the logins (the pilot) more.
+ * entries it would note, this one too)}. Every kind has `key` (exactly this thing); the logins (the pilot) more. $known:
+ * the containers he knows (the baseline's), for a placeholder's rights and suggestion.
  *
- * @return list<array{type: string, on: array, kinds: list<string>, ask: bool, covers: int, what?: string, opt?: array}>
+ * @return list<array{type: string, on: array, kinds: list<string>, ask: bool, covers: int, what?: string, opt?: array, rights?: list<string>}>
  */
-function watchmanRuleOffers(array $e, array $book): array
+function watchmanRuleOffers(array $e, array $book, array $known = []): array
 {
     $kind = (string) ($e['kind'] ?? '');
     $cat = watchmanCatOf($kind);
@@ -561,11 +577,17 @@ function watchmanRuleOffers(array $e, array $book): array
         $out[] = ['type' => 'thing', 'on' => ['thing' => $t], 'kinds' => str_starts_with($t, 'cve:') || str_starts_with($t, 'product:') ? ['vuln_known', 'vuln_maybe'] : [$kind]]
             + (str_starts_with($t, 'sensor:') && is_string($p['name'] ?? null) && $p['name'] !== '' ? ['what' => mb_strcut($p['name'], 0, 200, 'UTF-8')] : []);
     }
+    if ($cat === 'container' && ($rights = watchmanLikeOf($e, $known)) !== null
+        && ($like = watchmanLikeGuess((string) $p['name'], array_map('strval', array_keys($known)))) !== '') {
+        // a name with a placeholder: only a suggestion, the user types what holds (watchmanRuleLike()) — first where the name looks made anew each time
+        $offer = ['type' => 'like', 'on' => ['like' => $like], 'kinds' => WATCH_LIKE_KINDS, 'rights' => $rights];
+        $out = $like === watchmanLikeCut($p['name']) . '*' ? array_merge([$offer], $out) : array_merge($out, [$offer]);
+    }
     if (in_array($kind, WATCH_RULE_ROUTER, true) && is_string($p['sender'] ?? null) && preg_match(WATCH_RULE_SENDER, $p['sender'])) {
         $out[] = ['type' => 'sender', 'on' => ['sender' => $p['sender']], 'kinds' => WATCH_RULE_ROUTER];       // «don't judge this sender» (widest last)
     }
     foreach ($out as $i => $o) {
-        $rule = ['kinds' => $o['kinds'], 'on' => $o['on']];
+        $rule = ['kinds' => $o['kinds'], 'on' => $o['on'], 'rights' => $o['rights'] ?? []];
         $out[$i]['ask'] = (bool) array_intersect($o['kinds'], WATCH_RULE_ASK) || watchmanRuleAskThis($e, $o);
         // a threshold or a snapshot rule notes nothing open at once (it works where the flow is judged, the snapshots listed): this one only
         $out[$i]['covers'] = isset($o['opt']) || isset($o['on']['series']) || isset($o['on']['dataset']) || isset($o['on']['network']) ? 1 : count(array_filter($book, fn ($x) => is_array($x) && watchmanOpen($x) && watchmanRuleCovers($rule, $x)));
@@ -642,6 +664,14 @@ function watchmanRulesApply(array &$book, array $before, array &$b, array $seen,
                 continue;
             }
             $ruled = true;
+            if (isset($r['on']['like'])) {
+                // containers with changing names: known as let in by it, one line for all of them (watchman-like.php)
+                watchmanLikeAdopt($b, $e, $seen, $r, $now);
+                $res[watchmanLikeNote($book, 'container_new', $r['on']['like'], (array) $e['p'], $now, ['by' => 'rule', 'rule' => $r['id']]) ? 'noted' : 'merged']++;
+                $hits[$r['id']] = ['n' => (int) ($hits[$r['id']]['n'] ?? 0) + 1, 'last' => $now, 'key' => mb_strcut((string) $e['key'], 0, WATCH_RULE_TEXT, 'UTF-8')];
+                $drop[$i] = true;
+                break;
+            }
             $line = null;
             foreach ($book as $j => $x) {
                 if ($j !== $i && !isset($drop[$j]) && ($x['by'] ?? null) === 'rule' && ($x['key'] ?? null) === $e['key'] && !watchmanOpen($x)) {
@@ -749,8 +779,8 @@ function watchmanRuleAdd(string $id, string $type, bool $sure, ?string $dir = nu
         if ($e === null) {
             throw new Problem('watch_gone');
         }
-        $offer = array_values(array_filter(watchmanRuleOffers($e, $d['book']), fn ($o) => $o['type'] === $type))[0] ?? null;
-        if ($offer === null) {
+        $offer = array_values(array_filter(watchmanRuleOffers($e, $d['book']), fn ($o) => $o['type'] === $type && $type !== 'like'))[0] ?? null;
+        if ($offer === null) {          // a placeholder is typed: watchmanRuleLike()
             throw new Problem('bad_request');
         }
         if ($offer['ask'] && !$sure) {
@@ -803,11 +833,15 @@ function watchmanRuleRemove(string $rid, bool $undo, ?string $dir = null, bool $
         if (!$gone) {
             throw new Problem('watch_rule_gone');
         }
-        $raw['rules'] = array_values(array_filter($list, fn ($r) => !is_array($r) || ($r['id'] ?? null) !== $rid));
+        // a placeholder that was only widened (watchmanRuleLike()): «Undo» takes back that step, never the rule from before
+        $was = $undo && is_array($gone[0]['was'] ?? null) && watchmanLikeRights($gone[0]['was']['rights'] ?? null) !== null && is_int($gone[0]['was']['at'] ?? null)
+            ? $gone[0]['was'] : null;
+        $raw['rules'] = array_values(array_filter(array_map(fn ($r) => !is_array($r) || ($r['id'] ?? null) !== $rid ? $r
+            : ($was === null ? null : ['rights' => $was['rights'], 'at' => $was['at']] + array_diff_key($r, ['was' => 1])), $list), fn ($r) => $r !== null));
         $reopened = 0;
         if ($undo) {
             foreach ($d['book'] as $i => $x) {
-                if (($x['by'] ?? null) === 'rule' && ($x['rule'] ?? null) === $rid) {
+                if (($x['by'] ?? null) === 'rule' && ($x['rule'] ?? null) === $rid && !isset($x['p']['names']) && ($was === null || $x['noted'] === ($gone[0]['at'] ?? null))) {
                     $d['book'][$i]['noted'] = null;
                     $d['book'][$i]['by'] = null;
                     unset($d['book'][$i]['rule']);
@@ -935,8 +969,8 @@ function watchmanRuleSay(string $what, array $rule): void
     $logger = watchmanPaths()['logger'] ?? null;
     if (!empty($st['siem']) && is_string($logger) && is_executable($logger)) {
         run([$logger, '-t', 'uso-watchman', '-p', 'user.notice', '--', jsonEncode(['v' => 1, 'kind' => 'rule', 'what' => $what,
-            'category' => (string) ($rule['cat'] ?? ''), 'rule' => $rule['id'] ?? null, 'kinds' => $rule['kinds'] ?? null, 'on' => $on ?: null,
-            'time' => date('c')])], 5);
+            'category' => (string) ($rule['cat'] ?? ''), 'rule' => $rule['id'] ?? null, 'kinds' => $rule['kinds'] ?? null, 'on' => $on ?: null]
+            + (isset($rule['rights']) ? ['rights' => $rule['rights']] : []) + ['time' => date('c')])], 5);
     }
 }
 
@@ -958,7 +992,7 @@ function watchmanRulesCopy(string $dir, string $ram = WATCH_RULES_RAM, ?string $
         $known = array_map(fn ($k) => array_intersect_key($k, ['id' => 1, 'kind' => 1, 'key' => 1, 'sig' => 1, 'at' => 1]), $r['known']);
         usort($known, fn ($a, $b) => $b['at'] <=> $a['at']);
         $kept = [];
-        $bytes = 0;
+        $bytes = strlen(jsonEncode(array_column($r['rules'], 'rights')));       // what the placeholders allow counts into the same bound
         foreach ($known as $k) {
             $bytes += strlen(jsonEncode($k)) + 1;
             if ($bytes > WATCH_RULES_COPY_KNOWN) {
@@ -1002,11 +1036,11 @@ function watchmanRulesNight(string $night, string $ram = WATCH_RULES_RAM, ?strin
 
 /**
  * For his page: the rules (each with its hits), the areas switched off, and per open entry what a click may offer
- * (watchmanRuleOffers(); covers counted on the book as it is now)
+ * (watchmanRuleOffers(); covers counted on the book as it is now; $known: the containers he knows)
  *
  * @return array{rules: list<array>, off: array<string, int>, offers: array<string, list<array>>, known: list<array>, known_full: bool, settings: array, hand: array, hand_amount: array}
  */
-function watchmanRulesPage(string $dir, array $book, array $st): array
+function watchmanRulesPage(string $dir, array $book, array $st, array $known = []): array
 {
     $r = watchmanRules(watchmanRulesRaw($dir));
     $hits = is_array($st['rule_hits'] ?? null) ? $st['rule_hits'] : [];
@@ -1015,7 +1049,7 @@ function watchmanRulesPage(string $dir, array $book, array $st): array
         'tile' => (string) (watchmanTileOf((string) ($x['kinds'][0] ?? '')) ?? watchmanTileOfCat($x['cat']))], $r['rules']);
     $offers = [];
     foreach ($book as $e) {
-        if (is_array($e) && watchmanOpen($e) && is_string($e['id'] ?? null) && ($o = watchmanRuleOffers($e, $book))) {
+        if (is_array($e) && watchmanOpen($e) && is_string($e['id'] ?? null) && ($o = watchmanRuleOffers($e, $book, $known))) {
             $offers[$e['id']] = $o;
         }
     }
@@ -1599,13 +1633,13 @@ function watchmanCatSettings(string $cat, mixed $set, bool $reset, ?string $dir 
  * knows it at any hour (smb_hour only). Containers: «the ports of X may change», «X may change devices and capabilities»,
  * «X may run privileged» (also «intended» in his posture tip, watchmanPostureIntended()), «X may use the server's network or
  * processes» (--network/--pid/--ipc=host), «a new container named X» (container_new: whatever rights it has — it never
- * becomes known, so it stays let through, rights it gains later too). Plugins: «new plugins from <host>/<owner>» (a whole host only with the
+ * becomes known, so it stays let through, rights it gains later too), «containers whose names fit X*» (`like`: watchmanRuleLike()). Plugins: «new plugins from <host>/<owner>» (a whole host only with the
  * clear yes). What starts by itself: «the User Script X may change», «the .cron file <plugin>/<file> may change» (only
  * while its plugin is installed: cron_file), «lines from /etc/cron.d/<file> are mine».
  */
 const WATCH_HAND = [
     'login'     => ['net', 'ip', 'user_net', 'machine'],
-    'container' => ['ports', 'rights', 'privileged', 'host', 'new'],
+    'container' => ['ports', 'rights', 'privileged', 'host', 'new', 'like'],
     'plugin'    => ['source'],
     'sched'     => ['script', 'cron_file', 'crond'],
     // the data flow (6b): a computer may pull any amount, or from an amount an hour; a container always; a share's deletions or
@@ -1744,7 +1778,7 @@ function watchmanHandNames(?array $b, ?array $seen, ?array $flow, array $state):
  * An exception made by hand (his setup page, WATCH_HAND): the type's value checked, the rule written; $user only for a
  * user from a net. `wide`: what the dialog's note explains (no second yes since 1.96).
  *
- * @return array{cat: string, kinds: list<string>, on: array, wide: bool}
+ * @return array{cat: string, kinds: list<string>, on: array, wide: bool, rights?: list<string>}
  */
 function watchmanRuleHandMake(string $cat, string $type, string $value, string $user, int $amount = 0): array
 {
@@ -1970,6 +2004,8 @@ function watchmanRuleHandMake(string $cat, string $type, string $value, string $
                 throw new Problem('watch_value_bad');
             }
             return ['cat' => $cat, 'kinds' => ['vuln_known', 'vuln_maybe'], 'on' => ['thing' => "product:$value"], 'wide' => true];
+        case 'like':
+            return ['cat' => $cat, 'kinds' => WATCH_LIKE_KINDS, 'on' => ['like' => watchmanLikeClean($value)], 'wide' => true, 'rights' => []];
         default:        // crond
             $value = preg_replace('#^/?etc/cron\.d/#', '', $value) ?? '';
             if (!preg_match(WATCH_RULE_CROND, $value) || $value === 'root') {
@@ -1981,9 +2017,12 @@ function watchmanRuleHandMake(string $cat, string $type, string $value, string $
 
 /** «Add an exception…» (his setup page): watchmanRuleHandMake()'s rule written; a wide one only with the clear yes */
 function watchmanRuleHand(string $cat, string $type, string $value, string $user, bool $sure, ?string $dir = null, ?int $now = null, bool $page = true,
-                           int $amount = 0): array
+                           int $amount = 0, ?array $rights = null): array
 {
     $made = watchmanRuleHandMake($cat, $type, $value, $user, $amount);
+    if (isset($made['on']['like'])) {
+        return watchmanRuleLike(null, $made['on']['like'], $rights, $sure, $dir, $now, $page);       // it answers the open entries it fits, too
+    }
     // 1.96 (Benj): typing the value and pressing «Add» IS the decision — no second yes. What a wide one means (a public
     // address, a whole source, a share's deletions …) the dialog says beneath the field as he types (desk.js handNote());
     // a public net stays at most a /24 (IPv6 /48: watchmanRuleHandMake()). $sure: an older page's, no longer needed.

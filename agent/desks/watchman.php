@@ -133,6 +133,7 @@ require_once __DIR__ . '/watchman-signs.php';        // … and what he books of
 require_once __DIR__ . '/watchman-hw.php';           // the hardware (1.96): machine checks, memory and PCIe errors, throttling, the kernel's flags
 require_once __DIR__ . '/watchman-boot.php';         // what runs at the start (1.96): plugin files on the flash, stop, modprobe.d, the start line, ld.so.preload
 require_once __DIR__ . '/watchman-rules.php';        // the user's exceptions and areas switched off (1.96, data/watchman/rules.json)
+require_once __DIR__ . '/watchman-like.php';         // … a container's name with a placeholder among them (2.1.1)
 require_once __DIR__ . '/watchman-journal.php';      // his history (1.96): what he notes himself, by month (data/watchman/journal/)
 require_once __DIR__ . '/watchman-disks.php';        // disks that can't be mounted, pool devices that failed (2.0.4), with the stop boards of lib/diskstate.php
 require_once __DIR__ . '/watchman-services.php';     // Unraid's own services by name (2.0.3): NFS, SMB, SSH, Telnet, FTP, the web UI, the VMs' network
@@ -439,7 +440,10 @@ desk('watchman', [
         'vuln_set' => fn (array $r) => watchmanVulnSet($r['on'] ?? null),
         // 1.96: an exception from an open entry (the offer looked up anew), lifting one (undo: its entries open again),
         // an area off (asked more clearly on the page: sure) or on
-        'rule_add'    => fn (array $r) => watchmanRuleAdd(textField($r, 'id'), textField($r, 'type'), optBool($r, 'sure')),
+        // … a container's name with a placeholder (`like`): the one offer whose value is typed, with the rights the page showed
+        'rule_add'    => fn (array $r) => textField($r, 'type') === 'like'
+            ? watchmanRuleLike(textField($r, 'id'), textField($r, 'value'), watchmanLikeSent($r['rights'] ?? null), optBool($r, 'sure'))
+            : watchmanRuleAdd(textField($r, 'id'), textField($r, 'type'), optBool($r, 'sure')),
         'rule_remove' => fn (array $r) => watchmanRuleRemove(textField($r, 'rule'), optBool($r, 'undo')),
         'cat_off'     => fn (array $r) => watchmanCatOff(textField($r, 'cat'), boolField($r, 'off'), optBool($r, 'sure')),
         // 1.96 «einfacher»: a tile of his page off or on (all its areas); «Undo» right after «In order, remember it»
@@ -448,7 +452,7 @@ desk('watchman', [
         // 1.96 step 5, his setup page: an area's settings (integers in their bounds; reset: the defaults), an exception by hand
         'cat_set'     => fn (array $r) => watchmanCatSettings(textField($r, 'cat'), $r['set'] ?? null, optBool($r, 'reset')),
         'rule_hand'   => fn (array $r) => watchmanRuleHand(textField($r, 'cat'), textField($r, 'type'), textField($r, 'value'), optText($r, 'user'),
-                                                           optBool($r, 'sure'), amount: (int) optInt($r, 'amount', 0)),
+                                                           optBool($r, 'sure'), amount: (int) optInt($r, 'amount', 0), rights: watchmanLikeSent($r['rights'] ?? null)),
         'known_remove' => fn (array $r) => watchmanKnownRemove(textField($r, 'id')),       // «Take back» a lasting answer
         // «Who woke my disks?»: his switch (on unless switched off), kept on the server
         'wakes_watch' => fn (array $r) => watchmanWakeWatchSet(boolField($r, 'on')) + ['state' => watchmanPageState()],
@@ -1732,6 +1736,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
                                                $hotLook, $hotSet, $signHost, $signDisks, $hwLook,
                                                $vuln, $vulnImagesCache, $vulnFilesCache, $vulnSkip, $relearnEvents): array {
         $old = watchmanLoad($dir);
+        $likes = watchmanLikes(watchmanRules(watchmanRulesRaw($dir))['rules']);      // containers' names with a placeholder (watchman-like.php)
         $set = watchmanSettings(watchmanRulesRaw($dir));        // his settings (1.96 step 5: the defaults are what he did up to 1.95)
         $old['seen'] = readJson("$dir/seen.json");
         $old['flow'] = readJson("$dir/flow.json");
@@ -1782,7 +1787,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
             $doors += watchmanTicketDoors($seen['partner']);
             $added = array_merge(
                 watchmanLogins($b, $book, $st, $events, false, $doors, $set['login']['burst'], $set['login']['window'], $set['login']['new_user']),
-                watchmanContainersCompare($b['containers'], $seen['containers'], $book, $now, $office, $set['container']['plain']),
+                watchmanContainersCompare($b['containers'], $seen['containers'], $book, $now, $office, $set['container']['plain'], $likes),
                 watchmanPluginsCompare($b['plugins'], $seen['plugins'], $book, $now, $office, $set['plugin']['versions']),
                 watchmanFlashCompare($b['flash'], $seen['flash'], $book, $now, isset($paths['go']) ? (string) $paths['go'] : null, $set['flash']['go_blank']),
                 watchmanBootCompare($b['flash']['boot'], $seen['flash']['boot'] ?? null, $book, $now),
@@ -1806,6 +1811,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
                 $judge = ['set' => $set, 'rules' => watchmanRules(watchmanRulesRaw($dir))['rules']];
                 [$more, $flow, $counters] = watchmanFlowCompare($b['flow'], (array) ($old['flow'] ?? []), watchmanFlowCounters($dir, $now), $look, $book, $now, $judge);
                 $added = array_merge($added, $more);
+                watchmanLikeFlow($flow, $likes, $observed['containers'], $now);
                 foreach ($judge['hits'] as $rid => $h) {
                     $was = is_array($st['rule_hits'][$rid] ?? null) ? $st['rule_hits'][$rid] : [];
                     $st['rule_hits'][$rid] = ['n' => (int) ($was['n'] ?? 0) + (int) $h['n'], 'last' => (int) $h['last'], 'key' => (string) $h['key']];
@@ -1932,7 +1938,7 @@ function watchmanRound(array $paths, string $dir, int $hired, ?int $now = null, 
         // what your exceptions call intended (a share open to guests, a container that may run privileged) is no advice (6d)
         $facts['hw'] = $st['hw'] ?? null;        // the machine checks he counted: a known CPU fault's signs (watchman-hw.php)
         $st['posture'] = ['time' => $now, 'tips' => watchmanPosture($facts, $observed, (array) ($st['posture']['tips'] ?? []),
-            watchmanPostureIntended(watchmanRules(watchmanRulesRaw($dir))['rules']))];
+            watchmanPostureIntended(watchmanRules(watchmanRulesRaw($dir))['rules'], array_map('strval', array_keys((array) ($observed['containers'] ?? [])))))];
         $old['posture'] = readJson("$dir/posture.json");
         $known = watchmanPostureKnown($old['posture'], $st['posture']['tips']);
         if (!$fresh) {
@@ -2847,9 +2853,10 @@ function watchmanTokenKind(string $t): string
 /**
  * Containers against what is normal. A new one is normal unless it has
  * rights; a known one with new rights gets an entry per kind; rights that went
- * are the new normal. Gone ones are remembered for WATCH_FORGET.
+ * are the new normal. Gone ones are remembered for WATCH_FORGET — those a placeholder ($likes, watchmanLikes()) lets through
+ * anyway not at all: their names never come back, and the list would grow with each.
  */
-function watchmanContainersCompare(?array &$known, ?array $seen, array &$book, int $now, array $office = [], bool $plain = false): array
+function watchmanContainersCompare(?array &$known, ?array $seen, array &$book, int $now, array $office = [], bool $plain = false, array $likes = []): array
 {
     if ($seen === null) {
         return [];                  // Docker didn't answer: nothing to compare
@@ -2858,6 +2865,7 @@ function watchmanContainersCompare(?array &$known, ?array $seen, array &$book, i
         $known = array_map(fn ($c) => ['tokens' => $c['tokens'], 'seen' => $now], $seen);
         return [];
     }
+    watchmanLikeSettle($known, $likes);
     $added = [];
     foreach ($seen as $name => $c) {
         $tokens = (array) $c['tokens'];
@@ -2871,7 +2879,12 @@ function watchmanContainersCompare(?array &$known, ?array $seen, array &$book, i
             if (!watchmanRights($tokens)) {
                 $known[$name] = ['tokens' => $tokens, 'seen' => $now];
                 if ($plain) {
-                    // his setting «a new container without special rights too» (1.96): a line, noted by himself
+                    // his setting «a new container without special rights too» (1.96): a line, noted by himself — one for all of a placeholder's
+                    $like = array_values(array_filter($likes, fn ($r) => watchmanLikeMatch($r['on']['like'], (string) $name)))[0]['on']['like'] ?? null;
+                    if ($like !== null) {
+                        watchmanLikeNote($book, 'container_plain', $like, ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => $tokens], $now, ['by' => 'auto']);
+                        continue;
+                    }
                     watchmanAutoNote($book, 'container_plain', "container_plain:$name", $now, ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => $tokens]);
                 }
                 continue;
@@ -2883,22 +2896,22 @@ function watchmanContainersCompare(?array &$known, ?array $seen, array &$book, i
                 continue;
             }
             $added[] = watchmanSet($book, 'container_new', "container_new:$name", $now,
-                ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => $tokens]);
+                ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => $tokens] + watchmanLikeMore($likes, (string) $name, $tokens));
             continue;
         }
         $was = (array) ($known[$name]['tokens'] ?? []);
-        $known[$name] = ['tokens' => array_values(array_intersect($was, $tokens)), 'seen' => $now];
+        $known[$name] = ['tokens' => array_values(array_intersect($was, $tokens)), 'seen' => $now] + array_intersect_key((array) $known[$name], ['like' => 1, 'new' => 1]);
         $by = [];
         foreach (array_diff($tokens, $was) as $t) {
             $by[watchmanTokenKind($t)][] = $t;
         }
         foreach ($by as $kind => $list) {
             $added[] = watchmanSet($book, $kind, "$kind:$name", $now,
-                ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => array_values($list)]);
+                ['name' => (string) $name, 'image' => (string) ($c['image'] ?? ''), 'tokens' => array_values($list)] + watchmanLikeMore($likes, (string) $name, $list));
         }
     }
     foreach ($known as $name => $k) {
-        if (!isset($seen[$name]) && $now - (int) ($k['seen'] ?? $now) > WATCH_FORGET) {
+        if (!isset($seen[$name]) && ($now - (int) ($k['seen'] ?? $now) > WATCH_FORGET || watchmanLikeMay($likes, (string) $name, watchmanRights($t = (array) ($k['tokens'] ?? [])) ? $t : []))) {
             unset($known[$name]);
         }
     }
@@ -5048,15 +5061,25 @@ function watchmanParityScheduledOut(array $book): array
 /**
  * What your exceptions call intended in his posture tips (1.96 step 6d): a share guests may write ({share, proto, open:
  * write} on share_public) — «public» leaves it out; a container that may run privileged (its key container_privileged:<name>)
- * — «privileged» likewise. The same rule lets the book's entry through (one place to see and lift it: his setup).
+ * — «privileged» likewise, and those of $containers (names) a placeholder allows --privileged. The same rule lets the book's
+ * entry through (one place to see and lift it: his setup).
  *
+ * @param list<string> $containers
  * @return array<string, array<string, true>>  tip id => item => true
  */
-function watchmanPostureIntended(array $rules): array
+function watchmanPostureIntended(array $rules, array $containers = []): array
 {
     $out = [];
     foreach ($rules as $r) {
         $on = (array) ($r['on'] ?? []);
+        if (isset($on['like'])) {
+            foreach (in_array('--privileged', (array) ($r['rights'] ?? []), true) ? $containers : [] as $name) {
+                if (watchmanLikeMatch((string) $on['like'], $name)) {
+                    $out['privileged'][$name] = true;
+                }
+            }
+            continue;
+        }
         if (in_array('share_public', (array) ($r['kinds'] ?? []), true) && ($on['open'] ?? null) === 'write') {
             $out['public'][$on['share'] . ':' . strtoupper((string) $on['proto'])] = true;
         } elseif (in_array('container_privileged', (array) ($r['kinds'] ?? []), true) && str_starts_with((string) ($on['key'] ?? ''), 'container_privileged:')) {
@@ -10955,6 +10978,9 @@ function watchmanEntryVariant(array $e): ?string
     if (in_array($e['kind'] ?? '', ['login_failures', 'net_router_login_failures'], true) && isset($e['p']['known_n'])) {
         return $e['kind'] . '_more';    // far more than you answered (watchmanFailMore(), 2.0.3)
     }
+    if (in_array($e['kind'] ?? '', ['container_new', 'container_plain'], true) && isset($e['p']['names'])) {
+        return $e['kind'] === 'container_new' ? 'container_like' : 'container_plain_like';      // the one line of a placeholder (watchmanLikeNote())
+    }
     if (($svc = watchmanSvcOf($e)) !== null) {
         return $svc === 'vmnet' ? 'listen_vmnet' : 'listen_svc';       // a service of Unraid's (watchman-services.php)
     }
@@ -11452,6 +11478,9 @@ function watchmanNotifySend(string $kind, array $entries, string $lang): bool
         if (watchmanSvcOf($e) !== null) {
             $lines[] = '  ' . watchmanSvcHow($e['p'], $lang);        // where Unraid switches it off
         }
+        if (is_string($e['p']['like'] ?? null) && is_array($e['p']['more'] ?? null)) {       // fits a placeholder, but has more rights than it allows
+            $lines[] = '  ' . officeNotifyText('watchman', 'like.more', ['like' => $e['p']['like'], 'rights' => implode(' ', $e['p']['more'])], $lang);
+        }
         if (($first = watchmanDisksFiled($e, $lang)) !== '') {
             $lines[] = $first;
         }
@@ -11583,7 +11612,7 @@ function watchmanPageState(?string $dir = null, ?int $now = null, bool $write = 
     usort($book, fn ($x, $y) => [$y['last'], $y['time']] <=> [$x['last'], $x['time']]);
     $onWatch = is_array($b) && $since !== null && (int) ($b['hired'] ?? -1) === $since;
     // the user's exceptions, areas switched off, answers, settings (watchman-rules.php), what a click may offer on each open entry
-    $rules = watchmanRulesPage($dir, $d['book'], $st);
+    $rules = watchmanRulesPage($dir, $d['book'], $st, (array) ($d['baseline']['containers'] ?? []));
     $seenNow = $onWatch ? readJson("$dir/seen.json") : null;           // the last round's look, the data flow: read once here
     $flowNow = $onWatch ? readJson("$dir/flow.json") : null;
     $state = [
