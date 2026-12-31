@@ -2111,6 +2111,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `testSizeSwitch`.
 * **The wave** `el('span','spin')` (Unraid's loading mark) wherever something runs and the user needn't wait (still under
   `prefers-reduced-motion`) — **never a circle spinner or GIF**.
+* **The wait** (core.js `busyPlace()`): every `Office.api.post()` that takes more than 400 ms (and `Office.busy()`) keeps clicks off the page and shows a wave by itself; a desk does nothing
+  for it. Its place, best first: none of its own while the pressed control waves itself; beside that control (right, else left, else at the end of its line of buttons), found again when it was
+  greyed out or drawn anew, in the selection bar too, and beside the button that opened a dialog that has closed; an open dialog's foot or title line; the top bar, the desk head. Never on words
+  or controls (`busyFree()`). Nothing free: a pill of 44 px at the top in the middle, under Unraid's menu, never on an open dialog or the selection bar. `tools/ui-clicks.mjs` `busyMark()`, `savingWave()`.
 * **Show first, then look:** state only via `Office.loadState(id, {fresh, part}, took)`, never `Office.api.get({a:'state'})`;
   only the shown desk looks. **An action on what a page shows** starts with `await Office.freshState(id)` and looks the thing up
   again by id — never acts on a stale list (`office.stale_refused`). `testApiLook`, `testLookPage`.

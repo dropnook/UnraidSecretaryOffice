@@ -2275,10 +2275,10 @@ async function usbWizard(browser) {
 // ------------------------------------------------------------------ the wait's wave never on the page's content (2026-10-25)
 // core.js busyPlace(): an action waiting for its answer showed a large wave at the window's middle - on Ms. Snapshotini's
 // disk card it sat on «Tour, reading them too» like a broken button. Now, on several pages at both widths and themes:
-//   - a wait at the page's top: the slim wave shows (not the corner pill), inside the window, on no control, row or words
+//   - a wait at the page's top: the slim wave shows (not the pill), inside the window, on no control, row or words
 //     (beside the desk head it may stand in the window's middle: nothing there);
 //   - a dialog's button that posts: the wave in the dialog's foot, on none of the dialog's controls or words;
-//   - deep in the page, nothing free: the pill in the bottom right corner, in the window, never at the middle;
+//   - deep in the page, nothing free: the pill at the top, in the window, never at the middle (savingWave() looks closer);
 //   - a button that waves itself (the disk card's «Tour, reading them too»): no other wave - until it leaves the window;
 //   - the wait over: the mark gone.
 const BUSY_ROUTES = ['snapshot', 'backup', 'restore', 'caretaker', 'cleanup/tidy', 'logs', 'advisor', 'jack', 'moverelli', 'watchman', 'hippocrash'];   // every desk
@@ -2306,7 +2306,7 @@ async function busyMark(browser) {
       .map((e) => `${e.tagName.toLowerCase()}${e.className ? '.' + String(e.className).split(' ')[0] : ''} «${(e.textContent || '').trim().slice(0, 30)}»`);
     shield.style.display = 'block';
     const mid = r.left < innerWidth * 0.6 && r.right > innerWidth * 0.4 && r.top < innerHeight * 0.6 && r.bottom > innerHeight * 0.4;
-    return { shown: true, wave: true, corner: w.classList.contains('busy-corner'), under, mid, inside: r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= innerHeight,
+    return { shown: true, wave: true, corner: w.classList.contains('busy-pill'), under, mid, inside: r.left >= 0 && r.top >= 0 && r.right <= document.documentElement.clientWidth && r.bottom <= innerHeight,
       box: [r.left, r.top, r.width, r.height].map(Math.round).join(',') };
   };
   try {
@@ -2336,7 +2336,7 @@ async function busyMark(browser) {
           m = await page.evaluate(look);
           res.tested++;
           if (!m.shown || !m.wave) fail(`${route} ${at}: a wait at the top shows no wave`);
-          else if (m.corner || m.under.length || !m.inside) fail(`${route} ${at}: the wave at the top (${m.box}${m.corner ? ', the corner pill' : ''}) lies on ${m.under.join(', ') || 'the window\'s edge'}`);
+          else if (m.corner || m.under.length || !m.inside) fail(`${route} ${at}: the wave at the top (${m.box}${m.corner ? ', the pill' : ''}) lies on ${m.under.join(', ') || 'the window\'s edge'}`);
           // deep in the page: somewhere in the window, never at the middle
           await page.evaluate(() => window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2));
           await page.waitForTimeout(300);
@@ -2398,6 +2398,186 @@ async function busyMark(browser) {
   } catch (e) {
     fail(String(e.message || e).split('\n')[0].slice(0, 200));
   }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+// ------------------------------------------------------------------ the wave of a saving (2.1.1, 2026-12-31)
+// Scrolled down, the wait was a tiny pill in the bottom right corner, hardly seen - after «Save» the same. Now it stands
+// beside the pressed button, and where nothing is free a pill of 44 px stands at the top in the middle. On every desk at 1440
+// (with a bar like Unraid's that stays at the top) and 390 px, scrolled to the page's foot, a button of the check's own
+// under the desk that saves:
+//   - as it is, greyed out meanwhile, drawn anew before and after the wave shows: the wave beside it, on no words;
+//   - in the selection bar: in the bar, on none of its words or buttons;
+//   - in a dialog that stays open: in the dialog; in one that closed already: beside the button that opened it, and with
+//     that one gone: the pill, not on Unraid's bar, not on the selection bar;
+// then the desks' own ways to save (SAVES), at the place and with the buttons they have.
+const SAVES = [
+  { route: 'watchman/setup', name: 'a setting on the page', prep: () => { const b = [...document.querySelectorAll('#sso-desk .wm-setup button')].find((x) => x.textContent.trim() === 'Apply' && !x.disabled); b.dataset.uc = '1'; }, press: ['[data-uc]'] },
+  { route: 'watchman/setup', name: 'a switch on the page', prep: () => { const c = [...document.querySelectorAll('#sso-desk label input[type=checkbox]')].filter((x) => x.getClientRects().length).pop(); c.closest('label').dataset.uc = '1'; }, press: ['[data-uc] input'] },
+  { route: 'moverelli/setup', name: 'the settings', edit: '#sso-desk input[type=number]', prep: () => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => x.textContent.trim() === 'Apply…'); b.dataset.uc = '1'; }, press: ['[data-uc]', '#sso-dialog-foot button:last-child'] },
+  { route: 'backup/setup', name: 'the setup, from the bar', prep: () => { const b = [...document.querySelectorAll('#sso-desk .seg button, #sso-desk button')].filter((x) => x.textContent.trim() === 'off' && !x.disabled && x.getClientRects().length).pop(); b.click(); }, press: ['.selbar-buttons button:last-child', '#sso-dialog-foot button:last-child'] },
+  { route: 'cleanup/tidy', name: 'places left out', prep: () => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => x.textContent.trim() === 'Leave places out…'); b.dataset.uc = '1'; }, press: ['[data-uc]', '#sso-dialog-foot button:last-child'] },
+  { route: 'snapshot', name: 'a schedule', prep: () => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => x.textContent.trim().startsWith('Hourly appdata')); b.dataset.uc = '1'; }, press: ['[data-uc]', '#sso-dialog-foot button:last-child'] },
+  { route: 'hippocrash', name: 'the schedule', prep: () => { const b = [...document.querySelectorAll('#sso-desk button')].find((x) => x.textContent.trim() === 'Schedule…'); b.dataset.uc = '1'; }, press: ['[data-uc]', '#sso-dialog-foot button:last-child'] },
+  { route: 'caretaker', name: 'an advice known', prep: () => { const b = [...document.querySelectorAll('#sso-desk button')].filter((x) => x.textContent.trim() === 'I know, thanks').pop(); b.dataset.uc = '1'; }, press: ['[data-uc]'] },
+];
+async function savingWave(browser) {
+  const res = { route: 'saving wave', theme: 'dark', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const fail = (what) => res.fails.push(what);
+  const h = await startHarness({});
+  // the wave: beside which button, on whose words; the pill: where
+  const look = (sel) => {
+    const shield = document.getElementById('sso-busy');
+    const w = shield && shield.firstElementChild;
+    if (!shield || getComputedStyle(shield).display === 'none' || !w) return { shown: false };
+    if (w.hidden) return { shown: true, own: true };
+    const r = w.getBoundingClientRect(), rect = (e) => (e && e.getClientRects().length ? e.getBoundingClientRect() : null);
+    const over = (b) => !!b && b.width > 0 && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
+    shield.style.display = 'none';
+    const scope = Office.dialogOpen() ? document.getElementById('sso-dialog') : document.getElementById('sso');
+    const range = document.createRange(), words = [];
+    const walk = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const n = walk.currentNode;
+      if (!n.data.trim() || !n.parentElement.checkVisibility() || n.parentElement.closest('.selbar') !== (document.elementFromPoint(r.left + 1, r.top + 1) || document.body).closest('.selbar')) continue;
+      let cut = null;             // cut off by a list that scrolls or a folded box: not to be seen there
+      for (let p = n.parentElement; p && p !== scope && !cut; p = p.parentElement) if (getComputedStyle(p).overflowY !== 'visible' && !over(p.getBoundingClientRect())) cut = p;
+      if (cut) continue;
+      range.selectNodeContents(n);
+      if ([...range.getClientRects()].some(over)) words.push(n.data.trim().slice(0, 30));
+    }
+    shield.style.display = 'block';
+    const b = rect(sel ? document.querySelector(sel) : null), bar = rect(document.querySelector('.selbar')), dlg = Office.dialogOpen() ? rect(document.getElementById('sso-dialog')) : null;
+    const menu = rect(document.getElementById('menu'));
+    const inside = (o) => !!o && r.left >= o.left && r.right <= o.right && r.top >= o.top && r.bottom <= o.bottom;
+    return { shown: true, pill: w.classList.contains('busy-pill'), words, w: Math.round(r.width), box: [r.left, r.top, r.width, r.height].map(Math.round).join(),
+      // beside: level with it, and within the reach of a button or two
+      beside: !!b && Math.abs((r.top + r.bottom) / 2 - (b.top + b.bottom) / 2) < 3 && (r.left >= b.right ? r.left - b.right < 20 : b.left - r.right < 20 && r.right <= b.left),
+      inBar: inside(bar), inDialog: inside(dlg), onDialog: over(dlg), onBar: over(bar), onMenu: over(menu),
+      top: r.top >= 0 && r.top < 130 && Math.abs((r.left + r.right) / 2 - document.documentElement.clientWidth / 2) < 3, inWindow: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+  };
+  const bar = () => { const m = document.createElement('div'); m.id = 'menu'; m.style.cssText = 'position:sticky;top:0;z-index:101;height:44px;background:#333'; document.body.prepend(m); };
+  const open = async (width, route) => {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US' });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`page error: ${String(e.message).slice(0, 160)}`));
+    let slow = false;
+    await page.route('**/api.php', async (r) => {
+      if (slow && r.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 1500));
+      await r.continue().catch(() => {});
+    });
+    await page.goto(`${h.url}#/${route}`, { waitUntil: 'load' });
+    await page.waitForFunction(() => window.Office && Office.current && document.querySelector('#sso-desk .section, #sso-desk section, #sso-desk .box'), null, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    if (width >= 768) await page.evaluate(bar);
+    return { ctx, page, errors, slowly: (on) => { slow = on; } };
+  };
+  const over = (page) => page.waitForFunction(() => getComputedStyle(document.getElementById('sso-busy')).display === 'none', null, { timeout: 8000 }).then(() => true, () => false);
+  const check = (at, what, m, ok) => {
+    res.tested++;
+    if (!m.shown || (!m.own && !m.inWindow)) fail(`${at}: ${what} - ${m.shown ? `the wave out of the window (${m.box})` : 'no wave'}`);
+    else if (!m.own && !m.pill && m.words.length) fail(`${at}: ${what} - the wave (${m.box}) lies on «${m.words.join('», «')}»`);
+    else if (!ok(m)) fail(`${at}: ${what} - ${JSON.stringify(m)}`);
+  };
+  const beside = (m) => m.beside && !m.pill && m.w >= 26 && !m.onBar;
+  const pill = (m) => m.pill && m.top && m.w >= 44 + 2 * 18 && !m.onMenu && !m.onBar && !m.onDialog;
+  const desk = async (route, width) => {
+    const at = `${route} ${width}`;
+    const { ctx, page, errors, slowly } = await open(width, route);
+    slowly(true);
+    try {
+      // the check's own section under the desk: a paragraph, a button that saves, room to be scrolled to
+      const put = () => page.evaluate(() => {
+        Office.selbar(null);
+        document.querySelectorAll('.uc-saving').forEach((x) => x.remove());
+        const box = document.createElement('section');
+        box.className = 'uc-saving';
+        box.innerHTML = '<div style="height:1200px"></div><p>What this setting does.</p><div class="actions"><button type="button" class="btn">Save it</button></div><p>And a line under it.</p>';
+        document.getElementById('sso-footer').before(box);
+        const save = () => Office.api.post('uc.slow', {});
+        const make = () => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = 'Save it'; b.onclick = (e) => window.ucSave(e.currentTarget, make); return b; };
+        window.ucSave = save;
+        window.ucHow = (f) => { window.ucSave = f; };
+        box.querySelector('.actions').replaceChildren(make());
+        window.ucPost = save;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      });
+      const btn = '.uc-saving button';
+      const press = async (sel = btn) => { await page.click(sel); await page.waitForTimeout(650); };
+      await put();
+      await press();
+      check(at, 'saving, the button as it is', await page.evaluate(look, btn), beside);
+      await over(page);
+      await page.evaluate(() => ucHow((b) => { b.disabled = true; return ucPost(); }));
+      await press();
+      check(at, 'saving, the button greyed out', await page.evaluate(look, btn), beside);
+      await over(page);
+      await put();
+      await page.evaluate(() => ucHow((b, make) => { ucPost(); const n = make(); n.disabled = true; b.replaceWith(n); setTimeout(() => { const l = document.createElement('p'); l.textContent = 'Saved a moment ago.'; n.parentElement.before(l); const k = make(); n.replaceWith(k); }, 750); }));
+      await press();
+      check(at, 'saving, the button drawn anew before the wave', await page.evaluate(look, btn), beside);
+      await page.waitForTimeout(450);
+      check(at, 'saving, drawn anew again under the wave, a line further down', await page.evaluate(look, btn), beside);
+      await over(page);
+      await put();
+      await page.evaluate(() => { Office.selbar({ title: '2 changes of yours', sub: 'Looked at a moment ago', buttons: [{ text: 'Discard', kind: 'plain' }, { text: 'Save', act: () => { Office.selbar({ title: '2 changes of yours', sub: 'Looked at a moment ago', buttons: [{ text: 'Discard', kind: 'plain', disabled: true }, { text: 'Save', disabled: true }] }); return ucPost(); } }] }); });
+      await press('.selbar-buttons button:last-child');
+      check(at, 'saving from the selection bar, drawn anew and grey', await page.evaluate(look, '.selbar-buttons button:last-child'), (m) => (m.inBar && !m.pill) || (width < 768 && pill(m)));
+      await over(page);
+      const ask = (open) => page.evaluate((keep) => Office.dialog({ title: 'Save it?', body: 'A line of words.', buttons: [{ text: 'Cancel' }, { text: 'Yes, save', act: () => { const p = ucPost(); return keep ? p : true; } }] }), open);
+      await put();
+      await ask(true);
+      await press('#sso-dialog-foot button:last-child');
+      check(at, 'saving in a dialog that stays open', await page.evaluate(look, null), (m) => m.inDialog && !m.pill);
+      await over(page);
+      await page.evaluate(() => { if (Office.dialogOpen()) document.querySelector('#sso-dialog-foot button').click(); });
+      await page.evaluate(() => ucHow(() => Office.dialog({ title: 'Save it?', body: 'A line of words.', buttons: [{ text: 'Cancel' }, { text: 'Yes, save', act: () => { ucPost(); return true; } }] })));
+      await page.click(btn);
+      await press('#sso-dialog-foot button:last-child');
+      check(at, 'saving, the dialog closed already', await page.evaluate(look, btn), beside);
+      await over(page);
+      await page.click(btn);
+      await page.evaluate(() => { document.querySelector('.uc-saving .actions').remove(); Office.selbar({ title: '2 changes of yours', sub: '', buttons: [{ text: 'Discard', kind: 'plain' }] }); });
+      await press('#sso-dialog-foot button:last-child');
+      check(at, 'saving, dialog and button gone', await page.evaluate(look, null), pill);
+      await over(page);
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      if (wide) fail(`${at}: the page scrolls sideways`);
+    } catch (e) { fail(`${at}: ${String(e.message || e).split('\n')[0].slice(0, 200)}`); }
+    for (const e of [...new Set(errors)]) fail(`${at}: ${e}`);
+    await ctx.close();
+  };
+  const real = async (s, width) => {
+    const at = `${s.route} ${width}`;
+    const { ctx, page, slowly } = await open(width, s.route);
+    try {
+      if (s.edit) await page.evaluate((sel) => { const i = [...document.querySelectorAll(sel)].find((x) => x.getClientRects().length); i.value = String(Number(i.value || 0) + 1); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }, s.edit);
+      await page.evaluate(s.prep);
+      for (const sel of s.press.slice(0, -1)) { await page.click(sel, { timeout: 5000 }); await page.waitForTimeout(400); }
+      slowly(true);
+      const n = h.posts.length;
+      await page.click(s.press[s.press.length - 1], { timeout: 5000 });
+      await page.waitForTimeout(700);
+      const m = await page.evaluate(look, s.press[s.press.length - 1]);
+      if (process.env.UC_DEBUG) console.log(`${at} ${s.name}: ${JSON.stringify(m)}`);
+      if (process.env.UC_SHOTS) await page.screenshot({ path: path.join(process.env.UC_SHOTS, `saving-${s.route.replace('/', '-')}-${s.name.replace(/\W+/g, '-')}-${width}.png`) });
+      // its own wave, beside its button (or its line of buttons), in its dialog, or - nothing free there - the pill
+      check(at, `saving ${s.name}`, m, (x) => x.own || x.beside || x.inBar || x.inDialog || pill(x) || (!x.pill && !x.onDialog && x.w >= 26));
+      await over(page);
+      res.tested++;
+      if (h.posts.length === n) fail(`${at}: saving ${s.name} - nothing was sent`);
+    } catch (e) { fail(`${at}: ${s.name} - ${String(e.message || e).split('\n')[0].slice(0, 200)}`); }
+    await ctx.close();
+  };
+  const work = [];
+  for (const width of [1440, 390]) {
+    for (const route of [...BUSY_ROUTES, 'backup/setup', 'fanboy']) work.push(() => desk(route, width));
+    for (const s of SAVES) work.push(() => real(s, width));
+  }
+  await Promise.all(Array.from({ length: Math.min(3, opt.jobs) }, async () => { while (work.length) await work.shift()(); }));
   await h.close();
   res.ms = Date.now() - t0;
   return res;
@@ -5058,6 +5238,7 @@ if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await 
 if (!opt.states && (!opt.only || routes.includes('backup'))) results.push(await partnerTotal(browser));
 if (!opt.states && (!opt.only || routes.includes('backup/setup'))) results.push(await usbWizard(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await busyMark(browser));
+if (!opt.states && (!opt.only || routes.includes('snapshot') || routes.includes('backup'))) results.push(await savingWave(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapPanel(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapAxis(browser));
 if (!opt.states && (!opt.only || routes.includes('snapshot'))) results.push(await snapFiles(browser));
@@ -5085,7 +5266,7 @@ await harness.close();
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
 const ONLY_OF = { 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
-  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
+  'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'saving wave': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
 
