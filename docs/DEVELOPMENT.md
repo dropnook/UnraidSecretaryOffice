@@ -1238,7 +1238,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `WATCH_SETTINGS`: numbers with bounds and unit, switches, choices — a choice with `kinds` makes new entries told or normal at
   once), `rules` (≤ 300, ≤ 50 an area; `on` in one of its shapes — key, ip, net, user+net, machine, source, file, cmd,
   share, disk, open, prog, tunnel, pair/admin + ip|net, vpn, sender (+iface), network, series (+dataset), dataset, vm, script,
-  cause, thing (+max_c: the new abilities' thing across days and boots, below); `opt` makes it a threshold where the data flow is judged), `off` (areas switched off: what comes there is made
+  cause, thing (+max_c: the new abilities' thing across days and boots, below), like (a container's name with a placeholder, with its
+  `rights`, below); `opt` makes it a threshold where the data flow is judged), `off` (areas switched off: what comes there is made
   normal; listed in «Everything changed» — since 1.96 the Team Lead shows nothing of his book but the router's log gone
   silent and the posture tips' count: no «n open incidents», no areas off), `known` (your lasting answers, a fingerprint each, 3.4). **Re-learn** (step 17,
   agent/desks/watchman-relearn.php, actions `relearn` {cat|all, rules, settings} and `relearn_back` {name}): a take-over in
@@ -1257,7 +1258,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   &$judge)` (the six judge sites), snapshots in `watchmanSnapRuled()`, a network's new devices and the router's settings in
   watchnet.php (`watchnetSet()`/`watchnetHits()`), hold and wakes by side kinds (`WATCH_RULE_SIDE`, their lights only). Offers
   (`watchmanRuleOffers()`) are computed by the messenger and looked up anew on `rule_add` — the page never sends a net or a
-  name; the narrow ones only, broader ones by hand (`WATCH_HAND`; the dialog suggests the names he already has — page
+  name (but a placeholder, next paragraph); the narrow ones only, broader ones by hand (`WATCH_HAND`; the dialog suggests the names he already has — page
   state `hand_names`, `watchmanHandNames()`: no new read), more clearly asked for `WATCH_RULE_ASK` and
   `watchmanRuleAskThis()`. Hits in state.json `rule_hits` (the night's added at the handover). The night shift reads a copy
   (`RUN_DIR/watchman-rules.json`, the flash's after a reboot). An older office doesn't read rules.json: it tells again
@@ -1266,6 +1267,17 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   `data/watchman/journal/YYYY-MM.jsonl` (append only, 13 months, 8 MB a month — what doesn't fit is counted and said); the
   book keeps what is open and what a person answered; the page reads it on demand (action `journal`). No migration step:
   everything new is a new file or key with a default.
+  **Containers whose names change (2.1.1, agent/desks/watchman-like.php):** `on.like` is a name with a `*` the user typed
+  (`watchmanLikeClean()`: ≥ `WATCH_LIKE_MIN` fixed characters first, only a container name's characters; `watchmanLikeMatch()`: string
+  functions, never a regular expression; desk.js `likeClean()`/`likeFits()` answer the same, `testWatchmanLikeName`), nothing is
+  recognised by itself — `watchmanLikeGuess()` only fills the field. All six container kinds; `rights` = the container's flags
+  (`watchmanContainerTokens()`) there at the yes: at an entry that container's, by hand those of the open entries it fits (none: no
+  right). The page sends back what it showed, else `watch_like_changed`. It lets through what has no right beyond them; one with more
+  is told, its entry says so (`p.like`, `p.more`). The same placeholder again widens the rule (`was` for the undo). **Nothing grows with
+  the names** (`testWatchmanLikeYear`): one line of the book per placeholder (`watchmanLikeNote()`), the baseline marks what a rule
+  let in (`like`, `new`), forgets it once gone and — the rule lifted — tells it again (`watchmanLikeSettle()`), the data flow after a
+  day. The image isn't compared; data flow, vulnerabilities and wakes of such containers aren't covered. 2.1.0 keeps the rule
+  unread and tells the containers again.
   **The new abilities (1.96, the concept's 11):** each in a file of its own — watchman-hw.php (B the hardware's counters:
   hw_mce, hw_ecc, hw_aer, hw_throttle, hw_kernel from /proc and /sys, this boot's counts in `RUN_DIR/watchman-hw.json`
   shared by day and night; C known CPU faults: watchman-cpu-faults.json, tips cpu_fault, old_microcode; E the disks' wear:
@@ -2043,6 +2055,7 @@ The same thing has the same word on every desk and text; grammar follows the wor
 | a ZFS hold | Hold · held · Release hold | Schützen · geschützt · Schutz aufheben | Proteggi · protetto · Togli la protezione | Protéger · protégé · Lever la protection | Proteger · protegida · Quitar la protección |
 | a small coloured mark on a row or card (the UI's «chip»; never the word chip in a text) | label | das Schildchen | l'etichetta | l'étiquette | la etiqueta |
 | the Night Watchman's area · its light · «always okay» · a threshold or switch · his second page · his history | area · light · exception · setting · Setup · history | der Bereich · die Ampel · die Ausnahme · die Einstellung · die Einrichtung · der Verlauf | l'area · il semaforo · l'eccezione · l'impostazione · Impostazioni · la cronologia | la zone · le feu · l'exception · le réglage · Réglages · l'historique | el área · el semáforo · la excepción · el ajuste · Ajustes · el historial |
+| the `*` in a container's name (the watchman, 2.1.1) | wildcard | der Platzhalter | il carattere jolly | le joker | el comodín |
 | Dr. Hippocrash's verdicts (never «healthy») · his page | needs you · stands out · being built · not examined · nothing stood out · Patients · What would I lose? | braucht dich · auffällig · im Aufbau · nicht untersucht · nichts Auffälliges · Patienten · Was verliere ich? | ha bisogno di te · sospetto · in costruzione · non visitato · nulla di particolare · Pazienti · Che cosa perderei? | a besoin de toi · suspect · en construction · non examiné · rien à signaler · Patients · Que perdrais-je ? | te necesita · llamativo · en construcción · sin examinar · nada llamativo · Pacientes · ¿Qué perdería? |
 | Dr. Hippocrash's record · what fills it · what is printed · what a file system is known by · an encrypted disk's first bytes · the disk's own check · his second page | disk record · examination · sheet · signature · header · self-test · operating table | die Disk-Akte · die Untersuchung · das Blatt · die Kennung · der Schlüsselbereich (not Kopf, not Header) · der Selbsttest · der Operationstisch | la scheda dei dischi · il controllo (not visita: his page is «Visite») · il foglio · la firma · l'header · l'autotest · il tavolo operatorio | la fiche des disques · l'examen · la feuille · la signature · l'en-tête · l'autotest · la table d'opération | la ficha de los discos · el examen · la hoja · la firma · la cabecera · el autotest · la mesa de operaciones |
 | thank-you levels | a coffee for the team · a round for everyone · cake for the whole office · a pay rise and the donations | ein Kaffee fürs Team · eine Runde für alle · Kuchen fürs ganze Büro (deliberately) · Lohnerhöhung und Spenden | un caffè per il team · un giro per tutti · una torta per tutta la segreteria · un aumento e le donazioni | un café pour l'équipe · une tournée pour tout le monde · du gâteau pour tout le secrétariat · une augmentation et les dons | un café para el equipo · una ronda para todos · pastel para toda la secretaría · un aumento de sueldo y las donaciones |

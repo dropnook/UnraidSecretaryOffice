@@ -627,6 +627,17 @@ as a serious incident on your list (unless you decided after it), part of a chai
 more than half of a share gone or 200 000 files deleted in one hour. For what an attacker does first he asks more clearly
 (two sentences, a button naming it); you decide.
 
+**Containers with a changing name:** some programs make a container with a new name on every run, say
+`backup-view-3f9c21-20261230T021500`. For those, name them with the wildcard `*`: `backup-view-*`. On an open entry, under
+*Something like this is always all right …*, he suggests one you can change; in his setup, *Add…* takes one by hand. The
+`*` stands for any characters, everything else is taken exactly, and at least 5 fixed characters come before the first
+one. Before you confirm, he shows which open entries it fits; they are done with it. He remembers the rights you confirm
+(privileged, the Docker socket, the server's network and processes, capabilities, devices, the whole server as a folder, open
+ports): a matching container with the same or fewer passes in silence, one with more he tells you about — so a stranger's
+container with such a name gets nothing but what yours have. Added by hand while no open entry fits, it allows no special
+rights yet; confirm them on the first one he tells you about. He doesn't compare the image. Lifted, he tells you about the
+containers still there again.
+
 **His history:** what he notes himself (or an exception does) leaves the watch book after a quiet week: 13 months by
 month, under the book, loaded when you open it. The book keeps what is open and what you answered.
 
