@@ -1435,7 +1435,7 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   it walks every container's layer and every volume, minutes on a server with many layers, and dockerd goes on counting after
   the asker gave up (measured on 29.8.2: the whole question's CPU, twice when asked again at once). The API is asked per part, `GET /system/df?type=…`
   (API 1.42 on; both answer shapes read), through `houseDockerApi()` (houseDocker()'s wait and quiet time, B15). **No expensive
-  Docker question repeats itself while nobody looks (Benj, 2026-12-31):** the build cache (quick, Docker's own records) is asked
+  Docker question repeats itself while nobody looks (2026-12-31):** the build cache (quick, Docker's own records) is asked
   when someone opens or renews her page and after images or the cache were removed — never at the agent's start, from a tick or
   by her schedule (`clScan(ask:)`, `clBuildAsk()`); images, volumes and containers only on «Ask Docker» in «Storage»
   (`clDfAsk()`, a process each, one after the other, `CL_DF_WAIT`). **No answer is unknown, never 0:** said, the value before

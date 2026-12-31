@@ -5345,7 +5345,7 @@ function clBuildState(array $cache): array
 /**
  * Asks Docker about its build cache (lib/dockerdisk.php) — one question at a time (the agent does one thing after the
  * other), none while it is being cleared. $click: someone asked for it, or something was just removed. Without it (her page
- * opened or renewed) a Docker that gave no answer before is not asked again: that needs a click (Benj, 2026-12-31).
+ * opened or renewed) a Docker that gave no answer before is not asked again: that needs a click (2026-12-31).
  */
 function clBuildAsk(bool $click, int $wait = HOUSE_DOCKER_WAIT): void
 {
