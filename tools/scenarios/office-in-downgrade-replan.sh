@@ -11,6 +11,14 @@ scenario_begin office-in-downgrade-replan
 needs any
 cell() { local n=$1 ok=$2; shift 2; _row cell "$n" "$( ((ok)) && echo green || echo red)" "$*"; say "cell $n: $( ((ok)) && echo ok || echo RED) — $*"; }
 cur=$(_st_office_version)
+# a desk the scenario before let go is cleared away at the Team Lead's next tick, its page state (<id>.json, a cache every start writes again)
+# at a start too: the clearing waited out, that file of a desk let go no loss
+for ((i = 0; i < 45; i++)); do
+    [[ -n $(find "$D/office" -maxdepth 1 -name 'letgo-*.json' -newermt '-45 seconds' 2>/dev/null) ]] || break
+    sleep 1
+done
+cache=$(jq -r --slurpfile s "$D/office/staff.json" -n '[inputs | input_filename | sub(".*/letgo-"; "") | sub("\\.json$"; "") | select(. as $d | $s[0].hired | has($d) | not)] | join("|")' \
+    "$D"/office/letgo-*.json 2>/dev/null)
 find "$D" -path "$D/mailbox" -prune -o -type f -printf '%P\n' 2>/dev/null | LC_ALL=C sort >"$KEEP/data-before.txt"
 m0=$(jq -c '.done' "$D/office.json" 2>/dev/null)
 snap_before
@@ -20,7 +28,7 @@ say "after the downgrade: $(_of_versions)"
 [[ $(_st_office_version) != "$cur" ]] && cell older 1 "office $(_st_office_version) on the data folder of $cur" || cell older 0 "still $cur"
 agent_wait 120
 find "$D" -path "$D/mailbox" -prune -o -type f -printf '%P\n' 2>/dev/null | LC_ALL=C sort >"$KEEP/data-after.txt"
-gone=$(comm -23 "$KEEP/data-before.txt" "$KEEP/data-after.txt" | grep -v '^agent\.\|\.lock$' | head -5)
+gone=$(comm -23 "$KEEP/data-before.txt" "$KEEP/data-after.txt" | grep -v '^agent\.\|\.lock$' | grep -vE "^(${cache:--})\.json$" | head -5)
 [[ -z $gone ]] && cell nothing-gone 1 "every file of the data folder still there" || cell nothing-gone 0 "gone after the downgrade: ${gone//$'\n'/ }"
 d=$(agent_log_since down | grep -m1 'downgrade')
 m1=$(jq -c '.done' "$D/office.json" 2>/dev/null)

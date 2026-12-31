@@ -762,7 +762,7 @@ SH);
     $bad = [];
     foreach (['', '--no-kopia', '--target=' . $id, '--check'] as $args) {
         $r = $run($eng2, $args);
-        $made = (bool) preg_match('/maple\/appdata@uso-backup-2026/', (string) file_get_contents("$fake/snaps.txt"));
+        $made = (bool) preg_match('/maple\/appdata@uso-backup-(?!20200101)\d{8}-\d{4}/', (string) file_get_contents("$fake/snaps.txt"));      // whatever year the clock says
         $seen = ['state' => $r['target']['state'] ?? null, 'disk' => $r['usb'], 'folder' => is_dir("$tgtRoot/$id"), 'said' => str_contains($r['out'], 'does not write unencrypted copies yet'),
                  'docker' => array_values(array_diff($r['docker'], ['ps -aq'])), 'snapshots' => $made];
         if ($seen !== ['state' => 'unsupported', 'disk' => [], 'folder' => false, 'said' => true, 'docker' => [], 'snapshots' => $args !== '--check']) {
