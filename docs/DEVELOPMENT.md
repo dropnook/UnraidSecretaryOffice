@@ -835,11 +835,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the decisions alone; `dropped` names what goes on purpose, only lines its dialog shows, `setupShown()`; without that field it is a
   page from before 2.0.4: `stale_page`, a word it has). A stack set up for
   offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
-  left open** («Leave out» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
+  left open** («Decide later» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
   2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
   share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`) — in one that went out
   before without a record of its folders it goes on (`wentOut()`, `share_went_out`); its drift is a note, and after 30 days
-  one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
+  one word, once (`backupLaterTick()`). The overview's box asks only about what nobody answered: `waiting.open` (`backupWaitingOpen()`) says what
+  was left open, a quiet line names it. **«No, for good»** (2.1.1, `noSet()`) beside it is only a draft of what the steps have: level «off» (known, skip),
+  share `off`, a `kopia_ignore` rule for a folder; nothing is remembered besides, Apply makes it no longer new. Not for one more container of an app that
+  is backed up (`noForApp()`): the level is the whole app's. A draft made anew carries over what the user added to and took out of a list
   (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never

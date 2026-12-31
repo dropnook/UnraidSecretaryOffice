@@ -785,9 +785,21 @@ function missing() {
 
 /**
  * What is new and waits for the user's decision — only local and kept running so far (engine 2.21, agent
- * backupWaiting()): new folders in shares that go to Kopia, new apps, new VMs. Decided in the setup.
+ * backupWaiting()): new folders in shares that go to Kopia, new apps, new VMs. Decided in the setup. Only what nobody said
+ * anything about yet: what was left open on purpose («Decide later», the agent's `open`) has a quiet line (K23, leftOpen())
  */
-const waiting = () => (state && state.waiting) || { folders: [], apps: [], vms: [] };
+function waiting() {
+  const w = (state && state.waiting) || { folders: [], apps: [], vms: [] };
+  const o = w.open;
+  if (!o) return w;                                 // an agent before 2.1.1: it can't tell
+  const said = new Set([...(o.folders || []), ...(o.with || [])]);
+  return { ...w, folders: (w.folders || []).filter((f) => !said.has(`${f.share}/${f.folder}`)), apps: (w.apps || []).filter((a) => !(o.apps || []).includes(a)), vms: (w.vms || []).filter((v) => !(o.vms || []).includes(v)) };
+}
+/** What the user left open on purpose, by name (a folder of an app or VM left open waits with that one) */
+function leftOpen() {
+  const o = (state && state.waiting && state.waiting.open) || {};
+  return [...(o.shares || []).map((name) => T('setup.new_share', { name })), ...(o.apps || []).map((name) => T('setup.new_app', { name })), ...(o.vms || []).map((name) => T('setup.new_vm', { name })), ...(o.folders || [])];
+}
 const waitingCount = () => { const w = waiting(); return (w.folders || []).length + (w.apps || []).length + (w.vms || []).length; };
 function waitingText() {
   const w = waiting();
@@ -969,6 +981,14 @@ function notices() {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
     go.disabled = !canAct() || live() || restoring();
     callout(waitingText(), false, go);
+  }
+  const open = state.settings_found ? leftOpen() : [];
+  if (open.length) {                                // said once by the user: number and way there, no box that asks
+    const go = button(T('waiting.decide'), 'small plain', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
+    go.disabled = !canAct() || live() || restoring();
+    const p = el('p', 'role bk-left-open', T('waiting.left_open', { n: open.length, list: open.length > 4 ? open.slice(0, 4).join(', ') + ' …' : open.join(', ') }));
+    p.append(' ', go);
+    out.push(p);
   }
   if (!live() && (state.mounted || []).length && !(state.settings && state.settings.keep_mounts)) {
     const b = button(T('unmount'), 'small plain', unmount);
@@ -3204,7 +3224,8 @@ let setup = { plan: null, draft: null, status: null, run: null, applied: null, o
   viaShare: new Set(),       // apps and VMs offsite inside their share's Kopia source, as saved (setupInitLevels()), as item keys
   choice: null,             // the default chosen on this page, not applied yet: {kind: auto | local | kopia, all, items}
   newItems: new Set(),       // what is new since the last setup (setupNewItems()), as item keys
-  later: new Set() };        // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
+  later: new Set(),          // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
+  no: new Set() };           // … and what the user said «No, for good» to on this page (noSet())
 let setupTimer = null;
 
 /**
@@ -3742,7 +3763,76 @@ function laterStore(key, on) {
   });
 }
 /** Everything decided after all (a default chosen for it) */
-const laterClear = () => [...setup.later].forEach((k) => laterStore(k, false));
+const laterClear = () => { [...setup.later].forEach((k) => laterStore(k, false)); setup.no.clear(); };
+
+// ---- «No, for good» (K23, 2.1.1): «Leave out» on a new thing was read as «don't back it up», and it came back for ever. It is what the
+// steps have for it already - an app or a VM at «off» (known from then on, not held, no package), a share not backed up, a folder a rule of its
+// share keeps from the targets -, so with Apply it is new no more. setup.no: which rows say so on this page, nothing is remembered of it
+/** Can this app be answered with no? A new one; of a known one's new container only while the app is off anyway: its level is the whole app's */
+const noForApp = (a) => a.isNew || (decidedCts(a).length > 0 && a.members.filter((n) => !newCts(a).includes(n)).every((n) => ((setup.plan.O || {})['docker|skip'] || []).includes(n)));
+/** What the draft has for it is a no */
+function isOut(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('share:')) return dget(`share|${name}|mode`, 'off') === 'off';
+  if (!key.startsWith('wait:')) return levelOf(key) === 0;
+  const w = waitingFolders().find((x) => waitKey(x) === key);
+  return !w || waitChoice(w) === 'local';
+}
+const saidOut = (key) => setup.no.has(key) && !isLater(key) && isOut(key);
+/** The draft's partner list of a new thing (a folder has none) */
+function noPartnerKey(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('wait:')) return null;
+  const a = key.startsWith('app:') ? setup.model.apps.find((x) => x.id === name) : null;
+  if (a) { const ap = appPartner(a, setup.plan); return ap.own ? ap.key : null; }
+  return `${key.slice(0, key.indexOf(':'))}|${name}|partner`;
+}
+/** One new thing: no, for good - in the draft, Apply makes it so */
+function noSet(key) {
+  if (isLater(key)) laterSet(key, false);
+  setup.no.add(key);
+  const name = key.slice(key.indexOf(':') + 1);
+  const pk = noPartnerKey(key);
+  if (pk && partnerListOf(pk).length) partnerListSet(pk, false);
+  if (key.startsWith('share:')) dset(`share|${name}|mode`, 'off');
+  else if (key.startsWith('wait:')) waitingFolders().filter((w) => waitKey(w) === key).forEach((w) => waitSet(w, 'local'));
+  else { setup.levels[key] = 0; setup.viaShare.delete(key); }
+  setupDerive();
+  setupDraftKeep();
+}
+/** … taken back: as proposed */
+function noUndo(key) {
+  setup.no.delete(key);
+  const name = key.slice(key.indexOf(':') + 1);
+  const pk = noPartnerKey(key);
+  if (pk) dset(pk, clone(setup.base[pk]));
+  if (key.startsWith('share:')) dset(`share|${name}|mode`, setup.base[`share|${name}|mode`]);
+  else if (key.startsWith('wait:')) waitingFolders().filter((w) => waitKey(w) === key).forEach((w) => waitSet(w, waitChoice(w, setup.base) || 'local'));
+  else {
+    setup.levels[key] = setup.baseLevels[key] ?? 0;
+    if ((setup.baseViaShare || new Set()).has(key)) setup.viaShare.add(key);
+    if (key.startsWith('vm:')) ['mode', 'prepare'].forEach((x) => dset(`vm|${name}|${x}`, setup.base[`vm|${name}|${x}`]));
+  }
+  setupDerive();
+  setupDraftKeep();
+}
+/** No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then */
+function noAll() {
+  for (let i = 0; i < 3; i++) {
+    const keys = new Set(setupNewRows().filter((x) => x.key && !x.owned && !x.later && !x.no && x.noable).map((x) => x.key));
+    if (!keys.size) return;
+    const first = [...keys].filter((k) => /^(app|vm):/.test(k));
+    (first.length ? first : [...keys]).forEach(noSet);
+  }
+}
+/** «off» in words: with its files in the snapshot of a share that has one (its own dataset or a VM's own: nothing is known here) */
+function outWord(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  const a = key.startsWith('app:') ? setup.model.apps.find((x) => x.id === name) : null;
+  const x = key.startsWith('vm:') ? setup.model.vms.find((v) => v.name === name) : null;
+  const folders = a && !appPartner(a, setup.plan).own ? a.folders : x && !x.own ? x.folders : [];
+  return T(folders.length && folders.every((f) => dget(`share|${f.share}|mode`, 'off') !== 'off' && !shareNoSnap(setup.plan.shares.find((sh) => sh.name === f.share) || {})) ? 'setup.no_in_snap' : 'setup.level.0');
+}
 /** The draft's keys of a thing left open: as settings.ini has them (mostly: none) */
 function laterKeep(prefix) {
   const O = setup.plan.O || {};
@@ -3987,9 +4077,14 @@ function declinedList() {
   if (local.length) dec.push([PLACE_KEY, { value: local }]);
   if (!dec.length) return null;
   const f = el('div', 'field bk-declined');
-  f.appendChild(el('div', 'field-title', T('setup.declined', { n: dec.length })));
-  const ul = el('ul', 'shortlist');
-  dec.forEach(([k, d]) => {
+  // left open is no refusal (K23): a list of its own, before the proposals declined
+  const groups = [dec.filter(([k, d]) => laterLabel(k, d.value)), dec.filter(([k, d]) => !laterLabel(k, d.value))];
+  let ul = null;
+  groups.forEach((list, i) => list.forEach(([k, d], at) => {
+    if (!at) {
+      f.appendChild(el('div', 'field-title', T(i ? 'setup.declined' : 'setup.left_open', { n: list.length })));
+      f.appendChild(ul = el('ul', 'shortlist'));
+    }
     const later = laterLabel(k, d.value);
     const li = el('li', '', later || changeLabel(k));
     const what = el('span', '', later ? T('setup.later_chip') : valueText(d.value === null ? undefined : d.value, k));
@@ -4009,8 +4104,7 @@ function declinedList() {
     what.append(' ', again);
     li.appendChild(what);
     ul.appendChild(li);
-  });
-  f.appendChild(ul);
+  }));
   return f;
 }
 
@@ -4317,48 +4411,61 @@ function setupApply() {
       });
       if (ul.children.length) box.appendChild(ul);      // units only: they stand in «To partners» below
     }
-    // what is new on the server and how this Apply takes it in (engine 2.21: until now only local, kept running) - each with
-    // «Decide later» (2.0.4: it wrote only that thing's own keys back, the thing itself was taken in all the same)
-    const taken = news.filter((r) => !r.later);
+    // what is new on the server and how this Apply takes it in (engine 2.21: until now only local, kept running) - each with two
+    // answers beside that (K23): no, for good (noSet()), or decide later (2.0.4: laterSet())
+    const taken = news.filter((r) => !r.later && !r.no);
+    const out = news.filter((r) => r.no);
     const left = news.filter((r) => r.later);
-    const again = (key, on) => { laterSet(key, on); renderSetup(); setupApply(); };      // the list anew
+    const again = (f) => { f(); renderSetup(); setupApply(); };      // the list anew
+    const small = (text, title, act) => {
+      const b = el('button', 'btn small plain', text);
+      b.type = 'button';
+      b.title = title;
+      b.onclick = () => again(act);
+      return b;
+    };
+    const later = (key) => { setup.no.delete(key); laterSet(key, true); };
     const newList = (rows) => {
       const ul = el('ul', 'shortlist bk-newlist');
-      rows.forEach(({ name, how, hand: mine, key, later, owned }) => {
+      rows.forEach(({ name, how, hand: mine, key, later: open, no, noable, owned }) => {
         const li = el('li', 'bk-marked');
-        if (!later) li.append(diffMark('add'));
+        if (!open && !no) li.append(diffMark('add'));
         li.append(name);
         const what = el('span', '', how);
         if (mine) what.append(' ', chip(T('setup.preset.changed'), 'quiet'));
         if (key && !owned) {
-          const no = el('button', 'btn small plain', T(later ? 'setup.later_take' : 'setup.decline'));
-          no.type = 'button';
-          no.title = T(later ? 'setup.later_take_hint' : 'setup.later_hint');
-          no.onclick = () => again(key, !later);
-          what.append(' ', no);
+          const acts = el('span', 'bk-answers');
+          if (open || no) acts.append(small(T('setup.later_take'), T('setup.later_take_hint'), () => (open ? laterSet(key, false) : noUndo(key))));
+          if (!no && noable) acts.append(small(T('setup.no'), T(key.startsWith('wait:') ? 'setup.waiting_local_hint' : 'setup.no_hint'), () => noSet(key)));
+          if (!open) acts.append(small(T('setup.later_go'), T('setup.later_hint'), () => later(key)));
+          what.append(' ', acts);
         }
         li.appendChild(what);
         ul.appendChild(li);
       });
       return ul;
     };
+    // what the two answers mean, for each kind of thing: read here, not only on hover
+    const meaning = () => { if (news.some((r) => r.key && !r.owned)) box.appendChild(el('p', 'role', T('setup.answers', { no: T('setup.no'), later: T('setup.later_go') }))); };
+    if (!taken.length) meaning();
     if (taken.length) {
       // engine 2.31: decided in advance by the default for new things - said, so nothing goes along unseen; only while
       // no new row was changed by hand (such a row shows the hand's value and says so)
       const kind = presetNow();
       const hand = taken.some((r) => r.hand);
-      const p = el('p', '', [T('setup.apply_group_new', { n: taken.length }),
-        kind !== 'auto' && !hand ? T('setup.apply_new_default', { name: T('setup.preset.' + kind) }) : ''].filter(Boolean).join(' '));
+      box.appendChild(el('p', '', [T('setup.apply_group_new', { n: taken.length }),
+        kind !== 'auto' && !hand ? T('setup.apply_new_default', { name: T('setup.preset.' + kind) }) : ''].filter(Boolean).join(' ')));
+      meaning();
       const keys = [...new Set(taken.filter((r) => r.key && !r.owned).map((r) => r.key))];
       if (keys.length > 1) {
-        const all = el('button', 'btn small plain', T('setup.later_all'));
-        all.type = 'button';
-        all.title = T('setup.later_hint');
-        all.onclick = () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); renderSetup(); setupApply(); };
-        p.append(' ', all);
+        const p = el('p', 'bk-answers');
+        if (taken.filter((r) => r.key && !r.owned && r.noable).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), noAll));
+        p.append(small(T('setup.later_all'), T('setup.later_hint'), () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); }));
+        box.appendChild(p);
       }
-      box.append(p, newList(taken));
+      box.appendChild(newList(taken));
     }
+    if (out.length) box.append(el('p', '', T('setup.apply_group_no', { n: out.length })), newList(out));
     if (left.length) box.append(el('p', '', T('setup.apply_group_later', { n: left.length })), newList(left));
   }
   oldApplyLines().forEach((p) => box.appendChild(p));
@@ -4419,6 +4526,7 @@ function setupApply() {
           return false;
         }
         setup.applied = null;
+        setup.no.clear();
         Office.toast(T('setup.applying'));
         Office.busy(`${ID}.setup`, true);
         setupLoad();
@@ -4448,7 +4556,7 @@ function setupNewLines() {
   return setupNewRows().map(({ name, how }) => [name, how]);
 }
 /**
- * The same rows as {name, how, hand}: hand = the user changed that row against the proposal (the default for new things
+ * The same rows as {name, how, hand, noable, later, no}: noable = «No, for good» fits it (noForApp()), later = left open, no = said so; hand = the user changed that row against the proposal (the default for new things
  * decided it, then a click) — the dialog says «Your default for new things decided this» only while no row is (2026-10-11
  * on a test server: the sentence stood over a row changed by hand)
  */
@@ -4467,23 +4575,24 @@ function setupNewRows() {
   };
   m.vms.filter((x) => x.isNew).forEach((x) => {
     const l = levelOf('vm:' + x.name);
-    out.push({ name: T('setup.new_vm', { name: x.name }), own: `vm|${x.name}|`, key: 'vm:' + x.name,
+    out.push({ name: T('setup.new_vm', { name: x.name }), noable: true, own: `vm|${x.name}|`, key: 'vm:' + x.name,
       how: l === 0 ? T('setup.level.0') : `${levelWord('vm:' + x.name, `vm|${x.name}|partner`)}, ${T('setup.vm_prep.' + dget(`vm|${x.name}|prepare`, 'none'))}`,
       hand: levelHand('vm:' + x.name) || edited.has(`vm|${x.name}|prepare`) || edited.has(`vm|${x.name}|mode`) });
   });
-  m.apps.filter((a) => a.isNew).forEach((a) => out.push({ name: T('setup.new_app', { name: a.name }), own: `app|${a.name}|`, key: 'app:' + a.id, how: appHow(a), hand: appHand(a) }));
-  m.apps.filter((a) => a.newMembers.length).forEach((a) => out.push({ name: T('setup.new_member', { name: a.newMembers.join(', '), app: a.name }), key: 'app:' + a.id,
+  m.apps.filter((a) => a.isNew).forEach((a) => out.push({ name: T('setup.new_app', { name: a.name }), noable: true, own: `app|${a.name}|`, key: 'app:' + a.id, how: appHow(a), hand: appHand(a) }));
+  m.apps.filter((a) => a.newMembers.length).forEach((a) => out.push({ name: T('setup.new_member', { name: a.newMembers.join(', '), app: a.name }), noable: noForApp(a), key: 'app:' + a.id,
     how: appHow(a), hand: appHand(a) }));
   // (a new share an app or VM lies in, or the backup place: decided with that - no «Decide later» of its own)
   setup.plan.shares.filter((sh) => sh.exists && setup.newItems.has('share:' + sh.name))
-    .forEach((sh) => out.push({ name: T('setup.new_share', { name: sh.name }), own: `share|${sh.name}|`, key: setup.locks[sh.name] ? null : 'share:' + sh.name,
+    .forEach((sh) => out.push({ name: T('setup.new_share', { name: sh.name }), noable: true, own: `share|${sh.name}|`, key: setup.locks[sh.name] ? null : 'share:' + sh.name,
       how: T('setup.mode.' + dget(`share|${sh.name}|mode`, 'off')), hand: edited.has(`share|${sh.name}|mode`) }));
-  waitingFolders().forEach((w) => out.push({ name: `${w.share}/${w.dir}`, how: waitHow(w), key: w.owner ? w.owner.key : waitKey(w), owned: !!w.owner,
+  waitingFolders().forEach((w) => out.push({ name: `${w.share}/${w.dir}`, noable: true, how: waitHow(w), key: w.owner ? w.owner.key : waitKey(w), owned: !!w.owner,
     hand: w.owner ? levelHand(w.owner.key) : !!setup.base && waitChoice(w) !== waitChoice(w, setup.base) }));
   // left open: a share is in no backup meanwhile, an app or VM as before - in a share that goes offsite with this Apply its folder stays here
   const first = openHere();
   const how = (key) => (key.startsWith('share:') ? T('setup.mode.off') : first.some((f) => f.key === key) ? T('setup.later_here') : '');
-  return out.map((r) => (r.key && (r.owned ? ownerLater(r.key, r.name) : isLater(r.key)) ? { ...r, later: true, hand: false, how: how(r.key) } : r));
+  return out.map((r) => (r.key && (r.owned ? ownerLater(r.key, r.name) : isLater(r.key)) ? { ...r, later: true, hand: false, how: how(r.key) }
+    : r.key && saidOut(r.key) ? { ...r, no: true, hand: false, how: !r.owned && /^(app|vm):/.test(r.key) ? outWord(r.key) : r.how } : r));
 }
 
 /** A settings.ini line Apply drops: in the saved settings but in no proposal - setup.sh's settings_render() writes only what
@@ -10501,7 +10610,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

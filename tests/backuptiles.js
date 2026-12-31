@@ -424,6 +424,28 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   B.setState(base());
 }
 
+// ---------------------------------------------------------------- K23 (2026-12-31): what was left open on purpose is no question any more - a quiet line with the way there
+{
+  const st = base();
+  st.settings_found = true;
+  st.waiting = { folders: [{ share: 'appdata', folder: 'pg', bytes: 5 }, { share: 'appdata', folder: 'loose', bytes: 5 }, { share: 'appdata', folder: 'x', bytes: 5 }], apps: ['pg', 'btc'], vms: ['vmnew'],
+    open: { folders: ['appdata/loose'], with: ['appdata/pg'], apps: ['pg'], vms: ['vmnew'], shares: ['Filme'] } };
+  Office.agent = Office.agent || { running: true };
+  const texts = () => B.notices().map((n) => [n.cls, n.text]).filter((x) => /^waiting\./.test(x[1] || ''));
+  B.setState(st);
+  same('left open: the box counts and names only what nobody said anything about', B.waitingText(), 'waiting.callout {"n":2} waiting.folders {"n":1,"list":"appdata/x (5 B)"} · waiting.apps {"n":1,"list":"btc"}');
+  const n = texts();
+  same('left open: … below it one quiet line, what is open by name - an app\'s or VM\'s folder with its own', n.filter((x) => /left_open/.test(x[1])),
+    [['role bk-left-open', `waiting.left_open ${JSON.stringify({ n: 4, list: ['setup.new_share {"name":"Filme"}', 'setup.new_app {"name":"pg"}', 'setup.new_vm {"name":"vmnew"}', 'appdata/loose'].join(', ') })}`]]);
+  st.waiting = { folders: [], apps: ['pg'], vms: [], open: { folders: [], with: [], apps: ['pg'], vms: [], shares: [] } };
+  B.setState(st);
+  same('left open: only that - no box, no word of it in his bubble, the quiet line', [texts().some((x) => /callout/.test(x[1])), B.bubbleText().some((x) => x.startsWith('bubble.waiting')), texts().filter((x) => /left_open/.test(x[1])).length], [false, false, 1]);
+  st.waiting = { folders: [], apps: ['pg'], vms: [] };
+  B.setState(st);
+  same('left open: an agent that can\'t tell yet - asked about as before', [texts().some((x) => /callout/.test(x[1])), texts().some((x) => /left_open/.test(x[1]))], [true, false]);
+  B.setState(base());
+}
+
 // ---------------------------------------------------------------- 2026-10-23: a unit at a partner says so (the owner: a VM that goes to
 // Nostromo with domains read «only local» on the overview) — which partner holds a row is the agent's word (1.99.8, F2:
 // backupProtectionRows(); tests/run.php testBackupTruthProtection T05/T06 and testBackupProtectionRows reckon it)

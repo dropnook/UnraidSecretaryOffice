@@ -86,8 +86,11 @@ The steps, as Mr. Backupsy's page shows them:
 - A new app or VM, or a folder of none, is only in the local snapshots of the share it lies in, and waits there too.
   One exception: a new app that shares a folder with another app. When `appdata` itself goes offsite and that folder
   with it, the new app's own folder goes too.
-- *Apply* shows each new thing with *Leave out*: then it stays open, and you can take in one new share alone. What you
-  left open warns no more; after 30 days Mr. Backupsy reminds you once.
+- *Apply* shows each new thing with two answers beside its proposal, also for all of them at once. *No, for good*: he asks no more
+  about it. An app or VM is then «off», a share is not backed up; a folder in a share that is backed up stays in the local snapshot
+  and only doesn't go to USB, NAS or cloud. *Decide later*: everything stays as it is, and you can take in one new share alone.
+- What you left open stands on the overview in one quiet line with the way there; the orange box names only what you said nothing
+  about yet. After 30 days Mr. Backupsy reminds you once.
 - A new container keeps running during the run; a new VM is not held.
 
 **An app at «local + offsite»** gets a Kopia source of its own. Its folder in appdata goes into that source with it;
@@ -858,7 +861,7 @@ You need Unraid **7.3.2 or a newer 7.x**. Nothing else to install.
    The office needs the shares *appdata* and *system*. When they are missing it offers to create them.
 3. For backups: Mr. Backupsy → *Set up…*.
    - First the backup place, a share of its own. One click has Unraid create `UnraidSecretaryOffice`, or choose yours.
-   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one (forgotten once that share, app or VM is gone). Then *Apply*.
+   - Then the rest: he proposes everything with reasons. Change what you like, *Leave out* declines one (forgotten once that share, app or VM is gone); new things have *No, for good* and *Decide later*. Then *Apply*.
    - Then *Schedule…*. The Team Lead lists what is still missing.
 
 **Around the office:**

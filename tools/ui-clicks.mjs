@@ -3418,6 +3418,130 @@ async function goneShare(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// K23 (2.1.1): something new on the server - «No, for good» and «Decide later» in the Apply dialog, what Apply then sends; what was left
+// open on the overview: no orange box any more, one quiet line with the way there. UC_SHOTS=<folder>: pictures (de, fr)
+async function newAnswers(browser) {
+  const res = { route: 'new answers', theme: 'dark', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({ demo: true });
+  const read = (...f) => JSON.parse(fs.readFileSync(path.join(REPO, ...f), 'utf8'));
+  const setup = read('tests', 'ui', 'demo', 'post', 'backup.setup_get.json');
+  const demo = read('tests', 'ui', 'demo', 'backup.json');
+  const p = setup.plan;
+  const like = (name) => JSON.parse(JSON.stringify(p.containers.find((c) => c.name === name)));
+  p.containers.push({ ...like('Grafana'), name: 'paperless-ngx', image: 'paperless-ngx', previous: false, why: 'new', stop: true, binds: [{ share: 'appdata', path: 'paperless-ngx', rw: true }] });
+  Object.assign(p.containers.find((c) => c.name === 'immich_machine_learning'), { why: 'new', previous: false });
+  p.vms.push({ ...JSON.parse(JSON.stringify(p.vms[0])), name: 'Testlabor', why: 'new', disks: [{ share: 'domains', source: '/mnt/user/domains/Testlabor/vdisk1.img', bytes: 9e9, apparent: 4e10 }] });
+  const ad = p.shares.find((s) => s.name === 'appdata');
+  ad.waiting = [{ dir: 'paperless-ngx', bytes: 2.1e9 }, { dir: 'notizen', bytes: 3e8 }];
+  ad.folders.push({ dir: 'paperless-ngx', container: 'paperless-ngx' });
+  p.kopia = { ...p.kopia, enabled: true, running: true, ready: true, problem: null, connected: true, storage: 's3' };
+  [p.O, p.P].forEach((x) => { x['kopia|enabled'] = 'yes'; x['share|appdata|mode'] = 'kopia'; x['share|UnraidSecretaryOffice|mode'] = 'kopia'; x['share|appdata|kopia_known'] = ['/emby/', '/grafana/', '/immich/', '/kopia/', '/mariadb-nextcloud/', '/prometheus/']; x['share|appdata|kopia_ignore'] = ['/kopia/']; });
+  p.P['docker|known'] = [...p.O['docker|known'], 'immich_machine_learning', 'paperless-ngx'];
+  Object.assign(p.P, { 'vm|Testlabor|mode': 'snapshot', 'vm|Testlabor|prepare': 'none' });
+  p.declined = {};
+  const wait = { folders: [{ share: 'appdata', folder: 'paperless-ngx', bytes: 2.1e9 }, { share: 'appdata', folder: 'notizen', bytes: 3e8 }], apps: ['paperless-ngx'], vms: ['Testlabor'] };
+  const none = { folders: [], with: [], apps: [], vms: [], shares: [] };
+  try {
+    for (const [lang, locale, widths] of [['de', 'de-CH', [1440, 390]], ['fr', 'fr-CH', [1440, 390]]]) {
+      const W = read('public', 'desks', 'backup', 'lang', `${lang}.json`);
+      for (const width of widths) {
+        const fail = (what) => res.fails.push(`${lang} ${width}: ${what}`);
+        const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale });
+        await ctx.addInitScript((l) => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', l); } catch (e) { /* none */ } }, lang);
+        const page = await ctx.newPage();
+        page.on('pageerror', (e) => fail(`page error: ${String(e.message).slice(0, 160)}`));
+        const shot = async (n) => { if (process.env.UC_SHOTS) await page.screenshot({ path: path.join(process.env.UC_SHOTS, `${n}-${lang}-${width}.png`) }); };
+        const go = async (route) => { await page.goto('about:blank'); await page.goto(`${h.url}#/${route}`, { waitUntil: 'load' }); };
+        const flat = async (what) => { if (await page.evaluate(() => { const d = document.getElementById('sso-dialog'); return document.documentElement.scrollWidth > document.documentElement.clientWidth || (!!d && d.scrollWidth > d.clientWidth + 1); })) fail(`${what} scrolls sideways`); };
+        // a button in the dialog, by its words and the row it stands in; what it is not: out of sight, cut off
+        const press = async (text, row) => {
+          const b = row ? page.locator('#sso-dialog .bk-newlist > li', { hasText: row }).first().getByRole('button', { name: text, exact: true }) : page.locator('#sso-dialog').getByRole('button', { name: text, exact: true });
+          res.tested++;
+          if (await b.count() !== 1) { fail(`«${text}»${row ? ` in the row ${row}` : ''} is there ${await b.count()} times`); return; }
+          await b.click({ timeout: 4000 }).catch((e) => fail(`«${text}»: ${String(e.message).slice(0, 120)}`));
+          await page.waitForTimeout(150);
+        };
+        const says = async (t) => ((await page.locator('#sso-dialog').innerText().catch(() => '')).includes(t));
+        const open = async () => {
+          h.setPost('backup.setup_get', () => setup);
+          await go('backup/setup');
+          const apply = page.locator('#sso').getByRole('button', { name: W['setup.review'], exact: true }).first();
+          await apply.waitFor({ timeout: 12000 });
+          await apply.click();
+          await page.locator('#sso-dialog .bk-newlist').first().waitFor({ timeout: 8000 });
+        };
+        const kept = [];
+        h.setPost('backup.setup_decline', (r) => { kept.push(['keep', r.key]); return { ok: true, declined: {} }; });
+        h.setPost('backup.setup_decline_undo', (r) => { kept.push(['undo', r.key]); return { ok: true }; });
+        h.setPost('backup.setup_apply', () => ({ ok: true }));
+        // 1. no for good to an app and a folder, later to the VM and the share: what Apply sends
+        await open();
+        await page.locator('#sso-dialog .bk-newlist').first().evaluate((x) => x.scrollIntoView({ block: 'end' }));
+        await shot('pruefen-1-vorschlag');
+        if (!(await says(W['setup.answers'].replace('{no}', W['setup.no']).replace('{later}', W['setup.later_go'])))) fail('the dialog doesn\'t say what the two answers mean');
+        await flat('the dialog');
+        await press(W['setup.no'], 'paperless-ngx');
+        await press(W['setup.no'], 'appdata/notizen');
+        await press(W['setup.later_go'], 'Testlabor');
+        await press(W['setup.later_go'], 'Schule');
+        const more = page.locator('#sso-dialog .bk-newlist > li', { hasText: 'immich_machine_learning' });
+        if (await more.getByRole('button', { name: W['setup.later_go'], exact: true }).count() !== 1 || await more.getByRole('button', { name: W['setup.no'], exact: true }).count()) fail('a new container of an app that is backed up can be answered with no: that would be the whole app\'s');
+        await flat('the dialog, answered');
+        await page.locator('#sso-dialog .bk-newlist').nth(1).scrollIntoViewIfNeeded();
+        await shot('pruefen-2-beantwortet');
+        await press(W['setup.apply_go']);
+        const sent = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).decisions;
+        if (!sent) fail('Apply sent nothing');
+        else {
+          const has = (k, v) => (sent[k] || []).includes(v);
+          if (!has('docker|known', 'paperless-ngx') || !has('docker|skip', 'paperless-ngx')) fail(`the app: known ${JSON.stringify(sent['docker|known'])}, skip ${JSON.stringify(sent['docker|skip'])}`);
+          if (!has('share|appdata|kopia_ignore', '/notizen/') || !has('share|appdata|kopia_ignore', '/paperless-ngx/')) fail(`the folders: ${JSON.stringify(sent['share|appdata|kopia_ignore'])}`);
+          const open2 = Object.keys(sent).filter((k) => /\|(Testlabor|Schule)\|/.test(k));
+          if (open2.length) fail(`left open, and still sent: ${open2.join(', ')}`);
+          if (sent['share|appdata|mode'] !== 'kopia' || has('docker|skip', 'Grafana')) fail('what is backed up changed');
+        }
+        if (JSON.stringify(kept.map((x) => x.join(' ')).sort()) !== JSON.stringify(['keep share|Schule|decide_later', 'keep vm|Testlabor|decide_later'])) fail(`remembered as open: ${JSON.stringify(kept)}`);
+        // 2. to all of them at once
+        await open();
+        await press(W['setup.no_all']);
+        if (!(await page.locator('#sso-dialog .bk-newlist > li', { hasText: 'Schule' }).innerText()).includes(W['setup.mode.off'])) fail('no to all: the share isn\'t «not backed up»');
+        await press(W['setup.apply_go']);
+        const all = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).decisions || {};
+        if (all['share|Schule|mode'] !== 'off' || all['vm|Testlabor|mode'] !== 'off') fail(`no to all sent ${all['share|Schule|mode']}, ${all['vm|Testlabor|mode']}`);
+        // 3. the overview: asked about - an orange box; left open - only the quiet line, its button leads to the setup
+        const box = W['waiting.folders'].other.split('{')[1].split('}')[1].trim().split(':')[0];
+        const overview = async (waiting) => {
+          h.setState('backup', { ...demo, settings_found: true, waiting });
+          await go('backup');
+          await page.waitForSelector('#sso-desk .row, #sso-desk table', { timeout: 8000 }).catch(() => {});
+          await page.waitForTimeout(400);
+          return page.evaluate((b) => ({ box: [...document.querySelectorAll('#sso-desk .callout')].filter((c) => c.innerText.includes(b)).length, line: [...document.querySelectorAll('#sso-desk .bk-left-open')].map((x) => ({ text: x.innerText, orange: x.classList.contains('callout') || !!x.closest('.callout') })) }), `${box}:`);
+        };
+        const asked = await overview({ ...wait, open: none });
+        if (asked.box !== 1 || asked.line.length) fail(`nobody said anything: ${JSON.stringify(asked)}`);
+        const quiet = await overview({ ...wait, open: { folders: ['appdata/notizen'], with: ['appdata/paperless-ngx'], apps: ['paperless-ngx'], vms: ['Testlabor'], shares: ['Schule'] } });
+        if (quiet.box || quiet.line.length !== 1 || quiet.line[0].orange || !/^\D*4\D/.test(quiet.line[0].text) || !['Schule', 'paperless-ngx', 'Testlabor', 'notizen'].every((x) => quiet.line[0].text.includes(x))) fail(`all left open: ${JSON.stringify(quiet)}`);
+        await flat('the overview');
+        if (quiet.line.length) {
+          await page.locator('#sso-desk .bk-left-open').scrollIntoViewIfNeeded();
+          await shot('ueberblick-offen');
+          res.tested++;
+          await page.locator('#sso-desk .bk-left-open button').click({ timeout: 4000 }).catch((e) => fail(`the quiet line's button: ${String(e.message).slice(0, 120)}`));
+          await page.waitForFunction(() => location.hash === '#/backup/setup', null, { timeout: 4000 }).catch(() => fail('the quiet line doesn\'t lead to the setup'));
+        }
+        h.setState('backup', undefined);
+        await ctx.close();
+      }
+    }
+  } catch (e) {
+    res.fails.push(`stopped: ${String(e && e.message).slice(0, 300)}`);
+  } finally {
+    await h.close();
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
 // 2.0.2: what a partner's copy is without - the overview's callout until «I know, thanks», the row's label, the partner's row with how
 // full it is; Mr. Restori's earlier copies under the newer one, fetched by their stamp. USO_COPY_SHOTS=<folder>: pictures (de).
 async function partnerCopy(browser) {
@@ -5247,6 +5371,7 @@ if (!opt.states && (!opt.only || routes.includes('fanboy'))) results.push(await 
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await staleJob(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await goneShare(browser));
 if (!opt.states && (!opt.only || routes.includes('backup') || routes.includes('restore'))) results.push(await partnerCopy(browser));
+if (!opt.states && (!opt.only || routes.includes('backup') || routes.includes('backup/setup'))) results.push(await newAnswers(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await newServerCopies(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await paperPrint(browser));
 if (!opt.states && (!opt.only || routes.includes('restore'))) results.push(await keptFilter(browser));
@@ -5265,7 +5390,7 @@ await harness.close();
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
+const ONLY_OF = { 'new answers': 'backup/setup', 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'saving wave': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
