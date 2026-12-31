@@ -2219,6 +2219,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `target_free_low` looked at before each source and, `target_room_look` in `kopia_one`'s wait loop, every few seconds while Kopia
   uploads; below it `kopia_stop`, then `target_repo_check` reads the repository (`target_repo_unread`; Kopia silent: `target_repo_silent`),
   then `target_full_tidy` (Kopia's retention and maintenance, also below the line before the step) — a disk is never filled to the last byte;
+  **On his page (2.1.1, `backupTargetFull()`, the target row's `full`):** since when, how much was free, what has no copy there, from result.json,
+  history.jsonl and states.json alone, never a look at the disk; a run that never got to its room (not plugged in, stopped) changes nothing of it. The page asks
+  `targetFull()` everywhere before it says «first copy» (`isFirstCopy()`): the estimate goes on without a full target, a number nobody measured is «unknown»;
   `target_yanked` — gone = the UUID no longer names the partition that is mounted AND (2.92) the kernel has no such
   partition any more in `/sys/class/block`; 2.91: looked at also WHILE Kopia
   uploads, `target_gone_look` in `kopia_one`'s wait loop — links and the mounts file only, never a read of the disk; gone

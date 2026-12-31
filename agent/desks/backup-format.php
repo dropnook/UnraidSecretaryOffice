@@ -1019,6 +1019,7 @@ function backupTargetsState(?array $ctx = null): array
         $res = is_link("$state/target-$id/result.json") ? null : readJson("$state/target-$id/result.json");
         $res = is_array($res) && ($res['v'] ?? null) === 1 && ($res['id'] ?? null) === $id ? $res : null;
         $later = $t['ok'] && ($t['mode'] ?? '') === 'files' && !backupFilesWriter();
+        $files = $t['ok'] && ($t['mode'] ?? '') === 'files' ? backupTargetFiles($id, $t, $res, $ctx) : null;
         $rows[] = ['id' => $id, 'name' => (string) $t['name'], 'kind' => $kind, 'mode' => (string) ($t['mode'] ?? ''),
                    'ok' => $t['ok'] && !$later, 'problem' => $later ? 'files_later' : $t['problem'],
                    'created' => (string) ($t['created'] ?? ''), 'label' => $usb ? 'USO-' . substr($id, 0, 4) : null, 'disk_hint' => $usb ? (string) ($t['disk_hint'] ?? '') : null,
@@ -1036,7 +1037,9 @@ function backupTargetsState(?array $ctx = null): array
                    'last' => $res === null ? null : ['result' => (string) ($res['result'] ?? ''), 'why' => is_string($res['why'] ?? null) ? $res['why'] : null,
                                                      'finished' => (int) ($res['finished'] ?? 0), 'first_done' => ($res['first_done'] ?? null) === true],
                    // an unencrypted disk: how far back its least recent unit's newest state lies, and what the last run held for a word of the user's
-                   'files' => $t['ok'] && ($t['mode'] ?? '') === 'files' ? backupTargetFiles($id, $t, $res, $ctx) : null];
+                   'files' => $files,
+                   // K24: its last step had no room for (all of) it - since when, how much was free, what has no copy there
+                   'full' => $usb ? backupTargetFull($id, $res, $files, $ctx) : null];
     }
     return $rows;
 }

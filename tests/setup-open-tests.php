@@ -10,6 +10,7 @@ declare(strict_types=1);
  *   M7   a pattern that takes nearly everything of a share stayed unnoticed
  *   M15  a backup disk taken out and plugged in again could only be erased
  *   M1, M2, M6  a local time under «Last offsite», a package's warning without its reason, «7 d» for seven snapshots
+ * K24 (2.1.1): a USB disk full for days was announced as «the first copy» every night - testBackupTargetFull, the page: tests/backuptiles.js.
  * (M12, the nearly full disk: tests/usb-write-tests.php testUsbWriteTight.)
  */
 
@@ -586,4 +587,71 @@ function testBackupSaidRight(): void
     $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');
     check('GUIDE: a new share is in no backup until it is decided', str_contains($guide, 'A new share is not backed up at all') && !str_contains($guide, 'A new app, VM or share, or a folder of none, stays local'));
     check('GUIDE: how a USB disk gets empty, both plugins and Kopia\'s restart', str_contains($guide, '*Unassigned Devices Plus*') && str_contains($guide, 'restart it on the Docker page'));
+}
+
+/** K24: a USB target without room says so - since when, how much was free, what has no copy there; from the state files alone */
+function testBackupTargetFull(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-tfull-' . getmypid();
+    $id = 'a1b2c3d4';
+    $gb = 1073741824;
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/state/target-$id", 0700, true);
+    try {
+        $t = ['kind' => 'usb', 'mode' => 'files', 'fs_uuid' => 'aaaa-1111', 'folder' => 'Tower', 'ok' => true];
+        $unit = fn (string $dir, int $states, ?string $code = null, bool $current = true): array => ['dir' => $dir, 'kind' => 'share', 'name' => 'x', 'current' => $current,
+            'last' => ['run' => 'r', 'result' => $code === null ? 'ok' : 'failed', 'code' => $code ?? '', 'value' => ''], 'states' => array_map(fn ($n) => ['seq' => $n, 'run' => 'r', 'source_time' => 1000], array_reverse($states ? range(1, $states) : []))];
+        // a night: the target's word in the run's line of the history, as the engine writes it
+        $night = fn (int $at, string $result, ?string $why, array $done = [], ?string $free = null, string $of = 'a1b2c3d4'): array => ['run' => "r$at", 'mode' => 'backup', 'result' => 'warnings', 'started' => $at - 500, 'finished' => $at + 5,
+            'targets' => [['id' => $of, 'kind' => 'usb', 'result' => $result, 'why' => $why, 'done' => $done, 'finished' => in_array($why, ['absent', 'busy'], true) ? null : $at]],
+            'warning_items' => $free === null ? [] : [['code' => 'target_full', 'params' => ['id' => $of, 'name' => 'WD', 'free' => $free]]]];
+        $ok = fn (string $n): array => ['name' => $n, 'ok' => true, 'seconds' => 5, 'finished' => 1];
+        $history = fn (array $l) => file_put_contents("$tmp/state/history.jsonl", implode('', array_map(fn ($x) => json_encode($x) . "\n", $l)));
+        $ask = function (array $res, ?array $states) use ($tmp, $id, $t): ?array {
+            $states === null ? @unlink("$tmp/state/target-$id/states.json")
+                : file_put_contents("$tmp/state/target-$id/states.json", json_encode($states + ['v' => 1, 'id' => $id, 'fs_uuid' => 'aaaa-1111', 'folder' => 'Tower', 'size' => 3000 * 1073741824]));
+            $ctx = ['state' => "$tmp/state"];
+            return backupTargetFull($id, $res + ['v' => 1, 'id' => $id], $states === null ? null : backupTargetFiles($id, $t, $res, $ctx), $ctx);
+        };
+        $some = fn (?array $f, string ...$k): ?array => $f === null ? null : array_map(fn ($x) => $f[$x], $k);
+        $full = ['result' => 'failed', 'why' => 'full', 'done' => 0, 'finished' => 4000, 'first_done' => false];
+        $units = [$unit('Shares/Media', 3), $unit('Shares/Fotos', 0), $unit('VMs/win', 0), $unit('Shares/Old', 0, null, false)];
+
+        // plain files: two parts never had room; the first night copied, the next three ended full
+        $history([$night(1000, 'warnings', null, [$ok('Media')]), $night(2000, 'failed', 'full', [$ok('Media')], '2'), $night(3000, 'failed', 'full', [], '2'), $night(4000, 'failed', 'full', [], '2')]);
+        same('target full: plain files - full since the first of the nights in a row, the night before had room; the bytes free as measured, nothing copied, the parts without a copy (none nobody backs up)',
+            ['kind' => 'full', 'since' => 2000, 'sure' => true, 'at' => 4000, 'free' => 2 * $gb + 7, 'whole_gb' => false, 'nothing' => true, 'broke' => null, 'units' => [], 'none' => ['Shares/Fotos', 'VMs/win']],
+            $ask($full, ['time' => 4000, 'free' => 2 * $gb + 7, 'units' => $units]));
+        same('target full: states were deleted there since, clearly more room than that night - not full any more; a little more: still full',
+            [null, ['full', 2000]], [$ask($full, ['time' => 9000, 'free' => 400 * $gb, 'units' => $units]), $some($ask($full, ['time' => 9000, 'free' => 3 * $gb, 'units' => $units]), 'kind', 'since')]);
+        $history([$night(1000, 'warnings', null, [$ok('Media')]), $night(2000, 'failed', 'full', [], '2'), $night(3000, 'skipped', 'absent'), $night(3500, 'aborted', null)]);
+        same('target full: a night without the disk, one stopped before it - full as before, since then',
+            [['full', 2000, true, 2000, true], ['full', 2000, 2000]], [$some($ask(['result' => 'skipped', 'why' => 'absent', 'done' => 0, 'finished' => 3000], ['time' => 2000, 'free' => 2 * $gb, 'units' => $units]), 'kind', 'since', 'sure', 'at', 'nothing'),
+                $some($ask(['result' => 'aborted', 'why' => null, 'done' => 0, 'finished' => 3500], ['time' => 2000, 'free' => 2 * $gb, 'units' => $units]), 'kind', 'since', 'at')]);
+        same('target full: the last night copied all of it - nothing said, whatever was before', null, $ask(['result' => 'ok', 'why' => null, 'done' => 3, 'finished' => 4000], ['time' => 4000, 'free' => 2 * $gb, 'units' => [$unit('Shares/Media', 3)]]));
+        same('target full: one part alone no longer fits, the others go on - «tight», that part named',
+            ['tight', null, ['Shares/Fotos'], ['Shares/Fotos']], $some($ask(['result' => 'warnings', 'why' => null, 'done' => 2, 'finished' => 4000], ['time' => 4000, 'free' => 90 * $gb, 'units' => [$unit('Shares/Media', 3), $unit('Shares/Fotos', 0, 'no_room')]]), 'kind', 'since', 'units', 'none'));
+
+        // Kopia on a USB disk: the last source is where the room ran out, the free space only from its message
+        $bad = ['name' => 'media', 'ok' => false, 'seconds' => 5, 'finished' => 1];
+        $history([$night(2000, 'failed', 'full', [['name' => 'flash', 'ok' => false, 'seconds' => 1, 'finished' => 1], $ok('appdata'), $bad], '148')]);
+        same('target full: Kopia - full at its first run ever, the source it ran out at, the whole GB its message had',
+            ['kind' => 'full', 'since' => 2000, 'sure' => true, 'at' => 2000, 'free' => 148 * $gb, 'whole_gb' => true, 'nothing' => false, 'broke' => 'media', 'units' => [], 'none' => []],
+            $ask(['result' => 'failed', 'why' => 'full', 'done' => 1, 'finished' => 2000], null));
+        $history([$night(2000, 'skipped', 'full')]);
+        same('target full: Kopia, left out as full, no message kept - how much was free is not known, never a number', ['full', 2000, null, null, true],
+            $some($ask(['result' => 'skipped', 'why' => 'full', 'done' => 0, 'finished' => 2000], null), 'kind', 'since', 'free', 'broke', 'nothing'));
+        $history(array_map(fn ($n) => $night(1000 + $n, 'failed', 'full'), range(1, BACKUP_HISTORY_KEPT)));
+        same('target full: every line kept is a full one - since then at least', [1001, false], $some($ask(['result' => 'failed', 'why' => 'full', 'done' => 0, 'finished' => 1000 + BACKUP_HISTORY_KEPT], null), 'since', 'sure'));
+        $history([$night(2000, 'failed', 'full', [], '9', '0badc0de')]);
+        file_put_contents("$tmp/state/history.jsonl", "not json $id\n{\"targets\":\"$id\"}\n", FILE_APPEND);
+        same('target full: the run going on ended full just now, not in the history yet; another target\'s night and broken lines say nothing', [4000, 4000, null], $some($ask($full, null), 'since', 'at', 'free'));
+        // the page's row has it
+        file_put_contents("$tmp/state/target-$id/result.json", json_encode($full + ['v' => 1, 'id' => $id]));
+        file_put_contents("$tmp/targets.ini", "[target \"$id\"]\nname = WD\nkind = usb\nmode = kopia\nfs_uuid = aaaa-1111\nfolder = Tower\ncreated = 2026-12-01\n");
+        $rows = array_column(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini", 'locks' => '']), null, 'id');
+        same('target full: the target\'s row on his page carries it', ['full', 4000], $some($rows[$id]['full'] ?? null, 'kind', 'since'));
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
 }

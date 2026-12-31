@@ -487,16 +487,18 @@ function progress() {
   }
   // the extra targets (status.json targets, engine 2.87) come after Kopia's sources - found on a real server (2026-12-14): a USB
   // disk being written read «99 % · 0 min left». One still before or in its step: on its first copy no time at all (hours,
-  // never a wrong one); else at least what is left of a whole run's usual length (earlier runs had its step in them)
+  // never a wrong one); else at least what is left of a whole run's usual length (earlier runs had its step in them). One full
+  // last time (K24) takes no copy worth hours: the estimate goes on without it, and the card says so
   const tgts = pendingTargets(s);
-  const targetFirst = tgts.find((t) => t.first_copy) || null;
+  const targetsFull = tgts.filter((t) => fullNow(t.id));
+  const targetFirst = tgts.find(isFirstCopy) || null;
   if (targetFirst) known = false;
   else if (tgts.length) {
     if (typeof est.total === 'number') {
       const rest = est.total - (now - s.started);
       if (rest > remaining) remaining = rest;
       else if (rest < 0 && remaining <= 0 && tgts.some((t) => t.result === 'running')) overdue = true;
-    } else known = false;
+    } else if (tgts.length > targetsFull.length) known = false;
   }
   const elapsed = now - s.started;
   const silent = storageSilent(s);
@@ -504,6 +506,7 @@ function progress() {
   return {
     silent,
     targetFirst,
+    targetsFull,
     step,
     planned,
     done,
@@ -534,6 +537,41 @@ const storageSilentText = (q) => T(q.name ? 'silent.now_target' : 'silent.now', 
 /** This run's extra targets still to come or being written (status.json targets: result planned | running) */
 const pendingTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && ['planned', 'running'].includes(t.result));
 
+/**
+ * A USB target whose last step found no room (the agent's `full`, backupTargetFull(); an agent before it: the last step's why),
+ * null: it has room as far as known - also while a run writes to it and its disk has clearly more free than at that step
+ */
+function targetFull(id) {
+  const t = extraTargets().find((x) => x.id === id);
+  if (!t) return null;
+  const f = t.full && typeof t.full === 'object' ? t.full
+    : t.full === undefined && t.last && t.last.why === 'full' ? { kind: 'full', since: null, sure: false, at: t.last.finished || 0, free: null, nothing: false, broke: null, units: [], none: [] } : null;
+  if (!f || f.kind !== 'full') return f;
+  const look = ((state && state.target_now) || []).find((x) => x && x.id === id);
+  const run = live() && pendingTargets(status()).find((x) => x.id === id);
+  if (look && typeof f.free === 'number' ? look.size - look.used > f.free + 2 ** 30 + look.size / 100
+    : run && (Array.isArray(run.done) ? run.done : []).some((d) => d && d.ok)) return null;
+  return f;
+}
+/** … full altogether: nothing new goes there (not only some units that no longer fit) */
+const fullNow = (id) => { const f = targetFull(id); return f && f.kind === 'full' ? f : null; };
+/** This run makes the target's first copy: none is there and it can come - never of a disk without room for it (K24) */
+const isFirstCopy = (t) => !!t.first_copy && !targetFull(t.id);
+/** Bytes free at that step, in words: «unknown» when nobody measured it, never a 0 made of whole GB */
+const fullFree = (f) => (typeof f.free !== 'number' ? T('targets.full.unknown') : f.whole_gb && f.free < 2 ** 30 ? T('targets.full.under') : fmt.size(f.free));
+/** What had no room, as far as known, '' otherwise: the units without any copy there, else those (or the Kopia source) it ran out at; count: only how many */
+function fullMissing(f, count) {
+  const none = (Array.isArray(f.none) ? f.none : []).map(filesUnit);
+  const what = none.length ? none : f.broke ? [srcLabel(f.broke)] : (Array.isArray(f.units) ? f.units : []).map(filesUnit);
+  if (!what.length) return '';
+  if (count && none.length) return T('targets.full.none_n', { n: none.length });
+  const names = what.slice(0, 3).join(', ') + (what.length > 3 ? ' ' + T('targets.full.more', { n: what.length - 3 }) : '');
+  return T(none.length ? 'targets.full.none' : 'targets.full.no_room', { what: names });
+}
+/** A full target in words: full since when, how much was free, what had no room */
+const fullText = (f, count) => [f.since ? T(f.sure ? 'targets.full.since' : 'targets.full.since_least', { when: fmt.date(f.since) }) : T('targets.full.chip'),
+  T('targets.full.free', { free: fullFree(f) }), fullMissing(f, count)].filter(Boolean).join(' · ');
+
 /** The extra targets this run copies to: they are written in the step «offsite», with Kopia switched off too (a USB disk of plain files) */
 const runTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && t.result && t.result !== 'skipped');
 /** A step's name; «offsite» is «USB disk» where «main» takes nothing and every target of this run is one */
@@ -556,16 +594,24 @@ function targetRunLine(t) {
   const info = [];
   let cls = '';
   let mark = '·';
-  if (t.result === 'running') {
+  const full = fullNow(t.id);
+  if (t.why === 'full' && !['planned', 'running'].includes(t.result)) {          // this run's step ended there: never a bare «failed», «✓» or nothing at all
+    cls = 'failed';
+    mark = '!';
+    if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
+    info.push(full ? fullText(full) : T('targets.full.chip'));
+  } else if (t.result === 'running') {
     cls = 'current';
     mark = '';
     if (t.current && typeof t.silent_since === 'number' && t.silent_since > 0) info.push(T('silent.short', { when: fmt.time(t.silent_since) }));
     if (t.current) info.push(T('run_target.now', { what: srcLabel(String(t.current)), d: dur(now - (t.current_since || now)) }));
     if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
     if (look && look.size > 0) info.push(T('run_target.used', { used: fmt.size(look.used), size: fmt.size(look.size) }));
-    if (t.first_copy) info.push(T('run_target.first'));
+    if (full) info.push(T('run_target.full'));
+    else if (isFirstCopy(t)) info.push(T('run_target.first'));
   } else if (t.result === 'planned') {
-    info.push(t.first_copy ? T('run_target.first_next') : T('run_target.next'));
+    if (full) info.push(T('run_target.full'), T('targets.full.free', { free: fullFree(full) }), fullMissing(full));
+    info.push(isFirstCopy(t) ? T('run_target.first_next') : T('run_target.next'));
   } else if (['ok', 'warnings'].includes(t.result)) {
     cls = t.result === 'ok' ? 'ok' : 'failed';
     mark = t.result === 'ok' ? '✓' : '!';
@@ -575,7 +621,7 @@ function targetRunLine(t) {
     mark = '✕';
     info.push(t.result === 'aborted' ? T('run_target.aborted') : T('failed'));
   }
-  return { cls, mark, name: T('run_target.name', { name: t.name || t.id }), info: info.join(' · ') };
+  return { cls, mark, name: T('run_target.name', { name: t.name || t.id }), info: info.filter(Boolean).join(' · ') };
 }
 
 /** His words in the head; pg 'setup': the setup page (no backup place yet: that first — bubblePlace()) */
@@ -1048,6 +1094,7 @@ function runningCard() {
   // the very first backup before its upload: a rough estimate comes once that is measured (2026-10-15)
   else line.append(p.targetFirst ? T('eta_target_first', { name: p.targetFirst.name || p.targetFirst.id })
     : T(p.first ? 'eta_first' : p.firstRun && p.planned.length && p.step < KOPIA_STEP ? 'eta_first_wait' : 'eta_unknown'));
+  if (!p.silent && !p.targetFirst && p.targetsFull.length) line.append(' · ', T('eta_without', { names: p.targetsFull.map((t) => t.name || t.id).join(', ') }));
   if (s.downtime_s) line.append(' · ', T('downtime_was', { duration: fmt.duration(s.downtime_s) }));
   if (s.packages && s.packages.written) line.append(' · ', T('pk.run_packed', { apps: nOf('apps', s.packages.apps), vms: nOf('vms', s.packages.vms) }));
   card.appendChild(line);
@@ -1103,7 +1150,7 @@ function runningCard() {
   }
 
   // the extra targets of this run (a USB disk, S3): after Kopia's sources, each with what it does now
-  const tl = (Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && t.result !== 'skipped');
+  const tl = (Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && (t.result !== 'skipped' || t.why === 'full'));
   if (tl.length) {
     const list = el('div', 'bk-sources bk-run-targets');
     tl.forEach((t) => {
@@ -2821,13 +2868,16 @@ const takingNow = (files) => extraTargets().filter((t) => takesNow(t) && (!files
 /**
  * «Start backup»'s word on how long it takes: the last runs' length - and, found on a real server (2026-12-14: «took about 29 min»
  * with a USB disk's first copy of hours still before it), the targets whose first copy this run makes, whose time nobody knows yet.
- * Only targets that take copies now (no problem, a USB disk plugged in). '' without an earlier run to go by
+ * Only targets that take copies now (no problem, a USB disk plugged in); one full last time (K24) by itself: how much was free
+ * and what had no room, never a first copy that can't come. '' without an earlier run to go by
  */
 function startHint() {
   const est = (state && state.estimates) || {};
   if (!est.total) return '';
-  const first = extraTargets().filter((t) => takesNow(t) && !(t.last && t.last.first_done)).map((t) => t.name || t.id);
-  return first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) });
+  const to = extraTargets().filter(takesNow);
+  const first = to.filter((t) => !(t.last && t.last.first_done) && !targetFull(t.id)).map((t) => t.name || t.id);
+  const full = to.filter((t) => fullNow(t.id)).map((t) => T('start_hint_full', { name: t.name || t.id, what: fullText(fullNow(t.id)) }));
+  return [first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) }), ...full].join(' ');
 }
 
 /** «Stop the run?»: what stops right now in the step of the copies - plain files onto a USB disk, or Kopia's upload ('' otherwise) */
@@ -9312,8 +9362,8 @@ function mainLast() {
  * Every target as a row, pure (no DOM), worst first: {id ('main' or the 8 hex), name, kind (targets.kind.<kind>), level
  * (usb | offsite | local), last {finished, result, first_done} | null, now: reading | writing | first | plugged |
  * unplugged | '' (what is going on with it), problem: no_repo | invalid | files_later (this office writes no
- * unencrypted copies yet) | held | stuck | away (its storage did not answer in the last run) | '' , current (its last copy is
- * from the newest backup run and went), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
+ * unencrypted copies yet) | held | stuck | away (its storage did not answer in the last run) | '' , full (fullNow(): no room), current (its last copy is
+ * from the newest backup run and went, all of it), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
  */
 function targetRows() {
   const st = status();
@@ -9321,7 +9371,7 @@ function targetRows() {
   const newest = lastRun();
   const since = newest ? newest.started || 0 : 0;
   const isCurrent = (last) => !!last && ['ok', 'warnings'].includes(last.result) && (last.finished || 0) >= since;
-  const rank = (r) => (r.problem ? 0 : !r.last ? 1 : !r.current ? 2 : 3);
+  const rank = (r) => (r.problem || r.full ? 0 : !r.last ? 1 : !r.current ? 2 : 3);
   const rows = [];
   if (state && state.settings && state.settings.kopia_enabled) {
     const last = mainLast();
@@ -9337,10 +9387,11 @@ function targetRows() {
     const last = t.last && typeof t.last === 'object' && t.last.finished ? t.last : null;
     const rt = running && Array.isArray(running.targets) ? running.targets.find((x) => x && x.id === t.id) : null;
     const usb = t.kind === 'usb';
-    const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (rt.first_copy ? 'first' : 'writing')
+    const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (isFirstCopy(rt) ? 'first' : 'writing')
       : usb && t.present === true ? 'plugged' : usb && t.present === false ? 'unplugged' : '';
-    const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
-      current: isCurrent(last), now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid')
+    const full = fullNow(t.id);
+    const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), full, level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
+      current: isCurrent(last) && !full, now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid')
         : last && last.why === 'unreachable' && !rt ? 'away' : '',
       since: now === 'unplugged' && t.disk && t.disk.absent_since ? t.disk.absent_since : null, t };
     rows.push({ ...r, rank: rank(r) });
@@ -9356,6 +9407,7 @@ function targetNowText(r) {
 function targetLastText(r) {
   if (!r.last) return T('targets.last_none');
   const when = fmt.relative(r.last.finished);
+  if (r.full && r.full.nothing) return T('targets.last_tried', { when });
   if (r.last.result === 'skipped') return T('targets.last_skipped', { when });        // review K9: a try that wrote nothing is no «last copy»
   return r.last.result === 'ok' ? T('targets.last', { when }) : T('targets.last_result', { when, result: T('result.' + r.last.result) });
 }
@@ -9382,6 +9434,7 @@ function targetRowNode(r, opts = {}) {
   meta.appendChild(chip(T('targets.level.' + r.level), r.level === 'local' ? 'warn' : r.level === 'unknown' ? '' : 'ok', T('targets.level_tip.' + r.level)));
   if (r.now) meta.appendChild(chip(targetNowText(r), TARGET_NOW_CHIP[r.now] || '', r.now === 'reading' ? T('targets.state.reading_tip') : ''));
   if (r.problem) meta.appendChild(chip(targetProblemText(r), 'danger'));
+  else if (r.full) meta.appendChild(chip(T('targets.full.chip'), 'danger'));
   else if (r.last && !['ok', 'warnings'].includes(r.last.result)) meta.appendChild(chip(T('result.' + r.last.result), RESULT_CHIP[r.last.result] || 'warn'));
   meta.appendChild(el('span', '', targetLastText(r)));
   if (r.t && r.t.label) meta.appendChild(el('span', 'mono', r.t.label));
@@ -9389,6 +9442,8 @@ function targetRowNode(r, opts = {}) {
   const f = r.t && r.t.files && typeof r.t.files === 'object' ? r.t.files : null;
   if (f && f.oldest_unit) meta.appendChild(el('span', '', f.oldest_copy ? T('targets.oldest', { unit: filesUnit(f.oldest_unit), when: fmt.date(f.oldest_copy) }) : T('targets.oldest_none', { unit: filesUnit(f.oldest_unit) })));
   main.appendChild(meta);
+  // no room (K24): since when, how much was free, what has no copy there - and the way out
+  if (r.full) main.appendChild(el('div', 'row-meta bk-target-held bk-target-full', `${fullText(r.full)}. ${T(f ? 'files_way' : 'targets.full.way')}`));
   // … and what its last backup left without a new state until someone says «That's intended…»
   (f && Array.isArray(f.held) ? f.held : []).forEach((h) => {
     const line = el('div', 'row-meta bk-target-held');
@@ -9752,7 +9807,7 @@ function targetsTile(main) {
   if (!rows.length) return null;
   // «up to date» is the copy's age alone: a target with a recent copy and something to look at (a policy that differs) is up to date and alerts
   const cur = rows.filter((r) => r.current).length;
-  const what = (r) => (r.id === 'main' && main && main.what ? main.what : [targetProblemText(r), targetNowText(r), targetLastText(r)].filter(Boolean)[0]);
+  const what = (r) => (r.id === 'main' && main && main.what ? main.what : [targetProblemText(r), r.full && fullText(r.full, true), targetNowText(r), targetLastText(r)].filter(Boolean)[0]);
   // «main» alone (no extra target): its line as the tile said it before, without the name
   const sub = rows.length === 1 && rows[0].id === 'main' ? [what(rows[0])] : rows.map((r) => T('targets.line', { name: r.name, what: what(r) }));
   return { key: 'targets', label: T('tile.kopia'), value: T('targets.current', { n: cur, m: rows.length }), sub, alert: rows.some((r) => r.rank < 2),
@@ -10202,8 +10257,12 @@ function twDone(v) {
   const body = el('div', 'bk-tw');
   body.appendChild(el('p', 'callout', T('tw.done', { name: v.name || v.id, label: v.label || '' })));
   if (v.mode === 'files') {
-    body.appendChild(el('p', '', T('tw.files_next')));
     const est = twDataEstimate();
+    const size = (v.disk && v.disk.size) || 0;
+    const need = est ? est.bytes + est.vms : 0;
+    // never «the first copy» alone of a disk it can't fit on, as the wizard's step before said it (K24)
+    const big = size > 0 && need > size * 1.1;
+    body.appendChild(el('p', big ? 'callout warn' : '', T(big ? 'tw.files_next_big' : 'tw.files_next', { need: fmt.size(need), size: fmt.size(size) })));
     if (est && !est.bytes && !est.unknown) body.appendChild(el('p', 'callout warn', T('tw.fit_none')));
     const now = canAct() && !live() && !restoring();
     twDialog(body, [{ text: now ? T('tw.later') : Office.t('common.close') }, ...(now ? [{ text: T('targets.first'), kind: '', act: () => { startRun('backup'); return true; } }] : [])]);

@@ -175,7 +175,8 @@ complete in itself. *Targets* shows how many there are and how many are kept. An
   between two backups there are as many as you set, while one is written one more. Beside the number stands what that takes and what the disk has. For many states of a VM
   take a Kopia target.
 
-The office never deletes a state because the disk is full; it warns. Three things wait for you there:
+The office never deletes a state because the disk is full; it warns. The disk's row under *Targets* then says since when it is full, how
+much was free at the last backup and what has no copy on it; the time left of a running backup is reckoned without that disk. Three things wait for you there:
 
 - *More than half of it is missing.* The states from before the first loss stay until you say *That's right*. Newer ones the retention thins out as
   usual: of several states of one day, at most the newest stays - what was only in the others is gone then. If it isn't right, get the files back first.
