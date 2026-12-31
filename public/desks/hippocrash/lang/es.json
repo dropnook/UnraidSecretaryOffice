@@ -730,5 +730,5 @@
   "smart.free": "Sin asignar",
   "smart.kind.stick": "Memoria USB",
   "smart.group.stick": {"one": "{n} memoria USB", "other": "{n} memorias USB"},
-  "test.unasked_free": "Si ya hizo alguno lo veré en cuanto lo leas de nuevo aquí abajo."
+  "smart.why_text.free": "Unraid vuelve a repartir el nombre {name} una y otra vez, por eso leo sus valores por mi cuenta: con el botón de aquí abajo o en el próximo examen."
 }

@@ -36,7 +36,7 @@ function hippoPaths(): array
 
 /**
  * The disks Unraid has given no place (its «Unassigned Devices»: a new one, a USB disk plugged in for a backup), by its name for them (dev1 …), from RAM: only their SMART values and self-tests are his
- * matter — what lies on them he doesn't know, so they are no patients and never in his disk file. $disks: disks.ini; whatever has a place there isn't listed twice
+ * matter, in an examination too — what lies on them he doesn't know, so they are no patients and never in his disk file. $disks: disks.ini; whatever has a place there isn't listed twice
  */
 function hippoFreeDisks(array $paths, array $disks): array
 {

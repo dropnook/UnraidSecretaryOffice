@@ -3399,8 +3399,14 @@ function testHippoFree(): void
         same('hippo free: «read fresh» is taken', ['wake', 'read', 'dev1'], $did);
         $b->exam($did);
         same('hippo free: … it alone is asked, for its values and for what it knows of self-tests: no examination comes by it', [['values sdx', 'about sdx'], true, 900], [$b->asked, is_file(hippoSmartOwn('NEW_A')), hippoTests()['NEW_A']['long'] ?? null]);
+        $of = fn (): array => array_values(array_filter($b->asked, fn (string $q): bool => str_ends_with($q, ' sdx')));
+        $b->exam();
+        same('hippo free: an examination on schedule lets it sleep, and makes no fuss about it', [[], false], [$of(), in_array('dev1', hippoFile()['last']['slept'], true)]);
         $b->exam(['wake']);
-        same('hippo free: an examination leaves it alone', [], array_values(array_filter($b->asked, fn (string $q): bool => str_ends_with($q, ' sdx'))));
+        same('hippo free: … one that may wake reads its values, never its table or a header', [['values sdx', 'about sdx'], null], [$of(), $b->entry('NEW_A')]);
+        $devs($dev('dev1', 'NEW_A', 'sdx'));
+        $b->exam();
+        same('hippo free: … awake it is asked by the question that wakes none', ['calm sdx', 'about sdx'], $of());
         same('hippo free: a self-test begins on it, and one on a disk that isn\'t there doesn\'t', [true, 'not_there'], [(function (): bool { hippoTestAsk('start', 'dev1', 'short', fn () => null); return true; })(), (function (): string { try { hippoTestAsk('start', 'dev9', 'short', fn () => null); return ''; } catch (Problem $e) { return $e->getMessage(); } })()]);
         same('hippo free: a button counts for the disk the page showed, not for another one under its name', ['dev1', 'not_there'], [hippoMeant(['disk' => 'dev1', 'id' => 'NEW_A']), (function (): string { try { return hippoMeant(['disk' => 'dev1', 'id' => 'NEW_D']); } catch (Problem $e) { return $e->getMessage(); } })()]);
         same('hippo free: «That was me» and the header are for disks in the file only', 'not_there', (function (): string { try { hippoMine('dev1'); return ''; } catch (Problem $e) { return $e->getMessage(); } })());

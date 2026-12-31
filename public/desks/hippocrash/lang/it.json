@@ -730,5 +730,5 @@
   "smart.free": "Non assegnati",
   "smart.kind.stick": "Chiavetta USB",
   "smart.group.stick": {"one": "{n} chiavetta USB", "other": "{n} chiavette USB"},
-  "test.unasked_free": "Se ne ha già fatto uno lo vedo appena lo rileggi qui sotto."
+  "smart.why_text.free": "Unraid riassegna di continuo il nome {name}, perciò leggo i suoi valori per conto mio: con il pulsante qui sotto o al prossimo controllo."
 }

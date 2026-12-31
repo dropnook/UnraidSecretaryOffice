@@ -384,7 +384,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     $say(1, 1, $one ?? '');
     $state = ($scan ?? fn (): array => hippoScan(true))();          // what is wrong with them, before one is read
     $patients = is_array($state['patients'] ?? null) ? $state['patients'] : [];
-    $names = $one !== null ? [$one] : array_map('strval', array_keys(hippoFileDisks(readCfg((string) $paths['disks_ini'], true))));
+    $names = $one !== null ? [$one] : array_map('strval', array_keys(hippoAskable($paths)));
     $last = ['at' => time(), 'how' => 'ok', 'slept' => [], 'skipped' => [], 'unsure' => $one !== null ? [] : array_values(array_diff(hippoUnsure(readCfg((string) $paths['disks_ini'], true)), $names))];
     foreach ($names as $i => $name) {
         // each of them again right before: an hour may have gone by
@@ -394,17 +394,20 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             $last = ['how' => 'stopped', 'why' => $why] + $last;
             break;
         }
-        $d = ($one !== null ? hippoAskable($paths) : hippoFileDisks($disks))[$name] ?? null;
+        $d = hippoAskable($paths)[$name] ?? null;
         if ($d === null) {
             continue;
         }
         $say($i + 1, count($names), $name);
-        if ($one === null && in_array($name, hippoExamIll($disks, $patients, $sys, hippoFile()['disks']), true)) {
+        if ($d['place'] === 'free') {
+            // without a place: its values only, nothing of it is kept in the file — and the user isn't told of every spare disk that slept on
+            diskAsleep($d) && !$wake || hippoSmartTake($name, $d, $paths, false, $wake || $one !== null);
+        } elseif ($one === null && in_array($name, hippoExamIll($disks, $patients, $sys, hippoFile()['disks']), true)) {
             $last['skipped'][] = $name;
         } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
             $last['unsure'][] = $name;
             $last['how'] = 'partly';
-        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null && $d['place'] !== 'free', $wake || $one !== null)) {
+        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null, $wake || $one !== null)) {
             $last['slept'][] = $name;
         } elseif ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
             $last['skipped'][] = $name;

@@ -730,5 +730,5 @@
   "smart.free": "Nicht zugewiesen",
   "smart.kind.stick": "USB-Stick",
   "smart.group.stick": {"one": "{n} USB-Stick", "other": "{n} USB-Sticks"},
-  "test.unasked_free": "Ob sie schon einen gemacht hat, sehe ich, sobald du sie hier unten frisch liest."
+  "smart.why_text.free": "Den Namen {name} vergibt Unraid immer wieder neu, darum lese ich ihre Werte selbst: mit dem Knopf hier unten oder bei der nächsten Untersuchung."
 }

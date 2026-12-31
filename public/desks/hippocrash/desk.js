@@ -1015,7 +1015,7 @@ function smartBody(d) {
       : { label: T('smart.age_title'), value: T('smart.hours', { n: Math.round(d.hours) }), text: T('smart.age_text_ssd') }));
     counters(d).filter((c) => !loud.includes(c)).forEach((c) => vals.appendChild(count(c)));
     box.appendChild(vals);
-  } else box.appendChild(el('p', '', T(`smart.why_text.${d.why}`)));
+  } else box.appendChild(el('p', '', T(`smart.why_text.${d.place === 'free' && d.why === 'unread' ? 'free' : d.why}`, { name: d.name })));
   const two = el('div', 'hc-two');
   two.append(testBox(d), ...(d.place === 'free' ? [] : [needBox(d)]));
   box.appendChild(two);
@@ -1108,7 +1108,7 @@ function testBox(d) {
       p(d.place === 'parity' ? 'board.selftest_parity' : 'board.selftest', { pool: d.pool || d.name });
       p('why.selftest_until');
     });
-  } else p(x.asked ? 'test.never_text' : d.place === 'free' ? 'test.unasked_free' : 'test.unasked_text');
+  } else p(x.asked ? 'test.never_text' : 'test.unasked_text');
   if (NOT_NOW.includes(x.no)) { p(`test.no.${x.no}`); return box; }
   if (flagged(d)) p('test.first_backup', {}, 'hc-warnline');
   p('test.about');

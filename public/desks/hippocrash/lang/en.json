@@ -730,5 +730,5 @@
   "smart.free": "Unassigned",
   "smart.kind.stick": "USB stick",
   "smart.group.stick": {"one": "{n} USB stick", "other": "{n} USB sticks"},
-  "test.unasked_free": "Whether it has done one I will see as soon as you read it fresh down here."
+  "smart.why_text.free": "Unraid gives the name {name} to one disk after the other, so I read its values myself: with the button down here or at the next examination."
 }
