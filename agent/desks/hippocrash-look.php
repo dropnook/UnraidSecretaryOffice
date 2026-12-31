@@ -34,6 +34,32 @@ function hippoPaths(): array
         'zpool' => bin('zpool') ?? 'zpool', 'btrfs' => bin('btrfs') ?? 'btrfs', 'sys_btrfs' => BTRFS_SYS, 'btrfs_scrubs' => '/var/lib/btrfs', 'engine' => BACKUP_DATA_DIR, 'smart' => WA_SMART_DIR, 'mnt' => '/mnt', 'block' => '/sys/class/block'];
 }
 
+/**
+ * The disks Unraid has given no place (its «Unassigned Devices»: a new one, a USB disk plugged in for a backup), by its name for them (dev1 …), from RAM: only their SMART values and self-tests are his
+ * matter — what lies on them he doesn't know, so they are no patients and never in his disk file. $disks: disks.ini; whatever has a place there isn't listed twice
+ */
+function hippoFreeDisks(array $paths, array $disks): array
+{
+    $file = (string) ($paths['devs_ini'] ?? '');
+    $placed = array_map('diskstateId', array_filter($disks, fn (array $d): bool => ($d['device'] ?? '') !== ''));
+    $out = [];
+    foreach ($file === '' ? [] : readCfg($file, true) as $section => $d) {
+        $name = (string) ($d['name'] ?? $section);
+        $id = diskstateId($d);
+        if (($d['device'] ?? '') !== '' && $id !== '' && !in_array($id, $placed, true) && !isset($disks[$name]) && preg_match('/^[\w.~-]{1,64}$/D', $name)) {
+            $out[$name] = ['place' => 'free', 'pool' => null, 'bytes' => num((string) ($d['sectors'] ?? '0')) * (num((string) ($d['sector_size'] ?? '0')) ?: 512)] + $d;
+        }
+    }
+    return $out;
+}
+
+/** Every disk he can ask for its values or a self-test: those with a place, and the others */
+function hippoAskable(array $paths): array
+{
+    $disks = readCfg((string) $paths['disks_ini'], true);
+    return hippoFileDisks($disks) + hippoFreeDisks($paths, $disks);
+}
+
 /** What Unraid is at: ready — everything is started and can be judged (diskstateReady()) */
 function hippoPhase(array $var): string
 {
@@ -138,6 +164,20 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
             $memory['read'][$id] = $now;
         }
     }
+    // those without a place: Unraid gives its names (dev1 …) anew as they come and go, and its reading bears only the name — one older than this disk under this name may be another's (hippoSmartFile())
+    $free = hippoFreeDisks($paths, $disks);
+    $under = array_filter((array) ($memory['free'] ?? []), fn ($x): bool => is_array($x) && is_int($x['t'] ?? null));
+    $memory['free'] = array_map(fn (string $n, array $d): array => ($under[$n]['id'] ?? null) === diskstateId($d) ? $under[$n] : ['id' => diskstateId($d), 't' => $now], array_map('strval', array_keys($free)), $free);
+    $memory['free'] = array_combine(array_keys($free), $memory['free']);
+    $paths['since'] = array_column(array_map(fn ($n, array $x): array => [$n, $x['t']], array_keys($memory['free']), $memory['free']), 1, 0);
+    foreach ($free as $name => $d) {
+        $id = diskstateId($d);
+        $smart[$name] = hippoSmart(waSmart(hippoSmartFile($paths, (string) $name, $id), []));
+        foreach ($smart[$name]['v'] ?? [] as $k => $v) {
+            $counts["smart:$id:$k"] = hippoCount($counts["smart:$id:$k"] ?? [], $v, $now);
+            $memory['read'][$id] = $now;
+        }
+    }
     $names = array_map(fn ($s, $d) => (string) ($d['name'] ?? $s), array_keys($disks), $disks);
     if ($ready) {
         foreach (['ids', 'ids_seen'] as $k) {
@@ -170,7 +210,7 @@ function hippoFacts(array $paths, array $memory, array $before, int $now): array
                'counts' => array_filter($counts, fn ($k): bool => !preg_match('/^smart:(.+):\w+$/D', (string) $k, $m) || isset($read[$m[1]]), ARRAY_FILTER_USE_KEY)] + $memory;
     $named = array_combine($names, $disks);
     $kernel = array_filter(array_map(fn (array $d): ?array => hippoKernel(basename((string) $d['device']), (string) ($paths['block'] ?? '')), hippoFileDisks($named)));
-    return [['now' => $now, 'phase' => $phase, 'ready' => $ready, 'paths' => $paths, 'disks' => $named, 'kernel' => $kernel, 'boot' => hippoBoot(), 'tests' => hippoTests(),
+    return [['now' => $now, 'phase' => $phase, 'ready' => $ready, 'paths' => $paths, 'disks' => $named, 'free' => $free, 'kernel' => $kernel, 'boot' => hippoBoot(), 'tests' => hippoTests(),
              'file' => hippoFileNow(hippoFile(), $named, $now, (string) ($paths['block'] ?? '')), 'building' => $building, 'parity' => waParity($disks, $building), 'look' => $look,
              'gone' => $gone, 'fresh' => $ready ? array_map('strval', array_keys($byId('fresh'))) : [], 'found' => $byId('found'), 'away' => $ready ? hippoGoneDevices($disks, (string) ($paths['block'] ?? '')) : [],
              'known' => hippoKnown($own['known'], $known['known'] ?? []), 'check' => hippoCheck($var, $building), 'first' => ($known ?? $own)['first'] ?? [], 'shut' => $own['first'] ?? [], 'pools' => $pools, 'kept' => $kept, 'ids' => array_filter((array) ($memory['ids'] ?? []), 'is_string'), 'smart' => $smart, 'counts' => $memory['counts'], 'before' => $before], $memory];

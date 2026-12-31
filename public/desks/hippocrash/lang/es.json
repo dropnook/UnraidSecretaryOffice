@@ -726,5 +726,9 @@
   "fall.need_same": "Un disco de repuesto necesita {size}.",
   "fall.need_range": "Un disco de repuesto necesita de {min} a {max}.",
   "smart.temp_from": "aviso desde {hot} °C",
-  "file.ages": "Esta ficha no caduca con el tiempo. Pídeme otro examen tras un cambio: si has sustituido un disco, lo has formateado de nuevo o lo has puesto en otro sitio."
+  "file.ages": "Esta ficha no caduca con el tiempo. Pídeme otro examen tras un cambio: si has sustituido un disco, lo has formateado de nuevo o lo has puesto en otro sitio.",
+  "smart.free": "Sin asignar",
+  "smart.kind.stick": "Memoria USB",
+  "smart.group.stick": {"one": "{n} memoria USB", "other": "{n} memorias USB"},
+  "test.unasked_free": "Si ya hizo alguno lo veré en cuanto lo leas de nuevo aquí abajo."
 }

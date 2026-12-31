@@ -35,7 +35,11 @@ function hippoSmartFile(array $paths, string $name, string $id): string
 {
     $unraid = $paths['smart'] . "/$name";
     $own = $id === '' ? '' : hippoSmartOwn($id);
-    return $own !== '' && is_file($own) && (int) @filemtime($own) > (int) @filemtime($unraid) ? $own : $unraid;
+    $at = (int) @filemtime($unraid);
+    if (isset($paths['since'][$name]) && $at <= $paths['since'][$name]) {
+        return $own;                        // it may be the reading of the disk that had this name before (hippoFacts())
+    }
+    return $own !== '' && is_file($own) && (int) @filemtime($own) > $at ? $own : $unraid;
 }
 
 /**
@@ -155,9 +159,15 @@ function hippoSmartView(array $f, array $patients, array $paths): array
     $need = hippoNeed($f['disks'], $f['kernel'] ?? [], hippoFile()['disks']);
     $tests = hippoTests();
     $out = [];
-    foreach (hippoFileDisks($f['disks']) as $name => $d) {
+    foreach (hippoFileDisks($f['disks']) + ($f['free'] ?? []) as $name => $d) {
         $name = (string) $name;
         $id = diskstateId($d);
+        if ($d['place'] === 'free') {
+            // no patient, so no case speaks for it: the same signs, and a self-test that found errors
+            $signs = hippoSigns($f, $name, $d);
+            $bad = ($tests[$id]['last']['how'] ?? '') === 'failed' || !empty($tests[$id]['bad']);
+            $level[$name] = $bad || $signs['grew'] || $signs['pending'] || $signs['failing'] || $signs['crc'] !== null || $signs['reads'] !== null ? 'look' : '';
+        }
         $file = hippoSmartFile($paths, $name, $id);
         $text = (string) @file_get_contents($file, false, null, 0, HIPPO_SMART_MAX);
         $s = waSmart($file, []);
@@ -169,10 +179,10 @@ function hippoSmartView(array $f, array $patients, array $paths): array
             $counts[] = ['a' => (string) $k, 'n' => $v, 'grew' => $steps ? max(0, $steps[count($steps) - 1][1] - $steps[0][1]) : 0, 'steps' => $steps];
         }
         $cut = strrpos($id, '_');
-        $kind = match (true) { ($d['transport'] ?? '') === 'usb' => 'usb', ($d['transport'] ?? '') === 'nvme' || str_starts_with((string) $d['device'], 'nvme') => 'nvme', $spins => 'hdd', default => 'ssd' };
+        $kind = match (true) { ($d['transport'] ?? '') === 'usb' => ($d['removable'] ?? '0') === '1' ? 'stick' : 'usb', ($d['transport'] ?? '') === 'nvme' || str_starts_with((string) $d['device'], 'nvme') => 'nvme', $spins => 'hdd', default => 'ssd' };
         $warn = fn (string $own, string $all, int $else): ?int => (int) ($one[$id][$own] ?? 0) ?: ($kind === 'nvme' ? $tests[$id]['heat'][$all === 'hot' ? 0 : 1] ?? null : ((int) ($limit[$spins ? $all : "{$all}ssd"] ?? 0) ?: $else));
         $out[] = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => $id, 'model' => str_replace('_', ' ', $cut ? substr($id, 0, $cut) : $id), 'serial' => $cut ? substr($id, $cut + 1) : '',
-                  'kind' => $kind, 'size' => $f['kernel'][$name]['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'asleep' => diskAsleep($d), 'read' => $rows ? $s['read'] : null,
+                  'kind' => $kind, 'size' => $f['kernel'][$name]['size'] ?? $d['bytes'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'asleep' => diskAsleep($d), 'read' => $rows ? $s['read'] : null,
                   'why' => $rows ? null : ($text === '' ? 'unread' : 'none'), 'level' => $level[$name] ?? '', 'temp' => ctype_digit((string) ($d['temp'] ?? '')) ? (int) $d['temp'] : null,
                   'hot' => $warn('hotTemp', 'hot', $spins ? 45 : 60), 'max' => $warn('maxTemp', 'max', $spins ? 55 : 70),
                   'hours' => hippoHours($paths, $name, $id) ?? (preg_match('/power on time, hours:minutes\s+(\d{1,6}):/i', $text, $m) ? (int) $m[1] : null), 'left' => hippoLeft($s, $spins), 'written' => hippoWritten($s),
@@ -390,7 +400,7 @@ function hippoTestJob(array $args, ?array $paths = null, ?int $now = null): int
 {
     $paths ??= hippoPaths();
     $now ??= time();
-    $disks = hippoFileDisks(readCfg((string) $paths['disks_ini'], true));
+    $disks = hippoAskable($paths);
     $ask = function (string $what, string $name, array $d) use ($paths): array {
         [$dev, $type] = hippoSmartType(diskstateId($d), basename((string) $d['device']), $paths['config'] ?? '/boot/config');
         return hippoAsk($what, $dev, [], $type);
@@ -452,7 +462,7 @@ function hippoTestAsk(string $what, string $name, string $kind = '', ?callable $
 {
     $paths = hippoPaths();
     $all = readCfg((string) $paths['disks_ini'], true);
-    if (!isset(hippoFileDisks($all)[$name]) || !in_array($kind, ['', 'short', 'long'], true)) {
+    if (!isset(hippoAskable($paths)[$name]) || !in_array($kind, ['', 'short', 'long'], true)) {
         throw new Problem('not_there');
     }
     if ($GLOBALS['hippoTest'] !== null) {

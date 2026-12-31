@@ -726,5 +726,9 @@
   "fall.need_same": "A replacement needs {size}.",
   "fall.need_range": "A replacement needs {min} to {max}.",
   "smart.temp_from": "warning from {hot} °C",
-  "file.ages": "This record does not go out of date with time. Have me examine again after a change: when you have replaced a disk, formatted it anew or put it in another place."
+  "file.ages": "This record does not go out of date with time. Have me examine again after a change: when you have replaced a disk, formatted it anew or put it in another place.",
+  "smart.free": "Unassigned",
+  "smart.kind.stick": "USB stick",
+  "smart.group.stick": {"one": "{n} USB stick", "other": "{n} USB sticks"},
+  "test.unasked_free": "Whether it has done one I will see as soon as you read it fresh down here."
 }

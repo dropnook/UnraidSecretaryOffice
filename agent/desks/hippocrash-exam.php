@@ -394,7 +394,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             $last = ['how' => 'stopped', 'why' => $why] + $last;
             break;
         }
-        $d = hippoFileDisks($disks)[$name] ?? null;
+        $d = ($one !== null ? hippoAskable($paths) : hippoFileDisks($disks))[$name] ?? null;
         if ($d === null) {
             continue;
         }
@@ -404,7 +404,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
             $last['unsure'][] = $name;
             $last['how'] = 'partly';
-        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null, $wake || $one !== null)) {
+        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null && $d['place'] !== 'free', $wake || $one !== null)) {
             $last['slept'][] = $name;
         } elseif ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
             $last['skipped'][] = $name;
@@ -686,7 +686,7 @@ function hippoExamine(bool $wake, ?string $one = null, ?callable $start = null):
 {
     $paths = hippoPaths();
     $disks = readCfg((string) $paths['disks_ini'], true);
-    if ($one !== null && !isset(hippoFileDisks($disks)[$one])) {
+    if ($one !== null && !isset(hippoAskable($paths)[$one])) {
         throw new Problem('not_there');
     }
     if ($GLOBALS['hippoExam'] !== null || hippoExamRuns() !== null) {

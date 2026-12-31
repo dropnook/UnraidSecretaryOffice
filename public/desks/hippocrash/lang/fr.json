@@ -726,5 +726,9 @@
   "fall.need_same": "Un disque de remplacement doit faire {size}.",
   "fall.need_range": "Un disque de remplacement doit faire de {min} à {max}.",
   "smart.temp_from": "alerte dès {hot} °C",
-  "file.ages": "Cette fiche ne vieillit pas avec le temps. Relance un examen après un changement : si tu as remplacé un disque, l'as reformaté ou mis à une autre place."
+  "file.ages": "Cette fiche ne vieillit pas avec le temps. Relance un examen après un changement : si tu as remplacé un disque, l'as reformaté ou mis à une autre place.",
+  "smart.free": "Non assignés",
+  "smart.kind.stick": "Clé USB",
+  "smart.group.stick": {"one": "{n} clé USB", "other": "{n} clés USB"},
+  "test.unasked_free": "Je verrai s'il en a déjà fait un dès que tu relances sa lecture ici en bas."
 }

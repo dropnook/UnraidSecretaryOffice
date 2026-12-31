@@ -757,7 +757,7 @@ function lossSection() {
     if (all) meta.appendChild(el('span', '', T('loss.saved', { n: all })));
     if (p.kind !== 'parity' && never()) meta.appendChild(el('span', '', T('loss.not_yet')));
     main.append(name, el('div', 'hc-say', lossText(p)), meta);
-    r.appendChild(main);
+    r.appendChild(withPicture(drawnFor(p), main));
     unfolds(r, name, key, () => lossBody(p, true));
     table.appendChild(r);
   });
@@ -801,6 +801,36 @@ function ageText(hours) {
 /** From where Unraid warns; of an NVMe without a limit of the user's own it goes by the drive's word, which he doesn't know */
 const heatText = (d) => (num(d.hot) && num(d.max) ? T('smart.temp_text', { hot: d.hot, max: d.max }) : d.kind === 'nvme' ? T('smart.temp_own') : '');
 const heat = (d) => (!num(d.temp) ? '' : num(d.max) && d.temp >= d.max ? 'danger' : num(d.hot) && d.temp >= d.hot ? 'warn' : '');
+
+/** What kind of disk it is, drawn like his own picture: body, platter or chips, and its lamp — green: awake, dark: asleep or silent, orange: something about it stands out (the words beside say so) */
+const DRAWN = {
+  hdd: [['rect', { x: 5, y: 2, width: 22, height: 28, rx: 3, class: 'b' }], ['circle', { cx: 16, cy: 13, r: 8, class: 'p' }], ['circle', { cx: 16, cy: 13, r: 2.2, class: 'b' }], ['path', { d: 'M23.5 24.5 L17.5 16', class: 'a' }], ['circle', { cx: 23.5, cy: 24.5, r: 1.8, class: 'k' }], ['circle', { cx: 9.5, cy: 25.5, r: 1.8, class: 'l' }]],
+  ssd: [['rect', { x: 5, y: 2, width: 22, height: 28, rx: 3, class: 'b' }], ['rect', { x: 9, y: 6, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 17, y: 6, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 9, y: 15, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 17, y: 15, width: 6, height: 7, rx: 1, class: 'p' }], ['circle', { cx: 9.5, cy: 26, r: 1.8, class: 'l' }], ['path', { d: 'M15 26 H23', class: 'a' }]],
+  nvme: [['path', { d: 'M4 10 H27 A2 2 0 0 1 29 12 V14.4 A1.7 1.7 0 0 0 29 17.6 V20 A2 2 0 0 1 27 22 H4 Z', class: 'b' }], ['path', { d: 'M1 11.5 H4 M1 14.5 H4 M1 17.5 H4 M1 20.5 H4', class: 'g' }], ['rect', { x: 7, y: 12.5, width: 6.5, height: 7, rx: 1, class: 'p' }], ['rect', { x: 15, y: 12.5, width: 6.5, height: 7, rx: 1, class: 'p' }], ['circle', { cx: 24.7, cy: 16, r: 1.7, class: 'l' }]],
+  usb: [['rect', { x: 6, y: 1.5, width: 20, height: 20, rx: 3, class: 'b' }], ['circle', { cx: 16, cy: 10, r: 5.8, class: 'p' }], ['circle', { cx: 16, cy: 10, r: 1.7, class: 'b' }], ['circle', { cx: 9.8, cy: 18.3, r: 1.5, class: 'l' }], ['path', { d: 'M16 21.5 V25', class: 'a' }], ['rect', { x: 12.5, y: 24.5, width: 7, height: 6, rx: 1, class: 'k' }]],
+  stick: [['rect', { x: 11, y: 1.5, width: 10, height: 8.5, rx: 1, class: 'p' }], ['path', { d: 'M14 4.8 V6.8 M18 4.8 V6.8', class: 'h' }], ['rect', { x: 8, y: 9.5, width: 16, height: 21, rx: 3.5, class: 'b' }], ['path', { d: 'M12 15 H20', class: 'a' }], ['circle', { cx: 16, cy: 25, r: 1.8, class: 'l' }]],
+};
+function picture(kind, lamp) {
+  const s = svg('svg', { viewBox: '0 0 32 32', class: `hc-kind ${lamp ? `hc-lamp-${lamp}` : ''}`.trim(), 'aria-hidden': 'true' });
+  DRAWN[DRAWN[kind] ? kind : 'hdd'].forEach(([tag, attrs]) => s.appendChild(svg(tag, attrs)));
+  return s;
+}
+/** … before a disk's name, or before a pool's: what most of its disks are. its: smartDisks() of that line; none known: nothing is drawn */
+function pictureOf(its) {
+  const some = its.filter((d) => KINDS.includes(d.kind));
+  if (!some.length) return null;
+  const many = (k) => some.filter((d) => d.kind === k).length;
+  const kind = KINDS.reduce((a, b) => (many(b) > many(a) ? b : a));
+  return picture(kind, some.some((d) => d.level === 'bad') ? 'bad' : some.some(odd) ? 'look' : live() && some.some((d) => !d.asleep && !silent(d)) ? 'on' : '');
+}
+const drawnFor = (p) => pictureOf(smartDisks().filter((d) => d.place !== 'free' && (p.kind === 'pool' ? d.pool === p.name || d.name === p.name : d.name === p.name)));
+/** The picture and what stands beside it */
+function withPicture(pic, box) {
+  if (!pic) return box;
+  box.classList.add('hc-drawn');
+  box.prepend(pic);
+  return box;
+}
 
 /** A mark that never says it by its colour alone: its shape, and the words beside it */
 function sign(level) {
@@ -901,7 +931,7 @@ function testCell(d) {
   return box;
 }
 
-const KINDS = ['hdd', 'ssd', 'nvme', 'usb'];
+const KINDS = ['hdd', 'ssd', 'nvme', 'usb', 'stick'];
 const kindText = (d) => [KINDS.includes(d.kind) ? T(`smart.kind.${d.kind}`) : '', d.size ? size(d.size) : ''].filter(Boolean).join(' ');
 
 /** A row that opens on a click anywhere on it but on what acts itself */
@@ -929,11 +959,11 @@ function smartRow(d) {
   const name = el('button', 'row-name hc-name', d.name);
   name.type = 'button';
   const who = el('div', 'hc-cell hc-who');
-  const what = el('small', '', d.model ? `${d.model} · ` : '');
+  const what = el('small', '', [d.model, d.place === 'free' ? d.serial : ''].filter(Boolean).map((x) => `${x} · `).join(''));          // dev1 is a name for today only
   what.appendChild(el('span', 'hc-whole', kindText(d)));
   who.append(name, what);
   if (flagged(d)) { const c = el('span', `chip ${d.level === 'bad' ? 'danger' : 'warn'}`, T(`verdict.${d.level}`)); c.title = T(`verdict_text.${d.level}`); who.appendChild(c); }
-  r.appendChild(who);
+  r.appendChild(withPicture(pictureOf([d]), who));
   if (silent(d)) { const c = cell('', el('span', 'hc-quiet', T(`smart.why.${d.why}`))); c.classList.add('hc-silent'); r.appendChild(c); }
   else {
     const t = el('span', 'hc-main', num(d.temp) ? `${fmt.number(d.temp)} °C` : T(d.asleep ? 'card.asleep' : 'smart.no_value'));
@@ -987,7 +1017,7 @@ function smartBody(d) {
     box.appendChild(vals);
   } else box.appendChild(el('p', '', T(`smart.why_text.${d.why}`)));
   const two = el('div', 'hc-two');
-  two.append(testBox(d), needBox(d));
+  two.append(testBox(d), ...(d.place === 'free' ? [] : [needBox(d)]));
   box.appendChild(two);
   const rows = Array.isArray(d.rows) ? d.rows.filter(Array.isArray) : [];
   if (rows.length) {
@@ -997,7 +1027,7 @@ function smartBody(d) {
   }
   const foot = el('div', 'hc-foot');
   foot.append(el('span', '', d.read ? T('smart.read', { when: when(d.read) }) : T('smart.never_read')));
-  if (!silent(d)) foot.appendChild(workLine(d.name) || idle(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => begin('read', 'read', { disk: d.name, id: d.id })), true));
+  if (d.why !== 'none') foot.appendChild(workLine(d.name) || idle(act(T(d.asleep ? 'smart.wake_read' : 'smart.fresh'), () => begin('read', 'read', { disk: d.name, id: d.id })), true));
   box.appendChild(foot);
   return box;
 }
@@ -1078,7 +1108,7 @@ function testBox(d) {
       p(d.place === 'parity' ? 'board.selftest_parity' : 'board.selftest', { pool: d.pool || d.name });
       p('why.selftest_until');
     });
-  } else p(x.asked ? 'test.never_text' : 'test.unasked_text');
+  } else p(x.asked ? 'test.never_text' : d.place === 'free' ? 'test.unasked_free' : 'test.unasked_text');
   if (NOT_NOW.includes(x.no)) { p(`test.no.${x.no}`); return box; }
   if (flagged(d)) p('test.first_backup', {}, 'hc-warnline');
   p('test.about');
@@ -1116,12 +1146,12 @@ function useText(d) {
   return num(d.left) ? T('smart.left', { percent: fmt.number(d.left) }) : turns(d) && num(d.hours) ? T('smart.run', { age: ageText(d.hours) }) : '';
 }
 
-/** The array, and each pool, with its disks */
+/** The array, each pool, and the disks without a place, with their disks */
 function groups(some) {
   const by = new Map();
   some.forEach((d) => {
-    const key = d.place === 'pool' && d.pool ? `pool:${d.pool}` : d.place === 'pool' ? `pool:${d.name}` : 'array';
-    if (!by.has(key)) by.set(key, { key, name: key === 'array' ? T('smart.array') : key.slice(5), disks: [] });
+    const key = d.place === 'pool' && d.pool ? `pool:${d.pool}` : d.place === 'pool' ? `pool:${d.name}` : d.place === 'free' ? 'free' : 'array';
+    if (!by.has(key)) by.set(key, { key, name: ['array', 'free'].includes(key) ? T(`smart.${key}`) : key.slice(5), disks: [] });
     by.get(key).disks.push(d);
   });
   return [...by.values()];
@@ -1199,7 +1229,7 @@ function groupRow(g) {
   const hours = its.filter(turns).map((d) => d.hours).filter(num);
   if (left.length) say.appendChild(el('small', '', T('smart.left', { percent: fmt.number(Math.min(...left)) })));
   if (hours.length) say.appendChild(el('small', '', T('smart.run', { age: agesText(hours) })));
-  r.append(cell('', name, el('small', '', groupWhat(its))), cell(T('smart.col.temp'), t, warm.length && rests.length ? el('small', '', T('smart.rests', { n: rests.length, names: names(rests) })) : null), say);
+  r.append(withPicture(pictureOf(its), cell('', name, el('small', '', groupWhat(its)))), cell(T('smart.col.temp'), t, warm.length && rests.length ? el('small', '', T('smart.rests', { n: rests.length, names: names(rests) })) : null), say);
   r.onclick = (e) => {
     if (e.target.closest('button') && e.target !== name) return;
     if (String(window.getSelection && window.getSelection()).length) return;
@@ -1303,6 +1333,7 @@ function fileRow(d) {
   const name = el('button', 'row-name hc-name', placeName(d));
   name.type = 'button';
   where.append(name, el('small', '', [size(d.size), d.fs ? fsName(d.fs) : ''].filter(Boolean).join(' · ')));
+  withPicture(pictureOf(smartDisks().filter((x) => x.place !== 'free' && x.name === d.name)), where);
   const which = el('div', 'hc-cell');
   which.append(el('span', 'hc-serial', d.id || '–'), el('small', '', d.at ? T(d.asleep ? 'file.slept' : 'file.checked', { when: when(d.at) }) : T('file.never')));
   const st = el('div', 'hc-cell hc-end');

@@ -172,6 +172,15 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
         $b->say[(string) preg_replace('/^(nvme\d+)n1$/D', '$1', $d['device'])]['about'] = $selftest($d, $o['tests'][$n] ?? [[$kind === 'nvme' ? 1 : 2, 0, ($hours[$n] ?? 9000) - 576]]);
         $usb ? file_put_contents("{$lab->tmp}/smart/$n", "/dev/{$d['device']}: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n") : file_put_contents("{$lab->tmp}/smart/$n", $values($d, [199 => $crc[$n] ?? 0]));
     }
+    if (isset($o['free'])) {
+        file_put_contents("{$lab->tmp}/devs.ini", diskstateIniText($o['free']));
+        file_put_contents("{$lab->tmp}/smart/dev1", $values(['device' => 'sdh', 'temp' => '35'] + $o['free']['dev1'], [9 => 61, 4 => 9]));
+        file_put_contents("{$lab->tmp}/smart/dev2", $values(['device' => 'sdi', 'temp' => '31'] + $o['free']['dev2'], [9 => 9120]));
+        file_put_contents("{$lab->tmp}/smart/dev3", "/dev/sdj: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n");
+        foreach (['dev1', 'dev2', 'dev3'] as $n) {
+            touch("{$lab->tmp}/smart/$n", $now - ($n === 'dev2' ? 2 * 86400 : 900));
+        }
+    }
     $lab->look($was, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);
     foreach ($o['smart'] ?? [] as $n => $raw) {
         file_put_contents("{$lab->tmp}/smart/$n", $values($was[$n], $raw + [199 => $crc[$n] ?? 0]));
@@ -231,11 +240,17 @@ $tells = function (HippoBench $b, string $dev): void {
 $wipe = fn (string $dev): Closure => fn (HippoBench $b) => $b->write($dev, 0, str_repeat("\0", 32768));
 $asleep = ['disk3' => ['spundown' => '1', 'temp' => '*'] + $home['disk3']] + $home;        // Unraid's own sign for a disk that sleeps
 $asleep = array_replace($home, $asleep);
+/** Disks without a place: a new one on trial, a USB disk asleep, a stick that reports nothing */
+$free = [
+    'dev1' => ['name' => 'dev1', 'id' => 'DEMO-HDD-16TB_N001', 'device' => 'sdh', 'transport' => 'ata', 'sectors' => '31251759104', 'sector_size' => '512', 'rotational' => '1', 'removable' => '0', 'spundown' => '0', 'temp' => '35'],
+    'dev2' => ['name' => 'dev2', 'id' => 'DEMO-USB-4TB_E001', 'device' => 'sdi', 'transport' => 'usb', 'sectors' => '7814037168', 'sector_size' => '512', 'rotational' => '1', 'removable' => '0', 'spundown' => '1', 'temp' => '*'],
+    'dev3' => ['name' => 'dev3', 'id' => 'DEMO-STICK-64GB_K001', 'device' => 'sdj', 'transport' => 'usb', 'sectors' => '120831999', 'sector_size' => '512', 'rotational' => '1', 'removable' => '1', 'spundown' => '0', 'temp' => '*'],
+];
 $out = [];
 
-$out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *']);
+$out['hippocrash'] = $scene('ok', $asleep, $zfs, $folders, ['before' => $home, 'plan' => '0 14 1 * *', 'free' => $free]);
 $out['hippocrash-nobackup'] = $scene('nobackup', $asleep, $zfs, $folders, ['before' => $home, 'no_backup' => true]);
-$out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]]]);
+$out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before' => $home, 'smart' => ['disk2' => [199 => 15]], 'free' => $free]);
 $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]]]);           // examined since, and nothing is other than in the record
 // the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
 $out['hippocrash-restart'] = $scene('restart', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'then' => function (HippoBench $b): void {

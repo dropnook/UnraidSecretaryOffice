@@ -91,6 +91,20 @@ h3.hc-board-title{font-size:15px}
 .hc-cell small{font-size:12.5px; color:var(--muted)}
 .hc-cell .hc-name{font-size:15px}
 .hc-who .chip{margin-top:3px}
+/* what kind of disk: his own picture's colours, before the name */
+.hc-drawn{position:relative; padding-left:42px; min-height:32px}
+.hc-kind{position:absolute; left:0; top:0; width:30px; height:30px}
+.hc-kind .b{fill:#5B6670}
+.hc-kind .p{fill:#A9B4BF}
+.hc-kind .k{fill:#A9B4BF}
+.hc-kind .a, .hc-kind .h, .hc-kind .g{fill:none; stroke-width:1.8; stroke-linecap:round}
+.hc-kind .a{stroke:#E8692E}
+.hc-kind .h{stroke:#5B6670}
+.hc-kind .g{stroke:#C99866}
+.hc-kind .l{fill:#3B434A}
+.hc-lamp-on .l{fill:#8FE08A}
+.hc-lamp-look .l{fill:#FFB02E}
+.hc-lamp-bad .l{fill:#FF5A4F}
 .hc-whole{white-space:nowrap}
 .hc-main{font-size:14.5px; font-weight:600; font-variant-numeric:tabular-nums}
 .hc-quiet, .hc-main.hc-quiet{font-weight:400; font-size:13.5px; color:var(--muted)}

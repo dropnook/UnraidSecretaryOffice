@@ -726,5 +726,9 @@
   "fall.need_same": "Eine Ersatz-Disk braucht {size}.",
   "fall.need_range": "Eine Ersatz-Disk braucht {min} bis {max}.",
   "smart.temp_from": "Warnung ab {hot} °C",
-  "file.ages": "Die Akte veraltet nicht mit der Zeit. Neu untersuchen musst du nach einem Umbau: wenn du eine Disk ersetzt, neu formatiert oder auf einen anderen Platz gesetzt hast."
+  "file.ages": "Die Akte veraltet nicht mit der Zeit. Neu untersuchen musst du nach einem Umbau: wenn du eine Disk ersetzt, neu formatiert oder auf einen anderen Platz gesetzt hast.",
+  "smart.free": "Nicht zugewiesen",
+  "smart.kind.stick": "USB-Stick",
+  "smart.group.stick": {"one": "{n} USB-Stick", "other": "{n} USB-Sticks"},
+  "test.unasked_free": "Ob sie schon einen gemacht hat, sehe ich, sobald du sie hier unten frisch liest."
 }

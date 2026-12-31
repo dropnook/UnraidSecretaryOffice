@@ -73,7 +73,7 @@ function hippoAction(callable $do): callable
 function hippoMeant(array $r): string
 {
     $place = textField($r, 'disk');
-    $d = hippoFileDisks(readCfg((string) hippoPaths()['disks_ini'], true))[$place] ?? null;
+    $d = hippoAskable(hippoPaths())[$place] ?? null;
     if ($d === null || diskstateId($d) !== textField($r, 'id')) {
         throw new Problem('not_there');
     }
@@ -133,9 +133,10 @@ function hippoPageNow(array $state): array
     $now = hippoFileNow($file, $disks, time(), $sys);
     $tests = hippoTests();
     $not = hippoTestNot($var, $disks);
+    $free = hippoFreeDisks($paths, $disks);
     $smart = [];
     foreach (is_array($state['smart']['disks'] ?? null) ? $state['smart']['disks'] : [] as $x) {
-        $d = $now[$x['name']]['d'] ?? null;
+        $d = $now[$x['name']]['d'] ?? (diskstateId($free[$x['name']] ?? []) === $x['id'] ? $free[$x['name']] ?? null : null);
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
     $file['last'] = $GLOBALS['hippoLast'] ?? $file['last'];

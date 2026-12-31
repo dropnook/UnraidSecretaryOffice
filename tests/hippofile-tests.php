@@ -3339,6 +3339,76 @@ function testHippoSmartView(): void
     }
 }
 
+/** Disks without a place (Unraid's «Unassigned Devices»): their values and self-tests, nothing else — and never another disk's under a name that was given anew */
+function testHippoFree(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-free'));
+    try {
+        $dev = fn (string $name, string $id, string $sd, array $more = []): array => $more + ['name' => $name, 'id' => $id, 'device' => $sd, 'transport' => 'ata', 'sectors' => '31251759104', 'sector_size' => '512', 'rotational' => '1', 'removable' => '0', 'spundown' => '0', 'temp' => '35'];
+        $devs = fn (array ...$d) => file_put_contents("{$b->tmp}/lab/devs.ini", diskstateIniText(array_column($d, null, 'name')));
+        $smart = function (string $name, int $hours, int $crc, int $at) use ($b): void {
+            $b->lab->smart($name, [9 => $hours, 197 => 0, 199 => $crc]);
+            touch("{$b->tmp}/lab/smart/$name", $at);
+            clearstatcache();
+        };
+        $now = time() - 40 * 86400;
+        $see = function (int $t) use ($b, &$ini): array {
+            $all = $b->lab->look($ini, $t, watchDisksPool('ok'));
+            return [array_column(hippoSmartView($b->lab->facts, array_values($b->lab->before), $b->lab->facts['paths']), null, 'name'), $all];
+        };
+        $ini = hippoBenchServer($b);
+        $placed = diskstateId($ini['disk1']);
+        $devs($dev('dev1', 'NEW_A', 'sdx'), $dev('dev2', 'STICK_B', 'sdy', ['transport' => 'usb', 'removable' => '1', 'sectors' => '1000', 'temp' => '*']), $dev('dev3', $placed, 'sdz'), $dev('dev4', '', 'sdq'), $dev('disk1', 'NEW_C', 'sdr'));
+        same('hippo free: those with a serial, without the ones that have a place — by serial or by name; how big: from their sectors', [['dev1', 'NEW_A', 16000900661248], ['dev2', 'STICK_B', 512000]],
+            array_map(fn (array $d): array => [$d['name'], $d['id'], $d['bytes']], array_values(hippoFreeDisks($b->paths(), $ini))));
+        same('hippo free: without Unraid\'s list, or with an older Unraid that has none: no such disk', [[], []], [hippoFreeDisks(['devs_ini' => "{$b->tmp}/none"], $ini), hippoFreeDisks([], $ini)]);
+        $smart('dev1', 61, 2, $now - 600);
+        [$v, $all] = $see($now);
+        same('hippo free: a reading from before he saw it under this name may be another disk\'s: none yet', ['unread', [], null], [$v['dev1']['why'], $v['dev1']['counts'], $v['dev1']['hours']]);
+        same('hippo free: no patient, and nothing about it in the disk file', [false, false], [isset($all['dev1']), in_array('dev1', array_column(hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $ini, $now), [], [], $ini)['disks'], 'name'), true)]);
+        $smart('dev1', 62, 2, $now + 600);
+        [$v] = $see($now + 900);
+        same('hippo free: read since: its values, its kind, its size, Unraid\'s limits — and no size of a replacement', ['free', 'hdd', 16000900661248, 62, 45, null, '', null], [$v['dev1']['place'], $v['dev1']['kind'], $v['dev1']['size'], $v['dev1']['hours'], $v['dev1']['hot'], $v['dev1']['need'], $v['dev1']['level'], $v['dev1']['why']]);
+        same('hippo free: a stick is one', 'stick', $v['dev2']['kind']);
+        $smart('dev1', 63, 9, $now + 2 * 86400);
+        [$v, $all] = $see($now + 2 * 86400 + 60);
+        same('hippo free: a counter that grows is marked as on any other disk', ['look', 7], [$v['dev1']['level'], max(array_column($v['dev1']['counts'], 'grew'))]);
+        same('hippo free: … and no patient of his changes for it', [], array_keys(array_filter($all, fn (array $p): bool => $p['verdict'] === 'look')));
+        // unplugged, and Unraid gives its name to another one: what still lies there is the first one's
+        $devs($dev('dev1', 'NEW_D', 'sdx'));
+        [$v] = $see($now + 3 * 86400);
+        same('hippo free: another disk under the same name: not the values of the one before', ['NEW_D', 'unread', '', []], [$v['dev1']['id'], $v['dev1']['why'], $v['dev1']['level'], $v['dev1']['counts']]);
+        $smart('dev1', 5, 400, $now + 3 * 86400 + 600);
+        [$v] = $see($now + 3 * 86400 + 900);
+        same('hippo free: … its own first reading: no growth from the other one\'s to it', [5, 0, ''], [$v['dev1']['hours'], max(array_column($v['dev1']['counts'], 'grew')), $v['dev1']['level']]);
+        // it gets a place: what he knows of it goes with it
+        $devs();
+        $ini['disk2'] = ['name' => 'disk2', 'id' => 'NEW_D', 'idSb' => 'NEW_D', 'device' => 'sdx'] + $ini['disk1'];
+        $smart('disk2', 6, 401, $now + 4 * 86400);
+        [$v] = $see($now + 4 * 86400 + 60);
+        same('hippo free: it moves into the array: listed there, and what grew since goes with it', [false, 'data', 1], [isset($v['dev1']), $v['disk2']['place'], max(array_column($v['disk2']['counts'], 'grew'))]);
+
+        // read fresh and tested on a click; never in an examination
+        $ini = hippoBenchServer($b);
+        $b->ini($ini);
+        $devs($dev('dev1', 'NEW_A', 'sdx', ['spundown' => '1']));
+        $said = "=== START OF READ SMART DATA SECTION ===\n" . file_get_contents("{$b->tmp}/lab/smart/dev1");
+        $b->say['sdx'] = ['values' => [0, $said], 'calm' => [0, $said], 'about' => [0, (string) json_encode(['ata_smart_data' => ['self_test' => ['status' => ['value' => 0], 'polling_minutes' => ['short' => 2, 'extended' => 900]], 'capabilities' => ['self_tests_supported' => true]]])]];
+        $did = null;
+        hippoExamine(true, 'dev1', function (array $args) use (&$did): void { $did = $args; });
+        same('hippo free: «read fresh» is taken', ['wake', 'read', 'dev1'], $did);
+        $b->exam($did);
+        same('hippo free: … it alone is asked, for its values and for what it knows of self-tests: no examination comes by it', [['values sdx', 'about sdx'], true, 900], [$b->asked, is_file(hippoSmartOwn('NEW_A')), hippoTests()['NEW_A']['long'] ?? null]);
+        $b->exam(['wake']);
+        same('hippo free: an examination leaves it alone', [], array_values(array_filter($b->asked, fn (string $q): bool => str_ends_with($q, ' sdx'))));
+        same('hippo free: a self-test begins on it, and one on a disk that isn\'t there doesn\'t', [true, 'not_there'], [(function (): bool { hippoTestAsk('start', 'dev1', 'short', fn () => null); return true; })(), (function (): string { try { hippoTestAsk('start', 'dev9', 'short', fn () => null); return ''; } catch (Problem $e) { return $e->getMessage(); } })()]);
+        same('hippo free: a button counts for the disk the page showed, not for another one under its name', ['dev1', 'not_there'], [hippoMeant(['disk' => 'dev1', 'id' => 'NEW_A']), (function (): string { try { return hippoMeant(['disk' => 'dev1', 'id' => 'NEW_D']); } catch (Problem $e) { return $e->getMessage(); } })()]);
+        same('hippo free: «That was me» and the header are for disks in the file only', 'not_there', (function (): string { try { hippoMine('dev1'); return ''; } catch (Problem $e) { return $e->getMessage(); } })());
+    } finally {
+        $b->close();
+    }
+}
+
 /** How big a replacement has to be: Unraid's rules, in bytes — and «I do not know» where one of the disks can't be measured */
 function testHippoNeed(): void
 {

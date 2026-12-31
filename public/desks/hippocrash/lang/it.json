@@ -726,5 +726,9 @@
   "fall.need_same": "Un disco di ricambio deve avere {size}.",
   "fall.need_range": "Un disco di ricambio deve avere da {min} a {max}.",
   "smart.temp_from": "avviso da {hot} °C",
-  "file.ages": "Questa scheda non invecchia col tempo. Fammi ricontrollare dopo una modifica: se hai sostituito un disco, l'hai riformattato o l'hai messo in un altro posto."
+  "file.ages": "Questa scheda non invecchia col tempo. Fammi ricontrollare dopo una modifica: se hai sostituito un disco, l'hai riformattato o l'hai messo in un altro posto.",
+  "smart.free": "Non assegnati",
+  "smart.kind.stick": "Chiavetta USB",
+  "smart.group.stick": {"one": "{n} chiavetta USB", "other": "{n} chiavette USB"},
+  "test.unasked_free": "Se ne ha già fatto uno lo vedo appena lo rileggi qui sotto."
 }

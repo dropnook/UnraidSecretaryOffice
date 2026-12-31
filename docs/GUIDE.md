@@ -656,7 +656,8 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   *needs you* (something failed), *stands out* (a counter grew, for example transfer errors: rather the cable than the disk; or the disk
   can't read some places right now), *being built*, *asleep*, *not examined* (it gave no answer), else *nothing stood out*. Never «healthy»: a disk can fail
   without a warning.
-- **SMART values** in words: a line for the array and one for each pool, a click shows the single disks, and what stands out is open already. Temperature, how long a
+- **SMART values** in words: a line for the array, one for each pool and one for the disks without a place (Unraid's unassigned devices: a new disk, a USB disk for a
+  backup), a click shows the single disks, and what stands out is open already. The picture before a name shows what kind of disk it is. Temperature, how long a
   hard disk has run or what is left of an SSD, the error counters that matter and whether they grew, the last self-test. An SSD's hours are never shown as its age: some
   don't count their rest. The numbers are the ones Unraid reads anyway; no disk is asked for them. Open a disk for every single value, for
   how large a replacement must be, and for a **self-test**: the disk tests itself, short or thorough, and you can cancel it. If Unraid
