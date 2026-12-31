@@ -358,6 +358,15 @@ function testWatchmanLikeYear(): void
         return ['known' => count($l['baseline']['containers']), 'book' => count($l['book']), 'suggested' => count(((array) $names)['container'] ?? []), 'hits' => count($l['state']['rule_hits'] ?? []),
                 'rules' => count(watchmanRulesRaw($data)['rules']), 'answers' => count(watchmanRulesRaw($data)['known'] ?? []), 'journal' => $journal, 'flow' => count($flow['containers'])];
     };
+    // every file of his, whatever it is for: a list nobody thought of would show here
+    $files = function () use ($data): array {
+        $out = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($data, FilesystemIterator::SKIP_DOTS)) as $f) {
+            $out[substr($f->getPathname(), strlen($data) + 1)] = $f->getSize();
+        }
+        ksort($out);
+        return $out;
+    };
     $month = null;
     $open = 0;
     $most = 0;
@@ -379,17 +388,19 @@ function testWatchmanLikeYear(): void
         $open += count(array_filter(watchmanLoad($data)['book'], 'watchmanOpen'));
         if ($day === 29) {
             $month = $size();
-            $bytes = strlen((string) file_get_contents("$data/baseline.json")) + strlen((string) file_get_contents("$data/book.json"));
+            $bytes = $files();
         }
     }
     $year = $size();
-    $bytesYear = strlen((string) file_get_contents("$data/baseline.json")) + strlen((string) file_get_contents("$data/book.json"));
+    $bytesYear = $files();
     same('a year, 1825 names: none of them ever open', 0, $open);
     same('a year: he knows one container (plex), as after a month; no list is longer than then', [], array_keys(array_filter($year, fn ($n, $k) => $n > $month[$k], ARRAY_FILTER_USE_BOTH)));
     same('… namely: one known container, the names suggested, one rule, its one count, no answers kept', [1, 1, 1, 1, 0], [$year['known'], $year['suggested'], $year['rules'], $year['hits'], $year['answers']]);
     check("… the book holds a handful of lines ({$year['book']}), his history too ({$year['journal']}), the data flow never more than two days' names ($most)", $year['book'] <= 5 && $year['journal'] <= 5 && $most <= 11,
         json_encode([$month, $year, $most]) ?: '');
-    check("… his files are no bigger than after a month ($bytes, now $bytesYear bytes)", $bytesYear <= $bytes + 60);
+    // (a count gets a digit more; the two days end on containers there or gone)
+    check('… none of his files is bigger than after a month, none came: ' . array_sum($bytes) . ' bytes, now ' . array_sum($bytesYear),
+        isset($bytes['baseline.json'], $bytes['book.json'], $bytes['state.json']) && !array_filter($bytesYear, fn ($n, $f) => $n > ($bytes[$f] ?? 0) + 60, ARRAY_FILTER_USE_BOTH), json_encode([$bytes, $bytesYear]) ?: '');
     $line = array_values(array_filter(watchmanLoad($data)['book'], fn ($e) => $e['key'] === 'container_new:backup-view-*'))[0] ?? [];
     $plain = array_values(array_filter(watchmanLoad($data)['book'], fn ($e) => $e['key'] === 'container_plain:backup-view-*'))[0] ?? [];
     same('… and he can still say how often: 1460 with the right, 365 without, the last ten names', [1460, 365, WATCH_LIKE_NAMES, 'container_plain_like'],
