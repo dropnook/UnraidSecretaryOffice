@@ -35,7 +35,8 @@ declare(strict_types=1);
  *              and options in the manifest) and removed only once the copy
  *              is complete; «Put back» creates it anew and copies it back.
  *              Volumes of other drivers or mounted from elsewhere (NFS,
- *              CIFS, a folder: options) can't be copied — removed for good
+ *              CIFS, a folder: options) can't be copied — removed for good.
+ *              The build cache goes in the background (clPruneBegin())
  *   leftovers  what Mr. Restori left next to what he brought back (he never
  *              deletes either): <name>.aside-<time>, .restored-<time>,
  *              .putback-<time>, <file>.restored-aside-<time>, his folders on
@@ -111,7 +112,12 @@ const CL_US_TMP       = '/tmp/user.scripts';         // running markers and last
 const CL_STRAY_TTL    = 6 * 3600;                  // look for stray templates again after this (or when asked)
 const CL_MEDIA        = '/\.(iso|img|qcow2|raw|vhdx?|vmdk|vdi|pat|dmg)$/i';   // what counts as a VM's disk image in the isos share
 const CL_UUID         = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const CL_CACHE_TTL    = 1800;                      // ask Docker for its build cache again after this
+const CL_BUILD_WAIT   = 30;                        // s for the build cache's question on a click (opening the page: HOUSE_DOCKER_WAIT)
+const CL_PRUNE_MAX    = 6 * 3600;                  // s the clearing of the build cache may take: hundreds of layers on ZFS go one by one
+const CL_PRUNE_RECORD = 'cleanup-cache-prune.json';   // in RUN_DIR while it runs: the agent may restart meanwhile
+const CL_DF_WAIT      = 600;                       // s for each of «Storage»'s expensive Docker questions (dockerd counts on anyway)
+const CL_DF_PARTS     = ['images', 'volumes', 'containers'];     // … one after the other, the most expensive last
+const CL_DF_JOB       = 'cleanup-docker-df';
 const CL_CACHE_FORMAT = 2;                         // 2: sizes are blocks on disk (1 counted apparent sizes)
 const CL_FRESH_DAYS   = 30;                        // a folder changed since then is only "check"
 const CL_MEASURE_TTL  = 6 * 3600;                  // a candidate's measurement must be this fresh to be put away
@@ -268,18 +274,22 @@ desk('cleanup', [
             logLine('cleanup: «where is what» failed at the start: ' . $e->getMessage());
         }
         spaceStart();
+        clDockerJobsStart();
         whereMapStart();
         clScan();
     },
     'tick'    => fn () => clTickEach(clTickParts()),
     'jobs'    => ['cleanup-tour-due' => fn (array $args) => clTourDue(), WHERE_MAP_JOB => fn (array $args) => whereMapJob($args), SPACE_JOB => fn (array $args) => spaceLookJob(),
+                  CL_DF_JOB => fn (array $args) => clDfJob($args),
                   // her let-go: her storerooms deleted (agent/lib/leftovers.php, officeStoreroomsLetGo())
                   'letgo-storerooms' => fn (array $args) => officeLetGoStoreroomsJob()],
     'checks'  => fn (): array => clChecks(),
     'metrics' => fn (): array => clMetrics(),
     'actions' => [
-        'refresh' => fn (array $r) => ['ok' => true, 'state' => clScan()],
-        'scan'    => fn (array $r) => ['ok' => true, 'state' => clScan(optBool($r, 'wake'), true, true)],
+        'refresh' => fn (array $r) => ['ok' => true, 'state' => clScan(ask: 'page')],
+        'scan'    => fn (array $r) => ['ok' => true, 'state' => clScan(optBool($r, 'wake'), true, true, 'click')],
+        // «Ask again» after Docker didn't answer about its build cache
+        'cache_ask' => fn (array $r) => ['ok' => true, 'state' => clScan(ask: 'click')],
         'schedule' => fn (array $r) => clSetSchedule(cronField($r)),
         'install' => fn (array $r) => clInstall(textField($r, 'id')),
         'measure' => fn (array $r) => clMeasure(idList($r, 'ids')),
@@ -298,6 +308,8 @@ desk('cleanup', [
         'where_sizes'   => fn (array $r) => ['ok' => true, 'sizes' => whereSizes()],
         // «Storage» on «Where is what»: how full every pool, disk and share is (agent/lib/space.php), read only
         'space_refresh' => fn (array $r) => ['ok' => true, 'state' => spaceFresh(CL_WHERE_DEBOUNCE)],
+        // … what Docker's images, volumes and containers take: expensive, so only on this click, in the background
+        'docker_df'     => fn (array $r) => clDfAsk(),
         // its «Map»: one share down to the files, a scan on the user's click (agent/lib/wheremap.php), read only
         'where_map'     => fn (array $r) => whereMapAsk(idList($r, 'paths')),
         // «leave these places out» (agent/lib/skipplaces.php): the user's list, then every look of hers anew with it
@@ -344,7 +356,7 @@ function clSkipSet(array $list): array
 function clLetGoFiles(): array
 {
     return [clCacheFile(), clScheduleFile(), DATA_DIR . '/' . WHERE_FILE, DATA_DIR . '/' . WHERE_SIZES_FILE, DATA_DIR . '/' . WHERE_MAP_FILE,
-            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE, RUN_DIR . '/' . CL_PURGE_RECORD];
+            DATA_DIR . '/' . WHERE_MAP_DIR, spaceFile(), spaceHistoryFile(), officeSkipFile(), RUN_DIR . '/' . CL_TOUR_DUE, RUN_DIR . '/' . CL_PURGE_RECORD, RUN_DIR . '/' . CL_PRUNE_RECORD];
 }
 
 function clLetGoBusy(): ?string
@@ -360,7 +372,7 @@ function clLetGoBusy(): ?string
 
 function clTickParts(): array
 {
-    return ['jobs' => 'clJobsTick', 'backup' => 'clBackupFlagTick', 'where' => 'whereJobsTick', 'drill' => 'clDrillCopiesTick',
+    return ['jobs' => 'clJobsTick', 'prune' => 'clPruneTick', 'backup' => 'clBackupFlagTick', 'where' => 'whereJobsTick', 'drill' => 'clDrillCopiesTick',
             'docker' => 'clDockerBackTick', 'scheduled' => 'clScheduledTick', 'space' => 'spaceTick', 'map' => 'whereMapTick'];
 }
 
@@ -551,8 +563,10 @@ function clMetrics(): array
  * Reads the server (quick part), queues the slow work, builds the state.
  * $jobs = false: only look (before changing something — no new search may
  * hold up the change that is about to happen).
+ * $ask: who wants Docker asked about its build cache — «page» (someone opened or renewed her page), «click» (asked for,
+ * or something was just removed) or nobody: the agent's start, a tick and her schedule never ask (clBuildAsk()).
  */
-function clScan(bool $wake = false, bool $jobs = true, bool $deep = false): array
+function clScan(bool $wake = false, bool $jobs = true, bool $deep = false, string $ask = ''): array
 {
     if (isset($GLOBALS['clScanStub'])) {
         return ($GLOBALS['clScanStub'])();        // tests: her look given (an action on a fixture, never the server's)
@@ -650,8 +664,8 @@ function clScan(bool $wake = false, bool $jobs = true, bool $deep = false): arra
             clJobAdd('strays:pools', 'strays', $find($pools, 3, clStrayPrune($pools, officeSkipList()['shares'])), 600);
         }
     }
-    if ($hired && $docker['ok'] && time() - (int) ($cache['build']['at'] ?? 0) > CL_CACHE_TTL) {
-        clJobAdd('cache', 'cache', [['docker', 'system', 'df', '--format', "{{.Type}}\t{{.Size}}\t{{.Reclaimable}}"]], 120);
+    if ($hired && $docker['ok'] && $ask !== '') {
+        clBuildAsk($ask === 'click', $ask === 'click' ? CL_BUILD_WAIT : HOUSE_DOCKER_WAIT);
     }
     $state = clBuild();
     if ($hired) {
@@ -3073,7 +3087,8 @@ function clBuild(): array
             'silent'     => $docker['silent'] ?? false,      // switched on, no answer in time (B15): her tick looks again once it answers
             'compose'    => $docker['compose'],
             'containers' => count($docker['containers']),
-            'cache_at'   => $cache['build']['at'] ?? null,
+            'cache_at'   => clBuildKnown($cache)['at'] ?? null,
+            'build'      => clBuildState($cache),
             'list'       => array_merge(clDrillEntries($raw['drill'] ?? []), clDockerEntries($raw, $cache, $pending)),
         ],
         'backup_running' => clBackupBusy(),
@@ -3118,10 +3133,11 @@ function clBuild(): array
         'trash'     => ['runs' => $runs, 'bytes' => $trashBytes, 'asleep' => array_values((array) ($raw['trash_asleep'] ?? []))],
         'icons'     => clIconState($raw['icons'] ?? [], $cache, $pending),
         'jobs'      => [
-            'busy'      => count($keys),
+            'busy'      => count($keys) + (isset($GLOBALS['clPruneOrphan']) ? 1 : 0),
             'flash'     => $pending('flash'),
             'measuring' => count(array_filter($keys, fn ($k) => str_starts_with($k, 'measure:'))),
             'purging'   => count(array_filter($keys, fn ($k) => str_starts_with($k, 'purge:'))),
+            'docker'    => count(array_filter($keys, fn ($k) => $k === 'prune:cache' || str_starts_with($k, 'df:'))) + (isset($GLOBALS['clPruneOrphan']) ? 1 : 0),
         ],
     ];
     $GLOBALS['clState'] = $state;
@@ -3570,10 +3586,13 @@ function clDockerEntries(array $raw, array $cache, callable $pending): array
             'used_by' => $users($by), 'notes' => $notes, 'why' => null, 'force' => false,
         ];
     }
-    $b = $cache['build'] ?? null;
-    if ($b && $b['reclaimable'] > 0) {
-        $out[] = ['id' => 'cache:build', 'kind' => 'cache', 'name' => 'build cache', 'category' => 'cache', 'bytes' => $b['reclaimable'],
-                  'total' => $b['size'], 'created' => null, 'path' => null, 'used_by' => [], 'notes' => [], 'why' => null, 'force' => false];
+    $b = clBuildKnown($cache);
+    $run = clPruneRun();
+    if ($run !== null || ($b['size'] ?? 0) > 0) {
+        $out[] = ['id' => 'cache:build', 'kind' => 'cache', 'name' => 'build cache', 'category' => 'cache',
+                  'bytes' => $run['bytes'] ?? $b['reclaimable'] ?? 0, 'total' => $b['size'] ?? $run['bytes'] ?? 0, 'count' => $run['count'] ?? $b['offered'] ?? 0,
+                  'shared' => $b['shared'] ?? 0, 'in_use' => $b['in_use'] ?? 0, 'created' => null, 'path' => null, 'used_by' => [], 'notes' => [],
+                  'why' => clBuildWhy($b, $run), 'force' => false];
     }
     return $out;
 }
@@ -5152,6 +5171,7 @@ function clPurge(array $ids, bool $volumes, bool $images): array
             $volumeUsers[$v] = true;
         }
     }
+    $imagesGone = false;
     $volumeRun = null;                          // the storeroom's run for the stacks' volumes, made with the first one
     $place = $volumes ? clVolumePlace() : null;
     foreach ($todo as $run) {
@@ -5194,9 +5214,13 @@ function clPurge(array $ids, bool $volumes, bool $images): array
                 };
             }
             foreach ($images ? $it['images'] : [] as $i) {
-                $done['images'][] = ($known['images'][clNormImage($i)]['id'] ?? null) !== null
-                    ? ['name' => $i, 'ok' => houseDocker(['image', 'rm', $i], 120, $docker)[0] === 0]
-                    : ['name' => $i, 'ok' => true, 'absent' => true];
+                if (($known['images'][clNormImage($i)]['id'] ?? null) === null) {
+                    $done['images'][] = ['name' => $i, 'ok' => true, 'absent' => true];
+                    continue;
+                }
+                $ok = houseDocker(['image', 'rm', $i], 120, $docker)[0] === 0;
+                $done['images'][] = ['name' => $i, 'ok' => $ok];
+                $imagesGone = $imagesGone || $ok;
             }
         }
         $results[] = $done;
@@ -5204,12 +5228,16 @@ function clPurge(array $ids, bool $volumes, bool $images): array
     if ($volumeRun !== null && !$volumeRun['items']) {
         clRunTidy($volumeRun['path'], $volumeRun['root']);
     }
-    return ['ok' => true, 'results' => $results, 'state' => clScan()];
+    if ($imagesGone) {
+        clImagesGone();
+    }
+    return ['ok' => true, 'results' => $results, 'state' => clScan(ask: $imagesGone ? 'click' : '')];
 }
 
 /**
  * Docker's leftovers can't be renamed into the storeroom: a volume of the local driver is copied into it first
- * (clVolumeAway()); images, the build cache and volumes that can't be copied are removed for good — never forced
+ * (clVolumeAway()); images, the build cache and volumes that can't be copied are removed for good — never forced.
+ * The build cache comes last and goes in the background: what the images beside it held is its own by then
  */
 function clRemove(array $ids): array
 {
@@ -5225,9 +5253,14 @@ function clRemove(array $ids): array
         if ($e['category'] === 'used') {
             throw new Problem('cleanup_in_use', ['name' => $e['name']]);
         }
+        if ($e['kind'] === 'cache' && $e['why'] === 'cache_running') {
+            throw new Problem('cleanup_cache_running');
+        }
         $todo[] = $e;
     }
+    usort($todo, fn ($a, $b) => ($a['kind'] === 'cache') <=> ($b['kind'] === 'cache'));
     $results = [];
+    $imagesGone = false;
     // what a drill left goes through his sweeper (the same look and removal as his own, by the ids he listed)
     $drill = array_values(array_filter($todo, fn ($e) => $e['kind'] === 'drill'));
     $todo = array_values(array_filter($todo, fn ($e) => $e['kind'] !== 'drill'));
@@ -5250,13 +5283,14 @@ function clRemove(array $ids): array
             $results[] = ['id' => $e['id']] + clVolumeAway($docker, $e['name'], $volumeRun, $place);
             continue;
         }
+        if ($e['kind'] === 'cache') {
+            $results[] = ['id' => $e['id']] + clPruneBegin($imagesGone);
+            continue;
+        }
         // a tagged image goes by its tags (removing the id would refuse while it has several), a dangling one by its id
-        $command = match ($e['kind']) {
-            'image'  => array_merge(['image', 'rm'], $e['refs'] ?: [$e['image_id']]),
-            'cache'  => ['builder', 'prune', '-f'],
-        };
-        [$exit, , $err] = houseDocker($command, 300, $docker);      // a silent Docker: refused at once (B15)
+        [$exit, , $err] = houseDocker(array_merge(['image', 'rm'], $e['refs'] ?: [$e['image_id']]), 300, $docker);      // a silent Docker: refused at once (B15)
         if ($exit === 0) {
+            $imagesGone = true;
             $results[] = ['id' => $e['id'], 'ok' => true];
             logLine("Dustdevil removed Docker's {$e['kind']} {$e['name']}" . ($e['bytes'] ? ' (' . clHuman($e['bytes']) . ')' : ''));
         } else {
@@ -5267,10 +5301,282 @@ function clRemove(array $ids): array
     if ($volumeRun !== null && !$volumeRun['items']) {
         clRunTidy($volumeRun['path'], $volumeRun['root']);
     }
+    if ($imagesGone) {
+        clImagesGone();
+    }
+    return ['ok' => true, 'results' => $results, 'state' => clScan(ask: $imagesGone ? 'click' : '')];
+}
+
+// --------------------------------------------------------------------- Docker's build cache
+
+/** What Docker last said about its build cache, or null: never asked (2.1.0's record too — it wrote 0 when Docker gave no answer) */
+function clBuildKnown(array $cache): ?array
+{
+    $b = $cache['build'] ?? null;
+    return is_array($b) && is_int($b['offered'] ?? null) ? $b : null;
+}
+
+/** Why the build cache can't be chosen: it is being cleared, a build uses it, or images hold all of it — null: something can go */
+function clBuildWhy(?array $b, ?array $run): ?string
+{
+    return match (true) {
+        $run !== null                  => 'cache_running',
+        ($b['reclaimable'] ?? 0) > 0   => null,
+        ($b['in_use'] ?? 0) > 0        => 'cache_in_use',
+        ($b['shared'] ?? 0) > 0        => 'cache_shared',
+        default                        => 'cache_kept',
+    };
+}
+
+/**
+ * Her page's words about the build cache: what Docker said and when, that it gave no answer (`fail` — what it said before
+ * stays, with its age), a clearing that runs (`run`), how the last one ended (`last`), and whether images were removed
+ * since (`images_gone`): their space comes free only with the build cache.
+ */
+function clBuildState(array $cache): array
+{
+    $b = clBuildKnown($cache);
+    $run = clPruneRun();
+    return ['at' => $b['at'] ?? null, 'size' => $b['size'] ?? null, 'reclaimable' => $b['reclaimable'] ?? null, 'count' => $b['count'] ?? null,
+            'shared' => $b['shared'] ?? null, 'fail' => $cache['build_fail'] ?? null, 'run' => $run, 'last' => $cache['prune_last'] ?? null,
+            'images_gone' => $run === null && ($b['reclaimable'] ?? 0) > 0 ? $cache['images_gone'] ?? null : null];
+}
+
+/**
+ * Asks Docker about its build cache (lib/dockerdisk.php) — one question at a time (the agent does one thing after the
+ * other), none while it is being cleared. $click: someone asked for it, or something was just removed. Without it (her page
+ * opened or renewed) a Docker that gave no answer before is not asked again: that needs a click (Benj, 2026-12-31).
+ */
+function clBuildAsk(bool $click, int $wait = HOUSE_DOCKER_WAIT): void
+{
     $cache = clCache();
-    unset($cache['build']);                    // ask Docker again
+    if (clPruneRun() !== null || houseDockerSilent() || (!$click && !empty($cache['build_fail']))) {
+        return;
+    }
+    $r = dockerDiskAsk('cache', $wait);
+    if ($r['ok']) {
+        $cache['build'] = ['at' => time()] + $r['data'];
+        unset($cache['build_fail']);
+        if ($r['data']['reclaimable'] === 0) {
+            unset($cache['images_gone']);
+        }
+    } else {
+        $cache['build_fail'] = ['at' => time(), 'why' => $r['why']];
+        logLine('Dustdevil asked Docker about its build cache: ' . ($r['why'] === 'slow' ? 'no answer in time' : 'an answer she can\'t read') . ' - asked again only on a click');
+    }
     clSaveCache($cache);
-    return ['ok' => true, 'results' => $results, 'state' => clScan()];
+}
+
+/** Images were removed: their layers stay while the build cache holds them (her page says so) */
+function clImagesGone(): void
+{
+    $cache = clCache();
+    $cache['images_gone'] = time();
+    clSaveCache($cache);
+}
+
+/** A process by its pid and start time (/proc: a pid used again has another one) — null: gone */
+function clProcStart(int $pid): ?int
+{
+    $stat = $pid > 1 ? (string) @file_get_contents("/proc/$pid/stat") : '';
+    $f = explode(' ', substr($stat, (int) strrpos($stat, ')') + 2));       // after the name: field 3 is the state
+    return ($f[0] ?? 'Z') !== 'Z' && ctype_digit($f[19] ?? '') ? (int) $f[19] : null;
+}
+
+/** The clearing of the build cache that waits or runs: {since, count, bytes} — also one an earlier agent started; null: none */
+function clPruneRun(): ?array
+{
+    $jobs = $GLOBALS['clJobs'];
+    $job = $jobs['running']['prune:cache'] ?? $jobs['queue']['prune:cache'] ?? $GLOBALS['clPruneOrphan'] ?? null;
+    return $job === null ? null : ['since' => $job['asked'], 'count' => $job['count'], 'bytes' => $job['bytes']];
+}
+
+/**
+ * Clears the build cache in the background: Docker's own `/build/prune` without `all`, at the same socket the numbers come
+ * from (`docker builder prune` would take the builder chosen in buildx, perhaps another one). $anew: asked again first,
+ * images were just removed.
+ */
+function clPruneBegin(bool $anew): array
+{
+    if (clPruneRun() !== null) {
+        return ['ok' => false, 'error' => ['key' => 'cleanup_cache_running', 'params' => []]];
+    }
+    if ($anew) {
+        clBuildAsk(true, CL_BUILD_WAIT);
+    }
+    if (houseDockerSilent()) {
+        return ['ok' => false, 'error' => ['key' => 'docker_silent', 'params' => []]];
+    }
+    $b = clBuildKnown(clCache());
+    $job = ['asked' => time(), 'count' => $b['offered'] ?? 0, 'bytes' => $b['reclaimable'] ?? 0];
+    clJobAdd('prune:cache', 'prune', [houseDockerApiCommand('POST', '/build/prune', CL_PRUNE_MAX)], CL_PRUNE_MAX + 60, true, $job);
+    logLine("Dustdevil clears Docker's build cache: {$job['count']} entries, " . clHuman($job['bytes']) . ' by Docker\'s count');
+    return ['ok' => true, 'started' => true];
+}
+
+/** Its process noted in RAM, for an agent that starts meanwhile */
+function clPruneNote(array $job, int $pid): void
+{
+    try {
+        writeAtomic(RUN_DIR . '/' . CL_PRUNE_RECORD, jsonEncode(['v' => 1, 'pid' => $pid, 'start' => clProcStart($pid), 'asked' => $job['asked'],
+            'count' => $job['count'], 'bytes' => $job['bytes']]), 0600, 0, 0);
+    } catch (Throwable $e) {
+        logLine('Dustdevil: ' . $e->getMessage());
+    }
+}
+
+/**
+ * How it ended, for her page: `done` with what Docker says it deleted, `failed` with its words, `slow` (stopped after
+ * CL_PRUNE_MAX), `lost`: the agent restarted meanwhile, so nobody heard Docker's answer. Docker is asked anew what is left.
+ */
+function clPruneEnd(array $last, bool $ask = true): void
+{
+    @unlink(RUN_DIR . '/' . CL_PRUNE_RECORD);
+    unset($GLOBALS['clPruneOrphan']);
+    $cache = clCache();
+    $cache['prune_last'] = ['at' => time()] + $last;
+    if ($last['how'] === 'done') {
+        unset($cache['build'], $cache['images_gone']);         // what Docker said before no longer holds
+    }
+    clSaveCache($cache);
+    logLine("Dustdevil: clearing Docker's build cache ended ({$last['how']})" . (isset($last['count']) ? ": {$last['count']} entries, " . clHuman($last['bytes']) . ' by Docker\'s count' : '')
+        . (isset($last['detail']) ? ": {$last['detail']}" : ''));
+    if ($ask) {
+        clBuildAsk(true);
+    }
+}
+
+/** Docker's answer to `/build/prune` → {how, count?, bytes?, detail?} */
+function clPruneResult(string $text, bool $killed): array
+{
+    if ($killed) {
+        return ['how' => 'slow'];
+    }
+    [$code, $body] = houseDockerApiAnswer($text);
+    $j = json_decode($body, true);
+    if ($code === 200 && is_array($j)) {
+        return ['how' => 'done', 'count' => count((array) ($j['CachesDeleted'] ?? [])), 'bytes' => max(0, (int) ($j['SpaceReclaimed'] ?? 0))];
+    }
+    return $code === 200 ? ['how' => 'lost'] : ['how' => 'failed', 'detail' => is_string($j['message'] ?? null) ? substr(trim($j['message']), 0, 300) : ($code ? "HTTP $code" : null)];
+}
+
+/** Every tick: a clearing an earlier agent started — its process gone, it is over (one look into /proc while there is one) */
+function clPruneTick(): void
+{
+    $o = $GLOBALS['clPruneOrphan'] ?? null;
+    if ($o === null || clProcStart($o['pid']) === $o['start']) {       // its curl gives up by itself after CL_PRUNE_MAX
+        return;
+    }
+    clPruneEnd(['how' => 'lost']);
+    if (isset($GLOBALS['clRaw'])) {
+        clWrite(clBuild());
+    }
+}
+
+/**
+ * At her start: what ran when the agent went. A clearing still going on is shown as running and seen to its end
+ * (clPruneTick()); one that is gone is said to be over; questions of «Storage» are said to be cut. Nothing is asked again here.
+ */
+function clDockerJobsStart(): void
+{
+    $r = readJson(RUN_DIR . '/' . CL_PRUNE_RECORD);
+    if (is_array($r) && is_int($r['pid'] ?? null) && is_int($r['asked'] ?? null)) {
+        $start = is_int($r['start'] ?? null) ? $r['start'] : null;
+        if ($start !== null && clProcStart($r['pid']) === $start) {
+            $GLOBALS['clPruneOrphan'] = ['pid' => $r['pid'], 'start' => $start, 'asked' => $r['asked'], 'count' => (int) ($r['count'] ?? 0), 'bytes' => (int) ($r['bytes'] ?? 0)];
+        } else {
+            clPruneEnd(['how' => 'lost'], false);
+        }
+    }
+    $before = $cache = clCache();
+    $old = $GLOBALS['space']['docker']['df'] ?? null;
+    if (!isset($cache['df']) && is_array($old) && is_int($old['at'] ?? null)) {        // up to 2.1.0 all four together, with one time
+        $cache['df'] = array_map(fn ($p) => $p + ['at' => $old['at']], array_filter(array_intersect_key($old, array_flip(CL_DF_PARTS)), 'is_array'));
+    }
+    foreach ((array) ($cache['df_asking'] ?? []) as $part) {
+        $cache['df_fail'][$part] = ['at' => time(), 'why' => 'cut'];
+    }
+    unset($cache['df_asking']);
+    if ($cache !== $before) {
+        clSaveCache($cache);
+    }
+}
+
+// --------------------------------------------------------------------- «Storage»: Docker's images, volumes, containers
+
+/**
+ * What «Storage» shows of Docker's own count: {df: {at, <part>: {size, reclaimable, count, active, at}}, asking: [part],
+ * failed: {<part>: {at, why}}} — each part with its own time; a part Docker didn't answer keeps what it said before.
+ */
+function clDfState(): array
+{
+    $cache = clCache();
+    $df = array_filter((array) ($cache['df'] ?? []), 'is_array');
+    $build = clBuildKnown($cache);
+    if ($build !== null) {
+        $df['cache'] = $build;
+    }
+    $failed = (array) ($cache['df_fail'] ?? []) + (isset($cache['build_fail']) ? ['cache' => $cache['build_fail']] : []);
+    return ['df' => $df ? ['at' => max(array_map(fn ($p) => (int) ($p['at'] ?? 0), $df))] + $df : null,
+            'asking' => array_values((array) ($cache['df_asking'] ?? [])), 'failed' => $failed];
+}
+
+/** The click on «Ask Docker»: the three expensive questions, one after the other, each a process of its own (CL_DF_JOB) */
+function clDfAsk(): array
+{
+    $space = spaceScan(false, false);
+    if (($space['docker'] ?? null) === null || !file_exists($GLOBALS['houseDockerSock'] ?? HOUSE_DOCKER_SOCK) || houseDockerSilent()) {
+        throw new Problem('docker_silent');
+    }
+    if ($space['docker']['asleep']) {
+        throw new Problem('cleanup_asleep', ['name' => 'Docker']);
+    }
+    clBuildAsk(true, CL_BUILD_WAIT);
+    $cache = clCache();
+    if (empty($cache['df_asking'])) {
+        $cache['df_asking'] = CL_DF_PARTS;
+        clSaveCache($cache);
+        clDfNext();
+    }
+    return ['ok' => true, 'state' => spaceDockerAnew()];
+}
+
+function clDfNext(): void
+{
+    $part = array_values((array) (clCache()['df_asking'] ?? []))[0] ?? null;
+    if ($part !== null) {
+        clJobAdd("df:$part", 'df', [$GLOBALS['clDfCommand'] ?? [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', CL_DF_JOB, $part]], CL_DF_WAIT + 60, true);
+    }
+}
+
+/** php agent.php job cleanup-docker-df <part>: the question in a process of its own; prints dockerDiskAsk()'s answer */
+function clDfJob(array $args): int
+{
+    $part = $args[0] ?? '';
+    if (!in_array($part, CL_DF_PARTS, true)) {
+        return 2;
+    }
+    echo jsonEncode(dockerDiskAsk($part, CL_DF_WAIT)), "\n";
+    return 0;
+}
+
+/** A question of «Storage» ended: its answer, or that there was none (never asked again by itself); then the next one */
+function clDfDone(string $part, string $text, bool $killed): void
+{
+    $r = json_decode($text, true);
+    $cache = clCache();
+    if (!$killed && !empty($r['ok']) && is_array($r['data'] ?? null)) {
+        $cache['df'][$part] = $r['data'] + ['at' => time()];
+        unset($cache['df_fail'][$part]);
+    } else {
+        $why = $killed ? 'slow' : (in_array($r['why'] ?? null, ['slow', 'answer'], true) ? $r['why'] : 'answer');
+        $cache['df_fail'][$part] = ['at' => time(), 'why' => $why];
+        logLine("Dustdevil asked Docker about its $part: " . ($why === 'slow' ? 'no answer in ' . CL_DF_WAIT . ' s' : 'no answer she can read') . ' - asked again only on a click');
+    }
+    $cache['df_asking'] = array_values(array_diff((array) ($cache['df_asking'] ?? []), [$part]));
+    clSaveCache($cache);
+    clDfNext();
+    spaceDockerAnew();
 }
 
 // --------------------------------------------------------------------- Docker's volumes
@@ -6795,7 +7101,8 @@ function clJobsTick(): void
                 $jobs['running'][$key]['exit'][$i] = $st['exitcode'];
             }
         }
-        $killed = $alive && !$cut && $job['timeout'] && time() - $job['since'] > $job['timeout'];
+        $took = isset($job['began']) ? (hrtime(true) - $job['began']) / 1e9 : time() - $job['since'];       // the clock set anew ends no job
+        $killed = $alive && !$cut && $job['timeout'] && $took > $job['timeout'];
         if ($alive && !$killed && !$cut) {
             continue;
         }
@@ -6811,8 +7118,9 @@ function clJobsTick(): void
         foreach ($job['procs'] as $p) {
             proc_close($p);
         }
-        clJobDone($jobs['running'][$key], $killed);
-        unset($jobs['running'][$key]);
+        $done = $jobs['running'][$key];
+        unset($jobs['running'][$key]);                 // first: what follows may ask whether it still runs (clPruneEnd())
+        clJobDone($done, $killed);
         $changed = true;
     }
     if (!empty($GLOBALS['clIconNext'])) {
@@ -6827,7 +7135,7 @@ function clJobsTick(): void
         if (!$job['first'] && $busy >= $limit) {
             continue;
         }
-        if ($job['type'] !== 'purge' && !runDirRoom()) {
+        if (!in_array($job['type'], ['purge', 'prune'], true) && !runDirRoom()) {
             continue;                                // the RAM folder is over its budget or /run nearly full: waits (lib/rundir.php)
         }
         unset($jobs['queue'][$key]);
@@ -6838,6 +7146,10 @@ function clJobsTick(): void
             $cache = clCache();
             $cache['sizes'][substr($key, 8)] = ['at' => time(), 'error' => true];
             clSaveCache($cache);
+        } elseif ($job['type'] === 'prune') {
+            clPruneEnd(['how' => 'failed', 'detail' => null], false);
+        } elseif ($job['type'] === 'df') {
+            clDfDone(substr($key, 3), '', false);
         }
         $changed = true;
     }
@@ -6888,8 +7200,10 @@ function clJobStart(array $job): ?array
     }
     if ($job['type'] === 'purge') {
         clPurgeNote(substr($job['key'], 6), 'begin', proc_get_status($procs[0])['pid'], is_int($job['bytes'] ?? null) ? $job['bytes'] : null);
+    } elseif ($job['type'] === 'prune') {
+        clPruneNote($job, proc_get_status($procs[0])['pid']);
     }
-    return $job + ['procs' => $procs, 'exit' => array_fill(0, $n, null), 'pipe' => $pipe, 'buf' => '', 'cut' => false, 'since' => time(), 'noted' => hrtime(true)];
+    return $job + ['procs' => $procs, 'exit' => array_fill(0, $n, null), 'pipe' => $pipe, 'buf' => '', 'cut' => false, 'since' => time(), 'began' => hrtime(true), 'noted' => hrtime(true)];
 }
 
 /** A run emptied for good in the background: rm -v, its names counted (CL_PURGE_COUNT) for her record; $bytes: her measurement */
@@ -7009,9 +7323,17 @@ function clJobRead(array $job): array
 
 function clJobDone(array $job, bool $killed): void
 {
-    $cache = clCache();
     $key = $job['key'];
     [$text, $cut] = clJobRead($job);
+    if ($job['type'] === 'prune') {
+        clPruneEnd($cut ? ['how' => 'lost'] : clPruneResult($text, $killed));
+        return;
+    }
+    if ($job['type'] === 'df') {
+        clDfDone(substr($key, 3), $text, $killed);
+        return;
+    }
+    $cache = clCache();
     $took = time() - $job['since'];
     if ($cut) {
         logLine(sprintf('Dustdevil stopped %s at its limit of %d KB (the result is partial)', $key, intdiv(clJobMax($job), 1024)));
@@ -7082,18 +7404,6 @@ function clJobDone(array $job, bool $killed): void
         $cache['strays']['skipped'] = array_sum($skippedAll);
         $cache['strays']['skipped_dirs'] = array_slice(array_keys($skippedAll), 0, 10);
         logLine(sprintf('Dustdevil looked for stray templates (%s): %d found, %d in backups left out (%d s)', $which, count($paths), array_sum($skipped), $took));
-    } elseif ($job['type'] === 'cache') {
-        // "Build Cache  237.2MB  95.67MB" — Docker counts in powers of 1000
-        $bytes = function (string $s): int {
-            $power = ['' => 0, 'K' => 1, 'M' => 2, 'G' => 3, 'T' => 4, 'P' => 5];
-            return preg_match('/([\d.]+)\s*([kKMGTP]?)B/', $s, $m) ? (int) round((float) $m[1] * 1000 ** $power[strtoupper($m[2])]) : 0;
-        };
-        $cache['build'] = ['at' => time(), 'size' => 0, 'reclaimable' => 0];    // also when Docker says nothing: ask again only later
-        foreach (rows($text) as $f) {
-            if (count($f) >= 3 && stripos($f[0], 'build') === 0) {
-                $cache['build'] = ['at' => time(), 'size' => $bytes($f[1]), 'reclaimable' => $bytes($f[2])];
-            }
-        }
     } elseif ($job['type'] === 'icons') {
         // pictures checked the way Unraid's downloader will fetch them later
         $now = time();

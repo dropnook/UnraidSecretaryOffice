@@ -85,6 +85,7 @@ require __DIR__ . '/lib/mounts.php';
 require __DIR__ . '/lib/skipplaces.php';    // «leave these places out»: the user's list and its one rule (officeSkipWhy())
 require __DIR__ . '/lib/backupscript.php';
 require __DIR__ . '/lib/house.php';
+require __DIR__ . '/lib/dockerdisk.php';    // what Docker says its data takes: the one place that asks its system/df
 require __DIR__ . '/lib/notifycenter.php';     // the Team Lead's notification centre: the gate in front of officeNotify()
 require __DIR__ . '/lib/snapshotplans.php';
 require __DIR__ . '/lib/officeupdate.php';

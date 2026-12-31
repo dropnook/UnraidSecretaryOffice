@@ -352,12 +352,13 @@ function houseDocker(array $args, int $wait = HOUSE_DOCKER_WAIT, string $docker 
 
 /**
  * One docker call of houseDocker(): an answer ends the quiet time; a time-out starts it only when Docker doesn't say
- * its version either (houseDockerAnswers() — unless the call was that look itself)
+ * its version either (houseDockerAnswers() — unless the call was that look itself). $command: what runs instead of the
+ * docker command (houseDockerApi()'s curl), $args then only its name for the log.
  */
-function houseDockerCall(string $docker, array $args, int $wait): array
+function houseDockerCall(string $docker, array $args, int $wait, ?array $command = null): array
 {
     houseDockerPulse();
-    $r = run([$docker, ...$args], $wait);
+    $r = run($command ?? [$docker, ...$args], $wait);
     if ($r[0] !== 124) {
         houseDockerHeard();
     } elseif ($args !== HOUSE_DOCKER_VERSION && houseDockerAnswers($docker)) {
@@ -371,6 +372,40 @@ function houseDockerCall(string $docker, array $args, int $wait): array
         }
     }
     return $r;
+}
+
+/**
+ * One question to Docker's API at its socket, by houseDocker()'s rules (a silent Docker is not asked, a longer wait only
+ * once Docker answered lately, a time-out looks whether Docker answers at all): for what the docker command can only ask
+ * together with something expensive (lib/dockerdisk.php).
+ *
+ * @return array{0:int, 1:int, 2:string} curl's exit (124: no answer in time), the HTTP status (0: none), the body
+ */
+function houseDockerApi(string $path, int $wait = HOUSE_DOCKER_WAIT, string $docker = 'docker'): array
+{
+    if (houseDockerSilent($docker)) {
+        return [124, 0, ''];
+    }
+    if ($wait > HOUSE_DOCKER_WAIT && !houseDockerAnsweredLately() && houseDockerCall($docker, HOUSE_DOCKER_VERSION, HOUSE_DOCKER_WAIT)[0] === 124) {
+        return [124, 0, ''];
+    }
+    $r = houseDockerCall($docker, ['api'], $wait, houseDockerApiCommand('GET', $path));
+    return [$r[0], ...houseDockerApiAnswer($r[1])];
+}
+
+/** curl at Docker's socket: the body, then the HTTP status on a line of its own. $max: s after which curl itself gives up */
+function houseDockerApiCommand(string $method, string $path, ?int $max = null): array
+{
+    return ['curl', '-sS', '--unix-socket', $GLOBALS['houseDockerSock'] ?? HOUSE_DOCKER_SOCK, '-X', $method, ...($max !== null ? ['--max-time', (string) $max] : []),
+            '-w', '\n%{http_code}', "http://docker$path"];
+}
+
+/** @return array{0:int, 1:string} the HTTP status (0: none came) and the body of a houseDockerApiCommand()'s output */
+function houseDockerApiAnswer(string $out): array
+{
+    $nl = strrpos($out, "\n");
+    $code = $nl === false ? '' : substr($out, $nl + 1);
+    return preg_match('/^[1-5]\d\d$/D', $code) === 1 ? [(int) $code, substr($out, 0, $nl)] : [0, ''];
 }
 
 /** Does Docker answer at all? `docker version` within HOUSE_DOCKER_LOOK s (the agent's pulse before the wait) */
