@@ -200,7 +200,7 @@ final class HippoBench
             $GLOBALS[$k] = null;
         }
         $GLOBALS['hippoDueNext'] = $GLOBALS['hippoTestNext'] = 0;
-        file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1}}');
+        file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1,"backup":1}}');         // Mr. Backupsy too: let go, his settings count no more (hippoSavedAll())
         $GLOBALS['agentStaffFile'] = "$tmp/staff.json";
         $GLOBALS['hippoAsk'] = fn (string $what, string $dev, array $with, array $words): array => $this->ask($what, $dev, $with, $words);
     }
@@ -3682,6 +3682,7 @@ function testHippoHome(): void
     $set = fn (string $mode): array => ['general' => ['dumps_share' => ['x']], 'kopia' => ['enabled' => ['yes']], 'share|appdata' => ['mode' => [$mode]]];
     same('hippo home: only snapshots of the data folder: they lie on the same pool, so it is in no backup; with Kopia it is', [false, true],
         [$home($disks, '/mnt/user/appdata/office', $set('snapshot'))['away'], $home($disks, '/mnt/user/appdata/office', $set('kopia'))['away']]);
+    same('hippo home: no backup set up at Mr. Backupsy\'s: whether the record is in one isn\'t known; set up, he says it', [true, false], [$x['unset'] ?? null, $home($disks, '/mnt/user/appdata/office', $set('snapshot'))['unset'] ?? null]);
     same('hippo home: written with the pool\'s own path', 'cache', $home($disks, '/mnt/cache/appdata/office')['on']);
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     $keys = array_values(array_filter(array_keys(langFile(OFFICE_WEB . '/desks/hippocrash/lang/de.json')), fn (string $k): bool => str_starts_with($k, 'home.')));

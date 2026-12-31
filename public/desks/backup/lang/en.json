@@ -452,6 +452,8 @@
   "setup.filter.none": "Nothing in this step fits the filter.",
   "setup.sub_new": "Nothing is set up yet — this is my proposal for this server. Check it, change it, then apply.",
   "setup.sub_have": "Your current settings, plus my proposal for anything new. Change it, then apply.",
+  "guide.line": "Which backup helps against what?",
+  "guide.find": "Backup guide: the 3-2-1 rule, protection from ransomware",
   "setup.bar_sub": "server read {when}",
   "setup.discard": "Discard",
   "setup.ch_share": "Share {share}: {key}",

@@ -1,6 +1,7 @@
 {
   "keys": [
     "drift",
+    "guide.find",
     "help.buttons",
     "help.draft",
     "help.files",
@@ -71,6 +72,7 @@
     "tile.vms"
   ],
   "texts": [
+    "guide.line",
     "help.apply",
     "help.buttons_text",
     "help.details",

@@ -140,6 +140,7 @@
   "common.bubble_away": "Le coursier n'est pas là — rien de nouveau ne m'arrive. Dès qu'il revient, je montre de nouveau mon poste.",
   "common.scanned_ago": "analysé {when}",
   "common.page_help": "Comment lire cette page",
+  "common.guide_link": "Voir le guide (en anglais)",
   "protect.offsite": "hors site",
   "protect.offsite_text": "snapshot local + copie hors site, chiffrée avec Kopia dans ton stockage",
   "protect.local": "local seulement",

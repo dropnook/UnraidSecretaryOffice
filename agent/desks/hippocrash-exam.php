@@ -890,7 +890,8 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
 
 /**
  * Where the disk file lies, and how far it gets from there: boot — what Unraid starts from: stick | disk (7.3's internal boot) · saved — does Mr. Backupsy's run save it · on — the pool the data folder
- * is on, null: not known without looking · same — on the very disks Unraid starts from · share, away, partners: is the data folder itself saved elsewhere, and does it go to a partner. $disks: disks.ini
+ * is on, null: not known without looking · same — on the very disks Unraid starts from · share, away, partners: is the data folder itself saved elsewhere, and does it go to a partner ·
+ * unset: no backup set up at Mr. Backupsy's, so whether it is in one isn't known. $disks: disks.ini
  */
 function hippoHome(array $settings, ?array $truth, array $apps, array $disks, string $dir = DATA_DIR, string $shares = WA_SHARES_DIR): array
 {
@@ -904,5 +905,5 @@ function hippoHome(array $settings, ?array $truth, array $apps, array $disks, st
     $data = $share === null ? null : backupProtectionInfo("/mnt/user/$share" . ($m[3] ?? ''), $settings, $apps, $truth);
     $boot = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), array_filter($disks, fn (array $d): bool => ($d['type'] ?? '') === 'Boot' && ($d['device'] ?? '') !== ''));
     $pool = array_map(fn (array $d): string => hippoOnDisk((string) ($d['device'] ?? '')), $on === null ? [] : diskstatePlacesOf($on, $disks));
-    return ['boot' => $boot ? 'disk' : 'stick', 'same' => (bool) array_intersect($boot, $pool), 'saved' => !in_array($flash['level'], [null, 'none'], true), 'on' => $on, 'share' => $share, 'away' => $data !== null && in_array($data['level'], ['offsite', 'usb'], true), 'partners' => array_values($data['partners'] ?? [])];
+    return ['boot' => $boot ? 'disk' : 'stick', 'same' => (bool) array_intersect($boot, $pool), 'saved' => !in_array($flash['level'], [null, 'none'], true), 'on' => $on, 'share' => $share, 'away' => $data !== null && in_array($data['level'], ['offsite', 'usb'], true), 'partners' => array_values($data['partners'] ?? []), 'unset' => !$settings];
 }

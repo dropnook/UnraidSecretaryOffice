@@ -17,7 +17,8 @@ declare(strict_types=1);
  *
  * A share's `saved` (hippoSaved()) is what Mr. Backupsy's runs really made (backupProtectionInfo()), and only a copy that doesn't die with the
  * disk: offsite | partner | usb — and `less`: folders that copy doesn't hold; such a share is not saved whole. `server`: a copy on this server, where isn't looked at · `snapshot`: only local snapshots, on the same pool or
- * disk — they die with it · none · unset: no backup set up here. Other people's backups he doesn't know.
+ * disk — they die with it · none · unset: no backup set up at Mr. Backupsy's, or he was let go (hippoSavedAll()): nothing is known,
+ * and nothing is said — whoever backs up in another way isn't told that there is none.
  */
 
 const HIPPO_SAVED = ['offsite', 'partner', 'usb'];         // what counts

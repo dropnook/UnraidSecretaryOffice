@@ -458,6 +458,8 @@
   "setup.filter.none": "Niente in questo passo corrisponde al filtro.",
   "setup.sub_new": "Non è ancora configurato niente — questa è la mia proposta per questo server. Controlla, cambia, poi applica.",
   "setup.sub_have": "Le tue impostazioni attuali, più la mia proposta per tutto quello che è nuovo. Cambia, poi applica.",
+  "guide.line": "Quale backup aiuta contro che cosa?",
+  "guide.find": "Guida ai backup: regola 3-2-1, protezione dal ransomware",
   "setup.bar_sub": "server letto {when}",
   "setup.discard": "Scarta",
   "setup.ch_share": "Condivisione {share}: {key}",

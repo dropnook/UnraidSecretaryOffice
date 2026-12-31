@@ -5479,6 +5479,8 @@ function renderSetup() {
   const pt = el('div', 'bk-pagehead-text');
   pt.appendChild(el('div', 'bk-pagehead-title', T('setup.page')));
   if (pageSub) pt.appendChild(el('p', 'bk-pagehead-sub', pageSub));
+  const guide = Office.place('guide', Office.guideLine(T('guide.line')));
+  if (guide) pt.appendChild(guide);
   const pa = el('div', 'bk-pagehead-actions');
   pa.append(again, measure, preset, forget);
   ph.append(pt, pa);
@@ -10361,6 +10363,8 @@ Office.places(ID, [
   ...['setup.preset.title', 'setup.kopia', 'setup.targets', 'setup.vms', 'setup.apps', 'setup.shares', 'setup.retention', 'setup.general', 'setup.sources',
     'setup.messages'].map((key) => ({ kind: 'step', key, ...SETUP, ...(STEP_TILE[key] ? { route: setupRoute(STEP_TILE[key]) } : {}), ...when(key) })),
   { kind: 'step', key: 'setup.first.title', ...SETUP, shown: () => !placeStands() },
+  // the line to the public backup guide in the page's head: found by «guide», «3-2-1», «ransomware»
+  { kind: 'guide', key: 'guide.find', text: 'guide.line', anchor: 'guide', ...SETUP },
   ...['setup.ds_label', 'setup.g_flash', 'setup.g_prefix', 'setup.g_btrfs_free', 'setup.g_btrfs_all', 'setup.g_libvirt', 'setup.g_notify',
     'setup.p_compression', 'setup.p_ignore', 'setup.g_zfs', 'setup.g_btrfs_days']
     .map((key) => ({ kind: 'setting', key, ...SETUP, ...when(key), route: setupRoute(STEP_TILE[PART[key] || 'setup.general']) })),

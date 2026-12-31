@@ -140,6 +140,7 @@
   "common.bubble_away": "The messenger isn't at work — no news reaches me. I show my desk again once he is back.",
   "common.scanned_ago": "scanned {when}",
   "common.page_help": "How to read this page",
+  "common.guide_link": "To the guide",
   "protect.offsite": "offsite",
   "protect.offsite_text": "local snapshot + offsite copy, encrypted with Kopia in your storage",
   "protect.local": "only local",

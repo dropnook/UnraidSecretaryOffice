@@ -81,6 +81,11 @@ export function desks() {
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
 
+/** The public backup guide's address per language, as src/bootstrap.php has it (the one place for it) */
+function guideUrls() {
+  const list = /const OFFICE_GUIDE_URLS = \[([^\]]*)\];/.exec(fs.readFileSync(path.join(REPO, 'src', 'bootstrap.php'), 'utf8'));
+  return Object.fromEntries([...(list ? list[1] : '').matchAll(/'(\w+)' => '([^']+)'/g)].map((m) => [m[1], m[2]]));
+}
 function languages() {
   return fs.readdirSync(path.join(PUBLIC, 'lang')).filter((f) => /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?\.json$/.test(f))
     .map((f) => ({ code: f.replace(/\.json$/, ''), name: ((readJson(path.join(PUBLIC, 'lang', f)) || {})._meta || {}).name || f }))
@@ -191,7 +196,7 @@ export async function startHarness(opts = {}) {
     version: VERSION, host,
     desks: list.map((d) => ({ ...d, hired: true, avatar: fs.existsSync(path.join(PUBLIC, 'desks', d.id, 'avatar.svg')) ? `${BASE}desks/${d.id}/avatar.svg?v=${stamp}` : null })),
     staff_order: list.map((d) => d.id), languages: languages(), stamp,
-    tip_url: '', support_url: '', sponsor_url: '', report: opts.report ?? !!opts.demo, report_images: ['png', 'jpeg'], issues_url: '', forum_url: '',
+    tip_url: '', support_url: '', sponsor_url: '', report: opts.report ?? !!opts.demo, report_images: ['png', 'jpeg'], issues_url: '', forum_url: '', guide_urls: guideUrls(),
     supporter: null, base: BASE, reception_icon: `${BASE}assets/reception.svg?v=${stamp}`, agent: agent(),
     theme_switch: true, size_switch: true, csrf: 'harness', array: 'Started', menu_name: 'USO', menu_default: 'USO', menu_word: 'Sekretariat',
     menu_max: 15, menu_page: 'SecretaryOffice', menu_place: 'tasks', unraid_lang: '', unraid_words: {}, lang_seen: null,

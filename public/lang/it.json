@@ -140,6 +140,7 @@
   "common.bubble_away": "Il fattorino non è al lavoro — non mi arriva nulla di nuovo. Appena torna, mostro di nuovo la mia scrivania.",
   "common.scanned_ago": "letto {when}",
   "common.page_help": "Come leggere questa pagina",
+  "common.guide_link": "Alla guida (in inglese)",
   "protect.offsite": "fuori sede",
   "protect.offsite_text": "snapshot locale + copia fuori sede, cifrata con Kopia nel tuo storage",
   "protect.local": "solo locale",

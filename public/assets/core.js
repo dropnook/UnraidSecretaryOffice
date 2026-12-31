@@ -3945,6 +3945,27 @@ function stillLoading(id, bubble) {
   return t(Office.agent.night || (no && no.array !== 'Started') ? 'common.bubble_array_stopped' : 'common.bubble_away');
 }
 
+/**
+ * A quiet line to the public backup guide: a question, then the link. The address is CONFIG.guide_urls' alone (src/bootstrap.php), in the office's language or, where there is none, the English page —
+ * `common.guide_link` says so in those languages. chapter: its anchor there (k1 … k8). An ordinary link in a new window: nothing is loaded from there, nothing of this server is in the address.
+ * null without an address
+ */
+Office.guideLine = (question, chapter) => {
+  const at = CONFIG.guide_urls || {};
+  const href = Office.safeHref(at[Office.lang] || at.en);
+  if (!href) return null;
+  const line = el('p', 'role guide-line', `${question} `);
+  const a = el('a', '', t('common.guide_link'));
+  a.href = chapter ? `${href}#${chapter}` : href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  const arrow = el('span', '', ' ↗');
+  arrow.setAttribute('aria-hidden', 'true');
+  a.appendChild(arrow);
+  line.appendChild(a);
+  return line;
+};
+
 Office.deskHead = function deskHead(desk, { bubble, actions, page, pageSub, pages }) {
   const head = el('div', 'deskhead');
   const text = el('div', 'deskhead-text');

@@ -458,6 +458,8 @@
   "setup.filter.none": "Nada en este paso coincide con el filtro.",
   "setup.sub_new": "Todavía no hay nada configurado — esta es mi propuesta para este servidor. Compruébala, cámbiala y luego aplica.",
   "setup.sub_have": "Tus ajustes actuales, más mi propuesta para todo lo nuevo. Cámbialo y luego aplica.",
+  "guide.line": "¿Qué copia de seguridad ayuda contra qué?",
+  "guide.find": "Guía de copias de seguridad: regla 3-2-1, protección contra ransomware",
   "setup.bar_sub": "servidor leído {when}",
   "setup.discard": "Descartar",
   "setup.ch_share": "Recurso compartido {share}: {key}",

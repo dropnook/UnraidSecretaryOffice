@@ -304,6 +304,9 @@
 .deskhead-crumb::after{content:" ›"}
 .deskhead-crumb:hover{color:var(--accent)}
 .role{font-size:13px; color:var(--muted)}
+/* the quiet line to the public backup guide (Office.guideLine()): text and a link, nothing more */
+.guide-line{margin:0}
+.page-help + .guide-line{margin-top:-10px}
 .bubble{
   position:relative; margin-top:8px; align-self:flex-start; max-width:1180px;   /* wide rather than tall (2026-10-11): the text column's width up to the actions; capped for very wide screens */
   background:var(--surface); border:1px solid var(--line); border-radius:10px;
@@ -771,7 +774,7 @@
     --danger-ink:color-mix(in srgb, var(--red-800, #e22828) 55%, #000) !important; --warn-ink:color-mix(in srgb, var(--orange-200, #ff9900) 45%, #000) !important; --line:#999 !important; --line2:#777 !important; background:#fff}
   & summary{color:var(--ink) !important}
   & pre.code{max-height:none; overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere; break-inside:avoid}
-  [data-cmd] ~ .btn, .toasts, .selbar{display:none}
+  [data-cmd] ~ .btn, .toasts, .selbar, .guide-line{display:none}
   .kback-title{break-after:avoid}
   .kback-table tr, .kback-list li{break-inside:avoid}
 }
