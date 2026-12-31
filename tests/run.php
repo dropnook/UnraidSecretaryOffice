@@ -21324,7 +21324,7 @@ JS;
         in_array('share|fresh|', $n['owns'] ?? [], true) && in_array('vm|vmnew|', $n['owns'] ?? [], true));
     check('default: … the dialog leaves them out of the changes and offers the proposal on the new row',
         str_contains($js, "const all = items.filter((x) => (x.kind === 'key' && !ownOf(x.id)) ||")
-        && str_contains($js, 'no.onclick = () => again(key, !later);') && str_contains($js, 'const again = (key, on) => { laterSet(key, on); renderSetup(); setupApply(); };'));
+        && str_contains($js, "small(T('setup.no'),") && str_contains($js, "small(T('setup.later_go'),") && str_contains($js, 'const again = (f) => { f(); renderSetup(); setupApply(); };'));
     same('default: kopia stored while Kopia is off - never switched on: the new things local', [[1, 1], 'no', ['snapshot', 'off', 'snapshot', 'snapshot', 'snapshot']],
         [$n['kopiaOff']['levels'], $n['kopiaOff']['kopia'], $n['kopiaOff']['modes']]);
     same('default: «only to what is new» chosen on the page - the new things get it, the key set, the hand change and every row before stay',
@@ -51470,7 +51470,7 @@ JS);
             [$r['list'] ?? null, $r['known'] ?? null, $r['mark'] ?? null]);
         $bjs2 = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
         check('apply dialog marks: a gone app «−», every new thing on the server «+», a value «old → new» without a mark',
-            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "if (!later) li.append(diffMark('add'));\n        li.append(name);")
+            str_contains($bjs2, "li.append(diffMark('gone'), T('setup.ch_app_gone'") && str_contains($bjs2, "if (!open && !no) li.append(diffMark('add'));\n        li.append(name);")
             && str_contains($bjs2, "          : valueChange(saved[k], view[k], k)));"));
         same('apply dialog marks: a value that goes «old → removed», one that comes «none → new» (the word coloured like − and +), else «old → new»',
             [['common.yes ', 'bk-diff gone:→ setup.value_gone'], ['bk-diff add:setup.value_none →', ' 3'], ['7 → 30']], $r['value'] ?? null);
@@ -90367,7 +90367,7 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'moverellisize' => ['testMoverelliSizeOff', 'testMoverelliSizeAges', 'testMoverelliSizeFuture', 'testMoverelliSizeFill', 'testMoverelliKeep', 'testMoverelliKeepLanguages', 'testMoverelliKeepLook', 'testMoverelliPlainNumbers', 'testMoverelliSizeJackList', 'testMoverelliSizeSettings', 'testMoverelliKeepLevel', 'testMoverelliSizePage'],
-          'setupopen' => ['testSetupIncomplete', 'testSetupDecideLater', 'testSetupFirstOut', 'testBackupIgnoreLook', 'testBackupTargetAgain', 'testBackupSaidRight', 'testSetupLeftOpenQuiet'],
+          'setupopen' => ['testSetupIncomplete', 'testSetupDecideLater', 'testSetupFirstOut', 'testBackupIgnoreLook', 'testBackupTargetAgain', 'testBackupSaidRight', 'testSetupLeftOpenQuiet', 'testBackupTargetFull', 'testSetupNoForGood', 'testBackupWaitingOpen'],
           'enginenames' => ['testEngineNamesDropped', 'testEngineNumbers', 'testEngineBtrfsKeep', 'testEngineMarkerFields', 'testEngineRecordNumbers', 'testRestoreVmName', 'testShellSpelling'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteWhole', 'testUsbWriteVmOne', 'testUsbWriteCutFile', 'testUsbWriteRoomFirst', 'testUsbWriteBig', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteKeepAsked', 'testUsbWriteKeepBack', 'testUsbWriteCloneRoom', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',

@@ -487,16 +487,18 @@ function progress() {
   }
   // the extra targets (status.json targets, engine 2.87) come after Kopia's sources - found on a real server (2026-12-14): a USB
   // disk being written read «99 % · 0 min left». One still before or in its step: on its first copy no time at all (hours,
-  // never a wrong one); else at least what is left of a whole run's usual length (earlier runs had its step in them)
+  // never a wrong one); else at least what is left of a whole run's usual length (earlier runs had its step in them). One full
+  // last time (K24) takes no copy worth hours: the estimate goes on without it, and the card says so
   const tgts = pendingTargets(s);
-  const targetFirst = tgts.find((t) => t.first_copy) || null;
+  const targetsFull = tgts.filter((t) => fullNow(t.id));
+  const targetFirst = tgts.find(isFirstCopy) || null;
   if (targetFirst) known = false;
   else if (tgts.length) {
     if (typeof est.total === 'number') {
       const rest = est.total - (now - s.started);
       if (rest > remaining) remaining = rest;
       else if (rest < 0 && remaining <= 0 && tgts.some((t) => t.result === 'running')) overdue = true;
-    } else known = false;
+    } else if (tgts.length > targetsFull.length) known = false;
   }
   const elapsed = now - s.started;
   const silent = storageSilent(s);
@@ -504,6 +506,7 @@ function progress() {
   return {
     silent,
     targetFirst,
+    targetsFull,
     step,
     planned,
     done,
@@ -534,6 +537,41 @@ const storageSilentText = (q) => T(q.name ? 'silent.now_target' : 'silent.now', 
 /** This run's extra targets still to come or being written (status.json targets: result planned | running) */
 const pendingTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && ['planned', 'running'].includes(t.result));
 
+/**
+ * A USB target whose last step found no room (the agent's `full`, backupTargetFull(); an agent before it: the last step's why),
+ * null: it has room as far as known - also while a run writes to it and its disk has clearly more free than at that step
+ */
+function targetFull(id) {
+  const t = extraTargets().find((x) => x.id === id);
+  if (!t) return null;
+  const f = t.full && typeof t.full === 'object' ? t.full
+    : t.full === undefined && t.last && t.last.why === 'full' ? { kind: 'full', since: null, sure: false, at: t.last.finished || 0, free: null, nothing: false, broke: null, units: [], none: [] } : null;
+  if (!f || f.kind !== 'full') return f;
+  const look = ((state && state.target_now) || []).find((x) => x && x.id === id);
+  const run = live() && pendingTargets(status()).find((x) => x.id === id);
+  if (look && typeof f.free === 'number' ? look.size - look.used > f.free + 2 ** 30 + look.size / 100
+    : run && (Array.isArray(run.done) ? run.done : []).some((d) => d && d.ok)) return null;
+  return f;
+}
+/** … full altogether: nothing new goes there (not only some units that no longer fit) */
+const fullNow = (id) => { const f = targetFull(id); return f && f.kind === 'full' ? f : null; };
+/** This run makes the target's first copy: none is there and it can come - never of a disk without room for it (K24) */
+const isFirstCopy = (t) => !!t.first_copy && !targetFull(t.id);
+/** Bytes free at that step, in words: «unknown» when nobody measured it, never a 0 made of whole GB */
+const fullFree = (f) => (typeof f.free !== 'number' ? T('targets.full.unknown') : f.whole_gb && f.free < 2 ** 30 ? T('targets.full.under') : fmt.size(f.free));
+/** What had no room, as far as known, '' otherwise: the units without any copy there, else those (or the Kopia source) it ran out at; count: only how many */
+function fullMissing(f, count) {
+  const none = (Array.isArray(f.none) ? f.none : []).map(filesUnit);
+  const what = none.length ? none : f.broke ? [srcLabel(f.broke)] : (Array.isArray(f.units) ? f.units : []).map(filesUnit);
+  if (!what.length) return '';
+  if (count && none.length) return T('targets.full.none_n', { n: none.length });
+  const names = what.slice(0, 3).join(', ') + (what.length > 3 ? ' ' + T('targets.full.more', { n: what.length - 3 }) : '');
+  return T(none.length ? 'targets.full.none' : 'targets.full.no_room', { what: names });
+}
+/** A full target in words: full since when, how much was free, what had no room */
+const fullText = (f, count) => [f.since ? T(f.sure ? 'targets.full.since' : 'targets.full.since_least', { when: fmt.date(f.since) }) : T('targets.full.chip'),
+  T('targets.full.free', { free: fullFree(f) }), fullMissing(f, count)].filter(Boolean).join(' · ');
+
 /** The extra targets this run copies to: they are written in the step «offsite», with Kopia switched off too (a USB disk of plain files) */
 const runTargets = (s) => (s && Array.isArray(s.targets) ? s.targets : []).filter((t) => t && t.result && t.result !== 'skipped');
 /** A step's name; «offsite» is «USB disk» where «main» takes nothing and every target of this run is one */
@@ -556,16 +594,24 @@ function targetRunLine(t) {
   const info = [];
   let cls = '';
   let mark = '·';
-  if (t.result === 'running') {
+  const full = fullNow(t.id);
+  if (t.why === 'full' && !['planned', 'running'].includes(t.result)) {          // this run's step ended there: never a bare «failed», «✓» or nothing at all
+    cls = 'failed';
+    mark = '!';
+    if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
+    info.push(full ? fullText(full) : T('targets.full.chip'));
+  } else if (t.result === 'running') {
     cls = 'current';
     mark = '';
     if (t.current && typeof t.silent_since === 'number' && t.silent_since > 0) info.push(T('silent.short', { when: fmt.time(t.silent_since) }));
     if (t.current) info.push(T('run_target.now', { what: srcLabel(String(t.current)), d: dur(now - (t.current_since || now)) }));
     if (done.length) info.push(T('run_target.done', { n: done.length - bad }) + (bad ? ' · ' + T('run_target.failed', { n: bad }) : ''));
     if (look && look.size > 0) info.push(T('run_target.used', { used: fmt.size(look.used), size: fmt.size(look.size) }));
-    if (t.first_copy) info.push(T('run_target.first'));
+    if (full) info.push(T('run_target.full'));
+    else if (isFirstCopy(t)) info.push(T('run_target.first'));
   } else if (t.result === 'planned') {
-    info.push(t.first_copy ? T('run_target.first_next') : T('run_target.next'));
+    if (full) info.push(T('run_target.full'), T('targets.full.free', { free: fullFree(full) }), fullMissing(full));
+    info.push(isFirstCopy(t) ? T('run_target.first_next') : T('run_target.next'));
   } else if (['ok', 'warnings'].includes(t.result)) {
     cls = t.result === 'ok' ? 'ok' : 'failed';
     mark = t.result === 'ok' ? '✓' : '!';
@@ -575,7 +621,7 @@ function targetRunLine(t) {
     mark = '✕';
     info.push(t.result === 'aborted' ? T('run_target.aborted') : T('failed'));
   }
-  return { cls, mark, name: T('run_target.name', { name: t.name || t.id }), info: info.join(' · ') };
+  return { cls, mark, name: T('run_target.name', { name: t.name || t.id }), info: info.filter(Boolean).join(' · ') };
 }
 
 /** His words in the head; pg 'setup': the setup page (no backup place yet: that first — bubblePlace()) */
@@ -739,9 +785,21 @@ function missing() {
 
 /**
  * What is new and waits for the user's decision — only local and kept running so far (engine 2.21, agent
- * backupWaiting()): new folders in shares that go to Kopia, new apps, new VMs. Decided in the setup.
+ * backupWaiting()): new folders in shares that go to Kopia, new apps, new VMs. Decided in the setup. Only what nobody said
+ * anything about yet: what was left open on purpose («Decide later», the agent's `open`) has a quiet line (K23, leftOpen())
  */
-const waiting = () => (state && state.waiting) || { folders: [], apps: [], vms: [] };
+function waiting() {
+  const w = (state && state.waiting) || { folders: [], apps: [], vms: [] };
+  const o = w.open;
+  if (!o) return w;                                 // an agent before 2.1.1: it can't tell
+  const said = new Set([...(o.folders || []), ...(o.with || [])]);
+  return { ...w, folders: (w.folders || []).filter((f) => !said.has(`${f.share}/${f.folder}`)), apps: (w.apps || []).filter((a) => !(o.apps || []).includes(a)), vms: (w.vms || []).filter((v) => !(o.vms || []).includes(v)) };
+}
+/** What the user left open on purpose, by name (a folder of an app or VM left open waits with that one) */
+function leftOpen() {
+  const o = (state && state.waiting && state.waiting.open) || {};
+  return [...(o.shares || []).map((name) => T('setup.new_share', { name })), ...(o.apps || []).map((name) => T('setup.new_app', { name })), ...(o.vms || []).map((name) => T('setup.new_vm', { name })), ...(o.folders || [])];
+}
 const waitingCount = () => { const w = waiting(); return (w.folders || []).length + (w.apps || []).length + (w.vms || []).length; };
 function waitingText() {
   const w = waiting();
@@ -924,6 +982,14 @@ function notices() {
     go.disabled = !canAct() || live() || restoring();
     callout(waitingText(), false, go);
   }
+  const open = state.settings_found ? leftOpen() : [];
+  if (open.length) {                                // said once by the user: number and way there, no box that asks
+    const go = button(T('waiting.decide'), 'small plain', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
+    go.disabled = !canAct() || live() || restoring();
+    const p = el('p', 'role bk-left-open', T('waiting.left_open', { n: open.length, list: open.length > 4 ? open.slice(0, 4).join(', ') + ' …' : open.join(', ') }));
+    p.append(' ', go);
+    out.push(p);
+  }
   if (!live() && (state.mounted || []).length && !(state.settings && state.settings.keep_mounts)) {
     const b = button(T('unmount'), 'small plain', unmount);
     b.disabled = !canAct();
@@ -1048,6 +1114,7 @@ function runningCard() {
   // the very first backup before its upload: a rough estimate comes once that is measured (2026-10-15)
   else line.append(p.targetFirst ? T('eta_target_first', { name: p.targetFirst.name || p.targetFirst.id })
     : T(p.first ? 'eta_first' : p.firstRun && p.planned.length && p.step < KOPIA_STEP ? 'eta_first_wait' : 'eta_unknown'));
+  if (!p.silent && !p.targetFirst && p.targetsFull.length) line.append(' · ', T('eta_without', { names: p.targetsFull.map((t) => t.name || t.id).join(', ') }));
   if (s.downtime_s) line.append(' · ', T('downtime_was', { duration: fmt.duration(s.downtime_s) }));
   if (s.packages && s.packages.written) line.append(' · ', T('pk.run_packed', { apps: nOf('apps', s.packages.apps), vms: nOf('vms', s.packages.vms) }));
   card.appendChild(line);
@@ -1103,7 +1170,7 @@ function runningCard() {
   }
 
   // the extra targets of this run (a USB disk, S3): after Kopia's sources, each with what it does now
-  const tl = (Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && t.result !== 'skipped');
+  const tl = (Array.isArray(s.targets) ? s.targets : []).filter((t) => t && typeof t.id === 'string' && (t.result !== 'skipped' || t.why === 'full'));
   if (tl.length) {
     const list = el('div', 'bk-sources bk-run-targets');
     tl.forEach((t) => {
@@ -2821,13 +2888,16 @@ const takingNow = (files) => extraTargets().filter((t) => takesNow(t) && (!files
 /**
  * «Start backup»'s word on how long it takes: the last runs' length - and, found on a real server (2026-12-14: «took about 29 min»
  * with a USB disk's first copy of hours still before it), the targets whose first copy this run makes, whose time nobody knows yet.
- * Only targets that take copies now (no problem, a USB disk plugged in). '' without an earlier run to go by
+ * Only targets that take copies now (no problem, a USB disk plugged in); one full last time (K24) by itself: how much was free
+ * and what had no room, never a first copy that can't come. '' without an earlier run to go by
  */
 function startHint() {
   const est = (state && state.estimates) || {};
   if (!est.total) return '';
-  const first = extraTargets().filter((t) => takesNow(t) && !(t.last && t.last.first_done)).map((t) => t.name || t.id);
-  return first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) });
+  const to = extraTargets().filter(takesNow);
+  const first = to.filter((t) => !(t.last && t.last.first_done) && !targetFull(t.id)).map((t) => t.name || t.id);
+  const full = to.filter((t) => fullNow(t.id)).map((t) => T('start_hint_full', { name: t.name || t.id, what: fullText(fullNow(t.id)) }));
+  return [first.length ? T('start_hint_first', { duration: dur(est.total), names: first.join(', ') }) : T('start_hint', { duration: dur(est.total) }), ...full].join(' ');
 }
 
 /** «Stop the run?»: what stops right now in the step of the copies - plain files onto a USB disk, or Kopia's upload ('' otherwise) */
@@ -3154,7 +3224,8 @@ let setup = { plan: null, draft: null, status: null, run: null, applied: null, o
   viaShare: new Set(),       // apps and VMs offsite inside their share's Kopia source, as saved (setupInitLevels()), as item keys
   choice: null,             // the default chosen on this page, not applied yet: {kind: auto | local | kopia, all, items}
   newItems: new Set(),       // what is new since the last setup (setupNewItems()), as item keys
-  later: new Set() };        // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
+  later: new Set(),          // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
+  no: new Set() };           // … and what the user said «No, for good» to on this page (noSet())
 let setupTimer = null;
 
 /**
@@ -3692,7 +3763,76 @@ function laterStore(key, on) {
   });
 }
 /** Everything decided after all (a default chosen for it) */
-const laterClear = () => [...setup.later].forEach((k) => laterStore(k, false));
+const laterClear = () => { [...setup.later].forEach((k) => laterStore(k, false)); setup.no.clear(); };
+
+// ---- «No, for good» (K23, 2.1.1): «Leave out» on a new thing was read as «don't back it up», and it came back for ever. It is what the
+// steps have for it already - an app or a VM at «off» (known from then on, not held, no package), a share not backed up, a folder a rule of its
+// share keeps from the targets -, so with Apply it is new no more. setup.no: which rows say so on this page, nothing is remembered of it
+/** Can this app be answered with no? A new one; of a known one's new container only while the app is off anyway: its level is the whole app's */
+const noForApp = (a) => a.isNew || (decidedCts(a).length > 0 && a.members.filter((n) => !newCts(a).includes(n)).every((n) => ((setup.plan.O || {})['docker|skip'] || []).includes(n)));
+/** What the draft has for it is a no */
+function isOut(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('share:')) return dget(`share|${name}|mode`, 'off') === 'off';
+  if (!key.startsWith('wait:')) return levelOf(key) === 0;
+  const w = waitingFolders().find((x) => waitKey(x) === key);
+  return !w || waitChoice(w) === 'local';
+}
+const saidOut = (key) => setup.no.has(key) && !isLater(key) && isOut(key);
+/** The draft's partner list of a new thing (a folder has none) */
+function noPartnerKey(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('wait:')) return null;
+  const a = key.startsWith('app:') ? setup.model.apps.find((x) => x.id === name) : null;
+  if (a) { const ap = appPartner(a, setup.plan); return ap.own ? ap.key : null; }
+  return `${key.slice(0, key.indexOf(':'))}|${name}|partner`;
+}
+/** One new thing: no, for good - in the draft, Apply makes it so */
+function noSet(key) {
+  if (isLater(key)) laterSet(key, false);
+  setup.no.add(key);
+  const name = key.slice(key.indexOf(':') + 1);
+  const pk = noPartnerKey(key);
+  if (pk && partnerListOf(pk).length) partnerListSet(pk, false);
+  if (key.startsWith('share:')) dset(`share|${name}|mode`, 'off');
+  else if (key.startsWith('wait:')) waitingFolders().filter((w) => waitKey(w) === key).forEach((w) => waitSet(w, 'local'));
+  else { setup.levels[key] = 0; setup.viaShare.delete(key); }
+  setupDerive();
+  setupDraftKeep();
+}
+/** … taken back: as proposed */
+function noUndo(key) {
+  setup.no.delete(key);
+  const name = key.slice(key.indexOf(':') + 1);
+  const pk = noPartnerKey(key);
+  if (pk) dset(pk, clone(setup.base[pk]));
+  if (key.startsWith('share:')) dset(`share|${name}|mode`, setup.base[`share|${name}|mode`]);
+  else if (key.startsWith('wait:')) waitingFolders().filter((w) => waitKey(w) === key).forEach((w) => waitSet(w, waitChoice(w, setup.base) || 'local'));
+  else {
+    setup.levels[key] = setup.baseLevels[key] ?? 0;
+    if ((setup.baseViaShare || new Set()).has(key)) setup.viaShare.add(key);
+    if (key.startsWith('vm:')) ['mode', 'prepare'].forEach((x) => dset(`vm|${name}|${x}`, setup.base[`vm|${name}|${x}`]));
+  }
+  setupDerive();
+  setupDraftKeep();
+}
+/** No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then */
+function noAll() {
+  for (let i = 0; i < 3; i++) {
+    const keys = new Set(setupNewRows().filter((x) => x.key && !x.owned && !x.later && !x.no && x.noable).map((x) => x.key));
+    if (!keys.size) return;
+    const first = [...keys].filter((k) => /^(app|vm):/.test(k));
+    (first.length ? first : [...keys]).forEach(noSet);
+  }
+}
+/** «off» in words: with its files in the snapshot of a share that has one (its own dataset or a VM's own: nothing is known here) */
+function outWord(key) {
+  const name = key.slice(key.indexOf(':') + 1);
+  const a = key.startsWith('app:') ? setup.model.apps.find((x) => x.id === name) : null;
+  const x = key.startsWith('vm:') ? setup.model.vms.find((v) => v.name === name) : null;
+  const folders = a && !appPartner(a, setup.plan).own ? a.folders : x && !x.own ? x.folders : [];
+  return T(folders.length && folders.every((f) => dget(`share|${f.share}|mode`, 'off') !== 'off' && !shareNoSnap(setup.plan.shares.find((sh) => sh.name === f.share) || {})) ? 'setup.no_in_snap' : 'setup.level.0');
+}
 /** The draft's keys of a thing left open: as settings.ini has them (mostly: none) */
 function laterKeep(prefix) {
   const O = setup.plan.O || {};
@@ -3937,9 +4077,14 @@ function declinedList() {
   if (local.length) dec.push([PLACE_KEY, { value: local }]);
   if (!dec.length) return null;
   const f = el('div', 'field bk-declined');
-  f.appendChild(el('div', 'field-title', T('setup.declined', { n: dec.length })));
-  const ul = el('ul', 'shortlist');
-  dec.forEach(([k, d]) => {
+  // left open is no refusal (K23): a list of its own, before the proposals declined
+  const groups = [dec.filter(([k, d]) => laterLabel(k, d.value)), dec.filter(([k, d]) => !laterLabel(k, d.value))];
+  let ul = null;
+  groups.forEach((list, i) => list.forEach(([k, d], at) => {
+    if (!at) {
+      f.appendChild(el('div', 'field-title', T(i ? 'setup.declined' : 'setup.left_open', { n: list.length })));
+      f.appendChild(ul = el('ul', 'shortlist'));
+    }
     const later = laterLabel(k, d.value);
     const li = el('li', '', later || changeLabel(k));
     const what = el('span', '', later ? T('setup.later_chip') : valueText(d.value === null ? undefined : d.value, k));
@@ -3959,8 +4104,7 @@ function declinedList() {
     what.append(' ', again);
     li.appendChild(what);
     ul.appendChild(li);
-  });
-  f.appendChild(ul);
+  }));
   return f;
 }
 
@@ -4267,48 +4411,61 @@ function setupApply() {
       });
       if (ul.children.length) box.appendChild(ul);      // units only: they stand in «To partners» below
     }
-    // what is new on the server and how this Apply takes it in (engine 2.21: until now only local, kept running) - each with
-    // «Decide later» (2.0.4: it wrote only that thing's own keys back, the thing itself was taken in all the same)
-    const taken = news.filter((r) => !r.later);
+    // what is new on the server and how this Apply takes it in (engine 2.21: until now only local, kept running) - each with two
+    // answers beside that (K23): no, for good (noSet()), or decide later (2.0.4: laterSet())
+    const taken = news.filter((r) => !r.later && !r.no);
+    const out = news.filter((r) => r.no);
     const left = news.filter((r) => r.later);
-    const again = (key, on) => { laterSet(key, on); renderSetup(); setupApply(); };      // the list anew
+    const again = (f) => { f(); renderSetup(); setupApply(); };      // the list anew
+    const small = (text, title, act) => {
+      const b = el('button', 'btn small plain', text);
+      b.type = 'button';
+      b.title = title;
+      b.onclick = () => again(act);
+      return b;
+    };
+    const later = (key) => { setup.no.delete(key); laterSet(key, true); };
     const newList = (rows) => {
       const ul = el('ul', 'shortlist bk-newlist');
-      rows.forEach(({ name, how, hand: mine, key, later, owned }) => {
+      rows.forEach(({ name, how, hand: mine, key, later: open, no, noable, owned }) => {
         const li = el('li', 'bk-marked');
-        if (!later) li.append(diffMark('add'));
+        if (!open && !no) li.append(diffMark('add'));
         li.append(name);
         const what = el('span', '', how);
         if (mine) what.append(' ', chip(T('setup.preset.changed'), 'quiet'));
         if (key && !owned) {
-          const no = el('button', 'btn small plain', T(later ? 'setup.later_take' : 'setup.decline'));
-          no.type = 'button';
-          no.title = T(later ? 'setup.later_take_hint' : 'setup.later_hint');
-          no.onclick = () => again(key, !later);
-          what.append(' ', no);
+          const acts = el('span', 'bk-answers');
+          if (open || no) acts.append(small(T('setup.later_take'), T('setup.later_take_hint'), () => (open ? laterSet(key, false) : noUndo(key))));
+          if (!no && noable) acts.append(small(T('setup.no'), T(key.startsWith('wait:') ? 'setup.waiting_local_hint' : 'setup.no_hint'), () => noSet(key)));
+          if (!open) acts.append(small(T('setup.later_go'), T('setup.later_hint'), () => later(key)));
+          what.append(' ', acts);
         }
         li.appendChild(what);
         ul.appendChild(li);
       });
       return ul;
     };
+    // what the two answers mean, for each kind of thing: read here, not only on hover
+    const meaning = () => { if (news.some((r) => r.key && !r.owned)) box.appendChild(el('p', 'role', T('setup.answers', { no: T('setup.no'), later: T('setup.later_go') }))); };
+    if (!taken.length) meaning();
     if (taken.length) {
       // engine 2.31: decided in advance by the default for new things - said, so nothing goes along unseen; only while
       // no new row was changed by hand (such a row shows the hand's value and says so)
       const kind = presetNow();
       const hand = taken.some((r) => r.hand);
-      const p = el('p', '', [T('setup.apply_group_new', { n: taken.length }),
-        kind !== 'auto' && !hand ? T('setup.apply_new_default', { name: T('setup.preset.' + kind) }) : ''].filter(Boolean).join(' '));
+      box.appendChild(el('p', '', [T('setup.apply_group_new', { n: taken.length }),
+        kind !== 'auto' && !hand ? T('setup.apply_new_default', { name: T('setup.preset.' + kind) }) : ''].filter(Boolean).join(' ')));
+      meaning();
       const keys = [...new Set(taken.filter((r) => r.key && !r.owned).map((r) => r.key))];
       if (keys.length > 1) {
-        const all = el('button', 'btn small plain', T('setup.later_all'));
-        all.type = 'button';
-        all.title = T('setup.later_hint');
-        all.onclick = () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); renderSetup(); setupApply(); };
-        p.append(' ', all);
+        const p = el('p', 'bk-answers');
+        if (taken.filter((r) => r.key && !r.owned && r.noable).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), noAll));
+        p.append(small(T('setup.later_all'), T('setup.later_hint'), () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); }));
+        box.appendChild(p);
       }
-      box.append(p, newList(taken));
+      box.appendChild(newList(taken));
     }
+    if (out.length) box.append(el('p', '', T('setup.apply_group_no', { n: out.length })), newList(out));
     if (left.length) box.append(el('p', '', T('setup.apply_group_later', { n: left.length })), newList(left));
   }
   oldApplyLines().forEach((p) => box.appendChild(p));
@@ -4369,6 +4526,7 @@ function setupApply() {
           return false;
         }
         setup.applied = null;
+        setup.no.clear();
         Office.toast(T('setup.applying'));
         Office.busy(`${ID}.setup`, true);
         setupLoad();
@@ -4398,7 +4556,7 @@ function setupNewLines() {
   return setupNewRows().map(({ name, how }) => [name, how]);
 }
 /**
- * The same rows as {name, how, hand}: hand = the user changed that row against the proposal (the default for new things
+ * The same rows as {name, how, hand, noable, later, no}: noable = «No, for good» fits it (noForApp()), later = left open, no = said so; hand = the user changed that row against the proposal (the default for new things
  * decided it, then a click) — the dialog says «Your default for new things decided this» only while no row is (2026-10-11
  * on a test server: the sentence stood over a row changed by hand)
  */
@@ -4417,23 +4575,24 @@ function setupNewRows() {
   };
   m.vms.filter((x) => x.isNew).forEach((x) => {
     const l = levelOf('vm:' + x.name);
-    out.push({ name: T('setup.new_vm', { name: x.name }), own: `vm|${x.name}|`, key: 'vm:' + x.name,
+    out.push({ name: T('setup.new_vm', { name: x.name }), noable: true, own: `vm|${x.name}|`, key: 'vm:' + x.name,
       how: l === 0 ? T('setup.level.0') : `${levelWord('vm:' + x.name, `vm|${x.name}|partner`)}, ${T('setup.vm_prep.' + dget(`vm|${x.name}|prepare`, 'none'))}`,
       hand: levelHand('vm:' + x.name) || edited.has(`vm|${x.name}|prepare`) || edited.has(`vm|${x.name}|mode`) });
   });
-  m.apps.filter((a) => a.isNew).forEach((a) => out.push({ name: T('setup.new_app', { name: a.name }), own: `app|${a.name}|`, key: 'app:' + a.id, how: appHow(a), hand: appHand(a) }));
-  m.apps.filter((a) => a.newMembers.length).forEach((a) => out.push({ name: T('setup.new_member', { name: a.newMembers.join(', '), app: a.name }), key: 'app:' + a.id,
+  m.apps.filter((a) => a.isNew).forEach((a) => out.push({ name: T('setup.new_app', { name: a.name }), noable: true, own: `app|${a.name}|`, key: 'app:' + a.id, how: appHow(a), hand: appHand(a) }));
+  m.apps.filter((a) => a.newMembers.length).forEach((a) => out.push({ name: T('setup.new_member', { name: a.newMembers.join(', '), app: a.name }), noable: noForApp(a), key: 'app:' + a.id,
     how: appHow(a), hand: appHand(a) }));
   // (a new share an app or VM lies in, or the backup place: decided with that - no «Decide later» of its own)
   setup.plan.shares.filter((sh) => sh.exists && setup.newItems.has('share:' + sh.name))
-    .forEach((sh) => out.push({ name: T('setup.new_share', { name: sh.name }), own: `share|${sh.name}|`, key: setup.locks[sh.name] ? null : 'share:' + sh.name,
+    .forEach((sh) => out.push({ name: T('setup.new_share', { name: sh.name }), noable: true, own: `share|${sh.name}|`, key: setup.locks[sh.name] ? null : 'share:' + sh.name,
       how: T('setup.mode.' + dget(`share|${sh.name}|mode`, 'off')), hand: edited.has(`share|${sh.name}|mode`) }));
-  waitingFolders().forEach((w) => out.push({ name: `${w.share}/${w.dir}`, how: waitHow(w), key: w.owner ? w.owner.key : waitKey(w), owned: !!w.owner,
+  waitingFolders().forEach((w) => out.push({ name: `${w.share}/${w.dir}`, noable: true, how: waitHow(w), key: w.owner ? w.owner.key : waitKey(w), owned: !!w.owner,
     hand: w.owner ? levelHand(w.owner.key) : !!setup.base && waitChoice(w) !== waitChoice(w, setup.base) }));
   // left open: a share is in no backup meanwhile, an app or VM as before - in a share that goes offsite with this Apply its folder stays here
   const first = openHere();
   const how = (key) => (key.startsWith('share:') ? T('setup.mode.off') : first.some((f) => f.key === key) ? T('setup.later_here') : '');
-  return out.map((r) => (r.key && (r.owned ? ownerLater(r.key, r.name) : isLater(r.key)) ? { ...r, later: true, hand: false, how: how(r.key) } : r));
+  return out.map((r) => (r.key && (r.owned ? ownerLater(r.key, r.name) : isLater(r.key)) ? { ...r, later: true, hand: false, how: how(r.key) }
+    : r.key && saidOut(r.key) ? { ...r, no: true, hand: false, how: !r.owned && /^(app|vm):/.test(r.key) ? outWord(r.key) : r.how } : r));
 }
 
 /** A settings.ini line Apply drops: in the saved settings but in no proposal - setup.sh's settings_render() writes only what
@@ -5265,6 +5424,7 @@ function setupBarSpec() {
   const busy = setup.status && setup.status.running;
   const discard = { text: T('setup.discard'), kind: 'plain', disabled: (!edits && (fresh || !proposals)) || busy, act: () => {
     if (!edits) Office.store('backup.proposals_dismissed', String(setup.plan.time || ''));   // proposals only: not now
+    setup.no.clear();
     setupDraftFromPlan();
     renderSetup();
   } };
@@ -9312,8 +9472,8 @@ function mainLast() {
  * Every target as a row, pure (no DOM), worst first: {id ('main' or the 8 hex), name, kind (targets.kind.<kind>), level
  * (usb | offsite | local), last {finished, result, first_done} | null, now: reading | writing | first | plugged |
  * unplugged | '' (what is going on with it), problem: no_repo | invalid | files_later (this office writes no
- * unencrypted copies yet) | held | stuck | away (its storage did not answer in the last run) | '' , current (its last copy is
- * from the newest backup run and went), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
+ * unencrypted copies yet) | held | stuck | away (its storage did not answer in the last run) | '' , full (fullNow(): no room), current (its last copy is
+ * from the newest backup run and went, all of it), rank (0 problem, 1 never a copy, 2 not current, 3 current), t (the state's row)}
  */
 function targetRows() {
   const st = status();
@@ -9321,7 +9481,7 @@ function targetRows() {
   const newest = lastRun();
   const since = newest ? newest.started || 0 : 0;
   const isCurrent = (last) => !!last && ['ok', 'warnings'].includes(last.result) && (last.finished || 0) >= since;
-  const rank = (r) => (r.problem ? 0 : !r.last ? 1 : !r.current ? 2 : 3);
+  const rank = (r) => (r.problem || r.full ? 0 : !r.last ? 1 : !r.current ? 2 : 3);
   const rows = [];
   if (state && state.settings && state.settings.kopia_enabled) {
     const last = mainLast();
@@ -9337,10 +9497,11 @@ function targetRows() {
     const last = t.last && typeof t.last === 'object' && t.last.finished ? t.last : null;
     const rt = running && Array.isArray(running.targets) ? running.targets.find((x) => x && x.id === t.id) : null;
     const usb = t.kind === 'usb';
-    const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (rt.first_copy ? 'first' : 'writing')
+    const now = t.reading ? 'reading' : rt && rt.result === 'running' ? (isFirstCopy(rt) ? 'first' : 'writing')
       : usb && t.present === true ? 'plugged' : usb && t.present === false ? 'unplugged' : '';
-    const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
-      current: isCurrent(last), now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid')
+    const full = fullNow(t.id);
+    const r = { id: t.id, name: t.name || t.id, kind: targetKind(t), full, level: ['usb', 'offsite', 'local'].includes(t.level) ? t.level : 'local', last,
+      current: isCurrent(last) && !full, now, problem: t.ok === false ? (['no_repo', 'files_later'].includes(t.problem) ? t.problem : 'invalid')
         : last && last.why === 'unreachable' && !rt ? 'away' : '',
       since: now === 'unplugged' && t.disk && t.disk.absent_since ? t.disk.absent_since : null, t };
     rows.push({ ...r, rank: rank(r) });
@@ -9356,6 +9517,7 @@ function targetNowText(r) {
 function targetLastText(r) {
   if (!r.last) return T('targets.last_none');
   const when = fmt.relative(r.last.finished);
+  if (r.full && r.full.nothing) return T('targets.last_tried', { when });
   if (r.last.result === 'skipped') return T('targets.last_skipped', { when });        // review K9: a try that wrote nothing is no «last copy»
   return r.last.result === 'ok' ? T('targets.last', { when }) : T('targets.last_result', { when, result: T('result.' + r.last.result) });
 }
@@ -9382,6 +9544,7 @@ function targetRowNode(r, opts = {}) {
   meta.appendChild(chip(T('targets.level.' + r.level), r.level === 'local' ? 'warn' : r.level === 'unknown' ? '' : 'ok', T('targets.level_tip.' + r.level)));
   if (r.now) meta.appendChild(chip(targetNowText(r), TARGET_NOW_CHIP[r.now] || '', r.now === 'reading' ? T('targets.state.reading_tip') : ''));
   if (r.problem) meta.appendChild(chip(targetProblemText(r), 'danger'));
+  else if (r.full) meta.appendChild(chip(T('targets.full.chip'), 'danger'));
   else if (r.last && !['ok', 'warnings'].includes(r.last.result)) meta.appendChild(chip(T('result.' + r.last.result), RESULT_CHIP[r.last.result] || 'warn'));
   meta.appendChild(el('span', '', targetLastText(r)));
   if (r.t && r.t.label) meta.appendChild(el('span', 'mono', r.t.label));
@@ -9389,6 +9552,8 @@ function targetRowNode(r, opts = {}) {
   const f = r.t && r.t.files && typeof r.t.files === 'object' ? r.t.files : null;
   if (f && f.oldest_unit) meta.appendChild(el('span', '', f.oldest_copy ? T('targets.oldest', { unit: filesUnit(f.oldest_unit), when: fmt.date(f.oldest_copy) }) : T('targets.oldest_none', { unit: filesUnit(f.oldest_unit) })));
   main.appendChild(meta);
+  // no room (K24): since when, how much was free, what has no copy there - and the way out
+  if (r.full) main.appendChild(el('div', 'row-meta bk-target-held bk-target-full', `${fullText(r.full)}. ${T(f || (r.t && r.t.mode === 'files') ? 'files_way' : 'targets.full.way')}`));
   // … and what its last backup left without a new state until someone says «That's intended…»
   (f && Array.isArray(f.held) ? f.held : []).forEach((h) => {
     const line = el('div', 'row-meta bk-target-held');
@@ -9752,7 +9917,7 @@ function targetsTile(main) {
   if (!rows.length) return null;
   // «up to date» is the copy's age alone: a target with a recent copy and something to look at (a policy that differs) is up to date and alerts
   const cur = rows.filter((r) => r.current).length;
-  const what = (r) => (r.id === 'main' && main && main.what ? main.what : [targetProblemText(r), targetNowText(r), targetLastText(r)].filter(Boolean)[0]);
+  const what = (r) => (r.id === 'main' && main && main.what ? main.what : [targetProblemText(r), r.full && fullText(r.full, true), targetNowText(r), targetLastText(r)].filter(Boolean)[0]);
   // «main» alone (no extra target): its line as the tile said it before, without the name
   const sub = rows.length === 1 && rows[0].id === 'main' ? [what(rows[0])] : rows.map((r) => T('targets.line', { name: r.name, what: what(r) }));
   return { key: 'targets', label: T('tile.kopia'), value: T('targets.current', { n: cur, m: rows.length }), sub, alert: rows.some((r) => r.rank < 2),
@@ -10202,8 +10367,12 @@ function twDone(v) {
   const body = el('div', 'bk-tw');
   body.appendChild(el('p', 'callout', T('tw.done', { name: v.name || v.id, label: v.label || '' })));
   if (v.mode === 'files') {
-    body.appendChild(el('p', '', T('tw.files_next')));
     const est = twDataEstimate();
+    const size = (v.disk && v.disk.size) || 0;
+    const need = est ? est.bytes + est.vms : 0;
+    // never «the first copy» alone of a disk it can't fit on, as the wizard's step before said it (K24)
+    const big = size > 0 && need > size * 1.1;
+    body.appendChild(el('p', big ? 'callout warn' : '', T(big ? 'tw.files_next_big' : 'tw.files_next', { need: fmt.size(need), size: fmt.size(size) })));
     if (est && !est.bytes && !est.unknown) body.appendChild(el('p', 'callout warn', T('tw.fit_none')));
     const now = canAct() && !live() && !restoring();
     twDialog(body, [{ text: now ? T('tw.later') : Office.t('common.close') }, ...(now ? [{ text: T('targets.first'), kind: '', act: () => { startRun('backup'); return true; } }] : [])]);
@@ -10442,7 +10611,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

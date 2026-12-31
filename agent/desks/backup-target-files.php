@@ -134,6 +134,92 @@ function backupTargetFiles(string $id, array $t, ?array $res, array $ctx = []): 
 }
 
 /**
+ * A USB target that had no room at its last step (either mode; result.json `why: full`), for every place that would promise its
+ * copy (K24, 2026-12-31: a disk full for days, and the run card said every night «the first copy on it is part of this run»).
+ * A later run that never got to its room (not plugged in, busy, stopped before it) changes nothing: the step before counts.
+ * `kind` - full: nothing new goes there; tight: unencrypted, some units no longer fit, the others go on (states.json `no_room`);
+ * `since` - when its first step of this row of full ones ended, `sure` - the step before that is known and had room, or there
+ * was none: else «since at least»; `at` - its last full step; `free` - bytes free then, `whole_gb` - known in whole GB only
+ * (Kopia's message carries no more); null: not measured; `nothing` - that step copied nothing; `broke` - the Kopia source
+ * the room ran out at (what came after it was not tried), null: none, or not known; `units` - unencrypted: the ones that did not
+ * fit, `none` - the ones without a single copy on it. From the engine's state files alone, never a look at the disk. null: not full
+ * as far as known - also once the disk was measured later (states deleted there) with clearly more room than at that step.
+ *
+ * @return array{kind: string, since: ?int, sure: bool, at: int, free: ?int, whole_gb: bool, nothing: bool, broke: ?string, units: list<string>, none: list<string>}|null
+ */
+function backupTargetFull(string $id, ?array $res, ?array $files, array $ctx = []): ?array
+{
+    if ($res === null) {
+        return null;
+    }
+    // what a step says of the room: full, true (it had some), null (nothing: its disk away, or it ended before it copied anything)
+    $word = fn (?string $why, mixed $result, bool $copied): string|bool|null => $why === 'full' ? 'full'
+        : ($why === null && ($copied || in_array($result, ['ok', 'warnings', 'failed'], true)) ? true : null);
+    $units = array_values(array_filter($files['units'] ?? [], fn ($u) => $u['current'] && $u['former'] === null));
+    $dirs = fn (callable $f): array => array_slice(array_column(array_filter($units, $f), 'dir'), 0, 50);
+    $not = $dirs(fn ($u) => in_array($u['last']['code'] ?? null, ['no_room', 'full'], true));
+    $out = ['kind' => 'full', 'since' => null, 'sure' => false, 'at' => 0, 'free' => $files['free'] ?? null, 'whole_gb' => false,
+            'nothing' => false, 'broke' => null, 'units' => $not, 'none' => $dirs(fn ($u) => $u['states'] === 0)];
+    $now = $word(is_string($res['why'] ?? null) ? $res['why'] : null, $res['result'] ?? null, (int) ($res['done'] ?? 0) > 0);
+    if ($now === 'full') {
+        $out['since'] = $out['at'] = max(0, (int) ($res['finished'] ?? 0));       // the run going on is not in the history yet
+        $out['nothing'] = ($res['done'] ?? null) === 0;
+    }
+    $lines = $now === true ? [] : (@file(($ctx['state'] ?? BACKUP_DATA_DIR . '/state') . '/history.jsonl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+    $then = null;                                                    // bytes free at that last step, by its message
+    $before = false;                                                 // a step before this row of full ones is known: it had room
+    foreach (array_reverse($lines) as $line) {
+        $j = str_contains($line, $id) ? json_decode($line, true) : null;
+        $t = array_values(array_filter(is_array($j['targets'] ?? null) ? $j['targets'] : [], fn ($x) => is_array($x) && ($x['id'] ?? null) === $id))[0] ?? null;
+        $done = is_array($t['done'] ?? null) ? array_values(array_filter($t['done'], 'is_array')) : [];
+        $copied = (bool) array_filter($done, fn ($d) => ($d['ok'] ?? null) === true);
+        $w = $t === null ? null : $word(is_string($t['why'] ?? null) ? $t['why'] : null, $t['result'] ?? null, $copied);
+        if ($w === null) {
+            continue;
+        }
+        if ($w === true) {
+            $before = true;
+            break;
+        }
+        $at = is_int($t['finished'] ?? null) ? $t['finished'] : (is_int($j['finished'] ?? null) ? $j['finished'] : 0);
+        if ($at <= 0) {
+            continue;
+        }
+        if ($out['at'] === 0) {
+            $out['at'] = $at;
+            $out['nothing'] = !$copied;
+        }
+        $out['since'] = $at;
+        if ($at !== $out['at']) {
+            continue;
+        }
+        // the step ends at the source the room ran out at: the last one, if it failed - an earlier one failed for a reason of its own
+        $d = $files === null && $done ? $done[count($done) - 1] : [];
+        if (($d['ok'] ?? null) === false && is_string($d['name'] ?? null) && $d['name'] !== '') {
+            $out['broke'] = $d['name'];
+        }
+        foreach (backupWarningItems($j['warning_items'] ?? null) as $x) {
+            if ($x['code'] === 'target_full' && ($x['params']['id'] ?? null) === $id && preg_match('/^\d{1,6}$/D', $x['params']['free'] ?? '')) {
+                $then = (int) $x['params']['free'] * 1073741824;
+            }
+        }
+    }
+    if ($out['since'] === null) {
+        return $not ? ['kind' => 'tight'] + $out : null;
+    }
+    $out['sure'] = $before || count($lines) < BACKUP_HISTORY_KEPT;   // the file still holds the first run: none before had it otherwise
+    if (is_int($files['free'] ?? null) && $then !== null && ($files['time'] ?? 0) > $out['at'] + 60
+            && $files['free'] > $then + 1073741824 + intdiv((int) ($files['size'] ?? 0), 100)) {
+        return null;
+    }
+    if ($out['free'] === null && $then !== null) {
+        $out['free'] = $then;
+        $out['whole_gb'] = true;
+    }
+    return $out;
+}
+
+/**
  * The open losses of a unit as the one question «that's right» answers (it confirms all of them): the last state before the
  * oldest one against the newest state - never the newest loss's own numbers alone, which say nothing of an older one.
  *

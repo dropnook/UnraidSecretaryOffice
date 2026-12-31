@@ -923,10 +923,18 @@ function backupPartnerLeftSay(array $settings): ?array
     return backupPartnerLeft($settings, backupTruth(), is_array($known) ? array_values(array_filter($known, 'is_string')) : [], array_map('strval', $ended));
 }
 
+/** Of the last look at the server (setup-plan.json) what the overview goes by: its shares, containers and VMs - read anew only once the file changed */
+function backupPlanParts(): array
+{
+    $part = fn (?array $j, string $k, array $of): array => array_map(fn ($x) => array_intersect_key($x, array_flip($of)), array_filter(is_array($j[$k] ?? null) ? $j[$k] : [], 'is_array'));
+    return metricsCached(BACKUP_DATA_DIR . '/state/setup-plan.json', fn (string $f) => ['shares' => ($j = readJson($f))['shares'] ?? null,
+        'containers' => $part($j, 'containers', ['name', 'binds']), 'vms' => $part($j, 'vms', ['name', 'disks'])]);
+}
+
 /** Why the backup place can't go to a partner, as the last look at the server says (setup-plan.json) - null: it can, or not known */
 function backupPlaceWhy(array $settings, ?array $plan = null): ?string
 {
-    $plan ??= metricsCached(BACKUP_DATA_DIR . '/state/setup-plan.json', fn (string $f) => ['shares' => readJson($f)['shares'] ?? null]) ?? [];
+    $plan ??= backupPlanParts();
     $row = array_column(is_array($plan['shares'] ?? null) ? $plan['shares'] : [], null, 'name')[(string) backupSetting($settings, 'general', 'dumps_share')] ?? null;
     if (!is_array($row) || ($row['partner_ok'] ?? null) !== false) {
         return null;
@@ -2760,11 +2768,13 @@ function backupZfsSnapSum(string $out, string $snap): ?int
  *            an app counts when none of its containers is known
  *   vms      VMs without a [vm "<name>"] section
  * Nothing before the first setup (no settings.ini) — then everything is still to be set up anyway.
+ * `open` (2.1.1): of all that what the user left open on purpose («Decide later», backupWaitingOpen()) - it stands in the
+ * lists too, the page asks loudly only for the rest.
  * $containers (name => compose project), $file and $appShares for the tests; otherwise docker ps, the engine's state
  * and backupAppShares().
  */
 function backupWaiting(array $s, array $vms, ?array $containers = null, ?string $file = null, ?array $appShares = null, ?callable $there = null,
-                       ?string $docker = null): array
+                       ?string $docker = null, ?array $declined = null, ?array $plan = null): array
 {
     $out = ['folders' => [], 'apps' => [], 'vms' => []];
     // Docker stopped or silent (backupDockerLook()): new apps couldn't be looked for - the page says so, never «none new»
@@ -2833,7 +2843,83 @@ function backupWaiting(array $s, array $vms, ?array $containers = null, ?string 
             $out['vms'][] = (string) $v['name'];
         }
     }
+    $out['open'] = backupWaitingOpen($s, $out, $known ? $containers : [], $declined ?? backupDeclined(), $plan);
     return $out;
+}
+
+/**
+ * Of what waits (backupWaiting()), what the user left open in the setup («Decide later», declined.json), by the same rules as the setup's
+ * page (laterRead()): an app only while every new container of it is among those it was said of - one more, and it is asked about
+ * again; also what 2.0.3 left out as the whole list of known containers. `apps` (a new container of a known app: its own name), `vms`,
+ * `folders` (share/folder), `shares` (new ones are nowhere else on the overview), and `with`: the folders that belong to an app or VM
+ * left open, by the last plan's binds and disks - they wait with it and are no question of their own. Nothing remembered here
+ *
+ * @param array<string, string>|null $containers name => compose project
+ * @return array{folders: list<string>, with: list<string>, apps: list<string>, vms: list<string>, shares: list<string>}
+ */
+function backupWaitingOpen(array $s, array $waiting, ?array $containers, array $declined, ?array $plan = null): array
+{
+    $open = ['folders' => [], 'with' => [], 'apps' => [], 'vms' => [], 'shares' => []];
+    $list = fn (string $key): array => is_array($declined[$key]['value'] ?? null) ? $declined[$key]['value'] : [];
+    $known = $s['docker']['known'] ?? [];
+    $kopia = backupSetting($s, 'kopia', 'container', '');
+    $new = [];
+    foreach ($containers ?? [] as $name => $project) {
+        $name = (string) $name;
+        if ($name !== $kopia && !in_array($name, $known, true)) {
+            $new[$project !== '' ? $project : $name][] = $name;
+        }
+    }
+    $cts = [];
+    if (isset($waiting['docker'])) {                 // Docker not running: its containers can't be asked for, what was said of them holds
+        foreach (array_keys($declined) as $key) {
+            $cts = preg_match('/^app\|[^|]+\|decide_later$/D', (string) $key) ? [...$cts, ...$list((string) $key)] : $cts;
+        }
+    }
+    foreach ($new as $app => $names) {
+        if (!array_diff($names, $list("app|$app|decide_later")) || !array_diff($names, $list('docker|known'))) {
+            $cts = [...$cts, ...$names];
+            $open['apps'] = [...$open['apps'], ...(in_array((string) $app, $waiting['apps'], true) ? [(string) $app] : $names)];
+        }
+    }
+    $open['vms'] = array_values(array_filter($waiting['vms'], fn (string $n): bool => isset($declined["vm|$n|decide_later"])));
+    foreach (array_keys($declined) as $key) {
+        if (preg_match('/^share\|([^|]+)\|decide_later$/D', (string) $key, $m) && !isset($s["share|$m[1]"]['mode'])) {
+            $open['shares'][] = $m[1];
+        }
+    }
+    foreach ($waiting['folders'] as $f) {
+        if (in_array($f['folder'], $list("share|$f[share]|folders_later"), true)) {
+            $open['folders'][] = "$f[share]/$f[folder]";
+        }
+    }
+    $rest = array_filter($waiting['folders'], fn (array $f): bool => !in_array("$f[share]/$f[folder]", $open['folders'], true));
+    if (!$rest || (!$cts && !$open['vms'])) {
+        return $open;
+    }
+    $plan ??= backupPlanParts();
+    $owners = [];                                    // share/folder => whether each app or VM that uses it was left open
+    foreach (is_array($plan['containers'] ?? null) ? $plan['containers'] : [] as $c) {
+        foreach (is_array($c['binds'] ?? null) ? $c['binds'] : [] as $b) {
+            if (is_string($c['name'] ?? null) && is_string($b['share'] ?? null) && is_string($b['path'] ?? null) && $b['path'] !== '') {
+                $owners[$b['share'] . '/' . explode('/', ltrim($b['path'], '/'))[0]][] = in_array($c['name'], $cts, true);
+            }
+        }
+    }
+    foreach (is_array($plan['vms'] ?? null) ? $plan['vms'] : [] as $v) {
+        foreach (is_array($v['disks'] ?? null) ? $v['disks'] : [] as $d) {
+            if (is_string($v['name'] ?? null) && is_string($d['source'] ?? null) && preg_match('~^/mnt/[^/]+/([^/]+)/([^/]+)/~', $d['source'], $m)) {
+                $owners["$m[1]/$m[2]"][] = in_array($v['name'], $open['vms'], true);
+            }
+        }
+    }
+    foreach ($rest as $f) {
+        $of = $owners["$f[share]/$f[folder]"] ?? [];
+        if ($of && !in_array(false, $of, true)) {
+            $open['with'][] = "$f[share]/$f[folder]";
+        }
+    }
+    return $open;
 }
 
 function backupDrift(): array

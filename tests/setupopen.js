@@ -1,6 +1,6 @@
 /*
  * Mr. Backupsy's setup under node (2.0.4): what falls out is named (setupDropped()), new things can be left open one by one
- * («Leave out» on their row: laterSet()), what leaves the house for the first time is listed with sizes (firstOut()), new
+ * («Decide later» on their row: laterSet()) or answered with no for good (noSet(), K23), what leaves the house for the first time is listed with sizes (firstOut()), new
  * ignore rules are handed over to be counted (newIgnores()), a backup disk plugged in again is taken up before it is erased
  * (twOffice()), and what the table says of a last copy (lastCell()) and of a package's warnings (pkWhy()).
  *
@@ -132,6 +132,50 @@ if (b.laterSet) {
   out.preset = rows().filter(([, l]) => l).length;
 }
 
+// ---- K23: «No, for good» beside «Decide later» - what the draft then sends is what makes a thing no longer new
+{
+  const sent = () => { const d = b.setupDecisions(); return { ...lists(), Filme: d['share|Filme|mode'], Musik: d['share|Musik|mode'], vm: [d['vm|vmnew|mode'], d['vm|vmnew|prepare'], d['vm|vmnew|kopia'] || ''], dump: d['dump|newdb|type'] || '' }; };
+  const state = () => b.setupNewRows().map((r) => [r.name.replace(/ \{.*"name":"([^"]+)".*/, ' $1'), r.no ? 'no' : r.later ? 'later' : 'take', r.how]);
+  const texts = () => all(dialog.body, (n) => n.tag === 'p').map((n) => n.text).filter((t) => /apply_group|setup\.answers/.test(t));
+  const answers = (row) => all(all(dialog.body, (n) => n.tag === 'li' && textOf(n).includes(row))[0], (n) => n.tag === 'button').map((n) => n.text);
+  const old = () => { const d = b.setupDecisions(); return ['share|docs|mode', 'share|appdata|mode', 'share|domains|mode', 'app|c1|kopia', 'app|c2|kopia', 'app|c3|kopia', 'vm|vm1|kopia', 'vm|vm1|mode', 'dump|c2|type'].map((k) => d[k]); };
+  open(); b.setupApply();
+  const before = JSON.stringify(sent());
+  const k = out.no = { said: texts(), before: ['"name":"stack"', '"name":"vmnew"', '"name":"Filme"', 'appdata/loose', 'appdata/newapp'].map(answers), old: [old()] };
+  const press = (key, row) => { const x = buttonOf(key, row); if (x) x.onclick(); };
+  press('setup.no', '"name":"stack"'); press('setup.no', 'appdata/loose');
+  k.two = { sent: sent(), rows: state(), said: texts(), answers: answers('"name":"stack"'), unsaid: unsaid(), kept: Object.keys(S.plan.declined || {}) };
+  press('setup.later_take', '"name":"stack"'); press('setup.later_take', 'appdata/loose');
+  k.back = JSON.stringify(sent()) === before;
+  press('setup.no_all');
+  k.all = { sent: sent(), rows: state().map((r) => r[1]), said: texts(), changes: changes() };
+  k.old.push(old());
+  // what Apply writes, looked at again: nothing of it is new or proposed any more
+  const next = { ...plan(), time: 9000 }; const d = b.setupDecisions();
+  next.O = { ...next.O, ...JSON.parse(JSON.stringify(d)) }; next.P = JSON.parse(JSON.stringify(next.O));
+  next.containers.forEach((c) => { if (c.why === 'new') c.why = 'not_backed_up'; }); next.vms.forEach((v) => { v.why = 'previous'; });
+  next.shares.forEach((x) => { x.why = 'previous'; x.waiting = []; });
+  open(next); k.after = [b.setupNewRows().length, changes()];
+  // left open first, then no; and no first, then left open: the last word counts, the note goes and comes
+  open(); b.setupApply(); press('setup.later_all'); press('setup.no', '"name":"vmnew"'); press('setup.no', '"name":"Musik"');
+  k.fromLater = { rows: state().filter((r) => /vmnew|Musik/.test(r[0])), kept: Object.keys(S.plan.declined).sort() };
+  press('setup.later_go', '"name":"vmnew"');
+  k.toLater = { rows: state().filter((r) => /vmnew/.test(r[0])), kept: Object.keys(S.plan.declined).sort(), keys: newKeys() };
+  // stored before 2.1.1 as «decide later»: still open, whatever the page offers now
+  open({ ...plan(), declined: { 'app|stack|decide_later': { value: ['newapp', 'newdb'], time: 1 }, 'share|appdata|folders_later': { value: ['loose'], time: 1 } } });
+  k.stored = { rows: state().filter((r) => r[1] === 'later').map((r) => r[0]), known: lists().known, ignore: lists().ignore };
+  // one more container of a known app: a no would be the whole app's - not offered, unless that app is off anyway
+  const member = (skip) => { const p = plan(); p.containers.find((c) => c.name === 'c1').project = 's1'; p.containers.push(ct('c1x', 'new', { project: 's1' })); p.P['docker|known'].push('c1x');
+    ['O', 'P'].forEach((x) => { Object.keys(p[x]).filter((y) => y.startsWith('app|c1|')).forEach((y) => { if (!skip) p[x][y.replace('app|c1|', 'app|s1|')] = p[x][y]; delete p[x][y]; }); if (skip) { p[x]['docker|skip'] = ['c1']; p[x]['docker|no_stop'] = ['c1']; } }); return p; };
+  open(member(false)); b.setupApply(); k.member = [answers('"name":"c1x"')];
+  press('setup.no_all'); k.member.push(b.setupDecisions()['app|s1|kopia']);
+  open(member(true)); b.setupApply(); k.member.push(answers('"name":"c1x"')); press('setup.no', '"name":"c1x"'); k.member.push(lists().skip);
+  // an ordinary proposal keeps its «Leave out», and the setup's list of what was declined has what is open by itself
+  open({ ...plan(), declined: { 'share|Musik|decide_later': { value: 'yes', time: 1 }, 'flash|mode': { value: 'tar', time: 1 } } });
+  k.declined = b.declinedList ? all(b.declinedList(), (n) => n.cls === 'field-title').map((n) => n.text) : null;
+  open(); b.setupApply(); k.ordinary = answers('flash');
+}
+
 // ---- S1: a share that goes to Kopia for the first time, and something new in it left open
 const local = (p) => {              // «domains» and «appdata» only local so far, with what lies in them
   [p.O, p.P].forEach((x) => { ['app|c1', 'app|c2', 'app|c3', 'vm|vm1'].forEach((k) => ['kopia', 'folder', 'kopia_retention'].forEach((y) => delete x[`${k}|${y}`])); x['share|domains|mode'] = 'snapshot'; x['share|appdata|mode'] = 'snapshot'; delete x['share|appdata|kopia_known']; x['share|appdata|kopia_ignore'] = []; });
@@ -184,7 +228,7 @@ if (b.laterSet) {
   b.waitSet(b.waitingFolders().find((w) => w.dir === 'loose'), 'kopia');
   b.dset('share|docs|partner', ['aaaaaaaa']);
   out.his = { before: his() };
-  b.setupApply(); buttonOf('setup.decline', '"name":"stack"').onclick(); out.his.left = his();
+  b.setupApply(); (buttonOf('setup.later_go', '"name":"stack"') || buttonOf('setup.decline', '"name":"stack"')).onclick(); out.his.left = his();
   buttonOf('setup.later_take', '"name":"stack"').onclick(); out.his.taken = his();
   buttonOf('setup.later_all').onclick(); out.his.none = his();
   // … a new look with other proposals for the same lists: one more new app, a rule and a partner proposed anew; one partner gone

@@ -10,6 +10,8 @@ declare(strict_types=1);
  *   M7   a pattern that takes nearly everything of a share stayed unnoticed
  *   M15  a backup disk taken out and plugged in again could only be erased
  *   M1, M2, M6  a local time under «Last offsite», a package's warning without its reason, «7 d» for seven snapshots
+ * K23 (2.1.1): «Leave out» on a new thing was read as «don't back it up», and it was asked about for ever - «No, for good» beside «Decide later».
+ * K24 (2.1.1): a USB disk full for days was announced as «the first copy» every night - testBackupTargetFull, the page: tests/backuptiles.js.
  * (M12, the nearly full disk: tests/usb-write-tests.php testUsbWriteTight.)
  */
 
@@ -586,4 +588,131 @@ function testBackupSaidRight(): void
     $guide = (string) file_get_contents(OFFICE_DIR . '/docs/GUIDE.md');
     check('GUIDE: a new share is in no backup until it is decided', str_contains($guide, 'A new share is not backed up at all') && !str_contains($guide, 'A new app, VM or share, or a folder of none, stays local'));
     check('GUIDE: how a USB disk gets empty, both plugins and Kopia\'s restart', str_contains($guide, '*Unassigned Devices Plus*') && str_contains($guide, 'restart it on the Docker page'));
+}
+
+/** K24: a USB target without room says so - since when, how much was free, what has no copy there; from the state files alone */
+function testBackupTargetFull(): void
+{
+    $tmp = (string) realpath(sys_get_temp_dir()) . '/office-tests-tfull-' . getmypid();
+    $id = 'a1b2c3d4';
+    $gb = 1073741824;
+    exec('rm -rf ' . escapeshellarg($tmp));
+    @mkdir("$tmp/state/target-$id", 0700, true);
+    try {
+        $t = ['kind' => 'usb', 'mode' => 'files', 'fs_uuid' => 'aaaa-1111', 'folder' => 'Tower', 'ok' => true];
+        $unit = fn (string $dir, int $states, ?string $code = null, bool $current = true): array => ['dir' => $dir, 'kind' => 'share', 'name' => 'x', 'current' => $current,
+            'last' => ['run' => 'r', 'result' => $code === null ? 'ok' : 'failed', 'code' => $code ?? '', 'value' => ''], 'states' => array_map(fn ($n) => ['seq' => $n, 'run' => 'r', 'source_time' => 1000], array_reverse($states ? range(1, $states) : []))];
+        // a night: the target's word in the run's line of the history, as the engine writes it
+        $night = fn (int $at, string $result, ?string $why, array $done = [], ?string $free = null, string $of = 'a1b2c3d4'): array => ['run' => "r$at", 'mode' => 'backup', 'result' => 'warnings', 'started' => $at - 500, 'finished' => $at + 5,
+            'targets' => [['id' => $of, 'kind' => 'usb', 'result' => $result, 'why' => $why, 'done' => $done, 'finished' => in_array($why, ['absent', 'busy'], true) ? null : $at]],
+            'warning_items' => $free === null ? [] : [['code' => 'target_full', 'params' => ['id' => $of, 'name' => 'WD', 'free' => $free]]]];
+        $ok = fn (string $n): array => ['name' => $n, 'ok' => true, 'seconds' => 5, 'finished' => 1];
+        $history = fn (array $l) => file_put_contents("$tmp/state/history.jsonl", implode('', array_map(fn ($x) => json_encode($x) . "\n", $l)));
+        $ask = function (array $res, ?array $states) use ($tmp, $id, $t): ?array {
+            $states === null ? @unlink("$tmp/state/target-$id/states.json")
+                : file_put_contents("$tmp/state/target-$id/states.json", json_encode($states + ['v' => 1, 'id' => $id, 'fs_uuid' => 'aaaa-1111', 'folder' => 'Tower', 'size' => 3000 * 1073741824]));
+            $ctx = ['state' => "$tmp/state"];
+            return backupTargetFull($id, $res + ['v' => 1, 'id' => $id], $states === null ? null : backupTargetFiles($id, $t, $res, $ctx), $ctx);
+        };
+        $some = fn (?array $f, string ...$k): ?array => $f === null ? null : array_map(fn ($x) => $f[$x], $k);
+        $full = ['result' => 'failed', 'why' => 'full', 'done' => 0, 'finished' => 4000, 'first_done' => false];
+        $units = [$unit('Shares/Media', 3), $unit('Shares/Fotos', 0), $unit('VMs/win', 0), $unit('Shares/Old', 0, null, false)];
+
+        // plain files: two parts never had room; the first night copied, the next three ended full
+        $history([$night(1000, 'warnings', null, [$ok('Media')]), $night(2000, 'failed', 'full', [$ok('Media')], '2'), $night(3000, 'failed', 'full', [], '2'), $night(4000, 'failed', 'full', [], '2')]);
+        same('target full: plain files - full since the first of the nights in a row, the night before had room; the bytes free as measured, nothing copied, the parts without a copy (none nobody backs up)',
+            ['kind' => 'full', 'since' => 2000, 'sure' => true, 'at' => 4000, 'free' => 2 * $gb + 7, 'whole_gb' => false, 'nothing' => true, 'broke' => null, 'units' => [], 'none' => ['Shares/Fotos', 'VMs/win']],
+            $ask($full, ['time' => 4000, 'free' => 2 * $gb + 7, 'units' => $units]));
+        same('target full: states were deleted there since, clearly more room than that night - not full any more; a little more: still full',
+            [null, ['full', 2000]], [$ask($full, ['time' => 9000, 'free' => 400 * $gb, 'units' => $units]), $some($ask($full, ['time' => 9000, 'free' => 3 * $gb, 'units' => $units]), 'kind', 'since')]);
+        $history([$night(1000, 'warnings', null, [$ok('Media')]), $night(2000, 'failed', 'full', [], '2'), $night(3000, 'skipped', 'absent'), $night(3500, 'aborted', null)]);
+        same('target full: a night without the disk, one stopped before it - full as before, since then',
+            [['full', 2000, true, 2000, true], ['full', 2000, 2000]], [$some($ask(['result' => 'skipped', 'why' => 'absent', 'done' => 0, 'finished' => 3000], ['time' => 2000, 'free' => 2 * $gb, 'units' => $units]), 'kind', 'since', 'sure', 'at', 'nothing'),
+                $some($ask(['result' => 'aborted', 'why' => null, 'done' => 0, 'finished' => 3500], ['time' => 2000, 'free' => 2 * $gb, 'units' => $units]), 'kind', 'since', 'at')]);
+        same('target full: the last night copied all of it - nothing said, whatever was before', null, $ask(['result' => 'ok', 'why' => null, 'done' => 3, 'finished' => 4000], ['time' => 4000, 'free' => 2 * $gb, 'units' => [$unit('Shares/Media', 3)]]));
+        same('target full: one part alone no longer fits, the others go on - «tight», that part named',
+            ['tight', null, ['Shares/Fotos'], ['Shares/Fotos']], $some($ask(['result' => 'warnings', 'why' => null, 'done' => 2, 'finished' => 4000], ['time' => 4000, 'free' => 90 * $gb, 'units' => [$unit('Shares/Media', 3), $unit('Shares/Fotos', 0, 'no_room')]]), 'kind', 'since', 'units', 'none'));
+
+        // Kopia on a USB disk: the last source is where the room ran out, the free space only from its message
+        $bad = ['name' => 'media', 'ok' => false, 'seconds' => 5, 'finished' => 1];
+        $history([$night(2000, 'failed', 'full', [['name' => 'flash', 'ok' => false, 'seconds' => 1, 'finished' => 1], $ok('appdata'), $bad], '148')]);
+        same('target full: Kopia - full at its first run ever, the source it ran out at, the whole GB its message had',
+            ['kind' => 'full', 'since' => 2000, 'sure' => true, 'at' => 2000, 'free' => 148 * $gb, 'whole_gb' => true, 'nothing' => false, 'broke' => 'media', 'units' => [], 'none' => []],
+            $ask(['result' => 'failed', 'why' => 'full', 'done' => 1, 'finished' => 2000], null));
+        $history([$night(2000, 'skipped', 'full')]);
+        same('target full: Kopia, left out as full, no message kept - how much was free is not known, never a number', ['full', 2000, null, null, true],
+            $some($ask(['result' => 'skipped', 'why' => 'full', 'done' => 0, 'finished' => 2000], null), 'kind', 'since', 'free', 'broke', 'nothing'));
+        $history(array_map(fn ($n) => $night(1000 + $n, 'failed', 'full'), range(1, BACKUP_HISTORY_KEPT)));
+        same('target full: every line kept is a full one - since then at least', [1001, false], $some($ask(['result' => 'failed', 'why' => 'full', 'done' => 0, 'finished' => 1000 + BACKUP_HISTORY_KEPT], null), 'since', 'sure'));
+        $history([$night(2000, 'failed', 'full', [], '9', '0badc0de')]);
+        file_put_contents("$tmp/state/history.jsonl", "not json $id\n{\"targets\":\"$id\"}\n", FILE_APPEND);
+        same('target full: the run going on ended full just now, not in the history yet; another target\'s night and broken lines say nothing', [4000, 4000, null], $some($ask($full, null), 'since', 'at', 'free'));
+        // the page's row has it
+        file_put_contents("$tmp/state/target-$id/result.json", json_encode($full + ['v' => 1, 'id' => $id]));
+        file_put_contents("$tmp/targets.ini", "[target \"$id\"]\nname = WD\nkind = usb\nmode = kopia\nfs_uuid = aaaa-1111\nfolder = Tower\ncreated = 2026-12-01\n");
+        $rows = array_column(backupTargetsState(['state' => "$tmp/state", 'targets_file' => "$tmp/targets.ini", 'locks' => '']), null, 'id');
+        same('target full: the target\'s row on his page carries it', ['full', 4000], $some($rows[$id]['full'] ?? null, 'kind', 'since'));
+    } finally {
+        exec('rm -rf ' . escapeshellarg($tmp));
+    }
+}
+
+/** K23: a new thing has two answers beside its proposal - no for good makes it no longer new, decide later leaves it open; what is backed up already stays as it is */
+function testSetupNoForGood(): void
+{
+    $r = setupOpenPage();
+    if (!$r) {
+        return;
+    }
+    $n = $r['no'] ?? [];
+    $two = ['setup.no', 'setup.later_go'];
+    same('no for good: every new thing has both answers - an app, a VM, a share, a folder of nobody; the folder of a new app goes with that app; what they mean is written above',
+        [[$two, $two, $two, $two, []], ['setup.apply_group_new {"n":7}', 'setup.answers {"no":"setup.no","later":"setup.later_go"}']], [$n['before'] ?? null, $n['said'] ?? null]);
+    same('no for good: an app and a folder - known and left out, no dump, a rule for each folder, none recorded; the VM and the shares as proposed, nothing remembered besides',
+        [['kopia', 'c1', 'c2', 'c3', 'newapp', 'newdb'], ['newapp', 'newdb'], ['newapp', 'newdb'], '', ['/kopia/', '/newapp/', '/newdb/', '/loose/'], ['/c1/', '/c2/', '/c3/'], ['snapshot', 'none', ''], [], []],
+        [$n['two']['sent']['known'] ?? null, $n['two']['sent']['skip'] ?? null, $n['two']['sent']['run'] ?? null, $n['two']['sent']['dump'] ?? null, $n['two']['sent']['ignore'] ?? null, $n['two']['sent']['folders'] ?? null,
+         $n['two']['sent']['vm'] ?? null, $n['two']['kept'] ?? null, $n['two']['unsaid'] ?? null]);
+    same('no for good: … in a group of their own, each in its own words: the app is off and its files stay in the snapshot, the folder stays local - never «not backed up» there',
+        [['setup.new_app stack', 'no', 'setup.no_in_snap'], ['appdata/loose', 'no', 'setup.waiting_local'], 'setup.apply_group_no {"n":4}', ['setup.later_take', 'setup.later_go']],
+        [$n['two']['rows'][1] ?? null, $n['two']['rows'][6] ?? null, $n['two']['said'][2] ?? null, $n['two']['answers'] ?? null]);
+    same('no for good: … taken back - exactly as proposed before', true, $n['back'] ?? null);
+    same('no for good: to all at once - every one of the seven, the VM off, both shares not backed up', [array_fill(0, 7, 'no'), ['off', 'none', ''], ['off', 'off'], ['setup.answers {"no":"setup.no","later":"setup.later_go"}', 'setup.apply_group_no {"n":7}']],
+        [$n['all']['rows'] ?? null, $n['all']['sent']['vm'] ?? null, [$n['all']['sent']['Filme'] ?? null, $n['all']['sent']['Musik'] ?? null], $n['all']['said'] ?? null]);
+    same('no for good: what was backed up before stays word for word - the shares, the apps\' and the VM\'s own copies, the dump', [true, true], [count($n['old'] ?? []) === 2, ($n['old'][0] ?? 0) === ($n['old'][1] ?? 1)]);
+    same('no for good: once applied - nothing new, nothing proposed again', [0, []], $n['after'] ?? null);
+    same('no for good: left open before, then no - the note goes; no, then decide later - it is open again, nothing of it is sent',
+        [['no', 'no'], ['app|stack|decide_later', 'share|Filme|decide_later'], [['setup.new_vm vmnew', 'later', '']], true, false],
+        [array_column($n['fromLater']['rows'] ?? [], 1), array_values(array_diff($n['fromLater']['kept'] ?? [], ['share|appdata|folders_later'])), $n['toLater']['rows'] ?? null,
+         in_array('vm|vmnew|decide_later', $n['toLater']['kept'] ?? [], true), (bool) preg_grep('/vmnew/', $n['toLater']['keys'] ?? ['vmnew'])]);
+    same('no for good: «decide later» stored by 2.0.4 stays open - never turned into a no', [['setup.new_app stack', 'appdata/newapp', 'appdata/newdb', 'appdata/loose'], ['kopia', 'c1', 'c2', 'c3'], ['/kopia/']],
+        [$n['stored']['rows'] ?? null, $n['stored']['known'] ?? null, $n['stored']['ignore'] ?? null]);
+    same('no for good: one more container of an app that is backed up - only «decide later», a no would take the whole app out; not even «to all» does; of an app that is off: both',
+        [['setup.later_go'], 'yes', $two, ['c1', 'c1x']], $n['member'] ?? null);
+    same('no for good: an ordinary proposal keeps «Leave out»; what is open is listed as open, not as declined', [['setup.decline'], ['setup.left_open {"n":1}', 'setup.declined {"n":1}']], [$n['ordinary'] ?? null, $n['declined'] ?? null]);
+}
+
+/** K23: of what waits, the agent tells what was left open on purpose - the overview asks loudly only for the rest */
+function testBackupWaitingOpen(): void
+{
+    $tmp = hardeningTmp('waiting-open');
+    file_put_contents("$tmp/new-local.json", json_encode(['folders' => array_map(fn ($f) => ['share' => 'appdata', 'folder' => $f], ['pg', 'both', 'loose', 'other', 'solo']) + [9 => ['share' => 'domains', 'folder' => 'vmnew']]]));
+    $s = ['general' => ['server' => ['T']], 'docker' => ['known' => ['old']], 'kopia' => ['enabled' => ['yes'], 'container' => ['kopia']], 'share|docs' => ['mode' => ['kopia']],
+        'share|appdata' => ['mode' => ['kopia'], 'kopia_known' => ['/old/']], 'share|domains' => ['mode' => ['kopia'], 'kopia_known' => ['/x/']]];
+    $plan = ['containers' => [['name' => 'db1', 'binds' => [['share' => 'appdata', 'path' => 'pg/data'], ['share' => 'appdata', 'path' => 'both']]], ['name' => 'solo', 'binds' => [['share' => 'appdata', 'path' => 'solo'], ['share' => 'appdata', 'path' => 'both']]]],
+        'vms' => [['name' => 'vmnew', 'disks' => [['share' => 'domains', 'source' => '/mnt/user/domains/vmnew/a.img']]], 'odd']];
+    $cts = ['old' => 'stackold', 'more' => 'stackold', 'db1' => 'pg', 'db2' => 'pg', 'solo' => '', 'kopia' => ''];
+    $vms = [['name' => 'vmnew', 'configured' => false], ['name' => 'vm2', 'configured' => false]];
+    $y = fn (mixed $v = 'yes') => ['value' => $v, 'time' => 1];
+    $ask = fn (array $declined, ?array $c = null, ?string $docker = 'up'): array => backupWaiting($s, $vms, $c ?? $cts, "$tmp/new-local.json", ['appdata' => ['docker'], 'domains' => ['vm']], fn () => true, $docker, $declined, $plan);
+    $none = ['folders' => [], 'with' => [], 'apps' => [], 'vms' => [], 'shares' => []];
+    $w = $ask([]);
+    same('waiting: nobody said anything - all of it asked about, none open', [6, ['pg', 'solo'], ['vmnew', 'vm2'], $none], [count($w['folders']), $w['apps'], $w['vms'], $w['open'] ?? null]);
+    $w = $ask(['app|pg|decide_later' => $y(['db1', 'db2']), 'vm|vmnew|decide_later' => $y(), 'share|Filme|decide_later' => $y(), 'share|docs|decide_later' => $y(), 'share|appdata|folders_later' => $y(['loose', 'gone']), 'app|stackold|decide_later' => $y(['more'])]);
+    same('waiting: left open - the app and its folder (one another app uses too is still asked about), the VM and its folder, a folder of nobody, a new share (one settings.ini knows is decided), the new container of a known app by its name',
+        ['folders' => ['appdata/loose'], 'with' => ['appdata/pg', 'domains/vmnew'], 'apps' => ['more', 'pg'], 'vms' => ['vmnew'], 'shares' => ['Filme']], (function () use ($w) { $o = $w['open'] ?? []; if (isset($o['apps'])) { sort($o['apps']); } return $o; })());
+    same('waiting: … the lists themselves stay whole, for a page that doesn\'t know «open»', [6, ['pg', 'solo']], [count($w['folders']), $w['apps']]);
+    same('waiting: one more new container of that app - asked about again, its folder with it', $none, $ask(['app|pg|decide_later' => $y(['db1'])])['open'] ?? null);
+    same('waiting: 2.0.3\'s list of known containers left out - open the same way', [['pg'], ['appdata/pg']], (fn ($o) => [$o['apps'] ?? null, $o['with'] ?? null])($ask(['docker|known' => $y(['old', 'db1', 'db2'])])['open'] ?? []));
+    same('waiting: Docker not running - the folder of an app left open is no question either', ['appdata/pg'], $ask(['app|pg|decide_later' => $y(['db1', 'db2'])], [], 'off')['open']['with'] ?? null);
+    exec('rm -rf ' . escapeshellarg($tmp));
 }

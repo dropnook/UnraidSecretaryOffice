@@ -262,14 +262,20 @@ function loggedOut(r) {
 // An action that takes more than a moment keeps clicks off the page until it is answered (a clear shield, the wait
 // cursor) and shows the wave where nothing lives (2026-10-25: Unraid's logo and our large wave stood at the window's
 // middle - on Ms. Snapshotini's «Tour, reading them too» it looked like a broken button). The control that started it
-// says it alone when it waves itself (.running .spin); else a slim wave at the first free place of: the open dialog's
-// foot (a dialog open: that place only), the top bar beside the messenger or after the desks' tabs, beside the desk
-// head's actions, in the strip a head leaves above itself - free = in the window, inside the office, no control, row or words under it -; none free: a small
-// pill of its own at the window's bottom right corner, above Unraid's footer, the selection bar and the toasts. Never
-// Unraid's centred logo. Reads that poll or run beside the page (a log being followed, an estimate) stay quiet.
+// says it alone when it waves itself (.running .spin); else the wave stands beside that control - right of it, else left,
+// else at the end of its line of buttons (2.1.1: scrolled down it was a tiny pill in the bottom right corner, hardly seen;
+// saving settings the same) - also when it is greyed out, drawn anew or in the selection bar meanwhile. No room there, or
+// its dialog closed: a slim wave at the first free place of: the open dialog's foot or title line (a dialog open: there
+// only), the top bar beside the messenger or after the desks' tabs, beside the desk head's actions, in the strip a head
+// leaves above itself - free = in the window, inside the office, no control, row or words under it -; none free: a pill of
+// its own at the top, in the middle, right under what Unraid keeps there (beside or under an open dialog, never on it).
+// Never Unraid's centred logo. Reads that poll or run beside the page (a log being followed, an estimate) stay quiet.
 const QUIET = /\.(read|output|log|estimate|detail|measure|where_refresh|where_measure|space_refresh|staff_order|supporter_code|supporter_claim|lang)$/;
-let busyCount = 0, busyTimer = null, busyPress = null, busyFrom = null, busyFrame = 0;
+let busyCount = 0, busyTimer = null, busyPress = null, busyFrom = null, busyEnded = 0, busyFrame = 0, busyObs = null;
 const BUSY_W = 26, BUSY_H = 15, BUSY_GAP = 16;
+const BUSY_NEAR = [[36, 21, 12], [BUSY_W, BUSY_H, 8]];      // beside the pressed control: width, height, distance - the larger one first
+const BUSY_CONTROL = 'button, [role=button], a, select, label, input';
+const BUSY_FRAMED = '.selbar, .dialog, .card, .box, .stat, .callout, .row';      // the wave stays inside the frame its control is in
 const BUSY_SOLID = 'button, a, input, select, textarea, summary, label, .row, .chip, .bubble, .callout, .toast, .selbar, '
   + 'h1, h2, h3, h4, p, li, pre, td, th, img, svg, .spin, .dot';
 function busyEl() {
@@ -282,11 +288,33 @@ function busyEl() {
   }
   return el;
 }
-// the control a click pressed last: its action may post a moment later (after a fresh look) - its own wave says it
+/** Where a control lives: the selection bar, a dialog, the page - one drawn anew is looked for in the same place only */
+const busyHome = (e) => (e.closest('.selbar') ? 'bar' : e.closest('#sso-dialog') ? 'dialog' : 'page');
+/** A control's box: a label's is its words (it may stretch over the whole line) */
+function busyBox(e) {
+  if (e.tagName !== 'LABEL') return e.getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(e);
+  return range.getBoundingClientRect();
+}
+/** The control pressed last. opener: the page's control that opened the dialog this one is in (the dialog may close first) */
+function busyPressed(c) {
+  const before = busyPress;
+  busyPress = c ? { el: c, text: c.textContent.trim(), at: Date.now() } : null;
+  if (!c || typeof c.getBoundingClientRect !== 'function') return;         // (the tests' DOM)
+  busyPress.home = busyHome(c);
+  busyPress.top = c.getBoundingClientRect().top + (window.scrollY || 0);
+  if (before && busyPress.home === 'dialog') busyPress.opener = before.home === 'dialog' ? before.opener : before;
+}
+// the control a click pressed last: its action may post a moment later (after a fresh look) - its own wave says it.
+// A switch or a list that saves at once says «change»
 if (ROOT && ROOT.addEventListener) {
   ROOT.addEventListener('click', (e) => {
     const c = e.target && e.target.closest ? e.target.closest('button, [role=button], a') : null;
-    busyPress = c ? { el: c, text: c.textContent.trim(), at: Date.now() } : null;
+    if (c || !(busyPress && Date.now() - busyPress.at < 50)) busyPressed(c);
+  }, true);
+  ROOT.addEventListener('change', (e) => {
+    if (e.target && e.target.matches && e.target.matches('select, input')) busyPressed(e.target.closest('label') || e.target);
   }, true);
 }
 const busySeen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
@@ -297,13 +325,40 @@ function busyOwnWave(from) {
   const w = c && c.querySelector('.spin');
   return !!w && busySeen(w);
 }
-/** Where the slim wave may stand ({x, y} of its top left corner, the window's px), best first */
-function busySpots() {
+/** The pressed control as it stands now - the one drawn anew in its place (same words, same home, about the same height
+    of the page: never another row's) -, its dialog gone: the one that opened it; null: not in sight */
+function busyControl(from) {
+  if (!from || !from.home) return null;
+  const open = Office.dialogOpen();
+  let c = from.el.isConnected && busySeen(from.el) ? from.el : null;
+  if (!c && from.text) {
+    const far = (e) => (from.home === 'page' ? Math.abs(e.getBoundingClientRect().top + window.scrollY - from.top) : 0);
+    c = [...ROOT.querySelectorAll(BUSY_CONTROL)].filter((e) => e.tagName === from.el.tagName && e.textContent.trim() === from.text && busyHome(e) === from.home && busySeen(e) && far(e) < 120)
+      .sort((a, b) => far(a) - far(b))[0] || null;
+  }
+  if (!c || open !== (from.home === 'dialog')) return !open && from.opener ? busyControl(from.opener) : null;
+  const r = busyBox(c);
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);        // not scrolled away in its box, nothing over it
+  return hit && (c.contains(hit) || hit.contains(c)) ? c : null;
+}
+/** Right of the pressed control, else left of it, else at the ends of its line of buttons */
+function busyNear(c) {
   const out = [];
+  const box = busyBox(c);
+  const line = [...(c.parentElement ? c.parentElement.children : [])].filter((x) => x.matches('button, a') && busySeen(x))
+    .map((x) => x.getBoundingClientRect()).filter((r) => r.top < box.bottom && r.bottom > box.top);
+  const ends = [box.right, box.left, Math.max(box.right, ...line.map((r) => r.right)), Math.min(box.left, ...line.map((r) => r.left))];
+  ends.forEach((x, i) => BUSY_NEAR.forEach(([w, h, gap]) => out.push({ x: i % 2 ? x - gap - w : x + gap, y: box.top + (box.height - h) / 2, w, h, near: c })));
+  return out;
+}
+/** Where the slim wave may stand ({x, y, w, h}, the window's px), best first */
+function busySpots(control) {
+  const out = control ? busyNear(control) : [];
+  const slim = (x, y) => out.push({ x, y, w: BUSY_W, h: BUSY_H });
   const beside = (e, side) => {
     if (!e || !busySeen(e)) return;
     const r = e.getBoundingClientRect();
-    out.push({ x: side === 'left' ? r.left - BUSY_GAP - BUSY_W : r.right + BUSY_GAP, y: r.top + (r.height - BUSY_H) / 2 });
+    slim(side === 'left' ? r.left - BUSY_GAP - BUSY_W : r.right + BUSY_GAP, r.top + (r.height - BUSY_H) / 2);
   };
   if (Office.dialogOpen()) {
     const foot = $('#sso-dialog-foot');
@@ -311,7 +366,14 @@ function busySpots() {
       const r = foot.getBoundingClientRect();
       const first = [...foot.children].find(busySeen);
       const mid = first ? first.getBoundingClientRect() : r;
-      out.push({ x: r.left + (parseFloat(getComputedStyle(foot).paddingLeft) || 0) * (r.width / (foot.offsetWidth || r.width)), y: mid.top + (mid.height - BUSY_H) / 2 });
+      slim(r.left + (parseFloat(getComputedStyle(foot).paddingLeft) || 0) * (r.width / (foot.offsetWidth || r.width)), mid.top + (mid.height - BUSY_H) / 2);
+    }
+    const title = $('#sso-dialog-title');                              // the title's line, at its end
+    if (title && busySeen(title)) {
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const words = range.getBoundingClientRect();
+      out.push({ x: title.getBoundingClientRect().right - BUSY_GAP - BUSY_W, y: words.top + (words.height - BUSY_H) / 2, w: BUSY_W, h: BUSY_H, near: title });
     }
     return out;
   }
@@ -325,18 +387,75 @@ function busySpots() {
   const head = ROOT.querySelector('#sso-desk .deskhead');
   if (head && head.firstElementChild && busySeen(head)) {
     const r = head.getBoundingClientRect(), strip = head.firstElementChild.getBoundingClientRect().top - r.top;
-    if (strip >= BUSY_H + 8) out.push({ x: r.right - BUSY_GAP - BUSY_W, y: r.top + (strip - BUSY_H) / 2 });
+    if (strip >= BUSY_H + 8) slim(r.right - BUSY_GAP - BUSY_W, r.top + (strip - BUSY_H) / 2);
   }
   return out;
 }
-/** Nothing of the page under it (a margin around), in the window and the office's own (not Unraid's bar or footer) */
-function busyFree(s, solids, bottom) {
-  if (s.x < 8 || s.y < 0 || s.x + BUSY_W > document.documentElement.clientWidth - 8 || s.y + BUSY_H > bottom) return false;
-  const hit = document.elementFromPoint(s.x + BUSY_W / 2, s.y + BUSY_H / 2);
-  if (!hit || !ROOT.contains(hit)) return false;
-  return !solids.some((r) => r.left < s.x + BUSY_W + 4 && r.right > s.x - 4 && r.top < s.y + BUSY_H + 4 && r.bottom > s.y - 4);
+/** What is to be seen of a box: cut to what its element's holders show of it (a list that scrolls, a folded box; a closed
+    <details> keeps the boxes of what it hides) */
+function busyClip(e, r) {
+  if (typeof e.checkVisibility === 'function' && !e.checkVisibility()) return { left: 0, top: 0, right: 0, bottom: 0 };
+  let { left, top, right, bottom } = r;
+  for (let p = e.parentElement; p && p !== ROOT; p = p.parentElement) {
+    const c = getComputedStyle(p);
+    if (c.position === 'fixed') break;
+    if (c.overflowX === 'visible' && c.overflowY === 'visible') continue;
+    const o = p.getBoundingClientRect();
+    left = Math.max(left, o.left); top = Math.max(top, o.top); right = Math.min(right, o.right); bottom = Math.min(bottom, o.bottom);
+  }
+  return { left, top, right, bottom };
 }
-/** The wave to its place (when shown, and again while the page scrolls under it) */
+/** Nothing of the page under it (a margin around), in the window and the office's own (not Unraid's bar or footer).
+    Beside a control: inside that control's frame; what holds the control (its row, its card) isn't in the way, its words are */
+function busyFree(s, solids, room, scope) {
+  const box = { left: s.x - 4, right: s.x + s.w + 4, top: s.y - 4, bottom: s.y + s.h + 4 };
+  const over = (r) => r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top && r.right > r.left && r.bottom > r.top;
+  const bar = s.near && s.near.closest('.selbar');                    // in the selection bar: the page under it doesn't count
+  const own = bar || scope;
+  if (s.x < 8 || s.y < room.top || s.x + s.w > document.documentElement.clientWidth - 8 || s.y + s.h > (bar ? innerHeight : room.bottom)) return false;
+  const frame = s.near && s.near.closest(BUSY_FRAMED);
+  if (frame) {
+    const f = frame.getBoundingClientRect();
+    if (box.left < f.left || box.right > f.right || box.top < f.top || box.bottom > f.bottom) return false;
+  }
+  if (solids.some(([e, r]) => over(r) && own.contains(e) && !(s.near && e.contains(s.near) && (e !== s.near || e.matches('label, h3'))) && over(busyClip(e, r)))) return false;
+  // words that lie there without an element of their own kind (a bare <div> or <span>)
+  const looked = new Set();
+  for (let i = 0; i <= 4; i++) {
+    for (let k = 0; k <= 2; k++) {
+      const at = document.elementsFromPoint(s.x + s.w * i / 4, s.y + s.h * k / 2);
+      if (!at.length || !own.contains(at[0])) return false;
+      at.forEach((e) => { if (e !== ROOT && own.contains(e)) looked.add(e); });
+    }
+  }
+  const range = document.createRange();
+  return ![...looked].some((e) => [...e.childNodes].some((n) => {
+    if (n.nodeType !== 3 || !n.data.trim()) return false;
+    range.selectNodeContents(n);
+    return [...range.getClientRects()].some(over);
+  }));
+}
+/** The lower edge of what stands at the window's top: Unraid's header and menu, the office's own bar, a section's sticky head */
+function busyTop() {
+  const bars = [document.getElementById('header'), document.getElementById('menu'), ROOT.querySelector('.topbar'), ROOT.querySelector('.section-head.sticky')];
+  return bars.reduce((y, e) => {
+    if (!e) return y;
+    const r = e.getBoundingClientRect();
+    return r.height && r.top <= y + 24 && r.bottom > y && r.bottom < innerHeight / 2 ? r.bottom : y;
+  }, 0);
+}
+/** The pill's place: at the top in the middle; a dialog open: above it, else beside, else under it - never on it */
+function busyPill(r, bottom) {
+  const wide = document.documentElement.clientWidth;
+  const mid = (wide - r.width) / 2, top = busyTop() + 8;
+  if (!Office.dialogOpen()) return { x: mid, y: top };
+  const d = $('#sso-dialog').getBoundingClientRect();
+  if (d.top - top >= r.height + 4) return { x: mid, y: top };
+  if (wide - d.right >= r.width + 16) return { x: d.right + 8, y: Math.max(top, d.top) };
+  if (bottom - d.bottom >= r.height + 4) return { x: mid, y: d.bottom + 4 };
+  return { x: mid, y: Math.min(d.bottom + 4, innerHeight - r.height) };
+}
+/** The wave to its place (when shown, and again while the page scrolls or changes under it) */
 function busyPlace() {
   busyFrame = 0;
   const el = busyEl();
@@ -348,30 +467,39 @@ function busyPlace() {
   const k = el.offsetWidth ? sr.width / el.offsetWidth : 1;          // the text-size switch's zoom
   const under = (parseFloat(getComputedStyle(ROOT).getPropertyValue('--under')) || 0) * k;
   let bottom = innerHeight - under - 8;
-  const bars = [ROOT.querySelector('.selbar'), ...ROOT.querySelectorAll('#sso-toasts > *')].filter((x) => x && busySeen(x));
+  const bars = [Office.dialogOpen() ? null : ROOT.querySelector('.selbar'), ...ROOT.querySelectorAll('#sso-toasts > *')].filter((x) => x && busySeen(x));
   bars.forEach((x) => { bottom = Math.min(bottom, x.getBoundingClientRect().top - 8); });
   el.style.display = 'none';                                          // what lies under it, not itself
   const scope = Office.dialogOpen() ? $('#sso-dialog') : ROOT;           // a dialog: the page under its backdrop doesn't count
-  const solids = [...scope.querySelectorAll(BUSY_SOLID)].map((x) => x.getBoundingClientRect()).filter((r) => r.width && r.height);
-  const spot = busySpots().find((s) => busyFree(s, solids, bottom));
+  const solids = [...scope.querySelectorAll(BUSY_SOLID)].map((x) => [x, x.getBoundingClientRect()]).filter(([, r]) => r.width && r.height && r.bottom > 0 && r.top < innerHeight);
+  const menu = document.getElementById('menu');                       // Unraid's own bar, where it stays while the page scrolls
+  const room = { top: menu && unraidAbove() ? Math.max(0, menu.getBoundingClientRect().bottom) : 0, bottom };
+  const spot = busySpots(busyControl(busyFrom)).find((s) => busyFree(s, solids, room, scope));
   el.style.display = 'block';
-  wave.classList.toggle('busy-corner', !spot);
-  let { x, y } = spot || {};
-  if (!spot) {
-    const r = wave.getBoundingClientRect();
-    x = document.documentElement.clientWidth - 16 - r.width;
-    y = bottom - r.height;
-  }
+  wave.classList.toggle('busy-pill', !spot);
+  wave.style.width = spot ? `${spot.w / k}px` : '';
+  wave.style.height = spot ? `${spot.h / k}px` : '';
+  const { x, y } = spot || busyPill(wave.getBoundingClientRect(), bottom);
   wave.style.left = `${(x - sr.left) / k}px`;
   wave.style.top = `${(y - sr.top) / k}px`;
 }
 function busyAgain() { if (!busyFrame) busyFrame = requestAnimationFrame(busyPlace); }
-/** While shown, the wave follows the page's scrolling and the window's size (the tests' DOM has neither) */
+/** While shown, the wave follows the page's scrolling, the window's size and what the page draws anew under it (a button
+    greyed out, a list redrawn, a dialog closed - at most ten times a second); the tests' DOM has none of it */
 function busyFollow(on) {
   if (typeof window === 'undefined' || !window.addEventListener) return;
   const how = on ? 'addEventListener' : 'removeEventListener';
   window[how]('scroll', busyAgain, true);
   window[how]('resize', busyAgain);
+  if (busyObs) { busyObs.disconnect(); busyObs = null; }
+  if (!on || typeof MutationObserver !== 'function') return;
+  let wait = 0;
+  busyObs = new MutationObserver((list) => {
+    const own = $('#sso-busy');
+    if (wait || list.every((m) => own && own.contains(m.target))) return;
+    wait = setTimeout(() => { wait = 0; busyAgain(); }, 100);
+  });
+  busyObs.observe(ROOT, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'disabled', 'open'] });
 }
 const busyHolds = new Map();   // a desk waiting for work it started in the background -> its safety timer
 function busy(on) {
@@ -379,7 +507,8 @@ function busy(on) {
   else if (on === false) busyCount = Math.max(0, busyCount - 1);
   const want = busyCount > 0 || busyHolds.size > 0;
   if (want && !busyTimer) {
-    busyFrom = busyPress && Date.now() - busyPress.at < 3000 ? busyPress : null;
+    // one action's second step (look anew, then save) right after the first: still the same control's
+    busyFrom = busyPress && Date.now() - busyPress.at < 3000 ? busyPress : busyFrom && Date.now() - busyEnded < 1000 ? busyFrom : null;
     busyTimer = setTimeout(() => {
       if (!busyCount && !busyHolds.size) return;
       busyEl().style.display = 'block';
@@ -387,6 +516,7 @@ function busy(on) {
       busyFollow(true);
     }, 400);
   } else if (!want) {
+    if (busyTimer) busyEnded = Date.now();
     clearTimeout(busyTimer);
     busyTimer = null;
     busyEl().style.display = 'none';

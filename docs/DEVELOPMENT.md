@@ -835,11 +835,14 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   the decisions alone; `dropped` names what goes on purpose, only lines its dialog shows, `setupShown()`; without that field it is a
   page from before 2.0.4: `stale_page`, a word it has). A stack set up for
   offsite whose containers all have new names counts as new, but is never lowered by itself (`savedOut()`). **What is new can be
-  left open** («Leave out» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
+  left open** («Decide later» on its row: `share|<name>|decide_later` … in declined.json, ended by `backupLaterStill()`; up to
   2.0.3 the whole list of `docker|known`, read on by `saidNo()`): nothing of it is sent, and the engine leaves it new, also in a
   share that goes offsite for the first time (`openHere()`, setup.sh `share_open_dirs`) — in one that went out
   before without a record of its folders it goes on (`wentOut()`, `share_went_out`); its drift is a note, and after 30 days
-  one word, once (`backupLaterTick()`). A draft made anew carries over what the user added to and took out of a list
+  one word, once (`backupLaterTick()`). The overview's box asks only about what nobody answered: `waiting.open` (`backupWaitingOpen()`) says what
+  was left open, a quiet line names it. **«No, for good»** (2.1.1, `noSet()`) beside it is only a draft of what the steps have: level «off» (known, skip),
+  share `off`, a `kopia_ignore` rule for a folder; nothing is remembered besides, Apply makes it no longer new. Not for one more container of an app that
+  is backed up (`noForApp()`): the level is the whole app's. A draft made anew carries over what the user added to and took out of a list
   (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
@@ -2111,6 +2114,10 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `testSizeSwitch`.
 * **The wave** `el('span','spin')` (Unraid's loading mark) wherever something runs and the user needn't wait (still under
   `prefers-reduced-motion`) — **never a circle spinner or GIF**.
+* **The wait** (core.js `busyPlace()`): every `Office.api.post()` that takes more than 400 ms (and `Office.busy()`) keeps clicks off the page and shows a wave by itself; a desk does nothing
+  for it. Its place, best first: none of its own while the pressed control waves itself; beside that control (right, else left, else at the end of its line of buttons), found again when it was
+  greyed out or drawn anew, in the selection bar too, and beside the button that opened a dialog that has closed; an open dialog's foot or title line; the top bar, the desk head. Never on words
+  or controls (`busyFree()`). Nothing free: a pill of 44 px at the top in the middle, under Unraid's menu, never on an open dialog or the selection bar. `tools/ui-clicks.mjs` `busyMark()`, `savingWave()`.
 * **Show first, then look:** state only via `Office.loadState(id, {fresh, part}, took)`, never `Office.api.get({a:'state'})`;
   only the shown desk looks. **An action on what a page shows** starts with `await Office.freshState(id)` and looks the thing up
   again by id — never acts on a stale list (`office.stale_refused`). `testApiLook`, `testLookPage`.
@@ -2215,6 +2222,9 @@ The same thing has the same word on every desk and text; grammar follows the wor
   `target_free_low` looked at before each source and, `target_room_look` in `kopia_one`'s wait loop, every few seconds while Kopia
   uploads; below it `kopia_stop`, then `target_repo_check` reads the repository (`target_repo_unread`; Kopia silent: `target_repo_silent`),
   then `target_full_tidy` (Kopia's retention and maintenance, also below the line before the step) — a disk is never filled to the last byte;
+  **On his page (2.1.1, `backupTargetFull()`, the target row's `full`):** since when, how much was free, what has no copy there, from result.json,
+  history.jsonl and states.json alone, never a look at the disk; a run that never got to its room (not plugged in, stopped) changes nothing of it. The page asks
+  `targetFull()` everywhere before it says «first copy» (`isFirstCopy()`): the estimate goes on without a full target, a number nobody measured is «unknown»;
   `target_yanked` — gone = the UUID no longer names the partition that is mounted AND (2.92) the kernel has no such
   partition any more in `/sys/class/block`; 2.91: looked at also WHILE Kopia
   uploads, `target_gone_look` in `kopia_one`'s wait loop — links and the mounts file only, never a read of the disk; gone

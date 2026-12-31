@@ -19,12 +19,13 @@ const path = require('path');
 const deskFile = process.argv[2] || path.join(__dirname, '../public/desks/backup/desk.js');
 const coreFile = process.argv[3] || path.join(__dirname, '../public/assets/core.js');
 globalThis.OFFICE_DESK_TESTS = {};
+const said = [];             // every node's text as it was made (the nodes keep no children)
 let words = null;            // a block that looks at the sentences themselves sets it to a language's texts
 const T = (k, p) => (words ? words(k, p || {}) : k + (p ? ' ' + JSON.stringify(p) : ''));
 globalThis.Office = {
   scope: () => T, t: T, has: () => false, store: () => null, desk: () => {}, places: () => {}, placesFrom: () => {}, placesTook: () => {},
   selbar: () => {},
-  el: (tag, cls, text) => ({ tag, cls, text, dataset: {}, appendChild() {}, append() {} }),
+  el: (tag, cls, text) => { said.push(text || ''); return { tag, cls, text, dataset: {}, appendChild() {}, append() {} }; },
   place: (anchor, node) => { node.place = anchor; return node; },
   stat: (o) => ({ o, dataset: {} }),
   // the office's schedule tile (core.js, tests/sections.js schedule): here what he hands it
@@ -373,6 +374,78 @@ same('history: a word fits its rows only', h.filter((x) => Office.fits(W('warnin
   st.targets[0].last.first_done = true;
   B.setState(st);
   same('start: ... its first copy made - the length alone', B.startHint(), 'start_hint {"duration":"29 min"}');
+
+  // K24 (2026-12-31): a disk full for days was «the first copy» every night. Full last time and still: said as that everywhere, the estimate goes on without it
+  const GB = 2 ** 30;
+  const FULL = { kind: 'full', since: now - 5 * 86400, sure: true, at: now - 86400, free: 2 * GB, whole_gb: false, nothing: true, broke: null, units: [], none: ['Shares/Fotos', 'VMs/win'] };
+  const disk = (full, o) => ({ id: 'a1b2c3d4', name: 'WD', kind: 'usb', mode: 'files', ok: true, present: true, level: 'usb', full, last: { result: 'failed', why: 'full', finished: now - 86400, first_done: false }, ...o });
+  const night = (t, full, o) => { B.setState({ ...run([tg({ first_copy: true, ...t })], o), targets: [disk(full)] }); return B.progress(); };
+  const since = `targets.full.since {"when":"date(${now - 5 * 86400})"}`;
+  const free = `targets.full.free {"free":"${2 * GB} B"}`;
+  const none = 'targets.full.none {"what":"targets.unit.share {\\"name\\":\\"Fotos\\"}, targets.unit.vm {\\"name\\":\\"win\\"}"}';
+  p = night({}, FULL);
+  same('full target: its turn still to come - the estimate goes on without it, no first copy, the disk named as full', [Math.round(p.eta - now), p.targetFirst, (p.targetsFull || []).map((x) => x.name)], [1140, null, ['WD']]);
+  same('full target: ... its line in the run card says full, how much was free, what has no copy there', B.targetRunLine(tg({ first_copy: true })).info, ['run_target.full', free, none, 'run_target.next'].join(' · '));
+  const unmeasured = { ...FULL, free: null };
+  night({}, unmeasured);
+  same('full target: never measured - «unknown», no number', B.targetRunLine(tg({ first_copy: true })).info.includes('targets.full.free {"free":"targets.full.unknown"}'), true);
+  B.setState({ ...run([tg({ first_copy: true })], { estimates: { ...est, total: null } }), targets: [disk(FULL)] });
+  same('full target: no whole run to go by, the full disk alone waits - it doesn\'t take the estimate away', B.progress().eta !== null, true);
+  const size = 3000 * GB;
+  const wr = { result: 'running', current: 'Fotos', current_since: now - 60 };
+  p = night(wr, FULL, { target_now: [{ id: 'a1b2c3d4', used: size - 3 * GB, size }] });
+  same('full target: it is being written, no more room than then - full, no first copy', [p.targetFirst, B.targetRunLine(tg({ first_copy: true, ...wr })).info.endsWith('run_target.full')], [null, true]);
+  p = night(wr, FULL, { target_now: [{ id: 'a1b2c3d4', used: size - 900 * GB, size }] });
+  same('full target: it has room again - its first copy as before, no time', [p.targetFirst && p.targetFirst.name, p.eta, p.targetsFull || [], B.targetRunLine(tg({ first_copy: true, ...wr })).info.endsWith('run_target.first')], ['WD', null, [], true]);
+  p = night({ ...wr, done: [{ name: 'Media', ok: true, seconds: 5, finished: now }] }, unmeasured);
+  same('full target: how much was free is not known, a part went there - it has room again', p.targetFirst && p.targetFirst.name, 'WD');
+  p = night({}, null);
+  same('full target: the agent says it has room - today\'s way', [p.targetFirst && p.targetFirst.name, p.eta], ['WD', null]);
+  p = night({}, { ...FULL, kind: 'tight', units: ['Shares/Fotos'] });
+  same('full target: only a part no longer fits - no first copy, and not «full» either', [p.targetFirst, p.targetsFull || [], B.targetRunLine(tg({ first_copy: true })).info], [null, [], 'run_target.next']);
+  night({ result: 'failed', why: 'full' }, FULL);
+  const over = ['failed', 'warnings', 'skipped'].map((result) => { const x = B.targetRunLine(tg({ result, why: 'full' })); return [x.cls, x.mark, x.info]; });
+  same('full target: its step over (failed, some copied, left out as full) - since when, how much is free, what is missing; never a bare «failed»', over, over.map(() => ['failed', '!', [since, free, none].join(' · ')]));
+  // the start's hint, the rows, the tile
+  const idle = (full, o) => { B.setState({ ...run([], { running: false, status: null }), targets: [disk(full, o)] }); return B.targetRows().find((r) => r.id === 'a1b2c3d4'); };
+  let row = idle(FULL);
+  same('full target: «Start backup» says full, not first copy', B.startHint(), `start_hint {"duration":"29 min"} start_hint_full ${JSON.stringify({ name: 'WD', what: [since, free, none].join(' · ') })}`);
+  same('full target: its row - first in the list, not up to date, last tried', [row.rank, row.current, !!row.full, B.targetLastText(row)], [0, false, true, `targets.last_tried {"when":"rel(${now - 86400})"}`]);
+  let tile = B.targetsTile({});
+  same('full target: the tile says since when, how much was free, how many parts have no copy - and alerts', [tile.alert, tile.sub.some((x) => x.includes('targets.full.since') && x.includes('targets.full.free') && x.includes('targets.full.none_n'))], [true, true]);
+  const rowText = (d) => { const r = idle(FULL, d); said.length = 0; B.targetRowNode(r); return said.join(' '); };
+  same('full target: ... the way out of plain files says nothing of Kopia, also before their size is known', [{}, { mode: 'kopia' }].map((d) => rowText(d).includes('files_way')), [true, false]);
+  row = idle(undefined);
+  same('full target: an agent before it - the last step\'s word alone, nothing measured', [!!row.full, row.full && row.full.free, B.startHint().includes('start_hint_first')], [true, null, false]);
+  row = idle({ ...FULL, none: [], broke: 'media', free: 0, whole_gb: true, sure: false }, { mode: 'kopia' });
+  same('full target: Kopia - since then at least, under 1 GB, the source it ran out at', B.startHint().includes('targets.full.since_least') && B.startHint().includes('targets.full.under') && B.startHint().includes('targets.full.no_room'), true);
+  row = idle(null, { last: { result: 'warnings', why: null, finished: now - 86400, first_done: false } });
+  same('full target: room again - the hint is the first copy\'s again', B.startHint(), 'start_hint_first {"duration":"29 min","names":"WD"}');
+  const many = { ...FULL, none: ['a', 'b', 'c', 'd', 'e'].map((x) => 'Shares/' + x) };
+  idle(many);
+  same('full target: many parts - three named, the others counted', B.startHint().includes('targets.full.more'), true);
+  B.setState(base());
+}
+
+// ---------------------------------------------------------------- K23 (2026-12-31): what was left open on purpose is no question any more - a quiet line with the way there
+{
+  const st = base();
+  st.settings_found = true;
+  st.waiting = { folders: [{ share: 'appdata', folder: 'pg', bytes: 5 }, { share: 'appdata', folder: 'loose', bytes: 5 }, { share: 'appdata', folder: 'x', bytes: 5 }], apps: ['pg', 'btc'], vms: ['vmnew'],
+    open: { folders: ['appdata/loose'], with: ['appdata/pg'], apps: ['pg'], vms: ['vmnew'], shares: ['Filme'] } };
+  Office.agent = Office.agent || { running: true };
+  const texts = () => B.notices().map((n) => [n.cls, n.text]).filter((x) => /^waiting\./.test(x[1] || ''));
+  B.setState(st);
+  same('left open: the box counts and names only what nobody said anything about', B.waitingText(), 'waiting.callout {"n":2} waiting.folders {"n":1,"list":"appdata/x (5 B)"} · waiting.apps {"n":1,"list":"btc"}');
+  const n = texts();
+  same('left open: … below it one quiet line, what is open by name - an app\'s or VM\'s folder with its own', n.filter((x) => /left_open/.test(x[1])),
+    [['role bk-left-open', `waiting.left_open ${JSON.stringify({ n: 4, list: ['setup.new_share {"name":"Filme"}', 'setup.new_app {"name":"pg"}', 'setup.new_vm {"name":"vmnew"}', 'appdata/loose'].join(', ') })}`]]);
+  st.waiting = { folders: [], apps: ['pg'], vms: [], open: { folders: [], with: [], apps: ['pg'], vms: [], shares: [] } };
+  B.setState(st);
+  same('left open: only that - no box, no word of it in his bubble, the quiet line', [texts().some((x) => /callout/.test(x[1])), B.bubbleText().some((x) => x.startsWith('bubble.waiting')), texts().filter((x) => /left_open/.test(x[1])).length], [false, false, 1]);
+  st.waiting = { folders: [], apps: ['pg'], vms: [] };
+  B.setState(st);
+  same('left open: an agent that can\'t tell yet - asked about as before', [texts().some((x) => /callout/.test(x[1])), texts().some((x) => /left_open/.test(x[1]))], [true, false]);
   B.setState(base());
 }
 

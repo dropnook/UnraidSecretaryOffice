@@ -303,6 +303,11 @@ p.bk-tw-why{margin:2px 0 0; font-size:12.5px; color:var(--ink2)}
 #sso .bk-preset-tick{margin-top:8px; font-size:12.5px}
 /* the apply dialog's marks (1.60.1, diffMark()): + comes, − goes - one look for every row, the theme's ok / warn tokens */
 #sso .shortlist li.bk-marked{   /* #sso: office.css's «.shortlist li» is nested in it and won before */ justify-content:flex-start; column-gap:6px}
+.bk-answers{display:inline-flex; flex-wrap:wrap; gap:4px 6px; max-width:100%}      /* a new thing's answers beside its proposal (K23) */
+#sso p.bk-answers{display:flex; gap:4px 6px; margin:0 0 8px}
+#sso .bk-newlist li span .bk-answers{margin-left:4px; vertical-align:middle; justify-content:flex-end}
+#sso .bk-newlist{max-height:none}      /* each row asks something: never in a scroll of its own */
+@media (max-width:640px){#sso .bk-newlist li span .bk-answers{margin-left:0; justify-content:flex-start}}
 .bk-diff{display:inline-block; min-width:1em; font-weight:700; text-align:center}
 .bk-diff.add{color:var(--good)}
 .bk-diff.gone{color:var(--warn)}
