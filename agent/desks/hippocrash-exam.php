@@ -374,6 +374,7 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
     $sys = (string) ($paths['block'] ?? '/sys/class/block');
     $wake = in_array('wake', $args, true);
     $one = ($i = array_search('read', $args, true)) !== false ? (string) ($args[$i + 1] ?? '') : null;
+    $whose = $one !== null ? $args[$i + 2] ?? null : null;      // of a disk without a place its serial, too
     $lock = @fopen(hippoExamLock(), 'ce');         // e: a question left behind on a dead disk must not hold it for ever
     if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
         return 0;                           // one runs already: that is the examination
@@ -395,8 +396,8 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             break;
         }
         $d = hippoAskable($paths)[$name] ?? null;
-        if ($d === null) {
-            continue;
+        if ($d === null || $whose !== null && diskstateId($d) !== $whose) {
+            continue;                       // gone, or Unraid gave the name to another disk since the click
         }
         $say($i + 1, count($names), $name);
         if ($d['place'] === 'free') {
@@ -689,7 +690,8 @@ function hippoExamine(bool $wake, ?string $one = null, ?callable $start = null):
 {
     $paths = hippoPaths();
     $disks = readCfg((string) $paths['disks_ini'], true);
-    if ($one !== null && !isset(hippoAskable($paths)[$one])) {
+    $d = $one === null ? null : hippoAskable($paths)[$one] ?? null;
+    if ($one !== null && $d === null) {
         throw new Problem('not_there');
     }
     if ($GLOBALS['hippoExam'] !== null || hippoExamRuns() !== null) {
@@ -699,7 +701,7 @@ function hippoExamine(bool $wake, ?string $one = null, ?callable $start = null):
     if ($why !== null && ($one === null || $why === 'array')) {
         throw new Problem("not_now_$why");
     }
-    ($start ?? 'hippoExamStart')([...($wake ? ['wake'] : []), ...($one !== null ? ['read', $one] : [])]);
+    ($start ?? 'hippoExamStart')([...($wake ? ['wake'] : []), ...($one !== null ? ['read', $one] : []), ...(($d['place'] ?? '') === 'free' ? [diskstateId($d)] : [])]);
 }
 
 function hippoExamStart(array $args): void

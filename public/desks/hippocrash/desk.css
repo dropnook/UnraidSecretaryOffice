@@ -93,18 +93,17 @@ h3.hc-board-title{font-size:15px}
 .hc-who .chip{margin-top:3px}
 /* what kind of disk: his own picture's colours, before the name */
 .hc-drawn{position:relative; padding-left:42px; min-height:32px}
-.hc-kind{position:absolute; left:0; top:0; width:30px; height:30px}
-.hc-kind .b{fill:#5B6670}
-.hc-kind .p{fill:#A9B4BF}
-.hc-kind .k{fill:#A9B4BF}
+.hc-kind{position:absolute; left:0; top:0; width:30px; height:30px; --hc-body:#5B6670; --hc-plate:#A9B4BF; --hc-arm:#E8692E; --hc-gold:#C99866}
+.hc-kind .b{fill:var(--hc-body)}
+.hc-kind .p, .hc-kind .k{fill:var(--hc-plate)}
 .hc-kind .a, .hc-kind .h, .hc-kind .g{fill:none; stroke-width:1.8; stroke-linecap:round}
-.hc-kind .a{stroke:#E8692E}
-.hc-kind .h{stroke:#5B6670}
-.hc-kind .g{stroke:#C99866}
-.hc-kind .l{fill:#3B434A}
-.hc-lamp-on .l{fill:#8FE08A}
-.hc-lamp-look .l{fill:#FFB02E}
-.hc-lamp-bad .l{fill:#FF5A4F}
+.hc-kind .a{stroke:var(--hc-arm)}
+.hc-kind .h{stroke:var(--hc-body)}
+.hc-kind .g{stroke:var(--hc-gold)}
+.hc-kind .l{fill:color-mix(in srgb, var(--hc-body) 60%, black)}
+.hc-lamp-on .l{fill:color-mix(in srgb, var(--good) 60%, white)}
+.hc-lamp-look .l{fill:var(--warn)}
+.hc-lamp-bad .l{fill:var(--danger)}
 .hc-whole{white-space:nowrap}
 .hc-main{font-size:14.5px; font-weight:600; font-variant-numeric:tabular-nums}
 .hc-quiet, .hc-main.hc-quiet{font-weight:400; font-size:13.5px; color:var(--muted)}

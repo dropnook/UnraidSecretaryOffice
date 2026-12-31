@@ -726,9 +726,13 @@
   "fall.need_same": "A replacement needs {size}.",
   "fall.need_range": "A replacement needs {min} to {max}.",
   "smart.temp_from": "warning from {hot} °C",
-  "file.ages": "This record does not go out of date with time. Have me examine again after a change: when you have replaced a disk, formatted it anew or put it in another place.",
+  "file.ages": "This record does not go out of date with time. Have me examine again when you have added a disk, replaced it, formatted it anew or put it in another place, and after a new password for encrypted disks.",
   "smart.free": "Unassigned",
   "smart.kind.stick": "USB stick",
   "smart.group.stick": {"one": "{n} USB stick", "other": "{n} USB sticks"},
-  "smart.why_text.free": "Unraid gives the name {name} to one disk after the other, so I read its values myself: with the button down here or at the next examination."
+  "smart.why_text.free": "Unraid gives the name {name} to one disk after the other. So I read this disk's values myself: with the button down here or at the next examination.",
+  "smart.why.unsure": "This disk I leave alone.",
+  "smart.why_text.unsure": "I can't say for sure which disk this is: another one reports the same serial number, or it was only just plugged in or pulled out.",
+  "test.mute": "does not say",
+  "test.mute_text": "This disk does not say whether it can do a self-test. That is so with some USB disks and sticks."
 }

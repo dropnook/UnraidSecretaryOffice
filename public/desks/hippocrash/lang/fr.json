@@ -726,9 +726,13 @@
   "fall.need_same": "Un disque de remplacement doit faire {size}.",
   "fall.need_range": "Un disque de remplacement doit faire de {min} à {max}.",
   "smart.temp_from": "alerte dès {hot} °C",
-  "file.ages": "Cette fiche ne vieillit pas avec le temps. Relance un examen après un changement : si tu as remplacé un disque, l'as reformaté ou mis à une autre place.",
+  "file.ages": "Ce dossier ne vieillit pas avec le temps. Fais-moi refaire l'examen quand tu as ajouté, remplacé ou reformaté un disque, quand tu l'as mis à une autre place, et après un nouveau mot de passe pour les disques chiffrés.",
   "smart.free": "Non assignés",
   "smart.kind.stick": "Clé USB",
   "smart.group.stick": {"one": "{n} clé USB", "other": "{n} clés USB"},
-  "smart.why_text.free": "Unraid réattribue sans cesse le nom {name}, je lis donc ses valeurs moi-même : avec le bouton ici en bas ou au prochain examen."
+  "smart.why_text.free": "Unraid réattribue sans cesse le nom {name}. Je lis donc moi-même les valeurs de ce disque : avec le bouton ici en bas ou au prochain examen.",
+  "smart.why.unsure": "Ce disque, je ne le lis pas.",
+  "smart.why_text.unsure": "Je ne peux pas dire avec certitude de quel disque il s'agit : un autre annonce le même numéro de série, ou il vient d'être branché ou débranché.",
+  "test.mute": "ne le dit pas",
+  "test.mute_text": "Ce disque ne dit pas s'il sait faire un autotest. C'est le cas de certains disques USB et de clés USB."
 }

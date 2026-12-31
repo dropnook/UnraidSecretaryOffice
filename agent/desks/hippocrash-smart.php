@@ -15,6 +15,8 @@ const HIPPO_TEST_JOB   = 'hippocrash-test';
 const HIPPO_TESTS      = 'hippocrash-tests.json';
 const HIPPO_SMART_OWN  = 'hippocrash-smart';
 const HIPPO_SMART_MAX  = 16384;            // bytes of one disk's reading kept in RAM (RUNDIR_FILES)
+/** smartctl's words for a stick or an enclosure that passes nothing on — never those for a disk that didn't answer */
+const HIPPO_SMART_NONE = '/Unknown USB bridge|specify device type with the -d option|(?:does not support|lacks) SMART|SMART support is:\s+Unavailable/';
 const HIPPO_TEST_FIRST = 60;               // s: right after its start a disk may not say yet that a test runs
 const HIPPO_TEST_LEFT  = 7 * 86400;        // s: a test nobody could follow any more is forgotten
 /** An SSD's own word for how much of it is left, as the normalised value (100 … 0): the names smartctl's database gives them */
@@ -30,15 +32,18 @@ function hippoSmartOwn(string $id): string
     return RUN_DIR . '/' . HIPPO_SMART_OWN . '/' . preg_replace('/[^\w.-]/', '_', $id);
 }
 
-/** The newer reading of a disk there is: Unraid's, or his own */
-function hippoSmartFile(array $paths, string $name, string $id): string
+/**
+ * The newer reading of a disk there is: Unraid's, or his own. $name: null — a disk without a place: Unraid gives its names (dev1 …) anew as disks come and go, and its reading bears only the name. It may
+ * be another disk's, so only his own counts, by the serial
+ */
+function hippoSmartFile(array $paths, ?string $name, string $id): string
 {
-    $unraid = $paths['smart'] . "/$name";
     $own = $id === '' ? '' : hippoSmartOwn($id);
-    $at = (int) @filemtime($unraid);
-    if (isset($paths['since'][$name]) && $at <= $paths['since'][$name]) {
-        return $own;                        // it may be the reading of the disk that had this name before (hippoFacts())
+    if ($name === null) {
+        return $own;
     }
+    $unraid = $paths['smart'] . "/$name";
+    $at = (int) @filemtime($unraid);
     return $own !== '' && is_file($own) && (int) @filemtime($own) > $at ? $own : $unraid;
 }
 
@@ -73,7 +78,9 @@ function hippoSmartTake(string $name, array $d, array $paths, bool $only = false
     if ($calm && preg_match('/^Device is in [\w ]{3,40} mode\b/m', $out)) {
         return false;
     }
-    if (str_contains($out, '=== START OF')) {
+    $free = ($d['place'] ?? '') === 'free';
+    // of a disk without a place «it has none» is kept too: no reading of Unraid's says it
+    if (str_contains($out, '=== START OF') || $free && preg_match(HIPPO_SMART_NONE, $out)) {
         $file = hippoSmartOwn($id);
         is_dir(dirname($file)) || @mkdir(dirname($file), 0700, true);
         writeAtomic($file, substr($out, 0, HIPPO_SMART_MAX), 0600, 0, 0);
@@ -81,13 +88,13 @@ function hippoSmartTake(string $name, array $d, array $paths, bool $only = false
     if (!$only) {
         [, $out] = hippoAsk('about', $dev, [], $type);
         $x = hippoTestRead((array) json_decode($out, true));
-        hippoTestsChange(fn (array $t): array => [$id => hippoTestSeen($t[$id] ?? [], $x, hippoHours($paths, $name, $id), time())] + $t);
+        hippoTestsChange(fn (array $t): array => [$id => hippoTestSeen($t[$id] ?? [], $x, hippoHours($paths, $free ? null : $name, $id), time())] + $t);
     }
     return true;
 }
 
 /** For how many hours a disk has been running, null: it doesn't say, or nothing anybody could believe */
-function hippoHours(array $paths, string $name, string $id): ?int
+function hippoHours(array $paths, ?string $name, string $id): ?int
 {
     $h = waSmart(hippoSmartFile($paths, $name, $id), [])['hours'] ?? null;
     return is_int($h) && $h >= 0 && $h < 350000 ? $h : null;
@@ -140,7 +147,8 @@ function hippoWritten(?array $s): ?int
 }
 
 /**
- * All disks for his overview (desk.js: state.smart), each: name, place, pool, id, model, serial, kind: hdd|ssd|nvme|usb, size · asleep · read, why: null|none — it reports none — |unread · level: bad|look|'' ·
+ * All disks for his overview (desk.js: state.smart), each: name, place, pool, id, model, serial, kind: hdd|ssd|nvme|usb|stick, size · asleep · read, why: null|none — it reports none — |unread|unsure (hippoFreeDisks()) · level: bad|look|'' ·
+ * failing, errors: of a disk without a place what no case says: its own warnings by name, and Unraid's errors since he counts ·
  * temp, hot, max (Unraid's own limits; of an NVMe those the user set, else the drive's own word, as Unraid does — null until an examination asked it) · hours, left (%), written (bytes) · from, counts: [{a, n, grew, steps}] · rows: hippoSmartRows() · need: hippoNeed(). $f: hippoFacts(), $patients: hippoPatients()
  */
 function hippoSmartView(array $f, array $patients, array $paths): array
@@ -162,15 +170,18 @@ function hippoSmartView(array $f, array $patients, array $paths): array
     foreach (hippoFileDisks($f['disks']) + ($f['free'] ?? []) as $name => $d) {
         $name = (string) $name;
         $id = diskstateId($d);
-        if ($d['place'] === 'free') {
+        $free = $d['place'] === 'free';
+        $blind = $free && !$d['sure'];
+        $signs = null;
+        if ($free && !$blind) {
             // no patient, so no case speaks for it: the same signs, and a self-test that found errors
             $signs = hippoSigns($f, $name, $d);
             $bad = ($tests[$id]['last']['how'] ?? '') === 'failed' || !empty($tests[$id]['bad']);
             $level[$name] = $bad || $signs['grew'] || $signs['pending'] || $signs['failing'] || $signs['crc'] !== null || $signs['reads'] !== null ? 'look' : '';
         }
-        $file = hippoSmartFile($paths, $name, $id);
-        $text = (string) @file_get_contents($file, false, null, 0, HIPPO_SMART_MAX);
-        $s = waSmart($file, []);
+        $file = hippoSmartFile($paths, $free ? null : $name, $id);
+        $text = $blind ? '' : (string) @file_get_contents($file, false, null, 0, HIPPO_SMART_MAX);
+        $s = $blind ? null : waSmart($file, []);
         $spins = ($d['rotational'] ?? '1') !== '0';
         $rows = hippoSmartRows($s, $text);
         $counts = [];
@@ -183,10 +194,11 @@ function hippoSmartView(array $f, array $patients, array $paths): array
         $warn = fn (string $own, string $all, int $else): ?int => (int) ($one[$id][$own] ?? 0) ?: ($kind === 'nvme' ? $tests[$id]['heat'][$all === 'hot' ? 0 : 1] ?? null : ((int) ($limit[$spins ? $all : "{$all}ssd"] ?? 0) ?: $else));
         $out[] = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'id' => $id, 'model' => str_replace('_', ' ', $cut ? substr($id, 0, $cut) : $id), 'serial' => $cut ? substr($id, $cut + 1) : '',
                   'kind' => $kind, 'size' => $f['kernel'][$name]['size'] ?? $d['bytes'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'asleep' => diskAsleep($d), 'read' => $rows ? $s['read'] : null,
-                  'why' => $rows ? null : ($text === '' ? 'unread' : 'none'), 'level' => $level[$name] ?? '', 'temp' => ctype_digit((string) ($d['temp'] ?? '')) ? (int) $d['temp'] : null,
+                  'why' => match (true) { $blind => 'unsure', $rows !== [] => null, $text === '' => 'unread', default => 'none' }, 'level' => $level[$name] ?? '', 'temp' => ctype_digit((string) ($d['temp'] ?? '')) ? (int) $d['temp'] : null,
                   'hot' => $warn('hotTemp', 'hot', $spins ? 45 : 60), 'max' => $warn('maxTemp', 'max', $spins ? 55 : 70),
-                  'hours' => hippoHours($paths, $name, $id) ?? (preg_match('/power on time, hours:minutes\s+(\d{1,6}):/i', $text, $m) ? (int) $m[1] : null), 'left' => hippoLeft($s, $spins), 'written' => hippoWritten($s),
-                  'from' => $counts ? min(array_map(fn (array $c): int => $c['steps'][0][0] ?? $f['now'], $counts)) : null, 'counts' => $counts, 'rows' => $rows, 'need' => $need[$name] ?? null];
+                  'hours' => ($blind ? null : hippoHours($paths, $free ? null : $name, $id)) ?? (preg_match('/power on time, hours:minutes\s+(\d{1,6}):/i', $text, $m) ? (int) $m[1] : null), 'left' => hippoLeft($s, $spins), 'written' => hippoWritten($s),
+                  'from' => $counts ? min(array_map(fn (array $c): int => $c['steps'][0][0] ?? $f['now'], $counts)) : null, 'counts' => $counts, 'rows' => $rows, 'need' => $need[$name] ?? null]
+                + ($signs === null ? [] : ['failing' => array_slice($signs['failing'], 0, 5), 'errors' => $signs['reads']['n'] ?? 0]);
     }
     return $out;
 }
@@ -408,13 +420,24 @@ function hippoTestJob(array $args, ?array $paths = null, ?int $now = null): int
     $seen = function (string $name, array $d, string $out, bool $first = true) use ($paths, $now): array {
         $id = diskstateId($d);
         $x = hippoTestRead((array) json_decode($out, true));
-        hippoTestsChange(fn (array $t): array => [$id => hippoTestSeen($t[$id] ?? [], $x, hippoHours($paths, $name, $id), $now, $first)] + $t);
+        hippoTestsChange(fn (array $t): array => [$id => hippoTestSeen($t[$id] ?? [], $x, hippoHours($paths, $d['place'] === 'free' ? null : $name, $id), $now, $first)] + $t);
         return $x;
     };
     $what = (string) ($args[0] ?? '');
     $name = (string) ($args[1] ?? '');
     $d = $disks[$name] ?? null;
+    if ($d !== null && $d['place'] === 'free' && isset($args[3]) && diskstateId($d) !== $args[3]) {
+        return 1;                           // Unraid gave the name to another disk since the click
+    }
     if ($what === 'look') {
+        $lost = ['run' => null, 'last' => null, 'asked' => $now, 'open' => true];
+        // one that was pulled out: nobody follows its test any more, else he would ask for it every minute until the server starts anew — a list that couldn't be read says nothing
+        $here = array_map('diskstateId', $disks);
+        foreach ($disks ? hippoTests() : [] as $id => $e) {
+            if (!empty($e['run']) && !in_array((string) $id, $here, true)) {
+                hippoTestsChange(fn (array $t): array => [$id => $lost + ($t[$id] ?? [])] + $t);
+            }
+        }
         foreach ($disks as $n => $d) {
             $id = diskstateId($d);
             $run = hippoTests()[$id]['run'] ?? null;
@@ -422,9 +445,9 @@ function hippoTestJob(array $args, ?array $paths = null, ?int $now = null): int
                 continue;
             }
             [$exit, $out] = $ask('progress', (string) $n, $d);
-            $lost = $now - (int) ($run['start'] ?? $now) > max(HIPPO_TEST_LEFT, 4 * 60 * (int) ($run['expect'] ?? 0));
-            if (diskAsleep($d) || ($exit & 3) !== 0 || $lost) {
-                hippoTestsChange(fn (array $t): array => [$id => ['run' => null, 'last' => null, 'asked' => $now, 'open' => true] + ($t[$id] ?? [])] + $t);
+            $late = $now - (int) ($run['start'] ?? $now) > max(HIPPO_TEST_LEFT, 4 * 60 * (int) ($run['expect'] ?? 0));
+            if (diskAsleep($d) || ($exit & 3) !== 0 || $late) {
+                hippoTestsChange(fn (array $t): array => [$id => $lost + ($t[$id] ?? [])] + $t);
             } else {
                 $seen((string) $n, $d, $out);
             }
@@ -462,7 +485,8 @@ function hippoTestAsk(string $what, string $name, string $kind = '', ?callable $
 {
     $paths = hippoPaths();
     $all = readCfg((string) $paths['disks_ini'], true);
-    if (!isset(hippoAskable($paths)[$name]) || !in_array($kind, ['', 'short', 'long'], true)) {
+    $d = hippoAskable($paths)[$name] ?? null;
+    if ($d === null || !in_array($kind, ['', 'short', 'long'], true)) {
         throw new Problem('not_there');
     }
     if ($GLOBALS['hippoTest'] !== null) {
@@ -473,7 +497,7 @@ function hippoTestAsk(string $what, string $name, string $kind = '', ?callable $
         $why = $why === 'stopped' ? 'array' : $why;
         throw new Problem("not_now_$why");
     }
-    ($start ?? 'hippoTestStart')($what === 'start' ? ['start', $name, $kind ?: 'short'] : ['stop', $name]);
+    ($start ?? 'hippoTestStart')([...($what === 'start' ? ['start', $name, $kind ?: 'short'] : ['stop', $name]), ...($d['place'] === 'free' ? [...($what === 'start' ? [] : ['']), diskstateId($d)] : [])]);
 }
 
 function hippoTestStart(array $args): void

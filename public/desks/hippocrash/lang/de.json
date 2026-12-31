@@ -726,9 +726,13 @@
   "fall.need_same": "Eine Ersatz-Disk braucht {size}.",
   "fall.need_range": "Eine Ersatz-Disk braucht {min} bis {max}.",
   "smart.temp_from": "Warnung ab {hot} °C",
-  "file.ages": "Die Akte veraltet nicht mit der Zeit. Neu untersuchen musst du nach einem Umbau: wenn du eine Disk ersetzt, neu formatiert oder auf einen anderen Platz gesetzt hast.",
+  "file.ages": "Die Akte veraltet nicht mit der Zeit. Lass mich neu untersuchen, wenn du eine Disk dazugenommen, ersetzt, neu formatiert oder auf einen anderen Platz gesetzt hast, und nach einem neuen Passwort für verschlüsselte Disks.",
   "smart.free": "Nicht zugewiesen",
   "smart.kind.stick": "USB-Stick",
   "smart.group.stick": {"one": "{n} USB-Stick", "other": "{n} USB-Sticks"},
-  "smart.why_text.free": "Den Namen {name} vergibt Unraid immer wieder neu, darum lese ich ihre Werte selbst: mit dem Knopf hier unten oder bei der nächsten Untersuchung."
+  "smart.why_text.free": "Unraid vergibt den Namen {name} immer wieder neu. Darum lese ich die Werte dieser Disk selbst: mit dem Knopf hier unten oder bei der nächsten Untersuchung.",
+  "smart.why.unsure": "Diese Disk lese ich nicht.",
+  "smart.why_text.unsure": "Ich kann nicht sicher sagen, welche Disk das ist: Eine andere meldet dieselbe Seriennummer, oder sie wurde eben ein- oder ausgesteckt.",
+  "test.mute": "keine Auskunft",
+  "test.mute_text": "Ob sie einen Selbsttest kann, sagt diese Disk nicht. Bei manchen USB-Disks und Sticks ist das so."
 }

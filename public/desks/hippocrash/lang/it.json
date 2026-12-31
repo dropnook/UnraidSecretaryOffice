@@ -726,9 +726,13 @@
   "fall.need_same": "Un disco di ricambio deve avere {size}.",
   "fall.need_range": "Un disco di ricambio deve avere da {min} a {max}.",
   "smart.temp_from": "avviso da {hot} °C",
-  "file.ages": "Questa scheda non invecchia col tempo. Fammi ricontrollare dopo una modifica: se hai sostituito un disco, l'hai riformattato o l'hai messo in un altro posto.",
+  "file.ages": "Questa scheda non invecchia col tempo. Fammi ripetere il controllo quando hai aggiunto, sostituito o riformattato un disco, quando l'hai messo in un altro posto, e dopo una nuova password per i dischi cifrati.",
   "smart.free": "Non assegnati",
   "smart.kind.stick": "Chiavetta USB",
   "smart.group.stick": {"one": "{n} chiavetta USB", "other": "{n} chiavette USB"},
-  "smart.why_text.free": "Unraid riassegna di continuo il nome {name}, perciò leggo i suoi valori per conto mio: con il pulsante qui sotto o al prossimo controllo."
+  "smart.why_text.free": "Unraid riassegna di continuo il nome {name}. Perciò leggo per conto mio i valori di questo disco: con il pulsante qui sotto o al prossimo controllo.",
+  "smart.why.unsure": "Questo disco non lo leggo.",
+  "smart.why_text.unsure": "Non posso dire con certezza che disco è: un altro riporta lo stesso numero di serie, oppure è stato appena collegato o scollegato.",
+  "test.mute": "non lo dice",
+  "test.mute_text": "Questo disco non dice se sa fare un autotest. Succede con alcuni dischi USB e chiavette."
 }

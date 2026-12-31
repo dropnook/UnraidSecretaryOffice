@@ -174,11 +174,16 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
     }
     if (isset($o['free'])) {
         file_put_contents("{$lab->tmp}/devs.ini", diskstateIniText($o['free']));
-        file_put_contents("{$lab->tmp}/smart/dev1", $values(['device' => 'sdh', 'temp' => '35'] + $o['free']['dev1'], [9 => 61, 4 => 9]));
-        file_put_contents("{$lab->tmp}/smart/dev2", $values(['device' => 'sdi', 'temp' => '31'] + $o['free']['dev2'], [9 => 9120]));
-        file_put_contents("{$lab->tmp}/smart/dev3", "/dev/sdj: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n");
-        foreach (['dev1', 'dev2', 'dev3'] as $n) {
-            touch("{$lab->tmp}/smart/$n", $now - ($n === 'dev2' ? 2 * 86400 : 900));
+        // his own readings: of these disks no other counts
+        $own = ['dev1' => $values(['device' => 'sdh', 'temp' => '35'] + $o['free']['dev1'], [9 => 61, 4 => 9]), 'dev2' => $values(['device' => 'sdi', 'temp' => '31'] + $o['free']['dev2'], [9 => 9120]),
+                'dev3' => "/dev/sdj: Unknown USB bridge [0x1234:0x5678 (0x001)]\nPlease specify device type with the -d option.\n"];
+        foreach ($o['free'] as $n => $d) {
+            $b->kernel($d['device'], [], (int) $d['sectors'] * 512);
+            symlink("../../{$d['device']}", "{$b->tmp}/byid/{$d['transport']}-{$d['id']}");
+            $b->say[$d['device']]['about'] = $n === 'dev3' ? [1, '{}'] : $selftest($d + ['size' => '0'], []);
+            @mkdir(dirname(hippoSmartOwn($d['id'])), 0700, true);
+            file_put_contents(hippoSmartOwn($d['id']), $own[$n]);
+            touch(hippoSmartOwn($d['id']), $now - ($n === 'dev2' ? 2 * 86400 : 900));
         }
     }
     $lab->look($was, $now - ($o['first'] ?? 9) * 86400, $o['zfs_before'] ?? $zfs, $o['var_before'] ?? []);

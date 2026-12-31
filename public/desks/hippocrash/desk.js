@@ -112,7 +112,8 @@ function ended(s) {
     Office.toast(l.how === 'ok' ? T('exam.done') : l.how === 'partly' ? T('exam.done_partly') : `${T(l.how === 'stopped' ? 'exam.ended' : 'exam.failed')} ${why}`.trim(), !['ok', 'partly'].includes(l.how) && l.why !== 'user');
   } else if (what === 'read') {
     const d = smartDisks().find((x) => x.name === name);
-    Office.toast(T(d && d.read && d.read !== was ? 'smart.read_done' : 'smart.read_none', { name }), !(d && d.read && d.read !== was));
+    const mute = d && d.why === 'none';
+    Office.toast(mute ? `${name}: ${T('smart.why.none')}` : T(d && d.read && d.read !== was ? 'smart.read_done' : 'smart.read_none', { name }), !mute && !(d && d.read && d.read !== was));
   }
 }
 
@@ -540,18 +541,18 @@ function amount(key, { min, max }) {
   const to = size(max);
   return !max || max < min ? T(key, { min: size(min) }) : size(min) === to ? T(`${key}_same`, { size: to }) : T(`${key}_range`, { min: size(min), max: to });
 }
-const limit = (max) => (max ? T('need.max', { max: size(max) }) : '');
+const limit = (max, min = 0) => (max && max >= min ? T('need.max', { max: size(max) }) : '');
 
 /** What to put in its place. While a board says what to be careful with (`bad`), nothing here says «put in a new one»: only how large one has to be, for later */
 function replaceText(p) {
   const n = needed(p);
   if (cases(p).some((c) => c.level === 'bad')) return [T('fall.board'), n.min ? amount('fall.need', n) : ''].filter(Boolean).join(' ');
-  return [n.min ? amount('fall.put', n) : T('fall.put_like'), T(p.kind === 'pool' ? 'fall.refill' : 'fall.rebuild'), limit(n.max)].filter(Boolean).join(' ');
+  return [n.min ? amount('fall.put', n) : T('fall.put_like'), T(p.kind === 'pool' ? 'fall.refill' : 'fall.rebuild'), limit(n.max, n.min)].filter(Boolean).join(' ');
 }
 /** … where something failed already: how large its replacement has to be */
 function needLine(p) {
   const n = needed(p);
-  return n.min ? [amount('fall.need', n), limit(n.max)].filter(Boolean).join(' ') : '';
+  return n.min ? [amount('fall.need', n), limit(n.max, n.min)].filter(Boolean).join(' ') : '';
 }
 
 /** «What do I lose if … fails today?»: what can happen, one after the other, and which shares it would take. listed: his sentence stands above it already */
@@ -789,7 +790,7 @@ const gonePlaces = () => (state && state.smart && Array.isArray(state.smart.need
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const along = (v, [lo, hi]) => Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
 const flagged = (d) => ['bad', 'look'].includes(d.level);
-const silent = (d) => d.why === 'none' || d.why === 'unread';
+const silent = (d) => ['none', 'unread', 'unsure'].includes(d.why);
 
 /** How long it has been switched on: «3,4 Jahre», «5 Monate», «12 Tage» */
 function ageText(hours) {
@@ -802,7 +803,10 @@ function ageText(hours) {
 const heatText = (d) => (num(d.hot) && num(d.max) ? T('smart.temp_text', { hot: d.hot, max: d.max }) : d.kind === 'nvme' ? T('smart.temp_own') : '');
 const heat = (d) => (!num(d.temp) ? '' : num(d.max) && d.temp >= d.max ? 'danger' : num(d.hot) && d.temp >= d.hot ? 'warn' : '');
 
-/** What kind of disk it is, drawn like his own picture: body, platter or chips, and its lamp — green: awake, dark: asleep or silent, orange: something about it stands out (the words beside say so) */
+/**
+ * What kind of disk it is, drawn like his own picture: body, platter or chips, and its lamp, as on a real one — green: awake, dark: asleep or silent, orange: something about it stands out (the words
+ * beside say so). Only the SMART list lights it: beside a disk that failed or whose table is gone, green would read as «well»
+ */
 const DRAWN = {
   hdd: [['rect', { x: 5, y: 2, width: 22, height: 28, rx: 3, class: 'b' }], ['circle', { cx: 16, cy: 13, r: 8, class: 'p' }], ['circle', { cx: 16, cy: 13, r: 2.2, class: 'b' }], ['path', { d: 'M23.5 24.5 L17.5 16', class: 'a' }], ['circle', { cx: 23.5, cy: 24.5, r: 1.8, class: 'k' }], ['circle', { cx: 9.5, cy: 25.5, r: 1.8, class: 'l' }]],
   ssd: [['rect', { x: 5, y: 2, width: 22, height: 28, rx: 3, class: 'b' }], ['rect', { x: 9, y: 6, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 17, y: 6, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 9, y: 15, width: 6, height: 7, rx: 1, class: 'p' }], ['rect', { x: 17, y: 15, width: 6, height: 7, rx: 1, class: 'p' }], ['circle', { cx: 9.5, cy: 26, r: 1.8, class: 'l' }], ['path', { d: 'M15 26 H23', class: 'a' }]],
@@ -816,12 +820,12 @@ function picture(kind, lamp) {
   return s;
 }
 /** … before a disk's name, or before a pool's: what most of its disks are. its: smartDisks() of that line; none known: nothing is drawn */
-function pictureOf(its) {
+function pictureOf(its, lit = false) {
   const some = its.filter((d) => KINDS.includes(d.kind));
   if (!some.length) return null;
   const many = (k) => some.filter((d) => d.kind === k).length;
   const kind = KINDS.reduce((a, b) => (many(b) > many(a) ? b : a));
-  return picture(kind, some.some((d) => d.level === 'bad') ? 'bad' : some.some(odd) ? 'look' : live() && some.some((d) => !d.asleep && !silent(d)) ? 'on' : '');
+  return picture(kind, !lit ? '' : some.some((d) => d.level === 'bad') ? 'bad' : some.some(odd) ? 'look' : live() && some.some((d) => !d.asleep && !silent(d)) ? 'on' : '');
 }
 const drawnFor = (p) => pictureOf(smartDisks().filter((d) => d.place !== 'free' && (p.kind === 'pool' ? d.pool === p.name || d.name === p.name : d.name === p.name)));
 /** The picture and what stands beside it */
@@ -913,6 +917,8 @@ const testKind = (x) => T(`test.kind.${x.kind === 'long' ? 'long' : 'short'}`);
 const blank = () => (Office.agent.running ? '…' : '–');
 const blankText = () => el('p', 'hc-quiet', Office.t(Office.agent.running ? 'common.loading' : 'agent.away_title'));
 /** The self-test in two short lines */
+/** Asked for its self-tests, and it said nothing one could read: neither «none yet» nor a button that does nothing */
+const muteTest = (x) => x.asked && typeof x.can !== 'boolean' && !tested(x.last) && !tested(x.bad);
 function testCell(d) {
   const x = d.test || {};
   const box = el('div', 'hc-cell');
@@ -921,13 +927,14 @@ function testCell(d) {
     const line = el('span', 'hc-main running', `${T('test.running', { percent: fmt.number(Number(x.run.percent) || 0) })} `);
     line.appendChild(el('span', 'spin'));
     box.append(line, fillBar(Number(x.run.percent) || 0), el('small', '', testKind(x.run)));
-  } else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
+  } else if (d.why === 'unsure') return box;
+  else if (x.can === false) box.append(el('span', 'hc-quiet', T('test.cannot')));
   else if (tested(x.bad) || tested(x.last)) {
     const t = tested(x.bad) ? x.bad : x.last;               // one that found errors stands until a thorough one passes
     const line = el('span', 'hc-main', T(`test.${t.how}`));
     if (t.how === 'failed') line.prepend(sign('danger'));
     box.append(line, el('small', '', [testKind(t), t.at ? fmt.relative(t.at) : num(t.ago) ? T('test.ago', { n: t.ago }) : ''].filter(Boolean).join(', ')));
-  } else box.append(el('span', 'hc-quiet', T(x.asked ? 'test.never' : 'test.unasked')));
+  } else box.append(el('span', 'hc-quiet', T(muteTest(x) ? 'test.mute' : x.asked ? 'test.never' : 'test.unasked')));
   return box;
 }
 
@@ -963,7 +970,7 @@ function smartRow(d) {
   what.appendChild(el('span', 'hc-whole', kindText(d)));
   who.append(name, what);
   if (flagged(d)) { const c = el('span', `chip ${d.level === 'bad' ? 'danger' : 'warn'}`, T(`verdict.${d.level}`)); c.title = T(`verdict_text.${d.level}`); who.appendChild(c); }
-  r.appendChild(withPicture(pictureOf([d]), who));
+  r.appendChild(withPicture(pictureOf([d], true), who));
   if (silent(d)) { const c = cell('', el('span', 'hc-quiet', T(`smart.why.${d.why}`))); c.classList.add('hc-silent'); r.appendChild(c); }
   else {
     const t = el('span', 'hc-main', num(d.temp) ? `${fmt.number(d.temp)} °C` : T(d.asleep ? 'card.asleep' : 'smart.no_value'));
@@ -1005,6 +1012,9 @@ function smartBody(d) {
   const count = (c) => valueCard({ label: Office.sentence(attr(c.a)), value: fmt.number(c.n), level: speaks(c) ? 'warn' : '',
     note: c.grew > 0 ? T('smart.grew_days', { n: days, grew: fmt.number(c.grew) }) : days ? T('smart.same_days', { n: days }) : '',
     extra: growthChart(c), text: T(Office.has(`${ID}.attr_text.${c.a}`) ? `attr_text.${c.a}` : 'attr_text.other') });
+  // one without a place is no patient: what no counter below shows is said here
+  if (Array.isArray(d.failing) && d.failing.length) box.appendChild(el('p', 'hc-warnline', T('why.failing', { names: d.failing.join(', ') })));
+  if (num(d.errors) && d.errors > 0) box.appendChild(el('p', 'hc-warnline', T('case.reads', { name: d.name, n: d.errors })));
   if (!silent(d)) {
     const loud = counters(d).filter(speaks);
     loud.forEach((c) => vals.appendChild(count(c)));
@@ -1016,6 +1026,7 @@ function smartBody(d) {
     counters(d).filter((c) => !loud.includes(c)).forEach((c) => vals.appendChild(count(c)));
     box.appendChild(vals);
   } else box.appendChild(el('p', '', T(`smart.why_text.${d.place === 'free' && d.why === 'unread' ? 'free' : d.why}`, { name: d.name })));
+  if (d.why === 'unsure') return box;
   const two = el('div', 'hc-two');
   two.append(testBox(d), ...(d.place === 'free' ? [] : [needBox(d)]));
   box.appendChild(two);
@@ -1108,7 +1119,8 @@ function testBox(d) {
       p(d.place === 'parity' ? 'board.selftest_parity' : 'board.selftest', { pool: d.pool || d.name });
       p('why.selftest_until');
     });
-  } else p(x.asked ? 'test.never_text' : 'test.unasked_text');
+  } else if (muteTest(x)) { p('test.mute_text'); return box; }
+  else p(x.asked ? 'test.never_text' : 'test.unasked_text');
   if (NOT_NOW.includes(x.no)) { p(`test.no.${x.no}`); return box; }
   if (flagged(d)) p('test.first_backup', {}, 'hc-warnline');
   p('test.about');
@@ -1124,7 +1136,7 @@ function testBox(d) {
 /** How big a replacement has to be, to the byte: from the disk's own size, never a guess */
 function needText(n, place) {
   if (!n || !num(n.min)) return T('need.unknown');
-  return [T(n.max === n.min ? 'need.exact' : 'need.min', { bytes: fmt.number(n.min) }), place === 'parity' ? T('need.parity') : limit(n.max)].filter(Boolean).join(' ');
+  return [T(n.max === n.min ? 'need.exact' : 'need.min', { bytes: fmt.number(n.min) }), place === 'parity' ? T('need.parity') : limit(n.max, n.min)].filter(Boolean).join(' ');
 }
 function needBox(d) {
   const box = el('div', 'hc-part-box');
@@ -1211,8 +1223,8 @@ function groupRow(g) {
   if (hot) t.prepend(sign(hot));
   const out = troubled(g);
   const quiet = its.filter((d) => !odd(d) && (silent(d) || !counters(d).length));
-  const unread = quiet.filter((d) => d.why === 'unread');
-  const mute = quiet.filter((d) => d.why !== 'unread');
+  const unread = quiet.filter((d) => ['unread', 'unsure'].includes(d.why));
+  const mute = quiet.filter((d) => !unread.includes(d));
   const say = el('div', 'hc-cell');
   say.dataset.label = T('smart.col.state');
   if (out.length) {
@@ -1229,7 +1241,7 @@ function groupRow(g) {
   const hours = its.filter(turns).map((d) => d.hours).filter(num);
   if (left.length) say.appendChild(el('small', '', T('smart.left', { percent: fmt.number(Math.min(...left)) })));
   if (hours.length) say.appendChild(el('small', '', T('smart.run', { age: agesText(hours) })));
-  r.append(withPicture(pictureOf(its), cell('', name, el('small', '', groupWhat(its)))), cell(T('smart.col.temp'), t, warm.length && rests.length ? el('small', '', T('smart.rests', { n: rests.length, names: names(rests) })) : null), say);
+  r.append(withPicture(pictureOf(its, true), cell('', name, el('small', '', groupWhat(its)))), cell(T('smart.col.temp'), t, warm.length && rests.length ? el('small', '', T('smart.rests', { n: rests.length, names: names(rests) })) : null), say);
   r.onclick = (e) => {
     if (e.target.closest('button') && e.target !== name) return;
     if (String(window.getSelection && window.getSelection()).length) return;
