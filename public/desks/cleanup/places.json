@@ -1,5 +1,6 @@
 {
   "keys": [
+    "cat.docker.cache",
     "help.check",
     "help.loop",
     "help.order",
@@ -44,6 +45,7 @@
     "where.section.shares",
     "where.section.vms",
     "where.space.bars",
+    "where.space.docker",
     "where.space.more",
     "where.space.shares",
     "where.space.table",
@@ -51,6 +53,7 @@
     "where.tile.advice"
   ],
   "texts": [
+    "docker.space_text",
     "help.appdata_text",
     "help.check_text",
     "help.docker_text",
@@ -88,6 +91,7 @@
     "where.help.rows_text",
     "where.help.space_text",
     "where.help.tiles_text",
-    "where.help.tour_text"
+    "where.help.tour_text",
+    "where.space.df_ask_note"
   ]
 }

@@ -119,7 +119,9 @@ function entries(sec, s = state) {
     leftovers: (s.leftovers || {}).list, partners: (s.partners || {}).list, flash: (s.flash || {}).list,
   })[sec] || [];
 }
-const candidates = (sec) => entries(sec).filter((e) => CANDIDATES[sec].includes(e.category));
+/** What she would clear away there — a build cache with nothing to give now (images or a build hold it) is only shown */
+const candidate = (sec, e) => CANDIDATES[sec].includes(e.category) && !(e.kind === 'cache' && e.why);
+const candidates = (sec) => entries(sec).filter((e) => candidate(sec, e));
 const removable = (e) => ['image', 'volume', 'cache', 'drill'].includes(e.kind);
 /** The picture a container would get: the one chosen here, else the first one found that loads */
 const iconChoice = (e) => picks.get(e.id) || e.suggest || null;
@@ -470,7 +472,7 @@ function bubbleText() {
   let text = found.length ? T('bubble.found', { list: found.join(', ') }) : T(Where.skipCount() ? 'bubble.spotless_skip' : 'bubble.spotless');
   if (state.docker.enabled && !state.docker.ok) text = T('bubble.docker_down') + ' ' + text;
   if (state.trash.runs.length && state.trash.bytes !== null) text += ' ' + T('bubble.trash', { size: fmt.size(state.trash.bytes) });
-  if (state.jobs.busy) text += ' ' + T('bubble.busy');
+  if (state.jobs.busy > (state.jobs.purging || 0) + (state.jobs.docker || 0)) text += ' ' + T('bubble.busy');      // emptying and asking Docker is no measuring
   return text;
 }
 
@@ -483,6 +485,9 @@ function renderNotice() {
   if (state.docker.enabled && !state.docker.ok) box.appendChild(el('p', 'callout warn', T('notice.docker_down')));
 }
 
+/** Docker gave no answer about its build cache and never did before: «all in use» or «none» would claim to know */
+const unknownCache = (sec) => sec === 'docker' && state.docker.ok && !!state.docker.build && !!state.docker.build.fail && !state.docker.build.at;
+
 // ------------------------------------------------------------------ the rooms' tiles (the section switcher)
 function tileLine(sec) {
   if (sec === 'trash') {
@@ -494,9 +499,9 @@ function tileLine(sec) {
   const all = entries(sec);
   const c = candidates(sec);
   if (sec === 'vms' && !state.vms.ok) return [T('tile.vm_off'), ''];
-  if (!all.length) return [T('tile.none'), ''];
+  if (!all.length && !unknownCache(sec)) return [T('tile.none'), ''];
   if (sec === 'icons') return [c.length ? T('tile.look', { n: c.length }) : T('tile.pictured'), T('tile.total', { n: all.length })];
-  return [c.length ? T('tile.look', { n: c.length }) : T('tile.tidy'), sec === 'templates' || !c.length ? T('tile.total', { n: all.length }) : sizeText(c)];
+  return [c.length ? T('tile.look', { n: c.length }) : T(unknownCache(sec) ? 'tile.cache_unknown' : 'tile.tidy'), sec === 'templates' || !c.length ? T('tile.total', { n: all.length }) : sizeText(c)];
 }
 
 /*
@@ -721,8 +726,63 @@ function dockerInfo() {
   const box = el('div', 'cl-info');
   if (!state.docker.ok) { box.appendChild(el('p', 'callout warn', T('notice.docker_down'))); return box; }
   box.appendChild(el('p', 'role', T('docker.note')));
-  if (state.docker.cache_at) box.appendChild(el('p', 'role', T('docker.cache_at', { when: fmt.relative(state.docker.cache_at) })));
+  const b = state.docker.build || null;                     // an agent up to 2.1.0 has none
+  const ago = (t) => fmt.relative(t);
+  if (b && b.run) {
+    const p = el('p', 'role cl-running');
+    p.append(el('span', 'spin'), ' ' + T('docker.prune_running', { entries: nOf('df_cache', b.run.count), size: fmt.size(b.run.bytes), when: ago(b.run.since) }));
+    box.appendChild(p);
+    return box;
+  }
+  if (b && b.fail) {
+    // no answer is no «nothing there»: said, with what Docker said before — asked again only here
+    const p = el('p', 'callout warn');
+    const words = [T('docker.build_fail.' + (b.fail.why === 'slow' ? 'slow' : 'answer'), { when: ago(b.fail.at) })];
+    if (b.at) words.push(T('docker.build_old', { when: ago(b.at) }));
+    p.append(words.join(' '), ' ', smallButton(T('docker.ask_again'), askCache));
+    box.appendChild(p);
+  } else if (state.docker.cache_at) box.appendChild(el('p', 'role', T('docker.cache_at', { when: ago(state.docker.cache_at) })));
+  if (b && b.last && Date.now() / 1000 - b.last.at < 86400) {
+    const words = T('docker.prune.' + (['done', 'failed', 'slow'].includes(b.last.how) ? b.last.how : 'lost'),
+      { when: ago(b.last.at), entries: nOf('df_cache', b.last.count || 0), size: fmt.size(b.last.bytes || 0) });
+    box.appendChild(el('p', b.last.how === 'done' ? 'role' : 'callout warn', words + (b.last.detail ? ' ' + b.last.detail : '')));
+  }
+  if (b && b.images_gone && Date.now() / 1000 - b.images_gone < 86400) {
+    const p = el('p', 'callout');
+    p.append(T('docker.images_gone'), ' ', smallButton(T('docker.to_cache'), toCache, true));
+    box.appendChild(p);
+  }
   return box;
+}
+
+/** A small button in a line of words; look: it only moves on the page (works without the messenger) */
+function smallButton(text, act, look) {
+  const b = el('button', 'btn small plain', text);
+  b.type = 'button';
+  b.disabled = !look && (!Office.agent.running || busy);
+  b.onclick = act;
+  return b;
+}
+
+/** To the build cache's row: its group open, the row unfolded */
+function toCache() {
+  folded['docker.cache'] = false;
+  Office.storeJson('cleanup.folded', folded);
+  expanded.add('cache:build');
+  renderSection();
+  Office.go(`#/${ID}/tidy/docker`);
+  Office.reveal('item:cache:build', { part: 'room.docker' });
+}
+
+/** Docker gave no answer about its build cache: asked once more, because somebody wants it */
+async function askCache() {
+  if (busy) return;
+  busy = true;
+  renderSection();
+  const j = await Office.api.post(`${ID}.cache_ask`, {});
+  busy = false;
+  if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); render(); return; }
+  setState(j.state);
 }
 
 function renderList(body, sec) {
@@ -1314,12 +1374,16 @@ function volumeDetail(v) {
 }
 
 function cacheMeta(c, meta, figures) {
-  meta.appendChild(el('span', '', T('cache.meta', { size: fmt.size(c.bytes), total: fmt.size(c.total) })));
+  if (c.why !== 'cache_running') meta.appendChild(el('span', '', T('cache.meta', { size: fmt.size(c.bytes), total: fmt.size(c.total) })));
   figures.append(el('b', '', fmt.size(c.bytes)), el('span', '', ''));
 }
 
-function cacheDetail() {
-  return el('p', 'role', T('cache.text'));
+function cacheDetail(c) {
+  const box = el('div');
+  box.appendChild(el('p', 'role', T('cache.text')));
+  if (c.shared) box.appendChild(el('p', 'role', T('cache.shared', { size: fmt.size(c.shared) })));
+  if (c.in_use) box.appendChild(el('p', 'role', T('cache.in_use', { size: fmt.size(c.in_use) })));
+  return box;
 }
 
 /** What a crashed drill of Mr. Restori's left: his drill's id is its time (<YYYYMMDD>-<HHMMSS>-<random>) */
@@ -1938,12 +2002,18 @@ async function removeDialog() {
   if (lost.length) box.appendChild(el('p', 'callout warn', T('remove.volumes', { n: lost.length, names: lost.map((e) => e.name).join(', ') })));
   if (list.some((e) => e.kind === 'image')) box.appendChild(el('p', 'role', T('remove.images')));
   if (list.some((e) => e.kind === 'drill')) box.appendChild(el('p', 'role', T('remove.drill')));
+  // images give their space back only once the build cache lets go of their layers too: said before, with the way there
+  const cache = list.some((e) => e.kind === 'cache');
+  const held = !cache && list.some((e) => e.kind === 'image') && !!((state.docker.build || {}).size);
+  if (held) box.appendChild(el('p', 'callout', T('remove.image_cache')));
+  if (cache) box.appendChild(el('p', 'role', T('remove.cache')));
   if (gone) box.appendChild(el('p', 'callout warn', T('purge.final')));
   Office.dialog({
     title: T('remove.title' + kind, { n: list.length }),
     body: box,
     buttons: [
       { text: Office.t('common.cancel') },
+      ...(held ? [{ text: T('docker.to_cache'), kind: 'plain', act: () => { toCache(); return true; } }] : []),
       { text: T(gone ? 'remove.go' : 'remove.go_kept'), kind: gone ? 'danger' : '', act: async () => {
         busy = true;
         const j = await Office.api.post(`${ID}.remove`, { ids: list.map((e) => e.id) });
@@ -1952,7 +2022,9 @@ async function removeDialog() {
         selection.clear();
         setState(j.state);
         const stored = j.results.filter((r) => r.ok && r.stored).length;
-        if (stored && j.results.every((r) => r.ok)) Office.toast(T('remove.done_kept', { n: stored }));
+        const started = j.results.some((r) => r.started);      // the build cache goes in the background: not «removed» yet
+        if (started && j.results.every((r) => r.ok)) Office.toast(T('remove.cache_started'));
+        else if (stored && j.results.every((r) => r.ok)) Office.toast(T('remove.done_kept', { n: stored }));
         else report(j.results, 'remove');
         return true;
       } },
@@ -2237,6 +2309,9 @@ function took(j, later) {
   }
 }
 
+/** Docker counts what its images, volumes and containers take (asked by a click, in the background)? */
+const dockerCounts = () => !!(space && space.docker && (space.docker.asking || []).length);
+
 async function loadSizes() {
   try {
     const [j, m] = await Promise.all([Office.api.get({ a: 'part', desk: ID, part: 'where-sizes' }), Office.api.get({ a: 'part', desk: ID, part: 'where-map' })]);
@@ -2244,8 +2319,9 @@ async function loadSizes() {
     if (m.ok && m.part) mapTook(m.part);
     await mapNewer();
   } catch (e) { /* keep what we have */ }
+  if (dockerCounts()) await Office.loadState(ID, { part: 'space', stored: true }, (j) => tookSpace(j, false));
   clearTimeout(sizeTimer);
-  if (sizes.queue.length || sizes.running.length || scans.queue.length || scans.running.length) {
+  if (sizes.queue.length || sizes.running.length || scans.queue.length || scans.running.length || dockerCounts()) {
     sizeTimer = setTimeout(async () => { await loadSizes(); if (view) mapHolding(() => sw.render()); }, 3000);
   }
 }
@@ -5425,6 +5501,16 @@ function spaceTable() {
 
 // --------------------------------------------------------------- Docker, VMs, appdata
 const DF_COUNT = { images: 'df_images', containers: 'df_containers', volumes: 'df_volumes', cache: 'df_cache' };
+/** The click on «Ask Docker»: images, volumes, containers — never asked by a look of hers (minutes on some servers) */
+async function askDocker(button) {
+  button.disabled = true;
+  const j = await Office.api.post(`${ID}.docker_df`, {});
+  if (!j.ok) Office.toast(Office.errorText(j.error, ID), true);
+  else if (j.state && Array.isArray(j.state.pools)) space = j.state;
+  await loadSizes();
+  if (view) sw.render();
+}
+
 function spaceMore() {
   const box = Office.place('where.space.more', el('div', 'box cl-space-box'));
   box.appendChild(el('div', 'cl-space-h', T('where.space.more')));
@@ -5432,7 +5518,17 @@ function spaceMore() {
   const rows = [];
   if (dk) {
     const df = dk.df;
-    const part = (k) => (df && df[k] ? T('where.space.df_part', { size: fmt.size(df[k].size), count: df[k].count === null ? '–' : nOf(DF_COUNT[k], df[k].count), back: fmt.size(df[k].reclaimable || 0) }) : null);
+    // each part with its own time; one Docker didn't answer says so and keeps what it said before — never 0
+    const asking = dk.asking || [];
+    const part = (k) => {
+      const said = df && df[k] ? [T('where.space.df_part', { size: fmt.size(df[k].size), count: df[k].count === null ? '–' : nOf(DF_COUNT[k], df[k].count), back: fmt.size(df[k].reclaimable || 0) }),
+        fmt.relative(df[k].at || df.at)].join(' · ') : '';
+      if (asking.includes(k)) return spaceRunning(T('where.space.df_asking') + (said ? ' · ' + said : ''), T('where.space.df_ask_note'));
+      const f = (dk.failed || {})[k];
+      if (!f) return said || T('where.space.df_none');
+      const why = T('where.space.df_fail.' + (f.why === 'cut' ? 'cut' : f.why === 'slow' && k !== 'cache' ? 'slow' : 'answer'), { when: fmt.relative(f.at) });
+      return said ? `${why} · ${said}` : why;
+    };
     rows.push([T('where.space.docker_where'), `${T('where.space.docker_mode.' + dk.mode)} · ${dk.path}`, false]);
     if (dk.fs) {
       const holder = el('div', 'cl-space-mini');
@@ -5442,11 +5538,20 @@ function spaceMore() {
     }
     rows.push([T('where.space.df.images'), part('images')], [T('where.space.df.containers'), part('containers')], [T('where.space.df.volumes'), part('volumes')],
       [T('where.space.df.cache'), part('cache')]);
-    rows.push([T('where.space.df_when'), df ? fmt.relative(df.at) : dk.asleep.length ? T('where.space.df_asleep', { list: dk.asleep.join(', ') }) : T('where.space.df_none')]);
   } else {
     rows.push([T('where.section.docker'), Office.t('common.docker_off')]);
   }
+  box.appendChild(Office.place('where.space.docker', el('div', 'cl-space-h2', T('where.space.docker'))));
   box.appendChild(kv(rows));
+  if (dk && dk.failed) {              // an agent up to 2.1.0 can't be asked
+    const p = el('p', 'cl-space-note', (dk.asleep.length ? T('where.space.df_asleep', { list: dk.asleep.join(', ') }) : T('where.space.df_ask_note')) + ' ');
+    const b = el('button', 'btn plain small', T('where.space.df_ask'));
+    b.type = 'button';
+    b.disabled = !Office.agent.running || dockerCounts() || dk.asleep.length > 0;
+    b.onclick = () => askDocker(b);
+    p.appendChild(b);
+    box.appendChild(p);
+  }
   // the VMs' disks: what each says it is, what it takes
   const vms = space.vms || [];
   if (vms.length) {
@@ -5519,6 +5624,9 @@ Office.places(ID, [
   { kind: 'help', key: 'part.where', text: 'part.where_sub' },
   { kind: 'help', key: 'part.tidy', text: 'part.tidy_sub' },
   ...['bars', 'shares', 'table', 'more'].map((x) => ({ kind: 'section', key: `where.space.${x}`, route: '#/cleanup/where/space', part: 'part.where' })),
+  { kind: 'section', key: 'where.space.docker', route: '#/cleanup/where/space', text: 'where.space.df_ask_note', part: 'where.space.more' },
+  // Docker's build cache: its row while there is one, else the room it would lie in
+  { kind: 'section', key: 'cat.docker.cache', route: '#/cleanup/tidy/docker', anchor: 'item:cache:build', text: 'docker.space_text', part: 'section.docker', shown: () => !state || visible('docker') },
   ...['labels', 'tiles', 'space', 'copy', 'rows', 'tour', 'asleep'].map((x) => ({ kind: 'help', key: `where.help.${x}`, text: `where.help.${x}_text` })),
   ...['order', 'trash', 'check', 'loop', 'sizes', 'safe'].map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
   ...['templates', 'stacks', 'appdata', 'vms', 'scripts', 'flash', 'docker', 'icons', 'leftovers', 'partners']
@@ -5535,7 +5643,7 @@ Office.placesFrom(ID, (s, part) => {
   const out = [];
   for (const sec of ROOMS) {
     if (!visible(sec, s)) continue;
-    entries(sec, s).filter((e) => CANDIDATES[sec].includes(e.category)).forEach((e) => out.push({ text: label(e),
+    entries(sec, s).filter((e) => candidate(sec, e)).forEach((e) => out.push({ text: label(e),
       sub: `${T('section.' + sec)} · ${T(`cat.${sec}.${e.category}`)}`, route: `#/${ID}/tidy/${sec}`, anchor: `item:${e.id}` }));
   }
   return out.slice(0, ROOM_ITEMS);

@@ -9,7 +9,10 @@
   "compose": false,
   "containers": 10,
   "cache_at": 1791551074,
+  "build": {"at": 1791550074, "size": 41800000000, "reclaimable": 38400000000, "count": 214, "shared": 3400000000, "fail": {"at": 1791551060, "why": "slow"}, "run": null,
+   "last": {"at": 1791549074, "how": "lost"}, "images_gone": 1791551000},
   "list": [
+   {"id": "cache:build", "kind": "cache", "name": "build cache", "category": "cache", "bytes": 38400000000, "total": 41800000000, "count": 214, "shared": 3400000000, "in_use": 0, "path": null, "used_by": [], "notes": [], "why": null},
    {
     "id": "image:sha256:e6475dc73e9863ee93622368af33d035025c7585e22d6f52ac97b2f782c3eebf",
     "kind": "image",
