@@ -294,6 +294,15 @@ $out['hippocrash-why-mark'] = $scene('why-mark', array_replace($asleep, ['disk2'
 $out['hippocrash-why-damaged'] = $scene('why-damaged', array_replace($asleep, ['disk1' => $shut + $home['disk1'], 'disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]],
     'then' => $found(['disk2' => 'xfs-bad-root', 'disk1' => 'xfs-bad-sb'], ['md2p1' => HIPPO_Y_SAID['xfs']])]);
 $out['hippocrash-why-unknown'] = $scene('why-unknown', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]], 'then' => $found(['disk2' => 'xfs'])]);
+// an encrypted disk, still open, its header overwritten, and never examined: no copy of it anywhere
+$out['hippocrash-why-open'] = $scene('why-open', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'none' => true, 'luks' => ['disk2'], 'then' => function (HippoBench $b, array $ini) use ($now): void {
+    $b->write($ini['disk2']['device'] . '1', 0, str_repeat("\0", 32768));
+    $b->ini($ini);
+    hippoWhyJob(['disk2'], $b->paths(), fn (): array => ['patients' => [['name' => 'disk2', 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => 'disk2', 'was' => 'luks:xfs']]]]]], fn (): bool => true);
+    writeAtomic(hippoWhyFile(), jsonEncode(array_map(fn (array $x): array => ['t' => $now - 300] + $x, hippoWhyKept())), 0600, 0, 0);
+}]);
+// a disk that could never be mounted here, examined all the same
+$out['hippocrash-blind'] = $scene('blind', array_replace($asleep, ['reise' => ['fsStatus' => $shut['fsStatus']] + $home['reise']]), $zfs, $folders, ['before' => array_replace($home, ['reise' => ['fsStatus' => $shut['fsStatus']] + $home['reise']]), 'plan' => '0 14 1 * *']);
 // the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
 $out['hippocrash-restart'] = $scene('restart', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'then' => function (HippoBench $b): void {
     $b->write('md2p1', 0, str_repeat("\0", 4));

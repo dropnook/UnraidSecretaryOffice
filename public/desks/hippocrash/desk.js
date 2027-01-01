@@ -1491,11 +1491,11 @@ function tableLines(text) {
 }
 const tableBox = (text) => list(tableLines(text));
 
-/** none: never examined · bare: examined, and it has no table (a pool made on whole disks) */
+/** none: never examined · bare: examined, and it has no table (a pool made on whole disks) · blind: examined, and never seen mounted here, so neither table nor mark was taken */
 const ODD = ['gone', 'changed', 'mark'];
 /** What is wrong with a header: the good one is kept, or isn't, or a whole one of another disk stands there, or one of its two copies is broken */
 const TORN = { gone: 'heads.torn_text', lost: 'heads.lost_text', other: 'heads.other_text', half: 'heads.half_text' };
-const stands = (d) => (!d.at ? 'none' : ODD.includes(d.state) ? d.state : d.state === 'none' ? 'bare' : 'ok');
+const stands = (d) => (!d.at ? 'none' : ODD.includes(d.state) ? d.state : d.state === 'none' ? (d.blind ? 'blind' : 'bare') : 'ok');
 function fileChip(d) {
   const key = stands(d);
   const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', mark: 'warn', ok: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
@@ -1548,7 +1548,7 @@ function fileBody(d) {
     if (d.head) row.appendChild(act(T('heads.download'), () => headDownload(d)));
     if (d.before) row.appendChild(act(T('heads.download_before'), () => headDownload(d, true)));
   }
-  if (stands(d) === 'bare') { box.appendChild(el('p', '', T('file.state_text.bare'))); return box; }
+  if (['bare', 'blind'].includes(stands(d))) { box.appendChild(el('p', '', T(`file.state_text.${stands(d)}`))); return box; }
   box.append(el('h4', '', T('file.table', { kind: LABEL[d.label] || '–' })), tableBox(d.table));
   const older = (Array.isArray(d.was) ? d.was : []).filter((x) => x && x.t);
   if (older.length) {

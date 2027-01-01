@@ -404,6 +404,12 @@ function testHippoFileKeeps(): void
     $other = hippoMakeGpt([[2048, 129023]], id: 'other');
     $x = hippoFileTake($e, $r($other), $now + 2 * $day);
     same('hippo file: another table, nobody knows whose: the good one stays, the other beside it', [$good['table']['key'], $now + 2 * $day, null], [$x['table']['key'], $x['new']['t'], $x['gone']]);
+    // a third one
+    $third = fn (bool $up): array => hippoFileTake($x, $r(hippoMakeGpt([[8192, 129023]], id: 'third'), ['used' => null, 'uuid' => '', 'marks' => [], 'mounted' => $up]), $now + 3 * $day);
+    $shut = $third(false);
+    same('hippo file: … a third table the disk can\'t be mounted with: it takes nobody\'s place, and the page goes on saying that something is other than it was', [$good['table']['key'], $x['new']['key'], [], 'changed'],
+        [$shut['table']['key'], $shut['new']['key'], array_column($shut['was'], 'key'), hippoFileStands($shut, null, '', $now + 90 * $day)]);
+    same('hippo file: … the server works with the third: the second stays kept behind it', [$good['table']['key'], true, [$x['new']['key']]], (fn (array $y): array => [$y['table']['key'], $y['new']['key'] !== $x['new']['key'], array_column($y['was'], 'key')])($third(true)));
     same('hippo file: … «That was me»: it holds, the one before it stays kept', [$x['new']['key'], [$good['table']['key']], null], (fn ($m) => [$m['table']['key'], array_column($m['was'], 'key'), $m['new']])(hippoFileMine($x)));
     $y = hippoFileTake($x, $r($other), $now + 31 * $day);
     same('hippo file: … nothing said for less than a month: as it was; for longer: it holds, the good one still kept behind it', [$good['table']['key'], $x['new']['key'], [$good['table']['key']]],

@@ -696,8 +696,8 @@ formatted or written on a disk, and no notification is sent. A disk is only read
 - **Investigate:** if a disk or a pool can't be mounted, its board has this button. He then reads a few places of that disk, writes nothing, mounts nothing and wakes no other disk, and says what
   it is: an old signature of an earlier file system beside a working XFS, a server that still works with the old partition table, a partition table that is gone or damaged at its
   beginning, a ZFS disk already in use under another name, btrfs where only the log of the last seconds is broken, a damaged file system, a disk that gives no proper answer (cable and power first), or a
-  new disk that looks empty. With it: whether your files are probably still there, what not to do (Unraid's *Format* button takes all disks at once that can't be mounted), and the next safe step. What he judged by is
-  folded below it. If the signs aren't clear, or anything speaks against them (a second signature, another type set in Unraid, the disk record), he says that he doesn't know the cause. What he found holds until the array is started anew. He repairs nothing. No button where the disk is missing and its content comes from parity: reading it would wake all the others.
+  new disk that looks empty. An encrypted disk that is still open while its header is damaged comes first of all: don't restart, copy the files now. With it: whether your files are probably still there, what not to do (Unraid's *Format* button takes all disks at once that can't be mounted), and the next safe step. What he judged by is
+  folded below it. If the signs aren't clear, or anything speaks against them (a second signature, another type set in Unraid, the disk record, a message of the server), he says that he doesn't know the cause. What he found holds until the array is started anew. He repairs nothing. No button where the disk is missing and its content comes from parity: reading it would wake all the others.
 - **A dead disk Unraid shows green:** without a free reserve Unraid takes no disk out of service. A disk whose errors keep coming with nothing
   to protect it, or one the server no longer has, is red here, whatever colour it has on the Main page.
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
@@ -712,6 +712,7 @@ formatted or written on a disk, and no notification is sent. A disk is only read
     that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
     after asking once more.
   - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
+  - From a disk he has never seen mounted here he takes over neither its table nor its signature, for they may be just what is wrong with it. The record says so.
   - **Header of encrypted disks** (off unless you switch it on): the small area at a disk's start without which it stays shut, even with the right password. A copy belongs to
     the passwords of its day: whoever has the disk, the copy and an old password gets at the data. So it is never on the flash drive nor on the sheet. Switching it off deletes the copies.
   - The page says where the record is and whether your backup has it. Without one set up at Mr. Backupsy's: that this isn't known.

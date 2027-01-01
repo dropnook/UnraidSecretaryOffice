@@ -4949,6 +4949,27 @@ async function whyDoctor(browser) {
         is(await button('found.again').count() === 1 && await board.locator('button').count() === 1, `${name}: another button than «again» on the board`);
         is(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name}: the page is wider than the window`);
       }
+      // still open, and the beginning of its header is broken: not restarting stands before everything else
+      now = state('why-open');
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+      await board.waitFor({ timeout: 8000 });
+      const open = await board.innerText();
+      const at = (t) => open.indexOf(t);
+      is(at(w['found.code.held']) >= 0 && at(say('board.why_copy', { name: 'disk2' })) >= 0, 'why-open: what he found, or to copy the files now, is missing');
+      is(at(w['board.why_hold']) >= 0 && at(w['board.why_hold']) < at(say('board.why_copy', { name: 'disk2' })), 'why-open: not restarting is missing, or stands behind the copying');
+      // never seen mounted: the disk file says that, and not that the disk has no table
+      now = state('blind');
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/hippocrash/file`, { waitUntil: 'load' });
+      const blind = page.locator('.hc-file', { has: page.locator('.chip', { hasText: new RegExp(`^${w['file.state.blind']}$`) }) });
+      await blind.first().waitFor({ timeout: 8000 });
+      is(await blind.count() === 1, `blind: ${await blind.count()} disks say so`);
+      await blind.locator('button.hc-name').click();
+      await page.waitForTimeout(300);
+      const all = await page.locator('#sso').innerText();
+      is(all.includes(w['file.state_text.blind']) && !all.includes(w['file.state_text.bare']), 'blind: not said, or taken for a disk without a table');
+      now = state('why-unknown');
       is(asked().length === 1, 'the answer asked for something more');
       h.setAgent({ running: false });
       await page.goto('about:blank');
