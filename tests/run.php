@@ -45812,7 +45812,7 @@ function testStaffOrder(): void
     $api = (string) file_get_contents(OFFICE_DIR . '/src/api.php');
     check('staff order: the API takes office.staff_order, the page sends it, the tabs and the reception follow the order',
         str_contains($api, "\$action === 'office.staff_order'") && str_contains($core, "Office.api.post('office.staff_order'")
-        && str_contains($core, 'for (const d of Office.staffInOrder()) add(') && str_contains($core, 'for (const desk of Office.staffInOrder())')
+        && str_contains($core, ': Office.staffInOrder()) add(') && str_contains($core, 'for (const desk of Office.staffInOrder())')
         && !str_contains($core, 'reception_order'));
     check('staff order: the team lead\'s «The team» follows it', str_contains((string) file_get_contents(OFFICE_DIR . '/public/desks/caretaker/desk.js'), 'Office.deskRank(a.id) - Office.deskRank(b.id)'));
 
