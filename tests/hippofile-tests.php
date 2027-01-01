@@ -210,7 +210,7 @@ final class HippoBench
         foreach ($this->kept as $k => $v) {
             $GLOBALS[$k] = $v;
         }
-        foreach ([hippoExamLock(), hippoExamSaid(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock'] as $f) {
+        foreach ([hippoExamLock(), hippoExamSaid(), hippoWhyFile(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock'] as $f) {
             @unlink($f);
         }
         exec('rm -rf ' . escapeshellarg(RUN_DIR . '/' . HIPPO_SMART_OWN));
@@ -219,7 +219,7 @@ final class HippoBench
 
     public function paths(): array
     {
-        return ['config' => "{$this->tmp}/config", 'dynamix' => "{$this->tmp}/dynamix.cfg", 'jobs' => [], 'mover' => false, 'backup_next' => time() + 86400] + $this->lab->paths();
+        return ['config' => "{$this->tmp}/config", 'dynamix' => "{$this->tmp}/dynamix.cfg", 'jobs' => [], 'mover' => false, 'backup_next' => time() + 86400, 'syslog' => "{$this->tmp}/syslog", 'kstat' => "{$this->tmp}/kstat"] + $this->lab->paths();
     }
 
     /** A disk: its table's two ends ([start, end]), its partitions as the kernel knows them [[number, first byte, bytes], …], at $dev (nvme0n1: nvme0n1p1) */
@@ -2795,7 +2795,7 @@ function testHippoAfterRestart(): void
     $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($wrong, $today): void {
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
         $look($shut);
-        same('hippo restart: examined, and nothing is other than in the record: today\'s advice, and no second examination', [$today], $keys($exam($shut)['disk1']));
+        same('hippo restart: examined, and nothing is other than in the record: today\'s advice behind «Investigate», and no second examination', [str_replace(': diag ', ': @why_first @diag_too ', $today)], $keys($exam($shut)['disk1']));
         same('hippo restart: … mounted for a while, then shut again: examine it once more', [str_replace(': diag ', ': @exam_first @diag_too ', $today)], (function () use ($b, $ini, $shut, $look, $keys): array {
             hippoFileChange(fn (array $f): array => ['disks' => array_map(fn (array $e): array => ['seen' => time() - 60] + $e, $f['disks'])] + $f);
             $look($ini);
@@ -3000,7 +3000,7 @@ function testHippoAfterRestart(): void
 
     // the page: the button under that very step, and the sentence that fits a disk that is shut
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
+    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(whyButton(p, c) || examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
 }
 
 /** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */

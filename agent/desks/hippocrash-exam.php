@@ -11,7 +11,7 @@ declare(strict_types=1);
  * Left in peace: a disk something is wrong with (hippoExamIll()), and a sleeping one unless the user had it woken. Nothing starts, and it ends before the next disk, while Unraid
  * builds or checks the array, the mover moves or a job of the office works (hippoHolds()).
  *
- * In RAM: hippocrash-exam.lock · hippocrash-exam.json {n, of, name} while it runs · hippocrash-due: the cron line's mark (scripts/job.sh hippocrash) · hippocrash-smart/<place>:
+ * In RAM: hippocrash-exam.lock · hippocrash-exam.json {n, of, name, one, why} while it runs · hippocrash-due: the cron line's mark (scripts/job.sh hippocrash) · hippocrash-smart/<place>:
  * what a disk answered him, as Unraid keeps its own
  */
 
@@ -323,14 +323,14 @@ function hippoExamStop(): void
     }
 }
 
-/** The examination that runs now — also one an agent before this one started: {n, of, name, one: only a disk's values, stop: the user cancelled it}, null: none */
+/** The examination that runs now — also one an agent before this one started: {n, of, name, one: only a disk's values, why: «Investigate» (hippocrash-why.php), stop: the user cancelled it}, null: none */
 function hippoExamRuns(): ?array
 {
     if (!is_file(hippoExamLock()) || !flockHeld(hippoExamLock())) {
         return null;
     }
     $x = readJson(hippoExamSaid()) ?? [];
-    return ['n' => (int) ($x['n'] ?? 0), 'of' => (int) ($x['of'] ?? 0), 'name' => is_string($x['name'] ?? null) ? $x['name'] : '', 'one' => !empty($x['one']), 'stop' => is_file(hippoExamStopped())];
+    return ['n' => (int) ($x['n'] ?? 0), 'of' => (int) ($x['of'] ?? 0), 'name' => is_string($x['name'] ?? null) ? $x['name'] : '', 'one' => !empty($x['one']), 'why' => !empty($x['why']), 'stop' => is_file(hippoExamStopped())];
 }
 
 /**

@@ -15,6 +15,7 @@ declare(strict_types=1);
  *   hippocrash-cases.php  what he makes of it — pure rules
  *   hippocrash-loss.php   what would be lost — pure rules
  *   hippocrash-exam.php   the examination: all he ever asks a disk, and when
+ *   hippocrash-why.php    «Investigate»: why one disk can't be mounted — read on a click alone, judged by pure rules
  *   hippocrash-file.php   the disk file: partition tables, marks and headers, and the sheet with the way back — pure rules, and where it is kept
  *   hippocrash-smart.php  SMART values, self-tests, how big a replacement has to be
  *   hippocrash-server.php the server itself: mainboard, CPU, memory, cards
@@ -22,6 +23,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/hippocrash-look.php';
 require_once __DIR__ . '/hippocrash-exam.php';
+require_once __DIR__ . '/hippocrash-why.php';
 require_once __DIR__ . '/hippocrash-server.php';
 
 const HIPPO_EVERY = 900;                   // s: a look of his own, so that he knows a disk's history before it fails
@@ -44,12 +46,13 @@ desk('hippocrash', [
     'tick'    => fn () => hippoTick(),
     'jobs'    => [HIPPO_MAP_JOB => fn (array $args): int => hippoMapJob($args, null, fn (): bool => deskHired('hippocrash')),
                   HIPPO_LOOK_JOB => fn (array $args): int => hippoScan(in_array('page', $args, true)) ? 0 : 1,
-                  HIPPO_EXAM_JOB => fn (array $args): int => hippoExamJob($args), HIPPO_TEST_JOB => fn (array $args): int => hippoTestJob($args), 'hippocrash-exam-due' => fn (array $args): int => hippoDue()],
+                  HIPPO_EXAM_JOB => fn (array $args): int => hippoExamJob($args), HIPPO_WHY_JOB => fn (array $args): int => hippoWhyJob($args), HIPPO_TEST_JOB => fn (array $args): int => hippoTestJob($args), 'hippocrash-exam-due' => fn (array $args): int => hippoDue()],
     'actions' => [
         'refresh'   => fn (array $r) => ['ok' => true, 'state' => hippoPage()],
         'examine'   => hippoAction(fn (array $r) => hippoExamine(optBool($r, 'wake'))),
         'exam_stop' => hippoAction(fn (array $r) => hippoExamStop()),
         'read'      => hippoAction(fn (array $r) => hippoExamine(true, hippoMeant($r))),
+        'why'       => hippoAction(fn (array $r) => hippoWhyAsk(hippoMeant($r))),
         'schedule'  => hippoAction(fn (array $r) => hippoSetSchedule(cronField($r), boolField($r, 'wake'))),
         'test'      => hippoAction(fn (array $r) => hippoTestAsk('start', hippoMeant($r), textField($r, 'kind'))),
         'test_stop' => hippoAction(fn (array $r) => hippoTestAsk('stop', hippoMeant($r))),
@@ -59,7 +62,7 @@ desk('hippocrash', [
     ],
     // let go: his memory, his map, his disk file with its headers and his notes on self-tests go (LETGO_DATA), its copy on the flash and what is in RAM — not while anything of his still writes
     'letgo'   => ['busy' => fn (): ?string => hippoBusy(),
-                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoExamStopped(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
+                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoExamStopped(), hippoWhyFile(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
 ]);
 
 /** One of his buttons: done, then his page as it is now — his judgement of it is made anew behind it */
@@ -289,7 +292,7 @@ function hippoPrint(array $patients, array $memory): string
     $m = $memory['disks'];
     $still = fn (array $list, array $keys): array => array_map(fn ($x) => is_array($x) ? array_intersect_key($x, array_flip($keys)) : $x, $list);
     return md5((string) json_encode([
-        array_map(fn (array $p): array => [$p['name'], $p['id'], $p['verdict'], array_map(fn (array $c): array => [$c['sit'], $c['level'], array_diff_key($c['p'], ['since' => 1])], $p['cases']), array_diff_key($p['loss'], ['at' => 1, 'kept' => 1])], $patients),
+        array_map(fn (array $p): array => [$p['name'], $p['id'], $p['verdict'], array_map(fn (array $c): array => [$c['sit'], $c['level'], array_diff_key($c['p'], ['since' => 1]), $c['why']['t'] ?? null], $p['cases']), array_diff_key($p['loss'], ['at' => 1, 'kept' => 1])], $patients),
         $memory['counts'], $memory['ids'] ?? [], array_keys($memory['fresh'] ?? []), $memory['found'] ?? [], array_keys($m['mounted']), $still($m['places'], ['id', 'fs']), $still($m['built'], ['n', 'plan', 'm', 'bad', 'old', 'fell']), array_keys($m['away']), array_keys($m['known']), array_keys($m['first']),
         $still($memory['pools'], ['tolerates', 'plan', 'devices', 'filling'])]));
 }

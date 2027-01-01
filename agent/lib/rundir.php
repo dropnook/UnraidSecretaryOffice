@@ -86,6 +86,7 @@ const RUNDIR_FILES = [
     'watchman-wakes\.json|watchman-wake-names\.json' => ['max' => 1 << 20, 'bound' => 'the disks\' sleep (a line each); names for WATCH_WAKE_MAX 1000 wakes', 'gone' => 'rewritten / at its end; the array\'s stop'],
     'hippocrash\.json'            => ['max' => 1 << 20, 'bound' => 'one state of Dr. Hippocrash (HIPPO_RAM_MAX), only while the data folder is full or read-only', 'gone' => 'at his next look that could be kept; his let-go; a reboot'],
     'hippocrash-(?:exam|file|tests)\.lock|hippocrash-testing|hippocrash-exam-stop' => ['max' => 0, 'bound' => 'his locks and two marks: empty', 'gone' => 'the marks with the last self-test, with the examination; his let-go; a reboot'],
+    'hippocrash-why\.json'        => ['max' => 262144, 'bound' => 'Dr. Hippocrash\'s «Investigate»: the places that can\'t be mounted, a few lines of evidence a disk', 'gone' => 'once the place can be mounted, or holds another disk, at the next one; his let-go; a reboot'],
     'hippocrash-exam\.json|hippocrash-due' => ['max' => 512, 'bound' => 'two numbers and a disk\'s name; a time', 'gone' => 'at the examination\'s end; read and removed'],
     'hippocrash-smart/[\w.-]+'     => ['max' => 16384, 'bound' => 'HIPPO_SMART_MAX: one disk\'s SMART values, a file a disk, as Unraid keeps its own', 'gone' => 'rewritten when read anew; his let-go; a reboot'],
     'templates'                   => ['max' => 1 << 20, 'bound' => 'the catalog\'s templates the Consultant prepared (a few KB each)', 'gone' => 'rewritten'],
