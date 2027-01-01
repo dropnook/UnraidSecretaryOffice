@@ -333,7 +333,7 @@ function hippoOpTold(string $dev, array $parts, array $paths): bool
         if ($now !== null && count($now) === count($parts) && hippoKernelHas($now, ['parts' => $parts])) {
             return true;
         }
-        usleep(250000);
+        usleep(intdiv($GLOBALS['hippoOpPause'] ?? 1000000, 4));
     }
     return false;
 }

@@ -462,7 +462,17 @@ function testHippoOpBroken(): void
         $tell = $GLOBALS['hippoOpTell'];
         $GLOBALS['hippoOpTell'] = function (string $dev) use (&$n, $tell): int { return ++$n < 3 ? 1 : $tell($dev); };
         same('hippo op broken: the kernel says no twice, then takes it: no restart is asked for', [null, 'ok', 3], [$o->operate('tank')['no'] ?? null, hippoOps()[0]['phase'], $n]);
+        // … or it says yes and keeps the old ones all the same: what it has counts, not what it says
+        $o->job('undo', hippoOps()[0]['op']);
+        $GLOBALS['hippoOpTell'] = fn (string $dev): int => 0;
+        same('hippo op broken: the kernel says yes and keeps the old partitions: «restart once»', [null, 'reboot'], [$o->operate('tank')['no'] ?? null, hippoOps()[0]['phase']]);
         $GLOBALS['hippoOpTell'] = $tell;
+        // an operation with another one after it is no way back, even if the disk and every count looked as it left them
+        $last = hippoOps()[0];
+        $var = readCfg((string) $GLOBALS['hippoPaths']['var_ini']);
+        $k = hippoKernel('sdh', (string) $GLOBALS['hippoPaths']['block']);
+        same('hippo op broken: only the last operation on a disk can be taken back', [null, 'later', null], [hippoOpFast($last, [$last], $var, $k, $GLOBALS['hippoPaths']),
+            hippoOpFast($last, [['op' => 'newer'] + $last, $last], $var, $k, $GLOBALS['hippoPaths']), hippoOpFast($last, [['op' => 'newer', 'id' => 'ANOTHER'] + $last, $last], $var, $k, $GLOBALS['hippoPaths'])]);
 
         // two within one second: the second one's backup would have the first one's name
         $o->job('undo', hippoOps()[0]['op']);
