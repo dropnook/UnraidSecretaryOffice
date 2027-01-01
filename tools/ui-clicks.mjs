@@ -3525,6 +3525,20 @@ async function newAnswers(browser) {
         await page.locator('#sso').getByRole('button', { name: W['setup.discard'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`discard: ${String(e.message).slice(0, 120)}`));
         await page.waitForTimeout(200);
         if ((await head.innerText()).includes(said)) fail('discarded, and the no is still there');
+        // 2c. left open before, answered now: the server hears of it with Apply, not at the click
+        const noted = { ...setup, plan: { ...setup.plan, declined: { ...(setup.plan.declined || {}), 'vm|Testlabor|decide_later': { value: 'yes', time: 1 }, 'share|Schule|decide_later': { value: 'yes', time: 1 } } } };
+        h.setPost('backup.setup_get', () => noted);
+        await go('backup/setup');
+        await head.waitFor({ timeout: 12000 }).catch(() => fail('left open: nothing over the steps says what waits'));
+        kept.length = 0;
+        await head.getByRole('button', { name: W['setup.no_all'], exact: true }).click({ timeout: 4000 }).catch((e) => fail(`no to what was left open: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        if (kept.length) fail(`told the server before Apply: ${JSON.stringify(kept)}`);
+        await page.locator('#sso').getByRole('button', { name: W['setup.review'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`review: ${String(e.message).slice(0, 120)}`));
+        await page.locator('#sso-dialog .bk-newlist').first().waitFor({ timeout: 8000 }).catch(() => fail('no dialog'));
+        await press(W['setup.apply_go']);
+        const answered = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).answered;
+        if (JSON.stringify(Object.keys(answered || {}).sort()) !== JSON.stringify(['share|Schule|decide_later', 'vm|Testlabor|decide_later'])) fail(`Apply carries the answers ${JSON.stringify(answered)}`);
         // 3. the overview: asked about - an orange box; left open - only the quiet line, its button leads to the setup
         const box = W['waiting.folders'].other.split('{')[1].split('}')[1].trim().split(':')[0];
         const overview = async (waiting) => {

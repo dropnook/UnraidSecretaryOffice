@@ -84,7 +84,7 @@ desk('backup', [
         'log'     => fn (array $r) => backupLog(textField($r, 'log')),
         'setup_plan'  => fn (array $r) => backupSetupPlan(optBool($r, 'measure')),
         'setup_get'   => fn (array $r) => backupSetupGet(),
-        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null, $r['dropped'] ?? null),
+        'setup_apply' => fn (array $r) => backupSetupApply($r['decisions'] ?? null, $r['plan_time'] ?? null, $r['place_local'] ?? null, $r['dropped'] ?? null, $r['answered'] ?? null),
         'setup_forget' => fn (array $r) => backupSetupForget(),
         'ignore_look' => fn (array $r) => backupIgnoreLook($r['units'] ?? null),      // 2.0.4: what new ignore rules take, before Apply (agent/desks/backup-ignore.php)
         'place_make'  => fn (array $r) => backupPlaceMake(optText($r, 'pool')),       // 2026-10-21: the setup's first step - '' the array
@@ -1321,14 +1321,46 @@ function backupPlaceLocalFile(): string
     return dirname(backupDeclineFile()) . '/place-local.json';
 }
 
-/** @param array<string> $ids */
-function backupPlaceLocalAsk(array $ids): void
+/**
+ * K25: what an Apply answers of the notes («Decide later», a «Leave out» of a new thing): key => what stays open of it, null for
+ * none of it. Only keys there is a note for
+ *
+ * @return array<string, list<string>|null>
+ */
+function backupAnsweredOk(mixed $answered): array
+{
+    return array_filter(is_array($answered) ? $answered : [], fn (mixed $v, int|string $k): bool => preg_match('/^(share|app|vm|dump|nextcloud|docker)\|/', (string) $k) && preg_match(BACKUP_DECLINE_KEY, (string) $k)
+        && ($v === null || (is_array($v) && backupDeclineValueOk($v))), ARRAY_FILTER_USE_BOTH);
+}
+
+/** … once the engine wrote them: the notes go, or are shortened with their day and reminder kept; one made anew since that Apply ($since) stays */
+function backupAnsweredSettle(array $answered, int $since): void
+{
+    $all = $was = backupDeclined();
+    foreach ($answered as $key => $left) {
+        if (!isset($all[$key]) || $all[$key]['time'] > $since) {
+            continue;
+        }
+        $open = is_array($left) && is_array($all[$key]['value']) ? array_values(array_intersect($all[$key]['value'], $left)) : [];
+        if ($open) {
+            $all[$key]['value'] = $open;
+        } else {
+            unset($all[$key]);
+        }
+    }
+    if ($all !== $was) {
+        backupDeclineWrite($all);
+    }
+}
+
+/** @param array<string> $ids @param array<string, list<string>|null> $answered backupAnsweredOk() */
+function backupPlaceLocalAsk(array $ids, array $answered = []): void
 {
     $dir = dirname(backupPlaceLocalFile());
     if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
         throw new Problem('setup_bad_decisions', ['detail' => $dir]);
     }
-    writeAtomic(backupPlaceLocalFile(), jsonEncode(['v' => 1, 'ids' => array_values($ids), 'time' => time()]) . "\n", 0600, 0, 0);
+    writeAtomic(backupPlaceLocalFile(), jsonEncode(['v' => 1, 'ids' => array_values($ids), 'time' => time()] + ($answered ? ['answered' => $answered] : [])) . "\n", 0600, 0, 0);
 }
 
 /**
@@ -1352,6 +1384,7 @@ function backupPlaceLocalSettle(?array $status = null): void
     }
     if ($status['mode'] === 'apply' && $status['written'] === true && is_array($ask['ids'] ?? null)) {
         backupPlaceLocalSave(array_filter($ask['ids'], fn ($id) => is_string($id) && preg_match('/^[0-9a-f]{8}$/D', $id)));
+        backupAnsweredSettle(backupAnsweredOk($ask['answered'] ?? null), $since);
     }
     @unlink(backupPlaceLocalFile());
 }
@@ -5353,7 +5386,7 @@ function backupShareTop(array $share, array $asleep): array
  * keys the plan knows (or per-share/-database keys of things it listed) get
  * through; setup.sh validates the values again before it writes.
  */
-function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null, mixed $dropped = null): array
+function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $placeLocal = null, mixed $dropped = null, mixed $answered = null): array
 {
     $dir = ($GLOBALS['backupReady'] ?? 'backupCheckReady')();
     $data = BACKUP_DATA_DIR;
@@ -5421,7 +5454,7 @@ function backupSetupApply(mixed $decisions, mixed $planTime = null, mixed $place
     writeAtomic($file, jsonEncode($clean), 0600, 0, 0);
     @unlink(backupPlaceLocalFile());
     if (is_array($placeLocal)) {
-        backupPlaceLocalAsk(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])));
+        backupPlaceLocalAsk(array_diff(array_intersect($partners, $placeLocal), (array) ($clean['general|partner_place'] ?? [])), backupAnsweredOk($answered));
     }
     $test = $GLOBALS['backupLaunchTest'] ?? null;          // the tests' word: nothing is started
     ($test ?? 'backupLaunch')(["$dir/setup.sh", "--apply=$file"], ['UB_SIZE_TIMEOUT' => 0]);

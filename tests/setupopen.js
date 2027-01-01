@@ -187,6 +187,27 @@ if (b.laterSet) {
     e.back = [state().filter((r) => r[1] === 'later').map((r) => r[0]), notes(), JSON.stringify(b.setupDecisions()) === shared];
     // one click on «off» in its row, then «Discard»
     b.noSet('vm:vmnew'); e.one = notes(); b.setupBarSpec().buttons[0].act(); e.oneBack = notes();
+    // the second review: until Apply the server hears nothing of an answer - the notes stand there with their day and reminder; Apply carries
+    // the answers, and a plan that comes meanwhile opens nothing again
+    if (b.laterAnswers) {
+      const posts = []; Office.api = { post: (name, d) => { posts.push([name.split('.')[1], d.key]); return Promise.resolve({ ok: true }); } };
+      const told = () => { const p = stored(); p.declined['vm|vmnew|decide_later'].told = 9; p.declined['share|appdata|folders_later'].value = ['loose', 'gone']; return p; };
+      const fresh = () => { S.laterWas = {}; S.no.clear(); open(told()); posts.length = 0; };
+      fresh(); const was = JSON.stringify(S.plan.declined);
+      b.noSet('vm:vmnew'); e.single = [posts.length, b.laterAnswers()];
+      S.plan = b.laterOver({ ...told(), time: 3000 }); b.setupDraftKeep(); e.over = [state().find((r) => /vmnew/.test(r[0]))[1], Object.keys(b.laterAnswers())];
+      b.laterBack(); e.asWas = JSON.stringify(Object.fromEntries(Object.entries(S.plan.declined).sort())) === JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(was)).sort()));
+      fresh(); b.noAll(() => true); e.quiet = [posts.length, b.laterAnswers()];
+      // left open after all: as it stood, nothing to tell; a new one is told at once
+      fresh(); b.noSet('vm:vmnew'); S.no.delete('vm:vmnew'); b.laterSet('vm:vmnew', true); b.laterSet('share:Musik', true); e.again = [posts.slice(), b.laterAnswers(), S.plan.declined['vm|vmnew|decide_later'].told];
+      // what was set by hand is not «everything»: not counted, not touched - the VM's level, the share's mode
+      S.laterWas = {}; S.no.clear(); open(); const n = b.noRows().length;
+      S.levels['vm:vmnew'] = 2; b.setupDerive(); S.draft['share|Filme|mode'] = 'kopia'; b.setupDerive();
+      const mine = () => b.setupNewRows().filter((r) => r.hand && !r.owned).map((r) => r.key).sort();
+      e.hand = [mine(), n - b.noRows().length, textOf(b.setupNewHead()).replace(/\s+/g, ' ')];
+      b.noAll(() => true); e.handKept = [mine(), S.levels['vm:vmnew'], b.setupDecisions()['share|Filme|mode'], b.setupDecisions()['share|Musik|mode']];
+      delete Office.api; S.laterWas = {}; S.no.clear(); open(stored());
+    }
     // left open since, beside what was open before: both stay
     b.laterSet('wait:appdata/loose', false); b.laterSet('share:Musik', true); b.laterBack(); e.both = notes();
     // an app that is backed up and got one more container: no button takes it out

@@ -20638,11 +20638,11 @@ function testSetupAsleepKept(): void
          backupSetupPlanOld(1005, "$tmp/settings.ini"), backupSetupPlanOld(10, "$tmp/none.ini")]);
     $agent = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('plan old: setup_apply passes the page\'s plan time and refuses before anything is written',
-        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null, \$r['dropped'] ?? null)")
+        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null, \$r['dropped'] ?? null, \$r['answered'] ?? null)")
         && strpos($agent, "throw new Problem('setup_plan_old')") < strpos($agent, '$file = "$data/state/setup-decisions.json";'));
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('plan old: the page sends its plan\'s time and looks again when refused',
-        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
+        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped(), answered: laterAnswers() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
     // every general key setup.sh knows has words in the apply dialog (the partner list has its own group)
     preg_match_all('/pinit "general\|([a-z_]+)"/', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
@@ -80366,7 +80366,7 @@ JS);
         [$after($st(['running' => true])), $after($st(['started' => time() - 60])), $after($st([])), $after($st(['result' => 'errors'])), $after($st(['result' => 'failed', 'written' => false])), $after($st(['mode' => 'plan', 'written' => false]))]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('place kept W1 W7 W9: Apply stores only partners the plan knows, never one it sends to; «Start anew» puts the declines aside',
-        str_contains($src, "backupPlaceLocalAsk(array_diff(array_intersect(\$partners, \$placeLocal), (array) (\$clean['general|partner_place'] ?? [])))")
+        str_contains($src, "backupPlaceLocalAsk(array_diff(array_intersect(\$partners, \$placeLocal), (array) (\$clean['general|partner_place'] ?? [])), backupAnsweredOk(\$answered))")
         && str_contains($src, "@rename(backupDeclineFile(), dirname(backupDeclineFile()) . '/declined-reset.json')"));
 
     // what lies in the place's share, read where it lies

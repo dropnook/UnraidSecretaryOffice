@@ -90,7 +90,7 @@ The steps, as Mr. Backupsy's page shows them:
   about it. An app or VM is then «off», a share is not backed up; a folder in a share that is backed up stays in the local snapshot
   and only doesn't go to USB, NAS or cloud. *Decide later*: everything stays as it is, and you can take in one new share alone.
 - *No to all, for good* also stands above the steps of the setup, for everything new at once, what you left open included. Nothing changes before
-  *Apply*, and *Discard* takes it all back. What is backed up already is never part of it.
+  *Apply*, also when you close the page, and *Discard* takes it all back. What is backed up already, and what you chose by hand, is never part of it.
 - What you left open stands on the overview in one quiet line with the way there; the orange box names only what you said nothing
   about yet. After 30 days Mr. Backupsy reminds you once.
 - A new container keeps running during the run; a new VM is not held.

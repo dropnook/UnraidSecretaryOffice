@@ -698,6 +698,34 @@ function testSetupNoForGood(): void
     same('no to all: «Discard» - what was open is open again, the draft as before', [['setup.new_vm vmnew', 'setup.new_app stack', 'appdata/newapp', 'appdata/newdb', 'appdata/loose'], $open, true], $e['back'] ?? null);
     same('no for good: one click on «off», then «Discard» - open as before; what was left open since stays beside it', [array_slice($open, 0, 3), $open, ['app|stack|decide_later', 'flash|mode', 'share|Musik|decide_later', 'share|appdata|folders_later', 'vm|vmnew|decide_later']],
         [$e['one'] ?? null, $e['oneBack'] ?? null, $e['both'] ?? null]);
+    // the second review of 2.1.2
+    same('no to all: until Apply the server hears nothing - not at one click, not at «to all»; Apply carries the answers', [[0, ['vm|vmnew|decide_later' => null]], [0, ['vm|vmnew|decide_later' => null, 'app|stack|decide_later' => null, 'share|appdata|folders_later' => null]]],
+        [$e['single'] ?? null, $e['quiet'] ?? null]);
+    same('no to all: a new plan meanwhile opens nothing again; «Discard» - every note as it was, with its day and reminder', [['no', ['vm|vmnew|decide_later']], true], [$e['over'] ?? null, $e['asWas'] ?? null]);
+    same('no for good: left open again after all - the old note stands, nothing sent; a new one is told at once', [[['setup_decline', 'share|Musik|decide_later']], [], 9], $e['again'] ?? null);
+    same('no to all: what was set by hand is neither counted nor touched', [[['share:Filme', 'vm:vmnew'], 2, 'setup.new_wait {"n":3} setup.no_all'], [['share:Filme', 'vm:vmnew'], 2, 'kopia', 'off']], [$e['hand'] ?? null, $e['handKept'] ?? null]);
+    // the agent: dropped only once the engine wrote the Apply, shortened with its day and reminder, one made anew since stays
+    $was = $GLOBALS['backupDeclineDir'] ?? null;
+    $GLOBALS['backupDeclineDir'] = $dir = hardeningTmp('answered');
+    $notes = ['app|stack|decide_later' => ['value' => ['newapp'], 'time' => 5, 'told' => 7], 'share|appdata|folders_later' => ['value' => ['a', 'b'], 'time' => 5, 'told' => 7], 'vm|x|decide_later' => ['value' => 'yes', 'time' => time() + 50]];
+    $answers = ['app|stack|decide_later' => null, 'share|appdata|folders_later' => ['b', 'zz'], 'vm|x|decide_later' => null, 'notice|partner_left' => null, 'bad key' => null];
+    $after = function (array $status) use ($notes, $answers): array {
+        backupDeclineWrite($notes);
+        backupPlaceLocalAsk([], backupAnsweredOk($answers));
+        backupPlaceLocalSettle($status + ['running' => false, 'mode' => 'apply', 'started' => time() + 1]);
+        return backupDeclined();
+    };
+    try {
+        same('no to all: the agent - refused or still running: every note as before; written: gone, a list shortened', [$notes, $notes, ['share|appdata|folders_later' => ['value' => ['b'], 'time' => 5, 'told' => 7], 'vm|x|decide_later' => $notes['vm|x|decide_later']]],
+            [$after(['result' => 'failed', 'written' => false]), $after(['running' => true, 'result' => '', 'written' => false]), $after(['result' => 'ok', 'written' => true])]);
+    } finally {
+        hardeningRm($dir);
+        if ($was === null) {
+            unset($GLOBALS['backupDeclineDir']);
+        } else {
+            $GLOBALS['backupDeclineDir'] = $was;
+        }
+    }
     same('no for good: an ordinary proposal keeps «Leave out»; what is open is listed as open, not as declined', [['setup.decline'], ['setup.left_open {"n":1}', 'setup.declined {"n":1}']], [$n['ordinary'] ?? null, $n['declined'] ?? null]);
 }
 
