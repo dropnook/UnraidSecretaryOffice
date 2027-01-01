@@ -892,9 +892,9 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         // ended in the middle, and looked at since: the good table stands there all the same
         $holds = (in_array($phase, ['ok', 'reboot'], true) || $phase === 'writing' && $broken && ($d['seen'] ?? 0) > $o['at']) && $last === $o['op'] && $d !== null && in_array($d['state'], ['ok', 'lag', 'mark'], true);
         $parity = !empty($o['parity']) && !hippoOpChecked($var, $o['at']);
-        // the array was started since, and is stopped again: starting it is no news of this operation any more
-        $past = hippoOpStopped($var, $paths) && $o['start'] !== hippoWhyStart($var) && !$parity;
-        $steps = !$holds ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity ? [['do' => 'parity']] : [])];
+        // the array was started since, and is stopped again: starting it is no news of this operation any more, and its parity check can wait while another disk comes first
+        $past = hippoOpStopped($var, $paths) && $o['start'] !== hippoWhyStart($var) && (!$parity || array_intersect(array_column($d['steps'] ?? [], 'do'), ['start', 'restart']) === []);
+        $steps = !$holds ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
         return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > $o['at'] && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [
             'files' => array_column([...array_values($o['saves']), ...($o['back'] ?? null) === $o['saves'] ? [] : array_values((array) ($o['back'] ?? []))], 'file'), 'broken' => $broken,

@@ -171,6 +171,7 @@ function testHippoAdvice(): void
         'operated, and it is back' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); }, 'parity start'],
         'operated, and another disk is still ill' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->accident('sdh', 'zero'); $o->operate('disk1'); $o->job('look'); }, 'operate this-first'],
         'operated, the array ran since, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->operate('tank'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'operate this-first'],
+        'operated, the array ran since, parity is still due, and another disk is ill now' => ['gpt', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); $o->var['sbEvents'] = '54'; $o->again(); $o->accident('sdh', 'zero'); $o->job('look'); }, 'operate this-first'],
         'operated, and the server needs a start' => ['mbr', function ($o) { $o->accident('sdc', 'foreign'); $o->told = 1; $o->operate('disk1'); }, 'parity restart'],
         'broken off before anything was written' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->before['write'] = function ($o): void { $o->before = []; throw new RuntimeException('killed'); }; $o->operate('disk1'); }, 'look look-again operate'],
         'half written' => ['gpt', function ($o) { $o->accident('sdh', 'zero'); $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'false if=$GOOD-end of=$DISK']; $o->operate('tank'); }, 'again-or-undo operate this-first'],
