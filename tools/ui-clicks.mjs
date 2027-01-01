@@ -5081,6 +5081,9 @@ async function unsetDoctor(browser) {
         // the sheet: on the page, on paper (what a PDF is made of) and as the file
         await page.locator('button', { hasText: w['sheet.show'] }).first().click();
         clean(await text(), 'the sheet');
+        res.tested++;
+        const locked = s.file.disks.filter((d) => d.luks && d.sheet && (d.sheet.table || []).length).length;
+        if ((await text()).split(w['sheet.luks']).length - 1 !== locked) fail(`the sheet: with ${locked} encrypted disks it doesn't say as often that the commands can't see how big the file system in them is`);
         await page.emulateMedia({ media: 'print' });
         clean(await text(), 'the sheet on paper');
         await page.emulateMedia({ media: null });
@@ -5376,12 +5379,16 @@ async function opDoctor(browser) {
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
       for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.start_not']], ['op-half', ['op.half', 'op.undo', '-op.failed', 'op.start_not']], ['op-broken', ['op.broken', 'op.after_parity', 'op.go']], ['op-none', ['op.none_seen', 'op.old', '-op.auto', 'op.left']],
-        ['op-mine', ['op.failed', 'op.no.mine', 'op.no.long']], ['op-failed', ['op.no.failed', '-op.failed', 'op.done_reboot', 'op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
+        ['op-mine', ['op.failed', 'op.no.mine', 'op.no.long']], ['op-failed', ['op.no.failed', '-op.failed', 'op.done_reboot', '-op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
         for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
         await fits(name);
         await shot(`10-${name}`);
       }
+      const beside = state('op-failed');
+      beside.op.disks.find((x) => x.name === 'downloads').look = state('op-ill').op.disks.find((x) => x.name === 'downloads').look;
+      await open(beside);
+      is(await has('op.old', { names: D2 }) && await page.evaluate((t) => document.querySelector('#sso-desk').innerText.replace(/\s+/g, ' ').split(t).length, short('op.auto')) === 3, 'restart once, and another disk is still ill: that the array may start by itself is missing');
       const busy = state('op-look');
       busy.op.said = { at: busy.time, do: 'look', name: '', id: '', no: 'busy' };
       await open(busy);

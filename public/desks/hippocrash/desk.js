@@ -1735,6 +1735,7 @@ function sheet(copy) {
       b.append(el('h3', '', `${placeName(d)} · ${d.id}`),
         el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), what === 'table' ? LABEL[d.label] : '', T('card.as_of', { when: fmt.date(what === 'head' ? d.head : d.sheet.t || d.at) })].filter(Boolean).join(' · ')));
       if (what === 'table' && d.state === 'changed') b.append(loud(T('sheet.changed')));
+      if (what === 'table' && d.luks) b.append(loud(T('sheet.luks')));
       d.sheet[what].forEach(([k, code], i) => {
         const pre = el('pre', 'code', code);
         pre.dataset.cmd = '1';                          // in the file broken only between two words of the shell (Office.paperCommands): marked and copied by hand it still is the same command
@@ -2044,8 +2045,9 @@ function opButton(text, fn, cls = '') {
 
 /** Why not, in a sentence and with the way out: every reason the agent has (hippoOpNo(), hippoOpHeld(), hippoOpWrite()) */
 const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no === 'astray' ? 'half' : no; const v = { ok: T('file.mine'), examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
-/** Unraid starts the array by itself after a restart: then that is switched off before anybody restarts the server. Nothing where it is off already */
-const opAuto = () => ((table || (state && state.op) || {}).auto ? [T('op.auto')] : []);
+/** After a restart Unraid may start the array by itself, with a disk that is still ill: then that is switched off first. Nothing where it is off already, and nothing once every table is the good one */
+const opIll = () => opDisks().some((d) => d.look && d.look.state && d.look.state !== 'ok');
+const opAuto = (ill) => (ill && (table || (state && state.op) || {}).auto ? [T('op.auto')] : []);
 const kb = (bytes) => fmt.number(bytes / 1024, bytes % 1024 ? 1 : 0);
 const opBytes = (d) => T(d.end ? 'op.bytes_both' : 'op.bytes_start', { kb: kb(d.start), n: Math.round(d.end / (d.sector || 512)) });
 const opWho = (d) => [d.id, d.size ? size(d.size) : ''].filter(Boolean).join(' · ');
@@ -2130,7 +2132,7 @@ function opStopped() {
     const c = el('div', 'callout warn', head + opNo(said.no, { name: placeName(d) }));
     // a disk he can't say anything of is on no card below, so what must not be done now stands here
     if (!looked && !['ok', 'mine'].includes(said.no) && !(d.look && d.look.state)) c.append(el('br'), el('span', '', T('op.start_not')));
-    if (String(said.no).startsWith('held')) opAuto().forEach((x) => c.append(el('br'), el('span', '', x)));
+    if (String(said.no).startsWith('held')) opAuto(true).forEach((x) => c.append(el('br'), el('span', '', x)));
     out.push(c);
   }
   if (said && said.log === false && !opWorks()) out.push(el('div', 'callout warn', T('op.no_log')));
@@ -2152,7 +2154,7 @@ function opStopped() {
   if (!bad.length) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
-  if (old.length) out.push(el('div', 'callout warn', [...opAuto(), T('op.old', { names: say(old) })].join(' ')));
+  if (old.length) out.push(el('div', 'callout warn', [...opAuto(bad.length > 0), T('op.old', { names: say(old) })].join(' ')));
   out.push(...bad.map(opPatient), sum);
   if (rest.length) {
     const box = el('div', 'hc-part-box');
@@ -2170,7 +2172,7 @@ function opPatient(d) {
   const no = d.no || l.no;
   const mine = l.state === 'other' && no !== 'mine' ? T('op.yours_stopped', { ok: T('file.mine') }) : '';
   const luks = d.luks ? T('op.luks') : '';
-  if (no) return opCard(d, title, [opNo(no, { name }), ...(String(no).startsWith('held') ? opAuto() : []), mine, no === 'mine' ? '' : T('op.start_not')]);
+  if (no) return opCard(d, title, [opNo(no, { name }), ...(String(no).startsWith('held') ? opAuto(true) : []), mine, no === 'mine' ? '' : T('op.start_not')]);
   const good = tableLines(d.text);
   const now = l.state === 'other' ? T('op.now_other', { n: l.parts }) : l.state === 'gone' ? T('op.today_none') : T('op.now_torn');
   const rows = facts([[T('op.today'), now], [T('op.good'), T('op.good_is', { kind: LABEL[d.label] || '–', n: good.length })], [T('op.saves'), T('op.saves_text')]]);
@@ -2208,8 +2210,8 @@ function opText(o) {
   if (opBad(o) && !table) return [T('op.bad'), ...next('', 'op.bad_runs'), ...(o.broken ? parity : [])];
   if (o.broken) return [T(o.phase === 'undoing' ? 'op.broken_undo' : 'op.broken', p), ...parity];
   if (o.phase === 'ok') return [T(well, p), ...next('op.after', 'op.after_runs'), ...parity];
-  if (o.phase === 'reboot') return [T(well, p), ...opAuto(), T('op.done_reboot', p), T('op.after'), ...parity];
-  if (o.phase === 'undone') return [T(well, p), ...(o.told === false ? [...opAuto(), T('op.undone_reboot', p)] : [])];
+  if (o.phase === 'reboot') return [T(well, p), ...opAuto(opIll()), T('op.done_reboot', p), T('op.after'), ...parity];
+  if (o.phase === 'undone') return [T(well, p), ...(o.told === false ? [...opAuto(true), T('op.undone_reboot', p)] : [])];
   return opBad(o) ? [T(`op.${o.phase}`, p)] : [];
 }
 /** … and the backups in /boot no operation here tells of */
