@@ -861,7 +861,7 @@ function clDocker(): array
         if (count($f) < 3) {
             continue;
         }
-        $out['by_id'][$f[0]] ??= ['id' => $f[0], 'refs' => [], 'bytes' => null, 'created' => null];
+        $out['by_id'][$f[0]] ??= ['id' => $f[0], 'refs' => [], 'bytes' => null, 'created' => null, 'pull' => null];
         if ($f[1] !== '<none>' && $f[2] !== '<none>') {
             $out['images'][clNormImage("$f[1]:$f[2]")] = ['ref' => "$f[1]:$f[2]", 'id' => $f[0], 'bytes' => null, 'used_by' => []];
             $out['by_id'][$f[0]]['refs'][] = "$f[1]:$f[2]";
@@ -869,20 +869,21 @@ function clDocker(): array
     }
     [$exit, $list] = houseDocker(['image', 'ls', '--no-trunc', '--filter', 'dangling=true', '--format', '{{.ID}}']);
     foreach ($exit === 0 ? rows($list) : [] as $f) {
-        $out['by_id'][$f[0]] ??= ['id' => $f[0], 'refs' => [], 'bytes' => null, 'created' => null];
+        $out['by_id'][$f[0]] ??= ['id' => $f[0], 'refs' => [], 'bytes' => null, 'created' => null, 'pull' => null];
     }
     foreach ($data as $c) {                      // pinned by digest, these don't show up in "image ls" at all
         $id = (string) ($c['Image'] ?? '');
         if ($id !== '') {
-            $out['by_id'][$id] ??= ['id' => $id, 'refs' => [], 'bytes' => null, 'created' => null];
+            $out['by_id'][$id] ??= ['id' => $id, 'refs' => [], 'bytes' => null, 'created' => null, 'pull' => null];
         }
     }
     if ($out['by_id']) {
-        [$exit, $sizes] = houseDocker(array_merge(['image', 'inspect', '--format', "{{.Id}}\t{{.Size}}\t{{.Created}}"], array_keys($out['by_id'])));
+        [$exit, $sizes] = houseDocker(array_merge(['image', 'inspect', '--format', "{{.Id}}\t{{.Size}}\t{{.Created}}\t{{json .RepoDigests}}"], array_keys($out['by_id'])));
         foreach ($exit === 0 ? rows($sizes) : [] as $f) {
             if (count($f) >= 3 && isset($out['by_id'][$f[0]])) {
                 $out['by_id'][$f[0]]['bytes'] = (int) $f[1];
                 $out['by_id'][$f[0]]['created'] = strtotime($f[2]) ?: null;
+                $out['by_id'][$f[0]]['pull'] = clImagePull($f[0], $out['by_id'][$f[0]]['refs'], $f[3] ?? '');
             }
         }
         foreach ($out['images'] as &$img) {
@@ -922,6 +923,22 @@ function clDocker(): array
     $out['ok'] = !houseDockerSilent();          // one of the lists got no answer: not a look to judge by (B15)
     $out['silent'] = !$out['ok'];
     return $out;
+}
+
+/**
+ * Can this image be downloaded again? By what Docker says of its registry digests (`docker image inspect`, RepoDigests): one
+ * is there = it came from a registry or went to one (true), none = built or loaded on this server (false). null, not known:
+ * no name, no answer - and Docker's containerd image store, which writes a digest next to every name, a built image's too:
+ * there the digest is the image's own id (moby daemon/containerd/image_inspect.go), and says nothing of where it came from.
+ */
+function clImagePull(string $id, array $refs, string $json): ?bool
+{
+    $digests = json_decode($json, true);
+    if (!$refs || ($digests === null && trim($json) !== 'null')) {
+        return null;
+    }
+    $digests = array_filter((array) $digests, 'is_string');
+    return array_filter($digests, fn (string $d) => str_ends_with($d, "@$id")) ? null : $digests !== [];
 }
 
 /** nginx, library/nginx, docker.io/nginx:latest … all the same image */
@@ -3091,9 +3108,10 @@ function clBuild(): array
             'build'      => clBuildState($cache),
             'list'       => array_merge(clDrillEntries($raw['drill'] ?? []), clDockerEntries($raw, $cache, $pending)),
         ],
-        'backup_running' => clBackupBusy(),
+        'backup_running' => ($holder = backupLockHolder()) !== null,
+        'busy_what' => clBusyWhat($holder),                    // … and what it is, for her words
         'schedule'  => clSchedule(),                           // her tour on schedule: the cron line, the last one (Office.scheduleTile)
-        'restore_running' => (backupLockHolder()['holder'] ?? '') === 'restore',   // Mr. Restori is bringing something back
+        'restore_running' => ($holder['holder'] ?? '') === 'restore',   // Mr. Restori is bringing something back
         'looked'    => $raw['at'] ?? null,                   // her last look at the server (time: this state's, also after a measurement)
         'restore_newer' => clRestoreNewer($raw['at'] ?? null, clBackupBusy()),     // a restore finished since: the page looks again
         'templates' => ['dir' => CL_TEMPLATES, 'list' => array_merge($templates, $raw['strays']),
@@ -3560,7 +3578,7 @@ function clDockerEntries(array $raw, array $cache, callable $pending): array
             'id' => "image:$id", 'kind' => 'image', 'image_id' => $id, 'refs' => $img['refs'],
             'name' => $img['refs'][0] ?? ($by ? $d['containers'][$by[0]]['image'] : substr(preg_replace('/^sha256:/', '', $id), 0, 12)),
             'category' => $by ? 'used' : ($img['refs'] ? 'unused' : 'dangling'),
-            'bytes' => $img['bytes'], 'created' => $img['created'], 'path' => null,
+            'bytes' => $img['bytes'], 'created' => $img['created'], 'path' => null, 'pull' => $img['pull'] ?? null,
             'used_by' => $users($by), 'notes' => $names ? [['why' => 'named_by', 'names' => array_values($names)]] : [],
             'why' => null, 'force' => false,
         ];
@@ -4573,6 +4591,20 @@ function clBackupBusy(): bool
 }
 
 /**
+ * What holds the engine's lock, for her words (K27: a drill is no backup): backup, drill (Mr. Restori practises), restore,
+ * convert (he makes a folder a dataset, or back), work (a check, a dry run, the setup, one she can't name) - null: nobody
+ */
+function clBusyWhat(?array $holder): ?string
+{
+    return match (true) {
+        $holder === null                => null,
+        $holder['holder'] === 'restore' => ['drill' => 'drill', 'make_dataset' => 'convert', 'make_folder' => 'convert'][$holder['mode'] ?? ''] ?? 'restore',
+        $holder['holder'] === 'backup'  => 'backup',
+        default                         => 'work',
+    };
+}
+
+/**
  * Keeps her state's backup_running fresh between tours: every few seconds from tick a look at the
  * engine's lock; when it changed, the state file gets the new value (nothing else is read anew) — so
  * her buttons come back once a run is over, not at her next tour. Likewise restore_running, and
@@ -4587,7 +4619,7 @@ function clBackupFlagTick(): void
     }
     $at = time();
     $holder = backupLockHolder();
-    $flags = ['backup_running' => $holder !== null, 'restore_running' => ($holder['holder'] ?? '') === 'restore',
+    $flags = ['backup_running' => $holder !== null, 'busy_what' => clBusyWhat($holder), 'restore_running' => ($holder['holder'] ?? '') === 'restore',
               'restore_newer' => clRestoreNewer($state['looked'] ?? null, $holder !== null)];
     $changed = false;
     foreach ($flags as $k => $v) {
@@ -4624,11 +4656,12 @@ function clRestoreNewer(?int $looked, bool $busy): ?int
 /** No changes while a backup runs (it may be reading what would move) or Mr. Restori restores (he may be putting it back) */
 function clGuard(array $state): void
 {
-    if ((backupLockHolder()['holder'] ?? '') === 'restore') {
-        throw new Problem('cleanup_restore_running');
+    $what = clBusyWhat(backupLockHolder());
+    if (in_array($what, ['restore', 'drill', 'convert'], true)) {
+        throw new Problem("cleanup_{$what}_running");
     }
     if ($state['backup_running'] ?? false) {
-        throw new Problem('cleanup_backup_running');
+        throw new Problem(($what ?? $state['busy_what'] ?? '') === 'work' ? 'cleanup_work_running' : 'cleanup_backup_running');
     }
 }
 

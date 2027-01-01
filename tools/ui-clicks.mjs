@@ -3509,6 +3509,36 @@ async function newAnswers(browser) {
         await press(W['setup.apply_go']);
         const all = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).decisions || {};
         if (all['share|Schule|mode'] !== 'off' || all['vm|Testlabor|mode'] !== 'off') fail(`no to all sent ${all['share|Schule|mode']}, ${all['vm|Testlabor|mode']}`);
+        // 2b. over the steps (K25): one no for all of it before anything was changed, «Discard» takes it back
+        h.setPost('backup.setup_get', () => setup);
+        await go('backup/setup');
+        const head = page.locator('#sso-desk .bk-newhead');
+        await head.waitFor({ timeout: 12000 }).catch(() => fail('nothing over the steps says what waits'));
+        await shot('schritte-1-wartet');
+        await flat('the setup with what waits');
+        res.tested++;
+        await head.getByRole('button', { name: W['setup.no_all'], exact: true }).click({ timeout: 4000 }).catch((e) => fail(`no to all over the steps: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        const said = W['setup.new_no'].other.split('{n}')[1].split('(')[0].trim();
+        if (!(await head.innerText()).includes(said)) fail(`no to all over the steps isn't said: ${(await head.innerText()).slice(0, 160)}`);
+        await shot('schritte-2-nein');
+        await page.locator('#sso').getByRole('button', { name: W['setup.discard'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`discard: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        if ((await head.innerText()).includes(said)) fail('discarded, and the no is still there');
+        // 2c. left open before, answered now: the server hears of it with Apply, not at the click
+        const noted = { ...setup, plan: { ...setup.plan, declined: { ...(setup.plan.declined || {}), 'vm|Testlabor|decide_later': { value: 'yes', time: 1 }, 'share|Schule|decide_later': { value: 'yes', time: 1 } } } };
+        h.setPost('backup.setup_get', () => noted);
+        await go('backup/setup');
+        await head.waitFor({ timeout: 12000 }).catch(() => fail('left open: nothing over the steps says what waits'));
+        kept.length = 0;
+        await head.getByRole('button', { name: W['setup.no_all'], exact: true }).click({ timeout: 4000 }).catch((e) => fail(`no to what was left open: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        if (kept.length) fail(`told the server before Apply: ${JSON.stringify(kept)}`);
+        await page.locator('#sso').getByRole('button', { name: W['setup.review'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`review: ${String(e.message).slice(0, 120)}`));
+        await page.locator('#sso-dialog .bk-newlist').first().waitFor({ timeout: 8000 }).catch(() => fail('no dialog'));
+        await press(W['setup.apply_go']);
+        const answered = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).answered;
+        if (JSON.stringify(Object.keys(answered || {}).sort()) !== JSON.stringify(['share|Schule|decide_later', 'vm|Testlabor|decide_later'])) fail(`Apply carries the answers ${JSON.stringify(answered)}`);
         // 3. the overview: asked about - an orange box; left open - only the quiet line, its button leads to the setup
         const box = W['waiting.folders'].other.split('{')[1].split('}')[1].trim().split(':')[0];
         const overview = async (waiting) => {
@@ -3533,6 +3563,77 @@ async function newAnswers(browser) {
         h.setState('backup', undefined);
         await ctx.close();
       }
+    }
+  } catch (e) {
+    res.fails.push(`stopped: ${String(e && e.message).slice(0, 300)}`);
+  } finally {
+    await h.close();
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
+// K27 (2.1.2): Ms. Dustdevil's Docker room - an image built here says so and the dialog before removing too, «can be pulled again» only
+// for the others; a build cache nobody asked about: said, the button asks; a drill is no backup. UC_SHOTS=<folder>: pictures (de)
+async function imageOrigin(browser) {
+  const res = { route: 'image origin', theme: 'dark', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({ demo: true });
+  const read = (...f) => JSON.parse(fs.readFileSync(path.join(REPO, ...f), 'utf8'));
+  const W = read('public', 'desks', 'cleanup', 'lang', 'de.json');
+  const demo = read('tests', 'ui', 'demo', 'cleanup.json');
+  const image = (name, pull) => ({ id: `image:${name}`, kind: 'image', image_id: `sha256:${name}`, refs: [name], name, category: 'unused', bytes: 4.2e8, created: 1791398414, path: null, pull, used_by: [], notes: [], why: null, force: false });
+  const never = { at: null, size: null, reclaimable: null, count: null, shared: null, fail: null, run: null, last: null, images_gone: null };
+  const state = { ...demo, docker: { ...demo.docker, cache_at: null, build: never, list: [...demo.docker.list, image('nginx:1.27', true), image('werkzeug:latest', false), image('altes-labor:3', null)] } };
+  try {
+    for (const width of [1440, 390]) {
+      const fail = (what) => res.fails.push(`${width}: ${what}`);
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`page error: ${String(e.message).slice(0, 160)}`));
+      const shot = async (n) => { if (process.env.UC_SHOTS) await page.screenshot({ path: path.join(process.env.UC_SHOTS, `${n}-de-${width}.png`) }); };
+      const flat = async (what) => { if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) fail(`${what} is wider than the page`); };
+      const text = (sel) => page.locator(sel).first().innerText().catch(() => '');
+      h.setState('cleanup', state);
+      h.setPost('cleanup.cache_ask', () => ({ ok: true, state: { ...state, docker: { ...state.docker, cache_at: 1791551074, build: { ...never, at: 1791551074, size: 0, reclaimable: 0, count: 0, shared: 0 } } } }));
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/cleanup/tidy/docker`, { waitUntil: 'load' });
+      await page.getByText('werkzeug:latest').first().waitFor({ timeout: 12000 });
+      res.tested++;
+      let t = await text('#sso-desk');
+      for (const k of ['img.built', 'img.unknown', 'docker.build_never', 'docker.ask_now']) if (!t.includes(W[k])) fail(`the Docker room doesn't say «${W[k]}»`);
+      if (t.split(W['img.built']).length !== 2) fail('«built here» stands at more than the one image built here');
+      await flat('the Docker room');
+      await page.getByText(W['docker.build_never']).first().scrollIntoViewIfNeeded();
+      await shot('k27-1-images');
+      for (const name of ['nginx:1.27', 'werkzeug:latest', 'altes-labor:3']) {
+        const box = page.locator(`#sso-desk [data-place="item:image:${name}"] input[type=checkbox], #sso-desk .row:has-text("${name}") input[type=checkbox]`).first();
+        await box.check({ timeout: 4000 }).catch((e) => fail(`${name} can't be ticked: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      }
+      const remove = page.locator('#sso').getByRole('button', { name: new RegExp(`^${W['remove.button'] || 'Entfernen'}`) }).last();
+      await remove.click({ timeout: 4000 }).catch((e) => fail(`no button to remove: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      await page.waitForTimeout(300);
+      t = await text('#sso-dialog');
+      res.tested++;
+      for (const say of [W['remove.images_built'].one.replace('{names}', 'werkzeug:latest'), W['remove.images_unknown'].one.replace('{names}', 'altes-labor:3'), W['remove.images_rest']]) if (!t.includes(say)) fail(`before removing it isn't said: «${say}» - ${t.slice(0, 300)}`);
+      if (t.replace(W['remove.images_rest'], '').includes(W['remove.images'])) fail('before removing «images can be pulled again» is still said of all');
+      await shot('k27-2-entfernen');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      await page.getByRole('button', { name: W['docker.ask_now'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`«Ask now»: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      await page.waitForTimeout(400);
+      res.tested++;
+      if (!h.posts.some((x) => x.action === 'cleanup.cache_ask')) fail('«Ask now» asked nothing');
+      if ((await text('#sso-desk')).includes(W['docker.build_never'])) fail('asked, and «not asked yet» still stands there');
+      h.setState('cleanup', { ...state, backup_running: true, busy_what: 'drill' });
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/cleanup/tidy/docker`, { waitUntil: 'load' });
+      await page.getByText('werkzeug:latest').first().waitFor({ timeout: 12000 });
+      t = await text('#sso-desk');
+      res.tested++;
+      if (!t.includes(W['notice.drill']) || t.includes(W['notice.backup'])) fail('a drill is still called a backup');
+      await shot('k27-3-uebung');
+      await ctx.close();
     }
   } catch (e) {
     res.fails.push(`stopped: ${String(e && e.message).slice(0, 300)}`);
@@ -3627,6 +3728,108 @@ async function partnerCopy(browser) {
       await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, less);
       await shot('04-setup-partner-lacks');
       await wide('the setup');
+      // 4b. 2.1.2: Kopia's own keys go along - on the overview until «I know, thanks», each way by itself, beside what the copy is without; in
+      // Kopia's row with the button, before Apply; and once they no longer do, first a backup, then what is left to do
+      const kc = plan.plan.containers.find((c) => c.kopia) || {};
+      if (!kc.name) fail(`${at}: the stub's plan has no Kopia container`);
+      const way = (path, kind) => ({ key: `folder|${path}`, what: 'folder', path, share: 'appdata', kind, got: true });
+      const fold = (path, kind, own = false) => ({ share: 'appdata', rel: path.slice(8), path, kind, own, since: 0 });
+      const keysOf = (ways, more = {}) => ({ container: kc.name, share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: ways.map((w) => fold(w.path, w.kind)), usb: null, stays: [], past: [], known: [], looked: ['appdata', 'docs'], env_sure: true, time: now - 7200, disks: [],
+        partners: ways.length ? [{ id, name, ways, folder: true, env: false, sure: true }] : [], ...more });
+      const onDesk = (t) => page.evaluate((x) => [...document.querySelectorAll('#sso-desk .callout')].some((c) => c.innerText.includes(x)), t);
+      const see = (t) => page.evaluate((x) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((y) => y.innerText.includes(x)); if (c) c.scrollIntoView({ block: 'center' }); }, t);
+      const thanks = async (t) => {
+        await page.evaluate(([x, k]) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((y) => y.innerText.includes(x)); [...c.querySelectorAll('button')].find((y) => k.includes(y.textContent)).click(); }, [t, [B['notice.place_known'], B['keys.done']]]);
+        await page.waitForTimeout(300);
+        return (h.posts.filter((x) => x.action === 'backup.setup_decline').pop() || {}).data || {};
+      };
+      const now1 = way('appdata/kopia', 'now');
+      const goes = say(B['keys.goes'], { path: 'appdata/kopia', share: 'appdata', names: name });
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1]) });
+      await go('backup');
+      if (!(await has(goes))) fail(`${at}: the overview doesn't say «${goes}»`);
+      if (!(await onDesk(text))) fail(`${at}: with Kopia's keys the other folder that copy is without isn't said any more`);
+      await see(goes);
+      await shot('06-backup-kopia-keys');
+      await wide('the overview with Kopia\'s keys');
+      const kept = await thanks(goes);
+      if (kept.key !== 'notice|kopia_keys_known' || JSON.stringify(kept.value) !== JSON.stringify([`${id}|goes|appdata/kopia`])) fail(`${at}: Kopia's keys known - sent ${JSON.stringify(kept).slice(0, 160)}`);
+      // (the partner's own row goes on saying it: the callout is what goes)
+      if (await onDesk(goes)) fail(`${at}: Kopia's keys known, and still said`);
+      // a new way: said again, that one alone - and a USB disk of plain files is on the overview too
+      const aside = 'appdata/kopia.before-dataset-20270101-010203';
+      const older = say(B['keys.old'], { path: aside, share: 'appdata', names: say(B['keys.to_both'], { names: name, disks: 'Archiv' }) });
+      const stick = say(B['keys.usb'], { path: aside, share: 'appdata', names: 'Archiv' });
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1, way(aside, 'old')], { known: kept.value, usb: { names: ['Archiv'], ids: ['ab12cd34'], folders: [fold(aside, 'old')], env: false, sure: true } }) });
+      await go('backup');
+      if (!(await has(older)) || (await onDesk(stick))) fail(`${at}: a new way of the keys isn't said in one text: «${older}»`);
+      if (await onDesk(goes)) fail(`${at}: with the new way the one thanked for is said again`);
+      await see(older);
+      await shot('09-backup-kopia-keys-old');
+      await wide('the overview with an old folder of Kopia\'s');
+      res.tested++;
+      h.setState('backup', { ...state, kopia_keys: keysOf([now1]) });
+      await go('backup/setup');
+      if (!(await has(goes, 12000))) fail(`${at}: Kopia's row in the setup doesn't say «${goes}»`);
+      const made = await page.evaluate((t) => { const x = [...document.querySelectorAll('#sso-desk button')].find((y) => y.textContent === t && y.closest('.row') && y.closest('.row').querySelector('.callout')); if (x) x.scrollIntoView({ block: 'center' }); return x ? x.closest('.row').innerText : ''; }, B['dsw.make']);
+      if (!made) fail(`${at}: Kopia's row has no «${B['dsw.make']}»`);
+      if (made.includes(B['keys.way_button'])) fail(`${at}: Kopia's row sends to the button that stands right below`);
+      await shot('07-setup-kopia-keys');
+      await wide('the setup with Kopia\'s keys');
+      // not all looked at: no all-clear
+      h.setState('backup', { ...state, kopia_keys: keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], looked: [] }) });
+      await go('backup/setup');
+      if (!(await has(B['setup.ct_kopia_unknown'], 12000)) || (await desk()).includes(B['setup.ct_kopia'])) fail(`${at}: a pool asleep, and Kopia's row doesn't say «${B['setup.ct_kopia_unknown']}»`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, B['setup.ct_kopia_unknown']);
+      await shot('10-setup-kopia-unknown');
+      await wide('the setup, not known');
+      res.tested++;
+      // a dataset of its own, all looked at: «found none», how deep he looked, and the way back in the same row - its dialog says that the keys travel again
+      const kids = sh.children;
+      sh.children = ['cache/appdata/drop', 'cache/appdata/kopia'];
+      h.setState('backup', { ...state, kopia_keys: keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], looked: plan.plan.shares.map((x) => x.name) }) });
+      h.setPost('backup.folder_look', () => ({ ok: true, target: { path: '/mnt/cache/appdata/kopia', dataset: 'cache/appdata/kopia' }, blockers: [], last: { time: now - 3600, result: 'ok', fresh: true, unit: true }, stops: { containers: [kc.name], vm: null }, bytes: 4.2e6, downtime: 31, snapshots: { n: 3 } }));
+      await go('backup/setup');
+      if (!(await has(B['setup.ct_kopia'], 12000))) fail(`${at}: nothing goes, all looked at, and Kopia's row doesn't say «${B['setup.ct_kopia']}»`);
+      const hint = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); return c ? c.title : ''; }, B['setup.ct_kopia']);
+      if (!hint.startsWith(B['setup.ct_kopia_hint'] + ' ' + B['setup.ct_kopia_when'].split('{when}')[0]) || hint.includes('{when}')) fail(`${at}: the chip doesn't say how deep he looked, and when: «${hint}»`);
+      const opened = await page.evaluate(([t, w]) => { const r = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t).closest('.row'); const d = [...r.querySelectorAll('details')].find((x) => x.querySelector('summary').textContent === w); if (!d) return ''; d.querySelector('summary').click(); r.scrollIntoView({ block: 'center' }); return r.textContent; }, [B['setup.ct_kopia'], B['dfw.why']]);
+      if (!opened.includes(say(B['dfw.kopia_own'], { share: 'appdata', dir: 'kopia' })) || !opened.includes(B['dfw.make']) || opened.includes(B['dsw.make'])) fail(`${at}: Kopia's row offers no way back: «${opened.slice(0, 300)}»`);
+      await shot('12-setup-kopia-way-back');
+      await wide('the setup, the way back');
+      await page.evaluate(([t, m]) => { const r = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t).closest('.row'); [...r.querySelectorAll('button')].find((x) => x.textContent === m).click(); }, [B['setup.ct_kopia'], B['dfw.make']]);
+      const again = say(B['dfw.keys'], { share: 'appdata', names: name });
+      await page.waitForFunction((t) => ((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || '').includes(t), again, { timeout: 8000 }).catch(() => fail(`${at}: the way back's dialog doesn't say «${again}»`));
+      const asked = (h.posts.filter((x) => x.action === 'backup.folder_look').pop() || {}).data || {};
+      if (asked.kind !== 'app' || asked.name !== kc.name || asked.share !== 'appdata' || asked.dir !== 'kopia') fail(`${at}: the way back asked for ${JSON.stringify(asked).slice(0, 160)}`);
+      await shot('13-setup-kopia-way-back-dialog');
+      await page.keyboard.press('Escape');
+      sh.children = kids;
+      res.tested++;
+      // advised and done: the run that went without Kopia's folder names it (partner[].left), and it is no warning any more - as the agent has it then
+      const calm = { ...run, failed: [], units: undefined, left: [{ unit: 'share:appdata', path: 'appdata/kopia', owner: null }] };
+      const done = { ...state, partner_left: null, partners: [{ ...state.partners[0], last: calm }], history: [{ ...bk.history[0], result: 'ok', warnings: 0, partner: [calm], warning_items: [] }, ...bk.history.slice(1)] };
+      const over = (ready) => keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], past: [{ ids: [id], name, shares: ['appdata'], ready, ended: now - 9000 }] });
+      h.setState('backup', { ...done, kopia_keys: over(false) });
+      await go('backup');
+      const wait = say(B['keys.wait'], { name, shares: 'appdata' });
+      const past = say(B['keys.past'], { name, shares: 'appdata' });
+      if (!(await has(wait)) || (await onDesk(past))) fail(`${at}: before a backup without the keys arrived the overview doesn't say «${wait}» alone`);
+      await see(wait);
+      await shot('11-backup-kopia-keys-wait');
+      h.setState('backup', { ...done, kopia_keys: over(true) });
+      await go('backup');
+      if (!(await has(past)) || (await onDesk(wait))) fail(`${at}: the overview doesn't say «${past}» alone`);
+      const missing = B['notice.partner_left'].one.split('{list}')[0].replace('{partner}', name);
+      if (await onDesk(missing)) fail(`${at}: Kopia's folder stays here on purpose, and its partner's copy is still called incomplete`);
+      if (await page.evaluate(() => [...document.querySelectorAll('#sso-desk .chip.warn')].some((c) => c.textContent.includes('appdata/kopia')))) fail(`${at}: Kopia's folder stays here on purpose, and a chip warns about it`);
+      if (!(await desk()).includes('appdata/kopia')) fail(`${at}: what the partner's copy is without isn't said anywhere any more`);
+      await see(past);
+      await shot('08-backup-kopia-keys-past');
+      const gone = await thanks(past);
+      if (JSON.stringify(gone.value) !== JSON.stringify([`${id}|past|${now - 9000}`])) fail(`${at}: the old copies known - sent ${JSON.stringify(gone).slice(0, 160)}`);
+      h.setState('backup', state);
+      res.tested++;
       // 5. Mr. Restori: the earlier copy under the newer one, brought back by its stamp
       h.setState('restore', rstate);
       await go(`restore/partner:${id}`);
@@ -5352,6 +5555,7 @@ async function likeDialog(browser) {
 const walks = opt.states ? [] : WALK.filter((d) => !opt.only || routes.includes(d));
 results.push(...await Promise.all(walks.map((d) => routeWalk(browser, harness, d))));
 if (!opt.states && (!opt.only || routes.includes('cleanup/where'))) results.push(await cleanupMap(browser));
+if (!opt.states && (!opt.only || routes.includes('cleanup/tidy'))) results.push(await imageOrigin(browser));
 if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await dialogStack(browser, harness));
 if (!opt.states && (!opt.only || routes.includes('jack'))) results.push(await jackStructure(browser));
 if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await jackGdbFlash(browser));

@@ -977,6 +977,33 @@ function notices() {
     known.disabled = !canAct();
     callout([T('notice.partner_left', { n: g.list.length, partner: g.name, list: namesSome(g.list) }), own.length ? T('notice.partner_left_owned', { n: own.length, list: namesSome(own) }) : ''].filter(Boolean).join(' '), false, go, known);       // amber: a known limit, nothing broke
   });
+  // 2.1.2: Kopia's own keys go to a partner, readable there - and, once they no longer do, what is left to do. Each once, until «I know, thanks»
+  const kk = state.kopia_keys;
+  const keysSaid = (keys, done, text, go) => {
+    const known = button(T(done), 'small plain', async () => {
+      known.disabled = true;
+      const all = [...new Set([...((state.kopia_keys || kk).known || []), ...keys])].slice(-200);
+      const j = await Office.api.post(`${ID}.setup_decline`, { key: KEYS_KNOWN, value: all });
+      if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); known.disabled = false; return; }
+      if (state.kopia_keys) state.kopia_keys = { ...state.kopia_keys, known: all };
+      render();
+    });
+    known.disabled = !canAct();
+    callout(text, false, go, known);
+  };
+  if (kk && Array.isArray(kk.folders)) {
+    const said = kk.known || [];
+    const fresh = (id, w) => keysKnown(id, w).some((x) => !said.includes(x));
+    const lines = keysLines(keysGo(null, fresh));
+    const ways = [...(kk.partners || []).flatMap((p) => (p.ways || []).map((w) => [p.id, w])),
+      ...(kk.usb ? kk.usb.ids.flatMap((id) => [...kk.usb.folders.map((f) => [id, { what: 'folder', path: f.path }]), ...(kk.usb.env ? [[id, { what: 'env' }]] : [])]) : [])];
+    if (lines.length) keysSaid(ways.flatMap(([id, w]) => keysKnown(id, w)), 'notice.place_known', lines.join(' '), kk.container ? button(T('setup_open'), 'small', () => { setup.focus = `ct:${kk.container}`; Office.go(`#/${ID}/setup`); }) : null);
+    // they go there no more: «let the old copies be deleted» only once one without them has arrived, before that «first a backup»
+    (kk.past || []).forEach((p) => {
+      const keys = p.ids.map((id) => `${id}|${p.ready ? 'past' : 'wait'}|${p.ended}`);
+      if (keys.some((x) => !said.includes(x))) keysSaid(keys, p.ready ? 'keys.done' : 'notice.place_known', T(p.ready ? 'keys.past' : 'keys.wait', { name: p.name, shares: p.shares.join(', ') }), null);
+    });
+  }
   if (waitingCount() && state.settings_found) {
     const go = button(T('waiting.decide'), 'small', () => { setup.focus = 'waiting'; Office.go(`#/${ID}/setup`); });
     go.disabled = !canAct() || live() || restoring();
@@ -2751,7 +2778,102 @@ function retentionSection() {
 }
 
 /** 2.0.2 (F26): Kopia's own cache goes to a partner with its share - how much, and the way to keep it here */
-const kopiaCacheText = (c, name) => T('partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
+// … where his keys go too, their way is the way: one folder, one piece of advice (2.1.2)
+const kopiaCacheText = (c, name) => T(keysCache(c, name) ? 'partner.kopia_cache_keys' : 'partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
+
+function keysCache(c, name) {
+  const t = keysTarget();
+  return !!t && `${c.path}/`.startsWith(`${t.share}/${t.dir}/`) && ((keysGo() || {}).folders || []).some((f) => f.kind === 'now' && f.names.includes(name));
+}
+
+/** What «I know, thanks» is said to: each way of Kopia's keys by itself, at a partner (or a USB disk) - a new one speaks up again */
+const keysKnown = (id, w) => (w.what === 'env' ? ((state.kopia_keys || {}).env || []).map((n) => `${id}|goes|env:${n}`) : [`${id}|goes|${w.path}`]);
+/**
+ * 2.1.2: Kopia's own keys on their way off this server unencrypted (the agent's `kopia_keys`, lib/kopiakeys.php): {k, folders: [{path, share,
+ * kind, names}], env: names, usb: {names, folders, env} | null, sure}. As it is set (`plan` null: what the agent says), or as the draft of
+ * the setup has it: its partners, its backup place, what goes onto a USB disk of plain files. `fits(id, way)`: only these. `sure`: everything that goes was looked at - only then
+ * nothing found means that nothing goes. Null: no Kopia here - or an older agent, that doesn't say
+ */
+function keysGo(plan = null, fits = () => true) {
+  const k = state && state.kopia_keys;
+  if (!k || !Array.isArray(k.folders)) return null;
+  const saved = (path) => (k.partners || []).filter((p) => (p.ways || []).some((w) => (path ? w.path === path : w.what === 'env') && fits(p.id, w))).map((p) => p.name);
+  const folders = k.folders.map((f) => ({ path: f.path, share: f.share, kind: f.kind, names: plan && !f.own ? shareGoesTo(f.share, plan).map((p) => p.name) : saved(f.path) })).filter((f) => f.names.length);
+  const env = !plan ? saved(null) : (k.env || []).length ? placeGoesTo(plan).map((p) => p.name) : [];
+  const disks = plan && Array.isArray(k.disks) ? k.disks : null;
+  // (in the draft: by its levels and rules; an agent that names no disks: as it is set)
+  const u = disks ? (disks.length ? { names: disks.map((d) => d.name), ids: disks.map((d) => d.id), folders: k.folders.filter(keysOnDisk), env: (k.env || []).length > 0, sure: true } : null) : k.usb;
+  const on = (w) => (u.ids || []).some((id) => fits(id, w));
+  const usb = u ? { names: u.names, folders: (u.folders || []).filter((f) => on({ what: 'folder', path: f.path })), env: u.env && on({ what: 'env' }) } : null;
+  const apart = disks && disks.length ? ownSources().flatMap((x) => x.folders.map((d) => d.split('/')[0])) : null;
+  const out = plan ? (plan.shares || []).map((sh) => sh.name).filter((n) => shareGoesTo(n, plan).length || (apart && (dget(`share|${n}|mode`, 'off') === 'kopia' || apart.includes(n)))) : [];
+  const sure = !!k.env_sure && out.every((n) => (k.looked || []).includes(n)) && (plan || (k.partners || []).every((p) => p.sure)) && !(u && !u.sure);
+  return { k, folders, env, usb: usb && (usb.folders.length || usb.env) ? usb : null, sure };
+}
+/** The apps and VMs with a Kopia source of their own in the draft: {key: «app|<name>», folders: «<share>/<folder>»} */
+const ownSources = () => Object.keys(setup.draft || {}).map((x) => /^((?:app|vm)\|.+)\|kopia$/.exec(x)).filter((m) => m && dget(m[0]) === 'yes').map((m) => ({ key: m[1], folders: dget(`${m[1]}|folder`, []) || [] }));
+/** Does a folder with keys go onto a USB disk of plain files as the draft stands? By its app's own source, else by its share's level, its rules and what it still waits for (the agent's kopiaKeysUsb()) */
+function keysOnDisk(f) {
+  if (dget(`share|${f.share}|mode`, 'off') === 'off') return false;
+  const own = ownSources().find((x) => x.folders.some((d) => `${f.path}/`.startsWith(`${d}/`)));
+  const known = dget(`share|${f.share}|kopia_known`);
+  const top = f.rel.split('/')[0];
+  if (!own && (dget(`share|${f.share}|mode`) !== 'kopia' || (top && Array.isArray(known) && !known.includes('*') && !known.includes(`/${top}/`)))) return false;
+  const rules = [...(dget('kopia|ignore', []) || []), ...(dget(own ? `${own.key}|kopia_ignore` : `share|${f.share}|kopia_ignore`, []) || [])];
+  const parts = (own ? f.path : f.rel).split('/').filter(Boolean);
+  // a rule with a slash inside or in front counts from the top, a bare name at any depth; one this reading isn't sure of leaves nothing out
+  return !parts.some((name, i) => rules.some((r) => {
+    const bare = String(r).replace(/\/$/, '');
+    if (!bare || /^!|\\|\/\//.test(bare)) return false;
+    return bare.includes('/') ? globPath(bare.replace(/^\//, ''), parts.slice(0, i + 1)) : globMatch(bare, name);
+  }));
+}
+/** A rule's pattern on a path, folder by folder («*» stays inside one) */
+const globPath = (rule, parts) => { const p = rule.split('/'); return !p.includes('**') && p.length === parts.length && p.every((x, i) => globMatch(x, parts[i])); };
+/** … whom they go to, in one list */
+const keysWho = (go) => (go ? [...new Set([...go.folders.flatMap((f) => f.names), ...go.env, ...(go.usb ? go.usb.names : [])])] : []);
+/** … in sentences: what goes where, and what to do so it stays here. `row`: in Kopia's own row of the setup, where the button stands below */
+function keysLines(go, row = false) {
+  if (!go) return [];
+  const { k, folders, env, usb } = go;
+  // the same folder on USB disks of plain files too: one text with one piece of advice, not a second one
+  const onDisk = (path) => (usb && usb.folders.some((u) => u.path === path) ? usb.names.join(', ') : '');
+  const out = folders.map((f) => {
+    const disks = onDisk(f.path);
+    const names = f.names.join(', ');
+    const p = { path: f.path, share: f.share, names: disks && f.kind !== 'now' ? T('keys.to_both', { names, disks }) : names };
+    if (f.kind === 'stored') return T((Office.desks.get('cleanup') || {}).hired ? 'keys.stored' : 'keys.stored_alone', p);
+    if (f.kind !== 'now') return T('keys.old', p);
+    return [disks ? T('keys.goes_both', { ...p, disks }) : T('keys.goes', p), T(!keysTarget() ? 'keys.way_share' : disks ? 'keys.way_both' : 'keys.way', p), keysTarget() && !row ? T('keys.way_button') : ''].filter(Boolean).join(' ');
+  });
+  (usb ? usb.folders : []).filter((f) => !folders.some((x) => x.path === f.path)).forEach((f) => out.push(T('keys.usb', { path: f.path, share: f.share, names: usb.names.join(', ') })));
+  const where = [...env, ...(usb && usb.env ? usb.names : [])];
+  if (where.length) out.push(T('keys.env', { vars: (k.env || []).join(', '), names: where.join(', ') }));
+  return out;
+}
+/**
+ * What «Make it a dataset of its own…» takes for Kopia's folder: a folder of its container (or its stack) alone at the top of its share; else null.
+ * `back`: what «Back into a plain folder…» takes, once that folder is one
+ */
+function keysTarget(plan = setup.plan, back = false) {
+  const k = state && state.kopia_keys;
+  if (!k || !k.rel || !!k.own !== back) return null;
+  const dir = k.rel.split('/')[0];
+  if (back && !(plan && ownDataset(plan, k.share, dir))) return null;
+  const all = (plan && plan.containers) || [];
+  const users = all.filter((c) => (c.binds || []).some((b) => b.share === k.share && String(b.path || '').split('/')[0] === dir));
+  const me = all.find((c) => c.name === k.container) || {};
+  const mine = me.project ? all.filter((c) => c.project === me.project).map((c) => c.name) : [k.container];
+  if (plan && users.some((c) => !mine.includes(c.name))) return null;
+  return { kind: 'app', name: me.project || k.container, share: k.share, dir, stack: me.project || '', members: mine };
+}
+/** The chip of Kopia's row: whom its keys go to; none found that do - said only when all of it was looked at, and no more than that (how deep and when: its hint) */
+function keysChip(go) {
+  const who = keysWho(go).join(', ');
+  if (who) return chip(T('setup.ct_kopia_goes', { names: who }), 'warn');
+  const none = go && go.sure && go.k.path;
+  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : none ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet', none ? [T('setup.ct_kopia_hint'), go.k.time ? T('setup.ct_kopia_when', { when: fmt.relative(go.k.time) }) : ''].filter(Boolean).join(' ') : '');
+}
 
 /** «Partners» as a section: a row per partner office — what the last backup sent there, how fast, what was left out and why */
 function partnersSection() {
@@ -2770,6 +2892,7 @@ function partnersSection() {
     if (partnerSpace(p)) meta.appendChild(el('span', 'note', partnerSpace(p)));
     if (p.space && p.space.aside) meta.appendChild(el('span', 'note', [T('partner.space_aside_how', { name: p.name, host: Office.config.host }), restoriHired() ? T('partner.space_aside_see', { name: p.name }) : ''].filter(Boolean).join(' ')));
     if (state.kopia_cache && (state.kopia_cache.partners || []).includes(p.name)) meta.appendChild(el('span', 'note', kopiaCacheText(state.kopia_cache, p.name)));
+    keysLines(keysGo(null, (id) => id === p.id)).forEach((t) => meta.appendChild(el('span', 'note', t)));
     if ((p.units || []).length) meta.appendChild(el('span', 'note', T('partner.units_line', { list: p.units.map(unitLabel).join(', ') })));
     if (p.apply) { const go = el('a', '', T('partner.open_setup')); go.href = '#/backup/setup'; meta.appendChild(go); }
     main.appendChild(meta);
@@ -3225,7 +3348,8 @@ let setup = { plan: null, draft: null, status: null, run: null, applied: null, o
   choice: null,             // the default chosen on this page, not applied yet: {kind: auto | local | kopia, all, items}
   newItems: new Set(),       // what is new since the last setup (setupNewItems()), as item keys
   later: new Set(),          // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
-  no: new Set() };           // … and what the user said «No, for good» to on this page (noSet())
+  no: new Set(),             // … and what the user said «No, for good» to on this page (noSet())
+  laterWas: {} };            // the notes of «Decide later» an answer on this page took away: {key: {was, now}}, the server hears of it with Apply (noteTake())
 let setupTimer = null;
 
 /**
@@ -3737,33 +3861,84 @@ function laterRead() {
 }
 /** One new thing left open, or taken up again: remembered, the draft made anew (the user's other choices stay) */
 function laterSet(key, on) {
-  laterStore(key, on);
+  laterPut(key, on);
   setupDraftKeep();
 }
-function laterStore(key, on) {
+/**
+ * A note an answer on this page takes away or shortens (`value` undefined: all of it). On this page only: the server drops it once the
+ * engine wrote the Apply that carries the answer (laterAnswers(), the agent's backupAnsweredSettle()) - the tab closed or the Apply
+ * refused, it is open as before, with its day and the reminder it had (K25)
+ */
+function noteTake(k, value) {
+  const all = { ...(setup.plan.declined || {}) };
+  const was = (setup.laterWas[k] || {}).was || all[k];
+  if (!was) return;
+  setup.laterWas[k] = { was, now: value };
+  delete all[k];
+  if (value !== undefined) all[k] = { ...was, value };
+  setup.plan.declined = all;
+}
+/** A note made on this page: told to the server at once, together with what an answer here has taken off it meanwhile */
+function notePut(k, value) {
+  const had = setup.laterWas[k];
+  if (!had) { declineKeep(k, value); return; }
+  const list = Array.isArray(value) && Array.isArray(had.was.value);
+  const whole = list ? [...had.was.value, ...value.filter((x) => !had.was.value.includes(x))] : value;
+  const more = !same(whole, had.was.value);
+  if (more) declineKeep(k, whole);
+  const was = more ? setup.plan.declined[k] : had.was;
+  if (list ? whole.every((x) => value.includes(x)) : same(value, whole)) { delete setup.laterWas[k]; setup.plan.declined = { ...(setup.plan.declined || {}), [k]: was }; return; }
+  setup.laterWas[k] = { was, now: value };
+  setup.plan.declined = { ...(setup.plan.declined || {}), [k]: { ...was, value } };
+}
+/** «Discard»: what was open before is open again, as it was; what was put there since stays */
+function laterBack() {
+  const back = setup.laterWas;
+  setup.laterWas = {};
+  setup.plan.declined = { ...(setup.plan.declined || {}), ...Object.fromEntries(Object.entries(back).map(([k, x]) => [k, x.was])) };
+}
+/** A new plan brings the server's notes: this page's answers go on top; a note that is gone there needs none */
+function laterOver(plan) {
+  const all = { ...(plan.declined || {}) };
+  Object.entries(setup.laterWas).forEach(([k, { now }]) => {
+    if (!all[k]) { delete setup.laterWas[k]; return; }
+    setup.laterWas[k].was = all[k];
+    if (now === undefined) delete all[k]; else all[k] = { ...all[k], value: now };
+  });
+  plan.declined = all;
+  return plan;
+}
+/** What Apply tells the agent of them: key → what stays open of it, null for none of it */
+const laterAnswers = () => Object.fromEntries(Object.entries(setup.laterWas).map(([k, { now }]) => [k, now === undefined ? null : now]));
+/** The engine wrote it: the answers are in settings.ini, nothing is pending on this page */
+function laterDone() {
+  setup.no.clear();
+  setup.laterWas = {};
+}
+function laterPut(key, on) {
   const of = key.slice(0, key.indexOf(':'));
   const name = key.slice(of.length + 1);
   if (on) setup.later.add(key); else setup.later.delete(key);
   if (of === 'wait') {
     const share = name.slice(0, name.indexOf('/'));
     const dirs = [...setup.later].filter((k) => k.startsWith(`wait:${share}/`)).map((k) => k.slice(6 + share.length)).sort();
-    if (dirs.length) declineKeep(`share|${share}|${LATER_DIRS}`, dirs); else declineForget(`share|${share}|${LATER_DIRS}`);
+    (on ? notePut : noteTake)(`share|${share}|${LATER_DIRS}`, dirs.length ? dirs : undefined);
     return;
   }
   const app = of === 'app' ? setup.model.apps.find((a) => a.id === name) : null;
   if (of === 'app' && !app) return;
   const k = `${of}|${app ? app.name : name}|`;
-  if (on) { declineKeep(k + LATER, app ? newCts(app) : 'yes'); return; }
+  if (on) { notePut(k + LATER, app ? newCts(app) : 'yes'); return; }
   // decided after all - also a single «Leave out» said of a new thing's own keys
-  Object.keys(setup.plan.declined || {}).filter((x) => (app && !app.isNew ? x === k + LATER : x.startsWith(k) && !x.endsWith('|' + LATER_DIRS))).forEach(declineForget);
+  Object.keys(setup.plan.declined || {}).filter((x) => (app && !app.isNew ? x === k + LATER : x.startsWith(k) && !x.endsWith('|' + LATER_DIRS))).forEach((x) => noteTake(x));
   // … and its containers in the lists 2.0.3 left out as a whole; another one's name in them holds on
   if (app) ['docker|known', 'docker|no_stop', 'docker|skip'].filter((x) => saidNo(x).some((n) => newCts(app).includes(n))).forEach((x) => {
     const left = setup.plan.declined[x].value.filter((n) => !newCts(app).includes(n));
-    if (saidNo(x).some((n) => left.includes(n))) declineKeep(x, left); else declineForget(x);
+    noteTake(x, saidNo(x).some((n) => left.includes(n)) ? left : undefined);
   });
 }
 /** Everything decided after all (a default chosen for it) */
-const laterClear = () => { [...setup.later].forEach((k) => laterStore(k, false)); setup.no.clear(); };
+const laterClear = () => { [...setup.later].forEach((k) => laterPut(k, false)); setup.no.clear(); };
 
 // ---- «No, for good» (K23, 2.1.1): «Leave out» on a new thing was read as «don't back it up», and it came back for ever. It is what the
 // steps have for it already - an app or a VM at «off» (known from then on, not held, no package), a share not backed up, a folder a rule of its
@@ -3816,10 +3991,15 @@ function noUndo(key) {
   setupDerive();
   setupDraftKeep();
 }
-/** No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then */
-function noAll() {
+/** The new things one «no» for all can be said to: not an app that is backed up and got one more container, not a folder that goes with its app - and never what the user set by hand */
+const noRows = (fits = () => true) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && !x.hand && x.noable && fits(x));
+/**
+ * No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then.
+ * `fits`: which rows - the ones left open are only answered by a button that stands over them (K25)
+ */
+function noAll(fits = (x) => !x.later) {
   for (let i = 0; i < 3; i++) {
-    const keys = new Set(setupNewRows().filter((x) => x.key && !x.owned && !x.later && !x.no && x.noable).map((x) => x.key));
+    const keys = new Set(noRows(fits).map((x) => x.key));
     if (!keys.size) return;
     const first = [...keys].filter((k) => /^(app|vm):/.test(k));
     (first.length ? first : [...keys]).forEach(noSet);
@@ -3886,13 +4066,6 @@ function declineKeep(k, value) {
   if (!Office.api) return;                  // (the tests run the page without the messenger)
   Office.api.post(`${ID}.setup_decline`, { key: k, value }).then((j) => { if (!j.ok) Office.toast(Office.errorText(j.error, ID), true); });
 }
-function declineForget(k) {
-  const next = { ...(setup.plan.declined || {}) };
-  delete next[k];
-  setup.plan.declined = next;
-  if (!Office.api) return;
-  Office.api.post(`${ID}.setup_decline_undo`, { key: k }).then((j) => { if (!j.ok) Office.toast(Office.errorText(j.error, ID), true); });
-}
 
 // ---- the backup place and the partners (2.0.1) ------------------------------------------------------------------------
 // Found by a user playing it through: a partner as the only target, every app «local + partner» - and the place on «local»,
@@ -3905,6 +4078,7 @@ function declineForget(k) {
 // things than the place is never taken along unasked: the whole share goes (placeOther()).
 const PLACE_KEY = 'general|partner_place';
 const LEFT_KNOWN = 'notice|partner_left';            // «I know, thanks» on the overview: these folders aren't in that partner's copy (2.0.2)
+const KEYS_KNOWN = 'notice|kopia_keys_known';       // «I know, thanks» on the overview: Kopia's own keys go to that partner, or did (2.1.2)
 const PLACE_KNOWN = 'notice|place_cannot';           // «Weiss ich, danke» on the overview: units go to these partners, the place can't
 const placeWords = () => setup.placeWords || (setup.placeWords = new Map());      // id → goes there (true) | stays here (false) | asked anew (null): the clicks of this draft
 /** A gone partner's id → the pair it became (the agent's plan.partner_now; one of several namesakes: the one chosen) */
@@ -4092,6 +4266,7 @@ function declinedList() {
     again.type = 'button';
     again.onclick = async () => {
       if (k === PLACE_KEY) { local.forEach((id) => placeWords().set(id, null)); setupDerive(); renderSetup(); return; }
+      if (later) { noteTake(k); setupDraftKeep(); renderSetup(); return; }        // left open: taken up with Apply, like on its row (K25)
       again.disabled = true;
       const j = await Office.api.post(`${ID}.setup_decline_undo`, { key: k });
       if (!j.ok) { Office.toast(Office.errorText(j.error, ID), true); again.disabled = false; return; }
@@ -4136,7 +4311,7 @@ async function setupLoad() {
   // a plan of an older engine (an update since) is made anew by the agent on this look, once (backupSetupReplan()):
   // no plan comes while it runs, the new one says so in its messages (setup.msg.replanned)
   if (j.plan && (!setup.plan || j.plan.time !== setup.plan.time)) {
-    setup.plan = j.plan;
+    setup.plan = laterOver(j.plan);
     setupDraftKeep();
     Office.placesTook(ID, j.plan, 'setup');     // its rows for the office's search (setupSearchItems()) - the plan as it came
     setupPlaceMade();
@@ -4164,6 +4339,7 @@ async function setupLoad() {
     if (j.run && j.run.result === 'ok') {
       Office.toast(T('setup.applied'));
       presetForget();                        // applied: the default is in settings.ini from now on (preset_new)
+      laterDone();
       setup.plan = { ...setup.plan, P: clone(setup.draft), pending: [] };   // until the new plan is in
       setupBar();
       // look again (the plan should now show no changes), then check against the new settings
@@ -4178,6 +4354,7 @@ async function setupLoad() {
     if (j.run && j.run.result === 'errors' && j.run.written) {
       Office.toast(T('setup.applied_errors'), true);
       presetForget();
+      laterDone();
       setup.plan = { ...setup.plan, P: clone(setup.draft), pending: [] };
       setupBar();
       load(true);
@@ -4459,14 +4636,19 @@ function setupApply() {
       const keys = [...new Set(taken.filter((r) => r.key && !r.owned).map((r) => r.key))];
       if (keys.length > 1) {
         const p = el('p', 'bk-answers');
-        if (taken.filter((r) => r.key && !r.owned && r.noable).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), noAll));
-        p.append(small(T('setup.later_all'), T('setup.later_hint'), () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); }));
+        if (noRows((r) => !r.later).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), () => noAll()));
+        p.append(small(T('setup.later_all'), T('setup.later_hint'), () => { keys.forEach((k) => laterPut(k, true)); setupDraftKeep(); }));
         box.appendChild(p);
       }
       box.appendChild(newList(taken));
     }
     if (out.length) box.append(el('p', '', T('setup.apply_group_no', { n: out.length })), newList(out));
-    if (left.length) box.append(el('p', '', T('setup.apply_group_later', { n: left.length })), newList(left));
+    if (left.length) {
+      box.append(el('p', '', T('setup.apply_group_later', { n: left.length })));
+      // K25: a user with 16 open things had 16 clicks
+      if (noRows((r) => r.later).length > 1) box.appendChild(el('p', 'bk-answers')).append(small(T('setup.no_all'), T('setup.no_hint'), () => noAll((x) => x.later)));
+      box.appendChild(newList(left));
+    }
   }
   oldApplyLines().forEach((p) => box.appendChild(p));
   // engine 2.27: what goes to each partner office
@@ -4494,6 +4676,7 @@ function setupApply() {
     partnerBareLines().forEach((t) => box.appendChild(el('p', 'callout warn', t)));
     placeApplyLines().forEach((n) => box.appendChild(n));
   }
+  keysLines(keysGo(setup.plan)).forEach((t) => box.appendChild(el('p', 'callout warn', t)));       // 2.1.2: Kopia's own keys go along
   // the backup place in one word (placeVerdict()): yellow while its packages stay only here, grey when a copy goes off-site
   placeLines(placeRow()).forEach((l) => box.appendChild(el('p', l.warn ? 'callout warn' : 'role', l.text)));
   // the old Kopia sources this Apply sets to «manual» (T27): said, never done unseen - a warning while one is the user's own
@@ -4516,7 +4699,7 @@ function setupApply() {
     buttons: [
       { text: Office.t('common.cancel') },
       { text: T('setup.apply_go'), kind: '', act: async () => {
-        const j = await Office.api.post(`${ID}.setup_apply`, { decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped() });
+        const j = await Office.api.post(`${ID}.setup_apply`, { decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped(), answered: laterAnswers() });
         if (!j.ok) {
           Office.toast(Office.errorText(j.error, ID), true);
           // settings.ini changed after this plan was made (another tab, a terminal): look again - what the user
@@ -4526,7 +4709,6 @@ function setupApply() {
           return false;
         }
         setup.applied = null;
-        setup.no.clear();
         Office.toast(T('setup.applying'));
         Office.busy(`${ID}.setup`, true);
         setupLoad();
@@ -4568,7 +4750,9 @@ function setupNewRows() {
   const baseLevels = setup.baseLevels || setup.levels;
   const baseHeld = setup.baseHeld || setup.held;
   const levelHand = (key) => (setup.levels[key] ?? 0) !== (baseLevels[key] ?? 0);
-  const appHand = (a) => levelHand('app:' + a.id) || (setup.held[a.id] || 'stop') !== (baseHeld[a.id] || 'stop');
+  // … a partner or the days picked on its row too (an app in its share's own list has none of its own)
+  const keysHand = (own) => [...edited].some((k) => k.startsWith(own) && /\|(partner|mode|prepare|retention|kopia_retention)$/.test(k));
+  const appHand = (a) => levelHand('app:' + a.id) || (setup.held[a.id] || 'stop') !== (baseHeld[a.id] || 'stop') || keysHand(`app|${a.name}|`);
   const appHow = (a) => {
     const l = levelOf('app:' + a.id);
     return l === 0 ? T('setup.level.0') : `${levelWord('app:' + a.id, `app|${a.name}|partner`)}, ${T('setup.app_hold.' + (setup.held[a.id] || 'stop'))}`;
@@ -4577,7 +4761,7 @@ function setupNewRows() {
     const l = levelOf('vm:' + x.name);
     out.push({ name: T('setup.new_vm', { name: x.name }), noable: true, own: `vm|${x.name}|`, key: 'vm:' + x.name,
       how: l === 0 ? T('setup.level.0') : `${levelWord('vm:' + x.name, `vm|${x.name}|partner`)}, ${T('setup.vm_prep.' + dget(`vm|${x.name}|prepare`, 'none'))}`,
-      hand: levelHand('vm:' + x.name) || edited.has(`vm|${x.name}|prepare`) || edited.has(`vm|${x.name}|mode`) });
+      hand: levelHand('vm:' + x.name) || keysHand(`vm|${x.name}|`) });
   });
   m.apps.filter((a) => a.isNew).forEach((a) => out.push({ name: T('setup.new_app', { name: a.name }), noable: true, own: `app|${a.name}|`, key: 'app:' + a.id, how: appHow(a), hand: appHand(a) }));
   m.apps.filter((a) => a.newMembers.length).forEach((a) => out.push({ name: T('setup.new_member', { name: a.newMembers.join(', '), app: a.name }), noable: noForApp(a), key: 'app:' + a.id,
@@ -4585,7 +4769,7 @@ function setupNewRows() {
   // (a new share an app or VM lies in, or the backup place: decided with that - no «Decide later» of its own)
   setup.plan.shares.filter((sh) => sh.exists && setup.newItems.has('share:' + sh.name))
     .forEach((sh) => out.push({ name: T('setup.new_share', { name: sh.name }), noable: true, own: `share|${sh.name}|`, key: setup.locks[sh.name] ? null : 'share:' + sh.name,
-      how: T('setup.mode.' + dget(`share|${sh.name}|mode`, 'off')), hand: edited.has(`share|${sh.name}|mode`) }));
+      how: T('setup.mode.' + dget(`share|${sh.name}|mode`, 'off')), hand: keysHand(`share|${sh.name}|`) }));
   waitingFolders().forEach((w) => out.push({ name: `${w.share}/${w.dir}`, noable: true, how: waitHow(w), key: w.owner ? w.owner.key : waitKey(w), owned: !!w.owner,
     hand: w.owner ? levelHand(w.owner.key) : !!setup.base && waitChoice(w) !== waitChoice(w, setup.base) }));
   // left open: a share is in no backup meanwhile, an app or VM as before - in a share that goes offsite with this Apply its folder stays here
@@ -5425,6 +5609,7 @@ function setupBarSpec() {
   const discard = { text: T('setup.discard'), kind: 'plain', disabled: (!edits && (fresh || !proposals)) || busy, act: () => {
     if (!edits) Office.store('backup.proposals_dismissed', String(setup.plan.time || ''));   // proposals only: not now
     setup.no.clear();
+    laterBack();
     setupDraftFromPlan();
     renderSetup();
   } };
@@ -5586,6 +5771,7 @@ function setupFocus() {
       const a = ((setup.model && setup.model.apps) || []).find((x) => x.name === f.slice(9));
       return { anchor: a ? 'setup:app:' + a.id : 'setup:' + f, part: 'setup.apps', name: f.slice(9) };
     }
+    if (f.startsWith('ct:')) return { anchor: 'setup:' + f, part: 'setup.apps', name: f.slice(3) };       // Kopia's own row (2.1.2)
     if (f.startsWith('app:')) return { anchor: 'setup:' + f, part: 'setup.apps', name: f.replace(/^app:(stack|ct):/, '') };
     return { anchor: 'setup:share:' + f, part: 'setup.shares', name: f };    // its row unfolded by the one who asked (protectionDetail())
   }
@@ -5706,6 +5892,8 @@ function renderSetup() {
     [...sw.el.children].forEach((c) => { if (c !== sw.grid && c !== sw.body) c.remove(); });     // a bar of an earlier visit
     sw.el.insertBefore(bar, sw.body);
   }
+  const fresh = setupNewHead();
+  if (fresh) root.appendChild(fresh);
   root.appendChild(sw.el);
   // «Decide…» / «Change…»: the target's step shows alone (its tile picked like a link), then its row is revealed
   const tile = target ? STEP_TILE[target.part] : '';
@@ -5716,6 +5904,29 @@ function renderSetup() {
   setupBar();
   if (!tile && placed) setupShowPlace();
   if (target) Office.reveal(target.anchor, { part: target.part, name: target.name });
+}
+
+/** «No, for good, to all of it» over what is new (K25): the rows `fits` says; null while there is nothing to say it to more than once */
+function noAllButton(fits = () => true) {
+  if (noRows(fits).length < 2) return null;
+  const b = el('button', 'btn small plain', T('setup.no_all'));
+  b.type = 'button';
+  b.title = T('setup.no_hint');
+  b.disabled = !!(setup.status && setup.status.running);
+  b.onclick = () => { noAll(fits); Office.keepInPlace(null, renderSetup); };
+  return b;
+}
+/** Over the steps: how much waits for an answer (what was left open too), that «off» is one for good, and one button for all of it */
+function setupNewHead() {
+  if (!setup.plan.have_settings || !setup.model || setupNoPlace()) return null;
+  const n = noRows().length;
+  const no = setupNewRows().filter((x) => x.key && !x.owned && x.no).length;
+  if (!n && !no) return null;
+  const box = Office.place('setup.new', el('div', 'callout bk-newhead'));
+  box.appendChild(el('span', '', [n ? T('setup.new_wait', { n }) : '', no ? T('setup.new_no', { n: no, review: T('setup.review') }) : ''].filter(Boolean).join(' ')));
+  const b = noAllButton();
+  if (b) box.append(' ', b);
+  return box;
 }
 
 // ---- the steps as tiles (tiles v2, CLAUDE.md «Tiles», 2026-10-12): a row with a number tile per step; a click shows that
@@ -7573,9 +7784,11 @@ function unitLeft(unit, ids, plan) {
     return !(a && all(`app|${a.name}|partner`));
   });
 }
-/** … as a label on the unit's row in the setup, null: it goes to no partner, or whole */
+/** … as a label on the unit's row in the setup, null: it goes to no partner, or whole. Kopia's own folder, here on purpose, is none to warn of (2.1.2) */
 function leftChip(unit) {
-  const left = unitLeft(unit, setupPartners().filter((p) => partnerUnits(setup.draft, p.id).includes(unit)).map((p) => p.id), setup.plan);
+  const stays = ((state && state.kopia_keys) || {}).stays || [];
+  const share = unit === 'place' ? dget('general|dumps_share', '') : unit.replace(/^share:/, '');
+  const left = unitLeft(unit, setupPartners().filter((p) => partnerUnits(setup.draft, p.id).includes(unit)).map((p) => p.id), setup.plan).filter((k) => !stays.includes(`${share}/${k.folder}`));
   return left.length ? chip(T('setup.partner_left', { list: namesSome(left.map((c) => c.folder || c.dataset)) }), 'warn', T('setup.partner_left_hint')) : null;
 }
 const shareLeftOut = (sh) => (sh && Array.isArray(sh.partner_left) ? sh.partner_left : []).filter((c) => c && (c.folder || c.dataset));
@@ -7836,6 +8049,11 @@ function datasetProgress(target, id, stack, w = 'dsw') {      // w: the words - 
   look();
 }
 
+/** 2.1.2: do Kopia's own keys lie in the folder a dialog is about, as the last look says? */
+function keysIn(target) {
+  return (((state && state.kopia_keys) || {}).folders || []).some((f) => `${f.path}/`.startsWith(`${target.share}/${target.dir}/`));
+}
+
 /**
  * «Make it a dataset of its own…»: the dialog says plainly that this step is delicate, when the last backup ran (none
  * fresh — «Make it» stays grey until the user says he knows, or «Back up first»), what stops and for about how long;
@@ -7875,9 +8093,14 @@ async function setupMakeDataset(target) {
     box.appendChild(el('p', '', what.length ? T('dsw.stops', { list: what.join(', '), n: what.length }) : T('dsw.stops_none')));
   }
   if (j.downtime) box.appendChild(el('p', '', T('dsw.downtime', { duration: fmt.duration(j.downtime), size: fmt.size(j.bytes || 0) })));
+  box.appendChild(el('p', '', T('dsw.no_swap', { share: target.share })));
   box.appendChild(el('p', 'role', T('dsw.how', { dataset: j.target.dataset })));
   // 2.0.4: Ms. Dustdevil not hired - nobody's page shows her storeroom then: where it is
-  if (!(Office.desks.get('cleanup') || {}).hired) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
+  const dustdevil = !!(Office.desks.get('cleanup') || {}).hired;
+  if (!dustdevil) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
+  // 2.1.2: Kopia's own keys in it: the old copy goes on travelling with its share until it is gone
+  const gets = keysIn(target) ? shareGoesTo(target.share, setup.plan).map((p) => p.name) : [];
+  if (gets.length) box.appendChild(el('p', 'callout warn', T(dustdevil ? 'dsw.keys' : 'dsw.keys_alone', { share: target.share, names: gets.join(', ') })));
   let ok = fresh && !stackRunning;
   const tick = el('label', 'check');
   const cb = el('input');
@@ -7942,6 +8165,10 @@ async function setupMakeFolder(target) {
   const partners = pk ? setupPartners().filter((p) => partnerListOf(pk).includes(p.id)) : [];
   if (partners.length) box.appendChild(el('p', '', T('dfw.partner', { partners: partners.map((p) => p.name).join(', '), share: target.share })));
   if (key && levelOf(key) === 2) box.appendChild(el('p', '', T('dfw.kopia')));
+  // 2.1.2: Kopia's own keys in it: as a plain folder they travel again
+  const keyed = keysIn(target);
+  const gets = keyed ? shareGoesTo(target.share, setup.plan).map((p) => p.name) : [];
+  if (keyed) box.appendChild(el('p', gets.length ? 'callout warn' : '', gets.length ? T('dfw.keys', { share: target.share, names: gets.join(', ') }) : T('dfw.keys_later', { share: target.share })));
   const last = j.last;
   const fresh = !!(last && last.fresh);
   box.appendChild(el('p', '', !last || !last.time ? T('dsw.last_none')
@@ -8276,7 +8503,12 @@ function setupApps(plan) {
   m.apps.forEach((a) => {
     if (!fitRow([a.name, ...a.members, ...a.folders.map((f) => f.dir), ...a.deps.map((d) => d.share)], appIsNew(a))) return;
     const kind = a.isNew ? 'new' : a.stack ? 'stacks' : 'single';      // the new ones first: they wait for a decision
-    if (head !== kind) { list.appendChild(el('div', 'bk-subhead', T('setup.apps_' + kind))); head = kind; }
+    if (head !== kind) {
+      const h = list.appendChild(el('div', 'bk-subhead', T('setup.apps_' + kind)));
+      const b = kind === 'new' ? noAllButton((x) => /^app:/.test(x.key)) : null;
+      if (b) h.append(' ', b);
+      head = kind;
+    }
     const l = levelOf('app:' + a.id);
     const row = Office.place('setup:app:' + a.id, el('div', 'row nocheck bk-app' + (a.isNew ? ' bk-isnew' : '')));
     row.dataset.focus = 'app:' + a.id;
@@ -8429,15 +8661,28 @@ function setupApps(plan) {
   });
   m.skipped.forEach((c) => {
     if (!fitRow(c.name, false)) return;
-    const row = el('div', 'row nocheck');
+    const row = Office.place('setup:ct:' + c.name, el('div', 'row nocheck'));
     const main = el('div', 'row-main');
     main.appendChild(el('div', 'row-name', c.name));
     // Kopia itself: only its template and the user's access data matter for a restore
     if (c.kopia) main.appendChild(el('div', 'row-meta', T('setup.app_kopia_text')));
+    // 2.1.2: … and where its own keys go as the draft stands
+    const go = c.kopia && state.kopia_keys && state.kopia_keys.container === c.name ? keysGo(plan) : null;
+    keysLines(go, true).forEach((t) => main.appendChild(el('p', 'callout warn', t)));
+    if (go && go.folders.some((f) => f.kind === 'now') && keysTarget(plan)) {
+      const b = el('button', 'btn small', T('dsw.make'));
+      b.type = 'button';
+      b.disabled = !Office.agent.running || live();
+      b.onclick = () => setupMakeDataset(keysTarget(plan));
+      main.appendChild(b);
+    }
+    // … and the way back from there: the dialog says that the keys travel again
+    const back = go && keysTarget(plan, true);
+    if (back) main.appendChild(ownFold(`ct:${c.name}`, T('dfw.kopia_own', { share: back.share, dir: back.dir }), back));
     row.appendChild(main);
     // in .bk-right like the other rows: at phone width it goes under the description instead of squeezing it
     const right = el('div', 'bk-right');
-    right.appendChild(chip(T(c.kopia ? 'setup.ct_kopia' : 'setup.ct_office'), 'quiet'));
+    right.appendChild(c.kopia ? keysChip(go) : chip(T('setup.ct_office'), 'quiet'));
     row.appendChild(right);
     list.appendChild(row);
   });
@@ -10553,7 +10798,7 @@ Office.places(ID, [
 /**
  * The setup's rows for the office's search (2026-10-17: «immich», «Mediathek» should find the row to change): every share,
  * VM and app of the plan the page loaded (setupLoad() hands it in, Office.placesTook(ID, plan, 'setup')) - never a request
- * of its own, never per keystroke. Each leads to its step's tile and its row (setup:share|vm|app:…), which the search
+ * of its own, never per keystroke. Each leads to its step's tile and its row (setup:share|vm|app|ct:…), which the search
  * scrolls to and marks; an app is found by its containers' names too. Each with its level (2026-10-29) as the setup holds it
  * when the plan came - the saved settings or the plan's proposals (setupInitLevels()); a plan the page doesn't hold: none
  */
@@ -10570,6 +10815,7 @@ function setupSearchItems(plan) {
     ...m.vms.map((v) => ({ text: v.name, sub: sub('setup.vms', unit('vm:' + v.name, `vm|${v.name}|partner`)), anchor: `setup:vm:${v.name}`, route: route('setup.vms') })),
     ...m.apps.map((a) => ({ text: a.name, sub: sub('setup.apps', unit('app:' + a.id, `app|${a.name}|partner`)), anchor: `setup:app:${a.id}`, route: route('setup.apps'),
       words: a.members.join(' ') })),
+    ...m.skipped.filter((c) => c.kopia).map((c) => ({ text: c.name, sub: sub('setup.apps', ''), anchor: `setup:ct:${c.name}`, route: route('setup.apps'), words: T('keys.words') })),
   ];
 }
 
@@ -10609,9 +10855,9 @@ if (globalThis.OFFICE_DESK_TESTS) {
     truth, rowProt, sharesFact, sumLevel, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
-    placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
+    keysGo, keysLines, keysTarget, keysChip, leftChip, kopiaCacheText, setupMakeDataset, setupMakeFolder, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noRows, noAllButton, setupNewHead, laterBack, laterOver, laterAnswers, laterDone, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

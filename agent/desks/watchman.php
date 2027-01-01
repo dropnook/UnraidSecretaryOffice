@@ -596,6 +596,8 @@ function watchmanPaths(): array
         'partner_tickets' => DATA_DIR . '/partner/tickets.json',        // the restore tickets this office gave (stage 3)
         'partner_run'   => RUN_DIR . '/partner',
         'partner_data'  => DATA_DIR . '/partner',
+        // Kopia's own keys on their way to a partner (agent/lib/kopiakeys.php): asked only while copies go to a friend
+        'kopia_keys'    => fn (): ?array => kopiaKeysKept(is_file(BACKUP_DATA_DIR . '/settings.ini') ? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini') : [], null),
         // the network (agent/lib/watchnet.php): Unraid's syslog server (the flash), the share's storage (RAM), this server's MACs, ARP
         'rsyslog_cfg'   => WATCHNET_CFG,
         'shares_ini'    => '/var/local/emhttp/shares.ini',
@@ -1044,7 +1046,7 @@ function watchmanNightPaths(): array
 {
     // libvirt is left alone too (while the array stops it shuts the VMs down; his VM count for a posture tip keeps the day's word)
     return array_diff_key(watchmanPaths(), array_flip(['office_installs', 'staff', 'drill_record', 'zfs', 'zpool', 'mnt', 'agent_log', 'snap_record', 'letgo_record', 'engine',
-        'sec', 'sec_nfs', 'share_cfg', 'libvirt_sock', 'virsh', 'partner_pairs', 'partner_tickets', 'partner_data',
+        'sec', 'sec_nfs', 'share_cfg', 'libvirt_sock', 'virsh', 'partner_pairs', 'partner_tickets', 'partner_data', 'kopia_keys',
         'rsyslog_cfg', 'shares_ini', 'parity_log', 'parity_cron', 'pct_dir', 'boot_logs', 'domain_cfg', 'docker_cfg',
         'docker_autostart', 'compose_cfg', 'compose_projects', 'office_runs', 'jack_settings', 'gather_settings', 'mover_pid',
         'moverelli_status', 'jack_progress', 'hot_disks', 'hw_file', 'disk_state', 'unraid_version', 'packages', 'unraid_check']));
@@ -3215,10 +3217,16 @@ function watchmanPartnerLook(array $paths): ?array
     $st = @stat($file);
     $run = $paths['partner_run'] ?? null;
     $pairs = isset($paths['partner_pairs']) ? partnerLookPairs((string) $paths['partner_pairs']) : null;
+    $friend = array_filter((array) $pairs, fn ($p) => ($p['trust'] ?? '') === 'friend' && !empty($p['sends']));
+    $keys = $friend && is_callable($paths['kopia_keys'] ?? null) ? $paths['kopia_keys']() : null;
     return [
         'lines'   => partnerLookLines($file),
         'mtime'   => $st ? (int) $st['mtime'] : null,
         'pairs'   => $pairs,
+        // what of Kopia's keys goes to which pair (2.1.2): id => {paths, stored: all of them old copies in the storeroom, env: the names in the template}
+        'keys'    => array_column(array_map(fn ($p) => ['id' => $p['id'], 'k' => ($p['folder'] ? ['paths' => array_values(array_filter(array_column($p['ways'], 'path')))] : [])
+            + ($p['folder'] ? ['stored' => !array_filter($p['ways'], fn ($w) => $w['what'] === 'folder' && $w['kind'] !== 'stored')] : [])
+            + ($p['env'] ? ['env' => $keys['env']] : [])], $keys['partners'] ?? []), 'k', 'id'),
         // restore tickets (stage 3): their lines, and the tickets this office gave (null: not looked at — the night)
         'ticket_lines' => partnerLookTicketLines($file),
         'tickets' => isset($paths['partner_tickets']) ? partnerLookTickets((string) $paths['partner_tickets'], (array) $pairs) : null,
@@ -4936,7 +4944,15 @@ function watchmanPosture(array $f, array $seen, array $prev = [], array $intende
         $add('partner_public', ['names' => watchmanNames(array_values($public)), 'n' => count($public)], implode(',', $public), $lead);
     }
     if ($friend) {
-        $add('partner_friend', ['names' => watchmanNames(array_values($friend)), 'n' => count($friend)], implode(',', array_keys($friend)), $lead);
+        // 2.1.2: among them Kopia's own keys (kopiaKeysKept()) - what goes there and how it stays here; news even after «I know, thanks»
+        $keys = array_intersect_key((array) ($partner['keys'] ?? []), $friend);
+        $paths = array_values(array_unique(array_merge(...array_values(array_map(fn ($k) => (array) ($k['paths'] ?? []), $keys)))));
+        $env = array_values(array_unique(array_merge(...array_values(array_map(fn ($k) => (array) ($k['env'] ?? []), $keys)))));
+        $add('partner_friend', ['names' => watchmanNames(array_values($friend)), 'n' => count($friend)]
+            + ($paths ? ['keys' => watchmanNames($paths), 'stored' => in_array(false, array_column($keys, 'stored'), true) ? 0 : 1, 'keys_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['paths'])))))] : [])
+            + ($env ? ['env' => watchmanNames($env), 'env_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['env'])))))] : []),
+            implode('|', [implode(',', array_keys($friend)), ...$ways = [...array_map(fn ($x) => 'keys:' . strtr($x, '|', '/'), $paths), ...array_map(fn ($x) => "env:$x", $env)]]), $lead);
+        $tips['partner_friend']['parts'] = [implode(',', array_keys($friend)), ...$ways];      // … kept with «I know, thanks»: less of it is no news (watchmanPostureLess())
     }
     // the router's clock (the network, watchnetClock()): its lines' time off their arrival — every correlation would be off with it
     $clock = is_array($seen['net']['clock'] ?? null) ? $seen['net']['clock'] : [];
@@ -4964,7 +4980,7 @@ function watchmanPostureKnown(?array $file, array $tips, ?callable $texts = null
     foreach ((array) ($file['acks'] ?? []) as $id => $a) {
         if (isset(WATCH_POSTURE[(string) $id]) && is_array($a) && is_string($a['sig'] ?? null)) {      // 1.96: kept while the tip is away
             $acks[(string) $id] = ['sig' => $a['sig'], 'time' => (int) ($a['time'] ?? 0),
-                                   'text' => is_string($a['text'] ?? null) ? $a['text'] : $texts((string) $id)];
+                                   'text' => is_string($a['text'] ?? null) ? $a['text'] : $texts((string) $id)] + (is_array($a['parts'] ?? null) ? ['parts' => $a['parts']] : []);
         }
     }
     return $file === null && !$acks ? null : ['acks' => $acks];
@@ -4978,10 +4994,16 @@ function watchmanPostureKnown(?array $file, array $tips, ?callable $texts = null
 function watchmanPostureIsKnown(array $tip, ?array $file, ?callable $texts = null): bool
 {
     $a = $file['acks'][$tip['id']] ?? null;
-    if (!is_array($a) || ($a['sig'] ?? null) !== $tip['sig']) {
+    if (!is_array($a) || (($a['sig'] ?? null) !== $tip['sig'] && !watchmanPostureLess($tip['parts'] ?? null, $a['parts'] ?? null))) {
         return false;
     }
     return !is_string($a['text'] ?? null) || $a['text'] === ($texts ?? 'watchmanPostureText')((string) $tip['id']);
+}
+
+/** partner_friend: only less of what was thanked for (2.1.2: a way of Kopia's keys is gone, or just can't be seen) is no news; the friends are the same */
+function watchmanPostureLess(mixed $now, mixed $was): bool
+{
+    return is_array($now) && is_array($was) && $now && $was && ($now[0] ?? null) === ($was[0] ?? null) && !array_diff($now, array_filter($was, 'is_string'));
 }
 
 /** What a posture tip says: a short hash of its English posture.<id>.title and .why (the page's words for it) */
@@ -5021,7 +5043,7 @@ function watchmanPostureAck(mixed $id, mixed $on, ?string $dir = null, ?int $now
         $old = readJson("$dir/posture.json");
         $new = ['acks' => (array) ($old['acks'] ?? [])];
         if ($on) {
-            $new['acks'][$id] = ['sig' => $tip['sig'], 'time' => $now, 'text' => watchmanPostureText($id)];
+            $new['acks'][$id] = ['sig' => $tip['sig'], 'time' => $now, 'text' => watchmanPostureText($id)] + (isset($tip['parts']) ? ['parts' => $tip['parts']] : []);
         } else {
             unset($new['acks'][$id]);
         }

@@ -349,7 +349,7 @@
   "why.vm_unsure_no_path": "La VM a disparu, mais son entrée ne dit pas où se trouve son snapshot — je ne peux pas dire ce qui reste, les entrées restent donc.",
   "why.vm_unsure_unreadable": "La VM a disparu, mais sa liste {what} ne peut pas être lue — je ne peux pas dire ce qu'elle nomme, les entrées restent donc.",
   "help.vm_gone": "Un snapshot d'une VM supprimée que seule la liste des snapshots d'Unraid nomme encore. S'il n'en reste rien sur le disque, « Retirer l'entrée de la liste d'Unraid » retire les entrées de cette VM – dans le débarras de Madame Plumeau, « Remettre en place » les ramène. Sinon, je dis ce qui reste.",
-  "errors.vm_unlist_busy": "Une sauvegarde ou une restauration est en cours — la liste des snapshots d'Unraid reste telle quelle jusqu'à la fin.",
+  "errors.vm_unlist_busy": "Une sauvegarde, une restauration ou un exercice de restauration est en cours. La liste des snapshots d'Unraid reste telle quelle jusqu'à la fin.",
   "errors.vm_unlist_vm_off": "Le service VM ne tourne pas — sans libvirt, je ne peux pas dire quelles VM existent.",
   "errors.vm_unlist_vm_there": "{vm} est une VM qui existe — ses snapshots se gèrent dans la vue VM d'Unraid.",
   "errors.vm_unlist_gone": "La liste des snapshots d'Unraid n'a (plus) d'entrées pour {vm}.",

@@ -170,6 +170,55 @@ if (b.laterSet) {
   open(member(false)); b.setupApply(); k.member = [answers('"name":"c1x"')];
   press('setup.no_all'); k.member.push(b.setupDecisions()['app|s1|kopia']);
   open(member(true)); b.setupApply(); k.member.push(answers('"name":"c1x"')); press('setup.no', '"name":"c1x"'); k.member.push(lists().skip);
+  // K25: one no for all of it - in the dialog also for what was left open, and over the steps; «Discard» brings back what was open
+  if (b.setupNewHead) {
+    const stored = () => ({ ...plan(), declined: { 'app|stack|decide_later': { value: ['newapp', 'newdb'], time: 1 }, 'share|appdata|folders_later': { value: ['loose'], time: 1 }, 'vm|vmnew|decide_later': { value: 'yes', time: 1 }, 'flash|mode': { value: 'tar', time: 1 } } });
+    const notes = () => Object.keys(S.plan.declined).sort();
+    const nos = () => all(dialog.body, (n) => n.tag === 'button' && n.text === 'setup.no_all');
+    const again = () => { S.laterWas = {}; S.no.clear(); open(stored()); };
+    again(); b.setupApply();
+    const e = k.every = { buttons: nos().length };
+    nos()[1].onclick(); e.left = state(); e.leftNotes = notes();
+    again(); const shared = JSON.stringify(b.setupDecisions());
+    e.head = textOf(b.setupNewHead()).replace(/\s+/g, ' '); e.apps = !!b.noAllButton((x) => /^app:/.test(x.key));
+    all(b.setupNewHead(), (n) => n.tag === 'button')[0].onclick();
+    e.all = state().map((r) => r[1]); e.old = old(); e.after = textOf(b.setupNewHead());
+    b.setupBarSpec().buttons[0].act();
+    e.back = [state().filter((r) => r[1] === 'later').map((r) => r[0]), notes(), JSON.stringify(b.setupDecisions()) === shared];
+    // one click on «off» in its row, then «Discard»
+    b.noSet('vm:vmnew'); e.one = notes(); b.setupBarSpec().buttons[0].act(); e.oneBack = notes();
+    // the second review: until Apply the server hears nothing of an answer - the notes stand there with their day and reminder; Apply carries
+    // the answers, and a plan that comes meanwhile opens nothing again
+    if (b.laterAnswers) {
+      const posts = []; Office.api = { post: (name, d) => { posts.push([name.split('.')[1], d.key]); return Promise.resolve({ ok: true }); } };
+      const told = () => { const p = stored(); p.declined['vm|vmnew|decide_later'].told = 9; p.declined['share|appdata|folders_later'].value = ['loose', 'gone']; return p; };
+      const fresh = () => { S.laterWas = {}; S.no.clear(); open(told()); posts.length = 0; };
+      fresh(); const was = JSON.stringify(S.plan.declined);
+      b.noSet('vm:vmnew'); e.single = [posts.length, b.laterAnswers()];
+      S.plan = b.laterOver({ ...told(), time: 3000 }); b.setupDraftKeep(); e.over = [state().find((r) => /vmnew/.test(r[0]))[1], Object.keys(b.laterAnswers())];
+      b.laterBack(); e.asWas = JSON.stringify(Object.fromEntries(Object.entries(S.plan.declined).sort())) === JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(was)).sort()));
+      fresh(); b.noAll(() => true); e.quiet = [posts.length, b.laterAnswers()];
+      // left open after all: as it stood, nothing to tell; a new one is told at once
+      fresh(); b.noSet('vm:vmnew'); S.no.delete('vm:vmnew'); b.laterSet('vm:vmnew', true); b.laterSet('share:Musik', true); e.again = [posts.slice(), b.laterAnswers(), S.plan.declined['vm|vmnew|decide_later'].told];
+      // what was set by hand is not «everything»: not counted, not touched - the VM's level, the share's mode
+      S.laterWas = {}; S.no.clear(); open(); const n = b.noRows().length;
+      S.levels['vm:vmnew'] = 2; b.setupDerive(); S.draft['share|Filme|mode'] = 'kopia'; b.setupDerive();
+      const mine = () => b.setupNewRows().filter((r) => r.hand && !r.owned).map((r) => r.key).sort();
+      e.hand = [mine(), n - b.noRows().length, textOf(b.setupNewHead()).replace(/\s+/g, ' ')];
+      b.noAll(() => true); e.handKept = [mine(), S.levels['vm:vmnew'], b.setupDecisions()['share|Filme|mode'], b.setupDecisions()['share|Musik|mode']];
+      // a new share two new VMs lie in, proposed for offsite: its level is theirs until their «no» - that is nobody's hand, the share gets its «no» too
+      const lain = plan(); lain.shares.push(sh('Spiele', { why: 'new' })); lain.P['share|Spiele|mode'] = 'kopia';
+      Object.assign(lain.vms.find((v) => v.name === 'vmnew'), { own: [], disks: [{ share: 'Spiele', source: '/mnt/maple/Spiele/vmnew/a.img' }] });
+      lain.vms.push({ name: 'vmtwo', why: 'new', agent: 'yes', snap: 'yes', own: [], disks: [{ share: 'Spiele', source: '/mnt/maple/Spiele/vmtwo/a.img' }], bytes: 10, apparent: 20 }); lain.P['vm|vmtwo|mode'] = 'snapshot'; lain.P['share|Spiele|kopia_ignore'] = ['/vmtwo/'];
+      S.laterWas = {}; S.no.clear(); open(lain); b.noAll(() => true); e.follows = b.setupNewRows().filter((r) => /Spiele|vmnew|vmtwo/.test(r.name)).map((r) => [r.key, !!r.no, !!r.hand]);
+      delete Office.api; S.laterWas = {}; S.no.clear(); open(stored());
+    }
+    // left open since, beside what was open before: both stay
+    b.laterSet('wait:appdata/loose', false); b.laterSet('share:Musik', true); b.laterBack(); e.both = notes();
+    // an app that is backed up and got one more container: no button takes it out
+    S.laterWas = {}; open(member(false)); b.noAll(() => true); e.member = b.setupDecisions()['app|s1|kopia'];
+    S.laterWas = {};
+  }
   // an ordinary proposal keeps its «Leave out», and the setup's list of what was declined has what is open by itself
   open({ ...plan(), declined: { 'share|Musik|decide_later': { value: 'yes', time: 1 }, 'flash|mode': { value: 'tar', time: 1 } } });
   k.declined = b.declinedList ? all(b.declinedList(), (n) => n.cls === 'field-title').map((n) => n.text) : null;

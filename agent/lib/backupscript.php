@@ -136,6 +136,83 @@ function backupLockHolder(?string $data = null): ?array
     return $holder;
 }
 
+/**
+ * A command of a job of its own (du, find) that reads on a pool, quietly and with an end ($time seconds: then 124). It holds folders open there,
+ * so the array stop has to be able to end it: RUN_DIR/<$mark> names this job (agent.sh drill_release, as for the drill), its TERM ends the
+ * command before the job goes - and once the array is being stopped it neither begins nor goes on ($ended). $stopping: the tests'.
+ *
+ * @param list<string> $cmd
+ * @return array{0: int, 1: string, 2: string} exit code (-1: not run to its end), what it said, its errors
+ */
+function poolRead(string $mark, array $cmd, int $time, ?callable $stopping = null, bool &$ended = false): array
+{
+    $stopping ??= fn (): bool => !officeSharesKnown();
+    $mark = ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . "/$mark";
+    $ended = false;
+    $was = [];
+    foreach (function_exists('pcntl_signal') ? [SIGTERM, SIGINT, SIGHUP] : [] as $sig) {
+        $was[$sig] = pcntl_signal_get_handler($sig);
+        pcntl_signal($sig, function () use (&$ended): void { $ended = true; });
+    }
+    $async = $was ? pcntl_async_signals(true) : false;
+    $said = [1 => '', 2 => ''];
+    $code = -1;
+    $p = null;
+    $pipes = [];
+    $hear = function (array $pipes) use (&$said): void {
+        foreach ($pipes as $n => $pipe) {
+            while (($x = fread($pipe, 65536)) !== false && $x !== '') {
+                $said[$n] = strlen($said[$n]) < 1 << 20 ? $said[$n] . $x : $said[$n];
+            }
+        }
+    };
+    try {
+        @mkdir(dirname($mark), 0700, true);
+        writeAtomic($mark, getmypid() . "\n", 0600, 0, 0);          // before it begins: from here on a stop finds it
+        $ended = $ended || $stopping();
+        $p = $ended ? false : proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
+            ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C']);
+        array_map(fn ($pipe) => stream_set_blocking($pipe, false), $pipes);
+        $until = hrtime(true) + $time * 1e9;
+        $look = 0;
+        while (is_resource($p)) {
+            $st = proc_get_status($p);
+            $hear($pipes);
+            if (!$st['running']) {
+                $code = $st['exitcode'];
+                break;
+            }
+            $ended = $ended || (++$look % 10 === 0 && $stopping());
+            if ($ended || hrtime(true) > $until) {
+                $code = $ended ? -1 : 124;
+                break;
+            }
+            usleep($look < 20 ? 10000 : 100000);
+        }
+    } catch (Throwable $e) {
+        logLine("Mr. Backup: $cmd[0] on a pool not run: " . $e->getMessage());
+    } finally {
+        if (is_resource($p)) {
+            if (proc_get_status($p)['running']) {
+                proc_terminate($p, SIGTERM);
+                runDied($p) || proc_terminate($p, SIGKILL);
+            }
+            array_map('fclose', $pipes);
+            if (runDied($p)) {                  // (one that waits in the kernel for a dead disk is never waited for)
+                proc_close($p);
+            }
+        }
+        @unlink($mark);
+        foreach ($was as $sig => $h) {
+            pcntl_signal($sig, $h);
+        }
+        if ($was) {
+            pcntl_async_signals($async);
+        }
+    }
+    return [$code, $said[1], $said[2]];
+}
+
 /** What a lock-holder.json says, checked against the running processes (see backupLockHolder()) */
 function backupHolderNote(?array $note): array
 {
@@ -1407,22 +1484,18 @@ function backupProtectionSet(string $path, int $depth, array $s, ?array $appShar
 }
 
 /**
- * The partner offices that should keep a path (settings.ini's units, backupPartnersFromSettings()) and whether their
- * newest try received it ($truth: the history; null: as set). The unit a path travels in: its share (`share:<s>`, the
- * backup place's share also as `place`) — but a folder in a dataset of its own (a ZFS child of the share's dataset) is
- * no part of the share's stream (engine: `zfs send` without -R) and goes only as its app's (`app:<a>`, [app] folder) or
- * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it. 2.0.2: `lacks`, only when
- * there is something: the folders below the path that stayed here when its unit went (by what the engine sent, never by the names).
+ * The units of settings.ini a path ($at: {share, rel}) travels in to a partner, whoever gets them: its share's (and the place's), or -
+ * in a dataset of its own - its app's or VM's own; none: it goes with nothing. $children ("<share>/<sub>"): the tests', else the mount table.
  *
- * @return list<array{name: string, ok: bool, why: string, code: string, lacks?: list<string>}>
+ * @return list<string>
  */
-function backupProtectionPartners(array $s, array $at, ?array $truth): array
+function backupPathUnits(array $s, array $at, ?array $children = null): array
 {
     $share = $at['share'] ?? null;
     if ($share === null) {
         return [];
     }
-    $child = backupChildDataset($share, (string) ($at['rel'] ?? ''), $truth['children'] ?? null);
+    $child = backupChildDataset($share, (string) ($at['rel'] ?? ''), $children);
     $units = [];
     if ($child === null) {
         $units[] = "share:$share";
@@ -1441,6 +1514,26 @@ function backupProtectionPartners(array $s, array $at, ?array $truth): array
                 $units[] = "vm:$v[1]";
             }
         }
+    }
+    return $units;
+}
+
+/**
+ * The partner offices that should keep a path (settings.ini's units, backupPartnersFromSettings()) and whether their
+ * newest try received it ($truth: the history; null: as set). The unit a path travels in: its share (`share:<s>`, the
+ * backup place's share also as `place`) — but a folder in a dataset of its own (a ZFS child of the share's dataset) is
+ * no part of the share's stream (engine: `zfs send` without -R) and goes only as its app's (`app:<a>`, [app] folder) or
+ * its VM's own unit (`vm:<v>`, its folder in a VM share). $at as backupProtectionSet() leaves it. 2.0.2: `lacks`, only when
+ * there is something: the folders below the path that stayed here when its unit went (by what the engine sent, never by the names).
+ *
+ * @return list<array{name: string, ok: bool, why: string, code: string, lacks?: list<string>}>
+ */
+function backupProtectionPartners(array $s, array $at, ?array $truth): array
+{
+    $share = $at['share'] ?? null;
+    $units = backupPathUnits($s, $at, $truth['children'] ?? null);
+    if (!$units) {
+        return [];
     }
     $out = [];
     foreach (backupPartnersFromSettings($s) as $p) {
@@ -1477,9 +1570,10 @@ function backupProtectionPartners(array $s, array $at, ?array $truth): array
  *
  * @param list<string> $known
  * @param list<string> $ended the pairs ended at the Team Lead
+ * @param list<string> $stays what stays here on purpose (kopiaKeysStays(), 2.1.2): missing there, and no news
  * @return array{known: list<string>, partners: list<array{id: string, name: string, list: list<string>, keys: list<string>, owned: list<string>}>}|null
  */
-function backupPartnerLeft(array $settings, array $truth, array $known = [], array $ended = []): ?array
+function backupPartnerLeft(array $settings, array $truth, array $known = [], array $ended = [], array $stays = []): ?array
 {
     $out = [];
     foreach (backupPartnersFromSettings($settings) as $p) {
@@ -1490,7 +1584,7 @@ function backupPartnerLeft(array $settings, array $truth, array $known = [], arr
         foreach ($p['units'] as $u) {
             foreach ((array) ($truth['partner'][$p['id']][$u]['left'] ?? []) as $path) {
                 $key = $p['id'] . '|' . $path;
-                if (!in_array($key, $known, true) && !in_array($key, $g['keys'], true)) {
+                if (!in_array($key, $known, true) && !in_array($key, $g['keys'], true) && !in_array($path, $stays, true)) {
                     $g['list'][] = (string) $path;
                     $g['keys'][] = $key;
                     $owner = $truth['partner'][$p['id']][$u]['owners'][$path] ?? null;
@@ -1529,10 +1623,10 @@ function backupChildDataset(string $share, string $rel, ?array $children = null)
 }
 
 /** The ZFS datasets mounted inside a share's folder on a pool or disk ("<share>/<sub>"), from the mount table, kept 10 s */
-function backupZfsChildren(): array
+function backupZfsChildren(bool $fresh = false): array
 {
     static $cache = ['t' => 0, 'list' => []];
-    if (time() - $cache['t'] < 10) {
+    if (!$fresh && time() - $cache['t'] < 10) {
         return $cache['list'];
     }
     $list = [];
@@ -1566,6 +1660,7 @@ function backupZfsChildren(): array
  *             only at the next drift check, also while it is still empty
  *   partner   id => unit => {ok, why: skipped|failed, code: the engine's why, time} — its newest try; 2.0.2, only when there is
  *             something: left (the folders its copy there is without, "<share>/<folder>"), owners (of them => vm:<n> | app:<n>)
+ *   arrived   2.1.2: id => unit => when the newest run that brought it there began - a later try that failed takes nothing back
  *   unheld    engine 2.86.3 (state/unheld.json): what should be in the backup and no snapshot can hold —
  *             list of {reason: subvol, share, path (in the share), vms: names, key (engine 2.87: for «that's intended», ''
  *             without one), accepted (the user said so: no warning, the folder is in no backup all the same), later
@@ -1599,7 +1694,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     $t = ['runs' => 0, 'kopia' => ['good' => [], 'last' => [], 'held' => false, 'gone' => false, 'docker_off' => false, 'stuck' => null, 'away' => null,
           'storage' => '', 'level' => null],
-          'no_snaps' => [], 'new' => [], 'partner' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => [], 'targets' => []];
+          'no_snaps' => [], 'new' => [], 'partner' => [], 'arrived' => [], 'parts' => [], 'cleared' => null, 'unheld' => [], 'unheld_time' => null, 'archive_out' => [], 'targets' => []];
     $lastRun = 0;
     $lastStart = 0;
     $targetGood = [];
@@ -1647,6 +1742,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
             $was = fn (string $u): array => array_intersect_key($t['partner'][$p['id']][$u] ?? [], ['left' => 0, 'owners' => 0]);
             foreach ($p['units'] as $u) {
                 $t['partner'][$p['id']][$u['unit']] = ['ok' => true, 'why' => '', 'code' => '', 'time' => $when] + ($left[$u['unit']] ?? []);
+                $t['arrived'][$p['id']][$u['unit']] = (int) ($j['started'] ?? 0) ?: $when;
             }
             foreach (['skipped', 'failed'] as $kind) {
                 foreach ($p[$kind] as $u) {
@@ -1672,6 +1768,9 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     }
     foreach ($res['partner'] ?? [] as $id => $units) {
         foreach ($units as $u => $r) {
+            if ($r['good'] > 0 && !isset($t['arrived'][$id][$u])) {
+                $t['arrived'][$id][$u] = $r['good'];
+            }
             if (!isset($t['partner'][$id][$u])) {
                 $t['partner'][$id][$u] = ['ok' => $r['result'] === 'ok', 'why' => $r['result'] === 'ok' ? '' : $r['result'], 'code' => $r['code'], 'time' => $r['time']];
             }

@@ -198,9 +198,12 @@ function emptyNote(text) {
   return el('p', 'empty', text);
 }
 
+/** What holds the engine's lock, for her words: a drill of Mr. Restori's is no backup (an agent up to 2.1.1 doesn't say) */
+const busyWhat = () => (['drill', 'restore', 'convert', 'work'].includes(state.busy_what) ? state.busy_what : 'backup');
+
 function whyChip(e) {
   if (!state) return null;
-  if (state.backup_running && !removable(e)) return chip('⏸ ' + T('why.backup'), 'quiet', T('why.backup_text'));
+  if (state.backup_running && !removable(e)) return chip('⏸ ' + T('why.' + busyWhat()), 'quiet', T('notice.' + busyWhat()));
   if (!e.why) return null;
   return chip((e.why === 'measuring' || e.why === 'checking' ? '⏳ ' : '') + T('why.' + e.why), e.why === 'dataset' || e.why === 'asleep' ? '' : 'quiet', T('why.' + e.why + '_text'));
 }
@@ -481,12 +484,12 @@ function renderNotice() {
   const box = view.notice;
   box.innerHTML = '';
   if (!state) { box.appendChild(emptyNote(Office.agent.running ? T('bubble.loading') : T('bubble.no_data'))); return; }
-  if (state.backup_running) box.appendChild(el('p', 'callout', T('notice.backup')));
+  if (state.backup_running) box.appendChild(el('p', 'callout', T('notice.' + busyWhat())));
   if (state.docker.enabled && !state.docker.ok) box.appendChild(el('p', 'callout warn', T('notice.docker_down')));
 }
 
-/** Docker gave no answer about its build cache and never did before: «all in use» or «none» would claim to know */
-const unknownCache = (sec) => sec === 'docker' && state.docker.ok && !!state.docker.build && !!state.docker.build.fail && !state.docker.build.at;
+/** Docker never said anything about its build cache (not asked since the update, or no answer): «all in use» or «none» would claim to know */
+const unknownCache = (sec) => sec === 'docker' && state.docker.ok && !!state.docker.build && !state.docker.build.at && !state.docker.build.run;
 
 // ------------------------------------------------------------------ the rooms' tiles (the section switcher)
 function tileLine(sec) {
@@ -741,6 +744,11 @@ function dockerInfo() {
     if (b.at) words.push(T('docker.build_old', { when: ago(b.at) }));
     p.append(words.join(' '), ' ', smallButton(T('docker.ask_again'), askCache));
     box.appendChild(p);
+  } else if (unknownCache('docker')) {
+    // nobody asked yet (since the update): no number and no row would read like «none»
+    const p = el('p', 'callout');
+    p.append(T('docker.build_never'), ' ', smallButton(T('docker.ask_now'), askCache));
+    box.appendChild(p);
   } else if (state.docker.cache_at) box.appendChild(el('p', 'role', T('docker.cache_at', { when: ago(state.docker.cache_at) })));
   if (b && b.last && Date.now() / 1000 - b.last.at < 86400) {
     const words = T('docker.prune.' + (['done', 'failed', 'slow'].includes(b.last.how) ? b.last.how : 'lost'),
@@ -774,7 +782,7 @@ function toCache() {
   Office.reveal('item:cache:build', { part: 'room.docker' });
 }
 
-/** Docker gave no answer about its build cache: asked once more, because somebody wants it */
+/** Docker gave no answer about its build cache, or wasn't asked yet: asked, because somebody wants it */
 async function askCache() {
   if (busy) return;
   busy = true;
@@ -1324,9 +1332,26 @@ function snapshotDbWhy(o) {
 }
 
 // ------------------------------------------------------------------ Docker's leftovers
+/** Where an image would come from again: a registry (pull), nowhere (built), not known (unknown - Docker doesn't say, an agent up to 2.1.1) */
+const imageFrom = (i) => (i.pull === true ? 'pull' : i.pull === false ? 'built' : 'unknown');
+
+/** What removing these images means, each only for the ones it is true of (K27); one without a name nothing can use again */
+function imageLines(list) {
+  const of = (from) => list.filter((e) => e.kind === 'image' && e.refs.length && imageFrom(e) === from);
+  const names = (l) => ({ n: l.length, names: l.map((e) => e.name).join(', ') });
+  const [pull, built, unknown] = ['pull', 'built', 'unknown'].map(of);
+  const out = [];
+  if (built.length) out.push(el('p', 'callout warn', T('remove.images_built', names(built))));
+  if (unknown.length) out.push(el('p', 'callout', T('remove.images_unknown', names(unknown))));
+  if (pull.length) out.push(el('p', 'role', T(built.length || unknown.length ? 'remove.images_rest' : 'remove.images')));
+  return out;
+}
+
 function imageMeta(i, meta, figures) {
   if (!i.refs.length) meta.appendChild(chip(T('img.dangling'), 'warn', T('img.dangling_text')));
   if (i.refs.length > 1) meta.appendChild(chip(T('img.tags', { n: i.refs.length }), 'quiet', i.refs.join('\n')));
+  if (i.refs.length && imageFrom(i) === 'built') meta.appendChild(Office.place('img.built', chip(T('img.built'), 'warn', T('img.built_text'))));
+  if (i.refs.length && imageFrom(i) === 'unknown' && i.category !== 'used') meta.appendChild(chip(T('img.unknown'), 'quiet', T('img.unknown_text')));
   usedChips(i.used_by).forEach((c) => meta.appendChild(c));
   noteChips(i).forEach((c) => meta.appendChild(c));
   if (i.created) meta.appendChild(el('span', '', T('img.created', { when: fmt.relative(i.created) })));
@@ -1343,7 +1368,8 @@ function imageDetail(i) {
     [T('d.used_by'), i.used_by.length ? i.used_by.map((u) => u.name) : T('d.none')],
   ]));
   (i.notes || []).forEach((n) => box.appendChild(el('p', 'role', noteText(n))));
-  if (i.category !== 'used') box.appendChild(el('p', 'role', T(i.refs.length ? 'img.pull_again' : 'img.dangling_text')));
+  if (i.refs.length && imageFrom(i) === 'built') box.appendChild(el('p', 'role', T('img.built_text')));
+  else if (i.category !== 'used') box.appendChild(el('p', 'role', T(!i.refs.length ? 'img.dangling_text' : imageFrom(i) === 'pull' ? 'img.pull_again' : 'img.unknown_text')));
   return box;
 }
 
@@ -2000,7 +2026,7 @@ async function removeDialog() {
   if (kept.length) box.appendChild(el('p', 'callout', T('remove.volumes_kept', { n: kept.length })));
   const lost = list.filter((e) => e.kind === 'volume' && !e.keep);
   if (lost.length) box.appendChild(el('p', 'callout warn', T('remove.volumes', { n: lost.length, names: lost.map((e) => e.name).join(', ') })));
-  if (list.some((e) => e.kind === 'image')) box.appendChild(el('p', 'role', T('remove.images')));
+  imageLines(list).forEach((p) => box.appendChild(p));
   if (list.some((e) => e.kind === 'drill')) box.appendChild(el('p', 'role', T('remove.drill')));
   // images give their space back only once the build cache lets go of their layers too: said before, with the way there
   const cache = list.some((e) => e.kind === 'cache');
@@ -5627,6 +5653,7 @@ Office.places(ID, [
   { kind: 'section', key: 'where.space.docker', route: '#/cleanup/where/space', text: 'where.space.df_ask_note', part: 'where.space.more' },
   // Docker's build cache: its row while there is one, else the room it would lie in
   { kind: 'section', key: 'cat.docker.cache', route: '#/cleanup/tidy/docker', anchor: 'item:cache:build', text: 'docker.space_text', part: 'room.docker', shown: () => !state || visible('docker') },
+  { kind: 'section', key: 'img.built', route: '#/cleanup/tidy/docker', text: 'img.built_text', part: 'room.docker', shown: () => !state || visible('docker') },
   ...['labels', 'tiles', 'space', 'copy', 'rows', 'tour', 'asleep'].map((x) => ({ kind: 'help', key: `where.help.${x}`, text: `where.help.${x}_text` })),
   ...['order', 'trash', 'check', 'loop', 'sizes', 'safe'].map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
   ...['templates', 'stacks', 'appdata', 'vms', 'scripts', 'flash', 'docker', 'icons', 'leftovers', 'partners']
@@ -5654,6 +5681,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
   // query(): the rooms' words, and the corner's too where they differ (they never should)
   const both = () => { const a = words().join(' '), b = Where.words(); return a === b ? a : `${a}|${b}`; };
   globalThis.OFFICE_DESK_TESTS.cleanup = { query: both, setQuery: (q) => { roomBar().set({ text: q }); Where.setWords(q); }, setState: (s) => { state = s; },
-    findings: () => Where.findings(), where: Where.test, tidy: tidySw, page: () => (view ? view.page : null), greetOk, bubbleText };
+    findings: () => Where.findings(), where: Where.test, tidy: tidySw, page: () => (view ? view.page : null), greetOk, bubbleText,
+    imageLines, imageMeta, dockerInfo, tileLine, whyChip };
 }
 })();

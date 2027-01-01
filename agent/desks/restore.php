@@ -1932,6 +1932,28 @@ function rsVmStates(): ?array
 }
 
 /**
+ * Is a snapshot a package names (the engine's: `<dataset>@<name>`, on btrfs the folder of its run) still there, by the lists of this
+ * look? null: can't be told - its pool sleeps, isn't here or didn't answer. Nothing woken, no snapshot looked into.
+ */
+function rsSnapStill(string $snapshot, array $ctx): ?bool
+{
+    if (preg_match('#^(([^/@]+)(?:/[^@]*)?)@([^@]+)$#D', $snapshot, $m)) {
+        $of = fn (string $name): bool => $name === $m[2] || str_starts_with($name, "$m[2]/");
+        // a pool without a single snapshot in the list is a list that didn't come, never «all gone»
+        if (!array_filter($ctx['zfs'] ?? [], fn ($ds) => $of((string) $ds)) || !array_filter(array_keys(array_filter($ctx['snaps'] ?? [])), fn ($ds) => $of((string) $ds)) || ($ctx['fs'][$m[2]] ?? '') !== 'zfs' || baseAsleep($m[2], $ctx['asleep'] ?? [])) {
+            return null;
+        }
+        return in_array($m[3], array_column($ctx['snaps'][$m[1]] ?? [], 'name'), true);
+    }
+    $mnt = $ctx['mnt'] ?? '/mnt';
+    if (!preg_match('#^' . preg_quote($mnt, '#') . '/([^/]+)/[^/]+/[^/]+$#D', $snapshot, $m) || ($ctx['fs'][$m[1]] ?? '') !== 'btrfs' || baseAsleep($m[1], $ctx['asleep'] ?? [])) {
+        return null;
+    }
+    clearstatcache(true, $snapshot);
+    return is_dir($snapshot);
+}
+
+/**
  * The folders of an app as restore units: the first folder below a share that one of its
  * containers binds (appdata/<app>, a photo folder in another share …), and a whole share bound as
  * it is (drop's data, a media library) — that one comes back as a whole or by chosen folders at its top.
@@ -5030,7 +5052,7 @@ function rsPlanConfigFor(array $app, array $pkg, ?array $version, array $items, 
 function rsPlanVm(array $r, string $stamp): array
 {
     $id = textField($r, 'vm');
-    [, , $place] = rsPlanPlace();
+    [, $ctx, $place] = rsPlanPlace();
     $list = $place['found'] ? rsPackages($place['base'], true)['vms'] : [];
     $vm = array_values(array_filter($list, fn ($p) => $p['id'] === $id))[0] ?? null;
     if (!$vm) {
@@ -5090,9 +5112,14 @@ function rsPlanVm(array $r, string $stamp): array
     }
     $plan['steps'] = $steps;
     $plan['target']['vm_state'] = $now;
-    $disks = array_map(fn ($d) => $d['snapshot'] !== '' ? "{$d['source']} ({$d['snapshot']})" : $d['source'], $pkg['disks']);
+    // a snapshot that is gone (the VM deleted with its dataset, the retention past it) is never named as where a disk comes from (K26)
+    $lost = array_filter($pkg['disks'], fn ($d) => $d['snapshot'] !== '' && rsSnapStill($d['snapshot'], $ctx) === false);
+    $disks = array_map(fn ($d, $i) => $d['snapshot'] !== '' && !isset($lost[$i]) ? "{$d['source']} ({$d['snapshot']})" : $d['source'], $pkg['disks'], array_keys($pkg['disks']));
     if ($disks) {
         $plan['after'][] = ['key' => 'after.vm_disks', 'params' => ['list' => implode(', ', $disks)]];
+    }
+    if ($lost) {
+        $plan['after'][] = ['key' => 'after.vm_disks_gone', 'params' => ['list' => implode(', ', array_column($lost, 'source')), 'n' => count($lost)]];
     }
     $plan['after'][] = ['key' => 'after.vm_start', 'params' => ['name' => $vm['name']]];
     if ($pkg['hostdev']) {
@@ -5642,7 +5669,14 @@ function rsJob(array $args): int
             rsMarkOthers($j, $id, $j['result']);
         } catch (Throwable) {
         }
+        $made = in_array($j['kind'] ?? '', ['make_dataset', 'make_folder'], true) && $j['result'] !== 'failed';
+        if ($made) {
+            rsDatasetTold(true);          // 2.1.2: while no run can begin yet
+        }
         rsLockRelease($lock);
+        if ($made) {
+            rsDatasetTold(false);
+        }
         if (is_resource($letgo)) {
             flock($letgo, LOCK_UN);
             fclose($letgo);
@@ -5652,6 +5686,21 @@ function rsJob(array $args): int
     }
     logLine("Mr. Restori: $id ({$j['kind']}: {$j['what']}) - {$j['result']}");
     return $j['result'] === 'failed' ? 1 : 0;
+}
+
+/**
+ * 2.1.2: a folder became a dataset of its own, or a plain folder again - was it Kopia's, its keys go elsewhere now: the engine is told while this
+ * job still holds its lock ($locked: kopiaKeysMade()), and right after it a look is asked for, whether anybody has the page open or not. Whatever
+ * goes wrong here, the job went through.
+ */
+function rsDatasetTold(bool $locked): void
+{
+    try {
+        $h = $GLOBALS['kopiaKeysMade'] ?? [];          // the tests'
+        $locked ? kopiaKeysMade($h) : kopiaKeysKept($h['settings'] ?? kopiaKeysSettings(), false, $h);
+    } catch (Throwable $e) {
+        logLine('Mr. Restori: where Kopia\'s keys go now could not be told: ' . $e->getMessage());
+    }
 }
 
 /**

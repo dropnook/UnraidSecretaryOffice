@@ -85,6 +85,8 @@ putenv('OFFICE_DATA_DIR=' . (getenv('OFFICE_TESTS_DATA') ?: dirname(__DIR__) . '
 // the Consultant's note «a repository's password not yet said to be kept»: every test's repository stand-in writes it - never into the copy's data
 $GLOBALS['advisorKopiaSavedFile'] = $GLOBALS['advisorKopiaSavedTests'] = sys_get_temp_dir() . '/uso-tests-kopia-unsaved-' . getmypid() . '/kopia-unsaved.json';
 register_shutdown_function(fn () => exec('rm -rf ' . escapeshellarg(dirname($GLOBALS['advisorKopiaSavedTests']))));
+// … and no look for Kopia's keys is ever handed to this server's atd (kopiaKeysAsk())
+$GLOBALS['kopiaKeysLaunch'] = function (): void {};
 // a RAM folder of the tests' own (removed at the end of the run)
 define('TESTS_RUN_DIR', sys_get_temp_dir() . '/office-tests-run-' . getmypid());
 @mkdir(TESTS_RUN_DIR, 0700, true);
@@ -17170,6 +17172,14 @@ SH);
     $run();
     same('partner phase 2.99.10: only for what this run brought there - the share failed: not said; the next run brings it: said', [[], [['partner' => 'vault', 'list' => 'docs/Neu', 'n' => '1']]],
         [$none, $leftItems()], $log());
+    // 2.1.2 (J1): told beforehand by the agent, in the engine's own note (kopiaKeysEngine()) - Kopia's folder as a dataset stays here on purpose: named, never warned of
+    $children(['docs/Kopia']);
+    @unlink("$data/state/partner-left.json");
+    kopiaKeysEngine(backupReadSettings("$data/settings.ini"), ['docs/Kopia'], [['mount' => '/mnt/maple/docs/Kopia', 'fs' => 'zfs', 'source' => 'maple/docs/Kopia']], "$data/state");
+    $night();
+    $run();
+    same('partner phase 2.1.2: Kopia\'s own folder, here on purpose - no warning in the first run either, still named in left_out', [[], ['maple/docs/Kopia'], true],
+        [$leftItems(), array_column($status()['partner']['left_out'] ?? [], 'dataset'), in_array('share:docs', array_column($status()['partner']['done'] ?? [], 'unit'), true)], $log());
     // a dataset inside a VM's own one: up to 2.99.9 in no list; what Mr. Restori put aside or brought back beside, and a VM set to off: nobody's gap
     @unlink("$data/state/partner-left.json");
     $children(['domains/vm1/data', 'appdata/web.aside-20261201-101010', 'appdata/web.restored-20261201-101010', 'appdata/web.putback-20261201-101010']);
@@ -20638,11 +20648,11 @@ function testSetupAsleepKept(): void
          backupSetupPlanOld(1005, "$tmp/settings.ini"), backupSetupPlanOld(10, "$tmp/none.ini")]);
     $agent = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('plan old: setup_apply passes the page\'s plan time and refuses before anything is written',
-        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null, \$r['dropped'] ?? null)")
+        str_contains($agent, "backupSetupApply(\$r['decisions'] ?? null, \$r['plan_time'] ?? null, \$r['place_local'] ?? null, \$r['dropped'] ?? null, \$r['answered'] ?? null)")
         && strpos($agent, "throw new Problem('setup_plan_old')") < strpos($agent, '$file = "$data/state/setup-decisions.json";'));
     $desk = (string) file_get_contents(OFFICE_WEB . '/desks/backup/desk.js');
     check('plan old: the page sends its plan\'s time and looks again when refused',
-        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
+        str_contains($desk, "{ decisions: setupDecisions(), plan_time: setup.plan.time, place_local: placeLocal(), dropped: setupDropped(), answered: laterAnswers() }") && str_contains($desk, "j.error.key === 'setup_plan_old') { setupPlan(false, true)"));
     // every general key setup.sh knows has words in the apply dialog (the partner list has its own group)
     preg_match_all('/pinit "general\|([a-z_]+)"/', (string) file_get_contents(OFFICE_DIR . '/backup/setup.sh'), $m);
     $en = json_decode((string) file_get_contents(OFFICE_WEB . '/desks/backup/lang/en.json'), true);
@@ -22754,7 +22764,7 @@ function testSetupMakeFolder(): void
         $GLOBALS['md']['owner'] = $own;
         same('review N4: a folder no app binds, a VM\'s, or one in domains - unknown_target, whatever the request calls it', ['unknown_target', 'unknown_target', 'unknown_target'], $refused);
         $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-dataset.php');
-        check('review N4: the owner comes from a fresh look (rsUnitOwner over rsScan())', str_contains($src, 'return rsUnitOwner(rsScan(), $path);'));
+        check('review N4: the owner comes from a fresh look (rsUnitOwner over rsScan(), Kopia\'s own from Docker)', str_contains($src, 'return rsUnitOwner(rsScan(), $path) ?? mfKopiaOwner($path);'));
         $GLOBALS['md']['moverelli'] = true;
         same('make folder: Ms. Moverelli\'s run going on - refused', 'mf_moverelli', $key('drop'));
         $GLOBALS['md']['moverelli'] = false;
@@ -54146,6 +54156,44 @@ function testRestoreDrill(): void
     same('drill VM disk: a backing name it won\'t follow («..») — failed with its own words, never «?» as the file', ['failed', 'vm_chain_unreadable', false],
         [$r['state'], $r['code'], isset($r['params']['file'])]);
     same('drill VM disk: not in the snapshot — failed', ['failed', 'vm_disk_missing'], array_values(array_intersect_key($disk('/mnt/maple/domains/Gone/x.img'), ['state' => 1, 'code' => 1])));
+    // K26: deleted with its dataset and its snapshots - nothing to practise on; anything less stays red
+    $own = 'maple/domains/Tom@uso-backup-20261101-0300';
+    $pack = fn (string $name, string $snap): array => ['name' => $name, 'run' => '20261101-0300', 'disks' => [['target' => 'hdc', 'source' => "/mnt/user/domains/$name/x.img", 'snapshot' => $snap]]];
+    $gone = function (mixed $states, string $snapshot, array $more = [], ?int $made = 1700000000, string $name = 'Tom') use ($ctx, $pack): array {
+        $GLOBALS['rs']['vm_states'] = $states;
+        $GLOBALS['drill']['pool_made'] = $made === null ? [] : ['maple' => $made];
+        $env = ['ctx' => $more + $ctx, 'pk' => ['vms' => [$pack($name, $snapshot), $pack('Win', 'maple/domains@uso-backup-20261101-0300')]]];
+        $r = drillDoVmDisk(['name' => $name, 'source' => "/mnt/user/domains/$name/x.img", 'snapshot' => $snapshot, 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env);
+        unset($GLOBALS['rs']['vm_states'], $GLOBALS['drill']['pool_made']);
+        return [$r['state'], $r['code']];
+    };
+    $red = ['failed', 'vm_disk_missing'];
+    $win = ['Win' => 'running'];
+    same('drill VM disk: the VM deleted and its snapshot with it - «deleted, nothing to practise»; the VM still there without its snapshot - red; the snapshot there without the disk - red; the VM service silent - red, never «deleted»',
+        [['not_checked', 'vm_gone'], $red, $red, $red],
+        [$gone($win, $own), $gone(['Tom' => 'shut off'] + $win, $own), $gone($win, 'maple/domains@uso-backup-20261101-0300'), $gone(null, $own)]);
+    same('drill VM disk: a new libvirt.img proves nothing - no VM at all, or only one no package knows: red', [$red, $red], [$gone([], $own), $gone(['Neu' => 'running'], $own)]);
+    same('drill VM disk: a pool made anew after that run, one that doesn\'t say when, one that is missing: red', [$red, $red, $red],
+        [$gone($win, $own, [], 1793600000), $gone($win, $own, [], null), $gone($win, 'oak/domains/Tom@uso-backup-20261101-0300')]);
+    mkdir("$tmp/mnt/maple/domains/Kept", 0755, true);
+    touch("$tmp/mnt/maple/domains/Kept/x.img");
+    same('drill VM disk: libvirt forgot the VM, its disk is still there: red', $red, $gone($win, 'maple/domains/Kept@uso-backup-20261101-0300', [], 1700000000, 'Kept'));
+    hardeningRm("$tmp/mnt/maple/domains/Kept");
+    // a share: its settings on the flash go when Unraid deletes it
+    mkdir("$tmp/shares");
+    touch("$tmp/shares/Filme.cfg");
+    $GLOBALS['drill']['shares_dir'] = "$tmp/shares";
+    $GLOBALS['drill']['share_there'] = fn (string $n): bool => $n === 'Filme';
+    $set = ['settings' => ['share|Filme' => [], 'share|Alt' => []]];
+    $share = [drillShareDeleted('Alt', $set), drillShareDeleted('Filme', $set), drillShareDeleted('Alt', ['settings' => ['share|Alt' => []]])];
+    touch("$tmp/shares/Alt.cfg");
+    $share[] = drillShareDeleted('Alt', $set);
+    unset($GLOBALS['drill']['shares_dir'], $GLOBALS['drill']['share_there']);
+    same('drill share: deleted; there; no other share known here either - a new flash proves nothing; its settings still there (a pool missing): not deleted', [true, false, false, false], $share);
+    same('a snapshot a package names: there, gone; asleep, a pool that isn\'t here or didn\'t answer - not known', [true, false, null, null, null, null],
+        [rsSnapStill('maple/domains@uso-backup-20261101-0300', $ctx), rsSnapStill($own, $ctx), rsSnapStill($own, ['asleep' => ['maple' => true]] + $ctx), rsSnapStill('oak/domains@x', $ctx), rsSnapStill($own, ['zfs' => []] + $ctx), rsSnapStill($own, ['snaps' => []] + $ctx)]);
+    same('drill follow-up: a VM deleted with its snapshots is not tried first again', 0, drillFollowUp([['do' => 'vmdisk', 'kind' => 'vm', 'id' => 'Tom', 'name' => 'Tom', 'target' => 'hdc']],
+        ['items' => [['kind' => 'vmdisk', 'of' => 'vm', 'id' => 'Tom', 'what' => 'hdc', 'copy' => 'snapshot', 'result' => 'not_checked', 'code' => 'vm_gone']]])[1]);
     same('drill VM disk: all zero — a warning, not a failure', ['warning', 'vm_disk_empty'], array_values(array_intersect_key($disk('/mnt/maple/domains/Empty/vdisk1.img'), ['state' => 1, 'code' => 1])));
     same('drill VM disk: another size than the manifest — a warning', ['warning', 'vm_disk_size'], array_values(array_intersect_key($disk('/mnt/maple/domains/Win/vdisk2.S1qcow2', 12345), ['state' => 1, 'code' => 1])));
     same('drill VM disk: no snapshot of the run — not checked', 'not_checked', drillDoVmDisk(['source' => '/mnt/maple/domains/Win/x', 'snapshot' => '', 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env)['state']);
@@ -54788,6 +54836,21 @@ function testRestoreDrill(): void
         $r['params']['verify'] ?? null, $r['params']['compared'] ?? null]);
     same('drill Kopia step: its temporary folder in the container written down before it is made', ['kopia_tmp', "/tmp/uso-drill-{$kj['id']}"],
         [$kj['made'][0]['kind'] ?? null, $kj['made'][0]['name'] ?? null]);
+    // K26: nothing of it in Kopia - a VM or share deleted here is nothing to practise, one that is there stays as it was
+    file_put_contents("$tmp/kopia/list.json", '[]');
+    $gone = function (?array $vms, int $made = 1700000000) use ($kj, $kenv, $tmp, $pack): array {
+        $kj['steps'][0] = ['kind' => 'vm', 'id' => 'Tom', 'name' => 'Tom'] + $kj['steps'][0];
+        $GLOBALS['drill']['pool_made'] = ['maple' => $made];
+        $env = ['vm_states' => $vms, 'pk' => ['vms' => [$pack('Tom', 'maple/domains/Tom@uso-backup-20261101-0300'), $pack('Win', '')]], 'ctx' => ['mnt' => "$tmp/mnt", 'asleep' => [], 'fs' => ['maple' => 'zfs'],
+            'zfs' => ["$tmp/mnt/maple" => 'maple'], 'snaps' => ['maple' => [['name' => 'uso-backup-20261201-0300', 'time' => 1796100000]]]]] + $kenv;
+        $r = drillDoKopia($kj, 0, $env);
+        unset($GLOBALS['drill']['pool_made']);
+        return [$r['state'], $r['code']];
+    };
+    $none = drillKopiaNoneWhole([]);
+    $none = [$none['state'], $none['code']];
+    same('drill Kopia step: nothing in Kopia - a deleted VM «deleted»; a VM still there, the VM service silent, a new libvirt.img, a new pool: as before', [['not_checked', 'vm_gone'], $none, $none, $none, $none],
+        [$gone(['Win' => 'running']), $gone(['Tom' => 'shut off', 'Win' => 'running']), $gone(null), $gone([]), $gone(['Win' => 'running'], 1793600000)]);
     $noKopia = ['kopia' => null] + $kenv;
     same('drill Kopia step: Kopia not reachable — not checked, never failed', 'not_checked', drillDoKopia($kj, 0, $noKopia)['state']);
 
@@ -55102,7 +55165,7 @@ JS);
     // his restore's notes taken as codes, his stops, and the codes chosen by a condition
     $codes = ['verify_ok', 'play_failed', 'play_errors', 'verify_empty', 'verify_differs', 'verify_unread', 'verify_none', 'deadline', 'stopped', 'array_stopping', 'budget',
               'vm_disk_size', 'vm_chain_ok', 'vm_disk_empty', 'vm_disk_missing', 'vm_chain_outside', 'kopia_none', 'kopia_incomplete', 'kopia_old', 'kopia_sample_failed',
-              'extensions_missing', 'db_missing_in_dump', 'dump_old', 'sqlite_ok', 'sqlite_foreign', 'kopia_ok', 'package_ok'];
+              'vm_gone', 'share_gone', 'extensions_missing', 'db_missing_in_dump', 'dump_old', 'sqlite_ok', 'sqlite_foreign', 'kopia_ok', 'package_ok'];
     foreach ($m as $x) {
         foreach (array_slice($x, 1) as $c) {
             if ($c !== '' && !in_array($c, DRILL_RESULTS, true)) {
@@ -80338,7 +80401,7 @@ JS);
         [$after($st(['running' => true])), $after($st(['started' => time() - 60])), $after($st([])), $after($st(['result' => 'errors'])), $after($st(['result' => 'failed', 'written' => false])), $after($st(['mode' => 'plan', 'written' => false]))]);
     $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/backup.php');
     check('place kept W1 W7 W9: Apply stores only partners the plan knows, never one it sends to; «Start anew» puts the declines aside',
-        str_contains($src, "backupPlaceLocalAsk(array_diff(array_intersect(\$partners, \$placeLocal), (array) (\$clean['general|partner_place'] ?? [])))")
+        str_contains($src, "backupPlaceLocalAsk(array_diff(array_intersect(\$partners, \$placeLocal), (array) (\$clean['general|partner_place'] ?? [])), backupAnsweredOk(\$answered))")
         && str_contains($src, "@rename(backupDeclineFile(), dirname(backupDeclineFile()) . '/declined-reset.json')"));
 
     // what lies in the place's share, read where it lies
@@ -83418,6 +83481,8 @@ require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/restore-gone-tests.php';    // Mr. Restori when the server is gone (2.0.1): empty states, what a new server lacks, a share's top folder
 require __DIR__ . '/partner-copy-tests.php';    // what a partner's copy lacks, its earlier copies, how full it is (2.0.2)
+require __DIR__ . '/kopia-keys-tests.php';     // Kopia's own keys on their way off this server unencrypted (2.1.2)
+require __DIR__ . '/image-origin-tests.php';   // Ms. Dustdevil: an image built here, a drill that is no backup, a build cache nobody asked about (2.1.2)
 require __DIR__ . '/restore-old-tests.php';     // Mr. Restori: what the old server had and didn't come back, folders of no app, small things (2.0.4)
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)
@@ -85828,7 +85893,8 @@ function testDeskLoadOrder(): void
  */
 function testRunDirAudit(): void
 {
-    $dynamic = ['agent/lib/house.php' => 'hostLaunch(): <job>.sh of HOST_LAUNCH_JOBS', 'agent/desks/restore-drill.php' => 'drillMarker(): <kind>.open, kind drill|restore'];
+    $dynamic = ['agent/lib/house.php' => 'hostLaunch(): <job>.sh of HOST_LAUNCH_JOBS', 'agent/desks/restore-drill.php' => 'drillMarker(): <kind>.open, kind drill|restore',
+        'agent/lib/backupscript.php' => 'poolRead(): the marker its caller names, cache.open|keys.open'];
     $keys = array_keys(RUNDIR_FILES);
     $first = fn (string $key): string => explode('/', $key, 2)[0];
     // a pattern's alternatives at the top level, and the fixed start of each («cleanup-(\d+)…» → «cleanup-»)
@@ -90367,7 +90433,8 @@ $parts = ['logic' => ['testCron', 'testRetention', 'testPlanGone', 'testSnapPlan
                        'testFanboyLookReverse', 'testFanboyLookDash', 'testFanboyLookKeys', 'testFanboyLookGap', 'testFanboyLookTipAir', 'testFanboyZoneStacks', 'testFanboyChipTable', 'testFanboyChipRead', 'testFanboyChipState', 'testFanboyChipReport', 'testFanboyChipRisk', 'testFanboyNoFanChip', 'testFanboyTempsMissing', 'testFanboyDoctor', 'testFanboyUsbStick', 'testFanboyCurveFloorKinds', 'testFanboyCurvePush', 'testFanboyRunonControl', 'testFanboyRunonCpu', 'testFanboyRunonOwnLevel', 'testFanboyRunonSaved', 'testFanboyRunonPage', 'testFanboyUsbDisk'],
           'alwayson' => ['testAlwaysOnStopWhy', 'testAlwaysOnBackCheck', 'testAlwaysOnMissedRuns', 'testAlwaysOnHoldBarred', 'testAlwaysOnHoldJudge', 'testAlwaysOnHoldLook', 'testAlwaysOnMirror', 'testAlwaysOnAgentKeeps', 'testAlwaysOnRamJob', 'testAlwaysOnControlRam', 'testAlwaysOnControlProc', 'testAlwaysOnSaveReachesControl', 'testAlwaysOnLaunch', 'testAlwaysOnReleaseSteps', 'testAlwaysOnNight', 'testAlwaysOnHandBack', 'testAlwaysOnUnknown', 'testAlwaysOnThroughStop', 'testAlwaysOnBoot', 'testAlwaysOnStoppedView'],
           'moverellisize' => ['testMoverelliSizeOff', 'testMoverelliSizeAges', 'testMoverelliSizeFuture', 'testMoverelliSizeFill', 'testMoverelliKeep', 'testMoverelliKeepLanguages', 'testMoverelliKeepLook', 'testMoverelliPlainNumbers', 'testMoverelliSizeJackList', 'testMoverelliSizeSettings', 'testMoverelliKeepLevel', 'testMoverelliSizePage'],
-          'setupopen' => ['testSetupIncomplete', 'testSetupDecideLater', 'testSetupFirstOut', 'testBackupIgnoreLook', 'testBackupTargetAgain', 'testBackupSaidRight', 'testSetupLeftOpenQuiet', 'testBackupTargetFull', 'testSetupNoForGood', 'testBackupWaitingOpen'],
+          'setupopen' => ['testSetupIncomplete', 'testSetupDecideLater', 'testSetupFirstOut', 'testBackupIgnoreLook', 'testBackupTargetAgain', 'testBackupSaidRight', 'testSetupLeftOpenQuiet', 'testBackupTargetFull', 'testSetupNoForGood', 'testBackupWaitingOpen',
+                          'testKopiaKeysNames', 'testKopiaKeysLook', 'testKopiaKeysFound', 'testKopiaKeysAsleep', 'testKopiaKeysPast', 'testKopiaKeysStays', 'testKopiaKeysStacks', 'testKopiaKeysBackground', 'testKopiaKeysMade', 'testKopiaKeysWaits', 'testKopiaKeysWatchman', 'testKopiaKeysPage', 'testImageOrigin', 'testCleanupBusyWords', 'testCleanupImagePage'],
           'enginenames' => ['testEngineNamesDropped', 'testEngineNumbers', 'testEngineBtrfsKeep', 'testEngineMarkerFields', 'testEngineRecordNumbers', 'testRestoreVmName', 'testShellSpelling'],
           'usbfiles' => ['testLeftRun', 'testUsbFilesIni', 'testUsbFilesMounts', 'testUsbFilesMarker', 'testUsbFilesSeam', 'testUsbFilesStalled', 'testUsbFilesOffice', 'testUsbFilesRun', 'testUsbFilesLook', 'testUsbFilesFormat', 'testUsbRealDiskPage'],
           'usbwrite' => ['testUsbWriteJudge', 'testUsbWriteNights', 'testUsbWriteWhole', 'testUsbWriteVmOne', 'testUsbWriteCutFile', 'testUsbWriteRoomFirst', 'testUsbWriteBig', 'testUsbWriteCuts', 'testUsbWriteCutDeletes', 'testUsbWriteRefused', 'testUsbWriteFull', 'testUsbWriteReserve', 'testUsbWriteKeepAsked', 'testUsbWriteKeepBack', 'testUsbWriteCloneRoom', 'testUsbWriteStops', 'testUsbWriteMissed', 'testUsbWriteLoss', 'testUsbWriteGuards', 'testUsbWriteHoles', 'testUsbWriteRules', 'testUsbWriteTimes', 'testUsbWriteForget', 'testUsbWriteOffice',

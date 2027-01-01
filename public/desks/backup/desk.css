@@ -308,6 +308,8 @@ p.bk-tw-why{margin:2px 0 0; font-size:12.5px; color:var(--ink2)}
 #sso .bk-newlist li span .bk-answers{margin-left:4px; vertical-align:middle; justify-content:flex-end}
 #sso .bk-newlist{max-height:none}      /* each row asks something: never in a scroll of its own */
 @media (max-width:640px){#sso .bk-newlist li span .bk-answers{margin-left:0; justify-content:flex-start}}
+#sso .bk-newhead{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px}      /* what is new, over the steps (K25) */
+.bk-subhead .btn{margin-left:8px}
 .bk-diff{display:inline-block; min-width:1em; font-weight:700; text-align:center}
 .bk-diff.add{color:var(--good)}
 .bk-diff.gone{color:var(--warn)}

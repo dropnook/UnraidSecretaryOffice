@@ -94,6 +94,7 @@ require __DIR__ . '/lib/migrate.php';
 require __DIR__ . '/lib/report.php';
 require __DIR__ . '/lib/targetdisk.php';   // a backup target's USB disk: its mount, its marker, the guards (engine 2.88)
 require __DIR__ . '/lib/targetkopia.php';  // a backup target's Kopia repository: its config file, its own cache, the shared lock of readers
+require __DIR__ . '/lib/kopiakeys.php';     // Kopia's own keys on their way off this server unencrypted (Mr. Backupsy, the Night Watchman)
 require __DIR__ . '/lib/supporter.php';     // the key a tip made, asked of the support page (office.supporter_claim)
 require __DIR__ . '/lib/jobs.php';          // what the office is doing right now, for the Dashboard tile (office.jobs)
 require __DIR__ . '/lib/firsthome.php';       // a fresh server without appdata: the welcome's look and its «create»

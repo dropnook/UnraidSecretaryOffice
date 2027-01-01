@@ -551,6 +551,34 @@ unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M
 (`caretakerPartnersSent()`). **Kopia's cache** on its way (F26): `backupKopiaCache()`, one `du` on an awake place per run, in a job of its own
 (`backup-kopia-cache` → RUN_DIR, marker `cache.open`: the array stop ends it and its `du`), never in the agent.
 
+**Kopia's own keys** (2.1.2, J1; `agent/lib/kopiakeys.php`): `repository.config` and `*.kopia-password` lie in Kopia's config folder, usually a plain
+folder of `appdata`. `zfs send` knows no rules, so they went to a partner readable, and up to 2.1.1 the setup said the folder is never backed up. No change of
+the engine: what stays here is a dataset of its own. **Looked for by what lies there**, not by where Kopia's container points: `kopiaKeysSearch()` finds both file
+names in every share that goes (`kopiaKeysShares()`), on its awake pools and disks, 4 levels deep (the storeroom 8), never in `.zfs`, at most 2 minutes a search - so also a folder from
+before a move, a `.before-dataset-…`, a removed or second Kopia, with Docker off. Deeper ones are known from the mounts of every Kopia container (`kopiaKeysFind()`, its
+`--config-file` before `KOPIA_CONFIG_PATH`), then looked at one by one until their files are gone (`kopiaKeysDeep()`). The words claim no more than that: «found no keys …», with
+the depth in the chip's hint and the setup's help. The way back stands in Kopia's own row (`keysTarget(plan, true)`; `mfKopiaOwner()` tells the job whose folder it is). The template: names of variables and arguments with a value (`kopiaKeysNames()`), from
+the container and from every Kopia template on the flash (`kopiaKeysTemplates()`). **Nothing is over or safe unless all of it was looked at** (`sure`, `looked`, `env_sure`):
+a sleeping pool, Docker off or a search out of time leave what was found before (`DATA_DIR/backup/kopia-keys.json`) and the page says «not known».
+**The look is a job of its own**, after the pattern of `backup-kopia-cache`: `backup-kopia-keys` (`kopiaKeysJob()`, atd) looks (`kopiaKeysLook()`) and is the only writer of
+that file; `backupScan()`, the setup and the Night Watchman only read it against the settings as they stand (`kopiaKeysKept()`) and touch no disk. `kopiaKeysDue()` says when:
+once a day, after a run, when what goes or its datasets changed, after one of Ms. Dustdevil's purges, when Docker answers again or the disks it waited for are awake, when
+somebody opens the setup (not twice in 10 minutes); never while the engine holds its lock. The job looks at that lock itself, right before it begins, and takes `RUN_DIR/keys.lock`
+(one look at a time); can it not begin, it leaves `RUN_DIR/keys.waits` and the agent's tick hands it over once more when the way is free (`kopiaKeysWaited()`). Asked for twice, the second finds nothing due. **«Make it
+a dataset of its own…» and the way back** end with it (`rsDatasetTold()` in `rsJob()`): the engine is told while the job still holds its lock (`kopiaKeysMade()`, from the last look and the datasets as they are now), so a
+run right after it is right before anybody looked; then the look is asked for. A share out of time is noted with its day (`looks`) and left alone for it. `find` runs
+in `poolRead()` with the marker `RUN_DIR/keys.open`, so the array stop ends it like the cache's `du`; then nothing is written. The Night Watchman asks for no look. Mr. Backupsy's let-go
+keeps the file, as it keeps what «I know, thanks» was said to: both belong to settings.ini. **Compose** (`kopiaKeysStacks()`): a container that is away while its stack's files are there
+(Compose Manager's folder, or the files its labels named) is still Kopia; names with a value in the compose file, its env files and the stack's `.env` count, never the value; a variable
+nobody here knows: not known. Each way by itself (`ways`, `keysKnown()`: «I know, thanks» holds for that one). `sent` in the same file: where a transfer really brought them (`backupTruth()` `arrived`,
+whatever newer tries did) and since when they no longer go; «change the keys, let the old copies be deleted» (`kopiaKeysPast()`) waits for a run that began
+after that and arrived. A pair made anew is the same partner by its name; two that are both paired stay two. All of this share by share (`unsure`): one nobody could look at holds up no other. A way over for certain
+leaves «I know, thanks» too (`kopiaKeysKnown()`). Kopia's own folder as a dataset stays here on purpose (`kopiaKeysStays()`; not a dataset it only lies in): `backupTruth()` `left`
+names it like anything a partner lacks, and so do Mr. Restori and Dr. Hippocrash; only the callout (`backupPartnerLeft()` `$stays`) and the setup's chip leave it out, and `kopiaKeysEngine()` puts it into the engine's `state/partner-left.json`, where the engine notes what it said once - so the next run doesn't end «with warnings» for it
+(the lock looked at before reading and right before writing, the file compared: a run's newer note is never overwritten). USB disks of plain
+files follow the share's rules, or an app's own source and its rules; `/<kopia>/` doesn't fit the other folders' names; the setup judges them by the draft (`keysOnDisk()`). The Night Watchman adds a line to `partner_friend`; its signature names the
+ways; they are kept with «I know, thanks» too (`parts`), so fewer of them is no news (`watchmanPostureLess()`). Files are looked for by name, never read, never on a sleeping disk.
+
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more
 while the total rate rises by more than 15 %, up to 4 and what the partner's door says it takes (`ping` → `streams`; an
@@ -842,7 +870,9 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   one word, once (`backupLaterTick()`). The overview's box asks only about what nobody answered: `waiting.open` (`backupWaitingOpen()`) says what
   was left open, a quiet line names it. **«No, for good»** (2.1.1, `noSet()`) beside it is only a draft of what the steps have: level «off» (known, skip),
   share `off`, a `kopia_ignore` rule for a folder; nothing is remembered besides, Apply makes it no longer new. Not for one more container of an app that
-  is backed up (`noForApp()`): the level is the whole app's. A draft made anew carries over what the user added to and took out of a list
+  is backed up (`noForApp()`): the level is the whole app's. To all at once: `noAll(fits)`, over the steps (`setupNewHead()`), over the new apps and in the dialog,
+  there for what was left open too (2.1.2, K25). It leaves out and doesn't count what was set by hand (`noRows()`). An answer takes the note `decide_later` off on the page alone (`noteTake()`, `setup.laterWas`); Apply sends it as `answered`, and the agent
+  drops it once the engine wrote the settings (`backupAnsweredSettle()`): the tab closed, «Discard» or a refused Apply leave it as it was, `time` and `told` too. A draft made anew carries over what the user added to and took out of a list
   (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never
@@ -1448,6 +1478,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   away:** renames into the hidden `.UnraidSecretaryOffice-trash` on the same filesystem (datasets via `zfs rename`),
   `manifest.json` per run, put back or empty; Docker images/build cache can only be removed; nothing while a backup runs; things
   in use can't be chosen. Old `_…-trash`/`_…-restore` names read for good, never written (`storeroomIn()`, `officeHiddenNow()`).
+  **Can an image be downloaded again?** (2.1.2, K27; `clImagePull()`, the entry's `pull`): by `RepoDigests` of `docker image inspect`:
+  one there = yes, none = built or loaded here (`false`). Docker's containerd image store writes a digest next to every name, a built
+  image's too, and it is the image's own id: then `null`, «I don't know». The page says «can be pulled again» only for `true`
+  (`imageLines()`). **What holds the lock** (`busy_what`, `clBusyWhat()`): a drill, a restore or a folder made a dataset (`convert`) is never called a backup, nor each other. **A build cache
+  nobody asked Docker about yet** (the record of 2.1.0 doesn't count) is said, with a button (`unknownCache()`).
   **What Docker says its data takes** (2.1.1, K22; agent/lib/dockerdisk.php, the ONE place that asks): never `docker system df` —
   it walks every container's layer and every volume, minutes on a server with many layers, and dockerd goes on counting after
   the asker gave up (measured on 29.8.2: the whole question's CPU, twice when asked again at once). The API is asked per part, `GET /system/df?type=…`

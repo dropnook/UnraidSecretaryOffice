@@ -89,6 +89,8 @@ The steps, as Mr. Backupsy's page shows them:
 - *Apply* shows each new thing with two answers beside its proposal, also for all of them at once. *No, for good*: he asks no more
   about it. An app or VM is then «off», a share is not backed up; a folder in a share that is backed up stays in the local snapshot
   and only doesn't go to USB, NAS or cloud. *Decide later*: everything stays as it is, and you can take in one new share alone.
+- *No to all, for good* also stands above the steps of the setup, for everything new at once, what you left open included. Nothing changes before
+  *Apply*, also when you close the page, and *Discard* takes it all back. What is backed up already, and what you chose by hand, is never part of it.
 - What you left open stands on the overview in one quiet line with the way there; the orange box names only what you said nothing
   about yet. After 30 days Mr. Backupsy reminds you once.
 - A new container keeps running during the run; a new VM is not held.
@@ -265,6 +267,9 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 - What it left unchecked comes first next time.
 - It doesn't check copies on a USB disk or another extra target, nor those at a partner; the section names yours. Whether they
   come back shows only a restore: bring something small back from there now and then.
+- A VM or share you deleted together with its snapshots counts as deleted, nothing to practise. In doubt the warning stays: the
+  VM is still there, its pool is missing or new, or the VM service knows none of your other VMs. So after deleting your only
+  backed-up VM you go on seeing the warning.
 - The package of an app that is gone is named. *Into the storeroom* on Mr. Backupsy's page puts it away.
 
 <a name="restore-drill"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-light.png" alt="Mr. Restori: the drill passed — the level per app, the databases played back"></picture></a>
@@ -371,8 +376,20 @@ Two Unraid servers with the office — yours and a friend's or family member's �
   says so with those numbers; only somebody at the partner can raise it or free space. Have it raised first: after a loss the earlier
   copy kept there can be the only complete one, until the newer one has got through.
 - **Kopia's own cache** (`appdata/kopia/cache`) travels with appdata and can be gigabytes, after a restore above all. He says so
-  from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner.
-- The partner can read the copies. Kopia to the partner's server is the encrypted way.
+  from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner. If it lies in the folder with
+  Kopia's keys, the way for the keys keeps both here.
+- The partner can read the copies. Kopia to the partner's server is the encrypted way. **Kopia's keys** (`appdata/kopia`: the storage key and
+  the repository password) would travel with appdata and be readable there. Mr. Backupsy says so before *Apply* and in Kopia's row in the setup.
+  The button there makes the folder a dataset of its own; it then stays here, and the backup doesn't warn about it. The partner's copy is
+  without that folder, and every page that says what a partner has says so. Empty Ms. Dustdevil's storeroom afterwards: the old folder lies
+  there until then. He also finds older folders with keys, of a Kopia you moved or removed, and names them for a USB disk of plain files too.
+  *Back into a plain folder…* in the same row is the way back; its dialog says that the keys travel again.
+  «Found no keys that leave unencrypted» means: he looked up to four folders deep in the shares that leave, the share included, by the files'
+  names. The folder Kopia's container uses he knows at any depth. He looks in the background: at most once a day by himself, after a backup,
+  when something in the setup or its datasets changed, and when you open the setup. The label's hint says when. A share too big to look through in two minutes waits for the next day.
+  While a pool sleeps or Docker is off he says «not known» instead. Kopia in a Compose stack that is down still counts as set up. If a partner already had the keys, first let a backup
+  arrive there without them. Then he tells you to change both and to have the old copies deleted. A password typed into Kopia's template, its compose file or the stack's `.env` goes along with the backup place.
+  On a new server you need both from your own notes; no backup brings them back.
 
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.
 After a loss here the next backup may send a share whole again. What the partner had before then lies there as an **earlier copy**:
@@ -730,7 +747,9 @@ She knows where everything lies and keeps it in order. She never deletes at once
 - **Docker's space:** images, volumes and containers are counted only when you click *Ask Docker*: on a server with
   many layers that takes minutes.
 - **Clearing away:** unused templates, stacks, appdata folders and Docker's leftovers go into a storeroom first.
-  Only images and the build cache go for good: images can be downloaded again, the cache is built anew.
+  Only images and the build cache go for good: the cache is built anew, and an image from a registry can be downloaded again.
+- **Images you built yourself** say *built here, not downloadable*, in the list and before you remove them. When Docker
+  doesn't say where an image came from (its containerd store), she says she doesn't know.
 - **Docker's build cache:** what `docker build` kept. It can hold the layers of images you deleted, so their space comes
   free in full only once it goes too. Docker clears it in the background. When Docker doesn't answer, she says so.
 - **Logos** for containers without a picture.
