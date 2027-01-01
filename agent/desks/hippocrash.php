@@ -2,11 +2,11 @@
 declare(strict_types=1);
 
 /*
- * Dr. Hippocrash, the disk doctor (2.1.0) — first stage, «consultation»: he looks, he explains, he changes nothing. A card for every array disk,
+ * Dr. Hippocrash, the disk doctor (2.1.0) — the consultation: he looks, he explains, he changes nothing. A card for every array disk,
  * parity disk and pool; what would be lost if it failed today, and whether that is saved elsewhere; every disk's SMART values in words anybody understands, its self-test; a file
  * on every disk, for the day its partition table is gone; and when something is wrong, what to leave alone and what the next safe step is.
  *
- * He WRITES TO NO DISK, and reads none by himself: his looks are Unraid's own files, the kernel's and what ZFS and btrfs know. From a disk he reads only when the user says so, or on the
+ * He WRITES TO A DISK IN ONE PLACE ALONE, his operating table (hippocrash-op.php): a partition table from his file goes back onto the disk it came from — on the user's click, with the array stopped. And he reads none by himself: his looks are Unraid's own files, the kernel's and what ZFS and btrfs know. From a disk he reads only when the user says so, or on the
  * schedule the user set (hippocrash-exam.php), and then says before which ones he wakes. No notification, no finding for the Team Lead: the Night Watchman tells, he explains (the same look,
  * agent/lib/disklook.php; the same boards, agent/lib/diskstate.php). He hands nothing to a colleague and reads nobody's data but through
  * agent/lib/. What isn't known and tried is «That I don't know».
@@ -17,6 +17,7 @@ declare(strict_types=1);
  *   hippocrash-exam.php   the examination: all he ever asks a disk, and when
  *   hippocrash-why.php    «Investigate»: why one disk can't be mounted — read on a click alone, judged by pure rules
  *   hippocrash-file.php   the disk file: partition tables, marks and headers, and the sheet with the way back — pure rules, and where it is kept
+ *   hippocrash-op.php     the operating table: the sheet's blocks for a partition table, done by him
  *   hippocrash-smart.php  SMART values, self-tests, how big a replacement has to be
  *   hippocrash-server.php the server itself: mainboard, CPU, memory, cards
  */
@@ -25,6 +26,7 @@ require_once __DIR__ . '/hippocrash-look.php';
 require_once __DIR__ . '/hippocrash-exam.php';
 require_once __DIR__ . '/hippocrash-why.php';
 require_once __DIR__ . '/hippocrash-server.php';
+require_once __DIR__ . '/hippocrash-op.php';
 
 const HIPPO_EVERY = 900;                   // s: a look of his own, so that he knows a disk's history before it fails
 const HIPPO_KEEP  = 6 * 3600;              // s: written down at least so often; in between only when something changed — a data folder on hard disks may sleep
@@ -44,6 +46,8 @@ $GLOBALS['hippoTrouble'] = null;           // the last look: hung — it never c
 desk('hippocrash', [
     'fit'     => fn (): array => hippoFit(readCfg(disksIniFile(), true)),
     'tick'    => fn () => hippoTick(),
+    'night'   => fn (): bool => hippoOpNight(),
+    'ram_jobs' => [HIPPO_OP_JOB => fn (array $args): int => hippoOpJob($args)],
     'jobs'    => [HIPPO_MAP_JOB => fn (array $args): int => hippoMapJob($args, null, fn (): bool => deskHired('hippocrash')),
                   HIPPO_LOOK_JOB => fn (array $args): int => hippoScan(in_array('page', $args, true)) ? 0 : 1,
                   HIPPO_EXAM_JOB => fn (array $args): int => hippoExamJob($args), HIPPO_WHY_JOB => fn (array $args): int => hippoWhyJob($args), HIPPO_TEST_JOB => fn (array $args): int => hippoTestJob($args), 'hippocrash-exam-due' => fn (array $args): int => hippoDue()],
@@ -61,9 +65,10 @@ desk('hippocrash', [
         'mine'      => hippoAction(fn (array $r) => hippoMine(hippoMeant($r))),
         'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(hippoMeant($r), optBool($r, 'before'))],
     ],
-    // let go: his memory, his map, his disk file with its headers and his notes on self-tests go (LETGO_DATA), its copy on the flash and what is in RAM — not while anything of his still writes
+    // let go: his memory, his map, his disk file with its headers, his notes on self-tests and the log of his operations go (LETGO_DATA), the copies on the flash and what is in RAM — not while anything of his still writes. What
+    // stood on a disk before an operation stays in /boot: that is the user's, and the log's entry here says where it lies
     'letgo'   => ['busy' => fn (): ?string => hippoBusy(),
-                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoExamStopped(), hippoWhyFile(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
+                  'files' => fn (): array => [hippoRamFile(), hippoFlashFile(), hippoOpLog(), hippoOpDir(), RUN_DIR . '/' . HIPPO_SMART_OWN, hippoExamLock(), hippoExamSaid(), hippoExamStopped(), hippoWhyFile(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock']],
 ]);
 
 /** One of his buttons: done, then his page as it is now — his judgement of it is made anew behind it */
@@ -89,7 +94,7 @@ function hippoMeant(array $r): string
 /** Why he can't be let go right now (null: he can) */
 function hippoBusy(): ?string
 {
-    return $GLOBALS['hippoLook'] !== null || $GLOBALS['hippoExam'] !== null || $GLOBALS['hippoTest'] !== null || hippoExamRuns() !== null ? 'hippo_looking' : null;
+    return $GLOBALS['hippoLook'] !== null || $GLOBALS['hippoExam'] !== null || $GLOBALS['hippoTest'] !== null || hippoExamRuns() !== null || hippoOpRuns() ? 'hippo_looking' : null;
 }
 
 /** Is there anything for him to look after: an array disk or a pool */
@@ -146,7 +151,7 @@ function hippoPageNow(array $state): array
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
     $file['last'] = $GLOBALS['hippoLast'] ?? $file['last'];
-    return ['file' => ['old_sheet' => hippoOldSheet($file, $now, officeMarkRead()['updated_from'] ?? [])] + hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys, $file['disks']), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
+    return ['op' => hippoOpPage($paths), 'file' => ['old_sheet' => hippoOldSheet($file, $now, officeMarkRead()['updated_from'] ?? [])] + hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys, $file['disks']), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
 /** «That was me»: the table on the disk now is the one that holds, or its mark — but never the mark while the disk is open with the header the record knows: then it wasn't made anew */
@@ -178,6 +183,7 @@ function hippoTick(?bool $running = null, ?bool $hired = null, string $home = DA
     hippoDueTick($hired);
     if ($running ?? arrayRunning()) {
         hippoTestTick();
+        hippoOpTick();
     }
     $GLOBALS['hippoNext'] ??= hrtime(true) + 20 * 1000000000;       // the agent's start first
     if ($GLOBALS['hippoLook'] !== null || hrtime(true) < $GLOBALS['hippoNext']) {

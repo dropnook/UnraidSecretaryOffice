@@ -997,13 +997,19 @@ function updateNotice() {
 }
 
 /**
- * What keeps working while the array isn't started (the agent's info `still`: [{desk, state?, ask?}], src/mailbox.php —
+ * What keeps working while the array isn't started (the agent's info `still`: [{desk, state?, ask?, page?}], src/mailbox.php —
  * from RAM only): a sentence each in the «array stopped» notice, the desk's own string `<desk>.still` (with `state`:
  * `<desk>.still_<state>`). A desk without that string: nothing.
  * `ask: {action, words}` — the ONE thing the user can ask of that desk meanwhile, which the web side hears without the
  * agent (src/api.php): a button after the sentence, asked first in a dialog (the desk's strings `<desk>.<words>`,
  * `…_title`, `…_text`, `…_yes`), then `<desk>.<action>`; the answer brings the messenger's info anew, and with it this notice.
+ * `page: '<sub>'` — the desk has a page that lives without the data folder (Dr. Hippocrash's operating table): a link to it,
+ * `<desk>.still_open`, and the router lets that desk open (Office.stillOpen()).
  */
+Office.stillOpen = (id) => {
+  const k = !Office.agent.running && Office.agent.no_data && Array.isArray(Office.agent.still) ? Office.agent.still.find((x) => x && x.desk === id && typeof x.page === 'string' && /^[a-z]{1,20}$/.test(x.page)) : null;
+  return k ? k.page : null;
+};
 function stillLines(into) {
   const name = /^[a-z][a-z0-9_]{0,31}$/;
   (Array.isArray(Office.agent.still) ? Office.agent.still : []).forEach((k) => {
@@ -1011,6 +1017,11 @@ function stillLines(into) {
     const key = desk ? `${desk}.still${typeof k.state === 'string' && name.test(k.state) ? '_' + k.state : ''}` : '';
     if (!key || !Office.has(key)) return;
     into.append(' ', t(key));
+    if (Office.stillOpen(desk) && Office.has(`${desk}.still_open`)) {
+      const a = el('a', '', t(`${desk}.still_open`));
+      a.href = `#/${desk}/${Office.stillOpen(desk)}`;
+      into.append(' ', a);
+    }
     const ask = k.ask && typeof k.ask === 'object' ? k.ask : null;
     const words = ask && typeof ask.words === 'string' && /^[a-z][a-z0-9_.]{0,47}$/.test(ask.words) ? `${desk}.${ask.words}` : '';
     if (!ask || typeof ask.action !== 'string' || !name.test(ask.action) || !words || ![words, `${words}_title`, `${words}_text`, `${words}_yes`].every(Office.has)) return;
@@ -1047,7 +1058,7 @@ function nightText(night) {
  * without it loads anew (who works here was unknown), the reception shows its desks again.
  */
 const noData = () => !Office.agent.running && !!Office.agent.no_data;
-const startedWithoutData = () => !!(CONFIG.agent && CONFIG.agent.no_data && !CONFIG.agent.running);
+const startedWithoutData = Office.startedWithoutData = () => !!(CONFIG.agent && CONFIG.agent.no_data && !CONFIG.agent.running);
 async function agentLook() {
   const j = await Office.api.get({ a: 'agent' }).catch(() => null);
   if (!j || !j.ok || !j.agent || j.agent.no_data) return;
@@ -1854,7 +1865,7 @@ function route() {
   }
   const sub = parts.slice(1).join('/');
   let next = Office.desks.get(id) || null;
-  if (noData()) next = null;               // the array stopped: the reception says why (the address stays for later)
+  if (noData()) next = next && Office.stillOpen(next.id) ? next : null;               // the array stopped: the reception says why (the address stays for later), but for a desk with a page that lives without it
   else if (next && !next.hired) {          // not working here (yet): the caretaker knows who could come
     Office.toast(t('office.not_hired', { name: t(`${next.id}.name`) }));
     history.replaceState(null, '', '#/caretaker');
@@ -1900,7 +1911,7 @@ function tabs() {
   };
   add('#/', '', t('office.reception'), !Office.current);
   // without the data folder (the array stopped) nobody's state is there: only the reception, which says why
-  if (!noData()) for (const d of Office.staffInOrder()) add(`#/${d.id}`, d.id, t(`${d.id}.name`), Office.current === d);
+  for (const d of noData() ? [...Office.desks.values()].filter((x) => Office.stillOpen(x.id)) : Office.staffInOrder()) add(`#/${d.id}`, d.id, t(`${d.id}.name`), Office.current === d);
   // on a phone the tabs scroll sideways in their row: the current one in view (only the row moves, not the page)
   if (current && nav.scrollWidth > nav.clientWidth) {
     nav.scrollLeft = Math.max(0, current.offsetLeft - nav.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2);

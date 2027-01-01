@@ -115,6 +115,12 @@ function api_main(): void
                 answer(officeFanboyStoppedHandBack() + ['agent' => agentInfo()]);       // the messenger's info anew: the page's notice follows
             }
         }
+        require_once __DIR__ . '/hippocrash-stopped.php';
+        if (isset(HIPPO_STOPPED_ACTIONS[$action])) {
+            // Dr. Hippocrash's operating table: only while the array isn't started, and then there is no agent — a wish in RAM for
+            // the night shift, which checks all of it anew (src/hippocrash-stopped.php). Never through the mailbox
+            answer(officeHippoStoppedAsk($action, $data) + ['agent' => agentInfo()]);
+        }
         $office = in_array($action, OFFICE_AGENT_ACTIONS, true);      // the office's own, answered by the agent
         if (!$office && (!preg_match('/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_]*$/D', $action) || !isset(officeDesks()[explode('.', $action)[0]]))) {
             answer(['ok' => false, 'error' => ['key' => 'unknown_action', 'params' => ['action' => $action]]], 400);
@@ -179,6 +185,13 @@ function apiState(string $desk, string $look = ''): array
     $desks = officeDesks();
     if (!isset($desks[$desk])) {
         return ['ok' => false, 'error' => ['key' => 'unknown_desk', 'params' => ['desk' => $desk]]];
+    }
+    if ($desk === 'hippocrash') {
+        require_once __DIR__ . '/hippocrash-stopped.php';
+        $stopped = officeHippoStoppedState(agentInfo());        // the array isn't started: his operating table alone, from RAM
+        if ($stopped !== null) {
+            return $stopped;
+        }
     }
     return ['ok' => true] + apiLook(OFFICE_DATA . "/$desk.json", "$desk.refresh", $desks[$desk]['refresh_after'], $desk, $look);
 }

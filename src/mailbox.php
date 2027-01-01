@@ -73,6 +73,11 @@ function agentInfo(): array
             // he steers: his sentence, and the one thing to ask of him meanwhile — the same words as on his Dashboard tile
             $info['still'] = [['desk' => $s['desk'], 'ask' => ['action' => 'hand_back', 'words' => 'dash.back']]];
         }
+        // Dr. Hippocrash operates only now: his one page that opens without the data folder (core.js stillOpen())
+        require_once __DIR__ . '/hippocrash-stopped.php';
+        if (officeHippoStopped($info) !== null) {
+            $info['still'][] = ['desk' => 'hippocrash', 'page' => 'table'];
+        }
     }
     return $info;
 }

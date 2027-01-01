@@ -4,8 +4,8 @@ declare(strict_types=1);
 /*
  * Dr. Hippocrash's disk file: what is needed to find a disk's data again after a small accident — which disk belongs on which place, its
  * partition table, the mark its file system is known by, and (only when the user wants it) the header of an encrypted disk. Read in an
- * examination (hippocrash-exam.php), never by himself. HE WRITES TO NO DISK: the way back stands on a sheet for the user's own hands (hippoSheet()),
- * every line of it tried word for word (docs/DEVELOPMENT.md, «The lab»).
+ * examination (hippocrash-exam.php), never by himself. Nothing in here writes to a disk: the way back stands on a sheet for the user's own hands (hippoSheet()); a table's blocks he runs himself
+ * too, word for word the same, on his operating table (hippocrash-op.php). Every line of it tried word for word (docs/DEVELOPMENT.md, «The lab»).
  *
  * Kept in the data folder (LETGO_DATA: gone with him), hippocrash-file.json:
  *   {v, sheet_known: «I know, thanks» to the word on an old sheet (hippoOldSheet()), at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
@@ -803,7 +803,7 @@ function hippoSheet(array $e): array
            . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n  done )";
     return [
         ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
-        ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
+        ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ ! -e $SAVE-start.img ]', ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
                                 ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SIZE SAVE AT')],
         ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fdatasync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync')], 'DISK GOOD SIZE AT')],
         ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],

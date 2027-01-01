@@ -4,7 +4,7 @@ declare(strict_types=1);
 /*
  * Dr. Hippocrash's examination — the only moment he reads from a disk: when the user says so («Examine now», «Read fresh», a self-test), or on the schedule the user
  * set. Never by himself. Whatever he asks a disk stands in HIPPO_ASKS, and every line of it reads (a self-test is the disk's own, and reads too): he opens no device
- * for writing, anywhere (testHippoReadsOnly).
+ * for writing anywhere but on his operating table (hippocrash-op.php, testHippoReadsOnly).
  *
  * An examination is a process of its own (HIPPO_EXAM_JOB, one at a time: hippoExamLock()), disk after disk, each written down at once: its SMART values and what it knows
  * of self-tests (hippocrash-smart.php), its table, mark and — with the switch on — header (hippocrash-file.php), then the top folders of every place (hippoMapJob()).

@@ -1,0 +1,738 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Dr. Hippocrash's operating table — the one place where he writes to a disk: a partition table from the disk file goes back onto the one disk it came from, on the user's click. Nothing else is
+ * ever written: no file system, no mark, no key area, no file.
+ *
+ * It is done with the array stopped, and then there is no data folder and no agent. So everything here lives from the record's copy on the flash (hippoFlashFile()), Unraid's files in RAM and the disk itself:
+ *
+ *   hippoOpNight()   the night shift's look (agent.php nightShift(), every second): what the page may show (state.json), and the click the web side left (ask.json) started as a job
+ *   hippoOpJob()     the job, a process of its own without the data folder (`agent.php ramjob hippocrash-op look | write … | undo …`): reads, checks, saves, writes, compares
+ *   hippoOpTick()    the agent, once the array runs: the log of the operations from the flash into the data folder
+ *   src/hippocrash-stopped.php   the web side's part: hands out state.json, leaves ask.json
+ *
+ * What is written and checked on the way is the sheet's: the four blocks of hippoSheet(), each run exactly as it stands there, the next one only after OK. What the job asks itself comes before them
+ * (hippoOpNo(), hippoOpHeld(), hippoOpRead()) and once more right before the block that writes. In doubt: no.
+ *
+ * In RAM (RUN_DIR/hippocrash-op/): state.json · ask.json · look.json — what the disks looked like at the last «look» · step.json — how far the job is · lock. On the flash: hippocrash-ops.json — the log, one entry an
+ * operation, written before anything goes to the disk; and in /boot what stood on the disk before (`<place>-<serial>-<time>-start.img`, `-end.img`), which stays when he is let go
+ */
+
+const HIPPO_OP_JOB   = 'hippocrash-op';
+const HIPPO_OPS      = 'hippocrash-ops.json';
+const HIPPO_OPS_MAX  = 30;                 // operations kept in the log
+const HIPPO_OP_WAIT  = 300;                // s: one block — each place it asks about may be read from a disk that spins up first
+const HIPPO_OP_ASK   = 30;                 // s: a click older than this is nobody's wish any more
+const HIPPO_OP_EVERY = 5;                  // s between two looks at Unraid's files in RAM
+const HIPPO_OP_ROOM  = 16 << 20;           // bytes that stay free on the flash besides the backup
+const HIPPO_OP_DONE  = ['ok', 'reboot', 'half'];       // phases after which something of his stands on the disk
+
+// ===================================================================== where things are
+
+function hippoOpDir(): string
+{
+    return $GLOBALS['hippoOpDir'] ?? RUN_DIR . '/hippocrash-op';
+}
+
+/** The log of the operations on the flash, and where its copy goes once the array runs */
+function hippoOpLog(): string
+{
+    return $GLOBALS['hippoOpLog'] ?? LETGO_FLASH . '/' . HIPPO_OPS;
+}
+
+function hippoOpLogCopy(): string
+{
+    return $GLOBALS['hippoOpLogCopy'] ?? DATA_DIR . '/' . HIPPO_OPS;
+}
+
+/** One of his small files in RAM: root's alone, in a real folder */
+function hippoOpKeep(string $what, ?array $x): void
+{
+    $dir = hippoOpDir();
+    if ($x === null) {
+        @unlink("$dir/$what.json");
+        return;
+    }
+    is_dir($dir) || @mkdir($dir, 0700, true);
+    writeAtomic("$dir/$what.json", jsonEncode($x), 0600, 0, 0);
+}
+
+function hippoOpKept(string $what): array
+{
+    clearstatcache(true, hippoOpDir() . "/$what.json");
+    return readJson(hippoOpDir() . "/$what.json") ?? [];
+}
+
+/** The operations so far, newest first, only those in their shape */
+function hippoOps(): array
+{
+    $x = readJson(hippoOpLog())['ops'] ?? null;
+    $whole = fn ($o): bool => is_array($o) && !array_filter(['op', 'name', 'id', 'phase', 'boot', 'start'], fn (string $k): bool => !is_string($o[$k] ?? null)) && is_int($o['at'] ?? null) && is_array($o['saves'] ?? null);
+    return is_array($x) ? array_values(array_filter($x, $whole)) : [];
+}
+
+/** One entry of the log brought up to date, or a new one; on the flash for good before this returns, or it throws: what isn't written down isn't done */
+function hippoOpNote(array $op): array
+{
+    $ops = array_values(array_filter(hippoOps(), fn (array $o): bool => $o['op'] !== $op['op']));
+    $json = jsonEncode(['v' => 1, 'ops' => array_slice([$op, ...$ops], 0, HIPPO_OPS_MAX)]);
+    writeAtomic(hippoOpLog(), $json, 0600, 0, 0);
+    run(['sync', '-f', hippoOpLog()], 60);
+    if (@file_get_contents(hippoOpLog()) !== $json) {
+        throw new RuntimeException('the log on the flash could not be written');
+    }
+    return $op;
+}
+
+/** Does one of his operations run: seen by its lock, never taken for that */
+function hippoOpRuns(): bool
+{
+    return is_file(hippoOpDir() . '/lock') && flockHeld(hippoOpDir() . '/lock');
+}
+
+// ===================================================================== may it be done at all: from Unraid's files and the kernel, no disk is asked
+
+/** Is the array stopped for sure: Unraid says so in exactly that word, and its driver runs none. Starting, stopping, formatting, a file that can't be read: no */
+function hippoOpStopped(array $var, array $paths): bool
+{
+    $md = preg_match('/^mdState=(.*)$/m', (string) @file_get_contents($paths['mdstat'] ?? '/proc/mdstat'), $m) ? trim($m[1]) : '';
+    $runs = array_filter(@scandir($paths['block'] ?? '/sys/class/block') ?: ['md1'], fn (string $n): bool => preg_match('/^md\d+(?:p\d+)?$/D', $n) === 1);
+    return ($var['fsState'] ?? '') === 'Stopped' && !str_starts_with((string) ($var['mdState'] ?? 'STARTED'), 'STARTED') && $md !== '' && !str_starts_with($md, 'STARTED') && $runs === [];
+}
+
+/**
+ * Why nothing is written onto the disk at this place, by everything that can be known without asking a disk or the rest of the server; null: nothing speaks against it yet. $e: its entry in the disk file, $d: hippoFileDisks()
+ *   array     the array isn't stopped                          · none     no table of it is in the file        · blind   he never saw it mounted here: whatever he has of it may be what was wrong with it
+ *   unsure    nobody can say that this device is that disk     · size     it isn't as big as it was            · errors  Unraid counts errors on it, or doesn't call it well
+ *   parity, moved, pool, other, way: hippoSheetOf()
+ */
+function hippoOpNo(?array $e, string $name, ?array $d, array $var, array $paths): ?string
+{
+    if (!hippoOpStopped($var, $paths)) {
+        return 'array';
+    }
+    if ($d === null || ($d['twin'] ?? true)) {
+        return 'unsure';
+    }
+    if ($d['place'] === 'parity') {
+        return 'parity';
+    }
+    if ($e === null || !is_array($e['table'] ?? null)) {
+        return !empty($e['blind']) ? 'blind' : 'none';
+    }
+    $sheet = hippoSheetOf($e, $name, $d);
+    $sys = (string) ($paths['block'] ?? '/sys/class/block');
+    $k = hippoKernel(basename((string) $d['device']), $sys);
+    $byid = hippoSureName($d, $sys);
+    // with another table on it an array disk's first partition is too small for its place: Unraid calls it wrong, and it is the very disk that belongs there
+    $well = num((string) ($d['numErrors'] ?? '0')) === 0 && (in_array($d['status'] ?? '', ['DISK_OK', ''], true) || ($d['status'] ?? '') === 'DISK_WRONG' && $d['place'] === 'data' && ($d['id'] ?? '') !== '' && ($d['id'] ?? '') === ($d['idSb'] ?? null));
+    return match (true) {
+        empty($e['ran']) || !empty($e['blind']) => 'blind',
+        $sheet['no'] !== null => $sheet['no'],
+        $sheet['table'] === [] || ($e['uuid'] ?? '') === '' => 'way',
+        $k === null || $byid === '' || $byid !== ($e['byid'] ?? null) || diskstateId($d) !== ($e['id'] ?? null) => 'unsure',
+        $k['size'] !== ($e['size'] ?? null) || $k['sector'] !== ($e['sector'] ?? null) => 'size',
+        !$well => 'errors',
+        default => null,
+    };
+}
+
+/**
+ * Who works with this disk or one of its partitions right now, null: nobody. Everything the server could hold one with, each asked for itself; one that can't be asked counts as yes.
+ *   mount  a file system of it is mounted, in whatever process's view · swap · over  something of the kernel's is built on it (device mapper, md …) · btrfs · zfs  an imported pool has it · loop · target  it is given to another
+ *   machine (iSCSI) · open  a program has it open: a running VM it was handed to, a copy, a check
+ */
+function hippoOpHeld(array $k, array $paths): ?string
+{
+    $sys = $paths['sys'] ?? '/sys';
+    $proc = $paths['proc'] ?? '/proc';
+    $block = (string) ($paths['block'] ?? '/sys/class/block');
+    $devs = [$k['dev'], ...array_column($k['parts'], 'dev')];
+    $nodes = array_map(fn (string $d): string => "/dev/$d", $devs);
+    $nr = array_map(fn (string $d): string => trim((string) @file_get_contents("$block/$d/dev")), $devs);
+    if (in_array('', $nr, true)) {
+        return 'open';
+    }
+    $is = fn (string $path): bool => in_array($path, $nodes, true) || str_starts_with($path, '/dev/') && in_array((string) @realpath($path), $nodes, true);
+    $swaps = @file_get_contents("$proc/swaps");
+    $own = @file_get_contents("$proc/self/mountinfo");
+    if (!is_string($swaps) || !is_string($own)) {
+        return 'mount';
+    }
+    foreach (explode("\n", $swaps) as $line) {
+        if ($is(strtok($line, " \t") ?: '')) {
+            return 'swap';
+        }
+    }
+    foreach ($devs as $d) {
+        if (array_diff(@scandir("$block/$d/holders") ?: [], ['.', '..'])) {
+            return 'over';
+        }
+        if (glob("$sys/fs/btrfs/*/devices/$d")) {
+            return 'btrfs';
+        }
+    }
+    foreach (glob("$sys/block/loop*/loop/backing_file") ?: [] as $f) {
+        if ($is(trim((string) @file_get_contents($f)))) {
+            return 'loop';
+        }
+    }
+    foreach (glob("$sys/kernel/config/target/core/*/*/udev_path") ?: [] as $f) {
+        if ($is(trim((string) @file_get_contents($f)))) {
+            return 'target';
+        }
+    }
+    // every process: what is mounted where it lives (a container has a view of its own), and what it has open. The name it was opened by says little, the device's numbers all
+    $views = [];
+    $mounted = function (string $text) use ($nr, $is): bool {
+        foreach (explode("\n", $text) as $line) {
+            $w = explode(' ', $line);
+            $from = $w[(int) array_search('-', $w, true) + 2] ?? '';
+            if (in_array($w[2] ?? '', $nr, true) || $is($from)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if ($mounted($own)) {
+        return 'mount';
+    }
+    foreach (glob("$proc/[0-9]*", GLOB_ONLYDIR) ?: [] as $p) {
+        $view = (string) @readlink("$p/ns/mnt");
+        if (!isset($views[$view])) {
+            $views[$view] = true;
+            if ($mounted((string) @file_get_contents("$p/mountinfo"))) {
+                return 'mount';
+            }
+        }
+        foreach (@scandir("$p/fd") ?: [] as $fd) {
+            $to = ctype_digit($fd) ? (string) @readlink("$p/fd/$fd") : '';
+            $s = str_starts_with($to, '/dev/') ? @stat("$p/fd/$fd") : false;                // nothing else is asked: a file on a server that is gone would never answer
+            if ($is($to) || $s !== false && ($s['mode'] & 0170000) === 0060000 && in_array(hippoOpNumbers($s['rdev']), $nr, true)) {
+                return 'open';
+            }
+        }
+    }
+    if (is_dir("$sys/module/zfs")) {
+        [$exit, $out] = run([(string) ($paths['zpool'] ?? 'zpool'), 'status', '-LP'], 30);
+        if ($exit !== 0 || array_filter(preg_split('/\s+/', $out) ?: [], $is)) {
+            return 'zfs';
+        }
+    }
+    return null;
+}
+
+/** A device's number as the kernel writes it in its own files: major:minor */
+function hippoOpNumbers(int $rdev): string
+{
+    return (($rdev >> 8 & 0xfff) | ($rdev >> 32 & ~0xfff)) . ':' . (($rdev & 0xff) | ($rdev >> 12 & ~0xff));
+}
+
+// ===================================================================== what stands on the disk
+
+/**
+ * The disk itself, read (both its ends, and where its data must begin): {state, seen, now, no}. Null: it didn't answer as it should.
+ *   state  ok: the good table · gone: none · front, end: only that one of a GPT's two copies is broken, the other is the good one · other: another table, whole
+ *   seen   what both ends look like: the click and the job must mean the same · now: what the table of today says, in sfdisk's words · parts: how many partitions it has
+ *   no     proof: where the record has the data the file system it knows doesn't stand — then the table would lead nowhere, and something else may be there
+ */
+function hippoOpRead(array $e, array $k): ?array
+{
+    [$a, $start] = hippoAsk('start', $k['dev']);
+    [$b, $end] = hippoAsk('spot', $k['dev'], ['n' => HIPPO_MIB, 'at' => $k['size'] - HIPPO_MIB]);
+    if ($a !== 0 || $b !== 0 || strlen($start) !== HIPPO_MIB || strlen($end) !== HIPPO_MIB) {
+        return null;
+    }
+    $good = $e['table'];
+    $t = hippoTable($start, $end, $k['size'], $k['sector']);
+    $spare = $good['label'] === 'gpt' && ($t === null || $t['key'] !== $good['key']) ? hippoGpt($end, $k['size'] - HIPPO_MIB, $k['size'] - $k['sector'], $k['sector']) : null;
+    $state = match (true) {
+        $t === null => ($spare['key'] ?? null) === $good['key'] ? 'front' : 'gone',
+        $t['key'] !== $good['key'] => 'other',
+        $good['tail'] !== null && $t['tail'] === null => 'end',
+        default => 'ok',
+    };
+    [, $from, $size] = array_column($good['parts'], null, 0)[(int) ($e['part'] ?? 1)] ?? [0, 0, 0];
+    $read = function (int $at, int $n) use ($k, $from): ?string {
+        [$exit, $out] = hippoAsk('spot', $k['dev'], ['at' => $from + $at, 'n' => $n]);
+        return $exit === 0 && strlen($out) === $n ? $out : null;
+    };
+    $stands = $size <= 0 || $from + $size > $k['size'] ? null : hippoWhyStands($read, $size);
+    $fs = hippoWhyLives($stands);
+    $sure = $fs !== null && $fs === (!empty($e['luks']) ? 'luks' : (string) ($e['fs'] ?? '')) && hippoWhyUuid($stands, $fs) !== '' && hippoWhyUuid($stands, $fs) === hippoWhyPlain((string) ($e['uuid'] ?? ''));
+    [$exit, $words] = hippoAsk('table', $k['dev']);
+    return ['state' => $state, 'seen' => hash('sha256', $start . $end), 'now' => $exit === 0 ? substr(trim($words), 0, 4096) : '', 'parts' => count($t['parts'] ?? []), 'no' => $sure ? null : 'proof', 'start' => $start, 'end' => $end];
+}
+
+/** Does a self-test of its own run on the disk (test), null: no — one that knows no self-tests runs none */
+function hippoOpSays(array $d, array $paths): ?string
+{
+    [$dev, $type] = hippoSmartType(diskstateId($d), basename((string) $d['device']), $paths['config'] ?? '/boot/config');
+    return hippoTestRead((array) json_decode(hippoAsk('about', $dev, [], $type)[1], true))['run'] !== null ? 'test' : null;
+}
+
+/** How often something was written to a disk since the server started (the kernel counts): any number but the one he left behind, and somebody else was there */
+function hippoOpWrites(string $dev, array $paths): int
+{
+    $w = preg_split('/\s+/', trim((string) @file_get_contents(($paths['block'] ?? '/sys/class/block') . "/$dev/stat")));
+    return isset($w[4]) && ctype_digit($w[4]) ? (int) $w[4] : -1;
+}
+
+// ===================================================================== the blocks
+
+/** One of the sheet's blocks, exactly as it stands there, in a shell that knows nothing of its own. Done only when its last word is OK. $GLOBALS['hippoOpShell']: the tests' disks */
+function hippoOpBlock(string $block): bool
+{
+    $out = isset($GLOBALS['hippoOpShell']) ? (string) $GLOBALS['hippoOpShell']($block)
+        : run(['env', '-i', 'PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL=C', 'HOME=/', 'bash', '--noprofile', '--norc', '-c', $block], HIPPO_OP_WAIT, HIPPO_MIB)[1];
+    $lines = explode("\n", rtrim($out));
+    return end($lines) === 'OK';
+}
+
+/** The way back from the way back: what stood there before, from the two files he had saved — one block like the sheet's, and it compares at its end */
+function hippoOpBack(array $e, array $saves): string
+{
+    $file = fn (string $k): string => '/boot/' . $saves[$k]['file'];
+    $steps = ["DISK=/dev/disk/by-id/{$e['byid']}", "START={$file('start')}", ...(isset($saves['end']) ? ["END={$file('end')}"] : []), 'SIZE=$(blockdev --getsize64 $DISK)', "[ \"\$SIZE\" = {$e['size']} ]",
+              "[ \"\$(md5sum < \$START)\" = \"{$saves['start']['md5']}  -\" ]", ...(isset($saves['end']) ? ["[ \"\$(md5sum < \$END)\" = \"{$saves['end']['md5']}  -\" ]", 'AT=$(( $SIZE - $(stat -c %s $END) ))'] : []),
+              'dd if=$START of=$DISK bs=64K conv=fdatasync', ...(isset($saves['end']) ? ['dd if=$END of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync'] : []),
+              'blockdev --flushbufs $DISK', 'cmp -n $(stat -c %s $START) $START $DISK', ...(isset($saves['end']) ? ['cmp -i 0:$AT $END $DISK'] : [])];
+    return hippoSheetRun($steps, 'DISK START END SIZE AT');
+}
+
+/** The files the sheet's `save` block lays onto the flash, for this disk */
+function hippoOpSaved(string $base, array $paths): array
+{
+    return glob(($paths['boot'] ?? '/boot') . "/$base-[0-9]*-start.img") ?: [];
+}
+
+/** A file's bytes from the flash itself, not from the memory in between; null: it can't be read */
+function hippoOpFromFlash(string $file, array $paths): ?string
+{
+    run(['sync', '-f', $file], 60);
+    [$exit, $out] = run(['dd', "if=$file", 'bs=1M', 'iflag=direct', 'status=none'], 60, 4 * HIPPO_MIB);
+    if ($exit !== 0) {
+        [$exit, $out] = run(['dd', "if=$file", 'bs=1M', 'status=none'], 60, 4 * HIPPO_MIB);            // not every file system of a boot drive can be read past it
+    }
+    return $exit === 0 ? $out : null;
+}
+
+/** The kernel told to read the table anew: does it have exactly the partitions of $parts afterwards. False: something holds the old ones, and only a restart helps */
+function hippoOpTold(string $dev, array $parts, array $paths): bool
+{
+    [$exit] = isset($GLOBALS['hippoOpTell']) ? [$GLOBALS['hippoOpTell']($dev)] : run(['blockdev', '--rereadpt', "/dev/$dev"], 60);
+    for ($i = 0; $exit === 0 && $i < 20; $i++) {
+        $now = hippoKernel($dev, (string) ($paths['block'] ?? '/sys/class/block'))['parts'] ?? null;
+        if ($now !== null && count($now) === count($parts) && hippoKernelHas($now, ['parts' => $parts])) {
+            return true;
+        }
+        usleep(250000);
+    }
+    return false;
+}
+
+// ===================================================================== the job
+
+/**
+ * `agent.php ramjob hippocrash-op look | write <place> <serial> <seen> | undo <operation>`. One at a time, and none while an examination of his reads (its lock is held for as long: none begins either, should the array be started meanwhile).
+ * However it ends is said in look.json (`said`): the page shows it
+ */
+function hippoOpJob(array $args, ?array $paths = null): int
+{
+    $paths ??= hippoPaths();
+    is_dir(hippoOpDir()) || @mkdir(hippoOpDir(), 0700, true);
+    $lock = @fopen(hippoOpDir() . '/lock', 'ce');
+    $exam = @fopen(hippoExamLock(), 'ce');
+    if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        return 1;
+    }
+    if (function_exists('pcntl_async_signals')) {
+        pcntl_async_signals(true);          // whoever ends it gently ends nothing half done: it is short, and it writes only once
+        array_map(fn (int $s) => pcntl_signal($s, SIG_IGN), [SIGTERM, SIGINT, SIGHUP]);
+    }
+    $do = (string) ($args[0] ?? '');
+    $said = ['do' => $do, 'name' => $do === 'write' ? (string) ($args[1] ?? '') : '', 'id' => $do === 'write' ? (string) ($args[2] ?? '') : ''];
+    try {
+        $said = match (true) {
+            $exam === false || !flock($exam, LOCK_EX | LOCK_NB) => ['no' => 'busy'],
+            $do === 'look' => hippoOpLook($paths),
+            $do === 'write' && count($args) === 4 => hippoOpWrite((string) $args[1], (string) $args[2], (string) $args[3], $paths),
+            $do === 'undo' && count($args) === 2 => hippoOpUndo((string) $args[1], $paths),
+            default => ['no' => 'unknown'],
+        } + $said;
+    } catch (Throwable $e) {
+        logLine('Dr. Hippocrash: the operation ended with an error - ' . $e->getMessage());
+        $said = ['no' => 'failed'] + $said;
+    }
+    hippoOpKeep('look', ['said' => ['at' => time()] + $said] + hippoOpKept('look'));
+    hippoOpKeep('step', null);
+    return ($said['no'] ?? null) === null ? 0 : 1;
+}
+
+/** What Unraid and the record say of the disk at a place at this very moment: [entry|null, hippoFileDisks()|null, var.ini, kernel|null] */
+function hippoOpNow(string $name, array $paths): array
+{
+    $disks = hippoFileDisks(readCfg((string) $paths['disks_ini'], true));
+    $d = $disks[$name] ?? null;
+    return [$d === null ? null : hippoOpRecord()[diskstateId($d)] ?? null, $d, readCfg((string) $paths['var_ini']), $d === null ? null : hippoKernel(basename((string) $d['device']), (string) ($paths['block'] ?? '/sys/class/block'))];
+}
+
+/** The disk file as the flash has it: with the array stopped there is no other */
+function hippoOpRecord(): array
+{
+    return hippoFileShape(readJson(hippoFlashFile())['disks'] ?? null);
+}
+
+/** Everything that speaks against it, asked in the order of what it costs; the disk itself last. [why not|null, hippoOpRead()|null] */
+function hippoOpAsk(string $name, array $paths): array
+{
+    [$e, $d, $var, $k] = hippoOpNow($name, $paths);
+    $no = hippoOpNo($e, $name, $d, $var, $paths) ?? hippoOpQuiet($k, $paths);
+    if ($no !== null) {
+        return [$no, null];
+    }
+    $no = hippoOpSays($d, $paths);
+    $read = $no === null ? hippoOpRead($e, $k) : null;
+    return [$no ?? ($read === null ? 'unread' : null), $read];
+}
+
+/** hippoOpHeld(), asked up to three times: Unraid itself opens a disk for the blink of an eye (its temperature, its SMART values) */
+function hippoOpQuiet(array $k, array $paths): ?string
+{
+    for ($i = 0; ($by = hippoOpHeld($k, $paths)) === 'open' && $i < 2; $i++) {
+        usleep(700000);
+    }
+    return $by === null ? null : "held_$by";
+}
+
+/** «Look»: every disk he has a table of, read — the user's click, so a sleeping one wakes. One after the other, each told at once */
+function hippoOpLook(array $paths, ?string $one = null): array
+{
+    $kept = hippoOpKept('look');
+    $seen = $one === null ? [] : (array) ($kept['disks'] ?? []);
+    $shut = null;
+    foreach (hippoFileDisks(readCfg((string) $paths['disks_ini'], true)) as $name => $d) {
+        if ($one !== null && (string) $name !== $one || $d['place'] === 'parity' || diskstateId($d) === '') {
+            continue;
+        }
+        hippoOpKeep('step', ['do' => 'look', 'step' => 'look', 'name' => (string) $name, 'at' => time()]);
+        [$no, $r] = hippoOpAsk((string) $name, $paths);
+        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
+        if ($no === 'array') {
+            $shut = 'array';                // somebody started it meanwhile: no further disk is asked
+            break;
+        }
+    }
+    hippoOpKeep('look', ['v' => 1, 'at' => $one === null ? time() : $kept['at'] ?? null, 'boot' => hippoBoot(), 'disks' => $seen ?: new stdClass()] + $kept);
+    return ['no' => $shut];
+}
+
+/** Does the kernel have exactly the partitions of the good table that stands on the disk. Not after a job that ended between writing and telling it, nor after another program wrote one: then a restart is what is missing */
+function hippoOpKnows(string $name, array $paths): bool
+{
+    [$e, , , $k] = hippoOpNow($name, $paths);
+    return $k !== null && is_array($e['table'] ?? null) && count($k['parts']) === count($e['table']['parts']) && hippoKernelHas($k['parts'], $e['table']);
+}
+
+/**
+ * The operation. $seen: what both ends of the disk looked like when the page showed it. Everything is asked anew here, and what can change meanwhile once more right before the block that writes; what follows that block only looks.
+ * Said: {no: why it wasn't done | null, op: the entry in the log}
+ */
+function hippoOpWrite(string $name, string $id, string $seen, array $paths): array
+{
+    $step = fn (string $s) => hippoOpKeep('step', ['do' => 'write', 'step' => $s, 'name' => $name, 'at' => time()]);
+    $step('check');
+    [$e, $d] = hippoOpNow($name, $paths);
+    if ($d === null || diskstateId($d) !== $id) {
+        return ['no' => 'changed'];
+    }
+    [$no, $was] = hippoOpAsk($name, $paths);
+    $no ??= match (true) {
+        !hash_equals($was['seen'], $seen) => 'changed',
+        $was['state'] === 'ok' => 'ok',
+        default => $was['no'],
+    };
+    if ($no !== null) {
+        hippoOpLook($paths, $name);
+        return ['no' => $no];
+    }
+    $raw = hippoTableRaw($e['table'], $e['size']);
+    $base = (string) hippoSheetName($e);
+    $blocks = array_column(hippoSheet($e), 1, 0);
+    $tidy = fn () => array_map(fn (string $x) => @unlink(($paths['tmp'] ?? '/tmp') . "/$base-$x"), ['start', 'end', 'now', 'piece']);
+    try {
+        $step('save');
+        $boot = (string) ($paths['boot'] ?? '/boot');
+        $need = strlen($raw[0]) + strlen($raw[1]);
+        if ((float) @disk_free_space($boot) < $need + HIPPO_OP_ROOM) {
+            return ['no' => 'room'];
+        }
+        $before = hippoOpSaved($base, $paths);
+        if (!hippoOpBlock($blocks['table'])) {
+            return ['no' => 'table'];
+        }
+        $saved = hippoOpBlock($blocks['save']) ? array_values(array_diff(hippoOpSaved($base, $paths), $before)) : [];
+        $saves = count($saved) === 1 ? hippoOpSaves($saved[0], $raw, $was, $paths) : null;
+        if ($saves === null) {
+            return ['no' => 'save'];            // nothing is written onto a disk before what stands there lies whole on the flash
+        }
+        $op = hippoOpNote(['op' => gmdate('Ymd-His') . '-' . bin2hex(random_bytes(2)), 'at' => time(), 'name' => $name, 'id' => $id, 'size' => $e['size'], 'place' => $d['place'], 'label' => $e['table']['label'], 'key' => $e['table']['key'], 'stood' => $was['state'],
+            'phase' => 'writing', 'boot' => hippoBoot(), 'start' => hippoWhyStart(readCfg((string) $paths['var_ini'])), 'saves' => $saves, 'back' => hippoOpFirst($id, $saves, $raw) ?? $saves, 'wrote' => ['start' => md5($raw[0]), 'end' => $raw[1] === '' ? null : md5($raw[1])],
+            'parity' => $d['place'] === 'data' && ($was['state'] === 'other' || $e['table']['label'] === 'mbr' && str_contains(substr($was['end'], -16896), 'EFI PART')) && hippoOpParity($paths)]);
+
+        $step('write');
+        [$e2, $d2, $var, $k] = hippoOpNow($name, $paths);
+        $no = hippoOpNo($e2, $name, $d2, $var, $paths) ?? hippoOpQuiet($k, $paths) ?? ($d2 === null || diskstateId($d2) !== $id || $e2 !== $e ? 'changed' : null);
+        $ends = $no === null ? hippoOpEnds($k) : null;
+        $no ??= $ends === null ? 'unread' : (!hash_equals($seen, hash('sha256', implode('', $ends))) ? 'changed' : (hippoOpStopped(readCfg((string) $paths['var_ini']), $paths) ? null : 'array'));
+        if ($no !== null) {
+            hippoOpNote(['phase' => 'stop', 'no' => $no, 'end' => time()] + $op);
+            return ['no' => $no];
+        }
+        $done = hippoOpBlock($blocks['write']);
+
+        $step('look');
+        $ends = hippoOpEnds($k);
+        $good = $ends !== null && str_starts_with($ends[0], $raw[0]) && str_ends_with($ends[1], $raw[1]);
+        if (!$done || !$good) {
+            // the block stopped. By far the most often before it wrote anything: one of its own questions had another answer
+            $same = $ends !== null && hash_equals($seen, hash('sha256', implode('', $ends)));
+            $op = hippoOpNote(['phase' => $same ? 'stop' : 'half', 'no' => $same ? 'block' : 'half', 'end' => time(), 'after' => $ends === null ? null : hash('sha256', implode('', $ends)), 'writes' => hippoOpWrites($k['dev'], $paths)] + $op);
+            return ['no' => $op['no'], 'op' => $op['op']];
+        }
+        $looks = hippoOpBlock($blocks['look']);
+        $told = $looks && hippoOpTold($k['dev'], $e['table']['parts'], $paths);
+        $op = hippoOpNote(['phase' => $looks ? ($told ? 'ok' : 'reboot') : 'half', 'no' => $looks ? null : 'half', 'end' => time(), 'after' => hash('sha256', implode('', $ends)), 'writes' => hippoOpWrites($k['dev'], $paths)] + $op);
+        logLine("Dr. Hippocrash: partition table written back onto $name ($id), {$op['phase']}; what stood there before: /boot/{$saves['start']['file']}");
+        hippoOpLook($paths, $name);
+        return ['no' => $op['no'], 'op' => $op['op']];
+    } finally {
+        $tidy();
+    }
+}
+
+/** Both ends of a disk as they are now, past every cache: [the first MiB, the last]; null: it didn't answer */
+function hippoOpEnds(array $k): ?array
+{
+    [$a, $start] = hippoAsk('start', $k['dev']);
+    [$b, $end] = hippoAsk('spot', $k['dev'], ['n' => HIPPO_MIB, 'at' => $k['size'] - HIPPO_MIB]);
+    return $a === 0 && $b === 0 && strlen($start) === HIPPO_MIB && strlen($end) === HIPPO_MIB ? [$start, $end] : null;
+}
+
+/** Is there a parity disk that works */
+function hippoOpParity(array $paths): bool
+{
+    return (bool) array_filter(readCfg((string) $paths['disks_ini'], true), fn (array $d): bool => ($d['type'] ?? '') === 'Parity' && ($d['device'] ?? '') !== '');
+}
+
+/** What the `save` block laid onto the flash, read again from there: {start, end?: {file, md5}} — null unless it is byte for byte what stood on the disk where the table goes. $raw: the table's two ends, $was: hippoOpRead() */
+function hippoOpSaves(string $start, array $raw, array $was, array $paths): ?array
+{
+    $out = [];
+    foreach (['start' => substr($was['start'], 0, strlen($raw[0])), 'end' => $raw[1] === '' ? '' : substr($was['end'], -strlen($raw[1]))] as $k => $bytes) {
+        $file = substr($start, 0, -strlen('start.img')) . "$k.img";
+        if ($bytes === '') {
+            continue;
+        }
+        if (hippoOpFromFlash($file, $paths) !== $bytes) {
+            return null;
+        }
+        $out[$k] = ['file' => basename($file), 'md5' => md5($bytes)];
+    }
+    return $out;
+}
+
+/**
+ * The last operation on this disk was broken off in the middle: then what it had saved is what stood there before he ever began, and the way back leads there. Only when the disk still looks like that: each of its two ends ($now: what
+ * was saved of them just now) is either what stood there then or already the good one ($raw). Null: nothing of the kind
+ */
+function hippoOpFirst(string $id, array $now, array $raw): ?array
+{
+    $last = array_values(array_filter(hippoOps(), fn (array $o): bool => $o['id'] === $id && $o['phase'] !== 'stop'))[0] ?? null;
+    $back = $last !== null && in_array($last['phase'], ['writing', 'half', 'undoing', 'undo_half'], true) && is_array($last['back'] ?? null) ? $last['back'] : null;
+    if ($back === null || array_keys($back) !== array_keys($now)) {
+        return null;
+    }
+    foreach (array_keys($now) as $i => $k) {
+        if (!in_array($now[$k]['md5'], [$back[$k]['md5'] ?? '', md5($raw[$i])], true)) {
+            return null;
+        }
+    }
+    return $back;
+}
+
+/**
+ * Why an operation can't be taken back any more, by what can be known without reading the disk; null: it can. nothing: nothing of his stands there · later: another one came after it · boot: the server was started since ·
+ * started: the array was · written: somebody wrote to the disk
+ */
+function hippoOpFast(array $op, array $ops, array $var, ?array $k, array $paths): ?string
+{
+    $newer = array_filter($ops, fn (array $o): bool => $o['id'] === $op['id'] && $o['at'] >= $op['at'] && $o['op'] !== $op['op'] && $o['phase'] !== 'stop');
+    return match (true) {
+        !in_array($op['phase'], HIPPO_OP_DONE, true) || !is_array($op['back'] ?? null) || !is_string($op['after'] ?? null) => 'nothing',
+        $newer !== [] => 'later',
+        $op['boot'] !== hippoBoot() => 'boot',
+        $op['start'] !== hippoWhyStart($var) => 'started',
+        $k === null || hippoOpWrites($k['dev'], $paths) !== ($op['writes'] ?? null) || ($op['writes'] ?? -1) < 0 => 'written',
+        default => null,
+    };
+}
+
+/** The way back: what stood on the disk before, as long as nothing happened to it since. Said: {no, op} */
+function hippoOpUndo(string $which, array $paths): array
+{
+    $ops = hippoOps();
+    $op = array_values(array_filter($ops, fn (array $o): bool => $o['op'] === $which))[0] ?? null;
+    if ($op === null) {
+        return ['no' => 'unknown'];
+    }
+    $say = ['name' => $op['name'], 'id' => $op['id'], 'op' => $op['op']];
+    hippoOpKeep('step', ['do' => 'undo', 'step' => 'check', 'name' => $op['name'], 'at' => time()]);
+    $check = function () use ($op, $ops, $paths): array {
+        [$e, $d, $var, $k] = hippoOpNow($op['name'], $paths);
+        $no = hippoOpFast($op, $ops, $var, $k, $paths);
+        $no = $no !== null ? "undo_$no" : ($d === null || diskstateId($d) !== $op['id'] || ($e['table']['key'] ?? null) !== $op['key'] ? 'changed' : hippoOpNo($e, $op['name'], $d, $var, $paths) ?? hippoOpQuiet($k, $paths));
+        $ends = $no === null ? hippoOpEnds($k) : null;
+        return [$no ?? ($ends === null ? 'unread' : (hash_equals($op['after'], hash('sha256', implode('', $ends))) ? null : 'undo_written')), $e, $k];
+    };
+    [$no, $e, $k] = $check();
+    $back = [];
+    foreach ($no === null ? $op['back'] : [] as $n => $f) {
+        $back[$n] = preg_match('/^[\w.-]+\.img$/D', (string) ($f['file'] ?? '')) ? hippoOpFromFlash(($paths['boot'] ?? '/boot') . '/' . $f['file'], $paths) : null;
+        $no = $back[$n] !== null && md5($back[$n]) === ($f['md5'] ?? null) ? $no : 'undo_gone';
+    }
+    $no ??= isset($back['start']) && isset($back['end']) === ($op['wrote']['end'] !== null) ? $check()[0] : 'undo_gone';
+    if ($no !== null) {
+        return ['no' => $no] + $say;
+    }
+    hippoOpKeep('step', ['do' => 'undo', 'step' => 'write', 'name' => $op['name'], 'at' => time()]);
+    $op = hippoOpNote(['phase' => 'undoing'] + $op);
+    $done = hippoOpBlock(hippoOpBack($e, $op['back']));
+    $ends = hippoOpEnds($k);
+    $good = $done && $ends !== null && str_starts_with($ends[0], $back['start']) && str_ends_with($ends[1], $back['end'] ?? '');
+    $told = $good && hippoOpTold($k['dev'], hippoTable($ends[0], $ends[1], $k['size'], $k['sector'])['parts'] ?? [], $paths);
+    hippoOpNote(['phase' => $good ? 'undone' : 'undo_half', 'undone' => time(), 'told' => $told] + $op);
+    logLine("Dr. Hippocrash: the operation on {$op['name']} ({$op['id']}) " . ($good ? 'was taken back' : 'could not be taken back whole'));
+    hippoOpLook($paths, $op['name']);
+    return ['no' => $good ? null : 'undo_half', 'told' => $told] + $say;
+}
+
+// ===================================================================== while the array is stopped: the night shift
+
+/** Every second from the night shift. True: it stays on for him — he works here: nobody else leaves his disk file on the flash (his let-go takes it away) */
+function hippoOpNight(?float $now = null, ?callable $start = null): bool
+{
+    $now ??= hrtime(true) / 1e9;
+    $ask = hippoOpKept('ask');
+    $here = is_file(hippoFlashFile());
+    if ($ask || !$here) {
+        hippoOpKeep('ask', null);
+    }
+    if (!$here) {
+        is_file(hippoOpDir() . '/state.json') && hippoOpKeep('state', null);
+        return false;
+    }
+    $args = $ask ? hippoOpWish($ask, time()) : null;
+    if ($args !== null && !hippoOpRuns()) {
+        hippoOpKeep('step', ['do' => $args[0], 'step' => 'begin', 'name' => $args[0] === 'write' ? $args[1] : '', 'at' => time()]);
+        ($start ?? 'hippoOpStart')($args);
+        $GLOBALS['hippoOpNext'] = -INF;
+    }
+    if ($now >= ($GLOBALS['hippoOpNext'] ?? -INF) || $ask) {
+        $state = hippoOpState(hippoPaths());
+        $GLOBALS['hippoOpNext'] = $now + ($state['job'] !== null ? 1 : HIPPO_OP_EVERY);
+        hippoOpKeep('state', $state);
+    }
+    return true;
+}
+
+/** What the web side left, as the job's words — only in exactly its shape, and fresh */
+function hippoOpWish(array $ask, int $now): ?array
+{
+    $text = fn (string $k, string $like): bool => is_string($ask[$k] ?? null) && preg_match($like, $ask[$k]) === 1;
+    if (!is_int($ask['at'] ?? null) || abs($now - $ask['at']) > HIPPO_OP_ASK) {
+        return null;
+    }
+    return match (true) {
+        ($ask['do'] ?? null) === 'look' => ['look'],
+        ($ask['do'] ?? null) === 'write' && $text('disk', '/^[\w.~-]{1,64}$/D') && $text('id', '/^[^\x00-\x1f]{1,120}$/D') && $text('seen', '/^[0-9a-f]{64}$/D') => ['write', $ask['disk'], $ask['id'], $ask['seen']],
+        ($ask['do'] ?? null) === 'undo' && $text('op', '/^[0-9a-f-]{1,40}$/D') => ['undo', $ask['op']],
+        default => null,
+    };
+}
+
+/** The job begun as a process of its own, with nothing of the night shift's open: it lives on when that one ends because the array starts */
+function hippoOpStart(array $args): void
+{
+    $p = @proc_open(['setsid', '-f', '/bin/sh', '-c', 'exec "$@"' . closeInheritedFds(), 'sh', PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'ramjob', HIPPO_OP_JOB, ...$args],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, '/');
+    if (is_resource($p)) {
+        proc_close($p);
+    }
+}
+
+/**
+ * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, disks: each with a place but parity: {name, place, id, size, label, no, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic()}
+ */
+function hippoOpState(array $paths): array
+{
+    $var = readCfg((string) $paths['var_ini']);
+    $record = hippoOpRecord();
+    $look = hippoOpKept('look');
+    $look = ($look['boot'] ?? null) === hippoBoot() ? $look : [];
+    $runs = hippoOpRuns();
+    $step = hippoOpKept('step');
+    $disks = [];
+    foreach (hippoFileDisks(readCfg((string) $paths['disks_ini'], true)) as $name => $d) {
+        $id = diskstateId($d);
+        if ($d['place'] === 'parity' || $id === '') {
+            continue;
+        }
+        $e = $record[$id] ?? null;
+        $seen = is_array($look['disks'][$id] ?? null) && ($look['disks'][$id]['name'] ?? null) === (string) $name ? $look['disks'][$id] : null;
+        $raw = is_array($e['table'] ?? null) ? hippoTableRaw($e['table'], (int) ($e['size'] ?? 0)) : null;
+        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'text' => (string) ($e['table']['text'] ?? ''),
+                    'sector' => $e['sector'] ?? null, 'no' => hippoOpNo($e, (string) $name, $d, $var, $paths), 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
+    }
+    $fresh = $step && ($runs || time() - (int) ($step['at'] ?? 0) < 10);           // just begun: it has no lock yet
+    return ['v' => 1, 'time' => time(), 'array' => (string) ($var['fsState'] ?? ''), 'stopped' => hippoOpStopped($var, $paths), 'disks' => $disks, 'at' => $look['at'] ?? null,
+            'job' => $fresh ? $step : null, 'said' => is_array($look['said'] ?? null) ? $look['said'] : null, 'ops' => hippoOpPublic($paths, $var, $runs)];
+}
+
+/** The log as a page shows it, newest first: each with `undo`: null — it can be taken back — or why not; broken: it was broken off in the middle (the power, a crash) */
+function hippoOpPublic(array $paths, array $var, bool $runs): array
+{
+    $ops = hippoOps();
+    $at = [];
+    foreach (hippoFileDisks(readCfg((string) $paths['disks_ini'], true)) as $d) {
+        $at[diskstateId($d)] = basename((string) $d['device']);
+    }
+    return array_map(fn (array $o): array => array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'phase', 'no', 'parity', 'undone', 'told'])) + [
+        'files' => array_column([...array_values($o['saves']), ...($o['back'] ?? null) === $o['saves'] ? [] : array_values((array) ($o['back'] ?? []))], 'file'), 'broken' => in_array($o['phase'], ['writing', 'undoing'], true) && !$runs,
+        'undo' => hippoOpStopped($var, $paths) ? hippoOpFast($o, $ops, $var, isset($at[$o['id']]) ? hippoKernel($at[$o['id']], (string) ($paths['block'] ?? '/sys/class/block')) : null, $paths) : 'started'], array_slice($ops, 0, 5));
+}
+
+// ===================================================================== while the array runs: the agent
+
+/** For his page: the last operations, and whether the operation could be done now — with the array running never, and why */
+function hippoOpPage(array $paths): array
+{
+    return ['ops' => is_file(hippoOpLog()) ? hippoOpPublic($paths, readCfg((string) $paths['var_ini']), hippoOpRuns()) : []];
+}
+
+/** The log of the operations into the data folder, once it is there and whenever it changed. Nothing is there to copy: nothing is asked but one file's time */
+function hippoOpTick(): void
+{
+    clearstatcache(true, hippoOpLog());
+    $at = @filemtime(hippoOpLog());
+    if ($at === false || $at === ($GLOBALS['hippoOpCopied'] ?? null)) {
+        return;
+    }
+    $json = @file_get_contents(hippoOpLog());
+    if (is_string($json) && is_array(json_decode($json, true)) && @file_get_contents(hippoOpLogCopy()) !== $json) {
+        writeAtomic(hippoOpLogCopy(), $json, 0600);
+    }
+    $GLOBALS['hippoOpCopied'] = $at;
+}
