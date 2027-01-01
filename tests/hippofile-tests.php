@@ -87,7 +87,8 @@ function hippoMade(string $fs, bool $again = false): array
     }
     $luks = $again ? 'bbbbbbbb-0004-4000-8000-000000000004' : 'aaaaaaaa-0004-4000-8000-000000000004';
     return match ($fs) {
-        'xfs'   => [0, hippoLong('xfs', $raw($x), 32 << 20), 0, 4, 'aaaaaaaa-0001-4000-8000-000000000001'],
+        // (its second allocation group is made to begin 512 KiB in, with the superblock it has there too: hippoSecond() and the sheet ask for it)
+        'xfs'   => [0, str_pad($sb = hippoLong('xfs', substr_replace($raw($x), pack('N', 128), 84, 4), 32 << 20), 128 * 4096, "\0") . $sb, 0, 4, 'aaaaaaaa-0001-4000-8000-000000000001'],
         'btrfs' => [65536, hippoLong('btrfs', $raw($b), 32 << 20), 65600, 8, 'aaaaaaaa-0002-4000-8000-000000000002'],
         'ext4'  => [1024, $raw($e), 1080, 2, 'aaaaaaaa-0003-4000-8000-000000000003'],
         'luks2' => [0, hippoMakeLuks2($luks), 0, 6, $luks],
@@ -118,6 +119,16 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
     }
     file_put_contents("$tmp/way", "0\n");
     file_put_contents("$tmp/log", "[    1.000000] md_write_method=1\n");              // from long ago: the last one holds
+}
+
+/** The second sign of a file system hippoMade() made, where it has one that isn't among those bytes: [[offset, bytes], …] from the partition's beginning on. $psize: how long that is */
+function hippoFarSign(string $fs, string $bytes, int $psize): array
+{
+    if ($fs === 'btrfs' && $psize > (64 << 20) + 4096) {
+        $sb = substr_replace(substr($bytes, 0, 4096), pack('P', 64 << 20), 0x30, 8);
+        return [[64 << 20, substr_replace($sb, strrev(hash('crc32c', substr($sb, 32, 4064), true)), 0, 4)]];
+    }
+    return $fs === 'zfs' ? [[intdiv($psize, 262144) * 262144 - 524288 + 16384, $bytes]] : [];
 }
 
 /** A superblock that says the file system is this long, with its checksum right: what it says after somebody made it bigger (xfs_growfs, btrfs filesystem resize, resize2fs) */
@@ -1951,7 +1962,7 @@ function testHippoSheetKnown(): void
                 $put($part, $psize, [$made($old), ...$wiped, [$at + ($old === 'xfs' ? 200 : 236), "\xa5\x5a"]]);
                 $broken["$old, an old ZFS known beside it"] = $run(hippoSheetMarks(['besides' => [[hippoMade('zfs')[4], 'zfs_member', 0]]] + $e)[0][1]);
             }
-            $mine = [...$ends($gpt), $made($old, false, $far)];
+            $mine = [...$ends($gpt), $made($old, false, $far), ...array_map(fn (array $m): array => [$far + $m[0], $m[1]], hippoFarSign($old, $bytes, $psize))];
             $whole = $put($disk, $size, $mine);
             foreach (['nothing happened' => [], 'its beginning wiped' => [[0, str_repeat("\0", 32768)]], 'both ends wiped' => [[0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]],
                 'another table, nothing in it' => [[0, substr($x[0], 0, 17408)], [$size - 16896, substr($x[1], -16896)]],
@@ -3137,7 +3148,7 @@ function testHippoHeadBlock(): void
                 'its beginning gone, the mark written before it all the same (blkid calls it encrypted, without a uuid): the sheet sends straight to the header' => [array_reduce($e['marks'], fn (string $x, array $m): string => substr_replace($x, (string) hex2bin($m[1]), $m[0], intdiv(strlen($m[1]), 2)), $gone(0, 2 * HIPPO_MIB)), $stop], 'noise all over it' => [$noise, $way],
                 'the second copy broken' => [$gone(16384, 4096), $way], 'encrypted anew under the same uuid' => [$made($type, $uuid), $stop], 'another disk\'s' => [$made($type), $stop],
                 ...array_combine(array_map(fn (string $f): string => "formatted since: $f", ['xfs', 'btrfs', 'zfs', 'ext4']), array_map(fn (string $f): array => [str_pad(str_repeat("\0", hippoMade($f)[0]) . hippoMade($f)[1], 4 * HIPPO_MIB, "\0"), $stop], ['xfs', 'btrfs', 'zfs', 'ext4'])),
-                'an xfs that wrote over its beginning only' => [substr_replace($good, str_pad(hippoMade('xfs')[1], 4096, "\0"), 0, 4096), $stop]] as $what => [$bytes, $want]) {
+                'an xfs that wrote over its beginning only' => [substr_replace($good, substr(hippoMade('xfs')[1], 0, 4096), 0, 4096), $stop]] as $what => [$bytes, $want]) {
                 exec('rm -rf ' . escapeshellarg($room));
                 mkdir("$room/boot", 0700, true);
                 mkdir("$room/tmp", 0700, true);

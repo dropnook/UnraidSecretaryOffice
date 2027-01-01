@@ -73,7 +73,11 @@ function hippoOps(): array
     $whole = fn ($o): bool => is_array($o) && !array_filter(['op', 'name', 'id', 'phase', 'boot', 'start'], fn (string $k): bool => !is_string($o[$k] ?? null)) && is_int($o['at'] ?? null) && is_array($o['saves'] ?? null);
     $ops = is_array($x) ? array_values(array_filter($x, $whole)) : [];
     $late = hippoOpKept('late');
-    return $whole($late) && $late['boot'] === hippoBoot() ? array_map(fn (array $o): array => $o['op'] === $late['op'] && in_array($o['phase'], ['writing', 'undoing'], true) ? $late : $o, $ops) : $ops;
+    if (!$whole($late) || $late['boot'] !== hippoBoot()) {
+        return $ops;
+    }
+    // … nor is it forgotten while the flash is away altogether
+    return !in_array($late['op'], array_column($ops, 'op'), true) ? [$late, ...$ops] : array_map(fn (array $o): array => $o['op'] === $late['op'] && in_array($o['phase'], ['writing', 'undoing'], true) ? $late : $o, $ops);
 }
 
 /** One entry of the log brought up to date, or a new one; read again from the flash itself before this returns, or it throws: what isn't written down isn't done */
@@ -720,9 +724,9 @@ function hippoOpUndo(string $which, array $paths): array
         $no = $no !== null ? "undo_$no" : ($d === null || diskstateId($d) !== $op['id'] || ($e['table']['key'] ?? null) !== $op['key'] ? 'changed' : hippoOpNo($e, $op['name'], $d, $var, $paths) ?? hippoOpQuiet($k, $paths));
         $ends = $no === null ? hippoOpEnds($k) : null;
         $no ??= $ends === null ? 'unread' : (hash_equals($op['after'], hash('sha256', implode('', $ends))) ? null : 'undo_written');
-        return [$no ?? (hippoOpStopped(readCfg((string) $paths['var_ini']), $paths) ? null : 'array'), $e, $k];
+        return [$no ?? (hippoOpStopped(readCfg((string) $paths['var_ini']), $paths) ? null : 'array'), $e, $k, $ends];
     };
-    [$no, $e, $k] = $check();
+    [$no, $e, $k, $ends] = $check();
     $back = [];
     foreach ($no === null ? $op['back'] : [] as $n => $f) {
         $back[$n] = preg_match('/^[\w.-]+\.img$/D', (string) ($f['file'] ?? '')) ? hippoOpFromFlash(($paths['boot'] ?? '/boot') . '/' . $f['file']) : null;
@@ -734,7 +738,9 @@ function hippoOpUndo(string $which, array $paths): array
     }
     hippoOpKeep('step', ['do' => 'undo', 'step' => 'write', 'name' => $op['name'], 'at' => time()]);
     try {
-        hippoOpNote(['phase' => 'undoing', 'since' => time()] + $op);
+        // … and what the disk looks like once it is taken back: then that is known even if he is ended before he can say so (hippoOpIs())
+        $to = $back['start'] . substr($ends[0], strlen($back['start'])) . substr($ends[1], 0, HIPPO_MIB - strlen($back['end'] ?? '')) . ($back['end'] ?? '');
+        hippoOpNote(['phase' => 'undoing', 'since' => time(), 'to' => hash('sha256', $to)] + $op);
     } catch (Throwable $e) {
         logLine('Dr. Hippocrash: nothing was taken back, for the log on the flash does not take it - ' . $e->getMessage());
         hippoOpNoted($op);
@@ -925,7 +931,11 @@ function hippoOpIs(array $op): string
 {
     $look = hippoOpKept('look');
     $d = ($look['boot'] ?? null) === hippoBoot() ? $look['disks'][$op['id']] ?? [] : [];
-    return in_array($op['phase'], ['writing', 'undoing'], true) && ($d['state'] ?? null) === 'ok' && ($d['at'] ?? 0) > ($op['since'] ?? $op['at'] - 1) ? (empty($d['old']) ? 'ok' : 'reboot') : $op['phase'];
+    $since = ($d['at'] ?? 0) > ($op['since'] ?? $op['at'] - 1);
+    if ($since && $op['phase'] === 'undoing' && is_string($op['to'] ?? null) && ($d['seen'] ?? null) === $op['to']) {
+        return 'undone';
+    }
+    return in_array($op['phase'], ['writing', 'undoing'], true) && ($d['state'] ?? null) === 'ok' && $since ? (empty($d['old']) ? 'ok' : 'reboot') : $op['phase'];
 }
 
 /** His last operation on this disk, if the good table was written back after $since (when it was last examined): then what the record says of it is over, though nobody has examined it yet. Null: none, or it didn't go well */

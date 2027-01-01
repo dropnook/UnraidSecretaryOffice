@@ -40,7 +40,7 @@ const HIPPO_WHY_MARKS = ['ext' => [[1080, "\x53\xef"]], 'ntfs' => [[3, 'NTFS    
 
 // ===================================================================== what stands on it (pure: $read gives the bytes)
 
-/** An XFS at $at: {sb: its superblock is there and right, sum: false — its checksum is wrong, ag: its allocation headers are there, root: where its root folder lies, live: that folder reads right}; null: no sign of one */
+/** An XFS at $at: {sb: its superblock is there and right, sum: false — its checksum is wrong, ag: its allocation headers are there, root: where its root folder lies, live: that folder reads right, second: where its second allocation group begins, with a superblock of its own}; null: no sign of one */
 function hippoWhyXfs(string $b, callable $read): ?array
 {
     $sb = substr($b, 0, 4) === 'XFSB';
@@ -52,7 +52,7 @@ function hippoWhyXfs(string $b, callable $read): ?array
     }
     $new = $sane && ($x['version'] & 15) === 5;
     $sum = $new ? hexdec(hash('crc32c', substr_replace(substr($b, 0, $x['sector']), "\0\0\0\0", 224, 4))) === unpack('V', substr($b, 224, 4))[1] : null;
-    $out = ['sb' => $sane, 'sum' => $sum, 'ag' => (bool) $ags, 'root' => null, 'live' => false, 'uuid' => bin2hex($x['uuid']), 'bytes' => $x['blocks'] * $x['block']];
+    $out = ['sb' => $sane, 'sum' => $sum, 'ag' => (bool) $ags, 'root' => null, 'live' => false, 'uuid' => bin2hex($x['uuid']), 'bytes' => $x['blocks'] * $x['block'], 'second' => $x['agblocks'] * $x['block']];
     if (!$sane || $sum === false || $x['root'] <= 0) {
         return $out;
     }

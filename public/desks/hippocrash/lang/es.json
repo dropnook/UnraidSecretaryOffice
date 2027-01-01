@@ -338,6 +338,7 @@
   "op.undo": "Deshacer",
   "op.undo_ask": "¿Deshacer la operación en {name}?",
   "op.undo_text": "Vuelvo a escribir en este disco lo que había antes de la operación. Después vuelve a estar tan enfermo como antes.",
+  "op.no_undo.nothing": "Ya no se puede deshacer: no sé cómo estaba el disco justo después de escribir.",
   "op.no_undo.started": "Ya no se puede deshacer: desde entonces se inició el array.",
   "op.no_undo.boot": "Ya no se puede deshacer: desde entonces se reinició el servidor.",
   "op.no_undo.written": "Ya no se puede deshacer: desde entonces se ha escrito en el disco, o ya no está.",

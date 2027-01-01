@@ -67,6 +67,7 @@ final class HippoOpBench
         $md > 0 && $this->b->md($md, $dev, $first * 512, $x['size']);
         $this->b->write("{$dev}1", 0, $x['start']);
         $this->b->write("{$dev}1", $x['size'] - strlen($x['end']), $x['end']);
+        array_map(fn (array $m) => $this->b->write("{$dev}1", ...$m), $x['more']);
         $this->numbers($dev);
     }
 
@@ -578,6 +579,7 @@ function testHippoOpGrown(): void
                     'luks2' => $sb,
                     default => hippoLong($fs, $sb, $bytes),
                 });
+                array_map(fn (array $m) => $o->b->write('sdc', $from + $m[0], $m[1]), hippoFarSign($fs, $sb, $len));
                 $fs === 'luks2' && $o->b->write('sdc', 0, substr(hippoMakeMbr(64, intdiv($bytes, 512), 'grew')[0], 0, 512));
             };
             $try = function (string $block) use ($o, $run, $blocks): array {
@@ -666,6 +668,25 @@ function testHippoOpMoved(): void
                 $lay($table($first + 1024));
                 $o->kernel($dev);
                 same("$at: another table at that place, and nothing of it there: written back", null, $o->operate($name)['no'] ?? null);
+                // moved, and no table anywhere tells of it any more, nor the kernel: the beginning it left is whole, and what stands farther in is shifted: its second sign isn't where it belongs
+                $shift = function () use ($o, $dev, $first, $fs, $x): void {
+                    foreach ($fs === 'xfs' ? $x['more'] : [[intdiv($x['size'], 262144) * 262144 - 524288, str_repeat("\0", 262144)]] as [$far, $bytes]) { $o->b->write($dev, $first * 512 + $far, str_repeat("\0", strlen($bytes))); }
+                };
+                $o->again();
+                $o->accident($dev, 'zero');
+                $shift();
+                $sum = $o->sum();
+                same("$at: no table left, and the kernel doesn't know either: no", ['long', [], 'gone', 'forum', $sum], [$o->operate($name)['no'] ?? null, $o->kinds(), ($row = $o->shown($name))['state'], $row['todo'], $o->sum()]);
+                same("$at: … nor does the sheet write", ['STOP', $sum], [$try($blocks['write']), $o->sum()]);
+                $entry = hippoOpRecord()["MODEL_SERIAL-$name"];
+                $fits = array_filter(explode("\n", hippoSheetFits($entry, $first . ':' . intdiv($x['size'], 512))), fn (string $l): bool => $l !== '');
+                $odd = [];
+                foreach ($fits as $line) {
+                    $without = substr_replace($blocks['write'], '', (int) strpos($blocks['write'], "$line\n"), strlen($line) + 1);
+                    $says = $without === $blocks['write'] ? 'not in it' : $try($without);
+                    $says !== 'OK' && $says !== 'not in it' && $o->sum() === $sum || $odd[] = trim($line) . " $says";
+                }
+                same("$at: … with a line of that question lost neither", [true, []], [count($fits) > 5, $odd]);
             }
         } finally {
             $o->close();
@@ -733,6 +754,49 @@ function testHippoOpLate(): void
         $o->before = [];
         $o->operate('disk1');
         same('hippo op late: the next entry brings the flash up to date, and the one in RAM is gone', [['ok', 'undone'], []], [array_column(json_decode((string) file_get_contents(hippoOpLog()), true)['ops'], 'phase'), hippoOpKept('late')]);
+
+        // the stick is away altogether, its log with it: what was done isn't forgotten
+        $o->job('undo', hippoOps()[0]['op']);
+        $o->before['write'] = $fail;
+        $o->operate('disk1');
+        unlink(hippoOpLog());
+        same('hippo op late: no log to be read at all: the operation still stands there, and how it ended', ['ok', false, null], array_values($op()));
+        $old();
+
+        // … and after a restart nobody knows any more what he left on the disk: it is in order, and the page says why there is no way back
+        $o->before = [];
+        unlink(hippoOpDir() . '/late.json');
+        $o->job('look');
+        same('hippo op late: what the disk looked like after the writing is lost: in order, and no way back, with its reason', ['ok', false, 'nothing'], array_values($op()));
+        foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
+            check("hippo op late: … which is a sentence on the page ($l)", is_string(json_decode((string) file_get_contents(dirname(__DIR__) . "/public/desks/hippocrash/lang/$l.json"), true)['op.no_undo.nothing'] ?? null));
+        }
+    } finally {
+        $o->close();
+    }
+
+    // ended after the undoing wrote, before he could say so: broken off, until the next look finds the disk as it was to be
+    $o = new HippoOpBench('hippo-op-late-undo', 'gpt');
+    try {
+        $op = fn (): array => array_intersect_key(hippoOpState($GLOBALS['hippoPaths'])['ops'][0], ['phase' => 1, 'broken' => 1]);
+        $o->accident('sdc', 'foreign');
+        $ill = $o->sum();
+        $tell = $GLOBALS['hippoOpTell'];
+        $o->operate('disk1');
+        $GLOBALS['hippoOpTell'] = function (): int { throw new RuntimeException('ended here'); };
+        try { $o->job('undo', hippoOps()[0]['op']); } catch (RuntimeException) { }
+        $GLOBALS['hippoOpTell'] = $tell;
+        same('hippo op late: ended right after the undoing: in the middle, as far as he knows', ['undoing', $ill], [hippoOps()[0]['phase'], $o->sum()]);
+        $o->kernel('sdc');
+        hippoOpNote(['since' => hippoOps()[0]['since'] - 1] + hippoOps()[0]);              // a second ago: he was started again
+        $last = (int) filesize($o->b->at['sdc'][0]) - 512;
+        $byte = (string) file_get_contents($o->b->at['sdc'][0], false, null, $last, 512);
+        $o->b->write('sdc', $last, str_repeat('x', 512));
+        $o->job('look');
+        same('hippo op late: … its last sector is another: then it stays broken off', ['undoing', true], array_values($op()));
+        $o->b->write('sdc', $last, $byte);
+        $o->job('look');
+        same('hippo op late: … he looks, and the disk is what it was before he came: taken back, not broken off', ['undone', false], array_values($op()));
     } finally {
         $o->close();
     }

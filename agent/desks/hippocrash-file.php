@@ -890,7 +890,7 @@ function hippoSheetMoved(string $uuid, string $place): string
  * The last question at the place its own partition had ($place, in sectors): does the file system there still fit into it. Somebody may have made the partition bigger and the file system with it, and nobody examined the disk
  * since: the record's table is then an old one, and cut short by it neither XFS nor btrfs can be mounted any more (tried). How long it is its own superblock says — through blkid the last block and a block's size (FSSIZE
  * leaves out XFS's log; -n: with something known beside it blkid has to be told which one is meant), for a ZFS through zdb, which takes the copy: what its label calls asize, and 4.5 MiB for the labels themselves. Not said, and its uuid stands there: STOP. Nothing of it there: there is nothing to
- * cut, and its mark comes back after the table. An encrypted one says nowhere how long it is: there a partition of today's that begins at the same place and is longer is the sign (not one that
+ * cut, and its mark comes back after the table. And its second sign must stand there too, where it has one: hippoSecond(). An encrypted one says nowhere how long it is: there a partition of today's that begins at the same place and is longer is the sign (not one that
  * reaches past the disk's end: nobody made that here).
  * Every one of its lines lost leaves a STOP, or no command at all
  */
@@ -902,9 +902,15 @@ function hippoSheetFits(array $e, string $place): string
         return '';
     }
     [$from, $len] = explode(':', $place);
+    // … and it must stand there as a whole: its second sign too (hippoSecond()), or only the shell of a moved one is left
+    $second = match ($type) {
+        'xfs'   => ['set -- "$@" $(for X in 4 84; do', '  od -An -tu4 --endian=big -j$X -N4 $GOOD-now; done)', '[ $# = 4 ] && [ $(( $1 * $2 )) -le $LEN ] && UUID_AT=32 &&', '  cmp -n 16 -i $UUID_AT:$(( FROM + ${UUID_AT:?} + $3 * $4 )) $GOOD-now $DISK ||'],
+        'btrfs' => ['[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] && UUID_AT=65568 &&', '  { [ $(( $1 * $2 )) -le 67112960 ] ||', '  cmp -n 16 -i $UUID_AT:$(( FROM + ${UUID_AT:?} + 67043328 )) $GOOD-now $DISK; } ||'],
+        default => ['[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] ||'],
+    };
     $lines = $type === 'crypto_LUKS' ? ["for L in \$(echo \"\$T\" |", "  sed -n 's/^[^ ]* *: *start= *$from, *size= *\\([0-9]*\\).*/\\1/p'); do", "  [ \$L -le $len ] || [ \$(( $from + L )) -gt \$(( SIZE / S )) ] || exit", 'done'] : ["[ \$P = $place ] || continue",
-        ...($type === 'zfs_member' ? ["set -- \$(zdb -l \$GOOD-now | sed -n 's/^ *asize: \\([0-9]*\\)\$/\\1 + 4718592/p' |", '  sort -n | tail -n 1)', '[ $# = 3 ] && [ $(( $* )) -le $LEN ] ||']
-            : ['set -- $(', '  blkid -p' . (hippoOwn($e)['besides'] && preg_match('/^[a-z0-9_]{2,20}$/D', $type) ? " -n $type" : '') . ' -s FSLASTBLOCK -s FSBLOCKSIZE -o value -O $FROM -S $LEN $DISK)', '[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] ||']),
+        ...($type === 'zfs_member' ? ["set -- \$(zdb -l \$GOOD-now | sed -n 's/^ *asize: \\([0-9]*\\)\$/\\1 + 4718592/p' |", '  sort -n | tail -n 1) $(zdb -l $GOOD-now | grep -c "^ *labels = .*2")', '[ $# = 4 ] && [ $4 = 1 ] && [ $(( $1 + $3 )) -le $LEN ] ||']
+            : ['set -- $(', '  blkid -p' . (hippoOwn($e)['besides'] && preg_match('/^[a-z0-9_]{2,20}$/D', $type) ? " -n $type" : '') . ' -s FSLASTBLOCK -s FSBLOCKSIZE -o value -O $FROM -S $LEN $DISK)', ...$second]),
         '  [ "$(wipefs -n -i -O USAGE,UUID $GOOD-now |', "    grep -c ' $uuid *\$')\" = 0 ] || exit"];
     return implode('', array_map(fn (string $l): string => "    $l\n", $lines));
 }

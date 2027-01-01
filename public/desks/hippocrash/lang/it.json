@@ -338,6 +338,7 @@
   "op.undo": "Annullare l'operazione",
   "op.undo_ask": "Annullare l'operazione su {name}?",
   "op.undo_text": "Riscrivo su questo disco quello che c'era prima dell'operazione. Dopo è di nuovo malato come prima.",
+  "op.no_undo.nothing": "Non si può più annullare: non so com'era il disco subito dopo la scrittura.",
   "op.no_undo.started": "Non si può più annullare: da allora l'array è stato avviato.",
   "op.no_undo.boot": "Non si può più annullare: da allora il server è stato riavviato.",
   "op.no_undo.written": "Non si può più annullare: da allora sul disco si è scritto, oppure non c'è più.",

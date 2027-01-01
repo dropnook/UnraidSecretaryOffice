@@ -338,6 +338,7 @@
   "op.undo": "Rückgängig machen",
   "op.undo_ask": "Operation an {name} rückgängig machen?",
   "op.undo_text": "Ich schreibe auf diese Disk zurück, was vor der Operation dort stand. Danach ist sie wieder so krank wie vorher.",
+  "op.no_undo.nothing": "Rückgängig machen geht nicht mehr: Mir fehlt, wie die Disk gleich nach dem Schreiben aussah.",
   "op.no_undo.started": "Rückgängig machen geht nicht mehr: Das Array wurde seither gestartet.",
   "op.no_undo.boot": "Rückgängig machen geht nicht mehr: Der Server wurde seither neu gestartet.",
   "op.no_undo.written": "Rückgängig machen geht nicht mehr: Auf die Disk wurde seither geschrieben, oder sie ist nicht mehr da.",

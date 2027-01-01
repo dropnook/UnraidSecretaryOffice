@@ -33,6 +33,7 @@ function hippoHands(array $e): bool
  *   fits   it is no longer than its partition was. An encrypted one never says how long it is: one as long as it was is whole, a longer one was made so by somebody — and that the second copy of a GPT still tells when the first is
  *          lost, and the kernel, as long as it works with the partitions from before
  *   moved  that very file system begins somewhere else by now (a partition editor moves it whole): what still stands at its old place is a shell of it, as whole as it looks, and with the record's table back the files would be lost
+ *          Also told by the place alone, where no table and no kernel knows of another any more: hippoSecond()
  *   leads  where a table that isn't the record's leads: same: to that very file system, it fits in, and the partition has the number Unraid mounts — so nothing happened, whatever else is different (a signature, a number, a name) ·
  *          else: something stands there that the record doesn't know · nowhere. Null: there is none, or it is the good one
  *
@@ -63,7 +64,7 @@ function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
     $fs = in_array($fs, ['', 'auto'], true) ? (string) hippoWhyLives($s) : $fs;
     $kind = in_array($fs, HIPPO_HANDS, true) ? 'ext' : $fs;
     // is it that very one: true · false · null: of its kind, and more he can't read (a btrfs with a checksum he doesn't reckon among them). An ext's number stands 1128 bytes into it
-    $number = fn (?array $s, int $start): string => $kind === 'ext' ? bin2hex((string) $on($start)(1128, 16)) : hippoWhyUuid($s, $fs);
+    $number = fn (?array $s, int $start): string => $kind === 'ext' ? bin2hex(substr((string) $on($start)(0, 4096), 1128, 16)) : hippoWhyUuid($s, $fs);
     $is = function (?array $s) use ($fs, $kind, $uuid): ?bool {
         if (in_array($fs, HIPPO_READS, true) && !($fs === 'btrfs' && ($s['btrfs'] ?? null) !== null && $s['btrfs']['good'] === null)) {
             return $uuid !== '' && hippoWhyLives($s) === $fs && hippoWhyUuid($s, $fs) === $uuid;
@@ -89,6 +90,7 @@ function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
             $moved = $moved || $is($x) === true || $is($x) === null && $uuid !== '' && $number($x, $at) === $uuid;
         }
     }
+    $moved = $moved || in_array($own, ['whole', 'bare'], true) && !hippoSecond($s, $fs, $uuid, $size, $on($from));
     $leads = null;
     if ($t !== null && $t['key'] !== $good['key']) {
         $leads = 'nowhere';
@@ -115,6 +117,25 @@ function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
         }
     }
     return count($mute) > 0 ? null : ['own' => $own, 'fits' => $fs === 'luks' ? $once <= $size : $need !== null && $need <= $size, 'moved' => $moved, 'leads' => $leads];
+}
+
+/**
+ * Does a second sign of this file system, farther in, stand where it belongs as well. Somebody who moves a partition a little to the right leaves the old beginning behind, whole — but what comes after it is overwritten with itself,
+ * shifted: XFS's superblock of the second allocation group, btrfs's copy at 64 MiB, ZFS's third label (its sum holds at its own place alone; the fourth's place could hold the third, moved by just one label) are then not there. Moved
+ * farther than that sign, both stand; and an encrypted one has none, neither do ext2 to ext4 get asked: that stays unknown. $read(offset, count) from its beginning on, always 4 KiB and their multiples
+ */
+function hippoSecond(?array $s, string $fs, string $uuid, int $size, callable $read): bool
+{
+    $at = match ($fs) {
+        'xfs' => $s['xfs']['second'] ?? 0,
+        'btrfs' => min($size, $s['btrfs']['bytes'] ?? $size) > 64 * HIPPO_MIB + 4096 ? 64 * HIPPO_MIB : null,
+        'zfs' => 0,
+        default => null,
+    };
+    if ($at === null || $fs === 'zfs') {
+        return $at === null || ($s['zfs'][2]['pool'] ?? '') === $uuid;
+    }
+    return $at > 0 && $at + 4096 <= $size && bin2hex(substr((string) $read($at, 4096), 32, 16)) === $uuid;       // … 4 KiB: a disk of such sectors gives no less
 }
 
 /**

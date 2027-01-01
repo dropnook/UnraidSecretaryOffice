@@ -338,6 +338,7 @@
   "op.undo": "Undo",
   "op.undo_ask": "Undo the operation on {name}?",
   "op.undo_text": "I write back onto this disk what stood there before the operation. After that it is as ill as before.",
+  "op.no_undo.nothing": "It can't be undone any more: I don't know what the disk looked like right after the writing.",
   "op.no_undo.started": "It can't be undone any more: the array was started since.",
   "op.no_undo.boot": "It can't be undone any more: the server was restarted since.",
   "op.no_undo.written": "It can't be undone any more: the disk was written to since, or it is gone.",

@@ -17,13 +17,14 @@ const HIPPO_Y_SAID = [
     'xfs'  => ['XFS ({dev}): Mounting V5 Filesystem 5891422b-73ee-4843-a15e-22f776131e7a', 'XFS ({dev}): Failed to read root inode 0x80, error 117', 'XFS ({dev}): Uncorrected metadata errors detected; please run xfs_repair.'],
 ];
 
-/** One recorded image: {size, sector, start, end} */
+/** One recorded image: {size, sector, start, end, more: what else of it is asked about: [[offset, bytes], …] — an XFS's second allocation group begins with a superblock of its own, which was not recorded: made from the first} */
 function hippoWhyImage(string $case): array
 {
     static $all = null;
     $all ??= json_decode((string) file_get_contents(__DIR__ . '/fixtures/hippowhy/disks.json'), true);
     $x = $all[$case];
-    return ['start' => (string) gzdecode((string) base64_decode($x['start'])), 'end' => (string) gzdecode((string) base64_decode($x['end']))] + $x;
+    $x = ['start' => (string) gzdecode((string) base64_decode($x['start'])), 'end' => (string) gzdecode((string) base64_decode($x['end']))] + $x;
+    return $x + ['more' => str_starts_with($x['start'], 'XFSB') ? [[unpack('N', substr($x['start'], 84, 4))[1] * unpack('N', substr($x['start'], 4, 4))[1], substr($x['start'], 0, 512)]] : []];
 }
 
 /** $dev carries this image in its only partition, as Unraid lays it: an MBR, from sector 64 on; the kernel knows it. Gives the disk's bytes */
@@ -36,6 +37,7 @@ function hippoWhyPut(HippoBench $b, string $dev, string $case, string $byid, int
     $md > 0 && $b->md($md, $dev, $at, $x['size']);
     $b->write("{$dev}1", 0, $x['start']);
     $b->write("{$dev}1", $x['size'] - strlen($x['end']), $x['end']);
+    array_map(fn (array $m) => $b->write("{$dev}1", ...$m), $x['more']);
     return $size;
 }
 
