@@ -4951,7 +4951,8 @@ function watchmanPosture(array $f, array $seen, array $prev = [], array $intende
         $add('partner_friend', ['names' => watchmanNames(array_values($friend)), 'n' => count($friend)]
             + ($paths ? ['keys' => watchmanNames($paths), 'stored' => in_array(false, array_column($keys, 'stored'), true) ? 0 : 1, 'keys_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['paths'])))))] : [])
             + ($env ? ['env' => watchmanNames($env), 'env_names' => watchmanNames(array_values(array_intersect_key($friend, array_filter($keys, fn ($k) => !empty($k['env'])))))] : []),
-            implode('|', [implode(',', array_keys($friend)), ...array_map(fn ($x) => 'keys:' . strtr($x, '|', '/'), $paths), ...array_map(fn ($x) => "env:$x", $env)]), $lead);
+            implode('|', [implode(',', array_keys($friend)), ...$ways = [...array_map(fn ($x) => 'keys:' . strtr($x, '|', '/'), $paths), ...array_map(fn ($x) => "env:$x", $env)]]), $lead);
+        $tips['partner_friend']['parts'] = [implode(',', array_keys($friend)), ...$ways];      // … kept with «I know, thanks»: less of it is no news (watchmanPostureLess())
     }
     // the router's clock (the network, watchnetClock()): its lines' time off their arrival — every correlation would be off with it
     $clock = is_array($seen['net']['clock'] ?? null) ? $seen['net']['clock'] : [];
@@ -4979,7 +4980,7 @@ function watchmanPostureKnown(?array $file, array $tips, ?callable $texts = null
     foreach ((array) ($file['acks'] ?? []) as $id => $a) {
         if (isset(WATCH_POSTURE[(string) $id]) && is_array($a) && is_string($a['sig'] ?? null)) {      // 1.96: kept while the tip is away
             $acks[(string) $id] = ['sig' => $a['sig'], 'time' => (int) ($a['time'] ?? 0),
-                                   'text' => is_string($a['text'] ?? null) ? $a['text'] : $texts((string) $id)];
+                                   'text' => is_string($a['text'] ?? null) ? $a['text'] : $texts((string) $id)] + (is_array($a['parts'] ?? null) ? ['parts' => $a['parts']] : []);
         }
     }
     return $file === null && !$acks ? null : ['acks' => $acks];
@@ -4993,17 +4994,16 @@ function watchmanPostureKnown(?array $file, array $tips, ?callable $texts = null
 function watchmanPostureIsKnown(array $tip, ?array $file, ?callable $texts = null): bool
 {
     $a = $file['acks'][$tip['id']] ?? null;
-    if (!is_array($a) || (($a['sig'] ?? null) !== $tip['sig'] && !watchmanPostureLess($tip, (string) ($a['sig'] ?? '')))) {
+    if (!is_array($a) || (($a['sig'] ?? null) !== $tip['sig'] && !watchmanPostureLess($tip['parts'] ?? null, $a['parts'] ?? null))) {
         return false;
     }
     return !is_string($a['text'] ?? null) || $a['text'] === ($texts ?? 'watchmanPostureText')((string) $tip['id']);
 }
 
 /** partner_friend: only less of what was thanked for (2.1.2: a way of Kopia's keys is gone, or just can't be seen) is no news; the friends are the same */
-function watchmanPostureLess(array $tip, string $sig): bool
+function watchmanPostureLess(mixed $now, mixed $was): bool
 {
-    [$now, $was] = [explode('|', $tip['sig']), explode('|', $sig)];
-    return $tip['id'] === 'partner_friend' && $now[0] === $was[0] && !array_diff($now, $was);
+    return is_array($now) && is_array($was) && $now && $was && ($now[0] ?? null) === ($was[0] ?? null) && !array_diff($now, array_filter($was, 'is_string'));
 }
 
 /** What a posture tip says: a short hash of its English posture.<id>.title and .why (the page's words for it) */
@@ -5043,7 +5043,7 @@ function watchmanPostureAck(mixed $id, mixed $on, ?string $dir = null, ?int $now
         $old = readJson("$dir/posture.json");
         $new = ['acks' => (array) ($old['acks'] ?? [])];
         if ($on) {
-            $new['acks'][$id] = ['sig' => $tip['sig'], 'time' => $now, 'text' => watchmanPostureText($id)];
+            $new['acks'][$id] = ['sig' => $tip['sig'], 'time' => $now, 'text' => watchmanPostureText($id)] + (isset($tip['parts']) ? ['parts' => $tip['parts']] : []);
         } else {
             unset($new['acks'][$id]);
         }

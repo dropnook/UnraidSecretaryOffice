@@ -293,9 +293,16 @@ function testKopiaKeysWatchman(): void
     $two = $tip(['a1b2c3d4' => ['paths' => ['appdata/kopia', 'appdata/kopia-old'], 'stored' => false, 'env' => ['KOPIA_PASSWORD']]]);
     same('watch kopia keys: what goes to which friend', [['appdata/kopia', 'Vault', 'KOPIA_PASSWORD', 'Vault'], 'appdata/kopia, appdata/kopia-old', false],
         [[$one['p']['keys'] ?? null, $one['p']['keys_names'] ?? null, $one['p']['env'] ?? null, $one['p']['env_names'] ?? null], $two['p']['keys'] ?? null, isset($none['p']['keys']) || isset($none['p']['env'])]);
-    $knows = fn (array $said, array $tip): bool => watchmanPostureIsKnown($tip, ['acks' => ['partner_friend' => ['sig' => $said['sig'], 'time' => 1]]]);
+    // as his page keeps it (watchmanPostureAck()), and as his next round carries it on
+    $dir = hardeningTmp('watch-keys');
+    $knows = function (array $said, array $tip) use ($dir): bool {
+        file_put_contents("$dir/state.json", json_encode(['posture' => ['tips' => [$said]]]));
+        watchmanPostureAck('partner_friend', true, $dir, 1000, false);
+        return watchmanPostureIsKnown($tip, watchmanPostureKnown(readJson("$dir/posture.json"), [$said]));
+    };
     same('watch kopia keys: news beside what was known; «I know, thanks» holds for it, and when a way is gone or can\'t be seen; a new way is news', [false, true, true, false],
         [$knows($none, $one), $knows($one, $one), $knows($one, $none), $knows($one, $two)]);
+    hardeningRm($dir);
     foreach (['en', 'de', 'it', 'fr', 'es'] as $l) {
         $w = json_decode((string) file_get_contents(OFFICE_WEB . "/desks/watchman/lang/$l.json"), true);
         check("watch kopia keys: said with its way out ($l)", str_contains($w['posture.partner_friend.keys'] ?? '', '{path}') && str_contains($w['posture.partner_friend.stored'] ?? '', '{names}') && str_contains($w['posture.partner_friend.stored_alone'] ?? '', '{path}') && str_contains($w['posture.partner_friend.env'] ?? '', '{env}'));
