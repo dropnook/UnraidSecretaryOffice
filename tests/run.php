@@ -3893,8 +3893,8 @@ function testJackLive(): void
     $plans = jackLiveOfficeJob("$t/sproc", 99);
     same('live sleep: the office\'s long jobs — a live fetch, the look and Ms. Snapshotini\'s plans are none; a restore, a backup run, her deleting several at once are',
         [false, true, true, true, false], [$quiet, $restore, $backup, $bulk, $plans]);
-    $plgJobs = preg_match('/^jobs="[^"\n]*agent\\\\\.php job \(([^)]+)\)/m', (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), $mj) ? $mj[1] : '';
-    check('live sleep: his list of the office\'s long jobs is the update guard\'s', $plgJobs !== '' && str_contains(JACK_LIVE_SLEEP_JOBS, "job (?:$plgJobs)(?: |\$)"));
+    $plgJobs = preg_match('/^jobs="[^"\n]*agent\\\\\.php (\(job \([^)]+\)\|[^)]+\))\(/m', (string) file_get_contents(OFFICE_DIR . '/plugin/unraid-secretary-office.plg'), $mj) ? str_replace('(', '(?:', $mj[1]) : '';
+    check('live sleep: his list of the office\'s long jobs is the update guard\'s', $plgJobs !== '' && str_contains(JACK_LIVE_SLEEP_JOBS, "agent\\.php $plgJobs(?: |\$)"), $plgJobs);
     // the page: the setting under the switch, the lines on his list, the texts ×5
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/jack/desk.js');
     check('live sleep page: the setting under the switch (shown only while it is ticked), a line per outcome on his list',
