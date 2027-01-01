@@ -5376,12 +5376,20 @@ async function opDoctor(browser) {
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
       for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.start_not']], ['op-half', ['op.half', 'op.undo', '-op.failed', 'op.start_not']], ['op-broken', ['op.broken', 'op.after_parity', 'op.go']], ['op-none', ['op.none_seen', 'op.old', '-op.auto', 'op.left']],
-        ['op-mine', ['op.failed', 'op.no.mine', 'op.no.long']], ['op-failed', ['op.no.failed', '-op.failed', 'op.done_reboot', 'op.auto']], ['op-astray', ['op.astray', 'op.no.half', '-op.failed']]]) {
+        ['op-mine', ['op.failed', 'op.no.mine', 'op.no.long']], ['op-failed', ['op.no.failed', '-op.failed', 'op.done_reboot', 'op.auto']], ['op-astray', ['op.astray', 'op.astray_do', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
         for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
         await fits(name);
         await shot(`10-${name}`);
       }
+      const busy = state('op-look');
+      busy.op.said = { at: busy.time, do: 'look', name: '', id: '', no: 'busy' };
+      await open(busy);
+      is(await has('op.no.busy') && !await has('op.start_not') && await button('op.look').count() === 1, 'a look that did not go through: why not is missing, or it can\'t be asked for again');
+      const twice = state('op-done');
+      twice.op.ops.push({ ...twice.op.ops[0], op: '20261224-130000-0a1b', at: twice.op.ops[0].at - 900, phase: 'half', no: 'half', undo: 'later' });
+      await open(twice);
+      is(await has('op.after') && await has('op.bad') && !await has('op.half'), 'operated on twice: the first one still says what to do');
       is(asked().length === 3, 'something was sent without a click');
       // the search, on a page loaded while the array is stopped: nobody counts as hired then, and the operating table is found and opens all the same
       await page.goto('about:blank');
@@ -5401,7 +5409,21 @@ async function opDoctor(browser) {
       await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
       await page.waitForTimeout(1800);
       is(await has('op.no_undo.started') && !await button('op.undo').count() && await page.evaluate(() => document.querySelector('#sso-desk').innerText.length > 200), 'the array runs again: the page did not come back, or still offers the way back');
+      is(await order('op.none', 'op.done', 'op.after_runs', 'op.after_parity') && !await has('op.after') && !await page.locator('#sso-desk a', { hasText: w['today.go'] }).count(), 'the array runs again: what to do next is missing, or the array is to be started, or there is an emergency left');
+      await fits('after');
       await shot('11-danach');
+      await open(state('op-after-broken'));
+      is(await has('op.bad') && await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.broken') && await has('op.state.gone', { name: D2 }), 'broken off, and the array runs: what to do now is missing, or the array is not to be started');
+      await fits('after, broken off');
+      await shot('12-danach-abgebrochen');
+      const after = state('op-after-broken');
+      after.file.disks.forEach((x) => { x.state = 'ok'; });
+      await open(after);
+      is(await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.none'), 'broken off, the record from before knows of nothing: that nobody needs an operation is claimed');
+      after.file.disks.forEach((x) => { x.at = after.op.ops[0].at + 60; });
+      after.op.saves = after.op.ops[0].files.slice(0, 1);
+      await open(after);
+      is(await has('op.bad') && !await has('op.bad_runs', { examine: w['exam.now'] }) && await has('op.none') && await has('op.left'), 'examined since: still to be examined, or a backup nobody tells of is not named');
       await ctx.close();
     }
   } catch (e) {

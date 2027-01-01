@@ -753,7 +753,7 @@ to a disk, on the operating table and on your click: the partition table from th
     inside an encrypted disk, and says so. Any doubt, and he writes nothing and says why.
   - Afterwards: start the array, open a few files, and have him examine again in the disk record. If he says so, finish with a parity check with *Write corrections to parity* ticked: what replaced or wiped the table on an array disk went past the parity. He starts none of it himself.
   - **Undo** puts back exactly what stood there before, as long as the array wasn't started, the server not restarted and nothing written to the disk since. The copies in `/boot` stay, even when you let him go.
-  - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten.
+  - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten. Copies in `/boot` that his log says nothing about are named on the page.
   - If you divided the disk anew yourself, that is no case for him: press *That was me* in the disk record. If today's table leads to the same file system and it fits in, he takes it for that and writes nothing.
   - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors. The page says so, with what to do instead.
 - Only what Mr. Backupsy's runs made counts as a backup. Counters are compared with the

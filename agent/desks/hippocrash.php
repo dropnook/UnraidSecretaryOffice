@@ -22,6 +22,7 @@ declare(strict_types=1);
  *   hippocrash-server.php the server itself: mainboard, CPU, memory, cards
  */
 
+require_once __DIR__ . '/../lib/paritywhy.php';
 require_once __DIR__ . '/hippocrash-look.php';
 require_once __DIR__ . '/hippocrash-exam.php';
 require_once __DIR__ . '/hippocrash-why.php';

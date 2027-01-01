@@ -26,7 +26,14 @@ function disks(look, seen = true) {
 const state = (o) => ({ v: 1, time: NOW, stopped: true, op: { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o } });
 const d2 = home.file.disks.find((d) => d.name === 'disk2');
 const file = (k, t) => `disk2-${d2.id.slice(-4)}-20261224-${t}-${k}.img`;
-const op = (o) => ({ op: '20261224-131500-3f1a', at: NOW - 300, end: NOW - 290, name: 'disk2', id: d2.id, size: d2.size, label: 'gpt', stood: 'other', phase: 'ok', no: null, parity: true, files: [file('start', '141500'), file('end', '141500')], broken: false, undo: null, ...o });
+const op = (o) => ({ op: '20261224-131500-3f1a', at: NOW - 300, end: NOW - 290, name: 'disk2', id: d2.id, size: d2.size, label: 'gpt', stood: 'other', phase: 'ok', no: null, told: true, parity: true, files: [file('start', '141500'), file('end', '141500')], broken: false, undo: null, ...o });
+/** Examined before the operation and not since: the record still says «gone», and his consulting hours know that it is back (agent/desks/hippocrash-cases.php hippoFiled()) */
+const back = () => {
+  const calm = JSON.parse(fs.readFileSync(path.join(demo, 'hippocrash.json'), 'utf8')).patients.find((p) => p.name === 'disk2');
+  const was = home.patients.find((p) => p.name === 'disk2').cases[0].p;
+  const disk2 = { ...calm, verdict: 'look', cases: [{ sit: 'table_back', level: 'look', p: was, board: { calm: true, parts: [['@table_back', 'ss']] } }] };
+  return { ...home, tally: { ...home.tally, bad: 0, look: 1 }, patients: home.patients.map((p) => (p.name === 'disk2' ? disk2 : p)), file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, back: true } : d)) } };
+};
 const ill = { disk2: { state: 'other', now: foreign(d2.size) }, downloads: { state: 'gone', now: '', parts: 0 } };
 
 const out = {
@@ -41,8 +48,9 @@ const out = {
   'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing' })] }),
   'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing' })] }),
   'op-broken': state({ disks: disks({ disk2: { state: 'end' } }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing' })] }),
-  // the array runs again: what he did stands on his page, and that it can't be taken back any more
-  'op-after': { ...home, file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, state: 'ok' } : d)) }, op: { auto: false, ops: [op({ undo: 'started' })] } },
+  // the array runs again: what he did stands on his page, what is still to be done, and that it can't be taken back any more
+  'op-after': { ...back(), op: { auto: false, ops: [op({ undo: 'started' })], saves: [] } },
+  'op-after-broken': { ...home, op: { auto: true, ops: [op({ phase: 'writing', end: null, broken: true, undo: 'started' })], saves: [] } },
 };
 for (const [name, s] of Object.entries(out)) fs.writeFileSync(path.join(demo, `hippocrash-${name}.json`), `${JSON.stringify(s)}\n`);
 console.log(Object.keys(out).join(' '));
