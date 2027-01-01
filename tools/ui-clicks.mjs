@@ -5341,6 +5341,11 @@ async function opDoctor(browser) {
       is(!(await desk.innerText()).includes('0D8F2E7A') && await cards.first().locator('details').count() === 1, 'ill: sectors and types are on the card without a click, or nowhere');
       await cards.first().locator('summary').click();
       is((await cards.first().innerText()).includes('0D8F2E7A'), 'ill: «show details» does not show them');
+      if (lang === 'en') {        // the page is drawn anew every ten seconds while it waits for a click
+        await cards.first().evaluate((c) => { c.dataset.was = '1'; });
+        await page.waitForFunction(() => !document.querySelector('#sso-desk .hc-op[data-was]'), null, { timeout: 15000 }).catch(() => {});
+        is(!await page.locator('#sso-desk .hc-op[data-was]').count() && await cards.first().locator('details[open]').count() === 1, 'ill: the details fold up by themselves when the page is drawn anew');
+      }
       await fits('ill, the details');
       await cards.first().locator('summary').click();
       await shot('6-befund');

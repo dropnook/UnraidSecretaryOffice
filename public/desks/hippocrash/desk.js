@@ -2176,7 +2176,7 @@ function opPatient(d) {
   const good = tableLines(d.text);
   const now = l.state === 'other' ? T('op.now_other', { n: l.parts }) : l.state === 'gone' ? T('op.today_none') : T('op.now_torn');
   const rows = facts([[T('op.today'), now], [T('op.good'), T('op.good_is', { kind: LABEL[d.label] || '–', n: good.length })], [T('op.saves'), T('op.saves_text')]]);
-  const exact = el('details', 'hc-details');
+  const exact = keepFold(el('details', 'hc-details'), `op:${d.name}`, false);
   exact.append(el('summary', '', T('op.exact')), facts([[T('op.today'), l.parts ? names(tableLines(l.now)) : T('op.today_none')], [T('op.good'), names(good)], [T('op.writes'), opBytes(d)]]));
   const row = el('div', 'hc-act');
   row.appendChild(opButton(T('op.go'), () => opAsk(d)));
