@@ -242,6 +242,7 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
     $state['duration_ms'] = 140;
     $state = json_decode(str_replace("{$b->tmp}/heads", '/mnt/cache/appdata/UnraidSecretaryOffice/' . HIPPO_HEADS, (string) json_encode($state, JSON_UNESCAPED_SLASHES)), true);
     @unlink(hippoTesting());
+    @unlink(hippoWhyFile());
     exec('rm -rf ' . escapeshellarg($b->tmp));
     return $state;
 };
@@ -268,6 +269,43 @@ $out['hippocrash-suspect'] = $scene('suspect', $asleep, $zfs, $folders, ['before
     // … and its parts: a weak battery, memory below what it can, a network card not all the way in
     'server' => function (HippoServerLab $s): void { $s->board(battery: 2540); $s->ram([16, 16, 16, 16], 'DDR4', 3200, 2133, 'Multi-bit ECC'); $s->card('0000:08:00.0', '0x020000', '0x1def', '0x0002', ['0000:00:08.0' => [8, 8]], [5, 8], [5, 1]); }]);
 $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]]]);           // examined since, and nothing is other than in the record
+// «Investigate»: an old mark beside XFS, two disks at once with a damaged one, and a disk he doesn't understand. What stands on them: the tests' recorded images
+require_once "$repo/tests/hippowhy-tests.php";
+$found = fn (array $on, array $said = []): Closure => function (HippoBench $b, array $ini) use ($on, $said, $now): void {
+    $known = hippoFile();
+    foreach ($on as $n => $case) {
+        $x = hippoWhyImage($case);
+        $b->write($ini[$n]['device'] . '1', 0, $x['start']);
+        // the record knows this very file system: one of another number would speak against it
+        $known['disks'][diskstateId($ini[$n])]['uuid'] = (string) preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', bin2hex(substr($x['start'], (str_starts_with($case, 'btrfs') ? 65536 : 0) + 32, 16)));
+    }
+    hippoWhySyslog($b, $said);
+    foreach ($on as $n => $case) {
+        $b->ini($ini);
+        $file = hippoFile();
+        hippoFileKeep($known);
+        hippoWhyJob([$n], $b->paths(), fn (): array => ['patients' => [['name' => $n, 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => $n, 'was' => str_starts_with($case, 'btrfs') ? 'btrfs' : 'xfs']]]]]], fn (): bool => true);
+        hippoFileKeep($file);               // the made-up disks carry no marks wipefs could find
+    }
+    writeAtomic(hippoWhyFile(), jsonEncode(array_map(fn (array $x): array => ['t' => $now - 300] + $x, hippoWhyKept())), 0600, 0, 0);
+};
+$shut = ['fsStatus' => 'Unmountable: Unsupported or no file system', 'fsType' => 'auto'];
+$out['hippocrash-why-mark'] = $scene('why-mark', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]], 'then' => $found(['disk2' => 'xfs-over-zfs'])]);
+$out['hippocrash-why-damaged'] = $scene('why-damaged', array_replace($asleep, ['disk1' => $shut + $home['disk1'], 'disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]],
+    'then' => $found(['disk2' => 'xfs-bad-root', 'disk1' => 'xfs-bad-sb'], ['md2p1' => HIPPO_Y_SAID['xfs']])]);
+$out['hippocrash-why-unknown'] = $scene('why-unknown', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]], 'then' => $found(['disk2' => 'xfs'])]);
+$btrfs = ['disk2' => ['fsType' => 'btrfs'] + $home['disk2']] + $home;
+$out['hippocrash-why-log'] = $scene('why-log', array_replace($asleep, ['disk2' => ['fsType' => 'btrfs'] + $shut + $home['disk2']]), $zfs, $folders, ['before' => array_replace($home, $btrfs), 'mid' => [[4 * 3600, $zfs]],
+    'then' => $found(['disk2' => 'btrfs-log-bad'], ['md2p1' => HIPPO_Y_SAID['log']])]);
+// an encrypted disk, still open, its header overwritten, and never examined: no copy of it anywhere
+$out['hippocrash-why-open'] = $scene('why-open', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'none' => true, 'luks' => ['disk2'], 'then' => function (HippoBench $b, array $ini) use ($now): void {
+    $b->write($ini['disk2']['device'] . '1', 0, str_repeat("\0", 32768));
+    $b->ini($ini);
+    hippoWhyJob(['disk2'], $b->paths(), fn (): array => ['patients' => [['name' => 'disk2', 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => 'disk2', 'was' => 'luks:xfs']]]]]], fn (): bool => true);
+    writeAtomic(hippoWhyFile(), jsonEncode(array_map(fn (array $x): array => ['t' => $now - 300] + $x, hippoWhyKept())), 0600, 0, 0);
+}]);
+// a disk that could never be mounted here, examined all the same
+$out['hippocrash-blind'] = $scene('blind', array_replace($asleep, ['reise' => ['fsStatus' => $shut['fsStatus']] + $home['reise']]), $zfs, $folders, ['before' => array_replace($home, ['reise' => ['fsStatus' => $shut['fsStatus']] + $home['reise']]), 'plan' => '0 14 1 * *']);
 // the same, right after a restart and not examined since: the mark is gone, and nobody can know it yet
 $out['hippocrash-restart'] = $scene('restart', array_replace($asleep, ['disk2' => ['fsStatus' => 'Unmountable: wrong or no file system'] + $home['disk2']]), $zfs, $folders, ['before' => $home, 'then' => function (HippoBench $b): void {
     $b->write('md2p1', 0, str_repeat("\0", 4));
@@ -295,6 +333,13 @@ $out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before
 foreach (['heads' => true, 'heads-off' => false] as $n => $on) {
     $out["hippocrash-$n"] = $scene($n, $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => $on]);
 }
+// an old ZFS's signature beside an XFS: seen for the first time the other day; and in an entry from before 2.1.2, which doesn't say whose it is
+$out['hippocrash-beside'] = $scene('beside', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
+    $b->write('md1p1', 258048, "\x0c\xb1\xba\0\0\0\0\0");
+    $b->marks['md1p1'][] = [258048, 8, '1620400317', 'zfs_member'];
+}], 'then' => function () use ($home): void {
+    hippoFileChange(function (array $f) use ($home): array { $f['disks'][diskstateId($home['disk2'])]['besides'] = [[null, 'zfs_member', 0]]; return $f; });
+}]);
 // an encrypted disk, no header kept: `wipefs` took its marks alone (the way back is on the sheet), or the whole beginning is gone (there is none)
 $out['hippocrash-mark'] = $scene('mark', $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => false, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
     array_map(fn (int $at) => $b->write('md1p1', $at, str_repeat("\0", 6)), [0, 16384]);

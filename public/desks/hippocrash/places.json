@@ -10,6 +10,7 @@
     "help.sleep",
     "help.unknown",
     "help.verdicts",
+    "help.why",
     "loss.title",
     "patients.title",
     "server.board",
@@ -36,6 +37,7 @@
     "help.sleep_text",
     "help.unknown_text",
     "help.verdicts_text",
+    "help.why_text",
     "server.test_3"
   ]
 }

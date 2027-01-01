@@ -710,6 +710,11 @@ formatted or written on a disk, and no notification is sent. A disk is only read
 - **In an emergency** a board stands at the top: what to be careful with, what is at stake, the safe next step, and first of all the way to
   Unraid's *Diagnostics*. The words are the same as the Night Watchman's. A pool may show an old state: that is said, never
   which disk has it, and it never goes away by itself.
+- **Investigate:** if a disk or a pool can't be mounted, its board has this button. He then reads a few places of that disk, writes nothing, mounts nothing and wakes no other disk, and says what
+  it is: an old signature of an earlier file system beside a working XFS, a server that still works with the old partition table, a partition table that is gone or damaged at its
+  beginning, a ZFS disk already in use under another name, btrfs where only the log of the last seconds is broken, a damaged file system, a disk that gives no proper answer (cable and power first), or a
+  new disk that looks empty. An encrypted disk that is still open while its header is damaged comes first of all: don't restart, copy the files now. With it: whether your files are probably still there, what not to do (Unraid's *Format* button takes all disks at once that can't be mounted), and the next safe step: beside an old signature that is setting the type from «auto» to «xfs» (it writes nothing onto the disk), with a broken btrfs log copying the files before anybody deletes that log. What he judged by is
+  folded below it. If the signs aren't clear, or anything speaks against them (a second signature, another type set in Unraid, the disk record, a message of the server), he says that he doesn't know the cause. What he found holds until the array is started anew or a parity check begins or ends; then he has to look again. He repairs nothing. No button where the disk is missing and its content comes from parity: reading it would wake all the others.
 - **A dead disk Unraid shows green:** without a free reserve Unraid takes no disk out of service. A disk whose errors keep coming with nothing
   to protect it, or one the server no longer has, is red here, whatever colour it has on the Main page.
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
@@ -718,12 +723,15 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash can't do that for you: the **sheet** has the commands
   for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep the file somewhere else than on this server; each block has a
   copy button, also in the downloaded file. Printed, or as a PDF, it has no commands: copied from a PDF they would not be the same any more. A block checks for itself that it has the right disk and ends with `OK` or `STOP`. For parity disks and pools of several
-  disks there are no blocks: the sheet says so, with the reason.
+  disks there are no blocks: the sheet says so, with the reason. Every block first looks at what is on the disk today and writes nothing when it finds anything the record doesn't know. An old
+  signature of an earlier file system that was there when all was well is in the record too, and one that came later is shown as new. A record from before 2.1.2 may not know such an old one exactly: then the
+  page says *examine once while the disk runs*, and download the sheet again after that.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
   - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
     that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
     after asking once more.
   - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
+  - From a disk he has never seen mounted here he takes over neither its table nor its signature, for they may be just what is wrong with it. The record says so.
   - **Header of encrypted disks** (off unless you switch it on): the small area at a disk's start without which it stays shut, even with the right password. A copy belongs to
     the passwords of its day: whoever has the disk, the copy and an old password gets at the data. So it is never on the flash drive nor on the sheet. Switching it off deletes the copies.
   - The page says where the record is and whether your backup has it. Without one set up at Mr. Backupsy's: that this isn't known.

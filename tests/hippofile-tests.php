@@ -107,7 +107,7 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
               'dmesg' => "cd $t && [ -e log ] && echo \"\$(<log)\""];
     $made['cryptsetup'] = "if [ \"\$1\" = luksHeaderRestore ]; then echo \"\$@\" >> $t/asked; echo \"cryptsetup \$(<$t/way)\" >> $t/md-asked; [ ! -e $t/fail ] || exit 1; case \"\$2\" in $t/*) $restore; exit;; esac; exit 1; fi; "
         . $made['cryptsetup'];
-    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'wc', 'zcat'] as $cmd) {
+    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'truncate', 'wc', 'wipefs', 'zcat'] as $cmd) {
         isset($made[$cmd]) || symlink((string) bin($cmd), "$dir/$cmd");
     }
     foreach ($made as $cmd => $does) {
@@ -118,12 +118,70 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
     file_put_contents("$tmp/log", "[    1.000000] md_write_method=1\n");              // from long ago: the last one holds
 }
 
+/** A block with the question as it was until 2.1.1: blkid alone, and its 2 was «nothing there» */
+function hippoAskedOnce(string $block): string
+{
+    return (string) preg_replace(['/^ *rm -f \$GOOD-now; truncate .*?^ *done\n/ms', '/\[ "\$\(\n *\{ wipefs .*?\n *\)" = 0 \]/s'], ['', 'true'], $block);
+}
+
+/** A made-up disk or partition as a file: zeros, and [offset, bytes] on them. Its checksum */
+function hippoPut(string $file, int $size, array $what): string
+{
+    @unlink($file);
+    $h = fopen($file, 'c+');
+    ftruncate($h, $size);
+    foreach ($what as [$at, $bytes]) {
+        fseek($h, $at);
+        fwrite($h, $bytes);
+    }
+    fclose($h);
+    return (string) hash_file('xxh3', $file);
+}
+
+/** The sheet's blocks for the bench's disks, pasted into a shell of their own; $room stands for /tmp and /boot. Its words: OK, STOP */
+function hippoRunBlocks(HippoBench $b, string $cmds, string $room, array $blocks): string
+{
+    exec('rm -rf ' . escapeshellarg($room));
+    mkdir("$room/tmp", 0700, true);
+    mkdir("$room/boot", 0700, true);
+    $text = strtr(implode("\n", $blocks), ["{$b->tmp}/" => "{$b->tmp}/", '/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']);
+    if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/"], '', $text))) {
+        return 'refused';
+    }
+    return implode(' ', array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']));
+}
+
+/**
+ * The words that start a shell which never outlives the test. Nothing but its three first descriptors comes along: an inherited one kept the lock the whole run stands under (flock), and the terminal's other end, so its hangup never
+ * came either. A session of its own ($tty: with the terminal), a time limit, and whoever started it gone — killed too — it goes as well: an interactive bash takes no notice of a TERM, so for that one it is KILL
+ */
+function hippoShellAlone(array $shell, int $seconds, bool $tty = false): array
+{
+    return ['/bin/bash', '-c', 'for F in /proc/$$/fd/*; do F=${F##*/}; [ "$F" -le 2 ] || eval "exec $F>&-"; done; exec "$@"', 'alone', '/usr/bin/setpriv', '--pdeathsig', 'KILL', '/usr/bin/setsid', ...($tty ? ['-c'] : []), '-w',
+            '/usr/bin/timeout', '--foreground', '-k', '1', (string) $seconds, '/usr/bin/setpriv', '--pdeathsig', 'KILL', ...$shell];
+}
+
+/** The file that stands for /dev/null in a made-up place: a block reads from it, so it has to be there */
+function hippoNull(string $text): void
+{
+    preg_match_all('#<(/\S+/null)\b#', $text, $m);
+    array_map('touch', array_diff(array_unique($m[1]), ['/dev/null']));
+}
+
 /** Blocks as a terminal takes what is pasted: after a line that makes no sense the shell reads on (a script would end there). Its words, line by line. No terminal is needed, none is touched */
 function hippoPaste(string $text, string $tmp, string $cmds): array
 {
     file_put_contents("$tmp/x.sh", str_replace('iflag=direct,', 'iflag=', $text) . "\n");           // past the cache: not every file system lets a file be read so
-    exec('cd ' . escapeshellarg($tmp) . ' && setsid -w /usr/bin/env -i PATH=' . escapeshellarg($cmds) . ' HOME=' . escapeshellarg($cmds) . ' /bin/bash --noprofile --norc --noediting +o history -i <x.sh 2>/dev/null', $out);
-    return $out;
+    hippoNull($text);
+    $shell = ['/usr/bin/env', '-i', "PATH=$cmds", "HOME=$cmds", '/bin/bash', '--noprofile', '--norc', '--noediting', '+o', 'history', '-i'];
+    $p = proc_open(hippoShellAlone($shell, 120), [['file', "$tmp/x.sh", 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $io, $tmp);
+    if (!is_resource($p)) {
+        return [];
+    }
+    $out = (string) stream_get_contents($io[1]);
+    fclose($io[1]);
+    proc_close($p);
+    return $out === '' ? [] : array_map('rtrim', explode("\n", rtrim($out)));
 }
 
 /**
@@ -132,7 +190,8 @@ function hippoPaste(string $text, string $tmp, string $cmds): array
  */
 function hippoPasteTty(array $blocks, string $tmp, string $cmds, string $end, bool $marked): array
 {
-    $p = proc_open(['/usr/bin/env', 'setsid', '-c', '-w', '/usr/bin/env', '-i', "PATH=$cmds", "HOME=$cmds", 'TERM=xterm', 'PS1=ready> ', '/bin/bash', '--noprofile', '--norc', '+o', 'history', '-i'], [['pty'], ['pty'], ['pty']], $io, $tmp);
+    hippoNull(implode("\n", $blocks));
+    $p = proc_open(hippoShellAlone(['/usr/bin/env', '-i', "PATH=$cmds", "HOME=$cmds", 'TERM=xterm', 'PS1=ready> ', '/bin/bash', '--noprofile', '--norc', '+o', 'history', '-i'], 300, true), [['pty'], ['pty'], ['pty']], $io, $tmp);
     if (!is_resource($p)) {
         return [[], false, []];
     }
@@ -170,13 +229,45 @@ function hippoPasteTty(array $blocks, string $tmp, string $cmds, string $end, bo
     return [$says, str_contains($all, "\e[?2004h"), $odd[0]];
 }
 
+/** The tests' own shells: none is left behind and none holds anything of the run's, however that ends — one did, and kept the whole test server waiting for its lock */
+function testHippoShellAlone(): void
+{
+    $tmp = hardeningTmp('hippo-alone');
+    // as deaf as an interactive bash; it says who it is and what it holds, and would end by itself
+    $deaf = 'trap "" TERM HUP; ls /proc/$$/fd > ' . escapeshellarg("$tmp/fds") . '; echo $$ > ' . escapeshellarg("$tmp/pid.new") . '; mv ' . escapeshellarg("$tmp/pid.new") . ' ' . escapeshellarg("$tmp/pid") . '; for I in {1..150}; do sleep 0.2; done';
+    $there = fn (int $pid): bool => $pid > 0 && str_contains((string) @file_get_contents("/proc/$pid/cmdline"), $tmp);
+    $wait = function (callable $done, float $s): bool { for ($end = microtime(true) + $s; microtime(true) < $end && !$done(); usleep(50000)); return $done(); };
+    $lock = fopen("$tmp/lock", 'c');
+    foreach (['whoever started it is killed' => [60, true], 'its own first process is killed, as proc_terminate() does it' => [60, true], 'it takes too long' => [1, false]] as $what => [$limit, $kill]) {
+        foreach ([false, true] as $tty) {
+            array_map('unlink', glob("$tmp/{pid,fds}", GLOB_BRACE) ?: []);
+            // a process between, as the test's worker is, with an open file as the run's lock is one
+            $io = [];
+            $p = proc_open(['/bin/bash', '-c', 'exec 7<' . escapeshellarg("$tmp/lock") . '; "$@" <&0 & echo $! > ' . escapeshellarg("$tmp/first") . '; wait', 'worker', ...hippoShellAlone(['/bin/bash', '-c', $deaf], $limit, $tty)], $tty ? [['pty'], ['pty'], ['pty']] : [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $io, $tmp);
+            $came = $wait(fn (): bool => is_file("$tmp/pid"), 10);
+            $pid = (int) @file_get_contents("$tmp/pid");
+            $was = $there($pid);
+            $kill && is_resource($p) && (str_starts_with($what, 'its own') ? posix_kill((int) file_get_contents("$tmp/first"), 9) : proc_terminate($p, 9));
+            $gone = $wait(fn (): bool => !$there($pid), 8);
+            $gone || !$there($pid) || posix_kill($pid, 9);
+            same("hippo alone: $what" . ($tty ? ', in a terminal' : '') . ': the shell is gone, and it held nothing of the run\'s', [true, true, true, []], [$came, $was, $gone, array_values(array_filter(file("$tmp/fds", FILE_IGNORE_NEW_LINES) ?: ['none'], fn (string $f): bool => !in_array($f, ['0', '1', '2', '255'], true)))]);
+            array_map('fclose', array_filter($io, 'is_resource'));
+            is_resource($p) && proc_close($p);
+        }
+    }
+    fclose($lock);
+    $src = (string) file_get_contents(__FILE__);
+    same('hippo alone: no interactive shell is started any other way in here', substr_count($src, "'history', " . "'-i']"), substr_count($src, 'hippoShellAlone(' . '$shell') + substr_count($src, 'hippoShellAlone(' . "['/usr/bin/env'"));
+    hardeningRm($tmp);
+}
+
 /** Made-up disks and the server around them; whatever is asked is noted in $asked */
 final class HippoBench
 {
     public HippoLab $lab;
     public array $asked = [];
     public array $at = [];                      // a device's name => [its file, where it begins there]
-    public array $marks = [];                   // device => [[offset, length, uuid], …]
+    public array $marks = [];                   // device => [[offset, length, uuid, type], …]
     public array $say = [];                     // device => [question => [exit, answer]]
     public array $open = [];                    // what each question is told besides: called before the answer
     private array $kept = [];
@@ -210,7 +301,7 @@ final class HippoBench
         foreach ($this->kept as $k => $v) {
             $GLOBALS[$k] = $v;
         }
-        foreach ([hippoExamLock(), hippoExamSaid(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock'] as $f) {
+        foreach ([hippoExamLock(), hippoExamSaid(), hippoWhyFile(), hippoDueFile(), hippoTesting(), RUN_DIR . '/hippocrash-file.lock', RUN_DIR . '/hippocrash-tests.lock'] as $f) {
             @unlink($f);
         }
         exec('rm -rf ' . escapeshellarg(RUN_DIR . '/' . HIPPO_SMART_OWN));
@@ -219,7 +310,7 @@ final class HippoBench
 
     public function paths(): array
     {
-        return ['config' => "{$this->tmp}/config", 'dynamix' => "{$this->tmp}/dynamix.cfg", 'jobs' => [], 'mover' => false, 'backup_next' => time() + 86400] + $this->lab->paths();
+        return ['config' => "{$this->tmp}/config", 'dynamix' => "{$this->tmp}/dynamix.cfg", 'jobs' => [], 'mover' => false, 'backup_next' => time() + 86400, 'syslog' => "{$this->tmp}/syslog", 'kstat' => "{$this->tmp}/kstat"] + $this->lab->paths();
     }
 
     /** A disk: its table's two ends ([start, end]), its partitions as the kernel knows them [[number, first byte, bytes], …], at $dev (nvme0n1: nvme0n1p1) */
@@ -304,7 +395,7 @@ final class HippoBench
             'start' => $read(0, (int) ($with['n'] ?? 1) * HIPPO_MIB),
             'spot'  => $read((int) $with['at'], (int) $with['n']),
             'table' => [0, "label: made up\ndevice: /dev/$dev\n"],
-            'marks' => [0, (string) json_encode(['signatures' => array_map(fn (array $m): array => ['offset' => sprintf('0x%x', $m[0]), 'length' => (string) $m[1], 'type' => 'x', 'uuid' => $m[2]], $this->found($dev, $read))])],
+            'marks' => [0, (string) json_encode(['signatures' => array_map(fn (array $m): array => ['offset' => sprintf('0x%x', $m[0]), 'length' => (string) $m[1], 'type' => $m[3] ?? 'x', 'uuid' => $m[2]], $this->found($dev, $read))])],
             default => [0, ''],
         };
     }
@@ -404,6 +495,12 @@ function testHippoFileKeeps(): void
     $other = hippoMakeGpt([[2048, 129023]], id: 'other');
     $x = hippoFileTake($e, $r($other), $now + 2 * $day);
     same('hippo file: another table, nobody knows whose: the good one stays, the other beside it', [$good['table']['key'], $now + 2 * $day, null], [$x['table']['key'], $x['new']['t'], $x['gone']]);
+    // a third one
+    $third = fn (bool $up): array => hippoFileTake($x, $r(hippoMakeGpt([[8192, 129023]], id: 'third'), ['used' => null, 'uuid' => '', 'marks' => [], 'mounted' => $up]), $now + 3 * $day);
+    $shut = $third(false);
+    same('hippo file: … a third table the disk can\'t be mounted with: it takes nobody\'s place, and the page goes on saying that something is other than it was', [$good['table']['key'], $x['new']['key'], [], 'changed'],
+        [$shut['table']['key'], $shut['new']['key'], array_column($shut['was'], 'key'), hippoFileStands($shut, null, '', $now + 90 * $day)]);
+    same('hippo file: … the server works with the third: the second stays kept behind it', [$good['table']['key'], true, [$x['new']['key']]], (fn (array $y): array => [$y['table']['key'], $y['new']['key'] !== $x['new']['key'], array_column($y['was'], 'key')])($third(true)));
     same('hippo file: … «That was me»: it holds, the one before it stays kept', [$x['new']['key'], [$good['table']['key']], null], (fn ($m) => [$m['table']['key'], array_column($m['was'], 'key'), $m['new']])(hippoFileMine($x)));
     $y = hippoFileTake($x, $r($other), $now + 31 * $day);
     same('hippo file: … nothing said for less than a month: as it was; for longer: it holds, the good one still kept behind it', [$good['table']['key'], $x['new']['key'], [$good['table']['key']]],
@@ -873,7 +970,7 @@ function testHippoHeads(): void
             $b->write('sdh1', 0, hippoMakeLuks2($u));
             hippoSetHeads(true);
             $b->exam();
-            $sheet = fn (): array => array_map(fn ($x): bool => (bool) $x, array_diff_key(hippoSheetOf($b->entry($id), 'tank', hippoFileDisks($ini)['tank']), ['no' => 1]));
+            $sheet = fn (): array => array_map(fn ($x): bool => (bool) $x, array_diff_key(hippoSheetOf($b->entry($id), 'tank', hippoFileDisks($ini)['tank']), ['no' => 1, 'beside' => 1]));
             same("hippo heads: $how: encrypted: all three ways back", ['table' => true, 'marks' => true, 'head' => true], $sheet());
             $b->disk('sdh', hippoMakeGpt([[8192, 129023]], id: 'new'), [[1, 8192 * 512, 120832 * 512]], "ata-$id");
             $b->write('sdh1', 0, 'XFSB');
@@ -1422,7 +1519,7 @@ function testHippoSheet(): void
         same('hippo sheet: an array disk\'s mark and header go through md, for parity to learn of it — and only when the disk with this serial is there; a pool\'s disk by its serial', [$md, $md, $md, ['if PART=/dev/disk/by-id/ata-MODEL_SERIAL-tank-part1 &&']],
             [$lines($sheets['disk1']['marks'][0][1], 3), $lines($sheets['disk1']['head'][1][1], 3), $lines($sheets['disk1']['head'][2][1], 3), $lines($sheets['tank']['marks'][0][1], 1)]);
         $all = array_map(fn (array $s): string => implode("\n", array_column($s['table'], 1)), $sheets);
-        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null\)))|/dev/sd|/dev/nvme|wipefs|mkfs#m', implode("\n", $all)));
+        check('hippo sheet: never sfdisk that writes (it asks, and may wipe a file system\'s mark), never a letter', !preg_match('#sfdisk (?!-d \$DISK(?:;| 2>/dev/null\)))|/dev/sd|/dev/nvme|wipefs (?!-n -i -O )|mkfs#m', implode("\n", $all)));
 
         $flat = [];
         foreach ($sheets as $n => $s) {
@@ -1437,7 +1534,7 @@ function testHippoSheet(): void
         // each block for itself: a single command that names its own disk and checks it before anything else, says OK or STOP and forgets all it named
         $odd = [];
         foreach ($flat as $which => $text) {
-            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|umask .*"\$OLD" \]|S=.*^  done|READS\(\).*?-getsize64 \$PART\)|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?; esac/ms'], ['$1', '( … )', '( … )'], $text);
+            $bare = (string) preg_replace(["/<<'EOF'(.*)\n(?s:.*?)\nEOF$/m", '/^\( (?:for .*^  done; done|\[ "\$\(cryptsetup luksUUID .*"\$OLD" \] \)|S=.*^  done|READS\(\).*?-getsize64 \$PART\)|mdcmd .*flushbufs \$PART) \)/ms', '/^case .*?\)" = 0 \]/ms', '#^(\( … \)) </dev/null#m', '/ \|\n  grep -qx /'], ['$1', '( … )', '( … )', '$1', ' | grep -qx '], $text);
             [$if, $l] = [str_starts_with($bare, 'if '), explode("\n", $bare = substr($bare, 3))];
             $last = (string) array_pop($l);
             $if = $if && str_ends_with((string) end($l), '; then');
@@ -1447,11 +1544,13 @@ function testHippoSheet(): void
             $size = $uses === 'DISK' ? (array_search('SIZE=$(blockdev --getsize64 $DISK) &&', $l, true) ?: null) : array_key_first(preg_grep('/^\[ "\$\(blockdev --getsize64 \$PART\)" = \d{8,} \] &&$/', $l));
             $size = $uses === 'DISK' && preg_match('/^\[ "\$SIZE" = \d{8,} \] &&$/', $l[(int) $size + 1] ?? '') !== 1 ? null : $size;
             $first = array_key_first(array_filter($l, fn (string $x): bool => $uses !== '' && str_contains($x, "\$$uses") && !str_contains($x, 'MARKS')));
-            if (!$if || preg_match('/^echo OK; else echo STOP; fi; unset ([A-Z ]+)$/D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
+            if (!$if || preg_match('#^echo OK; else echo STOP; fi(?: </dev/null)?; unset ([A-Z ]+)$#D', $last, $m) !== 1 || array_diff(array_unique($set[1]), explode(' ', $m[1])) || array_filter($l, fn (string $x): bool => !str_ends_with($x, ' &&'))
                 || $uses !== '' && ($size === null || $size !== $first || !in_array($uses, $set[1], true))) {
                 $odd[] = $which;
             }
         }
+        same('hippo sheet: no block reads from the keyboard, where the rest of it stands when a line is lost: but the one in which cryptsetup asks, and of that one only what stands behind the question', [['disk1 head head'], true],
+            [array_keys(array_filter($flat, fn (string $t): bool => !str_contains($t, '; fi </dev/null; unset '))), str_contains($flat['disk1 head head'], ") ) </dev/null &&\n")]);
         same('hippo sheet: every block is one command, names its own disk, checks its size first, says OK or STOP, and forgets the disk again', [], $odd);
         // cryptsetup writes even when it is only asked something (a LUKS2 header with one broken copy): so it is asked about files alone, and gets the disk only to write the header
         $asks = function (string $all): array {
@@ -1534,7 +1633,7 @@ function testHippoSheet(): void
                     check("hippo sheet ($how): $name, $what: the disk is another one", $sum($dev) !== $whole);
                     $say = $term($four);
                     same("hippo sheet ($how): $name, $what: laid out, saved, written, looked at: OK each time, and the disk is as before, byte for byte", [['OK', 'OK', 'OK', 'OK'], 'OK', true], [$says($say), end($say), $sum($dev) === $whole]);
-                    $saved = fn (string $k): string => (string) @file_get_contents((glob("$room/boot/$name-*-$k.img") ?: ['/nonexistent'])[0]);
+                    $saved = fn (string $k): string => (string) @file_get_contents((glob("$room/boot/$name-*-$k.img") ?: ["$room/none"])[0]);
                     same("hippo sheet ($how): $name, $what: … saved before: exactly what was written over, no byte more; and what is on the disk today was shown", [true, true, 1],
                         [$saved('start') === substr($hurt[0], 0, $t['keep']), $saved('end') === ($t['tail'] === null ? '' : substr($hurt[1], $t['tail'] - HIPPO_T_SIZE)), count(preg_grep('/^-d .*by-id-ata-MODEL_SERIAL-' . $name . '$/', $say))]);
                     $back($dev, $good);
@@ -1546,8 +1645,8 @@ function testHippoSheet(): void
                 $say = $term([preg_replace('/\n[\w+\/=]{20,}(?=\n)/', '', $four[0], 1), $four[2]]);
                 same("hippo sheet ($how): $name: a line of the table forgotten: STOP twice, nothing written", [['STOP', 'STOP'], $hurt], [$says($say), $sum($dev)]);
                 $laid = $term([$four[0]]);
-                $file = (glob("$room/tmp/$name-*-start") ?: ['/nonexistent'])[0];
-                $raw = (string) file_get_contents($file);
+                $file = (glob("$room/tmp/$name-*-start") ?: ["$room/none"])[0];
+                $raw = str_pad((string) @file_get_contents($file), 447, "\0");
                 file_put_contents($file, substr_replace($raw, chr(ord($raw[446]) ^ 1), 446, 1));
                 same("hippo sheet ($how): $name: … laid out well: OK; one bit of it another by then: STOP, nothing written", [['OK'], ['STOP'], $hurt], [$says($laid), $says($term([$four[2]], false)), $sum($dev)]);
                 same("hippo sheet ($how): $name: looked at without having written: STOP", ['OK', 'STOP'], $says($term([$four[0], $four[3]])));
@@ -1592,15 +1691,15 @@ function testHippoSheet(): void
             $b->write('part-tank', 0, "\0\0\0\1");
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … something else stands at its place: STOP, nothing written", [['STOP'], $hurt], [$says($term([$mark])), $sum('part-tank')]);
-            // several places: one of them taken — then none is written
-            $e4 = ['marks' => [[0, '58465342'], [389120, 'a1b2c3d4e5f60718'], [$psize('tank') - 200000, 'a1b2c3d4e5f607ff'], [4096, 'cafecafe']]] + $b->entry('MODEL_SERIAL-tank');
+            // several places: one of them taken — then none is written (its own type's word at each: another's would count as somebody else's, hippoOwn())
+            $e4 = ['marks' => [[0, '58465342'], [389120, '58465342'], [$psize('tank') - 200000, '58465342'], [4096, '58465342']]] + $b->entry('MODEL_SERIAL-tank');
             $many = hippoSheetMarks($e4)[0][1];
             $b->write('part-tank', 0, "\0\0\0\0");
             $b->write('part-tank', 4096, 'full');
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … four places, the last one taken: STOP, not one of them written", [['STOP'], $hurt], [$says($term([$many])), $sum('part-tank')]);
             $b->write('part-tank', 4096, "\0\0\0\0");
-            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], 'a1b2c3d4e5f607ff', 'cafecafe'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 8)), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4))]);
+            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], '58465342', '58465342'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 4)), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4))]);
             $was = $sum('part-tank');
             // another file system's on a partition just as big: never onto the one before
             $other = hippoSheetMarks(['marks' => [[0, bin2hex('XFSB')]]] + $b->entry('MODEL_SERIAL-tank2'))[0][1];
@@ -1628,7 +1727,7 @@ function testHippoSheet(): void
             $b->write('part-disk1', 0, 'what is there');
             $say = $term($three);
             $file = "$room/tmp/" . hippoSheetName($b->entry('MODEL_SERIAL-disk1')) . '-header';
-            $saved = (string) @file_get_contents((glob("$room/boot/disk1-*-header.img") ?: ['/nonexistent'])[0]);
+            $saved = (string) @file_get_contents((glob("$room/boot/disk1-*-header.img") ?: ["$room/none"])[0]);
             same("hippo sheet ($how): the header laid out, whole, what was there saved, and given back to its partition: OK each time; no copy of it stays in /tmp", [['OK', 'OK', 'OK'], [], "luksHeaderRestore {$b->tmp}/dev/md1p1 --header-backup-file $file", [HIPPO_MIB, 'what is there']],
                 [$says($say), glob("$room/tmp/*"), trim((string) @file_get_contents("{$b->tmp}/asked")), [strlen($saved), substr($saved, 0, 13)]]);
             same("hippo sheet ($how): … laid out: whole, and for root alone", [['OK'], $u, '0600'], [$says($term([$three[0]])), hippoHead((string) @file_get_contents($file))['uuid'] ?? null, substr(sprintf('%o', (int) @fileperms($file)), -4)]);
@@ -1644,7 +1743,7 @@ function testHippoSheet(): void
             same("hippo sheet ($how): … the header isn't in that folder: STOP", ['STOP'], $says($term([strtr($three[0], ['HEADER=' => 'HEADER=nowhere'])])));
         }
         same('hippo sheet: the header: from the file in the data folder, cryptsetup asks for itself (no -q)', ["if HEADER={$b->tmp}/heads &&", true, false],
-            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], ") &&\n( mdcmd dump\n"), (bool) preg_match('/^\s*cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
+            [strtok($sheets['disk1']['head'][0][1], "\n"), str_contains($sheets['disk1']['head'][2][1], ") </dev/null &&\n( mdcmd dump\n"), (bool) preg_match('/^\s*cryptsetup .* (?:-\w*q|--batch-mode)/m', $sheets['disk1']['head'][2][1])]);
 
         // every single number typed wrong once, in three ways: never a byte elsewhere, and OK only when all is as it was
         $wrong = function (string $text): array {
@@ -1770,31 +1869,12 @@ function testHippoSheetKnown(): void
         hippoCommands($cmds, $b->tmp);
         [$size, $far, $psize] = [128 << 20, 2048 * 512, 256000 * 512];
         $all = ['xfs', 'btrfs', 'zfs', 'luks2', 'ext4'];
-        $put = function (string $file, int $size, array $what): string {
-            @unlink($file);
-            $h = fopen($file, 'c+');
-            ftruncate($h, $size);
-            foreach ($what as [$at, $bytes]) {
-                fseek($h, $at);
-                fwrite($h, $bytes);
-            }
-            fclose($h);
-            return (string) hash_file('xxh3', $file);
-        };
+        $put = hippoPut(...);
         $ends = fn (array $e): array => [[0, $e[0]], [$size - HIPPO_MIB, $e[1]]];
         $made = fn (string $fs, bool $again = false, int $from = 0): array => [$from + hippoMade($fs, $again)[0], hippoMade($fs, $again)[1]];
         // the disk's own file and its partition's, each as one block needs it
         [$disk, $part] = ["{$b->tmp}/dev/by-id-ata-$id", "{$b->tmp}/dev/by-id-ata-$id-part1"];
-        $run = function (string ...$blocks) use ($b, $cmds, $room): string {
-            exec('rm -rf ' . escapeshellarg($room));
-            mkdir("$room/tmp", 0700, true);
-            mkdir("$room/boot", 0700, true);
-            $text = strtr(implode("\n", $blocks), ['/dev/disk/by-id/' => "{$b->tmp}/dev/by-id-", '/dev/null' => "$room/null", '/tmp/' => "$room/tmp/", '/boot/' => "$room/boot/", 'conv=fdatasync' => 'conv=fdatasync,notrunc']);
-            if (preg_match('#/dev/|/proc/|/mnt/|/boot\b|of=/|(?<![\w$/])/tmp/#', str_replace(["$room/", "{$b->tmp}/dev/"], '', $text))) {
-                return 'refused';
-            }
-            return implode(' ', array_intersect(hippoPaste($text, $b->tmp, $cmds), ['OK', 'STOP']));
-        };
+        $run = fn (string ...$blocks): string => hippoRunBlocks($b, $cmds, $room, $blocks);
         $known = [];
         foreach ([...$all, 'zfs again', 'luks2 again'] as $w) {
             [$fs, $again] = explode(' ', "$w ");
@@ -1806,7 +1886,11 @@ function testHippoSheetKnown(): void
         $gpt = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
         $x = hippoMakeGpt([[40, 1999], [60000, 90000]], $size, id: 'x');
         $two = hippoMakeGpt([[34, 4095], [4096, 258047]], $size, id: 'two of them');
-        [$wrong, $way, $harm] = [[], [], []];
+        [$wrong, $way, $harm, $both, $blank, $deep, $first, $broken] = [[], [], [], [], [], [], [], []];
+        // an XFS and a ZFS at once: blkid has no word for it and says 2, as over nothing
+        $put($part, $psize, [$made('xfs'), $made('zfs')]);
+        exec(escapeshellarg((string) bin('blkid')) . ' -p -s UUID -s TYPE -o value ' . escapeshellarg($part), $says, $exit);
+        same('hippo known: two file systems at once: blkid answers as if there were none', [[], 2], [$says, $exit]);
         foreach ($all as $old) {
             foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
                 @unlink($f);
@@ -1828,6 +1912,13 @@ function testHippoSheetKnown(): void
             $way["$old: its mark, nothing happened"] = [$run($mark), hash_file('xxh3', $part) === $whole];
             $put($part, $psize, [$made($old), ...$wiped]);
             $way["$old: its mark wiped"] = [$run($mark), hash_file('xxh3', $part) === $whole];
+            if (in_array($old, ['xfs', 'btrfs'], true)) {
+                // the mark goes back, and what it belongs to is broken all the same: wipefs wouldn't say so
+                $put($part, $psize, [$made($old), ...$wiped, [$at + ($old === 'xfs' ? 200 : 236), "\xa5\x5a"]]);
+                $broken[$old] = $run($mark);
+                $put($part, $psize, [$made($old), ...$wiped, [$at + ($old === 'xfs' ? 200 : 236), "\xa5\x5a"]]);
+                $broken["$old, an old ZFS known beside it"] = $run(hippoSheetMarks(['besides' => [[hippoMade('zfs')[4], 'zfs_member', 0]]] + $e)[0][1]);
+            }
             $mine = [...$ends($gpt), $made($old, false, $far)];
             $whole = $put($disk, $size, $mine);
             foreach (['nothing happened' => [], 'its beginning wiped' => [[0, str_repeat("\0", 32768)]], 'both ends wiped' => [[0, str_repeat("\0", 17408)], [$size - 16896, str_repeat("\0", 16896)]],
@@ -1836,12 +1927,51 @@ function testHippoSheetKnown(): void
                 $put($disk, $size, [...$mine, ...$hurt]);
                 $way["$old: its table, $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $whole];
             }
+            // two at once, one of them the record's or neither: not one byte
+            $was = $put($part, $psize, [$made('xfs'), $made('zfs')]);
+            $both["$old, then two at once: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
+            foreach (['a new table, at the same place' => [...$ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), $made('xfs', false, $far), $made('zfs', false, $far)],
+                'no table left' => [$made('xfs', false, $far), $made('zfs', false, $far)], 'over the whole disk' => [$made('xfs'), $made('zfs')]] as $what => $is) {
+                $was = $put($disk, $size, $is);
+                $both["$old, then two at once: $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
+                $harm["$old, two at once: $what"] = hippoAskedOnce($write) !== $write && str_ends_with($run($lay, hippoAskedOnce($write)), 'OK') && hash_file('xxh3', $disk) !== $was;
+            }
+            // somebody's own table in the partition, a virtual machine's disk for one: blkid says 0 and not a word. The same table at the beginning of the whole disk is what the block is for
+            foreach (['GPT' => hippoMakeGpt([[2048, 249999]], $psize, id: 'inner')[0], 'MBR' => hippoMakeMbr(2048, 200000)[0]] as $kind => $inner) {
+                $was = $put($part, $psize, [[0, $inner]]);
+                $deep["$old, then a $kind in the partition: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
+                foreach (['a new table' => $ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), 'no table left' => []] as $what => $is) {
+                    $was = $put($disk, $size, [...$is, [$far, $inner]]);
+                    $deep["$old, then a $kind in the partition: $what"] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
+                    $harm["$old, $kind in it: $what"] = str_ends_with($run($lay, hippoAskedOnce($write)), 'OK') && hash_file('xxh3', $disk) !== $was;
+                }
+            }
+            // its own, and beside it one the record knows nothing of: blkid stops at the first and says its name alone
+            if ($old === 'luks2') {
+                $was = $put($disk, $size, [$made('luks2', false, $far), $made('btrfs', false, $far)]);
+                exec(escapeshellarg((string) bin('blkid')) . ' -p -s UUID -o value -O ' . $far . ' -S ' . $psize . ' ' . escapeshellarg($disk), $first);
+                $deep['luks2, and a btrfs beside it: the table'] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
+                $harm['luks2, and a btrfs beside it'] = str_ends_with($run($lay, hippoAskedOnce($write)), 'OK') && hash_file('xxh3', $disk) !== $was;
+            }
+            // wipefs fails, or isn't there: nobody knows, so STOP — where everything else would go on
+            foreach (['fails' => "#!/bin/bash\nexit 1\n", 'says nothing and fails late' => "#!/bin/bash\necho\nexit 4\n", 'missing' => null] as $what => $does) {
+                unlink("$cmds/wipefs");
+                $does === null || file_put_contents("$cmds/wipefs", $does) && chmod("$cmds/wipefs", 0700);
+                $was = $put($disk, $size, []);
+                $blank["$old, wipefs $what: the table"] = [$run($lay, $write), hash_file('xxh3', $disk) === $was];
+                $was = $put($part, $psize, []);
+                $blank["$old, wipefs $what: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
+                $does === null || unlink("$cmds/wipefs");
+                symlink((string) bin('wipefs'), "$cmds/wipefs");
+            }
+            $put($disk, $size, []);
+            $blank["$old, an empty disk"] = [$run($lay, $write), hash_file('xxh3', $disk, false) === $put($disk, $size, $ends($gpt))];
             // formatted since: not one byte
             foreach ([...array_diff($all, [$old]), ...array_intersect(["$old again"], array_keys($known))] as $new) {
                 [$fs, $again] = [explode(' ', $new)[0], str_contains($new, ' ')];
                 $was = $put($part, $psize, [$made($fs, $again)]);
                 $wrong["$old, then $new: the mark"] = [$run($mark), hash_file('xxh3', $part) === $was];
-                $bare = (string) preg_replace('/^case .*?^  .*?; esac &&\n/ms', '', $mark);
+                $bare = (string) preg_replace('/^case .*?\)" = 0 \] &&\n/ms', '', $mark);
                 $harm["$old, then $new"] = $bare !== $mark && $run($bare) !== '' && hash_file('xxh3', $part) !== $was;
                 foreach (['a new table, at the same place' => [...$ends(hippoMakeGpt([[2048, 258047]], $size, id: 'new')), $made($fs, $again, $far)],
                     'a new table, at another place' => [...$ends(hippoMakeGpt([[8192, 258047]], $size, id: 'new')), $made($fs, $again, 8192 * 512)],
@@ -1853,16 +1983,56 @@ function testHippoSheetKnown(): void
             }
         }
         same('hippo known: the accidents the blocks are for: they go on, and all is as it was', [], array_filter($way, fn (array $x): bool => !in_array($x, [['OK', true], ['OK OK', true]], true)));
+        same('hippo known: the mark wiped and two bytes of the superblock wrong as well: no OK, the disk wouldn\'t open', array_fill_keys(['xfs', 'xfs, an old ZFS known beside it', 'btrfs', 'btrfs, an old ZFS known beside it'], 'STOP'), $broken);
         same('hippo known: formatted since, every pair, the mark and the table: STOP, not one byte written', [], array_filter($wrong, fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true)));
         same('hippo known: … this many of each', [35, 132], [count($way), count($wrong)]);
         same('hippo known: … without the question an old btrfs mark would go into a new XFS: its place is zeros there', true, $harm['btrfs, then xfs']);
 
+        same('hippo known: two file systems at once, the mark and the table: STOP, not one byte written', [20, []], [count($both), array_filter($both, fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true))]);
+        same('hippo known: … with the question as it was the table would go over them', 15, count(array_filter($harm, fn (bool $x, string $k): bool => $x && str_contains($k, 'two at once'), ARRAY_FILTER_USE_BOTH)));
+        same('hippo known: a table in the partition, or another file system beside its own: STOP, not one byte written', [31, [], [hippoMade('luks2')[4]]], [count($deep), array_filter($deep, fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true)), $first]);
+        same('hippo known: … asked with blkid alone every one of them would be written over', [20, true], [count(array_filter($harm, fn (bool $x, string $k): bool => $x && str_contains($k, ' in it: '), ARRAY_FILTER_USE_BOTH)), $harm['luks2, and a btrfs beside it']]);
+        $empty = array_filter($blank, fn (string $k): bool => str_ends_with($k, 'an empty disk'), ARRAY_FILTER_USE_KEY);
+        same('hippo known: wipefs fails or is missing: STOP, not one byte written', [30, []], [count($blank) - count($empty), array_filter(array_diff_key($blank, $empty), fn (array $x): bool => !in_array($x, [['STOP', true], ['OK STOP', true]], true))]);
+        same('hippo known: a disk with nothing on it: the table goes onto it', array_fill(0, 5, ['OK OK', true]), array_values($empty));
         // what another system left at the disk's end, long before: no reason to stop — the same thing at its beginning is one
         [$tail, $bytes] = $made('zfs', false, $size - 262144);              // the last of a whole disk's four labels
         $whole = $put($disk, $size, [...$mine, [$tail, $bytes]]);
         exec(escapeshellarg((string) bin('blkid')) . ' -p -s UUID -o value -O 0 -S ' . $size . ' ' . escapeshellarg($disk) . ' 2>/dev/null', $sees);
         $put($disk, $size, [...$mine, [$tail, $bytes], [0, str_repeat("\0", 32768)]]);
         same('hippo known: a rest of an old ZFS at the disk\'s end, the table wiped: blkid sees it, the block goes on, and the rest stays as it was', [[hippoMade('zfs')[4]], 'OK OK', true], [$sees, $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
+
+        // the record's own at the partition's beginning and somebody's only at its very end, where a ZFS keeps its last label
+        $was = $put($disk, $size, [...$mine, $made('zfs', false, $far + $psize - 262144), [0, str_repeat("\0", 32768)]]);
+        same('hippo known: … the same rest at the end of the partition: something else may be in there: STOP, and no copy of it stays', ['OK STOP', true, []], [$run($lay, $write), hash_file('xxh3', $disk) === $was, glob("$room/tmp/*-{now,piece}", GLOB_BRACE)]);
+        $put($disk, $size, []);
+        same('hippo known: no copy stays after an OK either', ['OK OK', []], [$run($lay, $write), glob("$room/tmp/*-{now,piece}", GLOB_BRACE)]);
+        // a place that reads the first time and not the second: whichever of its reads fails, in the question or in the copy for it
+        unlink("$cmds/dd");
+        file_put_contents("$cmds/dd", "#!/bin/bash\ncase \"\$*\" in if=*count_bytes*) n=\$(( \$(<{$b->tmp}/reads) + 1 )); echo \$n > {$b->tmp}/reads; [ \$n != \$(<{$b->tmp}/fails) ] || exit 1;; esac\nexec " . bin('dd') . " \"\$@\"\n");
+        chmod("$cmds/dd", 0700);
+        $torn = [];
+        // … and one that says all is well and brought nothing: the copy is a hole then, and a hole says «nothing there»
+        $real = (string) file_get_contents("$cmds/dd");
+        foreach (['into the copy' => '*of=*-now*) exit 0;;', 'from the disk' => '*of=*-piece*) : > "$(set -- "$@"; for a; do case $a in of=*) echo "${a#of=}";; esac; done)"; exit 0;;'] as $which => $lie) {
+            file_put_contents("$cmds/dd", "#!/bin/bash\ncase \"\$*\" in $lie esac\nexec " . bin('dd') . " \"\$@\"\n");
+            $was = $put($disk, $size, [$made('xfs', false, $far), $made('zfs', false, $far)]);
+            same("hippo known: nothing came $which, and nobody complained: STOP, not one byte written", ['OK STOP', true], [$run($lay, $write), hash_file('xxh3', $disk) === $was]);
+        }
+        file_put_contents("$cmds/dd", $real);
+        for ($i = 1; $i <= 40; $i++) {
+            file_put_contents("{$b->tmp}/reads", "0\n");
+            file_put_contents("{$b->tmp}/fails", "$i\n");
+            $was = $put($disk, $size, []);
+            $said = $run($lay, $write);
+            if ((int) file_get_contents("{$b->tmp}/reads") < $i) {
+                break;
+            }
+            $torn[$i] = [$said, hash_file('xxh3', $disk) === $was];
+        }
+        unlink("$cmds/dd");
+        symlink((string) bin('dd'), "$cmds/dd");
+        same('hippo known: any one of its reads fails: STOP, not one byte written', [true, [['OK STOP', true]]], [count($torn) >= 8 && $said === 'OK OK', array_values(array_unique($torn, SORT_REGULAR))]);
 
         // a partition the record knows besides (a pool beside what the server starts from) has a uuid of its own: no reason to stop. At its own place only
         foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
@@ -1891,7 +2061,7 @@ function testHippoSheetKnown(): void
         same('hippo known: an odd uuid in the record: no block for table or mark, no header by it', [[], [], []], [array_filter($bad, fn ($u): bool => hippoSheet(['uuid' => $u] + $e) !== []), array_filter($bad, fn ($u): bool => hippoSheetMarks(['uuid' => $u] + $e) !== []),
             array_filter($bad, fn ($u): bool => hippoSheetHead(['head' => ['uuid' => $u]] + $e) !== [])]);
         same('hippo known: … none at all: the table over nothing, or over another table alone; no mark, for nobody could say afterwards that it is the one', [4, true, []],
-            [count(hippoSheet(['uuid' => ''] + $e)), str_contains(hippoSheet(['uuid' => ''] + $e)[2][1], "  2 | 0) ;; *) exit 1;; esac\n"), hippoSheetMarks(['uuid' => ''] + $e)]);
+            [count(hippoSheet(['uuid' => ''] + $e)), str_contains(hippoSheet(['uuid' => ''] + $e)[2][1], "  0 | 2) ;;\n      *) exit 1;; esac\n"), hippoSheetMarks(['uuid' => ''] + $e)]);
 
         // the page: something else seen on it: no blocks to paste, and it says why
         $now = fn (): array => hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['tank'];
@@ -1917,6 +2087,241 @@ function testHippoSheetKnown(): void
         $b->marks = [];
         $b->exam();
         same('hippo known: … another table and nothing in it: that is the accident', ['changed', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+
+        // an old ZFS's labels stood beside the XFS when all was well: the record knows both, and a table or mark that is gone comes back
+        foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
+            @unlink($f);
+        }
+        $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'xfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        $b->disk('sdh', $gpt, [[1, $far, $psize]], "ata-$id", $size);
+        [$xfs, $zfs] = [hippoMade('xfs'), hippoMade('zfs')];
+        $b->write('sdh1', $xfs[0], $xfs[1]);
+        $b->write('sdh1', $zfs[0], $zfs[1]);
+        $b->marks['sdh1'] = [[0, 4, $xfs[4]], [16384, 16, $zfs[4]]];
+        $b->exam();
+        $e = $b->entry($id);
+        [$lay, , $write] = array_column(hippoSheet($e), 1) + ['', '', ''];
+        $mark = hippoSheetMarks($e)[0][1] ?? '';
+        $whole = $put($disk, $size, [...$ends($gpt), $made('xfs', false, $far), $made('zfs', false, $far)]);
+        $put($disk, $size, [...$ends($gpt), $made('xfs', false, $far), $made('zfs', false, $far), [0, str_repeat("\0", 32768)]]);
+        $says = [$e['uuid'], $e['besides'], $run($lay, $write), hash_file('xxh3', $disk) === $whole];
+        $whole = $put($part, $psize, [$made('xfs'), $made('zfs'), [16384, str_repeat("\0", 16)]]);
+        $put($part, $psize, [$made('xfs'), $made('zfs'), [0, str_repeat("\0", 4)], [16384, str_repeat("\0", 16)]]);
+        same('hippo known: two at once, and both in the record: the table goes back, and of the marks its own alone', [$xfs[4], [[$zfs[4], 'x', 0]], 'OK OK', true, 'OK', true], [...$says, $run($mark), hash_file('xxh3', $part) === $whole]);
+        // its own mark alone is gone: blkid names the old one, which the record knows
+        $whole = $put($part, $psize, [$made('xfs'), $made('zfs')]);
+        $put($part, $psize, [$made('xfs'), $made('zfs'), [0, str_repeat("\0", 4)]]);
+        $says = [$run($mark), hash_file('xxh3', $part) === $whole];
+        $whole = $put($disk, $size, [...$ends($gpt), $made('xfs', false, $far), $made('zfs', false, $far), [$far, str_repeat("\0", 4)]]);
+        $put($disk, $size, [...$ends($gpt), $made('xfs', false, $far), $made('zfs', false, $far), [$far, str_repeat("\0", 4)], [0, str_repeat("\0", 32768)]]);
+        same('hippo known: … only the old one still stands there: the right disk all the same, the mark and the table go back', ['OK', true, 'OK OK', true], [...$says, $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
+        $was = $put($disk, $size, [$made('xfs', false, $far), $made('zfs', true, $far)]);
+        same('hippo known: … another ZFS than the one the record knows beside it: STOP', ['OK STOP', true], [$run($lay, $write), hash_file('xxh3', $disk) === $was]);
+        $ini['tank']['fsStatus'] = 'Unmountable: wrong or no file system';
+        $b->ini($ini);
+        $b->marks['sdh1'] = [[0, 4, $xfs[4]], [16384, 16, $zfs[4]], [65600, 8, hippoMade('btrfs')[4]]];
+        $b->exam();
+        same('hippo known: … what comes beside it while the disk can\'t be mounted isn\'t taken into the record', [[$zfs[4], 'x', 0]], $b->entry($id)['besides']);
+    } finally {
+        $b->close();
+    }
+}
+
+/** Any one line of the blocks lost on the way from the sheet to the terminal, over what they must not touch: two file systems at once, a table in the partition. Not one byte, whatever it says */
+function testHippoSheetLost(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-lost'));
+    try {
+        [$cmds, $room, $id, $size, $far, $psize] = ["{$b->tmp}/cmds", "{$b->tmp}/room", 'MODEL_SERIAL-tank', 128 << 20, 2048 * 512, 256000 * 512];
+        hippoCommands($cmds, $b->tmp);
+        $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'btrfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        $b->disk('sdh', hippoMakeGpt([[2048, 258047]], $size, id: 'tank'), [[1, $far, $psize]], "ata-$id", $size);
+        [$from, $bytes, $at, $n, $uuid] = hippoMade('btrfs');           // its mark stands where an XFS and a ZFS have zeros: their bytes alone wouldn't stop the block
+        $b->write('sdh1', $from, $bytes);
+        $b->marks['sdh1'] = [[$at, $n, $uuid]];
+        $b->exam();
+        $e = $b->entry($id);
+        [$lay, , $write] = array_column(hippoSheet($e), 1) + ['', '', ''];
+        $mark = hippoSheetMarks($e)[0][1] ?? '';
+        [$disk, $part] = ["{$b->tmp}/dev/by-id-ata-$id", "{$b->tmp}/dev/by-id-ata-$id-part1"];
+        [$xfs, $zfs, $inner] = [hippoMade('xfs'), hippoMade('zfs'), hippoMakeGpt([[2048, 249999]], $psize, id: 'inner')[0]];
+        $lies = ['two file systems' => fn (int $o): array => [[$o + $xfs[0], $xfs[1]], [$o + $zfs[0], $zfs[1]]], 'a table in the partition' => fn (int $o): array => [[$o, $inner]]];
+        // the same disk encrypted: the header's block
+        $ini['tank']['fsType'] = 'luks:xfs';
+        $b->ini($ini);
+        $b->write('sdh1', 0, hippoMade('luks2')[1]);
+        $b->marks['sdh1'] = [[0, 6, hippoMade('luks2')[4]], [16384, 6, hippoMade('luks2')[4]]];
+        unlink("{$b->tmp}/file.json");
+        unlink("{$b->tmp}/flash/file.json");
+        hippoSetHeads(true);
+        $b->exam();
+        [$fetch, , $head] = array_column(hippoSheetHead((array) $b->entry($id)), 1) + ['', '', ''];
+        [$slip, $tried, $harm] = [[], 0, []];
+        foreach ($lies as $what => $is) {
+            foreach (['the header' => [[$fetch], $head, $part, $psize, 0], 'the table' => [[$lay], $write, $disk, $size, $far], 'the mark' => [[], $mark, $part, $psize, 0]] as $which => [$before, $block, $file, $long, $o]) {
+                $was = hippoPut($file, $long, $is($o));
+                $harm[] = str_ends_with(hippoRunBlocks($b, $cmds, $room, [...$before, hippoAskedOnce($block)]), 'OK') || hash_file('xxh3', $file) !== $was;
+                $lines = explode("\n", $block);
+                foreach ($lines as $i => $line) {
+                    $was = hippoPut($file, $long, $is($o));
+                    $said = hippoRunBlocks($b, $cmds, $room, [...$before, implode("\n", array_diff_key($lines, [$i => 1]))]);
+                    $tried++;
+                    if ($said === 'refused' || hash_file('xxh3', $file) !== $was) {
+                        $slip[] = "$which over $what, lost: $line ($said)";
+                    }
+                }
+            }
+        }
+        same('hippo lost: each line of the table\'s, the mark\'s and the header\'s block lost once, over two file systems and over a table in the partition: not one byte written', [[], true], [$slip, $tried > 200]);
+        same('hippo lost: … asked with blkid alone every one of them writes', array_fill(0, 6, true), $harm);
+    } finally {
+        $b->close();
+    }
+}
+
+/** The right disk, and it runs: its file system writes into the very places the blocks look at while they look. That is no reason to stop */
+function testHippoSheetRuns(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-runs'));
+    $p = null;
+    try {
+        [$cmds, $room, $id, $size, $far, $psize] = ["{$b->tmp}/cmds", "{$b->tmp}/room", 'MODEL_SERIAL-tank', 128 << 20, 2048 * 512, 256000 * 512];
+        hippoCommands($cmds, $b->tmp);
+        $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'xfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        [$start, $end] = hippoMakeGpt([[2048, 258047]], $size, id: 'tank');
+        $b->disk('sdh', [$start, $end], [[1, $far, $psize]], "ata-$id", $size);
+        [$from, $bytes, $at, $n, $uuid] = hippoMade('xfs');
+        $b->write('sdh1', $from, $bytes);
+        $b->marks['sdh1'] = [[$at, $n, $uuid]];
+        $b->exam();
+        $e = (array) $b->entry($id);
+        [$lay, , $write, $look] = array_column(hippoSheet($e), 1) + ['', '', '', ''];
+        $mark = hippoSheetMarks($e)[0][1] ?? '';
+        foreach (['the table' => ["by-id-ata-$id", $size, [[0, $start], [$size - HIPPO_MIB, $end], [$far + $from, $bytes]], $far, [$lay, $write, $look], 'OK OK OK'], 'the mark' => ["by-id-ata-$id-part1", $psize, [[$from, $bytes]], 0, [$mark], 'OK']] as $what => [$name, $long, $is, $o, $blocks, $ok]) {
+            $file = "{$b->tmp}/dev/$name";
+            hippoPut($file, $long, $is);
+            // a counter at both ends of the partition, five thousand times a second; it goes with this test, and by itself after a minute
+            $writes = '$h = fopen($argv[1], "r+"); for ($i = 1; ; $i++) { foreach ([$argv[2], $argv[3]] as $at) { fseek($h, (int) $at); fwrite($h, pack("P", $i)); } usleep(200); }';
+            $io = [];
+            $p = proc_open(hippoShellAlone([PHP_BINARY, '-d', 'auto_prepend_file=', '-r', $writes, '--', $file, (string) ($o + (3 << 20)), (string) ($o + $psize - (1 << 20))], 60), array_fill(0, 3, ['file', '/dev/null', 'r+']), $io);
+            $count = function () use ($file, $o): int { return (int) (unpack('P', (string) file_get_contents($file, false, null, $o + (3 << 20), 8))[1] ?? 0); };
+            for ($till = microtime(true) + 10; $count() === 0 && microtime(true) < $till; usleep(20000));
+            [$says, $before] = [[], $count()];
+            for ($i = 0; $i < 8; $i++) {
+                $says[] = hippoRunBlocks($b, $cmds, $room, $blocks);
+            }
+            $after = $count();
+            usleep(50000);
+            same("hippo runs: $what, while the disk's file system writes: OK, every time", [array_fill(0, 8, $ok), true, true], [$says, $before > 0 && $after > $before, $count() > $after]);
+            proc_terminate($p, 9);
+            proc_close($p);
+            $p = null;
+        }
+    } finally {
+        is_resource($p) && proc_terminate($p, 9);
+        $b->close();
+    }
+}
+
+/** What stands beside a disk's own file system: whose each mark is, what of it gets into the record, and what the page says of it */
+function testHippoBesides(): void
+{
+    [$x, $z, $y] = ['11111111-1111-4111-8111-111111111111', '7777777777777777777', '22222222-2222-4222-8222-222222222222'];
+    $sign = fn (string $uuid, string $type, string $usage = 'filesystem'): array => ['uuid' => $uuid, 'type' => $type, 'usage' => $usage];
+    [$xfs, $zfs, $lvm] = [$sign($x, 'xfs'), $sign($z, 'zfs_member'), $sign('abcdef-1234', 'LVM2_member', 'raid')];
+    $knows = ['uuid' => $x, 'besides' => [[$z, 'zfs_member', 0]]];
+    foreach (['the one of the type it runs with, whatever comes first' => [$x, [$lvm, $zfs, $xfs], [], 'xfs', true, ''],
+        'the one the server names' => [$y, [$xfs, $sign($y, 'xfs')], $knows, 'xfs', true, $y],
+        'two of its type: the record\'s' => [$x, [$sign($y, 'xfs'), $xfs], $knows, 'xfs', true, ''],
+        'it runs, and only something of another type stands there: its own is gone' => [null, [$zfs, $lvm], $knows, 'xfs', true, ''],
+        'it can\'t be mounted: the record\'s' => [$x, [$zfs, $xfs], $knows, null, false, ''],
+        'it can\'t be mounted, only the old one the record knows: its own is gone' => [null, [$zfs], $knows, null, false, ''],
+        'it can\'t be mounted, and somebody else\'s stands there: that one' => [$y, [$zfs, $sign($y, 'btrfs')], $knows, null, false, ''],
+        'nothing with a uuid' => ['', [$sign('', 'dos', 'partition-table')], $knows, null, false, '']] as $what => [$want, $signs, $e, $type, $up, $named]) {
+        same("hippo besides: whose is it: $what", $want, hippoOwnUuid($signs, $e, $type, $up, $named));
+    }
+
+    // an entry from before 2.1.2: one list for all, and not a word about whose each is
+    $old = ['name' => 'tank', 'uuid' => $x, 'fs' => 'xfs', 'luks' => false, 'marks' => [[0, '58465342'], [16384, '01010000000000000000000100000024'], [278528, '01010000000000000000000100000024']]];
+    same('hippo besides: an entry from before: its own mark, and beside it one nobody knows the uuid of', [[[0, '58465342']], [[null, 'zfs_member', 0]]], [hippoOwn($old)['marks'], hippoOwn($old)['besides']]);
+    same('hippo besides: … twice is the same', true, hippoOwn($old) == hippoOwn(hippoOwn($old)));
+    $own = hippoOwn(['fs' => 'zfs', 'marks' => [[0, 'aa'], [126976, '0cb1ba0000000000'], [1, '58465342']]]);
+    same('hippo besides: … a ZFS keeps what isn\'t surely somebody else\'s', [[[0, 'aa'], [126976, '0cb1ba0000000000']], [[null, 'xfs', 0]]], [$own['marks'], $own['besides']]);
+    same('hippo besides: … both halves of a LUKS header are its own', [], hippoOwn(['fs' => 'xfs', 'luks' => true, 'marks' => [[0, '4c554b53babe'], [16384, '534b554cbabe']]])['besides']);
+
+    // … and back on 2.1.1 for a while: all in one list again, `besides` as it was - also for what no name is known for here (an LVM's)
+    $forth = fn (string $fs, string ...$hex): array => hippoOwn(['fs' => $fs, 'besides' => [[$z, 'zfs_member', 0]], 'marks' => array_map(fn (string $h): array => [0, $h], $hex)]);
+    same('hippo besides: back on 2.1.1 and forth: an LVM\'s beside an XFS\'s is not its own', [[[0, '58465342']], [[null, '', 0]]], [$forth('xfs', '58465342', '4c564d3220303031')['marks'], $forth('xfs', '58465342', '4c564d3220303031')['besides']]);
+    same('hippo besides: … its own alone leaves what is known beside it', [[[0, '58465342']], [[$z, 'zfs_member', 0]]], [$forth('xfs', '58465342')['marks'], $forth('xfs', '58465342')['besides']]);
+    same('hippo besides: … a ZFS\'s with no name here stays its own', [[[0, '0cb1ba0000000000'], [0, 'aa']], [[$z, 'zfs_member', 0]]], [$forth('zfs', '0cb1ba0000000000', 'aa')['marks'], $forth('zfs', '0cb1ba0000000000', 'aa')['besides']]);
+
+    // the sheet
+    same('hippo besides: the sheet says beforehand when its blocks will stop: not known by uuid · has none · known · nothing there', ['unread', 'nameless', null, null],
+        array_map(fn (array $s): ?string => hippoSheetBeside(['marks' => [], 'besides' => $s]), [[[null, 'zfs_member', 0], ['', 'dos', 0]], [['', 'dos', 0]], [[$z, 'zfs_member', 0]], []]));
+
+    $b = new HippoBench(hardeningTmp('hippo-besides'));
+    try {
+        $id = 'MODEL_SERIAL-tank';
+        $ini = hippoBenchServer($b, ['tank' => ['fsType' => 'xfs', 'uuid' => '']]);
+        unset($ini['tank2']);
+        $b->ini($ini);
+        $nv = (string) hex2bin('01010000000000000000000100000024');
+        $b->write('sdh1', 0, 'XFSB');
+        $b->write('sdh1', 16384, $nv);
+        [$a, $c] = [['offset' => '0x4000', 'length' => '16', 'type' => 'zfs_member', 'usage' => 'filesystem', 'uuid' => $z], ['offset' => '0x0', 'length' => '4', 'type' => 'xfs', 'usage' => 'filesystem', 'uuid' => $x]];
+        $there = function (array ...$signs) use ($b): void { $b->say['sdh1']['marks'] = [0, (string) json_encode(['signatures' => $signs])]; $b->exam(); };
+        $good = ['uuid' => $x, 'marks' => [[0, '58465342']], 'besides' => [[$z, 'zfs_member', 0]], 'mark' => null];
+        $is = fn (): array => array_replace($good, array_intersect_key($b->entry($id) ?? [], $good));
+        $page = fn (?array $on = null): array => array_column(hippoFilePage(hippoFile(), hippoFileNow(hippoFile(), $on ?? $ini, time(), "{$b->tmp}/lab/block"), [], [], $on ?? $ini)['disks'], null, 'name')['tank'];
+        $there($a, $c);
+        same('hippo besides: wipefs names the old one first: the record knows all the same which is its own', $good, $is());
+        same('hippo besides: the page: it stands there, and it isn\'t new', [[['type' => 'zfs_member', 't' => 0]], null], [$page()['beside'], $page()['sheet']['beside']]);
+
+        // an entry as 2.1.1 wrote it, its first uuid the old one's
+        hippoFileChange(function (array $f) use ($id, $z, $nv): array {
+            $f['disks'][$id] = ['uuid' => $z, 'marks' => [[16384, bin2hex($nv)], [0, '58465342']]] + array_diff_key($f['disks'][$id], ['besides' => 1]);
+            return $f;
+        });
+        same('hippo besides: as 2.1.1 wrote it: the sheet says so', 'unread', $page()['sheet']['beside']);
+        $there($a, $c);
+        same('hippo besides: … examined once while it runs: the record is right, no alarm, no word of it any more', [$good, null], [$is(), $page()['sheet']['beside']]);
+
+        // back on 2.1.1 for a while: it puts every mark into one list again and leaves `besides` as it was
+        hippoFileChange(function (array $f) use ($id, $nv): array { $f['disks'][$id]['marks'] = [[0, '58465342'], [16384, bin2hex($nv)]]; return $f; });
+        same('hippo besides: back on 2.1.1 and forth again: not known exactly, and the sheet says so', [[[0, '58465342']], [[null, 'zfs_member', 0]], 'unread'], [hippoFile()['disks'][$id]['marks'], hippoFile()['disks'][$id]['besides'], $page()['sheet']['beside']]);
+        $there($a, $c);
+        same('hippo besides: … examined once: right again, and no alarm', [$good, null], [$is(), $page()['sheet']['beside']]);
+
+        // somebody wiped the old one on purpose: nothing is missing, and no block brings it back
+        $there($c);
+        same('hippo besides: the old one wiped on purpose: no alarm, and it is out of the record', ['besides' => []] + $good, ['besides' => $is()['besides']] + $is());
+        $mark = hippoSheetMarks((array) $b->entry($id))[0][1] ?? '';
+        same('hippo besides: … and out of the mark\'s block', [true, false, false], [str_contains($mark, '0:58465342'), str_contains($mark, bin2hex($nv)), str_contains($mark, $z)]);
+
+        // something new beside it while it runs: into the record, and everybody sees it
+        $there($a, $c);
+        $t = $b->entry($id)['besides'][0][2] ?? 0;
+        same('hippo besides: something new beside it while it runs: in the record with the time it was seen, and on the page', [true, [['type' => 'zfs_member', 't' => $t]]], [$t > 0, $page()['beside']]);
+        $there($a, $c);
+        same('hippo besides: … seen again: since the same time', $t, $b->entry($id)['besides'][0][2] ?? 0);
+
+        // its own gone, the old one still there: gone, not somebody else's
+        $b->write('sdh1', 0, "\0\0\0\0");
+        $there($a);
+        same('hippo besides: its own gone, only the old one there: its own is missing, and there is a way back', [$x, [[0, '58465342']], '', [], ['mark', null]],
+            [$is()['uuid'], $is()['marks'], $is()['mark']['uuid'] ?? 'x', $is()['mark']['marks'] ?? 'x', [$page()['state'], $page()['sheet']['no']]]);
+
+        // the type somebody set in Unraid says nothing of what is on the disk
+        $ini['tank']['fsType'] = 'btrfs';
+        $ini['tank']['fsStatus'] = 'Unmountable: wrong or no file system';
+        same('hippo besides: the record\'s file system stands on the page, not the type set in Unraid', 'xfs', $page($ini)['fs']);
+        same('hippo besides: … in words of Unraid; not known: nothing', ['luks:xfs', '', ''], [hippoFsOf(['fs' => 'xfs', 'luks' => true]), hippoFsOf(['fs' => 'auto']), hippoFsOf(null)]);
     } finally {
         $b->close();
     }
@@ -1987,10 +2392,15 @@ function testHippoSheetReads(): void
         [$lay, , $write, $look] = array_column(hippoSheet($e), 1) + ['', '', '', ''];
         $mark = hippoSheetMarks($e)[0][1] ?? '';
         [$fetch, , $head] = array_column(hippoSheetHead($e), 1) + ['', '', ''];
-        $flag = fn (string $x): int => substr_count($x, ' iflag=direct,skip_bytes,count_bytes ');
-        same('hippo reads: each block that writes reads from the disk itself first, never out of a cache', [1, 1, 1], [$flag($write), $flag($mark), $flag($head)]);
+        $flag = fn (string $x): int => (int) preg_match_all('/ iflag=direct,skip_bytes,count_bytes\b/', $x);
+        same('hippo reads: each block that writes reads from the disk itself first, never out of a cache', [2, 1, 1], [$flag($write), $flag($mark), $flag($head)]);
         // the block as it was: without the lines that read
-        $bare = fn (string $x): string => (string) preg_replace(['/^\( READS\(\).*?\$PART\) \) &&\n/ms', '/^ +READS \$?\w+ \$\w+ \|\| exit\n/m'], '', $x);
+        $bare = fn (string $x): string => hippoAskedOnce((string) preg_replace(['/^\( READS\(\).*?\$PART\) \) &&\n/ms', '/^ +READS \$?\w+ \$\w+ \|\| exit\n/m'], '', $x));
+
+        // the header's block: two file systems at once where the encrypted one was
+        $put($part, $psize, [hippoMade('xfs'), hippoMade('zfs')]);
+        same('hippo reads: two file systems at once: the header isn\'t written over them', ['OK STOP', true], $run($part, null, $fetch, $head));
+        same('hippo reads: … with the question as it was it would be', [true, ['OK OK', false]], [hippoAskedOnce($head) !== $head, $run($part, null, $fetch, hippoAskedOnce($head))]);
 
         // another table of two, and somebody's file system in the second, which begins at a place that can't be read
         [$from, $end] = [60000 * 512, 90001 * 512];
@@ -2213,8 +2623,8 @@ function testHippoBootPool(): void
         $b->ini($ini);
         $b->exam();
         $b->exam();
-        same('hippo boot pool: the first look, shut and its partition not named: its table alone, no partition guessed, also the next time', [0, 4, [], [], 'ok'],
-            [$b->entry('MODEL_SERIAL-mother')['part'], count($b->entry('MODEL_SERIAL-mother')['table']['parts']), $b->entry('MODEL_SERIAL-mother')['marks'], array_values(preg_grep('/ sdh\d/', $b->asked)), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['mother']['state']]);
+        same('hippo boot pool: the first look, shut and its partition not named: nobody has seen it running, so nothing of it is taken for the good one, also the next time', [0, null, [], [], 'none'],
+            [$b->entry('MODEL_SERIAL-mother')['part'], $b->entry('MODEL_SERIAL-mother')['table'], $b->entry('MODEL_SERIAL-mother')['marks'], array_values(preg_grep('/ sdh\d/', $b->asked)), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['mother']['state']]);
     } finally {
         $b->close();
     }
@@ -2349,18 +2759,19 @@ function testHippoPartKnown(): void
     // nothing in the record yet
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($none, $all, $u, $id): void {
         $x = $exam($shut);
-        same('hippo part: the first look, shut, four partitions and none named: the table alone, no mark, no header, no block', [['ok', null, 'way', $none], 0, [], '', null, []],
+        same('hippo part: the first look, shut, four partitions and none named: no table, no mark, no header, no block', [['none', null, 'way', $none], 0, [], '', null, []],
             [$says($x), $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head'] ?? null, array_values(preg_grep('/ sdh\d$/', $b->asked))]);
         same('hippo part: … mounted and examined: known, as ever', [['ok', null, null, $all], 4, $u], (fn (array $x): array => [$says($x), $x['e']['part'], $x['e']['uuid']])($exam($ini)));
     }, []);
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay): void {
         $b->kernel('sdh', $lay([[2048, 129023]]));
-        same('hippo part: … the kernel still has a foreign table\'s only one: nothing is taken for the disk\'s own', [4, 0, [], ''], (fn (array $e): array => [count($e['table']['parts']), $e['part'], $e['marks'], $e['uuid']])($exam($shut)['e']));
+        same('hippo part: … the kernel still has a foreign table\'s only one: nothing is taken for the disk\'s own', [null, 0, [], ''], (fn (array $e): array => [$e['table'], $e['part'], $e['marks'], $e['uuid']])($exam($shut)['e']));
     }, []);
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $u): void {
         $b->disk('sdh', hippoMakeGpt([[2048, 129023]], id: 'one'), $lay([[2048, 129023]]), "ata-$id");
         $b->write('sdh1', 0, hippoMakeLuks2($u));
-        same('hippo part: … with a single partition: that one', [1, $u], (fn (array $x): array => [$x['e']['part'], $x['e']['uuid']])($exam($shut)));
+        same('hippo part: … with a single partition: that one, and its number only once it is mounted', [[1, ''], [1, $u]],
+            array_map(fn (array $i): array => (fn (array $x): array => [$x['e']['part'], $x['e']['uuid']])($exam($i)), [$shut, $ini]));
     }, []);
 
     // the kernel's word against the record's
@@ -2518,7 +2929,7 @@ function testHippoSheetLines(): void
         // what one letter or one line less would turn into harm, or into an OK that isn't one: nowhere on the sheet
         $never = function (string $t): array {
             $t = (string) preg_replace("/^((?:if GOOD=\S+ &&\n)?base64 -d <<'EOF') \| gunzip > \\\$GOOD-(start|end) &&\$/m", '$1', $t);          // from the sheet's own lines, never a file by its name
-            return array_keys(array_filter(['conv=fsync' => str_contains($t, 'conv=fsync'), 'gunzip' => str_contains($t, 'gunzip'), 'an OK of its own' => (bool) preg_match('/echo OK(?!; else echo STOP; fi;)|(?<!; then\n)echo OK/', $t)]));
+            return array_keys(array_filter(['conv=fsync' => str_contains($t, 'conv=fsync'), 'gunzip' => str_contains($t, 'gunzip'), 'an OK of its own' => (bool) preg_match('#echo OK(?!; else echo STOP; fi(?: </dev/null)?;)|(?<!; then\n)echo OK#', $t)]));
         };
         same('hippo lines: never conv=fsync (one letter less fills up with zeros), never gunzip with a file (one letter wrong puts the only copy away), never an OK a shell reaches by itself', [[], []],
             [$never(implode("\n", $all['disk1'])), $never(implode("\n", $all['tank']))]);
@@ -2795,7 +3206,7 @@ function testHippoAfterRestart(): void
     $lab([], function (HippoBench $b, array $ini, callable $look, callable $exam, callable $keys) use ($wrong, $today): void {
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => $wrong]]);
         $look($shut);
-        same('hippo restart: examined, and nothing is other than in the record: today\'s advice, and no second examination', [$today], $keys($exam($shut)['disk1']));
+        same('hippo restart: examined, and nothing is other than in the record: today\'s advice behind «Investigate», and no second examination', [str_replace(': diag ', ': @why_first @diag_too ', $today)], $keys($exam($shut)['disk1']));
         same('hippo restart: … mounted for a while, then shut again: examine it once more', [str_replace(': diag ', ': @exam_first @diag_too ', $today)], (function () use ($b, $ini, $shut, $look, $keys): array {
             hippoFileChange(fn (array $f): array => ['disks' => array_map(fn (array $e): array => ['seen' => time() - 60] + $e, $f['disks'])] + $f);
             $look($ini);
@@ -3000,7 +3411,7 @@ function testHippoAfterRestart(): void
 
     // the page: the button under that very step, and the sentence that fits a disk that is shut
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
+    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(whyButton(p, c) || examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
 }
 
 /** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */
@@ -3273,9 +3684,9 @@ function testHippoFileCases(): void
             $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || $sit === 'head_half' ? [] : ["why.{$sit}_after"])];
         }
         same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
-        // what is only known of one version is said with it, and never as a promise in front of the advice
-        check("hippo file cases: an array disk's reason begins with the advice, names the version it was tried on, and says that it doesn't know the others ($c)",
-            preg_match('/^[^.]*(?:restart|neu starten|riavviare|redémarre|reinicies)[^.]*\./u', $l['why.table_gone_array']) === 1 && str_contains($l['why.table_gone_array'], '7.4.1') && preg_match('/not know|weiss ich|non lo so|ne sais pas|no lo sé/u', $l['why.table_gone_array']) === 1);
+        // what the lab saw on one version is no promise for this server, and the lab is nothing the user has to know of
+        check("hippo file cases: an array disk's reason begins with the advice and promises nothing about a restart ($c)",
+            preg_match('/^[^.]*(?:restart|neu starten|riavviare|redémarre|reinicies)[^.]*\./u', $l['why.table_gone_array']) === 1 && preg_match('/can\'t promise|nicht versprechen|non posso promettere|ne peux pas promettre|no puedo prometer/u', $l['why.table_gone_array']) === 1);
     }
 }
 

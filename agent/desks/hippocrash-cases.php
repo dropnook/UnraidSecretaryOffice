@@ -32,7 +32,10 @@ const HIPPO_PENDING = [197];
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
-                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's'];
+                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's',
+                       // … and what «Investigate» found (hippoWhyBoard())
+                       'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
+                       'why_others' => 's', 'why_empty' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 
@@ -133,7 +136,7 @@ function hippoSmart(?array $s): ?array
  *   away: places whose device Unraid still names and the server no longer has · fresh: places whose error count grew since the array was started, within HIPPO_FRESH
  *   found: place => {t, n, over}: errors Unraid had counted before his first look · known: member key => {t, ok}: a pool that shrank or may show an old state, since when, and
  *   whether the user answered · smart: place => hippoSmart() · counts: key => steps · before: his patients of the last look, by name
- *   file: hippoFileNow() · tests: hippoTests() · boot: this start of the server · kernel: place => hippoKernel()
+ *   why: hippoWhyKept(), why_runs: is one at work now · file: hippoFileNow() · tests: hippoTests() · boot: this start of the server · kernel: place => hippoKernel()
  *
  * @return list<array<string, mixed>>
  */
@@ -217,7 +220,7 @@ function hippoPatient(array $f, string $name, string $kind, array $d, array $pla
         $p['fewer'] = $t;
     }
     $at = array_flip(HIPPO_LEVELS);
-    $p['cases'] = hippoExamFirst($f, hippoOneAdvice($p['cases']), $places);
+    $p['cases'] = hippoWhyCases($f, $name, hippoExamFirst($f, hippoOneAdvice($p['cases']), $places), array_values(array_map('strval', array_column($f['look']['unmount'] ?? [], 'n'))));
     usort($p['cases'], fn (array $a, array $b): int => $at[$a['level']] <=> $at[$b['level']]);
     // nothing can be told: before «nothing stood out», after everything that is known
     $quiet = match (true) {
