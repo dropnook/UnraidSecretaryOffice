@@ -83418,6 +83418,7 @@ require __DIR__ . '/usb-write-tests.php';       // ... and its copies, on a real
 require __DIR__ . '/usb-parts-tests.php';       // ... and a part of a source that isn't there tonight: whole runs on real pools
 require __DIR__ . '/restore-gone-tests.php';    // Mr. Restori when the server is gone (2.0.1): empty states, what a new server lacks, a share's top folder
 require __DIR__ . '/partner-copy-tests.php';    // what a partner's copy lacks, its earlier copies, how full it is (2.0.2)
+require __DIR__ . '/kopia-keys-tests.php';     // Kopia's own keys on their way off this server unencrypted (2.1.2)
 require __DIR__ . '/restore-old-tests.php';     // Mr. Restori: what the old server had and didn't come back, folders of no app, small things (2.0.4)
 require __DIR__ . '/restore-fill-tests.php';    // a whole share into an empty one, continued after a break, rsync's exit 23 by name (USB piece F3)
 require __DIR__ . '/usb-files-restore-tests.php';   // Mr. Restori reads a USB disk of plain files: opened without Kopia, its states as moments (USB piece F4)

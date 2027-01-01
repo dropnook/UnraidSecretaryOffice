@@ -491,6 +491,7 @@ function backupScan(): array
         'place_home' => backupPlaceHome($settings),      // 2.0.1: units go to these partners, the backup place doesn't
         'place_why'  => backupPlaceWhy($settings),       // ... why it can't go to any (null: it can)
         'kopia_cache' => backupKopiaCacheKept($settings),       // 2.0.2: Kopia's own cache travels to a partner (null: it doesn't, or is small)
+        'kopia_keys' => backupKopiaKeys($settings),             // 2.1.2: Kopia's keys, where they lie and whom they go to unencrypted
         'partner_left' => backupPartnerLeftSay($settings),      // 2.0.2: what the partners' copies are without (null: nothing, or known)
         'dumps'      => backupDumps(),           // run folders of engines before 2.18, until the first 2.18 run cleared them
         'packages'   => $pk = backupPackages($settings),
@@ -923,6 +924,66 @@ function backupPartnerLeftSay(array $settings): ?array
     return backupPartnerLeft($settings, backupTruth(), is_array($known) ? array_values(array_filter($known, 'is_string')) : [], array_map('strval', $ended));
 }
 
+/**
+ * 2.1.2: Kopia's own keys on their way off this server unencrypted (lib/kopiakeys.php), for his page: the look itself, `known` (the
+ * keys of «I know, thanks»: "<pair id>|goes", "<pair id>|past") and `past` - the partners a transfer really brought them to and none
+ * brings them to any more: only then «change the keys, let the old copies be deleted» is of use. Kept in declined.json
+ * (`notice|kopia_keys_seen`, "<pair id>|<folder|env>|<share>|<folder in it>|<name>"), written only when it changed. Null: nothing of
+ * the kind, or not known (Docker silent or off, Kopia's container gone) - then nothing is claimed to be over. $keys, $still
+ * (share, folder -> does a folder Kopia used before still lie there with its keys?): the tests'.
+ */
+function backupKopiaKeys(array $settings, ?array $keys = null, ?callable $still = null): ?array
+{
+    $keys ??= kopiaKeysKept($settings);
+    if ($keys === null) {
+        return null;
+    }
+    $all = backupDeclined();
+    $list = fn (string $k): array => array_values(array_filter((array) ($all[$k]['value'] ?? []), 'is_string'));
+    $seen = $list('notice|kopia_keys_seen');
+    $known = $list('notice|kopia_keys_known');
+    $was = [$seen, $known];
+    $now = [];
+    foreach ($keys['partners'] as $p) {
+        $now[$p['id']] = true;
+        foreach ($p['got'] as $what) {
+            $of = "$p[id]|$what|" . ($what === 'env' ? backupSetting($settings, 'general', 'dumps_share', '') . '|' : "$keys[share]|$keys[rel]") . '|';
+            if (!array_filter($seen, fn ($x) => str_starts_with($x, $of))) {
+                $seen[] = $of . $p['name'];
+            }
+            $known = array_values(array_diff($known, ["$p[id]|past"]));         // they go there again: once that ends, it is said again
+        }
+    }
+    if ([$seen, $known] !== $was) {
+        $put = fn (string $k, array $v): array => $v ? [$k => ['value' => array_slice($v, -200), 'time' => $all[$k]['time'] ?? time()]] : [];
+        $all = $put('notice|kopia_keys_seen', $seen) + $put('notice|kopia_keys_known', $known) + array_diff_key($all, ['notice|kopia_keys_seen' => 1, 'notice|kopia_keys_known' => 1]);
+        try {
+            backupDeclineWrite($all);
+        } catch (Throwable $e) {
+            logLine('Mr. Backup: where Kopia\'s keys went could not be noted: ' . $e->getMessage());
+        }
+    }
+    $still ??= function (string $share, string $rel) use ($settings): bool {
+        $dir = "/mnt/user/$share/$rel";
+        return backupChildDataset($share, $rel) === null
+            && (backupPathAsleep("$dir/x", $settings, sleepingDisks()) || (bool) array_filter(@scandir($dir) ?: [], fn ($f) => (bool) preg_match('/\.(config|kopia-password)$/D', $f)));
+    };
+    $past = [];
+    foreach ($seen as $x) {
+        $m = explode('|', $x, 5);
+        if (count($m) !== 5 || isset($now[$m[0]]) || in_array("$m[0]|past", $known, true)) {
+            continue;
+        }
+        [$id, $what, $share, $rel, $name] = $m;
+        // Kopia moved its config folder: the one it used before may still lie there and go along
+        if ($what === 'folder' && [$share, $rel] !== [$keys['share'], $keys['rel']] && $still($share, $rel)) {
+            continue;
+        }
+        $past[$id] = ['id' => $id, 'name' => $name, 'shares' => array_values(array_unique([...($past[$id]['shares'] ?? []), $share]))];
+    }
+    return $keys + ['past' => array_values($past), 'known' => $known];
+}
+
 /** Of the last look at the server (setup-plan.json) what the overview goes by: its shares, containers and VMs - read anew only once the file changed */
 function backupPlanParts(): array
 {
@@ -1295,11 +1356,12 @@ function backupPlaceLocalSettle(?array $status = null): void
     @unlink(backupPlaceLocalFile());
 }
 
-/** Let go: of the declined proposals only the backup place's (2.0.1) and the partners' gaps stay (2.0.2) - they go with settings.ini, which stays */
+/** Let go: of the declined proposals only the backup place's (2.0.1), the partners' gaps (2.0.2) and where Kopia's keys went (2.1.2) stay - they go with settings.ini, which stays */
 function backupDeclineKeepPlace(): void
 {
     $all = backupDeclined();
-    $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1, 'notice|partner_left' => 1]);
+    $keep = array_intersect_key($all, ['general|partner_place' => 1, 'notice|place_cannot' => 1, 'notice|partner_left' => 1,
+        'notice|kopia_keys_seen' => 1, 'notice|kopia_keys_known' => 1]);
     if ($keep && $keep !== $all) {
         backupDeclineWrite($keep);
     } elseif (!$keep) {
@@ -2560,26 +2622,6 @@ function backupKopiaRepoSince(array $settings): ?int
     }
     clearstatcache(true, $host);
     return @filemtime($host) ?: null;
-}
-
-/** A path inside a container on the host, through its mappings (the longest that holds it), or null */
-function backupContainerHostPath(array $mounts, string $path): ?string
-{
-    if (!str_starts_with($path, '/') || preg_match('#(^|/)\.\.?(/|$)#', $path)) {
-        return null;
-    }
-    $best = null;
-    foreach ($mounts as $m) {
-        $dst = rtrim((string) ($m['Destination'] ?? ''), '/');
-        $src = rtrim((string) ($m['Source'] ?? ''), '/');
-        if ($src === '' || !str_starts_with((string) ($m['Source'] ?? ''), '/') || !($dst === '' || under($path, $dst))) {
-            continue;
-        }
-        if ($best === null || strlen($dst) > strlen($best[0])) {
-            $best = [$dst, $src];
-        }
-    }
-    return $best === null ? null : $best[1] . substr($path, strlen($best[0]));
 }
 
 /**

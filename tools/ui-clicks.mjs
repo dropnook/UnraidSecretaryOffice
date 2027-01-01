@@ -3627,6 +3627,40 @@ async function partnerCopy(browser) {
       await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); if (c) c.scrollIntoView({ block: 'center' }); }, less);
       await shot('04-setup-partner-lacks');
       await wide('the setup');
+      // 4b. 2.1.2: Kopia's own keys go along - on the overview until «I know, thanks», in Kopia's row with the button, before Apply;
+      // and once they no longer do, what is left to do
+      const keys = { container: 'kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, usb: null, past: [], known: [], partners: [{ id, name, folder: true, env: false, got: ['folder'] }] };
+      const goes = say(B['keys.goes'], { path: 'appdata/kopia', share: 'appdata', names: name });
+      h.setState('backup', { ...state, partner_left: null, kopia_keys: keys });
+      const kc = plan.plan.containers.find((c) => c.kopia);
+      if (kc) keys.container = kc.name;
+      await go('backup');
+      if (!(await has(goes))) fail(`${at}: the overview doesn't say «${goes}»`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); }, goes);
+      await shot('06-backup-kopia-keys');
+      await wide('the overview with Kopia\'s keys');
+      await page.evaluate(([t, b]) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); [...c.querySelectorAll('button')].find((x) => x.textContent === b).click(); }, [goes, B['notice.place_known']]);
+      await page.waitForTimeout(300);
+      const kept = (h.posts.filter((x) => x.action === 'backup.setup_decline').pop() || {}).data || {};
+      if (kept.key !== 'notice|kopia_keys_known' || JSON.stringify(kept.value) !== JSON.stringify([`${id}|goes`])) fail(`${at}: Kopia's keys known - sent ${JSON.stringify(kept).slice(0, 160)}`);
+      // (the partner's own row goes on saying it: the callout is what goes)
+      if (await page.evaluate((t) => [...document.querySelectorAll('#sso-desk .callout')].some((x) => x.innerText.includes(t)), goes)) fail(`${at}: Kopia's keys known, and still said`);
+      if (kc) {
+        await go('backup/setup');
+        if (!(await has(goes, 12000))) fail(`${at}: Kopia's row in the setup doesn't say «${goes}»`);
+        const made = await page.evaluate((b) => { const x = [...document.querySelectorAll('#sso-desk button')].find((y) => y.textContent === b && y.closest('.row') && y.closest('.row').querySelector('.callout')); if (x) x.scrollIntoView({ block: 'center' }); return !!x; }, B['dsw.make']);
+        if (!made) fail(`${at}: Kopia's row has no «${B['dsw.make']}»`);
+        await shot('07-setup-kopia-keys');
+        await wide('the setup with Kopia\'s keys');
+      } else fail(`${at}: the stub's plan has no Kopia container`);
+      h.setState('backup', { ...state, partner_left: null, kopia_keys: { ...keys, own: true, partners: [], past: [{ id, name, shares: ['appdata'] }] } });
+      await go('backup');
+      const past = say(B['keys.past'], { name, shares: 'appdata' });
+      if (!(await has(past))) fail(`${at}: the overview doesn't say «${past}»`);
+      await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((x) => x.innerText.includes(t)); if (c) c.scrollIntoView({ block: 'center' }); }, past);
+      await shot('08-backup-kopia-keys-past');
+      h.setState('backup', state);
+      res.tested++;
       // 5. Mr. Restori: the earlier copy under the newer one, brought back by its stamp
       h.setState('restore', rstate);
       await go(`restore/partner:${id}`);

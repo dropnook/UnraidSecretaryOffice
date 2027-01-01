@@ -373,6 +373,11 @@ Two Unraid servers with the office â€” yours and a friend's or family member's â
 - **Kopia's own cache** (`appdata/kopia/cache`) travels with appdata and can be gigabytes, after a restore above all. He says so
   from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way.
+- **Kopia's keys** (`appdata/kopia`: the storage key and the repository password) would travel with appdata, readable at the partner. Mr. Backupsy
+  says so before *Apply* and in Kopia's row in the setup. The button there makes the folder a dataset of its own; it then stays here. Empty Ms. Dustdevil's
+  storeroom afterwards: the old folder lies there until then. If a partner already had the keys, he says it once: change the storage key and the
+  repository password, and have the old copies there deleted. A password typed into Kopia's template goes along with the backup place.
+  On a new server you need both from your own notes; no backup brings them back.
 
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.
 After a loss here the next backup may send a share whole again. What the partner had before then lies there as an **earlier copy**:
