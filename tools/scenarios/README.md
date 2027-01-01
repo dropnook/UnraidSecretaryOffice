@@ -427,6 +427,31 @@ lies where. Exit 3 with «things are not as before» means everything is at its 
 differs; when a person looked and it is fine, `leave --accept` closes the journal. Tower: `dead-old.sh undo` (the server),
 `dead-old.sh undo-target` (the bucket); the script lies in `/tmp/uso-dead-tools` and is sent again by `dead.sh leave`.
 
+## Kopia's keys and the partner (Tower, 2.1.2)
+
+`kopia-keys.sh` plays the whole way of `agent/lib/kopiakeys.php` on one server, with the tree under test - not through `lib.sh`, which tests
+the installed office: this one never touches it. A data folder, two shares, a Kopia container with a password nobody sees and a partner of its
+own (the tree's real door behind a stand-in for `ssh`, receiving into a small pool in RAM). About 6 minutes; only names of key files are read.
+
+```bash
+rsync -a --exclude .git --exclude tests --exclude docs ./ uso-test:/tmp/uso-wip-keys-in/uso-wip-keys-tree/   # the run moves this copy away
+rsync -a tools/scenarios/ uso-test:/tmp/uso-wip-keys-in/sc/
+ssh uso-test 'flock -o -w 600 /tmp/uso-scenarios.lock bash /tmp/uso-wip-keys-in/sc/kopia-keys.sh run /tmp/uso-wip-keys-in/uso-wip-keys-tree'
+ssh uso-test 'bash /tmp/uso-wip-keys-in/sc/kopia-keys.sh undo'      # after an abort; `run` does it by itself
+```
+
+| Step | Cells |
+|---|---|
+| 1 Kopia's folder goes along | the key files are at the partner · the office says so · «I know, thanks» is kept |
+| 2 «Make it a dataset of its own…», by atd | the job «ok» · a dataset · Kopia runs on and is connected |
+| 3 the next run | «ok» · incremental · Kopia's folder not there, the rest byte for byte · the old copy in the storeroom still goes, and the office says so; the storeroom emptied: no key file there, only the older copies are named · a second dataset said, once |
+| 4 «Make it a folder again…», by atd | Kopia connected · the key files there again · said again although «I know, thanks» was clicked |
+
+After step 2 the scenario has the office look for the keys, as the open page does: only that look tells the engine that the dataset stays here
+on purpose. A run that comes before it warns about the dataset once.
+
+Exit: `0` green · `1` red · `2` refused · `3` not all as before (the journal `/boot/config/plugins/uso-wip-keys` stays: `undo` again).
+
 ## Batch A — the eight bugs from the owner's server (matrix ★ cells)
 
 Each scenario turns one bug the owner met on his own server into a scenario. Each must be green on the release and red on
