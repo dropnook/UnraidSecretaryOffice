@@ -199,11 +199,12 @@ function hippoOpHeld(array $k, array $paths): ?string
             return 'swap';
         }
     }
+    $btrfs = array_merge([], ...array_map(fn (string $uuid): array => btrfsSysList("$uuid/devices", "$sys/fs/btrfs"), btrfsSysList('', "$sys/fs/btrfs")));
     foreach ($devs as $d) {
         if (array_diff(@scandir("$block/$d/holders") ?: [], ['.', '..'])) {
             return 'over';
         }
-        if (glob("$sys/fs/btrfs/*/devices/$d")) {
+        if (in_array($d, $btrfs, true)) {
             return 'btrfs';
         }
     }

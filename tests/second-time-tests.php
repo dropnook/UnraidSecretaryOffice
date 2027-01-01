@@ -63,6 +63,7 @@ const SECOND_TIME = [
     // Dr. Hippocrash
     'agent/desks/hippocrash-exam.php:skipped'          => ['holds' => '', 'ends' => 'with the next examination', 'why' => 'whom the last one left in peace, shown'],
     'agent/desks/hippocrash-file.php:seen'             => ['holds' => '', 'ends' => 'HIPPO_FILE_END without the disk; a time in the future counts as now', 'why' => 'when a disk was last read, shown'],
+    'agent/desks/hippocrash-op.php:said'               => ['holds' => '', 'ends' => 'his next job; a start of the array or the server', 'why' => 'how his last job at the operating table ended, shown (testHippoOpSince)'],
     'agent/desks/hippocrash-smart.php:asked'           => ['holds' => '', 'ends' => 'DISKLOOK_FORGET; the next answer', 'why' => 'when a disk was last asked for its self-tests: tells «none yet» from «not looked up yet»'],
     'agent/desks/hippocrash-smart.php:refused'         => ['holds' => '', 'ends' => 'the disk\'s next answer', 'why' => 'shown: the disk didn\'t take the last self-test; the next click asks it anew (testSecondTimeHippo)'],
     // Ms. Logs, Ms. Dustdevil
