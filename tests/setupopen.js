@@ -170,6 +170,29 @@ if (b.laterSet) {
   open(member(false)); b.setupApply(); k.member = [answers('"name":"c1x"')];
   press('setup.no_all'); k.member.push(b.setupDecisions()['app|s1|kopia']);
   open(member(true)); b.setupApply(); k.member.push(answers('"name":"c1x"')); press('setup.no', '"name":"c1x"'); k.member.push(lists().skip);
+  // K25: one no for all of it - in the dialog also for what was left open, and over the steps; «Discard» brings back what was open
+  if (b.setupNewHead) {
+    const stored = () => ({ ...plan(), declined: { 'app|stack|decide_later': { value: ['newapp', 'newdb'], time: 1 }, 'share|appdata|folders_later': { value: ['loose'], time: 1 }, 'vm|vmnew|decide_later': { value: 'yes', time: 1 }, 'flash|mode': { value: 'tar', time: 1 } } });
+    const notes = () => Object.keys(S.plan.declined).sort();
+    const nos = () => all(dialog.body, (n) => n.tag === 'button' && n.text === 'setup.no_all');
+    const again = () => { S.laterWas = {}; S.no.clear(); open(stored()); };
+    again(); b.setupApply();
+    const e = k.every = { buttons: nos().length };
+    nos()[1].onclick(); e.left = state(); e.leftNotes = notes();
+    again(); const shared = JSON.stringify(b.setupDecisions());
+    e.head = textOf(b.setupNewHead()).replace(/\s+/g, ' '); e.apps = !!b.noAllButton((x) => /^app:/.test(x.key));
+    all(b.setupNewHead(), (n) => n.tag === 'button')[0].onclick();
+    e.all = state().map((r) => r[1]); e.old = old(); e.after = textOf(b.setupNewHead());
+    b.setupBarSpec().buttons[0].act();
+    e.back = [state().filter((r) => r[1] === 'later').map((r) => r[0]), notes(), JSON.stringify(b.setupDecisions()) === shared];
+    // one click on «off» in its row, then «Discard»
+    b.noSet('vm:vmnew'); e.one = notes(); b.setupBarSpec().buttons[0].act(); e.oneBack = notes();
+    // left open since, beside what was open before: both stay
+    b.laterSet('wait:appdata/loose', false); b.laterSet('share:Musik', true); b.laterBack(); e.both = notes();
+    // an app that is backed up and got one more container: no button takes it out
+    S.laterWas = {}; open(member(false)); b.noAll(() => true); e.member = b.setupDecisions()['app|s1|kopia'];
+    S.laterWas = {};
+  }
   // an ordinary proposal keeps its «Leave out», and the setup's list of what was declined has what is open by itself
   open({ ...plan(), declined: { 'share|Musik|decide_later': { value: 'yes', time: 1 }, 'flash|mode': { value: 'tar', time: 1 } } });
   k.declined = b.declinedList ? all(b.declinedList(), (n) => n.cls === 'field-title').map((n) => n.text) : null;

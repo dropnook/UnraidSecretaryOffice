@@ -3294,7 +3294,8 @@ let setup = { plan: null, draft: null, status: null, run: null, applied: null, o
   choice: null,             // the default chosen on this page, not applied yet: {kind: auto | local | kopia, all, items}
   newItems: new Set(),       // what is new since the last setup (setupNewItems()), as item keys
   later: new Set(),          // … of it, what the user left open («Decide later», laterRead()): Apply sends nothing of it
-  no: new Set() };           // … and what the user said «No, for good» to on this page (noSet())
+  no: new Set(),             // … and what the user said «No, for good» to on this page (noSet())
+  laterWas: {} };            // the notes of «Decide later» an answer on this page took away: «Discard» brings them back (laterBack())
 let setupTimer = null;
 
 /**
@@ -3810,6 +3811,23 @@ function laterSet(key, on) {
   setupDraftKeep();
 }
 function laterStore(key, on) {
+  // what stood there before this page's answers (K25): an answer drops the note at once, «Discard» is to bring it back
+  const was = setup.plan.declined || {};
+  laterPut(key, on);
+  const now = setup.plan.declined || {};
+  Object.keys(was).forEach((k) => { if (was[k] !== now[k] && !(k in setup.laterWas) && !same((now[k] || {}).value, was[k].value)) setup.laterWas[k] = was[k].value; });
+}
+/** «Discard»: what was open before is open again - whatever this page's answers had taken off the notes; what was put there since stays */
+function laterBack() {
+  const back = setup.laterWas;
+  setup.laterWas = {};
+  Object.keys(back).forEach((k) => {
+    const now = ((setup.plan.declined || {})[k] || {}).value;
+    const value = Array.isArray(back[k]) && Array.isArray(now) ? [...new Set([...back[k], ...now])].sort() : back[k];
+    if (!same(value, now)) declineKeep(k, value);
+  });
+}
+function laterPut(key, on) {
   const of = key.slice(0, key.indexOf(':'));
   const name = key.slice(of.length + 1);
   if (on) setup.later.add(key); else setup.later.delete(key);
@@ -3885,10 +3903,15 @@ function noUndo(key) {
   setupDerive();
   setupDraftKeep();
 }
-/** No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then */
-function noAll() {
+/** The new things a single «no» can be said to: not an app that is backed up and got one more container, not a folder that goes with its app */
+const noRows = (fits = () => true) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && x.noable && fits(x));
+/**
+ * No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then.
+ * `fits`: which rows - the ones left open are only answered by a button that stands over them (K25)
+ */
+function noAll(fits = (x) => !x.later) {
   for (let i = 0; i < 3; i++) {
-    const keys = new Set(setupNewRows().filter((x) => x.key && !x.owned && !x.later && !x.no && x.noable).map((x) => x.key));
+    const keys = new Set(noRows(fits).map((x) => x.key));
     if (!keys.size) return;
     const first = [...keys].filter((k) => /^(app|vm):/.test(k));
     (first.length ? first : [...keys]).forEach(noSet);
@@ -4529,14 +4552,19 @@ function setupApply() {
       const keys = [...new Set(taken.filter((r) => r.key && !r.owned).map((r) => r.key))];
       if (keys.length > 1) {
         const p = el('p', 'bk-answers');
-        if (taken.filter((r) => r.key && !r.owned && r.noable).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), noAll));
+        if (taken.filter((r) => r.key && !r.owned && r.noable).length > 1) p.append(small(T('setup.no_all'), T('setup.no_hint'), () => noAll()));
         p.append(small(T('setup.later_all'), T('setup.later_hint'), () => { keys.forEach((k) => laterStore(k, true)); setupDraftKeep(); }));
         box.appendChild(p);
       }
       box.appendChild(newList(taken));
     }
     if (out.length) box.append(el('p', '', T('setup.apply_group_no', { n: out.length })), newList(out));
-    if (left.length) box.append(el('p', '', T('setup.apply_group_later', { n: left.length })), newList(left));
+    if (left.length) {
+      box.append(el('p', '', T('setup.apply_group_later', { n: left.length })));
+      // K25: a user with 16 open things had 16 clicks
+      if (left.filter((r) => r.key && !r.owned && r.noable).length > 1) box.appendChild(el('p', 'bk-answers')).append(small(T('setup.no_all'), T('setup.no_hint'), () => noAll((x) => x.later)));
+      box.appendChild(newList(left));
+    }
   }
   oldApplyLines().forEach((p) => box.appendChild(p));
   // engine 2.27: what goes to each partner office
@@ -4598,6 +4626,7 @@ function setupApply() {
         }
         setup.applied = null;
         setup.no.clear();
+        setup.laterWas = {};
         Office.toast(T('setup.applying'));
         Office.busy(`${ID}.setup`, true);
         setupLoad();
@@ -5496,6 +5525,7 @@ function setupBarSpec() {
   const discard = { text: T('setup.discard'), kind: 'plain', disabled: (!edits && (fresh || !proposals)) || busy, act: () => {
     if (!edits) Office.store('backup.proposals_dismissed', String(setup.plan.time || ''));   // proposals only: not now
     setup.no.clear();
+    laterBack();
     setupDraftFromPlan();
     renderSetup();
   } };
@@ -5778,6 +5808,8 @@ function renderSetup() {
     [...sw.el.children].forEach((c) => { if (c !== sw.grid && c !== sw.body) c.remove(); });     // a bar of an earlier visit
     sw.el.insertBefore(bar, sw.body);
   }
+  const fresh = setupNewHead();
+  if (fresh) root.appendChild(fresh);
   root.appendChild(sw.el);
   // «Decide…» / «Change…»: the target's step shows alone (its tile picked like a link), then its row is revealed
   const tile = target ? STEP_TILE[target.part] : '';
@@ -5788,6 +5820,29 @@ function renderSetup() {
   setupBar();
   if (!tile && placed) setupShowPlace();
   if (target) Office.reveal(target.anchor, { part: target.part, name: target.name });
+}
+
+/** «No, for good, to all of it» over what is new (K25): the rows `fits` says; null while there is nothing to say it to more than once */
+function noAllButton(fits = () => true) {
+  if (noRows(fits).length < 2) return null;
+  const b = el('button', 'btn small plain', T('setup.no_all'));
+  b.type = 'button';
+  b.title = T('setup.no_hint');
+  b.disabled = !!(setup.status && setup.status.running);
+  b.onclick = () => { noAll(fits); Office.keepInPlace(null, renderSetup); };
+  return b;
+}
+/** Over the steps: how much waits for an answer (what was left open too), that «off» is one for good, and one button for all of it */
+function setupNewHead() {
+  if (!setup.plan.have_settings || !setup.model || setupNoPlace()) return null;
+  const n = noRows().length;
+  const no = setupNewRows().filter((x) => x.key && !x.owned && x.no).length;
+  if (!n && !no) return null;
+  const box = Office.place('setup.new', el('div', 'callout bk-newhead'));
+  box.appendChild(el('span', '', [n ? T('setup.new_wait', { n }) : '', no ? T('setup.new_no', { n: no, review: T('setup.review') }) : ''].filter(Boolean).join(' ')));
+  const b = noAllButton();
+  if (b) box.append(' ', b);
+  return box;
 }
 
 // ---- the steps as tiles (tiles v2, CLAUDE.md «Tiles», 2026-10-12): a row with a number tile per step; a click shows that
@@ -8348,7 +8403,12 @@ function setupApps(plan) {
   m.apps.forEach((a) => {
     if (!fitRow([a.name, ...a.members, ...a.folders.map((f) => f.dir), ...a.deps.map((d) => d.share)], appIsNew(a))) return;
     const kind = a.isNew ? 'new' : a.stack ? 'stacks' : 'single';      // the new ones first: they wait for a decision
-    if (head !== kind) { list.appendChild(el('div', 'bk-subhead', T('setup.apps_' + kind))); head = kind; }
+    if (head !== kind) {
+      const h = list.appendChild(el('div', 'bk-subhead', T('setup.apps_' + kind)));
+      const b = kind === 'new' ? noAllButton((x) => /^app:/.test(x.key)) : null;
+      if (b) h.append(' ', b);
+      head = kind;
+    }
     const l = levelOf('app:' + a.id);
     const row = Office.place('setup:app:' + a.id, el('div', 'row nocheck bk-app' + (a.isNew ? ' bk-isnew' : '')));
     row.dataset.focus = 'app:' + a.id;
@@ -10696,7 +10756,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
     keysGo, keysLines, keysTarget, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
-    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
+    presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noRows, noAllButton, setupNewHead, laterBack, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, laterStore, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
     presetKopiaMode, presetKopiaVm, draftMode, draftVm, setupNewItems, presetApplyNew, presetNow, presetChosen, presetNewMode, presetNewVm,
     letGoPart, letGoLines, letGoDoneLines, letGoResult, setLetGoClock: (c) => { letGoClock = c; }, setupUnfold, UNFOLD_OWN, setupDecisions, setupApplyChanges, changeLabel, valueText, valueChange, setupSplit, setupDecline,

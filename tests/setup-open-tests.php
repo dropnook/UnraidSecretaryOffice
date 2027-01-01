@@ -688,6 +688,16 @@ function testSetupNoForGood(): void
         [$n['stored']['rows'] ?? null, $n['stored']['known'] ?? null, $n['stored']['ignore'] ?? null]);
     same('no for good: one more container of an app that is backed up - only «decide later», a no would take the whole app out; not even «to all» does; of an app that is off: both',
         [['setup.later_go'], 'yes', $two, ['c1', 'c1x']], $n['member'] ?? null);
+    $e = $n['every'] ?? [];
+    $open = ['app|stack|decide_later', 'flash|mode', 'share|appdata|folders_later', 'vm|vmnew|decide_later'];
+    same('no to all: the dialog has it over what is taken in and over what was left open - that one answers the open ones alone', [2, ['no', 'no', 'take', 'take', 'no', 'no', 'no'], ['flash|mode']],
+        [$e['buttons'] ?? null, array_column($e['left'] ?? [], 1), $e['leftNotes'] ?? null]);
+    same('no to all: over the steps, without a change made first - how many wait (what is open too), none over the apps while only one is new; then that all have a no', ['setup.new_wait {"n":5} setup.no_all', false, array_fill(0, 7, 'no'), 'setup.new_no {"n":5,"review":"setup.review"}'],
+        [$e['head'] ?? null, $e['apps'] ?? null, $e['all'] ?? null, $e['after'] ?? null]);
+    same('no to all: what is backed up stays word for word, an app with one more container too', [$n['old'][0] ?? 0, 'yes'], [$e['old'] ?? 1, $e['member'] ?? null]);
+    same('no to all: «Discard» - what was open is open again, the draft as before', [['setup.new_vm vmnew', 'setup.new_app stack', 'appdata/newapp', 'appdata/newdb', 'appdata/loose'], $open, true], $e['back'] ?? null);
+    same('no for good: one click on «off», then «Discard» - open as before; what was left open since stays beside it', [array_slice($open, 0, 3), $open, ['app|stack|decide_later', 'flash|mode', 'share|Musik|decide_later', 'share|appdata|folders_later', 'vm|vmnew|decide_later']],
+        [$e['one'] ?? null, $e['oneBack'] ?? null, $e['both'] ?? null]);
     same('no for good: an ordinary proposal keeps «Leave out»; what is open is listed as open, not as declined', [['setup.decline'], ['setup.left_open {"n":1}', 'setup.declined {"n":1}']], [$n['ordinary'] ?? null, $n['declined'] ?? null]);
 }
 

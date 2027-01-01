@@ -852,7 +852,8 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   one word, once (`backupLaterTick()`). The overview's box asks only about what nobody answered: `waiting.open` (`backupWaitingOpen()`) says what
   was left open, a quiet line names it. **«No, for good»** (2.1.1, `noSet()`) beside it is only a draft of what the steps have: level «off» (known, skip),
   share `off`, a `kopia_ignore` rule for a folder; nothing is remembered besides, Apply makes it no longer new. Not for one more container of an app that
-  is backed up (`noForApp()`): the level is the whole app's. A draft made anew carries over what the user added to and took out of a list
+  is backed up (`noForApp()`): the level is the whole app's. To all at once: `noAll(fits)`, over the steps (`setupNewHead()`), over the new apps and in the dialog,
+  there for what was left open too (2.1.2, K25). An answer drops the note `decide_later` at once; «Discard» puts it back (`setup.laterWas`, `laterBack()`). A draft made anew carries over what the user added to and took out of a list
   (`listKeep()`), never the list as a whole, and the level he gave a share beneath an app's (`setup.under`). **Before anything goes offsite for the first time** the dialog and the switch list it with sizes and
   their sum (`firstOut()`). **New ignore rules are counted** before Apply can be clicked (`backup.ignore_look`,
   agent/desks/backup-ignore.php: names and sizes only, 12 s, nothing woken); a failed plan shows its errors. **Warns about Kopia autostart, never

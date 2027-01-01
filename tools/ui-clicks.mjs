@@ -3509,6 +3509,22 @@ async function newAnswers(browser) {
         await press(W['setup.apply_go']);
         const all = ((h.posts.filter((x) => x.action === 'backup.setup_apply').pop() || {}).data || {}).decisions || {};
         if (all['share|Schule|mode'] !== 'off' || all['vm|Testlabor|mode'] !== 'off') fail(`no to all sent ${all['share|Schule|mode']}, ${all['vm|Testlabor|mode']}`);
+        // 2b. over the steps (K25): one no for all of it before anything was changed, «Discard» takes it back
+        h.setPost('backup.setup_get', () => setup);
+        await go('backup/setup');
+        const head = page.locator('#sso-desk .bk-newhead');
+        await head.waitFor({ timeout: 12000 }).catch(() => fail('nothing over the steps says what waits'));
+        await shot('schritte-1-wartet');
+        await flat('the setup with what waits');
+        res.tested++;
+        await head.getByRole('button', { name: W['setup.no_all'], exact: true }).click({ timeout: 4000 }).catch((e) => fail(`no to all over the steps: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        const said = W['setup.new_no'].other.split('{n}')[1].split('(')[0].trim();
+        if (!(await head.innerText()).includes(said)) fail(`no to all over the steps isn't said: ${(await head.innerText()).slice(0, 160)}`);
+        await shot('schritte-2-nein');
+        await page.locator('#sso').getByRole('button', { name: W['setup.discard'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`discard: ${String(e.message).slice(0, 120)}`));
+        await page.waitForTimeout(200);
+        if ((await head.innerText()).includes(said)) fail('discarded, and the no is still there');
         // 3. the overview: asked about - an orange box; left open - only the quiet line, its button leads to the setup
         const box = W['waiting.folders'].other.split('{')[1].split('}')[1].trim().split(':')[0];
         const overview = async (waiting) => {
