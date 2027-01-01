@@ -1503,6 +1503,12 @@ function fileChip(d) {
   return c;
 }
 
+/** What stands on a disk beside its own file system (agent: besides), in words; new: only what came while he knew the disk */
+const BESIDE = { zfs_member: 'zfs', crypto_LUKS: 'luks', linux_raid_member: 'mdraid', LVM2_member: 'lvm' };
+const besideName = (type) => (['gpt', 'dos', 'PMBR'].includes(type) ? T('file.beside_table') : type ? markName(BESIDE[type] || type) : T('file.beside_other'));
+const beside = (d) => (Array.isArray(d.beside) ? d.beside : []);
+const names = (list) => [...new Set(list)].join(', ');
+
 function fileRow(d) {
   const r = el('div', 'row nocheck unfolds hc-row hc-file');
   Office.place(`file:${d.name}`, r);
@@ -1516,6 +1522,8 @@ function fileRow(d) {
   const st = el('div', 'hc-cell hc-end');
   st.appendChild(fileChip(d));
   if (d.head) st.appendChild(el('small', '', T('heads.kept')));
+  const fresh = beside(d).filter((b) => b.t);
+  if (fresh.length) st.appendChild(el('small', 'hc-warnline', T('file.beside_new', { what: names(fresh.map((b) => besideName(b.type))) })));
   r.append(where, which, st);
   unfolds(r, name, `file:${d.name}`, () => fileBody(d));
   return r;
@@ -1539,10 +1547,12 @@ function fileBody(d) {
   const rows = [[T('detail.id'), d.id], [T('file.bytes'), T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 })]];
   if (d.fs) rows.push([T('detail.fs'), fsName(d.fs)]);
   if (d.uuid) rows.push(['UUID', d.uuid]);
+  if (beside(d).length) rows.push([T('file.beside'), names(beside(d).map((b) => (b.t ? T('file.beside_since', { what: besideName(b.type), when: when(b.t) }) : besideName(b.type))))]);
   if (d.luks) rows.push([T('heads.title'), d.head ? T('heads.row_kept', { when: when(d.head) }) : T('heads.row_none')]);
   if (d.lost && d.lost.at && d.lost.bytes) rows.push([T('file.partition'), T('file.partition_at', { at: fmt.number(d.lost.at), bytes: fmt.number(d.lost.bytes) })]);
   if (d.before) rows.push([T('heads.before'), T('heads.row_before', { when: when(d.before) })]);
   box.appendChild(facts(rows));
+  if (d.sheet && d.sheet.beside && !d.sheet.no) box.appendChild(el('p', 'hc-warnline', T(`sheet.beside_${d.sheet.beside}`, { names: placeName(d) })));
   if (d.head || d.before) {
     const row = box.appendChild(el('div', 'hc-act'));
     if (d.head) row.appendChild(act(T('heads.download'), () => headDownload(d)));
@@ -1696,6 +1706,8 @@ function sheet(copy) {
   const only = el('div', 'hc-sheet-file');
   if (['table', 'marks', 'head'].some((what) => some(what).length)) {
     p.append(el('p', 'hc-sheet-print', T('sheet.on_paper', { copy: Office.t('common.copy') })), only);
+    const halts = ['unread', 'nameless'].map((k) => [k, held().filter((d) => d.sheet && !d.sheet.no && d.sheet.beside === k && ['table', 'marks', 'head'].some((what) => has(d, what))).map((d) => placeName(d))]).filter(([, who]) => who.length);
+    if (halts.length) only.append(...halts.map(([k, who]) => loud(T(`sheet.beside_${k}`, { names: who.join('; ') }))));
     only.append(el('h2', '', T('sheet.how')), loud(T('sheet.paste', { copy: Office.t('common.copy') })), steps(['w1', 'w2', 'w3', 'w4', some('head').length ? ['w5', 'w5_head'] : 'w5']));
   }
   const part = (what, title, intro) => {

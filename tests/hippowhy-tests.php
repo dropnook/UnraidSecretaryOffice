@@ -641,8 +641,9 @@ function testHippoWhyPage(): void
         same('hippo why: btrfs\'s log: it stays until the files are copied, and copying them is the first step', [['@why_log', '@why_log_copy', '@diag_too'], false], [array_slice($pool, -3), in_array('@why_ask', $pool, true)]);
         foreach (['de', 'en', 'fr', 'it', 'es'] as $lang) {
             $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json");
-            same("hippo why: $lang: the type: tried on 7.4.1, back to «auto» when it doesn\'t help; the log: what it cost in the lab", [true, false, true, true], [str_contains($l['board.why_type'], '7.4.1'), str_contains($l['board.why_type_luks'], '7.4.1'),
-                str_contains($l['board.why_type_back'], '«auto»') && str_contains($l['board.why_type_back'], '«Unmountable»'), str_contains($l['board.why_log'], '695')]);
+            same("hippo why: $lang: the type: back to «auto» when it doesn't help", true, str_contains($l['board.why_type_back'], '«auto»') && str_contains($l['board.why_type_back'], '«Unmountable»'));
+            // what it means for the user, never what was measured in the lab
+            same("hippo why: $lang: no sentence tells of our trials", [], array_keys(preg_grep('/\b(?:Labor|erprobt|im Versuch|in our trial|in the lab|was tried on|laboratoire|notre essai|été essayé|laboratorio|nostra prova|stato provato|nuestra prueba|Está probado)\b|7\.4\.\d|695/u', $l)));
         }
         // asked for
         $no = function (callable $f): string { try { $f(); return ''; } catch (Problem $e) { return $e->getMessage(); } };

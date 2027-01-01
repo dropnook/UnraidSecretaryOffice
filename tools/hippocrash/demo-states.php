@@ -333,6 +333,13 @@ $out['hippocrash-changed'] = $scene('changed', $asleep, $zfs, $folders, ['before
 foreach (['heads' => true, 'heads-off' => false] as $n => $on) {
     $out["hippocrash-$n"] = $scene($n, $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => $on]);
 }
+// an old ZFS's signature beside an XFS: seen for the first time the other day; and in an entry from before 2.1.2, which doesn't say whose it is
+$out['hippocrash-beside'] = $scene('beside', $asleep, $zfs, $folders, ['before' => $home, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
+    $b->write('md1p1', 258048, "\x0c\xb1\xba\0\0\0\0\0");
+    $b->marks['md1p1'][] = [258048, 8, '1620400317', 'zfs_member'];
+}], 'then' => function () use ($home): void {
+    hippoFileChange(function (array $f) use ($home): array { $f['disks'][diskstateId($home['disk2'])]['besides'] = [[null, 'zfs_member', 0]]; return $f; });
+}]);
 // an encrypted disk, no header kept: `wipefs` took its marks alone (the way back is on the sheet), or the whole beginning is gone (there is none)
 $out['hippocrash-mark'] = $scene('mark', $asleep, $zfs, $folders, ['before' => $home, 'luks' => ['disk1', 'disk2'], 'heads' => false, 'exams' => [27 * 86400 => null, 3 * 3600 => function (HippoBench $b): void {
     array_map(fn (int $at) => $b->write('md1p1', $at, str_repeat("\0", 6)), [0, 16384]);

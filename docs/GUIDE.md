@@ -706,7 +706,9 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash can't do that for you: the **sheet** has the commands
   for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep the file somewhere else than on this server; each block has a
   copy button, also in the downloaded file. Printed, or as a PDF, it has no commands: copied from a PDF they would not be the same any more. A block checks for itself that it has the right disk and ends with `OK` or `STOP`. For parity disks and pools of several
-  disks there are no blocks: the sheet says so, with the reason.
+  disks there are no blocks: the sheet says so, with the reason. Every block first looks at what is on the disk today and writes nothing when it finds anything the record doesn't know. An old
+  signature of an earlier file system that was there when all was well is in the record too, and one that came later is shown as new. A record from before 2.1.2 may not know such an old one exactly: then the
+  page says *examine once while the disk runs*, and download the sheet again after that.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
   - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
     that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
