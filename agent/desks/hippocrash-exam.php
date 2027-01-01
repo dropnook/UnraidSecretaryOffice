@@ -841,6 +841,12 @@ function hippoSetHeads(bool $on): void
     });
 }
 
+/** «I know, thanks»: the word on an old sheet doesn't come back */
+function hippoSheetKnows(): void
+{
+    hippoFileChange(fn (array $f): array => ['sheet_known' => true] + $f, false);
+}
+
 /** The serial in the disk file of the disk that is at this place now */
 function hippoFileId(string $place): string
 {

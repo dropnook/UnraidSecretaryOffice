@@ -57,6 +57,7 @@ desk('hippocrash', [
         'test'      => hippoAction(fn (array $r) => hippoTestAsk('start', hippoMeant($r), textField($r, 'kind'))),
         'test_stop' => hippoAction(fn (array $r) => hippoTestAsk('stop', hippoMeant($r))),
         'heads'     => hippoAction(fn (array $r) => hippoSetHeads(boolField($r, 'on'))),
+        'sheet_known' => hippoAction(fn (array $r) => hippoSheetKnows()),
         'mine'      => hippoAction(fn (array $r) => hippoMine(hippoMeant($r))),
         'head'      => fn (array $r) => ['ok' => true, 'file' => hippoHeadGive(hippoMeant($r), optBool($r, 'before'))],
     ],
@@ -145,7 +146,7 @@ function hippoPageNow(array $state): array
         $smart[] = ['asleep' => $d !== null ? diskAsleep($d) : $x['asleep'], 'test' => hippoTestPage($tests[$x['id']] ?? null, $d !== null && hippoSleepy($d, $var), $not)] + $x;
     }
     $file['last'] = $GLOBALS['hippoLast'] ?? $file['last'];
-    return ['file' => hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys, $file['disks']), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
+    return ['file' => ['old_sheet' => hippoOldSheet($file, $now, officeMarkRead()['updated_from'] ?? [])] + hippoFilePage($file, $now, hippoExamIll($disks, $state['patients'] ?? [], $sys, $file['disks']), is_array($state['home'] ?? null) ? $state['home'] : [], $disks), 'smart' => ['disks' => $smart, 'need' => $state['smart']['need'] ?? []]];
 }
 
 /** «That was me»: the table on the disk now is the one that holds, or its mark — but never the mark while the disk is open with the header the record knows: then it wasn't made anew */

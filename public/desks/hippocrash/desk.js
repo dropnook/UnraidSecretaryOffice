@@ -401,6 +401,9 @@ function caseBox(p, c, top, flat) {
   return box;
 }
 
+/** The sheet, opened in the record's place */
+function openSheet() { paper = true; sw.pick('file', 'route'); render(); Office.reveal('file.title'); }
+
 /** Right below the step that sends to the disk record: the sheet, the header — before every other button, for that is what to do first */
 function toSheet(c, at, steps) {
   const p = c.p || {};
@@ -413,7 +416,7 @@ function toSheet(c, at, steps) {
   if (first('@head', '@sheet', '@changed_back') !== undefined) {
     const b = el('button', 'btn small', T('board.to_sheet'));
     b.type = 'button';
-    b.onclick = () => { paper = true; sw.pick('file', 'route'); render(); Office.reveal('file.title'); };
+    b.onclick = openSheet;
     row.appendChild(b);
   }
   if (row.childNodes.length) li.appendChild(row);
@@ -1996,8 +1999,24 @@ function troubleNote() {
   return [el('div', 'callout warn', `${T(`trouble.${trouble()}`)} ${then}`)];
 }
 
+/** A sheet from 2.1.0 or 2.1.1 may still lie about: until the user says so, and in an emergency above all, for then it would be used */
+function oldSheet() {
+  const now = file().old_sheet;
+  if (now !== 'examine' && now !== 'download') return [];
+  const box = el('div', 'callout warn');
+  const row = el('div', 'hc-act');
+  const to = el('button', 'btn small', T('board.to_sheet'));
+  to.type = 'button';
+  to.onclick = openSheet;
+  if (now === 'examine') row.appendChild(examButton('small'));
+  else row.appendChild(to);
+  row.appendChild(act(T('old_sheet.known'), () => send('sheet_known')));
+  box.append(el('strong', '', T('old_sheet.title')), el('p', '', T('old_sheet.why')), el('p', '', T(`old_sheet.${now}`)), row);
+  return [box];
+}
+
 function notes() {
-  const out = [];
+  const out = oldSheet();
   const note = (text) => out.push(el('div', 'callout', text));
   if (!ready() && state.phase !== 'nothing') {
     const phase = Office.has(`${ID}.phase.${state.phase}`) ? state.phase : 'unread';

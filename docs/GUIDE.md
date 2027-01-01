@@ -726,6 +726,7 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   disks there are no blocks: the sheet says so, with the reason. Every block first looks at what is on the disk today and writes nothing when it finds anything the record doesn't know. An old
   signature of an earlier file system that was there when all was well is in the record too, and one that came later is shown as new. A record from before 2.1.2 may not know such an old one exactly: then the
   page says *examine once while the disk runs*, and download the sheet again after that.
+  - **A sheet from 2.1.0 or 2.1.1** has to be replaced: in rare cases its commands can overwrite data. If such a version ran here, the page says so until you press *I know, thanks*: examine, download the new sheet, throw the old one away.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
   - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
     that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
