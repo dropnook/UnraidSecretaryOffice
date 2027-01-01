@@ -1499,8 +1499,8 @@
     "other": "{n} Dateien zeigen"
   },
   "where.loc.docker_cfg": "Docker-Einstellungen",
-  "where.loc.docker_folder": "Ein Ordner (kein docker.img) — entsteht neu, indem die Images wieder geladen werden.",
-  "where.loc.docker_img": "Eine Image-Datei (docker.img) — entsteht neu, indem die Images wieder geladen werden.",
+  "where.loc.docker_folder": "Ein Ordner (kein docker.img). Er entsteht neu, indem die Images wieder geladen werden; hier gebaute musst du neu bauen.",
+  "where.loc.docker_img": "Eine Image-Datei (docker.img). Sie entsteht neu, indem die Images wieder geladen werden; hier gebaute musst du neu bauen.",
   "where.loc.docker_rebuilt": "Darin liegt kein Docker-Volume: Hier gibt es nichts zu sichern — die Container kommen aus ihren Templates zurück.",
   "where.loc.docker_volumes": {"one": "Aber darin liegt 1 Docker-Volume — seine Daten kommen durch erneutes Laden nicht zurück.", "other": "Aber darin liegen {n} Docker-Volumes — ihre Daten kommen durch erneutes Laden nicht zurück."},
   "where.loc.docker_image": "Dockers eigene Daten (Images, Ebenen)",

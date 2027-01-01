@@ -349,7 +349,7 @@
   "why.vm_unsure_no_path": "The VM is gone, but its entry doesn't say where its snapshot lies — I can't tell what is left, so the entries stay.",
   "why.vm_unsure_unreadable": "The VM is gone, but its list {what} can't be read — I can't tell what it names, so the entries stay.",
   "help.vm_gone": "A snapshot of a deleted VM that only Unraid's snapshot list still names. When nothing of it is left on disk, «Remove entry from Unraid's list» takes that VM's entries out – into Ms. Dustdevil's storeroom, «Put back» returns them. Otherwise I say what is still there.",
-  "errors.vm_unlist_busy": "A backup or a restore is running — Unraid's snapshot list stays as it is until it's done.",
+  "errors.vm_unlist_busy": "A backup, a restore or a restore drill is running. Unraid's snapshot list stays as it is until it's done.",
   "errors.vm_unlist_vm_off": "The VM service isn't running — without libvirt I can't tell which VMs exist.",
   "errors.vm_unlist_vm_there": "{vm} is a VM that exists — its snapshots are managed in Unraid's VM view.",
   "errors.vm_unlist_gone": "Unraid's snapshot list has no entries for {vm} (any more).",

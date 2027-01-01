@@ -349,7 +349,7 @@
   "why.vm_unsure_no_path": "La VM ya no existe, pero su entrada no dice dónde está su instantánea — no puedo decir qué queda, así que las entradas se quedan.",
   "why.vm_unsure_unreadable": "La VM ya no existe, pero su lista {what} no se puede leer — no puedo decir qué nombra, así que las entradas se quedan.",
   "help.vm_gone": "Una instantánea de una VM borrada que solo la lista de instantáneas de Unraid todavía nombra. Si no queda nada de ella en el disco, «Quitar la entrada de la lista de Unraid» quita las entradas de esa VM – al trastero de la señora Plumero, «Devolver a su sitio» las trae de vuelta. Si no, digo qué queda.",
-  "errors.vm_unlist_busy": "Hay una copia de seguridad o una restauración en marcha — la lista de instantáneas de Unraid se queda como está hasta que termine.",
+  "errors.vm_unlist_busy": "Hay una copia de seguridad, una restauración o un ensayo de restauración en marcha. La lista de instantáneas de Unraid se queda como está hasta que termine.",
   "errors.vm_unlist_vm_off": "El servicio de VMs no está en marcha — sin libvirt no puedo decir qué VMs existen.",
   "errors.vm_unlist_vm_there": "{vm} es una VM que existe — sus instantáneas se gestionan en la vista de VMs de Unraid.",
   "errors.vm_unlist_gone": "La lista de instantáneas de Unraid (ya) no tiene entradas para {vm}.",

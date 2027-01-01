@@ -75,4 +75,11 @@ JS);
         [[true, true, 'tile.cache_unknown'], [false, 'tile.none']], [$r['never'] ?? null, $r['asked'] ?? null]);
     same('cleanup page: a drill is no backup; an older agent - as before', ['⏸ why.drill', '⏸ why.backup', '⏸ why.backup'], $r['why'] ?? null);
     hardeningRm($tmp);
+    // the lock can be a drill's: Kopia's advisor and Ms. Snapshotini name it too; Docker's own data: what was built here doesn't come back by pulling
+    foreach (['en' => ['restore drill', 'built here'], 'de' => ['Übung', 'hier gebaute'], 'it' => ['esercitazione', 'costruite qui'], 'fr' => ['exercice de restauration', 'construites ici'], 'es' => ['ensayo de restauración', 'construidas aquí']] as $l => [$drill, $built]) {
+        $w = fn (string $d): array => json_decode((string) file_get_contents(OFFICE_WEB . "/desks/$d/lang/$l.json"), true);
+        $c = $w('cleanup');
+        check("a drill is no backup at the advisor and Ms. Snapshotini; images built here are to be built again ($l)", str_contains($w('advisor')['errors.ad_backup_busy'], $drill) && str_contains($w('snapshot')['errors.vm_unlist_busy'], $drill)
+            && str_contains($c['where.loc.docker_folder'], $built) && str_contains($c['where.loc.docker_img'], $built));
+    }
 }
