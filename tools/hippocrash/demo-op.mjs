@@ -20,19 +20,33 @@ function disks(look, seen = true) {
     const no = d.mates > 1 ? 'pool' : null;
     const l = { name: d.name, at: NOW - 60, no: no, state: no ? null : 'ok', seen: SEEN, now: text, parts: 1, old: false, ...(look[d.name] || {}) };
     if (!l.state) ['seen', 'now', 'parts', 'old'].forEach((k) => delete l[k]);
-    return { name: d.name, place: d.place, id: d.id, size: d.size, label: gpt ? 'gpt' : 'mbr', fs: d.fs, luks: !!d.luks, text, sector: 512, no, look: seen ? l : null, start: gpt ? 32768 : 32768, end: gpt ? 16896 : 0 };
+    const cant = no || (seen ? l.no : null);
+    const stands = !seen ? 'unseen' : !l.state ? 'unknown' : ['ok', 'end'].includes(l.state) ? (l.old ? 'lag' : 'ok') : 'gone';
+    const todo = stands === 'lag' ? 'restart' : stands !== 'gone' ? null : !cant ? 'operate' : 'forum';
+    return { name: d.name, place: d.place, mates: d.mates || 1, state: stands, todo, cant, copy: !cant && seen && l.state === 'end', sheet: !no, id: d.id, size: d.size, label: gpt ? 'gpt' : 'mbr', fs: d.fs, luks: !!d.luks, text, sector: 512, look: seen ? { leads: null, ...l } : null, start: 32768, end: gpt ? 16896 : 0 };
   });
 }
-const state = (o) => ({ v: 1, time: NOW, stopped: true, op: { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o } });
+/** What the agent says of starting the array (hippoMayStart()), for these few cases */
+const begin = (o) => {
+  const ill = o.disks.filter((d) => d.state === 'gone');
+  const first = ill.find((d) => d.todo === 'operate');
+  const broken = o.ops.find((x) => x.broken);
+  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : { do: 'start', pools: ill.map((d) => d.name) };
+};
+const state = (o) => {
+  const all = { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), away: [], at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o };
+  all.begin = begin(all);
+  all.ops = all.ops.map((x) => (x.holds ? { ...x, steps: [all.begin, ...x.steps] } : x));
+  return { v: 1, time: NOW, stopped: true, op: all };
+};
 const d2 = home.file.disks.find((d) => d.name === 'disk2');
 const file = (k, t) => `disk2-${d2.id.slice(-4)}-20261224-${t}-${k}.img`;
-const op = (o) => ({ op: '20261224-131500-3f1a', at: NOW - 300, end: NOW - 290, name: 'disk2', id: d2.id, size: d2.size, label: 'gpt', stood: 'other', phase: 'ok', no: null, told: true, parity: true, files: [file('start', '141500'), file('end', '141500')], broken: false, undo: null, ...o });
-/** Examined before the operation and not since: the record still says «gone», and his consulting hours know that it is back (agent/desks/hippocrash-cases.php hippoFiled()) */
+const op = (o) => ({ op: '20261224-131500-3f1a', at: NOW - 300, end: NOW - 290, name: 'disk2', id: d2.id, size: d2.size, label: 'gpt', stood: 'other', phase: 'ok', no: null, told: true, parity: true, files: [file('start', '141500'), file('end', '141500')], broken: false, undo: null, last: true, holds: true, over: false, steps: [{ do: 'parity' }], tail: false, ...o });
+const bad = { holds: false, steps: [] };
+/** Operated since, and the array runs again: the disk is well, and what comes next stands with the operation */
 const back = () => {
   const calm = JSON.parse(fs.readFileSync(path.join(demo, 'hippocrash.json'), 'utf8')).patients.find((p) => p.name === 'disk2');
-  const was = home.patients.find((p) => p.name === 'disk2').cases[0].p;
-  const disk2 = { ...calm, verdict: 'look', cases: [{ sit: 'table_back', level: 'look', p: was, board: { calm: true, parts: [['@table_back', 'ss']] } }] };
-  return { ...home, tally: { ...home.tally, bad: 0, look: 1 }, patients: home.patients.map((p) => (p.name === 'disk2' ? disk2 : p)), file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, back: true } : d)) } };
+  return { ...home, tally: { ...home.tally, bad: 0 }, patients: home.patients.map((p) => (p.name === 'disk2' ? calm : p)), file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, state: 'ok', todo: null } : d)) } };
 };
 const ill = { disk2: { state: 'other', now: foreign(d2.size) }, downloads: { state: 'gone', now: '', parts: 0 } };
 
@@ -43,14 +57,15 @@ const out = {
   'op-works': state({ disks: disks(ill), job: { do: 'write', step: 'write', name: 'disk2', at: NOW } }),
   'op-done': state({ said: { at: NOW - 280, do: 'write', name: 'disk2', id: d2.id, no: null, op: '20261224-131500-3f1a', log: false }, ops: [op({})] }),
   'op-no': state({ disks: disks(ill), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'held_open' } }),
-  'op-half': state({ disks: disks({ disk2: { state: 'end' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'half', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'half', no: 'half' })] }),
-  'op-mine': state({ disks: disks({ disk2: { ...ill.disk2, no: 'mine' }, downloads: { ...ill.downloads, no: 'long' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'mine' } }),
-  'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing' })] }),
-  'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing' })] }),
-  'op-broken': state({ disks: disks({ disk2: { state: 'end' } }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing' })] }),
+  'op-half': state({ disks: disks({ disk2: ill.disk2 }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'half', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'half', no: 'half', ...bad })] }),
+  // one he can't help with: the array stays stopped, and nothing above it sounds like rescue
+  'op-cant': state({ disks: disks({ disk2: { ...ill.disk2, no: 'proof' }, downloads: { ...ill.downloads, no: 'long' } }) }),
+  'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing', told: false })] }),
+  'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing', ...bad })] }),
+  'op-broken': state({ disks: disks({ disk2: ill.disk2 }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing', ...bad })] }),
   // the array runs again: what he did stands on his page, what is still to be done, and that it can't be taken back any more
-  'op-after': { ...back(), op: { auto: false, ops: [op({ undo: 'started' })], saves: [] } },
-  'op-after-broken': { ...home, op: { auto: true, ops: [op({ phase: 'writing', end: null, broken: true, undo: 'started' })], saves: [] } },
+  'op-after': { ...back(), op: { auto: false, ops: [op({ undo: 'started', steps: [{ do: 'files' }, { do: 'examine' }, { do: 'parity' }] }), op({ op: '20261220-101500-77aa', at: NOW - 9e5, name: 'downloads', id: home.file.disks.find((d) => d.name === 'downloads').id, last: true, holds: true, over: true, steps: [], undo: 'started', files: [] })], away: [], saves: [] } },
+  'op-after-broken': { ...home, op: { auto: true, ops: [op({ phase: 'writing', end: null, broken: true, undo: 'started', ...bad })], away: [], saves: [] } },
 };
 for (const [name, s] of Object.entries(out)) fs.writeFileSync(path.join(demo, `hippocrash-${name}.json`), `${JSON.stringify(s)}\n`);
 console.log(Object.keys(out).join(' '));
