@@ -239,11 +239,13 @@ const FAILED = ['bare', 'last', 'reserve'];
 /** What «Investigate» found, where it is the cause — not beside what the disk file says, nor where the user set another type */
 const cause = (c) => (c.why && c.why.kind !== 'unknown' && ['lost', 'lost_place', 'unsure', 'locked'].includes(c.sit) && Office.has(`${ID}.found.title.${c.why.kind}`) ? c.why.kind : '');
 const markName = (m) => MARKS[m] || fsName(m);
+/** What lies there, an encrypted one said so: LUKS is no file system */
+const foundFs = (fs) => (fs === 'luks' ? T('found.luks') : fsName(fs));
 /** … in words. The disks it is about: of a pool those alone that show it */
 function foundParams(c) {
   const w = c.why;
   const own = (c.p || {}).name || '';
-  return { name: w.disks && w.disks.length && w.kind !== 'log' && w.disks.length < (w.seen || []).length ? w.disks.join(', ') : own, fs: fsName(w.fs), other: w.other || '', old: (w.old || []).map(markName).join(', '),
+  return { name: w.disks && w.disks.length && w.kind !== 'log' && w.disks.length < (w.seen || []).length ? w.disks.join(', ') : own, fs: foundFs(w.fs), other: w.other || '', old: (w.old || []).map(markName).join(', '),
     with: Office.namesSome(w.with || []), n: (w.with || []).length, when: when(w.t) };
 }
 function foundText(c) {
@@ -252,12 +254,13 @@ function foundText(c) {
   const out = [];
   if (cause(c)) {
     out.push(T(`found.${w.kind}`, v));
-    if (w.kind === 'kernel') out.push(T(w.fs ? 'found.kernel_fs' : 'found.kernel_none', v));
+    if (w.kind === 'imported' && w.past) out.push(T('found.past'));
     if (['front', 'gone'].includes(w.kind) && !w.record) out.push(T('found.record_none'));
   } else if (w.kind === 'unknown') {
     out.push(T('found.unknown'));
     if (Office.has(`${ID}.found.code.${w.code}`)) out.push(T(`found.code.${w.code}`, v));
   }
+  if (out.length && w.lacks && w.code !== 'missing') out.push(T('found.lacks'));
   if (out.length && v.n) out.push(T('found.many', v));
   return out;
 }
@@ -266,10 +269,10 @@ function foundSeen(p, c) {
   const seen = (c.why.seen || []).filter((x) => (x.proof || []).length);
   if (!seen.length) return null;
   const det = keepFold(el('details', 'hc-details hc-seen'), `seen:${p.name}`, false);
-  det.append(el('summary', '', T('seen.title')), el('p', '', T('found.at', { when: when(c.why.t) })));
+  det.appendChild(el('summary', '', T('seen.title')));
   seen.forEach((x) => {
     if (seen.length > 1) det.appendChild(el('h4', '', x.name));
-    const words = (v) => ({ ...v, fs: fsName(v.fs), at: fmt.number(v.at), list: (v.list || []).map(([m, at]) => `${markName(m)} (${fmt.number(at)})`).join(', ') });
+    const words = (v) => ({ ...v, fs: foundFs(v.fs), at: fmt.number(v.at), bytes: fmt.number(v.bytes), list: (v.list || []).map(([m, at]) => `${markName(m)} (${fmt.number(at)})`).join(', ') });
     det.appendChild(list(x.proof.filter(([k]) => Office.has(`${ID}.seen.${k}`)).map(([k, v]) => T(`seen.${k}`, words(v || {})))));
     if ((x.log || []).length) det.append(el('p', '', T('seen.log')), el('pre', 'hc-log', x.log.join('\n')));
   });
@@ -366,6 +369,7 @@ function caseBox(p, c, top, flat) {
   box.appendChild(el(top ? 'h2' : 'h3', 'hc-board-title', title(c)));
   const why = cause(c) ? [...foundText(c), ...s.w] : [...(c.why ? foundText(c) : []), ...reasons(c, s.w)];
   if (why.length) box.appendChild(el('p', '', why.join(' ')));
+  if (c.why && foundText(c).length) box.appendChild(el('p', 'hc-when', T('found.at', { when: when(c.why.t) })));
   if (s.n.length) box.append(el('h4', '', T('board.leave')), list(s.n));
   if (c.level === 'bad') box.append(el('h4', '', T('board.stake')), stake(p, c));
   if (s.s.length) {

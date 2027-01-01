@@ -6,25 +6,28 @@ declare(strict_types=1);
  * cache, HIPPO_ASKS), the rest from RAM — the kernel's partitions, its lines in the syslog, the pools ZFS has imported. Nothing is mounted, no tool that could mend anything is started, and he offers
  * to mend nothing: he says what it is, whether the files are probably still there, what to leave alone, and the next safe step.
  *
- * An array disk is read as itself (sdX), never through the array's device (mdXp1): that one computes what it can't read from all other disks, and would wake them. A disk with counted errors isn't
- * read at all.
+ * An array disk is read as itself (sdX), never through the array's device (mdXp1) nor through what is open on top of that: those compute what they can't read from all other disks, and would wake
+ * them. That goes for bringing its record up to date afterwards, too. A disk with counted errors isn't read at all.
  *
- * What he knows (HIPPO_WHY), each only by signs that leave no doubt, all recorded on images (tests/fixtures/hippowhy, Unraid 7.4.0, 2027-01-01) — else `unknown`:
- *   mark      a live XFS (superblock, both allocation headers and the root folder read right) and beside it the mark of a file system from before. Two marks alone say nothing: on a real ZFS disk an old
- *             XFS mark may stand in front (its root folder is gone then, and ZFS's first label reads right). The root folder must lie where ZFS's first label would: only one of the two can be alive
- *   kernel    the table on the disk is good, and the running server still works with another one
- *   front     the table's beginning is damaged, its second copy at the disk's end reads right (GPT) · gone  no table at all, and a file system where Unraid puts one or where the record has it
+ * What he knows (HIPPO_WHY). Each needs two signs that don't come from one another, and NOTHING may speak against it: no foreign mark, no second copy, no record, no type set in Unraid that names another
+ * file system. Otherwise it is `unknown` — better «I don't know» once too often than advice that costs files. All recorded on images (tests/fixtures/hippowhy, Unraid 7.4.0, 2027-01-01):
+ *   mark      a live XFS (superblock, both allocation headers and the root folder's entry read right), the type on «auto», and beside it the mark of a ZFS from before. Two marks alone say nothing: on a real
+ *             ZFS disk an old XFS mark may stand in front (its root folder is gone then, and ZFS's first label reads right). The root folder must lie where ZFS's first label would: only one can be alive
+ *   kernel    the table on the disk is good and a file system lives where it says; the running server still works with another one, and nothing stands where that one points
+ *   front     the table's beginning is damaged, its second copy at the disk's end reads right (GPT) · gone  no table at all. Both: and the file system lies there that Unraid, the record or his memory know
  *   imported  ZFS runs this very disk already in a pool: the same number, and the disk among its devices
  *   log       btrfs: the superblock reads right, every device is there, and the kernel stopped at the log of the last seconds, at nothing else
- *   damaged   the file system's own beginnings read wrong, or the kernel says so
+ *   damaged   the file system's own beginnings read wrong and somebody else knows that it is this one — or it is alive and the kernel says that it is broken
  *   reads     the disk or the way to it fails: errors counted, or it didn't answer
- *   empty     nothing but zeros at the beginning, at the end and at HIPPO_WHY_SPOTS places between, on a disk nobody knows a file system of
+ *   empty     nothing but zeros at the beginning, at the end, where file systems keep second copies of their beginnings and at HIPPO_WHY_SPOTS places between, on a disk nobody knows a file system of
  *
- * The answer lies in RAM (hippoWhyFile()): place => {id, t, kind, …}. It holds as long as this disk is there and can't be mounted; after a restart of the server it has to be looked for anew
+ * The answer lies in RAM (hippoWhyFile()): place => {id, t, kind, …}. It holds as long as this disk is there, can't be mounted and the array wasn't started anew
  */
 
 const HIPPO_WHY_JOB   = 'hippocrash-why';
 const HIPPO_WHY       = ['mark', 'kernel', 'front', 'gone', 'imported', 'log', 'damaged', 'reads', 'empty'];
+/** What he can't explain and the office's usual advice — stop the array, let Unraid check the file system — could make worse: code => what to leave alone or to do besides the diagnostics and the forum */
+const HIPPO_WHY_HOLD  = ['real' => '@why_marks', 'marks' => '@why_marks', 'trace' => '@why_marks', 'other' => '@why_marks', 'zero' => '@why_table', 'layout' => '@why_hold', 'adapter' => '@why_direct', 'refused' => '', 'head' => '@why_table'];
 const HIPPO_WHY_WAIT  = 300;               // s: all of it
 const HIPPO_WHY_SPOTS = 48;                // places of 64 KiB read before a disk is called empty
 const HIPPO_WHY_LOG   = 4 << 20;           // bytes: so much of the syslog's end is read
@@ -146,20 +149,38 @@ function hippoWhyStands(callable $read, int $size): ?array
     }
     $xfs = hippoWhyXfs($a, $read);
     $btrfs = hippoWhyBtrfs(substr($a, 65536, 4096));
-    $spare = $btrfs === null && $size > 65 * HIPPO_MIB ? $read(64 * HIPPO_MIB, 4096) : '';
-    if ($spare === null) {
+    $spare = ($btrfs['good'] ?? null) !== true && $size > 65 * HIPPO_MIB ? $read(64 * HIPPO_MIB, 4096) : '';
+    $luks = substr($a, 0, 6) === "LUKS\xba\xbe" ? hippoWhyLuks($a, $read) : ['whole' => false, 'uuid' => ''];
+    if ($spare === null || $luks === null) {
         return null;
     }
-    $luks = substr($a, 0, 6) === "LUKS\xba\xbe";
-    array_push($marks, ...($xfs !== null && substr($a, 0, 4) === 'XFSB' ? [['xfs', 0]] : []), ...($btrfs !== null ? [['btrfs', 65536]] : []), ...($luks ? [['luks', 0]] : []));
+    $luks = substr($a, 0, 6) === "LUKS\xba\xbe" ? $luks : null;
+    array_push($marks, ...($xfs !== null && substr($a, 0, 4) === 'XFSB' ? [['xfs', 0]] : []), ...($btrfs !== null ? [['btrfs', 65536]] : []), ...($luks !== null ? [['luks', 0]] : []));
     foreach (HIPPO_WHY_MARKS as $type => $places) {
         foreach ($places as [$at, $bytes]) {
-            if (substr($a, $at, strlen($bytes)) === $bytes && !($type === 'ext' && $xfs !== null)) {
+            if (substr($a, $at, strlen($bytes)) === $bytes) {
                 $marks[] = [$type, $at];
             }
         }
     }
     return ['xfs' => $xfs, 'zfs' => array_filter($zfs), 'btrfs' => $btrfs, 'spare' => hippoWhyBtrfs($spare, 64 * HIPPO_MIB), 'luks' => $luks, 'marks' => $marks, 'zero' => trim($a, "\0") === '' && trim($z, "\0") === ''];
+}
+
+/** A LUKS header that begins with $a: {whole: every part of it that carries a checksum is right (hippoHead()), uuid}; null: the disk didn't answer */
+function hippoWhyLuks(string $a, callable $read): ?array
+{
+    $uuid = rtrim(substr($a, 168, 40), "\0");
+    for ($i = 0; $i < 4; $i++) {
+        $head = hippoHead($a);
+        if (!isset($head['need'])) {
+            break;
+        }
+        $a = $read(0, intdiv(min($head['need'], HIPPO_HEAD_MAX) + HIPPO_MIB - 1, HIPPO_MIB) * HIPPO_MIB);
+        if ($a === null) {
+            return null;
+        }
+    }
+    return ['whole' => isset($head['uuid']), 'uuid' => hippoUuid($uuid) ? $uuid : ''];
 }
 
 /** The one file system that certainly lives there: xfs | zfs | btrfs | luks, null: none, or nobody can say which */
@@ -169,8 +190,94 @@ function hippoWhyLives(?array $s): ?string
     $first = isset($s['zfs'][0]);
     // both can't be: XFS's root folder lies in the middle of ZFS's first label
     $under = $x !== null && $x['live'] && $x['ag'] && ($x['root'] >= 16384 && $x['root'] < HIPPO_ZFS_LABEL || !in_array('zfs', array_column($s['marks'], 0), true) && !$s['zfs']);
-    $is = array_keys(array_filter(['xfs' => $under && !$first, 'zfs' => $first && !($x !== null && $x['live']), 'btrfs' => ($s['btrfs']['good'] ?? null) === true && !$first && !($x !== null && $x['live']), 'luks' => !empty($s['luks'])]));
+    $is = array_keys(array_filter(['xfs' => $under && !$first, 'zfs' => $first && !($x !== null && $x['live']), 'btrfs' => ($s['btrfs']['good'] ?? null) === true && !$first && !($x !== null && $x['live']), 'luks' => !empty($s['luks']['whole'])]));
     return count($is) === 1 ? $is[0] : null;
+}
+
+/** Every kind of file system something of which stands there, whether alive or not: a mark, a label, a second copy, a part of one */
+function hippoWhySigns(?array $s): array
+{
+    return $s === null ? [] : array_values(array_unique([...array_column($s['marks'], 0), ...($s['xfs'] !== null ? ['xfs'] : []), ...($s['zfs'] ? ['zfs'] : []), ...($s['btrfs'] !== null || $s['spare'] !== null ? ['btrfs'] : [])]));
+}
+
+/** The number a file system there goes by, as the server writes it: small letters and digits alone; '' not known */
+function hippoWhyUuid(?array $s, ?string $fs): string
+{
+    return hippoWhyPlain((string) match ($fs) {
+        'xfs' => $s['xfs']['uuid'] ?? '', 'btrfs' => $s['btrfs']['uuid'] ?? $s['spare']['uuid'] ?? '', 'zfs' => $s['zfs'] ? reset($s['zfs'])['pool'] : '', 'luks' => $s['luks']['uuid'] ?? '', default => '',
+    });
+}
+
+function hippoWhyPlain(string $uuid): string
+{
+    return (string) preg_replace('/[^0-9a-z]/', '', strtolower($uuid));
+}
+
+/**
+ * What others know of the file system on a disk: {on: on the disk itself, in: inside, when it is encrypted — each a list of names, uuid: by the record}. $type: set in Unraid, $e: the disk's entry in the
+ * disk file, $was: what it was mounted with here («luks:xfs»: encrypted)
+ */
+function hippoWhyNamed(string $type, ?array $e, string $was): array
+{
+    $on = $in = [];
+    $of = ($e['uuid'] ?? '') !== '' || !empty($e['marks']) ? (!empty($e['luks']) ? 'luks:' : '') . diskstatePlain((string) ($e['fs'] ?? '')) : '';
+    foreach ([$type, $of, $was] as $fs) {
+        $plain = diskstatePlain($fs);
+        $known = !in_array($plain, ['', 'auto'], true);
+        $luks = str_starts_with(strtolower($fs), 'luks:');
+        $on = [...$on, ...($luks ? ['luks'] : ($known ? [$plain] : []))];
+        $in = [...$in, ...($known ? [$plain] : [])];
+    }
+    return ['on' => array_values(array_unique($on)), 'in' => array_values(array_unique($in)), 'uuid' => hippoWhyPlain((string) ($e['uuid'] ?? ''))];
+}
+
+/** Does anybody else say that it is this file system? true: yes, and nobody otherwise · false: somebody names another one · null: nobody says anything. $names: hippoWhyNamed()'s on or in */
+function hippoWhyBacked(array $names, string $known, ?string $fs, string $uuid = ''): ?bool
+{
+    if ($fs === null || $known !== '' && $uuid !== '' && $known !== $uuid || $names !== [] && $names !== [$fs]) {
+        return false;
+    }
+    return $names !== [] || $known !== '' && $uuid !== '' ? true : null;
+}
+
+/**
+ * A disk without a table the kernel would take: why there may be one all the same. adapter: it is whole, for sectors of another size or a longer disk — a USB case or an adapter shows the disk otherwise than
+ * it is · torn: the beginning of a GPT stands there · null: there is none
+ */
+function hippoWhyOdd(string $start, string $end, int $size, int $sector): ?string
+{
+    $other = $sector === 512 ? 4096 : 512;
+    $from = $size - strlen($end);
+    if (hippoGpt($start, 0, $other, $other) !== null || hippoGpt($end, $from, $size - $other, $other) !== null || array_filter(hippoGpt($start, 0, $sector, $sector)['parts'] ?? [], fn (array $p): bool => $p[1] + $p[2] > $size)) {
+        return 'adapter';
+    }
+    if (substr($start, 510, 2) === "\x55\xaa") {
+        for ($i = 0; $i < 4; $i++) {
+            $p = unpack('Cboot/x3/Ctype/x3/Vfirst/Vcount', substr($start, 446 + 16 * $i, 16));
+            if (!in_array($p['type'], [0, 0xEE], true) && in_array($p['boot'], [0, 0x80], true) && $p['first'] > 0 && $p['count'] > 0 && ($p['first'] + $p['count']) * $sector > $size) {
+                return 'adapter';
+            }
+        }
+    }
+    return in_array('EFI PART', [substr($start, 512, 8), substr($start, 4096, 8)], true) ? 'torn' : null;
+}
+
+/**
+ * Where file systems keep further copies of their beginnings: [[offset, bytes], …], to be read before a disk is called empty. XFS: one in each of its parts, of which there are 4, or as many as it takes at 1 TiB
+ * each (mkfs.xfs) · btrfs: at 64 MiB and 256 GiB · ext: at 128 MiB. $from, $size: the partition; $loose: nobody knows where it began, so a little more around each
+ */
+function hippoWhyCopies(int $from, int $size, bool $loose): array
+{
+    $ag = intdiv(intdiv($size, 4096) + 3, 4) * 4096;
+    $big = 268435455 * 4096;
+    [$before, $n] = $loose ? [HIPPO_MIB, 4 * HIPPO_MIB] : [65536, 262144];
+    $out = [];
+    foreach ([64 * HIPPO_MIB, 128 * HIPPO_MIB, 256 << 30, $ag, 2 * $ag, 3 * $ag, $big, 2 * $big, 3 * $big] as $at) {
+        if ($at >= $n && $at + $n <= $size) {
+            $out[] = [intdiv($from + $at - $before, 4096) * 4096, $n];
+        }
+    }
+    return $out;
 }
 
 // ===================================================================== what the server knows of it (RAM)
@@ -200,12 +307,31 @@ function hippoWhyLines(string $text, array $devs, string $disk): array
     return ['log' => $log, 'io' => $io];
 }
 
-/** What the kernel's lines say of the file system: log — it stopped at btrfs's log and at nothing else · bad — it is damaged · null: nothing of that kind */
+/**
+ * The lines that are about this very file system ($uuid: hippoWhyUuid(), '' not known: all of them). The kernel writes down a device's name, and another disk may have had that name before: from a line on that
+ * says which one it mounts, they are about that one
+ */
+function hippoWhyOurs(array $lines, string $uuid): array
+{
+    $ours = true;
+    $out = [];
+    foreach ($lines as $l) {
+        if (preg_match('/(?:Mounting V\d+ Filesystem|mount of filesystem) ([0-9a-f-]{36})/i', $l, $m)) {
+            $ours = $uuid === '' || hippoWhyPlain($m[1]) === $uuid;
+        }
+        if ($ours) {
+            $out[] = $l;
+        }
+    }
+    return $out;
+}
+
+/** What the kernel's lines say of the file system: log — it stopped at btrfs's log and at nothing else · bad — it is damaged · other — it refused it for a reason of its own, or had counted errors before · null: nothing of that kind */
 function hippoWhySays(array $lines): ?string
 {
     $all = implode("\n", $lines);
-    if (preg_match('/missing/i', $all)) {
-        return null;                        // btrfs lacks one of its devices: that is another matter
+    if (preg_match('/missing|duplicate UUID|incompat|unsupported|\bbdev \S+ errs: /i', $all)) {
+        return 'other';                     // a device is missing, a copy of it is mounted, it is newer than this kernel, or btrfs had counted errors there before: another matter
     }
     $log = preg_match('/failed to (?:read|recover) log tree|btrfs_replay_log|btrfs_recover_log_trees|replay_one_buffer/i', $all) === 1;
     $tries = explode('start tree-log replay', $all);
@@ -230,10 +356,10 @@ function hippoWhyPools(string $dir = '/proc/spl/kstat/zfs'): array
 }
 
 /**
- * Is this very device one of an imported pool's? null: ZFS didn't say, or it wasn't asked — a disk of the pool may sleep, and nobody wakes it. $guid: the device's number by its label, $names: what the device
+ * The name this very device goes by in an imported pool, false: it isn't one of that pool's. null: ZFS didn't say, or it wasn't asked — a disk of the pool may sleep, and nobody wakes it. $guid: the device's number by its label, $names: what the device
  * goes by, $mine: the disks looked at
  */
-function hippoWhyMember(string $pool, string $guid, array $names, array $paths, array $mine): ?bool
+function hippoWhyMember(string $pool, string $guid, array $names, array $paths, array $mine): string|false|null
 {
     $may = array_filter([...readCfg((string) $paths['disks_ini'], true), ...array_values(readCfg((string) ($paths['devs_ini'] ?? ''), true))],
         fn ($d): bool => is_array($d) && diskAsleep($d) && !in_array(hippoOnDisk((string) ($d['device'] ?? '')), $mine, true) && !in_array($d['type'] ?? '', ['Data', 'Parity'], true));
@@ -246,27 +372,28 @@ function hippoWhyMember(string $pool, string $guid, array $names, array $paths, 
     }
     $has = diskstateZfsPaths($json, true);
     $on = array_map(fn (string $p): string => hippoOnDisk(basename((string) (realpath($p) ?: $p))), array_filter($has));
-    return isset($has[$guid]) && $has[$guid] !== '' ? in_array($on[$guid], $names, true) : array_intersect($on, $names) !== [];
+    return isset($has[$guid]) && $has[$guid] !== '' ? (in_array($on[$guid], $names, true) ? $on[$guid] : false) : (array_values(array_intersect($on, $names))[0] ?? false);
 }
 
 // ===================================================================== one disk read
 
 /**
  * What there is to know of one disk, for hippoWhyJudge(). It stops at the first question the disk doesn't answer. $d: hippoFileDisks(), $e: its entry in the disk file, $about: {text: the syslog's end,
- * pools: hippoWhyPools(), was: did anybody see a file system on it, mine: the devices looked at}
+ * pools: hippoWhyPools(), type: set in Unraid for the place, fs: what it was mounted with here, '' — nobody saw that, was: may there have been a file system on it, mine: the devices looked at}
  */
 function hippoWhyRead(string $name, array $d, ?array $e, array $paths, array $about): array
 {
     $sys = (string) ($paths['block'] ?? '/sys/class/block');
     $k = hippoKernel(basename((string) $d['device']), $sys);
-    $x = ['name' => $name, 'place' => $d['pool'] ?? $name, 'dev' => $k['dev'] ?? '', 'type' => (string) ($d['fsType'] ?? ''), 'errors' => num((string) ($d['numErrors'] ?? '0')), 'was' => $about['was'] || ($e['uuid'] ?? '') !== '' || !empty($e['marks']),
-          'record' => false, 'silent' => $k === null, 'io' => false, 'log' => [], 'open' => null];
+    $array = ($d['type'] ?? '') === 'Data';
+    $x = ['name' => $name, 'place' => $d['pool'] ?? $name, 'dev' => $k['dev'] ?? '', 'type' => $about['type'], 'errors' => num((string) ($d['numErrors'] ?? '0')), 'was' => $about['was'] || ($e['uuid'] ?? '') !== '' || !empty($e['marks']),
+          'named' => hippoWhyNamed($about['type'], $e, $about['fs']), 'record' => false, 'silent' => $k === null, 'io' => false, 'log' => [], 'open' => null, 'inside' => false, 'raw' => null];
     if ($k === null || $k['size'] < 8 * HIPPO_MIB) {
         return ['silent' => true] + $x;
     }
-    $x['record'] = is_array($e['table'] ?? null) && ($e['size'] ?? null) === $k['size'];
+    $x['record'] = is_array($e['table'] ?? null) && ($e['size'] ?? null) === $k['size'] && ($e['sector'] ?? null) === $k['sector'];
     $data = hippoDataPart($name, $d, $k, $sys, $e ?? []);
-    $part = $k['parts'][$data['nr'] ?? 0] ?? null;
+    $part = $k['parts'][$data['nr'] ?? ($array ? 1 : 0)] ?? null;
     $dm = array_map(fn (string $f): string => basename(dirname($f, 2)), $data === null ? [] : (glob("$sys/{$data['dev']}/holders/dm-*/dm/uuid") ?: []));
     ['log' => $x['log'], 'io' => $x['io']] = hippoWhyLines($about['text'], array_values(array_unique(array_filter([$data['dev'] ?? '', $data['md'] ?? '', $part['dev'] ?? '', ...$dm]))), $k['dev']);
     if ($x['errors'] > 0 || $x['io'] || hippoExamOut($d)) {
@@ -285,43 +412,58 @@ function hippoWhyRead(string $name, array $d, ?array $e, array $paths, array $ab
         return ['silent' => true] + $x;
     }
     $x['table'] = hippoTable($start, $end, $k['size'], $k['sector']);
+    $x['odd'] = $x['table'] === null ? hippoWhyOdd($start, $end, $k['size'], $k['sector']) : null;
     $spare = $x['table'] === null ? hippoGpt($end, $k['size'] - HIPPO_MIB, $k['size'] - $k['sector'], $k['sector']) : null;
     $x['spare'] = ($spare['parts'] ?? []) !== [] ? $spare['parts'] : null;
     $x['same'] = $x['table'] === null || ($k['parts'] !== [] && hippoKernelHas($k['parts'], $x['table']));
+    $x['kernel'] = array_map(fn (int $n, array $p): array => [$n, $p['start'], $p['size']], array_keys($k['parts']), $k['parts']);
     $x['here'] = $part === null ? null : hippoWhyStands($on($k['dev'], $part['start']), ($data['size'] ?? 0) > 0 ? min($data['size'], $part['size']) : $part['size']);
-    if (!$dead && !empty($x['here']['luks']) && $dm !== [] && preg_match('/^dm-\d+$/D', $dm[0])) {
-        // it is open: what is inside is what can't be mounted
-        $inner = num(trim((string) @file_get_contents("$sys/$dm[0]/size"))) * 512;
+    if (!$dead && !empty($x['here']['luks']['whole']) && $dm !== [] && preg_match('/^dm-\d+$/D', $dm[0])) {
+        // it is open: what is inside is what can't be mounted. An array disk's lies on the array's own device: whoever reads that may wake all others
+        $x['inside'] = $array;
+        $inner = $array ? 0 : num(trim((string) @file_get_contents("$sys/$dm[0]/size"))) * 512;
         $x['open'] = $inner > 0 ? hippoWhyStands($on($dm[0], 0), $inner) : null;
+    }
+    if (!$dead && $array && $part !== null) {
+        $fs = count(hippoWhySigns($x['here'])) === 1 ? hippoWhySigns($x['here'])[0] : null;
+        $x['raw'] = ['dev' => $part['dev'], 'bare' => ($x['here']['marks'] ?? null) === [], 'uuid' => hippoWhyUuid($x['here'], $fs)];
     }
     // where the table on the disk, its second copy, the record or Unraid's habit has the data
     $nr = $data['nr'] ?? 1;
-    $lay = $x['table']['parts'] ?? $x['spare'];
+    $lay = $x['table']['parts'] ?? $x['spare'] ?? [];
     $of = $x['record'] ? array_column($e['table']['parts'], null, 0)[(int) ($e['part'] ?? 1)] ?? null : null;
-    $try = match (true) {
-        $lay !== null => array_values(array_filter($lay, fn (array $p): bool => $p[0] === $nr || count($lay) === 1)),
-        default => [...($of !== null ? [$of] : []), ...array_map(fn (int $at): array => [1, $at, $k['size'] - $at], $k['sector'] === 512 ? [32768, HIPPO_MIB, 32256] : [32768, HIPPO_MIB])],
-    };
-    $x['there'] = null;
-    $found = [];
-    foreach (!$dead && ($x['table'] === null || !$x['same']) ? $try : [] as [, $at, $size]) {
+    $try = array_values(array_filter($lay, fn (array $p): bool => $p[0] === $nr || count($lay) === 1));
+    if ($x['table'] === null) {
+        array_push($try, ...($of !== null ? [$of] : []), ...($part !== null ? [[$nr, $part['start'], $part['size']]] : []), ...array_map(fn (int $at): array => [1, $at, $k['size'] - $at], $k['sector'] === 512 ? [32768, HIPPO_MIB, 32256] : [32768, HIPPO_MIB]));
+    }
+    $x['lies'] = [];
+    $x['traces'] = false;
+    foreach (!$dead && $x['odd'] !== 'adapter' && ($x['table'] === null || !$x['same']) ? $try : [] as [, $at, $size]) {
         // without a table nobody knows where the partition ended: what stands at its end says nothing then
-        $s = $at % $k['sector'] !== 0 || $at + $size > $k['size'] ? null : hippoWhyStands($on($k['dev'], $at), intdiv($size, $k['sector']) * $k['sector']);
-        if (hippoWhyLives($s) !== null) {
-            $found[$at] = ['at' => $at, 'fs' => hippoWhyLives($s)];
+        $s = isset($x['lies'][$at]) || $at % $k['sector'] !== 0 || $at + $size > $k['size'] ? null : hippoWhyStands($on($k['dev'], $at), intdiv($size, $k['sector']) * $k['sector']);
+        $fs = hippoWhyLives($s);
+        if ($fs !== null) {
+            $x['lies'][$at] = ['at' => $at, 'fs' => $fs, 'uuid' => hippoWhyUuid($s, $fs), 'besides' => array_values(array_diff(hippoWhySigns($s), [$fs]))];
+        } else {
+            $x['traces'] = $x['traces'] || array_diff(hippoWhySigns($s), ['zfs']) !== [];         // (ZFS's labels at the end are seen from every beginning)
         }
     }
-    $x['there'] = $found[$of[1] ?? -1] ?? (count($found) === 1 ? reset($found) : null);         // two of them, from two layouts: nobody can say which one holds
-    $zero = $x['table'] === null ? trim($start, "\0") === '' && trim($end, "\0") === '' : !empty($x['here']['zero']);
+    $known = array_filter($x['lies'], fn (array $l): bool => $x['named']['uuid'] !== '' && $l['uuid'] === $x['named']['uuid']);
+    // the one the record knows by its number; else the only one, when nothing else stands at another beginning and the running server doesn't know one somewhere else
+    $x['there'] = count($known) === 1 ? reset($known)
+        : (count($x['lies']) === 1 && !$x['traces'] && ($x['table'] !== null || $x['kernel'] === [] || in_array(array_key_first($x['lies']), array_column($x['kernel'], 1), true)) ? reset($x['lies']) : null);
+    $zero = $x['table'] === null ? trim($start, "\0") === '' && trim($end, "\0") === '' : !empty($x['here']['zero']) && $x['here']['spare'] === null;
     [$from, $size] = $x['table'] === null || $part === null ? [0, $k['size']] : [$part['start'], $part['size']];
-    for ($i = 1; $zero && !$dead && $i <= HIPPO_WHY_SPOTS; $i++) {
-        $zero = trim((string) $ask($k['dev'], $from + intdiv(intdiv($size, HIPPO_WHY_SPOTS + 1) * $i, 65536) * 65536, 65536), "\0") === '';
+    $spots = array_map(fn (int $i): array => [$from + intdiv(intdiv($size, HIPPO_WHY_SPOTS + 1) * $i, 65536) * 65536, 65536], range(1, HIPPO_WHY_SPOTS));
+    foreach ([...hippoWhyCopies($from, $size, $x['table'] === null), ...$spots] as [$at, $n]) {
+        $zero = $zero && !$dead && trim((string) $ask($k['dev'], $at, $n), "\0") === '';
     }
     $x['zero'] = $zero && !$dead;
     $stands = $x['open'] ?? $x['here'];
     $label = $stands['zfs'][0] ?? null;
     $as = $label === null ? null : $about['pools'][$label['pool']] ?? null;
-    $x['in'] = $as === null ? null : ['pool' => $as, 'mine' => hippoWhyMember($as, $label['dev'], [$k['dev'], $data['dev'] ?? '', ...$dm], $paths, $about['mine'])];
+    $mine = $as === null ? null : hippoWhyMember($as, $label['dev'], [$k['dev'], $data['dev'] ?? '', ...$dm], $paths, $about['mine']);
+    $x['in'] = $as === null ? null : ['pool' => $as, 'mine' => is_string($mine), 'past' => $array && $mine === $k['dev']];
     return ['silent' => $dead] + $x;
 }
 
@@ -331,79 +473,130 @@ function hippoWhyRead(string $name, array $d, ?array $e, array $paths, array $ab
 function hippoWhyJudge(array $x): array
 {
     $proof = [];
-    $say = function (string $kind, array $more = []) use (&$proof, $x): array {
+    $say = function (string $kind, array $more = []) use (&$proof, &$x): array {
         return ['kind' => $kind, 'name' => $x['name'], 'proof' => $proof, 'log' => array_slice($x['log'], -HIPPO_WHY_LINES)] + $more;
     };
+    $no = fn (string $code, array $more = []): array => $say('unknown', ['code' => $code] + $more);
     if ($x['errors'] > 0 || $x['io'] || $x['silent']) {
         $proof[] = $x['errors'] > 0 ? ['errors', ['n' => $x['errors']]] : [$x['io'] ? 'io' : 'silent', []];
         return $say('reads');
     }
-    if (!isset($x['here']) && !array_key_exists('table', $x)) {
+    if (!array_key_exists('table', $x)) {
         return $say('unknown');             // Unraid itself doesn't call it well: not read
     }
-    $s = $x['open'] ?? $x['here'];
-    $lives = hippoWhyLives($s);
+    $names = $x['named'];
     $proof[] = match (true) {
         $x['table'] !== null => [$x['same'] ? 'table_ok' : 'table_kernel', []],
+        $x['odd'] === 'adapter' => ['table_odd', []],
         $x['spare'] !== null => ['table_front', []],
+        $x['odd'] === 'torn' => ['table_torn', []],
         default => ['table_none', []],
     };
-    if ($x['there'] !== null) {
-        $proof[] = ['lies', ['fs' => $x['there']['fs'], 'at' => $x['there']['at']]];
+    foreach ($x['lies'] as $l) {
+        $proof[] = ['lies', ['fs' => $l['fs'], 'at' => $l['at']]];
     }
-    if ($x['table'] !== null && !$x['same'] && $lives === null) {
-        return $say('kernel', ['fs' => $x['there']['fs'] ?? null]);
+    if ($x['table'] === null || !$x['same']) {
+        // the layout the server works with is nowhere on the disk any more: after a restart nobody knows it
+        foreach ($x['kernel'] as [$n, $at, $size]) {
+            $proof[] = ['kernel_part', ['n' => $n, 'at' => $at, 'bytes' => $size]];
+        }
+        if ($x['odd'] === 'adapter') {
+            return $no('adapter');
+        }
+        $here = hippoWhySigns($x['here']);
+        if ($x['table'] !== null && $here !== []) {
+            array_push($proof, ...hippoWhyProof($x['here']));
+            return $no('layout');
+        }
+        $t = $x['there'];
+        $backed = $t === null ? false : hippoWhyBacked($names['on'], $names['uuid'], $t['fs'], $t['uuid']);
+        $clear = $t !== null && $t['besides'] === [];
+        $more = ['fs' => $t['fs'] ?? null, 'record' => $x['record']];
+        return match (true) {
+            $x['table'] !== null && $clear && $backed !== false => $say('kernel', $more),
+            $x['table'] === null && $x['spare'] !== null && $clear && $backed === true && in_array($t['at'], array_column($x['spare'], 1), true) => $say('front', $more),
+            $x['table'] === null && $x['spare'] === null && $x['odd'] === null && $clear && $backed === true => $say('gone', $more),
+            $clear && $backed === false => $no('other', ['fs' => $t['fs']]),
+            $x['lies'] !== [] => $no('trace'),
+            $x['kernel'] !== [] && !($x['table'] === null && $x['zero'] && $x['was']) => $no('layout'),
+            $x['zero'] && $x['table'] === null && $x['odd'] === null && $x['spare'] === null => hippoWhyEmpty($x, $proof, $say),
+            default => $no('none'),
+        };
     }
-    if ($x['table'] === null && $x['spare'] !== null && ($x['there'] !== null || $lives !== null)) {
-        return $say('front', ['fs' => $x['there']['fs'] ?? $lives, 'record' => $x['record']]);
-    }
-    if ($x['table'] === null && $x['spare'] === null && $x['there'] !== null) {
-        return $say('gone', ['fs' => $x['there']['fs'], 'record' => $x['record']]);
+    if ($x['here'] === null) {
+        return $no('none');
     }
     if ($x['zero']) {
-        $proof[] = ['zero', ['n' => HIPPO_WHY_SPOTS]];
-        return $x['was'] ? $say('unknown', ['code' => 'zero']) : $say('empty');
-    }
-    if ($x['table'] === null || !$x['same'] || $s === null) {
-        return $say('unknown');
+        return hippoWhyEmpty($x, $proof, $say);
     }
     // the table is right: what stands in its partition
+    $s = $x['open'] ?? $x['here'];
     array_push($proof, ...hippoWhyProof($s));
-    if (!empty($s['luks'])) {
-        return $say('unknown', ['code' => 'closed']);
+    if ($x['inside'] || !empty($s['luks'])) {
+        return $no($x['inside'] ? 'inside' : ($s['luks']['whole'] ? 'closed' : 'head'));
     }
-    $xfs = $s['xfs'];
+    [$on, $known] = $x['open'] !== null ? [$names['in'], ''] : [$names['on'], $names['uuid']];
+    $lives = hippoWhyLives($s);
+    $signs = hippoWhySigns($s);
+    $besides = array_values(array_diff($signs, [$lives]));
+    $backed = hippoWhyBacked($on, $known, $lives, hippoWhyUuid($s, $lives));
+    $x['log'] = hippoWhyOurs($x['log'], hippoWhyUuid($s, $lives));
     $says = hippoWhySays($x['log']);
     if ($lives === 'zfs') {
         if ($x['in'] !== null) {
             $proof[] = ['in', ['pool' => $x['in']['pool']]];
             return match (true) {
-                $x['in']['mine'] !== true => $say('unknown', ['code' => 'number', 'other' => $x['in']['pool']]),
-                $x['in']['pool'] === $x['place'] => $say('unknown', ['code' => 'runs']),
-                default => $say('imported', ['other' => $x['in']['pool']]),
+                !$x['in']['mine'] => $no('number', ['other' => $x['in']['pool']]),
+                $x['in']['pool'] === $x['place'] => $no('runs'),
+                default => $say('imported', ['other' => $x['in']['pool'], 'past' => $x['in']['past']]),
             };
         }
-        return $xfs !== null ? $say('unknown', ['code' => 'real']) : $say('fine', ['fs' => 'zfs']);
+        return $besides === [] ? $say('fine', ['fs' => 'zfs']) : $no($besides === ['xfs'] ? 'real' : 'marks', ['old' => $signs]);
     }
-    if ($s['zfs'] && $lives === null) {
-        return $say('unknown');             // two of them, and nobody can say which one lives
+    if ($says === 'other') {
+        return $no('refused');
     }
-    if ($lives === 'xfs') {
-        $old = array_values(array_unique(array_diff(array_column($s['marks'], 0), ['xfs'])));
+    if ($lives === 'xfs' && $besides === ['zfs'] && $backed !== false) {
+        $plain = diskstatePlain($x['type']);
         return match (true) {
-            $says !== null => $say('damaged', ['fs' => 'xfs']),
-            $old !== [] => $say('mark', ['fs' => 'xfs', 'old' => $old, 'auto' => in_array(diskstatePlain($x['type']), ['', 'auto'], true)]),
-            default => $say('fine', ['fs' => 'xfs']),
+            $says !== null => $no('refused'),
+            in_array($plain, ['', 'auto'], true) => $say('mark', ['fs' => 'xfs', 'old' => $besides, 'luks' => $x['open'] !== null]),
+            default => $no('whole'),                // Unraid is told to take XFS: then the old mark is in nobody's way
         };
     }
-    if ($lives === 'btrfs') {
-        return $says === 'log' && $s['btrfs']['log'] ? $say('log', ['fs' => 'btrfs', 'uuid' => $s['btrfs']['uuid'], 'devices' => $s['btrfs']['devices']])
-            : ($says === 'bad' ? $say('damaged', ['fs' => 'btrfs']) : $say('fine', ['fs' => 'btrfs', 'uuid' => $s['btrfs']['uuid'], 'devices' => $s['btrfs']['devices']]));
+    if ($lives !== null && $besides === [] && $backed !== false) {
+        $of = ['fs' => $lives] + ($lives === 'btrfs' ? ['uuid' => $s['btrfs']['uuid'], 'devices' => $s['btrfs']['devices']] : []);
+        return match (true) {
+            $says === 'log' && $lives === 'btrfs' && $s['btrfs']['log'] => $say('log', $of),
+            $says !== null => $say('damaged', $of),
+            default => $say('fine', $of),
+        };
     }
-    if ($xfs !== null && !in_array('zfs', array_column($s['marks'], 0), true)) {
-        return $say('damaged', ['fs' => 'xfs']);
+    if ($lives !== null && $besides === []) {
+        return $no('other', ['fs' => $lives]);
     }
-    return ($s['btrfs']['good'] ?? null) === false || ($s['spare']['good'] ?? null) === true ? $say('damaged', ['fs' => 'btrfs']) : $say('unknown');
+    if ($lives !== null || count($signs) > 1) {
+        return $no('marks', ['old' => $signs]);
+    }
+    // one kind alone, and its beginnings read wrong: damaged only if somebody else knows that this one is it. (Its number counts only out of a superblock whose checksum is right)
+    $fs = $signs[0] ?? null;
+    $uuid = match ($fs) {
+        'xfs' => $s['xfs']['sb'] && $s['xfs']['sum'] !== false ? hippoWhyUuid($s, 'xfs') : '',
+        'btrfs' => hippoWhyPlain((string) ($s['spare']['uuid'] ?? '')),
+        default => '',
+    };
+    return match (true) {
+        $fs === null => $no('none'),
+        in_array($fs, ['xfs', 'btrfs'], true) && !($s['btrfs'] !== null && $s['btrfs']['good'] === null) && hippoWhyBacked($on, $known, $fs, $uuid) === true => $say('damaged', ['fs' => $fs]),
+        default => $no('trace'),
+    };
+}
+
+/** Nothing but zeros wherever he looked: empty only when nobody ever saw anything on it */
+function hippoWhyEmpty(array $x, array &$proof, callable $say): array
+{
+    $proof[] = ['zero', ['n' => HIPPO_WHY_SPOTS]];
+    return $x['was'] ? $say('unknown', ['code' => 'zero']) : $say('empty');
 }
 
 /** What was read of a file system, for the evidence */
@@ -421,6 +614,9 @@ function hippoWhyProof(array $s): array
     if ($b !== null || $s['spare'] !== null) {
         $out[] = [$b === null || $b['good'] === false ? 'btrfs_sum' : ($b['good'] === null ? 'btrfs_kind' : 'btrfs_live'), []];
     }
+    if ($s['luks'] !== null) {
+        $out[] = [$s['luks']['whole'] ? 'luks_live' : 'luks_torn', []];
+    }
     if ($s['marks']) {
         $out[] = ['marks', ['list' => array_slice($s['marks'], 0, 12)]];
     }
@@ -428,10 +624,12 @@ function hippoWhyProof(array $s): array
 }
 
 /**
- * The disks of one place put together: the same cause at one or more of them and nothing against it at the others — else nobody knows. $all: hippoWhyJudge() of each, $mates: how many disks the pool has
+ * The disks of one place put together: the same cause at one or more of them and nothing against it at the others — else nobody knows. $all: hippoWhyJudge() of each, $mates: how many disks the pool has.
+ * lacks: not all of them are there
  */
 function hippoWhyAll(array $all, int $mates): array
 {
+    $lacks = count($all) < $mates;
     $kinds = array_values(array_unique(array_column($all, 'kind')));
     $off = array_values(array_diff($kinds, ['fine']));
     $kind = match (true) {
@@ -446,15 +644,21 @@ function hippoWhyAll(array $all, int $mates): array
         // every disk of the pool has to be there, with the same file system: else it could be more than the log
         $same = array_filter($all, fn (array $x): bool => ($x['uuid'] ?? '') === $by[0]['uuid']);
         $kind = count($same) === count($all) && count($all) === $by[0]['devices'] ? 'log' : 'unknown';
+        $lacks = $lacks || count($all) < $by[0]['devices'];
     }
-    if ($kind === 'empty' && count($all) < $mates) {
+    if ($kind === 'empty' && $lacks) {
         $kind = 'unknown';
     }
     $first = $by[0] ?? [];
-    $out = ['kind' => $kind, 'disks' => $kind === 'unknown' ? [] : array_column($by, 'name')] + array_intersect_key($first, ['fs' => 1, 'old' => 1, 'auto' => 1, 'other' => 1, 'record' => 1]);
+    $out = ['kind' => $kind, 'disks' => $kind === 'unknown' ? [] : array_column($by, 'name'), 'lacks' => $lacks] + array_intersect_key($first, ['fs' => 1, 'old' => 1, 'luks' => 1, 'other' => 1, 'past' => 1, 'record' => 1]);
     if ($kind === 'unknown') {
-        $code = $first['code'] ?? null;
-        $out['code'] = $off === [] ? (count($all) < $mates ? 'missing' : 'whole') : (count($off) > 1 ? 'mixed' : ($code ?? 'none'));
+        $code = $first['code'] ?? 'none';
+        $out['code'] = match (true) {
+            $off === [] => $lacks ? 'missing' : 'whole',
+            count($off) > 1 => 'mixed',
+            $lacks && in_array($code, ['none', 'refused'], true) => 'missing',
+            default => $code,
+        };
     }
     return $out + ['seen' => array_map(fn (array $x): array => ['name' => $x['name'], 'proof' => $x['proof'], 'log' => $x['log']], $all)];
 }
@@ -472,12 +676,12 @@ function hippoWhyKept(): array
     return array_filter(readJson(hippoWhyFile()) ?? [], fn ($x): bool => is_array($x) && is_string($x['id'] ?? null) && is_int($x['t'] ?? null) && in_array($x['kind'] ?? null, [...HIPPO_WHY, 'unknown'], true) && is_array($x['seen'] ?? null));
 }
 
-/** One place's answer kept (null: it goes), the others only as long as their disk is there and still can't be mounted. $disks: disks.ini */
-function hippoWhyKeep(string $place, ?array $found, array $disks): void
+/** One place's answer kept (null: it goes), the others only as long as their disk is there and still can't be mounted. $disks: disks.ini, $start: hippoWhyStart() */
+function hippoWhyKeep(string $place, ?array $found, array $disks, string $start): void
 {
     $all = array_filter([$place => $found] + hippoWhyKept());
     foreach ($all as $n => $x) {
-        if (hippoWhyIds((string) $n, $disks) !== $x['id'] || !hippoWhyShut($disks, (string) $n)) {
+        if (hippoWhyIds((string) $n, $disks, $start) !== $x['id'] || !hippoWhyShut($disks, (string) $n)) {
             unset($all[$n]);
         }
     }
@@ -488,11 +692,23 @@ function hippoWhyKeep(string $place, ?array $found, array $disks): void
     }
 }
 
-/** What his answer is about: the serials of a place's disks, what Unraid says of it and the type set there. Any of it another one, and it has to be looked for anew */
-function hippoWhyIds(string $place, array $disks): string
+/** This start of the array, as far as Unraid's RAM tells it apart from the one before: the server's own start and the counter and time of the array's own record, which every start and stop moves on */
+function hippoWhyStart(array $var): string
 {
-    $d = array_values(array_filter($disks, fn (array $d, $n): bool => (string) ($d['name'] ?? $n) === $place, ARRAY_FILTER_USE_BOTH))[0] ?? [];
-    return implode(' ', array_map('diskstateId', hippoWhyDisks($place, hippoFileDisks($disks)))) . '|' . ($d['fsType'] ?? '') . '|' . ($d['fsStatus'] ?? '');
+    return implode(' ', [hippoBoot(), (string) ($var['sbEvents'] ?? ''), (string) ($var['sbUpdated'] ?? '')]);
+}
+
+/** What his answer is about: the serials of a place's disks, what Unraid says of it, the type set there and this start of the array. Any of it another one, and it has to be looked for anew */
+function hippoWhyIds(string $place, array $disks, string $start): string
+{
+    $d = hippoWhyPlace($place, $disks);
+    return implode(' ', array_map('diskstateId', hippoWhyDisks($place, hippoFileDisks($disks)))) . '|' . ($d['fsType'] ?? '') . '|' . ($d['fsStatus'] ?? '') . "|$start";
+}
+
+/** A place's own entry in disks.ini: an array disk's, a pool's first disk's */
+function hippoWhyPlace(string $place, array $disks): array
+{
+    return array_values(array_filter($disks, fn (array $d, $n): bool => (string) ($d['name'] ?? $n) === $place, ARRAY_FILTER_USE_BOTH))[0] ?? [];
 }
 
 /** An array disk itself, or all disks of a pool: place => hippoFileDisks() */
@@ -564,7 +780,8 @@ function hippoWhyJob(array $args, ?array $paths = null, ?callable $scan = null, 
     }
     @unlink(hippoExamStopped());
     $disks = readCfg((string) $paths['disks_ini'], true);
-    $ids = hippoWhyIds($place, $disks);
+    $since = hippoWhyStart(readCfg((string) $paths['var_ini']));
+    $ids = hippoWhyIds($place, $disks, $since);
     $mine = hippoWhyDisks($place, hippoFileDisks($disks));
     if (!$hired() || !hippoWhyShut($disks, $place) || hippoWhyNot($place, $disks, $sys) !== null) {
         return 0;
@@ -572,40 +789,55 @@ function hippoWhyJob(array $args, ?array $paths = null, ?callable $scan = null, 
     writeAtomic(hippoExamSaid(), jsonEncode(['n' => 1, 'of' => 1, 'name' => $place, 'one' => true, 'why' => true]), 0600, 0, 0);
     try {
         // should it never come to an end, that is what stays of it
-        hippoWhyKeep($place, ['id' => $ids, 't' => time(), 'kind' => 'unknown', 'code' => 'hung', 'open' => true, 'disks' => [], 'seen' => []], $disks);
+        hippoWhyKeep($place, ['id' => $ids, 't' => time(), 'kind' => 'unknown', 'code' => 'hung', 'open' => true, 'disks' => [], 'seen' => []], $disks, $since);
         $state = ($scan ?? fn (): array => hippoScan(true))();
         $patients = is_array($state['patients'] ?? null) ? $state['patients'] : [];
-        $was = array_filter($patients, fn (array $p): bool => $p['name'] === $place && !in_array('unsure', array_column($p['cases'], 'sit'), true)) !== [];
+        // what his memory has of it. Only his own word «I have never seen it running here» lets a disk count as one nobody knows a file system of
+        $cases = array_merge(...array_column(array_filter($patients, fn (array $p): bool => $p['name'] === $place), 'cases'));
+        $was = (string) (array_column(array_filter($cases, fn (array $c): bool => ($c['sit'] ?? '') === 'lost'), 'p')[0]['was'] ?? '');
         $file = hippoFile()['disks'];
         $log = (string) ($paths['syslog'] ?? '/var/log/syslog');
-        $about = ['text' => (string) @file_get_contents($log, false, null, max(0, (int) @filesize($log) - HIPPO_WHY_LOG)), 'pools' => hippoWhyPools((string) ($paths['kstat'] ?? '/proc/spl/kstat/zfs')), 'was' => $was,
+        $about = ['text' => (string) @file_get_contents($log, false, null, max(0, (int) @filesize($log) - HIPPO_WHY_LOG)), 'pools' => hippoWhyPools((string) ($paths['kstat'] ?? '/proc/spl/kstat/zfs')),
+                  'type' => (string) (hippoWhyPlace($place, $disks)['fsType'] ?? ''), 'fs' => $was, 'was' => !in_array('unsure', array_column($cases, 'sit'), true),
                   'mine' => array_values(array_map(fn (array $d): string => hippoOnDisk((string) $d['device']), $mine))];
-        $all = [];
+        $all = $raw = [];
         foreach ($mine as $n => $d) {
             if (!$hired() || is_file(hippoExamStopped())) {
-                hippoWhyKeep($place, null, $disks);
+                hippoWhyKeep($place, null, $disks, $since);
                 return 0;                   // let go, or cancelled
             }
-            $e = $file[diskstateId($d)] ?? null;
-            $all[] = hippoWhyJudge(hippoWhyRead((string) $n, $d, $e, $paths, $about));
+            $x = hippoWhyRead((string) $n, $d, $file[diskstateId($d)] ?? null, $paths, $about);
+            $raw[$n] = $x['raw'];
+            $all[] = hippoWhyJudge($x);
         }
         $found = hippoWhyAll($all, max(array_column($mine, 'mates')));
-        // his record of it brought up to date by the examination's own rules: a table, a mark or a header that is gone has a way back there
-        if ($found['kind'] !== 'reads') {
-            $ill = hippoExamIll($disks, $patients, $sys, $file);
-            foreach ($mine as $n => $d) {
-                if (!in_array((string) $n, $ill, true) && ($byid = hippoSureName($d, $sys)) !== '') {
-                    hippoExamDisk((string) $n, $d, $byid, $sys);
-                }
-            }
-        }
+        // first the answer, then the record: whatever becomes of that, the answer stands
         $now = readCfg((string) $paths['disks_ini'], true);
-        hippoWhyKeep($place, $hired() ? ['id' => $ids, 't' => time()] + $found : null, $now);
+        hippoWhyKeep($place, $hired() ? ['id' => $ids, 't' => time()] + $found : null, $now, hippoWhyStart(readCfg((string) $paths['var_ini'])));
+        if ($found['kind'] !== 'reads' && $hired()) {
+            hippoWhyRecord($mine, $raw, hippoExamIll($disks, $patients, $sys, $file), $sys);
+        }
     } finally {
         @unlink(hippoExamSaid());
         @unlink(hippoExamStopped());
     }
     return 0;
+}
+
+/** His record of these disks brought up to date by the examination's own rules: a table, a mark or a header that is gone has a way back there. $raw: an array disk's, as it was read (hippoWhyRead()) */
+function hippoWhyRecord(array $mine, array $raw, array $ill, string $sys): void
+{
+    foreach ($mine as $n => $d) {
+        if (in_array((string) $n, $ill, true) || ($byid = hippoSureName($d, $sys)) === '') {
+            continue;
+        }
+        try {
+            hippoExamDisk((string) $n, $d, $byid, $sys, $d['place'] === 'data' ? $raw[$n] ?? ['dev' => null, 'bare' => false, 'uuid' => ''] : null);
+        } catch (RuntimeException $e) {
+            logLine('Dr. Hippocrash: his disk file could not be written - ' . $e->getMessage());
+            return;
+        }
+    }
 }
 
 // ===================================================================== his judgement with it
@@ -623,7 +855,7 @@ function hippoWhyCases(array $f, string $name, array $cases, array $all): array
         }
         $may = $shut && $f['ready'] && !$f['building'] && hippoWhyNot($name, $f['disks'], (string) ($f['paths']['block'] ?? '')) === null;
         $x = $f['why'][$name] ?? null;
-        $x = $x !== null && $x['id'] === hippoWhyIds($name, $f['disks']) && (empty($x['open']) || empty($f['why_runs'])) ? $x : null;
+        $x = $x !== null && $x['id'] === hippoWhyIds($name, $f['disks'], $f['why_start']) && (empty($x['open']) || empty($f['why_runs'])) ? $x : null;
         $cases[$i] += $may ? ['ask' => true] : [];
         if ($x === null) {
             // his first step — unless the examination is it already (hippoExamFirst()): there this button stands too, for the same click brings the disk's record up to date
@@ -634,7 +866,7 @@ function hippoWhyCases(array $f, string $name, array $cases, array $all): array
         }
         $with = array_values(array_diff($all, [$name]));
         $cases[$i]['why'] = array_diff_key($x, ['id' => 1, 'open' => 1]) + ['with' => $with];
-        if (($x['kind'] !== 'unknown' || ($x['code'] ?? '') === 'real') && $shut && $c['sit'] !== 'retyped' && is_array($c['board'])) {
+        if (($x['kind'] !== 'unknown' || isset(HIPPO_WHY_HOLD[$x['code'] ?? ''])) && $shut && $c['sit'] !== 'retyped' && is_array($c['board'])) {
             $cases[$i]['board'] = ['calm' => false, 'parts' => hippoWhyBoard($x, $c['p'], $with !== [], ($x['disks'] ?? []) === [$name] && !empty($f['file'][$name]['way']['table']))];
         }
     }
@@ -651,16 +883,16 @@ function hippoWhyBoard(array $x, array $p, bool $many, bool $sheet): array
         $at = (int) array_search('diag', array_column($parts, 0), true) + 1;
         return $many ? [...array_slice($parts, 0, $at), ['@why_cables', HIPPO_PARTS['why_cables']], ...array_slice($parts, $at)] : $parts;
     }
+    $hold = array_filter([HIPPO_WHY_HOLD[$x['code'] ?? ''] ?? '']);
     $say = match ($x['kind']) {
-        // (code `real`: ZFS lives there and an old XFS mark stands in front. The usual advice, XFS's check, would go for the wrong one)
-        'unknown'       => ['@format', 'format', '@why_marks', '@diag_too', '@why_ask'],
-        'mark'          => ['@format', 'format', '@why_marks', '@diag_too', !empty($x['auto']) ? '@why_type' : '@why_ask'],
+        'unknown'       => $x['code'] === 'adapter' ? ['@format', 'format', '@diag_too', ...$hold, '@why_ask'] : ['@format', 'format', ...$hold, '@diag_too', '@why_ask'],
+        'mark'          => ['@format', 'format', '@why_marks', '@diag_too', !empty($x['luks']) ? '@why_type_luks' : '@why_type'],
         'kernel'        => ['@format', 'format', '@diag_too', '@why_restart', 'always'],
         'front', 'gone' => ['@format', 'format', '@why_table', '@diag_too', $sheet ? '@sheet' : '@why_ask'],
         'imported'      => ['@format', 'format', '@diag_too', '@why_free', 'always'],
         'log'           => ['@format', 'format', ...(preg_match('/^disk\d+$/D', (string) ($p['name'] ?? '')) === 1 ? [] : ['@why_members']), '@diag_too', '@why_ask'],
         'reads'         => ['@format', 'format', '@diag_too', $many ? '@why_cables' : '@why_cable', 'always'],
-        default         => ['emptied', 'format', 'format_only', ...($many ? ['@why_others'] : []), '@why_empty', 'always'],
+        default         => ['emptied', 'format', ...($many ? ['@why_others'] : []), '@why_empty', 'always'],
     };
     return array_map(fn (string $k): array => [$k, $k[0] === '@' ? HIPPO_PARTS[substr($k, 1)] : DISKSTATE_PARTS[$k]], $say);
 }

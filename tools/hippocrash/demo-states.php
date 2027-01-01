@@ -272,15 +272,19 @@ $out['hippocrash-emergency'] = $scene('emergency', array_replace($asleep, ['disk
 // «Investigate»: an old mark beside XFS, two disks at once with a damaged one, and a disk he doesn't understand. What stands on them: the tests' recorded images
 require_once "$repo/tests/hippowhy-tests.php";
 $found = fn (array $on, array $said = []): Closure => function (HippoBench $b, array $ini) use ($on, $said, $now): void {
+    $known = hippoFile();
     foreach ($on as $n => $case) {
         $x = hippoWhyImage($case);
         $b->write($ini[$n]['device'] . '1', 0, $x['start']);
+        // the record knows this very file system: one of another number would speak against it
+        $known['disks'][diskstateId($ini[$n])]['uuid'] = (string) preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', bin2hex(substr($x['start'], 32, 16)));
     }
     hippoWhySyslog($b, $said);
     foreach (array_keys($on) as $n) {
         $b->ini($ini);
         $file = hippoFile();
-        hippoWhyJob([$n], $b->paths(), fn (): array => ['patients' => [['name' => $n, 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => $n]]]]]], fn (): bool => true);
+        hippoFileKeep($known);
+        hippoWhyJob([$n], $b->paths(), fn (): array => ['patients' => [['name' => $n, 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => $n, 'was' => 'xfs']]]]]], fn (): bool => true);
         hippoFileKeep($file);               // the made-up disks carry no marks wipefs could find
     }
     writeAtomic(hippoWhyFile(), jsonEncode(array_map(fn (array $x): array => ['t' => $now - 300] + $x, hippoWhyKept())), 0600, 0, 0);

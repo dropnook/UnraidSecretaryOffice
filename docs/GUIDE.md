@@ -696,8 +696,8 @@ formatted or written on a disk, and no notification is sent. A disk is only read
 - **Investigate:** if a disk or a pool can't be mounted, its board has this button. He then reads a few places of that disk, writes nothing, mounts nothing and wakes no other disk, and says what
   it is: an old signature of an earlier file system beside a working XFS, a server that still works with the old partition table, a partition table that is gone or damaged at its
   beginning, a ZFS disk already in use under another name, btrfs where only the log of the last seconds is broken, a damaged file system, a disk that gives no proper answer (cable and power first), or a
-  new, empty disk. With it: whether your files are probably still there, what not to do (Unraid's *Format* button takes all disks at once that can't be mounted), and the next safe step. What he judged by is
-  folded below it. If the signs aren't clear he says that he doesn't know the cause. He repairs nothing. No button where the disk is missing and its content comes from parity: reading it would wake all the others.
+  new disk that looks empty. With it: whether your files are probably still there, what not to do (Unraid's *Format* button takes all disks at once that can't be mounted), and the next safe step. What he judged by is
+  folded below it. If the signs aren't clear, or anything speaks against them (a second signature, another type set in Unraid, the disk record), he says that he doesn't know the cause. What he found holds until the array is started anew. He repairs nothing. No button where the disk is missing and its content comes from parity: reading it would wake all the others.
 - **A dead disk Unraid shows green:** without a free reserve Unraid takes no disk out of service. A disk whose errors keep coming with nothing
   to protect it, or one the server no longer has, is red here, whatever colour it has on the Main page.
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the

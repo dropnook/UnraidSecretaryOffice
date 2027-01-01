@@ -164,7 +164,7 @@ function hippoWith(array $x): array
 /**
  * A disk's entry brought up to date with what was read. $r: name, place, pool, mates, id, byid, size, sector, fs, luks, md, part, psize; uuid, marks (hippoMarks(), null: not answered), named: the
  * uuid the server itself knows for it; table: hippoTable()|null, start, end: the raw bytes, text: sfdisk's words; used: where the partition begins the server works with, null: with none; mounted;
- * boot: this start of the server
+ * boot: this start of the server. From a disk nobody has seen mounted here nothing is taken for the good one
  */
 function hippoFileTake(?array $e, array $r, int $now): array
 {
@@ -176,6 +176,9 @@ function hippoFileTake(?array $e, array $r, int $now): array
     $gone = null;
     $mark = $e['mark'] ?? null;
     $with = hippoWith($e ?? ['part' => $r['part'] ?? 1]);                // what belongs to the table that holds
+    // never seen at work: it can't be mounted, and there is no good table to compare with. Whatever stands on it may be just what is wrong with it: nothing of that is taken for the good one
+    $blind = $old === null && empty($r['mounted']) && $r['place'] !== 'parity';
+    $is = $blind && $is === 'first' ? 'none' : $is;
     $sure = !in_array($is, ['gone', 'changed'], true);          // what the disk says of itself is taken over only from one whose table holds
     if (in_array($is, ['first', 'meant'], true)) {
         [$old, $was, $new, $mark] = [$t, hippoWas($old === null ? null : ['with' => $with] + $old, $was, $t), null, null];
@@ -195,7 +198,7 @@ function hippoFileTake(?array $e, array $r, int $now): array
         }
     } else {
         $gone = $is === 'gone' ? ['t' => (int) ($e['gone']['t'] ?? $now), 'boot' => (string) ($r['boot'] ?? ''), 'at' => $r['used'] ?? $e['gone']['at'] ?? null] : null;
-        if ($old === null) {
+        if ($old === null && !$blind) {
             // no good table to go by: whatever is known, and nothing known given up for nothing
             $with = hippoElsewhere($with, $r) ? $with : array_filter(hippoWith($r)) + $with;
         }

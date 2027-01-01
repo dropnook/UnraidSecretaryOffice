@@ -2213,8 +2213,8 @@ function testHippoBootPool(): void
         $b->ini($ini);
         $b->exam();
         $b->exam();
-        same('hippo boot pool: the first look, shut and its partition not named: its table alone, no partition guessed, also the next time', [0, 4, [], [], 'ok'],
-            [$b->entry('MODEL_SERIAL-mother')['part'], count($b->entry('MODEL_SERIAL-mother')['table']['parts']), $b->entry('MODEL_SERIAL-mother')['marks'], array_values(preg_grep('/ sdh\d/', $b->asked)), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['mother']['state']]);
+        same('hippo boot pool: the first look, shut and its partition not named: nobody has seen it running, so nothing of it is taken for the good one, also the next time', [0, null, [], [], 'none'],
+            [$b->entry('MODEL_SERIAL-mother')['part'], $b->entry('MODEL_SERIAL-mother')['table'], $b->entry('MODEL_SERIAL-mother')['marks'], array_values(preg_grep('/ sdh\d/', $b->asked)), hippoFileNow(hippoFile(), $ini, time(), "{$b->tmp}/lab/block")['mother']['state']]);
     } finally {
         $b->close();
     }
@@ -2349,18 +2349,19 @@ function testHippoPartKnown(): void
     // nothing in the record yet
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($none, $all, $u, $id): void {
         $x = $exam($shut);
-        same('hippo part: the first look, shut, four partitions and none named: the table alone, no mark, no header, no block', [['ok', null, 'way', $none], 0, [], '', null, []],
+        same('hippo part: the first look, shut, four partitions and none named: no table, no mark, no header, no block', [['none', null, 'way', $none], 0, [], '', null, []],
             [$says($x), $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head'] ?? null, array_values(preg_grep('/ sdh\d$/', $b->asked))]);
         same('hippo part: … mounted and examined: known, as ever', [['ok', null, null, $all], 4, $u], (fn (array $x): array => [$says($x), $x['e']['part'], $x['e']['uuid']])($exam($ini)));
     }, []);
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay): void {
         $b->kernel('sdh', $lay([[2048, 129023]]));
-        same('hippo part: … the kernel still has a foreign table\'s only one: nothing is taken for the disk\'s own', [4, 0, [], ''], (fn (array $e): array => [count($e['table']['parts']), $e['part'], $e['marks'], $e['uuid']])($exam($shut)['e']));
+        same('hippo part: … the kernel still has a foreign table\'s only one: nothing is taken for the disk\'s own', [null, 0, [], ''], (fn (array $e): array => [$e['table'], $e['part'], $e['marks'], $e['uuid']])($exam($shut)['e']));
     }, []);
     $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $u): void {
         $b->disk('sdh', hippoMakeGpt([[2048, 129023]], id: 'one'), $lay([[2048, 129023]]), "ata-$id");
         $b->write('sdh1', 0, hippoMakeLuks2($u));
-        same('hippo part: … with a single partition: that one', [1, $u], (fn (array $x): array => [$x['e']['part'], $x['e']['uuid']])($exam($shut)));
+        same('hippo part: … with a single partition: that one, and its number only once it is mounted', [[1, ''], [1, $u]],
+            array_map(fn (array $i): array => (fn (array $x): array => [$x['e']['part'], $x['e']['uuid']])($exam($i)), [$shut, $ini]));
     }, []);
 
     // the kernel's word against the record's

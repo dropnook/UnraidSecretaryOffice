@@ -4941,6 +4941,7 @@ async function whyDoctor(browser) {
         if (name !== 'why-mark') { await page.goto('about:blank'); await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' }); await board.waitFor({ timeout: 8000 }); } else await poll();
         is((await board.locator('.hc-board-title').innerText()).trim() === title, `${name}: the title: ${await board.locator('.hc-board-title').innerText()}`);
         is((await board.innerText()).includes(found), `${name}: what he found is missing`);
+        is(await board.locator('> .hc-when').count() === 1 && await board.locator('> .hc-when').isVisible(), `${name}: when he looked isn't to be seen`);
         const seen = board.locator('details.hc-seen');
         is(await seen.count() === 1 && !await seen.evaluate((d) => d.open), `${name}: the evidence isn't there, folded`);
         await seen.locator('summary').click();

@@ -62,14 +62,24 @@ function hippoWhySums(HippoBench $b): array
     return $out;
 }
 
-/** «Investigate» run through here: what it found, and whether every disk is the same as before, byte for byte. $sit: what the look says of the place */
-function hippoWhyRun(HippoBench $b, array $ini, string $place, string $sit = 'lost', array $var = []): array
+/**
+ * «Investigate» run through here: what it found, and whether every disk is the same as before, byte for byte. $sit: what the look says of the place, $was: what it was mounted
+ * with here, as his memory has it
+ */
+function hippoWhyRun(HippoBench $b, array $ini, string $place, string $sit = 'lost', array $var = [], string $was = ''): array
 {
     $b->ini($ini, $var);
     $b->asked = [];
     $before = hippoWhySums($b);
-    hippoWhyJob([$place], $b->paths(), fn (): array => ['patients' => [['name' => $place, 'cases' => [['sit' => $sit, 'level' => 'bad', 'p' => ['name' => $place]]]]]], fn (): bool => true);
+    hippoWhyJob([$place], $b->paths(), fn (): array => ['patients' => [['name' => $place, 'cases' => [['sit' => $sit, 'level' => 'bad', 'p' => ['name' => $place] + ($was === '' ? [] : ['was' => $was])]]]]], fn (): bool => true);
     return (hippoWhyKept()[$place] ?? ['kind' => null]) + ['same' => hippoWhySums($b) === $before];
+}
+
+/** The second superblock of a recorded btrfs, as it stands 64 MiB into the partition */
+function hippoWhySecond(string $case = 'btrfs-log-ok'): string
+{
+    $b = substr_replace(substr(hippoWhyImage($case)['start'], 65536, 4096), pack('P', 64 * HIPPO_MIB), 0x30, 8);
+    return substr_replace($b, strrev(hash('crc32c', substr($b, 32), true)), 0, 4);
 }
 
 /** What is read of a partition's two ends, on every recorded image */
@@ -119,11 +129,14 @@ function testHippoWhy(): void
         // 1: an old mark beside a live XFS
         hippoWhyPut($b, 'sdc', 'xfs-over-zfs', $id, 1);
         $x = hippoWhyRun($b, $ini, 'disk1');
-        same('hippo why: an old ZFS mark beside a live XFS, nothing written', [['mark', null, true], ['zfs'], true, ['disk1']], [$sum($x), $x['old'], $x['auto'], $x['disks']]);
-        same('hippo why: … read: that disk alone, as itself, never through the array\'s device', [[], true], [array_values(preg_grep('/^(?:start|spot|table|marks) (?!sdc$)/', $b->asked) ?: []), in_array('spot sdc', $b->asked, true)]);
-        same('hippo why: … the type is set to XFS already: that is said too', false, hippoWhyRun($b, array_replace_recursive($ini, ['disk1' => ['fsType' => 'xfs']]), 'disk1')['auto']);
+        same('hippo why: an old ZFS mark beside a live XFS, nothing written', [['mark', null, true], ['zfs'], ['disk1']], [$sum($x), $x['old'], $x['disks']]);
+        same('hippo why: … read: that disk alone, as itself, never through the array\'s device', [[], true], [array_values(preg_grep('/^(?:start|spot|table|marks) (?!sdc1?$)/', $b->asked) ?: []), in_array('spot sdc', $b->asked, true)]);
+        same('hippo why: … the type is set to XFS already: then the old mark is in nobody\'s way', ['unknown', 'whole', true], $sum(hippoWhyRun($b, array_replace_recursive($ini, ['disk1' => ['fsType' => 'xfs']]), 'disk1')));
         hippoWhySyslog($b, ['md1p1' => HIPPO_Y_SAID['xfs']]);
-        same('hippo why: … but XFS itself is broken inside: then the mark isn\'t the cause', 'damaged', hippoWhyRun($b, $ini, 'disk1')['kind']);
+        $x = hippoWhyRun($b, $ini, 'disk1');
+        same('hippo why: … the kernel complained of another file system that went by this name before: not about this one', ['mark', []], [$x['kind'], $x['seen'][0]['log']]);
+        hippoWhySyslog($b, ['md1p1' => str_replace('5891422b-73ee-4843-a15e-22f776131e7a', '7e3c6f8b-42b5-4a8e-90cf-f340ea045718', HIPPO_Y_SAID['xfs'])]);
+        same('hippo why: … but XFS itself is broken inside: then the mark isn\'t the cause', ['unknown', 'refused', true], $sum(hippoWhyRun($b, $ini, 'disk1')));
         unlink("{$b->tmp}/syslog");
 
         // the same two marks on a real ZFS: never «old»
@@ -137,7 +150,7 @@ function testHippoWhy(): void
         $size = (int) filesize("{$b->tmp}/dev/sdc");
         $b->kernel('sdc', [[1, 1048576, $size - 2 * 1048576]], $size);
         $x = hippoWhyRun($b, $ini, 'disk1');
-        same('hippo why: the server still works with another table; XFS lies where the one on the disk says', [['kernel', null, true], 'xfs', ['table_kernel', 'lies']], [$sum($x), $x['fs'], $keys($x)]);
+        same('hippo why: the server still works with another table; XFS lies where the one on the disk says', [['kernel', null, true], 'xfs', ['table_kernel', 'lies', 'kernel_part']], [$sum($x), $x['fs'], $keys($x)]);
         $b->kernel('sdc', [], $size);
         same('hippo why: … or with none', 'kernel', hippoWhyRun($b, $ini, 'disk1')['kind']);
         // the same table, and nothing wrong anybody could see
@@ -146,7 +159,7 @@ function testHippoWhy(): void
 
         // 3: no table, or only its beginning gone
         $b->write('sdc', 0, str_repeat("\0", 32768));
-        $x = hippoWhyRun($b, $ini, 'disk1');
+        $x = hippoWhyRun($b, $ini, 'disk1', was: 'xfs');
         same('hippo why: no table, and XFS where Unraid puts it', [['gone', null, true], 'xfs', false], [$sum($x), $x['fs'], $x['record']]);
         $img = hippoWhyImage('xfs');
         $size = 2048 * 512 + $img['size'] + 1048576;
@@ -154,23 +167,23 @@ function testHippoWhy(): void
         $b->md(1, 'sdc', 2048 * 512, $img['size']);
         $b->write('sdc1', 0, $img['start']);
         $b->write('sdc', 0, str_repeat("\0", 17408));
-        $x = hippoWhyRun($b, $ini, 'disk1');
-        same('hippo why: a GPT damaged in front, its copy at the end is good', [['front', null, true], 'xfs', ['table_front', 'lies']], [$sum($x), $x['fs'], $keys($x)]);
+        $x = hippoWhyRun($b, $ini, 'disk1', was: 'xfs');
+        same('hippo why: a GPT damaged in front, its copy at the end is good', [['front', null, true], 'xfs', ['table_front', 'lies', 'kernel_part']], [$sum($x), $x['fs'], $keys($x)]);
         $b->write('sdc', $size - 512, str_repeat("\0", 512));
-        same('hippo why: … without the copy: the table is gone, and the place is known all the same', ['gone', null, true], $sum(hippoWhyRun($b, $ini, 'disk1')));
+        same('hippo why: … without the copy: the table is gone, and the place is known all the same', ['gone', null, true], $sum(hippoWhyRun($b, $ini, 'disk1', was: 'xfs')));
         $b->write('sdc1', 0, str_repeat("\0", 1048576));
-        same('hippo why: … nothing where a file system could be: not known', ['unknown', 'none', true], $sum(hippoWhyRun($b, $ini, 'disk1')));
+        same('hippo why: … nothing where a file system could be, and only the running server still knows a layout: that is what he says', ['unknown', 'layout', true], $sum(hippoWhyRun($b, $ini, 'disk1', was: 'xfs')));
 
         // 6: damaged
         foreach (['xfs-bad-sb' => 'xfs_head', 'xfs-bad-crc' => 'xfs_sum', 'xfs-bad-root' => 'xfs_root'] as $case => $key) {
             hippoWhyPut($b, 'sdc', $case, $id, 1);
-            $x = hippoWhyRun($b, $ini, 'disk1');
+            $x = hippoWhyRun($b, $ini, 'disk1', was: 'xfs');
             same("hippo why: $case: XFS is damaged, and where", [['damaged', null, true], 'xfs', true], [$sum($x), $x['fs'], in_array($key, $keys($x), true)]);
         }
         hippoWhyPut($b, 'sdc', 'btrfs-bad-root', $id, 1);
-        same('hippo why: btrfs without its main tree, the kernel silent: not known', 'unknown', hippoWhyRun($b, $ini, 'disk1')['kind']);
+        same('hippo why: btrfs without its main tree, the kernel silent: not known', 'unknown', hippoWhyRun($b, $ini, 'disk1', was: 'btrfs')['kind']);
         hippoWhySyslog($b, ['md1p1' => HIPPO_Y_SAID['root']]);
-        $x = hippoWhyRun($b, $ini, 'disk1');
+        $x = hippoWhyRun($b, $ini, 'disk1', was: 'btrfs');
         same('hippo why: … with the kernel\'s word: damaged, its lines kept as evidence', [['damaged', null, true], 4], [$sum($x), count($x['seen'][0]['log'])]);
 
         // 5: only btrfs's log
@@ -251,9 +264,25 @@ function testHippoWhyPools(): void
         $one = fn (string $n, string $kind, array $more = []): array => $more + ['kind' => $kind, 'name' => $n, 'proof' => [], 'log' => []];
         $u = ['uuid' => 'u', 'devices' => 2];
         $is = fn (array $all, int $mates = 2): string => (fn (array $x): string => $x['kind'] . (isset($x['code']) ? ":{$x['code']}" : '') . ' ' . implode(',', $x['disks']))(hippoWhyAll($all, $mates));
-        same('hippo why: a pool\'s disks put together', ['front b', 'unknown:mixed ', 'reads b', 'log a,b', 'unknown:none ', 'unknown:none ', 'empty a,b', 'unknown:whole ', 'unknown:missing '], [
+        same('hippo why: a pool\'s disks put together', ['front b', 'unknown:mixed ', 'reads b', 'log a,b', 'unknown:missing ', 'unknown:none ', 'empty a,b', 'unknown:whole ', 'unknown:missing '], [
             $is([$one('a', 'fine'), $one('b', 'front')]), $is([$one('a', 'mark'), $one('b', 'front')]), $is([$one('a', 'damaged'), $one('b', 'reads')]),
             $is([$one('a', 'log', $u), $one('b', 'log', $u)]), $is([$one('a', 'log', $u)]), $is([$one('a', 'fine'), $one('b', 'empty')]), $is([$one('a', 'empty'), $one('b', 'empty')]), $is([$one('a', 'fine'), $one('b', 'fine')]), $is([$one('a', 'fine')])]);
+
+        $u = ['uuid' => 'u', 'devices' => 3];
+        same('hippo why: a pool that lacks a disk: said beside every answer', [true, true, true, true, false], array_map(fn (array $x): bool => $x['lacks'],
+            [hippoWhyAll([$one('a', 'gone')], 2), hippoWhyAll([$one('a', 'front')], 2), hippoWhyAll([$one('a', 'damaged')], 2), hippoWhyAll([$one('a', 'log', $u), $one('b', 'log', $u)], 2), hippoWhyAll([$one('a', 'gone'), $one('b', 'fine')], 2)]));
+
+        // ZFS runs an array disk under a pool's name: over the array's own device, or past parity
+        $array = hippoBenchServer($b, ['disk1' => HIPPO_Y_SHUT + ['fsType' => 'zfs']]);
+        hippoWhyPut($b, 'sdc', 'zfs', 'ata-MODEL_SERIAL-disk1', 1);
+        $past = [];
+        foreach (['/dev/sdc1', '/dev/md1p1'] as $path) {
+            $pool('alt', $path, $label['dev']);
+            $x = hippoWhyRun($b, $array, 'disk1');
+            $past[] = [$x['kind'], $x['past'] ?? null];
+        }
+        same('hippo why: an array disk that ZFS runs: past parity or not', [['imported', true], ['imported', false]], $past);
+        exec('rm -rf ' . escapeshellarg("{$b->tmp}/kstat"));
 
         // the record: only of this very disk — the same serial and the same size
         $ini = hippoBenchServer($b, ['disk1' => ['fsStatus' => 'Mounted']]);
@@ -271,6 +300,210 @@ function testHippoWhyPools(): void
         same('hippo why: … a record of another size isn\'t this disk\'s', false, hippoWhyRun($b, $shut, 'disk1')['record']);
         $other = array_replace_recursive($shut, ['disk1' => ['id' => 'MODEL_SERIAL-else', 'idSb' => 'MODEL_SERIAL-else']]);
         same('hippo why: … nor one of another serial', false, hippoWhyRun($b, $other, 'disk1')['record']);
+    } finally {
+        $b->close();
+    }
+}
+
+/** What speaks against an answer, and holds it back: every line here is a situation in which the wrong word could cost files */
+function testHippoWhyAgainst(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-why-against'));
+    try {
+        $id = 'ata-MODEL_SERIAL-disk1';
+        $ini = hippoBenchServer($b, ['disk1' => HIPPO_Y_SHUT + ['fsType' => 'auto']]);
+        $as = fn (string $type): array => array_replace_recursive($ini, ['disk1' => ['fsType' => $type]]);
+        $is = function (string $was = '', string $type = 'auto', string $sit = 'lost') use ($b, $as): string {
+            $x = hippoWhyRun($b, $as($type), 'disk1', $sit, was: $was);
+            return $x['kind'] . (isset($x['code']) ? ":{$x['code']}" : '') . ($x['same'] ? '' : ' WRITTEN');
+        };
+        $keys = fn (): array => array_column(hippoWhyKept()['disk1']['seen'][0]['proof'] ?? [], 0);
+
+        // empty: only without a second copy of anything
+        $bytes = 1228703 * 512;
+        $blank = function () use ($b, $id, $bytes): void {
+            $b->disk('sdc', hippoMakeMbr(64, 1228703, 'new1'), [[1, 32768, $bytes]], $id, 630 << 20);
+            $b->md(1, 'sdc', 32768, $bytes);
+            @unlink($GLOBALS['hippoFile']);
+            @unlink($GLOBALS['hippoFlashFile']);
+        };
+        $blank();
+        same('hippo why against: nothing but zeros, and he never saw it running: empty', 'empty', $is('', 'auto', 'unsure'));
+        $b->write('sdc1', 64 * HIPPO_MIB, hippoWhySecond());
+        same('hippo why against: … but btrfs\'s second copy stands 64 MiB in: not empty', 'unknown:trace', $is('', 'auto', 'unsure'));
+        foreach ([1, 2, 3] as $n) {
+            $blank();
+            $b->write('sdc1', intdiv(intdiv($bytes, 4096) + 3, 4) * 4096 * $n, 'XFSB');
+            same("hippo why against: … but XFS's copy at the beginning of its part $n: not empty", 'unknown:none', $is('', 'auto', 'unsure'));
+        }
+        $blank();
+        $b->write('sdc', 0, str_repeat("\0", 512));
+        $b->kernel('sdc', [], 630 << 20);
+        $b->write('sdc', 32768 + 64 * HIPPO_MIB, hippoWhySecond());
+        same('hippo why against: … the same on a disk without a table', 'unknown:none', $is('', 'auto', 'unsure'));
+        $blank();
+        same('hippo why against: … a type is set in Unraid and his memory has it: zeros, and no word of empty', 'unknown:zero', $is('xfs', 'xfs'));
+
+        // damaged: somebody else has to know that it is this one
+        $blank();
+        $b->write('sdc1', 64 * HIPPO_MIB, hippoWhySecond());
+        same('hippo why against: only btrfs\'s old second copy: damaged when it was btrfs, never when it was something else or nobody knows', ['damaged', 'unknown:trace', 'unknown:trace', 'unknown:trace', 'unknown:trace'],
+            [$is('btrfs'), $is('xfs'), $is('', 'xfs'), $is('luks:btrfs'), $is()]);
+        foreach (['mdraid' => [4096, "\xfc\x4e\x2b\xa9"], 'swap' => [4086, 'SWAPSPACE2']] as $type => [$at, $mark]) {
+            hippoWhyPut($b, 'sdc', 'xfs-bad-crc', $id, 1);
+            $b->write('sdc1', $at, $mark);
+            same("hippo why against: a broken XFS and the mark of $type: not «damaged»", 'unknown:marks', $is('xfs'));
+            hippoWhyPut($b, 'sdc', 'xfs-over-zfs', $id, 1);
+            $b->write('sdc1', $at, $mark);
+            same("hippo why against: a live XFS, ZFS's old mark and the one of $type: not «an old mark»", 'unknown:marks', $is());
+        }
+        hippoWhyPut($b, 'sdc', 'xfs-bad-crc', $id, 1);
+        same('hippo why against: a broken XFS alone: damaged when it was XFS, else only a trace', ['damaged', 'unknown:trace', 'unknown:trace'], [$is('xfs'), $is('btrfs'), $is()]);
+        hippoWhyPut($b, 'sdc', 'xfs-over-zfs', $id, 1);
+        same('hippo why against: an old mark beside a live XFS, but the place had btrfs: not the old mark', 'unknown:marks', $is('btrfs'));
+
+        // the old mark is the cause only when the kernel says nothing else
+        foreach (['Filesystem has duplicate UUID 7e3c6f8b-42b5-4a8e-90cf-f340ea045718 - can\'t mount', 'Superblock has unknown incompatible features (0x40) enabled.'] as $line) {
+            hippoWhySyslog($b, ['md1p1' => ["XFS ({dev}): $line"]]);
+            same('hippo why against: an old mark, but the kernel gives another reason: ' . substr($line, 0, 30), ['unknown:refused', 1], [$is(), count(hippoWhyKept()['disk1']['seen'][0]['log'])]);
+        }
+        unlink("{$b->tmp}/syslog");
+        $errs = 'BTRFS info (device sdh1): bdev /dev/sdh1 errs: wr 0, rd 0, flush 0, corrupt 3, gen 0';
+        $log = array_map(fn (string $l): string => str_replace('{dev}', 'sdh1', $l), HIPPO_Y_SAID['log']);
+        same('hippo why against: btrfs had counted errors on that disk before: never «only the log»', ['log', 'other', 'other'], [hippoWhySays($log), hippoWhySays([$errs, ...$log]), hippoWhySays([$errs])]);
+
+        // no table: what lies there must be today's
+        $shape = function (string $case = 'xfs') use ($b, $id): void {
+            hippoWhyPut($b, 'sdc', $case, $id, 1);
+            $b->write('sdc', 0, str_repeat("\0", 32768));
+        };
+        $shape();
+        same('hippo why against: the table gone, XFS there: only if it is the one somebody knows', ['gone', 'gone', 'unknown:other', 'unknown:other', 'unknown:trace'], [$is('xfs'), $is('', 'xfs'), $is('btrfs'), $is('luks:xfs'), $is()]);
+        $b->write('sdc', HIPPO_MIB, substr(hippoWhyImage('xfs-v4')['start'], 0, 300 << 10));
+        same('hippo why against: … two places where one begins: not which', 'unknown:trace', $is('xfs'));
+        $img = hippoWhyImage('xfs');
+        $size = 2048 * 512 + $img['size'] + HIPPO_MIB;
+        $gpt = function () use ($b, $id, $img, $size): void {
+            $b->disk('sdc', hippoMakeGpt([[2048, 2048 + intdiv($img['size'], 512) - 1]], $size), [[1, HIPPO_MIB, $img['size']]], $id, $size);
+            $b->md(1, 'sdc', HIPPO_MIB, $img['size']);
+            $b->write('sdc1', 0, $img['start']);
+        };
+        $gpt();
+        $b->write('sdc', 0, str_repeat("\0", 17408));
+        same('hippo why against: only the table\'s beginning gone: the same', ['front', 'unknown:other', 'unknown:trace'], [$is('xfs'), $is('btrfs'), $is()]);
+        $gpt();
+        $b->write('sdc', 600, "\7\7");
+        $b->write('sdc', $size - 512, str_repeat("\0", 512));
+        same('hippo why against: the beginning of a GPT still stands, only broken: never «it is missing»', ['unknown:trace', true], [$is('xfs'), in_array('table_torn', $keys(), true)]);
+        // … of another sector size, or for a longer disk: an adapter
+        hippoWhyPut($b, 'sdc', 'xfs', $id, 1);
+        $n = (int) filesize("{$b->tmp}/dev/sdc");
+        $b->write('sdc', 0, substr(hippoMakeGpt([[256, 1000]], 630 << 20, 4096)[0], 0, 32768));
+        $b->kernel('sdc', [], $n);
+        same('hippo why against: a whole table for sectors of another size: never «it is missing»', ['unknown:adapter', ['table_odd']], [$is('xfs'), $keys()]);
+        hippoWhyPut($b, 'sdc', 'xfs', $id, 1);
+        $b->write('sdc', 0, substr(hippoMakeMbr(64, intdiv($n, 512) + 4096)[0], 0, 512));
+        $b->kernel('sdc', [], $n);
+        same('hippo why against: … nor one that only reaches beyond the disk\'s end', ['unknown:adapter', ['table_odd']], [$is('xfs'), $keys()]);
+
+        // the running server has the right table, and the disk another one
+        hippoWhyPut($b, 'sdc', 'xfs', $id, 1);
+        $b->write('sdc', 0, substr(hippoMakeMbr(2048, 1000000)[0], 0, 512));
+        same('hippo why against: the server\'s own partition has the file system, the table on the disk leads nowhere: no word of a restart, and where it lies is written down', ['unknown:layout', ['n' => 1, 'at' => 32768, 'bytes' => $img['size']]],
+            [$is('xfs'), array_column(hippoWhyKept()['disk1']['seen'][0]['proof'], 1, 0)['kernel_part'] ?? null]);
+        $b->write('sdc', HIPPO_MIB, substr(hippoWhyImage('xfs-v4')['start'], 0, 300 << 10));
+        same('hippo why against: … the same when one begins at both places: nobody knows which one is today\'s', 'unknown:layout', $is('xfs'));
+        $b->write('sdc', 32768, str_repeat("\0", 2 * HIPPO_MIB));
+        same('hippo why against: … the same when he finds nothing at either place', 'unknown:layout', $is('xfs'));
+        hippoWhyPut($b, 'sdc', 'xfs', $id, 1);
+        $b->kernel('sdc', [[1, HIPPO_MIB, $n - 2 * HIPPO_MIB]], $n);
+        same('hippo why against: a find the place\'s own type speaks against: no restart either', ['kernel', 'unknown:other'], [$is('xfs'), $is('btrfs')]);
+
+        // LUKS: alive only with its whole header
+        $uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+        $luks = function (?string $change = null) use ($b, $uuid): void {
+            hippoWhyPut($b, 'sdc', 'xfs', 'ata-MODEL_SERIAL-disk1', 1);
+            $b->write('sdc1', 0, str_pad(hippoMakeLuks2($uuid), HIPPO_MIB, "\0"));
+            foreach ($change === null ? [] : [5000, 16384 + 5000] as $at) {
+                $b->write('sdc1', $at, $change);
+            }
+        };
+        $luks();
+        same('hippo why against: an encrypted disk, its header whole', ['unknown:closed', true], [$is('luks:xfs', 'luks:xfs'), in_array('luks_live', $keys(), true)]);
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        $x = hippoWhyRun($b, $as('luks:xfs'), 'disk1', was: 'luks:xfs');
+        same('hippo why against: … its table gone: found by it', ['gone', 'luks'], [$x['kind'], $x['fs'] ?? null]);
+        $luks('broken');
+        same('hippo why against: … its header broken in both copies: that is what he says', ['unknown:head', true], [$is('luks:xfs', 'luks:xfs'), in_array('luks_torn', $keys(), true)]);
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        same('hippo why against: … and the table gone too: a broken header proves no place, and the running server still knows one', 'unknown:layout', $is('luks:xfs', 'luks:xfs'));
+        $luks();
+        mkdir("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm", 0700, true);
+        file_put_contents("{$b->tmp}/lab/block/md1p1/holders/dm-0/dm/uuid", 'CRYPT-LUKS2-' . str_replace('-', '', $uuid) . "-md1p1\n");
+        @mkdir("{$b->tmp}/lab/block/dm-0", 0700, true);
+        file_put_contents("{$b->tmp}/lab/block/dm-0/size", '1228000');
+        same('hippo why against: an open one of the array: what is inside lies on the array\'s device and isn\'t read', ['unknown:inside', []], [$is('luks:xfs', 'luks:xfs'), array_values(preg_grep('/ (?:dm-|md)/', $b->asked) ?: [])]);
+    } finally {
+        $b->close();
+    }
+}
+
+/** The disk's record afterwards: read from the disk itself, after the answer was kept, and never filled from a disk nobody saw running */
+function testHippoWhyRecord(): void
+{
+    $b = new HippoBench(hardeningTmp('hippo-why-record'));
+    try {
+        $ini = hippoBenchServer($b, ['disk1' => ['fsType' => 'auto']]);
+        $shut = array_replace_recursive($ini, ['disk1' => HIPPO_Y_SHUT]);
+        hippoWhyPut($b, 'sdc', 'xfs-over-zfs', 'ata-MODEL_SERIAL-disk1', 1);
+        $b->marks['md1p1'] = [[0, 4, '7e3c6f8b-42b5-4a8e-90cf-f340ea045718']];
+        $b->ini($ini);
+        $b->exam();
+        $was = $b->entry('MODEL_SERIAL-disk1');
+        $seen = null;
+        $b->open['table sdc'] = function () use (&$seen): void { $seen = hippoWhyKept()['disk1']['kind'] ?? null; };
+        $x = hippoWhyRun($b, $shut, 'disk1');
+        $now = $b->entry('MODEL_SERIAL-disk1');
+        same('hippo why record: a disk he knows: read anew, and nobody asked the array\'s device, which would wake all others', ['mark', true, []], [$x['kind'], in_array('table sdc', $b->asked, true), array_values(preg_grep('/ (?:dm-|md)/', $b->asked) ?: [])]);
+        same('hippo why record: … his answer stood already when that began', 'mark', $seen);
+        same('hippo why record: … its mark and number as they were', [[[0, '58465342']], $was['uuid'], null], [$now['marks'], $now['uuid'], $now['mark']]);
+        $b->write('sdc1', 0, str_repeat("\0", HIPPO_MIB));
+        $b->write('sdc1', 629095936 - HIPPO_MIB, str_repeat("\0", HIPPO_MIB));
+        hippoWhyRun($b, $shut, 'disk1');
+        same('hippo why record: … the mark gone: the good one stays, and that it is gone is known', [[[0, '58465342']], []], [$b->entry('MODEL_SERIAL-disk1')['marks'], $b->entry('MODEL_SERIAL-disk1')['mark']['marks'] ?? null]);
+        // the folder for it full or gone
+        hippoWhyPut($b, 'sdc', 'xfs-over-zfs', 'ata-MODEL_SERIAL-disk1', 1);
+        $file = $GLOBALS['hippoFile'];
+        $GLOBALS['hippoFile'] = "{$b->tmp}/nowhere/file.json";
+        $x = hippoWhyRun($b, $shut, 'disk1');
+        same('hippo why record: the record can\'t be written: his answer stands all the same, never «the disk doesn\'t answer»', ['mark', true], [$x['kind'], in_array('table sdc', $b->asked, true)]);
+        $GLOBALS['hippoFile'] = $file;
+        $f = hippoFile();
+        $f['disks']['MODEL_SERIAL-disk1'] = ['sector' => 4096, 'uuid' => 'e254d34f-7e88-4236-9184-4cf7aab5ca31'] + $f['disks']['MODEL_SERIAL-disk1'];
+        hippoFileKeep($f);
+        hippoWhyPut($b, 'sdc', 'xfs', 'ata-MODEL_SERIAL-disk1', 1);
+        $b->write('sdc', 0, str_repeat("\0", 32768));
+        $x = hippoWhyRun($b, $shut, 'disk1');
+        same('hippo why record: a table kept for sectors of another size isn\'t this disk\'s', ['gone', false], [$x['kind'], $x['record'] ?? null]);
+
+        // never seen running: nothing on it is taken for the good one
+        foreach (['xfs-over-zfs' => 'auto', 'luks' => 'luks:xfs'] as $case => $type) {
+            @unlink($file);
+            @unlink($GLOBALS['hippoFlashFile']);
+            exec('rm -rf ' . escapeshellarg($GLOBALS['hippoHeadsDir']));
+            hippoWhyPut($b, 'sdc', 'xfs-over-zfs', 'ata-MODEL_SERIAL-disk1', 1);
+            $case === 'luks' && $b->write('sdc1', 0, str_pad(hippoMakeLuks2('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'), HIPPO_MIB, "\0"));
+            $take = function (array $i) use ($b): array {
+                $b->ini($i);
+                hippoExamDisk('disk1', hippoFileDisks($i)['disk1'], 'ata-MODEL_SERIAL-disk1', "{$b->tmp}/lab/block");
+                $e = $b->entry('MODEL_SERIAL-disk1') ?? [];
+                return [is_array($e['table'] ?? null), $e['uuid'] ?? '', $e['marks'] ?? [], count(glob("{$GLOBALS['hippoHeadsDir']}/*") ?: [])];
+            };
+            $typed = ['disk1' => ['fsType' => $type]];
+            same("hippo why record: $case: a disk that could never be mounted here: no table, mark, number or header of it goes into the record as the good one", [false, '', [], 0], $take(array_replace_recursive($shut, $typed)));
+            same("hippo why record: … $case: a second time neither", [false, '', [], 0], $take(array_replace_recursive($shut, $typed)));
+            same("hippo why record: … $case: once it runs: as ever", true, $take(array_replace_recursive($ini, $typed))[0]);
+        }
     } finally {
         $b->close();
     }
@@ -300,6 +533,8 @@ function testHippoWhyPage(): void
         same('hippo why: found: its own board — nothing that deletes a mark, the type set to XFS', ['mark', ['@format', 'format', '@why_marks', '@diag_too', '@why_type'], false, true], [$c['why']['kind'] ?? null, $keys($c), $c['board']['calm'], $c['ask'] ?? false]);
         same('hippo why: … the type was changed since: looked for anew', false, isset($case($look(array_replace_recursive($shut, ['disk1' => ['fsType' => 'btrfs']])))['why']));
         same('hippo why: … another disk in its place: not about that one', false, isset($case($look(array_replace_recursive($shut, ['disk1' => ['id' => 'MODEL_SERIAL-else', 'idSb' => 'MODEL_SERIAL-else']])))['why']));
+        $x = hippoWhyRun($b, $shut, 'disk1', 'lost', ['sbEvents' => '41']);
+        same('hippo why: … the array was started anew since: looked for anew', [true, false], [isset($case($look($shut, ['sbEvents' => '41']))['why']), isset($case($look($shut, ['sbEvents' => '43']))['why'])]);
         // a real ZFS with an old XFS mark, on a place that had XFS before: XFS's check is never the advice
         hippoWhyPut($b, 'sdc', 'zfs-over-xfs', 'ata-MODEL_SERIAL-disk1', 1);
         $x = hippoWhyRun($b, $shut, 'disk1');
@@ -312,6 +547,10 @@ function testHippoWhyPage(): void
             [in_array('check', $board('damaged'), true), in_array('@why_cables', $board('damaged'), true), array_slice($d = $board('damaged', [], true), (int) array_search('diag', $d, true), 2)]);
         same('hippo why: the table gone: the record\'s sheet when it has the way back, else the forum', ['@sheet', '@why_ask'], [array_reverse($board('gone', [], false, true))[0], array_reverse($board('gone'))[0]]);
         same('hippo why: empty, and others can\'t be mounted either: those first', [true, false], [in_array('@why_others', $board('empty', [], true), true), in_array('@why_others', $board('empty'), true)]);
+        same('hippo why: empty: he never says that formatting is right', false, in_array('format_only', $board('empty'), true));
+        same('hippo why: the old mark inside an encrypted disk: the encrypted type', ['@why_type_luks', '@why_type'], [array_reverse($board('mark', ['luks' => true]))[0], array_reverse($board('mark'))[0]]);
+        same('hippo why: only the running server knows the layout: leave it running; an adapter: connect it directly', [true, false, true], [in_array('@why_hold', $board('unknown', ['code' => 'layout']), true), in_array('@why_restart', $board('unknown', ['code' => 'layout']), true),
+            in_array('@why_direct', $board('unknown', ['code' => 'adapter']), true)]);
         $pool = array_column(hippoWhyBoard(['kind' => 'log', 'fs' => 'btrfs', 'disks' => []], ['name' => 'tank', 'id' => 'S', 'fs' => 'btrfs'], false, false), 0);
         same('hippo why: btrfs\'s log: a pool keeps all its disks; an array disk is no pool', [true, false], [in_array('@why_members', $pool, true), in_array('@why_members', $board('log'), true)]);
         // asked for
@@ -328,7 +567,7 @@ function testHippoWhyPage(): void
         same('hippo why: … nor beside an examination', 'exam_runs', $ask('disk1'));
         fclose($lock);
         // let go in between: nothing is kept
-        hippoWhyKeep('disk1', null, $shut);
+        hippoWhyKeep('disk1', null, $shut, hippoWhyStart([]));
         hippoWhyJob(['disk1'], $b->paths(), fn (): array => ['patients' => []], fn (): bool => false);
         same('hippo why: whoever doesn\'t work here looks at nothing', [], hippoWhyKept());
     } finally {
@@ -347,8 +586,9 @@ function testHippoWhyWords(): void
     $loose = fn (string $pre, array $besides): array => array_values(array_filter(array_diff($of($pre), $besides), fn (string $k): bool => !str_contains($src, "'$k'")));
     same('hippo why words: every sign and every «I don\'t know» stands in the code', [[], []], [$loose('seen.', ['title', 'log']), $loose('found.code.', [])]);
     preg_match_all("/\\['(\\w+)', \\[/", $src, $m);
-    preg_match_all("/'code' => '(\\w+)'/", $src, $n);
-    same('hippo why words: … and every one in the code has its sentence', [[], []], [array_values(array_diff($m[1], $of('seen.'))), array_values(array_diff($n[1], $of('found.code.')))]);
+    preg_match_all("/(?:'code' => |\\\$no\\()'(\\w+)'/", $src, $n);
+    $n[1] = [...$n[1], ...array_keys(HIPPO_WHY_HOLD)];               // (`none`: nothing was seen that could be said)
+    same('hippo why words: … and every one in the code has its sentence', [[], []], [array_values(array_diff($m[1], $of('seen.'))), array_values(array_diff($n[1], $of('found.code.'), ['none']))]);
     same('hippo why words: he offers to mend nothing', [], array_values(array_filter(array_keys($de), fn (string $k): bool => preg_match('/^(?:found|seen)\./', $k) === 1 && preg_match('/reparier|heilen|beheben|operier/iu', implode(' ', (array) $de[$k])) === 1 && $k !== 'found.code.real')));
     check('hippo why words: the button asks for it', str_contains($js, "begin('why', 'why', { disk: p.name, id: p.id })"));
 }

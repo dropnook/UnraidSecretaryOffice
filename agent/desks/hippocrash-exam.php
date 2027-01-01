@@ -475,8 +475,11 @@ function hippoThere(array $e, ?int $used): bool
     return $used === null || $at === null || $at === $used;
 }
 
-/** One disk read and its entry brought up to date; false: it didn't answer as it should — then nothing of it is written. $byid: hippoSureName() */
-function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys/class/block'): bool
+/**
+ * One disk read and its entry brought up to date; false: it didn't answer as it should — then nothing of it is written. $byid: hippoSureName(). $raw: an array disk that can't be mounted is read as itself,
+ * never through the array's device, which would ask all others for what it can't read: {dev: its partition, null: none, bare: no mark stands there, uuid: what its file system goes by (hippoWhyUuid())}
+ */
+function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys/class/block', ?array $raw = null): bool
 {
     $id = diskstateId($d);
     $k = hippoKernel(basename((string) $d['device']), $sys);
@@ -496,7 +499,11 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     // a table written back, and the server not started since: the kernel's partitions are still the foreign ones, and what stands in those says nothing
     $data = $d['place'] === 'pool' && !$d['up'] && !hippoKernelHas($k['parts'], $table) ? null : $data;
     // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
-    [$marks, $uuid] = $data === null ? [$d['place'] === 'parity' ? [] : null, ''] : hippoReadMarks($data['dev']);
+    [$marks, $uuid] = match (true) {
+        $data === null => [$d['place'] === 'parity' ? [] : null, ''],
+        $raw !== null => hippoRawMarks($raw, $old),
+        default => hippoReadMarks($data['dev']),
+    };
     $open = $data === null ? null : hippoOpenWith($data['dev'], $sys);
     $luks = $d['crypt'] || $open !== null || (!$d['up'] && !empty($old['luks']));           // it can't be mounted: Unraid may say «auto» by now
     $nr = $data['nr'] ?? ($d['place'] !== 'pool' ? 1 : 0);           // 0: a pool's, and nobody knows in which one of its partitions the data lies
@@ -505,7 +512,9 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
           'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => $table, 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
           'used' => $used, 'mounted' => $d['up'], 'boot' => hippoBoot()];
     $was = $luks && $marks !== null ? $old : [];
-    $head = $luks && $data !== null ? hippoReadHead($data['dev'], $sys, in_array($uuid, ['', $was['uuid'] ?? ''], true) ? $was : []) : null;
+    $from = $raw === null ? $data['dev'] ?? null : $raw['dev'];
+    $head = $luks && $data !== null && $from !== null ? hippoReadHead($from, $sys, in_array($uuid, ['', $was['uuid'] ?? ''], true) ? $was : []) : null;
+    $head = $head === null ? null : ['open' => $open] + $head;
     hippoFileChange(function (array $f) use ($id, $r, $head): array {
         $e = hippoFileTake(is_array($f['disks'][$id] ?? null) ? $f['disks'][$id] : null, $r, time());
         $on = $head['head']['uuid'] ?? $head['half']['uuid'] ?? null;
@@ -518,6 +527,25 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
         return ['disks' => [$id => $e] + $f['disks']] + $f;         // whoever was at this place before keeps its entry: the disk may come back
     }, false);                                                      // the flash at the examination's end
     return true;
+}
+
+/**
+ * As hippoReadMarks(), for an array disk read as itself ($raw: hippoExamDisk()), without `wipefs`: that one reads through the kernel's memory, and what it leaves there of the disk's own partition nobody
+ * brings up to date once the array writes. So only what can be told against the record ($e): its marks all stand there, of the same file system · none stands there at all · else null, nothing is said
+ */
+function hippoRawMarks(array $raw, array $e): array
+{
+    $mine = array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_int($m[0] ?? null) && is_string($m[1] ?? null));
+    if ($raw['bare'] && $raw['dev'] !== null) {
+        return [[], ''];
+    }
+    $stand = $mine !== [] && $raw['dev'] !== null && $raw['uuid'] !== '' && $raw['uuid'] === hippoWhyPlain((string) ($e['uuid'] ?? ''));
+    foreach ($stand ? $mine : [] as [$at, $hex]) {
+        $from = intdiv($at, 4096) * 4096;
+        [$exit, $out] = hippoAsk('spot', $raw['dev'], ['n' => 4096, 'at' => $from]);
+        $stand = $stand && $exit === 0 && bin2hex(substr($out, $at - $from, intdiv(strlen($hex), 2))) === $hex;
+    }
+    return $stand ? [array_values($mine), (string) $e['uuid']] : [null, ''];
 }
 
 /** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid]; the marks null when it didn't answer well */
