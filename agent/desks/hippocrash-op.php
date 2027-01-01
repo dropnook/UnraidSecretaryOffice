@@ -28,7 +28,7 @@ const HIPPO_OP_EVERY = 5;                  // s between two looks at Unraid's fi
 const HIPPO_OP_ROOM  = 16 << 20;           // bytes that stay free on the flash besides the backup
 const HIPPO_OP_DONE  = ['ok', 'reboot', 'half'];       // phases after which something of his stands on the disk
 /** Why he wouldn't operate though he may look: then the page knows at least whether anything is wrong with the disk */
-const HIPPO_OP_READ  = ['fs', 'kind', 'pool', 'other', 'way', 'beside', 'examine', 'early', 'bare', 'proof', 'long'];
+const HIPPO_OP_READ  = ['fs', 'kind', 'pool', 'other', 'way', 'beside', 'examine', 'early', 'bare', 'proof', 'long', 'torn'];
 
 // ===================================================================== where things are
 
@@ -143,9 +143,10 @@ function hippoOpNo(?array $e, string $name, ?array $d, array $var, array $paths)
  *   none      no table of it is in the file                    · blind    he never saw it mounted here: whatever he has of it may be what was wrong with it
  *   examine   examined by an old version alone (`ran`, or what stands beside its file system, isn't known), and now it runs: the next examination tells · early: … and it doesn't run · beside: what stands there has no uuid
  *   unsure    nobody can say that this device is that disk     · size     it isn't as big as it was
- *   placed    Unraid doesn't take it for the good disk of this place (after «New Config», while it is built anew): said before the next one, for such a disk is never «ill»
+ *   placed    Unraid doesn't take it for the good disk of this place (after «New Config», while it is built anew): said before the next one, for such a disk is never «ill» · new: … it takes it for a new one, and a parity disk works: then
+ *             it empties the disk as soon as the array starts
  *   errors    Unraid counts errors on it or has shut it off, or he himself found something wrong with it (`ill`: hippoFlashIll())
- *   parity, moved, pool, other, way, kind: hippoSheetOf() · fs, bare, proof, long: what stood there at the last examination (hippoProofNo()); an entry that doesn't say so goes by its file system alone
+ *   parity, moved, pool, other, way, kind: hippoSheetOf() · fs, bare, proof, long, torn, unread: what stood there at the last examination (hippoProofNo()); an entry that doesn't say so goes by its file system alone
  */
 function hippoOpCant(?array $e, string $name, ?array $d, array $paths): ?string
 {
@@ -167,7 +168,7 @@ function hippoOpCant(?array $e, string $name, ?array $d, array $paths): ?string
     $placed = in_array($status, ['DISK_OK', ''], true) || $status === 'DISK_WRONG' && $d['place'] === 'data' && ($d['id'] ?? '') !== '' && ($d['id'] ?? '') === ($d['idSb'] ?? null);
     return match (true) {
         !empty($e['blind']) => 'blind',
-        !$placed && $status !== 'DISK_DSBL' => $d['place'] === 'data' && in_array($status, ['DISK_INVALID', 'DISK_DSBL_NEW'], true) ? 'placed' : 'assigned',       // (being built anew: its old table is worth nothing · after «New Config», or another disk's place)
+        !$placed && $status !== 'DISK_DSBL' => $d['place'] === 'data' && in_array($status, ['DISK_INVALID', 'DISK_DSBL_NEW'], true) ? 'placed' : ($d['place'] === 'data' && $status === 'DISK_NEW' && hippoOpParity($paths) ? 'new' : 'assigned'),       // (being built anew: its old table is worth nothing · after «New Config», or another disk's place)
         $sheet['no'] !== null => $sheet['no'],
         empty($e['ran']) || $sheet['beside'] === 'unread' => $d['up'] ? 'examine' : 'early',
         $sheet['beside'] !== null => 'beside',
@@ -311,7 +312,7 @@ function hippoOpRead(array $e, array $k, bool $wrong = false): ?array
     }
     $good = $e['table'];
     $t = hippoTable($start, $end, $k['size'], $k['sector']);
-    $spare = $t === null || $t['key'] !== $good['key'] ? hippoGpt($end, $k['size'] - HIPPO_MIB, $k['size'] - $k['sector'], $k['sector']) : null;
+    $spare = hippoGpt($end, $k['size'] - HIPPO_MIB, $k['size'] - $k['sector'], $k['sector']);
     $state = match (true) {
         $t === null => ($spare['key'] ?? null) === $good['key'] ? 'front' : 'gone',
         $t['key'] !== $good['key'] => 'other',
@@ -510,22 +511,56 @@ function hippoOpLook(array $paths, ?string $one = null): array
 {
     $var = readCfg((string) $paths['var_ini']);
     $kept = hippoOpLooked($var);
-    $seen = $one === null ? [] : (array) ($kept['disks'] ?? []);
+    $disks = hippoOpDisks($paths);
+    $was = (array) ($kept['disks'] ?? []);
+    $record = hippoOpRecord();
+    $stands = fn (array $x, int|string $id): string => hippoOpStands($x, is_array($record[$id]['table'] ?? null), $record[$id]['refused'] ?? null, !empty($x['wrong']));
+    // what he found on a disk that isn't at a place any more stays found: until it is back, and he has looked at it
+    $seen = $one !== null ? $was : array_filter($was, fn (array $x, int|string $id): bool => in_array($stands($x, $id), ['gone', 'changed'], true) && !in_array((string) $id, array_map('diskstateId', $disks), true), ARRAY_FILTER_USE_BOTH);
     $shut = null;
-    foreach (hippoOpDisks($paths) as $name => $d) {
+    foreach ($disks as $name => $d) {
         if ($one !== null && (string) $name !== $one || $d['place'] === 'parity' || diskstateId($d) === '') {
             continue;
         }
         hippoOpKeep('step', ['do' => 'look', 'step' => 'look', 'name' => (string) $name, 'at' => time()]);
-        [$no, $r] = hippoOpAsk((string) $name, $paths);
-        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
+        try {
+            [$no, $r] = hippoOpAsk((string) $name, $paths);
+        } catch (Throwable $e) {
+            logLine("Dr. Hippocrash: $name could not be looked at - " . $e->getMessage());         // … and the others are looked at all the same
+            [$no, $r] = ['unread', null];
+        }
+        $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG', 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);
         if ($no === 'array') {
             $shut = 'array';                // somebody started it meanwhile: no further disk is asked
             break;
         }
     }
+    hippoOpHurt($seen, $stands);
     hippoOpKeep('look', ['v' => 1, 'at' => $one === null ? time() : $kept['at'] ?? null, 'boot' => hippoBoot(), 'start' => hippoWhyStart($var), 'disks' => $seen ?: new stdClass()] + $kept);
     return ['no' => $shut];
+}
+
+/**
+ * What he has just found goes onto the flash as well (`hurt`, hippoFlashIll()): whoever has to plug a disk in again turns the server off, and nothing of what he saw would be left. One that is well again is none any more. A flash that
+ * takes nothing: then it is known for as long as the server runs
+ */
+function hippoOpHurt(array $seen, callable $stands): void
+{
+    $f = readJson(hippoFlashFile());
+    $was = is_array($f['hurt'] ?? null) ? $f['hurt'] : [];
+    $hurt = $was;
+    foreach ($seen as $id => $x) {
+        $state = $stands($x, $id);
+        if (in_array($state, ['gone', 'changed'], true) && (!is_int($was[$id]['t'] ?? null) || hippoOpLast((string) $id, $was[$id]['t']) !== null)) {
+            $hurt[$id] = ['t' => time(), 'run' => hippoRun()];
+        } elseif (in_array($state, ['ok', 'lag', 'alike'], true)) {
+            unset($hurt[$id]);
+        }
+    }
+    ksort($hurt, SORT_STRING);
+    if ($hurt !== $was && is_array($f['disks'] ?? null)) {
+        hippoFlashKeep(['hurt' => $hurt ?: new stdClass()]);
+    }
 }
 
 /** Does the kernel have exactly the partitions of the good table that stands on the disk. Not after a job that ended between writing and telling it, nor after another program wrote one: then a restart is what is missing */
@@ -845,7 +880,8 @@ function hippoOpState(array $paths): array
         $stands = hippoOpStands($seen, is_array($e['table'] ?? null), $e['refused'] ?? null, ($d['status'] ?? '') === 'DISK_WRONG');
         // he couldn't look at it this time, and its table was gone while the array ran: that it still is, is what counts
         $stands = $stands === 'unknown' && !empty($e['hurt']) && hippoOpLast($id, $e['hurt']) === null ? 'gone' : $stands;
-        $sheet = $e !== null && hippoSheetOf($e, (string) $name, $d)['table'] !== [];
+        $of = $e === null ? null : hippoSheetOf($e, (string) $name, $d);
+        $sheet = $of !== null && $of['table'] !== [] && $of['beside'] !== 'unread';
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'mates' => max((int) $d['mates'], (int) ($e['mates'] ?? 1)), 'state' => $stands, 'todo' => $no === 'array' ? null : hippoWay($stands, $cant, $sheet), 'cant' => $cant,
                     'copy' => $cant === null && ($seen['state'] ?? null) === 'end', 'sheet' => $sheet, 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'luks' => !empty($e['luks']), 'text' => (string) ($e['table']['text'] ?? ''),
                     'sector' => $e['sector'] ?? null, 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
@@ -877,7 +913,7 @@ function hippoOpStands(?array $look, bool $known, ?string $refused, bool $wrong)
 function hippoOpAway(array $record, array $seen, array $here): array
 {
     $ill = array_filter($record, fn (array $e, int|string $id): bool => is_array($e['table'] ?? null) && !in_array((string) $id, $here, true)
-        && (!empty($e['hurt']) && hippoOpLast((string) $id, $e['hurt']) === null || in_array(hippoOpStands($seen[$id] ?? null, true, $e['refused'] ?? null, false), ['gone', 'changed'], true)), ARRAY_FILTER_USE_BOTH);
+        && (!empty($e['hurt']) && hippoOpLast((string) $id, $e['hurt']) === null || in_array(hippoOpStands($seen[$id] ?? null, true, $e['refused'] ?? null, !empty($seen[$id]['wrong'])), ['gone', 'changed'], true)), ARRAY_FILTER_USE_BOTH);
     return array_values(array_map(fn (array $e, int|string $id): array => ['name' => (string) $e['name'], 'place' => (string) ($e['place'] ?? ''), 'id' => (string) $id], $ill, array_keys($ill)));
 }
 

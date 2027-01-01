@@ -35,7 +35,7 @@ const HIPPO_WHY_LOG   = 4 << 20;           // bytes: so much of the syslog's end
 const HIPPO_WHY_LINES = 8;                 // the kernel's lines kept as evidence
 const HIPPO_ZFS_LABEL = 262144;            // bytes of one of ZFS's four labels: two at the beginning, two at the end
 /** Marks at a fixed place: type => [[offset, bytes], …] (libblkid's own). XFS, ZFS, btrfs and LUKS are read, not only recognised */
-const HIPPO_WHY_MARKS = ['ext' => [[1080, "\x53\xef"]], 'ntfs' => [[3, 'NTFS    ']], 'exfat' => [[3, 'EXFAT   ']], 'vfat' => [[82, 'FAT32   ']], 'reiserfs' => [[65588, 'ReIsEr']],
+const HIPPO_WHY_MARKS = ['ext' => [[1080, "\x53\xef"]], 'ntfs' => [[3, 'NTFS    ']], 'exfat' => [[3, 'EXFAT   ']], 'vfat' => [[82, 'FAT32   '], [54, 'FAT16   '], [54, 'FAT12   ']], 'reiserfs' => [[65588, 'ReIsEr']],
     'swap' => [[4086, 'SWAPSPACE2']], 'lvm' => [[512, 'LABELONE']], 'mdraid' => [[4096, "\xfc\x4e\x2b\xa9"], [0, "\xfc\x4e\x2b\xa9"]]];
 
 // ===================================================================== what stands on it (pure: $read gives the bytes)
@@ -223,6 +223,13 @@ function hippoWhySigns(?array $s): array
     return $s === null ? [] : array_values(array_unique([...array_column($s['marks'], 0), ...($s['xfs'] !== null ? ['xfs'] : []), ...($s['zfs'] ? ['zfs'] : []), ...($s['btrfs'] !== null || $s['spare'] !== null ? ['btrfs'] : [])]));
 }
 
+/** … and only those that begin there: what a file system that is long gone leaves behind farther in is none of them */
+function hippoWhyBegins(?array $s): array
+{
+    $begins = ['xfs' => !empty($s['xfs']['sb']) && $s['xfs']['sum'] !== false, 'zfs' => isset($s['zfs'][0]), 'btrfs' => isset($s['btrfs']) && $s['btrfs']['good'] !== false, 'luks' => isset($s['luks'])];
+    return array_values(array_filter(hippoWhySigns($s), fn (string $fs): bool => $begins[$fs] ?? true));
+}
+
 /** The number a file system there goes by, as the server writes it: small letters and digits alone; '' not known */
 function hippoWhyUuid(?array $s, ?string $fs): string
 {
@@ -240,7 +247,7 @@ function hippoWhyPlain(string $uuid): string
 function hippoWhyBytes(?array $s, ?string $fs): ?int
 {
     $n = match ($fs) {
-        'xfs' => $s['xfs']['bytes'] ?? null, 'btrfs' => $s['btrfs']['bytes'] ?? null, 'zfs' => in_array(null, $all = array_column($s['zfs'], 'bytes'), true) || !$all ? null : max($all), default => null,
+        'xfs' => $s['xfs']['bytes'] ?? null, 'btrfs' => $s['btrfs']['bytes'] ?? null, 'zfs' => in_array(null, $all = array_column($s['zfs'] ?? [], 'bytes'), true) || !$all ? null : max($all), default => null,
     };
     return is_int($n) && $n > 0 ? $n : null;
 }

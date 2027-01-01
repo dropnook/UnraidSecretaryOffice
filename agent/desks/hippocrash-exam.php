@@ -371,7 +371,6 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
 {
     $paths ??= hippoPaths();
     $hired ??= fn (): bool => deskHired('hippocrash');
-    $sys = (string) ($paths['block'] ?? '/sys/class/block');
     $wake = in_array('wake', $args, true);
     $one = ($i = array_search('read', $args, true)) !== false ? (string) ($args[$i + 1] ?? '') : null;
     $whose = $one !== null ? $args[$i + 2] ?? null : null;      // of a disk without a place its serial, too
@@ -380,6 +379,18 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
         return 0;                           // one runs already: that is the examination
     }
     @unlink(hippoExamStopped());
+    try {
+        return hippoExamAll($paths, $wake, $one, $whose, $scan, $hired, $folders);
+    } finally {
+        @unlink(hippoExamSaid());               // however it ends: nobody is told that it still runs
+        @unlink(hippoExamStopped());
+    }
+}
+
+/** … the examination itself, one disk after the other. $whose: of the one disk, its serial */
+function hippoExamAll(array $paths, bool $wake, ?string $one, ?string $whose, ?callable $scan, callable $hired, ?callable $folders): int
+{
+    $sys = (string) ($paths['block'] ?? '/sys/class/block');
     $say = fn (int $n, int $of, string $name) => writeAtomic(hippoExamSaid(), jsonEncode(['n' => $n, 'of' => $of, 'name' => $name, 'one' => $one !== null]), 0600, 0, 0);
     $user = fn (): ?string => !$hired() ? 'let_go' : (is_file(hippoExamStopped()) ? 'user' : null);
     $say(1, 1, $one ?? '');
@@ -400,17 +411,24 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             continue;                       // gone, or Unraid gave the name to another disk since the click
         }
         $say($i + 1, count($names), $name);
-        if ($d['place'] === 'free') {
-            // without a place: its values only, nothing of it is kept in the file — and the user isn't told of every spare disk that slept on
-            diskAsleep($d) && !$wake || hippoSmartTake($name, $d, $paths, false, $wake || $one !== null);
-        } elseif ($one === null && in_array($name, hippoExamIll($disks, $patients, $sys, hippoFile()['disks']), true)) {
-            $last['skipped'][] = $name;
-        } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
-            $last['unsure'][] = $name;
-            $last['how'] = 'partly';
-        } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null, $wake || $one !== null)) {
-            $last['slept'][] = $name;
-        } elseif ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
+        try {
+            if ($d['place'] === 'free') {
+                // without a place: its values only, nothing of it is kept in the file — and the user isn't told of every spare disk that slept on
+                diskAsleep($d) && !$wake || hippoSmartTake($name, $d, $paths, false, $wake || $one !== null);
+            } elseif ($one === null && in_array($name, hippoExamIll($disks, $patients, $sys, hippoFile()['disks']), true)) {
+                $last['skipped'][] = $name;
+            } elseif ($one === null && ($byid = hippoSureName($d, $sys)) === '') {
+                $last['unsure'][] = $name;
+                $last['how'] = 'partly';
+            } elseif (diskAsleep($d) && !$wake || !hippoSmartTake($name, $d, $paths, $one !== null, $wake || $one !== null)) {
+                $last['slept'][] = $name;
+            } elseif ($one === null && !hippoExamDisk($name, $d, $byid, $sys)) {
+                $last['skipped'][] = $name;
+                $last['how'] = 'partly';
+            }
+        } catch (Throwable $e) {
+            // one disk he stumbles over must not cost all the others their examination
+            logLine("Dr. Hippocrash: $name could not be examined - " . $e->getMessage());
             $last['skipped'][] = $name;
             $last['how'] = 'partly';
         }
@@ -435,8 +453,6 @@ function hippoExamJob(array $args, ?array $paths = null, ?callable $scan = null,
             });
         }
     }
-    @unlink(hippoExamSaid());
-    @unlink(hippoExamStopped());
     return 0;
 }
 
@@ -542,8 +558,9 @@ function hippoRefuses(array $d): bool
 }
 
 /**
- * What hippoProof() says of this disk, by the table that holds once the examination is through: {leads, proof: {own, fits}}; [] of one with nothing to prove (a parity disk, no good table), false: it didn't answer. Read once more where
- * a disk at work says no: its file system may just have been writing there
+ * What hippoProof() says of this disk, by the table that holds once the examination is through: {leads, proof: {own, fits, moved, torn, newer}}; [] of one with nothing to prove (a parity disk, no good table). Read once more where a disk
+ * at work says no: its file system may just have been writing there. It didn't answer: {unread}, and its table and marks are written down all the same — a disk that begins to die needs its record most. But false where nobody knows
+ * then what another table on it means
  */
 function hippoExamProof(array $old, array $r, array $k): array|false
 {
@@ -564,10 +581,10 @@ function hippoExamProof(array $old, array $r, array $k): array|false
     $leads = null;
     if (is_array($old['table'] ?? null)) {
         $p = $ask($old);
-        if ($p === null) {
+        if ($p === null && $r['table'] !== null && $r['table']['key'] !== $old['table']['key']) {
             return false;
         }
-        $leads = $p['leads'];
+        $leads = $p['leads'] ?? null;
     }
     $e = hippoFileTake($old ?: null, $r + ['leads' => $leads], time());
     if (!is_array($e['table'])) {
@@ -575,7 +592,7 @@ function hippoExamProof(array $old, array $r, array $k): array|false
     }
     $same = ($e['table']['key'] ?? null) === ($old['table']['key'] ?? null) && array_intersect_key($e, ['uuid' => 1, 'part' => 1, 'fs' => 1, 'luks' => 1]) === array_intersect_key($old, ['uuid' => 1, 'part' => 1, 'fs' => 1, 'luks' => 1]);
     $p = $same ? $p ?? null : $ask($e);
-    return $p === null ? false : ['leads' => $leads, 'proof' => ['own' => $p['own'], 'fits' => $p['fits'], 'moved' => $p['moved']]];
+    return ['leads' => $leads, 'proof' => $p === null ? ['unread' => true] : array_diff_key($p, ['leads' => 1])];
 }
 
 /**
@@ -962,11 +979,11 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         // the operating table has the flash's copy alone, and says now already what it would say then
         $copy = $flash[diskstateId($d)] ?? null;
         $cant = is_array($e['table'] ?? null) && ($copy['table']['key'] ?? null) !== $e['table']['key'] ? 'flash'
-            : hippoOpCant($copy === null ? null : array_intersect_key($e ?? [], ['proof' => 1]) + $copy, (string) $name, ['twin' => $d['twin'] || in_array(diskstateId($d), $free, true)] + $d, ['block' => $sys]);
+            : hippoOpCant($copy === null ? null : array_intersect_key($e ?? [], ['proof' => 1]) + $copy, (string) $name, ['twin' => $d['twin'] || in_array(diskstateId($d), $free, true)] + $d, ['block' => $sys] + hippoPaths());
         // he looked at it on the operating table since, and couldn't help: nobody is sent there again, until an examination says otherwise
         $saw = $look[diskstateId($d)] ?? [];
         $cant ??= ($saw['name'] ?? null) === (string) $name && ($saw['at'] ?? 0) > (int) ($e['seen'] ?? 0) && in_array($saw['no'] ?? null, HIPPO_OP_READ, true) ? $saw['no'] : null;
-        $out[(string) $name] = ['state' => $state, 'todo' => hippoWay($state, $cant, !empty($sheet['table']), !empty($sheet['head'])), 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
+        $out[(string) $name] = ['state' => $state, 'todo' => hippoWay($state, $cant, !empty($sheet['table']) && $sheet['beside'] !== 'unread', !empty($sheet['head'])), 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'e' => $e, 'd' => $d];
     }
