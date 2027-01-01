@@ -197,7 +197,7 @@ function kopiaKeysShares(array $settings, bool $files): array
  * One share looked through for folders with Kopia's keys, by the names of the files: {found: folders in the share ('' = the share
  * itself), whole: all of it was looked at}. On each pool and disk it lies on by itself (never /mnt/user), the datasets in it too; the
  * storeroom deeper (<run>/restore/<hash>/<folder>.before-dataset-…). A sleeping one is left out, and the time is limited: then not
- * `whole`. $mounts (mountTable()), $asleep, $locations (where the share lies as the last look at the server says), $mnt: the tests'.
+ * `whole`. $mounts (mountTable()), $asleep, $locations (where the share lies as the last look at the server says), $mnt, $GLOBALS['kopiaKeysFind']: the tests'.
  *
  * @return array{found: list<string>, whole: bool, late: bool}
  */
@@ -240,7 +240,7 @@ function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = 
         if (!$in) {
             continue;
         }
-        [$exit, $out, $err] = run(['timeout', '-k', '1', (string) $time, 'find', ...$in, '-xdev', ...$what], $time + 2);
+        [$exit, $out, $err] = run(['timeout', '-k', '1', (string) $time, $GLOBALS['kopiaKeysFind'] ?? 'find', ...$in, '-xdev', ...$what], $time + 2);
         // a folder that vanished meanwhile is no gap; anything else find couldn't read is one
         $gap = array_filter(explode("\n", trim($err)), fn ($l) => $l !== '' && !str_contains($l, 'No such file or directory'));
         $late = $late || $exit >= 124;

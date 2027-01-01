@@ -175,12 +175,11 @@ function testKopiaKeysAsleep(): void
         mkdir("$tmp/bin");
         file_put_contents("$tmp/bin/find", "#!/bin/sh\nexec sleep 20\n");
         chmod("$tmp/bin/find", 0755);
-        $path = (string) getenv('PATH');
-        putenv("PATH=$tmp/bin:$path");
+        $GLOBALS['kopiaKeysFind'] = "$tmp/bin/find";
         try {
             $late = $one(['cache'], 1);
         } finally {
-            putenv("PATH=$path");
+            unset($GLOBALS['kopiaKeysFind']);
         }
         same('kopia asleep: a search out of time is not all of it', ['found' => [], 'whole' => false, 'late' => true], $late);
     } finally {

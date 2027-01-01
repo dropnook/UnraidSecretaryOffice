@@ -1350,7 +1350,7 @@ function imageLines(list) {
 function imageMeta(i, meta, figures) {
   if (!i.refs.length) meta.appendChild(chip(T('img.dangling'), 'warn', T('img.dangling_text')));
   if (i.refs.length > 1) meta.appendChild(chip(T('img.tags', { n: i.refs.length }), 'quiet', i.refs.join('\n')));
-  if (i.refs.length && imageFrom(i) === 'built') meta.appendChild(chip(T('img.built'), 'warn', T('img.built_text')));
+  if (i.refs.length && imageFrom(i) === 'built') meta.appendChild(Office.place('img.built', chip(T('img.built'), 'warn', T('img.built_text'))));
   if (i.refs.length && imageFrom(i) === 'unknown' && i.category !== 'used') meta.appendChild(chip(T('img.unknown'), 'quiet', T('img.unknown_text')));
   usedChips(i.used_by).forEach((c) => meta.appendChild(c));
   noteChips(i).forEach((c) => meta.appendChild(c));
@@ -5653,7 +5653,7 @@ Office.places(ID, [
   { kind: 'section', key: 'where.space.docker', route: '#/cleanup/where/space', text: 'where.space.df_ask_note', part: 'where.space.more' },
   // Docker's build cache: its row while there is one, else the room it would lie in
   { kind: 'section', key: 'cat.docker.cache', route: '#/cleanup/tidy/docker', anchor: 'item:cache:build', text: 'docker.space_text', part: 'room.docker', shown: () => !state || visible('docker') },
-  { kind: 'section', key: 'img.built', route: '#/cleanup/tidy/docker', anchor: 'room.docker', text: 'img.built_text', part: 'room.docker', shown: () => !state || visible('docker') },
+  { kind: 'section', key: 'img.built', route: '#/cleanup/tidy/docker', text: 'img.built_text', part: 'room.docker', shown: () => !state || visible('docker') },
   ...['labels', 'tiles', 'space', 'copy', 'rows', 'tour', 'asleep'].map((x) => ({ kind: 'help', key: `where.help.${x}`, text: `where.help.${x}_text` })),
   ...['order', 'trash', 'check', 'loop', 'sizes', 'safe'].map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
   ...['templates', 'stacks', 'appdata', 'vms', 'scripts', 'flash', 'docker', 'icons', 'leftovers', 'partners']
