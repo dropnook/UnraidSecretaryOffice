@@ -465,6 +465,19 @@ function testHippoUnsaved(): void
         rmdir($memory);
         hippoScan(true);
         same('hippo unsaved: … the folder takes it again: kept there, gone from RAM', [false, false, true], [is_file("$tmp/ram.json"), hippoKept()['unsaved'] ?? false, is_file($memory)]);
+        // with the array stopped his memory is out of reach: who is ill goes to the flash with every look, to the disk file there — from nobody who isn't hired, and never as a file of its own
+        $GLOBALS['hippoFlashFile'] = "$tmp/flash.json";
+        $ill = fn (): array => array_intersect(readJson("$tmp/flash.json")['ill'] ?? [], ['SERIAL-tank']);
+        file_put_contents("$tmp/lab/disks.ini", diskstateIniText(watchDisksIni(['tank' => ['numErrors' => '7']])));
+        hippoScan(true);
+        $none = is_file("$tmp/flash.json");
+        file_put_contents("$tmp/flash.json", '{"v":1,"disks":{}}');
+        file_put_contents("$tmp/staff.json", '{"hired":{}}');
+        hippoScan(true);
+        $gone = $ill();
+        file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1}}');
+        hippoScan(true);
+        same('hippo ill: a disk with read errors is named on the flash, for the operating table', [false, [], ['SERIAL-tank']], [$none, $gone, array_values($ill())]);
         // nothing at all is known
         unlink($file);
         $GLOBALS['hippoTrouble'] = 'failed';
@@ -479,7 +492,7 @@ function testHippoUnsaved(): void
         }
         $GLOBALS['agentStaffFile'] = $staff;
         $GLOBALS['hippoSettings'] = $settings;
-        unset($GLOBALS['hippoPaths'], $GLOBALS['hippoRamFile'], $GLOBALS['hippoMapFile']);
+        unset($GLOBALS['hippoPaths'], $GLOBALS['hippoRamFile'], $GLOBALS['hippoMapFile'], $GLOBALS['hippoFlashFile']);
         is_dir($memory) ? array_map('rmdir', array_filter(["$memory/x", $memory], 'is_dir')) : @unlink($memory);
         $was === null ? @unlink($file) : file_put_contents($file, $was);
         hardeningRm($tmp);

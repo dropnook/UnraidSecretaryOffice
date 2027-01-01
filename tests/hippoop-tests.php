@@ -611,7 +611,7 @@ function testHippoOpMine(): void
     try {
         $len = intdiv(hippoWhyImage('xfs')['size'], 512);
         $set = function (int $first, int $n) use ($o): void { $o->b->write('sdc', 0, substr(hippoMakeMbr($first, $n, 'mine')[0], 0, 512)); $o->kernel('sdc'); };
-        foreach (['as long' => [64, $len, 'mine'], 'longer' => [64, $len + 1024, 'mine'], 'shorter than the file system' => [64, $len - 8, null], 'somewhere else' => [2048, $len - 4096, null]] as $what => [$first, $n, $no]) {
+        foreach (['as long' => [64, $len, 'mine'], 'longer' => [64, $len + 1024, 'mine'], 'shorter than the file system' => [64, $len - 8, null], 'as long, and somewhere else' => [2048, $len, null]] as $what => [$first, $n, $no]) {
             $set($first, $n);
             $sum = $o->sum();
             $o->job('look');
@@ -685,16 +685,23 @@ function testHippoOpTruth(): void
         $op = hippoOps()[0]['op'];
 
         // on the way back: noted first; the block stops by itself when a backup isn't what it was
-        $then = null;
-        $o->before['undo'] = function (HippoOpBench $o) use (&$then): void { $then = hippoOps()[0]['phase']; $f = "{$o->room}/boot/" . hippoOps()[0]['back']['end']['file']; file_put_contents($f, strrev((string) file_get_contents($f)) . 'x'); };
+        $then = $file = $text = null;
+        $o->before['undo'] = function (HippoOpBench $o) use (&$then, &$file, &$text): void { $then = hippoOps()[0]['phase']; $file = "{$o->room}/boot/" . hippoOps()[0]['back']['end']['file']; $text = (string) file_get_contents($file); file_put_contents($file, strrev($text) . 'x'); };
         $said = $o->job('undo', $op);
         same('hippo op truth: the way back is in the log before it begins; the block looks at the backup itself and stops: nothing was written, and he says so', ['undoing', 'block', 'ok', $whole], [$then, $said['no'] ?? null, $ops()['phase'], $o->sum()]);
         $o->before = [];
+        file_put_contents((string) $file, $text);
         $block = hippoOpBack($e = hippoOpRecord()['MODEL_SERIAL-tank'], hippoOps()[0]['back']);
-        foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
+        foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block), 'another end' => str_replace(hippoOps()[0]['back']['end']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
             same("hippo op truth: the block on the way back stops by itself: $what", [true, $whole], [str_ends_with(rtrim($shell($b)), 'STOP'), $o->sum()]);
         }
 
+        foreach (['START', 'END'] as $end) {
+            $o->instead['undo'] = ["dd if=\$$end of=\$DISK", "true if=\$$end of=\$DISK"];
+            same("hippo op truth: the way back wrote all but the $end: «half», never «undone»", ['undo_half', 'undo_half'], [$o->job('undo', hippoOps()[0]['op'])['no'] ?? null, hippoOps()[0]['phase']]);
+            $o->instead = [];
+            $end === 'START' && same('hippo op truth: (whole again)', [null, $whole], [$o->operate('tank')['no'] ?? null, $o->sum()]);
+        }
         $o->accident('sdh', 'zero');
         // the block says OK, and this disk is as it was
         $now = $o->sum();
@@ -731,6 +738,7 @@ function testHippoOpNotes(): void
                   'the backup can\'t be laid down for good' => ['sync', '-end.img', [1, ''], 'save'], 'the backup reads otherwise' => ['dd', '-start.img', [0, 'x'], 'save']] as $what => [$cmd, $end, $answer, $no]) {
             $GLOBALS['hippoOpFlash'] = fn (array $c): array => $is($c, $cmd, $end) ? $answer : $real($c);
             same("hippo op notes: $what: nothing is written", [$no, false, $ill], [$o->operate('tank')['no'] ?? null, in_array('write', $o->kinds(), true), $o->sum()]);
+            $no === 'log' && same("hippo op notes: $what: … and what reached the log all the same says that it wasn't done, not «interrupted»", ['stop', 'log'], [hippoOps()[0]['phase'], hippoOps()[0]['no']]);
         }
         // a flash that can't be read past the memory: once more, as it can
         $GLOBALS['hippoOpFlash'] = fn (array $c): array => in_array('iflag=direct', $c, true) ? [1, ''] : $real($c);
@@ -781,6 +789,12 @@ function testHippoOpSmall(): void
         $twin = ['twin' => true, 'place' => 'data', 'device' => 'sdc', 'id' => 'MODEL_SERIAL-disk1'];
         same('hippo op small: two disks with one serial, and nothing in the record: which one it is is the trouble, not the record', ['unsure', 'none'], [hippoOpCant(null, 'disk1', $twin, $p), hippoOpCant(null, 'disk1', ['twin' => false] + $twin, $p)]);
 
+        $o->ini['tank']['status'] = 'DISK_WRONG';
+        $o->again();
+        same('hippo op small: «wrong» is the foreign table\'s doing on an array disk alone, a pool\'s disk that Unraid calls wrong is none of his', 'placed', $o->shown('tank')['no']);
+        $o->ini['tank']['status'] = 'DISK_OK';
+        $o->again();
+
         // two names of a disk's that are no disk: an NVMe's, and an sg the kernel says nothing of
         same('hippo op small: the other names a disk can be opened by', [true, false, true, false], [hippoOpRaw('/dev/ng0n1', '241:0', 'nvme0n1', '/x'), hippoOpRaw('/dev/ng1n1', '241:1', 'nvme0n1', '/x'), hippoOpRaw('/dev/sg9', '21:9', 'sdc', '/x'), hippoOpRaw('/dev/pts/1', '136:1', 'sdc', '/x')]);
 
@@ -795,7 +809,7 @@ function testHippoOpSmall(): void
         // files in /boot that no operation tells of
         $at = hippoOpState($p)['saves'];
         touch("{$o->room}/boot/$base-20270101-140000-start.img");
-        touch("{$o->room}/boot/photo-2026-start.img");
+        touch("{$o->room}/boot/photo-2026-01-start.img");
         same('hippo op small: a backup the log doesn\'t know is named, one it knows and a stranger\'s file aren\'t', [[], ["$base-20270101-140000-start.img"]], [$at, hippoOpState($p)['saves']]);
         unlink("{$o->room}/boot/$base-20270101-140000-start.img");
         unlink($mine);
