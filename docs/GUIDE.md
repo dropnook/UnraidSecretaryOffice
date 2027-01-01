@@ -268,7 +268,8 @@ The drill proves that what Mr. Backupsy keeps really comes back.
 - It doesn't check copies on a USB disk or another extra target, nor those at a partner; the section names yours. Whether they
   come back shows only a restore: bring something small back from there now and then.
 - A VM or share you deleted together with its snapshots counts as deleted, nothing to practise. In doubt the warning stays: the
-  VM is still there, its pool is missing or new, or the VM service knows none of your other VMs.
+  VM is still there, its pool is missing or new, or the VM service knows none of your other VMs. So after deleting your only
+  backed-up VM you go on seeing the warning.
 - The package of an app that is gone is named. *Into the storeroom* on Mr. Backupsy's page puts it away.
 
 <a name="restore-drill"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-dark.png"><img src="https://raw.githubusercontent.com/dropnook/UnraidSecretaryOffice/main/docs/screenshots/restore-drill-light.png" alt="Mr. Restori: the drill passed — the level per app, the databases played back"></picture></a>
@@ -375,16 +376,19 @@ Two Unraid servers with the office — yours and a friend's or family member's �
   says so with those numbers; only somebody at the partner can raise it or free space. Have it raised first: after a loss the earlier
   copy kept there can be the only complete one, until the newer one has got through.
 - **Kopia's own cache** (`appdata/kopia/cache`) travels with appdata and can be gigabytes, after a restore above all. He says so
-  from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner.
+  from 1 GB on. To keep it here, give the container a folder for it in a share that goes to no partner. If it lies in the folder with
+  Kopia's keys, the way for the keys keeps both here.
 - The partner can read the copies. Kopia to the partner's server is the encrypted way. **Kopia's keys** (`appdata/kopia`: the storage key and
   the repository password) would travel with appdata and be readable there. Mr. Backupsy says so before *Apply* and in Kopia's row in the setup.
-  The button there makes the folder a dataset of its own; it then stays here, and the backup doesn't warn about it. Empty Ms. Dustdevil's
-  storeroom afterwards: the old folder lies there until then. He also finds older folders with keys, of a Kopia you moved or removed.
+  The button there makes the folder a dataset of its own; it then stays here, and the backup doesn't warn about it. The partner's copy is
+  without that folder, and every page that says what a partner has says so. Empty Ms. Dustdevil's storeroom afterwards: the old folder lies
+  there until then. He also finds older folders with keys, of a Kopia you moved or removed, and names them for a USB disk of plain files too.
   *Back into a plain folder…* in the same row is the way back; its dialog says that the keys travel again.
   «Found no keys that leave unencrypted» means: he looked up to four folders deep in the shares that leave, the share included, by the files'
-  names. The folder Kopia's container uses he knows at any depth.
-  While a pool sleeps or Docker is off he says «not known» instead. If a partner already had the keys, first let a backup
-  arrive there without them. Then he tells you to change both and to have the old copies deleted. A password typed into Kopia's template goes along with the backup place.
+  names. The folder Kopia's container uses he knows at any depth. He looks in the background: at most once a day by himself, after a backup,
+  when something in the setup or its datasets changed, and when you open the setup. The label's hint says when. A share too big to look through in two minutes waits for the next day.
+  While a pool sleeps or Docker is off he says «not known» instead. Kopia in a Compose stack that is down still counts as set up. If a partner already had the keys, first let a backup
+  arrive there without them. Then he tells you to change both and to have the old copies deleted. A password typed into Kopia's template, its compose file or the stack's `.env` goes along with the backup place.
   On a new server you need both from your own notes; no backup brings them back.
 
 **Bringing it back:** Mr. Restori's *At <partner>* pulls a copy into a new dataset beside the original.

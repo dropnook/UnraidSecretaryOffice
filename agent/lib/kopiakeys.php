@@ -275,7 +275,7 @@ function kopiaKeysCompose(string $text, array $vars, callable $read): array
 {
     // every variable by what is known of it: X = it has a value, "" = it has none, ? = not known
     $text = (string) preg_replace_callback('/(?<!\$)\$(?:\{([A-Za-z_]\w*)(?::?([-?+])([^}]*))?\}|([A-Za-z_]\w*))/', function (array $m) use ($vars): string {
-        $name = ($m[1] ?? '') !== '' ? $m[1] : ($m[4] ?? '');
+        $name = $m[1] !== '' ? $m[1] : ($m[4] ?? '');
         return match (true) {
             $vars[$name] ?? false                         => 'X',
             ($m[2] ?? '') === '-' && trim($m[3]) !== ''   => 'X',

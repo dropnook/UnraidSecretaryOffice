@@ -3992,17 +3992,14 @@ function noUndo(key) {
   setupDraftKeep();
 }
 /** The new things one «no» for all can be said to: not an app that is backed up and got one more container, not a folder that goes with its app - and never what the user set by hand */
-const noRows = (fits = () => true, hand = (x) => x.hand) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && !hand(x) && x.noable && fits(x));
+const noRows = (fits = () => true) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && !x.hand && x.noable && fits(x));
 /**
  * No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then.
- * By hand is what was so before the first «no»: a share whose level follows an app's «no» is none.
  * `fits`: which rows - the ones left open are only answered by a button that stands over them (K25)
  */
 function noAll(fits = (x) => !x.later) {
-  const id = (x) => x.own || x.key;
-  const mine = new Set(setupNewRows().filter((x) => x.hand).map(id));
   for (let i = 0; i < 3; i++) {
-    const keys = new Set(noRows(fits, (x) => mine.has(id(x))).map((x) => x.key));
+    const keys = new Set(noRows(fits).map((x) => x.key));
     if (!keys.size) return;
     const first = [...keys].filter((k) => /^(app|vm):/.test(k));
     (first.length ? first : [...keys]).forEach(noSet);

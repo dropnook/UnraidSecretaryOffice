@@ -159,7 +159,7 @@ function poolRead(string $mark, array $cmd, int $time, ?callable $stopping = nul
     $code = -1;
     $p = null;
     $pipes = [];
-    $hear = function () use (&$said, &$pipes): void {
+    $hear = function (array $pipes) use (&$said): void {
         foreach ($pipes as $n => $pipe) {
             while (($x = fread($pipe, 65536)) !== false && $x !== '') {
                 $said[$n] = strlen($said[$n]) < 1 << 20 ? $said[$n] . $x : $said[$n];
@@ -177,7 +177,7 @@ function poolRead(string $mark, array $cmd, int $time, ?callable $stopping = nul
         $look = 0;
         while (is_resource($p)) {
             $st = proc_get_status($p);
-            $hear();
+            $hear($pipes);
             if (!$st['running']) {
                 $code = $st['exitcode'];
                 break;

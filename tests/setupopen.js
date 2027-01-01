@@ -206,6 +206,11 @@ if (b.laterSet) {
       const mine = () => b.setupNewRows().filter((r) => r.hand && !r.owned).map((r) => r.key).sort();
       e.hand = [mine(), n - b.noRows().length, textOf(b.setupNewHead()).replace(/\s+/g, ' ')];
       b.noAll(() => true); e.handKept = [mine(), S.levels['vm:vmnew'], b.setupDecisions()['share|Filme|mode'], b.setupDecisions()['share|Musik|mode']];
+      // a new share two new VMs lie in, proposed for offsite: its level is theirs until their «no» - that is nobody's hand, the share gets its «no» too
+      const lain = plan(); lain.shares.push(sh('Spiele', { why: 'new' })); lain.P['share|Spiele|mode'] = 'kopia';
+      Object.assign(lain.vms.find((v) => v.name === 'vmnew'), { own: [], disks: [{ share: 'Spiele', source: '/mnt/maple/Spiele/vmnew/a.img' }] });
+      lain.vms.push({ name: 'vmtwo', why: 'new', agent: 'yes', snap: 'yes', own: [], disks: [{ share: 'Spiele', source: '/mnt/maple/Spiele/vmtwo/a.img' }], bytes: 10, apparent: 20 }); lain.P['vm|vmtwo|mode'] = 'snapshot'; lain.P['share|Spiele|kopia_ignore'] = ['/vmtwo/'];
+      S.laterWas = {}; S.no.clear(); open(lain); b.noAll(() => true); e.follows = b.setupNewRows().filter((r) => /Spiele|vmnew|vmtwo/.test(r.name)).map((r) => [r.key, !!r.no, !!r.hand]);
       delete Office.api; S.laterWas = {}; S.no.clear(); open(stored());
     }
     // left open since, beside what was open before: both stay

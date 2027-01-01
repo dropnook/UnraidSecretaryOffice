@@ -704,6 +704,7 @@ function testSetupNoForGood(): void
     same('no to all: a new plan meanwhile opens nothing again; «Discard» - every note as it was, with its day and reminder', [['no', ['vm|vmnew|decide_later']], true], [$e['over'] ?? null, $e['asWas'] ?? null]);
     same('no for good: left open again after all - the old note stands, nothing sent; a new one is told at once', [[['setup_decline', 'share|Musik|decide_later']], [], 9], $e['again'] ?? null);
     same('no to all: what was set by hand is neither counted nor touched', [[['share:Filme', 'vm:vmnew'], 2, 'setup.new_wait {"n":3} setup.no_all'], [['share:Filme', 'vm:vmnew'], 2, 'kopia', 'off']], [$e['hand'] ?? null, $e['handKept'] ?? null]);
+    same('no to all: a new share whose level was that of the VMs in it is not by hand - it is answered too', [['vm:vmnew', true, false], ['vm:vmtwo', true, false], ['share:Spiele', true, false]], $e['follows'] ?? null);
     // the agent: dropped only once the engine wrote the Apply, shortened with its day and reminder, one made anew since stays
     $was = $GLOBALS['backupDeclineDir'] ?? null;
     $GLOBALS['backupDeclineDir'] = $dir = hardeningTmp('answered');
