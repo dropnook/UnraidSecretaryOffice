@@ -19,7 +19,7 @@ const S = b.setup;
 const ID = '2ec7accd';
 const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).plan;
 const at = (path, kind = 'now', own = false) => ({ path, share: path.split('/')[0], rel: path.split('/').slice(1).join('/'), kind, own });
-const k = { container: 'Kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: [at('appdata/kopia')], partners: [], usb: null, stays: [], past: [], known: [], looked: ['appdata'], env_sure: true };
+const k = { container: 'Kopia', share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: [at('appdata/kopia')], partners: [], usb: null, stays: [], past: [], known: [], looked: ['appdata'], env_sure: true, time: 7 };
 const draft = (keys, ids = [ID], change = () => {}) => {
   b.setState({ kopia_keys: keys });
   S.plan = JSON.parse(JSON.stringify(plan));
@@ -83,7 +83,19 @@ out.way_back = [backTo(own, ['cache/appdata/kopia']), backTo(k, []), backTo({ ..
 const kids = (p) => { const sh = p.shares.find((x) => x.name === 'appdata'); sh.children = ['cache/appdata/kopia', 'cache/appdata/web']; delete sh.partner_left; };
 const left = () => b.unitLeft('share:appdata', [ID], S.plan).map((c) => c.folder).sort();
 draft(own, [ID], kids); out.left = left();
-draft({ ...own, stays: ['appdata/kopia'] }, [ID], kids); out.left_stays = left();
+const labelled = () => (b.leftChip('share:appdata') || {}).textContent;
+out.chip_left = labelled();
+draft({ ...own, stays: ['appdata/kopia'] }, [ID], kids); out.left_stays = left(); out.chip_stays = labelled();
+// onto a USB disk of plain files, as the draft stands
+const disk = { ...k, disks: [{ id: 'ab12cd34', name: 'Stick' }], folders: [at('appdata/kopia-old/conf', 'now')] };
+const onto = (change, keys = disk, ids = [ID]) => { draft(keys, ids); Object.keys(S.draft).filter((x) => /^(app|vm)\|.*\|kopia$/.test(x)).forEach((x) => b.dset(x, 'no')); b.dset('share|appdata|kopia_ignore', []); b.dset('kopia|ignore', []); b.dset('share|appdata|kopia_known', ['*']); change(); return b.keysLines(b.keysGo(S.plan)).map((t) => t.split(' ')[0]); };
+const off = () => b.dset('share|appdata|mode', 'kopia');
+out.disk = [onto(() => {}, disk, []), onto(off), onto(() => { off(); b.dset('share|appdata|kopia_ignore', ['/kopia-old/']); }), onto(() => { off(); b.dset('kopia|ignore', ['kopia*']); }), onto(() => { off(); b.dset('share|appdata|kopia_known', ['/web/']); }),
+  onto(() => { b.dset('app|kopia-b|kopia', 'yes'); b.dset('app|kopia-b|folder', ['appdata/kopia-old']); }), onto(() => {}, { ...disk, env: ['KOPIA_PASSWORD'] })];
+// his cache beside the keys
+const cache = (keys, path) => { draft(keys, [ID], (p) => only(p, [pod('Kopia', '')])); return b.kopiaCacheText({ path, bytes: 5, container: 'Kopia', target: '/app/cache' }, 'Tower').split(' ')[0]; };
+const gets = { partners: [{ id: ID, name: 'Tower', ways: [{ what: 'folder', path: 'appdata/kopia' }], sure: true }] };
+out.cache = [cache({ ...k, ...gets }, 'appdata/kopia/cache'), cache({ ...k, ...gets }, 'appdata/kopia-cache'), cache(k, 'appdata/kopia/cache')];
 // the two dialogs: what «a dataset of its own» takes away, and that the way back sends the keys along again
 let box = null;
 Office.dialog = (d) => { box = d.body; return { querySelector: () => null, querySelectorAll: () => [] }; };

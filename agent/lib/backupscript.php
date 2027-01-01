@@ -136,6 +136,83 @@ function backupLockHolder(?string $data = null): ?array
     return $holder;
 }
 
+/**
+ * A command of a job of its own (du, find) that reads on a pool, quietly and with an end ($time seconds: then 124). It holds folders open there,
+ * so the array stop has to be able to end it: RUN_DIR/<$mark> names this job (agent.sh drill_release, as for the drill), its TERM ends the
+ * command before the job goes - and once the array is being stopped it neither begins nor goes on ($ended). $stopping: the tests'.
+ *
+ * @param list<string> $cmd
+ * @return array{0: int, 1: string, 2: string} exit code (-1: not run to its end), what it said, its errors
+ */
+function poolRead(string $mark, array $cmd, int $time, ?callable $stopping = null, bool &$ended = false): array
+{
+    $stopping ??= fn (): bool => !officeSharesKnown();
+    $mark = ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . "/$mark";
+    $ended = false;
+    $was = [];
+    foreach (function_exists('pcntl_signal') ? [SIGTERM, SIGINT, SIGHUP] : [] as $sig) {
+        $was[$sig] = pcntl_signal_get_handler($sig);
+        pcntl_signal($sig, function () use (&$ended): void { $ended = true; });
+    }
+    $async = $was ? pcntl_async_signals(true) : false;
+    $said = [1 => '', 2 => ''];
+    $code = -1;
+    $p = null;
+    $pipes = [];
+    $hear = function () use (&$said, &$pipes): void {
+        foreach ($pipes as $n => $pipe) {
+            while (($x = fread($pipe, 65536)) !== false && $x !== '') {
+                $said[$n] = strlen($said[$n]) < 1 << 20 ? $said[$n] . $x : $said[$n];
+            }
+        }
+    };
+    try {
+        @mkdir(dirname($mark), 0700, true);
+        writeAtomic($mark, getmypid() . "\n", 0600, 0, 0);          // before it begins: from here on a stop finds it
+        $ended = $ended || $stopping();
+        $p = $ended ? false : proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, '/',
+            ['PATH' => '/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin', 'LC_ALL' => 'C']);
+        array_map(fn ($pipe) => stream_set_blocking($pipe, false), $pipes);
+        $until = hrtime(true) + $time * 1e9;
+        $look = 0;
+        while (is_resource($p)) {
+            $st = proc_get_status($p);
+            $hear();
+            if (!$st['running']) {
+                $code = $st['exitcode'];
+                break;
+            }
+            $ended = $ended || (++$look % 10 === 0 && $stopping());
+            if ($ended || hrtime(true) > $until) {
+                $code = $ended ? -1 : 124;
+                break;
+            }
+            usleep($look < 20 ? 10000 : 100000);
+        }
+    } catch (Throwable $e) {
+        logLine("Mr. Backup: $cmd[0] on a pool not run: " . $e->getMessage());
+    } finally {
+        if (is_resource($p)) {
+            if (proc_get_status($p)['running']) {
+                proc_terminate($p, SIGTERM);
+                runDied($p) || proc_terminate($p, SIGKILL);
+            }
+            array_map('fclose', $pipes);
+            if (runDied($p)) {                  // (one that waits in the kernel for a dead disk is never waited for)
+                proc_close($p);
+            }
+        }
+        @unlink($mark);
+        foreach ($was as $sig => $h) {
+            pcntl_signal($sig, $h);
+        }
+        if ($was) {
+            pcntl_async_signals($async);
+        }
+    }
+    return [$code, $said[1], $said[2]];
+}
+
 /** What a lock-holder.json says, checked against the running processes (see backupLockHolder()) */
 function backupHolderNote(?array $note): array
 {
@@ -1493,9 +1570,10 @@ function backupProtectionPartners(array $s, array $at, ?array $truth): array
  *
  * @param list<string> $known
  * @param list<string> $ended the pairs ended at the Team Lead
+ * @param list<string> $stays what stays here on purpose (kopiaKeysStays(), 2.1.2): missing there, and no news
  * @return array{known: list<string>, partners: list<array{id: string, name: string, list: list<string>, keys: list<string>, owned: list<string>}>}|null
  */
-function backupPartnerLeft(array $settings, array $truth, array $known = [], array $ended = []): ?array
+function backupPartnerLeft(array $settings, array $truth, array $known = [], array $ended = [], array $stays = []): ?array
 {
     $out = [];
     foreach (backupPartnersFromSettings($settings) as $p) {
@@ -1506,7 +1584,7 @@ function backupPartnerLeft(array $settings, array $truth, array $known = [], arr
         foreach ($p['units'] as $u) {
             foreach ((array) ($truth['partner'][$p['id']][$u]['left'] ?? []) as $path) {
                 $key = $p['id'] . '|' . $path;
-                if (!in_array($key, $known, true) && !in_array($key, $g['keys'], true)) {
+                if (!in_array($key, $known, true) && !in_array($key, $g['keys'], true) && !in_array($path, $stays, true)) {
                     $g['list'][] = (string) $path;
                     $g['keys'][] = $key;
                     $owner = $truth['partner'][$p['id']][$u]['owners'][$path] ?? null;
@@ -1603,7 +1681,7 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $f = ['history' => "$data/state/history.jsonl", 'drift' => "$data/state/drift.json", 'plan' => "$data/state/setup-plan.json",
           'held' => "$data/state/kopia-held.json", 'parts' => "$data/state/parts-held.json", 'watch' => "$data/state/kopia-watch.json", 'reach' => "$data/state/kopia-reach.json",
           'unheld' => "$data/state/unheld.json", 'results' => "$data/state/results.json", 'settings' => "$data/settings.ini", 'targets' => "$data/targets.ini",
-          'count' => "$data/state/kopia-count.json", 'keys' => kopiaKeysFile()];
+          'count' => "$data/state/kopia-count.json"];
     clearstatcache();
     $letgo = backupLetGoJournalDir($data);
     $journals = backupLetGoJournals($letgo);
@@ -1620,7 +1698,6 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
     $lastRun = 0;
     $lastStart = 0;
     $targetGood = [];
-    $stays = kopiaKeysMemory()['stays'];          // 2.1.2: Kopia's own folder, here on purpose - no copy «lacks» it
     foreach (@file($f['history'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {      // oldest first
         $j = json_decode($line, true);
         if (!is_array($j) || !is_string($j['run'] ?? null) || ($j['result'] ?? '') === 'skipped') {
@@ -1657,9 +1734,6 @@ function backupTruth(?string $data = null, string $sharesIni = OFFICE_SHARES_INI
         foreach (backupPartnerRun($j['partner'] ?? null) ?? [] as $p) {
             $left = [];             // 2.0.2: what the copy that went is without; a later try that failed changes nothing there
             foreach ($p['left'] as $x) {
-                if (in_array($x['path'], $stays, true)) {
-                    continue;
-                }
                 $left[$x['unit']]['left'][] = $x['path'];
                 if ($x['owner'] !== null) {
                     $left[$x['unit']]['owners'][$x['path']] = $x['owner'];

@@ -4592,13 +4592,13 @@ function clBackupBusy(): bool
 
 /**
  * What holds the engine's lock, for her words (K27: a drill is no backup): backup, drill (Mr. Restori practises), restore,
- * work (a check, a dry run, the setup, one she can't name) - null: nobody
+ * convert (he makes a folder a dataset, or back), work (a check, a dry run, the setup, one she can't name) - null: nobody
  */
 function clBusyWhat(?array $holder): ?string
 {
     return match (true) {
         $holder === null                => null,
-        $holder['holder'] === 'restore' => ($holder['mode'] ?? '') === 'drill' ? 'drill' : 'restore',
+        $holder['holder'] === 'restore' => ['drill' => 'drill', 'make_dataset' => 'convert', 'make_folder' => 'convert'][$holder['mode'] ?? ''] ?? 'restore',
         $holder['holder'] === 'backup'  => 'backup',
         default                         => 'work',
     };
@@ -4657,7 +4657,7 @@ function clRestoreNewer(?int $looked, bool $busy): ?int
 function clGuard(array $state): void
 {
     $what = clBusyWhat(backupLockHolder());
-    if ($what === 'restore' || $what === 'drill') {
+    if (in_array($what, ['restore', 'drill', 'convert'], true)) {
         throw new Problem("cleanup_{$what}_running");
     }
     if ($state['backup_running'] ?? false) {

@@ -19,18 +19,21 @@ declare(strict_types=1);
  *   offsite (Kopia)  encrypted, and the folder is left out: not looked at here.
  *
  * Read here: the container's mappings, the NAMES of its variables and arguments, the names of files - never what is in them, and no
- * value ever leaves kopiaKeysNames(). «They go nowhere» is said only when all of it was looked at: a pool asleep, Docker off, a
+ * value ever leaves kopiaKeysNames(). «Found none» is said only when all of it was looked at: a pool asleep, Docker off, a
  * search that ran out of time - then it is not known (`sure`), and what was found before stands. Shared by Mr. Backupsy (the setup, his
  * page) and the Night Watchman.
+ *
+ * The looking is a job of its own (kopiaKeysJob(), at most once a day and when something happened: kopiaKeysDue()), never the agent's: it
+ * alone writes what is remembered. The pages read that and the settings as they stand now (kopiaKeysKept()), and touch no disk.
  */
 
 /** Kopia's variables that open the repository or its storage by themselves - a login of the KopiaUI is none of them */
 const KOPIA_KEYS_ENV = ['KOPIA_PASSWORD', 'AWS_SECRET_ACCESS_KEY', 'B2_KEY', 'AZURE_STORAGE_KEY', 'AZURE_STORAGE_SAS_TOKEN', 'KOPIA_WEBDAV_PASSWORD'];
 /** … and its arguments (--server-password is the KopiaUI's) */
 const KOPIA_KEYS_ARGS = ['--password', '--secret-access-key', '--session-token', '--storage-key', '--sas-token', '--webdav-password', '--sftp-password', '--key-data'];
-const KOPIA_KEYS_KEEP = 1800;           // seconds one look is kept (or until settings.ini, the last run or a dataset in a share changed)
-const KOPIA_KEYS_LATE = 21600;          // … of a share too big to be looked through in time
-const KOPIA_KEYS_TIME = 3;              // seconds for one share
+const KOPIA_KEYS_KEEP = 86400;          // seconds one look is good for, and how long a share too big to be looked through in time is left alone
+const KOPIA_KEYS_OPEN = 600;            // … when somebody opens the setup
+const KOPIA_KEYS_TIME = 120;            // seconds for one search
 const KOPIA_KEYS_DEPTH = 4;             // <folder>/.config/kopia/repository.config
 const KOPIA_KEYS_TEMPLATES = '/boot/config/plugins/dockerMan/templates-user';
 
@@ -168,10 +171,149 @@ function kopiaKeysFind(string $name, array $settings, ?callable $look = null, ?c
             $rel = $m[2] ?? '';
         }
     }
-    return ['container' => $name, 'share' => $share, 'rel' => $rel, 'path' => $share === null ? null : rtrim("$share/$rel", '/'), 'env' => kopiaKeysNames($env, $args)];
+    // started by Compose: the files it was made of, so that it is not taken for gone while only the container is (kopiaKeysStacks())
+    $label = fn (string $k): array => array_values(array_filter(array_map('trim', explode(',', (string) ($i['Config']['Labels']["com.docker.compose.project.$k"] ?? ''))), fn ($f) => str_starts_with($f, '/')));
+    $stack = array_filter(['files' => $label('config_files'), 'env' => $label('environment_file')]);
+    return ['container' => $name, 'share' => $share, 'rel' => $rel, 'path' => $share === null ? null : rtrim("$share/$rel", '/'), 'env' => kopiaKeysNames($env, $args)] + ($stack ? ['stack' => $stack] : []);
 }
 
-/** The shares that go off this server unencrypted as settings.ini says: every partner unit's, and with a USB disk of plain files the place and what is set to offsite */
+/**
+ * Kopia in Compose: the container goes with «Compose Down» and for a moment with every update, the stack's files stay - and lie in the backup
+ * place's packages. {there: a stack with Kopia is set up, names (kopiaKeysNames()) what its files hold in the clear, sure: all of them could be
+ * read, and every variable in them is known}. Only that there is a value, never which. $root: Compose Manager's projects; $known: the
+ * stack of the container as it was last seen (kopiaKeysFind()); $asleep (path -> bool): a sleeping disk is not woken.
+ *
+ * @param array{files?: list<string>, env?: list<string>} $known
+ * @return array{there: bool, names: list<string>, sure: bool}
+ */
+function kopiaKeysStacks(string $root, array $known, callable $asleep): array
+{
+    $out = ['there' => false, 'names' => [], 'sure' => true];
+    $sets = [];
+    $line = fn (string $file): string => trim((string) @file_get_contents($file, false, null, 0, 4096));
+    if ($asleep("$root/x")) {
+        $out['sure'] = false;
+    } else {
+        foreach (glob("$root/*", GLOB_ONLYDIR) ?: [] as $dir) {
+            $where = $line("$dir/indirect") ?: $dir;
+            $files = array_map(fn ($f) => "$where/$f", ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml',
+                'compose.override.yaml', 'compose.override.yml', 'docker-compose.override.yml', 'docker-compose.override.yaml']);
+            $sets[$where] = ['files' => $files, 'env' => array_values(array_filter([$line("$dir/envpath"), "$where/.env"])), 'mine' => false];
+        }
+    }
+    if (!empty($known['files'])) {
+        $where = dirname($known['files'][0]);
+        $sets[$where] = ['files' => array_values(array_unique([...$known['files'], ...($sets[$where]['files'] ?? [])])),
+            'env' => array_values(array_unique([...($known['env'] ?? []), ...($sets[$where]['env'] ?? ["$where/.env"])])), 'mine' => true];
+    }
+    foreach ($sets as $where => $set) {
+        if (array_filter([...$set['files'], ...$set['env']], $asleep)) {
+            $out['sure'] = false;                     // (its files lie on a share that sleeps: whether it is Kopia's isn't known either)
+            continue;
+        }
+        $text = '';
+        foreach (array_filter($set['files'], 'is_file') as $f) {
+            $text .= (string) @file_get_contents($f, false, null, 0, 1 << 18) . "\n";
+        }
+        $services = array_values(array_filter(kopiaKeysServices($text), fn ($x) => (bool) preg_match('/^\s*image:[^#\n]*kopia/mi', $x)));
+        if (!$services && !($set['mine'] && $text !== '')) {
+            continue;
+        }
+        $out['there'] = true;
+        $vars = [];
+        foreach (array_reverse(array_filter($set['env'], 'is_file')) as $f) {
+            $vars = kopiaKeysEnvFile((string) @file_get_contents($f, false, null, 0, 1 << 18)) + $vars;
+        }
+        foreach ($services ?: [$text] as $x) {
+            $found = kopiaKeysCompose($x, $vars, function (string $f) use ($where, $asleep): ?array {
+                $f = $f[0] === '/' ? $f : "$where/$f";
+                return $asleep($f) || !is_file($f) ? null : kopiaKeysEnvFile((string) @file_get_contents($f, false, null, 0, 1 << 18));
+            });
+            $out['names'] = [...$out['names'], ...$found['names']];
+            $out['sure'] = $out['sure'] && $found['sure'];
+        }
+    }
+    $out['names'] = array_values(array_unique($out['names']));
+    sort($out['names']);
+    return $out;
+}
+
+/** An env file: name => has it a value? @return array<string, bool> */
+function kopiaKeysEnvFile(string $text): array
+{
+    preg_match_all('/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*(.*)$/m', $text, $m, PREG_SET_ORDER);
+    $out = [];
+    foreach ($m as $x) {
+        $out[$x[1]] = trim((string) preg_replace('/(^|\s)#.*$/', '', $x[2]), " \t\r\"'") !== '';
+    }
+    return $out;
+}
+
+/** The services of a compose file, each with its own lines; one that can't be told apart: all of it */
+function kopiaKeysServices(string $text): array
+{
+    $text = (string) preg_replace('/^\s*#.*$/m', '', $text);
+    if (!preg_match_all('/^services:[ \t]*(?:#.*)?\r?\n((?:(?:[ \t]+.*|[ \t]*\r?)(?:\n|\z))*)/m', $text, $blocks)) {
+        return [$text];
+    }
+    $out = [];
+    foreach ($blocks[1] as $b) {
+        $pad = preg_match('/^([ \t]+)\S/m', $b, $p) ? $p[1] : '';
+        $out = [...$out, ...array_filter(preg_split('/^(?=' . preg_quote($pad, '/') . '[^\s])/m', $b) ?: [], fn ($x) => trim($x) !== '')];
+    }
+    return array_values($out);
+}
+
+/**
+ * One service: the names of what opens the repository, with a value written there, in its env file ($read: file -> kopiaKeysEnvFile(), null: not
+ * readable) or in the stack's variables ($vars). A variable none of them knows comes from elsewhere: not known (`sure`).
+ *
+ * @param array<string, bool> $vars
+ * @return array{names: list<string>, sure: bool}
+ */
+function kopiaKeysCompose(string $text, array $vars, callable $read): array
+{
+    // every variable by what is known of it: X = it has a value, "" = it has none, ? = not known
+    $text = (string) preg_replace_callback('/(?<!\$)\$(?:\{([A-Za-z_]\w*)(?::?([-?+])([^}]*))?\}|([A-Za-z_]\w*))/', function (array $m) use ($vars): string {
+        $name = ($m[1] ?? '') !== '' ? $m[1] : ($m[4] ?? '');
+        return match (true) {
+            $vars[$name] ?? false                         => 'X',
+            ($m[2] ?? '') === '-' && trim($m[3]) !== ''   => 'X',
+            isset($vars[$name])                           => '""',
+            default                                       => '?',
+        };
+    }, $text);
+    $env = [];
+    $sure = true;
+    if (preg_match('/^([ \t]*)env_file:[ \t]*(.*(?:\n(?:\1[ \t]+.*|\1-[ \t].*))*)/m', $text, $m)) {
+        preg_match_all('/(?:^|[\s,\[])(?:-[ \t]+)?(?:path:[ \t]*)?["\']?([^\s"\',\[\]]+)/', (string) preg_replace('/\brequired:.*$|\bformat:.*$/m', '', $m[2]), $files);
+        foreach (array_diff($files[1], ['-', 'path:']) as $f) {
+            $has = $read($f);
+            $sure = $sure && $has !== null;
+            $env += array_map(fn (bool $v): string => $v ? 'X' : '', $has ?? []);
+        }
+    }
+    foreach (KOPIA_KEYS_ENV as $name) {
+        if (preg_match_all('/(?<![A-Za-z0-9_])' . $name . '["\']?[ \t]*(?:([:=])[ \t]*([^,}\r\n]*)|(?=\r?$))/m', $text, $m, PREG_SET_ORDER)) {
+            foreach ($m as $x) {
+                $raw = trim((string) preg_replace('/(^|\s)#.*$/', '', $x[2] ?? ''));
+                // the name alone: the stack's own variable; «NAME=» or an empty pair of quotes: none
+                $env[$name] = $raw === '' && ($x[1] ?? '') !== '=' ? (isset($vars[$name]) ? ($vars[$name] ? 'X' : '') : '?') : trim($raw, " \t\"'");
+            }
+        }
+    }
+    $args = [];
+    foreach (['entrypoint', 'command'] as $k) {
+        if (preg_match('/^([ \t]*)' . $k . ':[ \t]*(.*(?:\n(?:\1[ \t]+.*|\1-[ \t].*|[ \t]*$))*)/m', $text, $m)) {
+            $args[] = (string) preg_replace(['/^[ \t]*-[ \t]+/m', '/["\'\[\],]/', '/^[|>][-+]?[ \t]*$/m'], [' ', ' ', ''], $m[2]);
+        }
+    }
+    $known = kopiaKeysNames(array_filter($env, fn ($v) => $v !== '?'), [preg_replace('/(--[a-z-]+|(?<=\s)-p)[= \t\n]+\?(?=\s|$)/', '', implode(' ', $args))]);
+    $open = array_diff(kopiaKeysNames($env, $args), $known);
+    return ['names' => $known, 'sure' => $sure && !$open];
+}
+
+/** The shares that go off this server unencrypted as settings.ini says: every partner unit's, and with a USB disk of plain files the place and what is set to offsite (an app's or VM's own source too) */
 function kopiaKeysShares(array $settings, bool $files): array
 {
     $place = (string) backupSetting($settings, 'general', 'dumps_share', '');
@@ -190,6 +332,10 @@ function kopiaKeysShares(array $settings, bool $files): array
     foreach ($files ? $settings : [] as $section => $keys) {
         if (str_starts_with((string) $section, 'share|') && backupSetting($settings, (string) $section, 'mode', '') === 'kopia') {
             $out[] = substr((string) $section, 6);
+        } elseif (preg_match('/^(app|vm)\|/', (string) $section) && backupSetting($settings, (string) $section, 'kopia', '') === 'yes') {
+            foreach ((array) ($keys['folder'] ?? []) as $f) {          // an app or VM with a source of its own, whatever its share does
+                $out[] = explode('/', (string) $f, 2)[0];
+            }
         }
     }
     return array_values(array_unique(array_filter($out, fn ($x) => preg_match('#^(?!\.\.?$)[^/\x00-\x1f]+$#D', $x))));
@@ -198,12 +344,13 @@ function kopiaKeysShares(array $settings, bool $files): array
 /**
  * One share looked through for folders with Kopia's keys, by the names of the files: {found: folders in the share ('' = the share
  * itself), whole: all of it was looked at}. On each pool and disk it lies on by itself (never /mnt/user), the datasets in it too; the
- * storeroom deeper (<run>/restore/<hash>/<folder>.before-dataset-…). A sleeping one is left out, and the time is limited: then not
- * `whole`. $mounts (mountTable()), $asleep, $locations (where the share lies as the last look at the server says), $mnt, $GLOBALS['kopiaKeysFind']: the tests'.
+ * storeroom deeper (<run>/restore/<hash>/<folder>.before-dataset-…), snapshots (.zfs, where it is shown) never. A sleeping one is left out
+ * (`asleep`: which), and the time is limited (`late`): then not `whole`. $ended: the array is being stopped (poolRead()). $mounts (mountTable()),
+ * $asleep, $locations (where the share lies as the last look at the server says), $mnt, $GLOBALS['kopiaKeysFind']: the tests'.
  *
- * @return array{found: list<string>, whole: bool, late: bool}
+ * @return array{found: list<string>, whole: bool, late: bool, asleep: list<string>}
  */
-function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = null, ?array $locations = null, string $mnt = '/mnt', int $time = KOPIA_KEYS_TIME): array
+function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = null, ?array $locations = null, string $mnt = '/mnt', int $time = KOPIA_KEYS_TIME, bool &$ended = false, ?callable $stopping = null): array
 {
     $mounts ??= mountTable();
     $asleep ??= sleepingDisks();
@@ -220,12 +367,15 @@ function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = 
         }
     }
     $whole = in_array(true, $bases, true) || $bases !== [];
-    $go = [];
+    $go = $slept = [];
     foreach ($bases as $base => $sure) {
         $base = (string) $base;
         if (baseAsleep($base, $asleep)) {
             // asleep: does the share lie there at all? Not known without waking it - as the last look at the server says
-            $whole = $whole && !$sure && $locations !== null && !in_array($base, $locations, true);
+            if ($sure || $locations === null || in_array($base, $locations, true)) {
+                $whole = false;
+                $slept[] = $base;
+            }
         } elseif (is_dir("$mnt/$base/$share") && !is_link("$mnt/$base/$share")) {
             $go = [...$go, "$mnt/$base/$share", ...($dirs[$base] ?? [])];
         }
@@ -236,17 +386,18 @@ function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = 
     $go = array_values(array_unique($go));
     $late = false;
     $found = [];
+    $snaps = ['-name', '.zfs', '-prune', '-o'];
     $name = ['(', '-name', 'repository.config', '-o', '-name', '*.kopia-password', ')', '-type', 'f', '-printf', '%h\0'];
     $rooms = array_values(array_filter(array_map(fn ($d) => "$d/" . OFFICE_STOREROOM, $go), fn ($d) => is_dir($d) && !is_link($d)));
-    foreach ([[$go, ['-maxdepth', (string) KOPIA_KEYS_DEPTH, '-name', OFFICE_STOREROOM, '-prune', '-o', ...$name]], [$rooms, ['-maxdepth', (string) (KOPIA_KEYS_DEPTH + 4), ...$name]]] as [$in, $what]) {
-        if (!$in) {
+    foreach ([[$go, ['-maxdepth', (string) KOPIA_KEYS_DEPTH, '-name', OFFICE_STOREROOM, '-prune', '-o', ...$snaps, ...$name]], [$rooms, ['-maxdepth', (string) (KOPIA_KEYS_DEPTH + 4), ...$snaps, ...$name]]] as [$in, $what]) {
+        if (!$in || $ended) {
             continue;
         }
-        [$exit, $out, $err] = run(['timeout', '-k', '1', (string) $time, $GLOBALS['kopiaKeysFind'] ?? 'find', ...$in, '-xdev', ...$what], $time + 2);
+        [$exit, $out, $err] = poolRead('keys.open', ['nice', '-n', '19', $GLOBALS['kopiaKeysFind'] ?? 'find', ...$in, '-xdev', ...$what], $time, $stopping, $ended);
         // a folder that vanished meanwhile is no gap; anything else find couldn't read is one
         $gap = array_filter(explode("\n", trim($err)), fn ($l) => $l !== '' && !str_contains($l, 'No such file or directory'));
-        $late = $late || $exit >= 124;
-        $whole = $whole && $exit < 124 && !$gap;
+        $late = $late || $exit === 124;
+        $whole = $whole && in_array($exit, [0, 1], true) && !$gap;
         foreach (explode("\0", $out) as $dir) {
             if (preg_match("#^$at/[^/]+/([^/]+)(?:/(.*))?$#sD", $dir, $x) && $x[1] === $share && !preg_match('/[\x00-\x1f]/', $dir)) {
                 $found[] = $x[2] ?? '';
@@ -255,7 +406,7 @@ function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = 
     }
     $found = array_values(array_unique($found));
     sort($found);
-    return ['found' => array_slice($found, 0, 50), 'whole' => $whole, 'late' => $late];
+    return ['found' => array_slice($found, 0, 50), 'whole' => $whole && !$ended, 'late' => $late, 'asleep' => $slept];
 }
 
 /** Does a folder lie too deep for kopiaKeysSearch()? Such a one is known from a container's mounts alone, and looked at by itself from then on */
@@ -294,13 +445,14 @@ function kopiaKeysFolders(?array $find, array $found, ?array $children = null): 
 /**
  * The partners the keys go to as settings.ini says: per partner {id, name, ways: {key ("folder|<path>", "env"), what, path, kind, got: a
  * transfer really brought it there, however the newer tries went}, folder, env (is there such a way?), sure: all that goes there was
- * looked at}. One that gets nothing but isn't `sure` is in the list too. By the same reader as every desk (backupPathUnits()).
+ * looked at - `unsure`: the shares that weren't, `env_unsure`: whether the template's side isn't known}. One that gets nothing but isn't
+ * `sure` is in the list too. By the same reader as every desk (backupPathUnits()).
  *
  * @param list<array<string, mixed>> $folders kopiaKeysFolders()
  * @param array{names: list<string>, since: int, sure: bool} $env
  * @param array<string, bool> $whole share => looked through
  * @param list<string> $ended the pairs ended at the Team Lead: the runs skip them
- * @return list<array{id: string, name: string, ways: list<array<string, mixed>>, folder: bool, env: bool, sure: bool}>
+ * @return list<array{id: string, name: string, ways: list<array<string, mixed>>, folder: bool, env: bool, sure: bool, unsure: list<string>, env_unsure: bool}>
  */
 function kopiaKeysPartners(array $settings, array $folders, array $env, array $whole, array $truth, array $ended = []): array
 {
@@ -326,18 +478,21 @@ function kopiaKeysPartners(array $settings, array $folders, array $env, array $w
             $ways[] = ['key' => 'env', 'what' => 'env', 'path' => null, 'share' => $place, 'kind' => 'env', 'got' => $got];
         }
         $only = array_filter($settings, fn ($k) => !preg_match('/^partner\|/', (string) $k) || $k === "partner|$p[id]", ARRAY_FILTER_USE_KEY);
-        $sure = !array_filter(kopiaKeysShares($only, false), fn ($sh) => !($whole[$sh] ?? false)) && ($env['sure'] || !in_array('place', $p['units'], true));
+        $unsure = array_values(array_filter(kopiaKeysShares($only, false), fn ($sh) => !($whole[$sh] ?? false)));
+        $envUnsure = !$env['sure'] && in_array('place', $p['units'], true);
+        $sure = !$unsure && !$envUnsure;
         if ($ways || !$sure) {
             $whats = array_column($ways, 'what');
-            $out[] = ['id' => $p['id'], 'name' => $p['name'], 'ways' => $ways, 'folder' => in_array('folder', $whats, true), 'env' => in_array('env', $whats, true), 'sure' => $sure];
+            $out[] = ['id' => $p['id'], 'name' => $p['name'], 'ways' => $ways, 'folder' => in_array('folder', $whats, true), 'env' => in_array('env', $whats, true), 'sure' => $sure,
+                'unsure' => $unsure, 'env_unsure' => $envUnsure];
         }
     }
     return $out;
 }
 
 /**
- * The USB disks with plain files (targets.ini, mode files) that get the keys: {names, ids, folders (those that go there: their share does
- * and nothing leaves them out), env (the backup place goes to every target, with Kopia's template in it), sure}; null: there is no such
+ * The USB disks with plain files (targets.ini, mode files) that get the keys: {names, ids, folders (those that go there: their share or an
+ * app's own source does, and nothing leaves them out), env (the backup place goes to every target, with Kopia's template in it), sure}; null: there is no such
  * disk, or for certain nothing goes there.
  *
  * @param array<string, array<string, mixed>> $targets backupReadTargets()
@@ -351,12 +506,14 @@ function kopiaKeysUsb(array $settings, array $folders, array $env, array $whole,
     $go = array_values(array_filter($folders, function (array $f) use ($settings, $appShares): bool {
         $at = [];
         backupProtectionSet("/mnt/user/$f[path]", 0, $settings, $appShares, $at);
-        if (($at['source'] ?? null) === null || backupSetting($settings, "share|$f[share]", 'mode', '') !== 'kopia') {
+        // a second Kopia kept as an app goes by a source of its own («app:<name>»), its rules from the share's name on
+        $own = preg_match('/^(app|vm):(.+)$/sD', (string) ($at['source'] ?? ''), $m) ? "$m[1]|$m[2]" : null;
+        if (($at['source'] ?? null) === null || ($own === null && backupSetting($settings, "share|$f[share]", 'mode', '') !== 'kopia')) {
             return false;
         }
-        foreach ([...(array) ($settings['kopia']['ignore'] ?? []), ...(array) ($settings["share|$f[share]"]['kopia_ignore'] ?? [])] as $rule) {
+        foreach ([...(array) ($settings['kopia']['ignore'] ?? []), ...(array) ($settings[$own ?? "share|$f[share]"]['kopia_ignore'] ?? [])] as $rule) {
             $re = is_string($rule) ? backupIgnoreRule($rule) : null;
-            for ($up = $f['rel']; $re && $up !== '' && $up !== '.'; $up = dirname($up)) {
+            for ($up = $own === null ? $f['rel'] : $f['path']; $re && $up !== '' && $up !== '.'; $up = dirname($up)) {
                 if (preg_match($re[0], $up) === 1) {
                     return false;
                 }
@@ -371,36 +528,51 @@ function kopiaKeysUsb(array $settings, array $folders, array $env, array $whole,
 }
 
 // ---- what is remembered ----------------------------------------------------------------------------------------------------
-/** What the last look found, and where the keys went (kopiaKeysSent()) - names and paths only; a pool asleep, Docker off or the agent just started change nothing in it */
+/**
+ * What the last look found, and where the keys went (kopiaKeysSent()) - names and paths only; a pool asleep or Docker off change nothing in
+ * it. Written by the job alone (kopiaKeysLook()). On the disk, not in RAM: where the keys went is known from nowhere else. Mr. Backupsy's
+ * let-go leaves it, as it leaves what «I know, thanks» was said to (backupDeclineKeepPlace()): both belong to settings.ini, which stays
+ */
 function kopiaKeysFile(): string
 {
     return $GLOBALS['kopiaKeysFile'] ?? DATA_DIR . '/backup/kopia-keys.json';
 }
 
-/** @return array{find: ?array<string, mixed>, env: ?array{names: list<string>, since: int}, found: array<string, array<string, int>>, sent: array<string, array{name: string, ways: array<string, array{share: string, ended: ?int}>}>, stays: list<string>} */
+/**
+ * @return array{time: int, stamp: string, find: ?array<string, mixed>, env: array{names: list<string>, since: int, sure: bool, at: int, docker: bool},
+ *   found: array<string, array<string, int>>, looks: array<string, array{at: int, whole: bool, late: bool, asleep: list<string>, whole_at: int}>,
+ *   sent: array<string, array{name: string, ways: array<string, array{share: string, ended: ?int}>}>}
+ */
 function kopiaKeysMemory(): array
 {
     $j = readJson(kopiaKeysFile()) ?? [];
-    $ints = fn (mixed $x): array => array_filter(is_array($x) ? $x : [], 'is_int');
-    $find = is_array($j['find'] ?? null) && is_string($j['find']['container'] ?? null) ? $j['find'] : null;
-    $env = is_array($j['env'] ?? null) && is_array($j['env']['names'] ?? null) ? ['names' => array_values(array_filter($j['env']['names'], 'is_string')), 'since' => (int) ($j['env']['since'] ?? 0)] : null;
+    $int = fn (mixed $x): int => is_int($x) ? $x : 0;
+    $words = fn (mixed $x): array => array_values(array_filter(is_array($x) ? $x : [], 'is_string'));
+    $rows = fn (mixed $x): array => array_filter(is_array($x) ? $x : [], 'is_array');
     $sent = [];
-    foreach (is_array($j['sent'] ?? null) ? $j['sent'] : [] as $id => $p) {
-        foreach (is_array($p['ways'] ?? null) ? $p['ways'] : [] as $key => $w) {
-            if (is_array($w) && is_string($w['share'] ?? null)) {
+    foreach ($rows($j['sent'] ?? null) as $id => $p) {
+        foreach ($rows($p['ways'] ?? null) as $key => $w) {
+            if (is_string($w['share'] ?? null)) {
                 $sent[(string) $id]['name'] = (string) ($p['name'] ?? $id);
                 $sent[(string) $id]['ways'][(string) $key] = ['share' => $w['share'], 'ended' => is_int($w['ended'] ?? null) ? $w['ended'] : null];
             }
         }
     }
-    return ['find' => $find, 'env' => $env, 'found' => array_map($ints, array_filter(is_array($j['found'] ?? null) ? $j['found'] : [], 'is_array')), 'sent' => $sent,
-        'stays' => array_values(array_filter(is_array($j['stays'] ?? null) ? $j['stays'] : [], 'is_string'))];
+    $env = is_array($j['env'] ?? null) ? $j['env'] : [];
+    return ['time' => $int($j['time'] ?? null), 'stamp' => is_string($j['stamp'] ?? null) ? $j['stamp'] : '',
+        'find' => is_array($j['find'] ?? null) && is_string($j['find']['container'] ?? null) ? $j['find'] : null,
+        'env' => ['names' => $words($env['names'] ?? null), 'since' => $int($env['since'] ?? null), 'sure' => ($env['sure'] ?? null) === true, 'at' => $int($env['at'] ?? null), 'docker' => ($env['docker'] ?? null) === true],
+        'found' => array_map(fn ($x) => array_filter($x, 'is_int'), $rows($j['found'] ?? null)),
+        'looks' => array_map(fn ($x) => ['at' => $int($x['at'] ?? null), 'whole' => ($x['whole'] ?? null) === true, 'late' => ($x['late'] ?? null) === true, 'asleep' => $words($x['asleep'] ?? null),
+            'whole_at' => $int($x['whole_at'] ?? null)], $rows($j['looks'] ?? null)),
+        'sent' => $sent];
 }
 
 /**
- * The datasets ("<share>/<sub>") that stay here on purpose: Kopia's own folder made one - that is what the page advises, so a partner's copy
- * without it is no warning (backupTruth() leaves them out of `left`). Not one another app uses too: that is missed there. $binds: the
- * plan's containers {name, binds}; $kopia: the names of Kopia's containers
+ * The datasets ("<share>/<sub>") that stay here on purpose: Kopia's own folder made one - that is what the page advises, so nobody is warned
+ * that a partner's copy is without it (it says so all the same). Kopia's own: the folder with the keys itself, one its container names as a
+ * whole, or one with Kopia's name; never one it only lies in beside other things, and not one another app uses too. $binds: the plan's
+ * containers {name, binds}; $kopia: the names of Kopia's containers
  *
  * @return list<string>
  */
@@ -412,9 +584,19 @@ function kopiaKeysStays(array $folders, array $children, array $binds, array $ko
         if ($sub === null) {
             continue;
         }
-        $other = array_filter($binds, fn ($c) => is_array($c) && !in_array($c['name'] ?? null, $kopia, true) && array_filter(is_array($c['binds'] ?? null) ? $c['binds'] : [], fn ($b) => is_array($b)
-            && ($b['share'] ?? null) === $f['share'] && ($p = trim((string) ($b['path'] ?? ''), '/')) !== '' && (under("/$p", "/$sub") || under("/$sub", "/$p"))));
-        if (!$other) {
+        $mine = $sub === $f['rel'] || stripos(basename($sub), 'kopia') !== false;
+        $other = false;
+        foreach ($binds as $c) {
+            foreach (is_array($c) && is_array($c['binds'] ?? null) ? $c['binds'] : [] as $b) {
+                $p = is_array($b) && ($b['share'] ?? null) === $f['share'] ? trim((string) ($b['path'] ?? ''), '/') : '';
+                if (in_array($c['name'] ?? null, $kopia, true)) {
+                    $mine = $mine || $p === $sub;
+                } elseif ($p !== '' && (under("/$p", "/$sub") || under("/$sub", "/$p"))) {
+                    $other = true;
+                }
+            }
+        }
+        if ($mine && !$other) {
             $out[] = "$f[share]/$sub";
         }
     }
@@ -425,7 +607,8 @@ function kopiaKeysStays(array $folders, array $children, array $binds, array $ko
  * … told to the engine the way it remembers it itself (state/partner-left.json {id: {unit: [dataset]}}: a dataset named there was said
  * once, backup.sh partner_left_say()): the run after «Make it a dataset of its own…» then ends «ok», not «with warnings» for what was
  * advised. Never while an engine runs, and never over what a run wrote in the meantime: the lock is looked at before reading and again
- * right before writing, the file compared (then nothing is written - the next look does it). $mounts: mountTable(); $held: the lock (tests)
+ * right before writing, the file compared (then nothing is written - the next look does it). Objects stay objects: the engine leaves
+ * {"<id>": {}} behind, and its jq can't go on from a list. $mounts: mountTable(); $held: the lock (tests)
  */
 function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?string $state = null, ?callable $held = null): void
 {
@@ -440,7 +623,7 @@ function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?
         return;
     }
     $raw = $read();
-    $told = $raw === '' ? [] : json_decode((string) $raw, true);
+    $told = $raw !== null && trim($raw) === '' ? [] : json_decode((string) $raw, true);
     if ($raw === null || !is_array($told)) {
         return;
     }
@@ -452,6 +635,7 @@ function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?
         $units = backupPathUnits($settings, ['share' => explode('/', $x[1], 2)[0], 'rel' => '']);
         foreach (backupPartnersFromSettings($settings) as $p) {
             foreach (array_intersect($units, $p['units']) as $u) {
+                $told[$p['id']] = is_array($told[$p['id']] ?? null) ? $told[$p['id']] : [];
                 $list = array_values(array_filter((array) ($told[$p['id']][$u] ?? []), 'is_string'));
                 if (!in_array($m['source'], $list, true)) {
                     $told[$p['id']][$u] = [...$list, $m['source']];
@@ -461,7 +645,7 @@ function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?
     }
     if ($told !== $was && !$held() && $read() === $raw) {
         try {
-            writeAtomic($file, jsonEncode($told) . "\n", 0600, 0, 0);
+            writeAtomic($file, json_encode((object) array_map(fn ($units) => is_array($units) ? (object) $units : $units, $told), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n", 0600, 0, 0);
         } catch (Throwable $e) {
             logLine('Mr. Backup: the engine could not be told that Kopia\'s folder stays here on purpose: ' . $e->getMessage());
         }
@@ -470,7 +654,8 @@ function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?
 
 /**
  * Where the keys really went, carried on: a way a transfer used is noted; one that is gone for certain gets its end ($now), one that is
- * back loses it. Not `sure`: nothing ends. A partner settings.ini no longer sends anything gets nothing, for certain.
+ * back loses it. For certain: its own share was looked at (`unsure`, `env_unsure` - another share nobody could look at changes nothing
+ * here). A partner settings.ini no longer sends anything gets nothing, for certain.
  *
  * @param array<string, array{name: string, ways: array<string, array{share: string, ended: ?int}>}> $sent
  */
@@ -487,7 +672,7 @@ function kopiaKeysSent(array $sent, array $partners, int $now): array
     foreach ($sent as $id => $p) {
         $on = array_column($by[$id]['ways'] ?? [], 'key');
         foreach ($p['ways'] as $key => $w) {
-            if ($w['ended'] === null && !in_array((string) $key, $on, true) && ($by[$id]['sure'] ?? true)) {
+            if ($w['ended'] === null && !in_array((string) $key, $on, true) && !kopiaKeysUnsure($by[$id] ?? null, (string) $key, $w['share'])) {
                 $sent[$id]['ways'][$key]['ended'] = $now;
             }
         }
@@ -497,23 +682,48 @@ function kopiaKeysSent(array $sent, array $partners, int $now): array
     return $sent;
 }
 
+/** Is it not known whether this way (kopiaKeysPartners() `key`) still goes to that partner (its row, null: nothing goes there)? */
+function kopiaKeysUnsure(?array $partner, string $key, string $share): bool
+{
+    return $partner !== null && ($key === 'env' ? $partner['env_unsure'] : in_array($share, $partner['unsure'], true));
+}
+
 /**
  * The partners that hold keys in earlier copies and get none any more: {ids, name, shares, ready, ended: since when}. `ready`: what went there came once
  * more since, without them - before that the newest copy there still holds them, and «let the old ones be deleted» would be no help.
- * One paired anew under another id is the same office: while it gets keys, nothing is over, and it is one entry.
+ * One paired anew under another id is the same office: while it gets keys, nothing is over, and it is one entry. Two that are both paired
+ * are two, whatever they are called.
  *
  * @param list<string> $ended the pairs ended at the Team Lead
  * @return list<array{ids: list<string>, name: string, shares: list<string>, ready: bool, ended: int}>
  */
 function kopiaKeysPast(array $sent, array $partners, array $settings, array $truth, array $ended = []): array
 {
-    $units = array_column(array_filter(backupPartnersFromSettings($settings), fn ($p) => !in_array($p['id'], $ended, true)), 'units', 'id');
-    $still = array_column(array_filter($partners, fn ($p) => $p['ways'] || !$p['sure']), 'name');
+    $all = array_filter(backupPartnersFromSettings($settings), fn ($p) => !in_array($p['id'], $ended, true));
+    $units = array_column($all, 'units', 'id');
+    $names = array_column($all, 'name', 'id');
+    $office = function (string $id, string $name) use ($names): string {
+        $now = array_keys($names, $name, true);
+        return isset($names[$id]) ? $id : (count($now) === 1 ? (string) $now[0] : ($now ? $id : "name $name"));
+    };
+    $rows = array_column($partners, null, 'id');
+    $still = [];
+    foreach ($partners as $p) {
+        if ($p['ways']) {
+            $still[$office((string) $p['id'], $p['name'])] = true;
+        }
+    }
+    foreach ($sent as $id => $p) {
+        $who = $office((string) $id, $p['name']);
+        if (array_filter($p['ways'], fn ($w, $key) => $w['ended'] === null || kopiaKeysUnsure($rows[$id] ?? $rows[$who] ?? null, (string) $key, $w['share']), ARRAY_FILTER_USE_BOTH)) {
+            $still[$who] = true;
+        }
+    }
     $place = (string) backupSetting($settings, 'general', 'dumps_share', '');
     $out = [];
     foreach ($sent as $id => $p) {
-        $id = (string) $id;
-        if (in_array($p['name'], $still, true) || array_filter($p['ways'], fn ($w) => $w['ended'] === null)) {
+        $who = $office((string) $id, $p['name']);
+        if (isset($still[$who])) {
             continue;
         }
         $ready = true;
@@ -522,104 +732,235 @@ function kopiaKeysPast(array $sent, array $partners, array $settings, array $tru
                 $ready = $ready && ($truth['arrived'][$id][$u] ?? 0) > $w['ended'];
             }
         }
-        $e = $out[$p['name']] ?? ['ids' => [], 'name' => $p['name'], 'shares' => [], 'ready' => true, 'ended' => 0];
+        $e = $out[$who] ?? ['ids' => [], 'name' => $p['name'], 'shares' => [], 'ready' => true, 'ended' => 0];
         $shares = array_values(array_unique([...$e['shares'], ...array_column($p['ways'], 'share')]));
         sort($shares);
-        $out[$p['name']] = ['ids' => [...$e['ids'], $id], 'name' => $p['name'], 'shares' => $shares, 'ready' => $e['ready'] && $ready,
+        $out[$who] = ['ids' => [...$e['ids'], (string) $id], 'name' => $p['name'], 'shares' => $shares, 'ready' => $e['ready'] && $ready,
             'ended' => max($e['ended'], ...array_values(array_column($p['ways'], 'ended')))];
     }
     return array_values($out);
 }
 
 /**
- * The one look every desk goes by, kept a while: {container, share, rel, path (the container's folder now, null none), env (names), own
- * (that folder is a dataset of its own), stored (an old copy of it in the storeroom, null none), folders, partners, usb, stays, past, looked (the
- * shares looked through to the end), env_sure (Docker and the templates answered)}; null: no Kopia here, and no trace of one. $h (the tests): docker (houseContainersKnown()), look, there, asleep, mounts,
- * locations, templates, mnt, targets, truth, children, now.
+ * What «I know, thanks» was said to (`notice|kopia_keys_known`), without the ways that are over for certain: should the keys travel there again
+ * one day, it is said again. $k: kopiaKeysKept().
+ *
+ * @param list<string> $known "<pair or target id>|goes|<path>", "…|goes|env:<name>", "<pair id>|wait|<since>", "<pair id>|past|<since>"
+ * @return list<string>
  */
-function kopiaKeysKept(array $settings, array $h = []): ?array
+function kopiaKeysKnown(array $known, array $k): array
 {
-    clearstatcache();
-    $children = $h['children'] ?? backupZfsChildren();
-    $targets = $h['targets'] ?? backupReadTargets();
-    $truth = ($h['truth'] ?? backupTruth()) + ['children' => $children];
-    $now = $h['now'] ?? time();
-    $mono = $h['now'] ?? hrtime(true) / 1e9;
-    $shares = kopiaKeysShares($settings, (bool) array_filter($targets, fn ($t) => ($t['mode'] ?? '') === 'files'));
-    $stamp = (int) @filemtime(BACKUP_DATA_DIR . '/state/last-run.json') . ':' . (int) @filemtime(BACKUP_DATA_DIR . '/settings.ini') . ':' . md5(implode('|', $shares) . '||'
-        . implode('|', array_filter($children, fn ($c) => in_array(explode('/', $c, 2)[0], $shares, true))));
-    $memory = $was = kopiaKeysMemory();
-    $memo = $GLOBALS['kopiaKeysMemo'] ?? null;
-    $asleep = $h['asleep'] ?? sleepingDisks();
-    // a folder found and gone since (the storeroom emptied, moved, deleted): looked at again at once
-    $mnt = $h['mnt'] ?? '/mnt';
-    $away = fn (string $path): bool => !backupPathAsleep("/mnt/user/$path/x", $settings, $asleep) && !is_dir("$mnt/user/$path");
-    $gone = fn (): bool => (bool) array_filter($memo['seen'], $away);
-    $holds = fn (string $path): bool => backupPathAsleep("/mnt/user/$path/x", $settings, $asleep)
-        || (bool) preg_grep('/^repository\.config$|\.kopia-password$/D', @scandir("$mnt/user/$path") ?: []);
-    if ($memo === null || $memo['stamp'] !== $stamp || $mono - $memo['at'] > KOPIA_KEYS_KEEP || $gone()) {
-        $all = array_key_exists('docker', $h) ? $h['docker'] : houseContainersKnown();
-        $finds = array_values(array_filter(array_map(fn ($n) => kopiaKeysFind($n, $settings, $h['look'] ?? null, $h['there'] ?? null, $asleep), $all === null ? [] : kopiaKeysContainers($settings, $all))));
-        $find = $finds[0] ?? ($all === null ? $memory['find'] : null);
-        $tpl = kopiaKeysTemplates($h['templates'] ?? KOPIA_KEYS_TEMPLATES);
-        $env = array_values(array_unique([...($tpl ?? []), ...array_merge(...array_column($finds, 'env')), ...($all === null || $tpl === null ? $memory['env']['names'] ?? [] : [])]));
-        sort($env);
-        // what is new was not there at the last look: nothing that went before brought it. At the first look ever that isn't known - it counts as old
-        $fresh = $now - KOPIA_KEYS_KEEP;
-        $memory['find'] = $find === null ? null : ['env' => []] + $find;
-        $memory['env'] = ['names' => $env, 'since' => $env ? ($memory['env'] === null || $memory['env']['names'] ? $memory['env']['since'] ?? 0 : $fresh) : 0];
-        $whole = $lates = [];
-        foreach ($shares as $share) {
-            $late = $memo['late'][$share] ?? null;
-            $s = $late !== null && $mono - $late < KOPIA_KEYS_LATE ? ['found' => [], 'whole' => false, 'late' => true]
-                : kopiaKeysSearch($share, $h['mounts'] ?? null, $asleep, $h['locations'][$share] ?? kopiaKeysLocations($share), $mnt);
-            $had = $memory['found'][$share] ?? null;
-            // not all of it looked at: what was found before stands, unless its folder is gone for certain
-            $keep = $s['whole'] ? [] : array_filter($had ?? [], fn ($rel) => !is_dir("$mnt/user/$share") || !$away(rtrim("$share/$rel", '/')), ARRAY_FILTER_USE_KEY);
-            $whole[$share] = $s['whole'];
-            $lates[$share] = $s['late'] ? ($late !== null && $mono - $late < KOPIA_KEYS_LATE ? $late : $mono) : null;
-            // deeper than the search goes: what a container of Kopia's uses, by its mounts - and, once known, until its files are gone
-            $deep = array_filter(array_map(fn ($f) => (string) $f['rel'], array_filter($finds, fn ($f) => $f['share'] === $share)), 'kopiaKeysDeep');
-            $keep += array_filter($had ?? [], fn ($rel) => kopiaKeysDeep((string) $rel) && $holds("$share/$rel"), ARRAY_FILTER_USE_KEY);
-            $is = array_fill_keys([...$s['found'], ...$deep], $had === null ? 0 : $fresh);
-            $memory['found'][$share] = array_intersect_key($had ?? [], $is) + $keep + $is;
-            ksort($memory['found'][$share]);
+    $rows = array_column($k['partners'], null, 'id');
+    return array_values(array_filter($known, function (string $x) use ($k, $rows): bool {
+        [$id, $what, $way] = explode('|', $x, 3) + ['', '', ''];
+        if ($what !== 'goes') {
+            return true;
         }
-        $memory['found'] = array_intersect_key($memory['found'], array_flip($shares));
-        ksort($memory['found']);
-        $seen = [];
-        foreach ($memory['found'] as $share => $rels) {
-            foreach (array_keys($rels) as $rel) {
-                $seen[] = rtrim("$share/$rel", '/');
+        $env = str_starts_with($way, 'env:') ? substr($way, 4) : null;
+        $named = $env === null || in_array($env, $k['env'], true);
+        foreach ([...($rows[$id]['ways'] ?? []), ...(in_array($id, $k['usb']['ids'] ?? [], true) ? [...$k['usb']['folders'], ...($k['usb']['env'] ? [['what' => 'env']] : [])] : [])] as $w) {
+            if ($named && ($env !== null ? ($w['what'] ?? '') === 'env' : ($w['path'] ?? null) === $way)) {
+                return true;
             }
         }
-        $memo = $GLOBALS['kopiaKeysMemo'] = ['stamp' => $stamp, 'at' => $mono, 'find' => $find, 'finds' => $finds, 'env' => ['sure' => $all !== null && $tpl !== null] + $memory['env'], 'whole' => $whole,
-            'late' => array_filter($lates), 'seen' => array_values(array_filter($seen, fn ($path) => !$away($path)))];
-    }
-    $ended = $h['ended'] ?? (function_exists('partnerApplyPending') ? array_map('strval', array_column(partnerApplyPending($settings)['ended'], 'id')) : []);
-    $folders = kopiaKeysFolders($memo['find'], $memory['found'], $children);
-    $partners = kopiaKeysPartners($settings, $folders, $memo['env'], $memo['whole'], $truth, $ended);
-    $memory['sent'] = kopiaKeysSent($memory['sent'], $partners, $now);
-    $memory['stays'] = kopiaKeysStays($folders, $children, $h['binds'] ?? backupPlanParts()['containers'] ?? [], array_filter([...array_column($memo['finds'], 'container'), $memo['find']['container'] ?? null]));
-    if ($memory !== $was && is_dir(dirname(kopiaKeysFile()))) {
-        try {
-            writeAtomic(kopiaKeysFile(), jsonEncode(['v' => 1] + $memory) . "\n", 0600, 0, 0);
-        } catch (Throwable $e) {
-            logLine('Mr. Backup: where Kopia\'s keys lie could not be noted: ' . $e->getMessage());
+        if (in_array($id, array_column($k['disks'], 'id'), true)) {
+            return !($k['usb']['sure'] ?? true);
         }
-    }
-    if ($memory['stays']) {
-        kopiaKeysEngine($settings, $memory['stays'], $h['mounts'] ?? null);
-    }
-    if ($memo['find'] === null && !$folders && !$memo['env']['names'] && !$memory['sent']) {
+        return kopiaKeysUnsure($rows[$id] ?? null, $env === null ? "folder|$way" : 'env', explode('/', $way, 2)[0]);
+    }));
+}
+
+// ---- the look: a job of its own ---------------------------------------------------------------------------------------------
+/** What a look was made for: the shares that go, Kopia's container and the datasets in them - another: looked at again */
+function kopiaKeysStamp(array $settings, array $shares, array $children): string
+{
+    return md5(jsonEncode([$shares, (string) backupSetting($settings, 'kopia', 'container', ''), array_values(array_filter($children, fn ($c) => in_array(explode('/', $c, 2)[0], $shares, true)))]));
+}
+
+/**
+ * Why to look again now, null: the last look is good. Once a day, after a backup run, when what goes or its datasets changed, when Ms.
+ * Dustdevil emptied something, when Docker answers again or the disks it waited for are awake, and ($open) when somebody opens the setup.
+ * Never while the engine is at it. So no disk is kept from sleeping. $h (the tests'): now, state, held, asleep, docker, purges.
+ */
+function kopiaKeysDue(array $memory, string $stamp, bool $open, array $h = []): ?string
+{
+    $state = $h['state'] ?? BACKUP_DATA_DIR . '/state';
+    $now = $h['now'] ?? time();
+    $age = $now - $memory['time'];
+    if (($h['held'] ?? fn (): bool => flockHeld("$state/lock"))()) {
         return null;
     }
+    clearstatcache(true, "$state/last-run.json");
+    if ($memory['time'] === 0 || $memory['stamp'] !== $stamp) {
+        return 'new';
+    }
+    if ($age >= KOPIA_KEYS_KEEP || $age < 0) {
+        return 'day';
+    }
+    if ((int) @filemtime("$state/last-run.json") > $memory['time']) {
+        return 'run';
+    }
+    if ($open && $age >= KOPIA_KEYS_OPEN) {
+        return 'open';
+    }
+    $purges = $h['purges'] ?? (array) (readJson(RUN_DIR . '/' . CL_PURGE_RECORD)['purges'] ?? []);
+    if (array_filter($memory['found']) && array_filter($purges, fn ($p) => is_array($p) && is_int($p['finished'] ?? null) && $p['finished'] > $memory['time'])) {
+        return 'purge';
+    }
+    if (!$memory['env']['docker'] && $age >= KOPIA_KEYS_OPEN && (array_key_exists('docker', $h) ? $h['docker'] : houseContainersKnown()) !== null) {
+        return 'docker';
+    }
+    $waits = array_unique(array_merge(...array_column($memory['looks'], 'asleep')));
+    $asleep = $waits ? $h['asleep'] ?? sleepingDisks() : [];
+    return $waits && $age >= KOPIA_KEYS_OPEN && !array_filter($waits, fn ($base) => baseAsleep($base, $asleep)) ? 'awake' : null;
+}
+
+/** Hands the look to atd; for the same thing not twice an hour (somebody at the setup: not twice a minute) */
+function kopiaKeysAsk(string $stamp, string $why, ?float $mono = null): void
+{
+    $mono ??= hrtime(true) / 1e9;
+    $last = $GLOBALS['kopiaKeysAsked'] ?? null;
+    if ($last !== null && $last['stamp'] === $stamp && $mono - $last['at'] < ($why === 'open' ? 60 : 3600)) {
+        return;
+    }
+    $GLOBALS['kopiaKeysAsked'] = ['stamp' => $stamp, 'at' => $mono];
+    try {
+        ($GLOBALS['kopiaKeysLaunch'] ?? 'hostLaunch')('backup-kopia-keys', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-kopia-keys']);
+    } catch (Throwable $e) {
+        logLine('Mr. Backup: where Kopia\'s keys lie could not be looked at: ' . $e->getMessage());
+    }
+}
+
+/** The job */
+function kopiaKeysJob(): int
+{
+    $file = BACKUP_DATA_DIR . '/settings.ini';
+    return kopiaKeysLook(is_file($file) ? backupReadSettings($file) : []) === null ? 1 : 0;
+}
+
+/** What every look and every page goes by, as it stands now: the datasets in the shares, the targets, what arrived, the shares that go */
+function kopiaKeysNow(array $settings, array $h): array
+{
+    $children = $h['children'] ?? backupZfsChildren();
+    $targets = $h['targets'] ?? backupReadTargets();
+    $shares = kopiaKeysShares($settings, (bool) array_filter($targets, fn ($t) => ($t['mode'] ?? '') === 'files'));
+    return ['children' => $children, 'targets' => $targets, 'shares' => $shares, 'stamp' => kopiaKeysStamp($settings, $shares, $children),
+        'truth' => ($h['truth'] ?? backupTruth()) + ['children' => $children],
+        'ended' => $h['ended'] ?? (function_exists('partnerApplyPending') ? array_map('strval', array_column(partnerApplyPending($settings)['ended'], 'id')) : [])];
+}
+
+/**
+ * One look, by the job: every share that goes looked through (kopiaKeysSearch()), Kopia's containers, templates and stacks asked, where the keys
+ * went carried on, and all of it written down; null: the array is being stopped, nothing written. $h (the tests): docker
+ * (houseContainersKnown()), look, there, asleep, mounts, locations, templates, stacks (Compose Manager's folder), mnt, targets, truth, children, now, stopping.
+ */
+function kopiaKeysLook(array $settings, array $h = []): ?array
+{
+    $at = kopiaKeysNow($settings, $h);
+    $now = $h['now'] ?? time();
+    $asleep = $h['asleep'] ?? sleepingDisks();
+    $mnt = $h['mnt'] ?? '/mnt';
+    $memory = kopiaKeysMemory();
+    $slept = fn (string $path): bool => backupPathAsleep($path, $settings, $asleep);
+    $away = fn (string $path): bool => !$slept("/mnt/user/$path/x") && !is_dir("$mnt/user/$path");
+    $holds = fn (string $path): bool => $slept("/mnt/user/$path/x") || (bool) preg_grep('/^repository\.config$|\.kopia-password$/D', @scandir("$mnt/user/$path") ?: []);
+
+    $all = array_key_exists('docker', $h) ? $h['docker'] : houseContainersKnown();
+    $finds = array_values(array_filter(array_map(fn ($n) => kopiaKeysFind($n, $settings, $h['look'] ?? null, $h['there'] ?? null, $asleep), $all === null ? [] : kopiaKeysContainers($settings, $all))));
+    $stacks = kopiaKeysStacks($h['stacks'] ?? rsComposeRoot(), (array) ($finds[0]['stack'] ?? $memory['find']['stack'] ?? []), $slept);
+    // the container is away, its stack isn't: Kopia is still set up here
+    $down = $all !== null && !$finds && ($stacks['there'] || (!$stacks['sure'] && !empty($memory['find']['stack'])));
+    $find = $finds[0] ?? ($all === null || $down ? $memory['find'] : null);
+    $tpl = kopiaKeysTemplates($h['templates'] ?? KOPIA_KEYS_TEMPLATES);
+    $sure = $all !== null && $tpl !== null && ($finds || $stacks['sure']);
+    $env = array_values(array_unique([...($tpl ?? []), ...$stacks['names'], ...array_merge(...array_column($finds, 'env')), ...($sure ? [] : $memory['env']['names'])]));
+    sort($env);
+    // what is new was not there at the last look that saw all: nothing that went before brought it. Before the first such look that isn't known - it counts as old
+    $memory['find'] = $find === null ? null : ['env' => []] + $find;
+    $memory['env'] = ['names' => $env, 'since' => !$env ? 0 : ($memory['env']['names'] ? $memory['env']['since'] : $memory['env']['at']), 'sure' => $sure, 'at' => $sure ? $now : $memory['env']['at'], 'docker' => $all !== null];
+    $ended = false;
+    foreach ($at['shares'] as $share) {
+        $last = $memory['looks'][$share] ?? ['at' => 0, 'whole' => false, 'late' => false, 'asleep' => [], 'whole_at' => 0];
+        $had = $memory['found'][$share] ?? [];
+        // too big a day ago: not tried again before the day is over
+        $skip = $last['late'] && $now >= $last['at'] && $now - $last['at'] < KOPIA_KEYS_KEEP;
+        $s = $skip ? ['found' => [], 'whole' => false, 'late' => true, 'asleep' => []]
+            : kopiaKeysSearch($share, $h['mounts'] ?? null, $asleep, $h['locations'][$share] ?? kopiaKeysLocations($share), $mnt, $h['time'] ?? KOPIA_KEYS_TIME, $ended, $h['stopping'] ?? null);
+        if ($ended) {
+            return null;
+        }
+        // not all of it looked at: what was found before stands, unless its folder is gone for certain
+        $keep = $s['whole'] ? [] : array_filter($had, fn ($rel) => !is_dir("$mnt/user/$share") || !$away(rtrim("$share/$rel", '/')), ARRAY_FILTER_USE_KEY);
+        // deeper than the search goes: what a container of Kopia's uses, by its mounts - and, once known, until its files are gone
+        $deep = array_filter(array_map(fn ($f) => (string) $f['rel'], array_filter($finds, fn ($f) => $f['share'] === $share)), 'kopiaKeysDeep');
+        $keep += array_filter($had, fn ($rel) => kopiaKeysDeep((string) $rel) && $holds("$share/$rel"), ARRAY_FILTER_USE_KEY);
+        $is = array_fill_keys([...$s['found'], ...$deep], $last['whole_at']);
+        $memory['found'][$share] = array_intersect_key($had, $is) + $keep + $is;
+        ksort($memory['found'][$share]);
+        $memory['looks'][$share] = ['at' => $skip ? $last['at'] : $now, 'whole' => $s['whole'], 'late' => $s['late'], 'asleep' => $s['asleep'], 'whole_at' => $s['whole'] ? $now : $last['whole_at']];
+    }
+    foreach (['found', 'looks'] as $k) {
+        $memory[$k] = array_intersect_key($memory[$k], array_flip($at['shares']));
+        ksort($memory[$k]);
+    }
+    $memory['time'] = $now;
+    $memory['stamp'] = $at['stamp'];
+    $folders = kopiaKeysFolders($memory['find'], $memory['found'], $at['children']);
+    $memory['sent'] = kopiaKeysSent($memory['sent'], kopiaKeysPartners($settings, $folders, $memory['env'], array_map(fn ($l) => $l['whole'], $memory['looks']), $at['truth'], $at['ended']), $now);
+    try {
+        $dir = dirname(kopiaKeysFile());
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            throw new RuntimeException("$dir can't be made");
+        }
+        writeAtomic(kopiaKeysFile(), jsonEncode(['v' => 1] + $memory) . "\n", 0600, 0, 0);
+    } catch (Throwable $e) {
+        logLine('Mr. Backup: where Kopia\'s keys lie could not be noted: ' . $e->getMessage());
+    }
+    kopiaKeysEngine($settings, kopiaKeysStays($folders, $at['children'], $h['binds'] ?? backupPlanParts()['containers'] ?? [], [...array_column($finds, 'container'), (string) ($find['container'] ?? '')]), $h['mounts'] ?? null);
+    return $memory;
+}
+
+/**
+ * What every page goes by: the last look (kopiaKeysLook()) against the settings and datasets as they stand now: {container, share, rel, path (the
+ * container's folder now, null none), env (names), own (that folder is a dataset of its own), stored (an old copy of it in the storeroom,
+ * null none), folders, partners, usb, disks (every USB disk of plain files: id, name), stays, past, looked (the shares looked through to the end), env_sure (Docker
+ * and the templates answered), time (of the look, 0: none yet)}; null: no Kopia here, and no trace of one. No disk is touched: a look that is
+ * due is asked for (kopiaKeysAsk()) - $open: somebody opens the setup; null: only read, the Night Watchman asks for nothing. $h (the tests'): as kopiaKeysLook() and kopiaKeysDue().
+ */
+function kopiaKeysKept(array $settings, ?bool $open = false, array $h = []): ?array
+{
+    $at = kopiaKeysNow($settings, $h);
+    $memory = kopiaKeysMemory();
+    $configured = (string) backupSetting($settings, 'kopia', 'container', '');
+    if ($open !== null && ($at['shares'] || $configured !== '') && ($why = kopiaKeysDue($memory, $at['stamp'], $open, $h)) !== null) {
+        kopiaKeysAsk($at['stamp'], $why);
+    }
+    $whole = array_map(fn ($l) => $l['whole'], $memory['looks']);
+    $folders = kopiaKeysFolders($memory['find'], array_intersect_key($memory['found'], array_flip($at['shares'])), $at['children']);
+    $container = $memory['find']['container'] ?? ($memory['time'] === 0 && $configured !== '' ? $configured : null);
+    if ($container === null && !$folders && !$memory['env']['names'] && !$memory['sent']) {
+        return null;
+    }
+    $partners = kopiaKeysPartners($settings, $folders, $memory['env'], $whole, $at['truth'], $at['ended']);
     $now = array_values(array_filter($folders, fn ($f) => $f['kind'] === 'now'))[0] ?? null;
-    return ['container' => $memo['find']['container'] ?? null, 'share' => $now['share'] ?? null, 'rel' => $now['rel'] ?? null, 'path' => $now['path'] ?? null, 'env' => $memo['env']['names'],
+    $disks = array_filter($at['targets'], fn ($t) => ($t['mode'] ?? '') === 'files');
+    return ['container' => $container, 'share' => $now['share'] ?? null, 'rel' => $now['rel'] ?? null, 'path' => $now['path'] ?? null, 'env' => $memory['env']['names'],
         'own' => $now['own'] ?? false, 'stored' => array_values(array_filter($folders, fn ($f) => $f['kind'] === 'stored' && !$f['own']))[0]['path'] ?? null,
-        'folders' => $folders, 'partners' => $partners, 'usb' => kopiaKeysUsb($settings, $folders, $memo['env'], $memo['whole'], $targets, $h['app_shares'] ?? null),
-        'stays' => $memory['stays'], 'past' => kopiaKeysPast($memory['sent'], $partners, $settings, $truth, $ended),
-        'looked' => array_map('strval', array_keys(array_filter($memo['whole']))), 'env_sure' => $memo['env']['sure']];
+        'folders' => $folders, 'partners' => $partners, 'usb' => kopiaKeysUsb($settings, $folders, $memory['env'], $whole, $at['targets'], $h['app_shares'] ?? null),
+        'disks' => array_values(array_map(fn ($id, $t) => ['id' => (string) $id, 'name' => (string) ($t['name'] ?? $id)], array_keys($disks), $disks)),
+        'stays' => kopiaKeysStays($folders, $at['children'], $h['binds'] ?? backupPlanParts()['containers'] ?? [], [(string) $container]), 'past' => kopiaKeysPast($memory['sent'], $partners, $settings, $at['truth'], $at['ended']),
+        'looked' => array_values(array_filter($at['shares'], fn ($x) => $whole[$x] ?? false)), 'env_sure' => $memory['env']['sure'], 'time' => $memory['time']];
+}
+
+/** Looked at since the state was made: the state anew */
+function kopiaKeysTick(): void
+{
+    clearstatcache(true, kopiaKeysFile());
+    $at = (int) @filemtime(kopiaKeysFile());
+    if ($at !== ($GLOBALS['kopiaKeysSeen'] ??= $at)) {
+        $GLOBALS['kopiaKeysSeen'] = $at;
+        backupScan();
+    }
 }
 
 /** The pools and disks a share lies on, as the last look at the server says; null: it doesn't list the share */

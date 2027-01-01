@@ -26,8 +26,8 @@ function testImageOrigin(): void
 function testCleanupBusyWords(): void
 {
     $h = fn (string $holder, string $mode = '') => clBusyWhat(['holder' => $holder, 'mode' => $mode]);
-    same('the lock\'s holder in her words: a drill, a restore, a backup, a check, the setup, nobody', ['drill', 'restore', 'backup', 'work', 'work', 'work', null],
-        [$h('restore', 'drill'), $h('restore', 'app'), $h('backup', 'backup'), $h('check', 'check'), $h('setup'), $h('other'), clBusyWhat(null)]);
+    same('the lock\'s holder in her words: a drill, a restore, a folder made a dataset and back, a backup, a check, the setup, nobody', ['drill', 'restore', 'convert', 'convert', 'backup', 'work', 'work', 'work', null],
+        [$h('restore', 'drill'), $h('restore', 'app'), $h('restore', 'make_dataset'), $h('restore', 'make_folder'), $h('backup', 'backup'), $h('check', 'check'), $h('setup'), $h('other'), clBusyWhat(null)]);
 }
 
 function testCleanupImagePage(): void

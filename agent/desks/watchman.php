@@ -597,7 +597,7 @@ function watchmanPaths(): array
         'partner_run'   => RUN_DIR . '/partner',
         'partner_data'  => DATA_DIR . '/partner',
         // Kopia's own keys on their way to a partner (agent/lib/kopiakeys.php): asked only while copies go to a friend
-        'kopia_keys'    => fn (): ?array => kopiaKeysKept(is_file(BACKUP_DATA_DIR . '/settings.ini') ? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini') : []),
+        'kopia_keys'    => fn (): ?array => kopiaKeysKept(is_file(BACKUP_DATA_DIR . '/settings.ini') ? backupReadSettings(BACKUP_DATA_DIR . '/settings.ini') : [], null),
         // the network (agent/lib/watchnet.php): Unraid's syslog server (the flash), the share's storage (RAM), this server's MACs, ARP
         'rsyslog_cfg'   => WATCHNET_CFG,
         'shares_ini'    => '/var/local/emhttp/shares.ini',

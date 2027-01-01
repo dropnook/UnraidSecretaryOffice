@@ -199,7 +199,7 @@ function emptyNote(text) {
 }
 
 /** What holds the engine's lock, for her words: a drill of Mr. Restori's is no backup (an agent up to 2.1.1 doesn't say) */
-const busyWhat = () => (['drill', 'restore', 'work'].includes(state.busy_what) ? state.busy_what : 'backup');
+const busyWhat = () => (['drill', 'restore', 'convert', 'work'].includes(state.busy_what) ? state.busy_what : 'backup');
 
 function whyChip(e) {
   if (!state) return null;

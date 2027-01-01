@@ -111,7 +111,7 @@ const RUNDIR_FILES = [
     'jack-shadow'                 => ['max' => 0, 'bound' => 'no longer written: the comparison with Python is gone (1.95.6)', 'gone' => 'runDirSweep() at once', 'legacy' => true],
     // Mr. Restori (restore*.php)
     'restore-peek-[a-z0-9-]+|libvirt-restore-[0-9-]+' => ['max' => 0, 'bound' => 'a mount point (what it shows is a snapshot or an image on a pool: never walked)', 'gone' => 'after the look / the restore'],
-    'restore-partner\.want|restore-partner-look\.pid|drill\.open|restore\.open|letgo\.open|format\.open|cache\.open' => ['max' => 256, 'bound' => 'a line or nothing', 'gone' => 'at its end; agent.sh at an array stop'],
+    'restore-partner\.want|restore-partner-look\.pid|drill\.open|restore\.open|letgo\.open|format\.open|cache\.open|keys\.open' => ['max' => 256, 'bound' => 'a line or nothing', 'gone' => 'at its end; agent.sh at an array stop'],
     'disks-seen'                  => ['max' => 16384, 'bound' => 'what is mounted: a few words per pool and disk (agent.sh disks_seen())', 'gone' => 'rewritten when it changes'],
     // the partner door, the USO network, the fan desk
     'partner'                     => ['max' => 3 << 20, 'large' => 'the door\'s own log while the array is stopped (no data folder then): door.log 1 MB + .1; locks, records of a few fields', 'bound' => 'PARTNER_RECORD_MAX', 'gone' => 'at unpair; agent.sh at an array stop'],

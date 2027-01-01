@@ -2778,14 +2778,20 @@ function retentionSection() {
 }
 
 /** 2.0.2 (F26): Kopia's own cache goes to a partner with its share - how much, and the way to keep it here */
-const kopiaCacheText = (c, name) => T('partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
+// … where his keys go too, their way is the way: one folder, one piece of advice (2.1.2)
+const kopiaCacheText = (c, name) => T(keysCache(c, name) ? 'partner.kopia_cache_keys' : 'partner.kopia_cache', { path: c.path, size: fmt.size(c.bytes), share: String(c.path).split('/')[0], container: c.container, target: c.target, name });
+
+function keysCache(c, name) {
+  const t = keysTarget();
+  return !!t && `${c.path}/`.startsWith(`${t.share}/${t.dir}/`) && ((keysGo() || {}).folders || []).some((f) => f.kind === 'now' && f.names.includes(name));
+}
 
 /** What «I know, thanks» is said to: each way of Kopia's keys by itself, at a partner (or a USB disk) - a new one speaks up again */
 const keysKnown = (id, w) => (w.what === 'env' ? ((state.kopia_keys || {}).env || []).map((n) => `${id}|goes|env:${n}`) : [`${id}|goes|${w.path}`]);
 /**
  * 2.1.2: Kopia's own keys on their way off this server unencrypted (the agent's `kopia_keys`, lib/kopiakeys.php): {k, folders: [{path, share,
  * kind, names}], env: names, usb: {names, folders, env} | null, sure}. As it is set (`plan` null: what the agent says), or as the draft of
- * the setup has it: its partners and its backup place. `fits(id, way)`: only these. `sure`: everything that goes was looked at - only then
+ * the setup has it: its partners, its backup place, what goes onto a USB disk of plain files. `fits(id, way)`: only these. `sure`: everything that goes was looked at - only then
  * nothing found means that nothing goes. Null: no Kopia here - or an older agent, that doesn't say
  */
 function keysGo(plan = null, fits = () => true) {
@@ -2794,13 +2800,36 @@ function keysGo(plan = null, fits = () => true) {
   const saved = (path) => (k.partners || []).filter((p) => (p.ways || []).some((w) => (path ? w.path === path : w.what === 'env') && fits(p.id, w))).map((p) => p.name);
   const folders = k.folders.map((f) => ({ path: f.path, share: f.share, kind: f.kind, names: plan && !f.own ? shareGoesTo(f.share, plan).map((p) => p.name) : saved(f.path) })).filter((f) => f.names.length);
   const env = !plan ? saved(null) : (k.env || []).length ? placeGoesTo(plan).map((p) => p.name) : [];
-  const u = k.usb;
+  const disks = plan && Array.isArray(k.disks) ? k.disks : null;
+  // (in the draft: by its levels and rules; an agent that names no disks: as it is set)
+  const u = disks ? (disks.length ? { names: disks.map((d) => d.name), ids: disks.map((d) => d.id), folders: k.folders.filter(keysOnDisk), env: (k.env || []).length > 0, sure: true } : null) : k.usb;
   const on = (w) => (u.ids || []).some((id) => fits(id, w));
   const usb = u ? { names: u.names, folders: (u.folders || []).filter((f) => on({ what: 'folder', path: f.path })), env: u.env && on({ what: 'env' }) } : null;
-  const out = plan ? (plan.shares || []).filter((sh) => shareGoesTo(sh.name, plan).length).map((sh) => sh.name) : [];
+  const apart = disks && disks.length ? ownSources().flatMap((x) => x.folders.map((d) => d.split('/')[0])) : null;
+  const out = plan ? (plan.shares || []).map((sh) => sh.name).filter((n) => shareGoesTo(n, plan).length || (apart && (dget(`share|${n}|mode`, 'off') === 'kopia' || apart.includes(n)))) : [];
   const sure = !!k.env_sure && out.every((n) => (k.looked || []).includes(n)) && (plan || (k.partners || []).every((p) => p.sure)) && !(u && !u.sure);
   return { k, folders, env, usb: usb && (usb.folders.length || usb.env) ? usb : null, sure };
 }
+/** The apps and VMs with a Kopia source of their own in the draft: {key: «app|<name>», folders: «<share>/<folder>»} */
+const ownSources = () => Object.keys(setup.draft || {}).map((x) => /^((?:app|vm)\|.+)\|kopia$/.exec(x)).filter((m) => m && dget(m[0]) === 'yes').map((m) => ({ key: m[1], folders: dget(`${m[1]}|folder`, []) || [] }));
+/** Does a folder with keys go onto a USB disk of plain files as the draft stands? By its app's own source, else by its share's level, its rules and what it still waits for (the agent's kopiaKeysUsb()) */
+function keysOnDisk(f) {
+  if (dget(`share|${f.share}|mode`, 'off') === 'off') return false;
+  const own = ownSources().find((x) => x.folders.some((d) => `${f.path}/`.startsWith(`${d}/`)));
+  const known = dget(`share|${f.share}|kopia_known`);
+  const top = f.rel.split('/')[0];
+  if (!own && (dget(`share|${f.share}|mode`) !== 'kopia' || (top && Array.isArray(known) && !known.includes('*') && !known.includes(`/${top}/`)))) return false;
+  const rules = [...(dget('kopia|ignore', []) || []), ...(dget(own ? `${own.key}|kopia_ignore` : `share|${f.share}|kopia_ignore`, []) || [])];
+  const parts = (own ? f.path : f.rel).split('/').filter(Boolean);
+  // a rule with a slash inside or in front counts from the top, a bare name at any depth; one this reading isn't sure of leaves nothing out
+  return !parts.some((name, i) => rules.some((r) => {
+    const bare = String(r).replace(/\/$/, '');
+    if (!bare || /^!|\\|\/\//.test(bare)) return false;
+    return bare.includes('/') ? globPath(bare.replace(/^\//, ''), parts.slice(0, i + 1)) : globMatch(bare, name);
+  }));
+}
+/** A rule's pattern on a path, folder by folder («*» stays inside one) */
+const globPath = (rule, parts) => { const p = rule.split('/'); return !p.includes('**') && p.length === parts.length && p.every((x, i) => globMatch(x, parts[i])); };
 /** … whom they go to, in one list */
 const keysWho = (go) => (go ? [...new Set([...go.folders.flatMap((f) => f.names), ...go.env, ...(go.usb ? go.usb.names : [])])] : []);
 /** … in sentences: what goes where, and what to do so it stays here. `row`: in Kopia's own row of the setup, where the button stands below */
@@ -2838,12 +2867,12 @@ function keysTarget(plan = setup.plan, back = false) {
   if (plan && users.some((c) => !mine.includes(c.name))) return null;
   return { kind: 'app', name: me.project || k.container, share: k.share, dir, stack: me.project || '', members: mine };
 }
-/** The chip of Kopia's row: whom its keys go to; none found that do - said only when all of it was looked at, and no more than that (how deep: its hint) */
+/** The chip of Kopia's row: whom its keys go to; none found that do - said only when all of it was looked at, and no more than that (how deep and when: its hint) */
 function keysChip(go) {
   const who = keysWho(go).join(', ');
   if (who) return chip(T('setup.ct_kopia_goes', { names: who }), 'warn');
   const none = go && go.sure && go.k.path;
-  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : none ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet', none ? T('setup.ct_kopia_hint') : '');
+  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : none ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet', none ? [T('setup.ct_kopia_hint'), go.k.time ? T('setup.ct_kopia_when', { when: fmt.relative(go.k.time) }) : ''].filter(Boolean).join(' ') : '');
 }
 
 /** «Partners» as a section: a row per partner office — what the last backup sent there, how fast, what was left out and why */
@@ -3963,14 +3992,17 @@ function noUndo(key) {
   setupDraftKeep();
 }
 /** The new things one «no» for all can be said to: not an app that is backed up and got one more container, not a folder that goes with its app - and never what the user set by hand */
-const noRows = (fits = () => true) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && !x.hand && x.noable && fits(x));
+const noRows = (fits = () => true, hand = (x) => x.hand) => setupNewRows().filter((x) => x.key && !x.owned && !x.no && !hand(x) && x.noable && fits(x));
 /**
  * No to every new thing the list takes in: the apps and VMs first - a share one of them lies in, and its folder, are theirs until then.
+ * By hand is what was so before the first «no»: a share whose level follows an app's «no» is none.
  * `fits`: which rows - the ones left open are only answered by a button that stands over them (K25)
  */
 function noAll(fits = (x) => !x.later) {
+  const id = (x) => x.own || x.key;
+  const mine = new Set(setupNewRows().filter((x) => x.hand).map(id));
   for (let i = 0; i < 3; i++) {
-    const keys = new Set(noRows(fits).map((x) => x.key));
+    const keys = new Set(noRows(fits, (x) => mine.has(id(x))).map((x) => x.key));
     if (!keys.size) return;
     const first = [...keys].filter((k) => /^(app|vm):/.test(k));
     (first.length ? first : [...keys]).forEach(noSet);
@@ -7743,8 +7775,7 @@ function unitLeft(unit, ids, plan) {
   const excl = dget(`share|${share}|exclude_dataset`, []) || [];
   const folder = (ds) => { const p = ds.split('/').slice(1); return told.get(ds) || (p[0] === share && p.length > 1 ? p.slice(1).join('/') : ds); };
   const kids = sh.children.filter((ds) => typeof ds === 'string' && !/(^|\/)[._]UnraidSecretaryOffice-trash/.test(ds) && !/\.(aside|putback|restored)-\d{8}-\d{6}(\/|$)/.test(ds)
-    && !excl.some((e) => ds === e || ds.startsWith(e + '/'))).map((ds) => ({ dataset: ds, folder: folder(ds) }))
-    .filter((k) => !(((state && state.kopia_keys) || {}).stays || []).includes(`${share}/${k.folder}`));       // 2.1.2: Kopia's own folder, here on purpose
+    && !excl.some((e) => ds === e || ds.startsWith(e + '/'))).map((ds) => ({ dataset: ds, folder: folder(ds) }));
   const top = vm ? (vm.v.own || []).map(String) : af ? kids.filter((k) => k.folder === af.dir).map((k) => k.dataset) : null;
   const mine = top ? kids.filter((k) => top.some((t) => k.dataset.startsWith(t + '/'))) : kids;
   return mine.filter((k) => {
@@ -7756,9 +7787,11 @@ function unitLeft(unit, ids, plan) {
     return !(a && all(`app|${a.name}|partner`));
   });
 }
-/** … as a label on the unit's row in the setup, null: it goes to no partner, or whole */
+/** … as a label on the unit's row in the setup, null: it goes to no partner, or whole. Kopia's own folder, here on purpose, is none to warn of (2.1.2) */
 function leftChip(unit) {
-  const left = unitLeft(unit, setupPartners().filter((p) => partnerUnits(setup.draft, p.id).includes(unit)).map((p) => p.id), setup.plan);
+  const stays = ((state && state.kopia_keys) || {}).stays || [];
+  const share = unit === 'place' ? dget('general|dumps_share', '') : unit.replace(/^share:/, '');
+  const left = unitLeft(unit, setupPartners().filter((p) => partnerUnits(setup.draft, p.id).includes(unit)).map((p) => p.id), setup.plan).filter((k) => !stays.includes(`${share}/${k.folder}`));
   return left.length ? chip(T('setup.partner_left', { list: namesSome(left.map((c) => c.folder || c.dataset)) }), 'warn', T('setup.partner_left_hint')) : null;
 }
 const shareLeftOut = (sh) => (sh && Array.isArray(sh.partner_left) ? sh.partner_left : []).filter((c) => c && (c.folder || c.dataset));
@@ -10816,7 +10849,7 @@ if (globalThis.OFFICE_DESK_TESTS) {
     truth, rowProt, sharesFact, sumLevel, shareLeftOut, unitLeft, leftLines, partnerSpace, partnerShort, partnerParts, setupDeriveItems, appNoSnap,
     setState: (s) => { state = s; },
     setupDraftFromPlan, setupNewLines, setupNewRows, setupChanges, setupSaved, waitingFolders, waitChoice, waitSet, levelOf, waitingText, appSharesText,
-    keysGo, keysLines, keysTarget, keysChip, setupMakeDataset, setupMakeFolder, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
+    keysGo, keysLines, keysTarget, keysChip, leftChip, kopiaCacheText, setupMakeDataset, setupMakeFolder, placeLines, placeVerdict, placeOffsite, placeNotes, placeFitting, placeOfferLines, setupPlaceMade, setupDraftKeep, setupDerive, dset, setupEdits,
     PRESETS, presetChoose, presetForget, presetKeep, presetChanged, presetKopiaState, firstUpload, presetKeptList, presetStartText,
     presetCardsOf, presetCardOf, presetApply, presetPartners, levelPick, modeSelect, placeLevelPick, partnerListOf, partnerListSet, setupApply, placeFollow, placeWord, placeHomes, placeLocal, placeSet, lastCell, pkWhy, setupDecisions, setupDropped, setupShown, firstOut, firstOutBox, newIgnores, noSet, noUndo, noRows, noAllButton, setupNewHead, laterBack, laterOver, laterAnswers, laterDone, targetRowNode, noAll, leftOpen, ignoreLines, twOffice, setTw: (v) => { tw = v; }, laterSet, isLater, newParts, newOnly, laterLabel, placeCannotLine, placeApplyLines, partnerBareLines, appDataOnly, setupMigrated, LEVEL_FIELDS,
     partnerNowText, partnerRateOf, partnerTotalOf, runModeOf, progress, partnerUnits, partnerSectionRows, partnerApplyLines, setupChangeItems, listChangeText, knownText, diffMark, whyFold, folderOf, ownDataset, setupMakeDataset, setupMakeFolder, ownFold, appPartner, vmPartner, shareGoesTo, placeGoesTo, unitVia, levelWord, viaChip, offChip, partnerShareLines, appDepGaps, depCovered, depTicked, depClick, depGain, depPartners, setupInitLevels, setupDeclinedApply, declinedList, ownFoldersOf, setupModel, partnerApplyText, setupDecline, setupApplyChanges, minuteTaken, bubbleText, deskActions,
