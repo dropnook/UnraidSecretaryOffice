@@ -2150,7 +2150,7 @@ function opStopped() {
   if (!bad.length) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
-  if (old.length) out.push(el('div', 'callout warn', [T('op.old', { names: say(old) }), ...opAuto()].join(' ')));
+  if (old.length) out.push(el('div', 'callout warn', [...opAuto(), T('op.old', { names: say(old) })].join(' ')));
   out.push(...bad.map(opPatient), sum);
   if (rest.length) {
     const box = el('div', 'hc-part-box');
@@ -2196,8 +2196,8 @@ function opText(o) {
   const parity = o.parity ? [T('op.after_parity')] : [];
   if (o.broken) return [T(o.phase === 'undoing' ? 'op.broken_undo' : 'op.broken', p), ...parity];
   if (o.phase === 'ok') return [T('op.done', p), T('op.after'), ...parity];
-  if (o.phase === 'reboot') return [T('op.done_reboot', p), ...opAuto(), T('op.after'), ...parity];
-  if (o.phase === 'undone') return o.told === false ? [T('op.undone_reboot', p), ...opAuto()] : [T('op.undone', p)];
+  if (o.phase === 'reboot') return [T('op.done', p), ...opAuto(), T('op.done_reboot', p), T('op.after'), ...parity];
+  if (o.phase === 'undone') return [T('op.undone', p), ...(o.told === false ? [...opAuto(), T('op.undone_reboot', p)] : [])];
   return ['half', 'astray', 'undo_half'].includes(o.phase) ? [T(`op.${o.phase}`, p)] : [];
 }
 /** … and the backups in /boot no operation here tells of */

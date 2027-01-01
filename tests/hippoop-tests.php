@@ -778,6 +778,9 @@ function testHippoOpSmall(): void
         $parts = hippoOpRecord()['MODEL_SERIAL-disk1']['table']['parts'];
         same('hippo op small: the kernel has the good partitions, and no more: told', [true, false, false], [hippoOpTold('sdc', $parts, $p), hippoOpTold('sdc', [...$parts, [2, 999 * 512, 512]], $p), hippoOpTold('sdc', [], $p)]);
 
+        $twin = ['twin' => true, 'place' => 'data', 'device' => 'sdc', 'id' => 'MODEL_SERIAL-disk1'];
+        same('hippo op small: two disks with one serial, and nothing in the record: which one it is is the trouble, not the record', ['unsure', 'none'], [hippoOpCant(null, 'disk1', $twin, $p), hippoOpCant(null, 'disk1', ['twin' => false] + $twin, $p)]);
+
         // two names of a disk's that are no disk: an NVMe's, and an sg the kernel says nothing of
         same('hippo op small: the other names a disk can be opened by', [true, false, true, false], [hippoOpRaw('/dev/ng0n1', '241:0', 'nvme0n1', '/x'), hippoOpRaw('/dev/ng1n1', '241:1', 'nvme0n1', '/x'), hippoOpRaw('/dev/sg9', '21:9', 'sdc', '/x'), hippoOpRaw('/dev/pts/1', '136:1', 'sdc', '/x')]);
 
