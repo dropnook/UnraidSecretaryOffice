@@ -1459,6 +1459,11 @@ Desks know each other only through shared libraries (`backupProtection()`, `find
   away:** renames into the hidden `.UnraidSecretaryOffice-trash` on the same filesystem (datasets via `zfs rename`),
   `manifest.json` per run, put back or empty; Docker images/build cache can only be removed; nothing while a backup runs; things
   in use can't be chosen. Old `_…-trash`/`_…-restore` names read for good, never written (`storeroomIn()`, `officeHiddenNow()`).
+  **Can an image be downloaded again?** (2.1.2, K27; `clImagePull()`, the entry's `pull`): by `RepoDigests` of `docker image inspect`:
+  one there = yes, none = built or loaded here (`false`). Docker's containerd image store writes a digest next to every name, a built
+  image's too, and it is the image's own id: then `null`, «I don't know». The page says «can be pulled again» only for `true`
+  (`imageLines()`). **What holds the lock** (`busy_what`, `clBusyWhat()`): a drill or a restore is never called a backup. **A build cache
+  nobody asked Docker about yet** (the record of 2.1.0 doesn't count) is said, with a button (`unknownCache()`).
   **What Docker says its data takes** (2.1.1, K22; agent/lib/dockerdisk.php, the ONE place that asks): never `docker system df` —
   it walks every container's layer and every volume, minutes on a server with many layers, and dockerd goes on counting after
   the asker gave up (measured on 29.8.2: the whole question's CPU, twice when asked again at once). The API is asked per part, `GET /system/df?type=…`

@@ -3558,6 +3558,77 @@ async function newAnswers(browser) {
   res.ms = Date.now() - t0;
   return res;
 }
+// K27 (2.1.2): Ms. Dustdevil's Docker room - an image built here says so and the dialog before removing too, «can be pulled again» only
+// for the others; a build cache nobody asked about: said, the button asks; a drill is no backup. UC_SHOTS=<folder>: pictures (de)
+async function imageOrigin(browser) {
+  const res = { route: 'image origin', theme: 'dark', width: 0, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({ demo: true });
+  const read = (...f) => JSON.parse(fs.readFileSync(path.join(REPO, ...f), 'utf8'));
+  const W = read('public', 'desks', 'cleanup', 'lang', 'de.json');
+  const demo = read('tests', 'ui', 'demo', 'cleanup.json');
+  const image = (name, pull) => ({ id: `image:${name}`, kind: 'image', image_id: `sha256:${name}`, refs: [name], name, category: 'unused', bytes: 4.2e8, created: 1791398414, path: null, pull, used_by: [], notes: [], why: null, force: false });
+  const never = { at: null, size: null, reclaimable: null, count: null, shared: null, fail: null, run: null, last: null, images_gone: null };
+  const state = { ...demo, docker: { ...demo.docker, cache_at: null, build: never, list: [...demo.docker.list, image('nginx:1.27', true), image('werkzeug:latest', false), image('altes-labor:3', null)] } };
+  try {
+    for (const width of [1440, 390]) {
+      const fail = (what) => res.fails.push(`${width}: ${what}`);
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale: 'de-CH' });
+      await ctx.addInitScript(() => { try { localStorage.setItem('office.theme', 'dark'); localStorage.setItem('office.lang', 'de'); } catch (e) { /* none */ } });
+      const page = await ctx.newPage();
+      page.on('pageerror', (e) => fail(`page error: ${String(e.message).slice(0, 160)}`));
+      const shot = async (n) => { if (process.env.UC_SHOTS) await page.screenshot({ path: path.join(process.env.UC_SHOTS, `${n}-de-${width}.png`) }); };
+      const flat = async (what) => { if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) fail(`${what} is wider than the page`); };
+      const text = (sel) => page.locator(sel).first().innerText().catch(() => '');
+      h.setState('cleanup', state);
+      h.setPost('cleanup.cache_ask', () => ({ ok: true, state: { ...state, docker: { ...state.docker, cache_at: 1791551074, build: { ...never, at: 1791551074, size: 0, reclaimable: 0, count: 0, shared: 0 } } } }));
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/cleanup/tidy/docker`, { waitUntil: 'load' });
+      await page.getByText('werkzeug:latest').first().waitFor({ timeout: 12000 });
+      res.tested++;
+      let t = await text('#sso-desk');
+      for (const k of ['img.built', 'img.unknown', 'docker.build_never', 'docker.ask_now']) if (!t.includes(W[k])) fail(`the Docker room doesn't say «${W[k]}»`);
+      if (t.split(W['img.built']).length !== 2) fail('«built here» stands at more than the one image built here');
+      await flat('the Docker room');
+      await page.getByText(W['docker.build_never']).first().scrollIntoViewIfNeeded();
+      await shot('k27-1-images');
+      for (const name of ['nginx:1.27', 'werkzeug:latest', 'altes-labor:3']) {
+        const box = page.locator(`#sso-desk [data-place="item:image:${name}"] input[type=checkbox], #sso-desk .row:has-text("${name}") input[type=checkbox]`).first();
+        await box.check({ timeout: 4000 }).catch((e) => fail(`${name} can't be ticked: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      }
+      const remove = page.locator('#sso').getByRole('button', { name: new RegExp(`^${W['remove.button'] || 'Entfernen'}`) }).last();
+      await remove.click({ timeout: 4000 }).catch((e) => fail(`no button to remove: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      await page.waitForTimeout(300);
+      t = await text('#sso-dialog');
+      res.tested++;
+      for (const say of [W['remove.images_built'].one.replace('{names}', 'werkzeug:latest'), W['remove.images_unknown'].one.replace('{names}', 'altes-labor:3'), W['remove.images_rest']]) if (!t.includes(say)) fail(`before removing it isn't said: «${say}» - ${t.slice(0, 300)}`);
+      if (t.replace(W['remove.images_rest'], '').includes(W['remove.images'])) fail('before removing «images can be pulled again» is still said of all');
+      await shot('k27-2-entfernen');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+      await page.getByRole('button', { name: W['docker.ask_now'], exact: true }).first().click({ timeout: 4000 }).catch((e) => fail(`«Ask now»: ${String(e.message).split('\n')[0].slice(0, 120)}`));
+      await page.waitForTimeout(400);
+      res.tested++;
+      if (!h.posts.some((x) => x.action === 'cleanup.cache_ask')) fail('«Ask now» asked nothing');
+      if ((await text('#sso-desk')).includes(W['docker.build_never'])) fail('asked, and «not asked yet» still stands there');
+      h.setState('cleanup', { ...state, backup_running: true, busy_what: 'drill' });
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/cleanup/tidy/docker`, { waitUntil: 'load' });
+      await page.getByText('werkzeug:latest').first().waitFor({ timeout: 12000 });
+      t = await text('#sso-desk');
+      res.tested++;
+      if (!t.includes(W['notice.drill']) || t.includes(W['notice.backup'])) fail('a drill is still called a backup');
+      await shot('k27-3-uebung');
+      await ctx.close();
+    }
+  } catch (e) {
+    res.fails.push(`stopped: ${String(e && e.message).slice(0, 300)}`);
+  } finally {
+    await h.close();
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
 // 2.0.2: what a partner's copy is without - the overview's callout until «I know, thanks», the row's label, the partner's row with how
 // full it is; Mr. Restori's earlier copies under the newer one, fetched by their stamp. USO_COPY_SHOTS=<folder>: pictures (de).
 async function partnerCopy(browser) {
@@ -5402,6 +5473,7 @@ async function likeDialog(browser) {
 const walks = opt.states ? [] : WALK.filter((d) => !opt.only || routes.includes(d));
 results.push(...await Promise.all(walks.map((d) => routeWalk(browser, harness, d))));
 if (!opt.states && (!opt.only || routes.includes('cleanup/where'))) results.push(await cleanupMap(browser));
+if (!opt.states && (!opt.only || routes.includes('cleanup/tidy'))) results.push(await imageOrigin(browser));
 if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await dialogStack(browser, harness));
 if (!opt.states && (!opt.only || routes.includes('jack'))) results.push(await jackStructure(browser));
 if (!opt.states && (!opt.only || routes.includes('jack/setup'))) results.push(await jackGdbFlash(browser));

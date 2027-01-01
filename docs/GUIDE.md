@@ -739,7 +739,9 @@ She knows where everything lies and keeps it in order. She never deletes at once
 - **Docker's space:** images, volumes and containers are counted only when you click *Ask Docker*: on a server with
   many layers that takes minutes.
 - **Clearing away:** unused templates, stacks, appdata folders and Docker's leftovers go into a storeroom first.
-  Only images and the build cache go for good: images can be downloaded again, the cache is built anew.
+  Only images and the build cache go for good: the cache is built anew, and an image from a registry can be downloaded again.
+- **Images you built yourself** say *built here, not downloadable*, in the list and before you remove them. When Docker
+  doesn't say where an image came from (its containerd store), she says she doesn't know.
 - **Docker's build cache:** what `docker build` kept. It can hold the layers of images you deleted, so their space comes
   free in full only once it goes too. Docker clears it in the background. When Docker doesn't answer, she says so.
 - **Logos** for containers without a picture.
