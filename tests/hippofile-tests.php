@@ -424,7 +424,7 @@ final class HippoBench
         $read = fn (int $at, int $n): array => $f === '' ? [1, ''] : [0, (string) file_get_contents($f, false, null, $from + $at, $n)];
         return match ($what) {
             'start' => $read(0, (int) ($with['n'] ?? 1) * HIPPO_MIB),
-            'spot'  => $read((int) $with['at'], (int) $with['n']),
+            'spot'  => (int) $with['n'] % 4096 === 0 ? $read((int) $with['at'], (int) $with['n']) : [1, ''],              // past the cache a disk of 4096-byte sectors gives no less
             'table' => [0, "label: made up\ndevice: /dev/$dev\n"],
             'marks' => [0, (string) json_encode(['signatures' => array_map(fn (array $m): array => ['offset' => sprintf('0x%x', $m[0]), 'length' => (string) $m[1], 'type' => $m[3] ?? 'x', 'uuid' => $m[2]], $this->found($dev, $read))])],
             default => [0, ''],

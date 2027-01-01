@@ -687,11 +687,32 @@ function testHippoOpMoved(): void
                     $says !== 'OK' && $says !== 'not in it' && $o->sum() === $sum || $odd[] = trim($line) . " $says";
                 }
                 same("$at: … with a line of that question lost neither", [true, []], [count($fits) > 5, $odd]);
+                if ($fs === 'xfs') {                    // the sheet could bring its mark back, onto the same shell
+                    $o->b->write($dev, $first * 512, str_repeat("\0", 4));
+                    $whole = $sum;
+                    $sum = $o->sum();
+                    same("$at: … its mark gone as well: no, and nobody is sent to the sheet for it", ['long', $sum], [$o->operate($name)['no'] ?? null, $o->sum()]);
+                    $o->b->write($dev, $first * 512, 'XFSB');
+                    same("$at: … (the mark is back)", $whole, $o->sum());
+                }
             }
         } finally {
             $o->close();
         }
     }
+
+    // which second sign is asked for, and where
+    $uuid = bin2hex(random_bytes(16));
+    $asked = [];
+    $at = function (?int $place) use ($uuid, &$asked): callable { return function (int $at, int $n) use ($place, $uuid, &$asked): string { $asked[] = $at; return str_pad($at === $place ? str_repeat("\0", 32) . hex2bin($uuid) : '', $n, "\0"); }; };
+    $long = ['xfs' => ['second' => 50 * HIPPO_MIB], 'btrfs' => ['bytes' => 200 * HIPPO_MIB], 'zfs' => [0 => ['pool' => $uuid], 2 => ['pool' => $uuid], 3 => ['pool' => $uuid]]];
+    $second = fn (array $s, string $fs, ?int $place): bool => hippoSecond($s, $fs, $uuid, 300 * HIPPO_MIB, $at($place));
+    same('hippo second: XFS and btrfs: there, and not there', [[true, false], [true, false]], [[$second($long, 'xfs', 50 * HIPPO_MIB), $second($long, 'xfs', null)], [$second($long, 'btrfs', 64 * HIPPO_MIB), $second($long, 'btrfs', null)]]);
+    same('hippo second: … asked at these places alone', [50 * HIPPO_MIB, 64 * HIPPO_MIB], array_values(array_unique($asked)));
+    $asked = [];
+    same('hippo second: ZFS: the third label; the fourth alone may be the third, moved by one label', [true, false], [$second($long, 'zfs', null), $second(['zfs' => [0 => ['pool' => $uuid], 3 => ['pool' => $uuid]]], 'zfs', null)]);
+    same('hippo second: a btrfs that ends before its copy, LUKS, ext: none to ask for', [true, true, true, []], [$second(['btrfs' => ['bytes' => 60 * HIPPO_MIB]], 'btrfs', null), $second([], 'luks', null), $second([], 'ext4', null), $asked]);
+    same('hippo second: an XFS whose second allocation group isn\'t in the partition', false, $second(['xfs' => ['second' => 400 * HIPPO_MIB]], 'xfs', 400 * HIPPO_MIB));
 
     // the sheet's block alone: every kind of file system, and each line of the question lost
     $o = new HippoOpBench('hippo-op-moved-sheet');
@@ -1309,7 +1330,7 @@ function testHippoOpSilent(): void
         $GLOBALS['hippoOpShell'] = $shell;
         same('hippo op silent: ended in the middle of the way back: the disk was looked at', ['failed', 'other'], [$no, $o->shown('disk1')['look']['state'] ?? null]);
         $x = json_decode($then, true);
-        $x['disks']['MODEL_SERIAL-disk1']['at'] = hippoOps()[0]['since'];
+        $x['disks']['MODEL_SERIAL-disk1']['at'] = hippoOps()[0]['at'];
         file_put_contents(hippoOpDir() . '/look.json', json_encode($x));
         same('hippo op silent: … and the look from before it, when all was well, doesn\'t make it «done»', ['undoing', true], [$ops()['phase'], $ops()['broken']]);
 

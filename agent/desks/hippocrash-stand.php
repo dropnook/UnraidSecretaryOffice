@@ -45,20 +45,22 @@ function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
     [, $from, $size] = array_column($good['parts'], null, 0)[(int) ($e['part'] ?? 1)] ?? [0, 0, 0];
     $fs = !empty($e['luks']) ? 'luks' : (string) ($e['fs'] ?? '');
     $uuid = hippoWhyPlain((string) ($e['uuid'] ?? ''));
-    $mute = new ArrayObject();                                  // the places it didn't answer at
-    $on = fn (int $start, array $marks = []): callable => function (int $at, int $n) use ($k, $start, $marks, $mute): ?string {
-        if ($start + $at + $n > $k['size']) {
-            return null;
-        }
-        [$exit, $out] = hippoAsk('spot', $k['dev'], ['at' => $start + $at, 'n' => $n]);
-        if ($exit !== 0 || strlen($out) !== $n) {
-            $mute[] = $at;
-        }
-        foreach (count($mute) > 0 ? [] : $marks as [$place, $hex]) {
-            $mark = (string) @hex2bin($hex);                    // … with the record's marks back in their places, in memory alone: just what the sheet's block would do, and only where nothing stands
-            $out = $place >= $at && $place + strlen($mark) <= $at + $n && trim(substr($out, $place - $at, strlen($mark)), "\0") === '' ? substr_replace($out, $mark, $place - $at, strlen($mark)) : $out;
-        }
-        return count($mute) > 0 ? null : $out;
+    $mute = 0;                                                  // at how many places it didn't answer
+    $on = function (int $start, array $marks = []) use ($k, &$mute): callable {
+        return function (int $at, int $n) use ($k, $start, $marks, &$mute): ?string {
+            if ($start + $at + $n > $k['size']) {
+                return null;
+            }
+            [$exit, $out] = hippoAsk('spot', $k['dev'], ['at' => $start + $at, 'n' => $n]);
+            if ($exit !== 0 || strlen($out) !== $n) {
+                $mute++;
+            }
+            foreach ($mute > 0 ? [] : $marks as [$place, $hex]) {
+                $mark = (string) @hex2bin($hex);                    // … with the record's marks back in their places, in memory alone: just what the sheet's block would do, and only where nothing stands
+                $out = $place >= $at && $place + strlen($mark) <= $at + $n && trim(substr($out, $place - $at, strlen($mark)), "\0") === '' ? substr_replace($out, $mark, $place - $at, strlen($mark)) : $out;
+            }
+            return $mute > 0 ? null : $out;
+        };
     };
     $s = $size > 0 && $from + $size <= $k['size'] ? hippoWhyStands($on($from), $size) : null;
     $fs = in_array($fs, ['', 'auto'], true) ? (string) hippoWhyLives($s) : $fs;
@@ -116,7 +118,7 @@ function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
             $leads = $strange ? 'else' : $leads;
         }
     }
-    return count($mute) > 0 ? null : ['own' => $own, 'fits' => $fs === 'luks' ? $once <= $size : $need !== null && $need <= $size, 'moved' => $moved, 'leads' => $leads];
+    return $mute > 0 ? null : ['own' => $own, 'fits' => $fs === 'luks' ? $once <= $size : $need !== null && $need <= $size, 'moved' => $moved, 'leads' => $leads];
 }
 
 /**
