@@ -20,8 +20,9 @@ function hippoMakeGpt(array $parts, int $size = HIPPO_T_SIZE, int $sector = 512,
     $n = intdiv($size, $sector);
     $list = intdiv(16384, $sector);
     $entries = '';
-    foreach ($parts as $i => [$first, $last]) {
-        $entries .= md5('linux', true) . md5("$id part $i", true) . pack('PP', $first, $last) . str_repeat("\0", 80);
+    foreach ($parts as $i => $part) {                       // [first, last, name]
+        [$first, $last] = $part;
+        $entries .= md5('linux', true) . md5("$id part $i", true) . pack('PP', $first, $last) . str_repeat("\0", 8) . str_pad(implode("\0", str_split($part[2] ?? "\0")), 72, "\0");
     }
     $entries = str_pad($entries, 16384, "\0");
     $head = function (int $self, int $other, int $at) use ($n, $list, $entries, $id, $sector): string {

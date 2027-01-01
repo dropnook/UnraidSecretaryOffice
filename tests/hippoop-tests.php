@@ -1418,11 +1418,30 @@ function testHippoOpSilent(): void
         file_put_contents($mine = "{$o->room}/boot/" . hippoSheetName(hippoOpRecord()['MODEL_SERIAL-disk1']) . '-20270101-130000-start.img', 'mine');
         same('hippo op silent: a backup of the disk\'s beginning is never written over', ['save', 'mine', $sum], [$o->operate('disk1')['no'] ?? null, file_get_contents($mine), $o->sum()]);
 
-        // and a server without zdb: the sheet's block can't ask a ZFS how long it is
+        // a partition's name is anybody's text, and may read like a place: the place it is at counts
+        $e = hippoOpRecord()['MODEL_SERIAL-disk1'];
+        $len = intdiv(hippoWhyImage('xfs')['size'], 512);
+        $size = (int) filesize($o->b->at['sdc'][0]);
+        [$at, $ext] = hippoMade('ext4');
+        [, $luks, , , $uuid] = hippoMade('luks2');
+        foreach (['another file system in a partition' => [2048, 400000, 'start= 900000, size= 8', $e, 2048 * 512 + $at, $ext], 'an encrypted one made longer' => [64, $len + 2048, 'start= 64, size= 8', ['luks' => true, 'uuid' => $uuid] + $e, 32768, $luks]] as $what => [$first, $n, $name, $entry, $to, $bytes]) {
+            foreach (['files' => false, $name => true] as $called => $odd) {
+                $ends = hippoMakeGpt([[$first, $first + $n - 1, $called]], $size, 512, 'tool');
+                $o->b->write('sdc', $to, $bytes);
+                $o->b->write('sdc', 0, substr($ends[0], 0, 17408));
+                $o->b->write('sdc', $size - 33 * 512, substr($ends[1], -33 * 512));
+                $blocks = array_column(hippoSheet($entry), 1, 0);
+                $GLOBALS['hippoOpShell']($blocks['table']);
+                $sum = $o->sum();
+                $says = explode("\n", rtrim($GLOBALS['hippoOpShell']($blocks['write'])));
+                same("hippo op silent: $what" . ($odd ? ', and its name reads like another place' : '') . ': STOP, and nothing is written', ['STOP', $sum], [end($says), $o->sum()]);
+            }
+        }
+
         $o->accident('sdh', 'zero');
         $blocks = array_column(hippoSheet(hippoOpRecord()['MODEL_SERIAL-tank']), 1, 0);
         unlink("{$o->b->tmp}/cmds/zdb");
-        $shell = $GLOBALS['hippoOpShell'];
+        $shell = $GLOBALS['hippoOpShell'];          // a server without zdb: the sheet's block can't ask a ZFS how long it is
         $shell($blocks['table']);
         $sum = $o->sum();
         $says = explode("\n", rtrim($shell($blocks['write'])));
