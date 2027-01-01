@@ -825,17 +825,94 @@ function kopiaKeysAsk(string $stamp, string $why, ?float $mono = null): void
     }
     $GLOBALS['kopiaKeysAsked'] = ['stamp' => $stamp, 'at' => $mono];
     try {
-        ($GLOBALS['kopiaKeysLaunch'] ?? 'hostLaunch')('backup-kopia-keys', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-kopia-keys']);
+        ($GLOBALS['kopiaKeysLaunch'] ?? 'hostLaunch')('backup-kopia-keys', [PHP_BINARY, OFFICE_DIR . '/agent/agent.php', 'job', 'backup-kopia-keys', $why]);
     } catch (Throwable $e) {
         logLine('Mr. Backup: where Kopia\'s keys lie could not be looked at: ' . $e->getMessage());
     }
 }
 
-/** The job */
-function kopiaKeysJob(): int
+/** settings.ini as it stands now; none: [] */
+function kopiaKeysSettings(): array
 {
     $file = BACKUP_DATA_DIR . '/settings.ini';
-    return kopiaKeysLook(is_file($file) ? backupReadSettings($file) : []) === null ? 1 : 0;
+    return is_file($file) ? backupReadSettings($file) : [];
+}
+
+/** In RAM: held while one looks - one look at a time */
+function kopiaKeysLockFile(): string
+{
+    return ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . '/keys.lock';
+}
+
+/** … and there while a look could not begin, with the reason it was asked for (kopiaKeysWaited()) */
+function kopiaKeysWaitsFile(): string
+{
+    return ($GLOBALS['cacheRunDir'] ?? RUN_DIR) . '/keys.waits';
+}
+
+/**
+ * The job, $args: why it was asked for. Asked for twice (the page and the end of «Make it a dataset of its own…»): one looks, the other finds
+ * nothing due any more; none given: it looks. The engine at it right before it would begin (a run may have started since it was handed over),
+ * or another look going on: it does not begin and leaves keys.waits - kopiaKeysWaited() hands it over once more when that is over.
+ * $h (the tests'): settings, and as kopiaKeysLook() and kopiaKeysDue().
+ */
+function kopiaKeysJob(array $args = [], array $h = []): int
+{
+    $why = is_string($args[0] ?? null) ? $args[0] : '';
+    $settings = $h['settings'] ?? kopiaKeysSettings();
+    $state = $h['state'] ?? BACKUP_DATA_DIR . '/state';
+    @mkdir(dirname(kopiaKeysLockFile()), 0700, true);
+    $lock = @fopen(kopiaKeysLockFile(), 'ce');
+    $mine = !$lock || flock($lock, LOCK_EX | LOCK_NB);
+    try {
+        if ($mine && $why !== '' && kopiaKeysDue(kopiaKeysMemory(), kopiaKeysNow($settings, $h)['stamp'], $why === 'open', ['held' => fn (): bool => false] + $h) === null) {
+            return 0;
+        }
+        if (!$mine || ($h['held'] ?? fn (): bool => flockHeld("$state/lock"))()) {
+            writeAtomic(kopiaKeysWaitsFile(), "$why\n", 0600, 0, 0);
+            return 0;
+        }
+        return kopiaKeysLook($settings, $h) === null ? 1 : 0;
+    } finally {
+        if ($lock) {
+            fclose($lock);
+        }
+    }
+}
+
+/**
+ * A look that could not begin (keys.waits), handed over once more as soon as neither the engine nor another look is at it: true. Once for each
+ * time it was put off - and it is put off again only by another run. $h (the tests'): settings, state, held, and as kopiaKeysNow().
+ */
+function kopiaKeysWaited(array $h = []): bool
+{
+    $mark = kopiaKeysWaitsFile();
+    clearstatcache(true, $mark);
+    $state = $h['state'] ?? BACKUP_DATA_DIR . '/state';
+    if (!is_file($mark) || ($h['held'] ?? fn (): bool => flockHeld("$state/lock"))() || flockHeld(kopiaKeysLockFile())) {
+        return false;
+    }
+    $why = trim((string) @file_get_contents($mark, false, null, 0, 64));
+    if (!@unlink($mark)) {
+        return false;                   // (never again and again)
+    }
+    unset($GLOBALS['kopiaKeysAsked']);  // it was asked for and did not begin: «not twice an hour» does not count it
+    kopiaKeysAsk(kopiaKeysNow($h['settings'] ?? kopiaKeysSettings(), $h)['stamp'], $why);
+    return true;
+}
+
+/**
+ * «Make it a dataset of its own…» went through, told by its job while it still holds the engine's lock (rsJob()): what stays here on purpose is
+ * told to the engine at once, by the last look and the datasets as they are now - so the very next run is right, also one that begins before
+ * anybody looked anew. Nobody looked yet, or Kopia's folder was not known: nothing to tell, the look does it. $h (the tests'): settings,
+ * children, binds, mounts, state.
+ */
+function kopiaKeysMade(array $h = []): void
+{
+    $memory = kopiaKeysMemory();
+    $children = $h['children'] ?? backupZfsChildren(true);
+    $stays = kopiaKeysStays(kopiaKeysFolders($memory['find'], $memory['found'], $children), $children, $h['binds'] ?? backupPlanParts()['containers'] ?? [], [(string) ($memory['find']['container'] ?? '')]);
+    kopiaKeysEngine($h['settings'] ?? kopiaKeysSettings(), $stays, $h['mounts'] ?? null, $h['state'] ?? null, fn (): bool => false);
 }
 
 /** What every look and every page goes by, as it stands now: the datasets in the shares, the targets, what arrived, the shares that go */
@@ -952,9 +1029,14 @@ function kopiaKeysKept(array $settings, ?bool $open = false, array $h = []): ?ar
         'looked' => array_values(array_filter($at['shares'], fn ($x) => $whole[$x] ?? false)), 'env_sure' => $memory['env']['sure'], 'time' => $memory['time']];
 }
 
-/** Looked at since the state was made: the state anew */
+/** Looked at since the state was made: the state anew; and a look that waits for a run's end (every few seconds) */
 function kopiaKeysTick(): void
 {
+    static $last = null;
+    if ($last === null || hrtime(true) - $last > 5e9) {
+        $last = hrtime(true);
+        kopiaKeysWaited();
+    }
     clearstatcache(true, kopiaKeysFile());
     $at = (int) @filemtime(kopiaKeysFile());
     if ($at !== ($GLOBALS['kopiaKeysSeen'] ??= $at)) {

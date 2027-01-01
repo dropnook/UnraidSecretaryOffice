@@ -88,7 +88,7 @@ engine() { env -u XDG_RUNTIME_DIR bash "$W/s/tree/backup/$1" "${@:2}" </dev/null
 keys() { office s '$s = backupReadSettings(BACKUP_DATA_DIR . "/settings.ini"); return backupKopiaKeys($s);'; }
 keys_look() {       # the job as the agent asks for it, and its end
     local was; was=$(jq -r '.time // 0' "$W/s/data/backup/kopia-keys.json" 2>/dev/null || echo 0)
-    sleep 1; office s 'kopiaKeysAsk("scenario", "open"); return true;' >/dev/null
+    sleep 1; office s 'kopiaKeysAsk("scenario", ""); return true;' >/dev/null
     until_ok 60 looked_since "${was:-0}" || { say "the look at Kopia's keys did not end"; return 1; }
 }
 looked_since() { [[ $(jq -r '.time // 0' "$W/s/data/backup/kopia-keys.json" 2>/dev/null) -gt $1 ]]; }
@@ -248,11 +248,10 @@ own_dataset() {
     cell "the order, by atd" order dataset kopia "$KOPIA"
     cell "it is one" is_dataset kopia
     cell "Kopia runs on and is connected" until_ok 60 connected
-    keys_look                                           # as the open page does after it: only this look tells the engine that it stays here on purpose
-}
+}                                                       # … and nobody looks at the page: the next run comes at once
 stays() {
     local was=$SNAP
-    say "3 the next run"
+    say "3 the next run, right after the button's job"
     backup || return 1
     cell "it ends «ok»: that this stays here is no warning" result ok
     cell "only what changed travels" part "$was"

@@ -127,7 +127,7 @@ desk('backup', [
                                                    'no_fresh_ok' => boolField($r, 'no_fresh_ok')]),
     ],
     'jobs'    => ['backup-kopia-cache' => fn (array $args) => backupKopiaCacheJob($args),       // 2.0.2: how big Kopia's own cache is
-                  'backup-kopia-keys' => fn (array $args) => kopiaKeysJob(),                     // 2.1.2: where Kopia's keys lie and whom they go to (lib/kopiakeys.php)
+                  'backup-kopia-keys' => fn (array $args) => kopiaKeysJob($args),                     // 2.1.2: where Kopia's keys lie and whom they go to (lib/kopiakeys.php)
                   'backup-letgo' => fn (array $args) => backupLetGoJob($args),
                   'backup-format' => fn (array $args) => backupFormatJob($args),
                   // the scheduled backup (job.sh, before the engine): waits while Ms. Moverelli's run goes (agent/lib/nightorder.php)
@@ -169,7 +169,7 @@ desk('backup', [
             return ['the start queued for the next minute'];
         },
         'files' => fn (): array => [DATA_DIR . '/backup/declined-reset.json', DATA_DIR . '/backup/place-local.json', RUN_DIR . '/backup-silent.json', RUN_DIR . '/' . BACKUP_PARTNER_RATE_FILE,
-                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json', backupKopiaCacheFile()],
+                                    RUN_DIR . '/backup-upload.json', RUN_DIR . '/backup-rough.json', backupKopiaCacheFile(), kopiaKeysWaitsFile()],
     ],
 ]);
 

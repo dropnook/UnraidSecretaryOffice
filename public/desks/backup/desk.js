@@ -8049,6 +8049,11 @@ function datasetProgress(target, id, stack, w = 'dsw') {      // w: the words - 
   look();
 }
 
+/** 2.1.2: do Kopia's own keys lie in the folder a dialog is about, as the last look says? */
+function keysIn(target) {
+  return (((state && state.kopia_keys) || {}).folders || []).some((f) => `${f.path}/`.startsWith(`${target.share}/${target.dir}/`));
+}
+
 /**
  * «Make it a dataset of its own…»: the dialog says plainly that this step is delicate, when the last backup ran (none
  * fresh — «Make it» stays grey until the user says he knows, or «Back up first»), what stops and for about how long;
@@ -8091,7 +8096,11 @@ async function setupMakeDataset(target) {
   box.appendChild(el('p', '', T('dsw.no_swap', { share: target.share })));
   box.appendChild(el('p', 'role', T('dsw.how', { dataset: j.target.dataset })));
   // 2.0.4: Ms. Dustdevil not hired - nobody's page shows her storeroom then: where it is
-  if (!(Office.desks.get('cleanup') || {}).hired) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
+  const dustdevil = !!(Office.desks.get('cleanup') || {}).hired;
+  if (!dustdevil) box.appendChild(el('p', 'role', T('dsw.how_alone', { path: `/mnt/user/${target.share}/.UnraidSecretaryOffice-trash` })));
+  // 2.1.2: Kopia's own keys in it: the old copy goes on travelling with its share until it is gone
+  const gets = keysIn(target) ? shareGoesTo(target.share, setup.plan).map((p) => p.name) : [];
+  if (gets.length) box.appendChild(el('p', 'callout warn', T(dustdevil ? 'dsw.keys' : 'dsw.keys_alone', { share: target.share, names: gets.join(', ') })));
   let ok = fresh && !stackRunning;
   const tick = el('label', 'check');
   const cb = el('input');
@@ -8157,7 +8166,7 @@ async function setupMakeFolder(target) {
   if (partners.length) box.appendChild(el('p', '', T('dfw.partner', { partners: partners.map((p) => p.name).join(', '), share: target.share })));
   if (key && levelOf(key) === 2) box.appendChild(el('p', '', T('dfw.kopia')));
   // 2.1.2: Kopia's own keys in it: as a plain folder they travel again
-  const keyed = (((state && state.kopia_keys) || {}).folders || []).some((f) => f.own && `${f.path}/`.startsWith(`${target.share}/${target.dir}/`));
+  const keyed = keysIn(target);
   const gets = keyed ? shareGoesTo(target.share, setup.plan).map((p) => p.name) : [];
   if (keyed) box.appendChild(el('p', gets.length ? 'callout warn' : '', gets.length ? T('dfw.keys', { share: target.share, names: gets.join(', ') }) : T('dfw.keys_later', { share: target.share })));
   const last = j.last;

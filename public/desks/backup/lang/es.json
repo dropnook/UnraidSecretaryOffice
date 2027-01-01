@@ -2058,6 +2058,8 @@
   "dsw.how": "El nuevo dataset {dataset} hereda las propiedades de su pool; la carpeta antigua va al trastero de la señora Plumero (se devuelve desde allí). Si algo sale mal: la carpeta antigua vuelve, el dataset nuevo desaparece, todo se reinicia.",
   "dsw.no_swap": "Después, el señor Restori ya no puede intercambiar todo el recurso compartido {share} de una vez. Sigue recuperando carpetas sueltas.",
   "dsw.how_alone": "La señora Plumero no está en tu equipo. La carpeta antigua queda entonces en {path}, hasta que la quites tú o la contrates.",
+  "dsw.keys": "La copia antigua sigue teniendo la clave del almacenamiento y la contraseña de Kopia y viaja con {share} sin cifrar a {names}, hasta que vacíes el trastero.",
+  "dsw.keys_alone": "La copia antigua sigue teniendo la clave del almacenamiento y la contraseña de Kopia y viaja con {share} sin cifrar a {names}, hasta que borres esta carpeta antigua.",
   "dsw.no_fresh_ok": "Sé que no hay una copia reciente",
   "dsw.backup_first": "Primero una copia",
   "dsw.go": "Hacerlo",

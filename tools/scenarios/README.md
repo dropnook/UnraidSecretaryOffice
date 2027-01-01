@@ -447,8 +447,7 @@ ssh uso-test 'bash /tmp/uso-wip-keys-in/sc/kopia-keys.sh undo'      # after an a
 | 3 the next run | «ok» · incremental · Kopia's folder not there, the rest byte for byte · the old copy in the storeroom still goes, and the office says so; the storeroom emptied: no key file there, only the older copies are named · a second dataset said, once |
 | 4 «Make it a folder again…», by atd | Kopia connected · the key files there again · said again although «I know, thanks» was clicked |
 
-After step 2 the scenario has the office look for the keys, as the open page does: only that look tells the engine that the dataset stays here
-on purpose. A run that comes before it warns about the dataset once.
+Step 3 begins right after step 2, with no look at the page between: the job itself tells the engine that the dataset stays here on purpose.
 
 Exit: `0` green · `1` red · `2` refused · `3` not all as before (the journal `/boot/config/plugins/uso-wip-keys` stays: `undo` again).
 

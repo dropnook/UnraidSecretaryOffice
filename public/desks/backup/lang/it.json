@@ -2043,6 +2043,8 @@
   "dsw.how": "Il nuovo dataset {dataset} eredita le proprietà del suo pool; la vecchia cartella va nel ripostiglio della signora Spolverina (lì si rimette a posto). Se qualcosa va storto: la vecchia cartella torna, il nuovo dataset sparisce, tutto riavviato.",
   "dsw.no_swap": "Dopo, il signor Restori non può più scambiare tutta la condivisione {share} in una volta. Le singole cartelle le recupera ancora.",
   "dsw.how_alone": "La signora Spolverina non è nel tuo team. La vecchia cartella resta allora in {path}, finché non la togli tu o non assumi lei.",
+  "dsw.keys": "La vecchia copia contiene ancora la chiave dello storage e la password di Kopia e viaggia con {share} non cifrata verso {names}, finché non svuoti il ripostiglio.",
+  "dsw.keys_alone": "La vecchia copia contiene ancora la chiave dello storage e la password di Kopia e viaggia con {share} non cifrata verso {names}, finché non elimini questa vecchia cartella.",
   "dsw.no_fresh_ok": "So che non c’è un backup recente",
   "dsw.backup_first": "Prima un backup",
   "dsw.go": "Fallo",

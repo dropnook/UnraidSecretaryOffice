@@ -1623,10 +1623,10 @@ function backupChildDataset(string $share, string $rel, ?array $children = null)
 }
 
 /** The ZFS datasets mounted inside a share's folder on a pool or disk ("<share>/<sub>"), from the mount table, kept 10 s */
-function backupZfsChildren(): array
+function backupZfsChildren(bool $fresh = false): array
 {
     static $cache = ['t' => 0, 'list' => []];
-    if (time() - $cache['t'] < 10) {
+    if (!$fresh && time() - $cache['t'] < 10) {
         return $cache['list'];
     }
     $list = [];

@@ -563,7 +563,10 @@ a sleeping pool, Docker off or a search out of time leave what was found before 
 **The look is a job of its own**, after the pattern of `backup-kopia-cache`: `backup-kopia-keys` (`kopiaKeysJob()`, atd) looks (`kopiaKeysLook()`) and is the only writer of
 that file; `backupScan()`, the setup and the Night Watchman only read it against the settings as they stand (`kopiaKeysKept()`) and touch no disk. `kopiaKeysDue()` says when:
 once a day, after a run, when what goes or its datasets changed, after one of Ms. Dustdevil's purges, when Docker answers again or the disks it waited for are awake, when
-somebody opens the setup (not twice in 10 minutes); never while the engine holds its lock. A share out of time is noted with its day (`looks`) and left alone for it. `find` runs
+somebody opens the setup (not twice in 10 minutes); never while the engine holds its lock. The job looks at that lock itself, right before it begins, and takes `RUN_DIR/keys.lock`
+(one look at a time); can it not begin, it leaves `RUN_DIR/keys.waits` and the agent's tick hands it over once more when the way is free (`kopiaKeysWaited()`). Asked for twice, the second finds nothing due. **«Make it
+a dataset of its own…» and the way back** end with it (`rsDatasetTold()` in `rsJob()`): the engine is told while the job still holds its lock (`kopiaKeysMade()`, from the last look and the datasets as they are now), so a
+run right after it is right before anybody looked; then the look is asked for. A share out of time is noted with its day (`looks`) and left alone for it. `find` runs
 in `poolRead()` with the marker `RUN_DIR/keys.open`, so the array stop ends it like the cache's `du`; then nothing is written. The Night Watchman asks for no look. Mr. Backupsy's let-go
 keeps the file, as it keeps what «I know, thanks» was said to: both belong to settings.ini. **Compose** (`kopiaKeysStacks()`): a container that is away while its stack's files are there
 (Compose Manager's folder, or the files its labels named) is still Kopia; names with a value in the compose file, its env files and the stack's `.env` count, never the value; a variable

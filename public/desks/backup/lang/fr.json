@@ -2058,6 +2058,8 @@
   "dsw.how": "Le nouveau dataset {dataset} hérite des propriétés de son pool ; l’ancien dossier va dans le débarras de Madame Plumeau (à remettre de là). Si quelque chose tourne mal : l’ancien dossier revient, le nouveau dataset disparaît, tout redémarre.",
   "dsw.no_swap": "Après cela, Monsieur Restori ne peut plus échanger tout le partage {share} d'un coup. Il en récupère toujours les dossiers un par un.",
   "dsw.how_alone": "Madame Plumeau n'est pas dans ton équipe. L'ancien dossier reste alors dans {path}, jusqu'à ce que tu l'enlèves toi-même ou que tu l'engages.",
+  "dsw.keys": "L’ancienne copie contient encore la clé du stockage et le mot de passe de Kopia et voyage avec {share}, non chiffrée, chez {names}, jusqu’à ce que tu vides le débarras.",
+  "dsw.keys_alone": "L’ancienne copie contient encore la clé du stockage et le mot de passe de Kopia et voyage avec {share}, non chiffrée, chez {names}, jusqu’à ce que tu supprimes cet ancien dossier.",
   "dsw.no_fresh_ok": "Je sais qu’il n’y a pas de sauvegarde récente",
   "dsw.backup_first": "Sauvegarder d’abord",
   "dsw.go": "Le faire",

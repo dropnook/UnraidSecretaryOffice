@@ -2037,6 +2037,8 @@
   "dsw.how": "The new dataset {dataset} inherits its pool's properties; the old folder goes into Ms. Dustdevil's storeroom (put back there). Anything going wrong: the old folder back, the new dataset gone, started again.",
   "dsw.no_swap": "After this, Mr. Restori can no longer swap in the whole share {share} at once. He still brings back single folders of it.",
   "dsw.how_alone": "Ms. Dustdevil isn't on your team. The old folder then lies in {path}, until you remove it yourself or hire her.",
+  "dsw.keys": "The old copy still holds Kopia's storage key and password and travels with {share} to {names}, unencrypted, until you empty the storeroom.",
+  "dsw.keys_alone": "The old copy still holds Kopia's storage key and password and travels with {share} to {names}, unencrypted, until you delete this old folder.",
   "dsw.no_fresh_ok": "I know there is no fresh backup",
   "dsw.backup_first": "Back up first",
   "dsw.go": "Make it",

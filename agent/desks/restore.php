@@ -5669,7 +5669,14 @@ function rsJob(array $args): int
             rsMarkOthers($j, $id, $j['result']);
         } catch (Throwable) {
         }
+        $made = in_array($j['kind'] ?? '', ['make_dataset', 'make_folder'], true) && $j['result'] !== 'failed';
+        if ($made) {
+            rsDatasetTold(true);          // 2.1.2: while no run can begin yet
+        }
         rsLockRelease($lock);
+        if ($made) {
+            rsDatasetTold(false);
+        }
         if (is_resource($letgo)) {
             flock($letgo, LOCK_UN);
             fclose($letgo);
@@ -5679,6 +5686,21 @@ function rsJob(array $args): int
     }
     logLine("Mr. Restori: $id ({$j['kind']}: {$j['what']}) - {$j['result']}");
     return $j['result'] === 'failed' ? 1 : 0;
+}
+
+/**
+ * 2.1.2: a folder became a dataset of its own, or a plain folder again - was it Kopia's, its keys go elsewhere now: the engine is told while this
+ * job still holds its lock ($locked: kopiaKeysMade()), and right after it a look is asked for, whether anybody has the page open or not. Whatever
+ * goes wrong here, the job went through.
+ */
+function rsDatasetTold(bool $locked): void
+{
+    try {
+        $h = $GLOBALS['kopiaKeysMade'] ?? [];          // the tests'
+        $locked ? kopiaKeysMade($h) : kopiaKeysKept($h['settings'] ?? kopiaKeysSettings(), false, $h);
+    } catch (Throwable $e) {
+        logLine('Mr. Restori: where Kopia\'s keys go now could not be told: ' . $e->getMessage());
+    }
 }
 
 /**

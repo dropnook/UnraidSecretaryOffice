@@ -2037,6 +2037,8 @@
   "dsw.how": "Das neue Dataset {dataset} erbt die Eigenschaften seines Pools; der alte Ordner kommt in Frau Putzteufels Abstellkammer (dort zurücklegen). Geht etwas schief: alter Ordner zurück, neues Dataset weg, wieder gestartet.",
   "dsw.no_swap": "Danach kann Herr Restori den ganzen Share {share} nicht mehr auf einmal austauschen. Einzelne Ordner daraus holt er weiterhin zurück.",
   "dsw.how_alone": "Frau Putzteufel ist nicht in deinem Team. Der alte Ordner liegt dann in {path}, bis du ihn selbst entfernst oder sie einstellst.",
+  "dsw.keys": "Die alte Kopie enthält weiter Kopias Speicher-Schlüssel und Passwort und reist mit {share} unverschlüsselt zu {names}, bis du die Abstellkammer leerst.",
+  "dsw.keys_alone": "Die alte Kopie enthält weiter Kopias Speicher-Schlüssel und Passwort und reist mit {share} unverschlüsselt zu {names}, bis du diesen alten Ordner löschst.",
   "dsw.no_fresh_ok": "Ich weiss, dass es kein frisches Backup gibt",
   "dsw.backup_first": "Zuerst sichern",
   "dsw.go": "Machen",
