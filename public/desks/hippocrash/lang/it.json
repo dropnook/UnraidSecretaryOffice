@@ -888,6 +888,6 @@
   "board.why_copy": "Copia adesso su un altro disco tutto ciò che su {name} si apre ancora.",
   "found.code.tried": "Accanto a XFS c'è ancora la firma di un file system precedente. Ma il server ha già provato ad aprire XFS, i suoi messaggi sono qui sotto. Perciò non so con certezza se questa firma sia il motivo.",
   "board.why_type_back": "Se dopo Unraid dice ancora «Unmountable», per esempio «wrong or no file system»: non formattare, rimetti il tipo su «auto» e chiedi nel forum di Unraid.",
-  "board.why_log": "Non cancellare il log prima di aver copiato i file: altrimenti si perde ciò che è arrivato negli ultimi secondi prima dell'arresto improvviso, nella nostra prova fino a 695 file.",
-  "board.why_log_copy": "Copia prima i file di {name} su un altro disco: in sola lettura, con questo danno Btrfs di solito si apre ancora. Chiedi nel forum di Unraid come si fa e mostra ciò che c'è sotto «Che cosa ho visto»."
+  "board.why_log": "Non cancellare il log prima di aver copiato i file: gli ultimi secondi prima dell'arresto improvviso si trovano solo lì, nella nostra prova erano fino a 695 file.",
+  "board.why_log_copy": "Copia prima i file di {name} su un altro disco: in sola lettura, con questo danno Btrfs di solito si apre ancora, ma senza gli ultimi secondi. Chiedi nel forum di Unraid come si fa e mostra ciò che c'è sotto «Che cosa ho visto»."
 }

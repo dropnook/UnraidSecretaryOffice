@@ -888,6 +888,6 @@
   "board.why_copy": "Copie maintenant sur un autre disque tout ce qui s'ouvre encore sur {name}.",
   "found.code.tried": "À côté de XFS se trouve encore la signature d'un ancien système de fichiers. Mais le serveur a déjà essayé d'ouvrir XFS, ses messages figurent plus bas. Je ne sais donc pas avec certitude si cette signature est la cause.",
   "board.why_type_back": "Si Unraid indique ensuite toujours «Unmountable», par exemple «wrong or no file system» : ne formate pas, remets le type sur «auto» et demande sur le forum Unraid.",
-  "board.why_log": "N'efface pas le journal avant d'avoir copié les fichiers : sinon, ce qui est arrivé dans les dernières secondes avant le plantage est perdu, jusqu'à 695 fichiers lors de notre essai.",
-  "board.why_log_copy": "Copie d'abord les fichiers de {name} sur un autre disque : en lecture seule, Btrfs s'ouvre encore le plus souvent malgré ce dégât. Demande sur le forum Unraid comment faire et montre ce qui figure plus bas sous «Ce que j'ai vu»."
+  "board.why_log": "N'efface pas le journal avant d'avoir copié les fichiers : les dernières secondes avant le plantage ne se trouvent que là, jusqu'à 695 fichiers lors de notre essai.",
+  "board.why_log_copy": "Copie d'abord les fichiers de {name} sur un autre disque : en lecture seule, Btrfs s'ouvre encore le plus souvent malgré ce dégât, mais sans les dernières secondes. Demande sur le forum Unraid comment faire et montre ce qui figure plus bas sous «Ce que j'ai vu»."
 }

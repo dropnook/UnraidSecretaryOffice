@@ -888,6 +888,6 @@
   "board.why_copy": "Copy whatever can still be opened on {name} to another disk now.",
   "found.code.tried": "Beside XFS there is still the signature of an earlier file system. But the server has already tried to open XFS, its messages stand below. So I don't know for sure whether this signature is the reason.",
   "board.why_type_back": "If Unraid still says «Unmountable» after that, for example «wrong or no file system»: don't format, set the type back to «auto» and ask in the Unraid forum.",
-  "board.why_log": "Don't delete the log before the files are copied: whatever came in the last seconds before the crash is lost otherwise, up to 695 files in our trial.",
-  "board.why_log_copy": "First copy the files on {name} to another disk: for reading only, Btrfs can usually still be opened with this damage. Ask in the Unraid forum how to do that and show what stands below under «What I saw»."
+  "board.why_log": "Don't delete the log before the files are copied: the last seconds before the crash stand only there, in our trial that was up to 695 files.",
+  "board.why_log_copy": "First copy the files on {name} to another disk: for reading only, Btrfs can usually still be opened with this damage, just without the last seconds. Ask in the Unraid forum how to do that and show what stands below under «What I saw»."
 }

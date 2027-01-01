@@ -888,6 +888,6 @@
   "board.why_copy": "Was sich von {name} noch öffnen lässt, jetzt auf eine andere Disk kopieren.",
   "found.code.tried": "Neben XFS steht noch die Kennung eines früheren Dateisystems. Der Server hat XFS aber schon zu öffnen versucht, seine Meldungen stehen unten. Darum weiss ich nicht sicher, ob diese Kennung der Grund ist.",
   "board.why_type_back": "Sagt Unraid danach immer noch «Unmountable», zum Beispiel «wrong or no file system»: nicht formatieren, den Typ zurück auf «auto» stellen und im Unraid-Forum fragen.",
-  "board.why_log": "Das Log nicht löschen, bevor die Dateien kopiert sind: Was in den letzten Sekunden vor dem Absturz dazukam, ist sonst verloren, im Versuch bis zu 695 Dateien.",
-  "board.why_log_copy": "Zuerst die Dateien von {name} auf eine andere Disk kopieren: Nur zum Lesen lässt sich Btrfs bei diesem Schaden meist noch öffnen. Wie das geht, im Unraid-Forum fragen und zeigen, was unten unter «Was ich gesehen habe» steht."
+  "board.why_log": "Das Log nicht löschen, bevor die Dateien kopiert sind: Die letzten Sekunden vor dem Absturz stehen nur dort, im Versuch waren das bis zu 695 Dateien.",
+  "board.why_log_copy": "Zuerst die Dateien von {name} auf eine andere Disk kopieren: Nur zum Lesen lässt sich Btrfs bei diesem Schaden meist noch öffnen, ohne die letzten Sekunden. Wie das geht, im Unraid-Forum fragen und zeigen, was unten unter «Was ich gesehen habe» steht."
 }

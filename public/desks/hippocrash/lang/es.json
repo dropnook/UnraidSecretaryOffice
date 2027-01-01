@@ -888,6 +888,6 @@
   "board.why_copy": "Copia ahora a otro disco todo lo que todavía se pueda abrir de {name}.",
   "found.code.tried": "Junto a XFS sigue estando la firma de un sistema de archivos anterior. Pero el servidor ya ha intentado abrir XFS, sus mensajes están abajo. Por eso no sé con seguridad si esa firma es el motivo.",
   "board.why_type_back": "Si después Unraid sigue diciendo «Unmountable», por ejemplo «wrong or no file system»: no formatees, vuelve a poner el tipo en «auto» y pregunta en el foro de Unraid.",
-  "board.why_log": "No borres el registro antes de copiar los archivos: si no, se pierde lo que llegó en los últimos segundos antes de la caída, en nuestra prueba hasta 695 archivos.",
-  "board.why_log_copy": "Copia primero los archivos de {name} a otro disco: solo para leer, Btrfs normalmente todavía se puede abrir con este daño. Pregunta en el foro de Unraid cómo se hace y enseña lo que pone abajo en «Lo que he visto»."
+  "board.why_log": "No borres el registro antes de copiar los archivos: los últimos segundos antes de la caída solo están ahí, en nuestra prueba eran hasta 695 archivos.",
+  "board.why_log_copy": "Copia primero los archivos de {name} a otro disco: solo para leer, Btrfs normalmente todavía se puede abrir con este daño, solo que sin los últimos segundos. Pregunta en el foro de Unraid cómo se hace y enseña lo que pone abajo en «Lo que he visto»."
 }

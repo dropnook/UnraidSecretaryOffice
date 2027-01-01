@@ -738,10 +738,15 @@ function hippoWhyKeep(string $place, ?array $found, array $disks, string $start)
     }
 }
 
-/** This start of the array, as far as Unraid's RAM tells it apart from the one before: the server's own start and the counter and time of the array's own record, which every start and stop moves on */
+/**
+ * This start of the array, as far as RAM tells it apart from the one before: the server's own start and the last line of the office's event scripts (WATCH_ARRAY_EVENTS: «<time> stop|start»). Unraid's own
+ * sbEvents and sbUpdated stay as they are over a clean stop and start (Unraid 7.4.1, 2027-01-01); they move on when something happens to the array, the beginning of a parity check too: then he looks
+ * once more than he had to
+ */
 function hippoWhyStart(array $var): string
 {
-    return implode(' ', [hippoBoot(), (string) ($var['sbEvents'] ?? ''), (string) ($var['sbUpdated'] ?? '')]);
+    $lines = preg_split('/\n/', trim((string) @file_get_contents(WATCH_ARRAY_EVENTS, false, null, 0, 8192)));
+    return implode(' ', [hippoBoot(), (string) end($lines), (string) ($var['sbEvents'] ?? ''), (string) ($var['sbUpdated'] ?? '')]);
 }
 
 /** What his answer is about: the serials of a place's disks, what Unraid says of it, the type set there and this start of the array. Any of it another one, and it has to be looked for anew */

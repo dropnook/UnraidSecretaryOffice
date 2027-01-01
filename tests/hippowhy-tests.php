@@ -613,6 +613,13 @@ function testHippoWhyPage(): void
         same('hippo why: … another disk in its place: not about that one', false, isset($case($look(array_replace_recursive($shut, ['disk1' => ['id' => 'MODEL_SERIAL-else', 'idSb' => 'MODEL_SERIAL-else']])))['why']));
         $x = hippoWhyRun($b, $shut, 'disk1', 'lost', ['sbEvents' => '41']);
         same('hippo why: … the array was started anew since: looked for anew', [true, false], [isset($case($look($shut, ['sbEvents' => '41']))['why']), isset($case($look($shut, ['sbEvents' => '43']))['why'])]);
+        // as on a real server (Unraid 7.4.1): a clean stop and start leaves the array's own counter and time as they are, only the office's event scripts say so
+        file_put_contents(WATCH_ARRAY_EVENTS, "1798770627 stop\n1798770643 start\n");
+        $x = hippoWhyRun($b, $shut, 'disk1', 'lost', ['sbEvents' => '51']);
+        $one = isset($case($look($shut, ['sbEvents' => '51']))['why']);
+        file_put_contents(WATCH_ARRAY_EVENTS, "1798770742 stop\n1798770757 start\n", FILE_APPEND);
+        same('hippo why: … stopped and started without a trace in Unraid\'s own counter: looked for anew', [true, false], [$one, isset($case($look($shut, ['sbEvents' => '51']))['why'])]);
+        unlink(WATCH_ARRAY_EVENTS);
         // a real ZFS with an old XFS mark, on a place that had XFS before: XFS's check is never the advice
         hippoWhyPut($b, 'sdc', 'zfs-over-xfs', 'ata-MODEL_SERIAL-disk1', 1);
         $x = hippoWhyRun($b, $shut, 'disk1');
