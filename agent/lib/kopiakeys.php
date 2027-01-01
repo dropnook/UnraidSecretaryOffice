@@ -415,14 +415,24 @@ function kopiaKeysStays(array $folders, array $children, array $binds, array $ko
 /**
  * … told to the engine the way it remembers it itself (state/partner-left.json {id: {unit: [dataset]}}: a dataset named there was said
  * once, backup.sh partner_left_say()): the run after «Make it a dataset of its own…» then ends «ok», not «with warnings» for what was
- * advised. Never while an engine runs. $mounts: mountTable()
+ * advised. Never while an engine runs, and never over what a run wrote in the meantime: the lock is looked at before reading and again
+ * right before writing, the file compared (then nothing is written - the next look does it). $mounts: mountTable(); $held: the lock (tests)
  */
-function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?string $state = null): void
+function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?string $state = null, ?callable $held = null): void
 {
     $state ??= BACKUP_DATA_DIR . '/state';
     $file = "$state/partner-left.json";
-    $told = is_file($file) ? readJson($file) : [];
-    if (!is_dir($state) || !is_array($told)) {
+    $held ??= fn (): bool => flockHeld("$state/lock");
+    $read = function () use ($file): ?string {
+        clearstatcache(true, $file);
+        return is_file($file) ? (($raw = @file_get_contents($file)) === false ? null : $raw) : '';
+    };
+    if (!$stays || !is_dir($state) || $held()) {
+        return;
+    }
+    $raw = $read();
+    $told = $raw === '' ? [] : json_decode((string) $raw, true);
+    if ($raw === null || !is_array($told)) {
         return;
     }
     $was = $told;
@@ -440,7 +450,7 @@ function kopiaKeysEngine(array $settings, array $stays, ?array $mounts = null, ?
             }
         }
     }
-    if ($told !== $was && !flockHeld("$state/lock")) {
+    if ($told !== $was && !$held() && $read() === $raw) {
         try {
             writeAtomic($file, jsonEncode($told) . "\n", 0600, 0, 0);
         } catch (Throwable $e) {

@@ -3758,11 +3758,11 @@ async function partnerCopy(browser) {
       if (await onDesk(goes)) fail(`${at}: Kopia's keys known, and still said`);
       // a new way: said again, that one alone - and a USB disk of plain files is on the overview too
       const aside = 'appdata/kopia.before-dataset-20270101-010203';
-      const older = say(B['keys.old'], { path: aside, share: 'appdata', names: name });
+      const older = say(B['keys.old'], { path: aside, share: 'appdata', names: say(B['keys.to_both'], { names: name, disks: 'Archiv' }) });
       const stick = say(B['keys.usb'], { path: aside, share: 'appdata', names: 'Archiv' });
       h.setState('backup', { ...state, kopia_keys: keysOf([now1, way(aside, 'old')], { known: kept.value, usb: { names: ['Archiv'], ids: ['ab12cd34'], folders: [fold(aside, 'old')], env: false, sure: true } }) });
       await go('backup');
-      if (!(await has(older)) || !(await onDesk(stick))) fail(`${at}: a new way of the keys isn't said: «${older}», «${stick}»`);
+      if (!(await has(older)) || (await onDesk(stick))) fail(`${at}: a new way of the keys isn't said in one text: «${older}»`);
       if (await onDesk(goes)) fail(`${at}: with the new way the one thanked for is said again`);
       await see(older);
       await shot('09-backup-kopia-keys-old');

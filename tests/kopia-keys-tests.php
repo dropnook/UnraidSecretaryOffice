@@ -249,6 +249,27 @@ function testKopiaKeysStays(): void
         $mounts = [['mount' => '/mnt/cache/appdata/kopia', 'fs' => 'zfs', 'source' => 'cache/appdata/kopia'], ['mount' => '/mnt/cache/appdata/web', 'fs' => 'zfs', 'source' => 'cache/appdata/web']];
         kopiaKeysEngine($s, ['appdata/kopia'], $mounts, "$tmp/state");
         same('kopia stays: the engine\'s note has it beside what it said before, and nothing else of it changes', ['a1b2c3d4' => ['share:appdata' => ['cache/appdata/fotos', 'cache/appdata/kopia']], 'zz' => 1], readJson("$tmp/state/partner-left.json"));
+        // a run that ends between the reading and the writing: what it noted stays, and the next look adds to that
+        $file = "$tmp/state/partner-left.json";
+        $old = '{"a1b2c3d4":{"share:appdata":["cache/appdata/fotos"]}}';
+        $run = '{"a1b2c3d4":{"share:appdata":["cache/appdata/neu"]}}';
+        $race = function (array $answers, int $writes) use ($s, $mounts, $tmp, $file, $old, $run): array {
+            file_put_contents($file, $old);
+            $n = 0;
+            kopiaKeysEngine($s, ['appdata/kopia'], $mounts, "$tmp/state", function () use (&$n, $answers, $writes, $file, $run): bool {
+                if (++$n === $writes) {
+                    file_put_contents($file, $run);
+                }
+                return $answers[$n - 1] ?? false;
+            });
+            return [$n, (string) file_get_contents($file)];
+        };
+        same('kopia stays: an engine running - not touched; one that started while he was at it - nothing written; one that ran and ended meanwhile - its note stays', [[1, $old], [2, $old], [2, $run]],
+            [$race([true], 0), $race([false, true], 0), $race([false, false], 2)]);
+        same('kopia stays: ended before he read - added to what it noted', [2, ['a1b2c3d4' => ['share:appdata' => ['cache/appdata/neu', 'cache/appdata/kopia']]]], (function () use ($race): array {
+            [$n, $raw] = $race([false, false], 1);
+            return [$n, json_decode($raw, true)];
+        })());
         $src = (string) file_get_contents(OFFICE_DIR . '/backup/backup.sh');
         check('kopia stays: … in the shape the engine reads', str_contains($src, '.[$id][$u] // [] | if type == "array"') && str_contains($src, '"$UB_STATE/partner-left.json"') && str_contains($src, 'grep -Fxq -- "$ds" <<<"$told" && continue'));
         file_put_contents("$tmp/state/partner-left.json", 'broken');
@@ -294,6 +315,8 @@ function testKopiaKeysPage(): void
         [$r['none'] ?? $r, $r['draft'] ?? null, $r['own'] ?? null, $r['old'] ?? null]);
     same('kopia keys page: the old copy in the storeroom, with Ms. Dustdevil and without her; any other old folder; a USB disk of plain files with the folder and the template',
         [['keys.stored'], ['keys.stored_alone'], ['keys.goes', 'keys.old'], ['keys.usb', 'keys.env']], [$r['stored'] ?? null, $r['alone'] ?? null, $r['second'] ?? null, $r['usb'] ?? null]);
+    same('kopia keys page: the same folder to a partner and onto a USB disk - one text, one piece of advice', [['keys.goes_both', 'keys.way_both', 'keys.way_button'], ['keys.old'], 'keys.to_both {"names":"PartnerNAS","disks":"Stick"}', ['keys.old', 'keys.usb']],
+        [$r['both'] ?? $r, $r['both_old'] ?? null, $r['both_to'] ?? null, $r['apart'] ?? null]);
     same('kopia keys page: as it is set, with the way to keep it here - and in Kopia\'s own row without the pointer to it', ['keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way_button', 'keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"}'], [$r['now'] ?? '', $r['row'] ?? '']);
     same('kopia keys page: the chip - to whom; to nobody only when all was looked at; else not known; a share just put onto a partner was not looked at yet', ['setup.ct_kopia_goes {"names":"PartnerNAS"}', 'setup.ct_kopia', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown'], $r['chips'] ?? null);
     same('kopia keys page: in a Compose stack the dataset\'s dialog names the stack and its containers', [['kind' => 'app', 'name' => 'backup', 'share' => 'appdata', 'dir' => 'kopia', 'stack' => 'backup', 'members' => ['Kopia', 'kopia-db']], ['Kopia', '', ['Kopia']]], [$r['stack'] ?? null, $r['alone_ct'] ?? null]);

@@ -36,6 +36,14 @@ const own = { ...k, own: true, folders: [at('appdata/kopia', 'now', true)] };
 const out = { none: said(k, []), draft: said(k), own: said(own), second: said({ ...k, folders: [...k.folders, at('appdata/kopia-old', 'old')] }), old: said(undefined),
   stored: said({ ...own, folders: [...own.folders, at('appdata/x', 'stored')] }),
   usb: said({ ...k, env: ['KOPIA_PASSWORD'], usb: { names: ['Stick'], ids: ['ab12cd34'], folders: [at('appdata/kopia')], env: true, sure: true } }, []) };
+// the same folder to a partner and onto a USB disk: one text; two different ones: two
+const stick = (path) => ({ names: ['Stick'], ids: ['ab12cd34'], folders: [at(path)], env: false, sure: true });
+const words = (line) => (line.match(/(?:^| )keys\.[a-z_]+/g) || []).map((x) => x.trim());
+const older = { ...own, folders: [at('appdata/kopia-old', 'old')] };
+const merged = b.keysLines(draft({ ...older, usb: stick('appdata/kopia-old') }));
+out.both_old = merged.map((t) => t.split(' ')[0]);
+out.both_to = JSON.parse(merged[0].slice(merged[0].indexOf('{'))).names;
+out.apart = said({ ...older, usb: stick('appdata/kopia-two') });
 desks.get('cleanup').hired = false;
 out.alone = said({ ...own, folders: [...own.folders, at('appdata/x', 'stored')] });
 S.plan = null;
@@ -50,6 +58,7 @@ const pod = (name, project) => ({ name, image: 'x', why: 'previous', running: tr
 const only = (p, list) => { p.containers = [...p.containers.filter((c) => !(c.binds || []).some((x) => x.share === 'appdata' && String(x.path || '').split('/')[0] === 'kopia') && c.name !== 'Kopia'), ...list]; };
 draft(k, [ID], (p) => only(p, [pod('Kopia', 'backup'), pod('kopia-db', 'backup')]));
 out.stack = b.keysTarget(S.plan);
+out.both = b.keysLines(draft({ ...k, usb: stick('appdata/kopia') }, [ID], (p) => only(p, [pod('Kopia', '')]))).flatMap(words);
 draft(k, [ID], (p) => only(p, [pod('Kopia', '')]));
 out.alone_ct = (({ name, stack, members }) => [name, stack, members])(b.keysTarget(S.plan) || {});
 // the setup's «without …»

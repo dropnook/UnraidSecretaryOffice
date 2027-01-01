@@ -2807,13 +2807,17 @@ const keysWho = (go) => (go ? [...new Set([...go.folders.flatMap((f) => f.names)
 function keysLines(go, row = false) {
   if (!go) return [];
   const { k, folders, env, usb } = go;
+  // the same folder on USB disks of plain files too: one text with one piece of advice, not a second one
+  const onDisk = (path) => (usb && usb.folders.some((u) => u.path === path) ? usb.names.join(', ') : '');
   const out = folders.map((f) => {
-    const p = { path: f.path, share: f.share, names: f.names.join(', ') };
+    const disks = onDisk(f.path);
+    const names = f.names.join(', ');
+    const p = { path: f.path, share: f.share, names: disks && f.kind !== 'now' ? T('keys.to_both', { names, disks }) : names };
     if (f.kind === 'stored') return T((Office.desks.get('cleanup') || {}).hired ? 'keys.stored' : 'keys.stored_alone', p);
     if (f.kind !== 'now') return T('keys.old', p);
-    return [T('keys.goes', p), T(keysTarget() ? 'keys.way' : 'keys.way_share', p), keysTarget() && !row ? T('keys.way_button') : ''].filter(Boolean).join(' ');
+    return [disks ? T('keys.goes_both', { ...p, disks }) : T('keys.goes', p), T(!keysTarget() ? 'keys.way_share' : disks ? 'keys.way_both' : 'keys.way', p), keysTarget() && !row ? T('keys.way_button') : ''].filter(Boolean).join(' ');
   });
-  (usb ? usb.folders : []).forEach((f) => out.push(T('keys.usb', { path: f.path, share: f.share, names: usb.names.join(', ') })));
+  (usb ? usb.folders : []).filter((f) => !folders.some((x) => x.path === f.path)).forEach((f) => out.push(T('keys.usb', { path: f.path, share: f.share, names: usb.names.join(', ') })));
   const where = [...env, ...(usb && usb.env ? usb.names : [])];
   if (where.length) out.push(T('keys.env', { vars: (k.env || []).join(', '), names: where.join(', ') }));
   return out;
