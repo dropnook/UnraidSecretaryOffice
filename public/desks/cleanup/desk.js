@@ -5653,7 +5653,7 @@ Office.places(ID, [
   { kind: 'section', key: 'where.space.docker', route: '#/cleanup/where/space', text: 'where.space.df_ask_note', part: 'where.space.more' },
   // Docker's build cache: its row while there is one, else the room it would lie in
   { kind: 'section', key: 'cat.docker.cache', route: '#/cleanup/tidy/docker', anchor: 'item:cache:build', text: 'docker.space_text', part: 'room.docker', shown: () => !state || visible('docker') },
-  { kind: 'section', key: 'img.built', route: '#/cleanup/tidy/docker', text: 'img.built_text', part: 'room.docker', shown: () => !state || visible('docker') },
+  { kind: 'section', key: 'img.built', route: '#/cleanup/tidy/docker', anchor: 'room.docker', text: 'img.built_text', part: 'room.docker', shown: () => !state || visible('docker') },
   ...['labels', 'tiles', 'space', 'copy', 'rows', 'tour', 'asleep'].map((x) => ({ kind: 'help', key: `where.help.${x}`, text: `where.help.${x}_text` })),
   ...['order', 'trash', 'check', 'loop', 'sizes', 'safe'].map((x) => ({ kind: 'help', key: `help.${x}`, text: `help.${x}_text` })),
   ...['templates', 'stacks', 'appdata', 'vms', 'scripts', 'flash', 'docker', 'icons', 'leftovers', 'partners']
