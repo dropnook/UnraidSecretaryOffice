@@ -729,8 +729,8 @@ to a disk, on the operating table and on your click: the partition table from th
   page says *examine once while the disk runs*, and download the sheet again after that.
   - **A sheet from 2.1.0 or 2.1.1** has to be replaced: in rare cases its commands can overwrite data. If such a version ran here, the page says so until you press *I know, thanks*: examine, download the new sheet, throw the old one away.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
-  - If a table is gone, a board says so: don't restart, don't stop the array, download the sheet at once, copy away what matters, and only then write back. A table
-    that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
+  - If a table is gone, a board says so: don't restart, format nothing, download the sheet at once, copy away what matters, and only then stop the array and write back. Where he can't
+    operate on the disk, it says not to stop the array either. A table that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
     after asking once more.
   - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
   - From a disk he has never seen mounted here he takes over neither its table nor its signature, for they may be just what is wrong with it. The record says so.
