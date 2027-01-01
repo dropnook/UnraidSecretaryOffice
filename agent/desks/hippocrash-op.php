@@ -888,7 +888,8 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         $at[diskstateId($d)] = [(string) $name, basename((string) $d['device'])];
     }
     $knows = fn (array $o): ?bool => isset($at[$o['id']]) ? hippoOpKnows($at[$o['id']][0], $paths) : null;             // null: the disk isn't there
-    return array_map(function (array $o) use ($ops, $at, $knows, $paths, $var, $runs, $now): array {
+    $ill = array_intersect(array_column($now, 'state'), ['gone', 'changed']) !== [];
+    return array_map(function (array $o) use ($ops, $at, $knows, $paths, $var, $runs, $now, $ill): array {
         $phase = hippoOpIs($o);
         $last = array_values(array_filter($ops, fn (array $x): bool => $x['id'] === $o['id'] && $x['phase'] !== 'stop'))[0]['op'] ?? null;
         $d = $now[$o['id']] ?? null;
@@ -896,8 +897,8 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         // ended in the middle, and looked at since: the good table stands there all the same
         $holds = (in_array($phase, ['ok', 'reboot'], true) || $phase === 'writing' && $broken && ($d['seen'] ?? 0) > $o['at']) && $last === $o['op'] && $d !== null && in_array($d['state'], ['ok', 'lag', 'mark'], true);
         $parity = !empty($o['parity']) && !hippoOpChecked($var, $o['at']);
-        // the array was started since, and is stopped again: starting it is no news of this operation any more, and its parity check can wait while another disk comes first, or is beyond his help
-        $past = hippoOpStopped($var, $paths) && $o['start'] !== hippoWhyStart($var) && (!$parity || array_filter($d['steps'] ?? [], fn (array $s): bool => in_array($s['do'], ['start', 'restart'], true) && empty($s['pools'])) === []);
+        // the array was started since and is stopped again, or the disk was examined since: no news any more; and its parity check can wait while another disk is ill
+        $past = (hippoOpStopped($var, $paths) ? $o['start'] !== hippoWhyStart($var) : ($d['seen'] ?? 0) > $o['at']) && (!$parity || $ill);
         $steps = !$holds ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
         return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > $o['at'] && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [
