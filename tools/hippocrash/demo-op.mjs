@@ -12,13 +12,13 @@ const NOW = home.file.at + 3600;
 const SEEN = 'a'.repeat(64);
 const foreign = (size) => `label: gpt\nlabel-id: 6B1F0C52-9D0E-4D5A-8C1B-0A7F5E3D2C11\ndevice: /dev/sdd\nunit: sectors\nfirst-lba: 34\nlast-lba: ${size / 512 - 34}\nsector-size: 512\n\n/dev/sdd1 : start=        2048, size= ${size / 512 - 4096}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, uuid=0D8F2E7A-51C3-4B6E-9A0D-7E1B2C3D4E5F`;
 
-/** Every disk but parity as the night shift names it; `look`: what he saw on it, by place — else its table is the good one, and a pool of two is never read */
+/** Every disk but parity as the night shift names it; `look`: what he saw on it, by place — else its table is the good one, and of a pool of two he says how it is, and never operates on it */
 function disks(look, seen = true) {
   return home.file.disks.filter((d) => d.place !== 'parity').map((d) => {
     const text = d.sheet ? d.sheet.text : d.table;
     const gpt = (d.sheet ? d.sheet.text : d.table || '').startsWith('label: gpt');
     const no = d.mates > 1 ? 'pool' : null;
-    const l = { name: d.name, at: NOW - 60, no: no, state: no ? null : 'ok', seen: SEEN, now: text, parts: 1, old: false, ...(look[d.name] || {}) };
+    const l = { name: d.name, at: NOW - 60, wrong: false, no: no, state: 'ok', seen: SEEN, now: text, parts: 1, old: false, ...(look[d.name] || {}) };
     if (!l.state) ['seen', 'now', 'parts', 'old'].forEach((k) => delete l[k]);
     const cant = no || (seen ? l.no : null);
     const stands = !seen ? 'unseen' : !l.state ? 'unknown' : ['ok', 'end'].includes(l.state) ? (l.old ? 'lag' : 'ok') : 'gone';
@@ -31,7 +31,7 @@ const begin = (o) => {
   const ill = o.disks.filter((d) => d.state === 'gone');
   const first = ill.find((d) => d.todo === 'operate');
   const broken = o.ops.find((x) => x.broken);
-  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : { do: 'start', pools: ill.map((d) => d.name) };
+  return broken ? { do: 'look', name: broken.name } : !o.at ? { do: 'look' } : o.away.length ? { do: 'missing', name: o.away[0].name } : first ? { do: 'first', name: first.name } : ill.some((d) => d.place !== 'pool') ? { do: 'ask', name: ill[0].name } : o.disks.some((d) => d.state === 'lag') ? { do: 'restart' } : { do: 'start', pools: ill.map((d) => d.name), none: o.disks.filter((d) => d.state === 'none').map((d) => d.name) };
 };
 const state = (o) => {
   const all = { v: 1, time: NOW, array: 'Stopped', stopped: true, auto: true, disks: disks({}), away: [], at: NOW - 60, job: null, said: { at: NOW - 60, do: 'look', name: '', id: '', no: null }, ops: [], saves: [], ...o };

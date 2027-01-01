@@ -526,7 +526,7 @@ function hippoOpLook(array $paths, ?string $one = null): array
         try {
             [$no, $r] = hippoOpAsk((string) $name, $paths);
         } catch (Throwable $e) {
-            logLine("Dr. Hippocrash: $name could not be looked at - " . $e->getMessage());         // … and the others are looked at all the same
+            logLine("Dr. Hippocrash: $name could not be looked at - " . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());         // … and the others are looked at all the same
             [$no, $r] = ['unread', null];
         }
         $seen[diskstateId($d)] = ['name' => (string) $name, 'at' => time(), 'wrong' => ($d['status'] ?? '') === 'DISK_WRONG', 'no' => $no ?? ($r['state'] === 'ok' ? null : $r['no'])] + ($r === null ? ['state' => null] : ['state' => $r['state'], 'seen' => $r['seen'], 'now' => $r['now'], 'parts' => $r['parts'], 'leads' => $r['leads'], 'old' => $r['state'] === 'ok' && !hippoOpKnows((string) $name, $paths)]);

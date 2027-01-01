@@ -428,7 +428,7 @@ function hippoExamAll(array $paths, bool $wake, ?string $one, ?string $whose, ?c
             }
         } catch (Throwable $e) {
             // one disk he stumbles over must not cost all the others their examination
-            logLine("Dr. Hippocrash: $name could not be examined - " . $e->getMessage());
+            logLine("Dr. Hippocrash: $name could not be examined - " . get_class($e) . ' in ' . basename($e->getFile()) . ':' . $e->getLine());        // (what it says may name a serial)
             $last['skipped'][] = $name;
             $last['how'] = 'partly';
         }
@@ -983,7 +983,9 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         // he looked at it on the operating table since, and couldn't help: nobody is sent there again, until an examination says otherwise
         $saw = $look[diskstateId($d)] ?? [];
         $cant ??= ($saw['name'] ?? null) === (string) $name && ($saw['at'] ?? 0) > (int) ($e['seen'] ?? 0) && in_array($saw['no'] ?? null, HIPPO_OP_READ, true) ? $saw['no'] : null;
-        $out[(string) $name] = ['state' => $state, 'todo' => hippoWay($state, $cant, !empty($sheet['table']) && $sheet['beside'] !== 'unread', !empty($sheet['head'])), 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
+        $todo = hippoWay($state, $cant, !empty($sheet['table']) && $sheet['beside'] !== 'unread', !empty($sheet['head']));
+        $todo = $todo === 'again' && $cant === 'unread' ? 'examine' : $todo;          // (it didn't answer at the last examination: the next one asks it again)
+        $out[(string) $name] = ['state' => $state, 'todo' => $todo, 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'e' => $e, 'd' => $d];
     }
@@ -1024,12 +1026,13 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         ['e' => $e, 'd' => $d] = $x;
         $fs = (string) ($d['fsType'] ?? '') ?: ($d['pool'] !== null ? (string) $of[$d['pool']] : '');
         $t = $e['table'] ?? null;
-        $new = $x['state'] === 'changed' ? $e['new'] : null;            // … which holds a table that leads to other files. One that leads to the same (`alike`) is the record's next one, as soon as Unraid has mounted the disk with it
+        $less = $x['state'] === 'alike' ? hippoLacks($e) : [];
+        $new = $x['state'] === 'changed' || $less ? $e['new'] : null;   // … which holds a table that leads to other files. One that leads to the same (`alike`) is the record's next one, as soon as Unraid has mounted the disk with it
         $shown = $new ?? $t;
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
                     'fs' => $d['place'] === 'parity' ? '' : (hippoFsOf($e) ?: $fs), 'uuid' => $e['uuid'] ?? '', 'beside' => array_map(fn (array $b): array => ['type' => $b[1], 't' => $b[2]], $e['besides'] ?? []), 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'blind' => !empty($e['blind']), 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
-                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? $e['new']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'shut' => !empty($new['shut']), 'todo' => $x['todo'], 'more' => $x['more'], 'run' => $x['run'], 'other' => $x['table'] === 'other', 'after' => $x['after'], 'part' => $x['part'], 'held' => $x['held'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true), 'cant' => $x['cant'],
+                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? $e['new']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'shut' => !empty($new['shut']), 'less' => $less, 'todo' => $x['todo'], 'more' => $x['more'], 'run' => $x['run'], 'other' => $x['table'] === 'other', 'after' => $x['after'], 'part' => $x['part'], 'held' => $x['held'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true), 'cant' => $x['cant'],
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['head'], 'lost' => $x['state'] === 'gone' && $t === null ? ['at' => $e['gone']['at'] ?? null, 'bytes' => ($e['psize'] ?? 0) ?: null] : null, 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
                     'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'label' => $t['label'] ?? null, 'text' => $t['text'] ?? ''] + hippoSheetOf($e, (string) $name, $d)];

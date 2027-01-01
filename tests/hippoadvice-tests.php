@@ -12,13 +12,13 @@ const HIPPO_SAYS = [
     'board.stay' => 'no-restart', 'board.stay_op' => 'no-restart', 'board.lag' => 'restart', 'board.lag_later' => 'no-restart', 'op.next.restart' => 'restart', 'op.undone_reboot' => 'restart', 
     'board.back_op' => 'operate', 'op.to' => 'operate', 'op.go' => 'operate', 'file.todo.operate' => 'operate', 'op.next.first' => 'this-first',
     'board.back' => 'sheet', 'op.by_sheet' => 'sheet', 'file.todo.sheet' => 'sheet',
-    'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum',
-    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start',
+    'board.ask' => 'forum', 'op.by_forum' => 'forum', 'file.todo.forum' => 'forum', 'op.next.ask' => 'forum', 'op.next.new' => 'forum',
+    'op.next.start' => 'start', 'op.next.start_pools' => 'start-but-never-format', 'op.next.missing' => 'no-start', 'op.next.unsure' => 'you-decide', 'op.next.start_none' => 'start-with-care',
     'op.next.files' => 'open-files', 'op.next.examine' => 'examine', 'op.next.parity' => 'parity', 'board.exam_more' => 'examine', 'board.exam_ask' => 'examine', 'op.bad_runs' => 'examine', 'file.todo.examine' => 'examine',
     'file.todo.wait' => 'wait', 'op.no.placed' => 'wait', 'op.broken' => 'look-again', 'op.half' => 'again-or-undo', 'op.undo_half' => 'forum', 'op.astray_do' => 'forum', 'op.broken_undo' => 'look-again', 'op.look_first' => 'look', 'op.next.look' => 'look', 'file.mine' => 'that-was-me', 'op.copy' => 'no-hurry',
 ];
 /** … never both on one page, nor at two places for the same disk */
-const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start', 'this-first'], ['operate', 'forum'], ['operate', 'sheet'], ['sheet', 'forum'], ['start', 'forum'], ['restart', 'operate'], ['restart', 'this-first'], ['that-was-me', 'operate'], ['wait', 'operate'], ['start', 'look-again']];
+const HIPPO_NEVER = [['restart', 'no-restart'], ['start', 'no-start'], ['start', 'this-first'], ['operate', 'forum'], ['operate', 'sheet'], ['sheet', 'forum'], ['start', 'forum'], ['restart', 'operate'], ['restart', 'this-first'], ['that-was-me', 'operate'], ['wait', 'operate'], ['start', 'look-again'], ['start', 'you-decide'], ['start', 'look']];
 
 /** The page's code under node: [state => [place => the keys of everything that stands there]] */
 function hippoAdvicePage(string $tmp, array $states): array
@@ -107,15 +107,62 @@ function testHippoRules(): void
 
     $row = fn (string $name, string $state, ?string $todo = null, array $more = []): array => $more + ['name' => $name, 'state' => $state, 'todo' => $todo, 'cant' => null, 'place' => 'pool', 'mates' => 1];
     $ok = $row('disk1', 'ok');
-    $start = ['all is well' => [['do' => 'start', 'pools' => []], [$ok]], 'nobody looked yet' => [['do' => 'look'], [$ok], [], false], 'an ill one is missing' => [['do' => 'missing', 'name' => 'disk9'], [$ok, $row('tank', 'gone', 'operate')], [['name' => 'disk9']]],
+    $start = ['all is well' => [['do' => 'start', 'pools' => [], 'none' => []], [$ok]], 'nobody looked yet' => [['do' => 'look'], [$ok], [], false], 'an ill one is missing' => [['do' => 'missing', 'name' => 'disk9'], [$ok, $row('tank', 'gone', 'operate')], [['name' => 'disk9']]],
         'broken off' => [['do' => 'look', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => true]], 'half written' => [['do' => 'first', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => false]],
         'he can help with one' => [['do' => 'first', 'name' => 'tank'], [$row('cache', 'gone', 'sheet'), $row('tank', 'gone', 'operate')]], 'the sheet can' => [['do' => 'first', 'name' => 'cache'], [$row('disk1', 'gone', 'forum', ['place' => 'data']), $row('cache', 'gone', 'sheet')]],
         'somebody has one open, so he could not look' => [['do' => 'first', 'name' => 'tank'], [$ok, $row('tank', 'unknown', null, ['cant' => 'held_zfs'])]], 'an array disk nobody can help' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])]],
-        'one of a pool of two' => [['do' => 'ask', 'name' => 'tank'], [$row('tank', 'gone', 'forum', ['mates' => 2])]], 'a pool\'s only disk' => [['do' => 'start', 'pools' => ['tank']], [$ok, $row('tank', 'gone', 'forum')]],
-        'the kernel has another table' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart')]], 'Unraid builds one anew' => [['do' => 'start', 'pools' => []], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]]];
+        'one of a pool of two' => [['do' => 'ask', 'name' => 'tank'], [$row('tank', 'gone', 'forum', ['mates' => 2])]], 'a pool\'s only disk' => [['do' => 'start', 'pools' => ['tank'], 'none' => []], [$ok, $row('tank', 'gone', 'forum')]],
+        'the kernel has another table' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart')]], 'Unraid builds one anew' => [['do' => 'start', 'pools' => [], 'none' => []], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]],
+        'one came back, and nobody looked at it' => [['do' => 'look', 'name' => 'disk2'], [$ok, $row('disk2', 'unseen', null, ['place' => 'data'])]], 'one he never examined' => [['do' => 'start', 'pools' => [], 'none' => ['disk2']], [$ok, $row('disk2', 'none', null, ['place' => 'data'])]],
+        'the kernel has another table at one, and of another one he knows nothing' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart'), $row('disk2', 'unknown', null, ['place' => 'data', 'cant' => 'errors'])]]];
     foreach ($start as $what => $x) {
         same("hippo rules: may the array be started: $what", $x[0], hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null));
     }
+}
+
+/** The words a function can answer with, out of its own text: a new one is found here, and has to be answered for below */
+function hippoWordsOf(string $function): array
+{
+    $f = new ReflectionFunction($function);
+    $text = preg_replace('~^\s*(?:/?\*|//).*$~m', '', implode('', array_slice((array) file((string) $f->getFileName()), $f->getStartLine() - 1, $f->getEndLine() - $f->getStartLine() + 1)));
+    preg_match_all("/(?:=>|\?|:|return)\s*'([a-z_]+)'(?!\s*=>)/", (string) $text, $m);
+    $words = array_values(array_unique($m[1]));
+    sort($words);
+    return $words;
+}
+
+/** «You can start the array» is never what is left over: every state there is and every reason why he couldn't look has its own answer, for a disk of the array, a pool's only one and one of several */
+function testHippoMayStart(): void
+{
+    // state, with nothing said against it => [a disk of the array, a pool's only one, one of several]
+    $states = ['ok' => ['start', 'start', 'start'], 'alike' => ['start', 'start', 'start'], 'lag' => ['restart', 'restart', 'restart'], 'unseen' => ['look', 'look', 'look'], 'none' => ['start+none', 'start', 'start+none'],
+        'gone' => ['ask', 'start+pools', 'ask'], 'changed' => ['ask', 'start+pools', 'ask'], 'unknown' => ['unsure', 'start+pools', 'unsure']];
+    $of = function (string $state, ?string $cant, ?string $todo = null): array {
+        return array_map(function (array $at) use ($state, $cant, $todo): string {
+            $b = hippoMayStart([['name' => 'disk1', 'state' => 'ok', 'todo' => null, 'cant' => null, 'place' => 'data', 'mates' => 1], ['name' => 'X', 'state' => $state, 'todo' => $todo, 'cant' => $cant] + $at], [], true, null);
+            return $b['do'] . (($b['pools'] ?? []) === ['X'] ? '+pools' : '') . (($b['none'] ?? []) === ['X'] ? '+none' : '');
+        }, [['place' => 'data', 'mates' => 1], ['place' => 'pool', 'mates' => 1], ['place' => 'pool', 'mates' => 2]]);
+    };
+    $are = hippoWordsOf('hippoOpStands');
+    $known = array_keys($states);
+    sort($known);
+    same('hippo may start: every state a look can end in is answered for here', $known, $are);
+    foreach ($states as $state => $want) {
+        same("hippo may start: $state", $want, $of($state, null, $state === 'gone' || $state === 'changed' ? 'forum' : null));
+    }
+    same('hippo may start: a state nobody has thought of is no yes', ['unsure', 'unsure', 'unsure'], $of('brandnew', null));
+
+    // … and every reason: of a disk he couldn't look at «start» is said in one case alone
+    $own = ['placed' => ['start', 'start', 'start'], 'new' => ['new', 'new', 'new']];
+    $reasons = array_values(array_unique([...hippoWordsOf('hippoOpCant'), ...hippoWordsOf('hippoProofNo'), ...hippoWordsOf('hippoOpNo'), 'held_mount', 'held_open', 'held_zfs', 'held_btrfs', 'held_swap', 'held_over', 'held_loop', 'held_target', 'test', 'mute', 'unread', 'failed']));
+    check('hippo may start: the reasons were found', count(array_intersect($reasons, ['assigned', 'new', 'placed', 'errors', 'moved', 'unsure', 'torn', 'other'])) >= 7, implode(' ', $reasons));
+    foreach ($reasons as $cant) {
+        same("hippo may start: he couldn't look at it: $cant", $own[$cant] ?? (str_starts_with($cant, 'held') ? ['first', 'first', 'first'] : ['unsure', 'start+pools', 'unsure']), $of('unknown', $cant));
+    }
+    $texts = (array) json_decode((string) file_get_contents(OFFICE_DIR . '/public/desks/hippocrash/lang/en.json'), true);
+    same('hippo may start: … and every one of them is a sentence on the page', [], array_values(array_filter($reasons, fn (string $r): bool => !isset($texts['op.no.' . (str_starts_with($r, 'held_') ? 'held' : $r)]))));
+    same('hippo may start: … and so is every answer', [], array_values(array_filter(['look', 'missing', 'first', 'new', 'ask', 'restart', 'unsure', 'start', 'start_pools', 'start_none'], fn (string $r): bool => !isset($texts["op.next.$r"]))));
+    same('hippo may start: ill, and Unraid would empty it: that is said first', ['new', 'new', 'new'], $of('gone', 'new', 'forum'));
 }
 
 /** The bench's server as it stands, running: what his page gets from the agent */
@@ -147,6 +194,7 @@ function testHippoAdvice(): void
     $hole = fn (HippoOpBench $o, string $dev) => $o->b->write($dev, 32768, str_repeat("\0", 2 * HIPPO_MIB));
     $exam = function (HippoOpBench $o) use (&$ago): void { $o->up(); $o->b->exam(); $ago(); };
     $shut = ['fsStatus' => 'Unmountable: Unsupported or no file system'];
+    $away = function (HippoOpBench $o): void { $o->ini['disk1'] = ['id' => '', 'device' => '', 'status' => 'DISK_NP'] + $o->ini['disk1']; $o->again(); };
     $back = function (HippoOpBench $o): void {                         // the good table written back by another program, and the kernel not told
         [$f] = $o->b->at['sdc'];
         $tail = (int) filesize($f) - 33 * 512;
@@ -194,6 +242,12 @@ function testHippoAdvice(): void
         'laid out anew, with another file system in it' => ['mbr', function ($o) use ($other) { $other($o, 'sdc'); $o->job('look'); }, 'forum'],
         'the good table is there, the server works with another' => ['mbr', function ($o) use ($back) { $back($o); $o->job('look'); }, 'restart'],
         'its table is gone and its mark: only the sheet' => ['mbr', function ($o) use ($bare) { $bare($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'sheet this-first'],
+        'a disk that was ill is back at its place, and nobody looked yet' => ['mbr', function ($o) use ($exam, $away) { $o->accident('sdc', 'zero'); $exam($o); hippoAdviceRuns($o); $o->stop(); $was = $o->ini['disk1']; $away($o); $o->job('look'); $o->ini['disk1'] = $was; $o->again(); }, 'look'],
+        'its table went with the array stopped, he saw it, and its place is empty now' => ['mbr', function ($o) use ($away) { $o->accident('sdc', 'zero'); $o->job('look'); $away($o); $o->job('look'); }, 'no-start'],
+        'read errors' => ['mbr', function ($o) { $o->ini['disk1']['numErrors'] = '3'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'you-decide'],
+        'two disks change places' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); $f['disks']['MODEL_SERIAL-disk1']['name'] = 'disk7'; file_put_contents(hippoFlashFile(), json_encode($f)); $o->accident('sdc', 'zero'); $o->job('look'); }, 'you-decide'],
+        'Unraid takes it for a new one, and parity works' => ['mbr', function ($o) { $o->ini['disk1']['status'] = 'DISK_NEW'; $o->again(); $o->accident('sdc', 'zero'); $o->job('look'); }, 'forum'],
+        'a disk he never examined' => ['mbr', function ($o) { $f = json_decode((string) file_get_contents(hippoFlashFile()), true); unset($f['disks']['MODEL_SERIAL-disk1']); file_put_contents(hippoFlashFile(), json_encode($f)); $o->job('look'); }, 'start start-with-care'],
         'an array\'s disk, its file system gone too' => ['mbr', function ($o) use ($hole) { $hole($o, 'sdc'); $o->accident('sdc', 'zero'); $o->job('look'); }, 'forum'],
         'a pool\'s disk, its file system gone too' => ['gpt', function ($o) { $o->b->write('sdh', HIPPO_MIB, str_repeat("\0", 2 * HIPPO_MIB)); $o->accident('sdh', 'zero'); $o->job('look'); }, 'forum start-but-never-format'],
         'operated, and it is back' => ['mbr', function ($o) { $o->accident('sdc', 'zero'); $o->operate('disk1'); }, 'parity start'],

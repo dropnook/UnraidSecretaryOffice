@@ -30,7 +30,7 @@ const HIPPO_CRC     = 199;                                 // SMART: on the way 
 const HIPPO_PENDING = [197];
 /** His own sentences, by what they say (as DISKSTATE_PARTS). later: instead of cable and power while Unraid is building something in the array */
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
-                       'table_changed' => 'sw', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
+                       'table_changed' => 'sw', 'table_less' => 'sw', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
                        'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's', 'exam_more' => 's', 'exam_ask' => 's', 'stay_op' => 'n', 'safe_op' => 's', 'back_op' => 's', 'lag' => 's', 'lag_later' => 's',
                        // … and what «Investigate» found (hippoWhyBoard())
@@ -42,8 +42,8 @@ const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 /** What Unraid's own files (RAM) say, whether a disk sleeps or not: judged anew at every look, never only remembered */
 const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'away', 'disabled', 'unbuilt', 'exposed', 'beside', 'overrun', 'parity_off', 'parity_gone'];
 
-/** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · table_lag: it is there, and only the server doesn't know · head_other: a whole header, but not this disk's · head_half: one of its two copies is broken, the disk still opens */
-const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'table_lag', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
+/** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · table_lag: it is there, and only the server doesn't know · table_asked: another one, and an older version didn't ask where it leads · table_less: another one that leads to the same files, and has lost a partition of the record · head_other: a whole header, but not this disk's · head_half: one of its two copies is broken, the disk still opens */
+const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'table_lag', 'table_asked', 'table_less', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
 /** It is there and well as far as anybody knows, and only can't be mounted or opened: an examination may find out why — reading it takes nothing from it (hippoExamBar()) */
 const HIPPO_CLOSED = ['lost', 'lost_place', 'unsure', 'locked'];
 /** What everybody sees of such a disk: it can't be mounted or opened (HIPPO_SHUT), it is missing in its pool (HIPPO_OUT). With the cause known that is a sentence, no advice of its own (hippoOneAdvice()) */
@@ -442,24 +442,28 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
         'gone'    => ($e['table'] ?? null) === null ? 'table_lost' : 'table_gone',
         'changed' => 'table_changed',
         'lag'     => 'table_lag',
+        'asked'   => 'table_asked',
+        'alike'   => hippoLacks($e) !== [] ? 'table_less' : ($head === null ? null : "head_$head"),
         'mark'    => !empty($x['part']) ? 'mark_gone' : 'mark_changed',
         default   => $head === null ? null : "head_$head",
     };
     if ($sit !== null) {
         $of = explode('_', $sit)[0];
-        $after = $of === 'head' ? empty($x['open']) : (($x['state'] === 'gone') ? !empty($x['after']) : empty($x['d']['up']) && $sit !== 'table_lag');
+        $after = $of === 'head' ? empty($x['open']) : (($x['state'] === 'gone') ? !empty($x['after']) : empty($x['d']['up']) && !in_array($sit, ['table_lag', 'table_asked', 'table_less'], true));
         $t = match ($of) { 'head' => $e['torn']['t'], 'mark' => $e['mark']['t'], default => $x['state'] === 'gone' ? $e['gone']['t'] ?? null : $e['new']['t'] ?? null };
         $p += ($after && $sit !== 'head_half' ? ['after' => true] : []) + (is_int($t) ? ['since' => $t] : [])
             + ['seen' => (int) ($of === 'head' ? $e['head']['t'] ?? 0 : $e['table']['last'] ?? $e['table']['t'] ?? 0)]
             + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : []) + ($sit === 'mark_changed' && !empty($x['held']) ? ['held' => true] : [])
             + ($sit === 'table_lost' && is_int($e['gone']['at'] ?? null) && ($e['psize'] ?? 0) > 0 ? ['at' => $e['gone']['at'], 'bytes' => $e['psize']] : [])
+            + ($sit === 'table_less' ? ['less' => hippoLacks($e)] + (!empty($e['boots']) ? ['boots' => true] : []) : [])
             + ($sit === 'table_gone' && ($x['table'] ?? null) === 'other' ? ['other' => true] : [])
             + ($x['state'] === 'gone' && in_array($todo, ['sheet', 'forum', 'examine'], true) && is_string($x['cant'] ?? null) ? ['cant' => $x['cant']] : []);
         // a restart would take the files of every disk whose table is gone with it: those first
         $first = $sit === 'table_lag' ? array_map('strval', array_keys(array_filter($f['file'], fn (array $y): bool => $y['state'] === 'gone' && $y['todo'] !== 'wait'))) : [];
         $p += $first ? ['first' => $first] : [];
-        $calm = in_array($sit, ['table_lag', 'head_half'], true) || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [])]];
+        // … a partition that is missing on a disk Unraid starts from may be the one it starts from
+        $calm = in_array($sit, ['table_lag', 'table_asked', 'head_half'], true) || $sit === 'table_less' && empty($e['boots']) || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $todo, !empty($x['more']), $first !== [], $calm)]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -472,13 +476,19 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
  * The board for what the disk file found, in one order for all of them and for the sheet: leave the server as it is, format nothing — at once the sheet (and the header) to another computer, a copy
  * takes hours and the server may go down in them — then copy what matters away — only then write back. $way: the sheet has blocks for it; without, only the forum helps. $kept: a header is kept.
  * $held: it is open with the header the record knows (hippoHeld()): nobody formatted it, so nobody is asked whether they did · $todo: hippoWay(), for a table that is gone. He operates only with the array stopped: last of all, after
- * the copy, and then at once; the sheet is then only for the day the server doesn't come up any more · $more: another disk wasn't examined since this one's table went: first of all, for what hit one may have hit two
+ * the copy, and then at once; the sheet is then only for the day the server doesn't come up any more · $more: another disk wasn't examined since this one's table went: first of all, for what hit one may have hit two · $calm: a missing partition nobody needs for starting the server
  */
-function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false, ?string $todo = null, bool $more = false, bool $later = false): array
+function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false, ?string $todo = null, bool $more = false, bool $later = false, bool $calm = false): array
 {
     $board = fn (array $say): array => array_map(fn (string $k): array => $k === 'always' ? ['always', DISKSTATE_PARTS['always']] : ["@$k", HIPPO_PARTS[$k]], $say);
     if ($sit === 'table_lag') {
         return $board([$later ? 'lag_later' : 'lag']);
+    }
+    if ($sit === 'table_asked') {
+        return $board(['stay_op', 'exam_ask']);
+    }
+    if ($sit === 'table_less') {
+        return $board([...($calm ? [] : ['stay_op', 'diag_too']), 'table_less']);
     }
     if ($kind === 'parity') {
         return hippoBoard('table_parity', []);

@@ -167,7 +167,7 @@ function hippoMine(string $place): void
     $paths = hippoPaths();
     hippoFileChange(function (array $f) use ($id, $place, $paths): array {
         $x = hippoFileNow($f, readCfg((string) $paths['disks_ini'], true), time(), (string) ($paths['block'] ?? '/sys/class/block'))[$place] ?? null;
-        if (($x['state'] ?? '') !== 'changed' && (($x['state'] ?? '') !== 'mark' || $x['part'] || $x['held'])) {
+        if (($x['state'] ?? '') !== 'changed' && (($x['state'] ?? '') !== 'alike' || hippoLacks($x['e']) === []) && (($x['state'] ?? '') !== 'mark' || $x['part'] || $x['held'])) {
             throw new Problem(!empty($x['held']) && is_array($f['disks'][$id]['mark'] ?? null) ? 'mark_held' : 'mine_not');
         }
         return ['disks' => [$id => hippoFileMine($f['disks'][$id])] + $f['disks']] + $f;

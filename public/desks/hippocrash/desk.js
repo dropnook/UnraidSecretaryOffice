@@ -239,7 +239,7 @@ function diskName(p) {
 function params(c) {
   const p = c.p || {};
   return { name: diskName(p), pool: p.pool || p.name || '', was: fsName(p.was || p.fs), fs: fsName(p.fs), old: p.old || '', state: p.state || '', status: p.status || '', devs: p.devs || '',
-    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since), seen: fmt.date(p.seen), with: (Array.isArray(p.with) ? p.with : (c.why || {}).with || []).join(', '), other: (c.why || {}).other || '', first: (Array.isArray(p.first) ? p.first : []).join(', ') };
+    reason: p.reason || '', n: Number(p.n !== undefined ? p.n : p.grew) || 0, since: fmt.date(p.since), seen: fmt.date(p.seen), with: (Array.isArray(p.with) ? p.with : (c.why || {}).with || []).join(', '), other: (c.why || {}).other || '', first: (Array.isArray(p.first) ? p.first : []).join(', '), less: lessText(p.less) };
 }
 
 const FAILED = ['bare', 'last', 'reserve'];
@@ -308,6 +308,7 @@ function reasons(c, w) {
     else say(c.sit.endsWith('_changed') || p.after === undefined ? (c.sit === 'table_gone' && p.array ? 'table_gone_array' : c.sit) : `${c.sit}_after`);
     if (p.at && p.bytes) out.push(T('why.partition', { at: fmt.number(p.at), bytes: fmt.number(p.bytes) }));
     if (p.other) say('and_other');
+    if (c.sit === 'table_less' && p.boots) say('less_boots');
     if (p.head) say(`and_head_${p.head}`);
     if (p.cant && p.cant !== 'none') out.push(opNo(p.cant, v));          // why he wouldn't operate: said here already, not only once the array is stopped
     if (p.shut) say('shut');
@@ -396,7 +397,7 @@ function caseBox(p, c, top, flat) {
     under('@ask', forumButton());
     box.append(el('h4', '', T('board.step')), steps);
   }
-  if (/_changed$/.test(c.sit) && !(c.p || {}).held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
+  if (/_(?:changed|less)$/.test(c.sit) && !(c.p || {}).held) box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk({ name: (c.p || {}).name, id: (c.p || {}).id }, c.sit === 'mark_changed')));
   const look = s.at['@why_first'] === undefined && s.at['@exam_first'] === undefined ? whyButton(p, c) : null;
   if (look) box.appendChild(el('div', 'hc-act')).appendChild(look);
   const seen = c.why ? foundSeen(p, c) : null;
@@ -1518,6 +1519,8 @@ function tableLines(text) {
   });
   return out.length ? out : [T('table.none')];
 }
+/** Partitions of the record that are missing today: [[number, first byte, bytes], …] */
+const lessText = (less) => (Array.isArray(less) ? less : []).map((p) => `${T('file.partition')} ${p[0]} (${size(p[2])})`).join(', ');
 const tableBox = (text) => list(tableLines(text));
 
 /** none: never examined · bare: examined, and it has no table (a pool made on whole disks) · blind: examined, and never seen mounted here, so neither table nor mark was taken */
@@ -1526,10 +1529,10 @@ const ODD = ['gone', 'changed', 'mark'];
 const astray = (d) => ODD.includes(d.state) && d.todo !== 'wait';
 /** What is wrong with a header: the good one is kept, or isn't, or a whole one of another disk stands there, or one of its two copies is broken */
 const TORN = { gone: 'heads.torn_text', lost: 'heads.lost_text', other: 'heads.other_text', half: 'heads.half_text' };
-const stands = (d) => (!d.at ? 'none' : d.todo === 'wait' ? 'wait' : [...ODD, 'lag', 'alike'].includes(d.state) ? d.state : d.state === 'none' ? (d.blind ? 'blind' : 'bare') : 'ok');
+const stands = (d) => (!d.at ? 'none' : d.todo === 'wait' ? 'wait' : [...ODD, 'lag', 'alike', 'asked'].includes(d.state) ? d.state : d.state === 'none' ? (d.blind ? 'blind' : 'bare') : 'ok');
 function fileChip(d) {
   const key = stands(d);
-  const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', mark: 'warn', lag: 'warn', ok: 'ok', alike: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
+  const c = el('span', `chip ${{ gone: 'danger', changed: 'warn', mark: 'warn', lag: 'warn', asked: 'warn', ok: 'ok', alike: 'ok' }[key] || ''}`.trim(), T(`file.state.${key}`));
   c.title = T(`file.state_text.${key === 'gone' && d.lost ? 'lost' : key}`);
   return c;
 }
@@ -1577,6 +1580,11 @@ function fileBody(d) {
     box.appendChild(el('p', 'hc-warnline', T(d.shut ? 'file.changed_shut' : 'file.changed_text', { was: when(d.was_at), now: when(since || d.at), ok: T('file.mine') })));
     box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
   } else if (d.state === 'lag') box.appendChild(el('p', 'hc-warnline', T('file.lag_text')));
+  else if (d.state === 'asked') box.appendChild(el('p', 'hc-warnline', [T('file.state_text.asked'), T('file.todo.examine', { examine: T('exam.now') })].join(' ')));
+  else if (d.state === 'alike' && (d.less || []).length) {
+    box.appendChild(el('p', 'hc-warnline', T('file.less_text', { less: lessText(d.less), ok: T('file.mine') })));
+    box.appendChild(el('div', 'hc-act')).appendChild(act(T('file.mine'), () => mineAsk(d, false)));
+  }
   else if (d.state === 'alike') box.appendChild(el('p', '', T('file.alike_text')));
   if (d.state === 'mark') {
     box.appendChild(el('p', 'hc-warnline', d.part ? `${T('file.mark_gone', { when: when(d.since || d.at) })} ${way('marks')}` : `${T('file.mark_text', { when: when(d.since || d.at) })}${d.held ? '' : ` ${T('file.mark_own')}`}`));
@@ -2163,7 +2171,7 @@ function opStopped() {
   const rest = opDisks().filter((d) => !['ok', 'lag', 'alike', 'gone', 'changed'].includes(d.state));
   const begin = table.begin || { do: 'look' };
   // may the array be started: one answer for the whole page (hippoMayStart()). After an operation it is the first step on that card
-  if (!opTop().some((o) => o.holds)) out.push(el('div', `callout${begin.do === 'start' && !(begin.pools || []).length ? '' : ' warn'}`, nextText(begin)));
+  if (!opTop().some((o) => o.holds)) out.push(el('div', `callout${begin.do === 'start' && ![...(begin.pools || []), ...(begin.none || [])].length ? '' : ' warn'}`, nextText(begin)));
   const say = (l) => Office.namesSome(l.map(placeName));
   const sum = el('div', 'hc-part-box');
   if (!ill.length && !opAway().length) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
@@ -2172,7 +2180,7 @@ function opStopped() {
   out.push(...ill.map(opPatient), ...half.map(opPatient), sum);
   if (rest.length) {
     const box = el('div', 'hc-part-box');
-    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo(d.cant || 'unread', { name: placeName(d) })}`)));
+    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo(d.cant || (d.state === 'unseen' ? 'unseen' : 'unread'), { name: placeName(d) })}`)));
     out.push(box);
   }
   return out;
@@ -2221,7 +2229,9 @@ const opTop = () => (opWorks() ? [] : ops().filter((o) => o.last && (o.holds ? (
 function nextText(s) {
   const pools = Array.isArray(s.pools) ? s.pools : [];
   const at = (name) => placeName([...opDisks(), ...filed()].find((d) => d.name === name) || { name });
-  return T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length });
+  const none = Array.isArray(s.none) ? s.none : [];
+  return [T(`op.next.${s.do === 'start' && pools.length ? 'start_pools' : s.do}`, { name: s.name ? at(s.name) : '', names: Office.namesSome(pools.map(at)), n: pools.length }),
+    none.length ? T('op.next.start_none', { names: Office.namesSome(none.map(at)), n: none.length }) : ''].filter(Boolean).join(' ');
 }
 /** How an operation ended and what comes next, above everything else. brief: in the consulting hours, without what only the operating table can do */
 function opResult(o, brief = false) {

@@ -185,6 +185,12 @@ function hippoLost(array $e, array $t): array
     return array_values(array_filter((array) ($e['table']['parts'] ?? []), fn (array $p): bool => $p[0] !== (int) ($e['part'] ?? 1) && !in_array([$p[1], $p[2]], $there, true)));
 }
 
+/** … those of the table that waits to be taken over (`alike`), as long as the user hasn't said that it was them */
+function hippoLacks(?array $e): array
+{
+    return is_array($e['new'] ?? null) && hippoLeads($e) === 'same' ? array_values((array) ($e['new']['lost'] ?? [])) : [];
+}
+
 /** What belongs to a table, out of an entry or of what was read */
 function hippoWith(array $x): array
 {
@@ -871,7 +877,7 @@ function hippoSheet(array $e): array
     // at that very place stay as they are. Each of them, and the disk's own two ends, must be readable (hippoSheetReads()); and a table
     // blkid has another name for than sfdisk (or sfdisk none) has partitions nobody asked about. A partition may reach
     // past the disk's end (a bigger disk's table; a GPT's first sector alone, which says 2 TiB): asked as far as there is a disk. PMBR: what a GPT leaves in the first sector when both its copies are gone
-    // … and where no GPT begins the disk, but a second copy of one ends it: only the record's own may. Another one is somebody's who has divided the disk anew since, and what it leads to nobody has asked
+    // … and where no GPT begins the disk, but a second copy of one ends it: only the record's own may. Another one is somebody's who has divided the disk anew since, and what it leads to nobody has asked. (On one line with the loop: lost, it takes the loop's beginning with it)
     $last = $t['label'] === 'mbr' ? $t['over'] ?? null : ($raw[1] === '' ? null : md5(substr($raw[1], -$sector)));
     $own = (int) ($e['part'] ?? 1);
     [$mine, $rest] = [[], []];
@@ -882,9 +888,9 @@ function hippoSheet(array $e): array
     $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  trap 'rm -f \$GOOD-now \$GOOD-piece \$GOOD-first' EXIT\n  HOW='bs=1M status=none iflag=direct,skip_bytes,count_bytes'\n  TO='bs=1M status=none conv=notrunc oflag=seek_bytes'\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
            . "  T=\$(sfdisk -d \$DISK 2>/dev/null)\n  case \$(blkid -p -s PTTYPE -o value \$DISK) in\n"
            . "    '' | PMBR | \"\$(echo \"\$T\" | sed -n 's/^label: //p')\") ;; *) exit 1;; esac\n"
-           . ($last === null ? '' : "  [ \"\$(echo \"\$T\" | grep -c '^label: gpt\$')\" = 1 ] || case \$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | head -c 8 | tr -d '\\0') in\n"
-                . "    'EFI PART') [ \"\$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | md5sum)\" = \"$last  -\" ] || exit;; esac\n")
-           . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
+           . ($last === null ? '  ' : "  [ \"\$(dd if=\$DISK \$HOW skip=\$S count=\$S | head -c 8 | tr -d '\\0')\" = 'EFI PART' ] || [ \"\$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | head -c 8 | tr -d '\\0')\" != 'EFI PART' ] ||"
+                . " [ \"\$(dd if=\$DISK \$HOW skip=\$(( SIZE - S )) count=\$S | md5sum)\" = \"$last  -\" ] || exit; ")
+           . 'for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
            . '    sed -n \'s/^[^ ]* *: *start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
            . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n" . hippoSheetMoved($uuid, $mine[0] ?? '') . hippoSheetFits($e, $mine[0] ?? '') . "  done )";
@@ -926,7 +932,7 @@ function hippoSheetFits(array $e, string $place): string
     [$from, $len] = explode(':', $place);
     // … and it must stand there as a whole: its second sign too (hippoSecond()), or only the shell of a moved one is left
     $second = match ($type) {
-        'xfs'   => ['set -- "$@" $(for X in 4 84; do', '  od -An -tu4 --endian=big -j$X -N4 $GOOD-now; done)', '[ $# = 4 ] && [ $(( $1 * $2 )) -le $LEN ] && UUID_AT=32 &&', '  cmp -n 16 -i $UUID_AT:$(( FROM + ${UUID_AT:?} + $3 * $4 )) $GOOD-now $DISK ||'],
+        'xfs'   => ['set -- "$@" $(for X in 4 84; do', '  od -An -tu4 --endian=big -j$X -N4 $GOOD-now; done)', '[ $# = 4 ] && [ $(( $1 * $2 )) -le $LEN ] && UUID_AT=32 &&', '  { [ $(( $3 * $4 )) -ge $(( $1 * $2 )) ] ||', '  cmp -n 16 -i $UUID_AT:$(( FROM + ${UUID_AT:?} + $3 * $4 )) $GOOD-now $DISK; } ||'],
         'btrfs' => ['[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] && UUID_AT=65568 &&', '  { [ $(( $1 * $2 )) -le 67112960 ] ||', '  cmp -n 16 -i $UUID_AT:$(( FROM + ${UUID_AT:?} + 67043328 )) $GOOD-now $DISK; } ||'],
         default => ['[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] ||'],
     };
