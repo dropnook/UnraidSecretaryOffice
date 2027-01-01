@@ -169,11 +169,20 @@ function testKopiaKeysAsleep(): void
         hardeningRm("$tmp/cache/appdata/$old");
         same('kopia asleep: deleted while the pool is awake - over, once looked at', [[], true, ['Vault'], ['appdata', 'Ablage']], $of($look(['now' => 2000] + $at)));
         same('kopia asleep: … asleep again: nobody claims it', [[], false, [], []], $of($look(['asleep' => ['cache' => true], 'now' => 2100] + $at)));
-        same('kopia asleep: a search out of time is not all of it', [false, true], (function () use ($tmp) {
-            $x = kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache'], $tmp, 0);
-            $y = kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache', 'disk4'], $tmp);
-            return [$y['whole'], kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], ['cache'], $tmp)['whole']];
-        })());
+        $one = fn (array $at, int $time = KOPIA_KEYS_TIME): array => kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], $at, $tmp, $time);
+        same('kopia asleep: a disk the share lies on is not there - not all of it', [true, false], [$one(['cache'])['whole'], $one(['cache', 'disk4'])['whole']]);
+        // a share too big: a find that takes longer than it may
+        mkdir("$tmp/bin");
+        file_put_contents("$tmp/bin/find", "#!/bin/sh\nexec sleep 20\n");
+        chmod("$tmp/bin/find", 0755);
+        $path = (string) getenv('PATH');
+        putenv("PATH=$tmp/bin:$path");
+        try {
+            $late = $one(['cache'], 1);
+        } finally {
+            putenv("PATH=$path");
+        }
+        same('kopia asleep: a search out of time is not all of it', ['found' => [], 'whole' => false, 'late' => true], $late);
     } finally {
         unset($GLOBALS['kopiaKeysMemo']);
         if ($was === null) { unset($GLOBALS['kopiaKeysFile']); } else { $GLOBALS['kopiaKeysFile'] = $was; }
@@ -327,5 +336,7 @@ function testKopiaKeysPage(): void
     same('kopia keys page: as it is set, with the way to keep it here - and in Kopia\'s own row without the pointer to it', ['keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way_button', 'keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"}'], [$r['now'] ?? '', $r['row'] ?? '']);
     same('kopia keys page: the chip - to whom; to nobody only when all was looked at; else not known; a share just put onto a partner was not looked at yet', ['setup.ct_kopia_goes {"names":"PartnerNAS"}', 'setup.ct_kopia', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown'], $r['chips'] ?? null);
     same('kopia keys page: in a Compose stack the dataset\'s dialog names the stack and its containers', [['kind' => 'app', 'name' => 'backup', 'share' => 'appdata', 'dir' => 'kopia', 'stack' => 'backup', 'members' => ['Kopia', 'kopia-db']], ['Kopia', '', ['Kopia']]], [$r['stack'] ?? null, $r['alone_ct'] ?? null]);
+    same('kopia keys page: «a dataset of its own» says what Mr. Restori can\'t do after it; the way back that the keys travel again, or as soon as the share goes - and nothing for another folder',
+        [['dsw.no_swap {"share":"appdata"}'], ['dfw.keys {"share":"appdata","names":"PartnerNAS"}'], ['dfw.keys_later {"share":"appdata"}'], []], [$r['make'] ?? null, $r['back'] ?? null, $r['back_later'] ?? null, $r['back_other'] ?? null]);
     same('kopia keys page: what stays here on purpose is no «without …» in the setup', [['kopia', 'web'], ['web']], [$r['left'] ?? null, $r['left_stays'] ?? null]);
 }

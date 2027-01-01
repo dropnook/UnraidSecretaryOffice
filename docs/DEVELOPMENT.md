@@ -561,9 +561,10 @@ a sleeping pool, Docker off or a search out of time leave what was found before 
 «not known». Each way by itself (`ways`, `keysKnown()`: «I know, thanks» holds for that one). `sent` in the same file: where a transfer really brought them (`backupTruth()` `arrived`,
 whatever newer tries did) and since when they no longer go; «change the keys, let the old copies be deleted» (`kopiaKeysPast()`) waits for a run that began
 after that and arrived. A pair made anew is the same partner by its name. Kopia's own folder as a dataset stays here on purpose (`kopiaKeysStays()`): `backupTruth()` leaves it out of
-`left`, and `kopiaKeysEngine()` puts it into the engine's `state/partner-left.json`, where the engine notes what it said once - so the next run doesn't end «with warnings» for it. USB disks of plain
+`left`, and `kopiaKeysEngine()` puts it into the engine's `state/partner-left.json`, where the engine notes what it said once - so the next run doesn't end «with warnings» for it
+(the lock looked at before reading and right before writing, the file compared: a run's newer note is never overwritten). USB disks of plain
 files follow the share's rules; `/<kopia>/` doesn't fit the other folders' names. The Night Watchman adds a line to `partner_friend`; its signature names the
-ways, and fewer of them is no news (`watchmanPostureLess()`). Files are looked for by name, never read, never on a sleeping disk.
+ways; they are kept with «I know, thanks» too (`parts`), so fewer of them is no news (`watchmanPostureLess()`). Files are looked for by name, never read, never on a sleeping disk.
 
 The nightly sending is the engine's phase `partner` (backup/README.md, «Partner offices»). Since 1.72 (engine 2.73) a
 run may send several datasets of one partner side by side, but only while that clearly moves more: one first, one more

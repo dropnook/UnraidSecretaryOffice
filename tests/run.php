@@ -17170,6 +17170,14 @@ SH);
     $run();
     same('partner phase 2.99.10: only for what this run brought there - the share failed: not said; the next run brings it: said', [[], [['partner' => 'vault', 'list' => 'docs/Neu', 'n' => '1']]],
         [$none, $leftItems()], $log());
+    // 2.1.2 (J1): told beforehand by the agent, in the engine's own note (kopiaKeysEngine()) - Kopia's folder as a dataset stays here on purpose: named, never warned of
+    $children(['docs/Kopia']);
+    @unlink("$data/state/partner-left.json");
+    kopiaKeysEngine(backupReadSettings("$data/settings.ini"), ['docs/Kopia'], [['mount' => '/mnt/maple/docs/Kopia', 'fs' => 'zfs', 'source' => 'maple/docs/Kopia']], "$data/state");
+    $night();
+    $run();
+    same('partner phase 2.1.2: Kopia\'s own folder, here on purpose - no warning in the first run either, still named in left_out', [[], ['maple/docs/Kopia'], true],
+        [$leftItems(), array_column($status()['partner']['left_out'] ?? [], 'dataset'), in_array('share:docs', array_column($status()['partner']['done'] ?? [], 'unit'), true)], $log());
     // a dataset inside a VM's own one: up to 2.99.9 in no list; what Mr. Restori put aside or brought back beside, and a VM set to off: nobody's gap
     @unlink("$data/state/partner-left.json");
     $children(['domains/vm1/data', 'appdata/web.aside-20261201-101010', 'appdata/web.restored-20261201-101010', 'appdata/web.putback-20261201-101010']);

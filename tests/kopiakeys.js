@@ -66,4 +66,20 @@ const kids = (p) => { const sh = p.shares.find((x) => x.name === 'appdata'); sh.
 const left = () => b.unitLeft('share:appdata', [ID], S.plan).map((c) => c.folder).sort();
 draft(own, [ID], kids); out.left = left();
 draft({ ...own, stays: ['appdata/kopia'] }, [ID], kids); out.left_stays = left();
-console.log(JSON.stringify(out));
+// the two dialogs: what «a dataset of its own» takes away, and that the way back sends the keys along again
+let box = null;
+Office.dialog = (d) => { box = d.body; return { querySelector: () => null, querySelectorAll: () => [] }; };
+Office.api = { post: async () => ({ ok: true, target: { path: '/mnt/cache/appdata/kopia', dataset: 'cache/appdata/kopia' }, blockers: [], last: null, stops: {} }) };
+const lines = (n) => [n.textContent, ...(n.children || []).flatMap((c) => (typeof c === 'string' ? [c] : lines(c)))].filter(Boolean);
+const dialog = async (fn) => { box = null; await fn({ kind: 'app', name: 'Kopia', share: 'appdata', dir: 'kopia', members: ['Kopia'] }).catch(() => {}); return box ? lines(box).filter((t) => /^(dsw\.no_swap|dfw\.keys)/.test(t)) : null; };
+(async () => {
+  draft(k);
+  out.make = await dialog(b.setupMakeDataset);
+  draft(own);
+  out.back = await dialog(b.setupMakeFolder);
+  draft(own, []);
+  out.back_later = await dialog(b.setupMakeFolder);
+  draft({ ...own, folders: [] });
+  out.back_other = await dialog(b.setupMakeFolder);
+  console.log(JSON.stringify(out));
+})();
