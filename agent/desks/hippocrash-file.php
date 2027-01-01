@@ -11,7 +11,7 @@ declare(strict_types=1);
  *   {v, at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
  *    ran: he has seen it mounted here (since 2.1.2), blind: never, so neither its table nor its mark was taken (then only there),
  *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, boots: Unraid started from this disk too (only then there), part: the number of the
- *    partition its data lies in (0: nobody knows which), psize: how long that is, marks: [[offset, hex], …],
+ *    partition its data lies in (0: nobody knows which), psize: how long that is, marks: [[offset, hex], …], besides: uuids of other file systems whose marks stood there too (since 2.1.2),
  *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
  *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also shut: it can't be mounted with that one, third: it could, and by now yet another one stands there that it can't be mounted with, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
  *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
@@ -159,7 +159,7 @@ function hippoWorksWith(array $r, ?string $since): bool
 /** What belongs to a table, out of an entry or of what was read */
 function hippoWith(array $x): array
 {
-    return ['uuid' => (string) ($x['uuid'] ?? ''), 'marks' => (array) ($x['marks'] ?? []), 'fs' => (string) ($x['fs'] ?? ''), 'luks' => !empty($x['luks']), 'part' => (int) ($x['part'] ?? 1), 'psize' => (int) ($x['psize'] ?? 0)];
+    return ['uuid' => (string) ($x['uuid'] ?? ''), 'marks' => (array) ($x['marks'] ?? []), 'besides' => array_values(array_filter((array) ($x['besides'] ?? []), 'is_string')), 'fs' => (string) ($x['fs'] ?? ''), 'luks' => !empty($x['luks']), 'part' => (int) ($x['part'] ?? 1), 'psize' => (int) ($x['psize'] ?? 0)];
 }
 
 /**
@@ -252,16 +252,16 @@ function hippoMarkTake(array $e, array $r, int $now): array
     $places = fn (array $marks): array => array_column($marks, 0);
     $far = $mine['part'] > 0 && $read['part'] !== $mine['part'];
     if (($r['marks'] ?? null) === null || hippoElsewhere($mine, $r)) {
-        return [['uuid' => $mine['uuid'], 'marks' => $mine['marks']] + ($far ? $place : []) + $read, $e['mark'] ?? null];
+        return [['uuid' => $mine['uuid'], 'marks' => $mine['marks'], 'besides' => $mine['besides']] + ($far ? $place : []) + $read, $e['mark'] ?? null];
     }
     if ($mine['uuid'] === $read['uuid'] && count($read['marks']) >= count($mine['marks'])) {
-        return [(empty($r['mounted']) && $mine['marks'] ? ['marks' => $mine['marks']] : []) + $read, null];        // it can't be mounted: what else stands there may be why
+        return [(empty($r['mounted']) && $mine['marks'] ? ['marks' => $mine['marks'], 'besides' => $mine['besides']] : []) + $read, null];        // it can't be mounted: what else stands there may be why
     }
     $seen = $e['mark'] ?? null;
     $other = is_array($seen) && ($seen['uuid'] ?? '') === $read['uuid'] && $places((array) ($seen['marks'] ?? [])) === $places($read['marks']) ? $seen
         : ['t' => $now, 'boot' => (string) ($r['boot'] ?? '')] + ($far ? $read : array_diff_key($read, $place));
     if ($mine['uuid'] === '' && !$mine['marks'] && empty($r['mounted']) && $read['marks']) {
-        return [['uuid' => '', 'marks' => []] + $read, null];                       // none is known, and nothing proves that this is the one: nothing is said about it
+        return [['uuid' => '', 'marks' => [], 'besides' => []] + $read, null];                       // none is known, and nothing proves that this is the one: nothing is said about it
     }
     if ($mine['uuid'] === '' && !$mine['marks'] || $read['marks'] && $mine['uuid'] !== $read['uuid'] && hippoWorksWith($r, $other['boot'])) {
         return [$read, null];
@@ -614,14 +614,20 @@ function hippoHeadsClear(): int
 // ===================================================================== the sheet
 
 /**
- * The question every block asks before it writes: what stands there today, by blkid's own look (-p: never out of its cache, and it only reads)? Nothing that has a name (exit 2; 0 without a word: a table
+ * The question every block asks before it writes: what stands there today, by blkid's own look (-p: never out of its cache, and it only reads)? Nothing that has a name (0 without a word: a table
  * alone), or what the record knows by its uuid: go on. Anything else came there since, and a few good bytes of the old one, though they went onto zeros, would break it (an old btrfs mark on a new XFS):
- * STOP. So do two names at once and every other trouble. $where: what blkid looks at · $no: how this block stops. Before it `blockdev --flushbufs`: a disk and its partition have a cache each, and the
+ * STOP. So does every other trouble. Exit 2 isn't «nothing» yet: blkid says the same, without a word, when it sees TWO file systems at once (measured, util-linux 2.42.4: an XFS with an old ZFS's labels
+ * behind it, a ZFS with an old XFS's beginning). So `wipefs -n` is asked then, which only reads as well and names each one: whatever isn't the record's ($besides: uuids of what stood beside it when
+ * all was well) is a STOP, and so is a wipefs that fails or isn't there. $where: what blkid looks at, $look: what wipefs does (it knows no «from here to there»: hippoSheetCopy()), $copy: how that is made.
+ * $no: how this block stops. Before it `blockdev --flushbufs`: a disk and its partition have a cache each, and the
  * disk's may still show what the partition had before. Word by word as the lab measured it; the uuid stands in the pattern itself, for a line left out would let everything pass
  */
-function hippoSheetKnown(string $uuid, string $where, string $no): string
+function hippoSheetKnown(string $uuid, array $besides, string $where, string $no, string $look = '$PART', string $copy = ''): string
 {
-    return "case \$(blkid -p -s UUID -s TYPE -o value $where; echo \$?) in\n  2 | 0" . ($uuid === '' ? '' : " | $uuid*0") . ") ;; *) $no;; esac";
+    $known = array_unique(array_filter([$uuid, ...array_map(fn ($u): string => (string) hippoSheetUuid($u), $besides)]));
+    $left = implode(" |\n    ", ["{ wipefs -n -i -O USAGE,UUID $look; echo \$?; }", "grep -v '^partition-table'", ...array_map(fn (string $u): string => "grep -v ' $u *\$'", $known)]);
+    return "case \$(blkid -p -s UUID -s TYPE -o value $where; echo \$?) in\n  2) {$copy}[ \"\$(\n    $left)\" = 0 ] || $no ;;\n"
+         . '  0' . ($uuid === '' ? '' : " | $uuid*0") . ") ;; *) $no;; esac";
 }
 
 /**
@@ -713,13 +719,13 @@ function hippoSheet(array $e): array
         $place = intdiv($from, $sector) . ':' . intdiv($len, $sector);
         $n === $own ? $mine[] = $place : $rest[] = $place;
     }
-    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
+    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  trap 'rm -f \$GOOD-now' EXIT\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
            . "  T=\$(sfdisk -d \$DISK 2>/dev/null)\n  case \$(blkid -p -s PTTYPE -o value \$DISK) in\n"
            . "    '' | PMBR | \"\$(echo \"\$T\" | sed -n 's/^label: //p')\") ;; *) exit 1;; esac\n"
            . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
            . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
-           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, '-O $FROM -S $LEN $DISK', 'exit 1')) . "\n  done )";
+           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, (array) ($e['besides'] ?? []), '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n  done )";
     return [
         ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
@@ -738,6 +744,13 @@ function hippoSheet(array $e): array
 function hippoSheetRun(array $steps, string $vars): string
 {
     return 'if ' . implode(" &&\n", $steps) . "; then\necho OK; else echo STOP; fi; unset $vars";
+}
+
+/** The place from FROM on, LEN bytes, of a disk as a file `wipefs` can look at: as long, and with the same 4 MiB at both ends as hippoSheetReads() has just read (its C) — no more is looked at. What lies between is a hole: 8 MiB of RAM at most */
+function hippoSheetCopy(): string
+{
+    return implode("\n  ", ['rm -f $GOOD-now; truncate -s $LEN $GOOD-now && set -o pipefail || exit', 'for X in $FROM $(( FROM + LEN - C )); do',
+        'dd if=$DISK bs=1M iflag=direct,skip_bytes,count_bytes skip=$X count=$C status=none |', 'dd of=$GOOD-now bs=1M oflag=seek_bytes seek=$(( X - FROM )) conv=notrunc || exit', "done\n  "]);
 }
 
 /**
@@ -773,9 +786,12 @@ function hippoSheetMarks(array $e): array
         return [];
     }
     $words = array_map(fn (array $m): string => "$m[0]:$m[1]", $marks);
+    $besides = (array) ($e['besides'] ?? []);
+    // (with another's mark beside it, as it was when all was well, blkid has no name for it even then)
+    $last = $besides ? "wipefs -n -i -O UUID \$PART | grep -q '^$uuid *\$'" : "[ \"\$(blkid -p -s UUID -o value \$PART)\" = $uuid ]";
     $lines = array_map(fn (string $w, int $i): string => $i === 0 ? "MARKS=$w" : "MARKS=\"\$MARKS $w\"", $words, array_keys($words));
     $parity = ($e['place'] ?? '') === 'data' ? "  if [ \$DO = write ]; then\n    " . hippoSheetParity('    ') . "\n  fi\n" : '';
-    return [['mark', hippoSheetRun([...$part, ...$lines, 'SAVE=/boot/' . hippoSheetName($e) . '-$(date +%Y%m%d-%H%M%S)', 'blockdev --flushbufs $PART', hippoSheetPartReads(), hippoSheetKnown($uuid, '$PART', 'false'),
+    return [['mark', hippoSheetRun([...$part, ...$lines, 'SAVE=/boot/' . hippoSheetName($e) . '-$(date +%Y%m%d-%H%M%S)', 'blockdev --flushbufs $PART', hippoSheetPartReads(), hippoSheetKnown($uuid, $besides, '$PART', 'false'),
         '[ "$(echo $MARKS | md5sum)" = "' . md5(implode(' ', $words) . "\n") . '  -" ]', "( for DO in look write; do\n" . $parity . <<<'SH'
           for K in $MARKS; do
             AT=${K%:*}; HEX=${K#*:}; LEN=$(( ${#HEX} / 2 ))
@@ -791,7 +807,7 @@ function hippoSheetMarks(array $e): array
             [ "$NOW" = $HEX ] || { [ $DO = look ] && [ ${#NOW} = ${#HEX} ] &&
               [ -z "${NOW//0/}" ]; } || exit
           done; done )
-        SH, "[ \"\$(blkid -p -s UUID -o value \$PART)\" = $uuid ]"], 'N PART MARKS SAVE')]];
+        SH, $last], 'N PART MARKS SAVE')]];
 }
 
 /**
@@ -818,7 +834,7 @@ function hippoSheetHead(array $e): array
     $give = ($e['place'] ?? '') === 'data' ? ['( ' . hippoSheetParity('  ') . "\n  " . implode(" &&\n  ", $give) . ' )'] : $give;
     return [['fetch', hippoSheetRun(['HEADER=' . (preg_match('#^[\w./-]+$#D', $dir) ? $dir : shellQuote($dir)), $good, '(umask 077; zcat "$HEADER/' . basename($file) . '" > $GOOD-header)', $mine], 'HEADER GOOD')],
             ['save', hippoSheetRun([...$part, $good, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", $mine, 'head -c $(stat -c %s $GOOD-header) $PART > $SAVE-header.img'], 'N PART GOOD SAVE')],
-            ['head', hippoSheetRun([...$part, $good, $mine, 'blockdev --flushbufs $PART', hippoSheetPartReads(), hippoSheetKnown($h['uuid'], '$PART', 'false'), <<<'SH'
+            ['head', hippoSheetRun([...$part, $good, $mine, 'blockdev --flushbufs $PART', hippoSheetPartReads(), hippoSheetKnown($h['uuid'], (array) ($e['besides'] ?? []), '$PART', 'false'), <<<'SH'
                 ( umask 077; trap 'rm -f $GOOD-now' EXIT
                   KEY() {
                     cryptsetup luksDump $1 | sed -n '/^UUID:/p;/^MK /,/^UUID:/p;/^Digests:/,$p'

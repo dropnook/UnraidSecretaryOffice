@@ -499,8 +499,8 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     // a table written back, and the server not started since: the kernel's partitions are still the foreign ones, and what stands in those says nothing
     $data = $d['place'] === 'pool' && !$d['up'] && !hippoKernelHas($k['parts'], $table) ? null : $data;
     // the kernel knows no partition (its table was just written back): nothing was read, so nothing is missing. A parity disk has no mark
-    [$marks, $uuid] = match (true) {
-        $data === null => [$d['place'] === 'parity' ? [] : null, ''],
+    [$marks, $uuid, $besides] = match (true) {
+        $data === null => [$d['place'] === 'parity' ? [] : null, '', []],
         $raw !== null => hippoRawMarks($raw, $old),
         default => hippoReadMarks($data['dev']),
     };
@@ -509,7 +509,7 @@ function hippoExamDisk(string $name, array $d, string $byid, string $sys = '/sys
     $nr = $data['nr'] ?? ($d['place'] !== 'pool' ? 1 : 0);           // 0: a pool's, and nobody knows in which one of its partitions the data lies
     $r = ['name' => $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'boots' => $d['boots'], 'id' => $id, 'byid' => $byid, 'size' => $k['size'], 'sector' => $k['sector'],
           'fs' => $d['place'] === 'parity' ? '' : diskstatePlain((string) ($d['fsType'] ?? '')), 'luks' => $luks, 'md' => $data['md'] ?? null, 'part' => $nr, 'psize' => $data['size'] ?? 0,
-          'uuid' => $uuid, 'marks' => $marks, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => $table, 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
+          'uuid' => $uuid, 'marks' => $marks, 'besides' => $besides, 'named' => $open ?? $d['named'], 'open' => $open, 'table' => $table, 'start' => $start, 'end' => $end, 'text' => $c === 0 ? substr(trim($text), 0, 8192) : '',
           'used' => $used, 'mounted' => $d['up'], 'boot' => hippoBoot()];
     $was = $luks && $marks !== null ? $old : [];
     $from = $raw === null ? $data['dev'] ?? null : $raw['dev'];
@@ -537,7 +537,7 @@ function hippoRawMarks(array $raw, array $e): array
 {
     $mine = array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_int($m[0] ?? null) && is_string($m[1] ?? null));
     if ($raw['bare'] && $raw['dev'] !== null) {
-        return [[], ''];
+        return [[], '', []];
     }
     $stand = $mine !== [] && $raw['dev'] !== null && $raw['uuid'] !== '' && $raw['uuid'] === hippoWhyPlain((string) ($e['uuid'] ?? ''));
     foreach ($stand ? $mine : [] as [$at, $hex]) {
@@ -545,24 +545,21 @@ function hippoRawMarks(array $raw, array $e): array
         [$exit, $out] = hippoAsk('spot', $raw['dev'], ['n' => 4096, 'at' => $from]);
         $stand = $stand && $exit === 0 && bin2hex(substr($out, $at - $from, intdiv(strlen($hex), 2))) === $hex;
     }
-    return $stand ? [array_values($mine), (string) $e['uuid']] : [null, ''];
+    return $stand ? [array_values($mine), (string) $e['uuid'], (array) ($e['besides'] ?? [])] : [null, '', []];
 }
 
-/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid]; the marks null when it didn't answer well */
+/** The marks on a device, with their bytes, and the uuid they name: [[[offset, hex], …], uuid, every other uuid among them]; the marks null when it didn't answer well */
 function hippoReadMarks(string $dev): array
 {
     [$exit, $out] = hippoAsk('marks', $dev);
     $json = $exit !== 0 ? null : (trim($out) === '' ? [] : json_decode($out, true));
-    $uuid = '';
-    foreach ((array) ($json['signatures'] ?? []) as $s) {
-        $uuid = $uuid ?: (is_string($s['uuid'] ?? null) && preg_match('/^[\w-]{4,40}$/D', $s['uuid']) ? $s['uuid'] : '');
-    }
+    $uuids = array_values(array_unique(array_filter(array_column((array) ($json['signatures'] ?? []), 'uuid'), fn ($u): bool => is_string($u) && preg_match('/^[\w-]{4,40}$/D', $u) === 1)));
     $marks = is_array($json) ? hippoMarks($json, function (int $at, int $n) use ($dev): string {
         $from = intdiv($at, 4096) * 4096;
         [$exit, $out] = hippoAsk('spot', $dev, ['n' => 4096, 'at' => $from]);
         return $exit === 0 ? substr($out, $at - $from, $n) : '';
     }) : null;
-    return [$marks, $uuid];
+    return [$marks, $uuids[0] ?? '', array_slice($uuids, 1, 8)];
 }
 
 /**
