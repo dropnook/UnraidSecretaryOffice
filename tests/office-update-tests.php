@@ -237,13 +237,14 @@ function testOfficeAutoUpdate(): void
         $runs = [["/bin/bash", "$dir/backup/backup.sh", '--check'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'restore', '20261008-125107-32f9'],
                  ['php', "$dir/agent/agent.php", 'job', 'embycache'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'moverelli', 'dry', '--office'],
                  ['/bin/bash', "$dir/backup/setup.sh", '--plan'], ['php', "$dir/agent/agent.php", 'job', 'gather'],
-                 ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'backup-format', '5e5e0001'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'hippocrash-exam', 'wake']];
-        same('auto update: a run of the office\'s — the .plg\'s own guard (backup, setup, restore, Jack Streamer\'s, Ms. Moverelli\'s, a new target\'s disk being formatted, Dr. Hippocrash\'s examination)',
+                 ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'backup-format', '5e5e0001'], ['/usr/bin/php', "$dir/agent/agent.php", 'job', 'hippocrash-exam', 'wake'],
+                 ['/usr/bin/php', "$dir/agent/agent.php", 'ramjob', 'hippocrash-op', 'look']];
+        same('auto update: a run of the office\'s — the .plg\'s own guard (backup, setup, restore, Jack Streamer\'s, Ms. Moverelli\'s, a new target\'s disk being formatted, Dr. Hippocrash\'s examination and his operation)',
             array_fill(0, count($runs), 'run'), array_map(fn ($a) => $busy([200 => $a]), $runs));
         same('auto update: … the update\'s own job is not one of them (the guard would hold it up itself)', null,
             $busy([200 => ['/usr/bin/php', "$dir/agent/agent.php", 'job', CT_AU_JOB]]));
         check('auto update: … the guard read from the installed .plg, the same line the update checks',
-            str_contains(caretakerAutoUpdateJobsPattern($plg), "php $dir/agent/agent\\.php job (restore|") && caretakerAutoUpdateJobsPattern("$tmp/none.plg") === caretakerAutoUpdateJobsPattern($plg));
+            str_contains(caretakerAutoUpdateJobsPattern($plg), "php $dir/agent/agent\\.php (job (restore|") && caretakerAutoUpdateJobsPattern("$tmp/none.plg") === caretakerAutoUpdateJobsPattern($plg));
         same('auto update: another plugin being installed or updated, Unraid\'s own check, from the web page too',
             ['plugin', 'plugin', 'plugin', null],
             [$busy([300 => ['/usr/bin/php', '-q', '/usr/local/sbin/plugin', 'install', 'https://example.com/x.plg']]),

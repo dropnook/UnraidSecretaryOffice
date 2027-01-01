@@ -353,9 +353,12 @@ function hippoOpJob(array $args, ?array $paths = null): int
     if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
         return 1;
     }
-    if (function_exists('pcntl_async_signals')) {
-        pcntl_async_signals(true);          // whoever ends it gently ends nothing half done: it is short, and it writes only once
-        array_map(fn (int $s) => pcntl_signal($s, SIG_IGN), [SIGTERM, SIGINT, SIGHUP]);
+    $before = [];
+    if (function_exists('pcntl_signal')) {  // whoever ends it gently ends nothing half done: it is short, and it writes only once
+        foreach ([SIGTERM, SIGINT, SIGHUP] as $s) {
+            $before[$s] = pcntl_signal_get_handler($s);
+            pcntl_signal($s, SIG_IGN);
+        }
     }
     $do = (string) ($args[0] ?? '');
     $said = ['do' => $do, 'name' => $do === 'write' ? (string) ($args[1] ?? '') : '', 'id' => $do === 'write' ? (string) ($args[2] ?? '') : ''];
@@ -373,6 +376,9 @@ function hippoOpJob(array $args, ?array $paths = null): int
     }
     hippoOpKeep('look', ['said' => ['at' => time()] + $said] + hippoOpKept('look'));
     hippoOpKeep('step', null);
+    foreach ($before as $s => $handler) {
+        pcntl_signal($s, $handler);
+    }
     return ($said['no'] ?? null) === null ? 0 : 1;
 }
 

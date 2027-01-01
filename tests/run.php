@@ -78953,7 +78953,7 @@ const SECTIONS_DESKS = [
     'caretaker' => [],
     'moverelli' => [],
     'fanboy' => [],                     // part 1: «Erkennen», three tiles, three sections
-    'hippocrash' => ['tablePage'],      // the operating table: a page of its own, and nothing on it yet
+    'hippocrash' => ['tablePage', 'opAbout', 'opPast'],      // the operating table: a page of its own, without tiles
 ];
 
 /**

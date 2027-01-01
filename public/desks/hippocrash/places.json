@@ -12,6 +12,8 @@
     "help.verdicts",
     "help.why",
     "loss.title",
+    "op.past",
+    "op.title",
     "patients.title",
     "server.board",
     "server.cards",
@@ -38,6 +40,7 @@
     "help.unknown_text",
     "help.verdicts_text",
     "help.why_text",
+    "op.what",
     "server.test_3"
   ]
 }

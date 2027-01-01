@@ -471,6 +471,7 @@ function testHippoOpBroken(): void
         $last = hippoOps()[0];
         $var = readCfg((string) $GLOBALS['hippoPaths']['var_ini']);
         $k = hippoKernel('sdh', (string) $GLOBALS['hippoPaths']['block']);
+        function_exists('pcntl_signal') && same('hippo op broken: the job listens to a stop again once it is done', [SIG_DFL, SIG_DFL, SIG_DFL], array_map('pcntl_signal_get_handler', [SIGTERM, SIGINT, SIGHUP]));
         same('hippo op broken: only the last operation on a disk can be taken back', [null, 'later', null], [hippoOpFast($last, [$last], $var, $k, $GLOBALS['hippoPaths']),
             hippoOpFast($last, [['op' => 'newer'] + $last, $last], $var, $k, $GLOBALS['hippoPaths']), hippoOpFast($last, [['op' => 'newer', 'id' => 'ANOTHER'] + $last, $last], $var, $k, $GLOBALS['hippoPaths'])]);
 
