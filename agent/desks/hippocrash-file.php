@@ -178,11 +178,12 @@ function hippoOwn(array $x): array
     $own = HIPPO_TYPES[!empty($x['luks']) ? 'luks' : (string) ($x['fs'] ?? '')] ?? null;
     $type = fn ($m): string => HIPPO_MAGIC[is_array($m) && is_string($m[1] ?? null) ? $m[1] : ''] ?? '';
     $types = array_map($type, (array) ($x['marks'] ?? []));
-    if (is_array($x['besides'] ?? null) && (!in_array($own, $types, true) || !array_diff($types, [$own, '']))) {
+    // ZFS writes its own in more than one way: there only what is surely somebody else's is
+    $mine = $own === 'zfs_member' ? [$own, ''] : [$own];
+    if (is_array($x['besides'] ?? null) && (!in_array($own, $types, true) || !array_diff($types, $mine))) {
         return ['besides' => array_values(array_filter($x['besides'], fn ($b): bool => is_array($b) && (!isset($b[0]) || is_string($b[0])) && is_string($b[1] ?? null) && is_int($b[2] ?? null)))] + $x;
     }
-    // ZFS writes its own in more than one way: there only what is surely somebody else's is
-    $other = array_filter((array) ($x['marks'] ?? []), fn ($m): bool => $own !== null && $type($m) !== $own && ($own !== 'zfs_member' || $type($m) !== ''));
+    $other = array_filter((array) ($x['marks'] ?? []), fn ($m): bool => $own !== null && !in_array($type($m), $mine, true));
     return ['marks' => array_values(array_diff_key((array) ($x['marks'] ?? []), $other)), 'besides' => array_map(fn (string $t): array => [null, $t, 0], array_values(array_unique(array_map($type, $other))))] + $x;
 }
 

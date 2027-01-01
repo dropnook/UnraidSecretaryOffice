@@ -1691,15 +1691,15 @@ function testHippoSheet(): void
             $b->write('part-tank', 0, "\0\0\0\1");
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … something else stands at its place: STOP, nothing written", [['STOP'], $hurt], [$says($term([$mark])), $sum('part-tank')]);
-            // several places: one of them taken — then none is written
-            $e4 = ['marks' => [[0, '58465342'], [389120, 'a1b2c3d4e5f60718'], [$psize('tank') - 200000, 'a1b2c3d4e5f607ff'], [4096, 'cafecafe']]] + $b->entry('MODEL_SERIAL-tank');
+            // several places: one of them taken — then none is written (its own type's word at each: another's would count as somebody else's, hippoOwn())
+            $e4 = ['marks' => [[0, '58465342'], [389120, '58465342'], [$psize('tank') - 200000, '58465342'], [4096, '58465342']]] + $b->entry('MODEL_SERIAL-tank');
             $many = hippoSheetMarks($e4)[0][1];
             $b->write('part-tank', 0, "\0\0\0\0");
             $b->write('part-tank', 4096, 'full');
             $hurt = $sum('part-tank');
             same("hippo sheet ($how): … four places, the last one taken: STOP, not one of them written", [['STOP'], $hurt], [$says($term([$many])), $sum('part-tank')]);
             $b->write('part-tank', 4096, "\0\0\0\0");
-            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], 'a1b2c3d4e5f607ff', 'cafecafe'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 8)), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4))]);
+            same("hippo sheet ($how): … all free: OK, every one at its place", [['OK'], '58465342', '58465342'], [$says($term([$many])), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, $psize('tank') - 200000, 4)), bin2hex((string) file_get_contents("{$b->tmp}/dev/part-tank", false, null, 4096, 4))]);
             $was = $sum('part-tank');
             // another file system's on a partition just as big: never onto the one before
             $other = hippoSheetMarks(['marks' => [[0, bin2hex('XFSB')]]] + $b->entry('MODEL_SERIAL-tank2'))[0][1];
@@ -2254,6 +2254,12 @@ function testHippoBesides(): void
     $own = hippoOwn(['fs' => 'zfs', 'marks' => [[0, 'aa'], [126976, '0cb1ba0000000000'], [1, '58465342']]]);
     same('hippo besides: … a ZFS keeps what isn\'t surely somebody else\'s', [[[0, 'aa'], [126976, '0cb1ba0000000000']], [[null, 'xfs', 0]]], [$own['marks'], $own['besides']]);
     same('hippo besides: … both halves of a LUKS header are its own', [], hippoOwn(['fs' => 'xfs', 'luks' => true, 'marks' => [[0, '4c554b53babe'], [16384, '534b554cbabe']]])['besides']);
+
+    // … and back on 2.1.1 for a while: all in one list again, `besides` as it was - also for what no name is known for here (an LVM's)
+    $forth = fn (string $fs, string ...$hex): array => hippoOwn(['fs' => $fs, 'besides' => [[$z, 'zfs_member', 0]], 'marks' => array_map(fn (string $h): array => [0, $h], $hex)]);
+    same('hippo besides: back on 2.1.1 and forth: an LVM\'s beside an XFS\'s is not its own', [[[0, '58465342']], [[null, '', 0]]], [$forth('xfs', '58465342', '4c564d3220303031')['marks'], $forth('xfs', '58465342', '4c564d3220303031')['besides']]);
+    same('hippo besides: … its own alone leaves what is known beside it', [[[0, '58465342']], [[$z, 'zfs_member', 0]]], [$forth('xfs', '58465342')['marks'], $forth('xfs', '58465342')['besides']]);
+    same('hippo besides: … a ZFS\'s with no name here stays its own', [[[0, '0cb1ba0000000000'], [0, 'aa']], [[$z, 'zfs_member', 0]]], [$forth('zfs', '0cb1ba0000000000', 'aa')['marks'], $forth('zfs', '0cb1ba0000000000', 'aa')['besides']]);
 
     // the sheet
     same('hippo besides: the sheet says beforehand when its blocks will stop: not known by uuid · has none · known · nothing there', ['unread', 'nameless', null, null],
