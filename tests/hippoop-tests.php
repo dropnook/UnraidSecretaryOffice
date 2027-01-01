@@ -662,6 +662,10 @@ function testHippoOpMine(): void
             $o->accident('sdc', 'zero', false);
             $o->job('look');
             same("hippo op mine: encrypted, the table gone, the kernel still works with a partition $what", ['gone', $no], [$o->shown('disk1')['look']['state'], $o->shown('disk1')['look']['no']]);
+            $set(64, $len);
+            $o->b->write('sdc', 0, substr(hippoMakeMbr(64, $n, 'mine')[0], 0, 512));
+            $o->job('look');
+            same("hippo op mine: encrypted, another table the kernel knows nothing of yet, the partition there $what", ['other', $no ?? 'mine'], [$o->shown('disk1')['look']['state'], $o->shown('disk1')['look']['no']]);
         }
     } finally {
         $o->close();
