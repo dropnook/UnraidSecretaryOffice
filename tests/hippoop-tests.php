@@ -806,8 +806,7 @@ function testHippoOpLate(): void
 function hippoLongLabel(string $label, int $at, int $bytes): string
 {
     $b = preg_replace_callback('/(\0\0\0\x05asize\0\0\0.{8}).{8}/s', fn (array $m): string => $m[1] . pack('J', $bytes - 18 * HIPPO_ZFS_LABEL), substr($label, 16384, 114688 - 32), 1, $n);
-    $sum = hash('sha256', $b . pack('PPPP', $at + 16384, 0, 0, 0), true);
-    return $n === 1 ? substr_replace($label, $b . implode('', array_map('strrev', str_split($sum, 8))), 16384, 114688) : '';
+    return $n === 1 ? hippoWhyLabelAt(substr_replace($label, (string) $b, 16384, 114688 - 32), $at) : '';
 }
 
 /** Another table that leads to the very same file system, and it fits in: somebody laid the disk out anew, and it is well. Encrypted: one no shorter than it was says that */

@@ -178,7 +178,12 @@ $scene = function (string $name, array $ini, array $zfs, array $folders, array $
         if (!empty($o['real']) && isset(['disk2' => 1, 'downloads' => 1][$n])) {
             $x = hippoWhyImage($n === 'disk2' ? 'xfs' : 'zfs');
             $b->write($part, 0, $x['start']);
-            $n === 'downloads' && $b->write($part, ($last - $from + 1) * 512 - strlen($x['end']), $x['end']);
+            array_map(fn (array $m) => $b->write($part, ...$m), $x['more']);
+            if ($n === 'downloads') {                 // its last two labels, which belong to where a disk of this size has them
+                $third = fn (int $bytes): int => intdiv($bytes, 262144) * 262144 - 524288;
+                [$at, $is] = [$third(($last - $from + 1) * 512), $third($x['size']) - $x['size'] + strlen($x['end'])];
+                array_map(fn (int $n) => $b->write($part, $at + $n, hippoWhyLabelAt(substr($x['end'], $is + $n, 262144), $at + $n)), [0, 262144]);
+            }
             $b->marks[$part] = $n === 'disk2' ? [[0, 4, FILES]] : [[16384, 16, POOL], [278528, 16, POOL]];
         }
         $b->say[(string) preg_replace('/^(nvme\d+)n1$/D', '$1', $d['device'])]['about'] = $selftest($d, $o['tests'][$n] ?? [[$kind === 'nvme' ? 1 : 2, 0, ($hours[$n] ?? 9000) - 576]]);
@@ -286,6 +291,7 @@ $found = fn (array $on, array $said = []): Closure => function (HippoBench $b, a
     foreach ($on as $n => $case) {
         $x = hippoWhyImage($case);
         $b->write($ini[$n]['device'] . '1', 0, $x['start']);
+        array_map(fn (array $m) => $b->write($ini[$n]['device'] . '1', ...$m), $x['more']);
         // the record knows this very file system: one of another number would speak against it
         $known['disks'][diskstateId($ini[$n])]['uuid'] = (string) preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', bin2hex(substr($x['start'], (str_starts_with($case, 'btrfs') ? 65536 : 0) + 32, 16)));
     }

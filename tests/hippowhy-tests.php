@@ -17,6 +17,13 @@ const HIPPO_Y_SAID = [
     'xfs'  => ['XFS ({dev}): Mounting V5 Filesystem 5891422b-73ee-4843-a15e-22f776131e7a', 'XFS ({dev}): Failed to read root inode 0x80, error 117', 'XFS ({dev}): Uncorrected metadata errors detected; please run xfs_repair.'],
 ];
 
+/** A ZFS label for another place on its disk: that is part of its checksum */
+function hippoWhyLabelAt(string $label, int $at): string
+{
+    $sum = hash('sha256', substr($label, 16384, 114688 - 32) . pack('PPPP', $at + 16384, 0, 0, 0), true);
+    return substr_replace($label, implode('', array_map('strrev', str_split($sum, 8))), 16384 + 114688 - 32, 32);
+}
+
 /** One recorded image: {size, sector, start, end, more: what else of it is asked about: [[offset, bytes], …] — an XFS's second allocation group begins with a superblock of its own, which was not recorded: made from the first} */
 function hippoWhyImage(string $case): array
 {
