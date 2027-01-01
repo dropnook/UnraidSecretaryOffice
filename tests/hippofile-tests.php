@@ -140,7 +140,7 @@ function hippoLong(string $fs, string $sb, int $bytes): string
 /** A block with the question as it was until 2.1.1: blkid alone, and its 2 was «nothing there» */
 function hippoAskedOnce(string $block): string
 {
-    return (string) preg_replace(['/^ *rm -f \$GOOD-now; truncate .*?^ *done\n/ms', '/\[ "\$\(\n *\{ wipefs .*?\n *\)" = 0 \]/s', '/^ *(?:\[ \$P = |for L in ).*?(?=^ *done \))/ms'], ['', 'true', ''], $block);
+    return (string) preg_replace(['/^ *rm -f \$GOOD-now; truncate .*?^ *done\n/ms', '/\[ "\$\(\n *\{ wipefs .*?\n *\)" = 0 \]/s', '/^ *(?:case \$\{P%|\[ \$P = |for L in ).*?(?=^ *done \))/ms'], ['', 'true', ''], $block);
 }
 
 /** A made-up disk or partition as a file: zeros, and [offset, bytes] on them. Its checksum */
@@ -298,7 +298,7 @@ final class HippoBench
             @mkdir("$tmp/$d", 0700, true);
         }
         $names = ['hippoPaths', 'hippoFile', 'hippoFlashFile', 'hippoHeadsDir', 'hippoTestsFile', 'hippoMapFile', 'hippoRamFile', 'hippoAsk', 'hippoBoot', 'hippoByIdDir', 'hippoSettings', 'hippoTruth', 'hippoAppShares', 'hippoCron',
-                  'hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'hippoLast', 'agentStaffFile'];
+                  'hippoLook', 'hippoExam', 'hippoTest', 'hippoNext', 'hippoDone', 'hippoDueNext', 'hippoTestNext', 'hippoTrouble', 'hippoLast', 'agentStaffFile', 'hippoOpPause'];
         foreach ($names as $k) {
             $this->kept[$k] = $GLOBALS[$k] ?? null;
         }
@@ -310,6 +310,7 @@ final class HippoBench
             $GLOBALS[$k] = null;
         }
         $GLOBALS['hippoDueNext'] = $GLOBALS['hippoTestNext'] = 0;
+        $GLOBALS['hippoOpPause'] = 1000;                                                       // he looks twice where the first look says no (hippoExamProof())
         file_put_contents("$tmp/staff.json", '{"hired":{"hippocrash":1,"backup":1}}');         // Mr. Backupsy too: let go, his settings count no more (hippoSavedAll())
         $GLOBALS['agentStaffFile'] = "$tmp/staff.json";
         $GLOBALS['hippoAsk'] = fn (string $what, string $dev, array $with, array $words): array => $this->ask($what, $dev, $with, $words);
@@ -486,6 +487,17 @@ function testHippoTable(): void
     same('hippo table: a copy that isn\'t whole is none', [null, null], [hippoTableRaw(['raw' => substr($k['raw'], 0, -40)] + $k, HIPPO_T_SIZE), hippoTableRaw(['keep' => $k['keep'] + 512] + $k, HIPPO_T_SIZE)]);
 }
 
+/** The kernel's partitions as hippoKernel() tells them: of an entry's table those that begin at these bytes, and any other one as it comes */
+function hippoTestKernel(array $e, array $starts): array
+{
+    $out = [];
+    foreach ($starts as $i => $start) {
+        $p = array_values(array_filter($e['table']['parts'] ?? [], fn (array $p): bool => $p[1] === $start))[0] ?? [10 + $i, $start, 4096];
+        $out[$p[0]] = ['start' => $start, 'size' => $p[2]];
+    }
+    return $out;
+}
+
 /** An accident never takes the good copy with it — and what the user did on purpose isn't one */
 function testHippoFileKeeps(): void
 {
@@ -512,18 +524,18 @@ function testHippoFileKeeps(): void
     $x = hippoFileTake($e, $r($strange), $now + 2 * $day);
     same('hippo file: a new table without the partition the server works with: gone, not «another one»', [$good['table']['key'], true, null], [$x['table']['key'], is_array($x['gone']), $x['new']]);
     $other = hippoMakeGpt([[2048, 129023]], id: 'other');
-    $x = hippoFileTake($e, $r($other), $now + 2 * $day);
+    $x = hippoFileTake($e, $r($other, ['leads' => 'else']), $now + 2 * $day);
     same('hippo file: another table, nobody knows whose: the good one stays, the other beside it', [$good['table']['key'], $now + 2 * $day, null], [$x['table']['key'], $x['new']['t'], $x['gone']]);
     // a third one
-    $third = fn (bool $up): array => hippoFileTake($x, $r(hippoMakeGpt([[8192, 129023]], id: 'third'), ['used' => null, 'uuid' => '', 'marks' => [], 'mounted' => $up]), $now + 3 * $day);
+    $third = fn (bool $up): array => hippoFileTake($x, $r(hippoMakeGpt([[8192, 129023]], id: 'third'), ['used' => null, 'uuid' => '', 'marks' => [], 'leads' => 'else', 'mounted' => $up]), $now + 3 * $day);
     $shut = $third(false);
     same('hippo file: … a third table the disk can\'t be mounted with: it takes nobody\'s place, and the page goes on saying that something is other than it was', [$good['table']['key'], $x['new']['key'], [], 'changed'],
         [$shut['table']['key'], $shut['new']['key'], array_column($shut['was'], 'key'), hippoFileStands($shut, null, '', $now + 90 * $day)]);
     same('hippo file: … the server works with the third: the second stays kept behind it', [$good['table']['key'], true, [$x['new']['key']]], (fn (array $y): array => [$y['table']['key'], $y['new']['key'] !== $x['new']['key'], array_column($y['was'], 'key')])($third(true)));
     same('hippo file: … «That was me»: it holds, the one before it stays kept', [$x['new']['key'], [$good['table']['key']], null], (fn ($m) => [$m['table']['key'], array_column($m['was'], 'key'), $m['new']])(hippoFileMine($x)));
-    $y = hippoFileTake($x, $r($other), $now + 31 * $day);
+    $y = hippoFileTake($x, $r($other, ['leads' => 'else']), $now + 31 * $day);
     same('hippo file: … nothing said for less than a month: as it was; for longer: it holds, the good one still kept behind it', [$good['table']['key'], $x['new']['key'], [$good['table']['key']]],
-        [$y['table']['key'], ($z = hippoFileTake($y, $r($other), $now + 33 * $day))['table']['key'], array_column($z['was'], 'key')]);
+        [$y['table']['key'], ($z = hippoFileTake($y, $r($other, ['leads' => 'else']), $now + 33 * $day))['table']['key'], array_column($z['was'], 'key')]);
     // no table ever read, the server ran from its fourth partition: known where that is, whatever the kernel finds later
     $four = hippoFileTake(null, $r(null, ['part' => 4, 'psize' => 5000]), $now);
     $lies = fn (array $more): array => (fn (array $x): array => [$x['part'], $x['psize'], $x['uuid'], $x['marks'], $x['fs']])(hippoFileTake($four, $more + $r(null, ['mounted' => false, 'used' => null, 'boot' => 'boot-2']), $now + $day));
@@ -575,7 +587,7 @@ function testHippoFileRule(): void
         (function () use ($good, $r, $has, $now, $day): array {
             $x = hippoFileTake($good, $r(['marks' => [[2000, 'aa']]]), $now + $day);
             $y = hippoFileTake($good, $r(['marks' => [], 'uuid' => '']), $now + $day);
-            return [$has($x), hippoFileStands($x, [1048576], 'boot-1', $now + $day), $has($y), hippoFileStands($y, [1048576], 'boot-1', $now + $day)];
+            return [$has($x), hippoFileStands($x, hippoTestKernel($x, [1048576]), 'boot-1', $now + $day), $has($y), hippoFileStands($y, hippoTestKernel($y, [1048576]), 'boot-1', $now + $day)];
         })());
     $strange = ['uuid' => '88', 'fs' => 'xfs', 'marks' => [[0, 'bb']]];
     $x = hippoFileTake($good, $r($strange), $now + $day);
@@ -583,7 +595,7 @@ function testHippoFileRule(): void
         [$has($x), $has($y = hippoFileTake($x, $r(['boot' => 'boot-2'] + $strange), $now + 365 * $day)), $y['mark']['t']]);
     same('hippo rule: … Unraid works with that one: it holds; … the good one is back: as if nothing had been', [['88', 1, 'xfs', null], ['77', 2, 'zfs', null]], [$has(hippoFileTake($x, $r(['named' => '88'] + $strange), $now + 2 * $day)), $has(hippoFileTake($x, $r(), $now + 2 * $day))]);
     same('hippo rule: … «That was me»: it holds', ['88', 1, 'xfs', null], $has(hippoFileMine($x)));
-    same('hippo rule: the disk doesn\'t answer for its marks: nothing is said, nothing given up', [['77', 2, 'zfs', null], 'ok'], [$has($q = hippoFileTake($good, $r(['marks' => null, 'uuid' => '']), $now + $day)), hippoFileStands($q, [1048576], 'boot-1', $now + $day)]);
+    same('hippo rule: the disk doesn\'t answer for its marks: nothing is said, nothing given up', [['77', 2, 'zfs', null], 'ok'], [$has($q = hippoFileTake($good, $r(['marks' => null, 'uuid' => '']), $now + $day)), hippoFileStands($q, hippoTestKernel($q, [1048576]), 'boot-1', $now + $day)]);
     // an array disk: Unraid names no uuid, and «mounted» may still be the file system from before
     $disk = ['name' => 'disk1', 'place' => 'data', 'pool' => null, 'md' => 'md1p1', 'named' => ''];
     $data = hippoFileTake(null, $r($disk), $now);
@@ -604,7 +616,7 @@ function testHippoFileRule(): void
         [$w['psize'], $w['uuid'], $w['new'], [$w['was'][0]['with']['uuid'] ?? null, count($w['was'][0]['with']['marks'] ?? []), $w['was'][0]['with']['psize'] ?? null]]);
     same('hippo rule: written back, the kernel hasn\'t read it yet: the partition is as big as it was', 65011712, hippoFileTake($good, $r(['psize' => 0]), $now + $day)['psize']);
     $n = hippoFileTake(null, $r(['table' => null]), $now);
-    same('hippo rule: no table at the very first look, the server still runs: where it began and how long it is, for whoever has to look for it', ['gone', 1048576, 65011712, null], [hippoFileStands($n, [1048576], 'boot-1', $now), $n['gone']['at'], $n['psize'], $n['table']]);
+    same('hippo rule: no table at the very first look, the server still runs: where it began and how long it is, for whoever has to look for it', ['gone', 1048576, 65011712, null], [hippoFileStands($n, hippoTestKernel($n, [1048576]), 'boot-1', $now), $n['gone']['at'], $n['psize'], $n['table']]);
 
     // whose entry is over
     $old = ['seen' => $now - HIPPO_FILE_END - 5];
@@ -798,17 +810,18 @@ function testHippoFileStands(): void
 {
     $now = 1800000000;
     $e = ['table' => ['parts' => [[1, 32768, 100]], 'key' => 'k'], 'new' => null, 'gone' => null];
+    $k = fn (array $e, array $starts): array => hippoTestKernel($e, $starts);
     $gone = ['gone' => ['t' => $now - 100, 'boot' => 'boot-1']] + $e;
     same('hippo stands: never examined; fine; the kernel finds no partition on it: gone, examined or not; the disk isn\'t there: as last seen', ['none', 'ok', 'gone', 'ok'],
-        [hippoFileStands(['table' => null], [32768], 'boot-1', $now), hippoFileStands($e, [32768], 'boot-1', $now), hippoFileStands($e, [], 'boot-1', $now), hippoFileStands($e, null, 'boot-1', $now)]);
+        [hippoFileStands(['table' => null], $k(['table' => null], [32768]), 'boot-1', $now), hippoFileStands($e, $k($e, [32768]), 'boot-1', $now), hippoFileStands($e, $k($e, []), 'boot-1', $now), hippoFileStands($e, null, 'boot-1', $now)]);
     same('hippo stands: found gone: gone, though the kernel remembers it; … restarted and there again: fine; restarted, another partition: gone', ['gone', 'ok', 'gone'],
-        [hippoFileStands($gone, [32768], 'boot-1', $now), hippoFileStands($gone, [32768], 'boot-2', $now), hippoFileStands($gone, [1048576], 'boot-2', $now)]);
-    $new = ['new' => ['t' => $now - 5 * 86400]] + $e;
-    same('hippo stands: another one: said — for HIPPO_SPLIT days', ['changed', 'ok'], [hippoFileStands($new, [32768], 'b', $now), hippoFileStands($new, [32768], 'b', $now + 40 * 86400)]);
+        [hippoFileStands($gone, $k($gone, [32768]), 'boot-1', $now), hippoFileStands($gone, $k($gone, [32768]), 'boot-2', $now), hippoFileStands($gone, $k($gone, [1048576]), 'boot-2', $now)]);
+    $new = ['new' => ['t' => $now - 5 * 86400, 'leads' => 'else']] + $e;
+    same('hippo stands: another one: said — for HIPPO_SPLIT days', ['changed', 'ok'], [hippoFileStands($new, $k($new, [32768]), 'b', $now), hippoFileStands($new, $k($new, [32768]), 'b', $now + 40 * 86400)]);
     // several partitions: only the one the data lies in says that it is back
     $four = ['table' => ['parts' => [[1, 32768, 100], [4, 900000, 100]], 'key' => 'k'], 'part' => 4] + $gone;
-    same('hippo stands: found gone, restarted, and only what lies beside the data is there again: still gone; its own partition too: fine; nobody knows which is its own: any', ['gone', 'ok', 'ok'],
-        [hippoFileStands($four, [32768], 'boot-2', $now), hippoFileStands($four, [32768, 900000], 'boot-2', $now), hippoFileStands(['part' => 0] + $four, [32768], 'boot-2', $now)]);
+    same('hippo stands: found gone, restarted, and only what lies beside the data is there again: still gone; its own partition too: fine; nobody knows which is its own: all of them', ['gone', 'ok', 'gone'],
+        [hippoFileStands($four, $k($four, [32768]), 'boot-2', $now), hippoFileStands($four, $k($four, [32768, 900000]), 'boot-2', $now), hippoFileStands(['part' => 0] + $four, $k(['part' => 0] + $four, [32768]), 'boot-2', $now)]);
     // proven on 7.4.1: an array disk goes on through md though the kernel's partition is gone, a pool's disk only from the kernel's memory
     $runs = fn (string $type, string $fs, array $starts): bool => hippoStillRuns($e, ['type' => $type, 'fsStatus' => $fs], $starts);
     same('hippo stands: does it still run: an array disk that is mounted, also without the kernel\'s partition; not mounted: no', [true, false], [$runs('Data', 'Mounted', []), $runs('Data', 'Unmountable: wrong or no file system', [])]);
@@ -889,7 +902,7 @@ function testHippoHeads(): void
         $b->md(1, 'sdc', 2048 * 512, 120000 * 512);
         [$marks, $b->marks['md1p1']] = [$b->marks['md1p1'], []];
         $b->exam();
-        same('hippo heads: … started since, the partition begins elsewhere: no word of a broken header, the good one stays', ['changed', null, $good], [$file()['state'], $file()['head'], (string) file_get_contents($f)]);
+        same('hippo heads: … started since, the partition begins elsewhere: no word of a broken header, the good one stays', ['gone', null, $good], [$file()['state'], $file()['head'], (string) file_get_contents($f)]);
         $b->write('sdc', 0, $table);
         $b->kernel('sdc', [[1, 64 * 512, HIPPO_T_SIZE - 64 * 512]]);
         $b->md(1, 'sdc', 64 * 512, HIPPO_T_SIZE - 64 * 512);
@@ -2104,8 +2117,9 @@ function testHippoSheetKnown(): void
         $b->exam();
         same('hippo known: … another table with something of its own in it: none', ['changed', null, $none, 'other'], $says($now()));
         $b->marks = [];
+        $b->write('sdh1', 0, str_repeat("\0", 65536 + 4096));
         $b->exam();
-        same('hippo known: … another table and nothing in it: that is the accident', ['changed', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
+        same('hippo known: … another table and nothing in it: that is the accident', ['gone', null, ['table' => true, 'marks' => true, 'head' => false], null], $says($now()));
 
         // an old ZFS's labels stood beside the XFS when all was well: the record knows both, and a table or mark that is gone comes back
         foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
@@ -2715,10 +2729,10 @@ function testHippoPartKnown(): void
 
     // laid out anew
     $new = [
-        'one partition, nothing in it' => [[[2048, 129023]], '', ['changed', null, null, $all], 1, ['-part4']],
+        'one partition, nothing in it' => [[[2048, 129023]], '', ['gone', null, null, $all], null, ['-part4']],
         'one partition, another file system in it' => [[[2048, 129023]], 'aaaa-1111', ['changed', null, 'other', $none], 1, []],
-        'four, the fourth elsewhere' => [[[2048, 4095], [4096, 20479], [20480, 81919], [81920, 129023]], 'aaaa-1111', ['changed', null, null, $all], 0, ['-part4']],
-        'two' => [[[2048, 40959], [40960, 129023]], '', ['changed', null, null, $all], 0, ['-part4']],
+        'four, the fourth elsewhere' => [[[2048, 4095], [4096, 20479], [20480, 81919], [81920, 129023]], 'aaaa-1111', ['changed', null, 'other', $none], 0, []],
+        'two' => [[[2048, 40959], [40960, 129023]], '', ['gone', null, null, $all], null, ['-part4']],
     ];
     foreach ($new as $what => [$to, $in, $want, $part, $named]) {
         $lab(function (HippoBench $b, array $ini, array $shut, callable $exam, callable $says) use ($id, $lay, $what, $to, $in, $want, $part, $named, $parts): void {
@@ -2726,13 +2740,17 @@ function testHippoPartKnown(): void
             $b->disk('sdh', hippoMakeGpt($to, id: 'new'), $lay($to), "ata-$id");
             $b->marks = array_fill_keys(['sdh1', 'sdh2', 'sdh3', 'sdh4'], $in === '' ? [] : [[0, 4, $in]]) + $b->marks;
             foreach ($in === '' ? [] : array_column($lay($to), 0) as $n) {
-                $b->write("sdh$n", 0, 'ELSE');
+                $b->write("sdh$n", 1080, "\x53\xef");             // an ext4's
             }
             $x = $exam($shut);
-            same("hippo part: laid out anew, $what: said, never «ok»; the way back is the record's own, unless something else was seen on it", [$want, $part, $named], [$says($x), $x['e']['new']['with']['part'], $parts($x)]);
+            same("hippo part: laid out anew, $what: said, never «ok»; the way back is the record's own, unless something else was seen on it", [$want, $part, $named], [$says($x), $x['e']['new']['with']['part'] ?? null, $parts($x)]);
             same("hippo part: … $what: what the record has stays", [$was['table']['key'], 4, $was['marks'], $was['uuid'], $was['head']], [$x['e']['table']['key'], $x['e']['part'], $x['e']['marks'], $x['e']['uuid'], $x['e']['head']]);
             $GLOBALS['hippoBoot'] = 'boot-2';
-            same("hippo part: … $what: also after a restart and the next examination", [$want, $part], (fn (array $x): array => [$says($x), $x['e']['new']['with']['part']])($exam($shut)));
+            same("hippo part: … $what: also after a restart and the next examination", [$want, $part], (fn (array $x): array => [$says($x), $x['e']['new']['with']['part'] ?? null])($exam($shut)));
+            if ($part === null) {
+                same("hippo part: … $what: an accident, whoever did it: nobody takes it for the good one", 'mine_not', (function (): string { try { hippoMine('tank'); } catch (Problem $p) { return $p->getMessage(); } return ''; })());
+                return;
+            }
             hippoMine('tank');
             $x = hippoFileNow(hippoFile(), $shut, time(), "{$b->tmp}/lab/block")['tank'];
             same("hippo part: … $what: «That was me»: its own partition or none, no word of the fourth", [$part, []], [$x['e']['part'], array_diff($parts($x), ['-part1'])]);
@@ -2749,7 +2767,7 @@ function testHippoPartKnown(): void
         $b->marks = [];
         $GLOBALS['hippoBoot'] = 'boot-2';
         $x = $exam($shut);
-        same('hippo part: one partition, a foreign table of two over it, nothing in them: another table, and the way back stays', [['changed', null, null, $all], ['-part1'], 0], [$says($x), $parts($x), $x['e']['new']['with']['part']]);
+        same('hippo part: one partition, a foreign table of two over it, nothing in them: gone, and the way back stays', [['gone', null, null, $all], ['-part1'], null], [$says($x), $parts($x), $x['e']['new']]);
         $b->disk('sdh', [str_repeat("\0", HIPPO_MIB), str_repeat("\0", HIPPO_MIB)], [], "ata-$id");
         foreach (['the foreign ones deleted again' => 'boot-2', 'started anew once more' => 'boot-3'] as $what => $GLOBALS['hippoBoot']) {
             same("hippo part: … $what: no table at all, the way back stays", [['gone', null, null, $all], ['-part1']], (fn (array $x): array => [$says($x), $parts($x)])($exam($shut)));
@@ -3263,15 +3281,15 @@ function testHippoAfterRestart(): void
         $other = hippoMakeMbr(64, 100000, 'oth3');
         $b->write('sdc', 0, substr($other[0], 0, 512));
         same('hippo restart: another table: before the examination nobody can know', true, str_starts_with($keys($look($shut)['disk1'])[0], 'lost: @exam_first '));
-        same('hippo restart: … examined: how the earlier one comes back', ['table_changed: @format @changed_back @diag_too @back_op always'], $keys($exam($shut)['disk1']));
+        same('hippo restart: … examined: something else stands there, so nothing is written back', ['table_changed: @format @diag_too @ask'], $keys($exam($shut)['disk1']));
         hippoFileChange(function (array $f) use ($disk): array { $f['disks'][$disk]['new']['t'] -= 40 * 86400; return $f; });
         $p = $exam($shut);
         $x = $page($b, $shut, $p)['disk1'];
-        same('hippo restart: … forty days later, the disk still shut: the good table stays the good one, it is still said, and the page promises nothing else', [$was, ['table_changed: @format @changed_back @diag_too @back_op always'], ['changed', true, true]],
+        same('hippo restart: … forty days later, the disk still shut: the good table stays the good one, it is still said, and the page promises nothing else', [$was, ['table_changed: @format @diag_too @ask'], ['changed', true, false]],
             [$good($disk), $keys($p['disk1']), [$x['state'], $x['shut'], $x['way']['table']]]);
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @sheet @diag_too @back_op always'], ['table_gone: @format @sheet @diag_too @back_op always'], $was],
+        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @diag_too @ask'], ['table_gone: @format @diag_too @ask'], $was],
             [$keys($look($shut)['disk1']), $keys($exam($shut)['disk1']), $good($disk)]);
     });
 
@@ -3430,7 +3448,7 @@ function testHippoAfterRestart(): void
 
     // the page: the button under that very step, and the sentence that fits a disk that is shut
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "steps.children[s.at['@exam_first']];\n    if (now) now.appendChild(el('div', 'hc-act')).appendChild(whyButton(p, c) || examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
+    same('hippo restart: the button stands under the step that asks for it; the record says no «after 30 days» of a disk that is shut', [1, 1], [substr_count($js, "under('@exam_first', whyButton(p, c) || examButton('small'));"), substr_count($js, "d.shut ? 'file.changed_shut' : 'file.changed_text'")]);
 }
 
 /** What stands in the file: his judgement, its boards, and the page's words for it. A board as its keys: one order on all of them */
@@ -3460,9 +3478,9 @@ function testHippoFileCases(): void
         // an array disk: the kernel's partition goes with the table, the disk goes on through md
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo file cases: an array disk without its table that still runs, examined or not: the sheet at once, then copy, only then write back', [['table_gone', 'bad', false, 'stay_op format sheet diag_too copy back_op always']], $see($b, $ini)['disk1']);
+        same('hippo file cases: an array disk without its table that still runs, and nothing of its file system at its place: copy, and ask', [['table_gone', 'bad', false, 'stay format diag_too copy ask']], $see($b, $ini)['disk1']);
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
-        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format sheet diag_too back_op always']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format diag_too ask']], $see($b, $shut)['disk1']);
         $x = $all($b, $shut, $now + 60)['disk1'];
         same('hippo file cases: … one advice: that it can\'t be mounted is a sentence there, no board of its own', [[], true], [array_values(array_intersect(array_column($x, 'sit'), HIPPO_SHUT)), $x[0]['p']['shut'] ?? null]);
         same('hippo file cases: … asleep: said all the same', 'table_gone', $see($b, array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]))['disk1'][0][0] ?? null);
@@ -3506,7 +3524,7 @@ function testHippoFileCases(): void
         $b->write('sdc', 0, substr(hippoMakeMbr(64, 100000, 'oth3')[0], 0, 512));
         $b->exam();
         same('hippo file cases: another table on a data disk that runs: a suspicion', [['table_changed', 'look', false, 'diag table_changed always']], $see($b, $ini)['disk1']);
-        same('hippo file cases: … not mounted with it: red, and how the earlier one comes back', [['table_changed', 'bad', true, 'format changed_back diag_too back_op always']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … not mounted with it: red, and nothing is written back', [['table_changed', 'bad', true, 'format diag_too ask']], $see($b, $shut)['disk1']);
     } finally {
         $b->close();
     }
@@ -3700,12 +3718,12 @@ function testHippoFileCases(): void
         $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
         $want = ['why.table_gone_array', 'why.selftest', 'why.shut', 'why.partition', ...array_map(fn ($k) => "why.and_head_$k", ['gone', 'lost', 'other']), ...array_map(fn ($k) => "why.cause_$k", ['table', 'mark', 'head'])];
         foreach (HIPPO_FILE_CASES as $sit) {
-            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || in_array($sit, ['head_half', 'table_back'], true) ? [] : ["why.{$sit}_after"])];
+            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || in_array($sit, ['head_half', 'table_lag'], true) ? [] : ["why.{$sit}_after"])];
         }
         same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
         // what the lab saw on one version is no promise for this server, and the lab is nothing the user has to know of
-        check("hippo file cases: an array disk's reason begins with the advice and promises nothing about a restart ($c)",
-            preg_match('/^[^.]*(?:restart|neu starten|riavviare|redémarre|reinicies)[^.]*\./u', $l['why.table_gone_array']) === 1 && preg_match('/can\'t promise|nicht versprechen|non posso promettere|ne peux pas promettre|no puedo prometer/u', $l['why.table_gone_array']) === 1);
+        check("hippo file cases: an array disk's reason promises nothing about a restart ($c)",
+            preg_match('/can\'t promise|nicht versprechen|non posso promettere|ne peux pas promettre|no puedo prometer/u', $l['why.table_gone_array']) === 1);
     }
 }
 

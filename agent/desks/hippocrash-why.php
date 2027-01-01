@@ -878,8 +878,8 @@ function hippoWhyJob(array $args, ?array $paths = null, ?callable $scan = null, 
         // first the answer, then the record: whatever becomes of that, the answer stands
         $now = readCfg((string) $paths['disks_ini'], true);
         hippoWhyKeep($place, $hired() ? ['id' => $ids, 't' => time()] + $found : null, $now, hippoWhyStart(readCfg((string) $paths['var_ini'])));
-        // the table on the disk is the good one and only the server needs a start, or the disk is only shown otherwise than it is: an examination would take that for a table that is gone
-        $mine = array_filter($mine, fn ($n): bool => !in_array((string) $n, array_column(array_filter($all, fn (array $x): bool => $x['kind'] === 'kernel' || ($x['code'] ?? '') === 'adapter'), 'name'), true), ARRAY_FILTER_USE_KEY);
+        // the disk is only shown otherwise than it is: an examination would take that for a table that is gone
+        $mine = array_filter($mine, fn ($n): bool => !in_array((string) $n, array_column(array_filter($all, fn (array $x): bool => ($x['code'] ?? '') === 'adapter'), 'name'), true), ARRAY_FILTER_USE_KEY);
         if ($found['kind'] !== 'reads' && $hired()) {
             hippoWhyRecord($mine, $raw, hippoExamIll($disks, $patients, $sys, $file), $sys);
         }

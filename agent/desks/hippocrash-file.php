@@ -11,18 +11,20 @@ declare(strict_types=1);
  *   {v, sheet_known: «I know, thanks» to the word on an old sheet (hippoOldSheet()), at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
  *    ran: he has seen it mounted here (since 2.1.2), blind: never, so neither its table nor its mark was taken (then only there),
  *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, boots: Unraid started from this disk too (only then there), part: the number of the
- *    partition its data lies in (0: nobody knows which), psize: how long that is, marks: [[offset, hex], …], its own file system's alone, besides: [[uuid, type, t], …] — what else stood there when all was well
+ *    partition its data lies in (0: nobody knows which), psize: how long that is, proof: {own, fits} — hippoProof() at the last examination: would he operate —, lag: the start of the server whose kernel didn't know the good table on
+ *    the disk, refused: the key of another table that leads to the same files and that Unraid doesn't take, marks: [[offset, hex], …], its own file system's alone, besides: [[uuid, type, t], …] — what else stood there when all was well
  *    (hippoBesides(); since 2.1.2, an older entry's is made out of its marks when it is read, hippoOwn()),
- *    table: a table (hippoTableKeep()) | null, new: another one found since, not yet the user's word | null, gone: {t, boot, at: where the partition began} — no valid table on the disk —, was: the
- *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also shut: it can't be mounted with that one, third: it could, and by now yet another one stands there that it can't be mounted with, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
+ *    table: a table (hippoTableKeep()) | null, new: another one found since, and it leads to files | null, gone: {t, boot, at: where the partition began, other: another one stands there} — no table on the disk that leads to any —, was: the
+ *    ones before; `new` and `was` each `with` what belonged to it (hippoWith()), `new` also leads: same | else (hippoLeads()), run: the start of the array it was first seen in (hippoRun()), shut: it can't be mounted with that one, third: it could, and by now yet another one stands there that it can't be mounted with, mark: {t, boot, uuid, marks, …} — the table is the good one and the file system's mark isn't — | null,
  *    head: {t, uuid, bytes, v, core, slots, sum} | null, torn: {t, boot, other, half} — the header on the disk is broken, or whole but another's, or one of its two copies is whole —, whole: when it was last seen whole, before: {t, boot, sure}
  *    — the header before this one is still there —, over: the kept header isn't this disk's any more and only waits for the place aside, which is taken (hippoHeadOver())}}
  * … and hippocrash-heads/<serial>.img.gz (0600), one header a disk, and <serial>.before.img.gz, the one before it for a while; never on the flash. Tables, marks and places lie on the flash as well (hippoFlashFile(), written only when they
  * changed): one of the two is there when the other's disk dies.
  *
  * ONE RULE: what is good in here is replaced only by something that is whole AND surely belongs there — the same disk's, the same file system's, or on the user's word («That was me»). In doubt the
- * old one stays, the new one is kept beside it (`gone`, `new`, `mark`), and the page says so. A table nobody said anything about for HIPPO_SPLIT days holds from then on, the one before it kept in
- * `was` — but never one the disk can't be mounted with: nothing read on such a disk takes a good one's place. `gone` ends by itself when the server was started since and the kernel knows the partition again.
+ * old one stays, the new one is kept beside it (`gone`, `new`, `mark`), and the page says so. What a new table is he sees for himself (hippoProof()): one that leads to the same files is taken over without a word, once the server works
+ * with it · one that leads nowhere is an accident, whoever did it: nobody is asked, and it never holds, however long it stands there · one that leads to other files holds on the user's word, or when nobody said anything for HIPPO_SPLIT
+ * days, the one before it kept in `was` — but never one the disk can't be mounted with. `gone` ends by itself when the server was started since and the kernel knows the partition again.
  */
 
 const HIPPO_FILE   = 'hippocrash-file.json';
@@ -36,7 +38,7 @@ const HIPPO_OLD_SHEET = ['2.1.0', '2.1.1'];
 const HIPPO_GAP    = 32768;                // bytes before the first partition kept with the table: a foreign table's rest in there goes with the way back (Unraid's partitions begin at 32 KiB or later)
 const HIPPO_WAS    = 2;                    // tables kept besides the one that holds: three in all
 /** What of an entry doesn't go to the flash: all about headers, what moves with every examination, what is in doubt */
-const HIPPO_NOT_FLASH = ['seen', 'flash', 'new', 'gone', 'mark', 'head', 'torn', 'whole', 'before', 'over'];
+const HIPPO_NOT_FLASH = ['seen', 'flash', 'new', 'gone', 'mark', 'head', 'torn', 'whole', 'before', 'over', 'proof', 'lag'];
 const HIPPO_MIB    = 1 << 20;
 const HIPPO_HEAD_MAX = 64 << 20;           // a LUKS header is 2 to 16 MiB
 
@@ -128,27 +130,34 @@ function hippoTableRaw(array $t, int $size): ?array
 /**
  * What a disk's table is, against the one in the file ($e: the disk's entry, $t: the table on the disk now or null, $r: what else was read — hippoFileTake()):
  *   none     never had one, and nothing runs from it · first · same
- *   gone     no valid table on the disk, or not the partition the server is working with right now ($r['used']: where it begins): after the next start it isn't found
- *   meant    another one, and provably meant so: the server works with another file system on it (hippoWorksWith()), or at another place, or the partition began where it did and grew
- *   changed  another one, and nobody knows who did it
- * On the way back from `gone` nothing is meant: a disk that has the good table again is `same`.
+ *   gone     no valid table on the disk, or one that leads nowhere ($r['leads']: hippoProof()): after the next start nothing is found
+ *   meant    another one, and provably meant so: the server works with another file system on it (hippoWorksWith()), or at another place, or the partition began where it did and grew, or it leads to the same files and the server works with it
+ *   changed  another one, and it leads to other files: nobody knows who did it · or to the same ones, and it isn't proved yet that Unraid takes it
+ * On the way back from `gone` nothing is meant: a disk that has the good table again is `same`, and whether the kernel knows that yet is another question (`lag`)
  */
 function hippoTableIs(?array $e, ?array $t, array $r): string
 {
     $old = $e['table'] ?? null;
     $used = $r['used'] ?? null;
-    if ($t === null || ($used !== null && !in_array($used, array_column($t['parts'], 1), true))) {
+    $works = $t !== null && ($used === null || in_array($used, array_column($t['parts'], 1), true));          // … with the partition of this table, as far as anybody can say
+    if ($t === null || $old === null && !$works) {
         return $old !== null || $used !== null ? 'gone' : 'none';
     }
     if ($old === null || $old['key'] === $t['key']) {
         return $old === null ? 'first' : 'same';
     }
+    $works = $works && (!isset($r['kernel']) || hippoKernelHas($r['kernel'], $t));
     $uuid = (string) ($e['uuid'] ?? '');
     $size = fn (array $parts): int => (int) (array_column($parts, 2, 1)[$used ?? -1] ?? 0);
+    $leads = $r['leads'] ?? ($works || $r['place'] === 'parity' ? 'else' : 'nowhere');                 // (a parity disk's table leads to no file)
+    $seen = ($e['new']['key'] ?? null) === $t['key'] ? $e['new'] : [];
     return match (true) {
-        [$e['place'] ?? '', $e['pool'] ?? null] !== [$r['place'], $r['pool']] && !empty($r['mounted']) && ($r['place'] !== 'pool' || hippoWorksWith($r, null)) => 'meant',
-        $uuid !== '' && $uuid !== ($r['uuid'] ?? '') && hippoWorksWith($r, ($e['new']['key'] ?? null) === $t['key'] ? $e['new']['boot'] ?? null : null) => 'meant',
-        !empty($r['mounted']) && $uuid !== '' && $uuid === ($r['uuid'] ?? '') && $size($old['parts']) > 0 && $size($t['parts']) > $size($old['parts']) => 'meant',
+        $works && [$e['place'] ?? '', $e['pool'] ?? null] !== [$r['place'], $r['pool']] && !empty($r['mounted']) && ($r['place'] !== 'pool' || hippoWorksWith($r, null)) => 'meant',
+        $works && $uuid !== '' && $uuid !== ($r['uuid'] ?? '') && hippoWorksWith($r, $seen['boot'] ?? null) => 'meant',
+        $leads === 'nowhere' => 'gone',
+        $works && !empty($r['mounted']) && $uuid !== '' && $uuid === ($r['uuid'] ?? '') && $size($old['parts']) > 0 && $size($t['parts']) > $size($old['parts']) => 'meant',
+        // Unraid tells an array's disk itself where its data begins: that it is mounted says nothing of a table that came while it ran. A start of the array with it does
+        $leads === 'same' && $works && !empty($r['mounted']) && ($r['place'] === 'pool' || ($seen['run'] ?? '') !== '' && $seen['run'] !== ($r['run'] ?? '')) => 'meant',
         default => 'changed',
     };
 }
@@ -204,11 +213,12 @@ function hippoBesides(?array $e, array $read, int $now): array
 /**
  * A disk's entry brought up to date with what was read. $r: name, place, pool, mates, id, byid, size, sector, fs, luks, md, part, psize; uuid, marks (hippoMarks(), null: not answered), named: the
  * uuid the server itself knows for it; table: hippoTable()|null, start, end: the raw bytes, text: sfdisk's words; used: where the partition begins the server works with, null: with none; mounted;
- * boot: this start of the server. From a disk nobody has seen mounted here nothing is taken for the good one
+ * boot: this start of the server, run: of the array; leads: where another table leads, proof: what goes into the entry (both hippoProof()'s), kernel: hippoKernel()'s partitions, shut: Unraid says it can't be mounted, and not for a key.
+ * From a disk nobody has seen mounted here nothing is taken for the good one
  */
 function hippoFileTake(?array $e, array $r, int $now): array
 {
-    $r += ['besides' => []];
+    $r += ['besides' => [], 'leads' => null];
     $e = $e === null ? null : hippoOwn($e);
     $t = $r['table'] === null ? null : hippoTableKeep($r['table'], $r['start'], $r['end'], $r['size'], $r['text'], $now);
     $is = hippoTableIs($e, $t, $r);
@@ -223,9 +233,10 @@ function hippoFileTake(?array $e, array $r, int $now): array
     $blind = $old === null && empty($r['mounted']) && $r['place'] !== 'parity';
     $is = $blind && $is === 'first' ? 'none' : $is;
     $sure = !in_array($is, ['gone', 'changed'], true);          // what the disk says of itself is taken over only from one whose table holds
+    $refused = null;
     if (in_array($is, ['first', 'meant'], true)) {
         [$old, $was, $new, $mark] = [$t, hippoWas($old === null ? null : ['with' => $with] + $old, $was, $t), null, null];
-        $with = hippoWith($r);
+        $with = $is === 'meant' && $r['leads'] === 'same' && ($r['marks'] ?? null) === null ? ['part' => (int) ($r['part'] ?? 1), 'psize' => (int) ($r['psize'] ?? 0)] + $with : hippoWith($r);
     } elseif ($is === 'same') {
         // the same table: its bytes anew, but never a whole copy for one whose second half is broken
         $old = ($t['tail'] !== null || $old['tail'] === null ? $t : $old);
@@ -235,16 +246,20 @@ function hippoFileTake(?array $e, array $r, int $now): array
     } elseif ($is === 'changed') {
         $seen = is_array($new) && ($new['key'] ?? '') === $t['key'];
         if (!$seen && is_array($new) && (empty($new['shut']) || !empty($new['third'])) && !empty($r['mounted'])) {
-            $was = hippoWas(array_diff_key($new, ['boot' => 1, 'shut' => 1, 'third' => 1]), $was, $t);             // the server worked with that one: nobody said anything of it yet, so it stays kept
+            $was = hippoWas(array_diff_key($new, ['boot' => 1, 'run' => 1, 'leads' => 1, 'shut' => 1, 'third' => 1]), $was, $t);             // the server worked with that one: nobody said anything of it yet, so it stays kept
         }
         $new = is_array($new) && !$seen && empty($r['mounted']) ? (empty($new['shut']) ? ['shut' => true, 'third' => true] : []) + $new          // … and a third one the disk can't be mounted with takes nobody's place
-            : ['t' => $seen ? (int) $new['t'] : $now, 'boot' => $seen ? (string) ($new['boot'] ?? '') : (string) ($r['boot'] ?? ''), 'with' => hippoWith($r)] + (empty($r['mounted']) ? ['shut' => true] : []) + $t;
-        if ($new['key'] === $t['key'] && empty($new['shut']) && $new['t'] <= $now - HIPPO_SPLIT * 86400) {                                // nobody said otherwise for so long
+            : ['t' => $seen ? (int) $new['t'] : $now, 'boot' => $seen ? (string) ($new['boot'] ?? '') : (string) ($r['boot'] ?? ''), 'run' => $seen ? (string) ($new['run'] ?? '') : (string) ($r['run'] ?? ''), 'leads' => $r['leads'] ?? 'else',
+               'with' => hippoWith($r)] + (empty($r['mounted']) ? ['shut' => true] : []) + $t;
+        // it leads to the same files, and Unraid doesn't take it: then the good one is worth bringing back. (Never said of one the kernel doesn't know yet: that one Unraid hasn't tried)
+        $refused = $r['leads'] === 'same' && !empty($r['shut']) && hippoKernelHas((array) ($r['kernel'] ?? []), $t) ? $t['key'] : null;
+        if ($new['key'] === $t['key'] && $r['leads'] !== 'same' && empty($new['shut']) && $new['t'] <= $now - HIPPO_SPLIT * 86400) {     // nobody said otherwise for so long
             ['table' => $old, 'was' => $was, 'new' => $new, 'mark' => $mark] = $mine = hippoFileMine(['new' => $new] + $e);
             $with = hippoWith($mine);
         }
     } else {
-        $gone = $is === 'gone' ? ['t' => (int) ($e['gone']['t'] ?? $now), 'boot' => (string) ($r['boot'] ?? ''), 'at' => $r['used'] ?? $e['gone']['at'] ?? null] : null;
+        $gone = $is === 'gone' ? ['t' => (int) ($e['gone']['t'] ?? $e['new']['t'] ?? $now), 'boot' => (string) ($r['boot'] ?? ''), 'at' => $r['used'] ?? $e['gone']['at'] ?? null] + ($t !== null ? ['other' => true] : []) : null;
+        $new = $is === 'gone' ? null : $new;
         if ($old === null && !$blind) {
             // no good table to go by: whatever is known, and nothing known given up for nothing
             $with = hippoElsewhere($with, $r) ? $with : array_filter(hippoWith($r)) + $with;
@@ -266,7 +281,9 @@ function hippoFileTake(?array $e, array $r, int $now): array
     // he has seen it mounted here, or never has
     $ran = !empty($e['ran']) || !empty($r['mounted']);
     $keep += $ran ? ['ran' => true] : ($blind && ($e === null || !empty($e['blind']) || $t !== null) ? ['blind' => true] : []);
-    return $keep + $with + ['seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was, 'mark' => $mark] + array_diff_key($e ?? [], ['flash' => 1, 'boots' => 1, 'blind' => 1]);
+    $keep += (is_array($r['proof'] ?? null) ? ['proof' => $r['proof']] : []) + ($refused !== null ? ['refused' => $refused] : [])
+        + ($t !== null && $t['key'] === ($old['key'] ?? null) && isset($r['kernel']) && !hippoKernelHas($r['kernel'], $t) ? ['lag' => (string) $r['boot']] : []);
+    return $keep + $with + ['seen' => $now, 'table' => $old, 'new' => $new, 'gone' => $gone, 'was' => $was, 'mark' => $mark] + array_diff_key($e ?? [], ['flash' => 1, 'boots' => 1, 'blind' => 1, 'proof' => 1, 'refused' => 1, 'lag' => 1]);
 }
 
 /**
@@ -327,8 +344,8 @@ function hippoFileMine(array $e): array
 {
     if (is_array($e['new'] ?? null)) {
         $with = hippoWith((array) ($e['new']['with'] ?? []));
-        return $with + ['table' => array_diff_key($e['new'], ['with' => 1, 'boot' => 1, 'shut' => 1, 'third' => 1]), 'was' => hippoWas(is_array($e['table'] ?? null) ? ['with' => hippoWith($e)] + $e['table'] : null, (array) ($e['was'] ?? []), $e['new']),
-                        'new' => null, 'mark' => null] + $e;
+        return $with + ['table' => array_diff_key($e['new'], ['with' => 1, 'boot' => 1, 'run' => 1, 'leads' => 1, 'shut' => 1, 'third' => 1]), 'was' => hippoWas(is_array($e['table'] ?? null) ? ['with' => hippoWith($e)] + $e['table'] : null, (array) ($e['was'] ?? []), $e['new']),
+                        'new' => null, 'mark' => null] + array_diff_key($e, ['proof' => 1, 'refused' => 1]);
     }
     return is_array($e['mark'] ?? null) ? array_diff_key(hippoWith($e['mark']), isset($e['mark']['part']) ? [] : ['part' => 1, 'psize' => 1]) + ['mark' => null] + $e : $e;
 }
@@ -342,25 +359,36 @@ function hippoDataStarts(array $e): array
 }
 
 /**
- * How a disk's table stands NOW, without reading it: none | ok | gone | changed | mark — the table is as it was, the file system's mark isn't. $kernel: where the partitions begin the server knows
- * (RAM), null: the disk isn't there, or nobody can say — a disk whose table the kernel found no partition by, since the server was started, has none any more, examined or not. $boot: this start of
- * the server
+ * How a disk's table stands NOW, without reading it:
+ *   none     there is no good one to go by                     · ok       as in the record
+ *   gone     none that leads to the files                      · lag      the good one is on the disk, and the server works with another: started once anew it knows it
+ *   alike    another one that leads to the same files: no accident, and he waits until the server works with it · changed  another one, and it leads to other files
+ *   mark     the table is as it was, the file system's mark isn't
+ * $kernel: the partitions the server knows (hippoKernel()'s, RAM), null: the disk isn't there, or nobody can say — a disk whose table the kernel found no partition by, since the server was started, has none any more, examined or
+ * not. $boot: this start of the server · $run: of the array, mounted: the server works with the disk, op: his last operation on it, if it went well and nobody examined the disk since (hippoOpLast()): he compared both ends then, so
+ * whatever was found before is over
  */
-function hippoFileStands(array $e, ?array $kernel, string $boot, int $now): string
+function hippoFileStands(array $e, ?array $kernel, string $boot, int $now, string $run = '', bool $mounted = false, ?array $op = null): string
 {
     $table = is_array($e['table'] ?? null) ? $e['table'] : null;
-    if ($table !== null && $kernel === []) {
+    $has = $table !== null && $kernel !== null && hippoKernelHas($kernel, $table);
+    $new = is_array($e['new'] ?? null) ? $e['new'] : null;
+    $gone = is_array($e['gone'] ?? null) ? $e['gone'] : null;
+    $well = $table === null ? 'none' : (is_array($e['mark'] ?? null) ? 'mark' : 'ok');
+    if ($table !== null && $kernel !== null && !$has && ($op === null ? ($e['lag'] ?? null) === $boot : $op['phase'] === 'reboot' && $op['boot'] === $boot)) {
+        return 'lag';
+    }
+    if ($table !== null && $kernel === [] || $op !== null && $kernel !== null && !$has) {
         return 'gone';
     }
-    if (is_array($e['gone'] ?? null)) {
-        // started anew since, and the partition is there again: the kernel read a good table
-        $back = $table !== null && ($e['gone']['boot'] ?? '') !== $boot && array_intersect($kernel ?? [], hippoDataStarts($e));
-        return $back ? 'ok' : 'gone';
-    }
-    if (is_array($e['new'] ?? null) && (!empty($e['new']['shut']) || clockPast((int) ($e['new']['t'] ?? 0), $now) > $now - HIPPO_SPLIT * 86400)) {
-        return 'changed';
-    }
-    return $table === null ? 'none' : (is_array($e['mark'] ?? null) ? 'mark' : 'ok');
+    return match (true) {
+        $op !== null => $well,
+        $gone !== null => $has && ($gone['boot'] ?? '') !== $boot ? 'ok' : 'gone',                                             // started anew since, and the partitions are there again: the kernel read a good table
+        $new === null => $well,
+        hippoLeads($e) === 'nowhere' || isset($e['refused']) => 'gone',
+        hippoLeads($e) === 'same' => $mounted && $run !== '' && ($new['run'] ?? $run) !== $run ? $well : 'alike',
+        default => !empty($new['shut']) || clockPast((int) ($new['t'] ?? 0), $now) > $now - HIPPO_SPLIT * 86400 ? 'changed' : $well,
+    };
 }
 
 // ===================================================================== the mark of a file system, the header of an encrypted disk
@@ -602,12 +630,12 @@ function hippoFileKeep(array $file, bool $flash = true): void
     $slim && hippoFlashKeep(['disks' => $slim]);
 }
 
-/** The copy on the flash with what is new in it ($new: disks, ill), written only when that changed anything */
+/** The copy on the flash with what is new in it ($new: disks, ill, hurt), written only when that changed anything */
 function hippoFlashKeep(array $new): void
 {
     $was = (string) @file_get_contents(hippoFlashFile());
     $old = json_decode($was, true);
-    $json = jsonEncode(['v' => 1] + $new + array_intersect_key(is_array($old) ? $old : [], ['disks' => 1, 'ill' => 1]));
+    $json = jsonEncode(['v' => 1] + $new + array_intersect_key(is_array($old) ? $old : [], ['disks' => 1, 'ill' => 1, 'hurt' => 1]));
     if ($was === $json || !is_dir(dirname(hippoFlashFile()))) {
         return;
     }
@@ -620,15 +648,27 @@ function hippoFlashKeep(array $new): void
 
 /**
  * With which disks something else is wrong than their table or mark (hippoExamIll(): read errors counted before, places that can't be read, a pool in trouble), by their serials — for the time the array is stopped: what he
- * remembers lies in the data folder, and then the operating table would know nothing of it (hippoOpCant()). No record on the flash: nobody is operated on, and nothing is kept
+ * remembers lies in the data folder, and then the operating table would know nothing of it (hippoOpCant()). `hurt`: whose table is gone: serial => {t: when he saw it last, run: hippoRun()} — one of them that loses its place or is unplugged
+ * stays named (hippoOpAway()), until the array was started without it. No record on the flash: nobody is operated on, and nothing is kept. $now: hippoFileNow()
  */
-function hippoFlashIll(array $disks, array $ill): void
+function hippoFlashIll(array $disks, array $ill, array $now): void
 {
     $ids = array_values(array_unique(array_filter(array_map(fn (string $n): string => diskstateId($disks[$n] ?? []), $ill))));
     sort($ids, SORT_STRING);
     $f = readJson(hippoFlashFile());
-    if (is_array($f['disks'] ?? null) && ($f['ill'] ?? []) !== $ids) {
-        hippoFlashKeep(['ill' => $ids]);
+    if (!is_array($f['disks'] ?? null)) {
+        return;
+    }
+    $run = hippoRun();
+    $was = array_filter(array_intersect_key(is_array($f['hurt'] ?? null) ? $f['hurt'] : [], $f['disks']), fn ($x): bool => is_int($x['t'] ?? null) && ($x['run'] ?? null) === $run);
+    $here = array_combine(array_map(fn (array $x): string => diskstateId($x['d']), $now), array_column($now, 'state')) ?: [];
+    $hurt = array_diff_key($was, $here);
+    foreach (array_keys(array_intersect($here, ['gone', 'changed'])) as $id) {
+        $hurt[$id] = $was[$id] ?? ['t' => time(), 'run' => $run];
+    }
+    ksort($hurt, SORT_STRING);
+    if (($f['ill'] ?? []) !== $ids || ($f['hurt'] ?? []) !== $hurt) {
+        hippoFlashKeep(['ill' => $ids, 'hurt' => $hurt ?: new stdClass()]);
     }
 }
 
@@ -744,11 +784,11 @@ function hippoSheetUuid(mixed $uuid): ?string
     return $uuid === null || $uuid === '' ? '' : (is_string($uuid) && preg_match('/^[0-9A-Za-z-]{4,40}$/D', $uuid) ? $uuid : null);
 }
 
-/** Something else has come onto the disk since: what the last examination found there — in the partition of another table, else at the mark's place — goes by a uuid, and it isn't the record's */
+/** Something else has come onto the disk since: another table leads to other files, or what stands at the mark's place goes by a uuid, and it isn't the record's */
 function hippoStranger(array $e): bool
 {
-    $seen = (string) (is_array($e['new'] ?? null) ? $e['new']['with']['uuid'] ?? '' : $e['mark']['uuid'] ?? '');
-    return $seen !== '' && $seen !== (string) ($e['uuid'] ?? '');
+    $seen = (string) ($e['mark']['uuid'] ?? '');
+    return is_array($e['new'] ?? null) ? hippoLeads($e) === 'else' : $seen !== '' && $seen !== (string) ($e['uuid'] ?? '');
 }
 
 /**
@@ -759,6 +799,7 @@ function hippoStranger(array $e): bool
  *   other   something else is on it today (hippoStranger()): the blocks would stop by themselves, and it isn't an accident they could undo
  *   way     Unraid starts from this disk too: the table's blocks would write over the one its boot partitions are found by, too, and nobody tried that on a server with such a disk (the lab had none). Or the
  *           record doesn't know in which partition its data lies. Where it would lie by another table seen since is no reason: that is the accident, and the table's block asks each of today's partitions itself
+ *   kind    an NTFS, an exFAT …: its first sector looks like a partition table, and the blocks stop by themselves (hippoHands())
  */
 function hippoSheetOf(array $e, string $name, array $d): array
 {
@@ -768,6 +809,7 @@ function hippoSheetOf(array $e, string $name, array $d): array
         max((int) ($e['mates'] ?? 1), (int) $d['mates']) > 1 => 'pool',
         hippoStranger($e) => 'other',
         !empty($e['boots']) || !empty($d['boots']) || (int) ($e['part'] ?? 1) < 1 => 'way',
+        !hippoHands($e) => 'kind',
         default => null,
     };
     return ['no' => $no] + ($no !== null ? ['table' => [], 'marks' => [], 'head' => []] : ['table' => hippoSheet($e), 'marks' => hippoSheetMarks($e), 'head' => hippoSheetHead($e)]) + ['beside' => hippoSheetBeside($e)];
@@ -817,13 +859,13 @@ function hippoSheet(array $e): array
         $place = intdiv($from, $sector) . ':' . intdiv($len, $sector);
         $n === $own ? $mine[] = $place : $rest[] = $place;
     }
-    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  trap 'rm -f \$GOOD-now \$GOOD-piece' EXIT\n  HOW='bs=1M status=none iflag=direct,skip_bytes,count_bytes'\n  TO='bs=1M status=none conv=notrunc oflag=seek_bytes'\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
+    $known = "( S=\$(blockdev --getss \$DISK); blockdev --flushbufs \$DISK || exit\n  trap 'rm -f \$GOOD-now \$GOOD-piece \$GOOD-first' EXIT\n  HOW='bs=1M status=none iflag=direct,skip_bytes,count_bytes'\n  TO='bs=1M status=none conv=notrunc oflag=seek_bytes'\n  " . hippoSheetReads('$DISK') . "\n  READS 0 \$SIZE || exit\n"
            . "  T=\$(sfdisk -d \$DISK 2>/dev/null)\n  case \$(blkid -p -s PTTYPE -o value \$DISK) in\n"
            . "    '' | PMBR | \"\$(echo \"\$T\" | sed -n 's/^label: //p')\") ;; *) exit 1;; esac\n"
            . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
-           . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
+           . '    sed -n \'s/^[^ ]* *: *start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
-           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n" . hippoSheetFits($e, $mine[0] ?? '') . "  done )";
+           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n" . hippoSheetMoved($uuid, $mine[0] ?? '') . hippoSheetFits($e, $mine[0] ?? '') . "  done )";
     return [
         ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
         ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ ! -e $SAVE-start.img ]', ...$end('[ ! -e $SAVE-end.img ]'), ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
@@ -831,6 +873,17 @@ function hippoSheet(array $e): array
         ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fdatasync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync')], 'DISK GOOD SIZE AT')],
         ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],
     ];
+}
+
+/**
+ * Somebody may have moved the partition since with everything in it (a partition editor does): what still stands at the record's place ($place, in sectors) is the shell it left, which looks whole, and the record's table would lead
+ * there again. So nowhere else may the record's own file system begin: its uuid in the first MiB of any other partition of today's is a STOP. That MiB is looked at alone, as the beginning of a file of 64 MiB (a ZFS is looked for in no
+ * shorter one), or a ZFS's last two labels would speak for a partition that only ends where the good one did
+ */
+function hippoSheetMoved(string $uuid, string $place): string
+{
+    return $uuid === '' || $place === '' ? '' : implode('', array_map(fn (string $l): string => "    $l\n", ['case ${P%:*} in 0 | ' . explode(':', $place)[0] . ') ;; *)', '  head -c 1M $GOOD-now > $GOOD-first && truncate -s 64M $GOOD-first &&',
+        '  [ "$({ wipefs -n -i -O USAGE,UUID $GOOD-first; echo $?; } |', "    grep -e ' $uuid *\$' -e '^[0-9]\$')\" = 0 ] || exit", '  ;; esac']));
 }
 
 /**
@@ -849,7 +902,7 @@ function hippoSheetFits(array $e, string $place): string
         return '';
     }
     [$from, $len] = explode(':', $place);
-    $lines = $type === 'crypto_LUKS' ? ["for L in \$(echo \"\$T\" |", "  sed -n 's/.*start= *$from, *size= *\\([0-9]*\\).*/\\1/p'); do", "  [ \$L -le $len ] || [ \$(( $from + L )) -gt \$(( SIZE / S )) ] || exit", 'done'] : ["[ \$P = $place ] || continue",
+    $lines = $type === 'crypto_LUKS' ? ["for L in \$(echo \"\$T\" |", "  sed -n 's/^[^ ]* *: *start= *$from, *size= *\\([0-9]*\\).*/\\1/p'); do", "  [ \$L -le $len ] || [ \$(( $from + L )) -gt \$(( SIZE / S )) ] || exit", 'done'] : ["[ \$P = $place ] || continue",
         ...($type === 'zfs_member' ? ["set -- \$(zdb -l \$GOOD-now | sed -n 's/^ *asize: \\([0-9]*\\)\$/\\1 + 4718592/p' |", '  sort -n | tail -n 1)', '[ $# = 3 ] && [ $(( $* )) -le $LEN ] ||']
             : ['set -- $(', '  blkid -p' . (hippoOwn($e)['besides'] && preg_match('/^[a-z0-9_]{2,20}$/D', $type) ? " -n $type" : '') . ' -s FSLASTBLOCK -s FSBLOCKSIZE -o value -O $FROM -S $LEN $DISK)', '[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] ||']),
         '  [ "$(wipefs -n -i -O USAGE,UUID $GOOD-now |', "    grep -c ' $uuid *\$')\" = 0 ] || exit"];

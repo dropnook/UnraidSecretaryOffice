@@ -1,0 +1,206 @@
+<?php
+declare(strict_types=1);
+
+/*
+ * Dr. Hippocrash: ONE state a disk, and ONE way from it. Whatever he says of a partition table — the consultation's board, the disk's file, the sheet, the operating table, the reception — comes from here, with the array running
+ * (hippoFileNow()) and stopped (hippoOpState()). No page works anything out for itself: two places that do will sooner or later say two things.
+ *
+ *   hippoProof()      what stands on the disk: is the record's file system still where the record has it, and does today's table lead to one? He looks, and asks nobody «was that you». The same at every examination, on well and on ill
+ *                     disks, and before every operation; it only reads
+ *   hippoProofNo()    why he doesn't operate by that
+ *   hippoFileStands() the state (hippocrash-file.php): none | ok | gone | lag | alike | changed | mark
+ *   hippoWay()        what there is to do then: operate | sheet | forum | examine | restart | wait | null
+ *   hippoMayStart()   the array stopped: may it be started, or what comes first
+ */
+
+/** The file systems he can read himself: a checksum, or a folder that has to lie just there, speaks for each (hippoWhyLives()). Of any other he knows a name and a number */
+const HIPPO_READS = ['xfs', 'btrfs', 'zfs', 'luks'];
+/** … and those the sheet's blocks were tried with besides. An NTFS or exFAT begins like a partition table, and there the blocks stop by themselves */
+const HIPPO_HANDS = ['ext2', 'ext3', 'ext4'];
+
+/** What speaks against an operation only now */
+const HIPPO_LATER = ['test', 'mute', 'unread'];
+
+/** Do the sheet's blocks go through with this file system at all. One nobody knows the name of: they ask the disk */
+function hippoHands(array $e): bool
+{
+    return !empty($e['luks']) || in_array((string) ($e['fs'] ?? ''), ['', 'auto', ...HIPPO_READS, ...HIPPO_HANDS], true);
+}
+
+/**
+ * $e: a disk's entry with a good table, $k: hippoKernel(), $t: today's table, null: none, $spare: a GPT's second copy where the first isn't the good one. Null: the disk didn't answer.
+ *   own    the record's file system, where the record has it: whole · bare: only its mark is gone, and that one the sheet brings back · no: it isn't there · null: it is of a kind he can't read
+ *   fits   it is no longer than its partition was. An encrypted one never says how long it is: one as long as it was is whole, a longer one was made so by somebody — and that the second copy of a GPT still tells when the first is
+ *          lost, and the kernel, as long as it works with the partitions from before
+ *   moved  that very file system begins somewhere else by now (a partition editor moves it whole): what still stands at its old place is a shell of it, as whole as it looks, and with the record's table back the files would be lost
+ *   leads  where a table that isn't the record's leads: same: to that very file system, it fits in, and the partition has the number Unraid mounts — so nothing happened, whatever else is different (a signature, a number, a name) ·
+ *          else: something stands there that the record doesn't know · nowhere. Null: there is none, or it is the good one
+ *
+ * @return array{own: ?string, fits: bool, moved: bool, leads: ?string}|null
+ */
+function hippoProof(array $e, array $k, ?array $t, ?array $spare = null): ?array
+{
+    $good = $e['table'];
+    [, $from, $size] = array_column($good['parts'], null, 0)[(int) ($e['part'] ?? 1)] ?? [0, 0, 0];
+    $fs = !empty($e['luks']) ? 'luks' : (string) ($e['fs'] ?? '');
+    $uuid = hippoWhyPlain((string) ($e['uuid'] ?? ''));
+    $mute = new ArrayObject();                                  // the places it didn't answer at
+    $on = fn (int $start, array $marks = []): callable => function (int $at, int $n) use ($k, $start, $marks, $mute): ?string {
+        if ($start + $at + $n > $k['size']) {
+            return null;
+        }
+        [$exit, $out] = hippoAsk('spot', $k['dev'], ['at' => $start + $at, 'n' => $n]);
+        if ($exit !== 0 || strlen($out) !== $n) {
+            $mute[] = $at;
+        }
+        foreach (count($mute) > 0 ? [] : $marks as [$place, $hex]) {
+            $mark = (string) @hex2bin($hex);                    // … with the record's marks back in their places, in memory alone: just what the sheet's block would do, and only where nothing stands
+            $out = $place >= $at && $place + strlen($mark) <= $at + $n && trim(substr($out, $place - $at, strlen($mark)), "\0") === '' ? substr_replace($out, $mark, $place - $at, strlen($mark)) : $out;
+        }
+        return count($mute) > 0 ? null : $out;
+    };
+    $s = $size > 0 && $from + $size <= $k['size'] ? hippoWhyStands($on($from), $size) : null;
+    $fs = in_array($fs, ['', 'auto'], true) ? (string) hippoWhyLives($s) : $fs;
+    $kind = in_array($fs, HIPPO_HANDS, true) ? 'ext' : $fs;
+    // is it that very one: true · false · null: of its kind, and more he can't read (a btrfs with a checksum he doesn't reckon among them). An ext's number stands 1128 bytes into it
+    $number = fn (?array $s, int $start): string => $kind === 'ext' ? bin2hex((string) $on($start)(1128, 16)) : hippoWhyUuid($s, $fs);
+    $is = function (?array $s) use ($fs, $kind, $uuid): ?bool {
+        if (in_array($fs, HIPPO_READS, true) && !($fs === 'btrfs' && ($s['btrfs'] ?? null) !== null && $s['btrfs']['good'] === null)) {
+            return $uuid !== '' && hippoWhyLives($s) === $fs && hippoWhyUuid($s, $fs) === $uuid;
+        }
+        return in_array($kind, hippoWhySigns($s), true) && in_array(hippoWhyUuid($s, $fs), ['', $uuid], true) ? null : false;
+    };
+    $own = [1 => 'whole', 0 => 'no', -1 => null][(int) ($is($s) ?? -1)];
+    $marks = array_filter((array) ($e['marks'] ?? []), fn ($m): bool => is_array($m) && is_int($m[0] ?? null) && is_string($m[1] ?? null));
+    if ($own === 'no' && $s !== null && $marks && $is($back = hippoWhyStands($on($from, $marks), $size)) !== false) {
+        [$own, $s] = ['bare', $back];
+    }
+    $need = hippoWhyBytes($s, $fs);
+    $long = fn (array $parts): int => max([0, ...array_map(fn (array $p): int => $p[1] === $from ? $p[2] : 0, array_map('array_values', array_values($parts)))]);
+    $once = max($long($t['parts'] ?? []), $long($spare['parts'] ?? []), $long($k['parts']));
+    $others = array_map(fn (array $p): array => [$p[1], $p[2]], array_filter($good['parts'], fn (array $p): bool => $p[1] !== $from));
+    // every place a partition has today that the record has none at: by the table, by a GPT's second copy, and by the kernel, which may still work with the table of before the accident
+    $moved = false;
+    $there = [];
+    foreach ([...array_values($t['parts'] ?? []), ...array_values($spare['parts'] ?? []), ...array_values($k['parts'])] as $p) {
+        [, $at, $len] = array_values($p);
+        if ($at !== $from && $at < $k['size'] && !in_array([$at, $len], $others, true) && !array_key_exists("$at $len", $there)) {
+            $there["$at $len"] = $x = hippoWhyStands($on($at), min($len, $k['size'] - $at));
+            $moved = $moved || $is($x) === true || $is($x) === null && $uuid !== '' && $number($x, $at) === $uuid;
+        }
+    }
+    $leads = null;
+    if ($t !== null && $t['key'] !== $good['key']) {
+        $leads = 'nowhere';
+        $known = array_filter([$uuid, ...array_map(fn (array $b): string => hippoWhyPlain((string) $b[0]), hippoOwn($e)['besides'])]);
+        $kinds = [$kind, ...array_map(fn (array $b): string => in_array($b[1], HIPPO_HANDS, true) ? 'ext' : (string) (array_search($b[1], HIPPO_TYPES, true) ?: $b[1]), hippoOwn($e)['besides'])];
+        foreach ($t['parts'] as [$n, $at, $len]) {
+            $x = $at === $from ? $s : ($there["$at $len"] ?? null);
+            $len = min($len, $k['size'] - $at);
+            if ($at === $from ? $own !== 'no' : $is($x) === true || $is($x) === null && $uuid !== '' && $number($x, $at) === $uuid) {
+                // cut short it can't be mounted, and under another number Unraid doesn't look for it: then it leads nowhere. One that doesn't say how long it is fits where the partition is no shorter than it was
+                $bytes = hippoWhyBytes($x, $fs);
+                if ($n === (int) ($e['part'] ?? 1) && ($bytes === null ? $len >= $size : $len >= $bytes)) {
+                    $leads = 'same';
+                    break;
+                }
+                continue;
+            }
+            if (in_array([$at, $len], $others, true)) {
+                continue;                       // the record's other partitions are where they were: nothing new
+            }
+            // what the record knows by its number, or by its kind where it goes by none, is no stranger: a part of the old one shows through at another beginning
+            $strange = array_filter(hippoWhySigns($x), fn (string $y): bool => ($u = hippoWhyUuid($x, $y)) !== '' ? !in_array($u, $known, true) : !in_array($y, $kinds, true));
+            $leads = $strange ? 'else' : $leads;
+        }
+    }
+    return count($mute) > 0 ? null : ['own' => $own, 'fits' => $fs === 'luks' ? $once <= $size : $need !== null && $need <= $size, 'moved' => $moved, 'leads' => $leads];
+}
+
+/**
+ * Why he doesn't operate by what stands there, null: he may.
+ *   mine   today's table leads to the record's own file system: there is nothing to bring back · other: to something else, which the good table would take its place from · fs: he can't read this kind, so he proves nothing; the sheet's blocks
+ *   ask blkid · bare: the mark is missing too, and that one only the sheet brings back · proof: nothing of it is there any more · long: the record's partition is an old one: it would cut the file system, or that lies somewhere else today
+ * $refused: Unraid doesn't take a disk with today's table, though it leads to the right place: then the good one is worth bringing back
+ */
+function hippoProofNo(array $p, bool $refused = false): ?string
+{
+    return match (true) {
+        ($p['leads'] ?? null) === 'same' && !$refused => 'mine',
+        ($p['leads'] ?? null) === 'else' => 'other',
+        $p['moved'] => 'long',
+        $p['own'] === null => 'fs',
+        $p['own'] !== 'whole' => $p['own'] === 'bare' ? 'bare' : 'proof',
+        !$p['fits'] => 'long',
+        default => null,
+    };
+}
+
+/**
+ * Where the other table of an entry (`new`) leads. Written down before 2.2.0 nobody asked that: by what stood in the partition he read then, and of an array disk that was the array's own device, which a foreign table doesn't move: an
+ * accident, until the next examination says otherwise. A parity disk's leads to no file anyway
+ */
+function hippoLeads(array $e): string
+{
+    $seen = (string) ($e['new']['with']['uuid'] ?? '');
+    return match (true) {
+        in_array($e['new']['leads'] ?? null, ['same', 'else'], true) => $e['new']['leads'],
+        ($e['place'] ?? '') === 'parity', $seen !== '' && $seen !== (string) ($e['uuid'] ?? '') => 'else',
+        default => $seen !== '' && ($e['place'] ?? '') === 'pool' ? 'same' : 'nowhere',
+    };
+}
+
+/** This start of the array: the server's, and the last line of the office's event scripts. Unlike hippoWhyStart() it stays the same when a parity check begins */
+function hippoRun(): string
+{
+    $lines = explode("\n", trim((string) @file_get_contents($GLOBALS['hippoEvents'] ?? WATCH_ARRAY_EVENTS, false, null, 0, 8192)));
+    return hippoBoot() . ' ' . end($lines);
+}
+
+/**
+ * What there is to do about a disk in this state, by everybody who speaks of it. $cant: why he wouldn't operate (hippoOpCant()), $sheet: has the sheet blocks for its table, $head: … and for its key area, which is broken too
+ *   null     nothing                                            · operate  the operating table
+ *   sheet    by hand: the blocks go through, and he wouldn't    · forum    neither of them helps: somebody who knows more
+ *   examine  the next examination tells more                    · restart  the good table is there, and only the server doesn't know
+ *   wait     Unraid builds this disk anew: whatever its table is now, Unraid writes its own
+ *   again    he can, as soon as what is in the way now is over: a self-test, something that still holds the disk, a cable
+ */
+function hippoWay(string $state, ?string $cant, bool $sheet, bool $head = false): ?string
+{
+    return match (true) {
+        $state === 'lag' => 'restart',
+        !in_array($state, ['gone', 'changed'], true) => null,
+        $cant === 'placed' => 'wait',
+        $state === 'changed' => 'forum',                // … to something that stands there today: the good table would take its place from it
+        $cant === null => 'operate',
+        in_array($cant, ['examine', 'moved', 'flash'], true) => 'examine',
+        in_array($cant, HIPPO_LATER, true) || str_starts_with($cant, 'held') => 'again',
+        default => $sheet && (in_array($cant, ['fs', 'bare'], true) || $cant === 'proof' && $head) ? 'sheet' : 'forum',
+    };
+}
+
+/**
+ * The array is stopped: may it be started? {do, name, pools}. Whatever comes first: one answer for the whole page, for «start it» at one disk would send the user into the next one's trouble.
+ *   look     nobody has looked at the disks yet, or since an operation was broken off (name) · missing  an ill disk has no place now, or isn't there: not without it (name)
+ *   first    this one first (name): he can help, or the sheet · ask      an array disk is ill, and neither can: not before somebody knows more (name). Unraid would perhaps build it anew
+ *   restart  once, then                                       · start    yes. pools: one that is ill can't be mounted then, and nothing is written to it — as long as nobody presses «Format» there
+ * $rows: hippoOpState()'s disks, $away: its `away`, $bad: the operation that went wrong and nobody looked at since (hippoOpBad()): broken off — he looks first; else its disk comes first, however well it seems
+ */
+function hippoMayStart(array $rows, array $away, bool $looked, ?array $bad = null): array
+{
+    $ill = array_values(array_filter($rows, fn (array $r): bool => in_array($r['state'], ['gone', 'changed'], true) && $r['todo'] !== 'wait'));
+    $name = fn (callable $of): ?string => array_values(array_filter($ill, $of))[0]['name'] ?? null;
+    $held = array_values(array_filter($rows, fn (array $r): bool => $r['state'] === 'unknown' && str_starts_with((string) $r['cant'], 'held')))[0]['name'] ?? null;            // he is told to let go of it with the array stopped
+    $first = $name(fn (array $r): bool => in_array($r['todo'], ['operate', 'again'], true)) ?? $name(fn (array $r): bool => $r['todo'] === 'sheet') ?? $held;
+    $ask = $name(fn (array $r): bool => $r['place'] !== 'pool' || $r['mates'] > 1);              // what a pool of several makes of a start without this one nobody has tried
+    return match (true) {
+        !empty($bad['broken']) => ['do' => 'look', 'name' => $bad['name']],
+        !$looked => ['do' => 'look'],
+        $away !== [] => ['do' => 'missing', 'name' => $away[0]['name']],
+        $bad !== null => ['do' => 'first', 'name' => $bad['name']],
+        $first !== null => ['do' => 'first', 'name' => $first],
+        $ask !== null => ['do' => 'ask', 'name' => $ask],
+        in_array('lag', array_column($rows, 'state'), true) => ['do' => 'restart'],
+        default => ['do' => 'start', 'pools' => array_column($ill, 'name')],
+    };
+}

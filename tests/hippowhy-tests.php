@@ -560,7 +560,8 @@ function testHippoWhyRecord(): void
             $what === 'adapter' && $b->write('sdc', 0, substr(hippoMakeGpt([[256, 1000]], 630 << 20, 4096)[0], 0, 32768));
             $x = hippoWhyRun($b, $shut, 'disk1');
             $e = $b->entry('MODEL_SERIAL-disk1');
-            same("hippo why record: … $what: the record stays as it was", [$what, true, null, false], [$x['code'] ?? $x['kind'], is_array($e['table']), $e['gone'], in_array('table sdc', $b->asked, true)]);
+            // (a server that works with an old table is asked for the good one all the same: that it stands there is what the record then knows)
+            same("hippo why record: … $what: the record stays as it was", [$what, true, null, $what === 'kernel'], [$x['code'] ?? $x['kind'], is_array($e['table']), $e['gone'], in_array('table sdc', $b->asked, true)]);
         }
 
         // never seen running: nothing on it is taken for the good one

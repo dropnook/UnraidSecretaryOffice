@@ -75,8 +75,11 @@ function agentInfo(): array
         }
         // Dr. Hippocrash operates only now: his one page that opens without the data folder (core.js stillOpen())
         require_once __DIR__ . '/hippocrash-stopped.php';
-        if (officeHippoStopped($info) !== null) {
-            $info['still'][] = ['desk' => 'hippocrash', 'page' => 'table'];
+        $s = officeHippoStopped($info);
+        if ($s !== null) {
+            // … at work: nobody starts the array now · another disk waits for him: nor then
+            $state = ($s['job'] ?? null) !== null ? ($s['job']['do'] ?? '') === 'look' ? 'looks' : 'works' : (in_array($s['begin']['do'] ?? '', ['missing', 'first', 'ask'], true) || isset($s['begin']['name']) ? 'waits' : null);
+            $info['still'][] = ['desk' => 'hippocrash', 'page' => 'table'] + ($state === null ? [] : ['state' => $state]);
         }
     }
     return $info;
