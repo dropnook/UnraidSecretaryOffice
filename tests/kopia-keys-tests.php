@@ -171,6 +171,8 @@ function testKopiaKeysAsleep(): void
         same('kopia asleep: … asleep again: nobody claims it', [[], false, [], []], $of($look(['asleep' => ['cache' => true], 'now' => 2100] + $at)));
         $one = fn (array $at, int $time = KOPIA_KEYS_TIME): array => kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs']], [], $at, $tmp, $time);
         same('kopia asleep: a disk the share lies on is not there - not all of it', [true, false], [$one(['cache'])['whole'], $one(['cache', 'disk4'])['whole']]);
+        $zfs = fn (array $asleep): bool => kopiaKeysSearch('appdata', [['mount' => "$tmp/cache", 'fs' => 'zfs'], ['mount' => "$tmp/cache/appdata", 'fs' => 'zfs'], ['mount' => "$tmp/disk1", 'fs' => 'xfs']], $asleep, ['disk1'], $tmp)['whole'];
+        same('kopia asleep: the share\'s dataset lies on the sleeping pool, whatever the last look says - not all of it', [true, false], [$zfs([]), $zfs(['cache' => true])]);
         // a share too big: a find that takes longer than it may
         mkdir("$tmp/bin");
         file_put_contents("$tmp/bin/find", "#!/bin/sh\nexec sleep 20\n");
