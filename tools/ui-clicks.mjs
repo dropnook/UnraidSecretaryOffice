@@ -5275,16 +5275,25 @@ async function opDoctor(browser) {
 
       // the array runs
       await open(state('table-array'));
-      is(await has('op.state.gone', { name: D2 }) && await has('op.copy_first') && !await has('op.runs_on') && await has('op.stop_first'), 'running: the case, to copy first, or to stop the array first is missing');
+      const order = async (...keys) => { const t = await text(); const at = keys.map((k) => t.indexOf(w[k].replace(/⟦|⟧/g, '').slice(0, 50))); return at.every((n, i) => n >= 0 && (!i || n > at[i - 1])); };
+      is(await has('op.state.gone', { name: D2 }) && await order('op.go_1', 'op.go_2', 'op.go_3') && !await has('op.cant_runs'), 'running: the case, or what to do in its order is missing');
       is(!await own(), 'running: a button on the operating table');
       await fits('running');
       await shot('1-array-laeuft');
-      const mbr = state('table-array');
-      (mbr.state || mbr).file.disks.find((d) => d.name === 'disk2').label = 'mbr';
-      await open(mbr);
-      is(await has('op.runs_on') && await has('op.stop_first'), 'running, an MBR gone in the array: that there is no hurry is missing');
+      const cant = state('table-array');
+      const of2 = (cant.state || cant).file.disks.find((d) => d.name === 'disk2');
+      of2.cant = 'size';
+      await open(cant);
+      is(await has('op.no.size') && await has('op.cant_runs') && !await has('op.go_3'), 'running, he can\'t operate: not said before the array is stopped, or it is to be stopped all the same');
+      of2.cant = 'examine';
+      await open(cant);
+      is(await has('op.no.examine') && !await has('op.cant_runs') && !await has('op.go_3'), 'running, to be examined first: not said, or the array is to be stopped all the same');
+      await shot('2b-array-laeuft-zuerst-untersuchen');
+      of2.back = true;
+      await open(cant);
+      is(await has('op.none') && !await has('op.no.examine'), 'running, written back already: still a case');
       await open(state('changed'));
-      is(await has('op.state.other', { name: 'downloads' }) && await has('op.copy_first') && !await has('op.runs_on'), 'running, another table on a pool: the case or to copy the files first is missing');
+      is(await has('op.state.other', { name: 'downloads' }) && await order('op.go_1', 'op.go_2', 'op.go_3') && await has('op.yours', { ok: w['file.mine'] }), 'running, another table on a pool: the case, the order or «that was you» is missing');
       await shot('2-array-laeuft-fremde-tabelle');
       await open(state(''));
       is(await has('op.none') && !await own(), 'nobody ill: not said, or a button');
@@ -5321,7 +5330,16 @@ async function opDoctor(browser) {
       is(await button('op.go').count() === 2, `ill: ${await button('op.go').count()} buttons that write, not 2`);
       is(await has('op.no.proof') && await has('op.no.pool'), 'ill: why not for the other two is missing');
       await fits('ill');
-      is(await has('op.start_after'), 'stopped: that the array is started only after the operation is missing');
+      const cards = page.locator('#sso-desk .hc-op');
+      const short = (k) => w[k].replace(/⟦|⟧/g, '').replace(/\s+/g, ' ').slice(0, 50);
+      const every = (await cards.allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').includes(short('op.start_not')));
+      is(every.length === 3 && every.every(Boolean), `ill: «don't start the array now» is not on every card (${JSON.stringify(every)})`);
+      is(await has('op.yours_stopped') && await has('op.today_none'), 'ill: «that was you», or what stands there in words is missing');
+      is(!(await desk.innerText()).includes('0D8F2E7A') && await cards.first().locator('details').count() === 1, 'ill: sectors and types are on the card without a click, or nowhere');
+      await cards.first().locator('summary').click();
+      is((await cards.first().innerText()).includes('0D8F2E7A'), 'ill: «show details» does not show them');
+      await fits('ill, the details');
+      await cards.first().locator('summary').click();
       await shot('6-befund');
       const card = page.locator('.hc-op', { hasText: D2 }).first();
       const d = now.op.disks.find((x) => x.name === 'disk2');
@@ -5329,7 +5347,7 @@ async function opDoctor(browser) {
       const dialog = page.locator('#sso-dialog');
       await card.locator('button').click();
       await page.waitForTimeout(250);
-      is((await dialog.innerText()).includes(d.id) && (await dialog.innerText()).includes(D2), 'the dialog does not name the disk with its serial');
+      is((await dialog.innerText()).includes(d.id) && (await dialog.innerText()).includes(D2) && (await dialog.innerText()).replace(/\s+/g, ' ').includes(short('op.yours_stopped')), 'the dialog does not name the disk with its serial, or not that a layout of the user\'s own is no case');
       await fits('the dialog');
       await shot('7-frage');
       await page.locator('#sso-dialog-foot button').first().click();
@@ -5347,7 +5365,7 @@ async function opDoctor(browser) {
       await shot('8-arbeitet');
       now = state('op-done');
       await button('op.undo').waitFor({ timeout: 8000 }).catch(() => {});
-      is(await has('op.done') && await has('op.after_parity') && await has('op.none_seen'), 'done: what came of it or what to do next is missing');
+      is(await order('op.done', 'op.after', 'op.after_parity') && await has('op.none_seen') && await has('op.no_log') && !await has('op.start_not'), 'done: what came of it or what to do next is missing');
       is((await text()).includes(now.op.ops[0].files[0]) && await button('op.undo').count() === 1, 'done: the backup or the way back is missing');
       await fits('done');
       await shot('9-fertig');
@@ -5357,13 +5375,26 @@ async function opDoctor(browser) {
       await page.locator('#sso-dialog-foot button', { hasText: w['op.undo'] }).click();
       await page.waitForTimeout(500);
       is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
-      for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held']], ['op-half', ['op.half', 'op.undo']], ['op-broken', ['op.broken', 'op.go']], ['op-none', ['op.none_seen']]]) {
+      for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held', 'op.auto', 'op.start_not']], ['op-half', ['op.half', 'op.undo', '-op.failed', 'op.start_not']], ['op-broken', ['op.broken', 'op.after_parity', 'op.go']], ['op-none', ['op.none_seen', 'op.old', '-op.auto', 'op.left']],
+        ['op-mine', ['op.failed', 'op.no.mine', 'op.no.long']], ['op-failed', ['op.no.failed', '-op.failed', 'op.done_reboot', 'op.auto']], ['op-astray', ['op.astray', 'op.no.half', '-op.failed']]]) {
         await open(state(name));
-        for (const k of keys) is(await has(k, { name: D2 }), `${name}: «${k}» is missing`);
+        for (const k of keys) is(k[0] === '-' ? !await has(k.slice(1), { name: D2 }) : await has(k, { name: D2, names: D2 }), `${name}: «${k}» is missing (-: there)`);
         await fits(name);
         await shot(`10-${name}`);
       }
       is(asked().length === 3, 'something was sent without a click');
+      // the search, on a page loaded while the array is stopped: nobody counts as hired then, and the operating table is found and opens all the same
+      await page.goto('about:blank');
+      await page.goto(h.url, { waitUntil: 'load' });
+      await page.locator('#sso-notice a', { hasText: w.still_open }).waitFor({ timeout: 8000 }).catch(() => {});
+      await page.evaluate(() => { Office.desks.get('hippocrash').hired = false; });
+      await page.click('#sso-search');
+      await page.fill('#sso-palette-input', w['op.title']);
+      await page.waitForTimeout(300);
+      await page.locator('#sso-palette .palette-item:not(.unhired)', { hasText: w['op.title'] }).first().click({ timeout: 3000 }).catch(() => {});
+      await page.waitForTimeout(400);
+      is(await page.evaluate(() => location.hash) === '#/hippocrash/table' && await has('op.what'), 'stopped: the search does not lead to the operating table');
+      await open(state('op-none'));
       // the array is started, the page still open: it loads anew and is the old one, and the way back is closed
       now = state('op-after');
       h.setAgent(null);

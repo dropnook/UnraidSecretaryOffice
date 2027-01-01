@@ -39,7 +39,7 @@ const out = {
   'op-half': state({ disks: disks({ disk2: { state: 'end' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'half', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'half', no: 'half' })] }),
   'op-mine': state({ disks: disks({ disk2: { ...ill.disk2, no: 'mine' }, downloads: { ...ill.downloads, no: 'long' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'mine' } }),
   'op-failed': state({ disks: disks({ disk2: { state: 'ok', old: true } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'failed' }, ops: [op({ phase: 'reboot', end: null, undo: 'nothing' })] }),
-  'op-astray': state({ disks: disks(ill), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing' })] }),
+  'op-astray': state({ disks: disks({ ...ill, disk2: { ...ill.disk2, no: 'unsure' } }), said: { at: NOW - 20, do: 'write', name: 'disk2', id: d2.id, no: 'astray', op: '20261224-131500-3f1a' }, ops: [op({ phase: 'astray', no: 'astray', undo: 'nothing' })] }),
   'op-broken': state({ disks: disks({ disk2: { state: 'end' } }), ops: [op({ phase: 'writing', end: null, broken: true, undo: 'nothing' })] }),
   // the array runs again: what he did stands on his page, and that it can't be taken back any more
   'op-after': { ...home, file: { ...home.file, disks: home.file.disks.map((d) => (d.name === 'disk2' ? { ...d, state: 'ok' } : d)) }, op: { auto: false, ops: [op({ undo: 'started' })] } },

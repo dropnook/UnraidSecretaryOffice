@@ -743,14 +743,18 @@ to a disk, on the operating table and on your click: the partition table from th
 - **Sleeping disks** show what was seen when they were last awake, with the date.
 - **The operating table**, the second tab, has one operation: **writing the partition table back** from the disk record. It helps when the table was deleted, damaged or overwritten by a foreign one, and the
   files are still there. It does not help after formatting, against deleted files or a dying disk. Without a case the page says that no disk needs an operation.
-  - **The array has to be stopped.** While it runs the page only says which disk needs it and why. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table.
-  - First he looks at the disks (reading only; sleeping ones spin up). For a disk that needs it the page shows its serial number, what stands there today, the good table, which places are overwritten and where the backup copy goes.
-    You confirm with the serial number in front of you. No file is touched. Start the array only afterwards: without the good table Unraid may take the disk for another one.
+  - **The array has to be stopped.** While it runs the page says which disk needs it, whether he can operate on it at all, and the order: format nothing and don't restart; copy what matters and still opens; only then stop the
+    array and come straight back. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table. As long as a disk lacks its good table, don't start the array: Unraid may rebuild
+    the disk or offer to format it. If the array starts by itself after a restart, the page says where to switch that off.
+  - First he looks at the disks (reading only; sleeping ones spin up). For a disk that needs it the page shows its serial number, what stands there today, the good table and where the backup copy goes; *Show details* has the numbers.
+    You confirm with the serial number in front of you. No file is touched.
   - Before he writes he saves those places onto the boot drive (`/boot/<place>-…-start.img`, for a GPT also `-end.img`), reads the copy back and checks everything once more: the array, the serial number, the size, that nothing uses the disk, and that the
-    file system from the record really is where the table says. Any doubt, and he writes nothing and says why.
-  - Afterwards: start the array and open a few files. If he says so, start a parity check with *Write corrections to parity* ticked: what replaced or wiped the table on an array disk went past the parity. He starts none of it himself.
+    file system from the record really is where the table says and fits into the good table's partition: if you made the partition and its file system bigger and he hasn't examined the disk since, the old table would cut it short. He can't see that
+    inside an encrypted disk, and says so. Any doubt, and he writes nothing and says why.
+  - Afterwards: start the array, open a few files, and have him examine again in the disk record. If he says so, finish with a parity check with *Write corrections to parity* ticked: what replaced or wiped the table on an array disk went past the parity. He starts none of it himself.
   - **Undo** puts back exactly what stood there before, as long as the array wasn't started, the server not restarted and nothing written to the disk since. The copies in `/boot` stay, even when you let him go.
   - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten.
+  - If you divided the disk anew yourself, that is no case for him: press *That was me* in the disk record. If today's table leads to the same file system and it fits in, he takes it for that and writes nothing.
   - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors. The page says so, with what to do instead.
 - Only what Mr. Backupsy's runs made counts as a backup. Counters are compared with the
   last 30 days, beginning when Dr. Hippocrash is hired.

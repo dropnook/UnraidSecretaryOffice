@@ -113,11 +113,15 @@ function hippoOpStopped(array $var, array $paths): bool
 
 /**
  * Why nothing is written onto the disk at this place, by everything that can be known without asking a disk or the rest of the server; null: nothing speaks against it yet. $e: its entry in the disk file, $d: hippoOpDisks()
- *   array     the array isn't stopped · the rest: hippoOpCant()
+ *   array     the array isn't stopped · unsure: … or the last block said OK and nothing changed here (astray): its name led somewhere else, and it would again · the rest: hippoOpCant()
  */
 function hippoOpNo(?array $e, string $name, ?array $d, array $var, array $paths): ?string
 {
-    return hippoOpStopped($var, $paths) ? hippoOpCant($e, $name, $d, $paths) : 'array';
+    if (!hippoOpStopped($var, $paths)) {
+        return 'array';
+    }
+    $last = $d === null ? null : array_values(array_filter(hippoOps(), fn (array $o): bool => $o['id'] === diskstateId($d) && $o['phase'] !== 'stop'))[0] ?? null;
+    return hippoOpCant($e, $name, $d, $paths) ?? ($last !== null && $last['phase'] === 'astray' && $last['boot'] === hippoBoot() ? 'unsure' : null);
 }
 
 /**

@@ -644,11 +644,8 @@ function testHippoOpTruth(): void
         $ops = fn (): array => hippoOpState($GLOBALS['hippoPaths'])['ops'][0];
         $flash = fn (array $c): array => run($c, 60, 4 * HIPPO_MIB);
 
-        // the block says OK, and this disk is as it was
         $o->accident('sdh', 'zero');
         $ill = $o->sum();
-        $o->instead['write'] = [['dd if=$GOOD-start of=$DISK', 'dd if=$GOOD-end of=$DISK'], ['true if=$GOOD-start of=$DISK', 'true if=$GOOD-end of=$DISK']];
-        same('hippo op truth: the block says OK and nothing changed here: «astray», not «written» and not «half»', ['astray', 'astray', 'nothing', $ill], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $ops()['undo'], $o->sum()]);
         // the block says STOP, and all of it stands there
         $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync,notrunc && false if=$GOOD-end of=$DISK'];
         same('hippo op truth: the block stops after it wrote all of it: the table is back', [null, 'ok', $whole], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $o->sum()]);
@@ -697,6 +694,16 @@ function testHippoOpTruth(): void
         foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
             same("hippo op truth: the block on the way back stops by itself: $what", [true, $whole], [str_ends_with(rtrim($shell($b)), 'STOP'), $o->sum()]);
         }
+
+        $o->accident('sdh', 'zero');
+        // the block says OK, and this disk is as it was
+        $now = $o->sum();
+        $o->instead['write'] = [['dd if=$GOOD-start of=$DISK', 'dd if=$GOOD-end of=$DISK'], ['true if=$GOOD-start of=$DISK', 'true if=$GOOD-end of=$DISK']];
+        same('hippo op truth: the block says OK and nothing changed here: «astray», not «written» and not «half»', ['astray', 'astray', 'nothing', $now], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $ops()['undo'], $o->sum()]);
+        $o->instead = [];
+        same('hippo op truth: … and it isn\'t done again: its name leads to another disk', ['unsure', [], $now, 'unsure'], [$o->operate('tank')['no'] ?? null, $o->kinds(), $o->sum(), $o->shown('tank')['no']]);
+        $GLOBALS['hippoBoot'] = 'boot-2';
+        same('hippo op truth: … until the server started anew', null, $o->shown('tank')['no']);
     } finally {
         unset($GLOBALS['hippoOpFlash']);
         $o->close();

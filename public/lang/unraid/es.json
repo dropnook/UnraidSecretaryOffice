@@ -31,6 +31,7 @@
   "Docker LOG rotation": "Rotación del registro de Docker",
   "Docker Stop Timeout": "Tiempo de espera de parada Docker",
   "Edit": "Editar",
+  "Enable auto start": "Habilitar inicio automático",
   "Enable Docker": "Habilitar Docker",
   "Enable VMs": "Habilitar máquinas virtuales",
   "Enabled": "Habilitado",

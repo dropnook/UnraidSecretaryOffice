@@ -2043,7 +2043,7 @@ function opButton(text, fn, cls = '') {
 }
 
 /** Why not, in a sentence and with the way out: every reason the agent has (hippoOpNo(), hippoOpHeld(), hippoOpWrite()) */
-const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no; const v = { ok: T('file.mine'), examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
+const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no === 'astray' ? 'half' : no; const v = { ok: T('file.mine'), examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
 /** Unraid starts the array by itself after a restart: then that is switched off before anybody restarts the server. Nothing where it is off already */
 const opAuto = () => ((table || (state && state.op) || {}).auto ? [T('op.auto')] : []);
 const kb = (bytes) => fmt.number(bytes / 1024, bytes % 1024 ? 1 : 0);
@@ -2203,7 +2203,7 @@ function opText(o) {
 /** … and the backups in /boot no operation here tells of */
 function opLeft() {
   const files = table && Array.isArray(table.saves) ? table.saves : [];
-  return files.length ? [el('p', 'hc-serial', T('op.left', { files: files.map((f) => `/boot/${f}`).join(', ') }))] : [];
+  return files.length ? [el('p', 'hint', T('op.left', { files: files.map((f) => `/boot/${f}`).join(', ') }))] : [];
 }
 function opPast() {
   const some = ops().filter((o) => opText(o).length);

@@ -59473,7 +59473,7 @@ function testPlgGuard(): void
     same('plg guard: the update and the remove wait with the same pattern', 2, substr_count($plg, 'jobs="' . $line . '"'));
     same('plg guard: the Team Lead\'s fallback for a .plg he can\'t read is that pattern', $line, CT_AU_JOBS_FALLBACK);
     same('plg guard: these don\'t', array_fill(0, count($free), false), array_map($hit, $free));
-    same('plg guard: the busy message names Ms. Snapshotini\'s job and the formatting of a backup disk too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, Ms. Snapshotini deleting several snapshots, Mr. Backupsy formatting a backup disk, or Dr. Hippocrash examining the disks.\""));
+    same('plg guard: the busy message names Ms. Snapshotini\'s job and the formatting of a backup disk too, in the update and the remove', 2, substr_count($plg, "or Ms. Moverelli's, Ms. Snapshotini deleting several snapshots, Mr. Backupsy formatting a backup disk, or Dr. Hippocrash examining the disks or operating on one.\""));
     same('plg guard: the scenarios\' base waits with the same pattern', 1,
         substr_count((string) file_get_contents(OFFICE_DIR . '/tools/scenarios/base.sh'), 'JOBS="' . str_replace('$dir', '$P', $line) . '"'));
     $guard = strpos($plg, 'pgrep -f "$jobs"');
@@ -60160,12 +60160,16 @@ function testPlgRemove(): void
     unlink("$data/office.json");
     unlink("$data/moverelli/office-unraid-mover.json");
     unlink("$tmp/atjobs/a0000a01c8b2f40");
+    foreach (['disk2-4711ABCD-20270101-140000-start.img', 'disk2-4711ABCD-20270101-140000-end.img', 'holiday-start.img'] as $f) {
+        file_put_contents("$flash/$f", 'x');              // here the flash's own folder stands for /boot too
+    }
     [$code, $out, $calls] = $run();
     check('plg remove: the empty share deleted the way Unraid\'s page does', $code === 0 && !file_exists($share) && !file_exists("$mnt/cache/UnraidSecretaryOffice")
         && in_array('emcmd shareName=UnraidSecretaryOffice&shareNameOrig=UnraidSecretaryOffice&confirmDelete=on&cmdEditShare=Delete', $calls, true)
         && str_contains($out, 'was empty and is deleted'), json_encode($calls) . $out);
     same('plg remove: on the flash only the pictures the containers name', ['icons'], array_values(array_diff(scandir($flash) ?: [], ['.', '..'])));
     check('plg remove: it says where the pictures stay', str_contains($out, "Kept: $flash/icons (your containers' pictures)."), $out);
+    check('plg remove: … and which copies from before a partition table was written back stay in /boot, no file of the user\'s', str_contains($out, "yourself once all is well:\n   disk2-4711ABCD-20270101-140000-start.img\n") && !str_contains($out, 'holiday'), $out);
     check('plg remove: a data folder without the office\'s files stays, said', is_file("$data/agent.log") && str_contains($out, 'could not be deleted'), $out);
     check('plg remove: Unraid\'s mover off, but not by her (no note) — said plainly', str_contains($out, "Unraid's own mover schedule is off: switch it on under")
         && !str_contains($out, 'Ms. Moverelli'), $out);

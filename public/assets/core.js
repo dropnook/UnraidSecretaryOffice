@@ -4804,7 +4804,8 @@ function officePlaces() {
   ]);
 }
 
-const hiredDesk = (id) => !id || !!(Office.desks.get(id) || CONFIG.desks.find((d) => d.id === id) || {}).hired;
+/** … route: with the array stopped nobody counts as hired, but the one page that lives without it (Office.stillOpen()) is open all the same */
+const hiredDesk = (id, route = '') => !id || !!Office.stillOpen(id) && route === `#/${id}/${Office.stillOpen(id)}` || !!(Office.desks.get(id) || CONFIG.desks.find((d) => d.id === id) || {}).hired;
 
 /**
  * Every place once: the desks themselves first, then what each lists; a term named like a section of its desk is that
@@ -5048,7 +5049,7 @@ function findPlaces(query) {
         ? textHit(e, qs, (i) => (i === missed ? 0 : own[i] !== undefined ? own[i] : (own[i] = best(qs[i], words)))) : null;
       if (!hit) continue;
       const score = (hit.sum / qs.length / 4) * PLACE_WEIGHT.text + (e.desk && e.desk === here ? 0.2 : 0);
-      out.push({ e, score, rank: score - 2, typo: false, text: hit, hired: hiredDesk(e.desk) });
+      out.push({ e, score, rank: score - 2, typo: false, text: hit, hired: hiredDesk(e.desk, e.route) });
       continue;
     }
     let score = (sum / qs.length / 4) * PLACE_WEIGHT[e.kind];
@@ -5056,7 +5057,7 @@ function findPlaces(query) {
     else if (foldText(e.label).startsWith(whole)) score += 0.15;
     if (e.desk && e.desk === here) score += 0.2;              // the desk shown first
     const rank = score + (typo ? 0 : !item && low >= 3 ? 2 : 1);
-    out.push({ e, score, rank, typo, hired: hiredDesk(e.desk) });
+    out.push({ e, score, rank, typo, hired: hiredDesk(e.desk, e.route) });
   }
   // typing errors only while nothing meets as typed by its own words (a word in some text doesn't hide them)
   const typed = out.some((x) => !x.typo && !x.text) ? out.filter((x) => !x.typo) : out;
