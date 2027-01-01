@@ -85893,7 +85893,8 @@ function testDeskLoadOrder(): void
  */
 function testRunDirAudit(): void
 {
-    $dynamic = ['agent/lib/house.php' => 'hostLaunch(): <job>.sh of HOST_LAUNCH_JOBS', 'agent/desks/restore-drill.php' => 'drillMarker(): <kind>.open, kind drill|restore'];
+    $dynamic = ['agent/lib/house.php' => 'hostLaunch(): <job>.sh of HOST_LAUNCH_JOBS', 'agent/desks/restore-drill.php' => 'drillMarker(): <kind>.open, kind drill|restore',
+        'agent/lib/backupscript.php' => 'poolRead(): the marker its caller names, cache.open|keys.open'];
     $keys = array_keys(RUNDIR_FILES);
     $first = fn (string $key): string => explode('/', $key, 2)[0];
     // a pattern's alternatives at the top level, and the fixed start of each («cleanup-(\d+)…» → «cleanup-»)

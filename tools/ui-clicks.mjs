@@ -3734,7 +3734,7 @@ async function partnerCopy(browser) {
       if (!kc.name) fail(`${at}: the stub's plan has no Kopia container`);
       const way = (path, kind) => ({ key: `folder|${path}`, what: 'folder', path, share: 'appdata', kind, got: true });
       const fold = (path, kind, own = false) => ({ share: 'appdata', rel: path.slice(8), path, kind, own, since: 0 });
-      const keysOf = (ways, more = {}) => ({ container: kc.name, share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: ways.map((w) => fold(w.path, w.kind)), usb: null, stays: [], past: [], known: [], looked: ['appdata', 'docs'], env_sure: true,
+      const keysOf = (ways, more = {}) => ({ container: kc.name, share: 'appdata', rel: 'kopia', path: 'appdata/kopia', env: [], own: false, stored: null, folders: ways.map((w) => fold(w.path, w.kind)), usb: null, stays: [], past: [], known: [], looked: ['appdata', 'docs'], env_sure: true, time: now - 7200, disks: [],
         partners: ways.length ? [{ id, name, ways, folder: true, env: false, sure: true }] : [], ...more });
       const onDesk = (t) => page.evaluate((x) => [...document.querySelectorAll('#sso-desk .callout')].some((c) => c.innerText.includes(x)), t);
       const see = (t) => page.evaluate((x) => { const c = [...document.querySelectorAll('#sso-desk .callout')].find((y) => y.innerText.includes(x)); if (c) c.scrollIntoView({ block: 'center' }); }, t);
@@ -3792,7 +3792,7 @@ async function partnerCopy(browser) {
       await go('backup/setup');
       if (!(await has(B['setup.ct_kopia'], 12000))) fail(`${at}: nothing goes, all looked at, and Kopia's row doesn't say «${B['setup.ct_kopia']}»`);
       const hint = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); return c ? c.title : ''; }, B['setup.ct_kopia']);
-      if (hint !== B['setup.ct_kopia_hint']) fail(`${at}: the chip doesn't say how deep he looked: «${hint}»`);
+      if (!hint.startsWith(B['setup.ct_kopia_hint'] + ' ' + B['setup.ct_kopia_when'].split('{when}')[0]) || hint.includes('{when}')) fail(`${at}: the chip doesn't say how deep he looked, and when: «${hint}»`);
       const opened = await page.evaluate(([t, w]) => { const r = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t).closest('.row'); const d = [...r.querySelectorAll('details')].find((x) => x.querySelector('summary').textContent === w); if (!d) return ''; d.querySelector('summary').click(); r.scrollIntoView({ block: 'center' }); return r.textContent; }, [B['setup.ct_kopia'], B['dfw.why']]);
       if (!opened.includes(say(B['dfw.kopia_own'], { share: 'appdata', dir: 'kopia' })) || !opened.includes(B['dfw.make']) || opened.includes(B['dsw.make'])) fail(`${at}: Kopia's row offers no way back: «${opened.slice(0, 300)}»`);
       await shot('12-setup-kopia-way-back');
@@ -3823,6 +3823,7 @@ async function partnerCopy(browser) {
       const missing = B['notice.partner_left'].one.split('{list}')[0].replace('{partner}', name);
       if (await onDesk(missing)) fail(`${at}: Kopia's folder stays here on purpose, and its partner's copy is still called incomplete`);
       if (await page.evaluate(() => [...document.querySelectorAll('#sso-desk .chip.warn')].some((c) => c.textContent.includes('appdata/kopia')))) fail(`${at}: Kopia's folder stays here on purpose, and a chip warns about it`);
+      if (!(await desk()).includes('appdata/kopia')) fail(`${at}: what the partner's copy is without isn't said anywhere any more`);
       await see(past);
       await shot('08-backup-kopia-keys-past');
       const gone = await thanks(past);
