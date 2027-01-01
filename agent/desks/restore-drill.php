@@ -1612,13 +1612,77 @@ function drillGoneApps(array &$env): array
     return $env['gone'];
 }
 
-/** Is this VM gone from the server? Only when the VM service answered and doesn't list it; asked once per drill */
+/**
+ * Was this VM deleted here (K26)? «Nothing to practise» only when all of it says so, else the warning stays:
+ * - the VM service answered, doesn't list it and lists another VM with a package (an empty or new libvirt.img proves nothing);
+ * - every disk its package names is gone with the run's snapshot, on a pool that is here, awake and older than that run (drillDiskGone()).
+ */
 function drillVmDeleted(string $name, array &$env): bool
 {
     if (!array_key_exists('vm_states', $env)) {
         $env['vm_states'] = array_key_exists('vm_states', $GLOBALS['rs'] ?? []) ? $GLOBALS['rs']['vm_states'] : rsVmStates();
     }
-    return $name !== '' && is_array($env['vm_states']) && !isset($env['vm_states'][$name]);
+    $vms = array_column((array) ($env['pk']['vms'] ?? []), null, 'name');
+    if ($name === '' || !isset($vms[$name]) || !is_array($env['vm_states']) || isset($env['vm_states'][$name]) || !array_intersect_key($env['vm_states'], $vms)) {
+        return false;
+    }
+    $disks = (array) $vms[$name]['disks'];
+    return $disks && !array_filter($disks, fn ($d) => !drillDiskGone($d, (string) $vms[$name]['run'], $env));
+}
+
+/** Is a VM's disk gone together with the snapshot of its run? false in doubt: no snapshot named, its pool asleep, missing or made after that run, or the file is there */
+function drillDiskGone(array $disk, string $run, array &$env): bool
+{
+    $snapshot = (string) ($disk['snapshot'] ?? '');
+    $ctx = $env['ctx'];
+    $mnt = $ctx['mnt'] ?? '/mnt';
+    $ran = rsRunTime($run);
+    if ($ran === null || rsSnapStill($snapshot, $ctx) !== false) {
+        return false;
+    }
+    $zfs = !str_starts_with($snapshot, '/');
+    $pool = explode('/', $zfs ? explode('@', $snapshot)[0] : substr($snapshot, strlen("$mnt/")))[0];
+    if (!isset($env['pool_old'][$pool][$run])) {
+        $env['pool_old'][$pool][$run] = $zfs ? drillPoolMade($pool) <= $ran
+            // btrfs keeps no date of its making: a snapshot of that run or an older one is the proof
+            : (bool) array_filter(@scandir(dirname($snapshot, 2)) ?: [], fn ($d) => preg_match('/(\d{8}-\d{4})$/D', $d, $m) && strcmp($m[1], $run) <= 0);
+    }
+    if (!$env['pool_old'][$pool][$run]) {
+        return false;
+    }
+    $file = preg_replace('#^/mnt/(?:user0?|' . preg_quote($pool, '#') . ')/#', "$mnt/$pool/", (string) ($disk['source'] ?? ''));
+    clearstatcache(true, $file);
+    return $file !== '' && !file_exists($file);
+}
+
+/** When a ZFS pool was made (its root dataset); PHP_INT_MAX: not told - never «old enough». Tests: $GLOBALS['drill']['pool_made'] */
+function drillPoolMade(string $pool): int
+{
+    if (isset($GLOBALS['drill']['pool_made'])) {
+        return (int) ($GLOBALS['drill']['pool_made'][$pool] ?? PHP_INT_MAX);
+    }
+    [$exit, $out] = run(['zfs', 'get', '-Hp', '-o', 'value', 'creation', $pool], 20);
+    return $exit === 0 && ctype_digit(trim($out)) && (int) trim($out) > 0 ? (int) trim($out) : PHP_INT_MAX;
+}
+
+/**
+ * Was this share deleted here (K26)? Unraid's own deleting takes its settings on the flash along. Settings still there (its pool missing or new, the
+ * folder removed by hand), or a flash that knows none of the other shares in the backup's settings: in doubt no.
+ */
+function drillShareDeleted(string $name, array $env): bool
+{
+    $dir = $GLOBALS['drill']['shares_dir'] ?? OFFICE_SHARES_CFG_DIR;
+    $there = $GLOBALS['drill']['share_there'] ?? officeShareExists(...);
+    if ($name === '' || is_file("$dir/$name.cfg") || $there($name)) {
+        return false;
+    }
+    foreach (array_keys((array) ($env['settings'] ?? [])) as $section) {
+        $other = str_starts_with((string) $section, 'share|') ? substr((string) $section, 6) : '';
+        if ($other !== '' && $other !== $name && is_file("$dir/$other.cfg") && $there($other)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** The throwaway of the dump's image made, the dump played and checked in it — and the throwaway gone again */
@@ -2409,7 +2473,7 @@ function drillDoVmDisk(array $s, array &$env): array
     if ($l['state'] !== 'found') {
         // K26: the VM deleted, and the run's snapshot gone with it - nothing there to practise on, and nothing wrong. One without
         // the other stays red: the snapshot missing under a VM that is there, a snapshot without the disk
-        if (rsSnapStill((string) $s['snapshot'], $env['ctx']) === false && drillVmDeleted((string) ($s['name'] ?? ''), $env)) {
+        if (drillVmDeleted((string) ($s['name'] ?? ''), $env)) {
             return ['state' => 'not_checked', 'code' => 'vm_gone'] + $out;
         }
         return ['state' => 'failed', 'code' => 'vm_disk_missing', 'params' => $out['params'] + ['file' => $s['source']]] + $out;
@@ -2635,7 +2699,7 @@ function drillDoKopia(array &$j, int $i, array &$env): array
         // K26: deleted here and nothing of it in Kopia either (a first upload under way is no «nothing»)
         $gone = $snaps ? null : match ($s['kind']) {
             'vm'    => drillVmDeleted((string) $s['name'], $env) ? 'vm_gone' : null,
-            'share' => officeShareExists((string) $s['name']) ? null : 'share_gone',
+            'share' => drillShareDeleted((string) $s['name'], $env) ? 'share_gone' : null,
             default => null,
         };
         return ($gone !== null ? ['state' => 'not_checked', 'code' => $gone] : drillKopiaNoneWhole($snaps)) + $out;

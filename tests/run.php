@@ -54147,17 +54147,39 @@ function testRestoreDrill(): void
         [$r['state'], $r['code'], isset($r['params']['file'])]);
     same('drill VM disk: not in the snapshot — failed', ['failed', 'vm_disk_missing'], array_values(array_intersect_key($disk('/mnt/maple/domains/Gone/x.img'), ['state' => 1, 'code' => 1])));
     // K26: deleted with its dataset and its snapshots - nothing to practise on; anything less stays red
-    $gone = function (string $name, string $snapshot, mixed $states, array $asleep = [], array $more = []) use ($ctx): array {
+    $own = 'maple/domains/Tom@uso-backup-20261101-0300';
+    $pack = fn (string $name, string $snap): array => ['name' => $name, 'run' => '20261101-0300', 'disks' => [['target' => 'hdc', 'source' => "/mnt/user/domains/$name/x.img", 'snapshot' => $snap]]];
+    $gone = function (mixed $states, string $snapshot, array $more = [], ?int $made = 1700000000, string $name = 'Tom') use ($ctx, $pack): array {
         $GLOBALS['rs']['vm_states'] = $states;
-        $env = ['ctx' => ['asleep' => $asleep] + $more + $ctx];
-        $r = drillDoVmDisk(['name' => $name, 'source' => "/mnt/maple/domains/$name/x.img", 'snapshot' => $snapshot, 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env);
-        unset($GLOBALS['rs']['vm_states']);
+        $GLOBALS['drill']['pool_made'] = $made === null ? [] : ['maple' => $made];
+        $env = ['ctx' => $more + $ctx, 'pk' => ['vms' => [$pack($name, $snapshot), $pack('Win', 'maple/domains@uso-backup-20261101-0300')]]];
+        $r = drillDoVmDisk(['name' => $name, 'source' => "/mnt/user/domains/$name/x.img", 'snapshot' => $snapshot, 'run' => '20261101-0300', 'target' => 'hdc', 'bytes' => null], $env);
+        unset($GLOBALS['rs']['vm_states'], $GLOBALS['drill']['pool_made']);
         return [$r['state'], $r['code']];
     };
-    $own = 'maple/domains/Tom@uso-backup-20261101-0300';
+    $red = ['failed', 'vm_disk_missing'];
+    $win = ['Win' => 'running'];
     same('drill VM disk: the VM deleted and its snapshot with it - «deleted, nothing to practise»; the VM still there without its snapshot - red; the snapshot there without the disk - red; the VM service silent - red, never «deleted»',
-        [['not_checked', 'vm_gone'], ['failed', 'vm_disk_missing'], ['failed', 'vm_disk_missing'], ['failed', 'vm_disk_missing']],
-        [$gone('Tom', $own, ['Win' => 'running']), $gone('Tom', $own, ['Tom' => 'shut off']), $gone('Tom', 'maple/domains@uso-backup-20261101-0300', []), $gone('Tom', $own, null)]);
+        [['not_checked', 'vm_gone'], $red, $red, $red],
+        [$gone($win, $own), $gone(['Tom' => 'shut off'] + $win, $own), $gone($win, 'maple/domains@uso-backup-20261101-0300'), $gone(null, $own)]);
+    same('drill VM disk: a new libvirt.img proves nothing - no VM at all, or only one no package knows: red', [$red, $red], [$gone([], $own), $gone(['Neu' => 'running'], $own)]);
+    same('drill VM disk: a pool made anew after that run, one that doesn\'t say when, one that is missing: red', [$red, $red, $red],
+        [$gone($win, $own, [], 1793600000), $gone($win, $own, [], null), $gone($win, 'oak/domains/Tom@uso-backup-20261101-0300')]);
+    mkdir("$tmp/mnt/maple/domains/Kept", 0755, true);
+    touch("$tmp/mnt/maple/domains/Kept/x.img");
+    same('drill VM disk: libvirt forgot the VM, its disk is still there: red', $red, $gone($win, 'maple/domains/Kept@uso-backup-20261101-0300', [], 1700000000, 'Kept'));
+    hardeningRm("$tmp/mnt/maple/domains/Kept");
+    // a share: its settings on the flash go when Unraid deletes it
+    mkdir("$tmp/shares");
+    touch("$tmp/shares/Filme.cfg");
+    $GLOBALS['drill']['shares_dir'] = "$tmp/shares";
+    $GLOBALS['drill']['share_there'] = fn (string $n): bool => $n === 'Filme';
+    $set = ['settings' => ['share|Filme' => [], 'share|Alt' => []]];
+    $share = [drillShareDeleted('Alt', $set), drillShareDeleted('Filme', $set), drillShareDeleted('Alt', ['settings' => ['share|Alt' => []]])];
+    touch("$tmp/shares/Alt.cfg");
+    $share[] = drillShareDeleted('Alt', $set);
+    unset($GLOBALS['drill']['shares_dir'], $GLOBALS['drill']['share_there']);
+    same('drill share: deleted; there; no other share known here either - a new flash proves nothing; its settings still there (a pool missing): not deleted', [true, false, false, false], $share);
     same('a snapshot a package names: there, gone; asleep, a pool that isn\'t here or didn\'t answer - not known', [true, false, null, null, null, null],
         [rsSnapStill('maple/domains@uso-backup-20261101-0300', $ctx), rsSnapStill($own, $ctx), rsSnapStill($own, ['asleep' => ['maple' => true]] + $ctx), rsSnapStill('oak/domains@x', $ctx), rsSnapStill($own, ['zfs' => []] + $ctx), rsSnapStill($own, ['snaps' => []] + $ctx)]);
     same('drill follow-up: a VM deleted with its snapshots is not tried first again', 0, drillFollowUp([['do' => 'vmdisk', 'kind' => 'vm', 'id' => 'Tom', 'name' => 'Tom', 'target' => 'hdc']],
@@ -54806,16 +54828,19 @@ function testRestoreDrill(): void
         [$kj['made'][0]['kind'] ?? null, $kj['made'][0]['name'] ?? null]);
     // K26: nothing of it in Kopia - a VM or share deleted here is nothing to practise, one that is there stays as it was
     file_put_contents("$tmp/kopia/list.json", '[]');
-    $gone = function (string $kind, string $name, ?array $vms) use ($kj, $kenv): array {
-        $kj['steps'][0] = ['kind' => $kind, 'id' => $name, 'name' => $name] + $kj['steps'][0];
-        $env = ['vm_states' => $vms] + $kenv;
+    $gone = function (?array $vms, int $made = 1700000000) use ($kj, $kenv, $tmp, $pack): array {
+        $kj['steps'][0] = ['kind' => 'vm', 'id' => 'Tom', 'name' => 'Tom'] + $kj['steps'][0];
+        $GLOBALS['drill']['pool_made'] = ['maple' => $made];
+        $env = ['vm_states' => $vms, 'pk' => ['vms' => [$pack('Tom', 'maple/domains/Tom@uso-backup-20261101-0300'), $pack('Win', '')]], 'ctx' => ['mnt' => "$tmp/mnt", 'asleep' => [], 'fs' => ['maple' => 'zfs'],
+            'zfs' => ["$tmp/mnt/maple" => 'maple'], 'snaps' => ['maple' => [['name' => 'uso-backup-20261201-0300', 'time' => 1796100000]]]]] + $kenv;
         $r = drillDoKopia($kj, 0, $env);
+        unset($GLOBALS['drill']['pool_made']);
         return [$r['state'], $r['code']];
     };
     $none = drillKopiaNoneWhole([]);
     $none = [$none['state'], $none['code']];
-    same('drill Kopia step: nothing in Kopia - a deleted VM «deleted»; a VM still there, the VM service silent: as before', [['not_checked', 'vm_gone'], $none, $none],
-        [$gone('vm', 'Tom', ['Win' => 'running']), $gone('vm', 'Tom', ['Tom' => 'shut off']), $gone('vm', 'Tom', null)]);
+    same('drill Kopia step: nothing in Kopia - a deleted VM «deleted»; a VM still there, the VM service silent, a new libvirt.img, a new pool: as before', [['not_checked', 'vm_gone'], $none, $none, $none, $none],
+        [$gone(['Win' => 'running']), $gone(['Tom' => 'shut off', 'Win' => 'running']), $gone(null), $gone([]), $gone(['Win' => 'running'], 1793600000)]);
     $noKopia = ['kopia' => null] + $kenv;
     same('drill Kopia step: Kopia not reachable — not checked, never failed', 'not_checked', drillDoKopia($kj, 0, $noKopia)['state']);
 
