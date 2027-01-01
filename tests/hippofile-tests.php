@@ -77,16 +77,18 @@ function hippoMade(string $fs, bool $again = false): array
         $word = fn (string $s): string => pack('N', strlen($s)) . str_pad($s, (strlen($s) + 3) & ~3, "\0");
         $pair = function (string $name, int $type, string $value) use ($word): string {
             $p = $word($name) . pack('NN', $type, 1) . $value;
-            return pack('NN', strlen($p) + 8, strlen($p) + 8) . $p;
+            $long = fn (int $n): int => ($n + 7) & ~7;                 // … and as long as it is in memory: zdb compares
+            return pack('NN', strlen($p) + 8, $long(17 + strlen($name)) + $long([8 => 8, 9 => unpack('N', $value)[1] + 1, 19 => 24][$type])) . $p;
         };
+        $tree = pack('NN', 0, 1) . $pair('asize', 8, pack('J', 32 << 20)) . pack('NN', 0, 0);
         $list = "\1\1\0\0" . pack('NN', 0, 1) . $pair('version', 8, pack('J', 5000)) . $pair('name', 9, $word('oak')) . $pair('state', 8, pack('J', 0)) . $pair('txg', 8, pack('J', 4))
-            . $pair('pool_guid', 8, pack('J', $guid)) . $pair('guid', 8, pack('J', 7)) . pack('NN', 0, 0);
+            . $pair('pool_guid', 8, pack('J', $guid)) . $pair('guid', 8, pack('J', 7)) . $pair('vdev_tree', 19, $tree) . pack('NN', 0, 0);
         return [16384, $list, 16384, 16, (string) $guid];
     }
     $luks = $again ? 'bbbbbbbb-0004-4000-8000-000000000004' : 'aaaaaaaa-0004-4000-8000-000000000004';
     return match ($fs) {
-        'xfs'   => [0, $raw($x), 0, 4, 'aaaaaaaa-0001-4000-8000-000000000001'],
-        'btrfs' => [65536, $raw($b), 65600, 8, 'aaaaaaaa-0002-4000-8000-000000000002'],
+        'xfs'   => [0, hippoLong('xfs', $raw($x), 32 << 20), 0, 4, 'aaaaaaaa-0001-4000-8000-000000000001'],
+        'btrfs' => [65536, hippoLong('btrfs', $raw($b), 32 << 20), 65600, 8, 'aaaaaaaa-0002-4000-8000-000000000002'],
         'ext4'  => [1024, $raw($e), 1080, 2, 'aaaaaaaa-0003-4000-8000-000000000003'],
         'luks2' => [0, hippoMakeLuks2($luks), 0, 6, $luks],
     };
@@ -107,7 +109,7 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
               'dmesg' => "cd $t && [ -e log ] && echo \"\$(<log)\""];
     $made['cryptsetup'] = "if [ \"\$1\" = luksHeaderRestore ]; then echo \"\$@\" >> $t/asked; echo \"cryptsetup \$(<$t/way)\" >> $t/md-asked; [ ! -e $t/fail ] || exit 1; case \"\$2\" in $t/*) $restore; exit;; esac; exit 1; fi; "
         . $made['cryptsetup'];
-    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'stat', 'tail', 'tr', 'truncate', 'wc', 'wipefs', 'zcat'] as $cmd) {
+    foreach (['base64', 'blkid', 'cmp', 'date', 'dd', 'grep', 'gunzip', 'gzip', 'head', 'md5sum', 'od', 'rm', 'sed', 'sfdisk', 'sort', 'stat', 'tail', 'tr', 'truncate', 'wc', 'wipefs', 'zcat', 'zdb'] as $cmd) {
         isset($made[$cmd]) || symlink((string) bin($cmd), "$dir/$cmd");
     }
     foreach ($made as $cmd => $does) {
@@ -118,10 +120,27 @@ function hippoCommands(string $dir, string $tmp, array $made = [], string $resto
     file_put_contents("$tmp/log", "[    1.000000] md_write_method=1\n");              // from long ago: the last one holds
 }
 
+/** A superblock that says the file system is this long, with its checksum right: what it says after somebody made it bigger (xfs_growfs, btrfs filesystem resize, resize2fs) */
+function hippoLong(string $fs, string $sb, int $bytes): string
+{
+    if ($fs === 'xfs') {
+        $blocks = intdiv($bytes, unpack('N', substr($sb, 4, 4))[1]);
+        $sb = substr_replace(substr_replace($sb, pack('J', $blocks), 8, 8), pack('N', (int) ceil($blocks / unpack('N', substr($sb, 84, 4))[1])), 88, 4);
+        $sb = substr_replace($sb, "\0\0\0\0", 224, 4);
+        return substr_replace($sb, strrev(hash('crc32c', substr($sb, 0, unpack('n', substr($sb, 102, 2))[1]), true)), 224, 4);
+    }
+    if ($fs === 'ext4') {
+        $sb = substr_replace($sb, pack('V', intdiv($bytes, 1024 << unpack('V', substr($sb, 24, 4))[1])), 4, 4);
+        return substr_replace($sb, pack('V', ~unpack('N', hash('crc32c', substr($sb, 0, 1020), true))[1]), 1020, 4);
+    }
+    $sb = substr_replace($sb, pack('P', $bytes), 0x70, 8);
+    return substr_replace($sb, strrev(hash('crc32c', substr($sb, 32, 4064), true)), 0, 4);
+}
+
 /** A block with the question as it was until 2.1.1: blkid alone, and its 2 was «nothing there» */
 function hippoAskedOnce(string $block): string
 {
-    return (string) preg_replace(['/^ *rm -f \$GOOD-now; truncate .*?^ *done\n/ms', '/\[ "\$\(\n *\{ wipefs .*?\n *\)" = 0 \]/s'], ['', 'true'], $block);
+    return (string) preg_replace(['/^ *rm -f \$GOOD-now; truncate .*?^ *done\n/ms', '/\[ "\$\(\n *\{ wipefs .*?\n *\)" = 0 \]/s', '/^ *(?:\[ \$P = |for L in ).*?(?=^ *done \))/ms'], ['', 'true', ''], $block);
 }
 
 /** A made-up disk or partition as a file: zeros, and [offset, bytes] on them. Its checksum */
@@ -3244,15 +3263,15 @@ function testHippoAfterRestart(): void
         $other = hippoMakeMbr(64, 100000, 'oth3');
         $b->write('sdc', 0, substr($other[0], 0, 512));
         same('hippo restart: another table: before the examination nobody can know', true, str_starts_with($keys($look($shut)['disk1'])[0], 'lost: @exam_first '));
-        same('hippo restart: … examined: how the earlier one comes back', ['table_changed: @format @changed_back @diag_too always'], $keys($exam($shut)['disk1']));
+        same('hippo restart: … examined: how the earlier one comes back', ['table_changed: @format @changed_back @diag_too @back_op always'], $keys($exam($shut)['disk1']));
         hippoFileChange(function (array $f) use ($disk): array { $f['disks'][$disk]['new']['t'] -= 40 * 86400; return $f; });
         $p = $exam($shut);
         $x = $page($b, $shut, $p)['disk1'];
-        same('hippo restart: … forty days later, the disk still shut: the good table stays the good one, it is still said, and the page promises nothing else', [$was, ['table_changed: @format @changed_back @diag_too always'], ['changed', true, true]],
+        same('hippo restart: … forty days later, the disk still shut: the good table stays the good one, it is still said, and the page promises nothing else', [$was, ['table_changed: @format @changed_back @diag_too @back_op always'], ['changed', true, true]],
             [$good($disk), $keys($p['disk1']), [$x['state'], $x['shut'], $x['way']['table']]]);
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @sheet @diag_too always'], ['table_gone: @format @sheet @diag_too always'], $was],
+        same('hippo restart: the table gone, no partition found: said at once, the examination finds the same, the good one stays', [['table_gone: @format @sheet @diag_too @back_op always'], ['table_gone: @format @sheet @diag_too @back_op always'], $was],
             [$keys($look($shut)['disk1']), $keys($exam($shut)['disk1']), $good($disk)]);
     });
 
@@ -3441,9 +3460,9 @@ function testHippoFileCases(): void
         // an array disk: the kernel's partition goes with the table, the disk goes on through md
         $b->write('sdc', 0, str_repeat("\0", 32768));
         $b->kernel('sdc', []);
-        same('hippo file cases: an array disk without its table that still runs, examined or not: the sheet at once, then copy, only then write back', [['table_gone', 'bad', false, 'stay format sheet diag_too copy back always']], $see($b, $ini)['disk1']);
+        same('hippo file cases: an array disk without its table that still runs, examined or not: the sheet at once, then copy, only then write back', [['table_gone', 'bad', false, 'stay_op format sheet diag_too copy back_op always']], $see($b, $ini)['disk1']);
         $shut = array_replace_recursive($ini, ['disk1' => ['fsStatus' => 'Unmountable: wrong or no file system']]);
-        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format sheet diag_too always']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … not mounted any more: what to do now', [['table_gone', 'bad', true, 'format sheet diag_too back_op always']], $see($b, $shut)['disk1']);
         $x = $all($b, $shut, $now + 60)['disk1'];
         same('hippo file cases: … one advice: that it can\'t be mounted is a sentence there, no board of its own', [[], true], [array_values(array_intersect(array_column($x, 'sit'), HIPPO_SHUT)), $x[0]['p']['shut'] ?? null]);
         same('hippo file cases: … asleep: said all the same', 'table_gone', $see($b, array_replace_recursive($ini, ['disk1' => ['spundown' => '1']]))['disk1'][0][0] ?? null);
@@ -3487,7 +3506,7 @@ function testHippoFileCases(): void
         $b->write('sdc', 0, substr(hippoMakeMbr(64, 100000, 'oth3')[0], 0, 512));
         $b->exam();
         same('hippo file cases: another table on a data disk that runs: a suspicion', [['table_changed', 'look', false, 'diag table_changed always']], $see($b, $ini)['disk1']);
-        same('hippo file cases: … not mounted with it: red, and how the earlier one comes back', [['table_changed', 'bad', true, 'format changed_back diag_too always']], $see($b, $shut)['disk1']);
+        same('hippo file cases: … not mounted with it: red, and how the earlier one comes back', [['table_changed', 'bad', true, 'format changed_back diag_too back_op always']], $see($b, $shut)['disk1']);
     } finally {
         $b->close();
     }
@@ -3681,7 +3700,7 @@ function testHippoFileCases(): void
         $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$c.json");
         $want = ['why.table_gone_array', 'why.selftest', 'why.shut', 'why.partition', ...array_map(fn ($k) => "why.and_head_$k", ['gone', 'lost', 'other']), ...array_map(fn ($k) => "why.cause_$k", ['table', 'mark', 'head'])];
         foreach (HIPPO_FILE_CASES as $sit) {
-            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || $sit === 'head_half' ? [] : ["why.{$sit}_after"])];
+            $want = [...$want, "case.$sit", "why.$sit", ...(str_ends_with($sit, '_changed') || in_array($sit, ['head_half', 'table_back'], true) ? [] : ["why.{$sit}_after"])];
         }
         same("hippo file cases: every one has its title and its reason ($c)", [], array_values(array_filter($want, fn ($k) => !isset($l[$k]))));
         // what the lab saw on one version is no promise for this server, and the lab is nothing the user has to know of

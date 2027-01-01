@@ -32,7 +32,7 @@ const HIPPO_PENDING = [197];
 const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 'reads' => 'wss', 'reads_parity' => 'ws', 'later' => 'nss', 'later_parity' => 'ns', 'split_old' => 'wnss',
                        'table_changed' => 'sw', 'changed_back' => 's', 'mark_changed' => 's', 'mark_held' => 'ns', 'table_parity' => 'ws', 'selftest' => 'ss', 'selftest_parity' => 's',
                        // what a bad day needs, put together by hippoFileBoard()
-                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's',
+                       'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's', 'stay_op' => 'n', 'back_op' => 's', 'table_back' => 'ss',
                        // … and what «Investigate» found (hippoWhyBoard())
                        'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
                        'why_others' => 's', 'why_empty' => 's'];
@@ -43,7 +43,7 @@ const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];
 const HIPPO_BY_RAM = ['crc', 'wear', 'reads', 'away', 'disabled', 'unbuilt', 'exposed', 'beside', 'overrun', 'parity_off', 'parity_gone'];
 
 /** What his disk file says (hippocrash-file.php): read in an examination alone. _lost: gone, and there is no good copy · head_other: a whole header, but not this disk's · head_half: one of its two copies is broken, the disk still opens */
-const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
+const HIPPO_FILE_CASES = ['table_gone', 'table_lost', 'table_changed', 'table_back', 'mark_gone', 'mark_changed', 'head_gone', 'head_lost', 'head_other', 'head_half'];
 /** It is there and well as far as anybody knows, and only can't be mounted or opened: an examination may find out why — reading it takes nothing from it (hippoExamBar()) */
 const HIPPO_CLOSED = ['lost', 'lost_place', 'unsure', 'locked'];
 /** What everybody sees of such a disk: it can't be mounted or opened (HIPPO_SHUT), it is missing in its pool (HIPPO_OUT). With the cause known that is a sentence, no advice of its own (hippoOneAdvice()) */
@@ -449,8 +449,13 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
             + ['seen' => (int) ($of === 'head' ? $e['head']['t'] ?? 0 : $e['table']['last'] ?? $e['table']['t'] ?? 0)]
             + ($of !== 'head' && $head !== null && $head !== 'half' ? ['head' => $head] : []) + ($sit === 'mark_changed' && !empty($x['held']) ? ['held' => true] : [])
             + ($sit === 'table_lost' && is_int($e['gone']['at'] ?? null) && ($e['psize'] ?? 0) > 0 ? ['at' => $e['gone']['at'], 'bytes' => $e['psize']] : []);
-        $calm = $sit === 'head_half' || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
-        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']))]];
+        if (!empty($x['back'])) {
+            // the good table is back (the operating table), and only the next examination takes what the record says: until then nobody is told to leave the array running, or to write it back once more
+            $sit = 'table_back';
+            $p = array_diff_key($p, ['after' => 1]);
+        }
+        $calm = $sit === 'table_back' || $sit === 'head_half' || in_array($sit, ['table_changed', 'mark_changed', 'head_other'], true) && ($kind === 'parity' || ($sit === 'head_other' ? $after : !$after));
+        $out[] = ['sit' => $sit, 'level' => $calm ? 'look' : 'bad', 'p' => $p, 'board' => ['calm' => $calm, 'parts' => hippoFileBoard($sit, $kind, $after, !empty($x['way'][$of === 'mark' ? 'marks' : $of]), $kept, !empty($x['held']), $of === 'table' && array_key_exists('cant', $x) && $x['cant'] === null)]];
     }
     if (is_array($t = $f['tests'][$p['id']]['bad'] ?? null)) {              // until a thorough one passes: neither a short nor a cancelled one takes it back
         $out[] = ['sit' => 'selftest', 'level' => 'look', 'p' => ['name' => $place, 'id' => $p['id'], 'pool' => $name] + ($kind === 'pool' ? [] : ['array' => true]) + (is_int($t['at'] ?? null) ? ['since' => $t['at']] : []) + (($t['what'] ?? '') === 'read' ? ['read' => true] : []),
@@ -462,10 +467,14 @@ function hippoFiled(array $f, string $place, array $d, string $name, string $kin
 /**
  * The board for what the disk file found, in one order for all of them and for the sheet: leave the server as it is, format nothing — at once the sheet (and the header) to another computer, a copy
  * takes hours and the server may go down in them — then copy what matters away — only then write back. $way: the sheet has blocks for it; without, only the forum helps. $kept: a header is kept.
- * $held: it is open with the header the record knows (hippoHeld()): nobody formatted it, so nobody is asked whether they did
+ * $held: it is open with the header the record knows (hippoHeld()): nobody formatted it, so nobody is asked whether they did · $op: the operating table can do it (hippoOpCant()). For that the array has to be
+ * stopped: last of all, after the copy, and then at once
  */
-function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false): array
+function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool $kept, bool $held = false, bool $op = false): array
 {
+    if ($sit === 'table_back') {
+        return [['@table_back', HIPPO_PARTS['table_back']]];
+    }
     if ($kind === 'parity') {
         return hippoBoard('table_parity', []);
     }
@@ -482,7 +491,8 @@ function hippoFileBoard(string $sit, string $kind, bool $after, bool $way, bool 
         $kept => ['head_only'],
         default => [],
     };
-    $say = $after ? ['format', ...$get, 'diag_too', ...($way ? [] : ['ask'])] : ['stay', 'format', ...$get, 'diag_too', 'copy', $way ? 'back' : 'ask'];
+    $op = $op && $way;
+    $say = $after ? ['format', ...$get, 'diag_too', ...($way ? ($op ? ['back_op'] : []) : ['ask'])] : [$op ? 'stay_op' : 'stay', 'format', ...$get, 'diag_too', 'copy', $op ? 'back_op' : ($way ? 'back' : 'ask')];
     return [...array_map(fn (string $k): array => ["@$k", HIPPO_PARTS[$k]], $say), ...($way ? [['always', DISKSTATE_PARTS['always']]] : [])];
 }
 

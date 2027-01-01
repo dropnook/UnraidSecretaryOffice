@@ -893,6 +893,8 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
 {
     $boot ??= hippoBoot();
     $out = [];
+    $flash = hippoOpRecord();
+    $free = array_map('diskstateId', hippoFreeDisks(hippoPaths(), $disks));
     foreach (hippoFileDisks($disks) as $name => $d) {
         $e = $d['twin'] ? null : $file['disks'][diskstateId($d)] ?? null;
         $k = hippoKernel(basename((string) $d['device']), $sys);
@@ -904,9 +906,13 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $new = $e !== null && !$held && empty($e['torn']['other']) && hippoStranger($e);     // no broken header: something else stands where it was
         $state = $state === 'mark' && !empty($e['torn']) && !$new ? 'ok' : $state;   // the header says it better: its mark is a part of it
         $sheet = $e === null ? [] : hippoSheetOf($e, (string) $name, $d);
+        // the operating table has the flash's copy alone, and says now already what it would say then
+        $copy = $flash[diskstateId($d)] ?? null;
+        $cant = is_array($e['table'] ?? null) && ($copy['table']['key'] ?? null) !== $e['table']['key'] ? 'flash' : hippoOpCant($copy, (string) $name, ['twin' => $d['twin'] || in_array(diskstateId($d), $free, true)] + $d, ['block' => $sys]);
         $out[(string) $name] = ['state' => $state, 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
-                                'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'e' => $e, 'd' => $d];
+                                'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant,
+                                'back' => in_array($state, ['gone', 'changed'], true) && hippoOpDone(diskstateId($d), (int) ($e['seen'] ?? 0)), 'e' => $e, 'd' => $d];
     }
     return $out;
 }
@@ -943,7 +949,7 @@ function hippoFilePage(array $file, array $now, array $ill, array $home, array $
         $old = array_values(array_filter([...($new !== null ? [$t] : []), ...(array) ($e['was'] ?? [])], 'is_array'));
         $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'pool' => $d['pool'], 'mates' => $d['mates'], 'id' => diskstateId($d), 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'sector' => $e['sector'] ?? null,
                     'fs' => $d['place'] === 'parity' ? '' : (hippoFsOf($e) ?: $fs), 'uuid' => $e['uuid'] ?? '', 'beside' => array_map(fn (array $b): array => ['type' => $b[1], 't' => $b[2]], $e['besides'] ?? []), 'label' => $shown['label'] ?? null, 'state' => $x['state'], 'blind' => !empty($e['blind']), 'at' => !empty($e['flash']) ? $t['t'] ?? null : $e['seen'] ?? null,
-                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'shut' => !empty($new['shut']), 'part' => $x['part'], 'held' => $x['held'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true),
+                    'since' => match ($x['state']) { 'gone' => $e['gone']['t'] ?? null, 'mark' => $e['mark']['t'] ?? null, default => $new['t'] ?? null }, 'shut' => !empty($new['shut']), 'part' => $x['part'], 'held' => $x['held'], 'way' => $x['way'], 'was_at' => $t['last'] ?? null, 'asleep' => diskAsleep($d), 'skip' => in_array((string) $name, $ill, true), 'cant' => $x['cant'], 'back' => $x['back'],
                     'luks' => !empty($e['luks']) || str_starts_with((string) ($d['fsType'] ?? ''), 'luks:'), 'head' => $e['head']['t'] ?? null, 'before' => $e['before']['t'] ?? null, 'torn' => $x['head'], 'lost' => $x['state'] === 'gone' && $t === null ? ['at' => $e['gone']['at'] ?? null, 'bytes' => ($e['psize'] ?? 0) ?: null] : null, 'table' => $shown['text'] ?? '',
                     'was' => array_map(fn (array $o): array => ['t' => (int) ($o['last'] ?? $o['t']), 'table' => (string) ($o['text'] ?? '')], $old),
                     'sheet' => $e === null ? null : ['t' => $t['last'] ?? null, 'text' => $t['text'] ?? ''] + hippoSheetOf($e, (string) $name, $d)];

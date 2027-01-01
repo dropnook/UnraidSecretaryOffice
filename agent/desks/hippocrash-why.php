@@ -52,7 +52,7 @@ function hippoWhyXfs(string $b, callable $read): ?array
     }
     $new = $sane && ($x['version'] & 15) === 5;
     $sum = $new ? hexdec(hash('crc32c', substr_replace(substr($b, 0, $x['sector']), "\0\0\0\0", 224, 4))) === unpack('V', substr($b, 224, 4))[1] : null;
-    $out = ['sb' => $sane, 'sum' => $sum, 'ag' => (bool) $ags, 'root' => null, 'live' => false, 'uuid' => bin2hex($x['uuid'])];
+    $out = ['sb' => $sane, 'sum' => $sum, 'ag' => (bool) $ags, 'root' => null, 'live' => false, 'uuid' => bin2hex($x['uuid']), 'bytes' => $x['blocks'] * $x['block']];
     if (!$sane || $sum === false || $x['root'] <= 0) {
         return $out;
     }
@@ -101,6 +101,9 @@ function hippoWhyLabel(string $label, int $at): ?array
             $out[$has[$name]] = substr($b, $from + 12, min(255, unpack('N', substr($b, $from + 8, 4))[1]));
         }
     }
+    // how long it is stands one level down, with the disk; the sum above holds for all of it. Its labels come to that: 4 MiB before, 512 KiB behind
+    $asize = strpos($b, pack('N', 5) . "asize\0\0\0" . pack('NN', 8, 1));
+    $out['bytes'] = $asize === false ? null : unpack('J', substr($b, $asize + 20, 8))[1] + 18 * HIPPO_ZFS_LABEL;
     return $out['pool'] === '' || $out['pool'] === '0' ? null : $out;
 }
 
@@ -117,7 +120,7 @@ function hippoWhyBtrfs(string $b, int $at = 65536): ?array
         default => null,
     };
     return ['good' => $sum === null ? null : str_starts_with($b, $sum) && unpack('P', substr($b, 0x30, 8))[1] === $at, 'log' => unpack('P', substr($b, 0x60, 8))[1] !== 0,
-            'devices' => unpack('P', substr($b, 0x88, 8))[1], 'uuid' => bin2hex(substr($b, 0x20, 16))];
+            'devices' => unpack('P', substr($b, 0x88, 8))[1], 'uuid' => bin2hex(substr($b, 0x20, 16)), 'bytes' => unpack('P', substr($b, 0x70, 8))[1]];
 }
 
 /**
@@ -231,6 +234,15 @@ function hippoWhyUuid(?array $s, ?string $fs): string
 function hippoWhyPlain(string $uuid): string
 {
     return (string) preg_replace('/[^0-9a-z]/', '', strtolower($uuid));
+}
+
+/** How many bytes from the partition's beginning on this file system takes, as it says itself; null: it doesn't say — an encrypted one never does */
+function hippoWhyBytes(?array $s, ?string $fs): ?int
+{
+    $n = match ($fs) {
+        'xfs' => $s['xfs']['bytes'] ?? null, 'btrfs' => $s['btrfs']['bytes'] ?? null, 'zfs' => in_array(null, $all = array_column($s['zfs'], 'bytes'), true) || !$all ? null : max($all), default => null,
+    };
+    return is_int($n) && $n > 0 ? $n : null;
 }
 
 /**

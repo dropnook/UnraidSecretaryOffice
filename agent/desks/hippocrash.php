@@ -273,6 +273,9 @@ function hippoScan(bool $page = false): array
     [$f, $memory] = hippoFacts(hippoPaths(), hippoMemory(readJson($file)), $before, $now);
     $state = hippoState($f, $was, readJson(hippoMapFile()));
     $state['duration_ms'] = intdiv(hrtime(true) - $t0, 1000000);
+    if (!empty($f['ready']) && deskHired('hippocrash')) {
+        hippoFlashIll($f['disks'], hippoExamIll($f['disks'], $state['patients'], (string) ($f['paths']['block'] ?? '/sys/class/block'), hippoFile()['disks']));
+    }
     $print = hippoPrint($state['patients'], $memory);
     $there = (int) (readJson(deskFile('hippocrash'))['time'] ?? 0);
     if (deskHired('hippocrash') && ($there <= $now || $there > time())         // one left behind that comes back late writes over nothing newer

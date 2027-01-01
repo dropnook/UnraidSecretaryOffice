@@ -29,7 +29,7 @@ final class HippoOpBench
     public function __construct(string $name, string $label = 'mbr', array $over = [], ?callable $running = null)
     {
         $this->b = $b = new HippoBench(hardeningTmp($name));
-        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpPause'] as $k) {
+        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpPause', 'hippoOpFlash'] as $k) {
             $this->kept[$k] = $GLOBALS[$k] ?? null;
         }
         $t = $b->tmp;
@@ -50,6 +50,7 @@ final class HippoOpBench
         $this->put('sdh', 'zfs', 'ata-MODEL_SERIAL-tank', $label, 2048);
         $b->marks['sdc1'] = $b->marks['md1p1'] = [[0, 4, HIPPO_O_XFS]];
         $b->marks['sdh1'] = [[16384, 16, HIPPO_O_ZFS]];
+        $b->say = array_fill_keys(['sdc', 'sdh'], ['about' => [0, '{"smartctl":{"exit_status":0}}']]);
         $this->ini = array_replace_recursive(array_diff_key(hippoBenchIni(), ['tank2' => 1]), ['tank' => ['uuid' => HIPPO_O_ZFS]], $over);
         $b->ini($this->ini);
         $running !== null && $running($this);
@@ -179,7 +180,7 @@ final class HippoOpBench
     public function accident(string $dev, string $what, bool $told = true): void
     {
         $size = (int) filesize($this->b->at[$dev][0]);
-        $gpt = fn (): array => hippoMakeGpt([[2048, intdiv($size, 512) - 4096]], $size, 512, 'somebody');
+        $gpt = fn (): array => hippoMakeGpt([[2048, intdiv($size, 512) - 8192]], $size, 512, 'somebody');         // it ends before the file system does, as a tool's does that leaves room for the GPT's second copy
         $tail = fn (string $end) => $this->b->write($dev, $size - 33 * 512, substr($end, -33 * 512));
         match ($what) {
             'zero' => [$this->b->write($dev, 0, str_repeat("\0", 32768)), $tail(str_repeat("\0", HIPPO_MIB))],
@@ -233,7 +234,7 @@ function testHippoOpWrites(): void
                     $size = (int) filesize($o->b->at[$d][0]);
                     $label === 'mbr' && $what === 'foreign' ? $o->b->write($d, $size - 33 * 512, str_repeat("\0", 33 * 512)) : null;
                     same("$at, $what: the disk is byte for byte what it was before the accident, and no other was touched", $whole, $o->sum());
-                    $label === 'mbr' && $what === 'foreign' ? $o->b->write($d, $size - 33 * 512, substr(hippoMakeGpt([[2048, intdiv($size, 512) - 4096]], $size, 512, 'somebody')[1], -33 * 512)) : null;
+                    $label === 'mbr' && $what === 'foreign' ? $o->b->write($d, $size - 33 * 512, substr(hippoMakeGpt([[2048, intdiv($size, 512) - 8192]], $size, 512, 'somebody')[1], -33 * 512)) : null;
                     same("$at, $what: … put back as it is now, for the next question", $now, $o->sum());
                     same("$at, $what: the page then: in order, and the kernel has exactly its partition", ['ok', false], [$o->shown($name)['look']['state'] ?? null, $o->shown($name)['look']['old'] ?? null]);
                     $pub = hippoOpState($GLOBALS['hippoPaths'])['ops'][0];
@@ -294,7 +295,19 @@ function testHippoOpNo(): void
         'another sector size' => ['size', fn ($o) => file_put_contents($sdc($o) . '/queue/logical_block_size', '4096')],
         'read errors' => ['errors', fn ($o) => $ini($o, ['disk1' => ['numErrors' => '3']])],
         'Unraid has disabled it' => ['errors', fn ($o) => $ini($o, ['disk1' => ['status' => 'DISK_DSBL']])],
-        'Unraid calls it wrong, and it isn\'t the disk that belongs there' => ['errors', fn ($o) => $ini($o, ['disk1' => ['status' => 'DISK_WRONG', 'idSb' => 'MODEL_ELSE']])],
+        'Unraid calls it wrong, and it isn\'t the disk that belongs there' => ['placed', fn ($o) => $ini($o, ['disk1' => ['status' => 'DISK_WRONG', 'idSb' => 'MODEL_ELSE']])],
+        'Unraid calls it new in its place (after «New Config»)' => ['placed', fn ($o) => $ini($o, ['disk1' => ['status' => 'DISK_NEW']])],
+        'Unraid has shut off the disk that is there' => ['errors', fn ($o) => $ini($o, ['disk1' => ['status' => 'DISK_DSBL_NEW']])],
+        'the examination found more wrong with it than its table' => ['errors', function ($o) { $x = json_decode((string) file_get_contents(hippoFlashFile()), true); file_put_contents(hippoFlashFile(), json_encode(['ill' => ['MODEL_SERIAL-disk1']] + $x)); }],
+        'a disk without a place says the same serial' => ['unsure', fn ($o) => file_put_contents("{$o->b->tmp}/lab/devs.ini", "[\"dev1\"]\nname=\"dev1\"\nid=\"MODEL_SERIAL-disk1\"\ndevice=\"sdz\"\nsectors=\"1000\"\nsector_size=\"512\"\n")],
+        'examined by an older version: whether it ever ran isn\'t known' => ['early', function ($o) use ($ini, $record) { $ini($o, ['disk1' => ['fsStatus' => 'Stopped']]); $record($o, fn ($e) => array_diff_key($e, ['ran' => 1])); }],
+        'examined by an older version: what stands beside its file system isn\'t known' => ['early', function ($o) use ($ini, $record) { $ini($o, ['disk1' => ['fsStatus' => 'Stopped']]); $record($o, fn ($e) => ['besides' => [[null, 'x', 0]]] + $e); }],
+        'something without a uuid stands beside its file system' => ['beside', fn ($o) => $record($o, fn ($e) => ['besides' => [['', 'x', 0]]] + $e)],
+        'the record knows no uuid' => ['way', fn ($o) => $record($o, fn ($e) => ['uuid' => ''] + $e)],
+        'the record calls it by another name of /dev/disk/by-id' => ['unsure', fn ($o) => $record($o, fn ($e) => ['byid' => 'ata-MODEL_SERIAL-other'] + $e)],
+        'a VM has it open for SCSI commands, not as a disk' => ['held_open', function ($o) use ($proc) { mkdir("{$o->b->tmp}/sys/dev/char/" . hippoOpNumbers((int) stat('/dev/null')['rdev']) . '/device/block/sdc', 0700, true); $proc($o, [7 => '/dev/null']); }],
+        'smartctl gives no answer' => ['mute', fn ($o) => $o->b->say['sdc']['about'] = [1, '']],
+        'smartctl answers, and not about a disk' => ['mute', fn ($o) => $o->b->say['sdc']['about'] = [0, '{"json_format_version":[1,0]}']],
         'never seen mounted here' => ['blind', fn ($o) => $record($o, fn ($e) => ['blind' => true] + $e)],
         'no table of it in the record' => ['none', fn ($o) => $record($o, fn ($e) => ['table' => null] + $e)],
         'the table in the record is broken' => ['way', fn ($o) => $record($o, function ($e) { $e['table']['head'] = base64_encode('no'); $e['table']['start'] = 'no'; $e['table']['keep'] = 'x'; return $e; })],
@@ -315,7 +328,7 @@ function testHippoOpNo(): void
         'a VM or a program has it open' => ['held_open', fn ($o) => $proc($o, [0 => '/dev/pts/1', 7 => '/dev/sdc'])],
         'a program has its partition open' => ['held_open', fn ($o) => $proc($o, [7 => '/dev/sdc1'])],
         'a program has it open under another name' => $blk === null ? null : ['held_open', function ($o) use ($proc, $blk, $sdc) { file_put_contents($sdc($o) . '/dev', hippoOpNumbers((int) stat($blk)['rdev'])); $proc($o, [7 => $blk]); }],
-        'a self-test runs on it' => ['test', fn ($o) => $o->b->say['sdc']['about'] = [0, (string) json_encode(['ata_smart_data' => ['self_test' => ['status' => ['value' => 249]]]])]],
+        'a self-test runs on it' => ['test', fn ($o) => $o->b->say['sdc']['about'] = [0, (string) json_encode(['smartctl' => [], 'ata_smart_data' => ['self_test' => ['status' => ['value' => 249]]]])]],
         'it can\'t be read' => ['unread', fn ($o) => $o->b->say['sdc']['spot'] = [1, '']],
         'its end can\'t be read whole' => ['unread', fn ($o) => $o->b->say['sdc']['start'] = [0, 'short']],
         'formatted anew, with the same layout' => ['proof', fn ($o) => $o->b->write('sdc', 32768, substr(hippoWhyImage('xfs-v4')['start'], 0, 65536))],
@@ -325,7 +338,7 @@ function testHippoOpNo(): void
         'the stick is full' => ['room', fn ($o) => $GLOBALS['hippoPaths']['boot'] = "{$o->b->tmp}/nowhere"],
         'the backup isn\'t what stands on the disk' => ['save', fn ($o) => $o->instead['save'] = ['$DISK > $SAVE-start.img', '$DISK | tr "\\000" x > $SAVE-start.img']],
         'the backup can\'t be written' => ['save', fn ($o) => $o->instead['save'] = ['> $SAVE-start.img', '> /nowhere-$SAVE/x']],
-        'the log can\'t be written' => ['failed', function ($o) { mkdir("{$o->b->tmp}/flash/x"); $GLOBALS['hippoOpLog'] = "{$o->b->tmp}/flash/none/ops.json"; }],
+        'the log can\'t be written' => ['log', function ($o) { mkdir("{$o->b->tmp}/flash/x"); $GLOBALS['hippoOpLog'] = "{$o->b->tmp}/flash/none/ops.json"; }],
         'the good table can\'t be laid out' => ['table', fn ($o) => $o->instead['table'] = ['| gunzip >', '| gzip >']],
     ];
     foreach (array_filter($cases) as $what => $case) {
@@ -340,7 +353,7 @@ function testHippoOpNo(): void
             $said = $o->job('write', 'disk1', $case[2] ?? 'MODEL_SERIAL-disk1', $seen());
             same("hippo op no: $what", [$no, false, true], [$said['no'] ?? null, in_array('write', array_diff($o->kinds(), $no === 'block' ? ['write'] : []), true), $before === $o->sum()]);
             $shown = $o->shown('disk1');
-            if (!in_array($no, ['changed', 'block', 'room', 'save', 'failed', 'table'], true)) {
+            if (!in_array($no, ['changed', 'block', 'room', 'save', 'log', 'table'], true)) {
                 same("hippo op no: $what: the page says it too, before any click", $no, $shown['no'] ?? $shown['look']['no'] ?? null);
             }
         } finally {
@@ -492,6 +505,350 @@ function testHippoOpBroken(): void
     }
 }
 
+/** Somebody made the partition and its file system bigger and nobody examined the disk since: the record's table would cut it short. The operation says no, and so does the sheet's block for itself — also with any line of it lost */
+function testHippoOpGrown(): void
+{
+    $o = new HippoOpBench('hippo-op-grown');
+    try {
+        // the real thing, on both disks: as long as its partition goes, one block longer doesn't
+        foreach (['disk1' => ['sdc', 32768, 'xfs'], 'tank' => ['sdh', HIPPO_MIB, 'zfs']] as $name => [$dev, $from, $fs]) {
+            $o->accident($dev, 'zero');
+            $file = $o->b->at[$dev][0];
+            $len = hippoWhyImage($fs)['size'];
+            $read = fn (int $at, int $n): string => (string) file_get_contents($file, false, null, $from + $at, $n);
+            $was = $fs === 'xfs' ? [0 => $read(0, 4096)] : array_combine($at = [0, 262144, $len - 524288, $len - 262144], array_map(fn (int $a): string => $read($a, 262144), $at));
+            $long = function (int $bytes) use ($o, $dev, $from, $fs, $was): void {
+                foreach ($was as $at => $b) {
+                    $o->b->write($dev, $from + $at, $fs === 'xfs' ? hippoLong('xfs', $b, $bytes) : hippoLongLabel($b, $at, $bytes));
+                }
+            };
+            $long($len);
+            same("hippo op grown: $fs, exactly as long as its partition: operated, and taken back", [null, null], [$o->operate($name)['no'] ?? null, $o->job('undo', hippoOps()[0]['op'])['no'] ?? null]);
+            $long($len + 4096);
+            $sum = $o->sum();
+            $n = count(hippoOps());
+            $said = $o->operate($name);
+            same("hippo op grown: $fs, one block longer: no, and no block runs", ['long', [], $n, $sum], [$said['no'] ?? null, $o->kinds(), count(hippoOps()), $o->sum()]);
+            same("hippo op grown: $fs: the page says it before any click", ['gone', 'long'], [$o->shown($name)['look']['state'], $o->shown($name)['look']['no']]);
+            foreach ($was as $at => $b) {
+                $o->b->write($dev, $from + $at, $b);
+            }
+        }
+
+        // the sheet's block alone: every kind of file system, and every line of the question lost
+        $e = hippoOpRecord()['MODEL_SERIAL-disk1'];
+        $len = hippoWhyImage('xfs')['size'];
+        [$from, $sectors, $size] = [32768, intdiv($len, 512), (int) $e['size']];
+        $run = fn (string $block): string => $GLOBALS['hippoOpShell']($block);
+        $zero = str_repeat("\0", HIPPO_MIB);
+        foreach (['xfs', 'btrfs', 'ext4', 'zfs', 'luks2'] as $fs) {
+            [$at, $sb, , , $uuid] = hippoMade($fs);
+            $entry = ['uuid' => $uuid, 'fs' => $fs === 'luks2' ? 'xfs' : $fs, 'luks' => $fs === 'luks2'] + $e;
+            $blocks = array_column(hippoSheet($entry), 1, 0);
+            $set = function (int $bytes) use ($o, $fs, $at, $sb, $from, $len, $zero): void {
+                $o->b->write('sdc', 0, $zero);
+                $o->b->write('sdc', $from, $zero);
+                $o->b->write('sdc', $from + $len - HIPPO_MIB, $zero);
+                $o->b->write('sdc', $from + $at, match ($fs) {
+                    'zfs' => preg_replace_callback('/(asize\0\0\0.{8}).{8}/s', fn (array $m): string => $m[1] . pack('J', $bytes - 4718592), $sb),
+                    'luks2' => $sb,
+                    default => hippoLong($fs, $sb, $bytes),
+                });
+                $fs === 'luks2' && $o->b->write('sdc', 0, substr(hippoMakeMbr(64, intdiv($bytes, 512), 'grew')[0], 0, 512));
+            };
+            $try = function (string $block) use ($o, $run, $blocks): array {
+                $run($blocks['table']);
+                $sum = $o->sum();
+                $says = explode("\n", rtrim($run($block)));
+                return [end($says), $sum === $o->sum()];
+            };
+            $set($len);
+            same("hippo sheet grown: $fs, as long as the record's partition: the table goes back", ['OK', false], $try($blocks['write']));
+            $set($len + 4096);
+            same("hippo sheet grown: $fs, longer: STOP, and nothing is written", ['STOP', true], $try($blocks['write']));
+            $fits = array_filter(explode("\n", hippoSheetFits($entry, "64:$sectors")), fn (string $l): bool => $l !== '');
+            $odd = [];
+            foreach ($fits as $i => $line) {
+                $less = str_replace(implode("\n", $fits), implode("\n", array_diff_key($fits, [$i => 1])), $blocks['write'], $one);
+                [$says, $same] = $try($less);
+                $one === 1 && $same && $says !== 'OK' || $odd[] = trim($line) . " $says";
+            }
+            same("hippo sheet grown: $fs, longer, and one line of the question lost: never written", [true, []], [count($fits) > 3, $odd]);
+            if ($fs === 'luks2') {
+                $set($size + 512000);
+                same('hippo sheet grown: an encrypted one, today\'s partition reaches past the disk\'s end: nobody made that here', ['OK', false], $try($blocks['write']));
+            } else {
+                $set($len + 4096);
+                $o->b->write('sdc', $from + $at, str_repeat("\0", 65536));
+                same("hippo sheet grown: $fs, its mark is gone too: nothing says how long it is, the table goes back first", ['OK', false], $try($blocks['write']));
+            }
+        }
+        // how long it is can't be asked: no
+        [$at, $sb, , , $uuid] = hippoMade('xfs');
+        $o->b->write('sdc', $from, hippoLong('xfs', $sb, $len));
+        $block = array_column(hippoSheet(['uuid' => $uuid] + $e), 1, 0);
+        $run($block['table']);
+        $sum = $o->sum();
+        $o->instead['write'] = ['-s FSLASTBLOCK', '-s FSNOSUCH'];
+        same('hippo sheet grown: an older blkid that doesn\'t say how long it is: STOP', [true, $sum], [str_ends_with(rtrim($run($block['write'])), 'STOP'), $o->sum()]);
+    } finally {
+        $o->close();
+    }
+}
+
+/** A ZFS label that says its disk is this long, with its checksum right */
+function hippoLongLabel(string $label, int $at, int $bytes): string
+{
+    $b = preg_replace_callback('/(\0\0\0\x05asize\0\0\0.{8}).{8}/s', fn (array $m): string => $m[1] . pack('J', $bytes - 18 * HIPPO_ZFS_LABEL), substr($label, 16384, 114688 - 32), 1, $n);
+    $sum = hash('sha256', $b . pack('PPPP', $at + 16384, 0, 0, 0), true);
+    return $n === 1 ? substr_replace($label, $b . implode('', array_map('strrev', str_split($sum, 8))), 16384, 114688) : '';
+}
+
+/** Another table that leads to the very same file system, and it fits in: somebody laid the disk out anew, and it is well. Encrypted: only one as long as it was says that; a longer one is none of his */
+function testHippoOpMine(): void
+{
+    $o = new HippoOpBench('hippo-op-mine');
+    try {
+        $len = intdiv(hippoWhyImage('xfs')['size'], 512);
+        $set = function (int $first, int $n) use ($o): void { $o->b->write('sdc', 0, substr(hippoMakeMbr($first, $n, 'mine')[0], 0, 512)); $o->kernel('sdc'); };
+        foreach (['as long' => [64, $len, 'mine'], 'longer' => [64, $len + 1024, 'mine'], 'shorter than the file system' => [64, $len - 8, null], 'somewhere else' => [2048, $len - 4096, null]] as $what => [$first, $n, $no]) {
+            $set($first, $n);
+            $sum = $o->sum();
+            $o->job('look');
+            same("hippo op mine: another table, its partition $what: what the page says", ['other', $no], [$o->shown('disk1')['look']['state'], $o->shown('disk1')['look']['no']]);
+            $no !== null && same("hippo op mine: … and the click does nothing", ['mine', [], $sum], [$o->operate('disk1')['no'] ?? null, $o->kinds(), $o->sum()]);
+        }
+        [, $luks, , , $uuid] = hippoMade('luks2');
+        $o->b->write('sdc', 32768, str_repeat("\0", HIPPO_MIB));
+        $o->b->write('sdc', 32768, $luks);
+        $x = json_decode((string) file_get_contents(hippoFlashFile()), true);
+        $x['disks']['MODEL_SERIAL-disk1'] = ['luks' => true, 'uuid' => $uuid] + $x['disks']['MODEL_SERIAL-disk1'];
+        file_put_contents(hippoFlashFile(), json_encode($x));
+        foreach (['as long' => [$len, 'mine'], 'longer' => [$len + 1024, 'long'], 'shorter' => [$len - 8, null], 'past the disk\'s end, so no table at all' => [1 << 30, null, 'gone']] as $what => $x) {
+            [$n, $no] = $x;
+            $set(64, $n);
+            $o->job('look');
+            same("hippo op mine: encrypted, another table, its partition $what", [$x[2] ?? 'other', $no, true], [$o->shown('disk1')['look']['state'], $o->shown('disk1')['look']['no'], $o->shown('disk1')['luks']]);
+        }
+    } finally {
+        $o->close();
+    }
+}
+
+/** What he says afterwards is what stands on the disk, whatever became of a block, the process or the log */
+function testHippoOpTruth(): void
+{
+    $o = new HippoOpBench('hippo-op-truth', 'gpt');
+    try {
+        $whole = $o->sum();
+        $ops = fn (): array => hippoOpState($GLOBALS['hippoPaths'])['ops'][0];
+        $flash = fn (array $c): array => run($c, 60, 4 * HIPPO_MIB);
+
+        // the block says OK, and this disk is as it was
+        $o->accident('sdh', 'zero');
+        $ill = $o->sum();
+        $o->instead['write'] = [['dd if=$GOOD-start of=$DISK', 'dd if=$GOOD-end of=$DISK'], ['true if=$GOOD-start of=$DISK', 'true if=$GOOD-end of=$DISK']];
+        same('hippo op truth: the block says OK and nothing changed here: «astray», not «written» and not «half»', ['astray', 'astray', 'nothing', $ill], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $ops()['undo'], $o->sum()]);
+        // the block says STOP, and all of it stands there
+        $o->instead['write'] = ['dd if=$GOOD-end of=$DISK', 'dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync,notrunc && false if=$GOOD-end of=$DISK'];
+        same('hippo op truth: the block stops after it wrote all of it: the table is back', [null, 'ok', $whole], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $o->sum()]);
+        $o->instead = [];
+        $o->job('undo', hippoOps()[0]['op']);
+        // the last of the sheet's blocks sees something else than he does: nobody is told that all is well
+        $o->instead['look'] = ['cmp -n', 'false -n'];
+        same('hippo op truth: the last block doesn\'t agree: not «back»', ['half', 'half', null], [$o->operate('tank')['no'] ?? null, $ops()['phase'], $ops()['undo']]);
+        $o->instead = [];
+        same('hippo op truth: (taken back)', [null, $ill], [$o->job('undo', hippoOps()[0]['op'])['no'] ?? null, $o->sum()]);
+
+        // the process dies right after the write: the disk is looked at all the same, and the page says what stands there
+        $shell = $GLOBALS['hippoOpShell'];
+        $GLOBALS['hippoOpShell'] = function (string $block) use ($shell, $o): string { $out = $shell($block); if ($o->kind($block) === 'write') { throw new RuntimeException('killed'); } return $out; };
+        $said = $o->operate('tank');
+        $GLOBALS['hippoOpShell'] = $shell;
+        same('hippo op truth: killed after the write: «interrupted», and the page shows the table is back, though nobody told the kernel', ['failed', 'writing', 'reboot', false, 'ok', $whole], [$said['no'] ?? null, hippoOps()[0]['phase'], $ops()['phase'], $ops()['broken'], $o->shown('tank')['look']['state'], $o->sum()]);
+        $x = json_decode((string) file_get_contents(hippoOpDir() . '/look.json'), true);
+        file_put_contents(hippoOpDir() . '/look.json', json_encode(['boot' => 'an-earlier-start'] + $x));
+        same('hippo op truth: … a look from before the server\'s last start says nothing of today', ['writing', true, null, null], [$ops()['phase'], $ops()['broken'], $o->shown('tank')['look'], hippoOpState($GLOBALS['hippoPaths'])['at']]);
+        file_put_contents(hippoOpDir() . '/look.json', json_encode(['disks' => ['MODEL_SERIAL-tank' => ['at' => hippoOps()[0]['at'] - 5] + $x['disks']['MODEL_SERIAL-tank']]] + $x));
+        same('hippo op truth: … nor does one from before the operation', ['writing', true], [$ops()['phase'], $ops()['broken']]);
+        $o->job('look');
+
+        // the log takes nothing more once it is written
+        $o->accident('sdh', 'zero');
+        $o->before['write'] = function () use ($flash): void { $GLOBALS['hippoOpFlash'] = fn (array $c): array => in_array('if=' . hippoOpLog(), $c, true) ? [1, ''] : $flash($c); };
+        $said = $o->operate('tank');
+        same('hippo op truth: the log fails after the write: the table is back, and that the log isn\'t is said too', [null, false, $whole], [$said['no'] ?? null, $said['log'] ?? null, $o->sum()]);
+        unset($GLOBALS['hippoOpFlash']);
+        $o->before = ['undo' => $o->before['write']];
+        $said = $o->job('undo', hippoOps()[0]['op']);
+        same('hippo op truth: … the same on the way back', [null, false, $ill], [$said['no'] ?? null, $said['log'] ?? null, $o->sum()]);
+        unset($GLOBALS['hippoOpFlash']);
+        $o->before = [];
+        same('hippo op truth: with a log that takes it nothing is said of it', [null, true], [($s = $o->operate('tank'))['no'] ?? null, $s['log'] ?? null]);
+        $op = hippoOps()[0]['op'];
+
+        // on the way back: noted first; the block stops by itself when a backup isn't what it was
+        $then = null;
+        $o->before['undo'] = function (HippoOpBench $o) use (&$then): void { $then = hippoOps()[0]['phase']; $f = "{$o->room}/boot/" . hippoOps()[0]['back']['end']['file']; file_put_contents($f, strrev((string) file_get_contents($f)) . 'x'); };
+        $said = $o->job('undo', $op);
+        same('hippo op truth: the way back is in the log before it begins; the block looks at the backup itself and stops: nothing was written, and he says so', ['undoing', 'block', 'ok', $whole], [$then, $said['no'] ?? null, $ops()['phase'], $o->sum()]);
+        $o->before = [];
+        $block = hippoOpBack($e = hippoOpRecord()['MODEL_SERIAL-tank'], hippoOps()[0]['back']);
+        foreach (['another size' => hippoOpBack(['size' => $e['size'] + 512] + $e, hippoOps()[0]['back']), 'another beginning' => str_replace(hippoOps()[0]['back']['start']['md5'], str_repeat('0', 32), $block)] as $what => $b) {
+            same("hippo op truth: the block on the way back stops by itself: $what", [true, $whole], [str_ends_with(rtrim($shell($b)), 'STOP'), $o->sum()]);
+        }
+    } finally {
+        unset($GLOBALS['hippoOpFlash']);
+        $o->close();
+    }
+}
+
+/** What is noted down stands on the flash itself before the disk is touched, and writing it down may take its time: everything is asked once more after it, in both directions */
+function testHippoOpNotes(): void
+{
+    $o = new HippoOpBench('hippo-op-notes', 'gpt');
+    try {
+        $real = fn (array $c): array => run($c, 60, 4 * HIPPO_MIB);
+        $o->accident('sdh', 'zero');
+        $ill = $o->sum();
+        $asked = [];
+        $GLOBALS['hippoOpFlash'] = function (array $c) use (&$asked, $real): array { $asked[] = $c[0] . (in_array('iflag=direct', $c, true) ? ' direct' : '') . ' ' . (str_ends_with((string) $c[$c[0] === 'sync' ? 2 : 1], '.img') ? 'backup' : 'log'); return $real($c); };
+        $said = $o->operate('tank');
+        $asked = array_values(array_unique($asked));
+        same('hippo op notes: the backup and the log: laid down for good, then read past every memory', [null, ['sync backup', 'dd direct backup', 'sync log', 'dd direct log']], [$said['no'] ?? null, array_values(array_filter($asked, fn (string $x): bool => !preg_match('/^dd (?:backup|log)$/', $x)))]);
+        $good = $o->sum();
+        $o->job('undo', hippoOps()[0]['op']);
+
+        $is = fn (array $c, string $cmd, string $end): bool => $c[0] === $cmd && str_ends_with((string) $c[$cmd === 'sync' ? 2 : 1], $end);
+        foreach (['the log can\'t be laid down for good' => ['sync', 'ops.json', [1, ''], 'log'], 'the log reads otherwise than it was written' => ['dd', 'ops.json', [0, '{}'], 'log'],
+                  'the backup can\'t be laid down for good' => ['sync', '-end.img', [1, ''], 'save'], 'the backup reads otherwise' => ['dd', '-start.img', [0, 'x'], 'save']] as $what => [$cmd, $end, $answer, $no]) {
+            $GLOBALS['hippoOpFlash'] = fn (array $c): array => $is($c, $cmd, $end) ? $answer : $real($c);
+            same("hippo op notes: $what: nothing is written", [$no, false, $ill], [$o->operate('tank')['no'] ?? null, in_array('write', $o->kinds(), true), $o->sum()]);
+        }
+        // a flash that can't be read past the memory: once more, as it can
+        $GLOBALS['hippoOpFlash'] = fn (array $c): array => in_array('iflag=direct', $c, true) ? [1, ''] : $real($c);
+        same('hippo op notes: a flash that can\'t be read that way is read as it can', [null, $good], [$o->operate('tank')['no'] ?? null, $o->sum()]);
+        $op = hippoOps()[0]['op'];
+
+        // the array starts while the log is being written
+        $starts = function (string $phase) use ($o, $real): void {
+            $GLOBALS['hippoOpFlash'] = function (array $c) use ($o, $real, $phase): array {
+                if (str_ends_with((string) end($c), 'ops.json') && hippoOps()[0]['phase'] === $phase) { $o->var['fsState'] = 'Starting'; $o->again(); }
+                return $real($c);
+            };
+        };
+        $starts('undoing');
+        $said = $o->job('undo', $op);
+        $GLOBALS['hippoOpFlash'] = $real;
+        same('hippo op notes: the array starts while the way back is noted: nothing is written, and the log says so again', ['array', [], 'ok', $good], [$said['no'] ?? null, $o->kinds(), hippoOps()[0]['phase'], $o->sum()]);
+        $o->var['fsState'] = 'Stopped';
+        $o->again();
+        // … and the log doesn't take the way back
+        $GLOBALS['hippoOpFlash'] = fn (array $c): array => $is($c, 'sync', 'ops.json') ? [1, ''] : $real($c);
+        same('hippo op notes: the way back can\'t be noted: nothing is written', ['log', [], $good], [$o->job('undo', $op)['no'] ?? null, $o->kinds(), $o->sum()]);
+        $GLOBALS['hippoOpFlash'] = $real;
+        $o->job('look');
+        same('hippo op notes: … once it takes it again it goes', [null, $ill], [$o->job('undo', $op)['no'] ?? null, $o->sum()]);
+        $starts('writing');
+        same('hippo op notes: the array starts while the operation is noted: nothing is written', ['array', false, 'stop', $ill], [$o->operate('tank')['no'] ?? null, in_array('write', $o->kinds(), true), hippoOps()[0]['phase'], $o->sum()]);
+    } finally {
+        unset($GLOBALS['hippoOpFlash']);
+        $o->close();
+    }
+}
+
+/** The small things: signals, what the kernel has, no parity, a name taken at the disk's end alone, a self-test that begins late, files nobody knows of */
+function testHippoOpSmall(): void
+{
+    $o = new HippoOpBench('hippo-op-small', 'gpt', ['parity' => ['device' => '']]);
+    try {
+        $p = $GLOBALS['hippoPaths'];
+        $o->accident('sdc', 'foreign');
+        $held = null;
+        $o->before['write'] = function () use (&$held): void { $held = function_exists('pcntl_signal') ? array_map('pcntl_signal_get_handler', [SIGTERM, SIGINT, SIGHUP]) : [SIG_IGN, SIG_IGN, SIG_IGN]; };
+        same('hippo op small: an array without a parity disk: no word of parity', [null, false], [$o->operate('disk1')['no'] ?? null, hippoOps()[0]['parity']]);
+        same('hippo op small: while he writes he lets nobody end him gently', [SIG_IGN, SIG_IGN, SIG_IGN], $held);
+        $parts = hippoOpRecord()['MODEL_SERIAL-disk1']['table']['parts'];
+        same('hippo op small: the kernel has the good partitions, and no more: told', [true, false, false], [hippoOpTold('sdc', $parts, $p), hippoOpTold('sdc', [...$parts, [2, 999 * 512, 512]], $p), hippoOpTold('sdc', [], $p)]);
+
+        // two names of a disk's that are no disk: an NVMe's, and an sg the kernel says nothing of
+        same('hippo op small: the other names a disk can be opened by', [true, false, true, false], [hippoOpRaw('/dev/ng0n1', '241:0', 'nvme0n1', '/x'), hippoOpRaw('/dev/ng1n1', '241:1', 'nvme0n1', '/x'), hippoOpRaw('/dev/sg9', '21:9', 'sdc', '/x'), hippoOpRaw('/dev/pts/1', '136:1', 'sdc', '/x')]);
+
+        // only the backup of the end has its name taken
+        $o->job('undo', hippoOps()[0]['op']);
+        $sum = $o->sum();
+        file_put_contents("{$o->b->tmp}/cmds/date", "#!/bin/bash\necho 20270101-130000\n");
+        $base = (string) hippoSheetName(hippoOpRecord()['MODEL_SERIAL-disk1']);
+        file_put_contents($mine = "{$o->room}/boot/$base-20270101-130000-end.img", 'mine');
+        same('hippo op small: a backup of the disk\'s end is never written over either', ['save', 'mine', $sum], [$o->operate('disk1')['no'] ?? null, file_get_contents($mine), $o->sum()]);
+
+        // files in /boot that no operation tells of
+        $at = hippoOpState($p)['saves'];
+        touch("{$o->room}/boot/$base-20270101-140000-start.img");
+        touch("{$o->room}/boot/photo-2026-start.img");
+        same('hippo op small: a backup the log doesn\'t know is named, one it knows and a stranger\'s file aren\'t', [[], ["$base-20270101-140000-start.img"]], [$at, hippoOpState($p)['saves']]);
+        unlink("{$o->room}/boot/$base-20270101-140000-start.img");
+        unlink($mine);
+
+        // a self-test begins between the first look and the write
+        file_put_contents("{$o->b->tmp}/cmds/date", "#!/bin/bash\necho 20270101-150000\n");
+        $shell = $GLOBALS['hippoOpShell'];
+        $GLOBALS['hippoOpShell'] = function (string $block) use ($shell, $o): string { $o->kind($block) === 'save' && $o->b->say['sdc']['about'] = [0, '{"smartctl":{},"ata_smart_data":{"self_test":{"status":{"value":249}}}}']; return $shell($block); };
+        same('hippo op small: a self-test begins after the backup: nothing is written', ['test', false, $sum], [$o->operate('disk1')['no'] ?? null, in_array('write', $o->kinds(), true), $o->sum()]);
+
+        // Unraid starts the array by itself: unless it says «no»
+        $auto = function (?string $x) use ($o, $p): array { unset($o->var['startArray']); $x === null || $o->var['startArray'] = $x; $o->again(); return [hippoOpState($p)['auto'], hippoOpPage($p)['auto']]; };
+        same('hippo op small: does the array start by itself', [[true, true], [false, false], [true, true]], [$auto('yes'), $auto('no'), $auto(null)]);
+
+        // the data folder takes nothing: the agent goes on without a word
+        $GLOBALS['hippoOpLogCopy'] = "{$o->b->tmp}/none/copy.json";
+        $GLOBALS['hippoOpCopied'] = null;
+        hippoOpTick();
+        same('hippo op small: the log can\'t be copied: no error, and it is tried again', [null, false], [$GLOBALS['hippoOpCopied'], is_file($GLOBALS['hippoOpLogCopy'])]);
+    } finally {
+        $o->close();
+    }
+}
+
+/** What he knows while the array still runs he says then, not after it was stopped; and once the table is back the consulting hours know it */
+function testHippoOpAhead(): void
+{
+    $up = function (HippoOpBench $o): void { $o->b->ini($o->ini, ['startArray' => 'no']); };
+    $row = fn (string $name): array => hippoFileNow(hippoFile(), readCfg((string) $GLOBALS['hippoPaths']['disks_ini'], true), time(), (string) $GLOBALS['hippoPaths']['block'])[$name] ?? [];
+    $o = new HippoOpBench('hippo-op-ahead');
+    try {
+        $up($o);
+        same('hippo op ahead: nothing speaks against it: nothing is said', [null, false, 'ok'], [$row('disk1')['cant'], $row('disk1')['back'], $row('disk1')['state']]);
+        $f = (string) file_get_contents(hippoFlashFile());
+        $with = function (callable $do) use ($f, $row): ?string { $x = json_decode($f, true); $x['disks']['MODEL_SERIAL-disk1'] = $do($x['disks']['MODEL_SERIAL-disk1']); file_put_contents(hippoFlashFile(), json_encode($x)); $r = $row('disk1')['cant'] ?? null; file_put_contents(hippoFlashFile(), $f); return $r; };
+        same('hippo op ahead: examined by an older version: first examine, now that it runs', ['examine', 'beside', 'flash'], [$with(fn (array $e): array => array_diff_key($e, ['ran' => 1])), $with(fn (array $e): array => ['besides' => [['', 'x', 0]]] + $e), $with(fn (array $e): array => ['table' => ['key' => 'old'] + $e['table']] + $e)]);
+        unlink(hippoFlashFile());
+        same('hippo op ahead: no copy of the record on the flash', 'flash', $row('disk1')['cant'] ?? null);
+        file_put_contents(hippoFlashFile(), $f);
+
+        // found while it ran, operated, started again: the record's word is old, and he knows it
+        $o->accident('sdc', 'zero');
+        $o->b->exam();
+        same('hippo op ahead: its table is gone', ['gone', false], [$row('disk1')['state'], $row('disk1')['back']]);
+        $o->again();
+        $op = $o->operate('disk1');
+        $up($o);
+        $board = fn (): array => array_map(fn (array $c): array => [$c['sit'], $c['level'], str_replace('@', '', implode(' ', array_column($c['board']['parts'], 0)))], array_column($o->b->lab->look($o->ini, time(), watchDisksPool('ok')), 'cases', 'name')['disk1']);
+        $x = json_decode((string) file_get_contents(hippoOpLog()), true);
+        $at = function (int $t) use (&$x, $row): bool { $x['ops'][0]['at'] = $t; file_put_contents(hippoOpLog(), json_encode($x)); return $row('disk1')['back']; };
+        $seen = (int) hippoFile()['disks']['MODEL_SERIAL-disk1']['seen'];
+        same('hippo op ahead: written back after the last examination: the record\'s word is over; before it: not', [null, 'gone', true, false], [$op['no'] ?? null, $row('disk1')['state'], $at($seen + 9), $at($seen - 9)]);
+        $at($seen + 9);
+        same('hippo op ahead: the consulting hours then: it is back, open files, examine anew — not «gone», and no second writing', [['table_back', 'look', 'table_back']], $board());
+        $at($seen - 9);
+        same('hippo op ahead: … and without an operation: gone, copy first, then the operating table', [['table_gone', 'bad', 'stay_op format sheet diag_too copy back_op always']], $board());
+        $x['ops'][0]['phase'] = 'undone';
+        same('hippo op ahead: … nor after it was taken back', false, $at($seen + 9));
+    } finally {
+        $o->close();
+    }
+}
+
 /** The way back is open only while nothing happened to the disk, the array or the server since; then it says why not, and writes nothing */
 function testHippoOpUndoNo(): void
 {
@@ -568,8 +925,20 @@ function testHippoOpNight(): void
             $put(['time' => time(), 'disks' => [], 'job' => ['do' => 'look']]);
             $out['busy'] = $left('hippocrash.op_look', [])[1];
             $put(['time' => time(), 'disks' => [], 'job' => null]);
+            // from here on somebody takes whatever is left there, so only his own look at the folder can keep a wish back
+            $taken = function (callable $do) use ($run): array {
+                $p = proc_open(['/bin/sh', '-c', 'i=0; while [ $i -lt 200 ]; do i=$((i+1)); [ -e "$1" ] && rm -f "$1" && echo taken && exit; sleep 0.01; done', 'sh', "$run/hippocrash-op/ask.json"], [1 => ['pipe', 'w']], $io);
+                $r = $do();
+                proc_terminate($p);
+                return [...$r, trim((string) stream_get_contents($io[1]))];
+            };
+            $ask = fn (): array => $left('hippocrash.op_look', []);
+            $out['mine'] = $taken($ask);
             chmod("$run/hippocrash-op", 0755);
-            $out['open'] = $left('hippocrash.op_look', []);
+            $out['open'] = $taken($ask);
+            chmod("$run/hippocrash-op", 0700);
+            $out['root'] = chown("$run/hippocrash-op", 99);
+            $out['theirs'] = $taken($ask);
             echo json_encode($out);
             PHP);
         $web = json_decode((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$run/web.php")), true) ?? [];
@@ -577,7 +946,9 @@ function testHippoOpNight(): void
         same('hippo op page: nobody takes the wish: it is taken away again, and said', [false, 'op_nobody', []], $web['nobody'] ?? null);
         same('hippo op page: a wish without its words isn\'t left at all', ['bad_request', 'bad_request'], $web['bad'] ?? null);
         same('hippo op page: he works already; the array is started', ['op_busy', 'op_array'], [$web['busy'] ?? null, $web['runs'] ?? null]);
-        same('hippo op page: into a folder others could look into nothing goes', [false, 'op_nobody', []], $web['open'] ?? null);
+        same('hippo op page: somebody takes the wish: heard', [true, null, [], 'taken'], $web['mine'] ?? null);
+        same('hippo op page: into a folder others could look into nothing goes, though somebody would take it', [false, 'op_nobody', [], ''], $web['open'] ?? null);
+        same('hippo op page: … nor into one that is somebody else\'s', [true, [false, 'op_nobody', [], '']], [$web['root'] ?? null, $web['theirs'] ?? null]);
 
         // the array runs again: the log goes to where the office keeps its things, and his page shows it
         $o->operate('disk1');
@@ -605,7 +976,8 @@ function testHippoOpCode(): void
         sort($l);
         return $l;
     };
-    same('hippo op code: every command he starts', ["proc_open(['setsid', '-f'", "run(['blockdev', '--rereadpt'", "run(['dd', \"if=\$file\"", "run(['env', '-i'", "run(['sync', '-f'", "run([(string) (\$paths['zpool'"], $calls($op));
+    same('hippo op code: every command he starts', ["proc_open(['setsid', '-f'", "run(\$c, 60, 4 * HIPPO_MI", "run(['blockdev', '--rereadpt'", "run(['env', '-i'", "run([(string) (\$paths['zpool'"], $calls($op));
+    same('hippo op code: … and what reads the flash back reads alone', ["\$run(['sync', '-f', \$file])", "\$run(['dd', \"if=\$file\", 'bs=1M', 'iflag=direct', 'status=none'])", "\$run(['dd', \"if=\$file\", 'bs=1M', 'status=none'])"], preg_match_all('/\$run\(.*?\]\)/', $op, $m) ? $m[0] : []);
     $body = fn (string $name, string $code): string => preg_match('/function ' . $name . '\(.*?(?=\bfunction hippo|$)/s', $code, $m) ? $m[0] : '';
     same('hippo op code: a disk is written to in the way back alone: both ends, by its serial', [2, 2], [substr_count($op, 'of='), substr_count($body('hippoOpBack', $op), 'of=$DISK bs=64K')]);
     same('hippo op code: … no file system is made, no mark wiped, no partition tool writes', 0, preg_match('/mkfs|wipefs|sfdisk|sgdisk|parted|cryptsetup|blkdiscard|hdparm|zpool\', \'(?!status)|mdcmd|emcmd/', $op));
@@ -613,7 +985,7 @@ function testHippoOpCode(): void
     same('hippo op code: the blocks he runs: the sheet\'s four, in their order, and the way back', ['$blocks[\'table\']', '$blocks[\'save\']', '$blocks[\'write\']', '$blocks[\'look\']', 'hippoOpBack($e, $op[\'back\']'], $m[1]);
     same('hippo op code: … and those four are hippoSheet()\'s, untouched', 1, substr_count($op, '$blocks = array_column(hippoSheet($e), 1, 0);'));
     $w = $body('hippoOpWrite', $op);
-    $order = array_map(fn (string $x): int => (int) strpos($w, $x), ["\$blocks['save']", 'hippoOpSaves($saved', 'hippoOpNote([', '[$e2, $d2, $var, $k] = hippoOpNow(', 'hippoOpNo($e2', 'hippoOpQuiet($k', 'hippoOpEnds($k)', "hippoOpStopped(readCfg(", "\$blocks['write']"]);
+    $order = array_map(fn (string $x): int => (int) strpos($w, $x), ["\$blocks['save']", 'hippoOpSaves($saved', 'hippoOpNote($op)', '[$e2, $d2, $var, $k] = hippoOpNow(', 'hippoOpNo($e2', 'hippoOpQuiet($k', 'hippoOpEnds($k)', "hippoOpStopped(readCfg(", "\$blocks['write']"]);
     $sorted = $order;
     sort($sorted);
     same('hippo op code: saved, read back, noted down, asked once more, and only then written', [$sorted, false], [$order, in_array(0, $order, true)]);
@@ -647,7 +1019,7 @@ function testHippoOpDemo(): void
             $x = json_decode((string) file_get_contents($f), true);
             $s = $x['op'];
             if (empty($x['stopped'])) {
-                $odd = [...$odd, ...($keys($s) === ['ops'] && $keys($s['ops'][0]) === $keys($mine['ops'][0]) ? [] : [basename($f)])];
+                $odd = [...$odd, ...($keys($s) === ['auto', 'ops'] && $keys($s['ops'][0]) === $keys($mine['ops'][0]) ? [] : [basename($f)])];
                 continue;
             }
             $want = $shape($mine);

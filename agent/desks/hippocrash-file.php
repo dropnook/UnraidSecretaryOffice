@@ -599,13 +599,36 @@ function hippoFileKeep(array $file, bool $flash = true): void
         return;
     }
     $slim = array_map(fn (array $e): array => ['table' => is_array($e['table'] ?? null) ? array_diff_key($e['table'], ['last' => 1]) : null] + array_diff_key($e, array_flip(HIPPO_NOT_FLASH)), $file['disks']);
-    $json = jsonEncode(['v' => 1, 'disks' => $slim ?: new stdClass()]);
-    if ($slim && is_dir(dirname(hippoFlashFile())) && @file_get_contents(hippoFlashFile()) !== $json) {
-        try {
-            writeAtomic(hippoFlashFile(), $json, 0600, 0, 0);
-        } catch (RuntimeException $e) {
-            logLine('Dr. Hippocrash: the disk file could not be written to the flash - ' . $e->getMessage());
-        }
+    $slim && hippoFlashKeep(['disks' => $slim]);
+}
+
+/** The copy on the flash with what is new in it ($new: disks, ill), written only when that changed anything */
+function hippoFlashKeep(array $new): void
+{
+    $was = (string) @file_get_contents(hippoFlashFile());
+    $old = json_decode($was, true);
+    $json = jsonEncode(['v' => 1] + $new + array_intersect_key(is_array($old) ? $old : [], ['disks' => 1, 'ill' => 1]));
+    if ($was === $json || !is_dir(dirname(hippoFlashFile()))) {
+        return;
+    }
+    try {
+        writeAtomic(hippoFlashFile(), $json, 0600, 0, 0);
+    } catch (RuntimeException $e) {
+        logLine('Dr. Hippocrash: the disk file could not be written to the flash - ' . $e->getMessage());
+    }
+}
+
+/**
+ * With which disks something else is wrong than their table or mark (hippoExamIll(): read errors counted before, places that can't be read, a pool in trouble), by their serials — for the time the array is stopped: what he
+ * remembers lies in the data folder, and then the operating table would know nothing of it (hippoOpCant()). No record on the flash: nobody is operated on, and nothing is kept
+ */
+function hippoFlashIll(array $disks, array $ill): void
+{
+    $ids = array_values(array_unique(array_filter(array_map(fn (string $n): string => diskstateId($disks[$n] ?? []), $ill))));
+    sort($ids, SORT_STRING);
+    $f = readJson(hippoFlashFile());
+    if (is_array($f['disks'] ?? null) && ($f['ill'] ?? []) !== $ids) {
+        hippoFlashKeep(['ill' => $ids]);
     }
 }
 
@@ -800,14 +823,37 @@ function hippoSheet(array $e): array
            . '  for P in ' . implode(' ', ['0:$(( SIZE / S / 2 ))', ...$mine]) . " \$(echo \"\$T\" |\n"
            . '    sed -n \'s/.*start= *\([0-9]*\), *size= *\([0-9]*\).*/\1:\2/p\'' . ($rest ? " |\n    grep -vxF -e " . implode(' -e ', $rest) : '') . "); do\n"
            . "    FROM=\$(( \${P%:*} * S )); LEN=\$(( \${P#*:} * S ))\n"
-           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n  done )";
+           . "    [ \$FROM -ge \$SIZE ] && continue\n    LEN=\$(( FROM + LEN > SIZE ? SIZE - FROM : LEN ))\n    READS \$FROM \$LEN || exit\n    [ \$FROM = 0 ] && T1=partition-table || T1=-\n    " . str_replace("\n", "\n    ", hippoSheetKnown($uuid, hippoOwn($e)['besides'], '-O $FROM -S $LEN $DISK', 'exit 1', '$GOOD-now', hippoSheetCopy())) . "\n" . hippoSheetFits($e, $mine[0] ?? '') . "  done )";
     return [
         ['table', "if $good &&\n" . implode('', $each(fn (string $k, string $x): string => "base64 -d <<'EOF' | gunzip > \$GOOD-$k &&\n" . implode("\n", str_split(base64_encode((string) gzencode($x, 9)), 76)) . "\nEOF\n")) . substr(hippoSheetRun($whole, 'GOOD'), 3)],
-        ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ ! -e $SAVE-start.img ]', ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
+        ['save', hippoSheetRun([...$disk, "SAVE=/boot/$base-\$(date +%Y%m%d-%H%M%S)", '[ ! -e $SAVE-start.img ]', ...$end('[ ! -e $SAVE-end.img ]'), ...$there, ...$at, 'head -c $(stat -c %s $GOOD-start) $DISK > $SAVE-start.img',
                                 ...$end('dd if=$DISK of=$SAVE-end.img bs=64K iflag=skip_bytes skip=$AT'), '{ sfdisk -d $DISK; true; }'], 'DISK GOOD SIZE SAVE AT')],
         ['write', hippoSheetRun([...$disk, ...$whole, ...$at, $known, 'dd if=$GOOD-start of=$DISK bs=64K conv=fdatasync', ...$end('dd if=$GOOD-end of=$DISK bs=64K oflag=seek_bytes seek=$AT conv=fdatasync')], 'DISK GOOD SIZE AT')],
         ['look', hippoSheetRun([...$disk, ...$whole, ...$at, 'cmp -n $(stat -c %s $GOOD-start) $GOOD-start $DISK', ...$end('cmp -i 0:$AT $GOOD-end $DISK')], 'DISK GOOD SIZE AT')],
     ];
+}
+
+/**
+ * The last question at the place its own partition had ($place, in sectors): does the file system there still fit into it. Somebody may have made the partition bigger and the file system with it, and nobody examined the disk
+ * since: the record's table is then an old one, and cut short by it neither XFS nor btrfs can be mounted any more (tried). How long it is its own superblock says — through blkid the last block and a block's size (FSSIZE
+ * leaves out XFS's log; -n: with something known beside it blkid has to be told which one is meant), for a ZFS through zdb, which takes the copy: what its label calls asize, and 4.5 MiB for the labels themselves. Not said, and its uuid stands there: STOP. Nothing of it there: there is nothing to
+ * cut, and its mark comes back after the table. An encrypted one says nowhere how long it is: there a partition of today's that begins at the same place and is longer is the sign (not one that
+ * reaches past the disk's end: nobody made that here).
+ * Every one of its lines lost leaves a STOP, or no command at all
+ */
+function hippoSheetFits(array $e, string $place): string
+{
+    $type = HIPPO_TYPES[!empty($e['luks']) ? 'luks' : (string) ($e['fs'] ?? '')] ?? (string) ($e['fs'] ?? '');
+    $uuid = (string) hippoSheetUuid($e['uuid'] ?? null);
+    if ($place === '' || $uuid === '') {
+        return '';
+    }
+    [$from, $len] = explode(':', $place);
+    $lines = $type === 'crypto_LUKS' ? ["for L in \$(echo \"\$T\" |", "  sed -n 's/.*start= *$from, *size= *\\([0-9]*\\).*/\\1/p'); do", "  [ \$L -le $len ] || [ \$(( $from + L )) -gt \$(( SIZE / S )) ] || exit", 'done'] : ["[ \$P = $place ] || continue",
+        ...($type === 'zfs_member' ? ["set -- \$(zdb -l \$GOOD-now | sed -n 's/^ *asize: \\([0-9]*\\)\$/\\1 + 4718592/p' |", '  sort -n | tail -n 1)', '[ $# = 3 ] && [ $(( $* )) -le $LEN ] ||']
+            : ['set -- $(', '  blkid -p' . (hippoOwn($e)['besides'] && preg_match('/^[a-z0-9_]{2,20}$/D', $type) ? " -n $type" : '') . ' -s FSLASTBLOCK -s FSBLOCKSIZE -o value -O $FROM -S $LEN $DISK)', '[ $# = 2 ] && [ $(( $1 * $2 )) -le $LEN ] ||']),
+        '  [ "$(wipefs -n -i -O USAGE,UUID $GOOD-now |', "    grep -c ' $uuid *\$')\" = 0 ] || exit"];
+    return implode('', array_map(fn (string $l): string => "    $l\n", $lines));
 }
 
 /**
