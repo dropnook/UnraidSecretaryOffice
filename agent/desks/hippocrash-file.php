@@ -625,7 +625,7 @@ function hippoHeadsClear(): int
 function hippoSheetKnown(string $uuid, array $besides, string $where, string $no, string $look = '$PART', string $copy = ''): string
 {
     $known = array_unique(array_filter([$uuid, ...array_map(fn ($u): string => (string) hippoSheetUuid($u), $besides)]));
-    $left = implode(" |\n    ", ["{ wipefs -n -i -O USAGE,UUID $look; echo \$?; }", "grep -v '^partition-table'", ...array_map(fn (string $u): string => "grep -v ' $u *\$'", $known)]);
+    $left = implode(" |\n    ", ["{ wipefs -n -i -O USAGE,UUID $look; echo \$?; }", ...array_map(fn (string $u): string => "grep -v ' $u *\$'", $known)]);
     return "case \$(blkid -p -s UUID -s TYPE -o value $where; echo \$?) in\n  2) {$copy}[ \"\$(\n    $left)\" = 0 ] || $no ;;\n"
          . '  0' . ($uuid === '' ? '' : " | $uuid*0") . ") ;; *) $no;; esac";
 }

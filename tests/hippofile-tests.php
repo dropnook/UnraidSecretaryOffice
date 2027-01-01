@@ -1907,6 +1907,30 @@ function testHippoSheetKnown(): void
         $put($disk, $size, [...$mine, [$tail, $bytes], [0, str_repeat("\0", 32768)]]);
         same('hippo known: a rest of an old ZFS at the disk\'s end, the table wiped: blkid sees it, the block goes on, and the rest stays as it was', [[hippoMade('zfs')[4]], 'OK OK', true], [$sees, $run($lay, $write), hash_file('xxh3', $disk) === $whole]);
 
+        // the record's own at the partition's beginning and somebody's only at its very end, where a ZFS keeps its last label
+        $was = $put($disk, $size, [...$mine, $made('zfs', false, $far + $psize - 262144), [0, str_repeat("\0", 32768)]]);
+        same('hippo known: … the same rest at the end of the partition: something else may be in there: STOP, and no copy of it stays', ['OK STOP', true, []], [$run($lay, $write), hash_file('xxh3', $disk) === $was, glob("$room/tmp/*-now")]);
+        $put($disk, $size, []);
+        same('hippo known: no copy stays after an OK either', ['OK OK', []], [$run($lay, $write), glob("$room/tmp/*-now")]);
+        // a place that reads the first time and not the second: whichever of its reads fails, in the question or in the copy for it
+        unlink("$cmds/dd");
+        file_put_contents("$cmds/dd", "#!/bin/bash\ncase \"\$*\" in if=*count_bytes*) n=\$(( \$(<{$b->tmp}/reads) + 1 )); echo \$n > {$b->tmp}/reads; [ \$n != \$(<{$b->tmp}/fails) ] || exit 1;; esac\nexec " . bin('dd') . " \"\$@\"\n");
+        chmod("$cmds/dd", 0700);
+        $torn = [];
+        for ($i = 1; $i <= 40; $i++) {
+            file_put_contents("{$b->tmp}/reads", "0\n");
+            file_put_contents("{$b->tmp}/fails", "$i\n");
+            $was = $put($disk, $size, []);
+            $said = $run($lay, $write);
+            if ((int) file_get_contents("{$b->tmp}/reads") < $i) {
+                break;
+            }
+            $torn[$i] = [$said, hash_file('xxh3', $disk) === $was];
+        }
+        unlink("$cmds/dd");
+        symlink((string) bin('dd'), "$cmds/dd");
+        same('hippo known: any one of its reads fails: STOP, not one byte written', [true, [['OK STOP', true]]], [count($torn) >= 8 && $said === 'OK OK', array_values(array_unique($torn, SORT_REGULAR))]);
+
         // a partition the record knows besides (a pool beside what the server starts from) has a uuid of its own: no reason to stop. At its own place only
         foreach (["{$b->tmp}/file.json", "{$b->tmp}/flash/file.json"] as $f) {
             @unlink($f);
