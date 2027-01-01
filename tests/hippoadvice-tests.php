@@ -92,6 +92,32 @@ JS);
     return json_decode(implode("\n", $said), true) ?? ['it said' => [implode("\n", array_slice($said, 0, 12))]];
 }
 
+/** The two rules every page takes its advice from, each line of them by itself */
+function testHippoRules(): void
+{
+    $way = ['the good table, the kernel has another' => ['restart', 'lag', null, true], 'nothing is wrong' => [null, 'ok', 'proof', true], 'another table to the same files' => [null, 'alike', 'mine', true], 'nobody looked' => [null, 'unseen', null, true],
+        'Unraid builds it anew' => ['wait', 'gone', 'placed', true], 'another file system has its place' => ['forum', 'changed', null, true], '… and the sheet has blocks' => ['forum', 'changed', 'fs', true], 'he can help' => ['operate', 'gone', null, true],
+        'not examined well enough' => ['examine', 'gone', 'examine', true], 'it moved to another place' => ['examine', 'gone', 'moved', true], 'the flash has an older record' => ['examine', 'gone', 'flash', true],
+        'its self-test runs' => ['again', 'gone', 'test', true], 'somebody has it open' => ['again', 'gone', 'held_open', true], 'a kind he can\'t read' => ['sheet', 'gone', 'fs', true], '… and no sheet for it' => ['forum', 'gone', 'fs', false],
+        'its mark is gone' => ['sheet', 'gone', 'bare', true], 'nothing of it is there' => ['forum', 'gone', 'proof', true], 'an old table' => ['forum', 'gone', 'long', true]];
+    foreach ($way as $what => [$want, $state, $cant, $sheet]) {
+        same("hippo rules: what there is to do: $what", $want, hippoWay($state, $cant, $sheet));
+    }
+    same('hippo rules: … nothing of it is there, but the sheet has its encryption header', 'sheet', hippoWay('gone', 'proof', true, true));
+
+    $row = fn (string $name, string $state, ?string $todo = null, array $more = []): array => $more + ['name' => $name, 'state' => $state, 'todo' => $todo, 'cant' => null, 'place' => 'pool', 'mates' => 1];
+    $ok = $row('disk1', 'ok');
+    $start = ['all is well' => [['do' => 'start', 'pools' => []], [$ok]], 'nobody looked yet' => [['do' => 'look'], [$ok], [], false], 'an ill one is missing' => [['do' => 'missing', 'name' => 'disk9'], [$ok, $row('tank', 'gone', 'operate')], [['name' => 'disk9']]],
+        'broken off' => [['do' => 'look', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => true]], 'half written' => [['do' => 'first', 'name' => 'tank'], [$ok], [], true, ['name' => 'tank', 'broken' => false]],
+        'he can help with one' => [['do' => 'first', 'name' => 'tank'], [$row('cache', 'gone', 'sheet'), $row('tank', 'gone', 'operate')]], 'the sheet can' => [['do' => 'first', 'name' => 'cache'], [$row('disk1', 'gone', 'forum', ['place' => 'data']), $row('cache', 'gone', 'sheet')]],
+        'somebody has one open, so he could not look' => [['do' => 'first', 'name' => 'tank'], [$ok, $row('tank', 'unknown', null, ['cant' => 'held_zfs'])]], 'an array disk nobody can help' => [['do' => 'ask', 'name' => 'disk2'], [$row('disk2', 'gone', 'forum', ['place' => 'data'])]],
+        'one of a pool of two' => [['do' => 'ask', 'name' => 'tank'], [$row('tank', 'gone', 'forum', ['mates' => 2])]], 'a pool\'s only disk' => [['do' => 'start', 'pools' => ['tank']], [$ok, $row('tank', 'gone', 'forum')]],
+        'the kernel has another table' => [['do' => 'restart'], [$row('disk1', 'lag', 'restart')]], 'Unraid builds one anew' => [['do' => 'start', 'pools' => []], [$row('disk1', 'gone', 'wait', ['place' => 'data'])]]];
+    foreach ($start as $what => $x) {
+        same("hippo rules: may the array be started: $what", $x[0], hippoMayStart($x[1], $x[2] ?? [], $x[3] ?? true, $x[4] ?? null));
+    }
+}
+
 /** The bench's server as it stands, running: what his page gets from the agent */
 function hippoAdviceRuns(HippoOpBench $o): array
 {

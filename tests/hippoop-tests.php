@@ -26,7 +26,7 @@ final class HippoOpBench
     private array $nr = ['sdb' => 16, 'sdc' => 32, 'sdh' => 112];
     private array $kept = [];
 
-    public function __construct(string $name, string $label = 'mbr', array $over = [], ?callable $running = null)
+    public function __construct(string $name, string $label = 'mbr', array $over = [], ?callable $running = null, private bool $full = false)              // full: the partition reaches to the disk's end
     {
         $this->b = $b = new HippoBench(hardeningTmp($name));
         foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpFlash'] as $k) {
@@ -61,7 +61,7 @@ final class HippoOpBench
     public function put(string $dev, string $case, string $byid, string $label, int $first, int $md = 0): void
     {
         $x = hippoWhyImage($case);
-        $size = $first * 512 + $x['size'] + 2 * HIPPO_MIB - $first * 512 % HIPPO_MIB;
+        $size = $first * 512 + $x['size'] + ($this->full ? 0 : 2 * HIPPO_MIB - $first * 512 % HIPPO_MIB);
         $ends = $label === 'mbr' ? hippoMakeMbr($first, intdiv($x['size'], 512), substr(md5($dev), 0, 4)) : hippoMakeGpt([[$first, $first + intdiv($x['size'], 512) - 1]], $size, 512, $dev);
         $this->b->disk($dev, $ends, [[1, $first * 512, $x['size']]], $byid, $size);
         $md > 0 && $this->b->md($md, $dev, $first * 512, $x['size']);
@@ -1396,6 +1396,17 @@ function testHippoOpSilent(): void
         same('hippo op silent: a second disk of that serial, without a place: with the array running as well nobody can say which one it is', ['unsure', true], [$cant(), $alone !== 'unsure']);
     } finally {
         $o->close();
+    }
+
+    // what another tool laid at the disk's very end lies in the partition, when that reaches so far: the good table doesn't bring it back, and he says so
+    foreach (['to the disk\'s end' => true, 'not that far' => false] as $what => $full) {
+        $o = new HippoOpBench('hippo-op-silent', 'mbr', full: $full);
+        try {
+            $o->accident('sdc', 'foreign');
+            same("hippo op silent: a foreign GPT, and the partition reaches $what", [null, $full], [$o->operate('disk1')['no'] ?? null, hippoOpState($GLOBALS['hippoPaths'])['ops'][0]['tail'] ?? null]);
+        } finally {
+            $o->close();
+        }
     }
 
     // beside an MBR there is one backup alone, and its name is taken
