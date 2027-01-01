@@ -1758,11 +1758,10 @@ function sheet(copy) {
       const b = el('section', 'hc-sheet-disk');
       b.append(el('h3', '', `${placeName(d)} · ${d.id}`),
         el('p', '', [T('file.bytes_n', { n: fmt.number(d.size), sector: d.sector || 512 }), what === 'table' ? LABEL[d.sheet.label || d.label] : '', T('card.as_of', { when: fmt.date(what === 'head' ? d.head : d.sheet.t || d.at) })].filter(Boolean).join(' · ')));
-      if (what === 'table' && d.luks) b.append(loud(T('sheet.luks')));
       d.sheet[what].forEach(([k, code], i) => {
         const pre = el('pre', 'code', code);
         pre.dataset.cmd = '1';                          // in the file broken only between two words of the shell (Office.paperCommands): marked and copied by hand it still is the same command
-        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), pre, copy(code));
+        b.append(el('h4', '', `${i + 1}. ${T(`sheet.do.${k}`)}`), ...(d.luks && what === 'table' && k === 'write' ? [loud(T('sheet.luks'))] : []), pre, copy(code));      // right above the one block that writes the table
       });
       if (what === 'table') b.append(el('h4', '', T('sheet.should')), tableBox(d.sheet.text));
       only.appendChild(b);
@@ -2314,7 +2313,7 @@ function troubleNote() {
   return [el('div', 'callout warn', `${T(`trouble.${trouble()}`)} ${then}`)];
 }
 
-/** A sheet from 2.1.0 or 2.1.1 may still lie about: until the user says so, and in an emergency above all, for then it would be used */
+/** A sheet of a version before 2.2.0 may still lie about: until the user says so, and in an emergency above all, for then it would be used */
 function oldSheet() {
   const now = file().old_sheet;
   if (now !== 'examine' && now !== 'download') return [];

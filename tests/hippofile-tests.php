@@ -4150,7 +4150,7 @@ function testHippoHome(): void
     hardeningRm($tmp);
 }
 
-/** A sheet from 2.1.0 or 2.1.1 may lie about: said where one can, until the user knows — never to anybody else */
+/** A sheet from 2.1.0 to 2.1.3 may lie about: said where one can, until the user knows — never to anybody else */
 function testHippoOldSheet(): void
 {
     $was = fn (string ...$v): array => array_map(fn (string $x, int $i): array => ['version' => $x, 'at' => 1000 + 100 * $i], $v, array_keys($v));
@@ -4159,25 +4159,35 @@ function testHippoOldSheet(): void
     $ran = $was('2.0.4', '2.1.0', '2.1.1');                          // 2.1.1 ended at 1200
     same('hippo old sheet: not examined since: examine first; one disk of two: still; both: download', ['examine', 'examine', 'download'],
         [$say(['A' => $e(1110, 1150)], $ran), $say(['A' => $e(1110, 1300), 'B' => $e(1110, 1150)], $ran), $say(['A' => $e(1110, 1300), 'B' => $e(1110, 1200)], $ran)]);
-    same('hippo old sheet: 2.1.0 alone, 2.1.1 alone, and later versions after them', ['examine', 'examine', 'download'],
-        [$say(['A' => $e(1050, 1060)], $was('2.0.4', '2.1.0')), $say(['A' => $e(900, 950)], $was('2.1.1')), $say(['A' => $e(1050, 9000)], $was('2.0.4', '2.1.1', '2.1.2', '2.1.3'))]);
+    same('hippo old sheet: 2.1.0 alone, 2.1.1 alone, and later versions after them', ['examine', 'examine', 'examine', 'download'],
+        [$say(['A' => $e(1050, 1060)], $was('2.0.4', '2.1.0')), $say(['A' => $e(900, 950)], $was('2.1.1')), $say(['A' => $e(1050, 1250)], $was('2.0.4', '2.1.1', '2.1.2', '2.1.3')), $say(['A' => $e(1050, 9000)], $was('2.0.4', '2.1.1', '2.1.2', '2.1.3'))]);
     same('hippo old sheet: installed later, never such a version, no history: nothing', [null, null, null],
-        [$say(['A' => $e(1110, 1150)], []), $say(['A' => $e(1110, 1150)], $was('2.0.4', '2.1.2')), $say(['A' => $e(1110, 1150)], $was('2.1.10', '12.1.0'))]);
+        [$say(['A' => $e(1110, 1150)], []), $say(['A' => $e(1110, 1150)], $was('2.0.4', '2.2.0')), $say(['A' => $e(1110, 1150)], $was('2.1.10', '12.1.0'))]);
+    same('hippo old sheet: 2.1.2 alone and 2.1.3 alone had one to replace too', ['examine', 'download'], [$say(['A' => $e(900, 950)], $was('2.1.2')), $say(['A' => $e(900, 1000)], $was('2.1.3'))]);
     same('hippo old sheet: no record, or the first examination after that version: there was no sheet', [null, null], [$say([], $ran), $say(['A' => $e(1200, 1300)], $ran)]);
     same('hippo old sheet: the table changed since, the one before it is from then; an entry that knows no time: said', ['download', 'examine'],
         [$say(['A' => $e(1250, 1300, ['was' => [['t' => 1110]]])], $ran), $say(['A' => ['table' => null, 'seen' => 1150]], $ran)]);
     same('hippo old sheet: a disk that is gone, or not in the record yet, holds nothing up; one read back from the flash wasn\'t examined', ['download', 'download', 'examine'],
         [$say(['A' => $e(1110, 1300), 'B' => $e(1110, 1150)], $ran, [], ['A' => $e(1110, 1300)]), $say(['A' => $e(1110, 1300)], $ran, [], ['A' => $e(1110, 1300), 'C' => null]), $say(['A' => $e(1110, 1300, ['flash' => true])], $ran)]);
-    same('hippo old sheet: the user knows', null, $say(['A' => $e(1110, 1150)], $ran, ['sheet_known' => true]));
+    $knew = $was('2.1.1', '2.1.2', '2.1.3');                          // 2.1.3 ended at 1200
+    same('hippo old sheet: «I know» as 2.1.3 wrote it counts for 2.1.0 and 2.1.1, not for a sheet of 2.1.2 or 2.1.3', [null, 'examine', 'examine'],
+        [$say(['A' => $e(1110, 1150)], $ran, ['sheet_known' => true]), $say(['A' => $e(900, 950)], $knew, ['sheet_known' => true]), $say(['A' => $e(900, 950)], $was('2.1.3'), ['sheet_known' => true])]);
+    same('hippo old sheet: … said after the last of them ended: known; said before: not', [null, null, 'examine'],
+        array_map(fn (int $at): ?string => $say(['A' => $e(900, 950)], $knew, ['sheet_known' => $at]), [1201, 1200, 1199]));
     $b = new HippoBench(hardeningTmp('hippo-oldsheet'));
     try {
         hippoFileKeep(['at' => 1150, 'last' => null, 'wake' => true, 'heads' => false, 'disks' => ['A' => $e(1110, 1150)]]);
+        hippoFileChange(fn (array $x): array => ['sheet_known' => true] + $x);        // as 2.1.3 left it
         $disks = hippoFile()['disks'];
+        $before = time();
+        same('hippo old sheet: known in 2.1.3, and 2.1.3 was replaced: said again', 'examine', hippoOldSheet(hippoFile(), [['e' => $disks['A']]], [['version' => '2.1.3', 'at' => $before]]));
         hippoSheetKnows();
         $f = hippoFile();
-        same('hippo old sheet: «I know, thanks» is kept, with everything else as it was', [true, 1150, true, $disks], [$f['sheet_known'] ?? null, $f['at'], $f['wake'], $f['disks']]);
+        $said = $f['sheet_known'] ?? null;
+        same('hippo old sheet: «I know, thanks» is kept with its time, and everything else as it was', [true, 1150, true, $disks], [is_int($said) && $said >= $before && $said <= time(), $f['at'], $f['wake'], $f['disks']]);
+        same('hippo old sheet: … and now it is known', null, hippoOldSheet($f, [['e' => $disks['A']]], [['version' => '2.1.3', 'at' => $before]]));
         hippoFileChange(fn (array $x): array => ['wake' => false] + $x);
-        same('hippo old sheet: … and outlives what is written after it', [true, false], [hippoFile()['sheet_known'] ?? null, hippoFile()['wake']]);
+        same('hippo old sheet: … and outlives what is written after it', [$said, false], [hippoFile()['sheet_known'] ?? null, hippoFile()['wake']]);
     } finally {
         $b->close();
     }

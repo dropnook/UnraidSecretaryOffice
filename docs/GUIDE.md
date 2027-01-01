@@ -727,7 +727,7 @@ to a disk, on the operating table and on your click: the partition table from th
   disks there are no blocks: the sheet says so, with the reason. Every block first looks at what is on the disk today and writes nothing when it finds anything the record doesn't know. An old
   signature of an earlier file system that was there when all was well is in the record too, and one that came later is shown as new. A record from before 2.1.2 may not know such an old one exactly: then the
   page says *examine once while the disk runs*, and download the sheet again after that.
-  - **A sheet from 2.1.0 or 2.1.1** has to be replaced: in rare cases its commands can overwrite data. If such a version ran here, the page says so until you press *I know, thanks*: examine, download the new sheet, throw the old one away.
+  - **A sheet from 2.1.0 to 2.1.3** has to be replaced: in rare cases its commands make data unreadable, for example if you have moved a partition since. If such a version ran here, the page says so until you press *I know, thanks*: examine, download the new sheet, throw the old one away.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
   - If a table is gone, or a foreign one stands there that leads to no file system, a board says so, whoever did it: don't restart, format nothing, and then what to do step by step. He finds out himself whether he can operate, and says it at once: then the steps
     end on the operating table. If not, they lead to the sheet or to the Unraid forum. A table that is gone or foreign never replaces the good one in the record; the last three are kept.

@@ -5084,6 +5084,8 @@ async function unsetDoctor(browser) {
         res.tested++;
         const locked = s.file.disks.filter((d) => d.luks && d.sheet && (d.sheet.table || []).length).length;
         if ((await text()).split(w['sheet.luks']).length - 1 !== locked) fail(`the sheet: with ${locked} encrypted disks it doesn't say as often that the commands can't see how big the file system in them is`);
+        const above = await page.evaluate((say) => [...document.querySelectorAll('.hc-sheet-stop')].filter((e) => e.innerText.trim() === say).map((e) => `${e.previousElementSibling?.innerText.replace(/^\d+\. /, '').trim()}|${e.nextElementSibling?.tagName}`), w['sheet.luks']);
+        if (above.some((x) => x !== `${w['sheet.do.write']}|PRE`)) fail(`the sheet: the word on an encrypted disk isn't right above the block that writes its table: ${above.join(' · ')}`);
         await page.emulateMedia({ media: 'print' });
         clean(await text(), 'the sheet on paper');
         await page.emulateMedia({ media: null });
@@ -5108,7 +5110,7 @@ async function unsetDoctor(browser) {
   return res;
 }
 
-// 2.1.3: a sheet from 2.1.0 or 2.1.1 may lie about: first «Examine now», then the way to the new one, until «I know, thanks»; nobody else sees a word of it. UC_SHOTS=<folder>: pictures (de)
+// A sheet from 2.1.0 to 2.1.3 may lie about: first «Examine now», then the way to the new one, until «I know, thanks»; nobody else sees a word of it. UC_SHOTS=<folder>: pictures (de)
 async function oldSheet(browser) {
   const res = { route: 'old sheet', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
   const t0 = Date.now();

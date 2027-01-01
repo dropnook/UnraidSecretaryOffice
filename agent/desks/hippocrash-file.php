@@ -8,7 +8,7 @@ declare(strict_types=1);
  * too, word for word the same, on his operating table (hippocrash-op.php). Every line of it tried word for word (docs/DEVELOPMENT.md, «The lab»).
  *
  * Kept in the data folder (LETGO_DATA: gone with him), hippocrash-file.json:
- *   {v, sheet_known: «I know, thanks» to the word on an old sheet (hippoOldSheet()), at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
+ *   {v, sheet_known: when «I know, thanks» was said to the word on an old sheet (hippoOldSheet(); true: said in 2.1.3, which kept no time), at: the last examination, last: {at, how, slept, skipped, why}, wake, heads: the switch, disks: serial => {name, place: parity|data|pool, pool, id, byid, size, sector, fs, uuid, luks,
  *    ran: he has seen it mounted here (since 2.1.2), blind: never, so neither its table nor its mark was taken (then only there),
  *    seen, flash: read back from the flash and not examined since, md: an array disk's device through which parity sees a write, mates: how many disks its pool had, boots: Unraid started from this disk too (only then there), part: the number of the
  *    partition its data lies in (0: nobody knows which), psize: how long that is, proof: {own, fits} — hippoProof() at the last examination: would he operate —, lag: the start of the server whose kernel didn't know the good table on
@@ -33,8 +33,11 @@ const HIPPO_HEADS  = 'hippocrash-heads';
 const HIPPO_TYPES  = ['xfs' => 'xfs', 'btrfs' => 'btrfs', 'zfs' => 'zfs_member', 'luks' => 'crypto_LUKS'];
 const HIPPO_MAGIC  = ['58465342' => 'xfs', '5f42485266535f4d' => 'btrfs', '4c554b53babe' => 'crypto_LUKS', '534b554cbabe' => 'crypto_LUKS', '0cb1ba0000000000' => 'zfs_member', '0000000000bab10c' => 'zfs_member',
                       '0101000000000000' . '0000000100000024' => 'zfs_member'];
-/** The versions whose sheet has to be replaced: its blocks took two file systems at once for «nothing there» and wrote (2.1.2) */
-const HIPPO_OLD_SHEET = ['2.1.0', '2.1.1'];
+/**
+ * The versions whose sheet has to be replaced. 2.1.0 and 2.1.1: its blocks took two file systems at once for «nothing there» and wrote. Up to 2.1.3: after a partition was moved they wrote the table from before,
+ * for the file system's first bytes at the old place still looked right (hippoSecond()).
+ */
+const HIPPO_OLD_SHEET = ['2.1.0', '2.1.1', '2.1.2', '2.1.3'];
 const HIPPO_GAP    = 32768;                // bytes before the first partition kept with the table: a foreign table's rest in there goes with the way back (Unraid's partitions begin at 32 KiB or later)
 const HIPPO_WAS    = 2;                    // tables kept besides the one that holds: three in all
 /** What of an entry doesn't go to the flash: all about headers, what moves with every examination, what is in doubt */
@@ -675,12 +678,15 @@ function hippoFlashIll(array $disks, array $ill, array $now): void
 /**
  * May a sheet of HIPPO_OLD_SHEET's lie about? The office can't know who downloaded one (the browser makes the file): so, whoever had a record while such a version ran here — without one there was no sheet.
  * null: no, or the user knows · examine: a disk here wasn't examined since, so the new sheet's blocks may stop beside an old signature (hippoOwn()) · download: only the new sheet is missing.
+ * «I know, thanks» counts for the sheets there were when it was said. 2.1.3 wrote only `true` for it, and asked about 2.1.0 and 2.1.1 alone.
  * $history: officeMarkRead()'s updated_from, `at`: when that version was replaced · $now: hippoFileNow()
  */
 function hippoOldSheet(array $file, array $now, array $history): ?string
 {
-    $until = max([0, ...array_column(array_filter($history, fn (array $u): bool => in_array($u['version'], HIPPO_OLD_SHEET, true)), 'at')]);
-    if ($until === 0 || !empty($file['sheet_known']) || !$file['disks']) {
+    $end = fn (array $versions): int => max([0, ...array_column(array_filter($history, fn (array $u): bool => in_array($u['version'], $versions, true)), 'at')]);
+    $until = $end(HIPPO_OLD_SHEET);
+    $known = $file['sheet_known'] ?? 0;
+    if ($until === 0 || ($known === true ? $end(['2.1.0', '2.1.1']) : (int) $known) >= $until || !$file['disks']) {
         return null;
     }
     $since = array_filter(array_merge(...array_values(array_map(fn (array $e): array => array_column(array_filter([$e['table'] ?? null, ...(array) ($e['was'] ?? [])], 'is_array'), 't'), $file['disks']))));
