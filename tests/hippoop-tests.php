@@ -1269,6 +1269,47 @@ function testHippoOpNight(): void
 /** The code itself: what the operating table can do to a disk is the sheet's four blocks and the way back from them, and nothing else in the office starts either */
 function testHippoOpCode(): void
 {
+    // while Unraid sends the driver a command its file is without that line for a moment (seen on a server, 30 ms): that is no array that runs
+    $driver = new class {
+        /** @var list<string> */
+        public static array $says = [];
+        public static int $asked = 0;
+        /** @var resource|null */
+        public $context;
+        private string $left = '';
+        public function stream_open(string $path, string $mode, int $options, ?string &$opened): bool
+        {
+            $this->left = self::$says[min(self::$asked++, count(self::$says) - 1)];
+            return true;
+        }
+        public function stream_read(int $n): string
+        {
+            [$out, $this->left] = [$this->left, ''];
+            return $out;
+        }
+        public function stream_eof(): bool
+        {
+            return $this->left === '';
+        }
+        /** @return array<string, int> */
+        public function stream_stat(): array
+        {
+            return [];
+        }
+    };
+    stream_wrapper_register('hippomd', $driver::class);
+    $GLOBALS['hippoOpPause'] = 1000;
+    try {
+        $stopped = function (string ...$says) use ($driver): array {
+            [$driver::$says, $driver::$asked] = [$says, 0];
+            return [hippoOpStopped(['fsState' => 'Stopped', 'mdState' => 'STOPPED'], ['mdstat' => 'hippomd://x', 'block' => dirname(__DIR__) . '/tests']), $driver::$asked];
+        };
+        same('hippo op stopped: at once · the line comes a moment later · it says the array runs · it never comes: no', [[true, 1], [true, 3], [false, 2], [false, 5]],
+            [$stopped("mdState=STOPPED\n"), $stopped('', "x=1\n", "mdState=STOPPED\n"), $stopped('', "mdState=STARTED\n"), $stopped('')]);
+    } finally {
+        unset($GLOBALS['hippoOpPause']);
+        stream_wrapper_unregister('hippomd');
+    }
     $op = php_strip_whitespace(OFFICE_DIR . '/agent/desks/hippocrash-op.php');
     $calls = function (string $code): array {
         preg_match_all('/(?<![\w$>])(run|runAll|exec|shell_exec|system|passthru|popen|proc_open|hostLaunch|hostRun|pcntl_exec)\((\[[^,\]]{0,60}(?:, [^,\]]{0,60}){0,1}|[^;]{0,20})/', $code, $m, PREG_SET_ORDER);

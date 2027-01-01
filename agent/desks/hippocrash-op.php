@@ -112,7 +112,11 @@ function hippoOpRuns(): bool
 /** Is the array stopped for sure: Unraid says so in exactly that word, and its driver runs none. Starting, stopping, formatting, a file that can't be read: no */
 function hippoOpStopped(array $var, array $paths): bool
 {
-    $md = preg_match('/^mdState=(.*)$/m', (string) @file_get_contents($paths['mdstat'] ?? '/proc/mdstat'), $m) ? trim($m[1]) : '';
+    // the driver's file says what its last command answered: while Unraid sends it one (a disk's partitions were read anew) it is without this line for some 30 ms
+    for ($i = 0, $md = ''; $i < 5 && $md === ''; $i++) {
+        $i > 0 && usleep((int) ($GLOBALS['hippoOpPause'] ?? 50000));
+        $md = preg_match('/^mdState=(.*)$/m', (string) @file_get_contents($paths['mdstat'] ?? '/proc/mdstat'), $m) ? trim($m[1]) : '';
+    }
     $runs = array_filter(@scandir($paths['block'] ?? '/sys/class/block') ?: ['md1'], fn (string $n): bool => preg_match('/^md\d+(?:p\d+)?$/D', $n) === 1);
     return ($var['fsState'] ?? '') === 'Stopped' && !str_starts_with((string) ($var['mdState'] ?? 'STARTED'), 'STARTED') && $md !== '' && !str_starts_with($md, 'STARTED') && $runs === [];
 }
@@ -892,8 +896,8 @@ function hippoOpPublic(array $paths, array $var, bool $runs, array $now = []): a
         // ended in the middle, and looked at since: the good table stands there all the same
         $holds = (in_array($phase, ['ok', 'reboot'], true) || $phase === 'writing' && $broken && ($d['seen'] ?? 0) > $o['at']) && $last === $o['op'] && $d !== null && in_array($d['state'], ['ok', 'lag', 'mark'], true);
         $parity = !empty($o['parity']) && !hippoOpChecked($var, $o['at']);
-        // the array was started since, and is stopped again: starting it is no news of this operation any more, and its parity check can wait while another disk comes first
-        $past = hippoOpStopped($var, $paths) && $o['start'] !== hippoWhyStart($var) && (!$parity || array_intersect(array_column($d['steps'] ?? [], 'do'), ['start', 'restart']) === []);
+        // the array was started since, and is stopped again: starting it is no news of this operation any more, and its parity check can wait while another disk comes first, or is beyond his help
+        $past = hippoOpStopped($var, $paths) && $o['start'] !== hippoWhyStart($var) && (!$parity || array_filter($d['steps'] ?? [], fn (array $s): bool => in_array($s['do'], ['start', 'restart'], true) && empty($s['pools'])) === []);
         $steps = !$holds ? [] : [...array_filter($d['steps'], fn (array $s): bool => $s['do'] === 'restart' || !$past && (!in_array($s['do'], ['files', 'examine'], true) || ($d['seen'] ?? 0) < $o['at'])), ...($parity && !$past ? [['do' => 'parity']] : [])];
         return ['phase' => $phase === 'reboot' && $knows($o) !== false ? 'ok' : $phase, 'told' => ($o['told'] ?? null) !== false || $knows($o) !== true, 'parity' => $parity, 'last' => $last === $o['op'], 'holds' => $holds, 'over' => ($d['seen'] ?? 0) > $o['at'] && ($broken || !hippoOpStopped($var, $paths) || in_array($d['state'], ['ok', 'lag', 'mark'], true)), 'steps' => $steps, 'tail' => $steps !== [] && !empty($o['tail'])]
             + array_intersect_key($o, array_flip(['op', 'at', 'end', 'name', 'id', 'size', 'label', 'stood', 'no', 'undone'])) + [

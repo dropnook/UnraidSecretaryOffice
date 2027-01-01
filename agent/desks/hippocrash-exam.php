@@ -944,6 +944,8 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
     $out = [];
     $run = hippoRun();
     $flash = hippoOpRecord();
+    $look = hippoOpKept('look');
+    $look = ($look['boot'] ?? null) === $boot ? (array) ($look['disks'] ?? []) : [];
     $free = array_map('diskstateId', hippoFreeDisks(hippoPaths(), $disks));
     foreach (hippoFileDisks($disks) as $name => $d) {
         $e = $d['twin'] ? null : $file['disks'][diskstateId($d)] ?? null;
@@ -961,6 +963,9 @@ function hippoFileNow(array $file, array $disks, int $now, string $sys = '/sys/c
         $copy = $flash[diskstateId($d)] ?? null;
         $cant = is_array($e['table'] ?? null) && ($copy['table']['key'] ?? null) !== $e['table']['key'] ? 'flash'
             : hippoOpCant($copy === null ? null : array_intersect_key($e ?? [], ['proof' => 1]) + $copy, (string) $name, ['twin' => $d['twin'] || in_array(diskstateId($d), $free, true)] + $d, ['block' => $sys]);
+        // he looked at it on the operating table since, and couldn't help: nobody is sent there again, until an examination says otherwise
+        $saw = $look[diskstateId($d)] ?? [];
+        $cant ??= ($saw['name'] ?? null) === (string) $name && ($saw['at'] ?? 0) > (int) ($e['seen'] ?? 0) && in_array($saw['no'] ?? null, HIPPO_OP_READ, true) ? $saw['no'] : null;
         $out[(string) $name] = ['state' => $state, 'todo' => hippoWay($state, $cant, !empty($sheet['table']), !empty($sheet['head'])), 'run' => ($d['fsStatus'] ?? '') === 'Mounted' || $d['up'], 'table' => $state !== 'gone' ? null : (!empty($e['gone']['other']) || is_array($e['new'] ?? null) ? 'other' : 'none'), 'after' => $state === 'gone' && !hippoStillRuns($e, $d, $starts ?? []), 'part' => $state === 'mark' && (!$e['mark']['marks'] || $e['mark']['uuid'] === $e['uuid']),
                                 'head' => empty($e['torn']) || $new ? null : (!empty($e['torn']['other']) ? 'other' : (!empty($e['torn']['half']) ? 'half' : (empty($e['head']) ? 'lost' : 'gone'))), 'open' => $open !== null, 'held' => $held,
                                 'way' => array_map(fn (string $w): bool => !empty($sheet[$w]), ['table' => 'table', 'marks' => 'marks', 'head' => 'head']), 'cant' => $cant, 'e' => $e, 'd' => $d];

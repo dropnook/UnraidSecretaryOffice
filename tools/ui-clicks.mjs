@@ -5464,6 +5464,7 @@ async function opDoctor(browser) {
       is(await has('op.bad_runs', { examine: w['exam.now'] }) && !await has('op.none'), 'broken off, the record from before knows of nothing: that nobody needs an operation is claimed');
       after.file.disks.forEach((x) => { x.at = after.op.ops[0].at + 60; });
       after.op.ops[0].over = true;
+      after.patients.forEach((p) => { p.cases = []; });
       after.op.saves = after.op.ops[0].files.slice(0, 1);
       await open(after);
       is(!await has('op.bad', { name: D2 }) && await has('op.line.broken') && !await has('op.bad_runs', { examine: w['exam.now'] }) && await has('op.none') && await has('op.left'), 'examined since: still to be examined, or a backup nobody tells of is not named');
