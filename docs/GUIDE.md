@@ -729,9 +729,9 @@ to a disk, on the operating table and on your click: the partition table from th
   page says *examine once while the disk runs*, and download the sheet again after that.
   - **A sheet from 2.1.0 or 2.1.1** has to be replaced: in rare cases its commands can overwrite data. If such a version ran here, the page says so until you press *I know, thanks*: examine, download the new sheet, throw the old one away.
   - It does **not** bring back a disk that was formatted anew, deleted files or a dead disk. For those you need a backup.
-  - If a table is gone, a board says so: don't restart, format nothing, download the sheet at once, copy away what matters, and only then stop the array and write back. Where he can't
-    operate on the disk, it says not to stop the array either. A table that is gone or different never replaces the good one in the record; the last three are kept. Did you repartition the disk yourself? *That was me* accepts the new one,
-    after asking once more.
+  - If a table is gone, or a foreign one stands there that leads to no file system, a board says so, whoever did it: don't restart, format nothing, and then what to do step by step. He finds out himself whether he can operate, and says it at once: then the steps
+    end on the operating table. If not, they lead to the sheet or to the Unraid forum. A table that is gone or foreign never replaces the good one in the record; the last three are kept.
+  - If you divided the disk anew and the new table leads to the same file system, he says nothing and takes the new one over once Unraid has mounted the disk with it. Only when it leads to *another* file system (formatted anew) does he ask, and *That was me* accepts it.
   - If a disk in the record can't be mounted, the first step is *Examine now*: that only reads, and it finds out whether the table, the signature or the header is missing.
   - From a disk he has never seen mounted here he takes over neither its table nor its signature, for they may be just what is wrong with it. The record says so.
   - **Header of encrypted disks** (off unless you switch it on): the small area at a disk's start without which it stays shut, even with the right password. A copy belongs to
@@ -743,19 +743,18 @@ to a disk, on the operating table and on your click: the partition table from th
 - **Sleeping disks** show what was seen when they were last awake, with the date.
 - **The operating table**, the second tab, has one operation: **writing the partition table back** from the disk record. It helps when the table was deleted, damaged or overwritten by a foreign one, and the
   files are still there. It does not help after formatting, against deleted files or a dying disk. Without a case the page says that no disk needs an operation.
-  - **The array has to be stopped.** While it runs the page says which disk needs it, whether he can operate on it at all, and the order: format nothing and don't restart; copy what matters and still opens; only then stop the
-    array and come straight back. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table. As long as a disk lacks its good table, don't start the array: Unraid may rebuild
-    the disk or offer to format it. If the array starts by itself after a restart, the page says where to switch that off.
+  - **The array has to be stopped.** While it runs the page shows the same board as the consulting hours, with the same steps: examine, for another disk may be hit too; copy what matters; download the sheet and the diagnostics, in case the server doesn't come up again; then stop the
+    array and come straight back. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table. Whether the array may be started is said in one sentence for all disks: not while another
+    one is still ill, for Unraid may rebuild it or offer to format it. An ill disk that is unplugged or has lost its place is named. If the array starts by itself after a restart, the page says where to switch that off.
   - First he looks at the disks (reading only; sleeping ones spin up). For a disk that needs it the page shows its serial number, what stands there today, the good table and where the backup copy goes; *Show details* has the numbers.
     You confirm with the serial number in front of you. No file is touched.
   - Before he writes he saves those places onto the boot drive (`/boot/<place>-…-start.img`, for a GPT also `-end.img`), reads the copy back and checks everything once more: the array, the serial number, the size, that nothing uses the disk, and that the
     file system from the record really is where the table says and fits into the good table's partition: if you made the partition and its file system bigger and he hasn't examined the disk since, the old table would cut it short. He can't see that
     inside an encrypted disk, and says so. Any doubt, and he writes nothing and says why.
-  - Afterwards: start the array, open a few files, and have him examine again in the disk record. If he says so, finish with a parity check with *Write corrections to parity* ticked: what replaced or wiped the table on an array disk went past the parity. He starts none of it himself.
+  - Afterwards a green card at the top says that the table is back and what comes next: start the array, open a few files, have him examine again, and for an array disk finish with a parity check with *Write corrections to parity* ticked: what replaced or wiped the table went past the parity. He starts none of it himself. Earlier operations are a line each.
   - **Undo** puts back exactly what stood there before, as long as the array wasn't started, the server not restarted and nothing written to the disk since. The copies in `/boot` stay, even when you let him go.
   - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten. Copies in `/boot` that his log says nothing about are named on the page.
-  - If you divided the disk anew yourself, that is no case for him: press *That was me* in the disk record. If today's table leads to the same file system and it fits in, he takes it for that and writes nothing.
-  - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors. The page says so, with what to do instead.
+  - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors, and file systems he can't check himself (ext2/3/4, NTFS, exFAT). He says so already while the array runs, with what to do instead: for ext2/3/4 that is the sheet.
 - Only what Mr. Backupsy's runs made counts as a backup. Counters are compared with the
   last 30 days, beginning when Dr. Hippocrash is hired.
 
