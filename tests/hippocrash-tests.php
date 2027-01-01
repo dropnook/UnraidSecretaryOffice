@@ -1358,10 +1358,9 @@ function testHippoWords(): void
         }
     }
     same('hippo words: his own sentences: as many as their letters', [], $wrong);
-    // the operating table: a place, and no promise. Neither his page nor any text of the office announces an operation
+    // the operating table: one operation, and no promise of another. Neither his page nor any text of the office announces one
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
-    same('hippo words: the operating table: one sentence, and what to do in an emergency', [true, true, [], false], [($l['de']['table.empty'] ?? '') === 'Zurzeit sind noch keine Operationen möglich.', isset($de['bubble.table']),
-        array_values(array_filter(array_keys($de), fn (string $k): bool => preg_match('/^(?:op|never)\\./', $k) === 1)), str_contains($js, 'OPERATIONS')]);
+    same('hippo words: the operating table: without a case he says that nobody needs an operation', ['Zurzeit braucht keine deiner Disks eine Operation.', false], [$de['op.none'] ?? null, isset($de['table.empty'])]);
     $later = ['en' => '/comes later|planned|coming soon|will be able/i', 'de' => '/kommt später|geplant|demnächst|bald möglich/iu', 'it' => '/arriverà|in arrivo|previst|più avanti/iu', 'fr' => '/plus tard|prévu|bientôt/iu', 'es' => '/más adelante|previst|próximamente/iu'];
     $said = [];
     foreach ($l as $c => $all) {

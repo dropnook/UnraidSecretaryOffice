@@ -568,7 +568,8 @@ function hippoOpFirst(string $id, array $now, array $raw): ?array
  */
 function hippoOpFast(array $op, array $ops, array $var, ?array $k, array $paths): ?string
 {
-    $newer = array_filter($ops, fn (array $o): bool => $o['id'] === $op['id'] && $o['at'] >= $op['at'] && $o['op'] !== $op['op'] && $o['phase'] !== 'stop');
+    // newer: whatever stands before it in the log (its order, not the clock: that one can be set back)
+    $newer = array_filter(array_slice($ops, 0, (int) array_search($op['op'], array_column($ops, 'op'), true)), fn (array $o): bool => $o['id'] === $op['id'] && $o['phase'] !== 'stop');
     return match (true) {
         !in_array($op['phase'], HIPPO_OP_DONE, true) || !is_array($op['back'] ?? null) || !is_string($op['after'] ?? null) => 'nothing',
         $newer !== [] => 'later',

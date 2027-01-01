@@ -1424,7 +1424,7 @@ function testHippoExamWaits(): void
     }
 }
 
-/** He writes to no disk: every question he can ask one reads, and nothing in his files opens a device in any other way */
+/** But on his operating table (testHippoOpCode()) he writes to no disk: every question he can ask one reads, and nothing in his other files opens a device in any other way */
 function testHippoReadsOnly(): void
 {
     $reads = ['dd' => '/^dd if=\S+ bs=\S+ count=\S+ (?:skip=\S+ )?iflag=\S+ status=none$/', 'sfdisk' => '/^sfdisk -d \S+$/', 'wipefs' => '/^wipefs -n -J -O \S+ \S+$/',
@@ -1434,7 +1434,7 @@ function testHippoReadsOnly(): void
     // the check itself, on words that are never run
     same('hippo reads only: … and one that writes would stand out', 5, count($bad([['dd', 'of=/dev/{dev}', 'bs=1M', 'count={n}', 'iflag=direct', 'status=none'], ['sfdisk', '/dev/{dev}'], ['wipefs', '-a', '/dev/{dev}'], ['smartctl', '-s', 'off', '/dev/{dev}'], ['hdparm', '-y', '/dev/{dev}']])));
     $src = [];
-    foreach (glob(OFFICE_DIR . '/agent/desks/hippocrash*.php') ?: [] as $f) {
+    foreach (array_diff(glob(OFFICE_DIR . '/agent/desks/hippocrash*.php') ?: [], [OFFICE_DIR . '/agent/desks/hippocrash-op.php']) as $f) {
         $src[basename($f)] = php_strip_whitespace($f);
     }
     $all = implode("\n", $src);
