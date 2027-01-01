@@ -890,7 +890,7 @@
   "board.why_type_back": "Si Unraid indique ensuite toujours «Unmountable», par exemple «wrong or no file system» : ne formate pas, remets le type sur «auto» et demande sur le forum Unraid.",
   "board.why_log": "N'efface pas le journal : les dernières secondes avant le plantage ne se trouvent que là, une copie des fichiers ne les contient pas non plus.",
   "board.why_log_copy": "Copie d'abord les fichiers de {name} sur un autre disque : en lecture seule, Btrfs s'ouvre encore le plus souvent malgré ce dégât, mais sans les dernières secondes. Demande sur le forum Unraid comment faire et montre ce qui figure plus bas sous «Ce que j'ai vu».",
-  "sheet.beside_unread": "{names} : à côté du système de fichiers se trouve une ancienne signature que je ne connais pas encore exactement. Tant qu'elle est là, les commandes s'arrêtent et n'écrivent rien. Examine le disque une fois pendant qu'il fonctionne, puis télécharge la feuille à nouveau.",
+  "sheet.beside_unread": "{names} : à côté du système de fichiers se trouve une ancienne signature que je ne connais pas encore exactement. Tant qu'elle est là, les commandes s'arrêtent et n'écrivent rien. Examine le disque une fois pendant qu'il fonctionne, puis télécharge la feuille à nouveau. Si le disque ne s'ouvre déjà plus, demande sur le forum Unraid.",
   "sheet.beside_nameless": "{names} : à côté du système de fichiers se trouve autre chose qui ne peut pas être nommé avec certitude. Tant que c'est là, les commandes s'arrêtent et n'écrivent rien. En cas d'urgence, demande sur le forum Unraid.",
   "file.beside": "S'y trouve aussi",
   "file.beside_new": "Nouveau à côté : {what}",

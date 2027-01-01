@@ -890,7 +890,7 @@
   "board.why_type_back": "Sagt Unraid danach immer noch «Unmountable», zum Beispiel «wrong or no file system»: nicht formatieren, den Typ zurück auf «auto» stellen und im Unraid-Forum fragen.",
   "board.why_log": "Das Log nicht löschen: Die letzten Sekunden vor dem Absturz stehen nur dort, auch eine Kopie der Dateien enthält sie nicht.",
   "board.why_log_copy": "Zuerst die Dateien von {name} auf eine andere Disk kopieren: Nur zum Lesen lässt sich Btrfs bei diesem Schaden meist noch öffnen, ohne die letzten Sekunden. Wie das geht, im Unraid-Forum fragen und zeigen, was unten unter «Was ich gesehen habe» steht.",
-  "sheet.beside_unread": "{names}: Neben dem Dateisystem steht eine alte Kennung, die ich noch nicht genau kenne. Solange sie da steht, halten die Befehle an und schreiben nichts. Untersuch die Disk einmal, solange sie läuft, und lade dann das Blatt neu herunter.",
+  "sheet.beside_unread": "{names}: Neben dem Dateisystem steht eine alte Kennung, die ich noch nicht genau kenne. Solange sie da steht, halten die Befehle an und schreiben nichts. Untersuch die Disk einmal, solange sie läuft, und lade dann das Blatt neu herunter. Geht die Disk schon nicht mehr auf, im Unraid-Forum fragen.",
   "sheet.beside_nameless": "{names}: Neben dem Dateisystem steht noch etwas, das sich nicht eindeutig benennen lässt. Solange es da steht, halten die Befehle an und schreiben nichts. Im Notfall im Unraid-Forum fragen.",
   "file.beside": "Daneben steht noch",
   "file.beside_new": "Daneben steht neu: {what}",
