@@ -2043,7 +2043,9 @@ function opButton(text, fn, cls = '') {
 }
 
 /** Why not, in a sentence and with the way out: every reason the agent has (hippoOpNo(), hippoOpHeld(), hippoOpWrite()) */
-const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, p) : T('op.no.failed', p); };
+const opNo = (no, p) => { const k = String(no).startsWith('held_') ? 'held' : no; const v = { ok: T('file.mine'), examine: T('exam.now'), ...p }; return Office.has(`${ID}.op.no.${k}`) ? T(`op.no.${k}`, v) : T('op.no.failed', v); };
+/** Unraid starts the array by itself after a restart: then that is switched off before anybody restarts the server. Nothing where it is off already */
+const opAuto = () => ((table || (state && state.op) || {}).auto ? [T('op.auto')] : []);
 const kb = (bytes) => fmt.number(bytes / 1024, bytes % 1024 ? 1 : 0);
 const opBytes = (d) => T(d.end ? 'op.bytes_both' : 'op.bytes_start', { kb: kb(d.start), n: Math.round(d.end / (d.sector || 512)) });
 const opWho = (d) => [d.id, d.size ? size(d.size) : ''].filter(Boolean).join(' · ');
@@ -2077,14 +2079,13 @@ function opCard(d, title, lines, more) {
 
 // … while the array runs: from the record, as it was seen last
 
-/** The disks whose table isn't the good one any more, and those «Investigate» found one of its copies broken on */
+/** The disks whose table isn't the good one any more, and those «Investigate» found one of its copies broken on. Written back since (`back`): what the record says of it is old */
 function opCases() {
   const front = new Set(patients().flatMap((p) => cases(p).filter((c) => c.why && c.why.kind === 'front').map(() => p.name)));
-  const done = (d) => ops().find((o) => o.id === d.id && ['ok', 'reboot'].includes(o.phase) && o.at > (d.at || 0));           // written back since he last read it: what the record says of it is old
-  return filed().filter((d) => d.place !== 'parity' && (['gone', 'changed'].includes(d.state) || front.has(d.name)) && !done(d)).map((d) => ({ d, front: d.state !== 'gone' && d.state !== 'changed' }));
+  return filed().filter((d) => d.place !== 'parity' && !d.back && (['gone', 'changed'].includes(d.state) || front.has(d.name))).map((d) => ({ d, front: d.state !== 'gone' && d.state !== 'changed' }));
 }
-/** Why he wouldn't operate on it, as far as the record knows; '' — nothing speaks against it */
-const opCant = (d) => (d.lost ? 'none' : d.sheet && d.sheet.no ? d.sheet.no : d.skip ? 'errors' : d.way && d.way.table ? '' : 'way');
+/** Why he wouldn't operate on it — what he would say with the array stopped, he says now already (hippoOpCant()); '' — nothing known speaks against it */
+const opCant = (d) => (d.lost ? 'none' : d.skip ? 'errors' : d.cant || '');
 function opRunning() {
   if (!known()) return [];
   const list = opCases();
@@ -2098,10 +2099,11 @@ function opRunning() {
     const name = placeName(d);
     const title = T(`op.state.${front ? 'front' : d.state === 'gone' ? 'gone' : 'other'}`, { name });
     const no = opCant(d);
-    if (no) return opCard(d, title, [opNo(no, { name })]);
-    // tried with an MBR alone: with a GPT Unraid took the disk for another one as soon as the array was stopped
-    const last = d.place === 'data' && d.state === 'gone' && d.label === 'mbr' ? T('op.runs_on') : T('op.copy_first');
-    return opCard(d, title, [d.state === 'changed' ? T('op.yours', { ok: T('file.mine') }) : '', last, T('op.stop_first')]);
+    const mine = d.state === 'changed' ? T('op.yours', { ok: T('file.mine') }) : '';
+    if (no) return opCard(d, title, [mine, opNo(no, { name }), ['examine', 'flash'].includes(no) ? '' : T('op.cant_runs')]);
+    const way = el('ol', 'hc-list');
+    ['op.go_1', 'op.go_2', 'op.go_3'].forEach((k) => way.appendChild(el('li', '', T(k))));
+    return opCard(d, title, [mine], [way]);
   });
 }
 
@@ -2121,10 +2123,15 @@ function opStopped() {
   const said = table.said;
   if (said && said.no && !opWorks() && !(said.do === 'look')) {
     const d = opDisks().find((x) => x.name === said.name) || { name: said.name || '' };
-    // half a table: something was written, so never «not operated»
-    const head = ['half', 'undo_half'].includes(said.no) ? '' : `${T(said.do === 'undo' ? 'op.failed_undo' : 'op.failed', { name: placeName(d) })} `;
-    out.push(el('div', 'callout warn', head + opNo(said.no, { name: placeName(d) })));
+    // «not operated» only where that is sure: not when something was written or he was ended in the middle, and not when the good table stands there, whoever wrote it
+    const head = ['half', 'undo_half', 'astray', 'failed', 'ok'].includes(said.no) ? '' : `${T(said.do === 'undo' ? 'op.failed_undo' : 'op.failed', { name: placeName(d) })} `;
+    const c = el('div', 'callout warn', head + opNo(said.no, { name: placeName(d) }));
+    // a disk he can't say anything of is on no card below, so what must not be done now stands here
+    if (!['ok', 'mine'].includes(said.no) && !(d.look && d.look.state)) c.append(el('br'), el('span', '', T('op.start_not')));
+    if (String(said.no).startsWith('held')) opAuto().forEach((x) => c.append(el('br'), el('span', '', x)));
+    out.push(c);
   }
+  if (said && said.log === false && !opWorks()) out.push(el('div', 'callout warn', T('op.no_log')));
   const look = (again) => opButton(T(again ? 'op.again' : 'op.look'), () => opSend('op_look'), again ? 'small plain' : '');
   if (!table.at) {
     const c = el('div', 'hc-free');
@@ -2139,15 +2146,15 @@ function opStopped() {
   const old = fine.filter((d) => d.look.old);               // the good table stands there, and the server still works with another
   const rest = opDisks().filter((d) => !d.look || !d.look.state);
   const say = (l) => Office.namesSome(l.map(placeName));
-  const sum = el('div', 'callout');
+  const sum = el('div', 'hc-part-box');
   if (!bad.length) sum.appendChild(el('strong', '', `${T(rest.length ? 'op.none_seen' : 'op.none')} `));
   sum.append(el('span', '', [fine.length ? T('op.fine', { n: fine.length, names: say(fine) }) : '', T('op.at', { when: when(table.at) })].filter(Boolean).join(' ')));
   sum.appendChild(el('div', 'hc-act')).appendChild(look(true));
-  if (old.length) out.push(el('div', 'callout warn', T('op.old', { names: say(old) })));
+  if (old.length) out.push(el('div', 'callout warn', [T('op.old', { names: say(old) }), ...opAuto()].join(' ')));
   out.push(...bad.map(opPatient), sum);
   if (rest.length) {
     const box = el('div', 'hc-part-box');
-    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo((d.look && d.look.no) || d.no || 'unread', { name: placeName(d) })}`)));
+    box.append(el('h4', '', T('op.rest')), list(rest.map((d) => `${placeName(d)}: ${opNo((d.look && d.look.no) || d.no || 'unread', { name: placeName(d) })}`)), el('p', '', T('op.rest_ask')));
     out.push(box);
   }
   return out;
@@ -2159,18 +2166,24 @@ function opPatient(d) {
   const l = d.look;
   const title = T(`op.state.${l.state}`, { name });
   const no = d.no || l.no;
-  if (no) return opCard(d, title, [opNo(no, { name })]);
-  const rows = facts([[T('op.today'), l.parts ? names(tableLines(l.now)) : T('op.today_none')], [T('op.good', { kind: LABEL[d.label] || '–' }), names(tableLines(d.text))], [T('op.writes'), opBytes(d)], [T('op.saves'), T('op.saves_text')]]);
+  const mine = l.state === 'other' && no !== 'mine' ? T('op.yours_stopped', { ok: T('file.mine') }) : '';
+  const luks = d.luks ? T('op.luks') : '';
+  if (no) return opCard(d, title, [opNo(no, { name }), ...(String(no).startsWith('held') ? opAuto() : []), mine, no === 'mine' ? '' : T('op.start_not')]);
+  const good = tableLines(d.text);
+  const now = l.state === 'other' ? T('op.now_other', { n: l.parts }) : l.state === 'gone' ? T('op.today_none') : T('op.now_torn');
+  const rows = facts([[T('op.today'), now], [T('op.good'), T('op.good_is', { kind: LABEL[d.label] || '–', n: good.length })], [T('op.saves'), T('op.saves_text')]]);
+  const exact = el('details', 'hc-details');
+  exact.append(el('summary', '', T('op.exact')), facts([[T('op.today'), l.parts ? names(tableLines(l.now)) : T('op.today_none')], [T('op.good'), names(good)], [T('op.writes'), opBytes(d)]]));
   const row = el('div', 'hc-act');
   row.appendChild(opButton(T('op.go'), () => opAsk(d)));
-  return opCard(d, title, [T('op.found', { fs: fsName(d.fs) }), T('op.start_after')], [rows, row]);
+  return opCard(d, title, [T('op.found', { fs: fsName(d.fs) }), mine, luks, T('op.start_not')], [rows, exact, row]);
 }
 
 function opAsk(d) {
   const name = placeName(d);
   const box = el('div', 'hc-ask');
   box.append(el('p', '', T('op.ask_serial')), el('p', 'hc-serial', opWho(d)),
-    list([T('op.ask_writes', { what: opBytes(d) }), T('op.ask_files'), T('op.ask_saves'), T('op.ask_wait')]));
+    list([d.look.state === 'other' ? T('op.yours_stopped', { ok: T('file.mine') }) : '', d.luks ? T('op.luks') : '', T('op.ask_writes', { what: opBytes(d) }), T('op.ask_files'), T('op.ask_saves'), T('op.ask_wait')].filter(Boolean)));
   ask({ title: T('op.ask', { name }), body: box,
     buttons: [{ text: Office.t('common.cancel') }, { text: T('op.go'), kind: 'danger', act: () => { opSend('op_write', { disk: d.name, id: d.id, seen: d.look.seen }); return true; } }] });
 }
@@ -2180,21 +2193,25 @@ function opAsk(d) {
 const opPlace = (o) => placeName([...opDisks(), ...filed()].find((d) => d.id === o.id && d.name === o.name) || { name: o.name });
 function opText(o) {
   const p = { name: opPlace(o) };
-  if (o.broken) return [T(o.phase === 'undoing' ? 'op.broken_undo' : 'op.broken', p)];
-  if (o.phase === 'ok') return [T('op.done', p), T(o.parity ? 'op.after_parity' : 'op.after')];
-  if (o.phase === 'reboot') return [T('op.done_reboot', p), ...(o.parity ? [T('op.after_parity')] : [])];
-  if (o.phase === 'half') return [T('op.half', p)];
-  if (o.phase === 'undone') return [T(o.told === false ? 'op.undone_reboot' : 'op.undone', p)];
-  if (o.phase === 'undo_half') return [T('op.undo_half', p)];
-  return [];
+  const parity = o.parity ? [T('op.after_parity')] : [];
+  if (o.broken) return [T(o.phase === 'undoing' ? 'op.broken_undo' : 'op.broken', p), ...parity];
+  if (o.phase === 'ok') return [T('op.done', p), T('op.after'), ...parity];
+  if (o.phase === 'reboot') return [T('op.done_reboot', p), ...opAuto(), T('op.after'), ...parity];
+  if (o.phase === 'undone') return o.told === false ? [T('op.undone_reboot', p), ...opAuto()] : [T('op.undone', p)];
+  return ['half', 'astray', 'undo_half'].includes(o.phase) ? [T(`op.${o.phase}`, p)] : [];
+}
+/** … and the backups in /boot no operation here tells of */
+function opLeft() {
+  const files = table && Array.isArray(table.saves) ? table.saves : [];
+  return files.length ? [el('p', 'hc-serial', T('op.left', { files: files.map((f) => `/boot/${f}`).join(', ') }))] : [];
 }
 function opPast() {
   const some = ops().filter((o) => opText(o).length);
-  if (!some.length) return [];
+  if (!some.length) return opLeft();
   const s = el('section', 'section');
   s.appendChild(Office.sectionHead(T('op.past'), '', { place: 'op.past' }));
   some.slice(0, 3).forEach((o, i) => {
-    const bad = o.broken || ['half', 'undo_half'].includes(o.phase);
+    const bad = o.broken || ['half', 'astray', 'undo_half'].includes(o.phase);
     const box = el('div', `hc-part-box hc-op${bad ? ' hc-op-bad' : ''}`);
     box.appendChild(el('h4', '', `${opPlace(o)}, ${when(o.at)}`));
     box.appendChild(el('p', 'hc-serial', opWho(o)));
@@ -2206,6 +2223,7 @@ function opPast() {
     }
     s.appendChild(box);
   });
+  s.append(...opLeft());
   return [s];
 }
 function opUndo(o) {

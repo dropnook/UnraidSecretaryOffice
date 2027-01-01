@@ -950,7 +950,7 @@
   "newcomer.title": "New in the office: {name}",
   "bubble.newcomer": "New in the office: you can hire {name} now.",
   "newcomer.fanboy": "He runs your fans by what actually gets warm. Until you have set him up and handed him the fans he runs nothing — you can hire him in my team.",
-  "newcomer.hippocrash": "The disk doctor: SMART values in plain words, what you would lose if a disk failed today, a record of the partition tables, and what to leave alone in an emergency. Writes to no disk.",
+  "newcomer.hippocrash": "The disk doctor: SMART values in plain words, what you would lose if a disk failed today, a record of the partition tables, and what to leave alone in an emergency. Writes to a disk only to bring back a lost partition table, on your click.",
   "newcomer.go": "Go to hiring",
   "newcomer.away": "Put away",
   "newcomer.away_title": "The card won't come back — you can hire {name} in the team any time."

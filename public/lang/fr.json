@@ -439,7 +439,7 @@
   "office.supporter_remove_do": "Retirer",
   "office.supporter_removed": "La clé de soutien a été retirée.",
   "agent.array_stopped_title": "L'array est arrêté.",
-  "agent.array_stopped_text": "Le secrétariat garde ses données dans {dir} — il se remet au travail dès que l'array tourne.",
+  "agent.array_stopped_text": "Le secrétariat garde ses données dans {dir}. Il se remet au travail dès que l'array tourne.",
   "agent.no_appdata_title": "Le partage appdata manque.",
   "agent.no_appdata_text": "Le secrétariat garde ses données dans {dir}, mais {appdata} manque. Pour corriger : recrée le partage sous ⟦Shares⟧ ou remets le dossier en place.",
   "agent.label_home": "Premier démarrage",

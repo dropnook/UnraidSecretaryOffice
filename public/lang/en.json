@@ -439,7 +439,7 @@
   "office.supporter_remove_do": "Remove",
   "office.supporter_removed": "The supporter key has been removed.",
   "agent.array_stopped_title": "The array is stopped.",
-  "agent.array_stopped_text": "The office keeps its data in {dir} — it gets back to work as soon as the array runs.",
+  "agent.array_stopped_text": "The office keeps its data in {dir}. It gets back to work as soon as the array runs.",
   "agent.no_appdata_title": "The share appdata is missing.",
   "agent.no_appdata_text": "The office keeps its data in {dir}, but {appdata} is missing. How to fix it: create the share again under ⟦Shares⟧, or bring the folder back.",
   "agent.label_home": "First start",

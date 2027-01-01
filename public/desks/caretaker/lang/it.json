@@ -950,7 +950,7 @@
   "newcomer.title": "Nuovo in segreteria: {name}",
   "bubble.newcomer": "Nuovo in segreteria: ora puoi assumere {name}.",
   "newcomer.fanboy": "Regola le tue ventole in base a ciò che si scalda davvero. Finché non l'hai configurato e non gli hai affidato le ventole non regola nulla — puoi assumerlo nel mio team.",
-  "newcomer.hippocrash": "Il medico dei dischi: i valori SMART in parole semplici, che cosa perderesti se oggi uno si guastasse, una scheda con le tabelle delle partizioni e che cosa non fare in caso di emergenza. Non scrive su nessun disco.",
+  "newcomer.hippocrash": "Il medico dei dischi: i valori SMART in parole semplici, che cosa perderesti se oggi uno si guastasse, una scheda con le tabelle delle partizioni e che cosa non fare in caso di emergenza. Su un disco scrive solo per riportare una tabella delle partizioni persa, su tuo clic.",
   "newcomer.go": "Vai ad assumere",
   "newcomer.away": "Metti via",
   "newcomer.away_title": "La scheda non tornerà — puoi assumere {name} nel team quando vuoi."

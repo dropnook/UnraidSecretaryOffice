@@ -439,7 +439,7 @@
   "office.supporter_remove_do": "Entfernen",
   "office.supporter_removed": "Der Unterstützer-Schlüssel ist entfernt.",
   "agent.array_stopped_title": "Das Array ist gestoppt.",
-  "agent.array_stopped_text": "Das Sekretariat hat seine Daten in {dir} — es arbeitet wieder, sobald das Array läuft.",
+  "agent.array_stopped_text": "Das Sekretariat hat seine Daten in {dir}. Es arbeitet wieder, sobald das Array läuft.",
   "agent.no_appdata_title": "Das Share appdata fehlt.",
   "agent.no_appdata_text": "Das Sekretariat speichert in {dir}, aber {appdata} fehlt. So behebst du es: Lege den Share unter ⟦Shares⟧ wieder an oder hol den Ordner zurück.",
   "agent.label_home": "Erster Start",

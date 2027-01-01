@@ -439,7 +439,7 @@
   "office.supporter_remove_do": "Quitar",
   "office.supporter_removed": "Se ha quitado la clave de apoyo.",
   "agent.array_stopped_title": "El array está detenido.",
-  "agent.array_stopped_text": "La secretaría guarda sus datos en {dir} — vuelve al trabajo en cuanto el array esté en marcha.",
+  "agent.array_stopped_text": "La secretaría guarda sus datos en {dir}. Vuelve al trabajo en cuanto el array esté en marcha.",
   "agent.no_appdata_title": "Falta el recurso compartido appdata.",
   "agent.no_appdata_text": "La secretaría guarda sus datos en {dir}, pero falta {appdata}. Cómo arreglarlo: vuelve a crear el recurso compartido en ⟦Shares⟧ o recupera la carpeta.",
   "agent.label_home": "Primer inicio",
