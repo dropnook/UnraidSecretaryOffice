@@ -564,6 +564,8 @@
   "search.items": {"one": "1 voce", "other": "{n} voci"},
   "search.none": "Nessun risultato per «{q}».",
   "search.not_hired": "non assunto",
+  "search.stopped": "quando l'array è avviato",
+  "search.stopped_text": "{name} torna appena l'array è avviato.",
   "search.not_there": "«{name}» al momento non è sulla pagina — compare quando c'è qualcosa da mostrare.",
   "search.kind.desk": "Scrivania",
   "search.kind.section": "Sezione",

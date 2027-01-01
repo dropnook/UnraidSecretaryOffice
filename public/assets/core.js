@@ -1395,11 +1395,15 @@ Office.dialog = function dialog({ title, body, buttons, wide, onClose, modal, on
 
   foot.innerHTML = '';
   const made = [];
+  // opened by a double click: its second half lands on what has just come up under the pointer — the page behind (which closed the question at once), or a button of it
+  const opened = performance.now();
+  const second = (e) => e.detail > 1 && performance.now() - opened < 500;
   if (ownFoot) foot.appendChild(ownFoot);
   (ownFoot ? [] : buttons || [{ text: t('common.close') }]).forEach((b) => {
     const btn = el('button', 'btn' + (b.kind === undefined ? ' plain' : b.kind ? ' ' + b.kind : ''), b.text);
     btn.type = 'button';
-    btn.onclick = async () => {
+    btn.onclick = async (e) => {
+      if (e && second(e)) return;
       if (b.act) {
         const before = made.map((x) => x.disabled);
         made.forEach((x) => { x.disabled = true; });   // no double requests
@@ -1469,7 +1473,7 @@ Office.dialog = function dialog({ title, body, buttons, wide, onClose, modal, on
     }
   }
   document.addEventListener('keydown', onKey);
-  me.onclick = (e) => { if (e.target === backdrop && !modal) close(); };
+  me.onclick = (e) => { if (e.target === backdrop && !modal && performance.now() - opened >= 500) close(); };
   backdrop.onclick = me.onclick;
   backdrop.onwheel = dialogWheel;
   dialogTop = me;
@@ -5269,7 +5273,7 @@ function renderPalette() {
     } else if (r.detail) text.appendChild(el('span', 'palette-detail', r.detail));
     const chips = el('span', 'palette-chips');
     chips.appendChild(el('span', 'chip quiet', t(`search.kind.${r.kind}`)));
-    if (!r.hired) chips.appendChild(el('span', 'chip quiet', t('search.not_hired')));
+    if (!r.hired) chips.appendChild(el('span', 'chip quiet', t(noData() ? 'search.stopped' : 'search.not_hired')));
     li.append(icon, text, chips);
     li.addEventListener('mousedown', (e) => e.preventDefault());       // the field keeps the focus
     li.addEventListener('mousemove', () => { if (p.active !== i) paletteActive(i); });
@@ -5317,6 +5321,10 @@ Office.goToPlace = function goToPlace(r) {
   if (r.act) {
     r.act();
     if (r.anchor) Office.reveal(r.anchor, { name: r.label, part: r.part });
+    return;
+  }
+  if (!r.hired && noData()) {                // not let go: everybody is back once the array runs
+    Office.toast(t('search.stopped_text', { name: t(`${r.desk}.name`) }));
     return;
   }
   if (!r.hired) {

@@ -558,6 +558,8 @@
   "search.items": {"one": "1 item", "other": "{n} items"},
   "search.none": "Nothing found for «{q}».",
   "search.not_hired": "not hired",
+  "search.stopped": "once the array runs",
+  "search.stopped_text": "{name} is back as soon as the array runs.",
   "search.not_there": "«{name}» isn't on the page right now — it shows when there is something to show.",
   "search.kind.desk": "Desk",
   "search.kind.section": "Section",

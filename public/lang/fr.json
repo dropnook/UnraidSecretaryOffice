@@ -564,6 +564,8 @@
   "search.items": {"one": "{n} élément", "other": "{n} éléments"},
   "search.none": "Rien trouvé pour «{q}».",
   "search.not_hired": "pas engagé",
+  "search.stopped": "quand l'array tourne",
+  "search.stopped_text": "{name} est de retour dès que l'array tourne.",
   "search.not_there": "«{name}» n'est pas sur la page pour l'instant — il apparaît quand il y a quelque chose à montrer.",
   "search.kind.desk": "Bureau",
   "search.kind.section": "Section",

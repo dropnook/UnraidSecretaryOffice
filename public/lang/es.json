@@ -564,6 +564,8 @@
   "search.items": {"one": "1 elemento", "other": "{n} elementos"},
   "search.none": "Nada encontrado para «{q}».",
   "search.not_hired": "no contratado",
+  "search.stopped": "cuando el array funcione",
+  "search.stopped_text": "{name} vuelve en cuanto el array funcione.",
   "search.not_there": "«{name}» no está en la página ahora mismo — aparece cuando hay algo que mostrar.",
   "search.kind.desk": "Escritorio",
   "search.kind.section": "Sección",
