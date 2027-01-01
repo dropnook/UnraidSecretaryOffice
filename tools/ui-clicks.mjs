@@ -4902,6 +4902,68 @@ async function unsetDoctor(browser) {
   return res;
 }
 
+// ------------------------------------------------------------------ Dr. Hippocrash's «Investigate» (2.1.2)
+// A disk that can't be mounted: the button asks for that disk alone, and nothing else is asked for, neither before the click nor after the answer; while he reads it says so, without a second button; then the cause
+// with its evidence folded, or that he doesn't know it. No finding brings a button that does anything to the disk. Five languages, wide and narrow.
+async function whyDoctor(browser) {
+  const res = { route: 'why doctor', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({});
+  const state = (name) => JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', `hippocrash-${name}.json`), 'utf8'));
+  try {
+    for (const [lang, locale, width] of [['de', 'de-CH', 1440], ['en', 'en-US', 375], ['fr', 'fr-CH', 375], ['it', 'it-CH', 1440], ['es', 'es-ES', 375]]) {
+      const w = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'hippocrash', 'lang', `${lang}.json`), 'utf8'));
+      const say = (k, v = {}) => Object.entries(v).reduce((t, [a, b]) => t.replaceAll(`{${a}}`, b), w[k]);
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale });
+      const page = await ctx.newPage();
+      const fail = (what) => res.fails.push(`${lang} ${width}: ${what}`);
+      const is = (ok, what) => { res.tested++; if (!ok) fail(what); };
+      page.on('pageerror', (e) => fail(`page error: ${String(e.message).slice(0, 160)}`));
+      let now = state('emergency');
+      h.setState('hippocrash', () => now);
+      const from = h.posts.length;
+      const asked = () => h.posts.slice(from).filter((p) => p.action.startsWith('hippocrash.') && p.action !== 'hippocrash.refresh');
+      const board = page.locator('.hc-board[data-sit="lost"]').first();
+      const button = (k) => board.locator('button', { hasText: new RegExp(`^\\s*${w[k]}\\s*$`) });
+      const poll = async () => { await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(700); };
+      await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+      await board.waitFor({ timeout: 8000 });
+      is(await button('found.ask').count() === 1, 'not exactly one button «Investigate» on the board');
+      is(!asked().length, 'something was asked for before the click');
+      await button('found.ask').click();
+      now = { ...state('emergency'), mapping: true };
+      now.file.run = { n: 1, of: 1, name: 'disk2', one: true, why: true, stop: false };
+      await poll();
+      is(asked().length === 1 && asked()[0].action === 'hippocrash.why' && asked()[0].data.disk === 'disk2', `asked for: ${JSON.stringify(asked().map((p) => [p.action, p.data.disk]))}`);
+      is((await board.innerText()).includes(say('found.running', { name: 'disk2' })) && !await button('found.ask').count(), 'at work: not said, or the button is still there');
+      for (const [name, title, found] of [['why-mark', say('found.title.mark', { name: 'disk2' }), w['found.mark'].split('{old}')[0]], ['why-unknown', say('case.lost', { name: 'disk2' }), w['found.unknown']]]) {
+        now = state(name);
+        if (name !== 'why-mark') { await page.goto('about:blank'); await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' }); await board.waitFor({ timeout: 8000 }); } else await poll();
+        is((await board.locator('.hc-board-title').innerText()).trim() === title, `${name}: the title: ${await board.locator('.hc-board-title').innerText()}`);
+        is((await board.innerText()).includes(found), `${name}: what he found is missing`);
+        const seen = board.locator('details.hc-seen');
+        is(await seen.count() === 1 && !await seen.evaluate((d) => d.open), `${name}: the evidence isn't there, folded`);
+        await seen.locator('summary').click();
+        is(await seen.locator('li').count() > 1 && await seen.locator('li').first().isVisible(), `${name}: the evidence doesn't open`);
+        is(await button('found.again').count() === 1 && await board.locator('button').count() === 1, `${name}: another button than «again» on the board`);
+        is(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name}: the page is wider than the window`);
+      }
+      is(asked().length === 1, 'the answer asked for something more');
+      h.setAgent({ running: false });
+      await page.goto('about:blank');
+      await page.goto(`${h.url}#/hippocrash`, { waitUntil: 'load' });
+      await board.waitFor({ timeout: 8000 });
+      await page.waitForTimeout(300);
+      is(await button('found.again').count() === 0 || await button('found.again').isDisabled(), 'the agent away: the button can be clicked');
+      h.setAgent(null);
+      await ctx.close();
+    }
+  } catch (e) { res.fails.push(String(e.message || e).split('\n')[0].slice(0, 300)); }
+  await h.close();
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ the line to the public backup guide (2.1.1)
 // Mr. Backupsy's setup (set up, and at its very first step), Mr. Restori's page and his «Onto a new server»: one quiet line
 // each, an ordinary link in a new window with the guide of the office's language, else the English one and saying so. On a
@@ -5383,6 +5445,7 @@ if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes(
 if (!opt.states && (!opt.only || routes.includes('watchman') || routes.includes('watchman/setup'))) results.push(await likeDialog(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await keptDoctor(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await unsetDoctor(browser));
+if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await whyDoctor(browser));
 if (!opt.states && (!opt.only || routes.includes('backup/setup') || routes.includes('restore'))) results.push(await guideLines(browser));
 await browser.close();
 await harness.close();
@@ -5390,7 +5453,7 @@ await harness.close();
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'new answers': 'backup/setup', 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
+const ONLY_OF = { 'new answers': 'backup/setup', 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'why doctor': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'saving wave': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
