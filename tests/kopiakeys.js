@@ -50,7 +50,8 @@ S.plan = null;
 b.setState({ kopia_keys: { ...k, partners: [{ id: ID, name: 'Tower', ways: [{ key: 'folder|appdata/kopia', what: 'folder', path: 'appdata/kopia', share: 'appdata', kind: 'now', got: true }], folder: true, env: false, sure: true }] } });
 out.now = b.keysLines(b.keysGo())[0];
 out.row = b.keysLines(b.keysGo(), true)[0];
-const chip = (...a) => { const c = b.keysChip(draft(...a)); return c.textContent; };
+const chip = (...a) => { const c = b.keysChip(draft(...a)); hints.push(c.title || ''); return c.textContent; };
+const hints = [];
 out.chips = [chip(k), chip(own), chip({ ...own, looked: [] }), chip({ ...own, env_sure: false }), chip({ ...own, looked: ['Filme'] })];
 // the overview: each way by itself until «I know, thanks» - and a USB disk speaks up there too
 const ways = [{ key: 'folder|appdata/kopia', what: 'folder', path: 'appdata/kopia', share: 'appdata', kind: 'now', got: true }, { key: 'env', what: 'env', got: true }];
@@ -61,6 +62,7 @@ const over = (known, keys) => {
 const toPartner = { partners: [{ id: ID, name: 'Tower', ways, folder: true, env: true, sure: true }] };
 out.over = [over([], toPartner), over([`${ID}|goes|appdata/kopia`], toPartner), over([`${ID}|goes|appdata/kopia`, `${ID}|goes|env:KOPIA_PASSWORD`], toPartner),
   over([], { usb: stick('appdata/kopia') }), over(['ab12cd34|goes|appdata/kopia'], { usb: stick('appdata/kopia') })];
+out.hints = hints;
 // Kopia in a stack: its containers, and the stack's name
 const binds = [{ share: 'appdata', path: 'kopia', rw: true }];
 const pod = (name, project) => ({ name, image: 'x', why: 'previous', running: true, project, volumes: [], offers: [], binds });
@@ -70,6 +72,13 @@ out.stack = b.keysTarget(S.plan);
 out.both = b.keysLines(draft({ ...k, usb: stick('appdata/kopia') }, [ID], (p) => only(p, [pod('Kopia', '')]))).flatMap(words);
 draft(k, [ID], (p) => only(p, [pod('Kopia', '')]));
 out.alone_ct = (({ name, stack, members }) => [name, stack, members])(b.keysTarget(S.plan) || {});
+// «Back into a plain folder…» in Kopia's own row
+const backTo = (keys, children, list = [pod('Kopia', '')]) => {
+  draft(keys, [ID], (p) => { only(p, list); p.shares.find((x) => x.name === 'appdata').children = children; });
+  const t = b.keysTarget(S.plan, true);
+  return t && [t.kind, t.name, t.share, t.dir, t.members];
+};
+out.way_back = [backTo(own, ['cache/appdata/kopia']), backTo(k, []), backTo({ ...own, rel: 'kopia/config' }, ['cache/appdata/kopia/config']), backTo(own, ['cache/appdata/kopia'], [pod('Kopia', ''), pod('web', '')]), b.keysTarget(S.plan)];
 // the setup's «without …»
 const kids = (p) => { const sh = p.shares.find((x) => x.name === 'appdata'); sh.children = ['cache/appdata/kopia', 'cache/appdata/web']; delete sh.partner_left; };
 const left = () => b.unitLeft('share:appdata', [ID], S.plan).map((c) => c.folder).sort();

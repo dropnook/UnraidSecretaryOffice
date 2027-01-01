@@ -70,6 +70,14 @@ function testKopiaKeysLook(): void
         ['container' => 'kopia', 'share' => 'appdata', 'rel' => 'kopia', 'path' => 'appdata/kopia', 'env' => ['KOPIA_PASSWORD']], $f);
     check('kopia keys: … never the value', !str_contains((string) json_encode($f), 'made-up'));
     same('kopia keys: no path named - Kopia\'s own below its home, through the mapping', 'appdata/kopia/kopia', $find($box(['HOME=/app'], '/mnt/cache/appdata/kopia', '/app/.config'))['path'] ?? null);
+    $args = fn (array $a): array => ['Path' => 'kopia', 'Args' => $a] + $box([$conf]);
+    same('kopia keys: a path given as an argument goes before the variable, in both forms; one outside every mapping is none', ['appdata/kopia/a', 'appdata/kopia/b/c', null],
+        array_map(fn ($a) => $find($args($a))['path'] ?? null, [['server', '--config-file=/config/a/my.config'], ['server', '--config-file', '/config/b/c/my.config'], ['--config-file=/inside/my.config']]));
+    // «Back into a plain folder…» in Kopia's own row: the folder its container uses, and no other
+    $owner = fn (string $path, string $src, bool $there = true): ?string => mfKopiaOwner($path, [['name' => 'web', 'image' => 'nginx'], ['name' => 'Kopia', 'image' => 'kopia/kopia']], fn (string $n) => $n === 'Kopia' ? $box([$conf], $src) : null, fn () => $there)['name'] ?? null;
+    same('kopia keys: whose folder it is, for the way back - Kopia\'s own, also deeper in it, by its pool too; another\'s, one that only begins like it, no connection in it: nobody\'s', ['Kopia', 'Kopia', 'Kopia', null, null, null],
+        [$owner('/mnt/user/appdata/kopia', '/mnt/user/appdata/kopia'), $owner('/mnt/user/appdata/kopia', '/mnt/user/appdata/kopia/config'), $owner('/mnt/user/appdata/kopia', '/mnt/cache/appdata/kopia'),
+         $owner('/mnt/user/appdata/web', '/mnt/user/appdata/kopia'), $owner('/mnt/user/appdata/kop', '/mnt/user/appdata/kopia'), $owner('/mnt/user/appdata/kopia', '/mnt/user/appdata/kopia', false)]);
     same('kopia keys: no file there; Docker silent; the folder in the image, but a key in the template', [[null, []], null, [null, ['B2_KEY']]],
         [(fn ($x) => [$x['path'], $x['env']])($find($box([$conf]), false)), $find(null), (fn ($x) => [$x['path'], $x['env']])($find($box(['KOPIA_CONFIG_PATH=/other/repository.config', 'B2_KEY=x'])))]);
     same('kopia keys: a sleeping disk is not woken - they count as there', 'appdata/kopia',
@@ -127,6 +135,22 @@ function testKopiaKeysFound(): void
         $put('plex/a/b/c/d/e');
         $put('web', 'repository.config.txt');
         same('kopia found: looked at flat, by these two names alone', [['appdata/kopia', 'now']], $ways($look([])));
+        // deeper than the search goes: by the mounts of Kopia's containers, then until the files are gone
+        $far = 'apps/tools/backup/kopia/config';
+        $put($far);
+        $put("$far-two");
+        $conf = fn (string $rel): array => ['Config' => ['Env' => ['KOPIA_CONFIG_PATH=/config/repository.config']], 'Mounts' => [['Source' => "/mnt/user/appdata/$rel", 'Destination' => '/config']]];
+        $two = ['docker' => [['name' => 'kopia', 'image' => 'kopia/kopia'], ['name' => 'kopia-b', 'image' => 'kopia/kopia']], 'look' => fn (string $n) => $conf($n === 'kopia' ? $far : "$far-two")];
+        $deep = [["appdata/$far", 'now'], ['appdata/apps/tools/backup/kopia/config-two', 'old'], ['appdata/kopia', 'old']];
+        same('kopia found: however deep - the folder each container of Kopia\'s uses', $deep, $ways($look($two)));
+        same('kopia found: … Docker off - still known', $deep, $ways($look(['docker' => null])));
+        $k = $look(['at' => 'system/kopia']);
+        same('kopia found: … Kopia moved - the deep ones go on travelling, nothing is over', [[["appdata/$far", 'old'], ["appdata/$far-two", 'old'], ['appdata/kopia', 'old']], []], [$ways($k), $k['past']]);
+        unlink("$tmp/cache/appdata/$far/repository.config");
+        same('kopia found: … its file deleted, the folder still there - gone', [["appdata/$far-two", 'old'], ['appdata/kopia', 'old']], $ways($look(['at' => 'system/kopia'])));
+        same('kopia found: … the pool asleep - what was known stands', [["appdata/$far-two", 'old'], ['appdata/kopia', 'old']], $ways($look(['at' => 'system/kopia', 'asleep' => ['cache' => true]])));
+        hardeningRm("$tmp/cache/appdata/apps");
+        same('kopia found: … deleted - over', [['appdata/kopia', 'now']], $ways($look([])));
         // the template with the backup place
         file_put_contents("$tmp/tpl/my-old.xml", '<?xml version="1.0"?><Container><Repository>kopia/kopia</Repository><Config Target="KOPIA_PASSWORD" Type="Variable">made-up</Config></Container>');
         same('kopia found: the template of a Kopia that was removed goes with the backup place', [['KOPIA_PASSWORD', 'env']], $ways($look(['docker' => []]), 'b1b2c3d4'));
@@ -336,6 +360,8 @@ function testKopiaKeysPage(): void
         [$r['both'] ?? $r, $r['both_old'] ?? null, $r['both_to'] ?? null, $r['apart'] ?? null]);
     same('kopia keys page: as it is set, with the way to keep it here - and in Kopia\'s own row without the pointer to it', ['keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way_button', 'keys.goes {"path":"appdata/kopia","share":"appdata","names":"Tower"} keys.way {"path":"appdata/kopia","share":"appdata","names":"Tower"}'], [$r['now'] ?? '', $r['row'] ?? '']);
     same('kopia keys page: the chip - to whom; to nobody only when all was looked at; else not known; a share just put onto a partner was not looked at yet', ['setup.ct_kopia_goes {"names":"PartnerNAS"}', 'setup.ct_kopia', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown', 'setup.ct_kopia_unknown'], $r['chips'] ?? null);
+    same('kopia keys page: … and the chip that found none says how deep it looked; no other one does', ['', 'setup.ct_kopia_hint', '', '', ''], $r['hints'] ?? null);
+    same('kopia keys page: the way back stands in Kopia\'s row once its folder is a dataset - not for a plain one, one only deeper in it, or one another app uses too', [['app', 'Kopia', 'appdata', 'kopia', ['Kopia']], null, null, null, null], $r['way_back'] ?? null);
     same('kopia keys page: the overview - both ways; one of them known: the other one still; both known: quiet; a USB disk too, until it is known', [['keys.goes', 'keys.env'], ['keys.env'], [], ['keys.usb'], []], $r['over'] ?? null);
     same('kopia keys page: in a Compose stack the dataset\'s dialog names the stack and its containers', [['kind' => 'app', 'name' => 'backup', 'share' => 'appdata', 'dir' => 'kopia', 'stack' => 'backup', 'members' => ['Kopia', 'kopia-db']], ['Kopia', '', ['Kopia']]], [$r['stack'] ?? null, $r['alone_ct'] ?? null]);
     same('kopia keys page: «a dataset of its own» says what Mr. Restori can\'t do after it; the way back that the keys travel again, or as soon as the share goes - and nothing for another folder',

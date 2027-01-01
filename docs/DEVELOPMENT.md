@@ -555,7 +555,9 @@ unencrypted USB copies (`files_holes`) hold such datasets. **How full it is** (M
 folder of `appdata`. `zfs send` knows no rules, so they went to a partner readable, and up to 2.1.1 the setup said the folder is never backed up. No change of
 the engine: what stays here is a dataset of its own. **Looked for by what lies there**, not by where Kopia's container points: `kopiaKeysSearch()` finds both file
 names in every share that goes (`kopiaKeysShares()`), on its awake pools and disks, 4 levels deep (the storeroom 8), at most 3 s a share - so also a folder from
-before a move, a `.before-dataset-…`, a removed or second Kopia, with Docker off. The template: names of variables and arguments with a value (`kopiaKeysNames()`), from
+before a move, a `.before-dataset-…`, a removed or second Kopia, with Docker off. Deeper ones are known from the mounts of every Kopia container (`kopiaKeysFind()`, its
+`--config-file` before `KOPIA_CONFIG_PATH`), then looked at one by one until their files are gone (`kopiaKeysDeep()`). The words claim no more than that: «found no keys …», with
+the depth in the chip's hint and the setup's help. The way back stands in Kopia's own row (`keysTarget(plan, true)`; `mfKopiaOwner()` tells the job whose folder it is). The template: names of variables and arguments with a value (`kopiaKeysNames()`), from
 the container and from every Kopia template on the flash (`kopiaKeysTemplates()`). **Nothing is over or safe unless all of it was looked at** (`sure`, `looked`, `env_sure`):
 a sleeping pool, Docker off or a search out of time leave what was found before (`DATA_DIR/backup/kopia-keys.json`, written only when it changes) and the page says
 «not known». Each way by itself (`ways`, `keysKnown()`: «I know, thanks» holds for that one). `sent` in the same file: where a transfer really brought them (`backupTruth()` `arrived`,

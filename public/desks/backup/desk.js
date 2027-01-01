@@ -2822,11 +2822,15 @@ function keysLines(go, row = false) {
   if (where.length) out.push(T('keys.env', { vars: (k.env || []).join(', '), names: where.join(', ') }));
   return out;
 }
-/** What «Make it a dataset of its own…» takes for Kopia's folder: a folder of its container (or its stack) alone at the top of its share; else null */
-function keysTarget(plan = setup.plan) {
+/**
+ * What «Make it a dataset of its own…» takes for Kopia's folder: a folder of its container (or its stack) alone at the top of its share; else null.
+ * `back`: what «Back into a plain folder…» takes, once that folder is one
+ */
+function keysTarget(plan = setup.plan, back = false) {
   const k = state && state.kopia_keys;
-  if (!k || !k.rel || k.own) return null;
+  if (!k || !k.rel || !!k.own !== back) return null;
   const dir = k.rel.split('/')[0];
+  if (back && !(plan && ownDataset(plan, k.share, dir))) return null;
   const all = (plan && plan.containers) || [];
   const users = all.filter((c) => (c.binds || []).some((b) => b.share === k.share && String(b.path || '').split('/')[0] === dir));
   const me = all.find((c) => c.name === k.container) || {};
@@ -2834,11 +2838,12 @@ function keysTarget(plan = setup.plan) {
   if (plan && users.some((c) => !mine.includes(c.name))) return null;
   return { kind: 'app', name: me.project || k.container, share: k.share, dir, stack: me.project || '', members: mine };
 }
-/** The chip of Kopia's row: whom its keys go to; nobody - said only when all of it was looked at */
+/** The chip of Kopia's row: whom its keys go to; none found that do - said only when all of it was looked at, and no more than that (how deep: its hint) */
 function keysChip(go) {
   const who = keysWho(go).join(', ');
   if (who) return chip(T('setup.ct_kopia_goes', { names: who }), 'warn');
-  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : go && go.k.path ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet');
+  const none = go && go.sure && go.k.path;
+  return chip(T(go && !go.sure ? 'setup.ct_kopia_unknown' : none ? 'setup.ct_kopia' : 'setup.ct_kopia_runs'), 'quiet', none ? T('setup.ct_kopia_hint') : '');
 }
 
 /** «Partners» as a section: a row per partner office — what the last backup sent there, how fast, what was left out and why */
@@ -8632,6 +8637,9 @@ function setupApps(plan) {
       b.onclick = () => setupMakeDataset(keysTarget(plan));
       main.appendChild(b);
     }
+    // … and the way back from there: the dialog says that the keys travel again
+    const back = go && keysTarget(plan, true);
+    if (back) main.appendChild(ownFold(`ct:${c.name}`, T('dfw.kopia_own', { share: back.share, dir: back.dir }), back));
     row.appendChild(main);
     // in .bk-right like the other rows: at phone width it goes under the description instead of squeezing it
     const right = el('div', 'bk-right');

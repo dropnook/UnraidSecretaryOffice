@@ -151,7 +151,10 @@ function kopiaKeysFind(string $name, array $settings, ?callable $look = null, ?c
             $env[$k] = $v;
         }
     }
-    $config = preg_match('#^/[^\x00-\x1f]+$#D', $env['KOPIA_CONFIG_PATH'] ?? '') ? $env['KOPIA_CONFIG_PATH'] : null;
+    $args = array_values(array_filter([$i['Path'] ?? '', ...(array) ($i['Args'] ?? [])], 'is_string'));
+    // the argument goes before the variable, as Kopia has it
+    $config = preg_match('#(?:^|\s)--config-file[=\s]["\']?(/[^\s"\'\x00-\x1f]+)#', implode(' ', $args), $m) ? $m[1]
+        : (preg_match('#^/[^\x00-\x1f]+$#D', $env['KOPIA_CONFIG_PATH'] ?? '') ? $env['KOPIA_CONFIG_PATH'] : null);
     $home = preg_match('#^/[^\x00-\x1f]*$#D', $env['HOME'] ?? '') ? $env['HOME'] : '/root';
     $host = backupContainerHostPath((array) ($i['Mounts'] ?? []), $config ?? rtrim($home, '/') . '/.config/kopia/repository.config');
     $share = $rel = null;
@@ -165,7 +168,6 @@ function kopiaKeysFind(string $name, array $settings, ?callable $look = null, ?c
             $rel = $m[2] ?? '';
         }
     }
-    $args = array_values(array_filter([$i['Path'] ?? '', ...(array) ($i['Args'] ?? [])], 'is_string'));
     return ['container' => $name, 'share' => $share, 'rel' => $rel, 'path' => $share === null ? null : rtrim("$share/$rel", '/'), 'env' => kopiaKeysNames($env, $args)];
 }
 
@@ -254,6 +256,13 @@ function kopiaKeysSearch(string $share, ?array $mounts = null, ?array $asleep = 
     $found = array_values(array_unique($found));
     sort($found);
     return ['found' => array_slice($found, 0, 50), 'whole' => $whole, 'late' => $late];
+}
+
+/** Does a folder lie too deep for kopiaKeysSearch()? Such a one is known from a container's mounts alone, and looked at by itself from then on */
+function kopiaKeysDeep(string $rel): bool
+{
+    $parts = $rel === '' ? [] : explode('/', $rel);
+    return count($parts) + 1 > (($parts[0] ?? '') === OFFICE_STOREROOM ? KOPIA_KEYS_DEPTH + 5 : KOPIA_KEYS_DEPTH);
 }
 
 /**
@@ -546,6 +555,8 @@ function kopiaKeysKept(array $settings, array $h = []): ?array
     $mnt = $h['mnt'] ?? '/mnt';
     $away = fn (string $path): bool => !backupPathAsleep("/mnt/user/$path/x", $settings, $asleep) && !is_dir("$mnt/user/$path");
     $gone = fn (): bool => (bool) array_filter($memo['seen'], $away);
+    $holds = fn (string $path): bool => backupPathAsleep("/mnt/user/$path/x", $settings, $asleep)
+        || (bool) preg_grep('/^repository\.config$|\.kopia-password$/D', @scandir("$mnt/user/$path") ?: []);
     if ($memo === null || $memo['stamp'] !== $stamp || $mono - $memo['at'] > KOPIA_KEYS_KEEP || $gone()) {
         $all = array_key_exists('docker', $h) ? $h['docker'] : houseContainersKnown();
         $finds = array_values(array_filter(array_map(fn ($n) => kopiaKeysFind($n, $settings, $h['look'] ?? null, $h['there'] ?? null, $asleep), $all === null ? [] : kopiaKeysContainers($settings, $all))));
@@ -567,7 +578,10 @@ function kopiaKeysKept(array $settings, array $h = []): ?array
             $keep = $s['whole'] ? [] : array_filter($had ?? [], fn ($rel) => !is_dir("$mnt/user/$share") || !$away(rtrim("$share/$rel", '/')), ARRAY_FILTER_USE_KEY);
             $whole[$share] = $s['whole'];
             $lates[$share] = $s['late'] ? ($late !== null && $mono - $late < KOPIA_KEYS_LATE ? $late : $mono) : null;
-            $is = array_fill_keys($s['found'], $had === null ? 0 : $fresh);
+            // deeper than the search goes: what a container of Kopia's uses, by its mounts - and, once known, until its files are gone
+            $deep = array_filter(array_map(fn ($f) => (string) $f['rel'], array_filter($finds, fn ($f) => $f['share'] === $share)), 'kopiaKeysDeep');
+            $keep += array_filter($had ?? [], fn ($rel) => kopiaKeysDeep((string) $rel) && $holds("$share/$rel"), ARRAY_FILTER_USE_KEY);
+            $is = array_fill_keys([...$s['found'], ...$deep], $had === null ? 0 : $fresh);
             $memory['found'][$share] = array_intersect_key($had ?? [], $is) + $keep + $is;
             ksort($memory['found'][$share]);
         }

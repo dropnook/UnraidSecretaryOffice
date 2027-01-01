@@ -380,7 +380,10 @@ Two Unraid servers with the office — yours and a friend's or family member's �
   the repository password) would travel with appdata and be readable there. Mr. Backupsy says so before *Apply* and in Kopia's row in the setup.
   The button there makes the folder a dataset of its own; it then stays here, and the backup doesn't warn about it. Empty Ms. Dustdevil's
   storeroom afterwards: the old folder lies there until then. He also finds older folders with keys, of a Kopia you moved or removed.
-  While a pool sleeps or Docker is off he says «not known» instead of an all-clear. If a partner already had the keys, first let a backup
+  *Back into a plain folder…* in the same row is the way back; its dialog says that the keys travel again.
+  «Found no keys that leave unencrypted» means: he looked up to four folders deep in the shares that leave, the share included, by the files'
+  names. The folder Kopia's container uses he knows at any depth.
+  While a pool sleeps or Docker is off he says «not known» instead. If a partner already had the keys, first let a backup
   arrive there without them. Then he tells you to change both and to have the old copies deleted. A password typed into Kopia's template goes along with the backup place.
   On a new server you need both from your own notes; no backup brings them back.
 

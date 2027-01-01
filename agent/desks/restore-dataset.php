@@ -434,13 +434,30 @@ function mfMoverelliBusy(): bool
     return (bool) ($GLOBALS['md']['moverelli'] ?? (function_exists('moverelliBusy') && moverelliBusy()));
 }
 
-/** Which app or VM binds the folder, from a fresh look (rsUnitOwner()) — or the tests' own answer */
+/** Which app or VM binds the folder, from a fresh look (rsUnitOwner(), Kopia's: mfKopiaOwner()) — or the tests' own answer */
 function mfOwner(string $path): ?array
 {
     if (array_key_exists('owner', $GLOBALS['md'] ?? [])) {
         return $GLOBALS['md']['owner'];
     }
-    return rsUnitOwner(rsScan(), $path);
+    return rsUnitOwner(rsScan(), $path) ?? mfKopiaOwner($path);
+}
+
+/**
+ * 2.1.2: the folder a container of Kopia's has its connection in, as Docker says it now: his look goes by the last run's packages, and Kopia's
+ * own row offers this way back whether it has one or not. $all (houseContainersKnown()), $look, $there (kopiaKeysFind()): the tests'
+ */
+function mfKopiaOwner(string $path, ?array $all = null, ?callable $look = null, ?callable $there = null): ?array
+{
+    $settings = backupReadSettings(BACKUP_DATA_DIR . '/settings.ini');
+    $all ??= houseContainersKnown();
+    foreach ($all === null ? [] : kopiaKeysContainers($settings, $all) as $name) {
+        $f = kopiaKeysFind($name, $settings, $look, $there);
+        if ($f !== null && $f['path'] !== null && under("/mnt/user/$f[path]", $path)) {
+            return ['kind' => 'app', 'name' => $name, 'id' => $name, 'vm_state' => null, 'nextcloud' => []];
+        }
+    }
+    return null;
 }
 
 /**

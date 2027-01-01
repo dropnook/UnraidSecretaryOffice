@@ -22762,7 +22762,7 @@ function testSetupMakeFolder(): void
         $GLOBALS['md']['owner'] = $own;
         same('review N4: a folder no app binds, a VM\'s, or one in domains - unknown_target, whatever the request calls it', ['unknown_target', 'unknown_target', 'unknown_target'], $refused);
         $src = (string) file_get_contents(OFFICE_DIR . '/agent/desks/restore-dataset.php');
-        check('review N4: the owner comes from a fresh look (rsUnitOwner over rsScan())', str_contains($src, 'return rsUnitOwner(rsScan(), $path);'));
+        check('review N4: the owner comes from a fresh look (rsUnitOwner over rsScan(), Kopia\'s own from Docker)', str_contains($src, 'return rsUnitOwner(rsScan(), $path) ?? mfKopiaOwner($path);'));
         $GLOBALS['md']['moverelli'] = true;
         same('make folder: Ms. Moverelli\'s run going on - refused', 'mf_moverelli', $key('drop'));
         $GLOBALS['md']['moverelli'] = false;

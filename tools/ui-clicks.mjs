@@ -3784,6 +3784,28 @@ async function partnerCopy(browser) {
       await shot('10-setup-kopia-unknown');
       await wide('the setup, not known');
       res.tested++;
+      // a dataset of its own, all looked at: «found none», how deep he looked, and the way back in the same row - its dialog says that the keys travel again
+      const kids = sh.children;
+      sh.children = ['cache/appdata/drop', 'cache/appdata/kopia'];
+      h.setState('backup', { ...state, kopia_keys: keysOf([], { own: true, folders: [fold('appdata/kopia', 'now', true)], stays: ['appdata/kopia'], looked: plan.plan.shares.map((x) => x.name) }) });
+      h.setPost('backup.folder_look', () => ({ ok: true, target: { path: '/mnt/cache/appdata/kopia', dataset: 'cache/appdata/kopia' }, blockers: [], last: { time: now - 3600, result: 'ok', fresh: true, unit: true }, stops: { containers: [kc.name], vm: null }, bytes: 4.2e6, downtime: 31, snapshots: { n: 3 } }));
+      await go('backup/setup');
+      if (!(await has(B['setup.ct_kopia'], 12000))) fail(`${at}: nothing goes, all looked at, and Kopia's row doesn't say «${B['setup.ct_kopia']}»`);
+      const hint = await page.evaluate((t) => { const c = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t); return c ? c.title : ''; }, B['setup.ct_kopia']);
+      if (hint !== B['setup.ct_kopia_hint']) fail(`${at}: the chip doesn't say how deep he looked: «${hint}»`);
+      const opened = await page.evaluate(([t, w]) => { const r = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t).closest('.row'); const d = [...r.querySelectorAll('details')].find((x) => x.querySelector('summary').textContent === w); if (!d) return ''; d.querySelector('summary').click(); r.scrollIntoView({ block: 'center' }); return r.textContent; }, [B['setup.ct_kopia'], B['dfw.why']]);
+      if (!opened.includes(say(B['dfw.kopia_own'], { share: 'appdata', dir: 'kopia' })) || !opened.includes(B['dfw.make']) || opened.includes(B['dsw.make'])) fail(`${at}: Kopia's row offers no way back: «${opened.slice(0, 300)}»`);
+      await shot('12-setup-kopia-way-back');
+      await wide('the setup, the way back');
+      await page.evaluate(([t, m]) => { const r = [...document.querySelectorAll('#sso-desk .chip')].find((x) => x.textContent === t).closest('.row'); [...r.querySelectorAll('button')].find((x) => x.textContent === m).click(); }, [B['setup.ct_kopia'], B['dfw.make']]);
+      const again = say(B['dfw.keys'], { share: 'appdata', names: name });
+      await page.waitForFunction((t) => ((document.querySelector('#sso-dialog-backdrop:not([hidden]) #sso-dialog') || {}).innerText || '').includes(t), again, { timeout: 8000 }).catch(() => fail(`${at}: the way back's dialog doesn't say «${again}»`));
+      const asked = (h.posts.filter((x) => x.action === 'backup.folder_look').pop() || {}).data || {};
+      if (asked.kind !== 'app' || asked.name !== kc.name || asked.share !== 'appdata' || asked.dir !== 'kopia') fail(`${at}: the way back asked for ${JSON.stringify(asked).slice(0, 160)}`);
+      await shot('13-setup-kopia-way-back-dialog');
+      await page.keyboard.press('Escape');
+      sh.children = kids;
+      res.tested++;
       // advised and done: the run that went without Kopia's folder names it (partner[].left), and it is no warning any more - as the agent has it then
       const calm = { ...run, failed: [], units: undefined, left: [{ unit: 'share:appdata', path: 'appdata/kopia', owner: null }] };
       const done = { ...state, partner_left: null, partners: [{ ...state.partners[0], last: calm }], history: [{ ...bk.history[0], result: 'ok', warnings: 0, partner: [calm], warning_items: [] }, ...bk.history.slice(1)] };
