@@ -684,8 +684,9 @@ only SSDs and NVMe the tile says there is nothing to watch.
 
 ### Dr. Hippocrash
 
-The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocrash explains it. Nothing is repaired,
-formatted or written on a disk, and no notification is sent. A disk is only read when you say so, or on the schedule you set.
+The disk doctor. The Night Watchman tells you that something failed; Dr. Hippocrash explains it. No file system is repaired, nothing is
+formatted and no notification is sent. A disk is only read when you say so, or on the schedule you set. Only one thing is ever written
+to a disk, on the operating table and on your click: the partition table from the disk record.
 
 - **Patients:** a card for every array disk, parity disk and pool, its disks under it. Whatever stands out comes first:
   *needs you* (something failed), *stands out* (a counter grew, for example transfer errors: rather the cable than the disk; or the disk
@@ -720,8 +721,8 @@ formatted or written on a disk, and no notification is sent. A disk is only read
 - **«That I don't know»:** advice only for situations that were tried on a real server. For everything else: change nothing, save the
   diagnostics, ask in the Unraid forum.
 - **The disk record:** which disk belongs in which place, how it is partitioned and the signature its file system is known by. If a partition table is
-  wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash can't do that for you: the **sheet** has the commands
-  for each disk, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep the file somewhere else than on this server; each block has a
+  wiped or overwritten by mistake, it can be written back, and the files are there again. Dr. Hippocrash does that on the **operating table** (below). The **sheet** has the commands
+  for doing it by hand, and for the signature and the header, which only you can write back, tried on real file systems (XFS, btrfs, ZFS and encrypted disks). Download it and keep the file somewhere else than on this server; each block has a
   copy button, also in the downloaded file. Printed, or as a PDF, it has no commands: copied from a PDF they would not be the same any more. A block checks for itself that it has the right disk and ends with `OK` or `STOP`. For parity disks and pools of several
   disks there are no blocks: the sheet says so, with the reason. Every block first looks at what is on the disk today and writes nothing when it finds anything the record doesn't know. An old
   signature of an earlier file system that was there when all was well is in the record too, and one that came later is shown as new. A record from before 2.1.2 may not know such an old one exactly: then the
@@ -740,7 +741,17 @@ formatted or written on a disk, and no notification is sent. A disk is only read
   set one. Sleeping disks are left asleep unless you want them woken, disks with a fault are left in peace, and it waits while a backup, a parity check or the mover is
   running. You can cancel it: it stops after the disk it is at, and what was read until then stays. Until the first one, the page doesn't know which shares lie where.
 - **Sleeping disks** show what was seen when they were last awake, with the date.
-- **The operating table**, the second tab, is empty: no operations are possible at present. It tells you what to do in an emergency today.
+- **The operating table**, the second tab, has one operation: **writing the partition table back** from the disk record. It helps when the table was deleted, damaged or overwritten by a foreign one, and the
+  files are still there. It does not help after formatting, against deleted files or a dying disk. Without a case the page says that no disk needs an operation.
+  - **The array has to be stopped.** While it runs the page only says which disk needs it and why. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table.
+  - First he looks at the disks (reading only; sleeping ones spin up). For a disk that needs it the page shows its serial number, what stands there today, the good table, which places are overwritten and where the backup copy goes.
+    You confirm with the serial number in front of you. No file is touched.
+  - Before he writes he saves those places onto the boot drive (`/boot/<place>-…-start.img`, for a GPT also `-end.img`), reads the copy back and checks everything once more: the array, the serial number, the size, that nothing uses the disk, and that the
+    file system from the record really is where the table says. Any doubt, and he writes nothing and says why.
+  - Afterwards: start the array and open a few files. If a foreign table stood on an array disk, start a parity check with *Write corrections to parity* ticked: that table went past the parity. He starts none of it himself.
+  - **Undo** puts back exactly what stood there before, as long as the array wasn't started, the server not restarted and nothing written to the disk since. The copies in `/boot` stay, even when you let him go.
+  - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten.
+  - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors. The page says so, with what to do instead.
 - Only what Mr. Backupsy's runs made counts as a backup. Counters are compared with the
   last 30 days, beginning when Dr. Hippocrash is hired.
 

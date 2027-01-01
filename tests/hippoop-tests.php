@@ -29,7 +29,7 @@ final class HippoOpBench
     public function __construct(string $name, string $label = 'mbr', array $over = [], ?callable $running = null)
     {
         $this->b = $b = new HippoBench(hardeningTmp($name));
-        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied'] as $k) {
+        foreach (['hippoOpDir', 'hippoOpLog', 'hippoOpLogCopy', 'hippoOpShell', 'hippoOpTell', 'hippoOpNext', 'hippoOpCopied', 'hippoOpPause'] as $k) {
             $this->kept[$k] = $GLOBALS[$k] ?? null;
         }
         $t = $b->tmp;
@@ -38,6 +38,7 @@ final class HippoOpBench
             mkdir("$t/$d", 0700, true);
         }
         [$GLOBALS['hippoOpDir'], $GLOBALS['hippoOpLog'], $GLOBALS['hippoOpLogCopy'], $GLOBALS['hippoOpNext'], $GLOBALS['hippoOpCopied']] = ["$t/ram/op", "$t/flash/ops.json", "$t/ops-copy.json", null, null];
+        $GLOBALS['hippoOpPause'] = 1000;
         hippoCommands("$t/cmds", $t);
         unlink("$t/cmds/date");                 // every backup a second later than the one before, without waiting for it
         file_put_contents("$t/cmds/date", "#!/bin/bash\n[ -e " . ($sec = escapeshellarg("$t/second")) . " ] || echo 100000 > $sec; N=\$(<$sec); echo \$(( N + 1 )) > $sec; echo 20270101-\$N\n");
@@ -455,6 +456,13 @@ function testHippoOpBroken(): void
         $o->told = 1;
         same('hippo op broken: the kernel keeps the old partitions: «restart once», and it is written all the same', [null, 'reboot', true], [$o->operate('tank')['no'] ?? null, hippoOps()[0]['phase'], $o->shown('tank')['look']['old']]);
         $o->told = 0;
+        // … or only in a moment: udev still has the disk open
+        $o->job('undo', hippoOps()[0]['op']);
+        $n = 0;
+        $tell = $GLOBALS['hippoOpTell'];
+        $GLOBALS['hippoOpTell'] = function (string $dev) use (&$n, $tell): int { return ++$n < 3 ? 1 : $tell($dev); };
+        same('hippo op broken: the kernel says no twice, then takes it: no restart is asked for', [null, 'ok', 3], [$o->operate('tank')['no'] ?? null, hippoOps()[0]['phase'], $n]);
+        $GLOBALS['hippoOpTell'] = $tell;
 
         // two within one second: the second one's backup would have the first one's name
         $o->job('undo', hippoOps()[0]['op']);
@@ -609,4 +617,36 @@ function testHippoOpCode(): void
     same('hippo op code: nobody else starts any of it', [], $others);
     same('hippo op code: his job is one without the data folder, and it is no job anybody could start with the array running', [true, true], [isset(desks()['hippocrash']['ram_jobs'][HIPPO_OP_JOB]), !isset(desks()['hippocrash']['jobs'][HIPPO_OP_JOB])]);
     same('hippo op code: with the array running the agent takes no order for it', [], array_values(array_filter(array_keys(desks()['hippocrash']['actions'] ?? []), fn (string $a): bool => str_starts_with($a, 'op_'))));
+}
+
+/** The states the page is drawn from in the click test and the pictures (tools/hippocrash/demo-op.mjs): the agent's own shape, nothing more and nothing less */
+function testHippoOpDemo(): void
+{
+    $o = new HippoOpBench('hippo-op-demo', 'gpt');
+    try {
+        $o->accident('sdc', 'zero');
+        $o->operate('disk1');
+        $mine = hippoOpState($GLOBALS['hippoPaths']);
+        $keys = function (array $a): array { $k = array_keys($a); sort($k); return $k; };
+        $shape = fn (array $s): array => [$keys($s), $keys($s['disks'][0]), ...array_values(array_unique(array_map(fn (array $d): string => implode(' ', $keys($d['look'])), array_filter($s['disks'], fn (array $d): bool => ($d['look']['state'] ?? null) !== null)))), array_diff($keys($s['ops'][0] ?? []), $keys($GLOBALS['hippoOpMine']['ops'][0]))];
+        $GLOBALS['hippoOpMine'] = $mine;
+        $files = glob(OFFICE_DIR . '/tests/ui/demo/hippocrash-op-*.json') ?: [];
+        $odd = [];
+        foreach ($files as $f) {
+            $x = json_decode((string) file_get_contents($f), true);
+            $s = $x['op'];
+            if (empty($x['stopped'])) {
+                $odd = [...$odd, ...($keys($s) === ['ops'] && $keys($s['ops'][0]) === $keys($mine['ops'][0]) ? [] : [basename($f)])];
+                continue;
+            }
+            $want = $shape($mine);
+            $has = $shape($s);
+            $s['at'] === null ? [$want[2], $has[2], $want[3], $has[3]] = [null, null, null, null] : null;
+            $has === $want || $odd[] = basename($f) . ' ' . json_encode([$want, $has]);
+        }
+        same('hippo op demo: what the pictures are drawn from has the shape of what the night shift keeps', [true, []], [count($files) > 7, $odd]);
+    } finally {
+        unset($GLOBALS['hippoOpMine']);
+        $o->close();
+    }
 }

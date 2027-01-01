@@ -318,10 +318,16 @@ function hippoOpFromFlash(string $file, array $paths): ?string
     return $exit === 0 ? $out : null;
 }
 
-/** The kernel told to read the table anew: does it have exactly the partitions of $parts afterwards. False: something holds the old ones, and only a restart helps */
+/**
+ * The kernel told to read the table anew: does it have exactly the partitions of $parts afterwards. Asked a few times: right after a write udev itself has the disk open for a moment, and the kernel says no for as long
+ * (seen in the lab). False: something holds the old ones, and only a restart helps
+ */
 function hippoOpTold(string $dev, array $parts, array $paths): bool
 {
-    [$exit] = isset($GLOBALS['hippoOpTell']) ? [$GLOBALS['hippoOpTell']($dev)] : run(['blockdev', '--rereadpt', "/dev/$dev"], 60);
+    for ($exit = 1, $try = 0; $exit !== 0 && $try < 6; $try++) {
+        $try > 0 && usleep($GLOBALS['hippoOpPause'] ?? 1000000);
+        [$exit] = isset($GLOBALS['hippoOpTell']) ? [$GLOBALS['hippoOpTell']($dev)] : run(['blockdev', '--rereadpt', "/dev/$dev"], 60);
+    }
     for ($i = 0; $exit === 0 && $i < 20; $i++) {
         $now = hippoKernel($dev, (string) ($paths['block'] ?? '/sys/class/block'))['parts'] ?? null;
         if ($now !== null && count($now) === count($parts) && hippoKernelHas($now, ['parts' => $parts])) {
@@ -674,7 +680,7 @@ function hippoOpStart(array $args): void
 }
 
 /**
- * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, disks: each with a place but parity: {name, place, id, size, label, no, look: hippoOpLook()'s|null, start, end: bytes that would be written},
+ * What the page shows while the array is stopped: {time, array: Unraid's word, stopped: for sure, disks: each with a place but parity: {name, place, id, size, label, fs, text, sector: from the record, no, look: hippoOpLook()'s|null, start, end: bytes that would be written},
  * at: the last look, job: step.json|null, said: how the last job ended, ops: hippoOpPublic()}
  */
 function hippoOpState(array $paths): array
@@ -694,7 +700,7 @@ function hippoOpState(array $paths): array
         $e = $record[$id] ?? null;
         $seen = is_array($look['disks'][$id] ?? null) && ($look['disks'][$id]['name'] ?? null) === (string) $name ? $look['disks'][$id] : null;
         $raw = is_array($e['table'] ?? null) ? hippoTableRaw($e['table'], (int) ($e['size'] ?? 0)) : null;
-        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'text' => (string) ($e['table']['text'] ?? ''),
+        $disks[] = ['name' => (string) $name, 'place' => $d['place'], 'id' => $id, 'size' => $e['size'] ?? (num((string) ($d['size'] ?? '0')) * 1024 ?: null), 'label' => $e['table']['label'] ?? null, 'fs' => (string) ($e['fs'] ?? ''), 'text' => (string) ($e['table']['text'] ?? ''),
                     'sector' => $e['sector'] ?? null, 'no' => hippoOpNo($e, (string) $name, $d, $var, $paths), 'look' => $seen, 'start' => $raw === null ? null : strlen($raw[0]), 'end' => $raw === null ? null : strlen($raw[1])];
     }
     $fresh = $step && ($runs || time() - (int) ($step['at'] ?? 0) < 10);           // just begun: it has no lock yet

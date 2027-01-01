@@ -5241,6 +5241,142 @@ async function whyDoctor(browser) {
   return res;
 }
 
+// ------------------------------------------------------------------ Dr. Hippocrash's operating table
+// The one page that writes to a disk. With the array running: who needs it and that the array has to be stopped first, never a button. With the array stopped, no data folder there: the notice leads to it, the tab is the only one
+// of a desk, nothing is asked for before a click; he looks; the write button asks with the disk's serial, «Cancel» sends nothing, «yes» sends exactly this disk, its serial and what the page showed; while he works no button can be
+// clicked; what came of it, with the way back; the array runs again: the page is its old self. Five languages, wide and narrow. UC_SHOTS=<folder>: pictures (de)
+async function opDoctor(browser) {
+  const res = { route: 'operating table', theme: 'dark', width: 1440, tested: 0, skipped: 0, capped: 0, hidden: 0, sections: 0, fails: [], ms: 0 };
+  const t0 = Date.now();
+  const h = await startHarness({});
+  const state = (name) => { const s = JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ui', 'demo', `hippocrash${name ? `-${name}` : ''}.json`), 'utf8')); return s; };
+  const STOPPED = { running: false, no_data: { array: 'Stopped', dir: '/mnt/user/appdata/UnraidSecretaryOffice/data' }, still: [{ desk: 'hippocrash', page: 'table' }] };
+  try {
+    for (const [lang, locale, width] of [['de', 'de-CH', 1440], ['de', 'de-CH', 375], ['en', 'en-US', 375], ['fr', 'fr-CH', 1440], ['it', 'it-CH', 375], ['es', 'es-ES', 1440]]) {
+      const w = JSON.parse(fs.readFileSync(path.join(REPO, 'public', 'desks', 'hippocrash', 'lang', `${lang}.json`), 'utf8'));
+      const D2 = w['place.disk'].replace('{n}', '2');
+      const ctx = await browser.newContext({ viewport: { width, height: 1000 }, locale });
+      const page = await ctx.newPage();
+      const is = (ok, what) => { res.tested++; if (!ok) res.fails.push(`${lang} ${width}: ${what}`); };
+      page.on('pageerror', (e) => res.fails.push(`${lang} ${width}: page error: ${String(e.message).slice(0, 160)}`));
+      let now = state('table-array');
+      h.setState('hippocrash', () => now);
+      h.setAgent(null);
+      const from = h.posts.length;
+      const asked = () => h.posts.slice(from).filter((p) => p.action.startsWith('hippocrash.op_'));
+      const desk = page.locator('#sso-desk');
+      const text = async () => (await desk.innerText()).replace(/\s+/g, ' ');
+      const has = async (k, v = {}) => (await text()).includes(Object.entries(v).reduce((t, [a, b]) => t.replaceAll(`{${a}}`, b), w[k]).replace(/⟦|⟧/g, '').replace(/\s+/g, ' ').slice(0, 60));
+      const button = (k) => page.locator('#sso-desk button', { hasText: new RegExp(`^\\s*${w[k]}\\s*$`) });
+      const shot = async (n) => { if (process.env.UC_SHOTS && lang === 'de') await page.screenshot({ path: path.join(process.env.UC_SHOTS, `${n}-${width}.png`), fullPage: true }); };
+      const fits = async (n) => is(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${n}: wider than the window`);
+      const open = async (s, at = '#/hippocrash/table') => { now = s; await page.goto('about:blank'); await page.goto(`${h.url}${at}`, { waitUntil: 'load' }); await page.locator('#sso-desk .section').first().waitFor({ timeout: 8000 }).catch(() => is(false, `${at}: nothing drawn`)); await page.waitForTimeout(250); };
+      const own = () => page.locator('#sso-desk .hc-op button, #sso-desk .hc-free button').count();
+
+      // the array runs
+      await open(state('table-array'));
+      is(await has('op.state.gone', { name: D2 }) && await has('op.runs_on') && await has('op.stop_first'), 'running: the case, that there is no hurry, or to stop the array first is missing');
+      is(!await own(), 'running: a button on the operating table');
+      await fits('running');
+      await shot('1-array-laeuft');
+      await open(state('changed'));
+      is(await has('op.state.other', { name: 'downloads' }) && await has('op.copy_first') && !await has('op.runs_on'), 'running, another table on a pool: the case or to copy the files first is missing');
+      await shot('2-array-laeuft-fremde-tabelle');
+      await open(state(''));
+      is(await has('op.none') && !await own(), 'nobody ill: not said, or a button');
+      await shot('3-niemand');
+      await open(state('never'));
+      is(await has('op.none_yet') && !await has('op.none'), 'never examined: that nobody needs one is claimed');
+      await open(state('table'), '#/hippocrash');
+      const to = page.locator('#sso-desk a', { hasText: w['op.to'] });
+      is(await to.count() >= 1, 'the consulting hours: no way to the operating table');
+      if (await to.count()) { await to.first().click(); await page.waitForTimeout(300); is(await has('op.title'), 'the link does not lead to the operating table'); }
+
+      // stopped: the notice leads here
+      h.setAgent(STOPPED);
+      now = state('op-look');
+      await page.goto('about:blank');
+      await page.goto(h.url, { waitUntil: 'load' });
+      const link = page.locator('#sso-notice a', { hasText: w.still_open });
+      await link.waitFor({ timeout: 8000 }).catch(() => {});
+      is(await link.count() === 1, 'stopped: the notice has no way to the operating table');
+      await shot('4-gestoppt-empfang');
+      if (await link.count()) await link.click();
+      await button('op.look').waitFor({ timeout: 8000 }).catch(() => {});
+      is(await button('op.look').count() === 1 && !asked().length, 'stopped: not exactly one button «look», or something was asked for before the click');
+      is(!await page.locator('#sso-desk .tab, #sso-desk [role=tab]').count(), 'stopped: the consulting hours can be chosen');
+      await fits('stopped');
+      await shot('5-gestoppt');
+      await open(state('op-look'), '#/hippocrash');
+      is(await button('op.look').count() === 1, 'stopped: his own address does not show the operating table');
+      await button('op.look').click();
+      now = state('op-ill');
+      await button('op.again').waitFor({ timeout: 8000 }).catch(() => {});
+      is(asked().length === 1 && asked()[0].action === 'hippocrash.op_look', `asked for: ${JSON.stringify(asked().map((p) => p.action))}`);
+
+      is(await button('op.go').count() === 2, `ill: ${await button('op.go').count()} buttons that write, not 2`);
+      is(await has('op.no.proof') && await has('op.no.pool'), 'ill: why not for the other two is missing');
+      await fits('ill');
+      await shot('6-befund');
+      const card = page.locator('.hc-op', { hasText: D2 }).first();
+      const d = now.op.disks.find((x) => x.name === 'disk2');
+      is((await card.innerText()).includes(d.id), 'ill: the serial is not on the card');
+      const dialog = page.locator('#sso-dialog');
+      await card.locator('button').click();
+      await page.waitForTimeout(250);
+      is((await dialog.innerText()).includes(d.id) && (await dialog.innerText()).includes(D2), 'the dialog does not name the disk with its serial');
+      await fits('the dialog');
+      await shot('7-frage');
+      await page.locator('#sso-dialog-foot button').first().click();
+      await page.waitForTimeout(250);
+      is(asked().length === 1, 'cancelled, and something was sent');
+      await card.locator('button').click();
+      await page.waitForTimeout(250);
+      now = state('op-works');
+      await page.locator('#sso-dialog-foot button', { hasText: w['op.go'] }).click();
+      await page.waitForTimeout(900);
+      const sent = asked()[1] || {};
+      is(asked().length === 2 && sent.action === 'hippocrash.op_write' && JSON.stringify([sent.data.disk, sent.data.id, sent.data.seen]) === JSON.stringify(['disk2', d.id, d.look.seen]), `written: sent ${JSON.stringify(asked().slice(1))}`);
+      is(await has('op.step.write_write', { name: D2 }) && await page.locator('#sso-desk .hc-work .spin').count() === 1, 'at work: the step or the wave is missing');
+      is(await page.locator('#sso-desk button:not([disabled])', { hasText: new RegExp(`${w['op.go']}|${w['op.again']}`) }).count() === 0, 'at work: a button can be clicked');
+      await shot('8-arbeitet');
+      now = state('op-done');
+      await button('op.undo').waitFor({ timeout: 8000 }).catch(() => {});
+      is(await has('op.done') && await has('op.after_parity') && await has('op.none_seen'), 'done: what came of it or what to do next is missing');
+      is((await text()).includes(now.op.ops[0].files[0]) && await button('op.undo').count() === 1, 'done: the backup or the way back is missing');
+      await fits('done');
+      await shot('9-fertig');
+      await button('op.undo').click();
+      await page.waitForTimeout(250);
+      is((await dialog.innerText()).includes(d.id), 'undo: the dialog does not name the serial');
+      await page.locator('#sso-dialog-foot button', { hasText: w['op.undo'] }).click();
+      await page.waitForTimeout(500);
+      is(asked().length === 3 && asked()[2].action === 'hippocrash.op_undo' && asked()[2].data.op === now.op.ops[0].op, 'undo: not sent, or not for this operation');
+      for (const [name, keys] of [['op-no', ['op.failed', 'op.no.held']], ['op-half', ['op.half', 'op.undo']], ['op-broken', ['op.broken', 'op.go']], ['op-none', ['op.none_seen']]]) {
+        await open(state(name));
+        for (const k of keys) is(await has(k, { name: D2 }), `${name}: «${k}» is missing`);
+        await fits(name);
+        await shot(`10-${name}`);
+      }
+      is(asked().length === 3, 'something was sent without a click');
+      // the array is started, the page still open: it loads anew and is the old one, and the way back is closed
+      now = state('op-after');
+      h.setAgent(null);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForTimeout(1800);
+      is(await has('op.no_undo.started') && !await button('op.undo').count() && await page.evaluate(() => document.querySelector('#sso-desk').innerText.length > 200), 'the array runs again: the page did not come back, or still offers the way back');
+      await shot('11-danach');
+      await ctx.close();
+    }
+  } catch (e) {
+    res.fails.push(`stopped: ${String(e && e.message).slice(0, 300)}`);
+  } finally {
+    await h.close();
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
+
 // ------------------------------------------------------------------ the line to the public backup guide (2.1.1)
 // Mr. Backupsy's setup (set up, and at its very first step), Mr. Restori's page and his «Onto a new server»: one quiet line
 // each, an ordinary link in a new window with the guide of the office's language, else the English one and saying so. On a
@@ -5725,6 +5861,7 @@ if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(aw
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await unsetDoctor(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await whyDoctor(browser));
 if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await oldSheet(browser));
+if (!opt.states && (!opt.only || routes.includes('hippocrash'))) results.push(await opDoctor(browser));
 if (!opt.states && (!opt.only || routes.includes('backup/setup') || routes.includes('restore'))) results.push(await guideLines(browser));
 await browser.close();
 await harness.close();
@@ -5732,7 +5869,7 @@ await harness.close();
 // ------------------------------------------------------------------ a forced red (tools/release.sh's retry, tested)
 // UC_FORCE_FAIL=<route>: one page of that route (the first in the table's order) gets a failure of its own - how
 // tools/release.sh shows its retry of a red page (USO_RELEASE_FLAKY there). Never set in a real run.
-const ONLY_OF = { 'new answers': 'backup/setup', 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'why doctor': 'hippocrash', 'old sheet': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'image origin': 'cleanup/tidy', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
+const ONLY_OF = { 'new answers': 'backup/setup', 'kept doctor': 'hippocrash', 'unset doctor': 'hippocrash', 'why doctor': 'hippocrash', 'old sheet': 'hippocrash', 'operating table': 'hippocrash', 'guide lines': 'backup/setup', 'cleanup map': 'cleanup/where', 'image origin': 'cleanup/tidy', 'dialog stack': 'jack/setup', 'jack structure': 'jack', 'jack gdb flash': 'jack/setup', 'first start': 'caretaker',
   'USO network card': 'caretaker', 'pair address': 'caretaker', 'partner streams': 'backup', 'partner total': 'backup', 'usb wizard': 'backup/setup', 'busy mark': 'snapshot', 'saving wave': 'snapshot', 'snap panel': 'snapshot', 'snap axis': 'snapshot', 'snap files': 'snapshot', 'snap partner': 'snapshot', 'report desk': 'fanboy' };
 // the --only route that runs a result's page again (a route walk, a special check: its desk's route)
 const onlyOf = (r) => ONLY_OF[r.route] || (r.route.endsWith(' routes') ? r.route.slice(0, -' routes'.length) : r.route);
