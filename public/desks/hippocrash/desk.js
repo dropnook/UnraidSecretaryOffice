@@ -2099,7 +2099,8 @@ function opRunning() {
     const title = T(`op.state.${front ? 'front' : d.state === 'gone' ? 'gone' : 'other'}`, { name });
     const no = opCant(d);
     if (no) return opCard(d, title, [opNo(no, { name })]);
-    const last = d.place === 'data' && d.state === 'gone' ? T('op.runs_on') : T('op.copy_first');
+    // tried with an MBR alone: with a GPT Unraid took the disk for another one as soon as the array was stopped
+    const last = d.place === 'data' && d.state === 'gone' && d.label === 'mbr' ? T('op.runs_on') : T('op.copy_first');
     return opCard(d, title, [d.state === 'changed' ? T('op.yours', { ok: T('file.mine') }) : '', last, T('op.stop_first')]);
   });
 }
@@ -2120,7 +2121,9 @@ function opStopped() {
   const said = table.said;
   if (said && said.no && !opWorks() && !(said.do === 'look')) {
     const d = opDisks().find((x) => x.name === said.name) || { name: said.name || '' };
-    out.push(el('div', 'callout warn', `${T(said.do === 'undo' ? 'op.failed_undo' : 'op.failed', { name: placeName(d) })} ${opNo(said.no, { name: placeName(d) })}`));
+    // half a table: something was written, so never «not operated»
+    const head = ['half', 'undo_half'].includes(said.no) ? '' : `${T(said.do === 'undo' ? 'op.failed_undo' : 'op.failed', { name: placeName(d) })} `;
+    out.push(el('div', 'callout warn', head + opNo(said.no, { name: placeName(d) })));
   }
   const look = (again) => opButton(T(again ? 'op.again' : 'op.look'), () => opSend('op_look'), again ? 'small plain' : '');
   if (!table.at) {
@@ -2160,7 +2163,7 @@ function opPatient(d) {
   const rows = facts([[T('op.today'), l.parts ? names(tableLines(l.now)) : T('op.today_none')], [T('op.good', { kind: LABEL[d.label] || '–' }), names(tableLines(d.text))], [T('op.writes'), opBytes(d)], [T('op.saves'), T('op.saves_text')]]);
   const row = el('div', 'hc-act');
   row.appendChild(opButton(T('op.go'), () => opAsk(d)));
-  return opCard(d, title, [T('op.found', { fs: fsName(d.fs) })], [rows, row]);
+  return opCard(d, title, [T('op.found', { fs: fsName(d.fs) }), T('op.start_after')], [rows, row]);
 }
 
 function opAsk(d) {

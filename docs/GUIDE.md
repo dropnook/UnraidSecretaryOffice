@@ -745,10 +745,10 @@ to a disk, on the operating table and on your click: the partition table from th
   files are still there. It does not help after formatting, against deleted files or a dying disk. Without a case the page says that no disk needs an operation.
   - **The array has to be stopped.** While it runs the page only says which disk needs it and why. With the array stopped the office shows nothing else of its desks; the notice at the top leads to the operating table.
   - First he looks at the disks (reading only; sleeping ones spin up). For a disk that needs it the page shows its serial number, what stands there today, the good table, which places are overwritten and where the backup copy goes.
-    You confirm with the serial number in front of you. No file is touched.
+    You confirm with the serial number in front of you. No file is touched. Start the array only afterwards: without the good table Unraid may take the disk for another one.
   - Before he writes he saves those places onto the boot drive (`/boot/<place>-…-start.img`, for a GPT also `-end.img`), reads the copy back and checks everything once more: the array, the serial number, the size, that nothing uses the disk, and that the
     file system from the record really is where the table says. Any doubt, and he writes nothing and says why.
-  - Afterwards: start the array and open a few files. If a foreign table stood on an array disk, start a parity check with *Write corrections to parity* ticked: that table went past the parity. He starts none of it himself.
+  - Afterwards: start the array and open a few files. If he says so, start a parity check with *Write corrections to parity* ticked: what replaced or wiped the table on an array disk went past the parity. He starts none of it himself.
   - **Undo** puts back exactly what stood there before, as long as the array wasn't started, the server not restarted and nothing written to the disk since. The copies in `/boot` stay, even when you let him go.
   - If he was interrupted (a power cut), have him look again: the operation can be repeated, and what stood there first is never overwritten.
   - Never: parity disks, pools of several disks, the disk Unraid starts from, a disk he has never seen mounted here, one that was formatted anew, one with errors. The page says so, with what to do instead.

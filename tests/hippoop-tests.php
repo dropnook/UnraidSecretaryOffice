@@ -226,7 +226,7 @@ function testHippoOpWrites(): void
                     $blocks = array_column(hippoSheet(hippoOpRecord()["MODEL_SERIAL-$name"]), 1);
                     $said = $o->operate($name);
                     $op = hippoOps()[0] ?? [];
-                    same("$at, $what: written back, and told to the kernel", [null, 'ok', $state, $label, $name === 'disk1' && $what === 'foreign' || $name === 'disk1' && $what === 'mbr'], [$said['no'] ?? null, $op['phase'] ?? null, $op['stood'] ?? null, $op['label'] ?? null, $op['parity'] ?? null]);
+                    same("$at, $what: written back, and told to the kernel", [null, 'ok', $state, $label, $name === 'disk1' && ($label === 'mbr' || in_array($what, ['foreign', 'mbr'], true))], [$said['no'] ?? null, $op['phase'] ?? null, $op['stood'] ?? null, $op['label'] ?? null, $op['parity'] ?? null]);
                     same("$at, $what: with the sheet's four blocks, word for word, in their order", $blocks, array_column($o->ran, 1));
                     // what a foreign GPT left behind an MBR's partition is nobody's: it stays, and it is no table without its front
                     $now = $o->sum();

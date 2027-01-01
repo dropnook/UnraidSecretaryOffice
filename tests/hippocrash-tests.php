@@ -1209,7 +1209,7 @@ function testHippoDesk(): void
     $js = (string) file_get_contents(OFFICE_WEB . '/desks/hippocrash/desk.js');
     same('hippo desk: registered, and what the page can ask for: a look, an examination, its schedule, a self-test, the headers, «That was me»', ['refresh', 'examine', 'exam_stop', 'read', 'why', 'schedule', 'test', 'test_stop', 'heads', 'sheet_known', 'mine', 'head'], array_keys($d['actions'] ?? []));
     same('hippo desk: … each of them by the page\'s own hand', [], array_values(array_filter(array_diff(array_keys($d['actions'] ?? []), ['refresh']), fn (string $a): bool => !preg_match("/\\b(?:send\\(|begin\\('\\w+', )'$a'|\\$\\{ID\\}\\.$a`/", $js))));
-    same('hippo desk: no finding for the Team Lead, no numbers, no night work', [false, false, false], [!empty($d['checks']), !empty($d['metrics']), !empty($d['night'])]);
+    same('hippo desk: no finding for the Team Lead, no numbers; at night, while the array is stopped, his operating table alone', [false, false, true], [!empty($d['checks']), !empty($d['metrics']), !empty($d['night'])]);
     $src = '';
     foreach (glob(OFFICE_DIR . '/agent/desks/hippocrash*.php') ?: [] as $f) {
         $src .= php_strip_whitespace($f);

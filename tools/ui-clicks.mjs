@@ -5275,10 +5275,14 @@ async function opDoctor(browser) {
 
       // the array runs
       await open(state('table-array'));
-      is(await has('op.state.gone', { name: D2 }) && await has('op.runs_on') && await has('op.stop_first'), 'running: the case, that there is no hurry, or to stop the array first is missing');
+      is(await has('op.state.gone', { name: D2 }) && await has('op.copy_first') && !await has('op.runs_on') && await has('op.stop_first'), 'running: the case, to copy first, or to stop the array first is missing');
       is(!await own(), 'running: a button on the operating table');
       await fits('running');
       await shot('1-array-laeuft');
+      const mbr = state('table-array');
+      (mbr.state || mbr).file.disks.find((d) => d.name === 'disk2').label = 'mbr';
+      await open(mbr);
+      is(await has('op.runs_on') && await has('op.stop_first'), 'running, an MBR gone in the array: that there is no hurry is missing');
       await open(state('changed'));
       is(await has('op.state.other', { name: 'downloads' }) && await has('op.copy_first') && !await has('op.runs_on'), 'running, another table on a pool: the case or to copy the files first is missing');
       await shot('2-array-laeuft-fremde-tabelle');
@@ -5317,6 +5321,7 @@ async function opDoctor(browser) {
       is(await button('op.go').count() === 2, `ill: ${await button('op.go').count()} buttons that write, not 2`);
       is(await has('op.no.proof') && await has('op.no.pool'), 'ill: why not for the other two is missing');
       await fits('ill');
+      is(await has('op.start_after'), 'stopped: that the array is started only after the operation is missing');
       await shot('6-befund');
       const card = page.locator('.hc-op', { hasText: D2 }).first();
       const d = now.op.disks.find((x) => x.name === 'disk2');

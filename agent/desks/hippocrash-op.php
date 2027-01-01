@@ -485,7 +485,8 @@ function hippoOpWrite(string $name, string $id, string $seen, array $paths): arr
         }
         $op = hippoOpNote(['op' => gmdate('Ymd-His') . '-' . bin2hex(random_bytes(2)), 'at' => time(), 'name' => $name, 'id' => $id, 'size' => $e['size'], 'place' => $d['place'], 'label' => $e['table']['label'], 'key' => $e['table']['key'], 'stood' => $was['state'],
             'phase' => 'writing', 'boot' => hippoBoot(), 'start' => hippoWhyStart(readCfg((string) $paths['var_ini'])), 'saves' => $saves, 'back' => hippoOpFirst($id, $saves, $raw) ?? $saves, 'wrote' => ['start' => md5($raw[0]), 'end' => $raw[1] === '' ? null : md5($raw[1])],
-            'parity' => $d['place'] === 'data' && ($was['state'] === 'other' || $e['table']['label'] === 'mbr' && str_contains(substr($was['end'], -16896), 'EFI PART')) && hippoOpParity($paths)]);
+            // what replaced or wiped the table went past the parity. Beside an MBR the partition may reach to the disk's end, and tools that wipe a table empty the last 33 sectors too: seen in the lab, two errors
+            'parity' => $d['place'] === 'data' && ($was['state'] === 'other' || $e['table']['label'] === 'mbr') && hippoOpParity($paths)]);
 
         $step('write');
         [$e2, $d2, $var, $k] = hippoOpNow($name, $paths);
@@ -510,7 +511,7 @@ function hippoOpWrite(string $name, string $id, string $seen, array $paths): arr
         $looks = hippoOpBlock($blocks['look']);
         $told = $looks && hippoOpTold($k['dev'], $e['table']['parts'], $paths);
         $op = hippoOpNote(['phase' => $looks ? ($told ? 'ok' : 'reboot') : 'half', 'no' => $looks ? null : 'half', 'end' => time(), 'after' => hash('sha256', implode('', $ends)), 'writes' => hippoOpWrites($k['dev'], $paths)] + $op);
-        logLine("Dr. Hippocrash: partition table written back onto $name ($id), {$op['phase']}; what stood there before: /boot/{$saves['start']['file']}");
+        logLine("Dr. Hippocrash: partition table written back onto $name, {$op['phase']}; what stood there before lies in /boot");
         hippoOpLook($paths, $name);
         return ['no' => $op['no'], 'op' => $op['op']];
     } finally {
@@ -620,7 +621,7 @@ function hippoOpUndo(string $which, array $paths): array
     $good = $done && $ends !== null && str_starts_with($ends[0], $back['start']) && str_ends_with($ends[1], $back['end'] ?? '');
     $told = $good && hippoOpTold($k['dev'], hippoTable($ends[0], $ends[1], $k['size'], $k['sector'])['parts'] ?? [], $paths);
     hippoOpNote(['phase' => $good ? 'undone' : 'undo_half', 'undone' => time(), 'told' => $told] + $op);
-    logLine("Dr. Hippocrash: the operation on {$op['name']} ({$op['id']}) " . ($good ? 'was taken back' : 'could not be taken back whole'));
+    logLine("Dr. Hippocrash: the operation on {$op['name']} " . ($good ? 'was taken back' : 'could not be taken back whole'));
     hippoOpLook($paths, $op['name']);
     return ['no' => $good ? null : 'undo_half', 'told' => $told] + $say;
 }
