@@ -52,6 +52,15 @@ out.now = b.keysLines(b.keysGo())[0];
 out.row = b.keysLines(b.keysGo(), true)[0];
 const chip = (...a) => { const c = b.keysChip(draft(...a)); return c.textContent; };
 out.chips = [chip(k), chip(own), chip({ ...own, looked: [] }), chip({ ...own, env_sure: false }), chip({ ...own, looked: ['Filme'] })];
+// the overview: each way by itself until «I know, thanks» - and a USB disk speaks up there too
+const ways = [{ key: 'folder|appdata/kopia', what: 'folder', path: 'appdata/kopia', share: 'appdata', kind: 'now', got: true }, { key: 'env', what: 'env', got: true }];
+const over = (known, keys) => {
+  b.setState({ settings_found: true, settings: {}, mounted: [], kopia_keys: { ...k, env: ['KOPIA_PASSWORD'], known, ...keys } });
+  return b.notices().map((n) => n.textContent + n.children.filter((c) => typeof c === 'string').join('')).flatMap(words).filter((x) => /^keys\.(goes|env|usb)/.test(x));
+};
+const toPartner = { partners: [{ id: ID, name: 'Tower', ways, folder: true, env: true, sure: true }] };
+out.over = [over([], toPartner), over([`${ID}|goes|appdata/kopia`], toPartner), over([`${ID}|goes|appdata/kopia`, `${ID}|goes|env:KOPIA_PASSWORD`], toPartner),
+  over([], { usb: stick('appdata/kopia') }), over(['ab12cd34|goes|appdata/kopia'], { usb: stick('appdata/kopia') })];
 // Kopia in a stack: its containers, and the stack's name
 const binds = [{ share: 'appdata', path: 'kopia', rw: true }];
 const pod = (name, project) => ({ name, image: 'x', why: 'previous', running: true, project, volumes: [], offers: [], binds });
