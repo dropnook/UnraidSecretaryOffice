@@ -4176,10 +4176,11 @@ function testHippoOldSheet(): void
         array_map(fn (int $at): ?string => $say(['A' => $e(900, 950)], $knew, ['sheet_known' => $at]), [1201, 1200, 1199]));
     $b = new HippoBench(hardeningTmp('hippo-oldsheet'));
     try {
-        hippoFileKeep(['at' => 1150, 'last' => null, 'wake' => true, 'heads' => false, 'disks' => ['A' => $e(1110, 1150)]]);
+        hippoFileKeep(['at' => 1150, 'last' => null, 'wake' => true, 'heads' => false, 'disks' => ['A' => ['name' => 'disk1', 'table' => ['t' => 1110, 'parts' => [], 'key' => 'k']] + $e(1110, 1150)]]);
         hippoFileChange(fn (array $x): array => ['sheet_known' => true] + $x);        // as 2.1.3 left it
         $disks = hippoFile()['disks'];
         $before = time();
+        same('hippo old sheet: the record holds its disk', ['A'], array_keys($disks));
         same('hippo old sheet: known in 2.1.3, and 2.1.3 was replaced: said again', 'examine', hippoOldSheet(hippoFile(), [['e' => $disks['A']]], [['version' => '2.1.3', 'at' => $before]]));
         hippoSheetKnows();
         $f = hippoFile();
