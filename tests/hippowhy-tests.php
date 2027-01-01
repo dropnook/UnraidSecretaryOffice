@@ -608,7 +608,7 @@ function testHippoWhyPage(): void
         same('hippo why: computed from parity: no button, it would wake every other disk', [false, false], [$c['ask'] ?? false, in_array('@why_first', $keys($c), true)]);
         $x = hippoWhyRun($b, $shut, 'disk1');
         $c = $case($look($shut));
-        same('hippo why: found: its own board — nothing that deletes a mark, the type set to XFS', ['mark', ['@format', 'format', '@why_marks', '@diag_too', '@why_type'], false, true], [$c['why']['kind'] ?? null, $keys($c), $c['board']['calm'], $c['ask'] ?? false]);
+        same('hippo why: found: its own board — nothing that deletes a mark, the type set to XFS', ['mark', ['@format', 'format', '@why_marks', '@diag_too', '@why_type', '@why_type_back'], false, true], [$c['why']['kind'] ?? null, $keys($c), $c['board']['calm'], $c['ask'] ?? false]);
         same('hippo why: … the type was changed since: looked for anew', false, isset($case($look(array_replace_recursive($shut, ['disk1' => ['fsType' => 'btrfs']])))['why']));
         same('hippo why: … another disk in its place: not about that one', false, isset($case($look(array_replace_recursive($shut, ['disk1' => ['id' => 'MODEL_SERIAL-else', 'idSb' => 'MODEL_SERIAL-else']])))['why']));
         $x = hippoWhyRun($b, $shut, 'disk1', 'lost', ['sbEvents' => '41']);
@@ -626,11 +626,17 @@ function testHippoWhyPage(): void
         same('hippo why: the table gone: the record\'s sheet when it has the way back, else the forum', ['@sheet', '@why_ask'], [array_reverse($board('gone', [], false, true))[0], array_reverse($board('gone'))[0]]);
         same('hippo why: empty, and others can\'t be mounted either: those first', [true, false], [in_array('@why_others', $board('empty', [], true), true), in_array('@why_others', $board('empty'), true)]);
         same('hippo why: empty: he never says that formatting is right', false, in_array('format_only', $board('empty'), true));
-        same('hippo why: the old mark inside an encrypted disk: the encrypted type', ['@why_type_luks', '@why_type'], [array_reverse($board('mark', ['luks' => true]))[0], array_reverse($board('mark'))[0]]);
+        same('hippo why: the old mark inside an encrypted disk: the encrypted type; and both times what to do when Unraid still can\'t mount it', [['@why_type_luks', '@why_type_back'], ['@why_type', '@why_type_back']], [array_slice($board('mark', ['luks' => true]), -2), array_slice($board('mark'), -2)]);
         same('hippo why: only the running server knows the layout: leave it running; an adapter: connect it directly', [true, false, true], [in_array('@why_hold', $board('unknown', ['code' => 'layout']), true), in_array('@why_restart', $board('unknown', ['code' => 'layout']), true),
             in_array('@why_direct', $board('unknown', ['code' => 'adapter']), true)]);
         $pool = array_column(hippoWhyBoard(['kind' => 'log', 'fs' => 'btrfs', 'disks' => []], ['name' => 'tank', 'id' => 'S', 'fs' => 'btrfs'], false, false), 0);
         same('hippo why: btrfs\'s log: a pool keeps all its disks; an array disk is no pool', [true, false], [in_array('@why_members', $pool, true), in_array('@why_members', $board('log'), true)]);
+        same('hippo why: btrfs\'s log: it stays until the files are copied, and copying them is the first step', [['@why_log', '@why_log_copy', '@diag_too'], false], [array_slice($pool, -3), in_array('@why_ask', $pool, true)]);
+        foreach (['de', 'en', 'fr', 'it', 'es'] as $lang) {
+            $l = langFile(OFFICE_WEB . "/desks/hippocrash/lang/$lang.json");
+            same("hippo why: $lang: the type: tried on 7.4.1, back to «auto» when it doesn\'t help; the log: what it cost in the lab", [true, false, true, true], [str_contains($l['board.why_type'], '7.4.1'), str_contains($l['board.why_type_luks'], '7.4.1'),
+                str_contains($l['board.why_type_back'], '«auto»') && str_contains($l['board.why_type_back'], '«Unmountable»'), str_contains($l['board.why_log'], '695')]);
+        }
         // asked for
         $no = function (callable $f): string { try { $f(); return ''; } catch (Problem $e) { return $e->getMessage(); } };
         $began = [];

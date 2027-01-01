@@ -34,7 +34,7 @@ const HIPPO_PARTS   = ['crc' => 'wnss', 'wear' => 'wss', 'wear_parity' => 'ws', 
                        // what a bad day needs, put together by hippoFileBoard()
                        'stay' => 'n', 'format' => 'n', 'sheet' => 's', 'head' => 's', 'head_only' => 's', 'head_calm' => 's', 'diag_too' => 's', 'copy' => 's', 'back' => 's', 'ask' => 's', 'exam_first' => 's',
                        // … and what «Investigate» found (hippoWhyBoard())
-                       'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
+                       'why_first' => 's', 'why_marks' => 'n', 'why_type' => 'ss', 'why_type_luks' => 'ss', 'why_type_back' => 's', 'why_log' => 'n', 'why_log_copy' => 'ss', 'why_hold' => 'n', 'why_copy' => 's', 'why_direct' => 's', 'why_ask' => 's', 'why_restart' => 's', 'why_table' => 'n', 'why_free' => 'ss', 'why_members' => 'n', 'why_cable' => 'ss', 'why_cables' => 's',
                        'why_others' => 's', 'why_empty' => 's'];
 /** What a device that failed in this way asks for: a suspicion, not a hand */
 const HIPPO_LOOK    = ['returned', 'errors', 'checksums', 'log', 'aside'];

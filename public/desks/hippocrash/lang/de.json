@@ -847,7 +847,7 @@
   "seen.log": "Aus dem Protokoll des Servers:",
   "board.why_first": "Zuerst untersuchen, das liest nur: Danach steht hier, woran es liegt, soweit ich es erkenne.",
   "board.why_marks": "Keine Befehle eingeben, die eine Kennung löschen.",
-  "board.why_type": "Das Array stoppen, auf der Seite der Disk den Typ des Dateisystems von «auto» auf «xfs» stellen und das Array wieder starten. Hilft das nicht, im Unraid-Forum fragen.",
+  "board.why_type": "Das Array stoppen, auf der Seite der Disk den Typ des Dateisystems von «auto» auf «xfs» stellen und das Array wieder starten. Das ist auf Unraid 7.4.1 erprobt, und das Umstellen schreibt nichts auf die Disk.",
   "board.why_ask": "Im Unraid-Forum fragen und zeigen, was unten unter «Was ich gesehen habe» steht.",
   "board.why_restart": "Das Array stoppen, den Server neu starten und hier nochmals untersuchen.",
   "board.why_table": "Die Disk nicht neu einteilen und keine Reparaturbefehle eingeben.",
@@ -875,7 +875,7 @@
   "seen.kernel_part": "Der Server arbeitet mit Partition {n}: Beginn bei Byte {at}, Länge {bytes} Byte",
   "seen.luks_live": "LUKS: Der Kopf des Schlüsselbereichs liest sich richtig",
   "seen.luks_torn": "LUKS: Der Kopf des Schlüsselbereichs liest sich nicht richtig",
-  "board.why_type_luks": "Das Array stoppen, auf der Seite der Disk den Typ des Dateisystems von «auto» auf die verschlüsselte Variante von «xfs» stellen und das Array wieder starten. Hilft das nicht, im Unraid-Forum fragen.",
+  "board.why_type_luks": "Das Array stoppen, auf der Seite der Disk den Typ des Dateisystems von «auto» auf die verschlüsselte Variante von «xfs» stellen und das Array wieder starten. Das Umstellen schreibt nichts auf die Disk.",
   "board.why_hold": "Den Server nicht neu starten und das Array nicht stoppen.",
   "board.why_direct": "Die Disk bei ausgeschaltetem Server direkt anschliessen, ohne USB-Gehäuse oder Adapter, und hier nochmals untersuchen.",
   "file.state.blind": "nichts übernommen",
@@ -886,5 +886,8 @@
   "seen.luks_none": "LUKS: Die Disk ist offen, aber an ihrem Anfang steht kein Schlüsselbereich mehr",
   "seen.in_dev": "ZFS hat diese Disk im Pool {pool} in Betrieb",
   "board.why_copy": "Was sich von {name} noch öffnen lässt, jetzt auf eine andere Disk kopieren.",
-  "found.code.tried": "Neben XFS steht noch die Kennung eines früheren Dateisystems. Der Server hat XFS aber schon zu öffnen versucht, seine Meldungen stehen unten. Darum weiss ich nicht sicher, ob diese Kennung der Grund ist."
+  "found.code.tried": "Neben XFS steht noch die Kennung eines früheren Dateisystems. Der Server hat XFS aber schon zu öffnen versucht, seine Meldungen stehen unten. Darum weiss ich nicht sicher, ob diese Kennung der Grund ist.",
+  "board.why_type_back": "Sagt Unraid danach immer noch «Unmountable», zum Beispiel «wrong or no file system»: nicht formatieren, den Typ zurück auf «auto» stellen und im Unraid-Forum fragen.",
+  "board.why_log": "Das Log nicht löschen, bevor die Dateien kopiert sind: Was in den letzten Sekunden vor dem Absturz dazukam, ist sonst verloren, im Versuch bis zu 695 Dateien.",
+  "board.why_log_copy": "Zuerst die Dateien von {name} auf eine andere Disk kopieren: Nur zum Lesen lässt sich Btrfs bei diesem Schaden meist noch öffnen. Wie das geht, im Unraid-Forum fragen und zeigen, was unten unter «Was ich gesehen habe» steht."
 }

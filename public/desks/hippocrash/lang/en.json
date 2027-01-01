@@ -847,7 +847,7 @@
   "seen.log": "From the server's log:",
   "board.why_first": "Investigate first, that only reads: after that it says here what the cause is, as far as I recognise it.",
   "board.why_marks": "Type no commands that delete a signature.",
-  "board.why_type": "Stop the array, set the file system type on the page of the disk from «auto» to «xfs» and start the array again. If that doesn't help, ask in the Unraid forum.",
+  "board.why_type": "Stop the array, set the file system type on the page of the disk from «auto» to «xfs» and start the array again. This was tried on Unraid 7.4.1, and changing the type writes nothing onto the disk.",
   "board.why_ask": "Ask in the Unraid forum and show what stands below under «What I saw».",
   "board.why_restart": "Stop the array, restart the server and investigate here again.",
   "board.why_table": "Don't lay out the disk anew and type no repair commands.",
@@ -875,7 +875,7 @@
   "seen.kernel_part": "The server works with partition {n}: beginning at byte {at}, length {bytes} bytes",
   "seen.luks_live": "LUKS: the beginning of the header reads right",
   "seen.luks_torn": "LUKS: the beginning of the header doesn't read right",
-  "board.why_type_luks": "Stop the array, set the file system type on the page of the disk from «auto» to the encrypted variant of «xfs» and start the array again. If that doesn't help, ask in the Unraid forum.",
+  "board.why_type_luks": "Stop the array, set the file system type on the page of the disk from «auto» to the encrypted variant of «xfs» and start the array again. Changing the type writes nothing onto the disk.",
   "board.why_hold": "Don't restart the server and don't stop the array.",
   "board.why_direct": "With the server switched off, connect the disk directly, without a USB case or adapter, and investigate here again.",
   "file.state.blind": "nothing taken over",
@@ -886,5 +886,8 @@
   "seen.luks_none": "LUKS: the disk is open, but at its beginning there is no header any more",
   "seen.in_dev": "ZFS runs this disk in the pool {pool}",
   "board.why_copy": "Copy whatever can still be opened on {name} to another disk now.",
-  "found.code.tried": "Beside XFS there is still the signature of an earlier file system. But the server has already tried to open XFS, its messages stand below. So I don't know for sure whether this signature is the reason."
+  "found.code.tried": "Beside XFS there is still the signature of an earlier file system. But the server has already tried to open XFS, its messages stand below. So I don't know for sure whether this signature is the reason.",
+  "board.why_type_back": "If Unraid still says «Unmountable» after that, for example «wrong or no file system»: don't format, set the type back to «auto» and ask in the Unraid forum.",
+  "board.why_log": "Don't delete the log before the files are copied: whatever came in the last seconds before the crash is lost otherwise, up to 695 files in our trial.",
+  "board.why_log_copy": "First copy the files on {name} to another disk: for reading only, Btrfs can usually still be opened with this damage. Ask in the Unraid forum how to do that and show what stands below under «What I saw»."
 }

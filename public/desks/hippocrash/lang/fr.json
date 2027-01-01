@@ -847,7 +847,7 @@
   "seen.log": "Extrait du journal du serveur :",
   "board.why_first": "D'abord examiner, cela ne fait que lire : ensuite il est écrit ici d'où cela vient, pour autant que je le reconnaisse.",
   "board.why_marks": "Ne tape aucune commande qui efface une signature.",
-  "board.why_type": "Arrête l'array, sur la page du disque passe le type du système de fichiers de «auto» à «xfs» et redémarre l'array. Si cela n'aide pas, demande sur le forum Unraid.",
+  "board.why_type": "Arrête l'array, sur la page du disque passe le type du système de fichiers de «auto» à «xfs» et redémarre l'array. Cela a été essayé sur Unraid 7.4.1, et changer le type n'écrit rien sur le disque.",
   "board.why_ask": "Demande sur le forum Unraid et montre ce qui figure plus bas sous «Ce que j'ai vu».",
   "board.why_restart": "Arrête l'array, redémarre le serveur et examine de nouveau ici.",
   "board.why_table": "Ne redécoupe pas le disque et ne tape aucune commande de réparation.",
@@ -875,7 +875,7 @@
   "seen.kernel_part": "Le serveur travaille avec la partition {n} : début à l'octet {at}, longueur {bytes} octets",
   "seen.luks_live": "LUKS : le début de l'en-tête se lit bien",
   "seen.luks_torn": "LUKS : le début de l'en-tête ne se lit pas bien",
-  "board.why_type_luks": "Arrête l'array, sur la page du disque passe le type du système de fichiers de «auto» à la variante chiffrée de «xfs» et redémarre l'array. Si cela n'aide pas, demande sur le forum Unraid.",
+  "board.why_type_luks": "Arrête l'array, sur la page du disque passe le type du système de fichiers de «auto» à la variante chiffrée de «xfs» et redémarre l'array. Changer le type n'écrit rien sur le disque.",
   "board.why_hold": "Ne redémarre pas le serveur et n'arrête pas l'array.",
   "board.why_direct": "Serveur éteint, branche le disque directement, sans boîtier USB ni adaptateur, et examine de nouveau ici.",
   "file.state.blind": "rien repris",
@@ -886,5 +886,8 @@
   "seen.luks_none": "LUKS : le disque est ouvert, mais il n'y a plus d'en-tête à son début",
   "seen.in_dev": "ZFS utilise ce disque dans le pool {pool}",
   "board.why_copy": "Copie maintenant sur un autre disque tout ce qui s'ouvre encore sur {name}.",
-  "found.code.tried": "À côté de XFS se trouve encore la signature d'un ancien système de fichiers. Mais le serveur a déjà essayé d'ouvrir XFS, ses messages figurent plus bas. Je ne sais donc pas avec certitude si cette signature est la cause."
+  "found.code.tried": "À côté de XFS se trouve encore la signature d'un ancien système de fichiers. Mais le serveur a déjà essayé d'ouvrir XFS, ses messages figurent plus bas. Je ne sais donc pas avec certitude si cette signature est la cause.",
+  "board.why_type_back": "Si Unraid indique ensuite toujours «Unmountable», par exemple «wrong or no file system» : ne formate pas, remets le type sur «auto» et demande sur le forum Unraid.",
+  "board.why_log": "N'efface pas le journal avant d'avoir copié les fichiers : sinon, ce qui est arrivé dans les dernières secondes avant le plantage est perdu, jusqu'à 695 fichiers lors de notre essai.",
+  "board.why_log_copy": "Copie d'abord les fichiers de {name} sur un autre disque : en lecture seule, Btrfs s'ouvre encore le plus souvent malgré ce dégât. Demande sur le forum Unraid comment faire et montre ce qui figure plus bas sous «Ce que j'ai vu»."
 }

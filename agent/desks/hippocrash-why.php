@@ -935,11 +935,11 @@ function hippoWhyBoard(array $x, array $p, bool $many, bool $sheet): array
     $hold = array_filter([HIPPO_WHY_HOLD[$x['code'] ?? ''] ?? '']);
     $say = match ($x['kind']) {
         'unknown'       => $x['code'] === 'held' ? [...$hold, '@format', 'format', '@why_copy', '@diag_too', '@why_ask'] : ($x['code'] === 'adapter' ? ['@format', 'format', '@diag_too', ...$hold, '@why_ask'] : ['@format', 'format', ...$hold, '@diag_too', '@why_ask']),
-        'mark'          => ['@format', 'format', '@why_marks', '@diag_too', !empty($x['luks']) ? '@why_type_luks' : '@why_type'],
+        'mark'          => ['@format', 'format', '@why_marks', '@diag_too', !empty($x['luks']) ? '@why_type_luks' : '@why_type', '@why_type_back'],
         'kernel'        => ['@format', 'format', '@diag_too', '@why_restart', 'always'],
         'front', 'gone' => ['@format', 'format', '@why_table', '@diag_too', $sheet ? '@sheet' : '@why_ask'],
         'imported'      => ['@format', 'format', '@diag_too', '@why_free', 'always'],
-        'log'           => ['@format', 'format', ...(preg_match('/^disk\d+$/D', (string) ($p['name'] ?? '')) === 1 ? [] : ['@why_members']), '@diag_too', '@why_ask'],
+        'log'           => ['@format', 'format', ...(preg_match('/^disk\d+$/D', (string) ($p['name'] ?? '')) === 1 ? [] : ['@why_members']), '@why_log', '@why_log_copy', '@diag_too'],
         'reads'         => ['@format', 'format', '@diag_too', $many ? '@why_cables' : '@why_cable', 'always'],
         default         => ['emptied', 'format', ...($many ? ['@why_others'] : []), '@why_empty', 'always'],
     };

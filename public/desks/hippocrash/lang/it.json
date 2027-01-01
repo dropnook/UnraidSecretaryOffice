@@ -847,7 +847,7 @@
   "seen.log": "Dal registro del server:",
   "board.why_first": "Prima esaminare, è solo una lettura: dopo qui c'è scritto da che cosa dipende, per quanto lo riconosco.",
   "board.why_marks": "Non inserire comandi che cancellano una firma.",
-  "board.why_type": "Ferma l'array, sulla pagina del disco imposta il tipo di file system da «auto» a «xfs» e riavvia l'array. Se non aiuta, chiedi nel forum di Unraid.",
+  "board.why_type": "Ferma l'array, sulla pagina del disco imposta il tipo di file system da «auto» a «xfs» e riavvia l'array. È stato provato su Unraid 7.4.1, e cambiare il tipo non scrive nulla sul disco.",
   "board.why_ask": "Chiedi nel forum di Unraid e mostra ciò che c'è sotto «Che cosa ho visto».",
   "board.why_restart": "Ferma l'array, riavvia il server ed esamina di nuovo qui.",
   "board.why_table": "Non suddividere di nuovo il disco e non inserire comandi di riparazione.",
@@ -875,7 +875,7 @@
   "seen.kernel_part": "Il server lavora con la partizione {n}: inizio al byte {at}, lunghezza {bytes} byte",
   "seen.luks_live": "LUKS: l'inizio dell'header si legge bene",
   "seen.luks_torn": "LUKS: l'inizio dell'header non si legge bene",
-  "board.why_type_luks": "Ferma l'array, sulla pagina del disco imposta il tipo di file system da «auto» alla variante cifrata di «xfs» e riavvia l'array. Se non aiuta, chiedi nel forum di Unraid.",
+  "board.why_type_luks": "Ferma l'array, sulla pagina del disco imposta il tipo di file system da «auto» alla variante cifrata di «xfs» e riavvia l'array. Cambiare il tipo non scrive nulla sul disco.",
   "board.why_hold": "Non riavviare il server e non fermare l'array.",
   "board.why_direct": "A server spento, collega il disco direttamente, senza case USB o adattatore, ed esamina di nuovo qui.",
   "file.state.blind": "niente ripreso",
@@ -886,5 +886,8 @@
   "seen.luks_none": "LUKS: il disco è aperto, ma al suo inizio non c'è più un header",
   "seen.in_dev": "ZFS usa questo disco nel pool {pool}",
   "board.why_copy": "Copia adesso su un altro disco tutto ciò che su {name} si apre ancora.",
-  "found.code.tried": "Accanto a XFS c'è ancora la firma di un file system precedente. Ma il server ha già provato ad aprire XFS, i suoi messaggi sono qui sotto. Perciò non so con certezza se questa firma sia il motivo."
+  "found.code.tried": "Accanto a XFS c'è ancora la firma di un file system precedente. Ma il server ha già provato ad aprire XFS, i suoi messaggi sono qui sotto. Perciò non so con certezza se questa firma sia il motivo.",
+  "board.why_type_back": "Se dopo Unraid dice ancora «Unmountable», per esempio «wrong or no file system»: non formattare, rimetti il tipo su «auto» e chiedi nel forum di Unraid.",
+  "board.why_log": "Non cancellare il log prima di aver copiato i file: altrimenti si perde ciò che è arrivato negli ultimi secondi prima dell'arresto improvviso, nella nostra prova fino a 695 file.",
+  "board.why_log_copy": "Copia prima i file di {name} su un altro disco: in sola lettura, con questo danno Btrfs di solito si apre ancora. Chiedi nel forum di Unraid come si fa e mostra ciò che c'è sotto «Che cosa ho visto»."
 }

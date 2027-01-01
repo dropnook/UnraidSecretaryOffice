@@ -847,7 +847,7 @@
   "seen.log": "Del registro del servidor:",
   "board.why_first": "Primero examinar, eso solo lee: después pone aquí a qué se debe, hasta donde yo lo reconozca.",
   "board.why_marks": "No introduzcas órdenes que borren una firma.",
-  "board.why_type": "Detén el array, en la página del disco cambia el tipo de sistema de archivos de «auto» a «xfs» y vuelve a iniciar el array. Si no ayuda, pregunta en el foro de Unraid.",
+  "board.why_type": "Detén el array, en la página del disco cambia el tipo de sistema de archivos de «auto» a «xfs» y vuelve a iniciar el array. Está probado en Unraid 7.4.1, y cambiar el tipo no escribe nada en el disco.",
   "board.why_ask": "Pregunta en el foro de Unraid y enseña lo que pone abajo en «Lo que he visto».",
   "board.why_restart": "Detén el array, reinicia el servidor y examina aquí otra vez.",
   "board.why_table": "No vuelvas a dividir el disco ni introduzcas órdenes de reparación.",
@@ -875,7 +875,7 @@
   "seen.kernel_part": "El servidor trabaja con la partición {n}: empieza en el byte {at}, longitud {bytes} bytes",
   "seen.luks_live": "LUKS: el principio de la cabecera se lee bien",
   "seen.luks_torn": "LUKS: el principio de la cabecera no se lee bien",
-  "board.why_type_luks": "Detén el array, en la página del disco cambia el tipo de sistema de archivos de «auto» a la variante cifrada de «xfs» y vuelve a iniciar el array. Si no ayuda, pregunta en el foro de Unraid.",
+  "board.why_type_luks": "Detén el array, en la página del disco cambia el tipo de sistema de archivos de «auto» a la variante cifrada de «xfs» y vuelve a iniciar el array. Cambiar el tipo no escribe nada en el disco.",
   "board.why_hold": "No reinicies el servidor ni detengas el array.",
   "board.why_direct": "Con el servidor apagado, conecta el disco directamente, sin caja USB ni adaptador, y examina aquí otra vez.",
   "file.state.blind": "nada guardado",
@@ -886,5 +886,8 @@
   "seen.luks_none": "LUKS: el disco está abierto, pero al principio ya no hay cabecera",
   "seen.in_dev": "ZFS usa este disco en el pool {pool}",
   "board.why_copy": "Copia ahora a otro disco todo lo que todavía se pueda abrir de {name}.",
-  "found.code.tried": "Junto a XFS sigue estando la firma de un sistema de archivos anterior. Pero el servidor ya ha intentado abrir XFS, sus mensajes están abajo. Por eso no sé con seguridad si esa firma es el motivo."
+  "found.code.tried": "Junto a XFS sigue estando la firma de un sistema de archivos anterior. Pero el servidor ya ha intentado abrir XFS, sus mensajes están abajo. Por eso no sé con seguridad si esa firma es el motivo.",
+  "board.why_type_back": "Si después Unraid sigue diciendo «Unmountable», por ejemplo «wrong or no file system»: no formatees, vuelve a poner el tipo en «auto» y pregunta en el foro de Unraid.",
+  "board.why_log": "No borres el registro antes de copiar los archivos: si no, se pierde lo que llegó en los últimos segundos antes de la caída, en nuestra prueba hasta 695 archivos.",
+  "board.why_log_copy": "Copia primero los archivos de {name} a otro disco: solo para leer, Btrfs normalmente todavía se puede abrir con este daño. Pregunta en el foro de Unraid cómo se hace y enseña lo que pone abajo en «Lo que he visto»."
 }

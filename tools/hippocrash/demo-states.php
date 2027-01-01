@@ -277,14 +277,14 @@ $found = fn (array $on, array $said = []): Closure => function (HippoBench $b, a
         $x = hippoWhyImage($case);
         $b->write($ini[$n]['device'] . '1', 0, $x['start']);
         // the record knows this very file system: one of another number would speak against it
-        $known['disks'][diskstateId($ini[$n])]['uuid'] = (string) preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', bin2hex(substr($x['start'], 32, 16)));
+        $known['disks'][diskstateId($ini[$n])]['uuid'] = (string) preg_replace('/^(.{8})(.{4})(.{4})(.{4})(.{12})$/', '$1-$2-$3-$4-$5', bin2hex(substr($x['start'], (str_starts_with($case, 'btrfs') ? 65536 : 0) + 32, 16)));
     }
     hippoWhySyslog($b, $said);
-    foreach (array_keys($on) as $n) {
+    foreach ($on as $n => $case) {
         $b->ini($ini);
         $file = hippoFile();
         hippoFileKeep($known);
-        hippoWhyJob([$n], $b->paths(), fn (): array => ['patients' => [['name' => $n, 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => $n, 'was' => 'xfs']]]]]], fn (): bool => true);
+        hippoWhyJob([$n], $b->paths(), fn (): array => ['patients' => [['name' => $n, 'cases' => [['sit' => 'lost', 'level' => 'bad', 'p' => ['name' => $n, 'was' => str_starts_with($case, 'btrfs') ? 'btrfs' : 'xfs']]]]]], fn (): bool => true);
         hippoFileKeep($file);               // the made-up disks carry no marks wipefs could find
     }
     writeAtomic(hippoWhyFile(), jsonEncode(array_map(fn (array $x): array => ['t' => $now - 300] + $x, hippoWhyKept())), 0600, 0, 0);
@@ -294,6 +294,9 @@ $out['hippocrash-why-mark'] = $scene('why-mark', array_replace($asleep, ['disk2'
 $out['hippocrash-why-damaged'] = $scene('why-damaged', array_replace($asleep, ['disk1' => $shut + $home['disk1'], 'disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]],
     'then' => $found(['disk2' => 'xfs-bad-root', 'disk1' => 'xfs-bad-sb'], ['md2p1' => HIPPO_Y_SAID['xfs']])]);
 $out['hippocrash-why-unknown'] = $scene('why-unknown', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'mid' => [[4 * 3600, $zfs]], 'then' => $found(['disk2' => 'xfs'])]);
+$btrfs = ['disk2' => ['fsType' => 'btrfs'] + $home['disk2']] + $home;
+$out['hippocrash-why-log'] = $scene('why-log', array_replace($asleep, ['disk2' => ['fsType' => 'btrfs'] + $shut + $home['disk2']]), $zfs, $folders, ['before' => array_replace($home, $btrfs), 'mid' => [[4 * 3600, $zfs]],
+    'then' => $found(['disk2' => 'btrfs-log-bad'], ['md2p1' => HIPPO_Y_SAID['log']])]);
 // an encrypted disk, still open, its header overwritten, and never examined: no copy of it anywhere
 $out['hippocrash-why-open'] = $scene('why-open', array_replace($asleep, ['disk2' => $shut + $home['disk2']]), $zfs, $folders, ['before' => $home, 'none' => true, 'luks' => ['disk2'], 'then' => function (HippoBench $b, array $ini) use ($now): void {
     $b->write($ini['disk2']['device'] . '1', 0, str_repeat("\0", 32768));
